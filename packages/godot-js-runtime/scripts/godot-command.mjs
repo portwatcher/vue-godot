@@ -9,7 +9,8 @@ export function godotCommandArguments(args, platform = process.platform) {
 export function readGodotVersion(executable) {
   const result = spawnSync(executable, ['--version'], {
     encoding: 'utf-8',
-    timeout: 30_000,
+    // Rosetta may need to translate a freshly unpacked Intel editor first.
+    timeout: process.platform === 'darwin' ? 180_000 : 30_000,
   })
   const output = `${result.stdout ?? ''}${result.stderr ?? ''}`.trim()
   if (result.error || result.status !== 0) {

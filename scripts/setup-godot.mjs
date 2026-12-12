@@ -262,10 +262,14 @@ function extractArchive(plan) {
 }
 
 function probeOfficialGodot(executablePath, expectedVersion) {
-  if (!fs.existsSync(executablePath)) {
+  const stat = fs.statSync(executablePath, { throwIfNoEntry: false })
+  if (!stat) {
     throw new Error(`Official Godot executable is missing: ${executablePath}`)
   }
-  if (process.platform !== 'win32') fs.chmodSync(executablePath, 0o755)
+  // Changing an executable's metadata can invalidate Rosetta's translation cache.
+  if (process.platform !== 'win32' && !(stat.mode & fs.constants.S_IXUSR)) {
+    fs.chmodSync(executablePath, (stat.mode & 0o777) | fs.constants.S_IXUSR)
+  }
   const version = readGodotVersion(executablePath)
   const numericVersion = expectedVersion?.replace(/-stable$/, '')
   const parsedVersion = version.match(/^(\d+)\.(\d+)(?:\.(\d+))?/)

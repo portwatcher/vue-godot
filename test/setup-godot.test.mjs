@@ -108,7 +108,8 @@ test('official Godot setup accepts and exports an explicit official executable',
       executable,
       "#!/bin/sh\nprintf '%s\\n' '4.4.1.stable.official.fixture'\n",
     )
-    fs.chmodSync(executable, 0o755)
+    fs.chmodSync(executable, 0o700)
+    const original = fs.statSync(executable, { bigint: true })
 
     const result = await setupOfficialGodot({
       godotBin: executable,
@@ -117,9 +118,18 @@ test('official Godot setup accepts and exports an explicit official executable',
     assert.equal(result.executablePath, executable)
     assert.equal(result.source, 'explicit')
     assert.equal(
+      fs.statSync(executable, { bigint: true }).ctimeNs,
+      original.ctimeNs,
+    )
+    assert.equal(fs.statSync(executable).mode & 0o777, 0o700)
+    assert.equal(
       fs.readFileSync(githubEnv, 'utf-8'),
       `GODOT_BIN=${executable}\n`,
     )
+
+    fs.chmodSync(executable, 0o600)
+    await setupOfficialGodot({ godotBin: executable })
+    assert.equal(fs.statSync(executable).mode & 0o777, 0o700)
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true })
   }

@@ -67,8 +67,10 @@ release only after every required gate passes.
 
 The installer uses the universal macOS editor when available. For releases
 such as Godot 4.8, discovery verifies both the Apple Silicon and Intel archives
-and the installer selects the host architecture. The GodotJS framework and
-release ZIP remain universal. The export tests unpack the release into each
+and the installer selects the host architecture. Setup preserves executable
+permissions and allows up to three minutes for a macOS version probe so
+Rosetta can translate a new Intel editor. The GodotJS framework and release
+ZIP remain universal. The export tests unpack the release into each
 staged project using PowerShell and .NET on Windows or `unzip` on Unix.
 
 Godot 4.8's [iOS simulator template](../../docs/platforms/ios.md#godot-48-simulator)
