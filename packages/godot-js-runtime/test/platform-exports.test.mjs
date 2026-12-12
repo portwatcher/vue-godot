@@ -17,6 +17,7 @@ import {
   assertExportLaunchMarker,
   assertPlatformExportGodotVersion,
   createIsolatedIosLinkRoot,
+  needsSimulatorAccessKit,
   platformExportImportArguments,
   resolveNpmInvocation,
   stripUnavailableSimulatorMetalFx,
@@ -178,6 +179,14 @@ test('platform smoke uses direct browser worker-console and iOS slice link gates
   assert.match(browser, /Runtime\.consoleAPICalled/)
   assert.match(browser, /globalThis\.crossOriginIsolated/)
   assert.doesNotMatch(browser, /virtual-time-budget/)
+})
+
+test('only the mismatched Godot 4.8 simulator uses supplemental AccessKit', () => {
+  const bundled =
+    '246bf0aee5d7bd99223e9db0f52a0bdd0a5eb79fadbaee55e09685a780c4e133'
+  assert.equal(needsSimulatorAccessKit('x86_64', bundled), true)
+  assert.equal(needsSimulatorAccessKit('arm64', bundled), false)
+  assert.equal(needsSimulatorAccessKit('x86_64', '0'.repeat(64)), false)
 })
 
 test('iOS simulator adaptation accepts projects without MetalFX entries', () => {

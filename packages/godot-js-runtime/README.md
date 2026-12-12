@@ -71,6 +71,12 @@ and the installer selects the host architecture. The GodotJS framework and
 release ZIP remain universal. The export tests unpack the release into each
 staged project using PowerShell and .NET on Windows or `unzip` on Unix.
 
+Godot 4.8's [iOS simulator template](../../docs/platforms/ios.md#godot-48-simulator)
+requires an extra x86_64 AccessKit library. The export test verifies the
+upstream archive, uses it only for affected simulator links, and records the
+library checksum in `launch.simulatorLink.supplementalAccessKit`. The device
+build and the distributed GodotJS ZIP stay unchanged.
+
 The [daily workflow](../../.github/workflows/godot-latest-stable.yml) runs at
 05:17 UTC. Discovery failures open a tracking issue that closes on recovery.
 An existing compatibility release skips the expensive checks unless a manual

@@ -162,7 +162,10 @@ jobs:
             echo
             echo "All stock-editor smoke tests and the macOS, Windows, Linux, Android, iOS, and Web debug/release export gates passed before publication. GodotJS retains Godot 4.4.1 as its minimum compatibility floor."
             echo
-            echo "The iOS gate covers unsigned device and simulator links; consuming applications still provide signing and physical-device provisioning."
+            echo "The iOS gate covers unsigned device and simulator links. Applications still require signing and physical-device provisioning."
+            if [ "$GODOT_VERSION" = 4.8-stable ]; then
+              echo "The Godot 4.8 x86_64 simulator link uses an additional checksummed AccessKit library. See the [iOS guide]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/platforms/ios.md#godot-48-simulator)."
+            fi
             echo
             echo "Source commit: $GITHUB_SHA"
             echo "Workflow: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"

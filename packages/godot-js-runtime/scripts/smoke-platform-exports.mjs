@@ -1,11 +1,15 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { extractZip, zipEntries } from '../../../scripts/utils/zip.mjs'
+import {
+  downloadArchive,
+  resolveBootstrapPlan,
+  sha256File,
+} from './bootstrap-deps.mjs'
 import { installReleaseAddon } from './utils/install-release-addon.mjs'
 
 import {
@@ -290,10 +294,6 @@ function scopedRemove(targetPath, parentPath) {
     throw new Error(`Refusing to remove path outside ${parent}: ${target}`)
   }
   fs.rmSync(target, { recursive: true, force: true })
-}
-
-function sha256File(filePath) {
-  return createHash('sha256').update(fs.readFileSync(filePath)).digest('hex')
 }
 
 function inTreeRuntimeManifest() {
@@ -1099,6 +1099,7 @@ function xcodeBuild({
   sdk,
   destination,
   architecture,
+  simulatorLibrary,
 }) {
   return run(
     'xcodebuild',
@@ -1116,6 +1117,9 @@ function xcodeBuild({
       '-derivedDataPath',
       derivedDataPath,
       `ARCHS=${architecture}`,
+      ...(simulatorLibrary
+        ? [`OTHER_LDFLAGS=$(inherited) "${simulatorLibrary}"`]
+        : []),
       'ONLY_ACTIVE_ARCH=NO',
       'CODE_SIGNING_ALLOWED=NO',
       'CODE_SIGNING_REQUIRED=NO',
@@ -1283,7 +1287,58 @@ function compatibleIosSimulatorLaunch({
   }
 }
 
-function launchIos(application, mode, outputDirectory) {
+// Godot 4.8 ships an x86_64-only simulator engine with an arm64-only
+// AccessKit library. Match that exact library so fixed templates stay intact.
+export function needsSimulatorAccessKit(architecture, bundledSha256) {
+  return (
+    architecture === 'x86_64' &&
+    bundledSha256 ===
+      '246bf0aee5d7bd99223e9db0f52a0bdd0a5eb79fadbaee55e09685a780c4e133'
+  )
+}
+
+async function prepareSimulatorAccessKit(
+  outputDirectory,
+  launchRoot,
+  architecture,
+) {
+  const bundled = path.join(
+    outputDirectory,
+    'AccessKit.xcframework/ios-arm64-simulator/libaccesskit.a',
+  )
+  if (
+    !fs.existsSync(bundled) ||
+    !needsSimulatorAccessKit(architecture, sha256File(bundled))
+  ) {
+    return null
+  }
+
+  const dependency = {
+    name: 'AccessKit C 0.23.1',
+    archiveName: 'accesskit-c-0.23.1.zip',
+    url: 'https://github.com/AccessKit/accesskit-c/releases/download/0.23.1/accesskit-c-0.23.1.zip',
+    sha256: '35b7ca8a6f1e038b5da35e1e9e5a0adaed9bfcf21e1496d29598fbbadcc7043f',
+  }
+  const archive = await downloadArchive(
+    dependency,
+    resolveBootstrapPlan().cacheDir,
+  )
+  const member =
+    'accesskit-c-0.23.1/lib/ios-simulator/x86_64/static/libaccesskit.a'
+  run('unzip', ['-q', archive, member, '-d', launchRoot], {
+    description: 'AccessKit simulator library extraction',
+  })
+  const library = path.join(launchRoot, member)
+  if (!binaryArchitectures(library).includes(architecture)) {
+    throw new Error(`AccessKit does not support the ${architecture} simulator`)
+  }
+  return {
+    library,
+    evidence: { ...dependency, member, librarySha256: sha256File(library) },
+  }
+}
+
+async function launchIos(application, mode, outputDirectory) {
   if (process.platform !== 'darwin') {
     return {
       status: 'manual-device-gate',
@@ -1364,6 +1419,11 @@ function launchIos(application, mode, outputDirectory) {
       )
     }
 
+    const accessKit = await prepareSimulatorAccessKit(
+      outputDirectory,
+      launchRoot,
+      simulatorArchitecture,
+    )
     const simulatorSdk = run(
       'xcrun',
       ['--sdk', 'iphonesimulator', '--show-sdk-path'],
@@ -1394,6 +1454,7 @@ function launchIos(application, mode, outputDirectory) {
       sdk: 'iphonesimulator',
       destination: 'generic/platform=iOS Simulator',
       architecture: simulatorArchitecture,
+      simulatorLibrary: accessKit?.library,
     })
     const simulatorApp = path.join(
       simulatorDerivedData,
@@ -1433,6 +1494,7 @@ function launchIos(application, mode, outputDirectory) {
         engineArchitectures: engineSimulatorArchitectures,
         executableSha256: sha256File(simulatorExecutable),
         adaptation: simulatorAdaptation,
+        supplementalAccessKit: accessKit?.evidence ?? null,
       },
       runtimeSimulatorLinks,
       simulatorLaunch,
@@ -1551,7 +1613,7 @@ function launchWeb(application, mode, outputDirectory, outputPath) {
   }
 }
 
-function exportApplication({
+async function exportApplication({
   options,
   application,
   platform,
@@ -1626,7 +1688,7 @@ function exportApplication({
       options.outputRoot,
     )
   } else if (platform.id === 'ios') {
-    launch = launchIos(application, mode, outputDirectory)
+    launch = await launchIos(application, mode, outputDirectory)
   } else if (platform.id === 'web') {
     launch = launchWeb(application, mode, outputDirectory, outputPath)
   } else {
@@ -1674,7 +1736,7 @@ export function resolvePlatformExportPlan(options) {
   }
 }
 
-export function smokePlatformExports(options) {
+export async function smokePlatformExports(options) {
   const godotVersion = assertOfficialGodotExecutable(options.godot)
   assertPlatformExportGodotVersion(godotVersion, options.expectedGodotVersion)
   writeExportPresets({ check: true })
@@ -1769,7 +1831,7 @@ export function smokePlatformExports(options) {
       for (const platform of plan.platforms) {
         for (const mode of plan.modes) {
           evidence.exports.push(
-            exportApplication({
+            await exportApplication({
               options,
               application,
               platform,
@@ -1797,9 +1859,9 @@ export function smokePlatformExports(options) {
   }
 }
 
-function main() {
+async function main() {
   const options = parseArgs(process.argv.slice(2))
-  const result = smokePlatformExports(options)
+  const result = await smokePlatformExports(options)
   if (options.json) {
     console.log(JSON.stringify(result.evidence, null, 2))
   } else {
@@ -1811,7 +1873,7 @@ function main() {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === scriptPath) {
   try {
-    main()
+    await main()
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error))
     process.exitCode = 1

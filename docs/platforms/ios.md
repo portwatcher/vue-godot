@@ -22,6 +22,24 @@ iOS, iPadOS, visionOS, or other Apple-platform exports.
 Simulator checks are useful for layout and basic startup, but hardware-backed
 capabilities need real devices before release.
 
+## Godot 4.8 Simulator
+
+The official Godot 4.8 export templates include an x86_64 simulator engine
+and an arm64-only simulator library for AccessKit. If Xcode reports undefined
+`_accesskit_*` symbols for x86_64, use the same workaround as the export test.
+
+1. Download [AccessKit C 0.23.1](https://github.com/AccessKit/accesskit-c/releases/download/0.23.1/accesskit-c-0.23.1.zip),
+   the [version used by Godot 4.8](https://github.com/godotengine/godot/blob/4.8-stable/thirdparty/README.md#accesskit).
+2. Verify the ZIP's SHA-256 is
+   `35b7ca8a6f1e038b5da35e1e9e5a0adaed9bfcf21e1496d29598fbbadcc7043f`.
+   Extract `accesskit-c-0.23.1/lib/ios-simulator/x86_64/static/libaccesskit.a`.
+3. For the x86_64 simulator build only, set Xcode's Other Linker Flags to
+   `$(inherited) "/absolute/path/to/libaccesskit.a"` using the extracted file.
+   Keep the original AccessKit framework for device builds.
+
+The check applies this workaround only when the bundled library matches
+the affected template. No extra library is needed for physical devices.
+
 ## Common Plist Keys And Entitlements
 
 | App capability                                        | Apple setup                                                                                                            |
