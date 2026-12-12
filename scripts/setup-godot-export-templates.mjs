@@ -7,11 +7,10 @@ import { fileURLToPath } from 'node:url'
 import {
   currentStableOfficialGodotVersion,
   downloadFile,
-  resolveZipExtractionCommand,
-  runChecked,
   scopedRemove,
 } from './setup-godot.mjs'
 import { officialGodotAssetUrl } from './utils/godot-release.mjs'
+import { extractZip } from './utils/zip.mjs'
 
 const scriptPath = fileURLToPath(import.meta.url)
 const repoRoot = path.resolve(path.dirname(scriptPath), '..')
@@ -285,17 +284,10 @@ export async function setupOfficialGodotExportTemplates(options = {}) {
   fs.mkdirSync(extractionDir, { recursive: true })
   fs.mkdirSync(plan.installRoot, { recursive: true })
   try {
-    const extraction = resolveZipExtractionCommand({
-      archivePath: plan.archivePath,
-      destinationPath: extractionDir,
-    })
-    runChecked(
-      extraction.command,
-      extraction.arguments,
+    extractZip(
+      plan.archivePath,
+      extractionDir,
       'Official Godot export template extraction',
-      {
-        env: { ...process.env, ...extraction.environment },
-      },
     )
     const extractedTemplates = path.join(extractionDir, 'templates')
     if (!fs.existsSync(path.join(extractedTemplates, 'version.txt'))) {

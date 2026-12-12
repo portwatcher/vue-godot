@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildNative } from './build-native.mjs'
+import { installReleaseAddon } from './utils/install-release-addon.mjs'
 import {
   assertOfficialGodotExecutable,
   godotCommandArguments,
@@ -99,18 +100,6 @@ function installLocalAddon(project) {
     path.join(repositoryRoot, 'packages/cli/templates/typings'),
     path.join(destination, 'typings'),
   )
-}
-
-function installReleaseAddon(project, releaseDirectory) {
-  const archives = fs
-    .readdirSync(releaseDirectory)
-    .filter((name) => /^godotjs-v[^/]+\.zip$/.test(name))
-  if (archives.length !== 1) {
-    throw new Error(`Expected one GodotJS ZIP, found ${archives.length}`)
-  }
-  run('unzip', ['-q', path.join(releaseDirectory, archives[0]), '-d', project], {
-    description: 'GodotJS manual-copy extraction',
-  })
 }
 
 export async function smokeStandaloneDemo(options) {

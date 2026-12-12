@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -11,6 +10,8 @@ import {
   createDeterministicTarGzip,
   readTarGzip,
 } from '../dist/archive.js'
+import { zipEntries } from '../../../scripts/utils/zip.mjs'
+import { installReleaseAddon } from '../scripts/utils/install-release-addon.mjs'
 import { packageReleaseArtifacts } from '../scripts/package-release-artifacts.mjs'
 import { releaseTargetsForPlatforms } from '../scripts/platform-matrix.mjs'
 
@@ -43,13 +44,6 @@ function writeFixtureArtifacts(binDirectory, platforms) {
       fs.writeFileSync(container, `fixture ${target.id}`)
     }
   }
-}
-
-function unzip(archivePath, destination) {
-  const result = spawnSync('unzip', ['-q', archivePath, '-d', destination], {
-    encoding: 'utf-8',
-  })
-  assert.equal(result.status, 0, result.stderr || result.stdout)
 }
 
 test('deterministic tar archives round-trip modes and reject unsafe paths', () => {
@@ -146,13 +140,7 @@ test('the universal ZIP is a clean manual-copy Godot add-on', () => {
       sha256(fs.readFileSync(path.join(secondOutput, archiveName))),
     )
 
-    const listing = spawnSync(
-      'unzip',
-      ['-Z1', path.join(firstOutput, archiveName)],
-      { encoding: 'utf-8' },
-    )
-    assert.equal(listing.status, 0, listing.stderr || listing.stdout)
-    const names = listing.stdout.trim().split(/\r?\n/)
+    const names = zipEntries(path.join(firstOutput, archiveName))
     assert.ok(names.every((name) => name.startsWith('addons/godotjs/')))
     for (const name of [
       'addons/godotjs/LICENSE',
@@ -175,7 +163,7 @@ test('the universal ZIP is a clean manual-copy Godot add-on', () => {
 
     const projectDirectory = path.join(root, 'clean project')
     fs.mkdirSync(projectDirectory)
-    unzip(path.join(firstOutput, archiveName), projectDirectory)
+    installReleaseAddon(projectDirectory, firstOutput)
     assert.deepEqual(fs.readdirSync(projectDirectory), ['addons'])
     assert.ok(
       fs.existsSync(
@@ -188,6 +176,19 @@ test('the universal ZIP is a clean manual-copy Godot add-on', () => {
     )
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('manual-copy installation rejects missing or ambiguous release ZIPs', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'godot-js-zips-'))
+  try {
+    assert.throws(() => installReleaseAddon(dir, dir), /found 0/)
+    for (const name of ['godotjs-v1.zip', 'godotjs-v2.zip']) {
+      fs.writeFileSync(path.join(dir, name), '')
+    }
+    assert.throws(() => installReleaseAddon(dir, dir), /found 2/)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
   }
 })
 

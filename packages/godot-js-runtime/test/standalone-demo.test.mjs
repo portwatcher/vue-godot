@@ -83,7 +83,7 @@ test('standalone demo covers the complete non-Vue scripting contract', () => {
   assert.equal(demoPackage.scripts['install:runtime'], undefined)
   assert.equal(demoPackage.scripts.typegen, undefined)
   assert.match(smoke, /addons\/godotjs\/godotjs\.gdextension/)
-  assert.match(smoke, /GodotJS manual-copy extraction/)
+  assert.match(smoke, /installReleaseAddon\(project, options\.releaseDirectory\)/)
   assert.match(smoke, /--quit-after/)
   assert.doesNotMatch(smoke, /npm pack|installation-manifest/)
 })

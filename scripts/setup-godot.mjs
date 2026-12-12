@@ -1,4 +1,3 @@
-import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import https from 'node:https'
@@ -11,6 +10,9 @@ import {
   editorPlatformKey,
   officialGodotAssetUrl,
 } from './utils/godot-release.mjs'
+import { extractZip } from './utils/zip.mjs'
+
+export { resolveZipExtractionCommand, runChecked } from './utils/zip.mjs'
 
 const scriptPath = fileURLToPath(import.meta.url)
 const repoRoot = path.resolve(path.dirname(scriptPath), '..')
@@ -247,59 +249,15 @@ export function downloadFile(url, destination, redirectCount = 0) {
   })
 }
 
-export function runChecked(command, args, label, options = {}) {
-  const result = spawnSync(command, args, {
-    encoding: 'utf-8',
-    ...options,
-  })
-  if (result.error) throw result.error
-  if (result.status !== 0) {
-    throw new Error(
-      `${label} failed (${String(result.status)})\n${result.stdout ?? ''}${result.stderr ?? ''}`,
-    )
-  }
-  return result
-}
-
-export function resolveZipExtractionCommand(plan, platform = process.platform) {
-  if (platform === 'win32') {
-    return {
-      command: 'powershell.exe',
-      arguments: [
-        '-NoProfile',
-        '-NonInteractive',
-        '-Command',
-        'Add-Type -AssemblyName System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory($env:GODOT_SETUP_ARCHIVE_PATH, $env:GODOT_SETUP_DESTINATION_PATH)',
-      ],
-      environment: {
-        GODOT_SETUP_ARCHIVE_PATH: plan.archivePath,
-        GODOT_SETUP_DESTINATION_PATH: plan.destinationPath,
-      },
-    }
-  }
-  return {
-    command: 'unzip',
-    arguments: ['-q', plan.archivePath, '-d', plan.destinationPath],
-    environment: {},
-  }
-}
-
 function extractArchive(plan) {
   if (fs.existsSync(plan.installDir)) {
     scopedRemove(plan.installDir, plan.versionDir)
   }
   fs.mkdirSync(plan.installDir, { recursive: true })
-  const extraction = resolveZipExtractionCommand({
-    archivePath: plan.archivePath,
-    destinationPath: plan.installDir,
-  })
-  runChecked(
-    extraction.command,
-    extraction.arguments,
+  extractZip(
+    plan.archivePath,
+    plan.installDir,
     'Official Godot archive extraction',
-    {
-      env: { ...process.env, ...extraction.environment },
-    },
   )
 }
 

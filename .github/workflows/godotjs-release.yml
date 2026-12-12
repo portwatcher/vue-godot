@@ -43,7 +43,7 @@ on:
       - 'scripts/release-*.mjs'
       - 'scripts/resolve-latest-godot-stable.mjs'
       - 'scripts/setup-godot*.mjs'
-      - 'scripts/utils/godot-release.mjs'
+      - 'scripts/utils/*.mjs'
   push:
     branches:
       - develop
@@ -63,7 +63,7 @@ on:
       - 'scripts/release-*.mjs'
       - 'scripts/resolve-latest-godot-stable.mjs'
       - 'scripts/setup-godot*.mjs'
-      - 'scripts/utils/godot-release.mjs'
+      - 'scripts/utils/*.mjs'
   workflow_dispatch:
 
 permissions:

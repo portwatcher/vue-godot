@@ -5,6 +5,9 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { extractZip, zipEntries } from '../../../scripts/utils/zip.mjs'
+import { installReleaseAddon } from './utils/install-release-addon.mjs'
+
 import {
   compareGodotVersionParts,
   parseGodotNumericVersion,
@@ -394,15 +397,7 @@ function targetsFor(platforms, modes) {
 
 function installRuntime(projectRoot, sourceRoot, targetIds, releaseDirectory) {
   if (releaseDirectory) {
-    const archives = fs
-      .readdirSync(releaseDirectory)
-      .filter((name) => /^godotjs-v[^/]+\.zip$/.test(name))
-    if (archives.length !== 1) {
-      throw new Error(`Expected one GodotJS ZIP, found ${archives.length}`)
-    }
-    run('unzip', ['-q', path.join(releaseDirectory, archives[0]), '-d', projectRoot], {
-      description: 'GodotJS manual-copy extraction for export project',
-    })
+    installReleaseAddon(projectRoot, releaseDirectory)
   } else {
     const addonSource = path.join(sourceRoot, 'addon/godotjs')
     const addonDestination = path.join(projectRoot, 'addons/godotjs')
@@ -453,14 +448,6 @@ function assertIncludes(values, pattern, description) {
   }
 }
 
-function archiveEntries(archivePath) {
-  return run('unzip', ['-Z1', archivePath], {
-    description: `archive listing for ${archivePath}`,
-  })
-    .split(/\r?\n/)
-    .filter(Boolean)
-}
-
 function inspectExport({
   application,
   platform,
@@ -500,7 +487,7 @@ function inspectExport({
 
   const inspection = { target: target?.id ?? `android.${nativeMode(mode)}.*` }
   if (platform.id === 'macos') {
-    const entries = archiveEntries(outputPath)
+    const entries = zipEntries(outputPath)
     assertIncludes(
       entries,
       new RegExp(
@@ -517,7 +504,7 @@ function inspectExport({
     )
     inspection.archiveEntries = entries.length
   } else if (platform.id === 'android') {
-    const entries = archiveEntries(outputPath)
+    const entries = zipEntries(outputPath)
     for (const architecture of ['arm64-v8a', 'x86_64']) {
       assertIncludes(
         entries,
@@ -1073,9 +1060,7 @@ function launchAndroid(
 function launchMacos(application, mode, outputDirectory, outputPath) {
   const launchDirectory = path.join(outputDirectory, 'launch')
   fs.mkdirSync(launchDirectory, { recursive: true })
-  run('unzip', ['-q', outputPath, '-d', launchDirectory], {
-    description: 'macOS export extraction',
-  })
+  extractZip(outputPath, launchDirectory, 'macOS export extraction')
   const appName = fs
     .readdirSync(launchDirectory)
     .find((entry) => entry.endsWith('.app'))

@@ -68,7 +68,8 @@ release only after every required gate passes.
 The installer uses the universal macOS editor when available. For releases
 such as Godot 4.8, discovery verifies both the Apple Silicon and Intel archives
 and the installer selects the host architecture. The GodotJS framework and
-release ZIP remain universal.
+release ZIP remain universal. The export tests unpack the release into each
+staged project using PowerShell and .NET on Windows or `unzip` on Unix.
 
 The [daily workflow](../../.github/workflows/godot-latest-stable.yml) runs at
 05:17 UTC. Discovery failures open a tracking issue that closes on recovery.
