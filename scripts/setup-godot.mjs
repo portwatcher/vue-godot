@@ -5,7 +5,12 @@ import https from 'node:https'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { readGodotVersion } from '../packages/godot-js-runtime/scripts/godot-command.mjs'
 import { compareStableGodotTags } from '../packages/godot-js-runtime/scripts/godot-version.mjs'
+import {
+  editorPlatformKey,
+  officialGodotAssetUrl,
+} from './utils/godot-release.mjs'
 
 const scriptPath = fileURLToPath(import.meta.url)
 const repoRoot = path.resolve(path.dirname(scriptPath), '..')
@@ -38,17 +43,6 @@ export const currentStableOfficialGodotVersion = Object.keys(
   .sort(compareStableGodotTags)
   .at(-1)
 
-function platformKey(platform, arch) {
-  if (platform === 'linux' && arch === 'x64') return 'linux-x86_64'
-  if (platform === 'darwin' && (arch === 'arm64' || arch === 'x64')) {
-    return 'macos-universal'
-  }
-  if (platform === 'win32' && arch === 'x64') return 'windows-x86_64'
-  throw new Error(
-    `No pinned official Godot editor is configured for ${platform}:${arch}`,
-  )
-}
-
 export function officialGodotArtifactForPlatform(
   version,
   platform = process.platform,
@@ -62,7 +56,7 @@ export function officialGodotArtifactForPlatform(
     )
   }
 
-  const key = platformKey(platform, arch)
+  const key = editorPlatformKey(versionEntry, platform, arch)
   const artifact = versionEntry[key]
   if (!isRecord(artifact)) {
     throw new Error(
@@ -106,7 +100,7 @@ export function resolveOfficialGodotSetupPlan(options = {}) {
     installDir,
     archivePath,
     executablePath: path.join(installDir, artifact.executable),
-    url: `https://github.com/godotengine/godot-builds/releases/download/${version}/${artifact.filename}`,
+    url: officialGodotAssetUrl(version, artifact.filename),
     sha256: options.sha256 ?? artifact.sha256,
   }
 }
@@ -314,12 +308,7 @@ function probeOfficialGodot(executablePath, expectedVersion) {
     throw new Error(`Official Godot executable is missing: ${executablePath}`)
   }
   if (process.platform !== 'win32') fs.chmodSync(executablePath, 0o755)
-  const result = runChecked(
-    executablePath,
-    ['--version'],
-    'Official Godot probe',
-  )
-  const version = `${result.stdout ?? ''}${result.stderr ?? ''}`.trim()
+  const version = readGodotVersion(executablePath)
   const numericVersion = expectedVersion?.replace(/-stable$/, '')
   const parsedVersion = version.match(/^(\d+)\.(\d+)(?:\.(\d+))?/)
   const meetsMinimum =

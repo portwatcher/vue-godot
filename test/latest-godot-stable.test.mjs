@@ -10,21 +10,22 @@ import {
   stableCompatibilityReleaseTag,
   validateStableGodotReleaseMetadata,
 } from '../scripts/resolve-latest-godot-stable.mjs'
+import { editorPlatformKey } from '../scripts/utils/godot-release.mjs'
 
-function releaseAsset(name, sha256, size = 1234) {
-  return {
-    name,
-    size,
-    digest: `sha256:${sha256}`,
-    browser_download_url: `https://github.com/godotengine/godot-builds/releases/download/4.8-stable/${name}`,
+function releaseFixtures(version = '4.8-stable') {
+  function releaseAsset(name, sha256, size = 1234) {
+    return {
+      name,
+      size,
+      digest: `sha256:${sha256}`,
+      browser_download_url: `https://github.com/godotengine/godot-builds/releases/download/${version}/${name}`,
+    }
   }
-}
 
-function releaseFixtures() {
-  const version = '4.8-stable'
   const digest = {
     linux: '1'.repeat(64),
-    macos: '2'.repeat(64),
+    macArm: '2'.repeat(64),
+    macIntel: '5'.repeat(64),
     windows: '3'.repeat(64),
     templates: '4'.repeat(64),
   }
@@ -42,7 +43,20 @@ function releaseFixtures() {
       prerelease: false,
       assets: [
         releaseAsset(`Godot_v${version}_linux.x86_64.zip`, digest.linux),
-        releaseAsset(`Godot_v${version}_macos.universal.zip`, digest.macos),
+        ...(version === '4.7.2-stable'
+          ? [
+              releaseAsset(
+                `Godot_v${version}_macos.universal.zip`,
+                digest.macArm,
+              ),
+            ]
+          : [
+              releaseAsset(`Godot_v${version}_macos.arm64.zip`, digest.macArm),
+              releaseAsset(
+                `Godot_v${version}_macos.x86_64.zip`,
+                digest.macIntel,
+              ),
+            ]),
         releaseAsset(`Godot_v${version}_win64.exe.zip`, digest.windows),
         releaseAsset(
           `Godot_v${version}_export_templates.tpz`,
@@ -69,10 +83,18 @@ test('official source and build releases become checksummed setup metadata', () 
   assert.equal(metadata.version, '4.8-stable')
   assert.equal(metadata.installedVersion, '4.8.stable')
   assert.equal(metadata.editors['linux-x86_64'].sha256, digest.linux)
-  assert.equal(
-    metadata.editors['macos-universal'].executable,
-    'Godot.app/Contents/MacOS/Godot',
-  )
+  assert.equal(Object.hasOwn(metadata.editors, 'macos-universal'), false)
+  for (const [arch, suffix, checksum] of [
+    ['arm64', 'arm64', digest.macArm],
+    ['x64', 'x86_64', digest.macIntel],
+  ]) {
+    const key = editorPlatformKey(metadata.editors, 'darwin', arch)
+    assert.deepEqual(metadata.editors[key], {
+      filename: `Godot_v4.8-stable_macos.${suffix}.zip`,
+      sha256: checksum,
+      executable: 'Godot.app/Contents/MacOS/Godot',
+    })
+  }
   assert.equal(
     metadata.editors['windows-x86_64'].executable,
     'Godot_v4.8-stable_win64_console.exe',
@@ -83,6 +105,39 @@ test('official source and build releases become checksummed setup metadata', () 
     sha256: digest.templates,
     size: 9876,
   })
+})
+
+test('both macOS hosts still use a checksummed universal editor for older releases', () => {
+  const { source, builds, digest } = releaseFixtures('4.7.2-stable')
+  const metadata = createStableGodotReleaseMetadata(source, builds)
+  validateStableGodotReleaseMetadata(metadata)
+  for (const arch of ['arm64', 'x64']) {
+    const key = editorPlatformKey(metadata.editors, 'darwin', arch)
+    assert.equal(key, 'macos-universal')
+    assert.equal(metadata.editors[key].sha256, digest.macArm)
+  }
+})
+
+test('split macOS releases require both independently verified editor assets', () => {
+  const { source, builds } = releaseFixtures()
+  const intel = builds.assets.find((asset) =>
+    asset.name.endsWith('_macos.x86_64.zip'),
+  )
+  intel.browser_download_url += '.unexpected'
+  assert.throws(
+    () => createStableGodotReleaseMetadata(source, builds),
+    /unexpected URL/,
+  )
+  delete intel.digest
+  assert.throws(
+    () => createStableGodotReleaseMetadata(source, builds),
+    /lacks an official SHA-256/,
+  )
+  builds.assets = builds.assets.filter((asset) => asset !== intel)
+  assert.throws(
+    () => createStableGodotReleaseMetadata(source, builds),
+    /missing .*_macos.x86_64.zip/,
+  )
 })
 
 test('stable release metadata rejects prereleases and unverified assets', () => {
@@ -107,6 +162,13 @@ test('persisted stable metadata rejects incomplete or inconsistent catalogs', ()
   const metadata = createStableGodotReleaseMetadata(source, builds)
   assert.equal(validateStableGodotReleaseMetadata(metadata), metadata)
 
+  const swapped = structuredClone(metadata)
+  swapped.editors['macos-arm64'] = swapped.editors['macos-x86_64']
+  assert.throws(
+    () => validateStableGodotReleaseMetadata(swapped),
+    /invalid: macos-arm64/,
+  )
+
   const inconsistent = structuredClone(metadata)
   inconsistent.installedVersion = '4.7.1.stable'
   assert.throws(
@@ -115,7 +177,7 @@ test('persisted stable metadata rejects incomplete or inconsistent catalogs', ()
   )
 
   const incomplete = structuredClone(metadata)
-  delete incomplete.editors['windows-x86_64']
+  delete incomplete.editors['macos-x86_64']
   assert.throws(
     () => validateStableGodotReleaseMetadata(incomplete),
     /editor platforms are incomplete/,

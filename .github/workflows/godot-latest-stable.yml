@@ -58,10 +58,14 @@ jobs:
           VERIFY_EXISTING: ${{ inputs.verify_existing || false }}
         shell: bash
         run: |
-          should_publish=true
-          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            should_publish=false
-          fi
+          status="$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG")"
+          case "$status" in
+            200) should_publish=false ;;
+            404) should_publish=true ;;
+            *) echo "Release lookup failed with HTTP $status" >&2; exit 1 ;;
+          esac
           should_validate="$should_publish"
           if [ "$VERIFY_EXISTING" = true ]; then
             should_validate=true
@@ -177,10 +181,7 @@ jobs:
       - stable-smoke
       - stable-release
       - publish
-    if: >-
-      always() &&
-      needs.discover.result == 'success' &&
-      needs.discover.outputs.should_validate == 'true'
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -192,22 +193,44 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GODOT_VERSION: ${{ needs.discover.outputs.version }}
           RELEASE_TAG: ${{ needs.discover.outputs.release_tag }}
+          DISCOVERY_RESULT: ${{ needs.discover.result }}
+          SHOULD_VALIDATE: ${{ needs.discover.outputs.should_validate }}
           SHOULD_PUBLISH: ${{ needs.discover.outputs.should_publish }}
           SMOKE_RESULT: ${{ needs.stable-smoke.result }}
           RELEASE_RESULT: ${{ needs.stable-release.result }}
           PUBLISH_RESULT: ${{ needs.publish.result }}
         shell: bash
         run: |
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          issues="$(gh issue list --repo "$GITHUB_REPOSITORY" --state all --limit 100 --json number,state,title,author)"
+          find_issue() {
+            jq -r --arg title "$1" 'first(.[] | select(.title == $title and .author.is_bot) | [.number, .state] | @tsv) // empty' <<<"$issues"
+          }
+
+          discovery_title="Godot latest stable release discovery failed"
+          discovery="$(find_issue "$discovery_title")"
+          if [ "$DISCOVERY_RESULT" != success ]; then
+            body="$(printf 'Could not resolve the official stable release or its publication status.\n\n- Source commit: %s\n- Run: %s' "$GITHUB_SHA" "$run_url")"
+            if [ -z "$discovery" ]; then
+              gh issue create --repo "$GITHUB_REPOSITORY" --title "$discovery_title" --body "$body"
+            elif [[ "$discovery" == *CLOSED ]]; then
+              gh issue reopen "${discovery%%$'\t'*}" --repo "$GITHUB_REPOSITORY" --comment "$body"
+            fi
+            exit 1
+          fi
+
+          if [[ "$discovery" == *OPEN ]]; then
+            gh issue close "${discovery%%$'\t'*}" --repo "$GITHUB_REPOSITORY" \
+              --comment "Resolved $GODOT_VERSION at $GITHUB_SHA. Run: $run_url"
+          fi
+          if [ "$SHOULD_VALIDATE" != true ]; then
+            exit 0
+          fi
+
           issue_title="Godot $GODOT_VERSION compatibility gate"
-          issue_record="$(gh issue list --repo "$GITHUB_REPOSITORY" --state all --limit 100 --json number,state,title --jq ".[] | select(.title == \"$issue_title\") | [.number, .state] | @tsv" | head -n 1)"
+          issue_record="$(find_issue "$issue_title")"
           issue_number="${issue_record%%$'\t'*}"
           issue_state="${issue_record#*$'\t'}"
-          if [ "$issue_number" = "$issue_state" ]; then
-            issue_number=''
-            issue_state=''
-          fi
-          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-
           successful=false
           if [ "$SMOKE_RESULT" = success ] && [ "$RELEASE_RESULT" = success ]; then
             if [ "$SHOULD_PUBLISH" = false ] || [ "$PUBLISH_RESULT" = success ]; then
@@ -218,7 +241,7 @@ jobs:
           if [ "$successful" = true ]; then
             if [ "$issue_state" = OPEN ]; then
               gh issue close "$issue_number" --repo "$GITHUB_REPOSITORY" \
-                --comment "Compatibility gates passed for $GODOT_VERSION. Release: $RELEASE_TAG. Run: $run_url"
+                --comment "Compatibility gates passed for $GODOT_VERSION at $GITHUB_SHA. Release: $RELEASE_TAG. Run: $run_url"
             fi
             exit 0
           fi

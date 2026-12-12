@@ -6,6 +6,11 @@ import {
   compareStableGodotTags,
   parseStableGodotTag,
 } from '../packages/godot-js-runtime/scripts/godot-version.mjs'
+import {
+  editorLayout,
+  macosEditorFilename,
+  officialGodotAssetUrl,
+} from './utils/godot-release.mjs'
 
 export { compareStableGodotTags, parseStableGodotTag }
 
@@ -37,9 +42,6 @@ function readJson(filePath) {
 }
 
 function verifiedReleaseAsset(release, name) {
-  if (!Array.isArray(release.assets)) {
-    throw new Error('Godot builds release does not contain an assets array')
-  }
   const asset = release.assets.find((candidate) => candidate?.name === name)
   if (!isRecord(asset)) {
     throw new Error(`Godot builds release is missing ${name}`)
@@ -53,7 +55,7 @@ function verifiedReleaseAsset(release, name) {
   ) {
     throw new Error(`Godot release asset ${name} lacks an official SHA-256`)
   }
-  const expectedUrl = `https://github.com/godotengine/godot-builds/releases/download/${release.tag_name}/${name}`
+  const expectedUrl = officialGodotAssetUrl(release.tag_name, name)
   if (asset.browser_download_url !== expectedUrl) {
     throw new Error(`Godot release asset ${name} has an unexpected URL`)
   }
@@ -61,7 +63,6 @@ function verifiedReleaseAsset(release, name) {
     filename: name,
     size: asset.size,
     sha256: asset.digest.slice('sha256:'.length).toLowerCase(),
-    url: asset.browser_download_url,
   }
 }
 
@@ -85,16 +86,21 @@ export function createStableGodotReleaseMetadata(sourceRelease, buildsRelease) {
     )
   }
 
-  const assetNames = {
-    linux: `Godot_v${version}_linux.x86_64.zip`,
-    macos: `Godot_v${version}_macos.universal.zip`,
-    windows: `Godot_v${version}_win64.exe.zip`,
-    templates: `Godot_v${version}_export_templates.tpz`,
+  if (!Array.isArray(buildsRelease.assets)) {
+    throw new Error('Godot builds release does not contain an assets array')
   }
-  const linux = verifiedReleaseAsset(buildsRelease, assetNames.linux)
-  const macos = verifiedReleaseAsset(buildsRelease, assetNames.macos)
-  const windows = verifiedReleaseAsset(buildsRelease, assetNames.windows)
-  const templates = verifiedReleaseAsset(buildsRelease, assetNames.templates)
+  const universal = macosEditorFilename(version, 'universal')
+  const hasUniversal = buildsRelease.assets.some(
+    (asset) => asset?.name === universal,
+  )
+  const editors = editorLayout(version, hasUniversal)
+  for (const editor of Object.values(editors)) {
+    editor.sha256 = verifiedReleaseAsset(buildsRelease, editor.filename).sha256
+  }
+  const templates = verifiedReleaseAsset(
+    buildsRelease,
+    `Godot_v${version}_export_templates.tpz`,
+  )
   const installedVersion = version.replace(/-stable$/, '.stable')
 
   return {
@@ -106,23 +112,7 @@ export function createStableGodotReleaseMetadata(sourceRelease, buildsRelease) {
         ? sourceRelease.published_at
         : null,
     sourceReleaseUrl: `https://github.com/godotengine/godot/releases/tag/${version}`,
-    editors: {
-      'linux-x86_64': {
-        filename: linux.filename,
-        sha256: linux.sha256,
-        executable: `Godot_v${version}_linux.x86_64`,
-      },
-      'macos-universal': {
-        filename: macos.filename,
-        sha256: macos.sha256,
-        executable: 'Godot.app/Contents/MacOS/Godot',
-      },
-      'windows-x86_64': {
-        filename: windows.filename,
-        sha256: windows.sha256,
-        executable: `Godot_v${version}_win64_console.exe`,
-      },
-    },
+    editors,
     exportTemplates: {
       filename: templates.filename,
       installedVersion,
@@ -154,20 +144,10 @@ export function validateStableGodotReleaseMetadata(metadata) {
     throw new Error('Latest stable Godot source release URL is invalid')
   }
 
-  const expectedEditors = {
-    'linux-x86_64': {
-      filename: `Godot_v${version}_linux.x86_64.zip`,
-      executable: `Godot_v${version}_linux.x86_64`,
-    },
-    'macos-universal': {
-      filename: `Godot_v${version}_macos.universal.zip`,
-      executable: 'Godot.app/Contents/MacOS/Godot',
-    },
-    'windows-x86_64': {
-      filename: `Godot_v${version}_win64.exe.zip`,
-      executable: `Godot_v${version}_win64_console.exe`,
-    },
-  }
+  const expectedEditors = editorLayout(
+    version,
+    Object.hasOwn(metadata.editors, 'macos-universal'),
+  )
   if (
     Object.keys(metadata.editors).sort().join('\0') !==
     Object.keys(expectedEditors).sort().join('\0')

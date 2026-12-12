@@ -65,5 +65,26 @@ editor and export templates, builds and tests every target, runs stock-editor
 and exported-application gates, and publishes a new GodotJS compatibility
 release only after every required gate passes.
 
+The installer uses the universal macOS editor when available. For releases
+such as Godot 4.8, discovery verifies both the Apple Silicon and Intel archives
+and the installer selects the host architecture. The GodotJS framework and
+release ZIP remain universal.
+
+The [daily workflow](../../.github/workflows/godot-latest-stable.yml) runs at
+05:17 UTC. Discovery failures open a tracking issue that closes on recovery.
+An existing compatibility release skips the expensive checks unless a manual
+run requests `verify_existing`. A missing release is published after the
+checks pass, including on manual runs.
+
+GitHub can [disable schedules after 60 days of repository inactivity](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows).
+If scheduled runs stop, check the workflow state from outside GitHub Actions.
+For `disabled_inactivity`, restore the schedule and catch up on missed releases
+from a checkout of this repository.
+
+```sh
+gh workflow enable godot-latest-stable.yml
+gh workflow run godot-latest-stable.yml --ref develop
+```
+
 See the repository [compatibility matrix](../../docs/compatibility.md) and
 [platform guides](../../docs/platforms) for current evidence and limitations.

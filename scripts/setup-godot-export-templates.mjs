@@ -11,6 +11,7 @@ import {
   runChecked,
   scopedRemove,
 } from './setup-godot.mjs'
+import { officialGodotAssetUrl } from './utils/godot-release.mjs'
 
 const scriptPath = fileURLToPath(import.meta.url)
 const repoRoot = path.resolve(path.dirname(scriptPath), '..')
@@ -127,7 +128,7 @@ export function resolveOfficialGodotTemplateSetupPlan(options = {}) {
     installRoot,
     installDir,
     markerPath: path.join(installDir, installMarkerName),
-    url: `https://github.com/godotengine/godot-builds/releases/download/${version}/${artifact.filename}`,
+    url: officialGodotAssetUrl(version, artifact.filename),
   }
 }
 

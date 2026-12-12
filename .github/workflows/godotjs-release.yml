@@ -43,6 +43,7 @@ on:
       - 'scripts/release-*.mjs'
       - 'scripts/resolve-latest-godot-stable.mjs'
       - 'scripts/setup-godot*.mjs'
+      - 'scripts/utils/godot-release.mjs'
   push:
     branches:
       - develop
@@ -62,6 +63,7 @@ on:
       - 'scripts/release-*.mjs'
       - 'scripts/resolve-latest-godot-stable.mjs'
       - 'scripts/setup-godot*.mjs'
+      - 'scripts/utils/godot-release.mjs'
   workflow_dispatch:
 
 permissions:
@@ -81,9 +83,9 @@ jobs:
       matrix:
         include:
           - platform: macos
-            runner: macos-14
+            runner: macos-26
           - platform: ios
-            runner: macos-14
+            runner: macos-26
           - platform: windows
             runner: ubuntu-24.04
           - platform: linux
