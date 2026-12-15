@@ -334,6 +334,21 @@ export function load(url, context, nextLoad) {
       export class CameraTexture {}
       export class SceneTree {}
 
+      // @vue-godot/browser crypto backends (not exercised by the benchmarks).
+      export class Crypto {
+        generate_random_bytes(size) {
+          const bytes = new Uint8Array(size)
+          for (let i = 0; i < size; i++) bytes[i] = (i * 31 + 7) & 255
+          return { to_array_buffer: () => bytes.buffer }
+        }
+      }
+      export class HashingContext {
+        static HashType = { HASH_MD5: 0, HASH_SHA1: 1, HASH_SHA256: 2 }
+        start() { return 0 }
+        update() { return 0 }
+        finish() { return { to_array_buffer: () => new ArrayBuffer(32) } }
+      }
+
       export class HTTPClient {
         blocking_mode_enabled = false
         status = 0
