@@ -149,6 +149,17 @@ components render incorrectly, compare your config with
 `apps/html-demo/vue/vite.config.ts` and ensure `htmlPlugin` is registered in
 `main.ts`.
 
+### My Own Component Renders As An Empty Node (`Cannot get class 'SignInView'`)
+
+The generated Vite config treats every capitalized tag as a Godot class, before
+Vue looks for a component. A PascalCase tag for one of your own single-file
+components (`<SignInView>`) therefore reaches `ClassDB`: Godot prints
+`Cannot get class 'SignInView'`, the renderer warns
+`Unsupported Godot node class "SignInView"` and inserts an empty `Node`. Use
+kebab-case for your own components in templates (`<sign-in-view></sign-in-view>`)
+or `<component :is="SignInView"></component>`; see
+[naming your own components](runtime.md#naming-your-own-components).
+
 ### Volar Or TypeScript Does Not Know Godot Tags
 
 Install GodotJS by extracting its release ZIP at the project root, then

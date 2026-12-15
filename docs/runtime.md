@@ -91,3 +91,33 @@ isNativeTag: () => false,
 For apps using `@vue-godot/html`, HTML-like component names must still resolve as
 Vue components instead of custom elements. See generated app templates and the
 `@vue-godot/html` README for the exact `isCustomElement` setup.
+
+### Naming Your Own Components
+
+The generated `isCustomElement` treats every tag that starts with a capital
+letter as a Godot class (`tag[0] === tag[0].toUpperCase()`), and Vue checks
+`isCustomElement` before it looks for a component. So a template tag such as
+`<SignInView>` is created with `ClassDB` even when `SignInView` is imported in
+`<script setup>` or registered globally; Godot reports
+`Cannot get class 'SignInView'` and the renderer falls back to an empty `Node`.
+
+Write the application's own single-file components in kebab-case in templates;
+they then resolve through Vue as usual, from `<script setup>` imports and
+global registrations alike:
+
+```vue
+<script setup lang="ts">
+import SignInView from './SignInView.vue'
+</script>
+
+<template>
+  <VBoxContainer>
+    <sign-in-view></sign-in-view>
+  </VBoxContainer>
+</template>
+```
+
+`<component :is="SignInView"></component>` works as well. PascalCase stays
+reserved for Godot classes (`<VBoxContainer>`, classes of other GDExtensions)
+and, in `@vue-godot/html` apps, for the HTML component names that
+`isCustomElement` excludes.
