@@ -81,8 +81,10 @@ test('power policy caps frames and idles while every window is hidden', () => {
   assert.equal(policy.idle, false)
   const changes = []
   policy.onChange((idle) => changes.push(idle))
+  assert.deepEqual(native.called('set_app_nap_suppressed').at(-1), ['set_app_nap_suppressed', true])
   win.hide()
   assert.equal(state().engine.max_fps, 2)
+  assert.deepEqual(native.called('set_app_nap_suppressed').at(-1), ['set_app_nap_suppressed', false])
   assert.equal(state().os.low_processor_usage_mode, true)
   assert.equal(state().rendering.render_loop_enabled, false)
   win.show()

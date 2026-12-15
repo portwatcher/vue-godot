@@ -18,6 +18,12 @@ export interface PowerPolicyOptions {
   lowProcessorModeWhenIdle?: boolean
   /** Stop the render loop while every window is hidden. Default true. */
   stopRenderingWhenHidden?: boolean
+  /**
+   * macOS throttles background apps (App Nap) to about 1 fps. A visible
+   * companion window must keep its frame rate, so the policy opts out of App
+   * Nap while it is active and allows it again while idle. Default true.
+   */
+  preventAppNapWhileActive?: boolean
 }
 
 export interface PowerPolicy {
@@ -52,6 +58,9 @@ export function createPowerPolicy(options: PowerPolicyOptions): PowerPolicy {
   }
 
   const apply = (nextIdle: boolean, allHidden: boolean) => {
+    if (options.preventAppNapWhileActive !== false && nativeDesktop.hasFeature('app-nap')) {
+      nativeDesktop.setAppNapSuppressed(!nextIdle)
+    }
     Engine.max_fps = nextIdle ? options.idleFps : options.activeFps
     OS.low_processor_usage_mode = nextIdle && options.lowProcessorModeWhenIdle !== false ? true : saved.lowProcessor
     RenderingServer.render_loop_enabled = !(allHidden && options.stopRenderingWhenHidden !== false)
@@ -102,6 +111,7 @@ export function createPowerPolicy(options: PowerPolicyOptions): PowerPolicy {
       unsubscribers.clear()
       windows.clear()
       listeners.clear()
+      if (nativeDesktop.hasFeature('app-nap')) nativeDesktop.setAppNapSuppressed(false)
       Engine.max_fps = saved.maxFps
       OS.low_processor_usage_mode = saved.lowProcessor
       RenderingServer.render_loop_enabled = saved.renderLoop

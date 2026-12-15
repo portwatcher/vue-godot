@@ -41,6 +41,9 @@ bool set_window_nonactivating(int64_t handle, bool enabled);
 bool set_activation_policy(const godot::String &policy);
 godot::String get_activation_policy();
 godot::Dictionary activate_app();
+// While held, macOS does not App-Nap the app (visible desktop windows keep their frame rate).
+bool set_app_nap_suppressed(bool suppressed);
+bool is_app_nap_suppressed();
 bool is_app_active();
 bool yield_focus();
 godot::Dictionary begin_keyboard_input(int64_t handle);

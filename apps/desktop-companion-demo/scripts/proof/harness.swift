@@ -43,6 +43,8 @@ if session["CGSSessionScreenIsLocked"] as? Bool == true {
 
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
+// The harness shows no window: without this, App Nap throttles it and the demo it launched.
+let harnessActivity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .latencyCritical], reason: "Real-window proof")
 
 var results: [[String: Any]] = []
 func record(_ name: String, _ ok: Bool, _ detail: Any) {
@@ -128,6 +130,7 @@ let ready = waitFor(30) { ((value("pet.polygon") as? [Any])?.count ?? 0) >= 3 }
 record("launch.ready", ready, ["seconds": Date().timeIntervalSince(launchedAt)])
 if !ready {
   restoreUser()
+  process.terminate()
   exit(1)
 }
 func runningPolicy() -> String {
@@ -501,6 +504,46 @@ if !skip.contains("measure") {
   command("outline", ["skeleton"])
 }
 
+// ---- Idle cost with the frame cap: both windows visible (30 fps), then both hidden (2 fps, no rendering) ----
+func rssMegabytes() -> Double {
+  let ps = Process()
+  ps.executableURL = URL(fileURLWithPath: "/bin/ps")
+  ps.arguments = ["-o", "rss=", "-p", String(pid)]
+  let pipe = Pipe()
+  ps.standardOutput = pipe
+  try? ps.run()
+  ps.waitUntilExit()
+  let text = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+  return (Double(text.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0) / 1024
+}
+if !skip.contains("power") {
+  command("outline", ["skeleton"])
+  let visibleCpu = cpuSample(10)
+  let visibleRss = rssMegabytes()
+  let visibleFps = value("maxFps") ?? NSNull()
+  command("hide-pet")
+  command("hide-main")
+  _ = waitFor(3) { value("renderLoop") as? Bool == false }
+  let hiddenCpu = cpuSample(10)
+  let hiddenState = ["maxFps": value("maxFps") ?? NSNull(), "renderLoop": value("renderLoop") ?? NSNull()]
+  command("show-pet")
+  command("show-main")
+  let back = waitFor(3) { value("renderLoop") as? Bool == true && value("petVisible") as? Bool == true }
+  record("power.frame_cap_and_idle", hiddenCpu < visibleCpu && back,
+         ["visible": ["cpuPercent": visibleCpu, "rssMB": visibleRss, "maxFps": visibleFps], "hidden": ["cpuPercent": hiddenCpu, "state": hiddenState]])
+}
+
+// ---- Launch at login: one register/unregister pair (exported app only, opt-in) ----
+if env["VGD_PROOF_LOGIN_ITEM"] == "1" {
+  let before = value("launchAtLogin") as? String ?? "?"
+  command("launch-at-login", ["on"])
+  let on = waitFor(5) { value("launchAtLogin") as? String == "enabled" || value("launchAtLogin") as? String == "requires-approval" }
+  let during = value("launchAtLogin") as? String ?? "?"
+  command("launch-at-login", ["off"])
+  let off = waitFor(5) { let v = value("launchAtLogin") as? String; return v == "not-registered" || v == "not-found" }
+  record("login_item.register_and_unregister", on && off, ["before": before, "registered": during, "after": value("launchAtLogin") ?? NSNull(), "log": value("log") ?? NSNull()])
+}
+
 // ---- Quit through the tray; nothing left behind ----
 let quitOk = pressTray("Quit")
 let exited = waitFor(5) { !process.isRunning }
@@ -520,4 +563,7 @@ let data = try JSONSerialization.data(withJSONObject: ["results": results, "fron
 FileManager.default.createFile(atPath: outDir + "/proof.json", contents: data)
 let failed = results.filter { ($0["ok"] as? Bool) != true }.count
 print("SUMMARY \(results.count - failed)/\(results.count) passed")
+// exit() skips `defer`: stop the demo here if the tray quit did not.
+if process.isRunning { process.terminate(); pump(0.5) }
+ProcessInfo.processInfo.endActivity(harnessActivity)
 exit(failed == 0 ? 0 : 1)

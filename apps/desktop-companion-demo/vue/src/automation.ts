@@ -346,6 +346,7 @@ export function startAutomation(): () => void {
               version: nativeDesktop.version(),
               policy: nativeDesktop.getActivationPolicy(),
               appActive: nativeDesktop.isAppActive(),
+              appNapSuppressed: nativeDesktop.isAppNapSuppressed(),
               launch: nativeDesktop.launchInfo(),
               petAllSpaces: handles.pet ? nativeDesktop.getWindowAllSpaces(petHandle()) : false,
               petOnScreen: handles.pet ? nativeDesktop.isWindowOnScreen(petHandle()) : false,

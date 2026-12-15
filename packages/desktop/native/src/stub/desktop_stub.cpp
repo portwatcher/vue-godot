@@ -31,6 +31,8 @@ bool set_window_nonactivating(int64_t, bool) { return false; }
 bool set_activation_policy(const String &) { return false; }
 String get_activation_policy() { return "unsupported"; }
 Dictionary activate_app() { return unsupported(); }
+bool set_app_nap_suppressed(bool) { return false; }
+bool is_app_nap_suppressed() { return false; }
 bool is_app_active() { return false; }
 bool yield_focus() { return false; }
 Dictionary begin_keyboard_input(int64_t) { return unsupported(); }

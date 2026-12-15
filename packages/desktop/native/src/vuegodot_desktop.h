@@ -28,6 +28,8 @@ public:
 	bool set_activation_policy(const String &policy);
 	String get_activation_policy() const;
 	Dictionary activate_app();
+	bool set_app_nap_suppressed(bool suppressed);
+	bool is_app_nap_suppressed() const;
 	bool is_app_active() const;
 	bool yield_focus();
 	Dictionary begin_keyboard_input(int64_t handle);

@@ -1,5 +1,7 @@
 // macOS real-window proof of the demo (see scripts/proof/harness.swift).
-//   node scripts/proof-macos.mjs [--app <Exported.app>] [--skip clicks,keyboard,...]
+//   node scripts/proof-macos.mjs [--app <Exported.app> [--login-item]] [--skip clicks,keyboard,...]
+// --login-item registers the exported app as a login item and unregisters it
+// again (SMAppService); the run checks that the status is back afterwards.
 // The harness moves the mouse, types into the demo's text field (only while
 // the demo is in front, IME test with Pinyin when enabled), switches the input
 // source for that test and restores cursor, input source and front app.
@@ -45,7 +47,7 @@ const runs = []
 if (appBundle) {
   const name = path.basename(appBundle, '.app')
   const executable = path.join(appBundle, 'Contents/MacOS', fs.readdirSync(path.join(appBundle, 'Contents/MacOS'))[0] ?? name)
-  runs.push(runHarness('exported', executable, [], { VGD_PROOF_SKIP: skip }))
+  runs.push(runHarness('exported', executable, [], { VGD_PROOF_SKIP: skip, VGD_PROOF_LOGIN_ITEM: process.argv.includes('--login-item') ? '1' : '0' }))
 } else {
   const { executable } = requireGodotExecutable()
   runs.push(runHarness('editor-run', executable, ['--path', projectDir], { VGD_PROOF_SKIP: skip }))

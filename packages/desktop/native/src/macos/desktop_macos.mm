@@ -71,6 +71,8 @@ NSMutableArray *g_observers = nil;
 NSMapTable<NSWindow *, NSNumber *> *g_all_spaces_original = nil;
 NSMutableDictionary<NSNumber *, NSArray *> *g_window_observers = nil;
 
+id<NSObject> g_app_nap_activity = nil;
+
 bool g_launch_phase = false;
 bool g_launch_finished = false;
 bool g_launch_became_active = false;
@@ -301,6 +303,7 @@ void scene_init(Object *singleton) {
 }
 
 void shutdown() {
+	vgd::set_app_nap_suppressed(false);
 	for (auto &entry : g_hotkeys) {
 		if (entry.second.ref != nullptr) {
 			UnregisterEventHotKey(entry.second.ref);
@@ -339,6 +342,7 @@ PackedStringArray supported_features() {
 		features.push_back("global-hotkey");
 	}
 	features.push_back("secure-storage");
+	features.push_back("app-nap");
 	if (NSApp != nil && g_settings.nonactivating_windows &&
 			[NSWindow instancesRespondToSelector:sel_registerName("_setPreventsActivation:")]) {
 		features.push_back("nonactivating-window");
@@ -514,6 +518,25 @@ Dictionary activate_app() {
 		});
 	}
 	return result;
+}
+
+bool set_app_nap_suppressed(bool suppressed) {
+	if (!g_active) {
+		return false;
+	}
+	if (suppressed && g_app_nap_activity == nil) {
+		g_app_nap_activity = [[NSProcessInfo processInfo]
+				beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep
+								  reason:@"Desktop windows stay visible and animated"];
+	} else if (!suppressed && g_app_nap_activity != nil) {
+		[[NSProcessInfo processInfo] endActivity:g_app_nap_activity];
+		g_app_nap_activity = nil;
+	}
+	return true;
+}
+
+bool is_app_nap_suppressed() {
+	return g_app_nap_activity != nil;
 }
 
 bool is_app_active() {

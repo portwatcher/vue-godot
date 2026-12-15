@@ -23,6 +23,8 @@ void VueGodotDesktop::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_activation_policy", "policy"), &VueGodotDesktop::set_activation_policy);
 	ClassDB::bind_method(D_METHOD("get_activation_policy"), &VueGodotDesktop::get_activation_policy);
 	ClassDB::bind_method(D_METHOD("activate_app"), &VueGodotDesktop::activate_app);
+	ClassDB::bind_method(D_METHOD("set_app_nap_suppressed", "suppressed"), &VueGodotDesktop::set_app_nap_suppressed);
+	ClassDB::bind_method(D_METHOD("is_app_nap_suppressed"), &VueGodotDesktop::is_app_nap_suppressed);
 	ClassDB::bind_method(D_METHOD("is_app_active"), &VueGodotDesktop::is_app_active);
 	ClassDB::bind_method(D_METHOD("yield_focus"), &VueGodotDesktop::yield_focus);
 	ClassDB::bind_method(D_METHOD("begin_keyboard_input", "handle"), &VueGodotDesktop::begin_keyboard_input);
@@ -63,6 +65,8 @@ bool VueGodotDesktop::set_window_nonactivating(int64_t handle, bool enabled) { r
 bool VueGodotDesktop::set_activation_policy(const String &policy) { return vgd::set_activation_policy(policy); }
 String VueGodotDesktop::get_activation_policy() const { return vgd::get_activation_policy(); }
 Dictionary VueGodotDesktop::activate_app() { return vgd::activate_app(); }
+bool VueGodotDesktop::set_app_nap_suppressed(bool suppressed) { return vgd::set_app_nap_suppressed(suppressed); }
+bool VueGodotDesktop::is_app_nap_suppressed() const { return vgd::is_app_nap_suppressed(); }
 bool VueGodotDesktop::is_app_active() const { return vgd::is_app_active(); }
 bool VueGodotDesktop::yield_focus() { return vgd::yield_focus(); }
 Dictionary VueGodotDesktop::begin_keyboard_input(int64_t handle) { return vgd::begin_keyboard_input(handle); }

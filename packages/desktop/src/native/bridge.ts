@@ -18,6 +18,7 @@ export type NativeDesktopFeature =
   | 'launch-in-background'
   | 'keyboard-input'
   | 'nonactivating-window'
+  | 'app-nap'
   | 'global-hotkey'
   | 'secure-storage'
   | 'microphone-permission'
@@ -156,6 +157,12 @@ export const nativeDesktop = {
   },
   isAppActive(): boolean {
     return invoke('is_app_active') === true
+  },
+  setAppNapSuppressed(suppressed: boolean): boolean {
+    return invoke('set_app_nap_suppressed', suppressed) === true
+  },
+  isAppNapSuppressed(): boolean {
+    return invoke('is_app_nap_suppressed') === true
   },
   yieldFocus(): boolean {
     return invoke('yield_focus') === true

@@ -85,6 +85,7 @@ export const ALL_NATIVE_FEATURES = [
   'secure-storage',
   'microphone-permission',
   'launch-at-login',
+  'app-nap',
 ]
 
 /** Install a fake VueGodotDesktop singleton; `impl` overrides method results. */
@@ -110,6 +111,8 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     get_activation_policy: () => policy,
     activate_app: () => ({ ok: true, was_active: false }),
     is_app_active: () => true,
+    set_app_nap_suppressed: () => true,
+    is_app_nap_suppressed: () => false,
     yield_focus: () => true,
     begin_keyboard_input: () => ({ ok: true, return_app: 'com.example.editor' }),
     end_keyboard_input: (_handle, restore) => ({ ok: true, restored: restore, app: 'com.example.editor' }),
