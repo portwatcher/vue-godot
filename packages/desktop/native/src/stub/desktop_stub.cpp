@@ -48,9 +48,9 @@ Dictionary hotkey_register(const String &, int64_t) { return unsupported(); }
 bool hotkey_unregister(int64_t) { return false; }
 int64_t hotkey_count() { return 0; }
 
-Dictionary keychain_get(const String &, const String &) { return unsupported(); }
-Dictionary keychain_set(const String &, const String &, const String &) { return unsupported(); }
-Dictionary keychain_delete(const String &, const String &) { return unsupported(); }
+int64_t keychain_get_async(const String &, const String &) { return 0; }
+int64_t keychain_set_async(const String &, const String &, const String &) { return 0; }
+int64_t keychain_delete_async(const String &, const String &) { return 0; }
 
 String microphone_status() { return "unknown"; }
 Dictionary microphone_request() { return unsupported(); }

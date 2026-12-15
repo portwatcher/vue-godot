@@ -67,7 +67,7 @@ on those systems by this project yet.
 | Bring the app to the front | Add-on (proved after a loopback redirect, accessory on and off) | Godot | Godot | Limited by the compositor |
 | Launch at login | Add-on `SMAppService`, exported signed app, macOS 13+ (proved: register and unregister) | — | Package: XDG autostart entry | Package: XDG autostart entry |
 | Global hotkey with press and release | Add-on, no extra permission (proved) | — | — | — |
-| Secure storage | Add-on Keychain (proved) | — | — | — |
+| Secure storage | Add-on Keychain, asynchronous: a Keychain prompt blocks neither the main thread nor JavaScript (proved) | — | — | — |
 | Microphone permission status/request | Add-on `AVCaptureDevice` | `unknown` | `unknown` | `unknown` |
 | App Nap opt-out while windows are visible | Add-on | n/a | n/a | n/a |
 | Device name (`getDeviceName()`) | Add-on: computer name (proved) | Package: `COMPUTERNAME` | Package: `/etc/hostname`, `HOSTNAME` | Package: `/etc/hostname`, `HOSTNAME` |

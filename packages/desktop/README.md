@@ -95,7 +95,7 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 
 | API | Kind | Notes |
 | --- | --- | --- |
-| `installDesktop(options?)` | function | Registers every desktop feature with `@vue-godot/device` (`isSupported('tray')`…), the Keychain as the `secure-storage` adapter and the microphone permission adapter; ends a background launch. Idempotent. |
+| `installDesktop(options?)` | function | Registers every desktop feature with `@vue-godot/device` (`isSupported('tray')`…), the Keychain as the `secure-storage` adapter (`secureStorageService`, `secureStorageTimeoutMs`) and the microphone permission adapter; ends a background launch. Idempotent. |
 | `getDesktopFeatureStatus(feature)` / `getDesktopFeatureStatuses()` | function | `DeviceCapabilityStatus` per feature: `supported`, `unsupported-platform`, `missing-plugin`, `export-misconfiguration`. |
 | `openDesktopWindow(options)` / `getMainDesktopWindow(options)` / `attachDesktopWindow(node, options)` | function | `DesktopWindow` controller: `show({ activate })`, `hide()`, `getFrame()`/`setFrame()` in points, `setFlags()`, `startDrag()`, `keyboard`, `onVisibilityChange()`, `handle`, `dispose()`. |
 | `<DesktopWindow>` | component | Props: `main`, `v-model:visible`, `title`, `size`, `position`, `margin`, `transparent`, `borderless`, `always-on-top`, `resizable`, `focus`, `all-spaces`, `content-scale`, `remember`, `pause-when-hidden`, `drag`, `drag-threshold`, `hit-shapes`, `hit-region-hz`, `when-empty`. Events: `close-request`, `click`, `keyboard-change`, `ready`. |
@@ -110,7 +110,8 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | `getLaunchAtLoginStatus()`, `setLaunchAtLogin()`, `onLaunchAtLoginStatusChange()` | function | macOS `SMAppService` (exported, signed app; the status is cached, see below); Linux XDG autostart; Windows unsupported. |
 | `registerGlobalHotkey(accelerator, { onPress, onRelease })` / `useGlobalHotkey()` | function, composable | System-wide hotkey with press and release (push-to-talk), no extra macOS permission; needs Cmd or Ctrl. |
 | `getMicrophonePermission()`, `requestMicrophonePermission()` | function | `AVCaptureDevice` status and request; also through `navigator.permissions` / `queryPermission({ name: 'microphone' })`. |
-| `createKeychainSecureStorageAdapter(service)` | function | The `SecureStorageAdapter` that `installDesktop()` registers. |
+| `createKeychainSecureStorageAdapter(service, { timeoutMs })` | function | The asynchronous `SecureStorageAdapter` that `installDesktop()` registers: the Keychain call runs off the main thread, so a Keychain prompt never blocks the app (see [Secure storage](#secure-storage-keychain)). |
+| `SecureStorageError`, `isSecureStorageError()`, `keychainFailureReason(status)`, `DEFAULT_KEYCHAIN_TIMEOUT_MS` | class, function, constant | A failed Keychain request: `reason` (`denied`, `cancelled`, `interaction-not-allowed`, `timeout`, `failed`), `operation` (`read`, `write`, `delete`) and the macOS `status`. |
 | `getDeviceName()` / `getDeviceNameInfo()` | function | Human-readable name of this computer (for example to label a sign-in session): macOS computer name (add-on), Windows `COMPUTERNAME`, Linux `/etc/hostname` or `HOSTNAME`; otherwise `DeviceCapabilityError` (`missing-plugin` / `unsupported-platform`). `getDesktopFeatureStatus('device-name')` reports it. |
 | `nativeDesktop` | object | Typed access to the add-on (used by everything above). It calls the direct members of the `VueGodotDesktop` singleton that godot-js-runtime 0.1.0+ exports from `godot`; with GodotJS 0.0.1 (the runtime's earlier name) the add-on counts as missing and one warning names the required version. |
 | `DESKTOP_COMPONENT_TAGS` (`@vue-godot/desktop/tags`) | constant | Lower-case component tags for Vite configs, loadable in Node. |
@@ -258,6 +259,51 @@ After the redirect the app comes to the front (`activateApp()`: macOS 14+
 refuses some self-activations from the background; an exported app then asks
 Launch Services, as a Dock click does).
 
+## Secure storage (Keychain)
+
+`installDesktop()` registers the macOS Keychain (generic passwords in the
+login keychain; service = `secureStorageService`, account = key) as the
+`@vue-godot/device` secure-storage adapter, so `getSecureItem()`,
+`setSecureItem()` and `removeSecureItem()` use it.
+
+Every request is asynchronous. A Keychain call can wait for the user: macOS
+asks "allow access?" when a build with another code signature reads an item
+(each new ad hoc build asks once per item), and the call waits for as long as
+the prompt is open. The add-on therefore runs each request on its own serial
+queue and answers with the `keychain_result` signal on a later main-loop
+iteration. Neither the main thread (rendering, input) nor the JavaScript job
+that asked waits; the app can show its UI, and a "waiting for Keychain
+access" state if it likes, while the Promise is pending. Requests run one at
+a time in the order they are made, so a read after a write sees the write,
+and a request queued behind an open prompt waits for it.
+
+```ts
+import { getSecureItem } from '@vue-godot/device'
+import { isSecureStorageError } from '@vue-godot/desktop'
+
+try {
+  const token = await getSecureItem('session')
+} catch (error) {
+  if (isSecureStorageError(error) && error.reason === 'denied') {
+    // the user chose Deny: sign in again
+  }
+}
+```
+
+A failed request rejects with `SecureStorageError`:
+
+| `reason` | When |
+|---|---|
+| `denied` | The user chose Deny in the prompt (`errSecAuthFailed`, -25293). |
+| `cancelled` | The user cancelled a Keychain dialog, for example the unlock dialog (`errSecUserCanceled`, -128). |
+| `interaction-not-allowed` | macOS had to ask but could not show a prompt, for example while the screen is locked (`errSecInteractionNotAllowed`, -25308). |
+| `timeout` | No answer within `timeoutMs` (`installDesktop({ secureStorageTimeoutMs })`, default 60 000; 0 waits without limit). The Keychain call itself cannot be stopped: it still finishes, and a write may still be stored. |
+| `failed` | Any other status: `status` holds the `OSStatus`, the message says what macOS reports. |
+
+A missing add-on or an editor process rejects with the usual
+`DeviceCapabilityError` for `secure-storage`. The status-to-reason mapping
+follows Apple's documented codes; the prompt itself was not clicked in a test.
+
 ## macOS add-on and signing notes
 
 - Launch at login uses `SMAppService.mainAppService` (macOS 13+) and works only
@@ -275,7 +321,9 @@ Launch Services, as a Dock click does).
   at 1 fps as an exported app.)
 - Keychain items belong to the code signature that created them. After an
   ad-hoc re-sign macOS asks once before another build reads them; in editor
-  runs the items belong to Godot.app.
+  runs the items belong to Godot.app. A Developer ID signature keeps the same
+  designated requirement across builds, so a signed update does not ask
+  again. The request is asynchronous either way (see Secure storage).
 - Microphone: set the export option `privacy/microphone_usage_description`
   and, with the hardened runtime, `codesign/entitlements/audio_input`. Without
   the usage string `requestMicrophonePermission()` rejects with
@@ -316,8 +364,15 @@ Godot, no JavaScript runtime); `desktop-demo-smoke.yml` builds the JavaScript
 runtime and the add-on from the tree and runs the demo's headless smoke, so a
 runtime change that breaks the desktop layer fails there. The demo smoke fails
 on any JavaScript error in the Godot log, also one thrown inside a Godot
-callback. `VGD_SMOKE_SKIP_KEYCHAIN=1` skips the Keychain round trip on runners
-without an unlocked login keychain.
+callback or an interrupted Promise job. `VGD_SMOKE_SKIP_KEYCHAIN=1` skips the
+Keychain round trip on runners without an unlocked login keychain.
+
+`smoke:native` runs the Keychain round trip through the asynchronous calls
+with `VUEGODOT_DESKTOP_TEST_KEYCHAIN_DELAY_MS=400`: the add-on holds each
+request that long on its queue (standing in for an open prompt), and the
+smoke checks that the call returned at once and that the main loop kept
+running meanwhile. The variable is for tests only; it delays every Keychain
+request of the process that has it set.
 
 ## License
 

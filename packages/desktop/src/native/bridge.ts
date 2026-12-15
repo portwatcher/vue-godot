@@ -61,6 +61,15 @@ export type NativeDesktopSignal =
   | 'microphone_permission_result'
   | 'app_activation_changed'
   | 'login_item_status_changed'
+  | 'keychain_result'
+
+/** One Keychain request's outcome, from the keychain_result signal. */
+export interface NativeKeychainResult extends NativeResult {
+  operation: string
+  found: boolean
+  value: string | null
+  deleted: boolean
+}
 
 /** The members of the `VueGodotDesktop` singleton (Dictionary results stay `unknown`). */
 interface VueGodotDesktopSingleton {
@@ -90,15 +99,16 @@ interface VueGodotDesktopSingleton {
   hotkey_register(key: string, modifiers: number): unknown
   hotkey_unregister(id: number): boolean
   hotkey_count(): number
-  keychain_get(service: string, account: string): unknown
-  keychain_set(service: string, account: string, secret: string): unknown
-  keychain_delete(service: string, account: string): unknown
+  keychain_get_async(service: string, account: string): number
+  keychain_set_async(service: string, account: string, secret: string): number
+  keychain_delete_async(service: string, account: string): number
   microphone_status(): string
   microphone_request(): unknown
   readonly global_hotkey: unknown
   readonly microphone_permission_result: unknown
   readonly app_activation_changed: unknown
   readonly login_item_status_changed: unknown
+  readonly keychain_result: unknown
 }
 
 function isDesktopSingleton(value: unknown): value is VueGodotDesktopSingleton {
@@ -257,17 +267,16 @@ export const nativeDesktop = {
     return Number(withNative((desktop) => desktop.hotkey_count()) ?? 0)
   },
 
-  keychainGet(service: string, account: string): NativeResult & { found: boolean; value: string | null } {
-    const value = withNative((desktop) => desktop.keychain_get(service, account))
-    const found = readBoolean(value, 'found')
-    return { ...result(value), found, value: found ? readString(value, 'value') : null }
+  // Keychain calls return a request id at once (0: not available) and answer
+  // with keychain_result(id, result) on a later main-loop iteration.
+  keychainGetAsync(service: string, account: string): number {
+    return Number(withNative((desktop) => desktop.keychain_get_async(service, account)) ?? 0)
   },
-  keychainSet(service: string, account: string, secret: string): NativeResult {
-    return result(withNative((desktop) => desktop.keychain_set(service, account, secret)))
+  keychainSetAsync(service: string, account: string, secret: string): number {
+    return Number(withNative((desktop) => desktop.keychain_set_async(service, account, secret)) ?? 0)
   },
-  keychainDelete(service: string, account: string): NativeResult & { deleted: boolean } {
-    const value = withNative((desktop) => desktop.keychain_delete(service, account))
-    return { ...result(value), deleted: readBoolean(value, 'deleted') }
+  keychainDeleteAsync(service: string, account: string): number {
+    return Number(withNative((desktop) => desktop.keychain_delete_async(service, account)) ?? 0)
   },
 
   microphoneStatus(): NativePermissionState {
@@ -283,6 +292,18 @@ export const nativeDesktop = {
     const target = singleton()
     return target ? connectSignal(target[signal], handler) : () => undefined
   },
+}
+
+/** Read the Dictionary that keychain_result carries. */
+export function readKeychainResult(value: unknown): NativeKeychainResult {
+  const found = readBoolean(value, 'found')
+  return {
+    ...result(value),
+    operation: readString(value, 'operation'),
+    found,
+    value: found ? readString(value, 'value') : null,
+    deleted: readBoolean(value, 'deleted'),
+  }
 }
 
 function launchInfo(value: unknown): NativeLaunchInfo {

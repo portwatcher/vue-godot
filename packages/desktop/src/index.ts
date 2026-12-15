@@ -112,7 +112,19 @@ export type { LaunchAtLoginOptions, LaunchAtLoginStatus } from './platform/login
 export { registerGlobalHotkey, registeredGlobalHotkeyCount, unregisterAllGlobalHotkeys } from './platform/hotkey.js'
 export type { GlobalHotkey, GlobalHotkeyHandlers } from './platform/hotkey.js'
 export { parseAccelerator } from './platform/accelerator.js'
-export { DESKTOP_PLUGIN_NAME, createKeychainSecureStorageAdapter } from './platform/secure-storage.js'
+export {
+  DEFAULT_KEYCHAIN_TIMEOUT_MS,
+  DESKTOP_PLUGIN_NAME,
+  SecureStorageError,
+  createKeychainSecureStorageAdapter,
+  isSecureStorageError,
+  keychainFailureReason,
+} from './platform/secure-storage.js'
+export type {
+  KeychainSecureStorageOptions,
+  SecureStorageFailureReason,
+  SecureStorageOperation,
+} from './platform/secure-storage.js'
 export { createMicrophonePermissionAdapter, getMicrophonePermission, requestMicrophonePermission } from './platform/permissions.js'
 export { cleanDeviceName, getDeviceName, getDeviceNameInfo } from './platform/device-name.js'
 export type { DeviceName, DeviceNameSource } from './platform/device-name.js'
@@ -120,4 +132,4 @@ export { currentDesktopPlatform, isExportedApp } from './platform/os.js'
 export type { DesktopPlatform } from './platform/os.js'
 
 export { NATIVE_DESKTOP_SINGLETON, nativeDesktop, resetNativeDesktopCache } from './native/bridge.js'
-export type { NativeDesktopFeature, NativeLaunchInfo } from './native/bridge.js'
+export type { NativeDesktopFeature, NativeKeychainResult, NativeLaunchInfo } from './native/bridge.js'

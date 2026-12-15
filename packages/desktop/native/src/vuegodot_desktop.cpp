@@ -40,9 +40,9 @@ void VueGodotDesktop::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("hotkey_unregister", "id"), &VueGodotDesktop::hotkey_unregister);
 	ClassDB::bind_method(D_METHOD("hotkey_count"), &VueGodotDesktop::hotkey_count);
 
-	ClassDB::bind_method(D_METHOD("keychain_get", "service", "account"), &VueGodotDesktop::keychain_get);
-	ClassDB::bind_method(D_METHOD("keychain_set", "service", "account", "value"), &VueGodotDesktop::keychain_set);
-	ClassDB::bind_method(D_METHOD("keychain_delete", "service", "account"), &VueGodotDesktop::keychain_delete);
+	ClassDB::bind_method(D_METHOD("keychain_get_async", "service", "account"), &VueGodotDesktop::keychain_get_async);
+	ClassDB::bind_method(D_METHOD("keychain_set_async", "service", "account", "value"), &VueGodotDesktop::keychain_set_async);
+	ClassDB::bind_method(D_METHOD("keychain_delete_async", "service", "account"), &VueGodotDesktop::keychain_delete_async);
 
 	ClassDB::bind_method(D_METHOD("microphone_status"), &VueGodotDesktop::microphone_status);
 	ClassDB::bind_method(D_METHOD("microphone_request"), &VueGodotDesktop::microphone_request);
@@ -51,6 +51,7 @@ void VueGodotDesktop::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("microphone_permission_result", PropertyInfo(Variant::STRING, "status")));
 	ADD_SIGNAL(MethodInfo("app_activation_changed", PropertyInfo(Variant::BOOL, "active")));
 	ADD_SIGNAL(MethodInfo("login_item_status_changed", PropertyInfo(Variant::STRING, "status")));
+	ADD_SIGNAL(MethodInfo("keychain_result", PropertyInfo(Variant::INT, "request_id"), PropertyInfo(Variant::DICTIONARY, "result")));
 }
 
 String VueGodotDesktop::get_version() const { return VUEGODOT_DESKTOP_VERSION; }
@@ -84,9 +85,9 @@ Dictionary VueGodotDesktop::hotkey_register(const String &key, int64_t modifiers
 bool VueGodotDesktop::hotkey_unregister(int64_t id) { return vgd::hotkey_unregister(id); }
 int64_t VueGodotDesktop::hotkey_count() const { return vgd::hotkey_count(); }
 
-Dictionary VueGodotDesktop::keychain_get(const String &service, const String &account) const { return vgd::keychain_get(service, account); }
-Dictionary VueGodotDesktop::keychain_set(const String &service, const String &account, const String &value) { return vgd::keychain_set(service, account, value); }
-Dictionary VueGodotDesktop::keychain_delete(const String &service, const String &account) { return vgd::keychain_delete(service, account); }
+int64_t VueGodotDesktop::keychain_get_async(const String &service, const String &account) { return vgd::keychain_get_async(service, account); }
+int64_t VueGodotDesktop::keychain_set_async(const String &service, const String &account, const String &value) { return vgd::keychain_set_async(service, account, value); }
+int64_t VueGodotDesktop::keychain_delete_async(const String &service, const String &account) { return vgd::keychain_delete_async(service, account); }
 
 String VueGodotDesktop::microphone_status() const { return vgd::microphone_status(); }
 Dictionary VueGodotDesktop::microphone_request() { return vgd::microphone_request(); }

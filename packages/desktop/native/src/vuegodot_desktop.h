@@ -45,9 +45,9 @@ public:
 	bool hotkey_unregister(int64_t id);
 	int64_t hotkey_count() const;
 
-	Dictionary keychain_get(const String &service, const String &account) const;
-	Dictionary keychain_set(const String &service, const String &account, const String &value);
-	Dictionary keychain_delete(const String &service, const String &account);
+	int64_t keychain_get_async(const String &service, const String &account);
+	int64_t keychain_set_async(const String &service, const String &account, const String &value);
+	int64_t keychain_delete_async(const String &service, const String &account);
 
 	String microphone_status() const;
 	Dictionary microphone_request();

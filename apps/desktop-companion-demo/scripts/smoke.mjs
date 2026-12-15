@@ -41,10 +41,11 @@ if (!line) {
 const report = JSON.parse(line.slice(line.indexOf('VGD_DEMO_SMOKE ') + 'VGD_DEMO_SMOKE '.length))
 console.log(JSON.stringify(report, null, 2))
 // A passing run logs no JavaScript errors; an exception in a Godot callback
-// (a timer, a signal) does not reach the report, so look for it in the log.
+// (a timer, a signal) or an interrupted Promise job does not reach the
+// report, so look for it in the log.
 const scriptErrors = smoke.output
   .split('\n')
-  .filter((entry) => /SCRIPT ERROR|JavaScript method .* failed|JavaScript exception crossed|\[console\.error\]/.test(entry))
+  .filter((entry) => /SCRIPT ERROR|JavaScript method .* failed|JavaScript exception crossed|Promise job drain failed|\[console\.error\]/.test(entry))
 if (scriptErrors.length > 0) {
   console.error([...new Set(scriptErrors)].slice(0, 10).join('\n'))
   throw new Error(`Script errors in the smoke run (${scriptErrors.length} lines)`)

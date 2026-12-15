@@ -93,6 +93,30 @@ export const ALL_NATIVE_FEATURES = [
 export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
   const calls = []
   const keychain = new Map()
+  // The add-on answers Keychain requests on a later main-loop iteration; the
+  // fake answers after `delayMs` of real time. `respond(operation, service,
+  // account, value)` may return a result in place of the in-memory store.
+  const keychainControl = { delayMs: 0, respond: null }
+  let keychainRequest = 0
+  const keychainStore = {
+    read: (service, account) => {
+      const key = `${service}/${account}`
+      return keychain.has(key) ? { ok: true, found: true, value: keychain.get(key) } : { ok: true, found: false }
+    },
+    write: (service, account, value) => {
+      keychain.set(`${service}/${account}`, value)
+      return { ok: true }
+    },
+    delete: (service, account) => ({ ok: true, deleted: keychain.delete(`${service}/${account}`) }),
+  }
+  const keychainAsync = (operation, ...args) => {
+    const id = ++keychainRequest
+    setTimeout(() => {
+      const result = keychainControl.respond?.(operation, ...args) ?? keychainStore[operation](...args)
+      object.keychain_result.emit(id, { ...result, operation })
+    }, keychainControl.delayMs)
+    return id
+  }
   let policy = 'regular'
   let hotkeyId = 0
   const defaults = {
@@ -125,15 +149,9 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     hotkey_register: () => ({ ok: true, id: ++hotkeyId }),
     hotkey_unregister: () => true,
     hotkey_count: () => 0,
-    keychain_get: (service, account) => {
-      const key = `${service}/${account}`
-      return keychain.has(key) ? { ok: true, found: true, value: keychain.get(key) } : { ok: true, found: false }
-    },
-    keychain_set: (service, account, value) => {
-      keychain.set(`${service}/${account}`, value)
-      return { ok: true }
-    },
-    keychain_delete: (service, account) => ({ ok: true, deleted: keychain.delete(`${service}/${account}`) }),
+    keychain_get_async: (service, account) => keychainAsync('read', service, account),
+    keychain_set_async: (service, account, value) => keychainAsync('write', service, account, value),
+    keychain_delete_async: (service, account) => keychainAsync('delete', service, account),
     microphone_status: () => 'prompt',
     microphone_request: () => ({ ok: true, status: 'prompt', pending: true }),
   }
@@ -143,6 +161,7 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     microphone_permission_result: new godot.FakeSignal(),
     app_activation_changed: new godot.FakeSignal(),
     login_item_status_changed: new godot.FakeSignal(),
+    keychain_result: new godot.FakeSignal(),
   }
   for (const method of new Set([...Object.keys(defaults), ...Object.keys(impl)])) {
     object[method] = (...args) => {
@@ -156,6 +175,7 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
   return {
     calls,
     keychain,
+    keychainControl,
     called: (method) => calls.filter(([name]) => name === method),
     emit(signal, ...args) {
       object[signal].emit(...args)

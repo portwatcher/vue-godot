@@ -333,7 +333,7 @@ app (`sample <pid> 3`) and read the main thread's stack. The exported desktop
 demo ran at 1 fps, also headless, because it read the launch-at-login status
 every 200 ms and each `SMAppService` status request took 100–300 ms (the
 system daemon checks the app's code); JavaScript jobs then also hit the runtime's
-1000 ms execution limit (`InternalError: interrupted`). The add-on now caches
+execution limit (`InternalError: interrupted`, see below). The add-on now caches
 that status and refreshes it on a background queue (30 fps, 0.3–0.7 ms per
 status read), so `getLaunchAtLoginStatus()` is cheap; apply the same rule to
 your own native calls.
@@ -342,6 +342,22 @@ App Nap can also throttle exported apps that are not in front.
 `createPowerPolicy()` from `@vue-godot/desktop` opts out while a window is
 visible. Godot also draws nothing to windows that are completely covered, so
 the frame rate drops while no window of the app is visible.
+
+### `JavaScript Promise job drain failed: InternalError: interrupted`
+
+godot-js-runtime stops JavaScript that runs longer than
+`godot_js_runtime/runtime/execution_timeout_milliseconds` (5000 ms by default
+in a project). The time counts from the start of one run (a callback, or all
+Promise jobs of one frame together) and includes the time spent inside native
+calls. A synchronous native call that waits, for a system prompt, a daemon or
+the network, ends the run with this error, and an `await` that was running in
+it does not continue: a sign-in restore, for example, never finishes.
+
+Make such calls asynchronous: the native side works on another thread and
+answers with a signal. `@vue-godot/desktop` does this for the Keychain (a
+Keychain "allow access" prompt can stay open for as long as the user leaves
+it) and for the launch-at-login status. Raising the setting only moves the
+limit.
 
 ## Reproducible Bug Reports
 

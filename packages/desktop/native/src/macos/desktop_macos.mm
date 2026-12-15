@@ -14,7 +14,9 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <map>
+#include <mutex>
 
 #include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -58,6 +60,9 @@ const NSWindowCollectionBehavior kAllSpacesBehavior =
 		NSWindowCollectionBehaviorIgnoresCycle;
 
 Object *g_singleton = nullptr;
+// Guards g_singleton for emits from background queues (Keychain results);
+// the main thread sets and clears it under this lock.
+std::mutex g_singleton_mutex;
 vgd::LaunchSettings g_settings;
 bool g_active = false; // false in the editor process and before core_init
 
@@ -121,6 +126,16 @@ void emit_deferred(const StringName &signal, const Variant &arg) {
 void emit_deferred2(const StringName &signal, const Variant &arg1, const Variant &arg2) {
 	if (g_singleton != nullptr) {
 		g_singleton->call_deferred("emit_signal", signal, arg1, arg2);
+	}
+}
+
+// From any thread: call_deferred queues the emit on Godot's main message
+// queue (thread-safe), which the main loop flushes every iteration, with or
+// without a display server.
+void emit_deferred2_from_any_thread(const char *signal, const Variant &arg1, const Variant &arg2) {
+	std::lock_guard<std::mutex> lock(g_singleton_mutex);
+	if (g_singleton != nullptr) {
+		g_singleton->call_deferred("emit_signal", StringName(signal), arg1, arg2);
 	}
 }
 
@@ -382,7 +397,10 @@ void core_init(const LaunchSettings &settings) {
 }
 
 void scene_init(Object *singleton) {
-	g_singleton = singleton;
+	{
+		std::lock_guard<std::mutex> lock(g_singleton_mutex);
+		g_singleton = singleton;
+	}
 	login_status_refresh_async(); // warm the cache before the app asks
 }
 
@@ -406,7 +424,8 @@ void shutdown() {
 		[[[NSWorkspace sharedWorkspace] notificationCenter] removeObserver:token];
 	}
 	g_observers = nil;
-	g_singleton = nullptr;
+	std::lock_guard<std::mutex> lock(g_singleton_mutex);
+	g_singleton = nullptr; // Keychain requests still running emit nothing
 }
 
 String platform_name() { return "macos"; }
@@ -833,25 +852,56 @@ int64_t hotkey_count() {
 	return (int64_t)g_hotkeys.size();
 }
 
-static NSMutableDictionary *keychain_query(const String &service, const String &account) {
+namespace {
+
+// Keychain requests run one at a time, in the order they are made, on their
+// own serial queue. A SecItem call can wait for the user for as long as macOS
+// shows its "allow access" prompt (each new ad hoc signature asks once per
+// item); that wait must hold neither the main thread nor the JavaScript job
+// that asked. The result arrives as keychain_result(request_id, result).
+dispatch_queue_t keychain_queue() {
+	static dispatch_queue_t queue = nullptr;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		queue = dispatch_queue_create("org.vuegodot.desktop.keychain", DISPATCH_QUEUE_SERIAL);
+	});
+	return queue;
+}
+
+std::atomic<int64_t> g_keychain_next_request{ 1 };
+
+// Tests only: VUEGODOT_DESKTOP_TEST_KEYCHAIN_DELAY_MS holds every request on
+// the Keychain queue for that long, standing in for an open prompt.
+int64_t keychain_test_delay_ms() {
+	static int64_t delay = -1;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		const char *text = getenv("VUEGODOT_DESKTOP_TEST_KEYCHAIN_DELAY_MS");
+		long long value = text != nullptr ? atoll(text) : 0;
+		delay = value > 0 ? (int64_t)value : 0;
+	});
+	return delay;
+}
+
+NSMutableDictionary *keychain_query(NSString *service, NSString *account) {
 	NSMutableDictionary *query = [NSMutableDictionary dictionary];
 	query[(__bridge id)kSecClass] = (__bridge id)kSecClassGenericPassword;
-	query[(__bridge id)kSecAttrService] = to_ns(service);
-	query[(__bridge id)kSecAttrAccount] = to_ns(account);
+	query[(__bridge id)kSecAttrService] = service;
+	query[(__bridge id)kSecAttrAccount] = account;
 	return query;
 }
 
-static Dictionary keychain_failure(OSStatus status) {
+// The OSStatus goes back as `code`; the TypeScript layer maps it to a reason
+// (denied, cancelled, interaction-not-allowed, failed).
+Dictionary keychain_failure(OSStatus status) {
 	NSString *message = CFBridgingRelease(SecCopyErrorMessageString(status, nullptr));
 	Dictionary result = failure(message != nil ? to_godot(message) : String("keychain error"));
 	result["code"] = (int64_t)status;
 	return result;
 }
 
-Dictionary keychain_get(const String &service, const String &account) {
-	if (!g_active) {
-		return failure("unsupported");
-	}
+// On keychain_queue only.
+Dictionary keychain_read(NSString *service, NSString *account) {
 	NSMutableDictionary *query = keychain_query(service, account);
 	query[(__bridge id)kSecReturnData] = @YES;
 	query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
@@ -873,11 +923,8 @@ Dictionary keychain_get(const String &service, const String &account) {
 	return result;
 }
 
-Dictionary keychain_set(const String &service, const String &account, const String &value) {
-	if (!g_active) {
-		return failure("unsupported");
-	}
-	NSData *bytes = [to_ns(value) dataUsingEncoding:NSUTF8StringEncoding];
+// On keychain_queue only.
+Dictionary keychain_write(NSString *service, NSString *account, NSData *bytes) {
 	NSMutableDictionary *query = keychain_query(service, account);
 	OSStatus status = SecItemUpdate((__bridge CFDictionaryRef)query,
 			(__bridge CFDictionaryRef) @{ (__bridge id)kSecValueData : bytes });
@@ -888,10 +935,8 @@ Dictionary keychain_set(const String &service, const String &account, const Stri
 	return status == errSecSuccess ? success() : keychain_failure(status);
 }
 
-Dictionary keychain_delete(const String &service, const String &account) {
-	if (!g_active) {
-		return failure("unsupported");
-	}
+// On keychain_queue only.
+Dictionary keychain_remove(NSString *service, NSString *account) {
 	OSStatus status = SecItemDelete((__bridge CFDictionaryRef)keychain_query(service, account));
 	if (status == errSecItemNotFound || status == errSecSuccess) {
 		Dictionary result = success();
@@ -899,6 +944,54 @@ Dictionary keychain_delete(const String &service, const String &account) {
 		return result;
 	}
 	return keychain_failure(status);
+}
+
+// Main thread: returns the request id at once (0 when Keychain access is not
+// available in this process); `work` runs on keychain_queue.
+int64_t keychain_submit(const char *operation, Dictionary (^work)(void)) {
+	if (!g_active) {
+		return 0;
+	}
+	const int64_t request = g_keychain_next_request.fetch_add(1);
+	dispatch_async(keychain_queue(), ^{
+		@autoreleasepool {
+			const int64_t delay = keychain_test_delay_ms();
+			if (delay > 0) {
+				usleep((useconds_t)(delay * 1000));
+			}
+			Dictionary result = work();
+			result["operation"] = String(operation);
+			emit_deferred2_from_any_thread("keychain_result", request, result);
+		}
+	});
+	return request;
+}
+
+} // namespace
+
+int64_t keychain_get_async(const String &service, const String &account) {
+	NSString *service_ns = to_ns(service);
+	NSString *account_ns = to_ns(account);
+	return keychain_submit("read", ^Dictionary {
+		return keychain_read(service_ns, account_ns);
+	});
+}
+
+int64_t keychain_set_async(const String &service, const String &account, const String &value) {
+	NSString *service_ns = to_ns(service);
+	NSString *account_ns = to_ns(account);
+	NSData *bytes = [to_ns(value) dataUsingEncoding:NSUTF8StringEncoding];
+	return keychain_submit("write", ^Dictionary {
+		return keychain_write(service_ns, account_ns, bytes);
+	});
+}
+
+int64_t keychain_delete_async(const String &service, const String &account) {
+	NSString *service_ns = to_ns(service);
+	NSString *account_ns = to_ns(account);
+	return keychain_submit("delete", ^Dictionary {
+		return keychain_remove(service_ns, account_ns);
+	});
 }
 
 static String microphone_state(AVAuthorizationStatus status) {

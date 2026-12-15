@@ -62,9 +62,12 @@ godot::Dictionary hotkey_register(const godot::String &key, int64_t modifiers);
 bool hotkey_unregister(int64_t id);
 int64_t hotkey_count();
 
-godot::Dictionary keychain_get(const godot::String &service, const godot::String &account);
-godot::Dictionary keychain_set(const godot::String &service, const godot::String &account, const godot::String &value);
-godot::Dictionary keychain_delete(const godot::String &service, const godot::String &account);
+// Keychain (generic passwords): each call returns a request id at once (0 when
+// unavailable) and runs off the main thread; the singleton emits
+// keychain_result(request_id, result) on the main thread when it is done.
+int64_t keychain_get_async(const godot::String &service, const godot::String &account);
+int64_t keychain_set_async(const godot::String &service, const godot::String &account, const godot::String &value);
+int64_t keychain_delete_async(const godot::String &service, const godot::String &account);
 
 // "granted" | "denied" | "prompt" | "unknown"
 godot::String microphone_status();
