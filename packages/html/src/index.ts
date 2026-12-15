@@ -129,7 +129,17 @@ export {
   fetchRemoteTexture,
   loadTexture,
   loadTextureFromBinary,
+  type RemoteTextureOptions,
 } from './utils/textureLoader.js'
+export type { HtmlImageErrorEvent } from './components/Img.js'
+export {
+  clearRemoteTextureCache,
+  configureRemoteTextureCache,
+  DEFAULT_REMOTE_TEXTURE_CACHE_LIMITS,
+  getRemoteTextureCacheStats,
+  type RemoteTextureCacheOptions,
+  type RemoteTextureCacheStats,
+} from './utils/remoteTextureCache.js'
 export {
   resolveVirtualListRange,
   type VirtualListRange,

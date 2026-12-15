@@ -96,3 +96,13 @@ export function applyTextureRectObjectFitProps(
     nodeProps['stretch_mode'] = StretchMode.STRETCH_KEEP_ASPECT_CENTERED
   }
 }
+
+/**
+ * Props for a cover whose crop is not centred: the texture is already the
+ * visible region (an `AtlasTexture` with the box's aspect), so it is scaled to
+ * fill the rect.
+ */
+export function applyPositionedCoverProps(nodeProps: GodotPropBag): void {
+  nodeProps['expand_mode'] = ExpandMode.EXPAND_IGNORE_SIZE
+  nodeProps['stretch_mode'] = StretchMode.STRETCH_SCALE
+}

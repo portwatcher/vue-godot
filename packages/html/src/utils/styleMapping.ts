@@ -3,6 +3,7 @@ import {
   splitCssDeclarations,
   splitCssWhitespaceOutsideParens,
 } from './cssParsing.js'
+import { parseObjectPosition } from './objectPosition.js'
 
 /**
  * Maps a CSS flexbox-subset style object to the Godot container type
@@ -77,6 +78,8 @@ export interface HtmlStyle {
   maxWidth?: number
   maxHeight?: number
   objectFit?: 'fill' | 'contain' | 'cover' | 'none' | 'scale-down'
+  /** CSS `object-position` for `objectFit: 'cover'`: keywords or percentages (`center top`, `50% 0%`). */
+  objectPosition?: string
   backgroundColor?: string
   backgroundImage?: string
   borderColor?: string
@@ -172,6 +175,7 @@ export const supportedHtmlStyleKeys = [
   'minHeight',
   'minWidth',
   'objectFit',
+  'objectPosition',
   'opacity',
   'overflow',
   'overflowWrap',
@@ -524,6 +528,11 @@ function setParsedStyleProperty(
         normalizedValue === 'scale-down'
       ) {
         style.objectFit = normalizedValue
+      }
+      return
+    case 'objectPosition':
+      if (parseObjectPosition(value)) {
+        style.objectPosition = normalizedValue.replace(/\s+/g, ' ')
       }
       return
     case 'background':
