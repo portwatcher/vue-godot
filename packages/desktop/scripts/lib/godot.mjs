@@ -4,13 +4,16 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assertOfficialGodotExecutable } from '../../../godot-js-runtime/scripts/godot-command.mjs'
+import { resolveGodotCommand } from '../../../../scripts/smoke-utils.mjs'
 
 export const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
 export const repoRoot = path.resolve(packageRoot, '../..')
 export const addonSource = path.join(packageRoot, 'addon/vuegodot_desktop')
 
-export function findGodotExecutable(env = process.env) {
-  if (env.GODOT_BIN) return env.GODOT_BIN
+/** GODOT_BIN or godot on PATH (shared resolver), else the editor that `npm run setup:godot` cached. */
+export function findGodotExecutable() {
+  const resolved = resolveGodotCommand()
+  if (resolved) return resolved
   const cache = path.join(repoRoot, '.cache/godot-official')
   if (!fs.existsSync(cache)) return null
   const versions = fs.readdirSync(cache).sort().reverse()
