@@ -1,6 +1,6 @@
 // Typed access to the vuegodot_desktop GDExtension singleton.
 //
-// GodotJS 0.0.2+ exports the singleton of every loaded GDExtension from the
+// godot-js-runtime (0.1.0+) exports the singleton of every loaded GDExtension from the
 // `godot` module and reflects its methods and signals as direct members. The
 // package declares the members it uses here, because the pinned typings it
 // builds against do not know project extensions. This file is the only place
@@ -117,11 +117,11 @@ function singleton(): VueGodotDesktopSingleton | null {
     const value: unknown = (godot as unknown as Record<string, unknown>)[NATIVE_DESKTOP_SINGLETON]
     if (isDesktopSingleton(value)) cached = value
     else if (godot.Engine.has_singleton(NATIVE_DESKTOP_SINGLETON) && !warnedOldRuntime) {
-      // Loaded, but this GodotJS does not export extension singletons.
+      // Loaded, but this runtime (GodotJS 0.0.1) does not export extension singletons.
       warnedOldRuntime = true
       console.warn(
-        `[vue-godot/desktop] ${NATIVE_DESKTOP_SINGLETON} is loaded, but this GodotJS does not export it ` +
-          'from the godot module; @vue-godot/desktop needs GodotJS 0.0.2 or newer.',
+        `[vue-godot/desktop] ${NATIVE_DESKTOP_SINGLETON} is loaded, but this JavaScript runtime does not export it ` +
+          'from the godot module; @vue-godot/desktop needs godot-js-runtime 0.1.0 or newer.',
       )
     }
   } catch {

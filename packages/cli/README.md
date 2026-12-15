@@ -169,7 +169,7 @@ This command:
    `display/window/subwindows/embed_subwindows=false` and the default
    `[vue_godot_desktop]` options into `project.godot` (existing
    `vue_godot_desktop` values are kept). The native add-on
-   `addons/vuegodot_desktop/` is copied by hand, like GodotJS.
+   `addons/vuegodot_desktop/` is copied by hand, like the godot-js-runtime add-on.
 
 The copied `vue/` template and `node_modules/`, `gen/`, and `typings/` ignore
 markers keep Godot's asset scan focused on generated `dist/` output rather

@@ -3,6 +3,7 @@
 /android/
 
 # Add-ons copied by `npm run prepare:addons`
+addons/godot_js_runtime/
 addons/godotjs/
 addons/vuegodot_desktop/
 override.cfg

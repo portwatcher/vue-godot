@@ -305,7 +305,7 @@ The browser package does not fake these APIs without a real backend.
 
 On Godot 4.8 an editor run (`--headless --import`, or opening the project)
 can crash with signal 11 when it quits after the first import that discovers
-a GDExtension (GodotJS, `vuegodot_desktop`, other add-ons); macOS then shows a
+a GDExtension (godot-js-runtime, `vuegodot_desktop`, other add-ons); macOS then shows a
 crash report. The second import is clean. To avoid it, list the extensions in
 `.godot/extension_list.cfg` before the first import, one `res://…gdextension`
 path per line (`apps/desktop-companion-demo/scripts/prepare-addons.mjs` does).
@@ -332,7 +332,7 @@ First look for a slow synchronous call on the main thread: sample the running
 app (`sample <pid> 3`) and read the main thread's stack. The exported desktop
 demo ran at 1 fps, also headless, because it read the launch-at-login status
 every 200 ms and each `SMAppService` status request took 100–300 ms (the
-system daemon checks the app's code); JavaScript jobs then also hit GodotJS's
+system daemon checks the app's code); JavaScript jobs then also hit the runtime's
 1000 ms execution limit (`InternalError: interrupted`). The add-on now caches
 that status and refreshes it on a background queue (30 fps, 0.3–0.7 ms per
 status read), so `getLaunchAtLoginStatus()` is cheap; apply the same rule to

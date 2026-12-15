@@ -1,4 +1,4 @@
-// Headless stock-Godot smoke of the demo: GodotJS + vuegodot_desktop load,
+// Headless stock-Godot smoke of the demo: godot-js-runtime + vuegodot_desktop load,
 // the Vue app mounts, crypto vectors pass on Godot's HashingContext, the
 // loopback receiver answers real TCP requests, the Keychain round trip works
 // (macOS), and window features report typed unsupported states headless.

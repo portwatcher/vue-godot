@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # Build script of the vuegodot_desktop GDExtension.
 # Use `npm run build:native --workspace=packages/desktop`: it fetches the
-# pinned godot-cpp (same commit as GodotJS) and runs this file.
+# pinned godot-cpp (same commit as godot-js-runtime) and runs this file.
 
 import json
 import os

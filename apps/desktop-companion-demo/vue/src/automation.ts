@@ -116,7 +116,7 @@ async function runSmoke(): Promise<void> {
     expect('tray-typed-error', trayError === 'unsupported-platform', trayError)
   }
   expect('pet-window', handles.pet !== null, handles.pet ? handles.pet.getFrame() : null)
-  // GodotJS 0.0.2+ accepts a StandardMaterial3D for material_override (typed BaseMaterial3D | ShaderMaterial).
+  // godot-js-runtime accepts a StandardMaterial3D for material_override (typed BaseMaterial3D | ShaderMaterial).
   const meshes = handles.character?.meshes ?? []
   const withMaterial = meshes.filter((mesh) => mesh.material_override instanceof StandardMaterial3D).length
   expect('material-override', meshes.length > 0 && withMaterial === meshes.length, { meshes: meshes.length, withMaterial })

@@ -2,8 +2,8 @@
 //
 //   node scripts/build-native.mjs [--target template_debug|template_release|all] [--platform macos] [--arch universal]
 //
-// godot-cpp comes from the GodotJS dependency lock (same pinned commit and
-// SHA-256), downloaded and verified with the GodotJS bootstrap helpers.
+// godot-cpp comes from the godot-js-runtime dependency lock (same pinned commit
+// and SHA-256), downloaded and verified with the runtime's bootstrap helpers.
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -58,7 +58,7 @@ async function ensureGodotCpp() {
   const godotCpp = byName['godot-cpp']
   const scons = byName.SCons
   if (!godotCpp || !scons) {
-    throw new Error('The GodotJS dependency lock has no godot-cpp or SCons entry')
+    throw new Error('The godot-js-runtime dependency lock has no godot-cpp or SCons entry')
   }
   const sconsWheel = await downloadArchive(scons, plan.cacheDir)
   const destination = path.join(thirdPartyDir, 'godot-cpp')

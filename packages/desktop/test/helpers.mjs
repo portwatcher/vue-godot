@@ -137,7 +137,7 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     microphone_status: () => 'prompt',
     microphone_request: () => ({ ok: true, status: 'prompt', pending: true }),
   }
-  // Direct members, as GodotJS reflects them: methods plus Signal objects.
+  // Direct members, as godot-js-runtime reflects them: methods plus Signal objects.
   const object = {
     global_hotkey: new godot.FakeSignal(),
     microphone_permission_result: new godot.FakeSignal(),

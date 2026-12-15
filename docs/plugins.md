@@ -8,7 +8,7 @@ backend is present.
 
 For desktop apps Vue Godot ships one first-party native add-on,
 `vuegodot_desktop` (a small GDExtension, built from
-`packages/desktop/native` with the same godot-cpp commit as GodotJS). It is
+`packages/desktop/native` with the same godot-cpp commit as godot-js-runtime). It is
 optional: copy `addons/vuegodot_desktop/` into the project to enable the
 macOS desktop features of [`@vue-godot/desktop`](../packages/desktop/README.md)
 (all Spaces, accessory mode, non-activating windows, keyboard focus hand-back,

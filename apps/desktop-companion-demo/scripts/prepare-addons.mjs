@@ -1,18 +1,30 @@
-// Put the GodotJS runtime and the vuegodot_desktop add-on into this project.
-//   node scripts/prepare-addons.mjs [--godotjs-zip <release zip>]
-// GodotJS comes from the in-tree native build when it exists, else from a
-// verified release ZIP (default: .cache/godotjs-release/godot-4.8, filled by
-// `gh release download godotjs-v0.0.2-godot-4.8` and checked against its SHA256SUMS).
+// Put godot-js-runtime and the vuegodot_desktop add-on into this project.
+//   node scripts/prepare-addons.mjs [--runtime-zip <release zip>]
+// The runtime comes from the in-tree native build when it has a macOS
+// framework, else from a verified release ZIP. Default ZIP:
+// .cache/godot-js-runtime-release/godot-4.8/godot-js-runtime-v<RUNTIME_RELEASE>.zip, filled by
+//   gh release download godot-js-runtime-v<RUNTIME_RELEASE>-godot-4.8 \
+//     -p 'godot-js-runtime-v<RUNTIME_RELEASE>.zip' -p SHA256SUMS
+// and checked against its SHA256SUMS.
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { universalReleaseArchiveName } from '../../../packages/godot-js-runtime/scripts/platform-matrix.mjs'
+import { installBuiltRuntime } from '../../../scripts/smoke-utils.mjs'
 import { extractZip } from '../../../scripts/utils/zip.mjs'
 import { installAddon } from '../../../packages/desktop/scripts/lib/godot.mjs'
 
+/** The godot-js-runtime release the demo uses without an in-tree build. */
+const RUNTIME_RELEASE = '0.1.0'
+
 const projectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const repoRoot = path.resolve(projectDir, '../..')
-const inTreeGodotJs = path.join(repoRoot, 'packages/godot-js-runtime/addon/godotjs')
+const runtimeAddonDir = path.join(projectDir, 'addons/godot_js_runtime')
+const inTreeRuntimeBin = path.join(repoRoot, 'packages/godot-js-runtime/addon/godot_js_runtime/bin')
+// The runtime's name before the rename (GodotJS 0.0.x). Godot loads every
+// add-on, and godot-js-runtime does not start while this one is installed.
+const legacyRuntimeAddonDir = path.join(projectDir, 'addons/godotjs')
 
 function sha256(file) {
   return createHash('sha256').update(fs.readFileSync(file)).digest('hex')
@@ -30,31 +42,41 @@ function verifiedZip(zipPath) {
   return zipPath
 }
 
-function installGodotJs(zipOption) {
-  const destination = path.join(projectDir, 'addons/godotjs')
-  const builtFrameworks = fs.existsSync(path.join(inTreeGodotJs, 'bin')) &&
-    fs.readdirSync(path.join(inTreeGodotJs, 'bin')).some((name) => name.includes('macos') && name.endsWith('.framework'))
+function installRuntime(zipOption) {
+  fs.rmSync(legacyRuntimeAddonDir, { recursive: true, force: true })
+  const builtFrameworks =
+    fs.existsSync(inTreeRuntimeBin) &&
+    fs.readdirSync(inTreeRuntimeBin).some((name) => name.includes('macos') && name.endsWith('.framework'))
   if (!zipOption && builtFrameworks) {
-    fs.rmSync(destination, { recursive: true, force: true })
-    fs.cpSync(inTreeGodotJs, destination, { recursive: true })
+    fs.rmSync(runtimeAddonDir, { recursive: true, force: true })
+    installBuiltRuntime(projectDir)
     return 'in-tree build'
   }
-  const zipPath = verifiedZip(path.resolve(zipOption ?? path.join(repoRoot, '.cache/godotjs-release/godot-4.8/godotjs-v0.0.2.zip')))
-  const marker = path.join(destination, '.release-sha256')
+  const defaultZip = path.join(repoRoot, '.cache/godot-js-runtime-release/godot-4.8', universalReleaseArchiveName(RUNTIME_RELEASE))
+  const zipPath = verifiedZip(path.resolve(zipOption ?? defaultZip))
+  const marker = path.join(runtimeAddonDir, '.release-sha256')
   const hash = sha256(zipPath)
   if (fs.existsSync(marker) && fs.readFileSync(marker, 'utf-8').trim() === hash) return `release ${path.basename(zipPath)} (cached)`
-  fs.rmSync(destination, { recursive: true, force: true })
-  extractZip(zipPath, projectDir, 'GodotJS release extraction')
+  fs.rmSync(runtimeAddonDir, { recursive: true, force: true })
+  extractZip(zipPath, projectDir, 'godot-js-runtime release extraction')
   fs.writeFileSync(marker, `${hash}\n`)
   return `release ${path.basename(zipPath)}`
 }
 
-const zipIndex = process.argv.indexOf('--godotjs-zip')
-const godotJsSource = installGodotJs(zipIndex > 0 ? process.argv[zipIndex + 1] : undefined)
-installAddon(projectDir)
+function descriptorOf(addonDir) {
+  const name = fs.readdirSync(addonDir).find((entry) => entry.endsWith('.gdextension'))
+  if (!name) throw new Error(`No .gdextension in ${addonDir}`)
+  return `res://${path.relative(projectDir, path.join(addonDir, name)).split(path.sep).join('/')}`
+}
+
+const zipIndex = process.argv.indexOf('--runtime-zip')
+const runtimeSource = installRuntime(zipIndex > 0 ? process.argv[zipIndex + 1] : undefined)
+const desktopAddonDir = installAddon(projectDir)
 fs.mkdirSync(path.join(projectDir, '.godot'), { recursive: true })
+// Both extensions listed before the first import: Godot 4.8 crashes when it
+// discovers a new GDExtension during an import.
 fs.writeFileSync(
   path.join(projectDir, '.godot/extension_list.cfg'),
-  'res://addons/godotjs/godotjs.gdextension\nres://addons/vuegodot_desktop/vuegodot_desktop.gdextension\n',
+  `${descriptorOf(runtimeAddonDir)}\n${descriptorOf(desktopAddonDir)}\n`,
 )
-console.log(`[prepare-addons] GodotJS from ${godotJsSource}; vuegodot_desktop from packages/desktop`)
+console.log(`[prepare-addons] godot-js-runtime from ${runtimeSource}; vuegodot_desktop from packages/desktop`)

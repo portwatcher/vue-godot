@@ -82,9 +82,9 @@ makes Godot load the library a second time; keep `node_modules/.gdignore`
 anyway (written by `vue-godot integrate`, checked by `vue-godot doctor`).
 
 The package reaches the add-on through the `VueGodotDesktop` singleton that
-GodotJS 0.0.2 and newer export from `godot`. With GodotJS 0.0.1 the add-on
-loads but counts as missing (`missing-plugin`), and one console warning names
-the required version.
+godot-js-runtime 0.1.0 and newer export from `godot`. With GodotJS 0.0.1 (the
+runtime's earlier name) the add-on loads but counts as missing
+(`missing-plugin`), and one console warning names the required version.
 
 ### Project Settings
 
@@ -143,7 +143,7 @@ still hands the focus back afterwards. Mac App Store builds must turn it off.
 
 ```bash
 npm run smoke:native --workspace=packages/desktop        # add-on in stock Godot, headless
-npm run smoke --workspace=desktop-companion-demo          # GodotJS + add-on + Vue app, headless
+npm run smoke --workspace=desktop-companion-demo          # godot-js-runtime + add-on + Vue app, headless
 npm run proof:macos --workspace=desktop-companion-demo    # real windows; moves the mouse and types into the demo
 npm run export:macos --workspace=desktop-companion-demo   # export, arm64 thin, ad-hoc sign, start check
 ```

@@ -112,7 +112,7 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | `getMicrophonePermission()`, `requestMicrophonePermission()` | function | `AVCaptureDevice` status and request; also through `navigator.permissions` / `queryPermission({ name: 'microphone' })`. |
 | `createKeychainSecureStorageAdapter(service)` | function | The `SecureStorageAdapter` that `installDesktop()` registers. |
 | `getDeviceName()` / `getDeviceNameInfo()` | function | Human-readable name of this computer (for example to label a sign-in session): macOS computer name (add-on), Windows `COMPUTERNAME`, Linux `/etc/hostname` or `HOSTNAME`; otherwise `DeviceCapabilityError` (`missing-plugin` / `unsupported-platform`). `getDesktopFeatureStatus('device-name')` reports it. |
-| `nativeDesktop` | object | Typed access to the add-on (used by everything above). It calls the direct members of the `VueGodotDesktop` singleton that GodotJS 0.0.2+ exports from `godot`; with an older GodotJS the add-on counts as missing and one warning names the required version. |
+| `nativeDesktop` | object | Typed access to the add-on (used by everything above). It calls the direct members of the `VueGodotDesktop` singleton that godot-js-runtime 0.1.0+ exports from `godot`; with GodotJS 0.0.1 (the runtime's earlier name) the add-on counts as missing and one warning names the required version. |
 | `DESKTOP_COMPONENT_TAGS` (`@vue-godot/desktop/tags`) | constant | Lower-case component tags for Vite configs, loadable in Node. |
 
 ## Windows in points
@@ -295,10 +295,10 @@ Launch Services, as a Dock click does).
 
 ## Requirements
 
-- Godot 4.4+ (tested with official 4.8-stable), GodotJS 0.0.2+ (it exports
-  GDExtension singletons from `godot`), `@vue/runtime-core` 3.3+.
+- Godot 4.4+ (tested with official 4.8-stable), godot-js-runtime 0.1.0+ (it
+  exports GDExtension singletons from `godot`), `@vue/runtime-core` 3.3+.
 - macOS 12+ for the add-on (launch at login: 13+). The add-on is built from
-  `native/` with the same godot-cpp commit as GodotJS.
+  `native/` with the same godot-cpp commit as godot-js-runtime.
 
 ## Tests
 
@@ -306,7 +306,7 @@ Launch Services, as a Dock click does).
 npm test --workspace=packages/desktop          # unit tests with a fake engine
 npm run build:native --workspace=packages/desktop
 npm run smoke:native --workspace=packages/desktop   # stock Godot, headless
-npm run smoke --workspace=desktop-companion-demo     # GodotJS + add-on + Vue app, headless
+npm run smoke --workspace=desktop-companion-demo     # godot-js-runtime + add-on + Vue app, headless
 npm run proof:macos --workspace=desktop-companion-demo   # real windows (moves the mouse)
 npm run export:macos --workspace=desktop-companion-demo  # exported, thinned, signed app
 ```

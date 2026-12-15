@@ -13,7 +13,7 @@ import { createHash, randomBytes } from 'node:crypto'
 const state = (globalThis.__godot ??= {})
 let nextInstanceId = 1
 
-// GodotJS 0.0.2+ exports GDExtension singletons from the godot module.
+// godot-js-runtime 0.1.0+ exports GDExtension singletons from the godot module.
 export let VueGodotDesktop = undefined
 export function setExtensionSingleton(name, value) {
   if (name !== 'VueGodotDesktop') throw new Error('fake godot module: unknown extension ' + name)
