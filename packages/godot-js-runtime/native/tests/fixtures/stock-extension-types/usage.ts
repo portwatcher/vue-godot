@@ -4,9 +4,14 @@ import {
   FixtureActor,
   FixtureActorChild,
   FixtureData,
+  FixtureMaterial,
   FixtureService,
   FixtureTool,
+  GradientTexture1D,
+  Material,
+  MeshInstance3D,
   Node,
+  StandardMaterial3D,
   type Integer,
 } from 'godot'
 
@@ -26,6 +31,12 @@ const childOnly: string = new FixtureActorChild().child_only()
 const toolName: string = new FixtureTool().tool_name()
 const notified: Integer = FixtureService.notify('text')
 const channel: FixtureService.Channel = FixtureService.Channel.CHANNEL_SIDE
+const material: Material = new FixtureMaterial()
+const materialTag: string = new FixtureMaterial().material_tag()
+actor.skin = new StandardMaterial3D()
+actor.set_skin(new FixtureMaterial())
+actor.layers = [new GradientTexture1D()]
+new MeshInstance3D().set_surface_override_material(0, new FixtureMaterial())
 // @ts-expect-error read-only property
 actor.ping_count = 1
 // @ts-expect-error argument type
@@ -46,4 +57,6 @@ export {
   toolName,
   notified,
   channel,
+  material,
+  materialTag,
 }

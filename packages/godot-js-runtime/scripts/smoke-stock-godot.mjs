@@ -200,6 +200,7 @@ function verifyExtensionTypeGeneration(executable) {
       'FixtureActor',
       'FixtureActorChild',
       'FixtureData',
+      'FixtureMaterial',
       'FixtureService',
       'FixtureTool',
     ]) {
@@ -358,6 +359,7 @@ const extensionMarkers = [
   'EXTENSION_CLASSES PASS',
   'EXTENSION_SINGLETON PASS',
   'ENGINE_NEWER_API PASS',
+  'EXTENSION_OBJECT_TYPES PASS',
   'VUE_RAW_MARKER PASS',
   'EXTENSION_SCRIPT_EXTENDS PASS',
   'EXTENSION_RELOAD PASS',

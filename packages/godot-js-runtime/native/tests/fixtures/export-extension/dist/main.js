@@ -4,10 +4,13 @@ import {
   Engine,
   FixtureActor,
   FixtureActorChild,
+  FixtureMaterial,
   FixtureService,
   FixtureTool,
+  MeshInstance3D,
   Node,
   OS,
+  StandardMaterial3D,
   print,
 } from 'godot'
 import { runtimeVersion } from 'godot-js'
@@ -35,6 +38,17 @@ export default class ExtensionsExportProbe extends Node {
     })
     actor.ping('signal')
     check(pinged === 'signal', 'signal')
+    // Object-typed properties accept subclasses, also of other GDExtensions.
+    const material = new FixtureMaterial()
+    actor.skin = new StandardMaterial3D()
+    actor.skin = material
+    check(actor.skin instanceof FixtureMaterial, 'reflected object property')
+    actor.set_skin(material)
+    check(actor.get_skin() instanceof FixtureMaterial, 'reflected object argument')
+    const mesh = new MeshInstance3D()
+    mesh.material_override = material
+    check(mesh.material_override instanceof FixtureMaterial, 'engine object property')
+    mesh.free()
     actor.free()
     check(new FixtureTool().twice(4) === 8, 'second GDExtension')
     check(FixtureService.notify('abc') === 3, 'GDExtension singleton')

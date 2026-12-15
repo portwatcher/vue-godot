@@ -286,6 +286,9 @@ struct GodotBinding::Impl {
 	std::deque<DynamicProperty> dynamic_properties;
 	std::deque<DynamicSignal> dynamic_signals;
 	std::vector<std::string> export_names;
+	// Value types of generated properties whose dump type is an editor hint
+	// ("BaseMaterial3D,ShaderMaterial" -> "Material"), by that hint.
+	std::unordered_map<std::string, std::string> property_value_types;
 	JSValue function_prototype = JS_UNDEFINED;
 	GDExtensionMethodBindPtr object_get_class = nullptr;
 	GDExtensionMethodBindPtr object_is_class_method = nullptr;
@@ -1206,7 +1209,15 @@ struct GodotBinding::Impl {
 				result = payload->value;
 				return true;
 			}
-			const auto builtin = builtin_index_by_name.find(expected_type);
+			// Typed arrays and dictionaries take Godot Array and Dictionary
+			// values, like JavaScript arrays and objects: Godot checks the
+			// elements when it assigns them.
+			const auto builtin = builtin_index_by_name.find(
+					starts_with(expected_type, "typedarray::")
+							? std::string("Array")
+							: starts_with(expected_type, "typeddictionary::")
+							? std::string("Dictionary")
+							: expected_type);
 			if (builtin != builtin_index_by_name.end()) {
 				const godot::Variant::Type expected_variant_type =
 						static_cast<godot::Variant::Type>(
@@ -2337,6 +2348,17 @@ struct GodotBinding::Impl {
 		return from_variant(result);
 	}
 
+	std::string generated_property_value_type(const char *type) {
+		if (!is_property_type_hint(type)) {
+			return type;
+		}
+		auto found = property_value_types.find(type);
+		if (found == property_value_types.end()) {
+			found = property_value_types.emplace(type, property_value_type(type)).first;
+		}
+		return found->second;
+	}
+
 	JSValue set_object_property(
 			JSContext *call_context,
 			JSValueConst this_value,
@@ -2450,7 +2472,7 @@ struct GodotBinding::Impl {
 				generated::CLASSES[property.owner_index].name,
 				property.name,
 				godot::StringName(property.name),
-				property.type);
+				binding->generated_property_value_type(property.type));
 	}
 
 	static JSValue js_dynamic_method(

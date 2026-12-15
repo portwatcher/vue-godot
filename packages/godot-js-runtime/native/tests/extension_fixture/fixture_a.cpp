@@ -4,14 +4,17 @@
 
 #include <gdextension_interface.h>
 
+#include <godot_cpp/classes/material.hpp>
 #include <godot_cpp/classes/node.hpp>
 #include <godot_cpp/classes/ref.hpp>
 #include <godot_cpp/classes/ref_counted.hpp>
+#include <godot_cpp/classes/texture2d.hpp>
 #include <godot_cpp/core/binder_common.hpp>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/core/defs.hpp>
 #include <godot_cpp/godot.hpp>
 #include <godot_cpp/variant/string.hpp>
+#include <godot_cpp/variant/typed_array.hpp>
 #include <godot_cpp/variant/variant.hpp>
 
 namespace godotjs_fixture {
@@ -74,6 +77,8 @@ private:
 	Mood mood = MOOD_CALM;
 	int64_t ping_count = 0;
 	Ref<FixtureData> data;
+	Ref<Material> skin;
+	TypedArray<Texture2D> layers;
 
 protected:
 	static void _bind_methods() {
@@ -88,6 +93,10 @@ protected:
 		ClassDB::bind_method(D_METHOD("get_ping_count"), &FixtureActor::get_ping_count);
 		ClassDB::bind_method(D_METHOD("set_data", "data"), &FixtureActor::set_data);
 		ClassDB::bind_method(D_METHOD("get_data"), &FixtureActor::get_data);
+		ClassDB::bind_method(D_METHOD("set_skin", "skin"), &FixtureActor::set_skin);
+		ClassDB::bind_method(D_METHOD("get_skin"), &FixtureActor::get_skin);
+		ClassDB::bind_method(D_METHOD("set_layers", "layers"), &FixtureActor::set_layers);
+		ClassDB::bind_method(D_METHOD("get_layers"), &FixtureActor::get_layers);
 		ClassDB::bind_method(D_METHOD("mirror"), &FixtureActor::mirror);
 		ClassDB::bind_method(D_METHOD("is_same_actor", "other"), &FixtureActor::is_same_actor);
 		ClassDB::bind_method(D_METHOD("describe_self"), &FixtureActor::describe_self);
@@ -117,6 +126,26 @@ protected:
 						"FixtureData"),
 				"set_data",
 				"get_data");
+		// Same shape as GeometryInstance3D.material_override: the hint lists
+		// classes for the inspector, the setter takes any Material.
+		ADD_PROPERTY(
+				PropertyInfo(
+						Variant::OBJECT,
+						"skin",
+						PROPERTY_HINT_RESOURCE_TYPE,
+						"BaseMaterial3D,ShaderMaterial"),
+				"set_skin",
+				"get_skin");
+		// Same element hint encoding as Font.fallbacks ("24/17:Texture2D").
+		ADD_PROPERTY(
+				PropertyInfo(
+						Variant::ARRAY,
+						"layers",
+						PROPERTY_HINT_ARRAY_TYPE,
+						String::num_int64(Variant::OBJECT) + "/" +
+								String::num_int64(PROPERTY_HINT_RESOURCE_TYPE) + ":Texture2D"),
+				"set_layers",
+				"get_layers");
 
 		ADD_SIGNAL(MethodInfo(
 				"pinged",
@@ -172,6 +201,22 @@ public:
 
 	Ref<FixtureData> get_data() const {
 		return data;
+	}
+
+	void set_skin(const Ref<Material> &new_skin) {
+		skin = new_skin;
+	}
+
+	Ref<Material> get_skin() const {
+		return skin;
+	}
+
+	void set_layers(const TypedArray<Texture2D> &new_layers) {
+		layers = new_layers;
+	}
+
+	TypedArray<Texture2D> get_layers() const {
+		return layers;
 	}
 
 	FixtureActor *mirror() {

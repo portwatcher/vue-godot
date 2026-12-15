@@ -1,17 +1,28 @@
 import * as GodotClasses from 'godot'
 import {
   Array as GodotArray,
+  BoxMesh,
+  CanvasItemMaterial,
   Callable,
   ClassDB,
+  CurveXYZTexture,
   Dictionary,
   Engine,
   FileAccess,
   FixtureActor,
   FixtureActorChild,
   FixtureData,
+  FixtureMaterial,
   FixtureService,
   FixtureTool,
+  GradientTexture1D,
+  MeshInstance3D,
   Node,
+  ParticleProcessMaterial,
+  PhysicsRayQueryParameters3D,
+  RID,
+  StandardMaterial3D,
+  SystemFont,
   Vector2,
   is_instance_valid,
 } from 'godot'
@@ -270,6 +281,126 @@ function verifyEngineApi() {
   }
 }
 
+// Object-typed properties check the type that Godot's setter takes. Godot's
+// API spells some of them as inspector hints ("BaseMaterial3D,ShaderMaterial"
+// for a Material setter, "typedarray::24/17:Font" for an Array[Font]).
+function verifyObjectTypes() {
+  const fixtureMaterial = new FixtureMaterial()
+  assertExtension(
+    fixtureMaterial.material_tag() === 'fixture-b-material',
+    'Material subclass of another extension',
+  )
+  const mesh = new MeshInstance3D()
+  const actor = new FixtureActor()
+  const stranger = new Node()
+  try {
+    // Generated property with a hint-list type.
+    mesh.material_override = new StandardMaterial3D()
+    assertExtension(
+      mesh.material_override instanceof StandardMaterial3D,
+      'engine subclass in a hint-list property',
+    )
+    mesh.material_override = fixtureMaterial
+    assertExtension(
+      mesh.material_override instanceof FixtureMaterial &&
+        mesh.material_override.material_tag() === 'fixture-b-material',
+      'extension subclass in an engine property',
+    )
+    mesh.material_override = new CanvasItemMaterial()
+    assertExtension(
+      mesh.material_override instanceof CanvasItemMaterial,
+      'setter type, not the inspector list',
+    )
+    mesh.material_override = null
+    assertExtension(mesh.material_override === null, 'null object property')
+    assertExtension(
+      throwsWith(
+        () => {
+          mesh.material_override = stranger
+        },
+        TypeError,
+        'GeometryInstance3D.material_override expected Material',
+      ),
+      'object of another class is refused',
+    )
+    // Generated method arguments.
+    mesh.set_material_override(fixtureMaterial)
+    mesh.mesh = new BoxMesh()
+    mesh.set_surface_override_material(0, fixtureMaterial)
+    assertExtension(
+      mesh.get_surface_override_material(0) instanceof FixtureMaterial,
+      'extension subclass as a generated method argument',
+    )
+    // Exclusions in a hint list only filter the inspector.
+    const process = new ParticleProcessMaterial()
+    process.orbit_velocity_curve = new CurveXYZTexture()
+    process.orbit_velocity_curve = new GradientTexture1D()
+    assertExtension(
+      process.orbit_velocity_curve instanceof GradientTexture1D,
+      'hint list with a common ancestor',
+    )
+
+    // Reflected property of fixture_a with the same hint-list shape.
+    actor.skin = new StandardMaterial3D()
+    assertExtension(
+      actor.skin instanceof StandardMaterial3D,
+      'engine subclass in a reflected property',
+    )
+    actor.skin = fixtureMaterial
+    assertExtension(
+      actor.skin instanceof FixtureMaterial,
+      'extension subclass in a reflected property',
+    )
+    actor.skin = null
+    assertExtension(actor.skin === null, 'null reflected object property')
+    assertExtension(
+      throwsWith(
+        () => {
+          actor.skin = stranger
+        },
+        TypeError,
+        'FixtureActor.skin expected Material',
+      ),
+      'reflected object property refuses another class',
+    )
+    // Reflected method argument (Ref<Material>).
+    actor.set_skin(fixtureMaterial)
+    assertExtension(
+      actor.get_skin() instanceof FixtureMaterial,
+      'extension subclass as a reflected method argument',
+    )
+
+    // Typed arrays take Godot arrays as well as JavaScript arrays.
+    const font = new SystemFont()
+    font.fallbacks = [new SystemFont()]
+    const otherFont = new SystemFont()
+    otherFont.fallbacks = font.fallbacks
+    assertExtension(otherFont.fallbacks.size() === 1, 'typed array hint')
+    const query = new PhysicsRayQueryParameters3D()
+    query.exclude = [new RID()]
+    const otherQuery = new PhysicsRayQueryParameters3D()
+    otherQuery.exclude = query.exclude
+    otherQuery.set_exclude(query.get_exclude())
+    assertExtension(otherQuery.exclude.size() === 1, 'typed array of RID')
+    actor.layers = [new GradientTexture1D()]
+    const otherActor = new FixtureActor()
+    try {
+      otherActor.layers = actor.layers
+      assertExtension(
+        otherActor.layers.size() === 1 &&
+          otherActor.layers[0] instanceof GradientTexture1D,
+        'reflected typed array hint',
+      )
+    } finally {
+      otherActor.free()
+    }
+  } finally {
+    stranger.free()
+    actor.free()
+    mesh.free()
+  }
+}
+
 function verifyVueRawMarker(node) {
   const values = [
     node,
@@ -335,6 +466,8 @@ export default class ExtensionProbe extends Node {
       console.log('[godotjs] EXTENSION_SINGLETON PASS')
       verifyEngineApi()
       console.log('[godotjs] ENGINE_NEWER_API PASS')
+      verifyObjectTypes()
+      console.log('[godotjs] EXTENSION_OBJECT_TYPES PASS')
       const pet = this.get_parent().get_node('Pet')
       verifyVueRawMarker(pet)
       console.log('[godotjs] VUE_RAW_MARKER PASS')

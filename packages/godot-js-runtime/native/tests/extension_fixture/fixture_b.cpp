@@ -1,10 +1,13 @@
 // Test GDExtension "godotjs_fixture_b": a second, independent GDExtension
 // in the same project, with an engine singleton registered the way desktop
-// integration extensions do (Engine.register_singleton).
+// integration extensions do (Engine.register_singleton), and a Material
+// subclass that JavaScript assigns to object-typed engine and fixture_a
+// properties.
 
 #include <gdextension_interface.h>
 
 #include <godot_cpp/classes/engine.hpp>
+#include <godot_cpp/classes/material.hpp>
 #include <godot_cpp/classes/object.hpp>
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/core/class_db.hpp>
@@ -33,6 +36,23 @@ public:
 
 	int64_t twice(int64_t value) const {
 		return value * 2;
+	}
+};
+
+// Derives from Material itself, like custom material extensions do: it is
+// neither a BaseMaterial3D nor a ShaderMaterial, the classes that the
+// inspector hint of GeometryInstance3D.material_override lists.
+class FixtureMaterial : public Material {
+	GDCLASS(FixtureMaterial, Material)
+
+protected:
+	static void _bind_methods() {
+		ClassDB::bind_method(D_METHOD("material_tag"), &FixtureMaterial::material_tag);
+	}
+
+public:
+	String material_tag() const {
+		return "fixture-b-material";
 	}
 };
 
@@ -81,6 +101,7 @@ void initialize_fixture_b(godot::ModuleInitializationLevel level) {
 		return;
 	}
 	GDREGISTER_CLASS(godotjs_fixture::FixtureTool);
+	GDREGISTER_CLASS(godotjs_fixture::FixtureMaterial);
 	GDREGISTER_CLASS(godotjs_fixture::FixtureService);
 	service = memnew(godotjs_fixture::FixtureService);
 	godot::Engine::get_singleton()->register_singleton("FixtureService", service);

@@ -176,6 +176,15 @@ GodotJS reflects classes of other GDExtensions (and engine API newer than
   (or set `GODOT_BIN`); the packaged declarations do not know project
   GDExtensions.
 
+### `TypeError: Godot property ... expected BaseMaterial3D,ShaderMaterial`
+
+GodotJS 0.0.1 refused every value for properties whose Godot type is an
+inspector class list (`GeometryInstance3D.material_override`,
+`ParticleProcessMaterial.orbit_velocity_curve`, `Sky.sky_material`, ...) and
+Godot arrays for typed-array properties (`Font.fallbacks`). Later releases
+check such properties against the setter's class (`Material`). On 0.0.1, call
+the setter method instead: `mesh.set_material_override(material)`.
+
 ### `TypeError: ... requires a Godot Object receiver`
 
 A Godot object was wrapped in a Proxy. GodotJS marks its wrappers raw for

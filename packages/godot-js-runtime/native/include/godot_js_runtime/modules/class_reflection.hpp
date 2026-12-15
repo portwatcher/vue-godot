@@ -23,7 +23,8 @@ struct ReflectedArgument {
 	std::string name;
 	// Same type spelling as extension_api.json and the generated tables:
 	// "int", "String", "Node3D", "enum::Node.ProcessMode",
-	// "typedarray::Node", "Variant", ...
+	// "typedarray::Node", "Variant", ... Editor hints are resolved (see
+	// property_value_type).
 	std::string type;
 };
 
@@ -117,8 +118,21 @@ bool reflect_property_writable(
 		const std::string &property_name);
 
 // Converts a ClassDB PropertyInfo dictionary to the type spelling of
-// extension_api.json.
+// extension_api.json, with editor hints resolved by property_value_type.
 std::string reflected_type_name(const godot::Dictionary &property_info);
+
+// Godot's API dump and ClassDB property lists spell some object types as
+// editor hints (PROPERTY_HINT_RESOURCE_TYPE copies the hint string into the
+// class name): a class list such as "BaseMaterial3D,ShaderMaterial" or
+// "Texture2D,-AnimatedTexture", and a typed-array element such as
+// "typedarray::24/17:Font". The list only filters the inspector; the setter
+// accepts any object of the listed classes' nearest common ancestor.
+// Returns that type ("Material", "Texture2D", "typedarray::Font"), and any
+// other type unchanged.
+std::string property_value_type(const std::string &type);
+
+// True when property_value_type changes the type (cheap: no ClassDB calls).
+bool is_property_type_hint(const char *type);
 
 } // namespace godot_js_runtime
 

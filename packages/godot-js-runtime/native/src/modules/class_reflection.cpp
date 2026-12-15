@@ -1,6 +1,10 @@
 #include "godot_js_runtime/modules/class_reflection.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <cstddef>
+#include <cstdlib>
+#include <cstring>
 #include <unordered_set>
 
 #include <godot_cpp/godot.hpp>
@@ -256,6 +260,96 @@ bool reflect_constants(
 	return true;
 }
 
+constexpr char TYPED_ARRAY_PREFIX[] = "typedarray::";
+constexpr std::size_t TYPED_ARRAY_PREFIX_LENGTH = sizeof(TYPED_ARRAY_PREFIX) - 1;
+constexpr char TYPED_DICTIONARY_PREFIX[] = "typeddictionary::";
+constexpr std::size_t MAX_CLASS_DEPTH = 64;
+
+bool has_prefix(const char *value, const char *prefix, std::size_t length) {
+	return std::strncmp(value, prefix, length) == 0;
+}
+
+std::string trimmed(const std::string &value) {
+	const std::size_t first = value.find_first_not_of(" \t");
+	if (first == std::string::npos) {
+		return std::string();
+	}
+	const std::size_t last = value.find_last_not_of(" \t");
+	return value.substr(first, last - first + 1);
+}
+
+// The class and its ancestors, nearest first.
+std::vector<std::string> class_ancestry(const std::string &class_name) {
+	std::vector<std::string> ancestry;
+	std::string current = class_name;
+	while (!current.empty() && ancestry.size() < MAX_CLASS_DEPTH) {
+		ancestry.push_back(current);
+		std::string parent;
+		std::string error;
+		if (!reflect_parent_class(current, parent, error)) {
+			break;
+		}
+		current = parent;
+	}
+	return ancestry;
+}
+
+// "BaseMaterial3D,ShaderMaterial" -> "Material". Entries starting with "-"
+// only hide subclasses from the inspector, so they do not narrow the type.
+std::string class_list_value_type(const std::string &list) {
+	if (list.find(',') == std::string::npos) {
+		return trimmed(list);
+	}
+	std::vector<std::string> common;
+	bool first = true;
+	std::size_t start = 0;
+	while (start <= list.size()) {
+		std::size_t end = list.find(',', start);
+		if (end == std::string::npos) {
+			end = list.size();
+		}
+		const std::string entry = trimmed(list.substr(start, end - start));
+		start = end + 1;
+		if (entry.empty() || entry[0] == '-') {
+			continue;
+		}
+		if (first) {
+			common = class_ancestry(entry);
+			first = false;
+			continue;
+		}
+		const std::vector<std::string> ancestry = class_ancestry(entry);
+		const auto shared = std::find_if(
+				common.begin(),
+				common.end(),
+				[&ancestry](const std::string &name) {
+					return std::find(ancestry.begin(), ancestry.end(), name) != ancestry.end();
+				});
+		common.erase(common.begin(), shared);
+	}
+	return common.empty() ? std::string("Object") : common.front();
+}
+
+// The editor's "type/hint:hint_string" spelling of a typed-array element:
+// "24/17:Font" -> "Font", "27/0:" -> "Dictionary".
+std::string array_element_value_type(const std::string &element) {
+	const std::size_t colon = element.find(':');
+	if (element.empty() || colon == std::string::npos ||
+			std::isdigit(static_cast<unsigned char>(element[0])) == 0) {
+		return class_list_value_type(element);
+	}
+	const long variant_type = std::strtol(element.c_str(), nullptr, 10);
+	if (variant_type == godot::Variant::OBJECT) {
+		const std::string classes = element.substr(colon + 1);
+		return classes.empty() ? std::string("Object") : class_list_value_type(classes);
+	}
+	if (variant_type <= godot::Variant::NIL || variant_type >= godot::Variant::VARIANT_MAX) {
+		return "Variant";
+	}
+	return standard_string(godot::Variant::get_type_name(
+			static_cast<godot::Variant::Type>(variant_type)));
+}
+
 } // namespace
 
 const char *godot_call_error_name(GDExtensionCallErrorType error) {
@@ -436,11 +530,11 @@ std::string reflected_type_name(const godot::Dictionary &property_info) {
 			}
 			return "int";
 		case godot::Variant::OBJECT:
-			return class_name.empty() ? "Object" : class_name;
+			return class_name.empty() ? "Object" : property_value_type(class_name);
 		case godot::Variant::ARRAY: {
 			const std::string element = dictionary_string(property_info, "hint_string");
 			return hint == PROPERTY_HINT_ARRAY_TYPE && !element.empty()
-					? "typedarray::" + element
+					? property_value_type(TYPED_ARRAY_PREFIX + element)
 					: "Array";
 		}
 		case godot::Variant::DICTIONARY: {
@@ -452,6 +546,30 @@ std::string reflected_type_name(const godot::Dictionary &property_info) {
 		default:
 			return standard_string(godot::Variant::get_type_name(type));
 	}
+}
+
+bool is_property_type_hint(const char *type) {
+	if (type == nullptr ||
+			has_prefix(type, TYPED_DICTIONARY_PREFIX, sizeof(TYPED_DICTIONARY_PREFIX) - 1)) {
+		return false;
+	}
+	if (has_prefix(type, TYPED_ARRAY_PREFIX, TYPED_ARRAY_PREFIX_LENGTH)) {
+		const char *element = type + TYPED_ARRAY_PREFIX_LENGTH;
+		return std::isdigit(static_cast<unsigned char>(element[0])) != 0 ||
+				std::strchr(element, ',') != nullptr;
+	}
+	return std::strchr(type, ',') != nullptr;
+}
+
+std::string property_value_type(const std::string &type) {
+	if (!is_property_type_hint(type.c_str())) {
+		return type;
+	}
+	if (has_prefix(type.c_str(), TYPED_ARRAY_PREFIX, TYPED_ARRAY_PREFIX_LENGTH)) {
+		return TYPED_ARRAY_PREFIX +
+				array_element_value_type(type.substr(TYPED_ARRAY_PREFIX_LENGTH));
+	}
+	return class_list_value_type(type);
 }
 
 } // namespace godot_js_runtime

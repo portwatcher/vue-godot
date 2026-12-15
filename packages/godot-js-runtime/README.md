@@ -134,6 +134,30 @@ Godot wrappers also carry Vue's `markRaw` marker, so `ref()`, `reactive()` and
 template refs hold them unchanged (see [runtime renderer
 support](../../docs/runtime.md#godot-objects-in-vue-state)).
 
+### Object-typed values
+
+Object-typed properties and arguments, of generated and reflected classes,
+accept the declared class and all its subclasses, including classes of other
+GDExtensions; objects of other classes throw a `TypeError`. Godot's API spells
+some property types as inspector hints: a class list such as
+`BaseMaterial3D,ShaderMaterial` for `GeometryInstance3D.material_override`,
+or `24/17:Font` for the elements of `Font.fallbacks`. GodotJS checks such a
+property against the nearest common ancestor of the listed classes
+(`Material`), which is the type that Godot's setter takes:
+
+```ts
+mesh.material_override = new StandardMaterial3D() // ok
+mesh.material_override = new NpcifyToonMaterial() // ok: a Material of another extension
+mesh.material_override = null // ok
+mesh.material_override = new Node() // TypeError: ... expected Material
+font.fallbacks = otherFont.fallbacks // typed arrays take Godot arrays and JS arrays
+```
+
+The generated TypeScript declarations keep the inspector list
+(`material_override: BaseMaterial3D | ShaderMaterial`); for another `Material`
+subclass call the setter method (`set_material_override(material)`), which is
+typed with the setter's class.
+
 ### Test GDExtensions
 
 `npm run build:native -- --fixtures` also builds two small GDExtensions from
