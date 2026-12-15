@@ -61,3 +61,7 @@ yarn-error.log*
 *.pem
 
 example/
+
+# The Godot smokes copy the built godot-js-runtime add-on into these projects.
+apps/*/addons/godot_js_runtime/
+test/fixtures/godot-js-runtime-contract/addons/

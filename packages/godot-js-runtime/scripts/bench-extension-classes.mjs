@@ -1,9 +1,9 @@
-// Benchmarks generated classes against classes that GodotJS reflects from
+// Benchmarks generated classes against classes that godot-js-runtime reflects from
 // ClassDB at run time (classes of other GDExtensions), on one or more
-// official Godot executables, optionally next to a baseline GodotJS build.
+// official Godot executables, optionally next to a baseline godot-js-runtime build.
 //
 //   node scripts/bench-extension-classes.mjs --godot <bin> [--godot <bin>]
-//        [--baseline-addon <addons/godotjs of another build>] [--runs 3]
+//        [--baseline-addon <addons/godot_js_runtime of another build>] [--runs 3]
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -14,7 +14,7 @@ import { stageExtensionFixture } from './smoke-stock-godot.mjs'
 
 const scriptPath = fileURLToPath(import.meta.url)
 const packageRoot = path.resolve(path.dirname(scriptPath), '..')
-const RESULT_MARKER = '[godotjs-bench]'
+const RESULT_MARKER = '[godot-js-runtime-bench]'
 
 function parseArgs(argv) {
   const options = { godot: [], baselineAddon: undefined, runs: 3 }
@@ -75,7 +75,7 @@ function runBench(godot, projectRoot) {
 
 function measure(godot, addonRoot, runs) {
   const projectRoot = fs.mkdtempSync(
-    path.join(os.tmpdir(), 'godotjs-extension-bench-'),
+    path.join(os.tmpdir(), 'godot-js-runtime-extension-bench-'),
   )
   try {
     stageExtensionFixture(projectRoot, { addonRoot })
@@ -94,7 +94,7 @@ function measure(godot, addonRoot, runs) {
 }
 
 const options = parseArgs(process.argv.slice(2))
-const builds = [['this build', path.join(packageRoot, 'addon/godotjs')]]
+const builds = [['this build', path.join(packageRoot, 'addon/godot_js_runtime')]]
 if (options.baselineAddon) builds.push(['baseline', options.baselineAddon])
 const rows = []
 for (const godot of options.godot) {

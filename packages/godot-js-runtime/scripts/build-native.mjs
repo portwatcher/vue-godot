@@ -11,7 +11,7 @@ const packageRoot = path.resolve(path.dirname(scriptPath), '..')
 const nativeRoot = path.join(packageRoot, 'native')
 const runtimeManifestPath = path.join(
   packageRoot,
-  'addon/godotjs/manifest.json',
+  'addon/godot_js_runtime/manifest.json',
 )
 
 function run(command, args, options = {}) {

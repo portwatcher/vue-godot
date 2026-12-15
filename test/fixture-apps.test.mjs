@@ -141,7 +141,7 @@ const fixtureApps = [
     },
   },
   {
-    id: 'godotjs-demo',
+    id: 'godot-js-runtime-demo',
     standalone: true,
     requiredDependencies: [],
     sources: {
@@ -319,7 +319,7 @@ test('workspace tests finish dependency tests before importing their build outpu
   assert.deepEqual(turboConfig.tasks?.test?.dependsOn, ['build', '^test'])
 })
 
-test('generated-project Godot smokes model manual GodotJS installation', () => {
+test('generated-project Godot smokes model manual godot-js-runtime installation', () => {
   for (const script of [
     'scripts/smoke-generated-godot.mjs',
     'scripts/smoke-editor-reload.mjs',

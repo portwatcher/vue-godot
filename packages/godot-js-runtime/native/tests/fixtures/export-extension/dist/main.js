@@ -1,5 +1,5 @@
 // Exported-application check for classes of other GDExtensions: the
-// export must ship both fixture libraries and GodotJS must reflect them.
+// export must ship both fixture libraries and godot-js-runtime must reflect them.
 import {
   Engine,
   FixtureActor,
@@ -15,8 +15,8 @@ import {
 } from 'godot'
 import { runtimeVersion } from 'godot-js'
 
-const exportSmokeFeature = 'godotjs_export_smoke'
-const exportSuccessMarker = '[godotjs-export] EXTENSIONS PASS'
+const exportSmokeFeature = 'godot_js_runtime_export_smoke'
+const exportSuccessMarker = '[godot-js-runtime-export] EXTENSIONS PASS'
 
 function check(condition, message) {
   if (!condition) {

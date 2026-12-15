@@ -1,17 +1,29 @@
-/** Metadata read by GodotJS when Vite emits CommonJS with a `.js` suffix. */
-export const commonJsBundleBanner = '/*! godotjs:format=commonjs */' as const
+/**
+ * Marks a `.js` bundle as CommonJS for godot-js-runtime. Builds write this
+ * spelling.
+ */
+export const commonJsBundleBanner =
+  '/*! godot-js-runtime:format=commonjs */' as const
+
+/**
+ * The banner spelling from before the rename of GodotJS to godot-js-runtime.
+ * godot-js-runtime accepts it for good, so older bundles keep working.
+ */
+export const legacyCommonJsBundleBanner =
+  '/*! godotjs:format=commonjs */' as const
 
 const byteOrderMark = '\uFEFF'
-// The ASCII whitespace that GodotJS skips (C isspace).
+// The ASCII whitespace that godot-js-runtime skips (C isspace).
 const leadingWhitespace = /^[ \t\n\v\f\r]+/
 const strictDirectives = ['"use strict";', "'use strict';"] as const
 const inlineSourceMapPattern =
   /(\/\/# sourceMappingURL=data:application\/json;(?:charset=utf-8;)?base64,)([A-Za-z0-9+/=]+)/
 
 /**
- * True when GodotJS reads `code` as CommonJS: after an optional byte order
+ * True when godot-js-runtime reads `code` as CommonJS: after an optional byte order
  * mark, whitespace and `"use strict";`, the code starts with
- * {@link commonJsBundleBanner}. Same rule as the GodotJS module loader.
+ * {@link commonJsBundleBanner} or {@link legacyCommonJsBundleBanner}. Same rule
+ * as the godot-js-runtime module loader.
  */
 export function hasCommonJsBundleBanner(code: string): boolean {
   let rest = (code.startsWith(byteOrderMark) ? code.slice(1) : code).replace(
@@ -22,7 +34,10 @@ export function hasCommonJsBundleBanner(code: string): boolean {
   if (directive) {
     rest = rest.slice(directive.length).replace(leadingWhitespace, '')
   }
-  return rest.startsWith(commonJsBundleBanner)
+  return (
+    rest.startsWith(commonJsBundleBanner) ||
+    rest.startsWith(legacyCommonJsBundleBanner)
+  )
 }
 
 /**
@@ -115,13 +130,13 @@ function shiftInlineSourceMap(code: string): string {
 }
 
 /**
- * Vite (and Rollup/Rolldown) plugin for GodotJS CommonJS bundles: every
- * `cjs` output chunk starts with {@link commonJsBundleBanner}, so GodotJS
+ * Vite (and Rollup/Rolldown) plugin for godot-js-runtime CommonJS bundles: every
+ * `cjs` output chunk starts with {@link commonJsBundleBanner}, so godot-js-runtime
  * reads the `.js` files as CommonJS.
  *
  * `build.rollupOptions.output.banner` alone is not enough: Vite 7 library
  * builds remove `/*!` comments (its default `esbuild.legalComments` is
- * `'none'`), and GodotJS then evaluates the bundle as an ES module
+ * `'none'`), and godot-js-runtime then evaluates the bundle as an ES module
  * ("ReferenceError: exports is not defined"). The plugin adds the banner
  * after all other output transforms and keeps source maps aligned. If a
  * later plugin still removes it, the build fails with an explanation.
@@ -158,7 +173,7 @@ export function commonJsBundleFormat(): CommonJsBundleFormatPlugin {
         .map((output) => output.fileName)
       if (unmarked.length > 0) {
         this.error(
-          `GodotJS would read ${unmarked.join(', ')} as ES modules and fail with "exports is not defined": ` +
+          `godot-js-runtime would read ${unmarked.join(', ')} as ES modules and fail with "exports is not defined": ` +
             `the CommonJS output does not start with ${commonJsBundleBanner}. ` +
             'A Vite plugin that runs after vue-godot:commonjs-bundle-format removed it.',
         )

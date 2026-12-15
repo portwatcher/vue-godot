@@ -626,25 +626,25 @@ export function packPackage(packageName, packDir) {
 }
 
 export function installBuiltRuntime(projectDir) {
-  const source = path.join(runtimePackageDir, 'addon/godotjs')
-  const destination = path.join(projectDir, 'addons/godotjs')
+  const source = path.join(runtimePackageDir, 'addon/godot_js_runtime')
+  const destination = path.join(projectDir, 'addons/godot_js_runtime')
   const legacyDestination = path.join(projectDir, 'addons/godot-js-runtime')
   fs.rmSync(legacyDestination, { recursive: true, force: true })
   fs.cpSync(source, destination, { recursive: true })
-  const descriptor = path.join(destination, 'godotjs.gdextension')
+  const descriptor = path.join(destination, 'godot_js_runtime.gdextension')
   if (!fs.existsSync(descriptor)) {
     throw new Error(
-      `GodotJS manual copy did not create ${descriptor}`,
+      `godot-js-runtime manual copy did not create ${descriptor}`,
     )
   }
   const godotCache = path.join(projectDir, '.godot')
   fs.mkdirSync(godotCache, { recursive: true })
   fs.writeFileSync(
     path.join(godotCache, 'extension_list.cfg'),
-    'res://addons/godotjs/godotjs.gdextension\n',
+    'res://addons/godot_js_runtime/godot_js_runtime.gdextension\n',
   )
   console.log(
-    `[smoke-utils] GodotJS copied to ${path.relative(repoRoot, destination)}`,
+    `[smoke-utils] godot-js-runtime copied to ${path.relative(repoRoot, destination)}`,
   )
   return { addonDirectory: destination }
 }

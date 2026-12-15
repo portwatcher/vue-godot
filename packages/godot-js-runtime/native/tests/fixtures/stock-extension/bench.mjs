@@ -96,7 +96,7 @@ export default class ExtensionBench extends Node {
       )
       actor.free()
     }
-    console.log(`[godotjs-bench] ${JSON.stringify(result)}`)
+    console.log(`[godot-js-runtime-bench] ${JSON.stringify(result)}`)
     this.get_tree().quit()
   }
 }

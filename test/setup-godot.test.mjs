@@ -228,7 +228,7 @@ test('stock Godot setup is exposed through npm and a checksum-only CI action', (
     'utf-8',
   )
   const releaseWorkflow = fs.readFileSync(
-    '.github/workflows/godotjs-release.yml',
+    '.github/workflows/godot-js-runtime-release.yml',
     'utf-8',
   )
   const publishWorkflow = fs.readFileSync(
@@ -332,20 +332,17 @@ test('stock Godot setup is exposed through npm and a checksum-only CI action', (
   assert.match(releaseWorkflow, /--godot-version/)
   assert.match(releaseWorkflow, /release_base_url:/)
   assert.match(releaseWorkflow, /--base-url/)
-  assert.match(releaseWorkflow, /outputs:\s+godotjs_version:/)
-  assert.match(publishWorkflow, /godotjs-release\.yml/)
+  assert.match(releaseWorkflow, /outputs:\s+godot_js_runtime_version:/)
+  assert.match(publishWorkflow, /godot-js-runtime-release\.yml/)
   assert.match(publishWorkflow, /version: 4\.7\.1-stable/)
-  // The GodotJS build workspace (packages/godot-js-runtime) is not the legacy
-  // godot-js-runtime npm package.
+  // The publish job neither installs the pre-0.0.1 godot-js-runtime npm
+  // package nor downloads or compares runtime builds.
   assert.doesNotMatch(
-    publishWorkflow.replaceAll(
-      'packages/godot-js-runtime',
-      'packages/<godotjs>',
-    ),
-    /godot-js-runtime|godotjs-linux|cmp \\/,
+    publishWorkflow,
+    /npm (?:install|i) [^\n]*godot-js-runtime|godotjs-linux|cmp \\/,
   )
   assert.doesNotMatch(publishWorkflow, /Build Linux runtime/)
-  // The release preflight's Godot smokes need the Linux GodotJS library and
+  // The release preflight's Godot smokes need the Linux godot-js-runtime library and
   // the test GDExtensions, built in the publish job itself.
   assert.match(
     publishWorkflow,
@@ -359,8 +356,8 @@ test('stock Godot setup is exposed through npm and a checksum-only CI action', (
   assert.match(latestStableWorkflow, /schedule:/)
   assert.match(latestStableWorkflow, /resolve-latest-godot-stable\.mjs/)
   assert.match(latestStableWorkflow, /godot-smoke\.yml/)
-  assert.match(latestStableWorkflow, /godotjs-release\.yml/)
-  assert.match(latestStableWorkflow, /Expected exactly one universal GodotJS ZIP/)
+  assert.match(latestStableWorkflow, /godot-js-runtime-release\.yml/)
+  assert.match(latestStableWorkflow, /Expected exactly one universal godot-js-runtime ZIP/)
   assert.match(latestStableWorkflow, /gh release create/)
   assert.match(latestStableWorkflow, /--latest=false/)
   assert.match(latestStableWorkflow, /issues: write/)

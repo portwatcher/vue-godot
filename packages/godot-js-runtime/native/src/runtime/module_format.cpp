@@ -44,10 +44,15 @@ bool starts_with_commonjs_banner(const std::string &source) {
 			break;
 		}
 	}
-	return source.compare(
-				offset,
-				COMMONJS_BUNDLE_BANNER.size(),
-				COMMONJS_BUNDLE_BANNER) == 0;
+	for (const std::string_view banner : {
+			 COMMONJS_BUNDLE_BANNER,
+			 LEGACY_COMMONJS_BUNDLE_BANNER,
+	 }) {
+		if (source.compare(offset, banner.size(), banner) == 0) {
+			return true;
+		}
+	}
+	return false;
 }
 
 } // namespace

@@ -14,7 +14,7 @@
   `godot` module that scripts import Godot classes from, default-exported
   script classes, and a compatibility subset of the `godot-jsb` module
   (`callable`, `to_array_buffer`, `version`, `impl`). It is a modified,
-  independent variant maintained in vue-godot; it compiles no GodotJS source
+  independent variant maintained in vue-godot; it compiles no godot-js-runtime source
   and is not the GodotJS project nor endorsed by it. Its 0.0.x versions are not
   GodotJS versions.
 

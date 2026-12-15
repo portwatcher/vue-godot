@@ -12,9 +12,9 @@ npm run check:exports
 npx vue-godot doctor
 ```
 
-Use an official Godot editor supported by the installed GodotJS version.
-Download the universal GodotJS release ZIP and extract it at the project root;
-`addons/godotjs/godotjs.gdextension` must exist. Godot loads `dist/app.js`, so
+Use an official Godot editor supported by the installed godot-js-runtime version.
+Download the universal godot-js-runtime release ZIP and extract it at the project root;
+`addons/godot_js_runtime/godot_js_runtime.gdextension` must exist. Godot loads `dist/app.js`, so
 build before exporting. Keep
 `node_modules/`, `vue/`, `gen/`, and `typings/` ignored by Godot scans; the
 generated `.gdignore` files prevent installed extension copies and development
@@ -23,12 +23,12 @@ sources from being registered as project resources.
 ## Desktop Exports
 
 - Install the official Godot export templates matching the editor version.
-- Keep the complete universal `addons/godotjs` bundle. It includes both modes
+- Keep the complete universal `addons/godot_js_runtime` bundle. It includes both modes
   for every supported platform.
 
 - Create Windows, macOS, and Linux export presets in Godot.
 - Include `dist/app.js` and `dist/chunks/*.js` in exported resources.
-- Keep `addons/godotjs/` in the exported project resources.
+- Keep `addons/godot_js_runtime/` in the exported project resources.
 - Test the exported binary, not only editor play mode.
 
 ## Android Exports
@@ -80,6 +80,6 @@ browser validation.
 scans `vue/` and `src/` for selected APIs and prints warnings when matching
 Android permissions or iOS plist keys are missing from `export_presets.cfg`.
 Run `npx vue-godot doctor` for the broader local setup check covering package
-installs, the manually copied GodotJS add-on, stock-Godot declarations, Vite/Volar
+installs, the manually copied godot-js-runtime add-on, stock-Godot declarations, Vite/Volar
 setup, and plugin-backed API hints. These checks are guardrails, not
 replacements for real device testing.

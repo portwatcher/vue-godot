@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
-const libraryStem = 'libgodotjs'
+const libraryStem = 'libgodot_js_runtime'
 const forbiddenLegacyIdentities = Object.freeze([
   ['ialex', '32x'].join(''),
   ['jsb', 'editor', 'bundle'].join('.'),
@@ -279,9 +279,9 @@ export function collectReleaseArtifacts(
 }
 
 export function universalReleaseArchiveName(version) {
-  return `godotjs-v${version}.zip`
+  return `godot-js-runtime-v${version}.zip`
 }
 
 export function defaultReleaseBaseUrl(version) {
-  return `https://github.com/portwatcher/vue-godot/releases/download/godotjs-v${version}`
+  return `https://github.com/portwatcher/vue-godot/releases/download/godot-js-runtime-v${version}`
 }

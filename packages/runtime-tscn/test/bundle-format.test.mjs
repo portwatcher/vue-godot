@@ -8,6 +8,7 @@ import { test } from 'node:test'
 import {
   commonJsBundleBanner,
   commonJsBundleFormat,
+  legacyCommonJsBundleBanner,
   hasCommonJsBundleBanner,
   withCommonJsBundleBanner,
 } from '../dist/bundle-format.js'
@@ -21,7 +22,7 @@ const viteMajors = [
   { name: 'vite7', major: 7 },
 ]
 
-test('banner detection follows the GodotJS module loader', () => {
+test('banner detection follows the godot-js-runtime module loader', () => {
   assert.equal(
     hasCommonJsBundleBanner(`${commonJsBundleBanner}\nexports.a = 1`),
     true,
@@ -39,6 +40,14 @@ test('banner detection follows the GodotJS module loader', () => {
     hasCommonJsBundleBanner(`exports.a = 1\n${commonJsBundleBanner}`),
     false,
   )
+})
+
+test('bundles with the banner spelling from before the rename stay CommonJS', () => {
+  assert.equal(commonJsBundleBanner, '/*! godot-js-runtime:format=commonjs */')
+  assert.equal(legacyCommonJsBundleBanner, '/*! godotjs:format=commonjs */')
+  const legacy = `"use strict";\n${legacyCommonJsBundleBanner}\nexports.a = 1`
+  assert.equal(hasCommonJsBundleBanner(legacy), true)
+  assert.equal(withCommonJsBundleBanner(legacy), legacy)
 })
 
 test('the banner is added once, on its own first line', () => {
@@ -115,7 +124,7 @@ function emittedScripts(outDir) {
 }
 
 for (const { name, major } of viteMajors) {
-  test(`Vite ${major} CommonJS library builds start with the GodotJS banner`, async () => {
+  test(`Vite ${major} CommonJS library builds start with the godot-js-runtime banner`, async () => {
     const vitePackage = require(`${name}/package.json`)
     assert.equal(Number(vitePackage.version.split('.')[0]), major)
     const { build } = await import(name)

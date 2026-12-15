@@ -22,14 +22,14 @@ permissions:
   id-token: write
 
 jobs:
-  godotjs-release:
-    name: Verify GodotJS release matrix
-    uses: ./.github/workflows/godotjs-release.yml
+  godot-js-runtime-release:
+    name: Verify godot-js-runtime release matrix
+    uses: ./.github/workflows/godot-js-runtime-release.yml
     permissions:
       contents: read
 
   publish:
-    needs: godotjs-release
+    needs: godot-js-runtime-release
     runs-on: ubuntu-24.04
     timeout-minutes: 120
 
@@ -64,14 +64,14 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y xvfb
 
       # The release preflight runs the stock-Godot smokes, which load the
-      # Linux GodotJS library and the two test GDExtensions. The build
+      # Linux godot-js-runtime library and the two test GDExtensions. The build
       # rewrites the tracked source manifest; restore it, because the
       # publish script refuses a dirty working tree.
-      - name: Build Linux GodotJS GDExtension and test GDExtensions
+      - name: Build Linux godot-js-runtime GDExtension and test GDExtensions
         run: |
           npm run build:native --workspace=packages/godot-js-runtime -- \
             --platform linux --arch x86_64 --target template_debug --fixtures
-          git checkout -- packages/godot-js-runtime/addon/godotjs/manifest.json
+          git checkout -- packages/godot-js-runtime/addon/godot_js_runtime/manifest.json
 
       - name: Publish
         env:

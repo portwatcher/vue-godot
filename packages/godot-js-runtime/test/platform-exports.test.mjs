@@ -34,8 +34,8 @@ test('the generated export matrix covers every app and every required platform',
     (application) => application.id === 'extensions',
   )
   assert.deepEqual(extensions.fixtureExtensions, [
-    'godotjs_fixture_a',
-    'godotjs_fixture_b',
+    'godot_js_runtime_fixture_a',
+    'godot_js_runtime_fixture_b',
   ])
   assert.deepEqual(extensions.platforms, [
     'macos',
@@ -98,13 +98,13 @@ test('the generated export matrix covers every app and every required platform',
   assert.doesNotThrow(() => writeExportPresets({ check: true }))
 })
 
-test('export smoke entry points report GodotJS, Godot, and platform versions', () => {
+test('export smoke entry points report godot-js-runtime, Godot, and platform versions', () => {
   const repositoryRoot = path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
     '../../..',
   )
   const standalone = fs.readFileSync(
-    path.join(repositoryRoot, 'apps/godotjs-demo/src/player.ts'),
+    path.join(repositoryRoot, 'apps/godot-js-runtime-demo/src/player.ts'),
     'utf-8',
   )
   const vue = fs.readFileSync(
@@ -117,7 +117,7 @@ test('export smoke entry points report GodotJS, Godot, and platform versions', (
   )
 
   for (const source of [standalone, vue]) {
-    assert.match(source, /godotjs_export_smoke/)
+    assert.match(source, /godot_js_runtime_export_smoke/)
     assert.match(source, /runtimeVersion\(\)/)
     assert.match(source, /Engine\.get_version_info\(\)/)
     assert.match(source, /OS\.get_name\(\)/)
@@ -347,7 +347,7 @@ test('platform exports retain the minimum ABI and enforce the selected stable re
 
 test('export markers accept compatible stable Godot evidence', () => {
   const marker =
-    '[godotjs-export] STANDALONE PASS runtime=0.0.1 godot=4.7.1-stable (official) platform=Linux'
+    '[godot-js-runtime-export] STANDALONE PASS runtime=0.0.1 godot=4.7.1-stable (official) platform=Linux'
   assert.equal(assertExportLaunchMarker(marker, { id: 'standalone' }), marker)
   assert.throws(
     () =>

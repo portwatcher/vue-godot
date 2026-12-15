@@ -1,4 +1,4 @@
-// Test GDExtension "godotjs_fixture_a": classes that the GodotJS generated
+// Test GDExtension "godot_js_runtime_fixture_a": classes that the godot-js-runtime generated
 // tables do not know. The stock-extension smoke drives them from
 // JavaScript to prove run-time reflection of foreign GDExtension classes.
 
@@ -17,7 +17,7 @@
 #include <godot_cpp/variant/typed_array.hpp>
 #include <godot_cpp/variant/variant.hpp>
 
-namespace godotjs_fixture {
+namespace godot_js_runtime_fixture {
 
 using namespace godot;
 
@@ -264,9 +264,9 @@ public:
 	}
 };
 
-} // namespace godotjs_fixture
+} // namespace godot_js_runtime_fixture
 
-VARIANT_ENUM_CAST(godotjs_fixture::FixtureActor::Mood);
+VARIANT_ENUM_CAST(godot_js_runtime_fixture::FixtureActor::Mood);
 
 namespace {
 
@@ -274,9 +274,9 @@ void initialize_fixture_a(godot::ModuleInitializationLevel level) {
 	if (level != godot::MODULE_INITIALIZATION_LEVEL_SCENE) {
 		return;
 	}
-	GDREGISTER_CLASS(godotjs_fixture::FixtureData);
-	GDREGISTER_CLASS(godotjs_fixture::FixtureActor);
-	GDREGISTER_CLASS(godotjs_fixture::FixtureActorChild);
+	GDREGISTER_CLASS(godot_js_runtime_fixture::FixtureData);
+	GDREGISTER_CLASS(godot_js_runtime_fixture::FixtureActor);
+	GDREGISTER_CLASS(godot_js_runtime_fixture::FixtureActorChild);
 }
 
 void uninitialize_fixture_a(godot::ModuleInitializationLevel) {
@@ -286,7 +286,7 @@ void uninitialize_fixture_a(godot::ModuleInitializationLevel) {
 
 extern "C" {
 
-GDExtensionBool GDE_EXPORT godotjs_fixture_a_init(
+GDExtensionBool GDE_EXPORT godot_js_runtime_fixture_a_init(
 		GDExtensionInterfaceGetProcAddress get_proc_address,
 		const GDExtensionClassLibraryPtr library,
 		GDExtensionInitialization *initialization) {

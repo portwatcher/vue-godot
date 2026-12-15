@@ -1,4 +1,4 @@
-// Test GDExtension "godotjs_fixture_b": a second, independent GDExtension
+// Test GDExtension "godot_js_runtime_fixture_b": a second, independent GDExtension
 // in the same project, with an engine singleton registered the way desktop
 // integration extensions do (Engine.register_singleton), and a Material
 // subclass that JavaScript assigns to object-typed engine and fixture_a
@@ -16,7 +16,7 @@
 #include <godot_cpp/godot.hpp>
 #include <godot_cpp/variant/string.hpp>
 
-namespace godotjs_fixture {
+namespace godot_js_runtime_fixture {
 
 using namespace godot;
 
@@ -88,22 +88,22 @@ public:
 	}
 };
 
-} // namespace godotjs_fixture
+} // namespace godot_js_runtime_fixture
 
-VARIANT_ENUM_CAST(godotjs_fixture::FixtureService::Channel);
+VARIANT_ENUM_CAST(godot_js_runtime_fixture::FixtureService::Channel);
 
 namespace {
 
-godotjs_fixture::FixtureService *service = nullptr;
+godot_js_runtime_fixture::FixtureService *service = nullptr;
 
 void initialize_fixture_b(godot::ModuleInitializationLevel level) {
 	if (level != godot::MODULE_INITIALIZATION_LEVEL_SCENE) {
 		return;
 	}
-	GDREGISTER_CLASS(godotjs_fixture::FixtureTool);
-	GDREGISTER_CLASS(godotjs_fixture::FixtureMaterial);
-	GDREGISTER_CLASS(godotjs_fixture::FixtureService);
-	service = memnew(godotjs_fixture::FixtureService);
+	GDREGISTER_CLASS(godot_js_runtime_fixture::FixtureTool);
+	GDREGISTER_CLASS(godot_js_runtime_fixture::FixtureMaterial);
+	GDREGISTER_CLASS(godot_js_runtime_fixture::FixtureService);
+	service = memnew(godot_js_runtime_fixture::FixtureService);
 	godot::Engine::get_singleton()->register_singleton("FixtureService", service);
 }
 
@@ -120,7 +120,7 @@ void uninitialize_fixture_b(godot::ModuleInitializationLevel level) {
 
 extern "C" {
 
-GDExtensionBool GDE_EXPORT godotjs_fixture_b_init(
+GDExtensionBool GDE_EXPORT godot_js_runtime_fixture_b_init(
 		GDExtensionInterfaceGetProcAddress get_proc_address,
 		const GDExtensionClassLibraryPtr library,
 		GDExtensionInitialization *initialization) {

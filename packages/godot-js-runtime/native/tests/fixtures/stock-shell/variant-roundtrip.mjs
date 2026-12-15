@@ -207,5 +207,5 @@ signalOwner.free()
 objectValue.free()
 
 console.log(
-  `[godotjs] PHASE3_VARIANT_MATRIX PASS ${String(observedTypes.size)} types`,
+  `[godot-js-runtime] PHASE3_VARIANT_MATRIX PASS ${String(observedTypes.size)} types`,
 )

@@ -177,21 +177,21 @@ function checkPackageMetadata(packagesByName) {
 }
 
 function checkRuntimeReleaseManifest(packagesByName) {
-  logStep('checking GodotJS release manifest')
+  logStep('checking godot-js-runtime release manifest')
 
   const runtimePackage = readJson('packages/godot-js-runtime/package.json')
-  assertEqual('GodotJS build workspace private', runtimePackage.private, true)
+  assertEqual('godot-js-runtime build workspace private', runtimePackage.private, true)
   const manifest = readJson(
-    'packages/godot-js-runtime/addon/godotjs/manifest.json',
+    'packages/godot-js-runtime/addon/godot_js_runtime/manifest.json',
   )
-  assertEqual('GodotJS source manifest name', manifest.runtimeName, 'GodotJS')
-  assertEqual('GodotJS source manifest id', manifest.packageName, 'godotjs')
+  assertEqual('godot-js-runtime source manifest name', manifest.runtimeName, 'godot-js-runtime')
+  assertEqual('godot-js-runtime source manifest id', manifest.packageName, 'godot-js-runtime')
   assertEqual(
-    'GodotJS source manifest version',
+    'godot-js-runtime source manifest version',
     manifest.version,
     runtimePackage.version,
   )
-  assertEqual('GodotJS minimum ABI', manifest.godotMinimum, '4.4')
+  assertEqual('godot-js-runtime minimum ABI', manifest.godotMinimum, '4.4')
 
   if (typeof manifest.gitCommit === 'string') {
     const ancestor = run('git', [
@@ -226,7 +226,7 @@ function checkRuntimeReleaseManifest(packagesByName) {
   }
 
   console.log(
-    `[release-preflight] GodotJS manifest includes ${String(manifest.artifacts?.length ?? 0)} payload files and ${String(manifest.archives?.length ?? 0)} archives`,
+    `[release-preflight] godot-js-runtime manifest includes ${String(manifest.artifacts?.length ?? 0)} payload files and ${String(manifest.archives?.length ?? 0)} archives`,
   )
 }
 
@@ -456,7 +456,7 @@ function checkGodotSmoke() {
 
   const runtimeResult = run(npmCommand, [
     'run',
-    'smoke:godotjs',
+    'smoke:godot-js-runtime',
     '--',
     '--skip-build',
   ])
@@ -464,24 +464,24 @@ function checkGodotSmoke() {
   process.stdout.write(runtimeResult.stdout ?? '')
   process.stderr.write(runtimeResult.stderr ?? '')
   if (runtimeResult.status !== 0) {
-    failures.push(`npm run smoke:godotjs failed\n${runtimeOutput}`)
+    failures.push(`npm run smoke:godot-js-runtime failed\n${runtimeOutput}`)
     return
   }
   if (!runtimeOutput.includes('[stock-smoke] PASS')) {
     failures.push('Standalone runtime smoke completed without the pass marker')
   }
 
-  const standaloneResult = run(npmCommand, ['run', 'smoke:godotjs-demo'], {
+  const standaloneResult = run(npmCommand, ['run', 'smoke:godot-js-runtime-demo'], {
     env: {
       ...process.env,
-      GODOTJS_SKIP_NATIVE_BUILD: '1',
+      GODOT_JS_RUNTIME_SKIP_NATIVE_BUILD: '1',
     },
   })
   const standaloneOutput = `${standaloneResult.stdout ?? ''}\n${standaloneResult.stderr ?? ''}`
   process.stdout.write(standaloneResult.stdout ?? '')
   process.stderr.write(standaloneResult.stderr ?? '')
   if (standaloneResult.status !== 0) {
-    failures.push(`npm run smoke:godotjs-demo failed\n${standaloneOutput}`)
+    failures.push(`npm run smoke:godot-js-runtime-demo failed\n${standaloneOutput}`)
     return
   }
   if (!standaloneOutput.includes('[standalone-smoke] PASS')) {

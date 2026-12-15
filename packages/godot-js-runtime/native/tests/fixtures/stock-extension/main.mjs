@@ -31,7 +31,7 @@ const OK = 0
 
 function assertExtension(condition, message) {
   if (!condition) {
-    throw new Error(`GodotJS extension class contract failed: ${message}`)
+    throw new Error(`godot-js-runtime extension class contract failed: ${message}`)
   }
 }
 
@@ -77,7 +77,7 @@ function verifySingletonFirstLookup() {
     const singleton = GodotClasses[names[index]]
     if (singleton !== undefined && singleton !== null) {
       assertExtension(
-        singleton.godotjs_missing_member === undefined,
+        singleton.godot_js_runtime_missing_member === undefined,
         `missing member of singleton ${names[index]}`,
       )
     }
@@ -523,7 +523,7 @@ function verifyScriptInstance(pet) {
 
 function report(error) {
   console.error(
-    `[godotjs] EXTENSION_SMOKE FAIL ${error}\n${error && error.stack}`,
+    `[godot-js-runtime] EXTENSION_SMOKE FAIL ${error}\n${error && error.stack}`,
   )
   return false
 }
@@ -536,23 +536,23 @@ export default class ExtensionProbe extends Node {
       const singletons = verifySingletonFirstLookup()
       const surface = verifyGeneratedSurface()
       console.log(
-        `[godotjs] GENERATED_SURFACE PASS ${surface} singletons=${singletons}`,
+        `[godot-js-runtime] GENERATED_SURFACE PASS ${surface} singletons=${singletons}`,
       )
       verifyStaticsBeforeInstances()
-      console.log('[godotjs] EXTENSION_STATICS PASS')
+      console.log('[godot-js-runtime] EXTENSION_STATICS PASS')
       verifyInstances()
-      console.log('[godotjs] EXTENSION_CLASSES PASS')
+      console.log('[godot-js-runtime] EXTENSION_CLASSES PASS')
       verifySingleton()
-      console.log('[godotjs] EXTENSION_SINGLETON PASS')
+      console.log('[godot-js-runtime] EXTENSION_SINGLETON PASS')
       verifyEngineApi()
-      console.log('[godotjs] ENGINE_NEWER_API PASS')
+      console.log('[godot-js-runtime] ENGINE_NEWER_API PASS')
       verifyObjectTypes()
-      console.log('[godotjs] EXTENSION_OBJECT_TYPES PASS')
+      console.log('[godot-js-runtime] EXTENSION_OBJECT_TYPES PASS')
       const pet = this.get_parent().get_node('Pet')
       verifyVueRawMarker(pet)
-      console.log('[godotjs] VUE_RAW_MARKER PASS')
+      console.log('[godot-js-runtime] VUE_RAW_MARKER PASS')
       verifyScriptInstance(pet)
-      console.log('[godotjs] EXTENSION_SCRIPT_EXTENDS PASS')
+      console.log('[godot-js-runtime] EXTENSION_SCRIPT_EXTENDS PASS')
       this.passed = true
     } catch (error) {
       report(error)

@@ -34,6 +34,19 @@ void initialize_runtime(godot::ModuleInitializationLevel level) {
 		return;
 	}
 
+	// The same add-on under its name before the rename (GodotJS 0.0.x).
+	// Godot loads every add-on in the project, and both would register the
+	// same classes and the JavaScript script language: refuse to start.
+	if (godot::ResourceLoader::get_singleton()->exists(
+				"res://addons/godotjs/godotjs.gdextension")) {
+		godot::UtilityFunctions::push_error(
+				"godot-js-runtime did not start: the project also contains "
+				"addons/godotjs, this add-on under its earlier name GodotJS. "
+				"Delete addons/godotjs (npx vue-godot integrate --migrate-runtime "
+				"does it) and restart Godot.");
+		return;
+	}
+
 	GDREGISTER_CLASS(GodotJavaScriptRuntimeInfo);
 
 	GDREGISTER_INTERNAL_CLASS(JavaScriptLanguage);
@@ -48,7 +61,7 @@ void initialize_runtime(godot::ModuleInitializationLevel level) {
 					javascript_language);
 	if (language_error != godot::OK) {
 		godot::UtilityFunctions::push_error(
-				"GodotJS could not register its script language (error ",
+				"godot-js-runtime could not register its script language (error ",
 				static_cast<int64_t>(language_error),
 				")");
 		memdelete(javascript_language);
@@ -69,7 +82,7 @@ void initialize_runtime(godot::ModuleInitializationLevel level) {
 	javascript_saver_registered = true;
 	GodotJavaScriptRuntimeInfo::set_initialized(true);
 	godot::UtilityFunctions::print(
-			"[godotjs] INITIALIZED ", VERSION,
+			"[godot-js-runtime] INITIALIZED ", VERSION,
 			" at scene initialization level");
 }
 
@@ -100,7 +113,7 @@ void uninitialize_runtime(godot::ModuleInitializationLevel level) {
 						javascript_language);
 		if (language_error != godot::OK) {
 			godot::UtilityFunctions::push_error(
-					"GodotJS could not unregister its script language (error ",
+					"godot-js-runtime could not unregister its script language (error ",
 					static_cast<int64_t>(language_error),
 					")");
 		}
@@ -111,7 +124,7 @@ void uninitialize_runtime(godot::ModuleInitializationLevel level) {
 		javascript_language = nullptr;
 	}
 	godot::UtilityFunctions::print(
-			"[godotjs] TERMINATED ", VERSION,
+			"[godot-js-runtime] TERMINATED ", VERSION,
 			" with script language and resource handlers removed");
 }
 
@@ -119,7 +132,7 @@ void uninitialize_runtime(godot::ModuleInitializationLevel level) {
 
 extern "C" {
 
-GDExtensionBool GDE_EXPORT godotjs_library_init(
+GDExtensionBool GDE_EXPORT godot_js_runtime_library_init(
 		GDExtensionInterfaceGetProcAddress get_proc_address,
 		GDExtensionClassLibraryPtr library,
 		GDExtensionInitialization *initialization) {
