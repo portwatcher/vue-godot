@@ -23,6 +23,8 @@ Options:
   --mode <mode>      debug, release, or all. Default: all.
   --jobs <count>     Maximum parallel compiler jobs. Default: up to 8.
   --clean            Clean each selected native build before rebuilding.
+  --fixtures         Also build the test GDExtensions for the export smoke
+                     (native/bin/fixtures; not for iOS, not part of a release).
   --print            Print the deterministic build plan without building.
   --help             Show this help.
 `)
@@ -34,6 +36,7 @@ function parseArgs(argv) {
     mode: 'all',
     jobs: Math.max(1, Math.min(os.cpus().length, 8)),
     clean: false,
+    fixtures: false,
     print: false,
   }
   for (let index = 0; index < argv.length; index++) {
@@ -48,6 +51,10 @@ function parseArgs(argv) {
     }
     if (argument === '--print') {
       options.print = true
+      continue
+    }
+    if (argument === '--fixtures') {
+      options.fixtures = true
       continue
     }
     if (
@@ -178,6 +185,7 @@ export async function buildReleaseArtifacts(options) {
       ...build,
       jobs: options.jobs,
       writeManifest: false,
+      fixtures: options.fixtures === true && build.platform !== 'ios',
     }
     if (options.clean) {
       await buildNative({ ...buildOptions, clean: true })

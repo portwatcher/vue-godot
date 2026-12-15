@@ -9,6 +9,7 @@
 #include <godot_cpp/variant/string_name.hpp>
 #include <godot_cpp/variant/variant.hpp>
 
+#include "godot_js_runtime/runtime/native_dispatch.hpp"
 #include "godot_js_runtime/scripting/javascript_language.hpp"
 #include "godot_js_runtime/scripting/javascript_project_runtime.hpp"
 #include "godot_js_runtime/scripting/javascript_script.hpp"
@@ -330,6 +331,14 @@ void JavaScriptScriptInstance::call(
 	*error = {};
 	if (data == nullptr || runtime == nullptr || !data->is_active()) {
 		error->error = GDEXTENSION_CALL_ERROR_INSTANCE_IS_NULL;
+		return;
+	}
+	if (NativeDispatchScope::consume(
+				data->owner_id(),
+				*reinterpret_cast<const godot::StringName *>(method))) {
+		// The binding asked Godot for the ClassDB method (see
+		// NativeDispatchScope); let Object::callp() fall through to it.
+		error->error = GDEXTENSION_CALL_ERROR_INVALID_METHOD;
 		return;
 	}
 	std::vector<const godot::Variant *> converted_arguments;

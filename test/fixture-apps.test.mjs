@@ -191,8 +191,10 @@ const fixtureApps = [
       'vue/src/Test.vue': [
         'ref="hbox"',
         'ref<HBoxContainer | null>(null)',
-        "hbox.value?.set?.('theme_override_constants/separation', 100)",
-        'has_theme_constant_override',
+        "container.add_theme_constant_override('separation', 100)",
+        'reactive({ last: null as Label | null })',
+        'assertTemplateRef(!isReactive(container)',
+        '[vue-godot-smoke] template-ref passed',
       ],
     },
   },

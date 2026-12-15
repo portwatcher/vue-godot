@@ -200,4 +200,27 @@ if os.environ.get("GODOT_JS_RUNTIME_BUILD_TESTS") == "1":
     )
     default_targets.append(test_binary)
 
+if os.environ.get("GODOT_JS_RUNTIME_BUILD_FIXTURES") == "1":
+    # Test GDExtensions with classes that the generated binding tables do
+    # not know (see tests/extension_fixture). The stock-extension smoke and
+    # the export smoke load them next to GodotJS.
+    if env["platform"] == "ios":
+        print("GodotJS fixture extensions are not built for iOS")
+        Exit(2)
+    for fixture_name in ["godotjs_fixture_a", "godotjs_fixture_b"]:
+        fixture_env = env.Clone()
+        fixture_library = "lib" + fixture_name + env["suffix"]
+        if env["platform"] == "macos":
+            fixture_env["LINKFLAGS"] = [
+                flag
+                for flag in fixture_env["LINKFLAGS"]
+                if not str(flag).startswith("-Wl,-install_name,")
+            ] + ["-Wl,-install_name,@rpath/" + fixture_library + env["SHLIBSUFFIX"]]
+        default_targets.append(
+            fixture_env.SharedLibrary(
+                os.path.join("bin", "fixtures", fixture_name, fixture_library + env["SHLIBSUFFIX"]),
+                source=[os.path.join("tests", "extension_fixture", fixture_name.replace("godotjs_", "") + ".cpp")],
+            )
+        )
+
 Default(default_targets)

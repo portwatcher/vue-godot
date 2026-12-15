@@ -19,6 +19,12 @@ const stagingRoot = path.join(
 )
 const editorStagingRoot = path.join(stagingRoot, 'editor')
 const sceneStagingRoot = path.join(stagingRoot, 'scene')
+const extensionStagingRoot = path.join(stagingRoot, 'extension')
+const extensionFixtureRoot = path.join(
+  packageRoot,
+  'native/tests/fixtures/stock-extension',
+)
+export const fixtureExtensionNames = ['godotjs_fixture_a', 'godotjs_fixture_b']
 const expectedCallbackException = 'PHASE3_EXPECTED_CALLBACK_EXCEPTION'
 const typeGeneratorPath = path.join(
   packageRoot,
@@ -151,6 +157,94 @@ function verifyStockTypeGeneration(executable) {
   }
 }
 
+// Declarations from a dump inside the two-extension project declare the
+// fixture classes, and a usage file type-checks against them.
+function verifyExtensionTypeGeneration(executable) {
+  const temporaryRoot = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'godot-js-runtime-extension-types-'),
+  )
+  try {
+    const projectRoot = path.join(temporaryRoot, 'project')
+    const outputDirectory = path.join(temporaryRoot, 'typings')
+    stageExtensionFixture(projectRoot)
+    const result = spawnSync(
+      process.execPath,
+      [
+        typeGeneratorPath,
+        '--godot',
+        executable,
+        '--project',
+        projectRoot,
+        '--out-dir',
+        outputDirectory,
+      ],
+      {
+        cwd: packageRoot,
+        encoding: 'utf-8',
+        timeout: 180_000,
+        maxBuffer: 16 * 1024 * 1024,
+      },
+    )
+    if (result.error || result.status !== 0) {
+      throw new Error(
+        `extension project type generation failed\n${result.error?.message ?? ''}${result.stdout ?? ''}${result.stderr ?? ''}`,
+      )
+    }
+    if (fs.existsSync(path.join(projectRoot, 'extension_api.json'))) {
+      throw new Error('extension project type generation left extension_api.json behind')
+    }
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(outputDirectory, 'manifest.json'), 'utf-8'),
+    )
+    for (const name of [
+      'FixtureActor',
+      'FixtureActorChild',
+      'FixtureData',
+      'FixtureMaterial',
+      'FixtureService',
+      'FixtureTool',
+    ]) {
+      if (!manifest.extensionClasses?.includes(name)) {
+        throw new Error(
+          `extension project declarations miss ${name}: ${JSON.stringify(manifest.extensionClasses)}`,
+        )
+      }
+    }
+    const typeScriptPath = path.resolve(
+      repoRoot,
+      'node_modules/typescript/bin/tsc',
+    )
+    const typeCheck = spawnSync(
+      process.execPath,
+      [
+        typeScriptPath,
+        '--noEmit',
+        '--strict',
+        '--skipLibCheck',
+        'false',
+        '--target',
+        'ES2022',
+        '--module',
+        'ESNext',
+        '--moduleResolution',
+        'Bundler',
+        '--lib',
+        'ES2022,DOM',
+        path.join(outputDirectory, 'index.d.ts'),
+        path.join(packageRoot, 'native/tests/fixtures/stock-extension-types/usage.ts'),
+      ],
+      { cwd: packageRoot, encoding: 'utf-8', timeout: 180_000 },
+    )
+    if (typeCheck.status !== 0) {
+      throw new Error(
+        `extension project declarations do not type-check\n${typeCheck.stdout}${typeCheck.stderr}`,
+      )
+    }
+  } finally {
+    fs.rmSync(temporaryRoot, { recursive: true, force: true })
+  }
+}
+
 function assertCount(output, marker, expected, description) {
   const count = countOccurrences(output, marker)
   if (count !== expected) {
@@ -219,6 +313,71 @@ function prepareFixture() {
       'res://addons/godotjs/godotjs.gdextension\n',
     )
   }
+  stageExtensionFixture(extensionStagingRoot)
+}
+
+// Stages the stock-extension project: GodotJS next to two test GDExtensions
+// whose classes the generated binding tables do not know. The fixture
+// libraries come from `build-native --fixtures` (native/bin/fixtures).
+export function stageExtensionFixture(projectRoot, options = {}) {
+  const addonRoot = options.addonRoot ?? path.join(packageRoot, 'addon/godotjs')
+  const fixtureBinaryRoot =
+    options.fixtureBinaryRoot ?? path.join(packageRoot, 'native/bin/fixtures')
+  fs.rmSync(projectRoot, { recursive: true, force: true })
+  fs.cpSync(extensionFixtureRoot, projectRoot, { recursive: true })
+  fs.cpSync(addonRoot, path.join(projectRoot, 'addons/godotjs'), {
+    recursive: true,
+  })
+  const extensionList = ['res://addons/godotjs/godotjs.gdextension']
+  for (const name of fixtureExtensionNames) {
+    const source = path.join(fixtureBinaryRoot, name)
+    const libraries = fs.existsSync(source) ? fs.readdirSync(source) : []
+    if (libraries.length === 0) {
+      throw new Error(
+        `Fixture GDExtension ${name} is not built; run build-native with --fixtures`,
+      )
+    }
+    const destination = path.join(projectRoot, 'addons', name, 'bin')
+    fs.mkdirSync(destination, { recursive: true })
+    for (const library of libraries) {
+      fs.cpSync(path.join(source, library), path.join(destination, library), {
+        recursive: true,
+      })
+    }
+    extensionList.push(`res://addons/${name}/${name}.gdextension`)
+  }
+  const godotCache = path.join(projectRoot, '.godot')
+  fs.mkdirSync(godotCache, { recursive: true })
+  fs.writeFileSync(
+    path.join(godotCache, 'extension_list.cfg'),
+    `${extensionList.join('\n')}\n`,
+  )
+}
+
+const extensionMarkers = [
+  'EXTENSION_STATICS PASS',
+  'EXTENSION_CLASSES PASS',
+  'EXTENSION_SINGLETON PASS',
+  'ENGINE_NEWER_API PASS',
+  'EXTENSION_OBJECT_TYPES PASS',
+  'VUE_RAW_MARKER PASS',
+  'EXTENSION_SCRIPT_EXTENDS PASS',
+  'EXTENSION_RELOAD PASS',
+]
+
+function runExtensionScene(executable, runNumber) {
+  const description = `extension-class probe ${String(runNumber)}`
+  const output = runGodot(
+    executable,
+    ['--headless', '--path', extensionStagingRoot, '--quit-after', '600'],
+    description,
+  )
+  verifyLifecycle(output, description)
+  for (const marker of extensionMarkers) {
+    assertCount(output, `[godotjs] ${marker}`, 1, description)
+  }
+  verifyProjectRuntimeBalance(output, description, 2)
+  return output
 }
 
 function verifyCleanOutput(output, description) {
@@ -323,6 +482,7 @@ export async function smokeStockGodot(options) {
       jobs: 8,
       clean: false,
       print: false,
+      fixtures: true,
     })
   }
   prepareFixture()
@@ -338,6 +498,7 @@ export async function smokeStockGodot(options) {
     )
   }
   verifyStockTypeGeneration(options.godot)
+  verifyExtensionTypeGeneration(options.godot)
 
   const shellOutput = runGodot(
     options.godot,
@@ -623,6 +784,11 @@ export async function smokeStockGodot(options) {
 
   const firstReload = runReloadScene(1)
   const secondReload = runReloadScene(2)
+
+  // The reload phase rewrites pet.mjs, so each run starts from a fresh copy.
+  const firstExtension = runExtensionScene(options.godot, 1)
+  stageExtensionFixture(extensionStagingRoot)
+  const secondExtension = runExtensionScene(options.godot, 2)
   if (options.verbose) {
     process.stdout.write(shellOutput)
     process.stdout.write(editorPlayOutput)
@@ -631,9 +797,11 @@ export async function smokeStockGodot(options) {
     process.stdout.write(contractOutput)
     process.stdout.write(firstReload)
     process.stdout.write(secondReload)
+    process.stdout.write(firstExtension)
+    process.stdout.write(secondExtension)
   }
   console.log(`[stock-smoke] PASS ${version}`)
-  const allOutput = `${shellOutput}${editorPlayOutput}${firstRun}${secondRun}${contractOutput}${firstReload}${secondReload}`
+  const allOutput = `${shellOutput}${editorPlayOutput}${firstRun}${secondRun}${contractOutput}${firstReload}${secondReload}${firstExtension}${secondExtension}`
   const extensionCycles = countOccurrences(
     allOutput,
     '[godotjs] TERMINATED',
@@ -650,6 +818,9 @@ export async function smokeStockGodot(options) {
   )
   console.log(
     `[stock-smoke] editor play/stop: ${String(editorPlayStarts)} balanced cycles`,
+  )
+  console.log(
+    `[stock-smoke] extension classes: ${String(extensionMarkers.length)} contracts in 2 runs with ${fixtureExtensionNames.join(' and ')}`,
   )
 }
 

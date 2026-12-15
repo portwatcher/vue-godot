@@ -19,6 +19,7 @@ import {
 } from './godot-version.mjs'
 
 import {
+  applicationSupportsPlatform,
   exportApplications,
   exportOutputPath,
   exportPlatformPresets,
@@ -58,7 +59,13 @@ const webExportBrowser = path.join(
 const expectedMarkers = Object.freeze({
   standalone: '[godotjs-export] STANDALONE PASS',
   vue: '[godotjs-export] VUE PASS',
+  extensions: '[godotjs-export] EXTENSIONS PASS',
 })
+const applicationWorkspaces = Object.freeze({
+  standalone: 'godotjs-demo',
+  vue: 'native-app-demo',
+})
+const defaultFixtureBinaryRoot = path.join(packageRoot, 'native/bin/fixtures')
 let androidDeviceContext
 
 export function resolveNpmInvocation(
@@ -135,14 +142,16 @@ export function assertPlatformExportGodotVersion(
 function usage() {
   console.log(`Usage: node scripts/smoke-platform-exports.mjs [options]
 
-Export and verify the standalone runtime demo and representative Vue app.
+Export and verify the standalone runtime demo, the representative Vue app, and
+GodotJS next to two test GDExtensions.
 
 Options:
   --godot <path>       Compatible official Godot executable (or GODOT_BIN).
   --godot-version <tag> Require an exact stable release tag.
   --platform <name>    macos, windows, linux, android, ios, or web; repeatable.
   --mode <name>        debug or release; repeatable. Default: both.
-  --app <name>         standalone or vue; repeatable. Default: both.
+  --app <name>         standalone, vue, or extensions; repeatable. Default: all.
+  --fixture-dir <dir>  Fixture GDExtension libraries (default: native/bin/fixtures).
   --release-dir <dir>  Install binaries from verified offline archives.
   --output-dir <dir>   Evidence/output root (default: .artifacts/platform-exports).
   --skip-build         Reuse existing runtime and demo JavaScript builds.
@@ -166,6 +175,7 @@ function parseArgs(argv) {
     modes: [],
     applications: [],
     releaseDirectory: undefined,
+    fixtureBinaryRoot: undefined,
     outputRoot: defaultOutputRoot,
     skipBuild: false,
     skipLaunch: false,
@@ -201,6 +211,7 @@ function parseArgs(argv) {
       argument === '--mode' ||
       argument === '--app' ||
       argument === '--release-dir' ||
+      argument === '--fixture-dir' ||
       argument === '--output-dir'
     ) {
       const value = argv[++index]
@@ -219,6 +230,9 @@ function parseArgs(argv) {
       } else if (argument === '--release-dir') {
         if (!value) throw new Error(`${argument} requires a value`)
         options.releaseDirectory = path.resolve(value)
+      } else if (argument === '--fixture-dir') {
+        if (!value) throw new Error(`${argument} requires a value`)
+        options.fixtureBinaryRoot = path.resolve(value)
       } else {
         if (!value) throw new Error(`${argument} requires a value`)
         options.outputRoot = path.resolve(value)
@@ -395,6 +409,51 @@ function targetsFor(platforms, modes) {
   return [...targetIds].sort()
 }
 
+// Copies the fixture GDExtension descriptors and every built fixture library
+// (one directory per extension, as build-native --fixtures writes them).
+function installFixtureExtensions(projectRoot, application, fixtureBinaryRoot) {
+  const installed = []
+  for (const name of application.fixtureExtensions ?? []) {
+    const descriptor = path.join(
+      packageRoot,
+      'native/tests/fixtures/stock-extension/addons',
+      name,
+      `${name}.gdextension`,
+    )
+    const libraries = path.join(fixtureBinaryRoot, name)
+    if (!fs.existsSync(libraries) || fs.readdirSync(libraries).length === 0) {
+      throw new Error(
+        `Fixture GDExtension ${name} has no libraries in ${fixtureBinaryRoot}; build them with --fixtures`,
+      )
+    }
+    const destination = path.join(projectRoot, 'addons', name)
+    fs.mkdirSync(path.join(destination, 'bin'), { recursive: true })
+    fs.copyFileSync(descriptor, path.join(destination, `${name}.gdextension`))
+    fs.cpSync(libraries, path.join(destination, 'bin'), { recursive: true })
+    installed.push({ name, libraries: fs.readdirSync(libraries).sort() })
+  }
+  return installed
+}
+
+export function fixtureLibraryPattern(name, platformId, mode) {
+  const target = nativeMode(mode)
+  const library = `lib${name}`
+  switch (platformId) {
+    case 'macos':
+      return new RegExp(`${library}\\.macos\\.${target}\\.universal\\.dylib$`)
+    case 'windows':
+      return new RegExp(`${library}\\.windows\\.${target}\\.x86_64\\.dll$`)
+    case 'linux':
+      return new RegExp(`${library}\\.linux\\.${target}\\.x86_64\\.so$`)
+    case 'android':
+      return new RegExp(`^lib/arm64-v8a/${library}\\.android\\.${target}\\.arm64\\.so$`)
+    case 'web':
+      return new RegExp(`${library}\\.web\\.${target}\\.wasm32\\.wasm$`)
+    default:
+      return undefined
+  }
+}
+
 function installRuntime(projectRoot, sourceRoot, targetIds, releaseDirectory) {
   if (releaseDirectory) {
     installReleaseAddon(projectRoot, releaseDirectory)
@@ -547,6 +606,19 @@ function inspectExport({
         `${platform.id} export executable is missing: ${outputPath}`,
       )
     }
+  }
+  if (application.fixtureExtensions) {
+    const exported =
+      platform.id === 'macos' || platform.id === 'android'
+        ? zipEntries(outputPath)
+        : names
+    for (const name of application.fixtureExtensions) {
+      const pattern = fixtureLibraryPattern(name, platform.id, mode)
+      if (pattern) {
+        assertIncludes(exported, pattern, `${platform.id} ${name} export`)
+      }
+    }
+    inspection.fixtureExtensions = [...application.fixtureExtensions]
   }
   return { files, inspection }
 }
@@ -1757,10 +1829,8 @@ export async function smokePlatformExports(options) {
       },
     )
     for (const application of plan.applications) {
-      const workspace =
-        application.id === 'standalone'
-          ? 'godotjs-demo'
-          : 'native-app-demo'
+      const workspace = applicationWorkspaces[application.id]
+      if (!workspace) continue
       run(
         npmInvocation.command,
         [
@@ -1809,9 +1879,15 @@ export async function smokePlatformExports(options) {
         plan.targets,
         options.releaseDirectory,
       )
+      const fixtureExtensions = installFixtureExtensions(
+        projectRoot,
+        application,
+        options.fixtureBinaryRoot ?? defaultFixtureBinaryRoot,
+      )
       evidence.installations.push({
         application: application.id,
         ...installation,
+        ...(fixtureExtensions.length > 0 ? { fixtureExtensions } : {}),
       })
       const editorOutput = run(
         options.godot,
@@ -1829,6 +1905,7 @@ export async function smokePlatformExports(options) {
         }
       }
       for (const platform of plan.platforms) {
+        if (!applicationSupportsPlatform(application, platform.id)) continue
         for (const mode of plan.modes) {
           evidence.exports.push(
             await exportApplication({

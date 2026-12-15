@@ -1,0 +1,20 @@
+[configuration]
+
+entry_symbol = "godotjs_fixture_b_init"
+compatibility_minimum = "4.4"
+reloadable = true
+
+[libraries]
+
+macos.debug = "res://addons/godotjs_fixture_b/bin/libgodotjs_fixture_b.macos.template_debug.universal.dylib"
+macos.release = "res://addons/godotjs_fixture_b/bin/libgodotjs_fixture_b.macos.template_release.universal.dylib"
+windows.debug.x86_64 = "res://addons/godotjs_fixture_b/bin/libgodotjs_fixture_b.windows.template_debug.x86_64.dll"
+windows.release.x86_64 = "res://addons/godotjs_fixture_b/bin/libgodotjs_fixture_b.windows.template_release.x86_64.dll"
+linux.debug.x86_64 = "res://addons/godotjs_fixture_b/bin/libgodotjs_fixture_b.linux.template_debug.x86_64.so"
+linux.release.x86_64 = "res://addons/godotjs_fixture_b/bin/libgodotjs_fixture_b.linux.template_release.x86_64.so"
+android.debug.arm64 = "res://addons/godotjs_fixture_b/bin/libgodotjs_fixture_b.android.template_debug.arm64.so"
+android.release.arm64 = "res://addons/godotjs_fixture_b/bin/libgodotjs_fixture_b.android.template_release.arm64.so"
+android.debug.x86_64 = "res://addons/godotjs_fixture_b/bin/libgodotjs_fixture_b.android.template_debug.x86_64.so"
+android.release.x86_64 = "res://addons/godotjs_fixture_b/bin/libgodotjs_fixture_b.android.template_release.x86_64.so"
+web.debug.threads.wasm32 = "res://addons/godotjs_fixture_b/bin/libgodotjs_fixture_b.web.template_debug.wasm32.wasm"
+web.release.threads.wasm32 = "res://addons/godotjs_fixture_b/bin/libgodotjs_fixture_b.web.template_release.wasm32.wasm"

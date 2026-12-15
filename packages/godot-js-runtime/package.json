@@ -28,7 +28,8 @@
     "test:types": "tsc -p test/fixtures/plain-types",
     "generate:manifest": "node scripts/generate-extension-manifest.mjs",
     "smoke:native": "node scripts/smoke-stock-godot.mjs",
-    "smoke:exports": "node scripts/smoke-platform-exports.mjs"
+    "smoke:exports": "node scripts/smoke-platform-exports.mjs",
+    "bench:extension-classes": "node scripts/bench-extension-classes.mjs"
   },
   "keywords": [
     "godot",

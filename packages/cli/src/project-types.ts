@@ -78,6 +78,8 @@ export function generateProjectTypes(
         generatorPath,
         '--godot',
         path.resolve(options.godotExecutable),
+        '--project',
+        projectDirectory,
         '--out-dir',
         outputDirectory,
       ],

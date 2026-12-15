@@ -62,12 +62,13 @@ jobs:
           chmod +x "$GODOT_BIN"
           "$GODOT_BIN" --version
 
-      - name: Build Linux debug extension
+      - name: Build Linux debug extension and test GDExtensions
         run: >-
           npm run build:native --workspace=packages/godot-js-runtime --
           --platform linux
           --arch x86_64
           --target template_debug
+          --fixtures
 
       - name: Verify generated Godot bindings
         run: npm run check:bindings --workspace=packages/godot-js-runtime
@@ -95,12 +96,13 @@ jobs:
           --target template_debug
           --sanitizers address,undefined
 
-      - name: Build binding with UndefinedBehaviorSanitizer
+      - name: Build binding and test GDExtensions with UndefinedBehaviorSanitizer
         run: >-
           npm run build:native --workspace=packages/godot-js-runtime --
           --platform linux
           --arch x86_64
           --target template_debug
+          --fixtures
           --sanitizers undefined
 
       - name: Smoke instrumented binding on official stock Godot
