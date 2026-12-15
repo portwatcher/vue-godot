@@ -107,6 +107,34 @@ npm CLI can generate project types without treating the native extension as an
 npm dependency. The standalone demo in `apps/godot-js-runtime-demo` exercises the
 same modules without Vue.
 
+### Plain JavaScript data
+
+Godot returns `Array`, `Dictionary`, `StringName`, `NodePath` and packed
+arrays as wrappers. `toPlain()` on an `Array` or `Dictionary` returns plain
+JavaScript data, deeply:
+
+```ts
+import { Dictionary, JSON } from 'godot'
+
+const save = JSON.parse_string(text) as Dictionary
+const data = save.toPlain() // { player: { name: 'Ada', items: ['key'] } }
+const back = new Dictionary(data) // nested Dictionary / Array again
+```
+
+| Godot value                         | `toPlain()` result                                             |
+| ----------------------------------- | -------------------------------------------------------------- |
+| `Array`, packed arrays              | JavaScript array                                               |
+| `Dictionary`                        | plain object; keys in their Godot string form (`7` → `"7"`)    |
+| `StringName`, `NodePath`            | string                                                         |
+| `null`, bool, int, float, `String`  | unchanged                                                      |
+| value types (`Vector2`, `Color`, …) | unchanged wrapper                                              |
+| objects (`Node`, `Resource`, …)     | unchanged wrapper                                              |
+
+Keys become own properties, so a `"__proto__"` key stays data. A container that
+holds itself throws a `RangeError` at the nesting limit (64). The other way,
+plain arrays and objects become `Array` and `Dictionary` in `new Array(...)`,
+`new Dictionary(...)` and wherever a Godot API takes a Variant.
+
 ## GDExtension classes and newer engine API
 
 The `godot` module is built from the pinned Godot 4.4.1 API
