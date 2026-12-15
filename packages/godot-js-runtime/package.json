@@ -1,8 +1,8 @@
 {
-  "name": "@vue-godot/internal-godotjs",
+  "name": "@vue-godot/internal-godot-js-runtime",
   "private": true,
   "version": "0.0.2",
-  "description": "Private build infrastructure for the GodotJS GDExtension",
+  "description": "Private build infrastructure for the godot-js-runtime GDExtension",
   "type": "module",
   "repository": {
     "type": "git",

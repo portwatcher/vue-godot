@@ -9,7 +9,7 @@ const packageRoot = path.resolve(
   '..',
 )
 const repositoryRoot = path.resolve(packageRoot, '../..')
-const demoRoot = path.join(repositoryRoot, 'apps/godotjs-demo')
+const demoRoot = path.join(repositoryRoot, 'apps/godot-js-runtime-demo')
 
 function readJson(filePath) {
   return JSON.parse(fs.readFileSync(filePath, 'utf-8'))
@@ -82,7 +82,7 @@ test('standalone demo covers the complete non-Vue scripting contract', () => {
   assert.equal(runtimePackage.scripts.pretest, 'npm run bootstrap:native')
   assert.equal(demoPackage.scripts['install:runtime'], undefined)
   assert.equal(demoPackage.scripts.typegen, undefined)
-  assert.match(smoke, /addons\/godotjs\/godotjs\.gdextension/)
+  assert.match(smoke, /addons\/godot_js_runtime\/godot_js_runtime\.gdextension/)
   assert.match(smoke, /installReleaseAddon\(project, options\.releaseDirectory\)/)
   assert.match(smoke, /--quit-after/)
   assert.doesNotMatch(smoke, /npm pack|installation-manifest/)

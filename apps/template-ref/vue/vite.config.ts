@@ -4,7 +4,7 @@ import { defineConfig } from 'vite'
 
 export default defineConfig({
   plugins: [
-    // GodotJS reads app.js as CommonJS only behind its format banner
+    // godot-js-runtime reads app.js as CommonJS only behind its format banner
     commonJsBundleFormat(),
     vue({
       template: {

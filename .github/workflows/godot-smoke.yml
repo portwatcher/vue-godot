@@ -94,7 +94,7 @@ jobs:
       - name: Install
         run: npm ci
 
-      - name: Build Linux GodotJS GDExtension
+      - name: Build Linux godot-js-runtime GDExtension
         run: >-
           npm run build:native --workspace=packages/godot-js-runtime --
           --platform linux
@@ -104,8 +104,8 @@ jobs:
       - name: Build repository
         run: npm run build
 
-      - name: Standalone GodotJS smoke
-        run: npm run smoke:godotjs-demo
+      - name: Standalone godot-js-runtime smoke
+        run: npm run smoke:godot-js-runtime-demo
 
       - name: Vue Godot smoke
         run: npm run smoke:godot

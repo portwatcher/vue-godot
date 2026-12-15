@@ -339,6 +339,12 @@ void test_commonjs_json_cycles_cache_and_vite_chunks() {
 			"generated CommonJS .js metadata was not detected");
 	expect(
 			godot_js_runtime::detect_javascript_module_format(
+					"res://dist/app.js",
+					"/*! godot-js-runtime:format=commonjs */\n\"use strict\";\nexports.default = 1") ==
+					godot_js_runtime::JavaScriptModuleFormat::COMMONJS,
+			"godot-js-runtime CommonJS banner was not detected");
+	expect(
+			godot_js_runtime::detect_javascript_module_format(
 					"res://plain.js",
 					"export default 1") ==
 					godot_js_runtime::JavaScriptModuleFormat::ES_MODULE,

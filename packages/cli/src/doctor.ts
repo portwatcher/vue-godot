@@ -2,6 +2,13 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { diagnoseDesktopProject } from './desktop.js'
 
+import {
+  legacyRuntimeAddonDir,
+  runtimeAddonDescriptor,
+  runtimeAddonDir,
+  runtimeAddonState,
+} from './runtime-addon.js'
+
 export type DoctorStatus = 'ok' | 'warning' | 'error'
 
 export interface DoctorCheck {
@@ -841,19 +848,58 @@ function diagnoseProjectShape(checks: DoctorCheck[], targetDir: string): void {
   }
 }
 
+const migrateRuntimeCommand = 'npx vue-godot integrate --migrate-runtime'
+
+// GodotJS 0.0.x is godot-js-runtime under its name before the rename.
+function diagnoseRuntimeMigration(
+  checks: DoctorCheck[],
+  targetDir: string,
+): boolean {
+  const state = runtimeAddonState(targetDir)
+  if (state.legacyInstalled && state.installed) {
+    addCheck(checks, 'error', 'Two godot-js-runtime add-ons are installed', [
+      `${legacyRuntimeAddonDir} is godot-js-runtime under its earlier name GodotJS; ${runtimeAddonDir} is the current add-on.`,
+      'Godot loads both, and both register the JavaScript script language; godot-js-runtime refuses to start.',
+      `Run ${migrateRuntimeCommand} to migrate the settings and delete ${legacyRuntimeAddonDir}.`,
+    ])
+  } else if (state.legacyInstalled) {
+    addCheck(checks, 'warning', 'GodotJS was renamed to godot-js-runtime', [
+      `${legacyRuntimeAddonDir} is GodotJS 0.0.x, now godot-js-runtime.`,
+      `Download the godot-js-runtime ZIP from the GitHub release, extract it at the project root (it creates ${runtimeAddonDir}), then run ${migrateRuntimeCommand}.`,
+    ])
+  }
+  if (state.legacySettings) {
+    addCheck(checks, 'warning', 'Runtime settings use the key from before the rename', [
+      'project.godot has a [godotjs] section; godot-js-runtime reads [godot_js_runtime] and falls back to [godotjs] only in 0.1.x.',
+      `Run ${migrateRuntimeCommand} to rename it.`,
+    ])
+  }
+  if (state.legacyExtensionList) {
+    addCheck(checks, 'warning', 'The extension list names the old add-on', [
+      `.godot/extension_list.cfg names ${legacyRuntimeAddonDir}; run ${migrateRuntimeCommand}, or open the project once in the editor after deleting ${legacyRuntimeAddonDir}.`,
+    ])
+  }
+  if (state.legacyExportPresets) {
+    addCheck(checks, 'warning', 'Export presets name the old add-on folder', [
+      `export_presets.cfg filters name ${legacyRuntimeAddonDir}; run ${migrateRuntimeCommand} to point them at ${runtimeAddonDir}.`,
+    ])
+  }
+  return state.legacyInstalled
+}
+
 function diagnoseRuntimeInstallation(
   checks: DoctorCheck[],
   targetDir: string,
 ): void {
-  const descriptor = path.join(
-    targetDir,
-    'addons/godotjs/godotjs.gdextension',
-  )
+  const legacyInstalled = diagnoseRuntimeMigration(checks, targetDir)
+  const descriptor = path.join(targetDir, runtimeAddonDescriptor)
   if (!fs.existsSync(descriptor)) {
-    addCheck(checks, 'warning', 'GodotJS is not installed', [
-      'Download the GodotJS ZIP from the GitHub release and extract it at the project root.',
-      'Expected: addons/godotjs/godotjs.gdextension',
-    ])
+    if (!legacyInstalled) {
+      addCheck(checks, 'warning', 'godot-js-runtime is not installed', [
+        'Download the godot-js-runtime ZIP from the GitHub release and extract it at the project root.',
+        `Expected: ${runtimeAddonDescriptor}`,
+      ])
+    }
   } else {
     const source = fs.readFileSync(descriptor, 'utf-8')
     const libraryPaths = [...source.matchAll(/"res:\/\/([^"\n]+)"/g)].map(
@@ -861,18 +907,18 @@ function diagnoseRuntimeInstallation(
     )
     const invalidPaths = libraryPaths.filter(
       (relativePath) =>
-        !relativePath.startsWith('addons/godotjs/bin/') ||
+        !relativePath.startsWith(`${runtimeAddonDir}/bin/`) ||
         !fs.existsSync(path.join(targetDir, ...relativePath.split('/'))),
     )
     if (libraryPaths.length === 0 || invalidPaths.length > 0) {
-      addCheck(checks, 'error', 'GodotJS installation is incomplete', [
+      addCheck(checks, 'error', 'godot-js-runtime installation is incomplete', [
         ...(libraryPaths.length === 0
           ? ['The GDExtension descriptor has no native libraries.']
           : invalidPaths.map((entry) => `Missing or invalid: ${entry}`)),
         'Extract the complete release ZIP again; do not copy a platform subset.',
       ])
     } else {
-      addCheck(checks, 'ok', 'GodotJS installation verified', [
+      addCheck(checks, 'ok', 'godot-js-runtime installation verified', [
         `${libraryPaths.length} platform library mapping(s) found.`,
       ])
     }
@@ -1016,7 +1062,7 @@ function diagnosePackageSetup(
   if (legacyRuntimeSpec) {
     addCheck(checks, 'error', 'Legacy runtime npm package must be removed', [
       `godot-js-runtime@${legacyRuntimeSpec}`,
-      'GodotJS is a native GDExtension installed under addons/godotjs, not an npm dependency.',
+      'godot-js-runtime is a native GDExtension installed under addons/godot_js_runtime, not an npm dependency.',
     ])
   }
 
@@ -1042,7 +1088,7 @@ function diagnosePackageSetup(
   if (legacyRuntimeScripts.length > 0) {
     addCheck(checks, 'error', 'Legacy runtime installer scripts must be removed', [
       ...legacyRuntimeScripts,
-      'Install GodotJS by extracting the release ZIP instead.',
+      'Install godot-js-runtime by extracting the release ZIP instead.',
     ])
   }
 
@@ -1100,7 +1146,7 @@ function diagnoseViteAndVolar(
     ])
   }
 
-  // GodotJS reads app.js as CommonJS only behind its format banner, and Vite 7
+  // godot-js-runtime reads app.js as CommonJS only behind its format banner, and Vite 7
   // library builds drop rollupOptions.output.banner.
   if (viteConfig.includes('commonJsBundleFormat(')) {
     addCheck(checks, 'ok', 'CommonJS bundle format plugin configured', [
@@ -1114,7 +1160,7 @@ function diagnoseViteAndVolar(
       viteMajor >= 7 ? 'error' : 'warning',
       'CommonJS bundle format plugin is missing',
       [
-        `Vite ${viteVersion ?? 'version unknown'}: GodotJS evaluates app.js as an ES module unless it starts with /*! godotjs:format=commonjs */ ("exports is not defined"). Vite 7 and later drop rollupOptions.output.banner from library builds.`,
+        `Vite ${viteVersion ?? 'version unknown'}: godot-js-runtime evaluates app.js as an ES module unless it starts with /*! godot-js-runtime:format=commonjs */ ("exports is not defined"). Vite 7 and later drop rollupOptions.output.banner from library builds.`,
         "Add commonJsBundleFormat() from '@vue-godot/runtime-tscn/bundle-format' to the Vite plugins.",
       ],
     )

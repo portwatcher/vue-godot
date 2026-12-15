@@ -2,7 +2,7 @@ config_version=5
 
 [application]
 
-config/name="GodotJS stock extension smoke"
+config/name="godot-js-runtime stock extension smoke"
 run/main_scene="res://main.tscn"
 config/features=PackedStringArray("4.4")
 
@@ -10,3 +10,9 @@ config/features=PackedStringArray("4.4")
 
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
+
+; A setting under its key from before the rename (GodotJS 0.0.x): the runtime
+; reads it and warns until `vue-godot integrate --migrate-runtime` renames it.
+[godotjs]
+
+runtime/maximum_promise_jobs_per_frame=11000

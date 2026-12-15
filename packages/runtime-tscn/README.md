@@ -6,9 +6,9 @@ It provides a Vue runtime renderer for Godot TSCN files. This allows you to use 
 
 See the repository [compatibility checklist](../../docs/compatibility.md) for current renderer support status, platform caveats, and known limits. See [runtime renderer support](../../docs/runtime.md) for supported Vue features and unsupported browser/DOM assumptions.
 
-The renderer runs inside official Godot through the GodotJS GDExtension.
-Install GodotJS by extracting its GitHub release ZIP into the Godot project so
-that `addons/godotjs/godotjs.gdextension` exists. GodotJS is not an npm
+The renderer runs inside official Godot through the godot-js-runtime GDExtension.
+Install godot-js-runtime by extracting its GitHub release ZIP into the Godot project so
+that `addons/godot_js_runtime/godot_js_runtime.gdextension` exists. godot-js-runtime is not an npm
 dependency.
 
 ## Features
@@ -16,22 +16,24 @@ dependency.
 - Render Vue components into Godot scene nodes, including node classes of
   other GDExtensions (`<NpcifyCharacter>`).
 - Manipulate Godot node properties using Vue's reactivity system.
-- Hold Godot nodes in plain `ref()`, `reactive()` and template refs: GodotJS
+- Hold Godot nodes in plain `ref()`, `reactive()` and template refs: godot-js-runtime
   marks its wrappers raw, so they never become reactive proxies.
 - Disconnect Vue-owned signal callables across an entire rendered subtree
   before its Godot nodes are queued for deletion.
 - Export the `commonJsBundleFormat()` Vite plugin (and the
   `commonJsBundleBanner` it writes) from `@vue-godot/runtime-tscn/bundle-format`
-  for Vite/Rollup CommonJS bundles loaded by GodotJS, without loading the
+  for Vite/Rollup CommonJS bundles loaded by godot-js-runtime, without loading the
   Godot-backed renderer in Node.
 
-## CommonJS Bundles For GodotJS
+## CommonJS Bundles For godot-js-runtime
 
-GodotJS reads a `.js` file as CommonJS only when it starts with
-`/*! godotjs:format=commonjs */` (after an optional `"use strict";`);
-otherwise it evaluates the file as an ES module, and a CommonJS bundle fails
-with `ReferenceError: exports is not defined`. Add the plugin to the Vite
-config of the app:
+godot-js-runtime reads a `.js` file as CommonJS only when it starts with
+`/*! godot-js-runtime:format=commonjs */` (after an optional `"use strict";`).
+Otherwise it evaluates the file as an ES module, and a CommonJS bundle fails
+with `ReferenceError: exports is not defined`. Bundles built before the rename
+of GodotJS to godot-js-runtime carry `/*! godotjs:format=commonjs */`;
+godot-js-runtime accepts that spelling as well, for good. Add the plugin to the
+Vite config of the app:
 
 ```ts
 import { commonJsBundleFormat } from '@vue-godot/runtime-tscn/bundle-format'
@@ -48,13 +50,14 @@ needed from Vite 7 on: Vite 7 library builds drop
 `rollupOptions.output.banner` comments (its default
 `esbuild.legalComments` is `'none'`). Tests build with Vite 6 and Vite 7.
 If another plugin removes the banner afterwards, the build fails with an
-explanation instead of producing a bundle that GodotJS cannot load.
+explanation instead of producing a bundle that godot-js-runtime cannot load.
 
 | Export                           | Purpose                                                            |
 | -------------------------------- | ------------------------------------------------------------------ |
-| `commonJsBundleFormat()`         | Vite/Rollup plugin; marks every `cjs` output chunk for GodotJS.    |
-| `commonJsBundleBanner`           | The banner text.                                                   |
-| `hasCommonJsBundleBanner(code)`  | True when GodotJS reads `code` as CommonJS (same rule as GodotJS). |
+| `commonJsBundleFormat()`         | Vite/Rollup plugin; marks every `cjs` output chunk for godot-js-runtime.    |
+| `commonJsBundleBanner`           | The banner text that builds write.                                 |
+| `legacyCommonJsBundleBanner`     | The spelling from before the rename; still accepted.               |
+| `hasCommonJsBundleBanner(code)`  | True when godot-js-runtime reads `code` as CommonJS (same rule as godot-js-runtime). |
 | `withCommonJsBundleBanner(code)` | Adds the banner on its own first line unless it is present.        |
 
 ## Runtime Diagnostics
@@ -90,4 +93,4 @@ Limitations:
 npm install @vue-godot/runtime-tscn
 ```
 
-Install GodotJS in the Godot project before mounting the renderer.
+Install godot-js-runtime in the Godot project before mounting the renderer.

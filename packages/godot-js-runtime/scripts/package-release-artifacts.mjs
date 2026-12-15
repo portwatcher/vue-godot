@@ -16,7 +16,7 @@ import {
 const scriptPath = fileURLToPath(import.meta.url)
 const packageRoot = path.resolve(path.dirname(scriptPath), '..')
 const repoRoot = path.resolve(packageRoot, '../..')
-const addonRoot = path.join(packageRoot, 'addon/godotjs')
+const addonRoot = path.join(packageRoot, 'addon/godot_js_runtime')
 
 function sha256(contents) {
   return createHash('sha256').update(contents).digest('hex')
@@ -80,15 +80,15 @@ function fileEntry(archiveRoot, sourcePath, relativePath) {
 
 function requiredAddonEntries(archiveRoot) {
   const sourceFiles = [
-    ['LICENSE', 'addons/godotjs/LICENSE'],
-    ['THIRD_PARTY_NOTICES.md', 'addons/godotjs/THIRD_PARTY_NOTICES.md'],
-    ['licenses/GodotJS-MIT.txt', 'addons/godotjs/licenses/GodotJS-MIT.txt'],
-    ['licenses/godot-cpp-MIT.md', 'addons/godotjs/licenses/godot-cpp-MIT.md'],
-    ['licenses/quickjs-ng-MIT.txt', 'addons/godotjs/licenses/quickjs-ng-MIT.txt'],
-    ['addon/godotjs/README.md', 'addons/godotjs/README.md'],
+    ['LICENSE', 'addons/godot_js_runtime/LICENSE'],
+    ['THIRD_PARTY_NOTICES.md', 'addons/godot_js_runtime/THIRD_PARTY_NOTICES.md'],
+    ['licenses/GodotJS-MIT.txt', 'addons/godot_js_runtime/licenses/GodotJS-MIT.txt'],
+    ['licenses/godot-cpp-MIT.md', 'addons/godot_js_runtime/licenses/godot-cpp-MIT.md'],
+    ['licenses/quickjs-ng-MIT.txt', 'addons/godot_js_runtime/licenses/quickjs-ng-MIT.txt'],
+    ['addon/godot_js_runtime/README.md', 'addons/godot_js_runtime/README.md'],
     [
-      'addon/godotjs/godotjs.gdextension',
-      'addons/godotjs/godotjs.gdextension',
+      'addon/godot_js_runtime/godot_js_runtime.gdextension',
+      'addons/godot_js_runtime/godot_js_runtime.gdextension',
     ],
   ]
   const entries = sourceFiles.map(([source, destination]) =>
@@ -106,7 +106,7 @@ function requiredAddonEntries(archiveRoot) {
     typeof typingsManifest.files !== 'object' ||
     Array.isArray(typingsManifest.files)
   ) {
-    throw new Error('GodotJS typings manifest is invalid')
+    throw new Error('godot-js-runtime typings manifest is invalid')
   }
   const typingFiles = [
     ...Object.keys(typingsManifest.files).sort(),
@@ -117,7 +117,7 @@ function requiredAddonEntries(archiveRoot) {
       fileEntry(
         archiveRoot,
         path.join(typingsRoot, name),
-        `addons/godotjs/typings/${name}`,
+        `addons/godot_js_runtime/typings/${name}`,
       ),
     )
   }
@@ -154,21 +154,21 @@ function archiveEntries({
       fileEntry(
         archiveRoot,
         path.join(binDirectory, ...artifact.name.split('/')),
-        `addons/godotjs/bin/${artifact.name}`,
+        `addons/godot_js_runtime/bin/${artifact.name}`,
       ),
     )
   }
   entries.push({
     path: archiveRoot
-      ? `${archiveRoot}/addons/godotjs/manifest.json`
-      : 'addons/godotjs/manifest.json',
+      ? `${archiveRoot}/addons/godot_js_runtime/manifest.json`
+      : 'addons/godot_js_runtime/manifest.json',
     contents: json(manifest),
     mode: 0o644,
   })
   entries.push({
     path: archiveRoot
-      ? `${archiveRoot}/addons/godotjs/PROVENANCE.json`
-      : 'addons/godotjs/PROVENANCE.json',
+      ? `${archiveRoot}/addons/godot_js_runtime/PROVENANCE.json`
+      : 'addons/godot_js_runtime/PROVENANCE.json',
     contents: json(
       platformProvenance(
         manifest,
@@ -181,8 +181,8 @@ function archiveEntries({
   })
   entries.push({
     path: archiveRoot
-      ? `${archiveRoot}/addons/godotjs/SHA256SUMS`
-      : 'addons/godotjs/SHA256SUMS',
+      ? `${archiveRoot}/addons/godot_js_runtime/SHA256SUMS`
+      : 'addons/godot_js_runtime/SHA256SUMS',
     contents: checksums(entries),
     mode: 0o644,
   })
@@ -221,7 +221,7 @@ export function packageReleaseArtifacts(options = {}) {
     options.outputDirectory ??
       path.join(
         repoRoot,
-        '.artifacts/godotjs',
+        '.artifacts/godot-js-runtime',
         initialManifest.version,
       ),
   )
@@ -270,7 +270,7 @@ export function packageReleaseArtifacts(options = {}) {
     archives,
     releaseBaseUrl,
   })
-  const manifestPath = path.join(outputDirectory, 'godotjs-manifest.json')
+  const manifestPath = path.join(outputDirectory, 'godot-js-runtime-manifest.json')
   fs.writeFileSync(manifestPath, json(manifest))
   const provenancePath = path.join(outputDirectory, 'PROVENANCE.json')
   fs.writeFileSync(

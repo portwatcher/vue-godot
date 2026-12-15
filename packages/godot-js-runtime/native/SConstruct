@@ -17,7 +17,7 @@ sanitizers = [
 unsupported_sanitizers = sorted(set(sanitizers) - {"address", "undefined"})
 if unsupported_sanitizers:
     print(
-        "Unsupported GodotJS sanitizer(s): "
+        "Unsupported godot-js-runtime sanitizer(s): "
         + ", ".join(unsupported_sanitizers)
     )
     Exit(2)
@@ -64,8 +64,8 @@ quickjs_sources = [
 ]
 sources.extend(quickjs_sources)
 
-addon_bin_dir = env.Dir("../addon/godotjs/bin").abspath
-library_base = "libgodotjs" + env["suffix"]
+addon_bin_dir = env.Dir("../addon/godot_js_runtime/bin").abspath
+library_base = "libgodot_js_runtime" + env["suffix"]
 runtime_package_path = os.path.join(Dir("#").abspath, "..", "package.json")
 with open(runtime_package_path, "r", encoding="utf-8") as runtime_package_file:
     runtime_version = json.load(runtime_package_file)["version"]
@@ -83,11 +83,11 @@ def write_macos_framework_info_plist(target, source, env):
     <key>CFBundleExecutable</key>
     <string>{executable}</string>
     <key>CFBundleIdentifier</key>
-    <string>org.vuegodot.godotjs</string>
+    <string>org.vuegodot.godot-js-runtime</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>GodotJS</string>
+    <string>godot-js-runtime</string>
     <key>CFBundlePackageType</key>
     <string>FMWK</string>
     <key>CFBundleShortVersionString</key>
@@ -203,11 +203,11 @@ if os.environ.get("GODOT_JS_RUNTIME_BUILD_TESTS") == "1":
 if os.environ.get("GODOT_JS_RUNTIME_BUILD_FIXTURES") == "1":
     # Test GDExtensions with classes that the generated binding tables do
     # not know (see tests/extension_fixture). The stock-extension smoke and
-    # the export smoke load them next to GodotJS.
+    # the export smoke load them next to godot-js-runtime.
     if env["platform"] == "ios":
-        print("GodotJS fixture extensions are not built for iOS")
+        print("godot-js-runtime fixture extensions are not built for iOS")
         Exit(2)
-    for fixture_name in ["godotjs_fixture_a", "godotjs_fixture_b"]:
+    for fixture_name in ["godot_js_runtime_fixture_a", "godot_js_runtime_fixture_b"]:
         fixture_env = env.Clone()
         fixture_library = "lib" + fixture_name + env["suffix"]
         if env["platform"] == "macos":
@@ -219,7 +219,7 @@ if os.environ.get("GODOT_JS_RUNTIME_BUILD_FIXTURES") == "1":
         default_targets.append(
             fixture_env.SharedLibrary(
                 os.path.join("bin", "fixtures", fixture_name, fixture_library + env["SHLIBSUFFIX"]),
-                source=[os.path.join("tests", "extension_fixture", fixture_name.replace("godotjs_", "") + ".cpp")],
+                source=[os.path.join("tests", "extension_fixture", fixture_name.replace("godot_js_runtime_", "") + ".cpp")],
             )
         )
 

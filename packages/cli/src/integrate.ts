@@ -4,6 +4,14 @@ import * as readline from 'node:readline/promises'
 import { fileURLToPath } from 'node:url'
 import { applyDesktopIntegration } from './desktop.js'
 import { HTML_COMPONENT_TAGS } from './html-tags.js'
+import {
+  legacyRuntimeAddonDir,
+  migrateRuntimeConfiguration,
+  needsRuntimeMigration,
+  removeLegacyRuntimeAddon,
+  runtimeAddonDir,
+  runtimeAddonState,
+} from './runtime-addon.js'
 
 export interface IntegrateOptions {
   targetDir: string
@@ -16,6 +24,10 @@ export interface IntegrateOptions {
   deviceApi?: boolean
   /** Add @vue-godot/desktop: desktop windows, tray, loopback sign-in, native add-on settings. */
   desktop?: boolean
+  /** Only migrate a GodotJS 0.0.x project to godot-js-runtime; no scaffold. */
+  migrateRuntime?: boolean
+  /** Delete the old add-on folder without asking. */
+  yes?: boolean
 }
 
 export interface ProjectFeatureOptions {
@@ -408,7 +420,7 @@ const htmlTags = ${htmlTags}
 
 export default defineConfig({
   plugins: [
-    // GodotJS reads app.js as CommonJS only behind its format banner
+    // godot-js-runtime reads app.js as CommonJS only behind its format banner
     commonJsBundleFormat(),
     vueGodotHtmlCss(),
     vue({
@@ -1060,6 +1072,60 @@ export function writeStarterFeatureFiles(
 /*  Main                                                              */
 /* ------------------------------------------------------------------ */
 
+export interface RuntimeMigrationOptions {
+  /** Delete the old add-on folder without asking. */
+  yes?: boolean
+  /** Ask before deleting; false never asks (and keeps the folder). */
+  interactive?: boolean
+  log?: (line: string) => void
+}
+
+/**
+ * Migrates a project from GodotJS 0.0.x (addons/godotjs) to godot-js-runtime
+ * (addons/godot_js_runtime): settings keys, the extension list and export
+ * preset filters, then deletes the old add-on folder when the user agrees.
+ * It never installs, moves or updates add-on binaries: with the new add-on
+ * missing it only explains what to do. Returns whether anything changed.
+ */
+export async function migrateRuntimeAddon(
+  targetDir: string,
+  options: RuntimeMigrationOptions = {},
+): Promise<boolean> {
+  const log = options.log ?? ((line: string) => console.log(line))
+  const state = runtimeAddonState(targetDir)
+  if (!needsRuntimeMigration(state)) return false
+  if (!state.installed) {
+    log(
+      `GodotJS was renamed to godot-js-runtime. Download the godot-js-runtime ZIP from the GitHub release, extract it at the project root (it creates ${runtimeAddonDir}), then run vue-godot integrate --migrate-runtime again.`,
+    )
+    return false
+  }
+  const changes = migrateRuntimeConfiguration(targetDir)
+  for (const change of changes) log(`  migrated ${change}`)
+  if (!state.legacyInstalled) return changes.length > 0
+  let remove = options.yes === true
+  if (!remove && options.interactive !== false && process.stdin.isTTY) {
+    const rl = readline.createInterface({
+      input: process.stdin,
+      output: process.stdout,
+    })
+    const answer = await rl.question(
+      `Delete ${legacyRuntimeAddonDir} (GodotJS 0.0.x, replaced by ${runtimeAddonDir})? (y/N) `,
+    )
+    rl.close()
+    remove = answer.trim().toLowerCase() === 'y'
+  }
+  if (remove) {
+    removeLegacyRuntimeAddon(targetDir)
+    log(`  deleted ${legacyRuntimeAddonDir}`)
+    return true
+  }
+  log(
+    `  kept ${legacyRuntimeAddonDir}: delete it (or run with --yes); godot-js-runtime does not start while both add-ons are installed.`,
+  )
+  return changes.length > 0
+}
+
 export async function integrate(options: IntegrateOptions): Promise<void> {
   const { targetDir, force } = options
   const { html, device, router, storage, network, deviceApi, desktop } =
@@ -1071,6 +1137,15 @@ export async function integrate(options: IntegrateOptions): Promise<void> {
   if (!fs.existsSync(absTarget)) {
     console.error(`Target directory does not exist: ${absTarget}`)
     process.exit(1)
+  }
+
+  /* --- GodotJS 0.0.x project: migrate to godot-js-runtime first --- */
+  const migrated = await migrateRuntimeAddon(absTarget, { yes: options.yes })
+  if (options.migrateRuntime) {
+    if (!migrated && !needsRuntimeMigration(runtimeAddonState(absTarget))) {
+      console.log('Nothing to migrate: the project does not use GodotJS 0.0.x.')
+    }
+    return
   }
 
   /* --- vue/ already present? --- */
@@ -1266,7 +1341,7 @@ export async function integrate(options: IntegrateOptions): Promise<void> {
   console.log(
     `  1. npm install        (runs initial build and creates dist/app.js)`,
   )
-  console.log(`  2. Extract the GodotJS release ZIP at the project root`)
+  console.log(`  2. Extract the godot-js-runtime release ZIP at the project root`)
   if (desktop) {
     console.log(
       `     and the vuegodot_desktop add-on (addons/vuegodot_desktop) for the macOS features; see docs/platforms/desktop.md`,

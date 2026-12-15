@@ -26,7 +26,7 @@ because it assumes browser elements.
 
 ## Godot Objects In Vue State
 
-Every GodotJS wrapper (Godot objects, singletons, and Variant values such as
+Every godot-js-runtime wrapper (Godot objects, singletons, and Variant values such as
 `Vector2`, `Array`, `Dictionary`, `Signal`) carries Vue's `markRaw` marker
 (`__v_skip`) on its prototype. `ref()`, `reactive()`, `readonly()`, and
 template refs therefore hold the Godot object itself, never a reactive Proxy,

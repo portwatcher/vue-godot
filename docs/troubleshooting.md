@@ -33,8 +33,8 @@ GODOT_BIN="$(npm run -s setup:godot -- --print-bin)" npm run smoke:godot
 `godot*` executable, including macOS `.app/Contents/MacOS` layouts. The
 `setup:godot` helper downloads a checksum-pinned official editor and prints the
 executable path so the same editor can be reused across smoke commands. Project
-JavaScript is provided by the separately installed GodotJS add-on under
-`addons/godotjs`.
+JavaScript is provided by the separately installed godot-js-runtime add-on under
+`addons/godot_js_runtime`.
 
 ## Godot Console Logs
 
@@ -118,8 +118,9 @@ Run `npm run build`, confirm `dist/app.js` exists, and restore missing
 
 ### `ReferenceError: exports is not defined` From `app.js`
 
-GodotJS evaluated a CommonJS bundle as an ES module: a `.js` file counts as
-CommonJS only when it starts with `/*! godotjs:format=commonjs */`. Vite 7 and
+godot-js-runtime evaluated a CommonJS bundle as an ES module: a `.js` file counts as
+CommonJS only when it starts with `/*! godot-js-runtime:format=commonjs */`
+(or `/*! godotjs:format=commonjs */`, written before the rename). Vite 7 and
 later drop `build.rollupOptions.output.banner` comments from library builds,
 so configs that set only `banner: commonJsBundleBanner` lose the marker after
 a Vite upgrade. Add the plugin, which writes the banner after all other
@@ -151,7 +152,7 @@ rebuilding.
 
 ### `Cannot find module "godot"` Outside Godot
 
-The `godot` module is provided by GodotJS and is externalized by the
+The `godot` module is provided by godot-js-runtime and is externalized by the
 Vite config. Do not execute `dist/app.js` directly with Node. Use unit tests for
 package code and run the app through official Godot with the addon installed.
 
@@ -182,7 +183,7 @@ or `<component :is="SignInView"></component>`; see
 
 ### Volar Or TypeScript Does Not Know Godot Tags
 
-Install GodotJS by extracting its release ZIP at the project root, then
+Install godot-js-runtime by extracting its release ZIP at the project root, then
 generate declarations from the selected stock-Godot API:
 
 ```bash
@@ -194,10 +195,10 @@ Regenerate after Godot or runtime upgrades. For HTML-mode apps, ensure
 
 ### A Method Of A GDExtension Class Is `undefined`
 
-GodotJS reflects classes of other GDExtensions (and engine API newer than
+godot-js-runtime reflects classes of other GDExtensions (and engine API newer than
 4.4.1) at run time. If `character.configure` is `undefined`:
 
-- Update GodotJS: releases before run-time reflection only reached such
+- Update godot-js-runtime: releases before run-time reflection only reached such
   members through `obj.call('configure', ...)`.
 - Check that the GDExtension is in `.godot/extension_list.cfg` (open the
   project once in the editor, or run `godot --headless --import`).
@@ -206,6 +207,15 @@ GodotJS reflects classes of other GDExtensions (and engine API newer than
 - For editor types, run `vue-godot gen-types --godot <Godot executable>`
   (or set `GODOT_BIN`); the packaged declarations do not know project
   GDExtensions.
+
+### "godot-js-runtime did not start: the project also contains addons/godotjs"
+
+`addons/godotjs` is godot-js-runtime under its earlier name GodotJS (0.0.x).
+Godot loads every add-on in the project, so both would register the JavaScript
+script language; godot-js-runtime does not start while the old folder exists.
+Run `npx vue-godot integrate --migrate-runtime` (it migrates the settings and
+deletes `addons/godotjs`), then restart Godot. See
+[From GodotJS 0.0.x](../packages/godot-js-runtime/README.md#from-godotjs-00x).
 
 ### `StreamPeerTCP.Status` Is `undefined`, Or Godot Crashes On A Singleton
 
@@ -235,10 +245,10 @@ the setter method instead: `mesh.set_material_override(material)`.
 
 ### `TypeError: ... requires a Godot Object receiver`
 
-A Godot object was wrapped in a Proxy. GodotJS marks its wrappers raw for
+A Godot object was wrapped in a Proxy. godot-js-runtime marks its wrappers raw for
 Vue, so `ref()` and `reactive()` keep them unchanged; a Proxy from another
 library (or from an older GodotJS release) still breaks native calls. Pass
-the raw object (`toRaw(value)`) or upgrade GodotJS.
+the raw object (`toRaw(value)`) or upgrade godot-js-runtime.
 
 ### Browser APIs Are Missing
 
@@ -339,7 +349,7 @@ When filing or debugging a failure, capture:
 
 - `git rev-parse --short HEAD`
 - Node and npm versions
-- official Godot version and GodotJS manifest version/commit
+- official Godot version and godot-js-runtime manifest version/commit
 - target platform and export preset
 - the exact command that failed
 - full Godot console or headless smoke output

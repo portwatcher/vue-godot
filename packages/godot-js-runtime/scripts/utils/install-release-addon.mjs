@@ -6,13 +6,13 @@ import { extractZip } from '../../../../scripts/utils/zip.mjs'
 export function installReleaseAddon(project, releaseDirectory) {
   const archives = fs
     .readdirSync(releaseDirectory)
-    .filter((name) => /^godotjs-v[^/]+\.zip$/.test(name))
+    .filter((name) => /^godot-js-runtime-v[^/]+\.zip$/.test(name))
   if (archives.length !== 1) {
-    throw new Error(`Expected one GodotJS ZIP, found ${archives.length}`)
+    throw new Error(`Expected one godot-js-runtime ZIP, found ${archives.length}`)
   }
   extractZip(
     path.join(releaseDirectory, archives[0]),
     project,
-    'GodotJS manual-copy extraction',
+    'godot-js-runtime manual-copy extraction',
   )
 }

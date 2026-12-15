@@ -101,7 +101,7 @@ test('generated C++ metadata records the same source fingerprint', () => {
   }
 })
 
-// Classes and singletons of the test GDExtensions: GodotJS reflects them
+// Classes and singletons of the test GDExtensions: godot-js-runtime reflects them
 // from ClassDB at run time, so they are not in the generated exports.
 function fixtureExtensionNames() {
   const fixtureRoot = path.join(packageRoot, 'native/tests/extension_fixture')

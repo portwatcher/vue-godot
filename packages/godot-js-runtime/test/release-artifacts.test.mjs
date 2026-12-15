@@ -80,8 +80,8 @@ test('deterministic tar archives round-trip modes and reject unsafe paths', () =
 
 test('deterministic ZIP output rejects unsafe paths', () => {
   const entries = [
-    { path: 'addons/godotjs/b', contents: Buffer.from('b') },
-    { path: 'addons/godotjs/a', contents: Buffer.from('a') },
+    { path: 'addons/godot_js_runtime/b', contents: Buffer.from('b') },
+    { path: 'addons/godot_js_runtime/a', contents: Buffer.from('a') },
   ]
   assert.deepEqual(
     createDeterministicZip(entries),
@@ -122,8 +122,8 @@ test('the universal ZIP is a clean manual-copy Godot add-on', () => {
     assert.equal(first.archives.length, 1)
     assert.equal(first.manifest.schemaVersion, 2)
     assert.equal(first.manifest.archives.length, 1)
-    assert.equal(first.manifest.runtimeName, 'GodotJS')
-    assert.equal(first.manifest.packageName, 'godotjs')
+    assert.equal(first.manifest.runtimeName, 'godot-js-runtime')
+    assert.equal(first.manifest.packageName, 'godot-js-runtime')
     assert.equal(first.manifest.artifacts.length, 14)
     assert.ok(
       first.manifest.artifacts.every((artifact) => artifact.archive !== null),
@@ -134,30 +134,30 @@ test('the universal ZIP is a clean manual-copy Godot add-on', () => {
       ),
     )
     const archiveName = first.archives[0].name
-    assert.equal(archiveName, 'godotjs-v0.0.2.zip')
+    assert.equal(archiveName, 'godot-js-runtime-v0.0.2.zip')
     assert.equal(
       sha256(fs.readFileSync(path.join(firstOutput, archiveName))),
       sha256(fs.readFileSync(path.join(secondOutput, archiveName))),
     )
 
     const names = zipEntries(path.join(firstOutput, archiveName))
-    assert.ok(names.every((name) => name.startsWith('addons/godotjs/')))
+    assert.ok(names.every((name) => name.startsWith('addons/godot_js_runtime/')))
     for (const name of [
-      'addons/godotjs/LICENSE',
-      'addons/godotjs/README.md',
-      'addons/godotjs/THIRD_PARTY_NOTICES.md',
-      'addons/godotjs/licenses/GodotJS-MIT.txt',
-      'addons/godotjs/licenses/godot-cpp-MIT.md',
-      'addons/godotjs/licenses/quickjs-ng-MIT.txt',
-      'addons/godotjs/PROVENANCE.json',
-      'addons/godotjs/SHA256SUMS',
-      'addons/godotjs/godotjs.gdextension',
-      'addons/godotjs/manifest.json',
-      'addons/godotjs/typings/godot.d.ts',
-      'addons/godotjs/typings/godot-js.d.ts',
-      'addons/godotjs/typings/godot-jsb.d.ts',
-      'addons/godotjs/typings/index.d.ts',
-      'addons/godotjs/typings/manifest.json',
+      'addons/godot_js_runtime/LICENSE',
+      'addons/godot_js_runtime/README.md',
+      'addons/godot_js_runtime/THIRD_PARTY_NOTICES.md',
+      'addons/godot_js_runtime/licenses/GodotJS-MIT.txt',
+      'addons/godot_js_runtime/licenses/godot-cpp-MIT.md',
+      'addons/godot_js_runtime/licenses/quickjs-ng-MIT.txt',
+      'addons/godot_js_runtime/PROVENANCE.json',
+      'addons/godot_js_runtime/SHA256SUMS',
+      'addons/godot_js_runtime/godot_js_runtime.gdextension',
+      'addons/godot_js_runtime/manifest.json',
+      'addons/godot_js_runtime/typings/godot.d.ts',
+      'addons/godot_js_runtime/typings/godot-js.d.ts',
+      'addons/godot_js_runtime/typings/godot-jsb.d.ts',
+      'addons/godot_js_runtime/typings/index.d.ts',
+      'addons/godot_js_runtime/typings/manifest.json',
     ]) {
       assert.ok(names.includes(name), name)
     }
@@ -168,7 +168,7 @@ test('the universal ZIP is a clean manual-copy Godot add-on', () => {
     assert.deepEqual(fs.readdirSync(projectDirectory), ['addons'])
     assert.ok(
       fs.existsSync(
-        path.join(projectDirectory, 'addons/godotjs/godotjs.gdextension'),
+        path.join(projectDirectory, 'addons/godot_js_runtime/godot_js_runtime.gdextension'),
       ),
     )
     assert.equal(
@@ -184,7 +184,7 @@ test('manual-copy installation rejects missing or ambiguous release ZIPs', () =>
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'godot-js-zips-'))
   try {
     assert.throws(() => installReleaseAddon(dir, dir), /found 0/)
-    for (const name of ['godotjs-v1.zip', 'godotjs-v2.zip']) {
+    for (const name of ['godot-js-runtime-v1.zip', 'godot-js-runtime-v2.zip']) {
       fs.writeFileSync(path.join(dir, name), '')
     }
     assert.throws(() => installReleaseAddon(dir, dir), /found 2/)
@@ -198,7 +198,7 @@ test('the native build workspace cannot be published to npm', () => {
     fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf-8'),
   )
   assert.equal(packageJson.private, true)
-  assert.equal(packageJson.name, '@vue-godot/internal-godotjs')
+  assert.equal(packageJson.name, '@vue-godot/internal-godot-js-runtime')
   assert.equal(packageJson.bin, undefined)
   assert.equal(packageJson.publishConfig, undefined)
 })

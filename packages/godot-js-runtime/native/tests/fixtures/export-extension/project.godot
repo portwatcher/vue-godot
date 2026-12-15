@@ -1,10 +1,10 @@
-; Export smoke project: GodotJS next to two test GDExtensions.
+; Export smoke project: godot-js-runtime next to two test GDExtensions.
 
 config_version=5
 
 [application]
 
-config/name="GodotJS Extensions Smoke"
+config/name="godot-js-runtime Extensions Smoke"
 run/main_scene="res://main.tscn"
 config/features=PackedStringArray("4.4", "GL Compatibility")
 config/icon="res://icon.svg"

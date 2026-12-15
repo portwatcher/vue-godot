@@ -48,7 +48,7 @@ test('shellQuote leaves safe tokens readable and quotes shell-sensitive values',
   assert.equal(shellQuote('release;candidate'), "'release;candidate'")
 })
 
-test('GodotJS release manifest validator requires the complete pinned matrix', () => {
+test('godot-js-runtime release manifest validator requires the complete pinned matrix', () => {
   const version = '0.0.1'
   const baseUrl = defaultReleaseBaseUrl(version)
   const name = universalReleaseArchiveName(version)
@@ -77,8 +77,8 @@ test('GodotJS release manifest validator requires the complete pinned matrix', (
   })
   const manifest = {
     schemaVersion: 2,
-    runtimeName: 'GodotJS',
-    packageName: 'godotjs',
+    runtimeName: 'godot-js-runtime',
+    packageName: 'godot-js-runtime',
     version,
     gitCommit: commit,
     godotMinimum: '4.4',

@@ -220,7 +220,7 @@ export function stableCompatibilityReleaseTag(runtimeVersion, godotVersion) {
     throw new Error(`Invalid runtime version: ${String(runtimeVersion)}`)
   }
   parseStableGodotTag(godotVersion)
-  return `godotjs-v${runtimeVersion}-godot-${godotVersion.replace(/-stable$/, '')}`
+  return `godot-js-runtime-v${runtimeVersion}-godot-${godotVersion.replace(/-stable$/, '')}`
 }
 
 async function fetchJson(url, token, fetchImplementation = fetch) {
@@ -368,7 +368,7 @@ async function runCli() {
     appendGitHubOutput(options.githubOutput, {
       version: metadata.version,
       installed_version: metadata.installedVersion,
-      godotjs_version: runtimeVersion,
+      godot_js_runtime_version: runtimeVersion,
       release_tag: releaseTag,
     })
   }

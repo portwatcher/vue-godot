@@ -1,22 +1,22 @@
-# GodotJS Demo
+# godot-js-runtime Demo
 
-This is the standalone, non-Vue TypeScript fixture for GodotJS. It demonstrates
+This is the standalone, non-Vue TypeScript fixture for godot-js-runtime. It demonstrates
 lifecycle methods, input-driven movement, an exported
 inspector property, a declared signal backed by `Callable`, resource loading,
 and a Promise job. A successful headless run prints:
 
 ```text
-[godotjs-demo] PHASE6_STANDALONE_DEMO PASS
+[godot-js-runtime-demo] PHASE6_STANDALONE_DEMO PASS
 ```
 
 An exported build launched by the platform matrix prints its runtime, official
 Godot, and platform identity:
 
 ```text
-[godotjs-export] STANDALONE PASS runtime=0.0.1 godot=<stable-version> (official) platform=<platform>
+[godot-js-runtime-export] STANDALONE PASS runtime=0.0.1 godot=<stable-version> (official) platform=<platform>
 ```
 
-Extract the GodotJS release ZIP at this project root, then build TypeScript and
+Extract the godot-js-runtime release ZIP at this project root, then build TypeScript and
 open the project with an official Godot editor:
 
 ```bash
@@ -24,8 +24,8 @@ npm run build
 godot --editor --path .
 ```
 
-`npm run dev` watches the TypeScript source. GodotJS is installed only by
-manually copying the complete `addons/godotjs` directory; this demo has no Vue
+`npm run dev` watches the TypeScript source. godot-js-runtime is installed only by
+manually copying the complete `addons/godot_js_runtime` directory; this demo has no Vue
 or extension npm dependency.
 
 The checked-in export presets cover macOS universal, Windows x86_64, Linux
@@ -38,7 +38,7 @@ npm run setup:godot
 npm run setup:godot-templates
 npm run smoke:platform-exports
 npm run smoke:platform-exports -- \
-  --release-dir .artifacts/godotjs/0.0.1
+  --release-dir .artifacts/godot-js-runtime/0.0.1
 ```
 
 The second run installs every target into fresh staged projects from verified

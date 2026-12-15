@@ -10,10 +10,10 @@ import {
 const scriptPath = fileURLToPath(import.meta.url)
 const packageRoot = path.resolve(path.dirname(scriptPath), '..')
 const repoRoot = path.resolve(packageRoot, '../..')
-const addonRoot = path.join(packageRoot, 'addon/godotjs')
+const addonRoot = path.join(packageRoot, 'addon/godot_js_runtime')
 const templatePath = path.join(
   packageRoot,
-  'native/godotjs.gdextension.in',
+  'native/godot_js_runtime.gdextension.in',
 )
 
 function readJson(filePath) {
@@ -21,8 +21,8 @@ function readJson(filePath) {
 }
 
 function resolveGitCommit() {
-  if (process.env.GODOTJS_GIT_COMMIT) {
-    return process.env.GODOTJS_GIT_COMMIT
+  if (process.env.GODOT_JS_RUNTIME_GIT_COMMIT) {
+    return process.env.GODOT_JS_RUNTIME_GIT_COMMIT
   }
   try {
     return execFileSync('git', ['rev-parse', 'HEAD'], {
@@ -76,8 +76,8 @@ export function generateExtensionManifest(options = {}) {
   })
   const manifest = {
     schemaVersion: 2,
-    runtimeName: 'GodotJS',
-    packageName: 'godotjs',
+    runtimeName: 'godot-js-runtime',
+    packageName: 'godot-js-runtime',
     version: packageJson.version,
     gitCommit:
       options.gitCommit ??
@@ -101,7 +101,7 @@ export function generateExtensionManifest(options = {}) {
   if (options.write !== false) {
     fs.mkdirSync(addonRoot, { recursive: true })
     fs.writeFileSync(
-      path.join(addonRoot, 'godotjs.gdextension'),
+      path.join(addonRoot, 'godot_js_runtime.gdextension'),
       extension,
     )
     fs.writeFileSync(

@@ -57,12 +57,12 @@ const webExportBrowser = path.join(
   'scripts/run-web-export-browser.mjs',
 )
 const expectedMarkers = Object.freeze({
-  standalone: '[godotjs-export] STANDALONE PASS',
-  vue: '[godotjs-export] VUE PASS',
-  extensions: '[godotjs-export] EXTENSIONS PASS',
+  standalone: '[godot-js-runtime-export] STANDALONE PASS',
+  vue: '[godot-js-runtime-export] VUE PASS',
+  extensions: '[godot-js-runtime-export] EXTENSIONS PASS',
 })
 const applicationWorkspaces = Object.freeze({
-  standalone: 'godotjs-demo',
+  standalone: 'godot-js-runtime-demo',
   vue: 'native-app-demo',
 })
 const defaultFixtureBinaryRoot = path.join(packageRoot, 'native/bin/fixtures')
@@ -143,7 +143,7 @@ function usage() {
   console.log(`Usage: node scripts/smoke-platform-exports.mjs [options]
 
 Export and verify the standalone runtime demo, the representative Vue app, and
-GodotJS next to two test GDExtensions.
+godot-js-runtime next to two test GDExtensions.
 
 Options:
   --godot <path>       Compatible official Godot executable (or GODOT_BIN).
@@ -313,7 +313,7 @@ function scopedRemove(targetPath, parentPath) {
 function inTreeRuntimeManifest() {
   const manifestPath = path.join(
     packageRoot,
-    'addon/godotjs/manifest.json',
+    'addon/godot_js_runtime/manifest.json',
   )
   return JSON.parse(fs.readFileSync(manifestPath, 'utf-8'))
 }
@@ -321,7 +321,7 @@ function inTreeRuntimeManifest() {
 function releaseManifest(releaseDirectory) {
   return JSON.parse(
     fs.readFileSync(
-      path.join(releaseDirectory, 'godotjs-manifest.json'),
+      path.join(releaseDirectory, 'godot-js-runtime-manifest.json'),
       'utf-8',
     ),
   )
@@ -458,8 +458,8 @@ function installRuntime(projectRoot, sourceRoot, targetIds, releaseDirectory) {
   if (releaseDirectory) {
     installReleaseAddon(projectRoot, releaseDirectory)
   } else {
-    const addonSource = path.join(sourceRoot, 'addon/godotjs')
-    const addonDestination = path.join(projectRoot, 'addons/godotjs')
+    const addonSource = path.join(sourceRoot, 'addon/godot_js_runtime')
+    const addonDestination = path.join(projectRoot, 'addons/godot_js_runtime')
     fs.cpSync(addonSource, addonDestination, { recursive: true })
     const selected = new Set(targetIds)
     for (const target of releaseTargets) {
@@ -472,14 +472,14 @@ function installRuntime(projectRoot, sourceRoot, targetIds, releaseDirectory) {
   }
   const descriptor = path.join(
     projectRoot,
-    'addons/godotjs/godotjs.gdextension',
+    'addons/godot_js_runtime/godot_js_runtime.gdextension',
   )
   if (!fs.existsSync(descriptor)) {
-    throw new Error('GodotJS manual copy did not install the descriptor')
+    throw new Error('godot-js-runtime manual copy did not install the descriptor')
   }
   return {
     targets: targetIds,
-    checkedFiles: recursiveFiles(path.join(projectRoot, 'addons/godotjs')).length,
+    checkedFiles: recursiveFiles(path.join(projectRoot, 'addons/godot_js_runtime')).length,
   }
 }
 
@@ -550,14 +550,14 @@ function inspectExport({
     assertIncludes(
       entries,
       new RegExp(
-        `Frameworks/libgodotjs\\.macos\\.${nativeMode(mode)}\\.universal\\.framework/Resources/Info\\.plist$`,
+        `Frameworks/libgodot_js_runtime\\.macos\\.${nativeMode(mode)}\\.universal\\.framework/Resources/Info\\.plist$`,
       ),
       'macOS export',
     )
     assertIncludes(
       entries,
       new RegExp(
-        `Frameworks/libgodotjs\\.macos\\.${nativeMode(mode)}\\.universal\\.framework/libgodotjs\\.macos\\.${nativeMode(mode)}\\.universal$`,
+        `Frameworks/libgodot_js_runtime\\.macos\\.${nativeMode(mode)}\\.universal\\.framework/libgodot_js_runtime\\.macos\\.${nativeMode(mode)}\\.universal$`,
       ),
       'macOS export',
     )
@@ -568,7 +568,7 @@ function inspectExport({
       assertIncludes(
         entries,
         new RegExp(
-          `^lib/${architecture}/libgodotjs\\.android\\.${nativeMode(mode)}\\.(?:arm64|x86_64)\\.so$`,
+          `^lib/${architecture}/libgodot_js_runtime\\.android\\.${nativeMode(mode)}\\.(?:arm64|x86_64)\\.so$`,
         ),
         `Android ${architecture} export`,
       )
@@ -580,7 +580,7 @@ function inspectExport({
     assertIncludes(
       names,
       new RegExp(
-        `libgodotjs\\.ios\\.${nativeMode(mode)}\\.xcframework/Info\\.plist$`,
+        `libgodot_js_runtime\\.ios\\.${nativeMode(mode)}\\.xcframework/Info\\.plist$`,
       ),
       'iOS export',
     )
@@ -590,7 +590,7 @@ function inspectExport({
     assertIncludes(
       names,
       new RegExp(
-        `libgodotjs\\.web\\.${nativeMode(mode)}\\.wasm32\\.wasm$`,
+        `libgodot_js_runtime\\.web\\.${nativeMode(mode)}\\.wasm32\\.wasm$`,
       ),
       'Web export',
     )
@@ -1017,7 +1017,7 @@ function androidTestKeystore(evidenceRoot) {
         '-keypass',
         'android',
         '-dname',
-        'CN=GodotJS Export Smoke,O=Vue Godot,C=US',
+        'CN=godot-js-runtime Export Smoke,O=Vue Godot,C=US',
         '-keyalg',
         'RSA',
         '-validity',
@@ -1233,7 +1233,7 @@ function linkIosSimulatorRuntimeSlices(runtimeArchive, launchRoot) {
   for (const architecture of ['arm64', 'x86_64']) {
     const outputPath = path.join(
       launchRoot,
-      `libgodotjs.${architecture}.dylib`,
+      `libgodot_js_runtime.${architecture}.dylib`,
     )
     run(
       'xcrun',
@@ -1459,7 +1459,7 @@ async function launchIos(application, mode, outputDirectory) {
     const runtimeSimulatorArchive = findRecursiveFile(
       outputDirectory,
       (filePath) =>
-        filePath.includes('libgodotjs.ios.') &&
+        filePath.includes('libgodot_js_runtime.ios.') &&
         filePath.includes('ios-arm64_x86_64-simulator') &&
         filePath.endsWith('.a'),
       'iOS runtime simulator archive',

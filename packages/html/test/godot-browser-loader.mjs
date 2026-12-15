@@ -263,8 +263,30 @@ export function load(url, context, nextLoad) {
             if (path.endsWith('.wav')) {
               return { __mock: true, __kind: 'wav', path, loop_mode: 0 }
             }
-            return { __mock: true, __kind: 'local', path, loop: false }
+            if (path.includes('__missing__')) return null
+            return {
+              __mock: true,
+              __kind: 'local',
+              path,
+              loop: false,
+              get_width: () => (globalThis.__htmlTestTextureSize ?? { width: 64 }).width,
+              get_height: () => (globalThis.__htmlTestTextureSize ?? { height: 64 }).height,
+            }
           },
+        }
+
+        export class Rect2 {
+          constructor(x = 0, y = 0, width = 0, height = 0) {
+            this.position = { x, y }
+            this.size = { x: width, y: height }
+          }
+        }
+
+        export class AtlasTexture {
+          __mock = true
+          __kind = 'atlas'
+          atlas = null
+          region = null
         }
 
         export const DirAccess = {
@@ -309,6 +331,11 @@ export function load(url, context, nextLoad) {
             return this._loadBuffer(buffer, 'png')
           }
 
+          // Decoded size; tests set __htmlTestImageDataSize to drive the cache's byte bound.
+          get_data_size() {
+            return globalThis.__htmlTestImageDataSize ?? this._bufferByteLength ?? 0
+          }
+
           load_jpg_from_buffer(buffer) {
             return this._loadBuffer(buffer, 'jpg')
           }
@@ -344,6 +371,14 @@ export function load(url, context, nextLoad) {
             t._scale = image._scale
             t._bufferByteLength = image._bufferByteLength
             return t
+          }
+
+          get_width() {
+            return (globalThis.__htmlTestTextureSize ?? { width: 64 }).width
+          }
+
+          get_height() {
+            return (globalThis.__htmlTestTextureSize ?? { height: 64 }).height
           }
         }
 
@@ -456,6 +491,7 @@ export function load(url, context, nextLoad) {
 
         globalThis.__audioTestFetchHandler = null
         globalThis.__videoTestFetchHandler = null
+        globalThis.__htmlTestFetchHandler = null
 
         function contentTypeForUrl(url) {
           const value = String(url)
@@ -471,6 +507,9 @@ export function load(url, context, nextLoad) {
         }
 
         export async function fetch(url) {
+          if (globalThis.__htmlTestFetchHandler) {
+            return globalThis.__htmlTestFetchHandler(url)
+          }
           if (globalThis.__audioTestFetchHandler) {
             return globalThis.__audioTestFetchHandler(url)
           }

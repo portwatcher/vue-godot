@@ -102,7 +102,7 @@ npm run dev
 ```
 
 `create` runs the initial `npm install`, generates declarations, and builds the
-first bundle. Install GodotJS separately by extracting its universal release
+first bundle. Install godot-js-runtime separately by extracting its universal release
 ZIP at the project root. Keep `npm run dev` running while editing `vue/src`; Vite rebuilds
 `dist/app.js` and stable `dist/chunks/*.js` files for the Godot editor to
 reload.
@@ -118,8 +118,8 @@ Generated projects provide this type-generation command:
 | ------------------- | ----------------------------------------------- |
 | `npm run gen:types` | Regenerate Godot and Vue component declarations |
 
-The CLI never installs, updates, or removes GodotJS. `vue-godot doctor`
-checks that `addons/godotjs/godotjs.gdextension` and its mapped libraries are
+The CLI never installs, updates, or removes godot-js-runtime. `vue-godot doctor`
+checks that `addons/godot_js_runtime/godot_js_runtime.gdextension` and its mapped libraries are
 present and reports the manual GitHub-release installation step when missing.
 
 Generated projects also include `docs/production.md` and
@@ -184,7 +184,7 @@ dependencies during watch rebuilds.
 cd my-existing-godot-project
 npx vue-godot integrate
 npm install
-# Extract godotjs-v<version>.zip here
+# Extract godot-js-runtime-v<version>.zip here
 npm run dev
 ```
 
@@ -203,7 +203,7 @@ With a Godot executable (`--godot` or `GODOT_BIN`), Godot dumps its API
 inside the project (`--headless --path <project> --dump-extension-api`;
 it runs `--import` first when `.godot/extension_list.cfg` is missing). The
 declarations then include the classes of every GDExtension the project loads
-and the running engine's newer classes and members, which the GodotJS runtime
+and the running engine's newer classes and members, which the godot-js-runtime runtime
 reflects at run time. Variant built-ins, utility functions and global enums
 always come from the runtime's pinned surface
 (`templates/runtime-surface.json`), so the declarations never promise members
@@ -240,7 +240,7 @@ Volar sees one unambiguous component definition.
 ### `doctor`
 
 Check local project setup, package specs and installed versions, the manually
-installed GodotJS add-on, stock-Godot declarations,
+installed godot-js-runtime add-on, stock-Godot declarations,
 Vite/Volar configuration (including the `commonJsBundleFormat()` plugin, an
 error on Vite 7 and later), export settings, migration risks, and
 plugin-backed API hints.

@@ -6,7 +6,7 @@ const scriptPath = fileURLToPath(import.meta.url)
 const packageRoot = path.resolve(path.dirname(scriptPath), '..')
 const repositoryRoot = path.resolve(packageRoot, '../..')
 
-export const exportSmokeFeature = 'godotjs_export_smoke'
+export const exportSmokeFeature = 'godot_js_runtime_export_smoke'
 const exportApplicationResources = [
   'dist/*.js',
   'dist/**/*.js',
@@ -23,10 +23,10 @@ const exportApplicationResources = [
 export const exportApplications = Object.freeze([
   Object.freeze({
     id: 'standalone',
-    name: 'GodotJS Smoke',
-    slug: 'godotjs-smoke',
+    name: 'godot-js-runtime Smoke',
+    slug: 'godot-js-runtime-smoke',
     bundleId: 'org.vuegodot.javascript.runtime.smoke',
-    root: path.join(repositoryRoot, 'apps/godotjs-demo'),
+    root: path.join(repositoryRoot, 'apps/godot-js-runtime-demo'),
   }),
   Object.freeze({
     id: 'vue',
@@ -35,18 +35,18 @@ export const exportApplications = Object.freeze([
     bundleId: 'org.vuegodot.nativeappdemo',
     root: path.join(repositoryRoot, 'apps/native-app-demo'),
   }),
-  // GodotJS next to two test GDExtensions (native/tests/extension_fixture).
+  // godot-js-runtime next to two test GDExtensions (native/tests/extension_fixture).
   // The fixture libraries are built for the platforms listed here; iOS
   // would need static fixture XCFrameworks and is not covered.
   Object.freeze({
     id: 'extensions',
-    name: 'GodotJS Extensions Smoke',
-    slug: 'godotjs-extensions-smoke',
+    name: 'godot-js-runtime Extensions Smoke',
+    slug: 'godot-js-runtime-extensions-smoke',
     bundleId: 'org.vuegodot.javascript.extensions.smoke',
     root: path.join(packageRoot, 'native/tests/fixtures/export-extension'),
     fixtureExtensions: Object.freeze([
-      'godotjs_fixture_a',
-      'godotjs_fixture_b',
+      'godot_js_runtime_fixture_a',
+      'godot_js_runtime_fixture_b',
     ]),
     platforms: Object.freeze(['macos', 'windows', 'linux', 'android', 'web']),
   }),
