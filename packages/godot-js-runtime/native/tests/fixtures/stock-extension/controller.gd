@@ -7,7 +7,7 @@ const TARGET := "res://pet.mjs"
 const VERSION_TWO := "res://pet-v2.source"
 
 func fail(message: String) -> void:
-	push_error("GodotJS extension reload contract failed: %s" % message)
+	push_error("godot-js-runtime extension reload contract failed: %s" % message)
 	get_tree().quit(1)
 
 func _ready() -> void:
@@ -38,5 +38,5 @@ func _ready() -> void:
 	if probe.call("verify_after_reload") != true:
 		fail("JavaScript view after reload")
 		return
-	print("[godotjs] EXTENSION_RELOAD PASS")
+	print("[godot-js-runtime] EXTENSION_RELOAD PASS")
 	get_tree().quit()

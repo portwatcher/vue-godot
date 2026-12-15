@@ -33,7 +33,7 @@ function genTypesUsage(): never {
   console.error(
     `Usage: vue-godot gen-types [options]
 
-Generate GodotJS declarations, then generate Vue
+Generate godot-js-runtime declarations, then generate Vue
 GlobalComponents type augmentation from those declarations.
 
 Options:
@@ -261,6 +261,11 @@ Options:
   --storage   Add a Web Storage helper module
   --network   Add a network reachability helper module
   --device-api Add a native/device adapter status helper module
+  --migrate-runtime
+              Only migrate a GodotJS 0.0.x project (addons/godotjs) to
+              godot-js-runtime: settings, extension list, export presets,
+              then offer to delete addons/godotjs. Never installs binaries.
+  --yes       Delete addons/godotjs during the migration without asking
 `,
   )
   process.exit(1)
@@ -275,11 +280,19 @@ function parseIntegrateArgs(argv: string[]) {
   let storage = false
   let network = false
   let deviceApi = false
+  let migrateRuntime = false
+  let yes = false
 
   for (let i = 0; i < argv.length; i++) {
     switch (argv[i]) {
       case '-f':
         force = true
+        break
+      case '--migrate-runtime':
+        migrateRuntime = true
+        break
+      case '--yes':
+        yes = true
         break
       case '--html':
         html = true
@@ -325,6 +338,8 @@ function parseIntegrateArgs(argv: string[]) {
     storage,
     network,
     deviceApi,
+    migrateRuntime,
+    yes,
   }
 }
 
@@ -458,6 +473,8 @@ switch (command) {
       storage: parsed.storage,
       network: parsed.network,
       deviceApi: parsed.deviceApi,
+      migrateRuntime: parsed.migrateRuntime,
+      yes: parsed.yes,
     })
     break
   }

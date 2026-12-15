@@ -1,0 +1,84 @@
+name: Upstream GodotJS check
+
+# godot-js-runtime is based on GodotJS (packages/godot-js-runtime/UPSTREAM.md).
+# Once a month, list the GodotJS releases published after the last review and
+# keep one open issue that asks for a review of them.
+
+on:
+  schedule:
+    - cron: '23 6 1 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: upstream-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Open or update the review issue for new GodotJS releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          upstream_file=packages/godot-js-runtime/UPSTREAM.md
+          reviewed="$(sed -n 's/^Last reviewed upstream release: `\([^`]*\)`.*/\1/p' "$upstream_file")"
+          if [ -z "$reviewed" ]; then
+            echo "$upstream_file names no last reviewed upstream release" >&2
+            exit 1
+          fi
+          releases="$(gh api 'repos/godotjs/GodotJS/releases?per_page=50' \
+            --jq '.[] | [.tag_name, .published_at[0:10], .html_url] | @tsv')"
+          if ! cut -f1 <<<"$releases" | grep -qxF "$reviewed"; then
+            note="The last reviewed release $reviewed is not among the 50 newest GodotJS releases; review them all."
+          else
+            note=""
+          fi
+          newer="$(awk -F'\t' -v reviewed="$reviewed" '$1 == reviewed { exit } { print }' <<<"$releases")"
+          if [ -z "$newer" ]; then
+            echo "No GodotJS release after $reviewed."
+            exit 0
+          fi
+
+          title="Upstream GodotJS review"
+          body_file="$RUNNER_TEMP/upstream-review.md"
+          {
+            echo "GodotJS releases published after the last review (\`$reviewed\`):"
+            echo
+            while IFS=$'\t' read -r tag date url; do
+              echo "- [\`$tag\`]($url) ($date)"
+            done <<<"$newer"
+            echo
+            if [ -n "$note" ]; then
+              echo "$note"
+              echo
+            fi
+            echo "Check the release notes and the [GodotJS changelog](https://github.com/godotjs/GodotJS/blob/main/CHANGELOG.md) for:"
+            echo
+            echo "1. changes to the conventions godot-js-runtime follows (the \`godot\` module, default-exported script classes, the \`godot-jsb\` subset);"
+            echo "2. fixes for problems that come from Godot itself, which may affect godot-js-runtime as well;"
+            echo "3. changes to the GodotJS licence, copyright line or location."
+            echo
+            echo "Then add a line to the review log in \`$upstream_file\`, update its \"Last reviewed upstream release\" line, and close this issue."
+            echo
+            echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          } > "$body_file"
+
+          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 \
+            --json number,title --jq ".[] | select(.title == \"$title\") | .number" | head -1)"
+          if [ -n "$existing" ]; then
+            gh issue edit "$existing" --repo "$GITHUB_REPOSITORY" --body-file "$body_file"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$body_file"
+          fi

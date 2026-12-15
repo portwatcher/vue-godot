@@ -1,9 +1,9 @@
-name: GodotJS Native GDExtension
+name: godot-js-runtime Native GDExtension
 
 on:
   pull_request:
     paths:
-      - '.github/workflows/godotjs.yml'
+      - '.github/workflows/godot-js-runtime.yml'
       - 'package*.json'
       - 'packages/godot-js-runtime/**'
   push:
@@ -11,7 +11,7 @@ on:
       - develop
       - main
     paths:
-      - '.github/workflows/godotjs.yml'
+      - '.github/workflows/godot-js-runtime.yml'
       - 'package*.json'
       - 'packages/godot-js-runtime/**'
   workflow_dispatch:
@@ -47,8 +47,8 @@ jobs:
       - name: Install
         run: npm ci
 
-      - name: Test GodotJS build tooling
-        run: npm run test:godotjs
+      - name: Test godot-js-runtime build tooling
+        run: npm run test:godot-js-runtime
 
       - name: Download official Godot 4.4.1
         run: |
@@ -112,7 +112,7 @@ jobs:
           npm run smoke:native --workspace=packages/godot-js-runtime --
           --skip-build
 
-  # The generated tables are pinned to Godot 4.4.1; on newer engines GodotJS
+  # The generated tables are pinned to Godot 4.4.1; on newer engines godot-js-runtime
   # fills members from ClassDB, and Godot moves members between classes
   # (4.5 moved StreamPeerTCP.Status to the new StreamPeerSocket). Run the
   # stock smoke, including the generated static surface check, on the latest

@@ -1,4 +1,4 @@
-name: GodotJS Release Matrix
+name: godot-js-runtime Release Matrix
 
 on:
   workflow_call:
@@ -24,17 +24,17 @@ on:
         type: string
         default: ''
     outputs:
-      godotjs_version:
-        description: Version of the verified GodotJS release bundle.
-        value: ${{ jobs.package-release.outputs.godotjs_version }}
+      godot_js_runtime_version:
+        description: Version of the verified godot-js-runtime release bundle.
+        value: ${{ jobs.package-release.outputs.godot_js_runtime_version }}
   pull_request:
     paths:
       - '.github/actions/setup-godot/**'
       - '.github/actions/setup-godot-export-templates/**'
       - '.github/workflows/godot-latest-stable.yml'
-      - '.github/workflows/godotjs-release.yml'
+      - '.github/workflows/godot-js-runtime-release.yml'
       - '.github/workflows/publish.yml'
-      - 'apps/godotjs-demo/**'
+      - 'apps/godot-js-runtime-demo/**'
       - 'apps/native-app-demo/**'
       - 'package*.json'
       - 'packages/godot-js-runtime/**'
@@ -52,9 +52,9 @@ on:
       - '.github/actions/setup-godot/**'
       - '.github/actions/setup-godot-export-templates/**'
       - '.github/workflows/godot-latest-stable.yml'
-      - '.github/workflows/godotjs-release.yml'
+      - '.github/workflows/godot-js-runtime-release.yml'
       - '.github/workflows/publish.yml'
-      - 'apps/godotjs-demo/**'
+      - 'apps/godot-js-runtime-demo/**'
       - 'apps/native-app-demo/**'
       - 'package*.json'
       - 'packages/godot-js-runtime/**'
@@ -70,7 +70,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: godotjs-release-${{ github.workflow }}-${{ github.ref }}
+  group: godot-js-runtime-release-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -167,13 +167,13 @@ jobs:
       - name: Upload platform artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: godotjs-${{ matrix.platform }}
-          path: packages/godot-js-runtime/addon/godotjs/bin
+          name: godot-js-runtime-bin-${{ matrix.platform }}
+          path: packages/godot-js-runtime/addon/godot_js_runtime/bin
           compression-level: 0
           if-no-files-found: error
 
       # Test GDExtensions for the two-extension export smoke. Not part of
-      # the release ZIP (the name avoids the godotjs-* download pattern).
+      # the release ZIP (the name avoids the godot-js-runtime-bin-* download pattern).
       - name: Upload fixture GDExtensions
         if: matrix.platform != 'ios'
         uses: actions/upload-artifact@v7
@@ -184,12 +184,12 @@ jobs:
           if-no-files-found: error
 
   package-release:
-    name: Package universal GodotJS ZIP
+    name: Package universal godot-js-runtime ZIP
     needs: build-release-artifacts
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     outputs:
-      godotjs_version: ${{ steps.godotjs_version.outputs.value }}
+      godot_js_runtime_version: ${{ steps.godot_js_runtime_version.outputs.value }}
 
     steps:
       - name: Checkout
@@ -204,8 +204,8 @@ jobs:
       - name: Install
         run: npm ci
 
-      - name: Resolve GodotJS version
-        id: godotjs_version
+      - name: Resolve godot-js-runtime version
+        id: godot_js_runtime_version
         run: >-
           node -e 'const fs = require("node:fs");
           const packageJson = require("./packages/godot-js-runtime/package.json");
@@ -214,13 +214,13 @@ jobs:
       - name: Download all platform artifacts
         uses: actions/download-artifact@v8
         with:
-          pattern: godotjs-*
-          path: packages/godot-js-runtime/addon/godotjs/bin
+          pattern: godot-js-runtime-bin-*
+          path: packages/godot-js-runtime/addon/godot_js_runtime/bin
           merge-multiple: true
 
       - name: Package deterministic universal ZIP
         if: inputs.release_base_url == ''
-        run: npm run package:godotjs
+        run: npm run package:godot-js-runtime
 
       - name: Package deterministic compatibility ZIP
         if: inputs.release_base_url != ''
@@ -234,8 +234,8 @@ jobs:
       - name: Upload release bundle
         uses: actions/upload-artifact@v7
         with:
-          name: godotjs-release
-          path: .artifacts/godotjs/${{ steps.godotjs_version.outputs.value }}
+          name: godot-js-runtime-release
+          path: .artifacts/godot-js-runtime/${{ steps.godot_js_runtime_version.outputs.value }}
           compression-level: 0
           if-no-files-found: error
 
@@ -315,8 +315,8 @@ jobs:
       - name: Download release bundle
         uses: actions/download-artifact@v8
         with:
-          name: godotjs-release
-          path: .artifacts/godotjs/${{ needs.package-release.outputs.godotjs_version }}
+          name: godot-js-runtime-release
+          path: .artifacts/godot-js-runtime/${{ needs.package-release.outputs.godot_js_runtime_version }}
 
       - name: Download fixture GDExtensions
         uses: actions/download-artifact@v8
@@ -331,7 +331,7 @@ jobs:
           node packages/godot-js-runtime/scripts/smoke-platform-exports.mjs
           --godot-version "${{ inputs.godot_version || '4.7.1-stable' }}"
           --platform "${{ matrix.platforms }}"
-          --release-dir ".artifacts/godotjs/${{ needs.package-release.outputs.godotjs_version }}"
+          --release-dir ".artifacts/godot-js-runtime/${{ needs.package-release.outputs.godot_js_runtime_version }}"
           ${{ matrix.launch_argument }}
 
       - name: Upload export evidence

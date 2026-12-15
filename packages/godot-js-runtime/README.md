@@ -1,4 +1,4 @@
-# GodotJS native source
+# godot-js-runtime native source
 
 > **Origin and credits.** godot-js-runtime (released until 0.0.2 under the
 > name GodotJS) is based on [GodotJS](https://github.com/godotjs/GodotJS), the
@@ -14,16 +14,16 @@
 > GodotJS authors and contributors. The GodotJS licence is in
 > `licenses/GodotJS-MIT.txt`; see `THIRD_PARTY_NOTICES.md`.
 
-This private workspace builds the GodotJS GDExtension. It is repository build
+This private workspace builds the godot-js-runtime GDExtension. It is repository build
 infrastructure and is deliberately not publishable to npm.
 
-Users install GodotJS by downloading `godotjs-v<version>.zip` from a GitHub
+Users install godot-js-runtime by downloading `godot-js-runtime-v<version>.zip` from a GitHub
 release and extracting it at the root of a Godot project. The public add-on
 layout is:
 
 ```text
-addons/godotjs/
-├── godotjs.gdextension
+addons/godot_js_runtime/
+├── godot_js_runtime.gdextension
 ├── manifest.json
 ├── bin/
 ├── licenses/
@@ -36,6 +36,42 @@ The universal ZIP contains debug and release payloads for macOS universal,
 Windows x86_64, Linux x86_64, Android arm64/x86_64, iOS device/simulator, and
 threaded Web wasm32. A consumer must copy the complete directory; there is no
 npm installer, postinstall hook, target downloader, or partial-platform state.
+
+How godot-js-runtime relates to GodotJS, and how we keep track of it:
+[UPSTREAM.md](./UPSTREAM.md).
+
+### From GodotJS 0.0.x
+
+godot-js-runtime 0.0.1 and 0.0.2 were released under the name GodotJS, in
+`addons/godotjs`. The add-on is the same; its names changed:
+
+| Before (GodotJS 0.0.x)                        | Now (godot-js-runtime)                                           |
+| --------------------------------------------- | ---------------------------------------------------------------- |
+| `addons/godotjs/godotjs.gdextension`          | `addons/godot_js_runtime/godot_js_runtime.gdextension`           |
+| `libgodotjs.<platform>.<target>.<arch>`       | `libgodot_js_runtime.<platform>.<target>.<arch>`                 |
+| project settings `godotjs/runtime/*`          | `godot_js_runtime/runtime/*`                                     |
+| console markers `[godotjs] …`                 | `[godot-js-runtime] …`                                           |
+| release `godotjs-v<version>-godot-<godot>`    | `godot-js-runtime-v<version>-godot-<godot>`                      |
+| bundle banner `/*! godotjs:format=commonjs */` | `/*! godot-js-runtime:format=commonjs */`; the old one stays valid |
+
+Unchanged: the `godot`, `godot-js` and `godot-jsb` modules, script files
+(`.js`, `.mjs`, `.cjs`) and `defineScript`, and the `GodotJavaScriptRuntimeInfo`
+class.
+
+To migrate a project:
+
+1. Extract the godot-js-runtime ZIP at the project root (it creates
+   `addons/godot_js_runtime`).
+2. Run `npx vue-godot integrate --migrate-runtime` (add `--yes` to skip the
+   question). It renames the `[godotjs]` settings section, points
+   `.godot/extension_list.cfg` and export preset filters at the new folder, and
+   deletes `addons/godotjs`. It never installs or moves binaries.
+   `npx vue-godot doctor` lists what is left.
+
+godot-js-runtime refuses to start while `addons/godotjs` is still in the
+project, because Godot would load both and register the JavaScript language
+twice. Until the settings are renamed it reads the old `godotjs/runtime/*`
+keys and warns (0.1.x only).
 
 ## Development
 
@@ -58,17 +94,17 @@ npm run package:release --workspace=packages/godot-js-runtime
 npm run verify:release --workspace=packages/godot-js-runtime
 ```
 
-Release packaging writes `godotjs-v<version>.zip`, `godotjs-manifest.json`,
+Release packaging writes `godot-js-runtime-v<version>.zip`, `godot-js-runtime-manifest.json`,
 `PROVENANCE.json`, and `SHA256SUMS`. Verification checks architecture, exported
 entry point, dependency closure, GDExtension feature mappings, licensing,
 checksums, and the complete debug/release platform matrix.
 
 ## Runtime modules
 
-GodotJS provides `godot` and `godot-js` to project scripts. TypeScript
+godot-js-runtime provides `godot` and `godot-js` to project scripts. TypeScript
 declarations are maintained in `packages/cli/templates/typings` so Vue Godot's
 npm CLI can generate project types without treating the native extension as an
-npm dependency. The standalone demo in `apps/godotjs-demo` exercises the
+npm dependency. The standalone demo in `apps/godot-js-runtime-demo` exercises the
 same modules without Vue.
 
 ## GDExtension classes and newer engine API
@@ -80,7 +116,7 @@ in `ClassDB` is reflected at run time and behaves like a generated class:
 - classes of other GDExtensions in the project (for example the Npcify SDK's
   `NpcifyCharacter`, or a desktop integration singleton);
 - engine classes, methods, properties, signals, constants and enum values
-  that are newer than 4.4.1 when GodotJS runs on a newer Godot.
+  that are newer than 4.4.1 when godot-js-runtime runs on a newer Godot.
 
 ```ts
 import { NpcifyCharacter, Node3D } from 'godot'
@@ -165,7 +201,7 @@ accept the declared class and all its subclasses, including classes of other
 GDExtensions; objects of other classes throw a `TypeError`. Godot's API spells
 some property types as inspector hints: a class list such as
 `BaseMaterial3D,ShaderMaterial` for `GeometryInstance3D.material_override`,
-or `24/17:Font` for the elements of `Font.fallbacks`. GodotJS checks such a
+or `24/17:Font` for the elements of `Font.fallbacks`. godot-js-runtime checks such a
 property against the nearest common ancestor of the listed classes
 (`Material`), which is the type that Godot's setter takes:
 
@@ -186,7 +222,7 @@ typed with the setter's class.
 
 `npm run build:native -- --fixtures` also builds two small GDExtensions from
 the pinned godot-cpp (`native/tests/extension_fixture`, output in
-`native/bin/fixtures`). `npm run smoke:native` loads them next to GodotJS in
+`native/bin/fixtures`). `npm run smoke:native` loads them next to godot-js-runtime in
 `native/tests/fixtures/stock-extension` and checks the contract above on the
 selected Godot, plus `gen-types` for a two-extension project. The export smoke
 application `extensions` ships both libraries on macOS, Windows, Linux,
@@ -198,14 +234,14 @@ need static XCFrameworks linked into the Xcode export.
 Godot 4.4.1 is the minimum ABI floor. The scheduled latest-stable workflow
 resolves the newest official stable Godot release, validates checksums for the
 editor and export templates, builds and tests every target, runs stock-editor
-and exported-application gates, and publishes a new GodotJS compatibility
+and exported-application gates, and publishes a new godot-js-runtime compatibility
 release only after every required gate passes.
 
 The installer uses the universal macOS editor when available. For releases
 such as Godot 4.8, discovery verifies both the Apple Silicon and Intel archives
 and the installer selects the host architecture. Setup preserves executable
 permissions and allows up to three minutes for a macOS version probe so
-Rosetta can translate a new Intel editor. The GodotJS framework and release
+Rosetta can translate a new Intel editor. The godot-js-runtime framework and release
 ZIP remain universal. The export tests unpack the release into each
 staged project using PowerShell and .NET on Windows or `unzip` on Unix.
 
@@ -213,7 +249,7 @@ Godot 4.8's [iOS simulator template](../../docs/platforms/ios.md#godot-48-simula
 requires an extra x86_64 AccessKit library. The export test verifies the
 upstream archive, uses it only for affected simulator links, and records the
 library checksum in `launch.simulatorLink.supplementalAccessKit`. The device
-build and the distributed GodotJS ZIP stay unchanged.
+build and the distributed godot-js-runtime ZIP stay unchanged.
 
 The [daily workflow](../../.github/workflows/godot-latest-stable.yml) runs at
 05:17 UTC. Discovery failures open a tracking issue that closes on recovery.

@@ -6,7 +6,7 @@ Write native apps and Godot game UI using Vue.js.
 > name GodotJS), is based on [GodotJS](https://github.com/godotjs/GodotJS) by
 > huliangjie and the GodotJS contributors. It is a modified, independent
 > variant maintained here, not the GodotJS project. See
-> [Install GodotJS in any Godot project](#install-godotjs-in-any-godot-project)
+> [Install godot-js-runtime in any Godot project](#install-godot-js-runtime-in-any-godot-project)
 > for the credits.
 
 ```vue
@@ -53,12 +53,12 @@ capability adapters, while `game-ui` starts with a HUD-oriented screen of
 health, actions, and session controls. Choose either as a starting point—the
 difference is the starter content, not a runtime limitation.
 
-Install GodotJS, then install the Vue packages and start the build:
+Install godot-js-runtime, then install the Vue packages and start the build:
 
-1. Download `godotjs-v<version>.zip` from the latest
-   [GodotJS GitHub release](https://github.com/portwatcher/vue-godot/releases).
+1. Download `godot-js-runtime-v<version>.zip` from the latest
+   [godot-js-runtime GitHub release](https://github.com/portwatcher/vue-godot/releases).
 2. Extract it at the project root. The result must include
-   `addons/godotjs/godotjs.gdextension`.
+   `addons/godot_js_runtime/godot_js_runtime.gdextension`.
 3. Run:
 
 ```bash
@@ -69,7 +69,7 @@ npm run dev
 
 Open `project.godot` in an
 [official Godot editor](https://godotengine.org/download/) and press **F5**.
-Use `npm run build` for a one-time build. GodotJS is a native add-on, not an npm
+Use `npm run build` for a one-time build. godot-js-runtime is a native add-on, not an npm
 package; Vue Godot never downloads, upgrades, or removes it.
 
 The `app` profile includes HTML-like components, browser APIs, and native
@@ -132,9 +132,9 @@ With `--html`, familiar HTML-like components render to Godot nodes too:
 
 Both styles can be used in the same template.
 
-## Install GodotJS in any Godot project
+## Install godot-js-runtime in any Godot project
 
-GodotJS is the standalone JavaScript GDExtension for unmodified official Godot.
+godot-js-runtime is the standalone JavaScript GDExtension for unmodified official Godot.
 It is a Godot product in its own right; Vue Godot is a separate, optional npm
 framework that runs on it.
 
@@ -150,28 +150,32 @@ framework that runs on it.
 > built on QuickJS-ng and godot-cpp. It is not the GodotJS project and is not
 > endorsed by it, and its 0.0.x versions are not GodotJS versions. Thank you to
 > the GodotJS authors and contributors. The GodotJS licence ships in
-> `addons/godotjs/licenses/GodotJS-MIT.txt`; see
+> `addons/godot_js_runtime/licenses/GodotJS-MIT.txt`; see
 > [third-party notices](./packages/godot-js-runtime/THIRD_PARTY_NOTICES.md).
 
-Download the universal `godotjs-v*.zip` from
+Download the universal `godot-js-runtime-v*.zip` from
 [GitHub Releases](https://github.com/portwatcher/vue-godot/releases) and extract
 it at the project root:
 
 ```text
 your-project/
 ├── addons/
-│   └── godotjs/
-│       ├── godotjs.gdextension
+│   └── godot_js_runtime/
+│       ├── godot_js_runtime.gdextension
 │       ├── bin/                 # all supported platform libraries
 │       └── typings/             # standalone TypeScript declarations
 └── project.godot
 ```
 
-Commit the complete `addons/godotjs` directory. Do not install GodotJS with
+Projects that use GodotJS 0.0.x (`addons/godotjs`) extract the new ZIP and
+run `npx vue-godot integrate --migrate-runtime`; see
+[From GodotJS 0.0.x](./packages/godot-js-runtime/README.md#from-godotjs-00x).
+
+Commit the complete `addons/godot_js_runtime` directory. Do not install godot-js-runtime with
 npm, and do not copy only the current desktop library: the same add-on bundle
 contains debug and release binaries for macOS, Windows, Linux, Android, iOS,
 and Web. Standalone TypeScript projects include
-`addons/godotjs/typings/index.d.ts`; Vue projects run `npm run gen:types` for
+`addons/godot_js_runtime/typings/index.d.ts`; Vue projects run `npm run gen:types` for
 project declarations.
 
 Godot 4.4.1 is the minimum compatibility floor. Release integration tracks
@@ -179,7 +183,7 @@ the latest official stable Godot (4.8 at the time of writing): a daily workflow 
 official checksummed editor and export-template assets, runs stock-engine smoke
 tests plus the complete six-platform debug/release export matrix, and publishes
 a versioned universal GDExtension ZIP only when every gate passes. See the
-[GodotJS developer guide](./packages/godot-js-runtime/README.md) for native
+[godot-js-runtime developer guide](./packages/godot-js-runtime/README.md) for native
 builds, exports, and platform constraints.
 
 ## Packages
@@ -196,7 +200,7 @@ builds, exports, and platform constraints.
 
 ## Examples
 
-- [`apps/godotjs-demo`](./apps/godotjs-demo) — standalone TypeScript on
+- [`apps/godot-js-runtime-demo`](./apps/godot-js-runtime-demo) — standalone TypeScript on
   official Godot, with no Vue dependency
 - [`apps/native-app-demo`](./apps/native-app-demo) — routing, storage, network,
   permissions, and device APIs
@@ -212,7 +216,7 @@ and node ordering under [`apps`](./apps). See the
 
 - Node.js 20 or newer
 - Official Godot 4.4.1 or newer
-- GodotJS extracted under `addons/godotjs`
+- godot-js-runtime extracted under `addons/godot_js_runtime`
 
 ## Documentation
 

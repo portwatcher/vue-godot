@@ -24,7 +24,7 @@ const extensionFixtureRoot = path.join(
   packageRoot,
   'native/tests/fixtures/stock-extension',
 )
-export const fixtureExtensionNames = ['godotjs_fixture_a', 'godotjs_fixture_b']
+export const fixtureExtensionNames = ['godot_js_runtime_fixture_a', 'godot_js_runtime_fixture_b']
 const expectedCallbackException = 'PHASE3_EXPECTED_CALLBACK_EXCEPTION'
 const typeGeneratorPath = path.join(
   packageRoot,
@@ -262,7 +262,7 @@ function assertNoneOrForwardedChildCount(output, marker, description) {
   const count = countOccurrences(output, marker)
   const playCycles = countOccurrences(
     output,
-    '[godotjs] EDITOR_PLAY_START',
+    '[godot-js-runtime] EDITOR_PLAY_START',
   )
   if (count !== 0 && count !== playCycles) {
     throw new Error(
@@ -302,21 +302,21 @@ function prepareFixture() {
   )
   for (const projectRoot of [editorStagingRoot, sceneStagingRoot]) {
     fs.cpSync(
-      path.join(packageRoot, 'addon/godotjs'),
-      path.join(projectRoot, 'addons/godotjs'),
+      path.join(packageRoot, 'addon/godot_js_runtime'),
+      path.join(projectRoot, 'addons/godot_js_runtime'),
       { recursive: true },
     )
     const godotCache = path.join(projectRoot, '.godot')
     fs.mkdirSync(godotCache, { recursive: true })
     fs.writeFileSync(
       path.join(godotCache, 'extension_list.cfg'),
-      'res://addons/godotjs/godotjs.gdextension\n',
+      'res://addons/godot_js_runtime/godot_js_runtime.gdextension\n',
     )
   }
   stageExtensionFixture(extensionStagingRoot)
 }
 
-// Stages the stock-extension project: GodotJS next to two test GDExtensions
+// Stages the stock-extension project: godot-js-runtime next to two test GDExtensions
 // whose classes the generated binding tables do not know. The fixture
 // libraries come from `build-native --fixtures` (native/bin/fixtures).
 const pinnedApiPath = path.join(
@@ -325,7 +325,7 @@ const pinnedApiPath = path.join(
 )
 
 // The static surface of the generated (pinned 4.4.1) classes: every class
-// enum with its values, every constant and every static method. GodotJS
+// enum with its values, every constant and every static method. godot-js-runtime
 // 0.0.1 exposed exactly this on the class exports; reflection on newer
 // engines must keep all of it.
 export function generatedStaticSurface(apiPath = pinnedApiPath) {
@@ -354,15 +354,15 @@ export function generatedStaticSurface(apiPath = pinnedApiPath) {
 }
 
 export function stageExtensionFixture(projectRoot, options = {}) {
-  const addonRoot = options.addonRoot ?? path.join(packageRoot, 'addon/godotjs')
+  const addonRoot = options.addonRoot ?? path.join(packageRoot, 'addon/godot_js_runtime')
   const fixtureBinaryRoot =
     options.fixtureBinaryRoot ?? path.join(packageRoot, 'native/bin/fixtures')
   fs.rmSync(projectRoot, { recursive: true, force: true })
   fs.cpSync(extensionFixtureRoot, projectRoot, { recursive: true })
-  fs.cpSync(addonRoot, path.join(projectRoot, 'addons/godotjs'), {
+  fs.cpSync(addonRoot, path.join(projectRoot, 'addons/godot_js_runtime'), {
     recursive: true,
   })
-  const extensionList = ['res://addons/godotjs/godotjs.gdextension']
+  const extensionList = ['res://addons/godot_js_runtime/godot_js_runtime.gdextension']
   for (const name of fixtureExtensionNames) {
     const source = path.join(fixtureBinaryRoot, name)
     const libraries = fs.existsSync(source) ? fs.readdirSync(source) : []
@@ -413,7 +413,17 @@ function runExtensionScene(executable, runNumber) {
   )
   verifyLifecycle(output, description)
   for (const marker of extensionMarkers) {
-    assertCount(output, `[godotjs] ${marker}`, 1, description)
+    assertCount(output, `[godot-js-runtime] ${marker}`, 1, description)
+  }
+  // The project sets a runtime option under its key from before the rename.
+  if (
+    !output.includes(
+      'godot-js-runtime read the old project setting godotjs/runtime/maximum_promise_jobs_per_frame',
+    )
+  ) {
+    throw new Error(
+      `${description} did not read the old project setting key\n${output}`,
+    )
   }
   verifyProjectRuntimeBalance(output, description, 2)
   return output
@@ -434,19 +444,19 @@ function verifyCleanOutput(output, description) {
 }
 
 function verifyLifecycle(output, description) {
-  assertCount(output, '[godotjs] INITIALIZED', 1, description)
-  assertCount(output, '[godotjs] TERMINATED', 1, description)
+  assertCount(output, '[godot-js-runtime] INITIALIZED', 1, description)
+  assertCount(output, '[godot-js-runtime] TERMINATED', 1, description)
   verifyCleanOutput(output, description)
 }
 
 function verifyProjectRuntimeBalance(output, description, minimumCycles = 1) {
   const starts = countOccurrences(
     output,
-    '[godotjs] PROJECT_RUNTIME_STARTED live=1',
+    '[godot-js-runtime] PROJECT_RUNTIME_STARTED live=1',
   )
   const stops = countOccurrences(
     output,
-    '[godotjs] PROJECT_RUNTIME_STOPPED live=0',
+    '[godot-js-runtime] PROJECT_RUNTIME_STOPPED live=0',
   )
   if (starts < minimumCycles || starts !== stops) {
     throw new Error(
@@ -480,8 +490,8 @@ function verifySerializedScene() {
 }
 
 function verifyEditorLifecycle(output, description) {
-  const initialized = countOccurrences(output, '[godotjs] INITIALIZED')
-  const terminated = countOccurrences(output, '[godotjs] TERMINATED')
+  const initialized = countOccurrences(output, '[godot-js-runtime] INITIALIZED')
+  const terminated = countOccurrences(output, '[godot-js-runtime] TERMINATED')
   if (initialized < 1 || terminated < 1 || terminated > initialized) {
     throw new Error(
       `${description} expected at least one parent extension lifecycle, received ${String(initialized)} initialization(s) and ${String(terminated)} forwarded termination(s)\n${output}`,
@@ -493,11 +503,11 @@ function verifyEditorLifecycle(output, description) {
 function verifyEditorProjectRuntimes(output, description, playCycles) {
   const starts = countOccurrences(
     output,
-    '[godotjs] PROJECT_RUNTIME_STARTED live=1',
+    '[godot-js-runtime] PROJECT_RUNTIME_STARTED live=1',
   )
   const stops = countOccurrences(
     output,
-    '[godotjs] PROJECT_RUNTIME_STOPPED live=0',
+    '[godot-js-runtime] PROJECT_RUNTIME_STOPPED live=0',
   )
   if (
     (starts !== 2 && starts !== playCycles + 2) ||
@@ -555,37 +565,37 @@ export async function smokeStockGodot(options) {
   verifyEditorLifecycle(editorPlayOutput, 'headless editor play/stop loop')
   assertCount(
     editorPlayOutput,
-    '[godotjs] PHASE4_EDITOR_PLACEHOLDER PASS',
+    '[godot-js-runtime] PHASE4_EDITOR_PLACEHOLDER PASS',
     1,
     'headless editor play/stop loop',
   )
   assertCount(
     editorPlayOutput,
-    '[godotjs] PHASE4_TOOL_SCRIPT PASS',
+    '[godot-js-runtime] PHASE4_TOOL_SCRIPT PASS',
     1,
     'headless editor play/stop loop',
   )
   assertCount(
     editorPlayOutput,
-    '[godotjs] PHASE4_EDITOR_PLAY_LOOP PASS',
+    '[godot-js-runtime] PHASE4_EDITOR_PLAY_LOOP PASS',
     1,
     'headless editor play/stop loop',
   )
   assertCount(
     editorPlayOutput,
-    '[godotjs] PHASE5_EDITOR_LANGUAGE PASS',
+    '[godot-js-runtime] PHASE5_EDITOR_LANGUAGE PASS',
     1,
     'headless editor play/stop loop',
   )
   assertCount(
     editorPlayOutput,
-    '[godotjs] PHASE5_EDITOR_FILE_MONITOR PASS',
+    '[godot-js-runtime] PHASE5_EDITOR_FILE_MONITOR PASS',
     1,
     'headless editor play/stop loop',
   )
   assertNoneOrForwardedChildCount(
     editorPlayOutput,
-    '[godotjs] PHASE4_SCRIPT_READY PASS',
+    '[godot-js-runtime] PHASE4_SCRIPT_READY PASS',
     'headless editor play/stop loop',
   )
   assertNoneOrForwardedChildCount(
@@ -595,11 +605,11 @@ export async function smokeStockGodot(options) {
   )
   const editorPlayStarts = countOccurrences(
     editorPlayOutput,
-    '[godotjs] EDITOR_PLAY_START',
+    '[godot-js-runtime] EDITOR_PLAY_START',
   )
   const editorPlayStops = countOccurrences(
     editorPlayOutput,
-    '[godotjs] EDITOR_PLAY_STOP',
+    '[godot-js-runtime] EDITOR_PLAY_STOP',
   )
   if (editorPlayStarts < 3 || editorPlayStarts !== editorPlayStops) {
     throw new Error(
@@ -608,7 +618,7 @@ export async function smokeStockGodot(options) {
   }
   assertCount(
     editorPlayOutput,
-    '[godotjs] EDITOR_SCENE_READY',
+    '[godot-js-runtime] EDITOR_SCENE_READY',
     editorPlayStarts,
     'headless editor play/stop loop',
   )
@@ -629,62 +639,62 @@ export async function smokeStockGodot(options) {
     verifyLifecycle(output, description)
     assertCount(
       output,
-      '[godotjs] PHASE4_SCRIPT_READY PASS',
+      '[godot-js-runtime] PHASE4_SCRIPT_READY PASS',
       1,
       description,
     )
     assertCount(
       output,
-      '[godotjs] PHASE4_LIFECYCLE PASS',
+      '[godot-js-runtime] PHASE4_LIFECYCLE PASS',
       1,
       description,
     )
     assertCount(
       output,
-      '[godotjs] PHASE4_EXIT_TREE PASS',
+      '[godot-js-runtime] PHASE4_EXIT_TREE PASS',
       1,
       description,
     )
     assertCount(
       output,
-      '[godotjs] PHASE3_BINDING PASS',
+      '[godot-js-runtime] PHASE3_BINDING PASS',
       1,
       description,
     )
     assertCount(
       output,
-      '[godotjs] PHASE3_VARIANT_MATRIX PASS 39 types',
+      '[godot-js-runtime] PHASE3_VARIANT_MATRIX PASS 39 types',
       1,
       description,
     )
     assertCount(
       output,
-      '[godotjs] PHASE3_COMMONJS_BINDING PASS',
+      '[godot-js-runtime] PHASE3_COMMONJS_BINDING PASS',
       1,
       description,
     )
     assertCount(
       output,
-      '[godotjs] PHASE5_SIGNAL_PROMISE PASS',
+      '[godot-js-runtime] PHASE5_SIGNAL_PROMISE PASS',
       1,
       description,
     )
     assertCount(
       output,
-      '[godotjs] PHASE7_EPHEMERAL_SIGNAL PASS',
+      '[godot-js-runtime] PHASE7_EPHEMERAL_SIGNAL PASS',
       1,
       description,
     )
     assertCount(output, expectedCallbackException, 1, description)
     assertCount(
       output,
-      '[godotjs] PHASE2_MODULE_PROMISE PASS relative-esm resource-json',
+      '[godot-js-runtime] PHASE2_MODULE_PROMISE PASS relative-esm resource-json',
       1,
       description,
     )
     assertCount(
       output,
-      '[godotjs] PHASE2_LOOP_PROMISE PASS',
+      '[godot-js-runtime] PHASE2_LOOP_PROMISE PASS',
       8,
       description,
     )
@@ -710,37 +720,37 @@ export async function smokeStockGodot(options) {
   )
   assertCount(
     contractOutput,
-    '[godotjs] INITIALIZED',
+    '[godot-js-runtime] INITIALIZED',
     1,
     contractDescription,
   )
   assertCount(
     contractOutput,
-    '[godotjs] TERMINATED',
+    '[godot-js-runtime] TERMINATED',
     1,
     contractDescription,
   )
   assertCount(
     contractOutput,
-    '[godotjs] PHASE4_LANGUAGE_CONTRACT PASS',
+    '[godot-js-runtime] PHASE4_LANGUAGE_CONTRACT PASS',
     1,
     contractDescription,
   )
   assertCount(
     contractOutput,
-    '[godotjs] PHASE4_PROJECT_SETTINGS PASS',
+    '[godot-js-runtime] PHASE4_PROJECT_SETTINGS PASS',
     1,
     contractDescription,
   )
   assertCount(
     contractOutput,
-    '[godotjs] PHASE5_EDITOR_DIAGNOSTICS PASS',
+    '[godot-js-runtime] PHASE5_EDITOR_DIAGNOSTICS PASS',
     1,
     contractDescription,
   )
   assertCount(
     contractOutput,
-    '[godotjs] PHASE5_SOURCE_MAP_ERROR PASS',
+    '[godot-js-runtime] PHASE5_SOURCE_MAP_ERROR PASS',
     1,
     contractDescription,
   )
@@ -794,18 +804,18 @@ export async function smokeStockGodot(options) {
       'PHASE4_IN_MEMORY_RELOAD PASS',
       'PHASE4_PREDELETE PASS',
     ]) {
-      assertCount(output, `[godotjs] ${marker}`, 1, description)
+      assertCount(output, `[godot-js-runtime] ${marker}`, 1, description)
     }
-    assertCount(output, '[godotjs] RELOAD_DEFERRED', 1, description)
+    assertCount(output, '[godot-js-runtime] RELOAD_DEFERRED', 1, description)
     assertCount(
       output,
-      '[godotjs] SOFT_RELOAD_COMPLETE',
+      '[godot-js-runtime] SOFT_RELOAD_COMPLETE',
       4,
       description,
     )
     assertCount(
       output,
-      '[godotjs] HARD_RELOAD_COMPLETE',
+      '[godot-js-runtime] HARD_RELOAD_COMPLETE',
       1,
       description,
     )
@@ -843,14 +853,14 @@ export async function smokeStockGodot(options) {
   const allOutput = `${shellOutput}${editorPlayOutput}${firstRun}${secondRun}${contractOutput}${firstReload}${secondReload}${firstExtension}${secondExtension}`
   const extensionCycles = countOccurrences(
     allOutput,
-    '[godotjs] TERMINATED',
+    '[godot-js-runtime] TERMINATED',
   )
   console.log(
     `[stock-smoke] extension unloads observed: ${String(extensionCycles)} clean cycles`,
   )
   const runtimeCycles = countOccurrences(
     allOutput,
-    '[godotjs] PROJECT_RUNTIME_STOPPED live=0',
+    '[godot-js-runtime] PROJECT_RUNTIME_STOPPED live=0',
   )
   console.log(
     `[stock-smoke] attached scripts, reloads, and Promise jobs: ${String(runtimeCycles)} balanced project runtime cycles`,

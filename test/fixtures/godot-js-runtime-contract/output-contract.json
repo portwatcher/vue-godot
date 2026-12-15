@@ -13,7 +13,7 @@
   "entryPatterns": [
     {
       "description": "deterministic CommonJS bundle metadata",
-      "source": "^\\\"use strict\\\";\\n/\\*! godotjs:format=commonjs \\*/"
+      "source": "^/\\*! godot-js-runtime:format=commonjs \\*/\\n\\\"use strict\\\";"
     },
     {
       "description": "external godot CommonJS require",

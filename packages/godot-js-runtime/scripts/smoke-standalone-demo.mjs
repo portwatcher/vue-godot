@@ -13,14 +13,14 @@ import {
 const scriptPath = fileURLToPath(import.meta.url)
 const packageRoot = path.resolve(path.dirname(scriptPath), '..')
 const repositoryRoot = path.resolve(packageRoot, '../..')
-const demoRoot = path.join(repositoryRoot, 'apps/godotjs-demo')
-const successMarker = '[godotjs-demo] PHASE6_STANDALONE_DEMO PASS'
+const demoRoot = path.join(repositoryRoot, 'apps/godot-js-runtime-demo')
+const successMarker = '[godot-js-runtime-demo] PHASE6_STANDALONE_DEMO PASS'
 
 function parseArguments(argv) {
   const options = {
     godot: process.env.GODOT_BIN,
     keepTemporaryProject: false,
-    skipNativeBuild: process.env.GODOTJS_SKIP_NATIVE_BUILD === '1',
+    skipNativeBuild: process.env.GODOT_JS_RUNTIME_SKIP_NATIVE_BUILD === '1',
     releaseDirectory: undefined,
   }
   for (let index = 0; index < argv.length; ++index) {
@@ -86,15 +86,15 @@ function stageProject(root) {
   }
   const tsconfigPath = path.join(project, 'tsconfig.json')
   const tsconfig = JSON.parse(fs.readFileSync(tsconfigPath, 'utf-8'))
-  tsconfig.files = ['addons/godotjs/typings/index.d.ts', 'src/player.ts']
+  tsconfig.files = ['addons/godot_js_runtime/typings/index.d.ts', 'src/player.ts']
   fs.writeFileSync(tsconfigPath, `${JSON.stringify(tsconfig, null, 2)}\n`)
   copyFile(path.join(demoRoot, 'src/player.ts'), path.join(project, 'src/player.ts'))
   return project
 }
 
 function installLocalAddon(project) {
-  const source = path.join(packageRoot, 'addon/godotjs')
-  const destination = path.join(project, 'addons/godotjs')
+  const source = path.join(packageRoot, 'addon/godot_js_runtime')
+  const destination = path.join(project, 'addons/godot_js_runtime')
   copyTree(source, destination)
   copyTree(
     path.join(repositoryRoot, 'packages/cli/templates/typings'),
@@ -115,7 +115,7 @@ export async function smokeStandaloneDemo(options) {
   }
 
   const temporaryRoot = fs.mkdtempSync(
-    path.join(os.tmpdir(), 'godotjs-manual-copy-smoke-'),
+    path.join(os.tmpdir(), 'godot-js-runtime-manual-copy-smoke-'),
   )
   try {
     const project = stageProject(temporaryRoot)
@@ -124,9 +124,9 @@ export async function smokeStandaloneDemo(options) {
     } else {
       installLocalAddon(project)
     }
-    const extension = path.join(project, 'addons/godotjs/godotjs.gdextension')
+    const extension = path.join(project, 'addons/godot_js_runtime/godot_js_runtime.gdextension')
     if (!fs.existsSync(extension)) {
-      throw new Error('Manual copy did not install addons/godotjs')
+      throw new Error('Manual copy did not install addons/godot_js_runtime')
     }
     if (fs.existsSync(path.join(project, 'addons/godot-js-runtime'))) {
       throw new Error('Legacy runtime add-on path is present')
@@ -134,7 +134,7 @@ export async function smokeStandaloneDemo(options) {
     fs.mkdirSync(path.join(project, '.godot'), { recursive: true })
     fs.writeFileSync(
       path.join(project, '.godot/extension_list.cfg'),
-      'res://addons/godotjs/godotjs.gdextension\n',
+      'res://addons/godot_js_runtime/godot_js_runtime.gdextension\n',
     )
 
     run(

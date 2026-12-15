@@ -20,7 +20,7 @@ const pinnedApiPath = path.join(
   '../godot-js-runtime/native/third_party/godot-cpp/gdextension/extension_api.json',
 )
 const defaultOutputDirectory = path.join(packageRoot, 'templates/typings')
-// The parts of the pinned API that the GodotJS runtime cannot extend at run
+// The parts of the pinned API that the godot-js-runtime runtime cannot extend at run
 // time (Variant built-ins, utility functions, global enums and constants).
 // Declarations generated from a newer engine or a project dump use these
 // sections, so they never promise members that the runtime lacks.
@@ -484,7 +484,7 @@ function renderMethod(method, options = {}) {
 
 function renderEnum(value, indent = '  ') {
   if (value.typeOnly) {
-    // A global enum that the running engine has and the GodotJS runtime
+    // A global enum that the running engine has and the godot-js-runtime runtime
     // does not export: usable as a type, not as a value.
     return `${indent}export type ${value.name} = Integer`
   }
@@ -675,7 +675,7 @@ function renderClass(value, singletonNames, docsVersion) {
   }
   if (value.name === 'Object') {
     // Godot's Object.free() is not a ClassDB method, so the API dump lacks
-    // it; GodotJS defines it on every object wrapper.
+    // it; godot-js-runtime defines it on every object wrapper.
     lines.push(
       '    /** Destroys the object now. Throws a `TypeError` for `RefCounted` objects, which Godot frees by reference count. */',
       '    free(): void',

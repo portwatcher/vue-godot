@@ -53,11 +53,11 @@ test('extension and artifact manifests preserve canonical identities', () => {
   const extension = fs.readFileSync(
     path.join(
       packageRoot,
-      'addon/godotjs/godotjs.gdextension',
+      'addon/godot_js_runtime/godot_js_runtime.gdextension',
     ),
     'utf-8',
   )
-  assert.match(extension, /entry_symbol = "godotjs_library_init"/)
+  assert.match(extension, /entry_symbol = "godot_js_runtime_library_init"/)
   assert.match(extension, /compatibility_minimum = "4\.4"/)
   assert.match(extension, /linux\.debug\.x86_64/)
   assert.match(extension, /macos\.debug/)
@@ -115,7 +115,7 @@ test('GDExtension feature tags select every release target without fallback', ()
   const extensionSource = fs.readFileSync(
     path.join(
       packageRoot,
-      'addon/godotjs/godotjs.gdextension',
+      'addon/godot_js_runtime/godot_js_runtime.gdextension',
     ),
     'utf-8',
   )
@@ -123,7 +123,7 @@ test('GDExtension feature tags select every release target without fallback', ()
   assert.equal(libraries.size, releaseTargets.length)
   assert.equal(
     parseExtensionLibraries(extensionSource).get('web.release.threads.wasm32'),
-    'libgodotjs.web.template_release.wasm32.wasm',
+    'libgodot_js_runtime.web.template_release.wasm32.wasm',
   )
 })
 
@@ -305,7 +305,7 @@ test('stock fixture enforces binding, script-language, reload, and editor gates'
     'utf-8',
   )
   assert.match(project, /run\/main_run_args="--headless"/)
-  assert.match(project, /\[godotjs\]/)
+  assert.match(project, /\[godot_js_runtime\]/)
   assert.match(project, /runtime\/memory_limit_mb=96/)
   assert.match(project, /maximum_promise_jobs_per_frame=12000/)
   assert.match(editorPlugin, /PHASE4_EDITOR_PLACEHOLDER PASS/)
@@ -393,16 +393,29 @@ test('script-language implementation registers public contracts and runtime sett
   assert.match(language, /_reload_scripts/)
   assert.match(language, /JavaScriptLanguage::_get_built_in_templates\(/)
   assert.match(language, /project->validate_source/)
-  assert.match(projectSettings, /MEMORY_LIMIT_MB, 128, 16, 4096/)
-  assert.match(projectSettings, /MAXIMUM_STACK_SIZE_KB, 1024, 256, 16384/)
-  assert.match(
-    projectSettings,
-    /EXECUTION_TIMEOUT_MILLISECONDS, 5000, 0, 600000/,
-  )
-  assert.match(
-    projectSettings,
-    /MAXIMUM_PROMISE_JOBS_PER_FRAME, 10000, 1, 1000000/,
-  )
+  // Each setting: name, its key from before the rename, default, range.
+  for (const [name, legacyKey, limits] of [
+    ['MEMORY_LIMIT_MB', 'memory_limit_mb', '128, 16, 4096'],
+    ['MAXIMUM_STACK_SIZE_KB', 'maximum_stack_size_kb', '1024, 256, 16384'],
+    [
+      'EXECUTION_TIMEOUT_MILLISECONDS',
+      'execution_timeout_milliseconds',
+      '5000, 0, 600000',
+    ],
+    [
+      'MAXIMUM_PROMISE_JOBS_PER_FRAME',
+      'maximum_promise_jobs_per_frame',
+      '10000, 1, 1000000',
+    ],
+  ]) {
+    assert.ok(
+      projectSettings.includes(
+        `${name}, "godotjs/runtime/${legacyKey}", ${limits}`,
+      ),
+      `${name} setting definition`,
+    )
+  }
+  assert.match(projectSettings, /read the old project setting/)
   assert.match(scriptInstance, /GDExtensionScriptInstanceInfo3/)
   assert.match(scriptInstance, /godot::Ref<JavaScriptScript>/)
 })
@@ -419,7 +432,7 @@ test('native version constants match the private build metadata', () => {
   assert.ok(versionHeader.includes('MINIMUM_GODOT_VERSION[] = "4.4"'))
 })
 
-test('GodotJS native source uses only public GDExtension and godot-cpp headers', () => {
+test('godot-js-runtime native source uses only public GDExtension and godot-cpp headers', () => {
   const sourceFiles = [
     ...walkFiles(path.join(packageRoot, 'native/include')),
     ...walkFiles(path.join(packageRoot, 'native/src')),

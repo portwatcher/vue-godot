@@ -260,7 +260,7 @@ export function runtimeReleaseManifestErrors(manifest, packageVersion) {
   if (manifest.schemaVersion !== 2) {
     errors.push('runtime manifest schemaVersion must be 2')
   }
-  if (manifest.packageName !== 'godotjs') {
+  if (manifest.packageName !== 'godot-js-runtime') {
     errors.push('runtime manifest packageName must be godotjs')
   }
   if (manifest.version !== packageVersion) {

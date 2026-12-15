@@ -22,14 +22,14 @@ permissions:
   id-token: write
 
 jobs:
-  godotjs-release:
-    name: Verify GodotJS release matrix
-    uses: ./.github/workflows/godotjs-release.yml
+  godot-js-runtime-release:
+    name: Verify godot-js-runtime release matrix
+    uses: ./.github/workflows/godot-js-runtime-release.yml
     permissions:
       contents: read
 
   publish:
-    needs: godotjs-release
+    needs: godot-js-runtime-release
     runs-on: ubuntu-24.04
     timeout-minutes: 120
 
