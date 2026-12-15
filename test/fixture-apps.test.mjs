@@ -463,8 +463,8 @@ test('fixture app workspaces expose the regression build contract', () => {
       "formats: ['cjs']",
       "fileName: () => 'app.js'",
       externalModules,
-      "import { commonJsBundleBanner } from '@vue-godot/runtime-tscn/bundle-format'",
-      'banner: commonJsBundleBanner',
+      "import { commonJsBundleFormat } from '@vue-godot/runtime-tscn/bundle-format'",
+      'commonJsBundleFormat(),',
       "chunkFileNames: 'chunks/[name].js'",
       "alias: { vue: '@vue/runtime-core' }",
     ]) {

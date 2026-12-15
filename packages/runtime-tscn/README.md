@@ -20,9 +20,42 @@ dependency.
   marks its wrappers raw, so they never become reactive proxies.
 - Disconnect Vue-owned signal callables across an entire rendered subtree
   before its Godot nodes are queued for deletion.
-- Export `commonJsBundleBanner` from
-  `@vue-godot/runtime-tscn/bundle-format` for Vite/Rollup CommonJS bundles
-  loaded by GodotJS without loading the Godot-backed renderer in Node.
+- Export the `commonJsBundleFormat()` Vite plugin (and the
+  `commonJsBundleBanner` it writes) from `@vue-godot/runtime-tscn/bundle-format`
+  for Vite/Rollup CommonJS bundles loaded by GodotJS, without loading the
+  Godot-backed renderer in Node.
+
+## CommonJS Bundles For GodotJS
+
+GodotJS reads a `.js` file as CommonJS only when it starts with
+`/*! godotjs:format=commonjs */` (after an optional `"use strict";`);
+otherwise it evaluates the file as an ES module, and a CommonJS bundle fails
+with `ReferenceError: exports is not defined`. Add the plugin to the Vite
+config of the app:
+
+```ts
+import { commonJsBundleFormat } from '@vue-godot/runtime-tscn/bundle-format'
+
+export default defineConfig({
+  plugins: [commonJsBundleFormat(), vue()],
+  build: { lib: { formats: ['cjs'], fileName: () => 'app.js' /* ... */ } },
+})
+```
+
+The plugin puts the banner on the first line of every CommonJS chunk after
+all other output transforms and shifts source maps by that line. It is
+needed from Vite 7 on: Vite 7 library builds drop
+`rollupOptions.output.banner` comments (its default
+`esbuild.legalComments` is `'none'`). Tests build with Vite 6 and Vite 7.
+If another plugin removes the banner afterwards, the build fails with an
+explanation instead of producing a bundle that GodotJS cannot load.
+
+| Export                           | Purpose                                                            |
+| -------------------------------- | ------------------------------------------------------------------ |
+| `commonJsBundleFormat()`         | Vite/Rollup plugin; marks every `cjs` output chunk for GodotJS.    |
+| `commonJsBundleBanner`           | The banner text.                                                   |
+| `hasCommonJsBundleBanner(code)`  | True when GodotJS reads `code` as CommonJS (same rule as GodotJS). |
+| `withCommonJsBundleBanner(code)` | Adds the banner on its own first line unless it is present.        |
 
 ## Runtime Diagnostics
 

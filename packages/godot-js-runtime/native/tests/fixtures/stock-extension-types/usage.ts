@@ -37,6 +37,7 @@ actor.skin = new StandardMaterial3D()
 actor.set_skin(new FixtureMaterial())
 actor.layers = [new GradientTexture1D()]
 new MeshInstance3D().set_surface_override_material(0, new FixtureMaterial())
+new FixtureActor().free()
 // @ts-expect-error read-only property
 actor.ping_count = 1
 // @ts-expect-error argument type
