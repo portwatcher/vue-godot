@@ -10,19 +10,48 @@ because it assumes browser elements.
 
 ## Supported Vue Features
 
-| Feature                                        | Support                     | Notes                                                                                                                                                              |
-| ---------------------------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `createApp(...).mount(node)` / `app.unmount()` | Supported                   | Mount into a Godot `Node`; unmount removes rendered children and calls `queue_free()` on host nodes.                                                               |
-| Vue SFCs compiled by Vite                      | Supported                   | Templates compile to runtime-core render functions. The app bundle keeps `godot` external for the standalone runtime.                                              |
-| Composition API and reactivity                 | Supported                   | `ref`, `computed`, `watch`, component state updates, and lifecycle hooks run through Vue.                                                                          |
-| Components, props, slots, and fragments        | Supported                   | Vue owns the component tree. Rendered host children are inserted into the Godot node tree.                                                                         |
-| Keyed children and reordering                  | Supported                   | The renderer handles anchor insertion, same-parent moves, and append-to-end moves for keyed updates.                                                               |
-| Template refs                                  | Supported                   | Refs point to Godot node instances or Vue component instances, not DOM elements.                                                                                   |
-| Godot node tags                                | Supported                   | Uppercase tags such as `<HBoxContainer>` and `<Label>` instantiate Godot classes through `ClassDB`. Unsupported classes warn and fall back to a generic `Node`.    |
-| Godot props                                    | Supported with Godot limits | Non-event props are written with `node.set(key, value)`. Rejected reads/writes warn with the prop name.                                                            |
-| Godot signals as Vue events                    | Supported with Godot limits | Vue event props such as `@pressed` / `onPressed` map to Godot snake_case signal names such as `pressed`; failed connects warn with the node, signal, and Vue prop. |
-| Text children                                  | Partial                     | Plain text creates or updates Godot nodes with a `text` property, usually `Label`. Nodes without `text` warn.                                                      |
-| `v-model` sugar                                | Partial                     | Works when the rendered Godot node or component exposes matching prop and signal names. Browser input semantics are not synthesized.                               |
+| Feature                                        | Support                     | Notes                                                                                                                                                                                                                                           |
+| ---------------------------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `createApp(...).mount(node)` / `app.unmount()` | Supported                   | Mount into a Godot `Node`; unmount removes rendered children and calls `queue_free()` on host nodes.                                                                                                                                            |
+| Vue SFCs compiled by Vite                      | Supported                   | Templates compile to runtime-core render functions. The app bundle keeps `godot` external for the standalone runtime.                                                                                                                           |
+| Composition API and reactivity                 | Supported                   | `ref`, `computed`, `watch`, component state updates, and lifecycle hooks run through Vue. Godot objects stay raw in reactive state; see [Godot objects in Vue state](#godot-objects-in-vue-state).                                              |
+| Components, props, slots, and fragments        | Supported                   | Vue owns the component tree. Rendered host children are inserted into the Godot node tree.                                                                                                                                                      |
+| Keyed children and reordering                  | Supported                   | The renderer handles anchor insertion, same-parent moves, and append-to-end moves for keyed updates.                                                                                                                                            |
+| Template refs                                  | Supported                   | Refs point to Godot node instances or Vue component instances, not DOM elements. A plain `ref()` works; native methods can be called on `ref.value`.                                                                                            |
+| Godot node tags                                | Supported                   | Uppercase tags such as `<HBoxContainer>` and `<Label>` instantiate Godot classes through `ClassDB`, including node classes of other GDExtensions (for example `<NpcifyCharacter>`). Unsupported classes warn and fall back to a generic `Node`. |
+| Godot props                                    | Supported with Godot limits | Non-event props are written with `node.set(key, value)`. Rejected reads/writes warn with the prop name.                                                                                                                                         |
+| Godot signals as Vue events                    | Supported with Godot limits | Vue event props such as `@pressed` / `onPressed` map to Godot snake_case signal names such as `pressed`; failed connects warn with the node, signal, and Vue prop.                                                                              |
+| Text children                                  | Partial                     | Plain text creates or updates Godot nodes with a `text` property, usually `Label`. Nodes without `text` warn.                                                                                                                                   |
+| `v-model` sugar                                | Partial                     | Works when the rendered Godot node or component exposes matching prop and signal names. Browser input semantics are not synthesized.                                                                                                            |
+
+## Godot Objects In Vue State
+
+Every GodotJS wrapper (Godot objects, singletons, and Variant values such as
+`Vector2`, `Array`, `Dictionary`, `Signal`) carries Vue's `markRaw` marker
+(`__v_skip`) on its prototype. `ref()`, `reactive()`, `readonly()`, and
+template refs therefore hold the Godot object itself, never a reactive Proxy,
+and native calls work directly:
+
+```vue
+<script setup lang="ts">
+import { HBoxContainer, Label } from 'godot'
+import { onMounted, reactive, ref } from 'vue'
+
+const box = ref<HBoxContainer | null>(null) // template ref, plain ref()
+const state = reactive({ label: null as Label | null })
+
+onMounted(() => {
+  box.value?.add_theme_constant_override('separation', 12)
+  state.label = new Label()
+  state.label.text = 'raw Godot object'
+})
+</script>
+```
+
+A Godot object is not reactive: Vue does not track writes to its properties.
+Keep the values that the template shows in Vue state (as in
+`apps/template-ref`), and write them to Godot through props or method calls.
+`shallowRef()` is no longer required for Godot objects.
 
 ## Partial Renderer Semantics
 

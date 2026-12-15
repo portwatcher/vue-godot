@@ -7,3 +7,6 @@ native/**/*.obj
 native/**/*.os
 addon/godotjs/bin/*
 !addon/godotjs/bin/.gitkeep
+# The export-extension fixture keeps hand-written scripts in dist/, where the
+# export include filter looks for application scripts.
+!/native/tests/fixtures/export-extension/dist/

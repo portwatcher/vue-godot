@@ -161,6 +161,37 @@ npm run gen:types
 Regenerate after Godot or runtime upgrades. For HTML-mode apps, ensure
 `vueCompilerOptions.plugins` includes `@vue-godot/html/volar-plugin`.
 
+### A Method Of A GDExtension Class Is `undefined`
+
+GodotJS reflects classes of other GDExtensions (and engine API newer than
+4.4.1) at run time. If `character.configure` is `undefined`:
+
+- Update GodotJS: releases before run-time reflection only reached such
+  members through `obj.call('configure', ...)`.
+- Check that the GDExtension is in `.godot/extension_list.cfg` (open the
+  project once in the editor, or run `godot --headless --import`).
+- A GDExtension added while the editor runs is exported from `godot` after the
+  JavaScript runtime restarts (reload the scene or restart the editor).
+- For editor types, run `vue-godot gen-types --godot <Godot executable>`
+  (or set `GODOT_BIN`); the packaged declarations do not know project
+  GDExtensions.
+
+### `TypeError: Godot property ... expected BaseMaterial3D,ShaderMaterial`
+
+GodotJS 0.0.1 refused every value for properties whose Godot type is an
+inspector class list (`GeometryInstance3D.material_override`,
+`ParticleProcessMaterial.orbit_velocity_curve`, `Sky.sky_material`, ...) and
+Godot arrays for typed-array properties (`Font.fallbacks`). Later releases
+check such properties against the setter's class (`Material`). On 0.0.1, call
+the setter method instead: `mesh.set_material_override(material)`.
+
+### `TypeError: ... requires a Godot Object receiver`
+
+A Godot object was wrapped in a Proxy. GodotJS marks its wrappers raw for
+Vue, so `ref()` and `reactive()` keep them unchanged; a Proxy from another
+library (or from an older GodotJS release) still breaks native calls. Pass
+the raw object (`toRaw(value)`) or upgrade GodotJS.
+
 ### Browser APIs Are Missing
 
 Call `installBrowserAPIs()` before creating routers, stores, or components that

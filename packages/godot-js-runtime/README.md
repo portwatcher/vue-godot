@@ -57,6 +57,118 @@ npm CLI can generate project types without treating the native extension as an
 npm dependency. The standalone demo in `apps/godotjs-demo` exercises the
 same modules without Vue.
 
+## GDExtension classes and newer engine API
+
+The `godot` module is built from the pinned Godot 4.4.1 API
+(`native/src/generated`). Everything else that the running engine registers
+in `ClassDB` is reflected at run time and behaves like a generated class:
+
+- classes of other GDExtensions in the project (for example the Npcify SDK's
+  `NpcifyCharacter`, or a desktop integration singleton);
+- engine classes, methods, properties, signals, constants and enum values
+  that are newer than 4.4.1 when GodotJS runs on a newer Godot.
+
+```ts
+import { NpcifyCharacter, Node3D } from 'godot'
+
+const character = new NpcifyCharacter()
+character.configure('https://api.example', 'character-id') // default api_key
+character.stream_replies = false // property accessor
+character.conversation_created.connect((id: string) => {}) // Signal object
+character instanceof Node3D // true
+
+export default class Pet extends NpcifyCharacter {
+  // script base class
+  configure(baseUrl: string, characterId: string, apiKey = '') {
+    super.configure(baseUrl, characterId, apiKey) // native method
+  }
+}
+```
+
+| Form                                                     | Behaviour                                                                                                                                                                                                                                        |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `import { Name } from 'godot'` / `require('godot').Name` | Every `ClassDB` class and engine singleton registered when the JavaScript runtime starts. A singleton is exported as the object (`import { VueGodotDesktop } from 'godot'`; `Engine.get_singleton('VueGodotDesktop')` returns the same wrapper). |
+| `new Name()`                                             | `ClassDB.instantiate`; non-instantiable classes throw a `TypeError`.                                                                                                                                                                             |
+| Methods                                                  | Direct members with argument conversion from the `ClassDB` argument types and Godot's default arguments. Static methods are on the constructor; constructors inherit the static members of their parent class.                                   |
+| Properties                                               | Accessors (`get_named`/`set_named`); a property without a setter is read-only.                                                                                                                                                                   |
+| Signals                                                  | The same `Signal` objects as generated classes (`connect`, `emit`, `as_promise`).                                                                                                                                                                |
+| Constants and enums                                      | On the constructor (`Name.SOME_CONSTANT`, `Name.Mood.MOOD_CALM`) and on singleton objects.                                                                                                                                                       |
+| `instanceof`, `Name.is_instance(value)`                  | Real class chain, through to the first generated ancestor.                                                                                                                                                                                       |
+| `extends Name` in a script                               | Supported; `super.method()` calls the native method, also when the script overrides it.                                                                                                                                                          |
+| Freed objects                                            | Access throws a JavaScript `ReferenceError`.                                                                                                                                                                                                     |
+
+Members are filled on first use, per class: when an object of the class (or
+a subclass) is wrapped, when the class is constructed or extended, or on the
+first lookup of a member that the constructor does not have yet (so static
+methods and constants exist before any instance). Singletons of such classes
+fill on their first property lookup. On Godot 4.4.x nothing extra runs for
+generated classes.
+
+Limits:
+
+- Newer Variant built-in methods (for example new `Vector3` methods), utility
+  functions and global enums are not reflected: GDExtension offers no
+  run-time listing for them. `vue-godot gen-types` declares only the pinned
+  versions of these, and newer global enums as type names only.
+- A GDExtension loaded after the JavaScript runtime started (an add-on added
+  while the editor runs) is exported from `godot` after the runtime restarts;
+  its objects are still wrapped with their full class meanwhile. After an
+  editor hot reload of another GDExtension, new members appear when the
+  JavaScript runtime restarts.
+- On Godot 4.4, which reports no method hashes, reflected methods are called
+  by name. A GDScript (not JavaScript) attached to the object can then
+  override them, as with `obj.call()`.
+- Release export templates report `ClassDB` methods by name only. Reflected
+  methods then convert arguments dynamically and Godot checks their count and
+  types; such methods are also present on both the prototype and the
+  constructor, because the static flag is not reported.
+
+Cost (`npm run bench:extension-classes`, Apple M-series, median of 5 runs):
+generated-class calls and object wrapping are unchanged; a reflected method
+call costs about the same as a generated one and about half of `obj.call()`;
+the first use of a reflected class costs 0.1–0.7 ms of `ClassDB` reflection
+once per runtime; runtime start time stays within run-to-run noise on 4.4.1
+and on 4.8.
+
+Godot wrappers also carry Vue's `markRaw` marker, so `ref()`, `reactive()` and
+template refs hold them unchanged (see [runtime renderer
+support](../../docs/runtime.md#godot-objects-in-vue-state)).
+
+### Object-typed values
+
+Object-typed properties and arguments, of generated and reflected classes,
+accept the declared class and all its subclasses, including classes of other
+GDExtensions; objects of other classes throw a `TypeError`. Godot's API spells
+some property types as inspector hints: a class list such as
+`BaseMaterial3D,ShaderMaterial` for `GeometryInstance3D.material_override`,
+or `24/17:Font` for the elements of `Font.fallbacks`. GodotJS checks such a
+property against the nearest common ancestor of the listed classes
+(`Material`), which is the type that Godot's setter takes:
+
+```ts
+mesh.material_override = new StandardMaterial3D() // ok
+mesh.material_override = new NpcifyToonMaterial() // ok: a Material of another extension
+mesh.material_override = null // ok
+mesh.material_override = new Node() // TypeError: ... expected Material
+font.fallbacks = otherFont.fallbacks // typed arrays take Godot arrays and JS arrays
+```
+
+The generated TypeScript declarations keep the inspector list
+(`material_override: BaseMaterial3D | ShaderMaterial`); for another `Material`
+subclass call the setter method (`set_material_override(material)`), which is
+typed with the setter's class.
+
+### Test GDExtensions
+
+`npm run build:native -- --fixtures` also builds two small GDExtensions from
+the pinned godot-cpp (`native/tests/extension_fixture`, output in
+`native/bin/fixtures`). `npm run smoke:native` loads them next to GodotJS in
+`native/tests/fixtures/stock-extension` and checks the contract above on the
+selected Godot, plus `gen-types` for a two-extension project. The export smoke
+application `extensions` ships both libraries on macOS, Windows, Linux,
+Android and Web (debug and release). iOS is not covered: the fixtures would
+need static XCFrameworks linked into the Xcode export.
+
 ## Compatibility automation
 
 Godot 4.4.1 is the minimum ABI floor. The scheduled latest-stable workflow

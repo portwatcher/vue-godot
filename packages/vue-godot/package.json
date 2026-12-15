@@ -33,7 +33,7 @@
     "test": "npm run build"
   },
   "dependencies": {
-    "@vue-godot/cli": "^0.0.3"
+    "@vue-godot/cli": "^0.0.4"
   },
   "devDependencies": {
     "typescript": "^5.8.2"

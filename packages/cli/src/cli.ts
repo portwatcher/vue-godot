@@ -20,7 +20,7 @@ function mainUsage(): never {
 Commands:
   create      Create a new Godot project with vue-godot set up and ready to go
   integrate   Scaffold a vue/ folder with Vite + Vue configs for an existing Godot project
-  gen-types   Generate stock-Godot declarations and Vue GlobalComponents types
+  gen-types   Generate Godot and GDExtension declarations and Vue GlobalComponents types
   doctor      Check setup, packages, exports, migration risks, and plugin APIs
 
 Run \`vue-godot <command> --help\` for command-specific options.
@@ -40,11 +40,15 @@ Options:
   --typings   Use an existing typings directory without running runtime typegen.
               Defaults to generated ./typings declarations.
   --godot     Official Godot executable used for version-matched declarations.
-              Defaults to GODOT_BIN or Vue Godot's pinned declarations.
+              Godot dumps its API inside this project, so the classes of the
+              project's GDExtensions are declared too.
+              Defaults to GODOT_BIN or Vue Godot's pinned declarations
+              (engine classes only).
   --out       Output file path for the generated .d.ts file.
               Defaults to <typings>/godot.vue-components.gen.d.ts
   --ancestor  Base class to filter by inheritance. Only descendants are included.
-              Defaults to Control
+              Defaults to Control descendants plus every Node-derived class
+              of the project's GDExtensions
   --vue-src   Path to the Vue source directory (e.g. vue/src).
               When set, generates an env.d.ts shim for Vue SFC support.
               Defaults to ./vue/src
@@ -427,11 +431,16 @@ switch (command) {
       console.log(
         `vue-godot: generated ${result.files.length} declaration file(s) from ${result.source} → ${result.outputDirectory}`,
       )
+      if (result.source === 'packaged') {
+        console.log(
+          'vue-godot: no Godot executable given (--godot or GODOT_BIN); the declarations cover the pinned engine API only, without the classes of project GDExtensions',
+        )
+      }
     }
     const outFile = path.resolve(
       parsed.outFile ?? path.join(typingsDir, 'godot.vue-components.gen.d.ts'),
     )
-    const ancestor = parsed.ancestor ?? 'Control'
+    const ancestor = parsed.ancestor
     const vueSrcDir = path.resolve(parsed.vueSrcDir ?? './vue/src')
     generate({
       typingsDir,

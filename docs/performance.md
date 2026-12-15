@@ -185,6 +185,14 @@ the real GDExtension and serious demo; exported desktop/mobile measurements are
 added by the platform release gates because their numbers depend on the target
 runner or device.
 
+### GDExtension classes
+
+`npm run bench:extension-classes --workspace=packages/godot-js-runtime --
+--godot <Godot> [--godot <Godot>] [--baseline-addon <addons/godotjs>]`
+measures generated-class and reflected-class calls, property reads, object
+creation, first use of a class, and runtime start, optionally against another
+GodotJS build. It needs the fixture GDExtensions (`build:native -- --fixtures`).
+
 ## Bundle And Build Hygiene
 
 - Keep `godot` external in Vite output.

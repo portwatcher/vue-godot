@@ -1,8 +1,10 @@
 {
   "schemaVersion": 1,
-  "generatorVersion": 1,
+  "generatorVersion": 2,
   "godotVersion": "4.4.1",
   "apiSha256": "1136ad8c676034a0d9ac15ec55f1f4c79f300fd645f45a08a129c0254ca95d51",
+  "runtimeSurfaceSha256": "05b77ce0de6eec59a46418e8f35065b0105d54acfb0cc352fd575778a39b6652",
+  "extensionClasses": [],
   "counts": {
     "builtins": 38,
     "classes": 952,

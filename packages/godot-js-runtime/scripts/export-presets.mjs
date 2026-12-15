@@ -35,7 +35,26 @@ export const exportApplications = Object.freeze([
     bundleId: 'org.vuegodot.nativeappdemo',
     root: path.join(repositoryRoot, 'apps/native-app-demo'),
   }),
+  // GodotJS next to two test GDExtensions (native/tests/extension_fixture).
+  // The fixture libraries are built for the platforms listed here; iOS
+  // would need static fixture XCFrameworks and is not covered.
+  Object.freeze({
+    id: 'extensions',
+    name: 'GodotJS Extensions Smoke',
+    slug: 'godotjs-extensions-smoke',
+    bundleId: 'org.vuegodot.javascript.extensions.smoke',
+    root: path.join(packageRoot, 'native/tests/fixtures/export-extension'),
+    fixtureExtensions: Object.freeze([
+      'godotjs_fixture_a',
+      'godotjs_fixture_b',
+    ]),
+    platforms: Object.freeze(['macos', 'windows', 'linux', 'android', 'web']),
+  }),
 ])
+
+export function applicationSupportsPlatform(application, platformId) {
+  return !application.platforms || application.platforms.includes(platformId)
+}
 
 export const exportPlatformPresets = Object.freeze([
   Object.freeze({

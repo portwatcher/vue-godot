@@ -153,7 +153,7 @@ and Web. Standalone TypeScript projects include
 project declarations.
 
 Godot 4.4.1 is the minimum compatibility floor. Release integration tracks
-the latest official stable Godot (currently 4.7.1): a daily workflow discovers
+the latest official stable Godot (4.8 at the time of writing): a daily workflow discovers
 official checksummed editor and export-template assets, runs stock-engine smoke
 tests plus the complete six-platform debug/release export matrix, and publishes
 a versioned universal GDExtension ZIP only when every gate passes. See the
