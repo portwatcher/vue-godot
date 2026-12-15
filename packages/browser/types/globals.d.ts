@@ -7,6 +7,8 @@ declare global {
   type BlobPart = ArrayBuffer | Uint8Array | string | Blob
   type BodyInit = import('../dist/body.js').GodotBodyInit
   type CloseEvent = import('../dist/websocket.js').GodotCloseEvent
+  type Crypto = import('../dist/crypto.js').GodotWebCrypto
+  type SubtleCrypto = import('../dist/crypto.js').GodotSubtleCrypto
   type DeviceMotionEvent =
     import('../dist/device-sensors.js').GodotDeviceMotionEvent
   type DeviceOrientationEvent =
@@ -53,6 +55,8 @@ declare global {
   var AbortSignal: typeof import('../dist/abort.js').GodotAbortSignal
   var Blob: typeof import('../dist/blob.js').GodotBlob
   var CloseEvent: typeof import('../dist/websocket.js').GodotCloseEvent
+  var Crypto: typeof import('../dist/crypto.js').GodotWebCrypto
+  var SubtleCrypto: typeof import('../dist/crypto.js').GodotSubtleCrypto
   var DeviceMotionEvent:
     typeof import('../dist/device-sensors.js').GodotDeviceMotionEvent
   var DeviceOrientationEvent:
@@ -84,6 +88,7 @@ declare global {
     typeof import('../dist/url-search-params.js').GodotURLSearchParams
   var WebSocket: typeof import('../dist/websocket.js').GodotWebSocket
 
+  var crypto: import('../dist/crypto.js').GodotWebCrypto
   var history: import('../dist/history.js').GodotHistory
   var localStorage: import('../dist/storage.js').GodotStorage
   var location: import('../dist/history.js').GodotLocation

@@ -13,7 +13,9 @@
 //   • Headers         → Map-backed, Godot-array interop
 //   • Response        → ArrayBuffer-backed, fetch-compatible
 //   • Blob            → ArrayBuffer-backed
-//   • atob / btoa     → Pure JS base64
+//   • atob / btoa     → Pure JS base64 (plus base64url helpers)
+//   • crypto          → getRandomValues/randomUUID on Godot Crypto,
+//                       subtle.digest (SHA-1, SHA-256) on HashingContext
 //   • TextEncoder     → Pure JS UTF-8 (with native-global fast-path)
 //   • TextDecoder     → Pure JS UTF-8 (with native-global fast-path)
 //   • AbortController → Signal-based
@@ -38,7 +40,24 @@
 
 // Individual implementations
 export { GodotAbortController, GodotAbortSignal } from './abort.js'
-export { atob, btoa } from './base64.js'
+export { atob, base64UrlDecode, base64UrlEncode, btoa } from './base64.js'
+export type { Base64UrlEncodeOptions } from './base64.js'
+export {
+  GodotCryptoError,
+  GodotSubtleCrypto,
+  GodotWebCrypto,
+  MAX_RANDOM_VALUES_BYTES,
+  crypto,
+  digestSync,
+  getRandomValues,
+  randomUUID,
+} from './crypto.js'
+export type {
+  GodotAlgorithmIdentifier,
+  GodotBufferSource,
+  GodotCryptoErrorName,
+  GodotDigestAlgorithm,
+} from './crypto.js'
 export { GodotBlob } from './blob.js'
 export type { GodotBodyInit } from './body.js'
 export {

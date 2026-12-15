@@ -51,6 +51,13 @@ const request: Request = new Request('https://example.com', {
 const responsePromise: Promise<Response> = fetch(request)
 const encoded: string = btoa('ok')
 const decoded: string = atob(encoded)
+const uuid: string = crypto.randomUUID()
+const randomBytes: Uint8Array = crypto.getRandomValues(new Uint8Array(16))
+const digest: Promise<ArrayBuffer> = crypto.subtle.digest('SHA-256', randomBytes)
+const subtle: SubtleCrypto = crypto.subtle
+void uuid
+void digest
+void subtle
 const timeoutId: number = setTimeout(() => undefined, 1)
 clearTimeout(timeoutId)
 const intervalId: number = setInterval(() => undefined, 1)

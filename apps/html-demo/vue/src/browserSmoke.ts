@@ -1,5 +1,7 @@
 import {
   GodotClipboardError,
+  base64UrlDecode,
+  base64UrlEncode,
   checkNetworkReachability,
   configureDeviceSensorEvents,
   configureNetworkReachability,
@@ -223,6 +225,28 @@ export async function runBrowserSmokeTests(
     )
   } catch (error) {
     results.push(failFromError('base64', error))
+  }
+
+  try {
+    const verifier = 'dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk'
+    const challenge = base64UrlEncode(
+      await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)),
+    )
+    const random = crypto.getRandomValues(new Uint8Array(32))
+    const uuid = crypto.randomUUID()
+    const roundTrip = base64UrlDecode(base64UrlEncode(random))
+    const ok =
+      challenge === 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM' &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(uuid) &&
+      roundTrip.length === 32 &&
+      roundTrip.every((value, index) => value === random[index])
+    results.push(
+      ok
+        ? pass('crypto', 'ok')
+        : fail('crypto', `challenge=${challenge} uuid=${uuid}`),
+    )
+  } catch (error) {
+    results.push(failFromError('crypto', error))
   }
 
   try {

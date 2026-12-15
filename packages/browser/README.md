@@ -91,6 +91,9 @@ globals and can conflict with TypeScript's `lib.dom.d.ts`.
 | `URL`                                            | `GodotURL`             | WHATWG subset — `protocol`, `hostname`, `port`, `pathname`, `search`, `searchParams`, `hash`, `href`, `toString()`                                                                                                            |
 | `URLSearchParams`                                | `GodotURLSearchParams` | Query string helper with duplicate-key support, iteration, `.append()`, `.set()`, `.getAll()`, `.sort()`                                                                                                                      |
 | `atob` / `btoa`                                  | Pure JS                | RFC 4648 base64 encode/decode                                                                                                                                                                                                 |
+| `base64UrlEncode()` / `base64UrlDecode()`        | Pure JS                | RFC 4648 §5 URL-safe base64; no padding by default (`{ padding: true }` adds it); decode accepts optional padding                                                                                                             |
+| `crypto.getRandomValues()` / `randomUUID()`      | Godot `Crypto`         | CSPRNG bytes from `Crypto.generate_random_bytes()` (mbedTLS CTR-DRBG); integer typed arrays up to 65536 bytes; version 4 UUIDs                                                                                                |
+| `crypto.subtle.digest()`                         | Godot `HashingContext` | `SHA-1` and `SHA-256`; other algorithms and other `SubtleCrypto` methods reject with `NotSupportedError`                                                                                                                      |
 | `TextEncoder`                                    | `GodotTextEncoder`     | UTF-8 `.encode()` with an existing native-global fast path when available                                                                                                                                                     |
 | `TextDecoder`                                    | `GodotTextDecoder`     | UTF-8 `.decode()` with an existing native-global fast path when available                                                                                                                                                     |
 | `AbortController`                                | `GodotAbortController` | Signal-based; `.abort()`, `.signal`                                                                                                                                                                                           |
@@ -105,6 +108,34 @@ globals and can conflict with TypeScript's `lib.dom.d.ts`.
 | `PopStateEvent`                                  | `PopStateEvent`        | Fired on traversal (`go` / `back` / `forward`); carries `.state`                                                                                                                                                              |
 | `addEventListener` (global)                      | `GodotEventTarget`     | Enables `addEventListener('popstate', …)` on `globalThis`                                                                                                                                                                     |
 | `EventTarget`                                    | `GodotEventTarget`     | Standalone or subclassable; `addEventListener`, `removeEventListener`, `dispatchEvent`                                                                                                                                        |
+
+## Crypto
+
+`installBrowserAPIs()` installs a Web Crypto subset as `crypto`, `Crypto` and
+`SubtleCrypto` when the runtime has none. The functions are also exported for
+direct use:
+
+```ts
+import { base64UrlEncode, crypto } from '@vue-godot/browser'
+
+// PKCE S256 (RFC 7636): verifier = 32 random bytes, challenge = SHA-256.
+const verifier = base64UrlEncode(crypto.getRandomValues(new Uint8Array(32)))
+const challenge = base64UrlEncode(
+  await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)),
+)
+const id = crypto.randomUUID()
+```
+
+| Call | Behaviour |
+| --- | --- |
+| `getRandomValues(view)` | Integer typed arrays only (`TypeMismatchError` otherwise); more than 65536 bytes throws `QuotaExceededError`. Bytes come from Godot `Crypto.generate_random_bytes()`. |
+| `randomUUID()` | RFC 9562 version 4, lower case. |
+| `subtle.digest(algorithm, data)` | `SHA-1` and `SHA-256` (name case-insensitive, string or `{ name }`), `ArrayBuffer` or any `ArrayBufferView`. Inputs are hashed in 1 MiB chunks. `SHA-384`/`SHA-512` and other methods reject with `NotSupportedError`. |
+
+Errors are `GodotCryptoError` instances whose `name` is the DOMException name
+(`NotSupportedError`, `QuotaExceededError`, `TypeMismatchError`,
+`OperationError`). Tests cover the NIST SHA-256 vectors, RFC 4648 §10 and the
+RFC 7636 appendix B PKCE vector.
 
 ## History API
 
