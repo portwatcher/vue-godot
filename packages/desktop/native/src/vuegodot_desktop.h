@@ -1,0 +1,52 @@
+#pragma once
+
+#include <godot_cpp/classes/object.hpp>
+#include <godot_cpp/core/class_db.hpp>
+
+namespace godot {
+
+// Engine singleton "VueGodotDesktop". The TypeScript package @vue-godot/desktop
+// wraps every method with a typed function; apps do not call it directly.
+class VueGodotDesktop : public Object {
+	GDCLASS(VueGodotDesktop, Object)
+
+protected:
+	static void _bind_methods();
+
+public:
+	String get_version() const;
+	String get_platform() const;
+	PackedStringArray get_supported_features() const;
+
+	bool set_window_all_spaces(int64_t handle, bool enabled);
+	bool get_window_all_spaces(int64_t handle) const;
+	bool order_out_window(int64_t handle);
+	bool order_front_window(int64_t handle, bool make_key);
+	bool is_window_on_screen(int64_t handle) const;
+
+	bool set_activation_policy(const String &policy);
+	String get_activation_policy() const;
+	Dictionary activate_app();
+	bool is_app_active() const;
+	bool yield_focus();
+	Dictionary begin_keyboard_input(int64_t handle);
+	Dictionary end_keyboard_input(int64_t handle, bool restore_previous_app);
+	Dictionary finish_launch();
+	Dictionary get_launch_info() const;
+
+	Dictionary login_item_status() const;
+	Dictionary login_item_set(bool enabled);
+
+	Dictionary hotkey_register(const String &key, int64_t modifiers);
+	bool hotkey_unregister(int64_t id);
+	int64_t hotkey_count() const;
+
+	Dictionary keychain_get(const String &service, const String &account) const;
+	Dictionary keychain_set(const String &service, const String &account, const String &value);
+	Dictionary keychain_delete(const String &service, const String &account);
+
+	String microphone_status() const;
+	Dictionary microphone_request();
+};
+
+} // namespace godot

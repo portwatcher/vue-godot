@@ -1,0 +1,3 @@
+{
+  "enabled_classes": ["Engine", "Object", "OS", "ProjectSettings"]
+}

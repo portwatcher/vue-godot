@@ -1,0 +1,96 @@
+// Headless stock-Godot smoke of the vuegodot_desktop add-on: the extension
+// loads, registers its singleton and answers the calls that need no display.
+// The Keychain round trip uses a test service name and removes its entry.
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { godotCommandArguments } from '../../godot-js-runtime/scripts/godot-command.mjs'
+import { installAddon, requireGodotExecutable } from './lib/godot.mjs'
+
+const smokeScript = `extends SceneTree
+
+func _init() -> void:
+	var report := {}
+	report["has_singleton"] = Engine.has_singleton("VueGodotDesktop")
+	if report["has_singleton"]:
+		var d := Engine.get_singleton("VueGodotDesktop")
+		report["version"] = d.get_version()
+		report["platform"] = d.get_platform()
+		report["features"] = d.get_supported_features()
+		report["policy"] = d.get_activation_policy()
+		report["launch"] = d.get_launch_info()
+		report["hotkeys"] = d.hotkey_count()
+		report["login_item"] = d.login_item_status()
+		report["microphone"] = d.microphone_status()
+		var service := "org.vuegodot.desktop.smoke.%d" % OS.get_process_id()
+		report["keychain_set"] = d.keychain_set(service, "smoke", "value-1 \\u2713")
+		report["keychain_get"] = d.keychain_get(service, "smoke")
+		report["keychain_delete"] = d.keychain_delete(service, "smoke")
+		report["keychain_after"] = d.keychain_get(service, "smoke")
+		report["invalid_window"] = d.order_out_window(12345)
+	print("VGD_SMOKE " + JSON.stringify(report))
+	quit()
+`
+
+export function runNativeSmoke() {
+  const { executable, version } = requireGodotExecutable()
+  const project = fs.mkdtempSync(path.join(os.tmpdir(), 'vgd-native-smoke-'))
+  try {
+    fs.writeFileSync(
+      path.join(project, 'project.godot'),
+      'config_version=5\n\n[application]\nconfig/name="VueGodotDesktopSmoke"\n',
+    )
+    fs.writeFileSync(path.join(project, 'smoke.gd'), smokeScript)
+    installAddon(project)
+    // Godot 4.8 can crash when the editor quits after the first import that
+    // discovers a GDExtension (GodotJS and other add-ons do the same); the
+    // second import must be clean.
+    let importRun
+    for (let attempt = 0; attempt < 2; attempt++) {
+      importRun = spawnSync(
+        executable,
+        godotCommandArguments(['--headless', '--path', project, '--import']),
+        { encoding: 'utf-8', timeout: 180_000 },
+      )
+    }
+    if (importRun.status !== 0) throw new Error(`Import failed:\n${importRun.stdout}${importRun.stderr}`)
+    const result = spawnSync(
+      executable,
+      godotCommandArguments(['--headless', '--path', project, '--script', 'res://smoke.gd']),
+      { encoding: 'utf-8', timeout: 120_000 },
+    )
+    const output = `${result.stdout ?? ''}${result.stderr ?? ''}`
+    const line = output.split('\n').find((entry) => entry.startsWith('VGD_SMOKE '))
+    if (!line) throw new Error(`No smoke report:\n${output}`)
+    const report = JSON.parse(line.slice('VGD_SMOKE '.length))
+    const failures = []
+    if (!report.has_singleton) failures.push('singleton VueGodotDesktop missing')
+    if (process.platform === 'darwin') {
+      if (report.platform !== 'macos') failures.push(`platform ${report.platform}`)
+      if (!report.keychain_set?.ok) failures.push(`keychain_set ${JSON.stringify(report.keychain_set)}`)
+      if (report.keychain_get?.value !== 'value-1 ✓') failures.push(`keychain_get ${JSON.stringify(report.keychain_get)}`)
+      if (!report.keychain_delete?.deleted) failures.push('keychain_delete did not delete')
+      if (report.keychain_after?.found !== false) failures.push('keychain entry left behind')
+      if (report.invalid_window !== false) failures.push('invalid window handle accepted')
+    }
+    return { version, report, failures }
+  } finally {
+    fs.rmSync(project, { recursive: true, force: true })
+  }
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  try {
+    const { version, report, failures } = runNativeSmoke()
+    console.log(JSON.stringify({ godot: version, ...report }, null, 2))
+    if (failures.length) {
+      console.error(`[smoke-native] failed: ${failures.join('; ')}`)
+      process.exit(1)
+    }
+    console.log('[smoke-native] ok')
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error))
+    process.exit(1)
+  }
+}

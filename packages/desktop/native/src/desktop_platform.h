@@ -1,0 +1,65 @@
+// Platform layer of the vuegodot_desktop GDExtension.
+// macos/desktop_macos.mm implements it on macOS; stub/desktop_stub.cpp reports
+// "unsupported" on the other platforms so that phase 2 is additive.
+#pragma once
+
+#include <godot_cpp/classes/object.hpp>
+#include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/packed_string_array.hpp>
+#include <godot_cpp/variant/string.hpp>
+
+namespace vgd {
+
+struct LaunchSettings {
+	bool editor_hint = false;
+	bool launch_in_background = false;
+	// Plain types only: this struct has static storage, and a godot::String
+	// must not be built before the GDExtension interface exists.
+	bool accessory_policy = false; // vue_godot_desktop/macos/activation_policy == "accessory"
+};
+
+// Called at MODULE_INITIALIZATION_LEVEL_CORE, before the main window exists.
+void core_init(const LaunchSettings &settings);
+// Called at MODULE_INITIALIZATION_LEVEL_SCENE after the singleton exists.
+void scene_init(godot::Object *singleton);
+void shutdown();
+
+godot::String platform_name();
+godot::PackedStringArray supported_features();
+
+// Windows are addressed by DisplayServer.window_get_native_handle(WINDOW_HANDLE, id).
+bool set_window_all_spaces(int64_t handle, bool enabled);
+bool get_window_all_spaces(int64_t handle);
+bool order_out_window(int64_t handle);
+bool order_front_window(int64_t handle, bool make_key);
+bool is_window_on_screen(int64_t handle);
+
+// "regular" | "accessory" | "prohibited" | "unsupported"
+bool set_activation_policy(const godot::String &policy);
+godot::String get_activation_policy();
+godot::Dictionary activate_app();
+bool is_app_active();
+bool yield_focus();
+godot::Dictionary begin_keyboard_input(int64_t handle);
+godot::Dictionary end_keyboard_input(int64_t handle, bool restore_previous_app);
+godot::Dictionary finish_launch();
+godot::Dictionary get_launch_info();
+
+godot::Dictionary login_item_status();
+godot::Dictionary login_item_set(bool enabled);
+
+// key: "A".."Z", "0".."9", "F1".."F20", "Space", "Return", "Escape", "Tab",
+// "Left", "Right", "Up", "Down". modifiers: 1 shift, 2 ctrl, 4 alt, 8 cmd.
+godot::Dictionary hotkey_register(const godot::String &key, int64_t modifiers);
+bool hotkey_unregister(int64_t id);
+int64_t hotkey_count();
+
+godot::Dictionary keychain_get(const godot::String &service, const godot::String &account);
+godot::Dictionary keychain_set(const godot::String &service, const godot::String &account, const godot::String &value);
+godot::Dictionary keychain_delete(const godot::String &service, const godot::String &account);
+
+// "granted" | "denied" | "prompt" | "unknown"
+godot::String microphone_status();
+godot::Dictionary microphone_request();
+
+} // namespace vgd

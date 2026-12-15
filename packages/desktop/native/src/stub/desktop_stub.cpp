@@ -1,0 +1,54 @@
+// Platforms without a native implementation yet (Windows, Linux): every call
+// reports "unsupported" so that the TypeScript layer can return a typed
+// unsupported-platform status. Phase 2 replaces functions one by one.
+#include "desktop_platform.h"
+
+using namespace godot;
+
+namespace vgd {
+
+static Dictionary unsupported() {
+	Dictionary result;
+	result["ok"] = false;
+	result["error"] = "unsupported";
+	return result;
+}
+
+void core_init(const LaunchSettings &) {}
+void scene_init(Object *) {}
+void shutdown() {}
+
+String platform_name() { return "unsupported"; }
+PackedStringArray supported_features() { return PackedStringArray(); }
+
+bool set_window_all_spaces(int64_t, bool) { return false; }
+bool get_window_all_spaces(int64_t) { return false; }
+bool order_out_window(int64_t) { return false; }
+bool order_front_window(int64_t, bool) { return false; }
+bool is_window_on_screen(int64_t) { return false; }
+
+bool set_activation_policy(const String &) { return false; }
+String get_activation_policy() { return "unsupported"; }
+Dictionary activate_app() { return unsupported(); }
+bool is_app_active() { return false; }
+bool yield_focus() { return false; }
+Dictionary begin_keyboard_input(int64_t) { return unsupported(); }
+Dictionary end_keyboard_input(int64_t, bool) { return unsupported(); }
+Dictionary finish_launch() { return unsupported(); }
+Dictionary get_launch_info() { return unsupported(); }
+
+Dictionary login_item_status() { return unsupported(); }
+Dictionary login_item_set(bool) { return unsupported(); }
+
+Dictionary hotkey_register(const String &, int64_t) { return unsupported(); }
+bool hotkey_unregister(int64_t) { return false; }
+int64_t hotkey_count() { return 0; }
+
+Dictionary keychain_get(const String &, const String &) { return unsupported(); }
+Dictionary keychain_set(const String &, const String &, const String &) { return unsupported(); }
+Dictionary keychain_delete(const String &, const String &) { return unsupported(); }
+
+String microphone_status() { return "unknown"; }
+Dictionary microphone_request() { return unsupported(); }
+
+} // namespace vgd

@@ -1,0 +1,10 @@
+[configuration]
+
+entry_symbol = "vuegodot_desktop_library_init"
+compatibility_minimum = "4.4"
+reloadable = false
+
+[libraries]
+
+macos.debug = "res://addons/vuegodot_desktop/bin/libvuegodot_desktop.macos.template_debug.universal.framework"
+macos.release = "res://addons/vuegodot_desktop/bin/libvuegodot_desktop.macos.template_release.universal.framework"

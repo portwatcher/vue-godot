@@ -1,0 +1,89 @@
+#!/usr/bin/env python
+# Build script of the vuegodot_desktop GDExtension.
+# Use `npm run build:native --workspace=packages/desktop`: it fetches the
+# pinned godot-cpp (same commit as GodotJS) and runs this file.
+
+import json
+import os
+
+EnsureSConsVersion(4, 0)
+
+env = SConscript("third_party/godot-cpp/SConstruct")
+
+env.AppendUnique(CPPPATH=[env.Dir("src")])
+
+sources = Glob("src/*.cpp")
+if env["platform"] == "macos":
+    sources += Glob("src/macos/*.mm")
+    env.AppendUnique(CCFLAGS=["-fobjc-arc"])
+    # Append, not AppendUnique: the repeated "-framework" words must stay.
+    env.Append(
+        LINKFLAGS=[
+            "-framework", "AppKit",
+            "-framework", "AVFoundation",
+            "-framework", "Carbon",
+            "-framework", "Security",
+            "-weak_framework", "ServiceManagement",
+        ],
+    )
+else:
+    sources += Glob("src/stub/*.cpp")
+
+addon_bin_dir = env.Dir("../addon/vuegodot_desktop/bin").abspath
+library_base = "libvuegodot_desktop" + env["suffix"]
+package_path = os.path.join(Dir("#").abspath, "..", "package.json")
+with open(package_path, "r", encoding="utf-8") as package_file:
+    package_version = json.load(package_file)["version"]
+env.AppendUnique(CPPDEFINES=[("VUEGODOT_DESKTOP_VERSION", '\\"' + package_version + '\\"')])
+
+
+def write_framework_info_plist(target, source, env):
+    executable = env["VGD_FRAMEWORK_EXECUTABLE"]
+    version = env["VGD_VERSION"]
+    contents = f'''<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>English</string>
+    <key>CFBundleExecutable</key>
+    <string>{executable}</string>
+    <key>CFBundleIdentifier</key>
+    <string>org.vuegodot.desktop</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>VueGodotDesktop</string>
+    <key>CFBundlePackageType</key>
+    <string>FMWK</string>
+    <key>CFBundleShortVersionString</key>
+    <string>{version}</string>
+    <key>CFBundleVersion</key>
+    <string>{version}</string>
+    <key>CFBundleSupportedPlatforms</key>
+    <array>
+        <string>MacOSX</string>
+    </array>
+</dict>
+</plist>
+'''
+    target_path = target[0].abspath
+    os.makedirs(os.path.dirname(target_path), exist_ok=True)
+    with open(target_path, "w", encoding="utf-8", newline="\n") as plist_file:
+        plist_file.write(contents)
+    return 0
+
+
+if env["platform"] == "macos":
+    framework_dir = os.path.join(addon_bin_dir, library_base + ".framework")
+    env.AppendUnique(
+        LINKFLAGS=["-Wl,-install_name,@rpath/" + library_base + ".framework/" + library_base]
+    )
+    library = env.SharedLibrary(os.path.join(framework_dir, library_base), source=sources)
+    plist = env.Clone(VGD_FRAMEWORK_EXECUTABLE=library_base, VGD_VERSION=package_version).Command(
+        os.path.join(framework_dir, "Resources", "Info.plist"), [], write_framework_info_plist
+    )
+    Default([library, plist])
+else:
+    library = env.SharedLibrary(os.path.join(addon_bin_dir, library_base + env["SHLIBSUFFIX"]), source=sources)
+    Default(library)

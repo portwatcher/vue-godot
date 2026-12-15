@@ -1,0 +1,83 @@
+// installDesktop(): connect the desktop layer to the device registry.
+import { ProjectSettings } from 'godot'
+import { deviceCapabilities, registerDeviceCapability } from '@vue-godot/device'
+import type { DeviceCapabilityStatus, PermissionAdapter } from '@vue-godot/device'
+import { DESKTOP_FEATURES, getDesktopFeatureStatus, getDesktopFeatureStatuses } from './features.js'
+import type { DesktopFeature } from './features.js'
+import { nativeDesktop } from './native/bridge.js'
+import { finishBackgroundLaunch } from './platform/app.js'
+import { unregisterAllGlobalHotkeys } from './platform/hotkey.js'
+import { createMicrophonePermissionAdapter } from './platform/permissions.js'
+import { DESKTOP_PLUGIN_NAME, createKeychainSecureStorageAdapter } from './platform/secure-storage.js'
+import { scheduler } from './utils/scheduler.js'
+
+export interface InstallDesktopOptions {
+  /** Keychain service for the secure-storage adapter. Default: the project name. */
+  secureStorageService?: string
+  /** Register the Keychain as the device secure-storage adapter. Default true where supported. */
+  secureStorage?: boolean
+  /** Register the microphone permission adapter. Default true where supported. */
+  microphonePermission?: boolean
+}
+
+export interface DesktopInstallation {
+  readonly nativeVersion: string | null
+  statuses(): Record<DesktopFeature, DeviceCapabilityStatus>
+  uninstall(): void
+}
+
+let installation: DesktopInstallation | null = null
+
+function defaultService(): string {
+  try {
+    return String(ProjectSettings.get_setting('application/config/name', 'vue-godot-app'))
+  } catch {
+    return 'vue-godot-app'
+  }
+}
+
+/**
+ * Register the desktop features with `@vue-godot/device` (so
+ * `isSupported('tray')` and friends work), the Keychain as the
+ * `secure-storage` adapter and the microphone permission adapter. Idempotent.
+ */
+export function installDesktop(options: InstallDesktopOptions = {}): DesktopInstallation {
+  if (installation) return installation
+  const cleanups: Array<() => void> = []
+  for (const feature of DESKTOP_FEATURES) {
+    if (feature === 'secure-storage') continue
+    cleanups.push(
+      registerDeviceCapability({
+        capability: feature,
+        pluginName: DESKTOP_PLUGIN_NAME,
+        getStatus: () => getDesktopFeatureStatus(feature),
+      }),
+    )
+  }
+  if (options.secureStorage !== false && nativeDesktop.hasFeature('secure-storage')) {
+    cleanups.push(registerDeviceCapability(createKeychainSecureStorageAdapter(options.secureStorageService ?? defaultService())))
+  }
+  if (options.microphonePermission !== false && nativeDesktop.hasFeature('microphone-permission')) {
+    const previous = deviceCapabilities.getAdapter('permissions') as PermissionAdapter | null
+    const adapter = createMicrophonePermissionAdapter(previous && typeof previous.queryPermission === 'function' ? previous : null)
+    const unregister = registerDeviceCapability(adapter)
+    cleanups.push(() => {
+      unregister()
+      if (previous) registerDeviceCapability(previous)
+    })
+  }
+  // End a background launch once the first frames are drawn.
+  if (nativeDesktop.hasFeature('launch-in-background')) {
+    cleanups.push(scheduler().after(300, () => finishBackgroundLaunch()))
+  }
+  installation = {
+    nativeVersion: nativeDesktop.version(),
+    statuses: getDesktopFeatureStatuses,
+    uninstall() {
+      unregisterAllGlobalHotkeys()
+      for (const cleanup of cleanups.splice(0).reverse()) cleanup()
+      installation = null
+    },
+  }
+  return installation
+}

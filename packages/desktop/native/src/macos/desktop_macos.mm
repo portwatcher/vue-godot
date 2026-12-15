@@ -1,0 +1,782 @@
+// macOS implementation of the vuegodot_desktop platform layer.
+// Windows are addressed by the NSWindow pointer that
+// DisplayServer.window_get_native_handle(WINDOW_HANDLE, id) returns; every
+// handle is checked against [NSApp windows] before use.
+#import <AVFoundation/AVFoundation.h>
+#import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
+#import <Security/Security.h>
+#import <ServiceManagement/ServiceManagement.h>
+
+#include <unistd.h>
+
+#include <map>
+
+#include <godot_cpp/classes/os.hpp>
+#include <godot_cpp/variant/utility_functions.hpp>
+
+#include "desktop_platform.h"
+
+using namespace godot;
+
+namespace {
+
+NSString *to_ns(const String &value) {
+	CharString utf8 = value.utf8();
+	NSString *result = [NSString stringWithUTF8String:utf8.get_data()];
+	return result != nil ? result : @"";
+}
+
+String to_godot(NSString *value) {
+	if (value == nil) {
+		return String();
+	}
+	return String::utf8([value UTF8String]);
+}
+
+Dictionary failure(const String &error) {
+	Dictionary result;
+	result["ok"] = false;
+	result["error"] = error;
+	return result;
+}
+
+Dictionary success() {
+	Dictionary result;
+	result["ok"] = true;
+	return result;
+}
+
+const NSWindowCollectionBehavior kAllSpacesBehavior =
+		NSWindowCollectionBehaviorCanJoinAllSpaces |
+		NSWindowCollectionBehaviorFullScreenAuxiliary |
+		NSWindowCollectionBehaviorStationary |
+		NSWindowCollectionBehaviorIgnoresCycle;
+
+Object *g_singleton = nullptr;
+vgd::LaunchSettings g_settings;
+bool g_active = false; // false in the editor process and before core_init
+
+// Window and activation calls also need the application object, which a
+// headless run does not create.
+bool app_ready() {
+	return g_active && NSApp != nil;
+}
+
+NSRunningApplication *g_launch_previous_app = nil;
+NSRunningApplication *g_last_other_app = nil;
+NSRunningApplication *g_keyboard_return_app = nil;
+NSMutableArray *g_observers = nil;
+NSMapTable<NSWindow *, NSNumber *> *g_all_spaces_original = nil;
+NSMutableDictionary<NSNumber *, NSArray *> *g_window_observers = nil;
+
+bool g_launch_phase = false;
+bool g_launch_finished = false;
+bool g_launch_became_active = false;
+bool g_launch_yielded = false;
+bool g_launch_prohibited = false;
+
+String app_id(NSRunningApplication *app) {
+	if (app == nil) {
+		return String();
+	}
+	NSString *bundle_id = app.bundleIdentifier;
+	return to_godot(bundle_id != nil ? bundle_id : app.localizedName);
+}
+
+bool is_self(NSRunningApplication *app) {
+	return app != nil && app.processIdentifier == getpid();
+}
+
+NSWindow *window_from_handle(int64_t handle) {
+	if (handle == 0 || NSApp == nil) {
+		return nil;
+	}
+	for (NSWindow *window in [NSApp windows]) {
+		if ((int64_t)(intptr_t)(__bridge void *)window == handle) {
+			return window;
+		}
+	}
+	return nil;
+}
+
+NSApplicationActivationPolicy configured_policy() {
+	return g_settings.accessory_policy
+			? NSApplicationActivationPolicyAccessory
+			: NSApplicationActivationPolicyRegular;
+}
+
+void emit_deferred(const StringName &signal, const Variant &arg) {
+	if (g_singleton != nullptr) {
+		g_singleton->call_deferred("emit_signal", signal, arg);
+	}
+}
+
+void emit_deferred2(const StringName &signal, const Variant &arg1, const Variant &arg2) {
+	if (g_singleton != nullptr) {
+		g_singleton->call_deferred("emit_signal", signal, arg1, arg2);
+	}
+}
+
+// Hands the activation back to `app`. Only an active app may yield.
+bool give_activation_to(NSRunningApplication *app) {
+	if (app == nil || app.terminated || is_self(app)) {
+		return false;
+	}
+	if (@available(macOS 14.0, *)) {
+		[NSApp yieldActivationToApplication:app];
+		return [app activateFromApplication:[NSRunningApplication currentApplication] options:0];
+	}
+	return [app activateWithOptions:0];
+}
+
+bool is_exported_bundle() {
+	NSBundle *bundle = [NSBundle mainBundle];
+	NSString *identifier = bundle.bundleIdentifier;
+	if (![bundle.bundlePath hasSuffix:@".app"] || identifier == nil) {
+		return false;
+	}
+	if ([identifier hasPrefix:@"org.godotengine."]) {
+		return false;
+	}
+	OS *os = OS::get_singleton();
+	return os != nullptr && os->has_feature("template");
+}
+
+void install_app_observers() {
+	if (g_observers != nil) {
+		return;
+	}
+	g_observers = [NSMutableArray array];
+	NSNotificationCenter *workspace_center = [[NSWorkspace sharedWorkspace] notificationCenter];
+	[g_observers addObject:[workspace_center addObserverForName:NSWorkspaceDidActivateApplicationNotification
+														 object:nil
+														  queue:[NSOperationQueue mainQueue]
+													 usingBlock:^(NSNotification *note) {
+														 NSRunningApplication *app = note.userInfo[NSWorkspaceApplicationKey];
+														 if (app != nil && !is_self(app)) {
+															 g_last_other_app = app;
+														 }
+													 }]];
+	NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+	[g_observers addObject:[center addObserverForName:NSApplicationDidBecomeActiveNotification
+											   object:nil
+												queue:[NSOperationQueue mainQueue]
+										   usingBlock:^(NSNotification *note) {
+											   if (g_launch_phase) {
+												   g_launch_became_active = true;
+												   if (give_activation_to(g_launch_previous_app != nil ? g_launch_previous_app : g_last_other_app)) {
+													   g_launch_yielded = true;
+												   }
+											   }
+											   emit_deferred("app_activation_changed", true);
+										   }]];
+	[g_observers addObject:[center addObserverForName:NSApplicationDidResignActiveNotification
+											   object:nil
+												queue:[NSOperationQueue mainQueue]
+										   usingBlock:^(NSNotification *note) {
+											   emit_deferred("app_activation_changed", false);
+										   }]];
+}
+
+void remove_window_observers(NSNumber *key) {
+	NSArray *tokens = g_window_observers[key];
+	for (id token in tokens) {
+		[[NSNotificationCenter defaultCenter] removeObserver:token];
+	}
+	[g_window_observers removeObjectForKey:key];
+}
+
+void reapply_all_spaces(NSWindow *window) {
+	if (window != nil && [g_all_spaces_original objectForKey:window] != nil &&
+			window.collectionBehavior != kAllSpacesBehavior) {
+		window.collectionBehavior = kAllSpacesBehavior;
+	}
+}
+
+// ---- Global hotkeys (Carbon: press and release events, no extra permission) ----
+
+struct HotkeyEntry {
+	EventHotKeyRef ref = nullptr;
+};
+std::map<int64_t, HotkeyEntry> g_hotkeys;
+int64_t g_next_hotkey_id = 1;
+EventHandlerRef g_hotkey_handler = nullptr;
+const OSType kHotkeySignature = 'VGDk';
+
+OSStatus hotkey_event_handler(EventHandlerCallRef, EventRef event, void *) {
+	EventHotKeyID hotkey_id;
+	if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, nullptr,
+				sizeof(hotkey_id), nullptr, &hotkey_id) != noErr ||
+			hotkey_id.signature != kHotkeySignature) {
+		return eventNotHandledErr;
+	}
+	bool pressed = GetEventKind(event) == kEventHotKeyPressed;
+	emit_deferred2("global_hotkey", (int64_t)hotkey_id.id, pressed);
+	return noErr;
+}
+
+bool key_code_for(const String &key, UInt32 &code) {
+	static const std::map<std::string, UInt32> codes = {
+		{ "A", kVK_ANSI_A }, { "B", kVK_ANSI_B }, { "C", kVK_ANSI_C }, { "D", kVK_ANSI_D }, { "E", kVK_ANSI_E },
+		{ "F", kVK_ANSI_F }, { "G", kVK_ANSI_G }, { "H", kVK_ANSI_H }, { "I", kVK_ANSI_I }, { "J", kVK_ANSI_J },
+		{ "K", kVK_ANSI_K }, { "L", kVK_ANSI_L }, { "M", kVK_ANSI_M }, { "N", kVK_ANSI_N }, { "O", kVK_ANSI_O },
+		{ "P", kVK_ANSI_P }, { "Q", kVK_ANSI_Q }, { "R", kVK_ANSI_R }, { "S", kVK_ANSI_S }, { "T", kVK_ANSI_T },
+		{ "U", kVK_ANSI_U }, { "V", kVK_ANSI_V }, { "W", kVK_ANSI_W }, { "X", kVK_ANSI_X }, { "Y", kVK_ANSI_Y },
+		{ "Z", kVK_ANSI_Z }, { "0", kVK_ANSI_0 }, { "1", kVK_ANSI_1 }, { "2", kVK_ANSI_2 }, { "3", kVK_ANSI_3 },
+		{ "4", kVK_ANSI_4 }, { "5", kVK_ANSI_5 }, { "6", kVK_ANSI_6 }, { "7", kVK_ANSI_7 }, { "8", kVK_ANSI_8 },
+		{ "9", kVK_ANSI_9 }, { "F1", kVK_F1 }, { "F2", kVK_F2 }, { "F3", kVK_F3 }, { "F4", kVK_F4 },
+		{ "F5", kVK_F5 }, { "F6", kVK_F6 }, { "F7", kVK_F7 }, { "F8", kVK_F8 }, { "F9", kVK_F9 },
+		{ "F10", kVK_F10 }, { "F11", kVK_F11 }, { "F12", kVK_F12 }, { "F13", kVK_F13 }, { "F14", kVK_F14 },
+		{ "F15", kVK_F15 }, { "F16", kVK_F16 }, { "F17", kVK_F17 }, { "F18", kVK_F18 }, { "F19", kVK_F19 },
+		{ "F20", kVK_F20 }, { "SPACE", kVK_Space }, { "RETURN", kVK_Return }, { "ENTER", kVK_Return },
+		{ "ESCAPE", kVK_Escape }, { "TAB", kVK_Tab }, { "LEFT", kVK_LeftArrow }, { "RIGHT", kVK_RightArrow },
+		{ "UP", kVK_UpArrow }, { "DOWN", kVK_DownArrow },
+	};
+	CharString name = key.to_upper().utf8();
+	auto found = codes.find(std::string(name.get_data()));
+	if (found == codes.end()) {
+		return false;
+	}
+	code = found->second;
+	return true;
+}
+
+} // namespace
+
+namespace vgd {
+
+void core_init(const LaunchSettings &settings) {
+	g_settings = settings;
+	if (settings.editor_hint) {
+		return;
+	}
+	g_active = true;
+	g_all_spaces_original = [NSMapTable weakToStrongObjectsMapTable];
+	g_window_observers = [NSMutableDictionary dictionary];
+	if (NSApp == nil) {
+		return; // headless: Keychain, microphone and login-item calls still work
+	}
+	NSRunningApplication *front = [[NSWorkspace sharedWorkspace] frontmostApplication];
+	if (front != nil && !is_self(front)) {
+		g_launch_previous_app = front;
+		g_last_other_app = front;
+	}
+	install_app_observers();
+	if (settings.launch_in_background) {
+		// A prohibited app cannot be activated: Godot's activation when it
+		// shows the main window is refused. finish_launch() restores the
+		// configured policy without activating the app.
+		g_launch_phase = true;
+		g_launch_prohibited = [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+			vgd::finish_launch();
+		});
+	} else if (settings.accessory_policy) {
+		[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+	}
+}
+
+void scene_init(Object *singleton) {
+	g_singleton = singleton;
+}
+
+void shutdown() {
+	for (auto &entry : g_hotkeys) {
+		if (entry.second.ref != nullptr) {
+			UnregisterEventHotKey(entry.second.ref);
+		}
+	}
+	g_hotkeys.clear();
+	if (g_hotkey_handler != nullptr) {
+		RemoveEventHandler(g_hotkey_handler);
+		g_hotkey_handler = nullptr;
+	}
+	for (NSNumber *key in [g_window_observers allKeys]) {
+		remove_window_observers(key);
+	}
+	for (id token in g_observers) {
+		[[NSNotificationCenter defaultCenter] removeObserver:token];
+		[[[NSWorkspace sharedWorkspace] notificationCenter] removeObserver:token];
+	}
+	g_observers = nil;
+	g_singleton = nullptr;
+}
+
+String platform_name() { return "macos"; }
+
+PackedStringArray supported_features() {
+	PackedStringArray features;
+	if (!g_active) {
+		return features;
+	}
+	if (NSApp != nil) {
+		features.push_back("all-spaces");
+		features.push_back("accessory-mode");
+		features.push_back("real-hide");
+		features.push_back("activate-app");
+		features.push_back("launch-in-background");
+		features.push_back("keyboard-input");
+		features.push_back("global-hotkey");
+	}
+	features.push_back("secure-storage");
+	features.push_back("microphone-permission");
+	if (@available(macOS 13.0, *)) {
+		features.push_back("launch-at-login");
+	}
+	return features;
+}
+
+bool set_window_all_spaces(int64_t handle, bool enabled) {
+	NSWindow *window = window_from_handle(handle);
+	if (window == nil || !app_ready()) {
+		return false;
+	}
+	NSNumber *key = @(window.windowNumber);
+	if (enabled) {
+		if ([g_all_spaces_original objectForKey:window] == nil) {
+			[g_all_spaces_original setObject:@(window.collectionBehavior) forKey:window];
+		}
+		window.collectionBehavior = kAllSpacesBehavior;
+		if (g_window_observers[key] == nil) {
+			NSMutableArray *tokens = [NSMutableArray array];
+			__weak NSWindow *weak_window = window;
+			for (NSNotificationName name in @[ NSWindowDidChangeScreenNotification, NSWindowDidExitFullScreenNotification,
+						 NSWindowDidEnterFullScreenNotification, NSWindowDidChangeOcclusionStateNotification,
+						 NSWindowDidBecomeKeyNotification ]) {
+				[tokens addObject:[[NSNotificationCenter defaultCenter] addObserverForName:name
+																					object:window
+																					 queue:[NSOperationQueue mainQueue]
+																				usingBlock:^(NSNotification *note) {
+																					reapply_all_spaces(weak_window);
+																				}]];
+			}
+			g_window_observers[key] = tokens;
+		}
+		return true;
+	}
+	NSNumber *original = [g_all_spaces_original objectForKey:window];
+	if (original != nil) {
+		window.collectionBehavior = (NSWindowCollectionBehavior)original.unsignedIntegerValue;
+		[g_all_spaces_original removeObjectForKey:window];
+	}
+	remove_window_observers(key);
+	return true;
+}
+
+bool get_window_all_spaces(int64_t handle) {
+	NSWindow *window = window_from_handle(handle);
+	return window != nil && (window.collectionBehavior & kAllSpacesBehavior) == kAllSpacesBehavior;
+}
+
+bool order_out_window(int64_t handle) {
+	NSWindow *window = window_from_handle(handle);
+	if (window == nil) {
+		return false;
+	}
+	[window orderOut:nil];
+	return true;
+}
+
+bool order_front_window(int64_t handle, bool make_key) {
+	NSWindow *window = window_from_handle(handle);
+	if (window == nil) {
+		return false;
+	}
+	if (make_key && window.canBecomeKeyWindow) {
+		[window makeKeyAndOrderFront:nil];
+	} else {
+		[window orderFrontRegardless];
+	}
+	return true;
+}
+
+bool is_window_on_screen(int64_t handle) {
+	NSWindow *window = window_from_handle(handle);
+	return window != nil && window.isVisible && (window.occlusionState & NSWindowOcclusionStateVisible) != 0;
+}
+
+bool set_activation_policy(const String &policy) {
+	if (!app_ready()) {
+		return false;
+	}
+	NSApplicationActivationPolicy value;
+	if (policy == "regular") {
+		value = NSApplicationActivationPolicyRegular;
+	} else if (policy == "accessory") {
+		value = NSApplicationActivationPolicyAccessory;
+	} else if (policy == "prohibited") {
+		value = NSApplicationActivationPolicyProhibited;
+	} else {
+		return false;
+	}
+	if (policy != "prohibited") {
+		g_settings.accessory_policy = policy == "accessory";
+	}
+	if (g_launch_phase && policy != "prohibited") {
+		return true; // applied by finish_launch()
+	}
+	return [NSApp setActivationPolicy:value];
+}
+
+String get_activation_policy() {
+	if (!app_ready()) {
+		return "unsupported";
+	}
+	switch (NSApp.activationPolicy) {
+		case NSApplicationActivationPolicyRegular:
+			return "regular";
+		case NSApplicationActivationPolicyAccessory:
+			return "accessory";
+		case NSApplicationActivationPolicyProhibited:
+			return "prohibited";
+	}
+	return "unsupported";
+}
+
+Dictionary activate_app() {
+	if (!app_ready()) {
+		return failure("unsupported");
+	}
+	Dictionary result = success();
+	result["was_active"] = (bool)NSApp.isActive;
+	if (NSApp.activationPolicy == NSApplicationActivationPolicyProhibited) {
+		[NSApp setActivationPolicy:configured_policy()];
+	}
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+	[NSApp activateIgnoringOtherApps:YES];
+#pragma clang diagnostic pop
+	if (@available(macOS 14.0, *)) {
+		[NSApp activate];
+	}
+	// macOS 14+ may refuse a self-activation from the background. An exported
+	// app can then ask Launch Services to open itself, as a Dock click does.
+	bool exported = is_exported_bundle();
+	result["launch_services_fallback"] = exported;
+	if (exported) {
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(150 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+			if (!NSApp.isActive) {
+				NSWorkspaceOpenConfiguration *configuration = [NSWorkspaceOpenConfiguration configuration];
+				configuration.activates = YES;
+				configuration.createsNewApplicationInstance = NO;
+				[[NSWorkspace sharedWorkspace] openApplicationAtURL:[NSBundle mainBundle].bundleURL
+													  configuration:configuration
+												  completionHandler:nil];
+			}
+		});
+	}
+	return result;
+}
+
+bool is_app_active() {
+	return app_ready() && NSApp.isActive;
+}
+
+bool yield_focus() {
+	if (!app_ready() || !NSApp.isActive) {
+		return false;
+	}
+	return give_activation_to(g_last_other_app);
+}
+
+Dictionary begin_keyboard_input(int64_t handle) {
+	if (!app_ready()) {
+		return failure("unsupported");
+	}
+	NSWindow *window = window_from_handle(handle);
+	if (window == nil) {
+		return failure("invalid-window");
+	}
+	NSRunningApplication *front = [[NSWorkspace sharedWorkspace] frontmostApplication];
+	g_keyboard_return_app = (front != nil && !is_self(front)) ? front : (NSApp.isActive ? g_keyboard_return_app : g_last_other_app);
+	if (NSApp.activationPolicy == NSApplicationActivationPolicyProhibited) {
+		[NSApp setActivationPolicy:configured_policy()];
+	}
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+	[NSApp activateIgnoringOtherApps:YES];
+#pragma clang diagnostic pop
+	[window makeKeyAndOrderFront:nil];
+	Dictionary result = success();
+	result["can_become_key"] = (bool)window.canBecomeKeyWindow;
+	result["return_app"] = app_id(g_keyboard_return_app);
+	return result;
+}
+
+Dictionary end_keyboard_input(int64_t handle, bool restore_previous_app) {
+	if (!app_ready()) {
+		return failure("unsupported");
+	}
+	NSRunningApplication *target = g_keyboard_return_app != nil ? g_keyboard_return_app : g_last_other_app;
+	g_keyboard_return_app = nil;
+	Dictionary result = success();
+	bool restored = false;
+	// Only hand the focus back while this app still has it: when the user
+	// already clicked into another app, that app keeps the focus.
+	if (restore_previous_app && NSApp.isActive) {
+		restored = give_activation_to(target);
+	}
+	result["restored"] = restored;
+	result["app"] = app_id(target);
+	return result;
+}
+
+Dictionary finish_launch() {
+	Dictionary result = get_launch_info();
+	if (!app_ready() || g_launch_finished) {
+		return result;
+	}
+	g_launch_finished = true;
+	if (g_launch_phase) {
+		[NSApp setActivationPolicy:configured_policy()];
+		if (NSApp.isActive) {
+			g_launch_yielded = give_activation_to(g_launch_previous_app) || g_launch_yielded;
+		}
+		// Keep watching shortly: a late activation is still handed back.
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+			g_launch_phase = false;
+		});
+	}
+	return get_launch_info();
+}
+
+Dictionary get_launch_info() {
+	Dictionary info;
+	info["ok"] = app_ready();
+	info["launch_in_background"] = g_settings.launch_in_background;
+	info["finished"] = g_launch_finished;
+	info["prohibited_at_launch"] = g_launch_prohibited;
+	info["became_active_at_launch"] = g_launch_became_active;
+	info["yielded_at_launch"] = g_launch_yielded;
+	info["previous_app"] = app_id(g_launch_previous_app);
+	info["activation_policy"] = get_activation_policy();
+	info["exported"] = g_active && is_exported_bundle();
+	return info;
+}
+
+Dictionary login_item_status() {
+	if (!g_active) {
+		return failure("unsupported");
+	}
+	if (@available(macOS 13.0, *)) {
+		if (!is_exported_bundle()) {
+			Dictionary result = failure("not-exported");
+			result["status"] = "unsupported";
+			return result;
+		}
+		Dictionary result = success();
+		switch ([SMAppService mainAppService].status) {
+			case SMAppServiceStatusEnabled:
+				result["status"] = "enabled";
+				break;
+			case SMAppServiceStatusRequiresApproval:
+				result["status"] = "requires-approval";
+				break;
+			case SMAppServiceStatusNotFound:
+				result["status"] = "not-found";
+				break;
+			default:
+				result["status"] = "not-registered";
+				break;
+		}
+		return result;
+	}
+	return failure("unsupported");
+}
+
+Dictionary login_item_set(bool enabled) {
+	if (!g_active) {
+		return failure("unsupported");
+	}
+	if (@available(macOS 13.0, *)) {
+		if (!is_exported_bundle()) {
+			return failure("not-exported");
+		}
+		NSError *error = nil;
+		SMAppService *service = [SMAppService mainAppService];
+		BOOL ok = enabled ? [service registerAndReturnError:&error] : [service unregisterAndReturnError:&error];
+		if (!ok) {
+			Dictionary result = failure(to_godot(error.localizedDescription));
+			result["code"] = (int64_t)error.code;
+			return result;
+		}
+		return login_item_status();
+	}
+	return failure("unsupported");
+}
+
+Dictionary hotkey_register(const String &key, int64_t modifiers) {
+	if (!app_ready()) {
+		return failure("unsupported");
+	}
+	UInt32 code = 0;
+	if (!key_code_for(key, code)) {
+		return failure("unknown-key");
+	}
+	UInt32 carbon_modifiers = 0;
+	if (modifiers & 1) {
+		carbon_modifiers |= shiftKey;
+	}
+	if (modifiers & 2) {
+		carbon_modifiers |= controlKey;
+	}
+	if (modifiers & 4) {
+		carbon_modifiers |= optionKey;
+	}
+	if (modifiers & 8) {
+		carbon_modifiers |= cmdKey;
+	}
+	if (g_hotkey_handler == nullptr) {
+		EventTypeSpec types[2] = { { kEventClassKeyboard, kEventHotKeyPressed }, { kEventClassKeyboard, kEventHotKeyReleased } };
+		if (InstallApplicationEventHandler(&hotkey_event_handler, 2, types, nullptr, &g_hotkey_handler) != noErr) {
+			return failure("handler-failed");
+		}
+	}
+	int64_t id = g_next_hotkey_id++;
+	EventHotKeyID hotkey_id = { kHotkeySignature, (UInt32)id };
+	EventHotKeyRef ref = nullptr;
+	OSStatus status = RegisterEventHotKey(code, carbon_modifiers, hotkey_id, GetApplicationEventTarget(), 0, &ref);
+	if (status != noErr) {
+		Dictionary result = failure(status == eventHotKeyExistsErr ? "in-use" : "register-failed");
+		result["code"] = (int64_t)status;
+		return result;
+	}
+	g_hotkeys[id].ref = ref;
+	Dictionary result = success();
+	result["id"] = id;
+	return result;
+}
+
+bool hotkey_unregister(int64_t id) {
+	auto found = g_hotkeys.find(id);
+	if (found == g_hotkeys.end()) {
+		return false;
+	}
+	UnregisterEventHotKey(found->second.ref);
+	g_hotkeys.erase(found);
+	return true;
+}
+
+int64_t hotkey_count() {
+	return (int64_t)g_hotkeys.size();
+}
+
+static NSMutableDictionary *keychain_query(const String &service, const String &account) {
+	NSMutableDictionary *query = [NSMutableDictionary dictionary];
+	query[(__bridge id)kSecClass] = (__bridge id)kSecClassGenericPassword;
+	query[(__bridge id)kSecAttrService] = to_ns(service);
+	query[(__bridge id)kSecAttrAccount] = to_ns(account);
+	return query;
+}
+
+static Dictionary keychain_failure(OSStatus status) {
+	NSString *message = CFBridgingRelease(SecCopyErrorMessageString(status, nullptr));
+	Dictionary result = failure(message != nil ? to_godot(message) : String("keychain error"));
+	result["code"] = (int64_t)status;
+	return result;
+}
+
+Dictionary keychain_get(const String &service, const String &account) {
+	if (!g_active) {
+		return failure("unsupported");
+	}
+	NSMutableDictionary *query = keychain_query(service, account);
+	query[(__bridge id)kSecReturnData] = @YES;
+	query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
+	CFTypeRef data = nullptr;
+	OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &data);
+	if (status == errSecItemNotFound) {
+		Dictionary result = success();
+		result["found"] = false;
+		return result;
+	}
+	if (status != errSecSuccess) {
+		return keychain_failure(status);
+	}
+	NSData *bytes = CFBridgingRelease(data);
+	NSString *value = [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];
+	Dictionary result = success();
+	result["found"] = true;
+	result["value"] = to_godot(value);
+	return result;
+}
+
+Dictionary keychain_set(const String &service, const String &account, const String &value) {
+	if (!g_active) {
+		return failure("unsupported");
+	}
+	NSData *bytes = [to_ns(value) dataUsingEncoding:NSUTF8StringEncoding];
+	NSMutableDictionary *query = keychain_query(service, account);
+	OSStatus status = SecItemUpdate((__bridge CFDictionaryRef)query,
+			(__bridge CFDictionaryRef) @{ (__bridge id)kSecValueData : bytes });
+	if (status == errSecItemNotFound) {
+		query[(__bridge id)kSecValueData] = bytes;
+		status = SecItemAdd((__bridge CFDictionaryRef)query, nullptr);
+	}
+	return status == errSecSuccess ? success() : keychain_failure(status);
+}
+
+Dictionary keychain_delete(const String &service, const String &account) {
+	if (!g_active) {
+		return failure("unsupported");
+	}
+	OSStatus status = SecItemDelete((__bridge CFDictionaryRef)keychain_query(service, account));
+	if (status == errSecItemNotFound || status == errSecSuccess) {
+		Dictionary result = success();
+		result["deleted"] = status == errSecSuccess;
+		return result;
+	}
+	return keychain_failure(status);
+}
+
+static String microphone_state(AVAuthorizationStatus status) {
+	switch (status) {
+		case AVAuthorizationStatusAuthorized:
+			return "granted";
+		case AVAuthorizationStatusDenied:
+		case AVAuthorizationStatusRestricted:
+			return "denied";
+		case AVAuthorizationStatusNotDetermined:
+			return "prompt";
+	}
+	return "unknown";
+}
+
+String microphone_status() {
+	if (!g_active) {
+		return "unknown";
+	}
+	return microphone_state([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio]);
+}
+
+Dictionary microphone_request() {
+	if (!g_active) {
+		return failure("unsupported");
+	}
+	// Without the usage string macOS terminates the process on request.
+	if ([[NSBundle mainBundle] objectForInfoDictionaryKey:@"NSMicrophoneUsageDescription"] == nil) {
+		return failure("missing-usage-description");
+	}
+	String current = microphone_status();
+	if (current != "prompt") {
+		Dictionary result = success();
+		result["status"] = current;
+		result["pending"] = false;
+		emit_deferred("microphone_permission_result", current);
+		return result;
+	}
+	[AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio
+							 completionHandler:^(BOOL granted) {
+								 // The handler runs on an arbitrary queue: emit from the main thread.
+								 dispatch_async(dispatch_get_main_queue(), ^{
+									 emit_deferred("microphone_permission_result", granted ? String("granted") : String("denied"));
+								 });
+							 }];
+	Dictionary result = success();
+	result["status"] = current;
+	result["pending"] = true;
+	return result;
+}
+
+} // namespace vgd

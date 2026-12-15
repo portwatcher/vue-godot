@@ -1,0 +1,374 @@
+// DesktopWindow: one OS window (the main window or a Godot Window node with
+// embed_subwindows=false) with desktop behaviour on top of Godot's flags.
+import { DisplayServer, Node, Vector2i, Window } from 'godot'
+import { nativeDesktop } from '../native/bridge.js'
+import { activateApp } from '../platform/app.js'
+import { getSceneTree, scheduler } from '../utils/scheduler.js'
+import { connectSignal } from '../utils/signals.js'
+import {
+  frameToPixels,
+  framesEqual,
+  pixelsToFrame,
+  resolveFrame,
+  restoreFrame,
+  screenByIndex,
+  screenKey,
+} from './geometry.js'
+import type { DesktopWindowFrame, DesktopWindowPosition, Size } from './geometry.js'
+import { createKeyboardFocusController } from './keyboard.js'
+import type { KeyboardFocusController, KeyboardFocusMode } from './keyboard.js'
+import { listScreens } from './screens.js'
+import { warnDesktopSettings } from './settings.js'
+import { getDefaultWindowStateStore } from './state-store.js'
+import type { WindowStateStore } from './state-store.js'
+
+export interface DesktopWindowFlags {
+  transparent?: boolean
+  borderless?: boolean
+  alwaysOnTop?: boolean
+  /**
+   * Keyboard focus:
+   * - `normal` (default): an ordinary window.
+   * - `never`: never becomes the key window (WINDOW_FLAG_NO_FOCUS).
+   * - `on-demand`: never takes the focus, except while a text field in it is
+   *   being edited; then the focus goes back to the app the user came from.
+   */
+  focus?: KeyboardFocusMode
+  /** Show on every Space and over full-screen apps (macOS, add-on). */
+  allSpaces?: boolean
+  resizable?: boolean
+}
+
+export interface DesktopWindowOptions extends DesktopWindowFlags {
+  title?: string
+  /** Size in points. */
+  size?: Size
+  position?: DesktopWindowPosition
+  /** Distance in points from the usable-area edge for corner positions. */
+  margin?: number
+  /** `points` (default): content_scale_factor follows the screen, Controls are laid out in points. */
+  contentScale?: 'points' | 'pixels'
+  /** Key under which the screen and position are remembered. */
+  remember?: string
+  rememberStore?: WindowStateStore
+  visible?: boolean
+  /** Stop processing the window content while it is hidden. */
+  pauseWhenHidden?: boolean
+  /** Nodes to pause (default: the Window node, or nothing for the main window). */
+  pauseTargets?: readonly Node[]
+}
+
+export interface DesktopWindow {
+  readonly node: Window
+  readonly isMain: boolean
+  /** DisplayServer window ID, -1 while the OS window does not exist. */
+  readonly id: number
+  readonly visible: boolean
+  readonly keyboard: KeyboardFocusController
+  show(options?: { activate?: boolean }): void
+  hide(): void
+  getFrame(): DesktopWindowFrame
+  setFrame(frame: Partial<DesktopWindowFrame>): void
+  setFlags(flags: DesktopWindowFlags): void
+  /** Start moving the window with the mouse (call on a mouse press). */
+  startDrag(): void
+  onVisibilityChange(handler: (visible: boolean) => void): () => void
+  dispose(): void
+}
+
+const PROCESS_MODE_INHERIT = 0
+const PROCESS_MODE_DISABLED = 4
+const WINDOW_FEATURE_DRAG = DisplayServer.Feature.FEATURE_WINDOW_DRAG
+
+function rootWindow(): Window {
+  const tree = getSceneTree()
+  const root: unknown = tree?.root
+  if (!root || !Window.is_instance(root)) throw new Error('@vue-godot/desktop needs a running SceneTree')
+  return root
+}
+
+class DesktopWindowController implements DesktopWindow {
+  readonly node: Window
+  readonly isMain: boolean
+  readonly keyboard: KeyboardFocusController
+  private options: DesktopWindowOptions
+  private flags: DesktopWindowFlags = {}
+  private hiddenNatively = false
+  private disposed = false
+  private readonly listeners = new Set<(visible: boolean) => void>()
+  private readonly cleanups: Array<() => void> = []
+  private lastSaved: DesktopWindowFrame | null = null
+  private savedProcessModes = new Map<Node, number>()
+
+  constructor(node: Window, isMain: boolean, options: DesktopWindowOptions) {
+    this.node = node
+    this.isMain = isMain
+    this.options = { ...options }
+    this.keyboard = createKeyboardFocusController(this)
+    this.cleanups.push(() => this.keyboard.dispose())
+    this.cleanups.push(
+      connectSignal(node.visibility_changed, () => {
+        if (!this.isMain) this.afterVisibilityChange(node.visible)
+      }),
+    )
+  }
+
+  get id(): number {
+    try {
+      return Number(this.node.get_window_id())
+    } catch {
+      return -1
+    }
+  }
+
+  get handle(): number {
+    const id = this.id
+    if (id < 0) return 0
+    try {
+      return Number(DisplayServer.window_get_native_handle(DisplayServer.HandleType.WINDOW_HANDLE, id))
+    } catch {
+      return 0
+    }
+  }
+
+  get visible(): boolean {
+    return this.isMain ? !this.hiddenNatively && this.node.visible : this.node.visible
+  }
+
+  /** Apply all options; used once at creation. */
+  initialize(): void {
+    const options = this.options
+    if (options.title !== undefined) this.node.title = options.title
+    this.applyFlags(options)
+    const screens = listScreens()
+    let frame: DesktopWindowFrame | null = null
+    if (options.remember) {
+      const saved = (options.rememberStore ?? getDefaultWindowStateStore()).load(options.remember)
+      if (saved) frame = restoreFrame({ ...saved, ...(options.size ?? {}) }, screens)
+    }
+    if (!frame && (options.size || options.position)) {
+      const size = options.size ?? this.currentSizeInPoints()
+      frame = resolveFrame(screens, size, options.position ?? 'center', options.margin ?? 0)
+    }
+    if (frame) this.applyFrame(frame)
+    else this.applyContentScale(this.getFrame().screen)
+    if (options.remember) {
+      this.lastSaved = this.getFrame()
+      this.cleanups.push(scheduler().every(1000, () => this.saveFrameIfMoved()))
+    }
+  }
+
+  private currentSizeInPoints(): Size {
+    const frame = this.getFrame()
+    return { width: frame.width, height: frame.height }
+  }
+
+  private applyFlags(flags: DesktopWindowFlags): void {
+    const merged = { ...this.flags, ...flags }
+    const focus: KeyboardFocusMode = merged.focus ?? 'normal'
+    if (merged.transparent !== undefined) {
+      warnDesktopSettings({ transparent: merged.transparent, rootTransparent: this.isMain && merged.transparent })
+      this.node.transparent = merged.transparent
+      this.node.transparent_bg = merged.transparent
+    }
+    if (merged.borderless !== undefined) this.node.borderless = merged.borderless
+    if (merged.alwaysOnTop !== undefined) this.node.always_on_top = merged.alwaysOnTop
+    if (merged.resizable !== undefined) this.node.unresizable = !merged.resizable
+    this.node.unfocusable = focus !== 'normal' && !this.keyboard.active
+    this.flags = merged
+    this.keyboard.setMode(focus)
+    this.applyAllSpaces()
+  }
+
+  private applyAllSpaces(): void {
+    if (this.flags.allSpaces === undefined) return
+    if (!nativeDesktop.hasFeature('all-spaces')) {
+      if (this.flags.allSpaces) warnOnce('all-spaces', 'allSpaces is available on macOS with the vuegodot_desktop add-on only.')
+      return
+    }
+    const handle = this.handle
+    if (handle) nativeDesktop.setWindowAllSpaces(handle, this.flags.allSpaces === true)
+  }
+
+  private applyContentScale(screenIndex: number): void {
+    if ((this.options.contentScale ?? 'points') !== 'points') return
+    const screen = screenByIndex(listScreens(), screenIndex)
+    if (this.node.content_scale_factor !== screen.scale) this.node.content_scale_factor = screen.scale
+  }
+
+  private applyFrame(frame: DesktopWindowFrame): void {
+    const screens = listScreens()
+    const pixels = frameToPixels(frame, screens)
+    this.node.size = new Vector2i(pixels.size.width, pixels.size.height)
+    this.node.position = new Vector2i(pixels.position.x, pixels.position.y)
+    this.applyContentScale(frame.screen)
+  }
+
+  private saveFrameIfMoved(): void {
+    if (this.disposed || !this.options.remember || !this.visible) return
+    const frame = this.getFrame()
+    if (this.lastSaved && framesEqual(frame, this.lastSaved)) return
+    this.lastSaved = frame
+    const screen = screenByIndex(listScreens(), frame.screen)
+    ;(this.options.rememberStore ?? getDefaultWindowStateStore()).save(this.options.remember, {
+      ...frame,
+      screenKey: screenKey(screen),
+    })
+  }
+
+  getFrame(): DesktopWindowFrame {
+    const position = this.node.position
+    const size = this.node.size
+    return pixelsToFrame(
+      { x: Number(position.x), y: Number(position.y) },
+      { width: Number(size.x), height: Number(size.y) },
+      listScreens(),
+    )
+  }
+
+  setFrame(frame: Partial<DesktopWindowFrame>): void {
+    const next = { ...this.getFrame(), ...frame }
+    const screens = listScreens()
+    this.applyFrame(restoreFrame({ ...next, screenKey: '' }, screens))
+  }
+
+  setFlags(flags: DesktopWindowFlags): void {
+    this.applyFlags(flags)
+  }
+
+  show(options: { activate?: boolean } = {}): void {
+    if (this.isMain) {
+      const handle = this.handle
+      if (this.hiddenNatively && handle && nativeDesktop.hasFeature('real-hide')) {
+        nativeDesktop.orderFrontWindow(handle, options.activate === true && this.flags.focus !== 'never')
+      } else if (!this.node.visible) {
+        this.node.show()
+      } else if (DisplayServer.window_get_mode(this.id) === DisplayServer.WindowMode.WINDOW_MODE_MINIMIZED) {
+        DisplayServer.window_set_mode(DisplayServer.WindowMode.WINDOW_MODE_WINDOWED, this.id)
+      }
+      const changed = this.hiddenNatively
+      this.hiddenNatively = false
+      if (changed) this.afterVisibilityChange(true)
+    } else {
+      this.node.show()
+    }
+    this.applyAllSpaces()
+    if (options.activate) {
+      activateApp(Math.max(0, this.id))
+      if (this.flags.focus === 'normal' || this.flags.focus === undefined) this.node.grab_focus()
+    }
+  }
+
+  hide(): void {
+    this.keyboard.end({ restoreFocus: true })
+    if (!this.isMain) {
+      this.node.hide()
+      return
+    }
+    const handle = this.handle
+    if (handle && nativeDesktop.hasFeature('real-hide')) {
+      nativeDesktop.orderOutWindow(handle)
+      if (!this.hiddenNatively) {
+        this.hiddenNatively = true
+        this.afterVisibilityChange(false)
+      }
+      return
+    }
+    // Godot cannot hide the main window on every platform; minimize instead.
+    DisplayServer.window_set_mode(DisplayServer.WindowMode.WINDOW_MODE_MINIMIZED, Math.max(0, this.id))
+    if (!this.hiddenNatively) {
+      this.hiddenNatively = true
+      this.afterVisibilityChange(false)
+    }
+  }
+
+  startDrag(): void {
+    const id = Math.max(0, this.id)
+    if (DisplayServer.has_feature(WINDOW_FEATURE_DRAG)) DisplayServer.window_start_drag(id)
+  }
+
+  onVisibilityChange(handler: (visible: boolean) => void): () => void {
+    this.listeners.add(handler)
+    return () => this.listeners.delete(handler)
+  }
+
+  private afterVisibilityChange(visible: boolean): void {
+    if (visible) this.applyAllSpaces()
+    if (this.options.pauseWhenHidden) this.setPaused(!visible)
+    if (!visible) this.saveFrameIfMoved()
+    for (const listener of [...this.listeners]) listener(visible)
+  }
+
+  private setPaused(paused: boolean): void {
+    const targets = this.options.pauseTargets ?? (this.isMain ? [] : [this.node])
+    for (const target of targets) {
+      if (paused) {
+        if (!this.savedProcessModes.has(target)) this.savedProcessModes.set(target, Number(target.process_mode))
+        target.process_mode = PROCESS_MODE_DISABLED
+      } else {
+        target.process_mode = this.savedProcessModes.get(target) ?? PROCESS_MODE_INHERIT
+        this.savedProcessModes.delete(target)
+      }
+    }
+  }
+
+  dispose(): void {
+    if (this.disposed) return
+    this.saveFrameIfMoved()
+    this.disposed = true
+    for (const cleanup of this.cleanups.splice(0)) cleanup()
+    this.listeners.clear()
+    if (this.flags.allSpaces && nativeDesktop.hasFeature('all-spaces')) {
+      const handle = this.handle
+      if (handle) nativeDesktop.setWindowAllSpaces(handle, false)
+    }
+  }
+}
+
+const warnings = new Set<string>()
+function warnOnce(key: string, message: string): void {
+  if (warnings.has(key)) return
+  warnings.add(key)
+  console.warn(`[vue-godot/desktop] ${message}`)
+}
+
+let mainWindow: DesktopWindowController | null = null
+
+/**
+ * The main (root) window with the desktop API. Options apply on the first
+ * call; later calls return the same object (use setFlags/setFrame to change).
+ */
+export function getMainDesktopWindow(options: DesktopWindowOptions = {}): DesktopWindow {
+  if (mainWindow) return mainWindow
+  mainWindow = new DesktopWindowController(rootWindow(), true, options)
+  mainWindow.initialize()
+  return mainWindow
+}
+
+/** Wrap an existing Godot Window node (for example one a Vue template created). */
+export function attachDesktopWindow(node: Window, options: DesktopWindowOptions = {}): DesktopWindow {
+  const root = getSceneTree()?.root
+  const controller = new DesktopWindowController(node, root === node, options)
+  controller.initialize()
+  return controller
+}
+
+/** Create a new OS window under `parent` (default: the root window). */
+export function openDesktopWindow(options: DesktopWindowOptions = {}, parent?: Node): DesktopWindow {
+  warnDesktopSettings({ extraWindows: true, transparent: options.transparent })
+  const node = new Window()
+  node.visible = false
+  ;(parent ?? rootWindow()).add_child(node)
+  const controller = new DesktopWindowController(node, false, options)
+  controller.initialize()
+  if (options.visible !== false) controller.show()
+  return controller
+}
+
+/** Forget the main window controller (tests and hot reload). */
+export function resetMainDesktopWindow(): void {
+  mainWindow?.dispose()
+  mainWindow = null
+}
+
+export type { DesktopWindowFrame, DesktopWindowPosition }
