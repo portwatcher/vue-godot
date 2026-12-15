@@ -20,7 +20,8 @@ import type { Skeleton3D } from 'godot'
 import type { Character } from './character'
 
 export const KEYCHAIN_SERVICE = 'org.vuegodot.desktop-companion-demo.test'
-export const HOTKEY = 'Ctrl+Alt+Space'
+// Ctrl+Option+Space switches input sources on macOS; P (push to talk) is free.
+export const HOTKEY = 'Ctrl+Alt+P'
 
 export const demo = reactive({
   petVisible: true,

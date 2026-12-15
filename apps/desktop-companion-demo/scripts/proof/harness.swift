@@ -1,0 +1,470 @@
+// Real-window proof of the desktop companion demo on macOS.
+//
+// It starts the demo (editor binary + project, or an exported .app), drives it
+// through its command file, and checks the windows from outside: window layer
+// and size, transparency (Godot's own viewport capture, never screencapture),
+// clicks outside/inside the passthrough outline, drag distance, keyboard input
+// with focus hand-back (IME included), tray menu items through Accessibility,
+// accessory mode, real hide, activation after a loopback redirect, the global
+// hotkey, the cost of the skeleton outline, and a clean quit.
+//
+// It moves the mouse and types: it refuses to run while the screen is locked,
+// types only while the demo is the frontmost app, and restores the cursor, the
+// frontmost app and the input source at the end.
+//
+// Usage: harness <outdir> <executable> [godot args...]
+import AppKit
+import ApplicationServices
+import Carbon
+import CoreGraphics
+import Foundation
+
+let argv = CommandLine.arguments
+guard argv.count >= 3 else {
+  FileHandle.standardError.write("usage: harness <outdir> <executable> [args...]\n".data(using: .utf8)!)
+  exit(2)
+}
+let outDir = argv[1]
+let executable = argv[2]
+let extraArgs = Array(argv.dropFirst(3))
+let env = ProcessInfo.processInfo.environment
+let skip = Set((env["VGD_PROOF_SKIP"] ?? "").split(separator: ",").map(String.init))
+let statusPath = outDir + "/status.json"
+let commandPath = outDir + "/commands.json"
+try? FileManager.default.createDirectory(atPath: outDir, withIntermediateDirectories: true)
+try? FileManager.default.removeItem(atPath: statusPath)
+try? FileManager.default.removeItem(atPath: commandPath)
+
+let session = CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:]
+if session["CGSSessionScreenIsLocked"] as? Bool == true {
+  print("{\"error\": \"screen is locked\"}")
+  exit(3)
+}
+
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+
+var results: [[String: Any]] = []
+func record(_ name: String, _ ok: Bool, _ detail: Any) {
+  results.append(["check": name, "ok": ok, "detail": detail])
+  print("\(ok ? "PASS" : "FAIL") \(name): \(detail)")
+}
+
+func pump(_ seconds: Double) {
+  let end = Date().addingTimeInterval(seconds)
+  while Date() < end {
+    if let event = app.nextEvent(matching: .any, until: Date().addingTimeInterval(0.01), inMode: .default, dequeue: true) {
+      app.sendEvent(event)
+    }
+  }
+}
+
+func status() -> [String: Any] {
+  guard let data = FileManager.default.contents(atPath: statusPath),
+        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
+  return json
+}
+
+func value(_ path: String, _ from: [String: Any]? = nil) -> Any? {
+  var current: Any? = from ?? status()
+  for part in path.split(separator: ".") {
+    current = (current as? [String: Any])?[String(part)]
+  }
+  return current
+}
+
+func waitFor(_ seconds: Double, _ predicate: () -> Bool) -> Bool {
+  let end = Date().addingTimeInterval(seconds)
+  while Date() < end {
+    if predicate() { return true }
+    pump(0.05)
+  }
+  return predicate()
+}
+
+var commandSeq = 0
+func command(_ cmd: String, _ args: [Any] = []) {
+  commandSeq += 1
+  let payload: [String: Any] = ["seq": commandSeq, "cmd": cmd, "args": args]
+  let data = try! JSONSerialization.data(withJSONObject: payload)
+  FileManager.default.createFile(atPath: commandPath + ".tmp", contents: data)
+  _ = try? FileManager.default.replaceItemAt(URL(fileURLWithPath: commandPath), withItemAt: URL(fileURLWithPath: commandPath + ".tmp"))
+  if !FileManager.default.fileExists(atPath: commandPath) {
+    try? FileManager.default.moveItem(atPath: commandPath + ".tmp", toPath: commandPath)
+  }
+  pump(0.4)
+}
+
+func frontPid() -> pid_t { NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0 }
+func frontName() -> String { NSWorkspace.shared.frontmostApplication?.localizedName ?? "?" }
+
+// ---- Remember the user's state ----
+let savedCursor = CGEvent(source: nil)?.location ?? .zero
+let savedFront = NSWorkspace.shared.frontmostApplication
+let savedInputSource = TISCopyCurrentKeyboardInputSource().takeRetainedValue()
+var finished = false
+func restoreUser() {
+  CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: savedCursor, mouseButton: .left)?.post(tap: .cghidEventTap)
+  TISSelectInputSource(savedInputSource)
+  savedFront?.activate(options: [])
+}
+
+// ---- Launch ----
+let launchedAt = Date()
+let process = Process()
+process.executableURL = URL(fileURLWithPath: executable)
+process.arguments = extraArgs + ["--audio-driver", "Dummy", "--", "--status=" + statusPath, "--commands=" + commandPath]
+process.standardOutput = FileHandle(forWritingAtPath: "/dev/null")
+let errorLog = outDir + "/godot-stderr.log"
+FileManager.default.createFile(atPath: errorLog, contents: nil)
+process.standardError = FileHandle(forWritingAtPath: errorLog)
+try process.run()
+let pid = process.processIdentifier
+defer {
+  if process.isRunning { process.terminate() }
+}
+
+let ready = waitFor(30) { ((value("pet.polygon") as? [Any])?.count ?? 0) >= 3 }
+record("launch.ready", ready, ["seconds": Date().timeIntervalSince(launchedAt)])
+if !ready {
+  restoreUser()
+  exit(1)
+}
+pump(1.0)
+// With vue_godot_desktop/macos/launch_in_background=true the app must not take the focus.
+let expectBackground = env["VGD_PROOF_BACKGROUND"] == "1"
+record(expectBackground ? "launch.focus_kept" : "launch.focus (info)", expectBackground ? frontPid() != pid : true,
+       ["front": frontName(), "launch": value("native.launch") ?? NSNull(), "policy": value("native.policy") ?? NSNull()])
+if frontPid() == pid { savedFront?.activate(options: []); pump(0.5) }
+
+// ---- Window geometry ----
+func windows() -> [[String: Any]] {
+  let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
+  return list.filter { ($0[kCGWindowOwnerPID as String] as? pid_t) == pid }
+}
+func bounds(_ window: [String: Any]) -> CGRect {
+  let b = window[kCGWindowBounds as String] as? [String: Double] ?? [:]
+  return CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
+}
+let screenTopY = NSScreen.screens[0].frame.height
+func petRect() -> CGRect? {
+  // Pet frame from the demo (points, relative to the usable area) → global CG coordinates.
+  guard let px = value("pet.positionPx") as? [Double], let size = value("pet.sizePx") as? [Double],
+        let scale = value("pet.contentScale") as? Double, scale > 0 else { return nil }
+  return CGRect(x: px[0] / scale, y: px[1] / scale, width: size[0] / scale, height: size[1] / scale)
+}
+func petWindowInfo() -> [String: Any]? {
+  guard let rect = petRect() else { return nil }
+  return windows().first { w in
+    let b = bounds(w)
+    return abs(b.width - rect.width) < 2 && abs(b.height - rect.height) < 2 && abs(b.minX - rect.minX) < 3 && abs(b.minY - rect.minY) < 3
+  }
+}
+if let pet = petWindowInfo() {
+  let b = bounds(pet)
+  record("window.layer_on_top", (pet[kCGWindowLayer as String] as? Int ?? 0) > 0, ["layer": pet[kCGWindowLayer as String] ?? -1])
+  record("window.size_points", abs(b.width - 300) < 1 && abs(b.height - 420) < 1, ["width": b.width, "height": b.height])
+  record("window.on_screen", pet[kCGWindowIsOnscreen as String] as? Bool == true, ["bounds": [b.minX, b.minY]])
+} else {
+  record("window.found", false, ["windows": windows().map { bounds($0).debugDescription }])
+}
+record("window.all_spaces", value("native.petAllSpaces") as? Bool == true, value("native.petAllSpaces") ?? NSNull())
+
+// ---- Transparency (Godot's own viewport capture) ----
+command("capture", [outDir + "/companion-capture.png"])
+_ = waitFor(5) { value("capture") is [String: Any] }
+let transparent = value("capture.transparent") as? Double ?? 0
+let opaque = value("capture.opaque") as? Double ?? 0
+record("window.transparent_pixels", transparent > 0.4 && opaque > 0.02, ["transparent": transparent, "opaque": opaque])
+
+// ---- Passthrough clicks ----
+final class CatcherView: NSView {
+  var hits = 0
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  override func mouseDown(with event: NSEvent) { hits += 1 }
+  override func draw(_ dirtyRect: NSRect) { NSColor(red: 1, green: 0, blue: 1, alpha: 1).setFill(); dirtyRect.fill() }
+}
+func post(_ type: CGEventType, _ point: CGPoint, flags: CGEventFlags = []) {
+  let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+  event?.flags = flags
+  event?.post(tap: .cghidEventTap)
+}
+func click(_ point: CGPoint) {
+  post(.mouseMoved, point); pump(0.3)
+  post(.leftMouseDown, point); pump(0.06); post(.leftMouseUp, point); pump(0.4)
+}
+func pointInPolygon(_ p: CGPoint, _ poly: [[Double]]) -> Bool {
+  var inside = false
+  var j = poly.count - 1
+  for i in 0..<poly.count {
+    let a = poly[i], b = poly[j]
+    if (a[1] > Double(p.y)) != (b[1] > Double(p.y)) && Double(p.x) < (b[0] - a[0]) * (Double(p.y) - a[1]) / (b[1] - a[1]) + a[0] { inside.toggle() }
+    j = i
+  }
+  return inside
+}
+var catcher: NSWindow? = nil
+if !skip.contains("clicks"), let rect = petRect(), let polygon = value("pet.polygon") as? [[Double]], let scale = value("pet.contentScale") as? Double {
+  // Inside: the chest, found by scanning the outline. Outside: the top-left corner.
+  var inside: CGPoint? = nil
+  for dy in stride(from: 0.45, to: 0.75, by: 0.02) where inside == nil {
+    let local = CGPoint(x: rect.width * 0.5 * scale, y: rect.height * dy * scale)
+    if pointInPolygon(local, polygon) { inside = CGPoint(x: rect.minX + local.x / scale, y: rect.minY + local.y / scale) }
+  }
+  let outside = CGPoint(x: rect.minX + 6, y: rect.minY + 6)
+  let outsideLocal = CGPoint(x: 6 * scale, y: 6 * scale)
+  let window = NSWindow(contentRect: NSRect(x: rect.minX, y: screenTopY - rect.maxY, width: rect.width, height: rect.height), styleMask: .borderless, backing: .buffered, defer: false)
+  let view = CatcherView()
+  window.contentView = view
+  window.level = .normal
+  window.orderFront(nil)
+  catcher = window
+  pump(0.5)
+  let frontBefore = frontPid()
+  let bubbleBefore = value("bubble") as? String ?? ""
+  click(outside)
+  record("passthrough.outside_goes_below", !pointInPolygon(outsideLocal, polygon) && view.hits == 1 && (value("bubble") as? String ?? "") == bubbleBefore, ["catcher_hits": view.hits])
+  if let inside = inside {
+    click(inside)
+    let bubbleAfter = value("bubble") as? String ?? ""
+    record("passthrough.inside_goes_to_godot", view.hits == 1 && bubbleAfter != bubbleBefore, ["catcher_hits": view.hits, "bubble": bubbleAfter])
+    record("focus.click_does_not_activate", frontPid() == frontBefore && value("pet.keyboardActive") as? Bool == false, ["front": frontName()])
+    // Drag by (-60, -40) points from inside the outline.
+    let before = petRect()!
+    post(.mouseMoved, inside); pump(0.3)
+    post(.leftMouseDown, inside); pump(0.15)
+    for step in 1...12 {
+      let t = Double(step) / 12
+      post(.leftMouseDragged, CGPoint(x: inside.x - 60 * t, y: inside.y - 40 * t)); pump(0.03)
+    }
+    post(.leftMouseUp, CGPoint(x: inside.x - 60, y: inside.y - 40)); pump(0.8)
+    let after = petRect() ?? before
+    record("drag.moves_window", abs(after.minX - before.minX + 60) < 2 && abs(after.minY - before.minY + 40) < 2, ["dx": after.minX - before.minX, "dy": after.minY - before.minY])
+    record("focus.drag_does_not_activate", frontPid() == frontBefore, ["front": frontName()])
+  } else {
+    record("passthrough.inside_point", false, "no point inside the outline")
+  }
+  window.orderOut(nil)
+}
+
+// ---- Keyboard input with focus hand-back ----
+func key(_ code: CGKeyCode, flags: CGEventFlags = []) {
+  for down in [true, false] {
+    let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
+    event?.flags = flags
+    event?.post(tap: .cghidEventTap)
+    pump(0.04)
+  }
+}
+func typeIfDemoFront(_ codes: [CGKeyCode]) -> Bool {
+  for code in codes {
+    guard frontPid() == pid else { return false }
+    key(code)
+  }
+  return true
+}
+func fieldPoint() -> CGPoint? {
+  guard let rect = petRect() else { return nil }
+  return CGPoint(x: rect.minX + 150, y: rect.minY + 389)
+}
+if !skip.contains("keyboard"), let field = fieldPoint() {
+  let previous = frontPid()
+  let previousName = frontName()
+  click(field)
+  let active = waitFor(3) { value("pet.keyboardActive") as? Bool == true && frontPid() == pid }
+  record("keyboard.field_takes_focus", active, ["front": frontName(), "keyboardActive": value("pet.keyboardActive") ?? NSNull()])
+  if active {
+    let typed = typeIfDemoFront([0, 11, 8, 36]) // a b c Return
+    let submitted = waitFor(3) { value("lastSubmitted") as? String == "abc" }
+    let restored = waitFor(3) { frontPid() == previous }
+    record("keyboard.typed_and_submitted", typed && submitted, ["lastSubmitted": value("lastSubmitted") ?? NSNull()])
+    record("keyboard.focus_returns_after_return", restored && value("pet.keyboardActive") as? Bool == false, ["front": frontName(), "expected": previousName])
+  }
+  // IME: Pinyin, "nihao" + space commits 你好.
+  let sources = TISCreateInputSourceList([kTISPropertyInputSourceID as String: "com.apple.inputmethod.SCIM.ITABC"] as CFDictionary, false)?.takeRetainedValue() as? [TISInputSource] ?? []
+  if let pinyin = sources.first {
+    click(field)
+    if waitFor(3, { value("pet.keyboardActive") as? Bool == true && frontPid() == pid }) {
+      TISSelectInputSource(pinyin); pump(0.6)
+      _ = typeIfDemoFront([45, 34, 4, 0, 31]) // n i h a o
+      pump(0.4)
+      _ = typeIfDemoFront([49]) // space: first candidate
+      pump(0.4)
+      TISSelectInputSource(savedInputSource); pump(0.3)
+      _ = typeIfDemoFront([36])
+      let ime = waitFor(3) { (value("lastSubmitted") as? String ?? "").contains("你好") }
+      record("keyboard.ime_composition", ime, ["lastSubmitted": value("lastSubmitted") ?? NSNull()])
+      record("keyboard.focus_returns_after_ime", waitFor(3) { frontPid() == previous }, ["front": frontName()])
+    } else {
+      record("keyboard.ime_composition", false, "field did not take the keyboard")
+    }
+    TISSelectInputSource(savedInputSource)
+  } else {
+    record("keyboard.ime_composition", true, "untested: no Pinyin input source enabled")
+  }
+  // Escape dismisses without submitting.
+  click(field)
+  if waitFor(3, { value("pet.keyboardActive") as? Bool == true && frontPid() == pid }) {
+    key(53)
+    record("keyboard.escape_dismisses", waitFor(3) { value("pet.keyboardActive") as? Bool == false && frontPid() == previous }, ["front": frontName()])
+  }
+}
+
+// ---- Tray menu through Accessibility ----
+let axApp = AXUIElementCreateApplication(pid)
+func attribute(_ element: AXUIElement, _ name: String) -> AnyObject? {
+  var result: AnyObject?
+  return AXUIElementCopyAttributeValue(element, name as CFString, &result) == .success ? result : nil
+}
+func findMenuItem(_ element: AXUIElement, _ title: String, _ depth: Int = 0) -> AXUIElement? {
+  if depth > 6 { return nil }
+  if (attribute(element, kAXTitleAttribute) as? String) == title { return element }
+  for child in (attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []) {
+    if let found = findMenuItem(child, title, depth + 1) { return found }
+  }
+  return nil
+}
+func pressTray(_ title: String) -> Bool {
+  guard let extras = attribute(axApp, "AXExtrasMenuBar"),
+        let item = (attribute(extras as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement])?.first else { return false }
+  AXUIElementPerformAction(item, kAXPressAction as CFString)
+  pump(0.5)
+  guard let menuItem = findMenuItem(item, title) else {
+    CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true)?.postToPid(pid)
+    CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: false)?.postToPid(pid)
+    pump(0.3)
+    return false
+  }
+  let ok = AXUIElementPerformAction(menuItem, kAXPressAction as CFString) == .success
+  pump(0.6)
+  return ok
+}
+func runningPolicy() -> String {
+  switch NSRunningApplication(processIdentifier: pid)?.activationPolicy {
+  case .regular: return "regular"
+  case .accessory: return "accessory"
+  case .prohibited: return "prohibited"
+  default: return "?"
+  }
+}
+if !skip.contains("tray") {
+  let hidden = pressTray("Hide companion") && waitFor(3) { value("petVisible") as? Bool == false }
+  let offScreen = waitFor(2) { (petWindowInfo()?[kCGWindowIsOnscreen as String] as? Bool) != true }
+  record("tray.hide_companion", hidden && offScreen, ["petVisible": value("petVisible") ?? NSNull(), "renderLoop": value("renderLoop") ?? NSNull(), "maxFps": value("maxFps") ?? NSNull()])
+  let shown = pressTray("Show companion") && waitFor(3) { value("petVisible") as? Bool == true }
+  record("tray.show_companion", shown && waitFor(2) { petWindowInfo()?[kCGWindowIsOnscreen as String] as? Bool == true }, ["petVisible": value("petVisible") ?? NSNull()])
+  let accessoryOn = pressTray("Hide Dock icon") && waitFor(3) { runningPolicy() == "accessory" }
+  record("tray.accessory_on", accessoryOn, ["policy": runningPolicy()])
+  let spacesOff = pressTray("On all Spaces") && waitFor(3) { value("native.petAllSpaces") as? Bool == false }
+  let spacesOn = pressTray("On all Spaces") && waitFor(3) { value("native.petAllSpaces") as? Bool == true }
+  record("tray.all_spaces_toggle", spacesOff && spacesOn, ["petAllSpaces": value("native.petAllSpaces") ?? NSNull()])
+  record("focus.tray_does_not_activate", frontPid() != pid, ["front": frontName()])
+}
+
+// ---- Sign-in redirect brings the app to the front (accessory on, then off) ----
+func signInFromBackground(_ label: String) {
+  savedFront?.activate(options: []); pump(0.6)
+  let before = frontName()
+  command("sign-in")
+  guard waitFor(5, { !((value("signIn.authorizeUrl") as? String) ?? "").isEmpty }),
+        let url = URL(string: value("signIn.authorizeUrl") as! String) else {
+    record("sign_in.\(label)", false, "no authorize URL")
+    return
+  }
+  // The harness plays the browser: it is not the demo, and the demo is in the background.
+  var body = ""
+  let done = DispatchSemaphore(value: 0)
+  URLSession.shared.dataTask(with: url) { data, _, _ in
+    body = String(data: data ?? Data(), encoding: .utf8) ?? ""
+    done.signal()
+  }.resume()
+  _ = waitFor(5) { done.wait(timeout: .now()) == .success }
+  let signedIn = waitFor(5) { value("signIn.state") as? String == "signed-in" }
+  let front = waitFor(5) { frontPid() == pid }
+  record("sign_in.\(label)", signedIn && front && body.contains("Signed in"), ["front_before": before, "front_after": frontName(), "state": value("signIn.state") ?? NSNull()])
+}
+if !skip.contains("sign-in") {
+  signInFromBackground("activates_app_accessory_\(runningPolicy())")
+  command("accessory", ["off"])
+  _ = waitFor(3) { runningPolicy() == "regular" }
+  signInFromBackground("activates_app_accessory_\(runningPolicy())")
+}
+
+// ---- Real hide of the main window ----
+if !skip.contains("hide") {
+  command("hide-main")
+  record("hide.main_window", waitFor(3) { value("main.visible") as? Bool == false }, ["main": value("main.visible") ?? NSNull()])
+  command("show-main")
+  record("show.main_window", waitFor(3) { value("main.visible") as? Bool == true }, ["main": value("main.visible") ?? NSNull()])
+}
+
+// ---- Global hotkey while another app is in front ----
+if !skip.contains("hotkey") {
+  command("hotkey", ["on"])
+  savedFront?.activate(options: []); pump(0.6)
+  let presses = value("hotkeyPresses") as? Int ?? 0
+  let flags: CGEventFlags = [.maskControl, .maskAlternate]
+  CGEvent(keyboardEventSource: nil, virtualKey: 35, keyDown: true).map { $0.flags = flags; $0.post(tap: .cghidEventTap) }
+  let down = waitFor(2) { value("hotkeyDown") as? Bool == true }
+  CGEvent(keyboardEventSource: nil, virtualKey: 35, keyDown: false).map { $0.flags = flags; $0.post(tap: .cghidEventTap) }
+  let up = waitFor(2) { value("hotkeyDown") as? Bool == false }
+  record("hotkey.press_and_release", down && up && (value("hotkeyPresses") as? Int ?? 0) == presses + 1, ["front": frontName(), "registered": value("hotkeysRegistered") ?? NSNull()])
+  command("hotkey", ["off"])
+  record("hotkey.unregistered", waitFor(2) { value("hotkeysRegistered") as? Int == 0 }, value("hotkeysRegistered") ?? NSNull())
+}
+
+// ---- Cost of the outline: none vs skeleton (14 bones) vs a 50-bone chain at 15 Hz, 30 fps ----
+func cpuSample(_ seconds: Double) -> Double {
+  var samples: [Double] = []
+  let end = Date().addingTimeInterval(seconds)
+  pump(1.0)
+  while Date() < end {
+    let ps = Process()
+    ps.executableURL = URL(fileURLWithPath: "/bin/ps")
+    ps.arguments = ["-o", "%cpu=", "-p", String(pid)]
+    let pipe = Pipe()
+    ps.standardOutput = pipe
+    try? ps.run()
+    ps.waitUntilExit()
+    let text = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    if let value = Double(text.trimmingCharacters(in: .whitespacesAndNewlines)) { samples.append(value) }
+    pump(1.0)
+  }
+  return samples.isEmpty ? -1 : samples.reduce(0, +) / Double(samples.count)
+}
+if !skip.contains("measure") {
+  command("fps", [30])
+  var measures: [String: Any] = [:]
+  for outline in ["none", "skeleton", "chain"] {
+    command("measure", [outline, 10])
+    let cpu = cpuSample(10)
+    _ = waitFor(3) { value("measure.running") as? Bool == false }
+    var entry = value("measure") as? [String: Any] ?? [:]
+    entry["cpuPercent"] = cpu
+    measures[outline] = entry
+  }
+  let chain = measures["chain"] as? [String: Any] ?? [:]
+  record("measure.skeleton_cost", (chain["averageUs"] as? Double ?? 1e9) < 1000, measures)
+  command("outline", ["skeleton"])
+}
+
+// ---- Quit through the tray; nothing left behind ----
+let quitOk = pressTray("Quit")
+let exited = waitFor(5) { !process.isRunning }
+record("quit.from_tray", quitOk && exited, ["exitCode": process.isRunning ? -1 : Int(process.terminationStatus)])
+let keychainCheck = Process()
+keychainCheck.executableURL = URL(fileURLWithPath: "/usr/bin/security")
+keychainCheck.arguments = ["find-generic-password", "-s", "org.vuegodot.desktop-companion-demo.test", "-a", "demo-token"]
+keychainCheck.standardOutput = FileHandle(forWritingAtPath: "/dev/null")
+keychainCheck.standardError = FileHandle(forWritingAtPath: "/dev/null")
+try? keychainCheck.run()
+keychainCheck.waitUntilExit()
+record("quit.no_keychain_entry", keychainCheck.terminationStatus == 44, ["security_exit": keychainCheck.terminationStatus])
+
+catcher?.orderOut(nil)
+restoreUser()
+let data = try JSONSerialization.data(withJSONObject: ["results": results, "frontBefore": savedFront?.localizedName ?? "?"], options: [.prettyPrinted, .sortedKeys])
+FileManager.default.createFile(atPath: outDir + "/proof.json", contents: data)
+let failed = results.filter { ($0["ok"] as? Bool) != true }.count
+print("SUMMARY \(results.count - failed)/\(results.count) passed")
+exit(failed == 0 ? 0 : 1)

@@ -39,8 +39,7 @@
     "build": "npx tsc -p .",
     "test": "npm run build && node --test test/*.test.mjs",
     "build:native": "node scripts/build-native.mjs",
-    "smoke:native": "node scripts/smoke-native.mjs",
-    "proof:macos": "node scripts/proof-macos.mjs"
+    "smoke:native": "node scripts/smoke-native.mjs"
   },
   "dependencies": {
     "@vue-godot/browser": "^0.0.1",
