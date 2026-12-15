@@ -11,7 +11,8 @@
     "prepare:addons": "node scripts/prepare-addons.mjs",
     "smoke": "node scripts/smoke.mjs",
     "proof:macos": "node scripts/proof-macos.mjs",
-    "export:macos": "node scripts/export-macos.mjs"
+    "export:macos": "node scripts/export-macos.mjs",
+    "gen:types": "vue-godot gen-types"
   },
   "devDependencies": {
     "@types/node": "^20.11.18",

@@ -31,7 +31,7 @@ export default defineConfig({
       fileName: () => 'app.js',
     },
     rollupOptions: {
-      external: ['godot', 'godot-js'],
+      external: ['godot'],
       output: {
         banner: commonJsBundleBanner,
         chunkFileNames: 'chunks/[name].js',

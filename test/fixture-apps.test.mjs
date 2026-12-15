@@ -27,6 +27,39 @@ const fixtureApps = [
     },
   },
   {
+    id: 'desktop-companion-demo',
+    entryComponent: 'App.vue',
+    requiredDependencies: [
+      '@vue-godot/browser',
+      '@vue-godot/desktop',
+      '@vue-godot/device',
+      '@vue-godot/runtime-tscn',
+    ],
+    sources: {
+      'vue/src/main.ts': [
+        'installBrowserAPIs()',
+        'installDesktop(',
+        'app.use(desktopPlugin)',
+        'app.mount(this)',
+        'this.app?.unmount()',
+      ],
+      'vue/src/App.vue': [
+        '<DesktopWindow',
+        'focus="on-demand"',
+        'v-hit-area',
+        '<TrayIcon',
+        'createPowerPolicy',
+      ],
+      'vue/src/store.ts': [
+        'runLoopbackAuthorization',
+        'setSecureItem',
+        'setLaunchAtLogin',
+        'registerGlobalHotkey',
+      ],
+      'vue/vite.config.ts': ['DESKTOP_COMPONENT_TAGS'],
+    },
+  },
+  {
     id: 'html-demo',
     entryComponent: 'App.vue',
     requiredDependencies: [
