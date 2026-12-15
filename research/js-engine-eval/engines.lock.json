@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "fetchedAt": "2026-12-15",
+  "engines": {
+    "quickjsNg": {
+      "repository": "https://github.com/quickjs-ng/quickjs",
+      "ref": "v0.15.0",
+      "commit": "433941b99fb3c5e7f98b7ebd78727972bcf467ee",
+      "url": "https://codeload.github.com/quickjs-ng/quickjs/tar.gz/433941b99fb3c5e7f98b7ebd78727972bcf467ee",
+      "archive": "quickjs-ng.tar.gz",
+      "sha256": "ecfb5211b82c1f3bf30e07f20f906f13f857e3f795cb220933009c82e5574db2",
+      "destination": "quickjs-ng",
+      "license": "MIT"
+    },
+    "hermes": {
+      "repository": "https://github.com/facebook/hermes",
+      "ref": "260318099.0.0-stable (branch head on 2026-12-15)",
+      "commit": "7c25ce75a14d9d25391a529e5880f8717088e985",
+      "url": "https://codeload.github.com/facebook/hermes/tar.gz/7c25ce75a14d9d25391a529e5880f8717088e985",
+      "archive": "hermes.tar.gz",
+      "sha256": "bf7693a3ddc937ec267ca7b932f90adafc0c76511416a6cb28e7aff9f18303f0",
+      "destination": "hermes",
+      "license": "MIT"
+    },
+    "primjs": {
+      "repository": "https://github.com/lynx-family/primjs",
+      "ref": "4.3.0",
+      "commit": "2dfe901006e82f8aa2288f5dd49e10982faf93f7",
+      "url": "https://codeload.github.com/lynx-family/primjs/tar.gz/2dfe901006e82f8aa2288f5dd49e10982faf93f7",
+      "archive": "primjs.tar.gz",
+      "sha256": "e4de2a296d23b1a58ecf8efdfdf06395f25779d0e24b86051ee060484ba18ca7",
+      "destination": "primjs",
+      "license": "Apache-2.0"
+    },
+    "nodeV8": {
+      "repository": "https://nodejs.org/dist/v26.15.0/",
+      "ref": "Node.js v26.15.0 (V8 14.6.202.34-node.58)",
+      "url": "https://nodejs.org/dist/v26.15.0/node-v26.15.0-darwin-arm64.tar.xz",
+      "archive": "node-v26.15.0-darwin-arm64.tar.xz",
+      "sha256": "301ba5407ac685098145d542eebcba79937595064d4b65a57a94321821c2cf1f",
+      "sha256Source": "https://nodejs.org/dist/v26.15.0/SHASUMS256.txt",
+      "destination": "node",
+      "license": "MIT (Node.js), BSD-3-Clause (V8)"
+    },
+    "nodeHeaders": {
+      "repository": "https://nodejs.org/dist/v26.15.0/",
+      "url": "https://nodejs.org/dist/v26.15.0/node-v26.15.0-headers.tar.xz",
+      "archive": "node-v26.15.0-headers.tar.xz",
+      "sha256": "e00ed54886ebef8576ec69fca5c5e8973c6d18d814dda85bcc43334e7cfe8d50",
+      "sha256Source": "https://nodejs.org/dist/v26.15.0/SHASUMS256.txt",
+      "destination": "node-headers",
+      "license": "MIT, BSD-3-Clause"
+    },
+    "javascriptCore": {
+      "source": "macOS system framework /System/Library/Frameworks/JavaScriptCore.framework (macOS 26.6.2, 25G83)",
+      "license": "LGPL-2.0 / BSD-2-Clause (WebKit); shipped with the OS"
+    }
+  }
+}

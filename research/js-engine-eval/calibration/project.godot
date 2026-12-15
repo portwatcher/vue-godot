@@ -1,0 +1,25 @@
+config_version=5
+
+[application]
+
+config/name="js-engine-eval calibration"
+run/main_scene="res://calibrate.tscn"
+config/features=PackedStringArray("4.4")
+
+[audio]
+
+driver/driver="Dummy"
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+
+[godot_js_runtime]
+
+runtime/maximum_promise_jobs_per_frame=1000000
+runtime/execution_timeout_milliseconds=600000
+
+[godotjs]
+
+runtime/maximum_promise_jobs_per_frame=1000000
+runtime/execution_timeout_milliseconds=600000
