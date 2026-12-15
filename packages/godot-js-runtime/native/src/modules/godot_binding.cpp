@@ -3222,6 +3222,104 @@ struct GodotBinding::Impl {
 		return result;
 	}
 
+	// Plain JavaScript data from a Godot value, deeply (Array#toPlain and
+	// Dictionary#toPlain). Array and packed arrays become arrays; Dictionary a
+	// plain object whose keys are the Godot string form of the Dictionary keys
+	// (own properties, so a "__proto__" key stays data); StringName and
+	// NodePath become strings. null, booleans, numbers and strings stay as
+	// they are; value types (Vector2, Color, ...) and objects stay wrappers.
+	JSValue plain_value(
+			JSContext *call_context,
+			const godot::Variant &value,
+			std::size_t depth) {
+		if (depth > MAX_CONVERSION_DEPTH) {
+			return JS_ThrowRangeError(
+					call_context,
+					"toPlain exceeded the maximum nesting depth of %zu (does a container hold itself?)",
+					MAX_CONVERSION_DEPTH);
+		}
+		const godot::Variant::Type type = value.get_type();
+		if (type == godot::Variant::STRING_NAME || type == godot::Variant::NODE_PATH) {
+			return javascript_string(call_context, static_cast<godot::String>(value));
+		}
+		if (type == godot::Variant::DICTIONARY) {
+			const godot::Dictionary dictionary = value;
+			const godot::Array keys = dictionary.keys();
+			ScopedJSValue object(call_context, JS_NewObject(call_context));
+			if (JS_IsException(object.get())) {
+				return JS_EXCEPTION;
+			}
+			for (std::int64_t index = 0; index < keys.size(); ++index) {
+				const godot::Variant key = keys[index];
+				JSValue item = plain_value(call_context, dictionary[key], depth + 1);
+				if (JS_IsException(item)) {
+					return JS_EXCEPTION;
+				}
+				const std::string name = standard_string(static_cast<godot::String>(key));
+				const JSAtom atom = JS_NewAtomLen(call_context, name.data(), name.size());
+				const int status = JS_DefinePropertyValue(
+						call_context,
+						object.get(),
+						atom,
+						item,
+						JS_PROP_C_W_E);
+				JS_FreeAtom(call_context, atom);
+				if (status < 0) {
+					return JS_EXCEPTION;
+				}
+			}
+			return object.release();
+		}
+		godot::Array array;
+		if (type == godot::Variant::ARRAY) {
+			array = value;
+		} else if (is_packed_variant_type(type)) {
+			godot::Variant converted;
+			std::string error;
+			if (!construct_variant(godot::Variant::ARRAY, { value }, converted, error)) {
+				return JS_ThrowInternalError(call_context, "toPlain: %s", error.c_str());
+			}
+			array = converted;
+		} else {
+			return from_variant(value);
+		}
+		ScopedJSValue result(call_context, JS_NewArray(call_context));
+		if (JS_IsException(result.get())) {
+			return JS_EXCEPTION;
+		}
+		for (std::int64_t index = 0; index < array.size(); ++index) {
+			JSValue item = plain_value(call_context, array[index], depth + 1);
+			if (JS_IsException(item) ||
+					JS_SetPropertyUint32(
+							call_context,
+							result.get(),
+							static_cast<std::uint32_t>(index),
+							item) < 0) {
+				return JS_EXCEPTION;
+			}
+		}
+		return result.release();
+	}
+
+	static JSValue js_container_to_plain(
+			JSContext *call_context,
+			JSValueConst this_value,
+			int,
+			JSValueConst *) {
+		Impl *binding = from_context(call_context);
+		WrapperPayload *payload = binding == nullptr
+				? nullptr
+				: binding->wrapper_payload(this_value);
+		if (payload == nullptr ||
+				(payload->value.get_type() != godot::Variant::ARRAY &&
+						payload->value.get_type() != godot::Variant::DICTIONARY)) {
+			return JS_ThrowTypeError(
+					call_context,
+					"toPlain requires a Godot Array or Dictionary receiver");
+		}
+		return binding->plain_value(call_context, payload->value, 0);
+	}
+
 	static JSValue js_packed_to_typed_array(
 			JSContext *call_context,
 			JSValueConst this_value,
@@ -3945,6 +4043,15 @@ struct GodotBinding::Impl {
 								0)) < 0) {
 				return false;
 			}
+		}
+		if ((std::strcmp(builtin.name, "Array") == 0 ||
+					std::strcmp(builtin.name, "Dictionary") == 0) &&
+				JS_SetPropertyStr(
+						context,
+						prototype.get(),
+						"toPlain",
+						JS_NewCFunction(context, js_container_to_plain, "toPlain", 0)) < 0) {
+			return false;
 		}
 		if (std::strcmp(builtin.name, "PackedByteArray") == 0 &&
 				JS_SetPropertyStr(
