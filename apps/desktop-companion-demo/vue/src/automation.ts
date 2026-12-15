@@ -140,6 +140,8 @@ function windowState(key: 'pet' | 'main') {
     positionPx: [Number(win.node.position.x), Number(win.node.position.y)],
     sizePx: [Number(win.node.size.x), Number(win.node.size.y)],
     contentScale: win.node.content_scale_factor,
+    transparentBg: win.node.transparent_bg,
+    transparentFlag: win.node.transparent,
     unfocusable: win.node.unfocusable,
     keyboardActive: win.keyboard.active,
     polygon: region ? region.polygon.map((point) => [Math.round(point.x), Math.round(point.y)]) : [],
@@ -164,15 +166,28 @@ function captureWindow(path: string): void {
   let transparent = 0
   let opaque = 0
   let samples = 0
-  for (let y = 0; y < height; y += 4) {
-    for (let x = 0; x < width; x += 4) {
+  // The character stays clear of the window's edges: an 8 px border strip is
+  // background only, so its highest alpha is the background's alpha.
+  const border = 8
+  let borderMaxAlpha = 0
+  for (let y = 0; y < height; y += 2) {
+    for (let x = 0; x < width; x += 2) {
       const alpha = image.get_pixel(x, y).a
+      const onBorder = x < border || y < border || x >= width - border || y >= height - border
+      if (onBorder) borderMaxAlpha = Math.max(borderMaxAlpha, alpha)
+      if (x % 4 !== 0 || y % 4 !== 0) continue
       if (alpha <= 0.01) transparent++
       else if (alpha >= 0.99) opaque++
       samples++
     }
   }
-  capture = { path, width, height, transparent: transparent / samples, opaque: opaque / samples }
+  const corners = [
+    [0, 0],
+    [width - 1, 0],
+    [0, height - 1],
+    [width - 1, height - 1],
+  ].map(([x, y]) => image.get_pixel(x, y).a)
+  capture = { path, width, height, transparent: transparent / samples, opaque: opaque / samples, borderMaxAlpha, corners }
 }
 
 function startMeasure(outline: 'skeleton' | 'aabb' | 'chain' | 'none', seconds: number): void {
@@ -384,6 +399,7 @@ export function startAutomation(): () => void {
               petOnScreen: handles.pet ? nativeDesktop.isWindowOnScreen(petHandle()) : false,
               petOnActiveSpace: handles.pet ? nativeDesktop.isWindowOnActiveSpace(petHandle()) : false,
               petPanelStyle: handles.pet ? nativeDesktop.isWindowNonactivatingPanel(petHandle()) : false,
+              petAppearance: handles.pet ? nativeDesktop.getWindowAppearance(petHandle()) : null,
             }
           : null,
         pet: windowState('pet'),

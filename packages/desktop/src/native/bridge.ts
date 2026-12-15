@@ -71,6 +71,19 @@ export interface NativeKeychainResult extends NativeResult {
   deleted: boolean
 }
 
+/** What makes a native window see-through, read without a screen capture. */
+export interface NativeWindowAppearance {
+  /** NSWindow.isOpaque. */
+  opaque: boolean
+  /** Alpha of NSWindow.backgroundColor. */
+  backgroundAlpha: number
+  hasShadow: boolean
+  /** NSWindow.alphaValue (the whole window's alpha). */
+  alphaValue: number
+  /** The content view layer's opaque flag; null without a layer. */
+  layerOpaque: boolean | null
+}
+
 /** The members of the `VueGodotDesktop` singleton (Dictionary results stay `unknown`). */
 interface VueGodotDesktopSingleton {
   get_version(): string
@@ -85,6 +98,7 @@ interface VueGodotDesktopSingleton {
   set_window_nonactivating(handle: number, enabled: boolean): boolean
   is_window_on_active_space(handle: number): boolean
   is_window_nonactivating_panel(handle: number): boolean
+  get_window_appearance(handle: number): unknown
   set_activation_policy(policy: string): boolean
   get_activation_policy(): string
   activate_app(): unknown
@@ -216,6 +230,19 @@ export const nativeDesktop = {
   },
   isWindowNonactivatingPanel(handle: number): boolean {
     return withNative((desktop) => desktop.is_window_nonactivating_panel(handle)) === true
+  },
+  /** isOpaque, background alpha, shadow and layer flag of the native window; null if there is none. */
+  getWindowAppearance(handle: number): NativeWindowAppearance | null {
+    const value = withNative((desktop) => desktop.get_window_appearance(handle))
+    if (!readBoolean(value, 'found')) return null
+    const layer = readField(value, 'layer_opaque')
+    return {
+      opaque: readBoolean(value, 'opaque'),
+      backgroundAlpha: readNumber(value, 'background_alpha'),
+      hasShadow: readBoolean(value, 'has_shadow'),
+      alphaValue: readNumber(value, 'alpha_value'),
+      layerOpaque: typeof layer === 'boolean' ? layer : null,
+    }
   },
 
   setActivationPolicy(policy: NativeActivationPolicy): boolean {

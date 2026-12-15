@@ -216,6 +216,20 @@ if fullScreenOnly {
     record("fullscreen.\(name)", shown && stillFullScreen, state)
   }
   expectOnFullScreenSpace("start_in_background")
+  // Transparency, without a screen capture: the native window's flags and
+  // Godot's own viewport image (alpha of the background around the character).
+  command("capture", [outDir + "/companion-capture.png"])
+  _ = waitFor(5) { value("capture") is [String: Any] }
+  let appearance = value("native.petAppearance") as? [String: Any]
+  let borderMaxAlpha = value("capture.borderMaxAlpha") as? Double ?? 1
+  let seeThrough = appearance?["opaque"] as? Bool == false && (appearance?["backgroundAlpha"] as? Double ?? 1) < 0.01
+    && value("pet.transparentBg") as? Bool == true && borderMaxAlpha < 0.01
+  record("fullscreen.transparency", seeThrough, [
+    "window": appearance ?? NSNull(),
+    "viewport_transparent_bg": value("pet.transparentBg") ?? NSNull(),
+    "window_transparent_flag": value("pet.transparentFlag") ?? NSNull(),
+    "viewport_image": value("capture") ?? NSNull(),
+  ])
   command("accessory", ["off"])
   _ = waitFor(3) { runningPolicy() == "regular" }
   // Regular policy with a Dock icon: the client's state while its main window is open.

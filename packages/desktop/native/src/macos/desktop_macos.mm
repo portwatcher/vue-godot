@@ -603,6 +603,24 @@ bool is_window_nonactivating_panel(int64_t handle) {
 	return window != nil && (window.styleMask & NSWindowStyleMaskNonactivatingPanel) != 0;
 }
 
+Dictionary get_window_appearance(int64_t handle) {
+	Dictionary result;
+	NSWindow *window = window_from_handle(handle);
+	result["found"] = window != nil;
+	if (window == nil) {
+		return result;
+	}
+	result["opaque"] = (bool)window.isOpaque;
+	NSColor *background = window.backgroundColor;
+	NSColor *srgb = [background colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+	result["background_alpha"] = (double)(srgb != nil ? srgb.alphaComponent : background.alphaComponent);
+	result["has_shadow"] = (bool)window.hasShadow;
+	result["alpha_value"] = (double)window.alphaValue;
+	CALayer *layer = window.contentView.layer;
+	result["layer_opaque"] = layer != nil ? Variant((bool)layer.isOpaque) : Variant();
+	return result;
+}
+
 bool set_activation_policy(const String &policy) {
 	if (!app_ready()) {
 		return false;

@@ -132,4 +132,9 @@ export { currentDesktopPlatform, isExportedApp } from './platform/os.js'
 export type { DesktopPlatform } from './platform/os.js'
 
 export { NATIVE_DESKTOP_SINGLETON, nativeDesktop, resetNativeDesktopCache } from './native/bridge.js'
-export type { NativeDesktopFeature, NativeKeychainResult, NativeLaunchInfo } from './native/bridge.js'
+export type {
+  NativeDesktopFeature,
+  NativeKeychainResult,
+  NativeLaunchInfo,
+  NativeWindowAppearance,
+} from './native/bridge.js'

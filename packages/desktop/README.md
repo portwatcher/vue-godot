@@ -153,6 +153,13 @@ on the same monitor at another index, or clamped on the primary screen.
   the main window, which puts it on the main window's Space first.
 - `nativeDesktop.isWindowOnActiveSpace(handle)` reports
   `NSWindow.isOnActiveSpace`.
+- `nativeDesktop.getWindowAppearance(handle)` reports what makes a window
+  see-through without a screen capture: `opaque` (`NSWindow.isOpaque`),
+  `backgroundAlpha`, `hasShadow`, `alphaValue` and `layerOpaque` (the content
+  layer); `null` without a native window. Together with the viewport's
+  `transparent_bg` and the alpha of Godot's own viewport image it shows that
+  the background is transparent; how the desktop composites it is only seen on
+  screen.
 - Activating a regular app (for example after sign-in) makes macOS switch to
   the Space of its ordinary windows, as for any app; the all-Spaces window
   comes along. `vue_godot_desktop/macos/launch_in_background=true` keeps the

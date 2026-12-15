@@ -30,6 +30,11 @@ bool is_window_on_screen(int64_t) { return false; }
 bool set_window_nonactivating(int64_t, bool) { return false; }
 bool is_window_on_active_space(int64_t) { return false; }
 bool is_window_nonactivating_panel(int64_t) { return false; }
+Dictionary get_window_appearance(int64_t) {
+	Dictionary result;
+	result["found"] = false;
+	return result;
+}
 
 bool set_activation_policy(const String &) { return false; }
 String get_activation_policy() { return "unsupported"; }

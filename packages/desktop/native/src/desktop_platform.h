@@ -43,6 +43,9 @@ bool set_window_nonactivating(int64_t handle, bool enabled);
 // NSWindow.isOnActiveSpace (false for a hidden window).
 bool is_window_on_active_space(int64_t handle);
 bool is_window_nonactivating_panel(int64_t handle);
+// isOpaque, backgroundColor alpha, hasShadow, alphaValue and the content
+// layer's opaque flag: what makes a window see-through, read without a capture.
+godot::Dictionary get_window_appearance(int64_t handle);
 
 // "regular" | "accessory" | "prohibited" | "unsupported"
 bool set_activation_policy(const godot::String &policy);
