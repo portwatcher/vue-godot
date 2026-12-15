@@ -20,6 +20,11 @@ no network request (the sign-in test redirects to itself).
 | Frame cap 30 fps, 2 fps and no rendering while hidden, App Nap opt-out | `vue/src/App.vue` (`createPowerPolicy`) |
 | Automation for the smoke and the proof (`--smoke`, `--status`, `--commands`, `--bench`) | `vue/src/automation.ts` |
 
+The demo starts as an accessory app (`vue_godot_desktop/macos/activation_policy="accessory"`,
+`LSUIElement` in the export preset, `launch_in_background=true`): no Dock icon, no focus
+taken at launch, and the companion appears over full-screen apps. The tray's
+"Hide Dock icon" switch turns the Dock icon on and off at run time.
+
 Quit from the tray undoes what the demo changed: hotkeys are unregistered, the
 Keychain test item (`org.vuegodot.desktop-companion-demo.test`) is removed, and
 launch at login is turned off if the demo turned it on.
