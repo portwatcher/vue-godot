@@ -3350,7 +3350,9 @@ struct GodotBinding::Impl {
 		return status >= 0;
 	}
 
-	JSValue enum_object(const generated::BindingEnum &binding_enum) const {
+	JSValue enum_object(
+			const generated::BindingEnum &binding_enum,
+			bool freeze = true) const {
 		JSValue object = JS_NewObject(context);
 		if (JS_IsException(object)) {
 			return object;
@@ -3367,7 +3369,7 @@ struct GodotBinding::Impl {
 				return JS_EXCEPTION;
 			}
 		}
-		if (JS_FreezeObject(context, object) < 0) {
+		if (freeze && JS_FreezeObject(context, object) < 0) {
 			JS_FreeValue(context, object);
 			return JS_EXCEPTION;
 		}
@@ -3511,7 +3513,8 @@ struct GodotBinding::Impl {
 			}
 		}
 		// On an engine newer than the tables, class enums may have gained
-		// values; they are then filled from ClassDB on first lookup.
+		// values: they are left out here, so that their first lookup reaches
+		// materialize_class (define_supplemented_enums).
 		if (!supplement_generated_classes &&
 				!define_enums(
 						constructor.get(),
@@ -3672,6 +3675,59 @@ struct GodotBinding::Impl {
 		return true;
 	}
 
+	// The enums of a generated class on an engine newer than the tables:
+	// every pinned enum with its pinned values; where ClassDB lists the enum
+	// for the class, the engine's values (new members, grown *_MAX values)
+	// replace and extend them. Godot can move an enum to a new base class
+	// (StreamPeerTCP.Status moved to StreamPeerSocket), so a pinned enum
+	// stays on the class that the pinned API declares it on, whatever
+	// ClassDB lists for the class itself.
+	bool define_supplemented_enums(
+			std::uint32_t class_index,
+			JSValueConst constructor,
+			const std::vector<ReflectedEnum> &reflected_enums) {
+		const generated::BindingClass &binding_class = generated::CLASSES[class_index];
+		for (std::uint32_t offset = 0; offset < binding_class.enums_count; ++offset) {
+			const generated::BindingEnum &binding_enum =
+					generated::ENUMS[binding_class.enums_offset + offset];
+			std::string name(binding_enum.name);
+			const std::size_t separator = name.rfind('.');
+			if (separator != std::string::npos) {
+				name = name.substr(separator + 1);
+			}
+			const int exists = has_own_property(constructor, name.c_str());
+			if (exists < 0) {
+				return false;
+			}
+			if (exists > 0) {
+				continue;
+			}
+			ScopedJSValue values(context, enum_object(binding_enum, false));
+			if (JS_IsException(values.get())) {
+				return false;
+			}
+			for (const ReflectedEnum &reflected_enum : reflected_enums) {
+				if (reflected_enum.name != name) {
+					continue;
+				}
+				for (const ReflectedConstant &value : reflected_enum.values) {
+					if (JS_SetPropertyStr(
+								context,
+								values.get(),
+								value.name.c_str(),
+								javascript_integer(context, value.value)) < 0) {
+						return false;
+					}
+				}
+			}
+			if (JS_FreezeObject(context, values.get()) < 0 ||
+					!define_own_value(constructor, name.c_str(), values.release())) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	bool materialize_class(std::uint32_t class_index) {
 		// Mark first: member lookups during materialization must not
 		// re-enter it.
@@ -3680,9 +3736,18 @@ struct GodotBinding::Impl {
 		if (record.godot_name.is_empty()) {
 			record.godot_name = godot::StringName(godot_string(record.name));
 		}
+		const JSValueConst prototype = class_prototypes[class_index];
+		const JSValueConst constructor = class_constructors[class_index];
 		ReflectedClass reflected;
 		std::string error;
-		if (!reflect_class(record.name, reflected, error)) {
+		const bool class_reflected = reflect_class(record.name, reflected, error);
+		// Pinned enums do not depend on ClassDB: define them also when the
+		// class cannot be reflected.
+		if (record.generated && supplement_generated_classes &&
+				!define_supplemented_enums(class_index, constructor, reflected.enums)) {
+			return false;
+		}
+		if (!class_reflected) {
 			warn("could not reflect Godot class " + record.name + ": " + error);
 			return true;
 		}
@@ -3690,8 +3755,6 @@ struct GodotBinding::Impl {
 			record.instantiable = reflected.instantiable;
 			record.refcounted = reflected.refcounted;
 		}
-		const JSValueConst prototype = class_prototypes[class_index];
-		const JSValueConst constructor = class_constructors[class_index];
 		for (const ReflectedMethod &method : reflected.methods) {
 			// A name-only method (release template) may be static or not:
 			// define it on both sides.
@@ -4032,17 +4095,18 @@ struct GodotBinding::Impl {
 	}
 
 	// Wraps an engine singleton and copies the integer constants and enums
-	// of its class onto it, so `Engine.SomeEnum` works on the object.
-	// Wraps an engine singleton and copies the integer constants and enums
-	// of its class onto it, so `Engine.SomeEnum` works on the object.
+	// of its class and its ancestors onto it, so `Engine.SomeEnum` works on
+	// the object. The runtime class can be a platform subclass of the
+	// declared one (Godot's IP singleton is an IPUnix).
 	//
 	// When the members of the singleton's class are not filled yet (a
 	// reflected class, or a generated class on a newer engine), filling them
 	// now would reflect dozens of large server classes at every runtime start.
-	// The wrapper then gets a one-shot lazy prototype in front of its class
-	// prototype: the first property lookup that reaches it fills the class,
-	// copies the static values, and puts the class prototype back, so later
-	// lookups do not pass through it.
+	// The wrapper then gets a lazy prototype in front of its class prototype:
+	// the first property lookup that reaches it fills the class and copies
+	// the static values; afterwards it only passes lookups on. It stays in
+	// the chain: removing it during a lookup would free the object that
+	// QuickJS's lookup loop continues from.
 	JSValue named_singleton_object(const char *name) {
 		godot::StringName singleton_name(name);
 		GDExtensionObjectPtr owner =
@@ -4083,16 +4147,28 @@ struct GodotBinding::Impl {
 		return wrapper;
 	}
 
+	// The static values of the class and of its ancestors; the nearest class
+	// wins when names repeat.
 	bool copy_static_values(JSValueConst wrapper, std::uint32_t class_index) {
-		const ClassRecord &record = class_records[class_index];
-		const JSValueConst constructor = class_constructors[class_index];
-		for (const std::string &value_name : record.static_value_names) {
-			ScopedJSValue value(
-					context,
-					JS_GetPropertyStr(context, constructor, value_name.c_str()));
-			if (JS_IsException(value.get()) ||
-					!define_own_value(wrapper, value_name.c_str(), value.release())) {
-				return false;
+		for (std::uint32_t index = class_index;
+				index != NO_INDEX && index < class_records.size();
+				index = class_records[index].parent) {
+			const JSValueConst constructor = class_constructors[index];
+			for (const std::string &value_name : class_records[index].static_value_names) {
+				const int exists = has_own_property(wrapper, value_name.c_str());
+				if (exists < 0) {
+					return false;
+				}
+				if (exists > 0) {
+					continue;
+				}
+				ScopedJSValue value(
+						context,
+						JS_GetPropertyStr(context, constructor, value_name.c_str()));
+				if (JS_IsException(value.get()) ||
+						!define_own_value(wrapper, value_name.c_str(), value.release())) {
+					return false;
+				}
 			}
 		}
 		return true;
@@ -4126,34 +4202,17 @@ struct GodotBinding::Impl {
 			return -1;
 		}
 		if (JS_IsObject(wrapper.get())) {
-			if (!binding->copy_static_values(wrapper.get(), class_index) ||
-					JS_SetPrototype(
-							call_context,
-							wrapper.get(),
-							binding->class_prototypes[class_index]) < 0) {
+			if (!binding->copy_static_values(wrapper.get(), class_index)) {
 				return -1;
 			}
+			// The lookup started on the wrapper, before the copy.
 			const int own = JS_GetOwnProperty(call_context, descriptor, wrapper.get(), property);
 			if (own != 0) {
 				return own;
 			}
 		}
-		// Answer this lookup from the class prototype chain; getters run
-		// with the original receiver.
-		ScopedJSValue current(
-				call_context,
-				JS_DupValue(call_context, binding->class_prototypes[class_index]));
-		while (JS_IsObject(current.get())) {
-			const int found = JS_GetOwnProperty(call_context, descriptor, current.get(), property);
-			if (found != 0) {
-				return found;
-			}
-			ScopedJSValue parent(call_context, JS_GetPrototype(call_context, current.get()));
-			if (JS_IsException(parent.get())) {
-				return -1;
-			}
-			current = std::move(parent);
-		}
+		// Not found here: QuickJS continues with the class prototype chain
+		// behind this (still referenced) object.
 		return 0;
 	}
 
