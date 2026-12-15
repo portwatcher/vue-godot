@@ -335,8 +335,22 @@ test('stock Godot setup is exposed through npm and a checksum-only CI action', (
   assert.match(releaseWorkflow, /outputs:\s+godotjs_version:/)
   assert.match(publishWorkflow, /godotjs-release\.yml/)
   assert.match(publishWorkflow, /version: 4\.7\.1-stable/)
-  assert.doesNotMatch(publishWorkflow, /godot-js-runtime|godotjs-linux|cmp \\/)
+  // The GodotJS build workspace (packages/godot-js-runtime) is not the legacy
+  // godot-js-runtime npm package.
+  assert.doesNotMatch(
+    publishWorkflow.replaceAll(
+      'packages/godot-js-runtime',
+      'packages/<godotjs>',
+    ),
+    /godot-js-runtime|godotjs-linux|cmp \\/,
+  )
   assert.doesNotMatch(publishWorkflow, /Build Linux runtime/)
+  // The release preflight's Godot smokes need the Linux GodotJS library and
+  // the test GDExtensions, built in the publish job itself.
+  assert.match(
+    publishWorkflow,
+    /build:native --workspace=packages\/godot-js-runtime --[\s\\]+--platform linux --arch x86_64 --target template_debug --fixtures/,
+  )
   assert.doesNotMatch(releaseWorkflow, /godot-js-runtime\/0\.0\.1/)
   assert.doesNotMatch(publishWorkflow, /godot-js-runtime\/0\.0\.1/)
   assert.doesNotMatch(smokeWorkflow, /setup-godotjs|legacy-parity-control/)
