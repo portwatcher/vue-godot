@@ -130,6 +130,10 @@ test('newer stock APIs generate typed dictionaries and opaque callbacks safely',
     assert.match(declaration, /init_func: NativePointer/)
     assert.doesNotMatch(declaration, /typeddictionary/)
     assert.doesNotMatch(declaration, /GDExtensionInitializationFunction/)
+    const objectDeclaration =
+      declaration.match(/\n  export class Object \{\n[\s\S]*?\n  \}\n/)?.[0] ??
+      ''
+    assert.match(objectDeclaration, /\n    free\(\): void\n/)
 
     const typeScriptPath = path.resolve(
       packageRoot,

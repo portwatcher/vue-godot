@@ -105,6 +105,50 @@ test('project diagnostics accept a minimal generated project shape', () => {
   }
 })
 
+test('Vite 7 projects need the CommonJS bundle format plugin', () => {
+  const tempDir = createTempDir()
+  try {
+    writeJson(path.join(tempDir, 'package.json'), {
+      scripts: { 'gen:types': 'vue-godot gen-types' },
+      devDependencies: { vite: '^7.3.8' },
+    })
+    writeFile(path.join(tempDir, 'project.godot'), 'config_version=5\n')
+    writeJson(path.join(tempDir, 'node_modules/vite/package.json'), {
+      name: 'vite',
+      version: '7.3.8',
+    })
+    const viteConfigPath = path.join(tempDir, 'vue/vite.config.ts')
+    const bannerOnly = [
+      "import { commonJsBundleBanner } from '@vue-godot/runtime-tscn/bundle-format'",
+      'export default { plugins: [{ template: { compilerOptions: { isNativeTag: () => false } } }],',
+      '  build: { rollupOptions: { output: { banner: commonJsBundleBanner } } } }',
+      '',
+    ].join('\n')
+    writeFile(viteConfigPath, bannerOnly)
+    const missing = diagnoseProject({ targetDir: tempDir }).checks.find(
+      (check) => check.label === 'CommonJS bundle format plugin is missing',
+    )
+    assert.equal(missing?.status, 'error')
+    assert.match(missing.details.join('\n'), /exports is not defined/)
+
+    writeFile(
+      viteConfigPath,
+      bannerOnly
+        .replace('commonJsBundleBanner }', 'commonJsBundleFormat }')
+        .replace('plugins: [', 'plugins: [commonJsBundleFormat(), '),
+    )
+    assert.ok(
+      diagnoseProject({ targetDir: tempDir }).checks.some(
+        (check) =>
+          check.label === 'CommonJS bundle format plugin configured' &&
+          check.status === 'ok',
+      ),
+    )
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true })
+  }
+})
+
 test('migration diagnostics distinguish small, medium, and rewrite areas', () => {
   const tempDir = createTempDir()
   try {

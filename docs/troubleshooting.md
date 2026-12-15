@@ -116,6 +116,26 @@ Expected setup:
 Run `npm run build`, confirm `dist/app.js` exists, and restore missing
 `.gdignore` files if a hand-edited project lost them.
 
+### `ReferenceError: exports is not defined` From `app.js`
+
+GodotJS evaluated a CommonJS bundle as an ES module: a `.js` file counts as
+CommonJS only when it starts with `/*! godotjs:format=commonjs */`. Vite 7 and
+later drop `build.rollupOptions.output.banner` comments from library builds,
+so configs that set only `banner: commonJsBundleBanner` lose the marker after
+a Vite upgrade. Add the plugin, which writes the banner after all other
+transforms (`vue-godot doctor` reports a config without it):
+
+```ts
+import { commonJsBundleFormat } from '@vue-godot/runtime-tscn/bundle-format'
+
+export default defineConfig({
+  plugins: [commonJsBundleFormat(), vue(/* ... */)],
+  // ...
+})
+```
+
+The plugin needs `@vue-godot/runtime-tscn` 0.0.3 or later.
+
 ### Godot Cannot Load A Chunk
 
 Generated configs keep secondary chunk names stable with:
