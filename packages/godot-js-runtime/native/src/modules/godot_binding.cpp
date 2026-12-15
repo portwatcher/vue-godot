@@ -5,8 +5,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -14,6 +16,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -46,6 +49,8 @@
 
 #include "godot_js_runtime/generated/binding_metadata.gen.hpp"
 #include "godot_js_runtime/generated/utility_dispatch.gen.hpp"
+#include "godot_js_runtime/modules/class_reflection.hpp"
+#include "godot_js_runtime/runtime/native_dispatch.hpp"
 #include "godot_js_runtime/runtime/scoped_js_value.hpp"
 #include "godot_js_runtime/runtime/string_conversion.hpp"
 #include "quickjs.h"
@@ -78,26 +83,6 @@ JSValue javascript_integer(JSContext *context, std::int64_t value) {
 		return JS_NewInt64(context, value);
 	}
 	return JS_NewBigInt64(context, value);
-}
-
-const char *call_error_name(GDExtensionCallErrorType error) {
-	switch (error) {
-		case GDEXTENSION_CALL_OK:
-			return "ok";
-		case GDEXTENSION_CALL_ERROR_INVALID_METHOD:
-			return "invalid method";
-		case GDEXTENSION_CALL_ERROR_INVALID_ARGUMENT:
-			return "invalid argument";
-		case GDEXTENSION_CALL_ERROR_TOO_MANY_ARGUMENTS:
-			return "too many arguments";
-		case GDEXTENSION_CALL_ERROR_TOO_FEW_ARGUMENTS:
-			return "too few arguments";
-		case GDEXTENSION_CALL_ERROR_INSTANCE_IS_NULL:
-			return "instance is null";
-		case GDEXTENSION_CALL_ERROR_METHOD_NOT_CONST:
-			return "method is not const";
-	}
-	return "unknown call error";
 }
 
 bool starts_with(const std::string &value, const char *prefix) {
@@ -148,6 +133,72 @@ struct GodotBinding::Impl {
 
 		bool is_object() const {
 			return object_id != 0;
+		}
+	};
+
+	// One entry per class with a JavaScript prototype. Indexes below
+	// generated::CLASSES_COUNT are the generated classes in table order;
+	// higher indexes are classes reflected from ClassDB at run time
+	// (classes of other GDExtensions and engine classes newer than the
+	// generated tables).
+	struct ClassRecord {
+		std::string name;
+		godot::StringName godot_name;
+		std::uint32_t parent = NO_INDEX;
+		bool generated = false;
+		bool instantiable = false;
+		bool refcounted = false;
+		// Names of the integer constants and enums on the constructor;
+		// singletons of the class receive the same values.
+		std::vector<std::string> static_value_names;
+	};
+
+	struct DynamicMethod {
+		std::uint32_t owner = NO_INDEX;
+		std::string name;
+		godot::StringName godot_name;
+		std::vector<ReflectedArgument> arguments;
+		std::uint16_t required_arguments_count = 0;
+		std::uint32_t flags = 0;
+		bool has_hash = false;
+		std::uint32_t hash = 0;
+		bool method_bind_resolved = false;
+		GDExtensionMethodBindPtr method_bind = nullptr;
+	};
+
+	struct DynamicProperty {
+		std::uint32_t owner = NO_INDEX;
+		std::string name;
+		godot::StringName godot_name;
+		std::string type;
+	};
+
+	struct DynamicSignal {
+		std::uint32_t owner = NO_INDEX;
+		std::string name;
+	};
+
+	// The part of a method description that argument checks and
+	// conversion need, for generated and reflected methods alike.
+	struct MethodView {
+		const char *owner_name = "";
+		const char *name = "";
+		std::uint32_t flags = 0;
+		std::uint16_t arguments_count = 0;
+		std::uint16_t required_arguments_count = 0;
+		const generated::BindingArgument *generated_arguments = nullptr;
+		const ReflectedArgument *reflected_arguments = nullptr;
+
+		const char *argument_name(int index) const {
+			return generated_arguments != nullptr
+					? generated_arguments[index].name
+					: reflected_arguments[index].name.c_str();
+		}
+
+		const char *argument_type(int index) const {
+			return generated_arguments != nullptr
+					? generated_arguments[index].type
+					: reflected_arguments[index].type.c_str();
 		}
 	};
 
@@ -211,6 +262,7 @@ struct GodotBinding::Impl {
 	JSContext *context = nullptr;
 	JSRuntime *runtime = nullptr;
 	JSClassID object_class_id = 0;
+	JSClassID constructor_class_id = 0;
 	std::vector<JSClassID> builtin_class_ids;
 	std::unordered_map<JSClassID, std::uint32_t> builtin_index_by_class_id;
 	std::vector<JSValue> class_prototypes;
@@ -218,6 +270,19 @@ struct GodotBinding::Impl {
 	std::vector<JSValue> builtin_prototypes;
 	std::vector<JSValue> builtin_constructors;
 	std::unordered_map<std::string, std::uint32_t> class_index_by_name;
+	std::deque<ClassRecord> class_records;
+	// Hot-path flag per class index: 1 when the ClassDB members of the
+	// class are on its prototype and constructor.
+	std::vector<std::uint8_t> class_members_ready;
+	std::unordered_map<const void *, std::uint32_t> class_index_by_prototype;
+	std::deque<DynamicMethod> dynamic_methods;
+	std::deque<DynamicProperty> dynamic_properties;
+	std::deque<DynamicSignal> dynamic_signals;
+	std::vector<std::string> export_names;
+	JSValue function_prototype = JS_UNDEFINED;
+	// True when the running engine is newer than the generated tables, so
+	// generated classes may lack members that ClassDB has.
+	bool supplement_generated_classes = false;
 	std::unordered_map<std::string, std::uint32_t> builtin_index_by_name;
 	std::vector<std::int32_t> builtin_index_by_variant_type;
 	std::unordered_map<std::uint64_t, WeakObjectEntry> object_wrappers;
@@ -243,6 +308,34 @@ struct GodotBinding::Impl {
 				-1);
 		for (std::uint32_t index = 0; index < generated::CLASSES_COUNT; ++index) {
 			class_index_by_name.emplace(generated::CLASSES[index].name, index);
+		}
+		for (std::uint32_t index = 0; index < generated::CLASSES_COUNT; ++index) {
+			const generated::BindingClass &binding_class = generated::CLASSES[index];
+			ClassRecord record;
+			record.name = binding_class.name;
+			record.generated = true;
+			record.instantiable = binding_class.is_instantiable;
+			record.refcounted = binding_class.is_refcounted;
+			if (binding_class.inherits != nullptr && binding_class.inherits[0] != '\0') {
+				const auto parent = class_index_by_name.find(binding_class.inherits);
+				if (parent != class_index_by_name.end()) {
+					record.parent = parent->second;
+				}
+			}
+			for (std::uint32_t offset = 0; offset < binding_class.constants_count; ++offset) {
+				record.static_value_names.emplace_back(
+						generated::CONSTANTS[binding_class.constants_offset + offset].name);
+			}
+			for (std::uint32_t offset = 0; offset < binding_class.enums_count; ++offset) {
+				std::string enum_name(
+						generated::ENUMS[binding_class.enums_offset + offset].name);
+				const std::size_t separator = enum_name.rfind('.');
+				if (separator != std::string::npos) {
+					enum_name = enum_name.substr(separator + 1);
+				}
+				record.static_value_names.push_back(std::move(enum_name));
+			}
+			class_records.push_back(std::move(record));
 		}
 		for (std::uint32_t index = 0; index < generated::BUILTINS_COUNT; ++index) {
 			const generated::BindingBuiltin &builtin = generated::BUILTINS[index];
@@ -327,6 +420,10 @@ struct GodotBinding::Impl {
 		return result;
 	}
 
+	void warn(const std::string &text) const noexcept {
+		console_sink.write({ ConsoleLevel::WARNING, "<godot-binding>", text });
+	}
+
 	void clear_exception(JSContext *exception_context) const {
 		if (JS_HasException(exception_context)) {
 			ScopedJSValue exception(exception_context, JS_GetException(exception_context));
@@ -368,8 +465,8 @@ struct GodotBinding::Impl {
 			WrapperPayload *payload = wrapper_payload(value);
 			if (payload != nullptr) {
 				if (payload->is_object()) {
-					return payload->class_index < generated::CLASSES_COUNT
-							? generated::CLASSES[payload->class_index].name
+					return payload->class_index < class_records.size()
+							? class_records[payload->class_index].name
 							: "Godot Object";
 				}
 				if (payload->builtin_index < generated::BUILTINS_COUNT) {
@@ -457,7 +554,7 @@ struct GodotBinding::Impl {
 	}
 
 	std::optional<std::uint32_t> class_index_for_object(
-			GDExtensionObjectPtr object) const {
+			GDExtensionObjectPtr object) {
 		if (object == nullptr) {
 			return std::nullopt;
 		}
@@ -474,13 +571,23 @@ struct GodotBinding::Impl {
 		if (exact != class_index_by_name.end()) {
 			return exact->second;
 		}
+		std::string error;
+		const std::optional<std::uint32_t> registered =
+				register_dynamic_class(class_name, error);
+		if (registered.has_value()) {
+			return registered;
+		}
+		clear_exception(context);
+		warn("could not reflect Godot class " + class_name + ": " + error);
+		// ClassDB does not describe the class: use the deepest generated
+		// ancestor.
 		std::optional<std::uint32_t> closest;
 		std::size_t closest_depth = 0;
-		for (const auto &entry : class_index_by_name) {
-			if (object_is_class(object, entry.first.c_str())) {
-				const std::size_t depth = class_depth(entry.second);
+		for (std::uint32_t index = 0; index < generated::CLASSES_COUNT; ++index) {
+			if (object_is_class(object, generated::CLASSES[index].name)) {
+				const std::size_t depth = class_depth(index);
 				if (!closest.has_value() || depth > closest_depth) {
-					closest = entry.second;
+					closest = index;
 					closest_depth = depth;
 				}
 			}
@@ -488,45 +595,16 @@ struct GodotBinding::Impl {
 		return closest;
 	}
 
-	godot::Variant object_variant(GDExtensionObjectPtr object) const {
-		alignas(godot::Variant) std::byte storage[sizeof(godot::Variant)]{};
-		GDExtensionVariantFromTypeConstructorFunc constructor =
-				godot::internal::gdextension_interface_get_variant_from_type_constructor(
-						GDEXTENSION_VARIANT_TYPE_OBJECT);
-		constructor(storage, &object);
-		godot::Variant result(
-				reinterpret_cast<GDExtensionConstVariantPtr>(storage));
-		godot::internal::gdextension_interface_variant_destroy(storage);
-		return result;
-	}
-
 	bool instantiate_class(
 			const char *class_name,
 			godot::Variant &result,
 			std::string &error) const {
-		godot::StringName class_db_name("ClassDB");
-		GDExtensionObjectPtr class_db_owner =
-				godot::internal::gdextension_interface_global_get_singleton(
-						class_db_name._native_ptr());
-		if (class_db_owner == nullptr) {
-			error = "Godot ClassDB singleton is unavailable";
-			return false;
-		}
-		const godot::Variant requested_class = godot::StringName(class_name);
-		const godot::Variant *arguments[] = { &requested_class };
-		GDExtensionCallError call_error{};
-		godot::Variant class_db = object_variant(class_db_owner);
-		class_db.callp(
-				godot::StringName("instantiate"),
-				arguments,
-				1,
-				result,
-				call_error);
-		if (call_error.error != GDEXTENSION_CALL_OK) {
-			error = std::string("ClassDB.instantiate failed: ") +
-					call_error_name(call_error.error) +
-					" (argument=" + std::to_string(call_error.argument) +
-					", expected_variant_type=" + std::to_string(call_error.expected) + ")";
+		if (!call_engine_singleton(
+					"ClassDB",
+					"instantiate",
+					{ godot::StringName(class_name) },
+					result,
+					error)) {
 			return false;
 		}
 		if (result.get_type() != godot::Variant::OBJECT ||
@@ -582,6 +660,9 @@ struct GodotBinding::Impl {
 		const auto object_class = class_index_by_name.find("Object");
 		const std::uint32_t resolved_class_index = class_index.value_or(
 				object_class == class_index_by_name.end() ? NO_INDEX : object_class->second);
+		if (!ensure_class_ready(resolved_class_index)) {
+			return JS_EXCEPTION;
+		}
 		JSValue prototype = !JS_IsUndefined(prototype_override)
 				? prototype_override
 				: resolved_class_index < class_prototypes.size()
@@ -751,7 +832,7 @@ struct GodotBinding::Impl {
 			return true;
 		}
 		godot::internal::gdextension_interface_variant_destroy(storage);
-		error = std::string(call_error_name(call_error.error)) +
+		error = std::string(godot_call_error_name(call_error.error)) +
 				" (argument=" + std::to_string(call_error.argument) +
 				", expected_variant_type=" + std::to_string(call_error.expected) + ")";
 		return false;
@@ -1234,7 +1315,7 @@ struct GodotBinding::Impl {
 			result = converted;
 			return true;
 		}
-		if (expected_type == "Dictionary") {
+		if (expected_type == "Dictionary" || starts_with(expected_type, "typeddictionary::")) {
 			godot::Dictionary converted;
 			if (!convert_javascript_dictionary(
 						conversion_context,
@@ -1298,18 +1379,41 @@ struct GodotBinding::Impl {
 		return false;
 	}
 
+	static MethodView method_view(
+			const generated::BindingMethod &method,
+			const char *owner_name) {
+		MethodView view;
+		view.owner_name = owner_name;
+		view.name = method.name;
+		view.flags = method.flags;
+		view.arguments_count = method.arguments_count;
+		view.required_arguments_count = method.required_arguments_count;
+		view.generated_arguments = &generated::ARGUMENTS[method.arguments_offset];
+		return view;
+	}
+
+	MethodView method_view(const DynamicMethod &method) const {
+		MethodView view;
+		view.owner_name = class_records[method.owner].name.c_str();
+		view.name = method.name.c_str();
+		view.flags = method.flags;
+		view.arguments_count = static_cast<std::uint16_t>(method.arguments.size());
+		view.required_arguments_count = method.required_arguments_count;
+		view.reflected_arguments = method.arguments.data();
+		return view;
+	}
+
 	bool validate_arity(
 			JSContext *call_context,
-			const generated::BindingMethod &method,
-			int argument_count,
-			const std::string &owner_name) const {
+			const MethodView &method,
+			int argument_count) const {
 		const bool vararg = (method.flags & METHOD_VARARG) != 0;
 		if (argument_count < static_cast<int>(method.required_arguments_count) ||
 				(!vararg && argument_count > static_cast<int>(method.arguments_count))) {
 			JS_ThrowTypeError(
 					call_context,
 					"%s.%s expects %u..%s argument(s); received %d",
-					owner_name.c_str(),
+					method.owner_name,
 					method.name,
 					static_cast<unsigned>(method.required_arguments_count),
 					vararg ? "unbounded" : std::to_string(method.arguments_count).c_str(),
@@ -1321,16 +1425,14 @@ struct GodotBinding::Impl {
 
 	bool convert_method_arguments(
 			JSContext *call_context,
-			const generated::BindingMethod &method,
+			const MethodView &method,
 			int argument_count,
 			JSValueConst *arguments,
-			const std::string &owner_name,
 			std::vector<godot::Variant> &converted) {
 		converted.reserve(static_cast<std::size_t>(argument_count));
 		for (int index = 0; index < argument_count; ++index) {
-			const std::string expected = index < method.arguments_count
-					? generated::ARGUMENTS[method.arguments_offset + index].type
-					: "Variant";
+			const bool declared = index < method.arguments_count;
+			const std::string expected = declared ? method.argument_type(index) : "Variant";
 			godot::Variant value;
 			std::string error;
 			if (!to_variant(call_context, arguments[index], expected, value, error)) {
@@ -1338,12 +1440,10 @@ struct GodotBinding::Impl {
 				JS_ThrowTypeError(
 						call_context,
 						"%s.%s argument %d ('%s') expected %s; received %s: %s",
-						owner_name.c_str(),
+						method.owner_name,
 						method.name,
 						index,
-						index < method.arguments_count
-								? generated::ARGUMENTS[method.arguments_offset + index].name
-								: "vararg",
+						declared ? method.argument_name(index) : "vararg",
 						expected.c_str(),
 						describe_value(call_context, arguments[index]).c_str(),
 						error.c_str());
@@ -1356,15 +1456,15 @@ struct GodotBinding::Impl {
 
 	JSValue throw_godot_call_error(
 			JSContext *call_context,
-			const std::string &owner_name,
+			const char *owner_name,
 			const char *method_name,
 			const GDExtensionCallError &call_error) const {
 		return JS_ThrowTypeError(
 				call_context,
 				"Godot call %s.%s failed: %s (code=%d, argument=%d, expected_variant_type=%d)",
-				owner_name.c_str(),
+				owner_name,
 				method_name,
-				call_error_name(call_error.error),
+				godot_call_error_name(call_error.error),
 				static_cast<int>(call_error.error),
 				call_error.argument,
 				call_error.expected);
@@ -1377,8 +1477,49 @@ struct GodotBinding::Impl {
 			int argument_count,
 			JSValueConst *arguments) {
 		const generated::BindingClass &owner = generated::CLASSES[method.owner_index];
-		const std::string owner_name(owner.name);
-		if (!validate_arity(call_context, method, argument_count, owner_name)) {
+		return invoke_class_method(
+				call_context,
+				this_value,
+				method_view(method, owner.name),
+				godot::StringName(owner.name),
+				godot::StringName(method.name),
+				method.hash,
+				nullptr,
+				argument_count,
+				arguments);
+	}
+
+	JSValue call_dynamic_method(
+			JSContext *call_context,
+			JSValueConst this_value,
+			DynamicMethod &method,
+			int argument_count,
+			JSValueConst *arguments) {
+		return invoke_class_method(
+				call_context,
+				this_value,
+				method_view(method),
+				class_records[method.owner].godot_name,
+				method.godot_name,
+				method.hash,
+				&method,
+				argument_count,
+				arguments);
+	}
+
+	// Calls a ClassDB method. `dynamic_method` is null for generated
+	// methods; for reflected methods it caches the method bind.
+	JSValue invoke_class_method(
+			JSContext *call_context,
+			JSValueConst this_value,
+			const MethodView &method,
+			const godot::StringName &class_name,
+			const godot::StringName &method_name,
+			std::uint32_t hash,
+			DynamicMethod *dynamic_method,
+			int argument_count,
+			JSValueConst *arguments) {
+		if (!validate_arity(call_context, method, argument_count)) {
 			return JS_EXCEPTION;
 		}
 		std::vector<godot::Variant> converted;
@@ -1387,7 +1528,6 @@ struct GodotBinding::Impl {
 					method,
 					argument_count,
 					arguments,
-					owner_name,
 					converted)) {
 			return JS_EXCEPTION;
 		}
@@ -1397,19 +1537,10 @@ struct GodotBinding::Impl {
 			argument_pointers.push_back(&argument);
 		}
 
-		const godot::StringName class_name(owner.name);
-		const godot::StringName method_name(method.name);
 		godot::Variant result;
 		GDExtensionCallError call_error{};
-		GDExtensionObjectPtr object = nullptr;
 		const bool is_static = (method.flags & METHOD_STATIC) != 0;
-		if (!is_static) {
-			object = validated_object(call_context, this_value, method.name);
-			if (object == nullptr) {
-				return JS_EXCEPTION;
-			}
-		}
-
+		const bool is_virtual = (method.flags & METHOD_VIRTUAL) != 0;
 		if (is_static) {
 			godot::StringName class_db_name("ClassDB");
 			GDExtensionObjectPtr class_db_owner =
@@ -1419,7 +1550,7 @@ struct GodotBinding::Impl {
 				return JS_ThrowInternalError(
 						call_context,
 						"Godot ClassDB is unavailable for compatible static call %s.%s",
-						owner.name,
+						method.owner_name,
 						method.name);
 			}
 			std::vector<godot::Variant> fallback_arguments;
@@ -1443,12 +1574,31 @@ struct GodotBinding::Impl {
 					result,
 					call_error);
 		} else {
-			GDExtensionMethodBindPtr method_bind =
-					godot::internal::gdextension_interface_classdb_get_method_bind(
+			GDExtensionObjectPtr object =
+					validated_object(call_context, this_value, method.name);
+			if (object == nullptr) {
+				return JS_EXCEPTION;
+			}
+			GDExtensionMethodBindPtr method_bind = nullptr;
+			if (!is_virtual) {
+				if (dynamic_method == nullptr) {
+					method_bind = godot::internal::gdextension_interface_classdb_get_method_bind(
 							class_name._native_ptr(),
 							method_name._native_ptr(),
-							method.hash);
-			if (method_bind != nullptr && (method.flags & METHOD_VIRTUAL) == 0) {
+							hash);
+				} else if (dynamic_method->has_hash) {
+					if (!dynamic_method->method_bind_resolved) {
+						dynamic_method->method_bind =
+								godot::internal::gdextension_interface_classdb_get_method_bind(
+										class_name._native_ptr(),
+										method_name._native_ptr(),
+										dynamic_method->hash);
+						dynamic_method->method_bind_resolved = true;
+					}
+					method_bind = dynamic_method->method_bind;
+				}
+			}
+			if (method_bind != nullptr) {
 				godot::internal::gdextension_interface_object_method_bind_call(
 						method_bind,
 						object,
@@ -1458,6 +1608,14 @@ struct GodotBinding::Impl {
 						&call_error);
 			} else {
 				WrapperPayload *payload = wrapper_payload(this_value);
+				// A reflected method without a hash is called by name. The
+				// scope makes a JavaScript override of the same method on
+				// this object step aside, so `super.method()` reaches the
+				// ClassDB method instead of the override.
+				std::optional<NativeDispatchScope> native_dispatch;
+				if (dynamic_method != nullptr && !is_virtual) {
+					native_dispatch.emplace(payload->object_id, method_name);
+				}
 				payload->value.callp(
 						method_name,
 						argument_pointers.data(),
@@ -1469,7 +1627,7 @@ struct GodotBinding::Impl {
 		if (call_error.error != GDEXTENSION_CALL_OK) {
 			return throw_godot_call_error(
 					call_context,
-					owner_name,
+					method.owner_name,
 					method.name,
 					call_error);
 		}
@@ -1483,17 +1641,17 @@ struct GodotBinding::Impl {
 			int argument_count,
 			JSValueConst *arguments) {
 		const generated::BindingBuiltin &owner = generated::BUILTINS[method.owner_index];
-		const std::string owner_name(owner.name);
-		if (!validate_arity(call_context, method, argument_count, owner_name)) {
+		const char *owner_name = owner.name;
+		const MethodView view = method_view(method, owner_name);
+		if (!validate_arity(call_context, view, argument_count)) {
 			return JS_EXCEPTION;
 		}
 		std::vector<godot::Variant> converted;
 		if (!convert_method_arguments(
 					call_context,
-					method,
+					view,
 					argument_count,
 					arguments,
-					owner_name,
 					converted)) {
 			return JS_EXCEPTION;
 		}
@@ -1605,8 +1763,9 @@ struct GodotBinding::Impl {
 			return JS_ThrowInternalError(call_context, "Generated utility index is invalid");
 		}
 		const generated::BindingUtility &utility = generated::UTILITIES[utility_index];
-		const generated::BindingMethod &method = generated::METHODS[utility.method_index];
-		if (!validate_arity(call_context, method, argument_count, "godot")) {
+		const MethodView method =
+				method_view(generated::METHODS[utility.method_index], "godot");
+		if (!validate_arity(call_context, method, argument_count)) {
 			return JS_EXCEPTION;
 		}
 		if (std::strcmp(utility.name, "is_instance_valid") == 0 &&
@@ -1625,7 +1784,6 @@ struct GodotBinding::Impl {
 					method,
 					argument_count,
 					arguments,
-					"godot",
 					converted)) {
 			return JS_EXCEPTION;
 		}
@@ -1707,34 +1865,49 @@ struct GodotBinding::Impl {
 				arguments);
 	}
 
-	static JSValue js_class_constructor(
+	static std::uint32_t constructor_class_index(JSValueConst constructor, JSClassID class_id) {
+		const auto encoded = reinterpret_cast<std::uintptr_t>(
+				JS_GetOpaque(constructor, class_id));
+		return encoded == 0U ? NO_INDEX : static_cast<std::uint32_t>(encoded - 1U);
+	}
+
+	// [[Call]] and [[Construct]] of Godot class constructors. With `new`,
+	// `this_value` is new.target.
+	static JSValue js_class_call(
 			JSContext *call_context,
-			JSValueConst new_target,
+			JSValueConst function_object,
+			JSValueConst this_value,
 			int argument_count,
 			JSValueConst *,
-			int,
-			JSValueConst *function_data) {
+			int) {
 		Impl *binding = from_context(call_context);
-		std::uint32_t class_index = 0;
-		if (binding == nullptr ||
-				!function_data_index(call_context, function_data, class_index) ||
-				class_index >= generated::CLASSES_COUNT) {
-			return JS_ThrowInternalError(call_context, "Generated Godot class state is unavailable");
+		if (binding == nullptr) {
+			return JS_ThrowInternalError(call_context, "Godot class state is unavailable");
 		}
-		const generated::BindingClass &binding_class = generated::CLASSES[class_index];
-		if (!binding_class.is_instantiable) {
+		const std::uint32_t class_index =
+				constructor_class_index(function_object, binding->constructor_class_id);
+		if (class_index >= binding->class_records.size()) {
+			return JS_ThrowInternalError(call_context, "Godot class state is unavailable");
+		}
+		if (!binding->ensure_class_ready(class_index)) {
+			return JS_EXCEPTION;
+		}
+		const ClassRecord &record = binding->class_records[class_index];
+		const char *class_name = record.name.c_str();
+		if (!record.instantiable) {
 			return JS_ThrowTypeError(
 					call_context,
 					"Godot class %s is not instantiable",
-					binding_class.name);
+					class_name);
 		}
 		if (argument_count != 0) {
 			return JS_ThrowTypeError(
 					call_context,
 					"Godot class %s constructor expects 0 arguments; received %d",
-					binding_class.name,
+					class_name,
 					argument_count);
 		}
+		const JSValueConst new_target = this_value;
 		ScopedJSValue prototype(
 				call_context,
 				JS_IsObject(new_target)
@@ -1750,20 +1923,17 @@ struct GodotBinding::Impl {
 		if (binding->pending_script_owner != nullptr &&
 				!binding->pending_script_owner_consumed) {
 			owner = binding->pending_script_owner;
-			if (!binding->object_is_class(owner, binding_class.name)) {
+			if (!binding->object_is_class(owner, class_name)) {
 				return JS_ThrowTypeError(
 						call_context,
 						"JavaScript script base %s is incompatible with its attached Godot object",
-						binding_class.name);
+						class_name);
 			}
 			binding->pending_script_owner_consumed = true;
-			object_value = binding->object_variant(owner);
+			object_value = object_variant(owner);
 		} else {
 			std::string error;
-			if (!binding->instantiate_class(
-						binding_class.name,
-						object_value,
-						error)) {
+			if (!binding->instantiate_class(class_name, object_value, error)) {
 				return JS_ThrowInternalError(call_context, "%s", error.c_str());
 			}
 			const std::uint64_t object_id =
@@ -1777,14 +1947,38 @@ struct GodotBinding::Impl {
 			return JS_ThrowInternalError(
 					call_context,
 					"Godot ClassDB could not construct %s",
-					binding_class.name);
+					class_name);
 		}
 		JSValue wrapper = binding->wrap_object(object_value, prototype.get());
-		if (JS_IsException(wrapper) && owns_constructed_object &&
-				!binding_class.is_refcounted) {
+		if (JS_IsException(wrapper) && owns_constructed_object && !record.refcounted) {
 			godot::internal::gdextension_interface_object_destroy(owner);
 		}
 		return wrapper;
+	}
+
+	// Godot class constructors fill their ClassDB members on the first
+	// lookup of a property they do not have yet (a static method or
+	// constant of a reflected class, or one that the running engine adds to
+	// a generated class), so the members exist before any instance does.
+	static int constructor_get_own_property(
+			JSContext *call_context,
+			JSPropertyDescriptor *descriptor,
+			JSValueConst object,
+			JSAtom property) {
+		Impl *binding = from_context(call_context);
+		if (binding == nullptr) {
+			return 0;
+		}
+		const std::uint32_t class_index =
+				constructor_class_index(object, binding->constructor_class_id);
+		if (class_index >= binding->class_members_ready.size() ||
+				binding->class_members_ready[class_index] != 0U) {
+			return 0;
+		}
+		if (!binding->ensure_class_ready(class_index)) {
+			return -1;
+		}
+		return JS_GetOwnProperty(call_context, descriptor, object, property);
 	}
 
 	JSValue construct_script_instance(
@@ -1816,7 +2010,7 @@ struct GodotBinding::Impl {
 			JS_FreeValue(context, instance);
 			return JS_ThrowTypeError(
 					context,
-					"JavaScript script class did not initialize a generated Godot base class");
+					"JavaScript script class did not initialize a Godot base class");
 		}
 		WrapperPayload *payload = wrapper_payload(instance);
 		if (payload == nullptr || !payload->is_object() ||
@@ -1832,10 +2026,10 @@ struct GodotBinding::Impl {
 	bool script_base_class(
 			JSValueConst script_class,
 			std::string &base_class,
-			std::string &error) const {
+			std::string &error) {
 		base_class.clear();
 		if (context == nullptr || !JS_IsConstructor(context, script_class)) {
-			error = "default export must be a JavaScript class extending a generated Godot class";
+			error = "default export must be a JavaScript class extending a Godot class";
 			return false;
 		}
 		ScopedJSValue prototype(
@@ -1846,12 +2040,11 @@ struct GodotBinding::Impl {
 			return false;
 		}
 		while (JS_IsObject(prototype.get())) {
-			for (std::uint32_t index = 0; index < class_prototypes.size(); ++index) {
-				if (!JS_IsUndefined(class_prototypes[index]) &&
-						JS_IsStrictEqual(context, prototype.get(), class_prototypes[index])) {
-					base_class = generated::CLASSES[index].name;
-					return true;
-				}
+			const std::optional<std::uint32_t> class_index =
+					class_index_for_prototype(prototype.get());
+			if (class_index.has_value()) {
+				base_class = class_records[*class_index].name;
+				return true;
 			}
 			ScopedJSValue parent(context, JS_GetPrototype(context, prototype.get()));
 			if (JS_IsException(parent.get())) {
@@ -1860,21 +2053,23 @@ struct GodotBinding::Impl {
 			}
 			prototype = std::move(parent);
 		}
-		error = "default export does not extend a generated Godot class";
+		error = "default export does not extend a Godot class";
 		return false;
 	}
 
-	bool is_godot_class_prototype(JSValueConst value) const {
-		if (context == nullptr || !JS_IsObject(value)) {
-			return false;
+	std::optional<std::uint32_t> class_index_for_prototype(JSValueConst value) const {
+		if (!JS_IsObject(value)) {
+			return std::nullopt;
 		}
-		return std::any_of(
-				class_prototypes.begin(),
-				class_prototypes.end(),
-				[this, value](JSValueConst prototype) {
-					return !JS_IsUndefined(prototype) &&
-							JS_IsStrictEqual(context, value, prototype);
-				});
+		const auto found = class_index_by_prototype.find(JS_VALUE_GET_PTR(value));
+		if (found == class_index_by_prototype.end()) {
+			return std::nullopt;
+		}
+		return found->second;
+	}
+
+	bool is_godot_class_prototype(JSValueConst value) const {
+		return context != nullptr && class_index_for_prototype(value).has_value();
 	}
 
 	static JSValue js_builtin_constructor(
@@ -2054,6 +2249,98 @@ struct GodotBinding::Impl {
 		return binding->from_variant(result);
 	}
 
+	JSValue get_object_property(
+			JSContext *call_context,
+			JSValueConst this_value,
+			const char *owner_name,
+			const char *name,
+			const godot::StringName &godot_name,
+			const char *type) {
+		WrapperPayload *payload = wrapper_payload(this_value);
+		GDExtensionObjectPtr object = validated_object(call_context, this_value, name);
+		if (payload == nullptr || object == nullptr) {
+			return JS_EXCEPTION;
+		}
+		bool valid = false;
+		godot::Variant result = payload->value.get_named(godot_name, valid);
+		if (!valid) {
+			return JS_ThrowTypeError(
+					call_context,
+					"Godot property %s.%s could not be read (expected %s)",
+					owner_name,
+					name,
+					type);
+		}
+		return from_variant(result);
+	}
+
+	JSValue set_object_property(
+			JSContext *call_context,
+			JSValueConst this_value,
+			JSValueConst value,
+			const char *owner_name,
+			const char *name,
+			const godot::StringName &godot_name,
+			const std::string &type) {
+		WrapperPayload *payload = wrapper_payload(this_value);
+		GDExtensionObjectPtr object = validated_object(call_context, this_value, name);
+		if (payload == nullptr || object == nullptr) {
+			return JS_EXCEPTION;
+		}
+		godot::Variant converted;
+		std::string error;
+		if (!to_variant(call_context, value, type, converted, error)) {
+			clear_exception(call_context);
+			return JS_ThrowTypeError(
+					call_context,
+					"Godot property %s.%s expected %s; received %s: %s",
+					owner_name,
+					name,
+					type.c_str(),
+					describe_value(call_context, value).c_str(),
+					error.c_str());
+		}
+		bool valid = false;
+		payload->value.set_named(godot_name, converted, valid);
+		if (!valid) {
+			return JS_ThrowTypeError(
+					call_context,
+					"Godot property %s.%s rejected the assigned %s value",
+					owner_name,
+					name,
+					type.c_str());
+		}
+		return JS_UNDEFINED;
+	}
+
+	JSValue object_signal(
+			JSContext *call_context,
+			JSValueConst this_value,
+			const char *owner_name,
+			const char *name) {
+		GDExtensionObjectPtr object = validated_object(call_context, this_value, name);
+		if (object == nullptr) {
+			return JS_EXCEPTION;
+		}
+		WrapperPayload *payload = wrapper_payload(this_value);
+		godot::Variant signal_value;
+		std::string error;
+		if (payload == nullptr ||
+				!construct_variant(
+						godot::Variant::SIGNAL,
+						{ payload->value, godot::StringName(name) },
+						signal_value,
+						error)) {
+			return JS_ThrowInternalError(
+					call_context,
+					"Could not construct Godot signal %s.%s: %s",
+					owner_name,
+					name,
+					error.c_str());
+		}
+		return from_variant(signal_value);
+	}
+
 	static JSValue js_property_getter(
 			JSContext *call_context,
 			JSValueConst this_value,
@@ -2069,27 +2356,13 @@ struct GodotBinding::Impl {
 			return JS_ThrowInternalError(call_context, "Generated Godot property state is unavailable");
 		}
 		const generated::BindingProperty &property = generated::PROPERTIES[property_index];
-		WrapperPayload *payload = binding->wrapper_payload(this_value);
-		GDExtensionObjectPtr object = binding->validated_object(
+		return binding->get_object_property(
 				call_context,
 				this_value,
-				property.name);
-		if (payload == nullptr || object == nullptr) {
-			return JS_EXCEPTION;
-		}
-		bool valid = false;
-		godot::Variant result = payload->value.get_named(
+				generated::CLASSES[property.owner_index].name,
+				property.name,
 				godot::StringName(property.name),
-				valid);
-		if (!valid) {
-			return JS_ThrowTypeError(
-					call_context,
-					"Godot property %s.%s could not be read (expected %s)",
-					generated::CLASSES[property.owner_index].name,
-					property.name,
-					property.type);
-		}
-		return binding->from_variant(result);
+				property.type);
 	}
 
 	static JSValue js_property_setter(
@@ -2107,43 +2380,107 @@ struct GodotBinding::Impl {
 			return JS_ThrowInternalError(call_context, "Generated Godot property state is unavailable");
 		}
 		const generated::BindingProperty &property = generated::PROPERTIES[property_index];
-		WrapperPayload *payload = binding->wrapper_payload(this_value);
-		GDExtensionObjectPtr object = binding->validated_object(
+		return binding->set_object_property(
 				call_context,
 				this_value,
-				property.name);
-		if (payload == nullptr || object == nullptr) {
-			return JS_EXCEPTION;
+				arguments[0],
+				generated::CLASSES[property.owner_index].name,
+				property.name,
+				godot::StringName(property.name),
+				property.type);
+	}
+
+	static JSValue js_dynamic_method(
+			JSContext *call_context,
+			JSValueConst this_value,
+			int argument_count,
+			JSValueConst *arguments,
+			int,
+			JSValueConst *function_data) {
+		Impl *binding = from_context(call_context);
+		std::uint32_t method_index = 0;
+		if (binding == nullptr ||
+				!function_data_index(call_context, function_data, method_index) ||
+				method_index >= binding->dynamic_methods.size()) {
+			return JS_ThrowInternalError(call_context, "Reflected Godot method state is unavailable");
 		}
-		godot::Variant converted;
-		std::string error;
-		if (!binding->to_variant(
-					call_context,
-					arguments[0],
-					property.type,
-					converted,
-					error)) {
-			binding->clear_exception(call_context);
-			return JS_ThrowTypeError(
-					call_context,
-					"Godot property %s.%s expected %s; received %s: %s",
-					generated::CLASSES[property.owner_index].name,
-					property.name,
-					property.type,
-					binding->describe_value(call_context, arguments[0]).c_str(),
-					error.c_str());
+		return binding->call_dynamic_method(
+				call_context,
+				this_value,
+				binding->dynamic_methods[method_index],
+				argument_count,
+				arguments);
+	}
+
+	static JSValue js_dynamic_property_getter(
+			JSContext *call_context,
+			JSValueConst this_value,
+			int,
+			JSValueConst *,
+			int,
+			JSValueConst *function_data) {
+		Impl *binding = from_context(call_context);
+		std::uint32_t property_index = 0;
+		if (binding == nullptr ||
+				!function_data_index(call_context, function_data, property_index) ||
+				property_index >= binding->dynamic_properties.size()) {
+			return JS_ThrowInternalError(call_context, "Reflected Godot property state is unavailable");
 		}
-		bool valid = false;
-		payload->value.set_named(godot::StringName(property.name), converted, valid);
-		if (!valid) {
-			return JS_ThrowTypeError(
-					call_context,
-					"Godot property %s.%s rejected the assigned %s value",
-					generated::CLASSES[property.owner_index].name,
-					property.name,
-					property.type);
+		const DynamicProperty &property = binding->dynamic_properties[property_index];
+		return binding->get_object_property(
+				call_context,
+				this_value,
+				binding->class_records[property.owner].name.c_str(),
+				property.name.c_str(),
+				property.godot_name,
+				property.type.c_str());
+	}
+
+	static JSValue js_dynamic_property_setter(
+			JSContext *call_context,
+			JSValueConst this_value,
+			int argument_count,
+			JSValueConst *arguments,
+			int,
+			JSValueConst *function_data) {
+		Impl *binding = from_context(call_context);
+		std::uint32_t property_index = 0;
+		if (binding == nullptr || argument_count < 1 ||
+				!function_data_index(call_context, function_data, property_index) ||
+				property_index >= binding->dynamic_properties.size()) {
+			return JS_ThrowInternalError(call_context, "Reflected Godot property state is unavailable");
 		}
-		return JS_UNDEFINED;
+		const DynamicProperty &property = binding->dynamic_properties[property_index];
+		return binding->set_object_property(
+				call_context,
+				this_value,
+				arguments[0],
+				binding->class_records[property.owner].name.c_str(),
+				property.name.c_str(),
+				property.godot_name,
+				property.type);
+	}
+
+	static JSValue js_dynamic_signal_getter(
+			JSContext *call_context,
+			JSValueConst this_value,
+			int,
+			JSValueConst *,
+			int,
+			JSValueConst *function_data) {
+		Impl *binding = from_context(call_context);
+		std::uint32_t signal_index = 0;
+		if (binding == nullptr ||
+				!function_data_index(call_context, function_data, signal_index) ||
+				signal_index >= binding->dynamic_signals.size()) {
+			return JS_ThrowInternalError(call_context, "Reflected Godot signal state is unavailable");
+		}
+		const DynamicSignal &signal = binding->dynamic_signals[signal_index];
+		return binding->object_signal(
+				call_context,
+				this_value,
+				binding->class_records[signal.owner].name.c_str(),
+				signal.name.c_str());
 	}
 
 	static JSValue js_builtin_member_getter(
@@ -2527,30 +2864,11 @@ struct GodotBinding::Impl {
 			return JS_ThrowInternalError(call_context, "Generated Godot signal state is unavailable");
 		}
 		const generated::BindingSignal &signal = generated::SIGNALS[signal_index];
-		GDExtensionObjectPtr object = binding->validated_object(
+		return binding->object_signal(
 				call_context,
 				this_value,
+				generated::CLASSES[signal.owner_index].name,
 				signal.name);
-		if (object == nullptr) {
-			return JS_EXCEPTION;
-		}
-		WrapperPayload *payload = binding->wrapper_payload(this_value);
-		godot::Variant signal_value;
-		std::string error;
-		if (payload == nullptr ||
-				!binding->construct_variant(
-						godot::Variant::SIGNAL,
-						{ payload->value, godot::StringName(signal.name) },
-						signal_value,
-						error)) {
-			return JS_ThrowInternalError(
-					call_context,
-					"Could not construct Godot signal %s.%s: %s",
-					generated::CLASSES[signal.owner_index].name,
-					signal.name,
-					error.c_str());
-		}
-		return binding->from_variant(signal_value);
 	}
 
 	static JSValue js_object_free(
@@ -2847,7 +3165,7 @@ struct GodotBinding::Impl {
 		std::uint32_t class_index = 0;
 		if (binding == nullptr || argument_count < 1 ||
 				!function_data_index(call_context, function_data, class_index) ||
-				class_index >= generated::CLASSES_COUNT) {
+				class_index >= binding->class_records.size()) {
 			return JS_NewBool(call_context, false);
 		}
 		WrapperPayload *payload = binding->wrapper_payload(arguments[0]);
@@ -2860,7 +3178,7 @@ struct GodotBinding::Impl {
 				object != nullptr &&
 						binding->object_is_class(
 								object,
-								generated::CLASSES[class_index].name));
+								binding->class_records[class_index].name.c_str()));
 	}
 
 	static JSValue js_builtin_is_instance(
@@ -2983,11 +3301,7 @@ struct GodotBinding::Impl {
 			if (separator != std::string::npos) {
 				name = name.substr(separator + 1);
 			}
-			if (JS_SetPropertyStr(
-						context,
-						target,
-						name.c_str(),
-						enum_object(binding_enum)) < 0) {
+			if (!define_own_value(target, name.c_str(), enum_object(binding_enum))) {
 				return false;
 			}
 		}
@@ -3075,45 +3389,39 @@ struct GodotBinding::Impl {
 			return false;
 		}
 
+		const std::uint32_t parent_index = class_records[class_index].parent;
 		ScopedJSValue constructor(
 				context,
-				indexed_function(
-						js_class_constructor,
-						binding_class.name,
-						0,
-						class_index));
+				new_class_constructor(
+						class_index,
+						parent_index == NO_INDEX
+								? JS_UNDEFINED
+								: class_constructors[parent_index]));
 		if (JS_IsException(constructor.get())) {
-			return false;
-		}
-		if (!define_data_function(
-					constructor.get(),
-					"is_instance",
-					js_class_is_instance,
-					1,
-					class_index)) {
 			return false;
 		}
 		for (std::uint32_t offset = 0; offset < binding_class.methods_count; ++offset) {
 			const std::uint32_t method_index = binding_class.methods_offset + offset;
 			const generated::BindingMethod &method = generated::METHODS[method_index];
 			if ((method.flags & METHOD_STATIC) != 0 &&
-					!define_data_function(
+					!define_own_value(
 							constructor.get(),
 							method.name,
-							js_method,
-							method.required_arguments_count,
-							method_index)) {
+							indexed_function(
+									js_method,
+									method.name,
+									method.required_arguments_count,
+									method_index))) {
 				return false;
 			}
 		}
 		for (std::uint32_t offset = 0; offset < binding_class.constants_count; ++offset) {
 			const generated::BindingConstant &constant =
 					generated::CONSTANTS[binding_class.constants_offset + offset];
-			if (JS_SetPropertyStr(
-						context,
+			if (!define_own_value(
 						constructor.get(),
 						constant.name,
-						javascript_integer(context, constant.value)) < 0) {
+						javascript_integer(context, constant.value))) {
 				return false;
 			}
 		}
@@ -3126,16 +3434,297 @@ struct GodotBinding::Impl {
 		if (JS_SetConstructor(context, constructor.get(), prototype.get()) < 0) {
 			return false;
 		}
-		if (!JS_SetConstructorBit(context, constructor.get(), true)) {
-			JS_ThrowInternalError(
-					context,
-					"QuickJS-ng could not mark %s as a constructor",
-					binding_class.name);
-			return false;
-		}
+		class_index_by_prototype[JS_VALUE_GET_PTR(prototype.get())] = class_index;
 		class_prototypes[class_index] = prototype.release();
 		class_constructors[class_index] = constructor.release();
 		building[class_index] = false;
+		return true;
+	}
+
+	// Creates the constructor of a Godot class: a callable object of the
+	// GodotClass JavaScript class, whose [[Prototype]] is the parent
+	// constructor so static members are inherited as in ES classes.
+	JSValue new_class_constructor(std::uint32_t class_index, JSValueConst parent_constructor) {
+		const ClassRecord &record = class_records[class_index];
+		JSValue constructor = JS_NewObjectProtoClass(
+				context,
+				JS_IsUndefined(parent_constructor) ? function_prototype : parent_constructor,
+				constructor_class_id);
+		if (JS_IsException(constructor)) {
+			return constructor;
+		}
+		ScopedJSValue owned(context, constructor);
+		if (JS_SetOpaque(
+					constructor,
+					reinterpret_cast<void *>(static_cast<std::uintptr_t>(class_index) + 1U)) < 0) {
+			return JS_ThrowInternalError(context, "QuickJS-ng rejected Godot class state");
+		}
+		if (!JS_SetConstructorBit(context, constructor, true)) {
+			return JS_ThrowInternalError(
+					context,
+					"QuickJS-ng could not mark %s as a constructor",
+					record.name.c_str());
+		}
+		if (JS_DefinePropertyValueStr(
+					context,
+					constructor,
+					"length",
+					JS_NewInt32(context, 0),
+					JS_PROP_CONFIGURABLE) < 0 ||
+				JS_DefinePropertyValueStr(
+						context,
+						constructor,
+						"name",
+						JS_NewStringLen(context, record.name.data(), record.name.size()),
+						JS_PROP_CONFIGURABLE) < 0 ||
+				!define_own_value(
+						constructor,
+						"is_instance",
+						indexed_function(js_class_is_instance, "is_instance", 1, class_index))) {
+			return JS_EXCEPTION;
+		}
+		return owned.release();
+	}
+
+	// Defines a writable, enumerable, configurable own data property
+	// without looking up the prototype chain (which would run the member
+	// lookup of parent constructors).
+	bool define_own_value(JSValueConst target, const char *name, JSValue value) const {
+		if (JS_IsException(value)) {
+			return false;
+		}
+		return JS_DefinePropertyValueStr(context, target, name, value, JS_PROP_C_W_E) >= 0;
+	}
+
+	int has_own_property(JSValueConst target, const char *name) const {
+		const JSAtom atom = JS_NewAtom(context, name);
+		if (atom == JS_ATOM_NULL) {
+			return -1;
+		}
+		const int result = JS_GetOwnProperty(context, nullptr, target, atom);
+		JS_FreeAtom(context, atom);
+		return result;
+	}
+
+	std::optional<std::uint32_t> register_dynamic_class(
+			const std::string &class_name,
+			std::string &error) {
+		const auto existing = class_index_by_name.find(class_name);
+		if (existing != class_index_by_name.end()) {
+			return existing->second;
+		}
+		if (context == nullptr) {
+			error = "the JavaScript context is not ready";
+			return std::nullopt;
+		}
+		std::string parent_name;
+		if (!reflect_parent_class(class_name, parent_name, error)) {
+			return std::nullopt;
+		}
+		if (parent_name.empty()) {
+			error = "ClassDB reports no parent class (unknown class)";
+			return std::nullopt;
+		}
+		const std::optional<std::uint32_t> parent = register_dynamic_class(parent_name, error);
+		if (!parent.has_value()) {
+			return std::nullopt;
+		}
+		const std::uint32_t class_index = static_cast<std::uint32_t>(class_records.size());
+		ClassRecord record;
+		record.name = class_name;
+		record.godot_name = godot::StringName(godot_string(class_name));
+		record.parent = *parent;
+		class_records.push_back(std::move(record));
+		class_members_ready.push_back(0U);
+		class_prototypes.push_back(JS_UNDEFINED);
+		class_constructors.push_back(JS_UNDEFINED);
+		ScopedJSValue prototype(
+				context,
+				JS_NewObjectProto(context, class_prototypes[*parent]));
+		ScopedJSValue constructor(
+				context,
+				JS_IsException(prototype.get())
+						? JS_EXCEPTION
+						: new_class_constructor(class_index, class_constructors[*parent]));
+		if (JS_IsException(constructor.get()) ||
+				JS_SetConstructor(context, constructor.get(), prototype.get()) < 0) {
+			class_records.pop_back();
+			class_members_ready.pop_back();
+			class_prototypes.pop_back();
+			class_constructors.pop_back();
+			error = exception_text(context);
+			return std::nullopt;
+		}
+		class_index_by_name.emplace(class_name, class_index);
+		class_index_by_prototype[JS_VALUE_GET_PTR(prototype.get())] = class_index;
+		class_prototypes[class_index] = prototype.release();
+		class_constructors[class_index] = constructor.release();
+		return class_index;
+	}
+
+	// Puts the ClassDB members of a class and its ancestors on their
+	// prototypes and constructors. Hot path: one flag test.
+	bool ensure_class_ready(std::uint32_t class_index) {
+		if (class_index >= class_members_ready.size() ||
+				class_members_ready[class_index] != 0U) {
+			return true;
+		}
+		std::vector<std::uint32_t> chain;
+		for (std::uint32_t index = class_index;
+				index != NO_INDEX && index < class_members_ready.size() &&
+				class_members_ready[index] == 0U;
+				index = class_records[index].parent) {
+			chain.push_back(index);
+		}
+		for (auto iterator = chain.rbegin(); iterator != chain.rend(); ++iterator) {
+			if (!materialize_class(*iterator)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	bool materialize_class(std::uint32_t class_index) {
+		// Mark first: member lookups during materialization must not
+		// re-enter it.
+		class_members_ready[class_index] = 1U;
+		ClassRecord &record = class_records[class_index];
+		if (record.godot_name.is_empty()) {
+			record.godot_name = godot::StringName(godot_string(record.name));
+		}
+		ReflectedClass reflected;
+		std::string error;
+		if (!reflect_class(record.name, reflected, error)) {
+			warn("could not reflect Godot class " + record.name + ": " + error);
+			return true;
+		}
+		if (!record.generated) {
+			record.instantiable = reflected.instantiable;
+			record.refcounted = reflected.refcounted;
+		}
+		const JSValueConst prototype = class_prototypes[class_index];
+		const JSValueConst constructor = class_constructors[class_index];
+		for (const ReflectedMethod &method : reflected.methods) {
+			const JSValueConst target = method.is_static ? constructor : prototype;
+			const int exists = has_own_property(target, method.name.c_str());
+			if (exists < 0) {
+				return false;
+			}
+			if (exists > 0) {
+				continue;
+			}
+			const auto method_index = static_cast<std::uint32_t>(dynamic_methods.size());
+			DynamicMethod &entry = dynamic_methods.emplace_back();
+			entry.owner = class_index;
+			entry.name = method.name;
+			entry.godot_name = godot::StringName(godot_string(method.name));
+			entry.arguments = method.arguments;
+			entry.required_arguments_count = method.required_arguments_count;
+			entry.flags = (method.is_static ? METHOD_STATIC : 0U) |
+					(method.is_vararg ? METHOD_VARARG : 0U) |
+					(method.is_virtual ? METHOD_VIRTUAL : 0U);
+			entry.has_hash = method.has_hash;
+			entry.hash = method.hash;
+			if (!define_own_value(
+						target,
+						method.name.c_str(),
+						indexed_function(
+								js_dynamic_method,
+								method.name.c_str(),
+								method.required_arguments_count,
+								method_index))) {
+				return false;
+			}
+		}
+		for (const ReflectedProperty &property : reflected.properties) {
+			const int exists = has_own_property(prototype, property.name.c_str());
+			if (exists < 0) {
+				return false;
+			}
+			if (exists > 0) {
+				continue;
+			}
+			const auto property_index = static_cast<std::uint32_t>(dynamic_properties.size());
+			DynamicProperty &entry = dynamic_properties.emplace_back();
+			entry.owner = class_index;
+			entry.name = property.name;
+			entry.godot_name = godot::StringName(godot_string(property.name));
+			entry.type = property.type;
+			if (!define_indexed_accessor(
+						prototype,
+						property.name.c_str(),
+						js_dynamic_property_getter,
+						property.writable ? js_dynamic_property_setter : nullptr,
+						property_index)) {
+				return false;
+			}
+		}
+		for (const ReflectedSignal &signal : reflected.signals) {
+			const int exists = has_own_property(prototype, signal.name.c_str());
+			if (exists < 0) {
+				return false;
+			}
+			if (exists > 0) {
+				continue;
+			}
+			const auto signal_index = static_cast<std::uint32_t>(dynamic_signals.size());
+			DynamicSignal &entry = dynamic_signals.emplace_back();
+			entry.owner = class_index;
+			entry.name = signal.name;
+			if (!define_indexed_accessor(
+						prototype,
+						signal.name.c_str(),
+						js_dynamic_signal_getter,
+						nullptr,
+						signal_index)) {
+				return false;
+			}
+		}
+		for (const ReflectedConstant &constant : reflected.constants) {
+			const int exists = has_own_property(constructor, constant.name.c_str());
+			if (exists < 0) {
+				return false;
+			}
+			if (exists > 0) {
+				continue;
+			}
+			if (!define_own_value(
+						constructor,
+						constant.name.c_str(),
+						javascript_integer(context, constant.value))) {
+				return false;
+			}
+			record.static_value_names.push_back(constant.name);
+		}
+		for (const ReflectedEnum &reflected_enum : reflected.enums) {
+			const int exists = has_own_property(constructor, reflected_enum.name.c_str());
+			if (exists < 0) {
+				return false;
+			}
+			if (exists > 0) {
+				continue;
+			}
+			ScopedJSValue values(context, JS_NewObject(context));
+			if (JS_IsException(values.get())) {
+				return false;
+			}
+			for (const ReflectedConstant &value : reflected_enum.values) {
+				if (!define_own_value(
+							values.get(),
+							value.name.c_str(),
+							javascript_integer(context, value.value))) {
+					return false;
+				}
+			}
+			if (JS_FreezeObject(context, values.get()) < 0 ||
+					!define_own_value(
+							constructor,
+							reflected_enum.name.c_str(),
+							values.release())) {
+				return false;
+			}
+			record.static_value_names.push_back(reflected_enum.name);
+		}
 		return true;
 	}
 
@@ -3337,54 +3926,35 @@ struct GodotBinding::Impl {
 				!is_editor_runtime()) {
 			return JS_NULL;
 		}
-		godot::StringName singleton_name(singleton.name);
+		return named_singleton_object(singleton.name);
+	}
+
+	// Wraps an engine singleton and copies the integer constants and enums
+	// of its class onto it, so `Engine.SomeEnum` works on the object.
+	JSValue named_singleton_object(const char *name) {
+		godot::StringName singleton_name(name);
 		GDExtensionObjectPtr owner =
 				godot::internal::gdextension_interface_global_get_singleton(
 						singleton_name._native_ptr());
 		if (owner == nullptr) {
-			return JS_ThrowInternalError(
-					context,
-					"Godot singleton %s is unavailable",
-					singleton.name);
+			return JS_ThrowInternalError(context, "Godot singleton %s is unavailable", name);
 		}
 		JSValue wrapper = wrap_object(object_variant(owner));
-		if (JS_IsException(wrapper) || singleton.class_index < 0 ||
-				singleton.class_index >= static_cast<std::int32_t>(class_constructors.size())) {
+		WrapperPayload *payload = JS_IsException(wrapper) ? nullptr : wrapper_payload(wrapper);
+		if (payload == nullptr || payload->class_index >= class_records.size()) {
 			return wrapper;
 		}
-		const generated::BindingClass &binding_class =
-				generated::CLASSES[singleton.class_index];
-		JSValue constructor = class_constructors[singleton.class_index];
-		for (std::uint32_t offset = 0; offset < binding_class.constants_count; ++offset) {
-			const generated::BindingConstant &constant =
-					generated::CONSTANTS[binding_class.constants_offset + offset];
-			ScopedJSValue value(context, JS_GetPropertyStr(context, constructor, constant.name));
-			if (JS_IsException(value.get()) ||
-					JS_SetPropertyStr(
-							context,
-							wrapper,
-							constant.name,
-							value.release()) < 0) {
-				JS_FreeValue(context, wrapper);
-				return JS_EXCEPTION;
-			}
-		}
-		for (std::uint32_t offset = 0; offset < binding_class.enums_count; ++offset) {
-			const generated::BindingEnum &binding_enum =
-					generated::ENUMS[binding_class.enums_offset + offset];
-			std::string enum_name(binding_enum.name);
-			const std::size_t separator = enum_name.rfind('.');
-			if (separator != std::string::npos) {
-				enum_name = enum_name.substr(separator + 1);
-			}
+		const ClassRecord &record = class_records[payload->class_index];
+		const JSValueConst constructor = class_constructors[payload->class_index];
+		for (const std::string &value_name : record.static_value_names) {
 			ScopedJSValue value(
 					context,
-					JS_GetPropertyStr(context, constructor, enum_name.c_str()));
+					JS_GetPropertyStr(context, constructor, value_name.c_str()));
 			if (JS_IsException(value.get()) ||
 					JS_SetPropertyStr(
 							context,
 							wrapper,
-							enum_name.c_str(),
+							value_name.c_str(),
 							value.release()) < 0) {
 				JS_FreeValue(context, wrapper);
 				return JS_EXCEPTION;
@@ -3470,9 +4040,99 @@ struct GodotBinding::Impl {
 				}
 				return false;
 			}
+			export_names.emplace_back(binding_export.name);
+		}
+		if (!add_reflected_exports(object.get())) {
+			return false;
 		}
 		module_object = object.release();
 		return true;
+	}
+
+	// Exports every ClassDB class and engine singleton that the generated
+	// tables do not know: classes of other GDExtensions and engine API newer
+	// than the tables. Only class shells are built here; members are filled
+	// on first use (see ensure_class_ready).
+	bool add_reflected_exports(JSValueConst object) {
+		std::unordered_set<std::string> exported(export_names.begin(), export_names.end());
+		std::vector<std::string> reflected_names;
+		std::string error;
+		std::vector<std::string> singletons;
+		if (!reflect_singleton_list(singletons, error)) {
+			warn("could not list Godot singletons: " + error);
+			singletons.clear();
+		}
+		std::sort(singletons.begin(), singletons.end());
+		for (const std::string &name : singletons) {
+			if (exported.count(name) > 0) {
+				continue;
+			}
+			JSValue value = named_singleton_object(name.c_str());
+			if (JS_IsException(value)) {
+				warn("could not export Godot singleton " + name + ": " + exception_text(context));
+				continue;
+			}
+			if (JS_IsNull(value)) {
+				continue;
+			}
+			if (!define_own_value(object, name.c_str(), value)) {
+				return false;
+			}
+			exported.insert(name);
+			reflected_names.push_back(name);
+		}
+		std::vector<std::string> classes;
+		if (!reflect_class_list(classes, error)) {
+			warn("could not list Godot classes: " + error);
+			classes.clear();
+		}
+		std::sort(classes.begin(), classes.end());
+		for (const std::string &name : classes) {
+			const std::optional<std::uint32_t> class_index = register_dynamic_class(name, error);
+			if (!class_index.has_value()) {
+				warn("could not export Godot class " + name + ": " + error);
+				continue;
+			}
+			if (exported.count(name) > 0) {
+				continue;
+			}
+			if (!define_own_value(
+						object,
+						name.c_str(),
+						JS_DupValue(context, class_constructors[*class_index]))) {
+				return false;
+			}
+			exported.insert(name);
+			reflected_names.push_back(name);
+		}
+		export_names.insert(export_names.end(), reflected_names.begin(), reflected_names.end());
+		return true;
+	}
+
+	static bool engine_is_newer_than_generated_tables() {
+		GDExtensionGodotVersion running{};
+		godot::internal::gdextension_interface_get_godot_version(&running);
+		unsigned int major = 0;
+		unsigned int minor = 0;
+		unsigned int patch = 0;
+		if (std::sscanf(generated::GODOT_API_VERSION, "%u.%u.%u", &major, &minor, &patch) < 2) {
+			return true;
+		}
+		if (running.major != major) {
+			return running.major > major;
+		}
+		if (running.minor != minor) {
+			return running.minor > minor;
+		}
+		return running.patch > patch;
+	}
+
+	// Vue's reactive()/ref()/readonly() return an object unchanged when it
+	// (or its prototype chain) has `__v_skip: true` - the marker of
+	// markRaw(). Godot wrappers must stay raw: a reactive Proxy is not a
+	// Godot receiver, so native calls through it would fail.
+	bool mark_vue_raw(JSValueConst prototype) const {
+		return JS_DefinePropertyValueStr(context, prototype, "__v_skip", JS_TRUE, 0) >= 0;
 	}
 
 	bool install(JSContext *install_context, std::string &error) {
@@ -3504,6 +4164,34 @@ struct GodotBinding::Impl {
 			error = "QuickJS-ng could not register the Godot Object wrapper class";
 			return false;
 		}
+
+		constructor_class_id = JS_NewClassID(runtime, &constructor_class_id);
+		static JSClassExoticMethods constructor_exotic_methods{};
+		constructor_exotic_methods.get_own_property = constructor_get_own_property;
+		JSClassDef constructor_class_definition{};
+		constructor_class_definition.class_name = "GodotClass";
+		constructor_class_definition.call = js_class_call;
+		constructor_class_definition.exotic = &constructor_exotic_methods;
+		if (JS_NewClass(runtime, constructor_class_id, &constructor_class_definition) < 0) {
+			error = "QuickJS-ng could not register the Godot class constructor class";
+			return false;
+		}
+		ScopedJSValue function_constructor(
+				context,
+				JS_GetPropertyStr(context, global.get(), "Function"));
+		function_prototype = JS_IsException(function_constructor.get())
+				? JS_EXCEPTION
+				: JS_GetPropertyStr(context, function_constructor.get(), "prototype");
+		if (JS_IsException(function_prototype) || !JS_IsObject(function_prototype)) {
+			error = "QuickJS-ng Function.prototype is unavailable";
+			clear_exception(context);
+			function_prototype = JS_UNDEFINED;
+			return false;
+		}
+		supplement_generated_classes = engine_is_newer_than_generated_tables();
+		class_members_ready.assign(
+				generated::CLASSES_COUNT,
+				supplement_generated_classes ? 0U : 1U);
 
 		builtin_class_ids.resize(generated::BUILTINS_COUNT);
 		class_prototypes.assign(generated::CLASSES_COUNT, JS_UNDEFINED);
@@ -3552,9 +4240,13 @@ struct GodotBinding::Impl {
 				context,
 				object_class_id,
 				JS_DupValue(context, class_prototypes[object_class->second]));
+		if (!mark_vue_raw(class_prototypes[object_class->second])) {
+			error = "Could not mark Godot Object wrappers as raw: " + exception_text(context);
+			return false;
+		}
 
 		for (std::uint32_t index = 0; index < generated::BUILTINS_COUNT; ++index) {
-			if (!build_builtin(index)) {
+			if (!build_builtin(index) || !mark_vue_raw(builtin_prototypes[index])) {
 				error = "Could not build generated Godot builtin " +
 						std::string(generated::BUILTINS[index].name) + ": " +
 						exception_text(context);
@@ -3576,8 +4268,8 @@ struct GodotBinding::Impl {
 			JS_ThrowInternalError(module_context, "Godot module state is unavailable");
 			return -1;
 		}
-		for (std::uint32_t index = 0; index < generated::EXPORTS_COUNT; ++index) {
-			const char *name = generated::EXPORTS[index].name;
+		for (const std::string &export_name : binding->export_names) {
+			const char *name = export_name.c_str();
 			JSValue value = JS_GetPropertyStr(module_context, binding->module_object, name);
 			if (JS_IsException(value) ||
 					JS_SetModuleExport(module_context, module, name, value) < 0) {
@@ -3595,11 +4287,8 @@ struct GodotBinding::Impl {
 		if (module == nullptr) {
 			return nullptr;
 		}
-		for (std::uint32_t index = 0; index < generated::EXPORTS_COUNT; ++index) {
-			if (JS_AddModuleExport(
-						module_context,
-						module,
-						generated::EXPORTS[index].name) < 0) {
+		for (const std::string &export_name : export_names) {
+			if (JS_AddModuleExport(module_context, module, export_name.c_str()) < 0) {
 				return nullptr;
 			}
 		}
@@ -3708,6 +4397,9 @@ struct GodotBinding::Impl {
 			JS_FreeValue(shutdown_context, value);
 			value = JS_UNDEFINED;
 		}
+		class_index_by_prototype.clear();
+		JS_FreeValue(shutdown_context, function_prototype);
+		function_prototype = JS_UNDEFINED;
 		JS_FreeValue(shutdown_context, weak_reference_constructor);
 		weak_reference_constructor = JS_UNDEFINED;
 		unregister_context(context);

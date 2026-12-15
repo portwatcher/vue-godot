@@ -1,0 +1,417 @@
+#include "godot_js_runtime/modules/class_reflection.hpp"
+
+#include <cstddef>
+#include <unordered_set>
+
+#include <godot_cpp/godot.hpp>
+#include <godot_cpp/variant/array.hpp>
+#include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/packed_string_array.hpp>
+#include <godot_cpp/variant/string.hpp>
+#include <godot_cpp/variant/string_name.hpp>
+#include <godot_cpp/variant/variant.hpp>
+
+#include "godot_js_runtime/runtime/string_conversion.hpp"
+
+namespace godot_js_runtime {
+
+namespace {
+
+// Values of Godot's MethodFlags, PropertyUsageFlags and PropertyHint.
+constexpr std::int64_t METHOD_FLAG_VIRTUAL = 8;
+constexpr std::int64_t METHOD_FLAG_VARARG = 16;
+constexpr std::int64_t METHOD_FLAG_STATIC = 32;
+constexpr std::int64_t PROPERTY_USAGE_INTERNAL = 8;
+constexpr std::int64_t PROPERTY_USAGE_GROUP = 64;
+constexpr std::int64_t PROPERTY_USAGE_CATEGORY = 128;
+constexpr std::int64_t PROPERTY_USAGE_SUBGROUP = 256;
+constexpr std::int64_t PROPERTY_USAGE_CLASS_IS_BITFIELD = 512;
+constexpr std::int64_t PROPERTY_USAGE_CLASS_IS_ENUM = 65536;
+constexpr std::int64_t PROPERTY_HINT_ARRAY_TYPE = 31;
+constexpr std::int64_t PROPERTY_HINT_DICTIONARY_TYPE = 38;
+
+bool call_class_db(
+		const char *method,
+		const std::vector<godot::Variant> &arguments,
+		godot::Variant &result,
+		std::string &error) {
+	return call_engine_singleton("ClassDB", method, arguments, result, error);
+}
+
+std::string dictionary_string(const godot::Dictionary &dictionary, const char *key) {
+	const godot::Variant value = dictionary.get(godot::String(key), godot::Variant());
+	return value.get_type() == godot::Variant::NIL
+			? std::string()
+			: standard_string(static_cast<godot::String>(value));
+}
+
+std::int64_t dictionary_integer(const godot::Dictionary &dictionary, const char *key) {
+	const godot::Variant value = dictionary.get(godot::String(key), godot::Variant());
+	return value.get_type() == godot::Variant::INT ? static_cast<std::int64_t>(value) : 0;
+}
+
+bool string_list(const godot::Variant &value, std::vector<std::string> &result) {
+	result.clear();
+	if (value.get_type() != godot::Variant::PACKED_STRING_ARRAY) {
+		return false;
+	}
+	const godot::PackedStringArray names = value;
+	result.reserve(static_cast<std::size_t>(names.size()));
+	for (std::int64_t index = 0; index < names.size(); ++index) {
+		result.push_back(standard_string(names[index]));
+	}
+	return true;
+}
+
+std::vector<ReflectedArgument> reflected_arguments(const godot::Dictionary &method) {
+	std::vector<ReflectedArgument> arguments;
+	const godot::Array list = method.get(godot::String("args"), godot::Array());
+	arguments.reserve(static_cast<std::size_t>(list.size()));
+	for (std::int64_t index = 0; index < list.size(); ++index) {
+		const godot::Dictionary argument = list[index];
+		ReflectedArgument reflected;
+		reflected.name = dictionary_string(argument, "name");
+		reflected.type = reflected_type_name(argument);
+		arguments.push_back(std::move(reflected));
+	}
+	return arguments;
+}
+
+bool reflect_methods(
+		const godot::StringName &class_name,
+		ReflectedClass &reflected,
+		std::string &error) {
+	godot::Variant result;
+	if (!call_class_db("class_get_method_list", { class_name, true }, result, error)) {
+		return false;
+	}
+	const godot::Array methods = result;
+	reflected.methods.reserve(static_cast<std::size_t>(methods.size()));
+	for (std::int64_t index = 0; index < methods.size(); ++index) {
+		const godot::Dictionary method = methods[index];
+		ReflectedMethod entry;
+		entry.name = dictionary_string(method, "name");
+		if (entry.name.empty()) {
+			continue;
+		}
+		const std::int64_t flags = dictionary_integer(method, "flags");
+		entry.is_static = (flags & METHOD_FLAG_STATIC) != 0;
+		entry.is_vararg = (flags & METHOD_FLAG_VARARG) != 0;
+		entry.is_virtual = (flags & METHOD_FLAG_VIRTUAL) != 0;
+		entry.arguments = reflected_arguments(method);
+		const godot::Array defaults = method.get(godot::String("default_args"), godot::Array());
+		const std::size_t default_count = static_cast<std::size_t>(defaults.size());
+		entry.required_arguments_count = static_cast<std::uint16_t>(
+				entry.arguments.size() > default_count
+						? entry.arguments.size() - default_count
+						: 0U);
+		const godot::Variant hash = method.get(godot::String("hash"), godot::Variant());
+		if (hash.get_type() == godot::Variant::INT) {
+			entry.has_hash = true;
+			entry.hash = static_cast<std::uint32_t>(static_cast<std::int64_t>(hash));
+		}
+		reflected.methods.push_back(std::move(entry));
+	}
+	return true;
+}
+
+bool reflect_properties(
+		const godot::StringName &class_name,
+		ReflectedClass &reflected,
+		std::string &error) {
+	godot::Variant result;
+	if (!call_class_db("class_get_property_list", { class_name, true }, result, error)) {
+		return false;
+	}
+	const godot::Array properties = result;
+	for (std::int64_t index = 0; index < properties.size(); ++index) {
+		const godot::Dictionary property = properties[index];
+		const std::int64_t usage = dictionary_integer(property, "usage");
+		ReflectedProperty entry;
+		entry.name = dictionary_string(property, "name");
+		// Same filter as Godot's extension_api.json dump.
+		if (entry.name.empty() || entry.name.find('/') != std::string::npos ||
+				(usage & (PROPERTY_USAGE_CATEGORY | PROPERTY_USAGE_GROUP |
+								 PROPERTY_USAGE_SUBGROUP | PROPERTY_USAGE_INTERNAL)) != 0) {
+			continue;
+		}
+		entry.type = reflected_type_name(property);
+		godot::Variant setter;
+		std::string setter_error;
+		if (call_class_db(
+					"class_get_property_setter",
+					{ class_name, godot::StringName(godot_string(entry.name)) },
+					setter,
+					setter_error)) {
+			entry.writable = !static_cast<godot::String>(setter).is_empty();
+		}
+		reflected.properties.push_back(std::move(entry));
+	}
+	return true;
+}
+
+bool reflect_signals(
+		const godot::StringName &class_name,
+		ReflectedClass &reflected,
+		std::string &error) {
+	godot::Variant result;
+	if (!call_class_db("class_get_signal_list", { class_name, true }, result, error)) {
+		return false;
+	}
+	const godot::Array signals = result;
+	for (std::int64_t index = 0; index < signals.size(); ++index) {
+		const godot::Dictionary signal = signals[index];
+		ReflectedSignal entry;
+		entry.name = dictionary_string(signal, "name");
+		if (!entry.name.empty()) {
+			reflected.signals.push_back(std::move(entry));
+		}
+	}
+	return true;
+}
+
+bool reflect_constants(
+		const godot::StringName &class_name,
+		ReflectedClass &reflected,
+		std::string &error) {
+	godot::Variant result;
+	std::vector<std::string> enum_names;
+	if (!call_class_db("class_get_enum_list", { class_name, true }, result, error) ||
+			!string_list(result, enum_names)) {
+		error = error.empty() ? "ClassDB.class_get_enum_list returned no list" : error;
+		return false;
+	}
+	std::unordered_set<std::string> enum_members;
+	for (const std::string &enum_name : enum_names) {
+		ReflectedEnum entry;
+		entry.name = enum_name;
+		std::vector<std::string> members;
+		if (!call_class_db(
+					"class_get_enum_constants",
+					{ class_name, godot::StringName(godot_string(enum_name)), true },
+					result,
+					error) ||
+				!string_list(result, members)) {
+			error = error.empty() ? "ClassDB.class_get_enum_constants returned no list" : error;
+			return false;
+		}
+		for (const std::string &member : members) {
+			godot::Variant value;
+			if (!call_class_db(
+						"class_get_integer_constant",
+						{ class_name, godot::StringName(godot_string(member)) },
+						value,
+						error)) {
+				return false;
+			}
+			entry.values.push_back({ member, static_cast<std::int64_t>(value) });
+			enum_members.insert(member);
+		}
+		reflected.enums.push_back(std::move(entry));
+	}
+	std::vector<std::string> constants;
+	if (!call_class_db("class_get_integer_constant_list", { class_name, true }, result, error) ||
+			!string_list(result, constants)) {
+		error = error.empty() ? "ClassDB.class_get_integer_constant_list returned no list" : error;
+		return false;
+	}
+	for (const std::string &constant : constants) {
+		if (enum_members.count(constant) > 0) {
+			continue;
+		}
+		godot::Variant value;
+		if (!call_class_db(
+					"class_get_integer_constant",
+					{ class_name, godot::StringName(godot_string(constant)) },
+					value,
+					error)) {
+			return false;
+		}
+		reflected.constants.push_back({ constant, static_cast<std::int64_t>(value) });
+	}
+	return true;
+}
+
+} // namespace
+
+const char *godot_call_error_name(GDExtensionCallErrorType error) {
+	switch (error) {
+		case GDEXTENSION_CALL_OK:
+			return "ok";
+		case GDEXTENSION_CALL_ERROR_INVALID_METHOD:
+			return "invalid method";
+		case GDEXTENSION_CALL_ERROR_INVALID_ARGUMENT:
+			return "invalid argument";
+		case GDEXTENSION_CALL_ERROR_TOO_MANY_ARGUMENTS:
+			return "too many arguments";
+		case GDEXTENSION_CALL_ERROR_TOO_FEW_ARGUMENTS:
+			return "too few arguments";
+		case GDEXTENSION_CALL_ERROR_INSTANCE_IS_NULL:
+			return "instance is null";
+		case GDEXTENSION_CALL_ERROR_METHOD_NOT_CONST:
+			return "method is not const";
+	}
+	return "unknown call error";
+}
+
+godot::Variant object_variant(GDExtensionObjectPtr object) {
+	alignas(godot::Variant) std::byte storage[sizeof(godot::Variant)]{};
+	GDExtensionVariantFromTypeConstructorFunc constructor =
+			godot::internal::gdextension_interface_get_variant_from_type_constructor(
+					GDEXTENSION_VARIANT_TYPE_OBJECT);
+	constructor(storage, &object);
+	godot::Variant result(reinterpret_cast<GDExtensionConstVariantPtr>(storage));
+	godot::internal::gdextension_interface_variant_destroy(storage);
+	return result;
+}
+
+bool call_engine_singleton(
+		const char *singleton,
+		const char *method,
+		const std::vector<godot::Variant> &arguments,
+		godot::Variant &result,
+		std::string &error) {
+	const godot::StringName singleton_name(singleton);
+	GDExtensionObjectPtr owner =
+			godot::internal::gdextension_interface_global_get_singleton(
+					singleton_name._native_ptr());
+	if (owner == nullptr) {
+		error = std::string("Godot ") + singleton + " singleton is unavailable";
+		return false;
+	}
+	std::vector<const godot::Variant *> pointers;
+	pointers.reserve(arguments.size());
+	for (const godot::Variant &argument : arguments) {
+		pointers.push_back(&argument);
+	}
+	GDExtensionCallError call_error{};
+	godot::Variant target = object_variant(owner);
+	target.callp(
+			godot::StringName(method),
+			pointers.data(),
+			static_cast<int>(pointers.size()),
+			result,
+			call_error);
+	if (call_error.error != GDEXTENSION_CALL_OK) {
+		error = std::string(singleton) + "." + method + " failed: " +
+				godot_call_error_name(call_error.error) +
+				" (argument=" + std::to_string(call_error.argument) +
+				", expected_variant_type=" + std::to_string(call_error.expected) + ")";
+		return false;
+	}
+	return true;
+}
+
+bool reflect_class_list(std::vector<std::string> &classes, std::string &error) {
+	godot::Variant result;
+	if (!call_class_db("get_class_list", {}, result, error)) {
+		return false;
+	}
+	if (!string_list(result, classes)) {
+		error = "ClassDB.get_class_list returned no list";
+		return false;
+	}
+	return true;
+}
+
+bool reflect_parent_class(
+		const std::string &class_name,
+		std::string &parent,
+		std::string &error) {
+	godot::Variant result;
+	if (!call_class_db(
+				"get_parent_class",
+				{ godot::StringName(godot_string(class_name)) },
+				result,
+				error)) {
+		return false;
+	}
+	parent = standard_string(static_cast<godot::String>(result));
+	return true;
+}
+
+bool reflect_singleton_list(std::vector<std::string> &singletons, std::string &error) {
+	godot::Variant result;
+	if (!call_engine_singleton("Engine", "get_singleton_list", {}, result, error)) {
+		return false;
+	}
+	if (!string_list(result, singletons)) {
+		error = "Engine.get_singleton_list returned no list";
+		return false;
+	}
+	return true;
+}
+
+bool reflect_class(
+		const std::string &class_name,
+		ReflectedClass &reflected,
+		std::string &error) {
+	reflected = ReflectedClass{};
+	reflected.name = class_name;
+	const godot::StringName name(godot_string(class_name));
+	godot::Variant result;
+	if (!call_class_db("class_exists", { name }, result, error)) {
+		return false;
+	}
+	if (!static_cast<bool>(result)) {
+		error = "ClassDB has no class " + class_name;
+		return false;
+	}
+	if (!reflect_parent_class(class_name, reflected.parent, error)) {
+		return false;
+	}
+	if (!call_class_db("can_instantiate", { name }, result, error)) {
+		return false;
+	}
+	reflected.instantiable = static_cast<bool>(result);
+	if (!call_class_db(
+				"is_parent_class",
+				{ name, godot::StringName("RefCounted") },
+				result,
+				error)) {
+		return false;
+	}
+	reflected.refcounted = static_cast<bool>(result);
+	return reflect_methods(name, reflected, error) &&
+			reflect_properties(name, reflected, error) &&
+			reflect_signals(name, reflected, error) &&
+			reflect_constants(name, reflected, error);
+}
+
+std::string reflected_type_name(const godot::Dictionary &property_info) {
+	const auto type = static_cast<godot::Variant::Type>(
+			dictionary_integer(property_info, "type"));
+	const std::string class_name = dictionary_string(property_info, "class_name");
+	const std::int64_t usage = dictionary_integer(property_info, "usage");
+	const std::int64_t hint = dictionary_integer(property_info, "hint");
+	switch (type) {
+		case godot::Variant::NIL:
+			return "Variant";
+		case godot::Variant::INT:
+			if ((usage & PROPERTY_USAGE_CLASS_IS_BITFIELD) != 0 && !class_name.empty()) {
+				return "bitfield::" + class_name;
+			}
+			if ((usage & PROPERTY_USAGE_CLASS_IS_ENUM) != 0 && !class_name.empty()) {
+				return "enum::" + class_name;
+			}
+			return "int";
+		case godot::Variant::OBJECT:
+			return class_name.empty() ? "Object" : class_name;
+		case godot::Variant::ARRAY: {
+			const std::string element = dictionary_string(property_info, "hint_string");
+			return hint == PROPERTY_HINT_ARRAY_TYPE && !element.empty()
+					? "typedarray::" + element
+					: "Array";
+		}
+		case godot::Variant::DICTIONARY: {
+			const std::string elements = dictionary_string(property_info, "hint_string");
+			return hint == PROPERTY_HINT_DICTIONARY_TYPE && !elements.empty()
+					? "typeddictionary::" + elements
+					: "Dictionary";
+		}
+		default:
+			return standard_string(godot::Variant::get_type_name(type));
+	}
+}
+
+} // namespace godot_js_runtime
