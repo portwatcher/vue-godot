@@ -161,6 +161,140 @@ test('newer stock APIs generate typed dictionaries and opaque callbacks safely',
   }
 })
 
+test('project dumps declare GDExtension classes but keep the runtime surface', () => {
+  const temporaryDirectory = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'godot-js-runtime-extension-types-test-'),
+  )
+  try {
+    const api = JSON.parse(fs.readFileSync(apiPath, 'utf-8'))
+    api.header.version_minor = 8
+    api.classes.push({
+      name: 'ProjectExtensionActor',
+      api_type: 'extension',
+      is_instantiable: true,
+      is_refcounted: false,
+      inherits: 'Node3D',
+      enums: [
+        {
+          name: 'Mood',
+          is_bitfield: false,
+          values: [{ name: 'MOOD_CALM', value: 0 }],
+        },
+      ],
+      methods: [
+        {
+          name: 'configure',
+          is_static: false,
+          is_vararg: false,
+          hash: 1,
+          arguments: [
+            { name: 'base_url', type: 'String' },
+            { name: 'api_key', type: 'String', default_value: '""' },
+          ],
+        },
+      ],
+      signals: [
+        {
+          name: 'conversation_created',
+          arguments: [{ name: 'conversation_id', type: 'String' }],
+        },
+      ],
+      properties: [
+        {
+          name: 'character_id',
+          type: 'String',
+          getter: 'get_character_id',
+          setter: 'set_character_id',
+        },
+      ],
+    })
+    // Sections that only the newer engine has must not reach the output.
+    api.builtin_classes
+      .find((value) => value.name === 'Vector2')
+      .methods.push({
+        name: 'newer_builtin_method',
+        return_type: 'float',
+        is_vararg: false,
+        is_const: true,
+        is_static: false,
+        hash: 1,
+      })
+    api.utility_functions.push({
+      name: 'newer_utility',
+      return_type: 'float',
+      category: 'math',
+      is_vararg: false,
+      hash: 1,
+    })
+    api.global_enums.push({
+      name: 'NewerGlobalEnum',
+      is_bitfield: false,
+      values: [{ name: 'NEWER_VALUE', value: 1 }],
+    })
+    const fixtureApiPath = path.join(temporaryDirectory, 'extension_api.json')
+    const outputDirectory = path.join(temporaryDirectory, 'typings')
+    fs.writeFileSync(fixtureApiPath, JSON.stringify(api))
+
+    const result = runGenerator([
+      '--api',
+      fixtureApiPath,
+      '--out-dir',
+      outputDirectory,
+    ])
+    assert.equal(result.status, 0, result.stderr || result.stdout)
+    const declarationPath = path.join(outputDirectory, 'godot.d.ts')
+    const declaration = fs.readFileSync(declarationPath, 'utf-8')
+    assert.match(declaration, /export class ProjectExtensionActor extends Node3D/)
+    assert.match(declaration, /configure\(base_url: string, api_key\?: string\): void/)
+    assert.match(
+      declaration,
+      /readonly conversation_created: Signal<readonly \[string\]>/,
+    )
+    assert.match(declaration, /export namespace ProjectExtensionActor \{/)
+    assert.match(declaration, /export type NewerGlobalEnum = Integer/)
+    assert.doesNotMatch(declaration, /newer_builtin_method/)
+    assert.doesNotMatch(declaration, /newer_utility/)
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(outputDirectory, 'manifest.json'), 'utf-8'),
+    )
+    assert.deepEqual(manifest.extensionClasses, ['ProjectExtensionActor'])
+
+    const typeScriptPath = path.resolve(
+      packageRoot,
+      '../../node_modules/typescript/bin/tsc',
+    )
+    const typeCheck = spawnSync(
+      process.execPath,
+      [
+        typeScriptPath,
+        '--noEmit',
+        '--strict',
+        '--skipLibCheck',
+        'false',
+        '--target',
+        'ES2022',
+        '--module',
+        'ESNext',
+        '--moduleResolution',
+        'Bundler',
+        '--lib',
+        'ES2022,DOM',
+        declarationPath,
+      ],
+      { cwd: packageRoot, encoding: 'utf-8' },
+    )
+    assert.equal(typeCheck.status, 0, typeCheck.stderr || typeCheck.stdout)
+  } finally {
+    fs.rmSync(temporaryDirectory, { recursive: true, force: true })
+  }
+})
+
+test('--project requires a Godot executable', () => {
+  const result = runGenerator(['--project', packageRoot])
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /--project requires --godot/)
+})
+
 test('godot, godot-js, and compatibility declarations expose the migration contract', () => {
   const godot = fs.readFileSync(
     path.join(typingsDirectory, 'godot.d.ts'),

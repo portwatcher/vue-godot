@@ -6,7 +6,11 @@ import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import { generateEnvDtsSource, generateSource } from '../dist/index.js'
+import {
+  componentClassNames,
+  generateEnvDtsSource,
+  generateSource,
+} from '../dist/index.js'
 
 const packageRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -113,6 +117,54 @@ test('generateSource omits component names owned by an optional renderer', () =>
     assert.match(source, /Control: new \(\)/)
     assert.match(source, /ColorRect: new \(\)/)
     assert.doesNotMatch(source, /^\s+Button: new \(\)/m)
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true })
+  }
+})
+
+test('generateSource adds Node-derived GDExtension classes and signal events', () => {
+  const tempDir = createTempDir()
+  try {
+    writeFile(
+      path.join(tempDir, 'godot.d.ts'),
+      `declare module 'godot' {
+  export class Object {}
+  export class Node extends Object {}
+  export class Node3D extends Node {}
+  export class Control extends Node {}
+  export class Button extends Control {}
+  export class NpcifyCharacter extends Node3D {}
+  export class NpcifyStore extends Object {}
+}
+`,
+    )
+    writeFile(
+      path.join(tempDir, 'manifest.json'),
+      JSON.stringify({ extensionClasses: ['NpcifyCharacter', 'NpcifyStore'] }),
+    )
+
+    const source = generateSource({
+      typingsDir: tempDir,
+      outFile: path.join(tempDir, 'godot.vue-components.gen.d.ts'),
+    })
+    assert.match(source, /^\s+Button: new \(\)/m)
+    assert.match(source, /^\s+NpcifyCharacter: new \(\)/m)
+    assert.doesNotMatch(source, /^\s+NpcifyStore: new \(\)/m)
+    assert.doesNotMatch(source, /^\s+Node3D: new \(\)/m)
+    assert.match(source, /type GodotEvents<T> =/)
+    assert.match(source, /`on\$\{GodotEventName<K>\}`/)
+    assert.doesNotMatch(source, /\bany\b/)
+
+    const explicit = generateSource({
+      typingsDir: tempDir,
+      outFile: path.join(tempDir, 'godot.vue-components.gen.d.ts'),
+      ancestor: 'Control',
+    })
+    assert.doesNotMatch(explicit, /^\s+NpcifyCharacter: new \(\)/m)
+    assert.deepEqual(
+      componentClassNames({ typingsDir: tempDir, outFile: '', ancestor: 'Node3D' }),
+      ['Node3D', 'NpcifyCharacter'],
+    )
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true })
   }

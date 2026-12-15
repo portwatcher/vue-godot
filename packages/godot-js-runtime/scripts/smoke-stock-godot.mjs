@@ -157,6 +157,93 @@ function verifyStockTypeGeneration(executable) {
   }
 }
 
+// Declarations from a dump inside the two-extension project declare the
+// fixture classes, and a usage file type-checks against them.
+function verifyExtensionTypeGeneration(executable) {
+  const temporaryRoot = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'godot-js-runtime-extension-types-'),
+  )
+  try {
+    const projectRoot = path.join(temporaryRoot, 'project')
+    const outputDirectory = path.join(temporaryRoot, 'typings')
+    stageExtensionFixture(projectRoot)
+    const result = spawnSync(
+      process.execPath,
+      [
+        typeGeneratorPath,
+        '--godot',
+        executable,
+        '--project',
+        projectRoot,
+        '--out-dir',
+        outputDirectory,
+      ],
+      {
+        cwd: packageRoot,
+        encoding: 'utf-8',
+        timeout: 180_000,
+        maxBuffer: 16 * 1024 * 1024,
+      },
+    )
+    if (result.error || result.status !== 0) {
+      throw new Error(
+        `extension project type generation failed\n${result.error?.message ?? ''}${result.stdout ?? ''}${result.stderr ?? ''}`,
+      )
+    }
+    if (fs.existsSync(path.join(projectRoot, 'extension_api.json'))) {
+      throw new Error('extension project type generation left extension_api.json behind')
+    }
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(outputDirectory, 'manifest.json'), 'utf-8'),
+    )
+    for (const name of [
+      'FixtureActor',
+      'FixtureActorChild',
+      'FixtureData',
+      'FixtureService',
+      'FixtureTool',
+    ]) {
+      if (!manifest.extensionClasses?.includes(name)) {
+        throw new Error(
+          `extension project declarations miss ${name}: ${JSON.stringify(manifest.extensionClasses)}`,
+        )
+      }
+    }
+    const typeScriptPath = path.resolve(
+      repoRoot,
+      'node_modules/typescript/bin/tsc',
+    )
+    const typeCheck = spawnSync(
+      process.execPath,
+      [
+        typeScriptPath,
+        '--noEmit',
+        '--strict',
+        '--skipLibCheck',
+        'false',
+        '--target',
+        'ES2022',
+        '--module',
+        'ESNext',
+        '--moduleResolution',
+        'Bundler',
+        '--lib',
+        'ES2022,DOM',
+        path.join(outputDirectory, 'index.d.ts'),
+        path.join(packageRoot, 'native/tests/fixtures/stock-extension-types/usage.ts'),
+      ],
+      { cwd: packageRoot, encoding: 'utf-8', timeout: 180_000 },
+    )
+    if (typeCheck.status !== 0) {
+      throw new Error(
+        `extension project declarations do not type-check\n${typeCheck.stdout}${typeCheck.stderr}`,
+      )
+    }
+  } finally {
+    fs.rmSync(temporaryRoot, { recursive: true, force: true })
+  }
+}
+
 function assertCount(output, marker, expected, description) {
   const count = countOccurrences(output, marker)
   if (count !== expected) {
@@ -409,6 +496,7 @@ export async function smokeStockGodot(options) {
     )
   }
   verifyStockTypeGeneration(options.godot)
+  verifyExtensionTypeGeneration(options.godot)
 
   const shellOutput = runGodot(
     options.godot,

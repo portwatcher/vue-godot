@@ -20,7 +20,12 @@ const pinnedApiPath = path.join(
   '../godot-js-runtime/native/third_party/godot-cpp/gdextension/extension_api.json',
 )
 const defaultOutputDirectory = path.join(packageRoot, 'templates/typings')
-const generatorVersion = 1
+// The parts of the pinned API that the GodotJS runtime cannot extend at run
+// time (Variant built-ins, utility functions, global enums and constants).
+// Declarations generated from a newer engine or a project dump use these
+// sections, so they never promise members that the runtime lacks.
+const runtimeSurfacePath = path.join(packageRoot, 'templates/runtime-surface.json')
+const generatorVersion = 2
 
 const primitiveBuiltinTypes = new Map([
   ['Nil', 'null'],
@@ -149,6 +154,7 @@ function parseArguments(arguments_) {
     apiPath: pinnedApiPath,
     checkOnly: false,
     godotPath: undefined,
+    projectPath: undefined,
     outputDirectory: defaultOutputDirectory,
   }
   for (let index = 0; index < arguments_.length; ++index) {
@@ -160,12 +166,14 @@ function parseArguments(arguments_) {
     if (
       argument === '--api' ||
       argument === '--godot' ||
+      argument === '--project' ||
       argument === '--out-dir'
     ) {
       const value = arguments_[++index]
       if (!value) fail(`${argument} requires a path`)
       if (argument === '--api') options.apiPath = path.resolve(value)
       if (argument === '--godot') options.godotPath = path.resolve(value)
+      if (argument === '--project') options.projectPath = path.resolve(value)
       if (argument === '--out-dir')
         options.outputDirectory = path.resolve(value)
       continue
@@ -176,6 +184,8 @@ function parseArguments(arguments_) {
 Options:
   --api <extension_api.json>  Generate from an existing stock API dump
   --godot <executable>        Ask stock Godot to dump its extension API
+  --project <directory>       With --godot: dump inside this Godot project, so
+                              the classes of its GDExtensions are included
   --out-dir <directory>       Output directory (default: typings)
   --check                     Fail if checked-in declarations are stale
 `)
@@ -186,7 +196,67 @@ Options:
   if (options.godotPath && options.apiPath !== pinnedApiPath) {
     fail('--api and --godot are mutually exclusive')
   }
+  if (options.projectPath && !options.godotPath) {
+    fail('--project requires --godot')
+  }
   return options
+}
+
+function runGodot(godotPath, args, cwd, description) {
+  const result = spawnSync(godotPath, godotCommandArguments(args), {
+    cwd,
+    encoding: 'utf-8',
+    maxBuffer: 16 * 1024 * 1024,
+  })
+  if (result.error) fail(`could not run Godot: ${result.error.message}`)
+  if (result.status !== 0) {
+    fail(
+      `${description} failed with exit code ${result.status}: ${result.stderr || result.stdout}`,
+    )
+  }
+}
+
+// Dumps the API that Godot sees inside a project: the engine's classes plus
+// the classes of every GDExtension the project loads. Godot writes
+// extension_api.json into the project directory; an existing file there is
+// kept aside and restored.
+function dumpProjectGodotApi(godotPath, projectPath) {
+  if (!fs.existsSync(godotPath))
+    fail(`Godot executable does not exist: ${godotPath}`)
+  if (!fs.existsSync(path.join(projectPath, 'project.godot'))) {
+    fail(`Godot project file does not exist: ${projectPath}`)
+  }
+  const apiPath = path.join(projectPath, 'extension_api.json')
+  const backupPath = path.join(
+    projectPath,
+    `.extension_api.json.vue-godot-${process.pid}`,
+  )
+  const hadApi = fs.existsSync(apiPath)
+  if (hadApi) fs.renameSync(apiPath, backupPath)
+  try {
+    if (!fs.existsSync(path.join(projectPath, '.godot/extension_list.cfg'))) {
+      // Godot loads GDExtensions from the list that an editor import writes.
+      runGodot(
+        godotPath,
+        ['--headless', '--path', projectPath, '--import'],
+        projectPath,
+        'Godot project import',
+      )
+    }
+    runGodot(
+      godotPath,
+      ['--headless', '--path', projectPath, '--dump-extension-api'],
+      projectPath,
+      'Godot project API dump',
+    )
+    if (!fs.existsSync(apiPath)) {
+      fail('Godot did not create extension_api.json in the project')
+    }
+    return fs.readFileSync(apiPath, 'utf-8')
+  } finally {
+    fs.rmSync(apiPath, { force: true })
+    if (hadApi) fs.renameSync(backupPath, apiPath)
+  }
 }
 
 function dumpStockGodotApi(godotPath) {
@@ -222,6 +292,9 @@ function dumpStockGodotApi(godotPath) {
 }
 
 function readApiSource(options) {
+  if (options.godotPath && options.projectPath) {
+    return dumpProjectGodotApi(options.godotPath, options.projectPath)
+  }
   if (options.godotPath) return dumpStockGodotApi(options.godotPath)
   if (!fs.existsSync(options.apiPath)) {
     fail(`extension API does not exist: ${options.apiPath}`)
@@ -407,6 +480,11 @@ function renderMethod(method, options = {}) {
 }
 
 function renderEnum(value, indent = '  ') {
+  if (value.typeOnly) {
+    // A global enum that the running engine has and the GodotJS runtime
+    // does not export: usable as a type, not as a value.
+    return `${indent}export type ${value.name} = Integer`
+  }
   const lines = [`${indent}export enum ${value.name} {`]
   for (const member of [...(value.values ?? [])].sort(
     (left, right) => left.value - right.value || compareNames(left, right),
@@ -805,6 +883,51 @@ function writeOrCheck(filePath, contents, checkOnly) {
   fs.writeFileSync(filePath, contents)
 }
 
+const runtimeSurfaceSections = [
+  'builtin_classes',
+  'utility_functions',
+  'global_enums',
+  'global_constants',
+]
+
+function runtimeSurfaceOf(api) {
+  return {
+    schemaVersion: 1,
+    godotVersion: `${api.header.version_major}.${api.header.version_minor}.${api.header.version_patch}`,
+    ...Object.fromEntries(
+      runtimeSurfaceSections.map((section) => [section, api[section] ?? []]),
+    ),
+  }
+}
+
+// Replaces the sections of `api` that the runtime takes from its pinned
+// tables. Global enums that only the newer engine has stay as type names.
+function withRuntimeSurface(api, surface) {
+  const pinnedEnums = new Set(surface.global_enums.map((value) => value.name))
+  return {
+    ...api,
+    builtin_classes: surface.builtin_classes,
+    utility_functions: surface.utility_functions,
+    global_constants: surface.global_constants,
+    global_enums: [
+      ...surface.global_enums,
+      ...(api.global_enums ?? [])
+        .filter((value) => !pinnedEnums.has(value.name))
+        .map((value) => ({ ...value, typeOnly: true })),
+    ],
+  }
+}
+
+function extensionClassNames(api) {
+  return api.classes
+    .filter(
+      (value) =>
+        value.api_type === 'extension' || value.api_type === 'editor_extension',
+    )
+    .map((value) => value.name)
+    .sort((left, right) => left.localeCompare(right, 'en'))
+}
+
 const options = parseArguments(process.argv.slice(2))
 const apiSource = readApiSource(options)
 const apiHash = sha256(apiSource)
@@ -830,6 +953,23 @@ if (
   )
 }
 
+const generatesPinnedTemplates =
+  !options.godotPath &&
+  options.apiPath === pinnedApiPath &&
+  options.outputDirectory === defaultOutputDirectory
+let runtimeSurfaceSource
+if (generatesPinnedTemplates) {
+  runtimeSurfaceSource = `${JSON.stringify(runtimeSurfaceOf(api))}\n`
+  writeOrCheck(runtimeSurfacePath, runtimeSurfaceSource, options.checkOnly)
+} else {
+  if (!fs.existsSync(runtimeSurfacePath)) {
+    fail(`runtime surface is missing: ${runtimeSurfacePath}`)
+  }
+  runtimeSurfaceSource = fs.readFileSync(runtimeSurfacePath, 'utf-8')
+}
+api = withRuntimeSurface(api, JSON.parse(runtimeSurfaceSource))
+const extensionClasses = extensionClassNames(api)
+
 const generatedFiles = new Map([
   ['godot.d.ts', renderGodotDeclaration(api, apiHash)],
   ['godot-js.d.ts', renderGodotJsDeclaration(api, apiHash)],
@@ -841,6 +981,8 @@ const manifest = {
   generatorVersion,
   godotVersion: `${api.header.version_major}.${api.header.version_minor}.${api.header.version_patch}`,
   apiSha256: apiHash,
+  runtimeSurfaceSha256: sha256(runtimeSurfaceSource),
+  extensionClasses,
   counts: {
     builtins: api.builtin_classes.length,
     classes: api.classes.length,
@@ -864,5 +1006,5 @@ for (const [name, contents] of generatedFiles) {
 }
 
 console.log(
-  `[generate-types] ${options.checkOnly ? 'verified' : 'generated'} ${api.classes.length} classes, ${api.builtin_classes.length} built-ins, ${api.singletons.length} singletons, and ${api.utility_functions.length} utilities from Godot ${manifest.godotVersion} (${apiHash.slice(0, 12)})`,
+  `[generate-types] ${options.checkOnly ? 'verified' : 'generated'} ${api.classes.length} classes (${extensionClasses.length} from GDExtensions), ${api.builtin_classes.length} built-ins, ${api.singletons.length} singletons, and ${api.utility_functions.length} utilities from Godot ${manifest.godotVersion} (${apiHash.slice(0, 12)})`,
 )
