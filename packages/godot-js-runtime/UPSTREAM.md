@@ -66,6 +66,6 @@ Last reviewed upstream release: `v1.1.0.beta1-4.6.1`
 
 ## Review log
 
-| Date       | GodotJS release / commit                        | Result                                                                                                                   |
-| ---------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Date       | GodotJS release / commit                          | Result                                                                                                                     |
+| ---------- | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
 | 2026-12-15 | `v1.1.0.beta1-4.6.1`, `main` b1d8b3f (2026-06-10) | First review: conventions above recorded, no shared source, credit and licence added. The `godot-jsb` subset is unchanged. |

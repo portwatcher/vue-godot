@@ -30,7 +30,9 @@ export interface RuntimeAddonState {
 }
 
 function readOptional(filePath: string): string | undefined {
-  return fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf-8') : undefined
+  return fs.existsSync(filePath)
+    ? fs.readFileSync(filePath, 'utf-8')
+    : undefined
 }
 
 function hasSection(source: string, section: string): boolean {
@@ -38,7 +40,10 @@ function hasSection(source: string, section: string): boolean {
 }
 
 function mentionsLegacyAddon(source: string | undefined): boolean {
-  return source !== undefined && new RegExp(legacyAddonPathPattern.source).test(source)
+  return (
+    source !== undefined &&
+    new RegExp(legacyAddonPathPattern.source).test(source)
+  )
 }
 
 export function runtimeAddonState(targetDir: string): RuntimeAddonState {
@@ -105,12 +110,10 @@ export function migrateRuntimeSettings(source: string): string {
       .map(settingKey)
       .filter((key): key is string => key !== undefined),
   )
-  const moved = lines
-    .slice(legacy.header + 1, legacy.end)
-    .filter((line) => {
-      const key = settingKey(line)
-      return key !== undefined && !currentKeys.has(key)
-    })
+  const moved = lines.slice(legacy.header + 1, legacy.end).filter((line) => {
+    const key = settingKey(line)
+    return key !== undefined && !currentKeys.has(key)
+  })
   let insertAt = current.end
   while (insertAt > current.header + 1 && lines[insertAt - 1].trim() === '') {
     insertAt--

@@ -27,7 +27,9 @@ function read(root, relativePath) {
 // A project as GodotJS 0.0.x left it: add-on, settings keys, extension list
 // and an export preset filter under the old name.
 function createGodotJsProject() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vue-godot-runtime-migration-'))
+  const root = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'vue-godot-runtime-migration-'),
+  )
   writeFile(
     path.join(root, 'project.godot'),
     [
@@ -52,7 +54,13 @@ function createGodotJsProject() {
     path.join(root, 'addons/godotjs/godotjs.gdextension'),
     '[libraries]\nmacos.debug = "res://addons/godotjs/bin/libgodotjs.macos.template_debug.universal.framework"\n',
   )
-  writeFile(path.join(root, 'addons/godotjs/bin/libgodotjs.macos.template_debug.universal.framework/Info.plist'), '')
+  writeFile(
+    path.join(
+      root,
+      'addons/godotjs/bin/libgodotjs.macos.template_debug.universal.framework/Info.plist',
+    ),
+    '',
+  )
   writeFile(
     path.join(root, '.godot/extension_list.cfg'),
     'res://addons/godotjs/godotjs.gdextension\nres://addons/other/other.gdextension\n',
@@ -90,7 +98,9 @@ test('a GodotJS 0.0.x project: doctor reports it, the migration waits for the ne
     ]) {
       assert.ok(found.includes(expected), `${expected}\n${found.join('\n')}`)
     }
-    assert.ok(!found.some((label) => label.includes('Two godot-js-runtime add-ons')))
+    assert.ok(
+      !found.some((label) => label.includes('Two godot-js-runtime add-ons')),
+    )
     assert.ok(!found.includes('warning: godot-js-runtime is not installed'))
 
     const project = read(root, 'project.godot')
@@ -102,7 +112,9 @@ test('a GodotJS 0.0.x project: doctor reports it, the migration waits for the ne
     assert.equal(changed, false)
     assert.match(lines.join('\n'), /Download the godot-js-runtime ZIP/)
     assert.equal(read(root, 'project.godot'), project)
-    assert.ok(fs.existsSync(path.join(root, 'addons/godotjs/godotjs.gdextension')))
+    assert.ok(
+      fs.existsSync(path.join(root, 'addons/godotjs/godotjs.gdextension')),
+    )
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
   }
@@ -114,7 +126,9 @@ test('both add-ons: doctor reports an error, the migration renames and deletes t
     installRuntimeAddon(root)
     const before = diagnoseProject({ targetDir: root })
     assert.ok(
-      labels(before).includes('error: Two godot-js-runtime add-ons are installed'),
+      labels(before).includes(
+        'error: Two godot-js-runtime add-ons are installed',
+      ),
       labels(before).join('\n'),
     )
 
@@ -134,15 +148,28 @@ test('both add-ons: doctor reports an error, the migration renames and deletes t
       read(root, '.godot/extension_list.cfg'),
       'res://addons/godot_js_runtime/godot_js_runtime.gdextension\nres://addons/other/other.gdextension\n',
     )
-    assert.match(read(root, 'export_presets.cfg'), /include_filter="addons\/godot_js_runtime\/\*"/)
+    assert.match(
+      read(root, 'export_presets.cfg'),
+      /include_filter="addons\/godot_js_runtime\/\*"/,
+    )
     assert.ok(!fs.existsSync(path.join(root, 'addons/godotjs')))
-    assert.ok(fs.existsSync(path.join(root, 'addons/godot_js_runtime/godot_js_runtime.gdextension')))
+    assert.ok(
+      fs.existsSync(
+        path.join(root, 'addons/godot_js_runtime/godot_js_runtime.gdextension'),
+      ),
+    )
     assert.match(lines.join('\n'), /deleted addons\/godotjs/)
 
     const after = labels(diagnoseProject({ targetDir: root }))
-    assert.ok(after.includes('ok: godot-js-runtime installation verified'), after.join('\n'))
+    assert.ok(
+      after.includes('ok: godot-js-runtime installation verified'),
+      after.join('\n'),
+    )
     for (const label of after) {
-      assert.doesNotMatch(label, /GodotJS|before the rename|old add-on|Two godot-js-runtime/)
+      assert.doesNotMatch(
+        label,
+        /GodotJS|before the rename|old add-on|Two godot-js-runtime/,
+      )
     }
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
@@ -158,7 +185,9 @@ test('without --yes and without a terminal the old add-on folder stays', async (
       interactive: false,
       log: (line) => lines.push(line),
     })
-    assert.ok(fs.existsSync(path.join(root, 'addons/godotjs/godotjs.gdextension')))
+    assert.ok(
+      fs.existsSync(path.join(root, 'addons/godotjs/godotjs.gdextension')),
+    )
     assert.match(read(root, 'project.godot'), /\[godot_js_runtime\]/)
     assert.match(lines.join('\n'), /kept addons\/godotjs/)
   } finally {
