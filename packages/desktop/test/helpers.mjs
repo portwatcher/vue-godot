@@ -1,0 +1,159 @@
+// Shared test helpers: register the fake engine, a manual scheduler and a
+// fake vuegodot_desktop singleton.
+import { register } from 'node:module'
+
+register(new URL('./godot-loader.mjs', import.meta.url).href)
+
+const godot = await import('godot')
+const scheduler = await import('../dist/utils/scheduler.js')
+const bridge = await import('../dist/native/bridge.js')
+
+export { godot }
+
+export function state() {
+  return globalThis.__godot
+}
+
+export function resetAll() {
+  godot.resetGodot()
+  bridge.resetNativeDesktopCache()
+  const tree = new godot.SceneTree()
+  state().tree = tree
+  return tree
+}
+
+/** A scheduler driven by tick(ms); nextFrame callbacks run on flushFrames(). */
+export function installManualScheduler() {
+  let now = 0
+  let nextId = 1
+  const timers = new Map()
+  let frames = []
+  const manual = {
+    every(intervalMs, callback) {
+      const id = nextId++
+      timers.set(id, { at: now + intervalMs, intervalMs, callback })
+      return () => timers.delete(id)
+    },
+    after(delayMs, callback) {
+      const id = nextId++
+      timers.set(id, { at: now + delayMs, callback, once: true })
+      return () => timers.delete(id)
+    },
+    nextFrame(callback) {
+      const entry = { callback, cancelled: false }
+      frames.push(entry)
+      return () => {
+        entry.cancelled = true
+      }
+    },
+  }
+  scheduler.setScheduler(manual)
+  return {
+    tick(ms) {
+      const end = now + ms
+      for (;;) {
+        let due = null
+        let dueId = null
+        for (const [id, timer] of timers) if (timer.at <= end && (!due || timer.at < due.at)) [due, dueId] = [timer, id]
+        if (!due) break
+        now = due.at
+        if (due.once) timers.delete(dueId)
+        else due.at += due.intervalMs
+        due.callback()
+      }
+      now = end
+    },
+    flushFrames() {
+      for (let i = 0; i < 10 && frames.length; i++) {
+        const batch = frames
+        frames = []
+        for (const entry of batch) if (!entry.cancelled) entry.callback()
+      }
+    },
+    timerCount: () => timers.size,
+  }
+}
+
+export const ALL_NATIVE_FEATURES = [
+  'all-spaces',
+  'accessory-mode',
+  'real-hide',
+  'activate-app',
+  'launch-in-background',
+  'keyboard-input',
+  'global-hotkey',
+  'secure-storage',
+  'microphone-permission',
+  'launch-at-login',
+]
+
+/** Install a fake VueGodotDesktop singleton; `impl` overrides method results. */
+export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
+  const calls = []
+  const signals = {}
+  const keychain = new Map()
+  let policy = 'regular'
+  let hotkeyId = 0
+  const defaults = {
+    get_version: () => '0.0.1',
+    get_platform: () => 'macos',
+    get_supported_features: () => [...features],
+    set_window_all_spaces: () => true,
+    get_window_all_spaces: () => false,
+    order_out_window: () => true,
+    order_front_window: () => true,
+    is_window_on_screen: () => true,
+    set_activation_policy: (value) => {
+      policy = value
+      return true
+    },
+    get_activation_policy: () => policy,
+    activate_app: () => ({ ok: true, was_active: false }),
+    is_app_active: () => true,
+    yield_focus: () => true,
+    begin_keyboard_input: () => ({ ok: true, return_app: 'com.example.editor' }),
+    end_keyboard_input: (_handle, restore) => ({ ok: true, restored: restore, app: 'com.example.editor' }),
+    finish_launch: () => ({ ok: true, finished: true }),
+    get_launch_info: () => ({ ok: true }),
+    login_item_status: () => ({ ok: false, error: 'not-exported', status: 'unsupported' }),
+    login_item_set: () => ({ ok: false, error: 'not-exported' }),
+    hotkey_register: () => ({ ok: true, id: ++hotkeyId }),
+    hotkey_unregister: () => true,
+    hotkey_count: () => 0,
+    keychain_get: (service, account) => {
+      const key = `${service}/${account}`
+      return keychain.has(key) ? { ok: true, found: true, value: keychain.get(key) } : { ok: true, found: false }
+    },
+    keychain_set: (service, account, value) => {
+      keychain.set(`${service}/${account}`, value)
+      return { ok: true }
+    },
+    keychain_delete: (service, account) => ({ ok: true, deleted: keychain.delete(`${service}/${account}`) }),
+    microphone_status: () => 'prompt',
+    microphone_request: () => ({ ok: true, status: 'prompt', pending: true }),
+  }
+  const object = {
+    call(method, ...args) {
+      calls.push([method, ...args])
+      const fn = impl[method] ?? defaults[method]
+      return fn ? fn(...args) : undefined
+    },
+    connect(signal, callable) {
+      ;(signals[signal] ??= []).push(callable)
+    },
+    disconnect(signal, callable) {
+      signals[signal] = (signals[signal] ?? []).filter((entry) => entry !== callable)
+    },
+  }
+  state().singletons.VueGodotDesktop = object
+  bridge.resetNativeDesktopCache()
+  return {
+    calls,
+    keychain,
+    called: (method) => calls.filter(([name]) => name === method),
+    emit(signal, ...args) {
+      for (const callable of [...(signals[signal] ?? [])]) callable.call(...args)
+    },
+    listeners: (signal) => (signals[signal] ?? []).length,
+  }
+}

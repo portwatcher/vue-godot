@@ -1,0 +1,212 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { godot, installManualScheduler, installNative, resetAll, state } from './helpers.mjs'
+
+const desktop = await import('../dist/index.js')
+
+function setup() {
+  const tree = resetAll()
+  const clock = installManualScheduler()
+  const native = installNative()
+  state().project['display/window/per_pixel_transparency/allowed'] = true
+  state().project['display/window/subwindows/embed_subwindows'] = false
+  desktop.resetMainDesktopWindow()
+  return { tree, clock, native }
+}
+
+test('openDesktopWindow applies flags and a point frame in pixels', () => {
+  const { tree, native } = setup()
+  const win = desktop.openDesktopWindow({
+    title: 'Pet',
+    size: { width: 300, height: 450 },
+    position: 'bottom-right',
+    margin: 16,
+    transparent: true,
+    borderless: true,
+    alwaysOnTop: true,
+    focus: 'never',
+    allSpaces: true,
+  })
+  const node = win.node
+  assert.equal(tree.root.children[0], node)
+  assert.equal(node.title, 'Pet')
+  assert.deepEqual([node.size.x, node.size.y], [600, 900])
+  assert.deepEqual([node.position.x, node.position.y], [(1728 - 316) * 2, 76 + (1079 - 466) * 2])
+  assert.equal(node.transparent && node.transparent_bg && node.borderless && node.always_on_top && node.unfocusable, true)
+  assert.equal(node.content_scale_factor, 2)
+  assert.equal(node.visible, true)
+  assert.deepEqual(native.called('set_window_all_spaces').at(-1), ['set_window_all_spaces', 1001, true])
+  assert.deepEqual(win.getFrame(), { screen: 0, x: 1412, y: 613, width: 300, height: 450 })
+  win.setFrame({ x: 10, y: 20 })
+  assert.deepEqual([node.position.x, node.position.y], [20, 76 + 40])
+  win.dispose()
+  assert.deepEqual(native.called('set_window_all_spaces').at(-1), ['set_window_all_spaces', 1001, false])
+})
+
+test('the main window hides for real through the add-on and reports visibility', () => {
+  const { tree, native } = setup()
+  const main = desktop.getMainDesktopWindow({ pauseWhenHidden: true, pauseTargets: [tree.root] })
+  assert.equal(main, desktop.getMainDesktopWindow(), 'one controller per main window')
+  const seen = []
+  main.onVisibilityChange((visible) => seen.push(visible))
+  main.hide()
+  assert.equal(main.visible, false)
+  assert.deepEqual(native.called('order_out_window').at(-1), ['order_out_window', 1000])
+  assert.equal(tree.root.process_mode, 4)
+  main.show()
+  assert.equal(main.visible, true)
+  assert.deepEqual(native.called('order_front_window').at(-1), ['order_front_window', 1000, false])
+  assert.equal(tree.root.process_mode, 0)
+  assert.deepEqual(seen, [false, true])
+})
+
+test('without real hide the main window is minimized', () => {
+  setup()
+  installNative({}, [])
+  desktop.resetMainDesktopWindow()
+  const main = desktop.getMainDesktopWindow()
+  main.hide()
+  assert.equal(state().display.modes[0], 1)
+  main.show()
+  assert.equal(state().display.modes[0], 0)
+})
+
+test('remembered frames are saved on move and restored next time', () => {
+  const { clock } = setup()
+  const store = desktop.createMemoryWindowStateStore()
+  const first = desktop.openDesktopWindow({ size: { width: 200, height: 100 }, position: 'center', remember: 'pet', rememberStore: store })
+  first.setFrame({ x: 100, y: 200 })
+  clock.tick(1000)
+  assert.equal(store.load('pet').x, 100)
+  assert.equal(store.load('pet').screenKey, '0:1728x1117')
+  first.dispose()
+  const second = desktop.openDesktopWindow({ size: { width: 200, height: 100 }, position: 'center', remember: 'pet', rememberStore: store })
+  assert.deepEqual(second.getFrame(), { screen: 0, x: 100, y: 200, width: 200, height: 100 })
+  assert.deepEqual(desktop.parseWindowState('{"a":{"screen":0,"x":1,"y":2,"width":3,"height":4,"screenKey":"k"},"b":{"x":"bad"}}'), {
+    a: { screen: 0, x: 1, y: 2, width: 3, height: 4, screenKey: 'k' },
+  })
+  assert.deepEqual(desktop.parseWindowState('not json'), {})
+})
+
+test('on-demand keyboard: key only while a text field is active, focus handed back', () => {
+  const { clock, native } = setup()
+  const frames = clock
+  const win = desktop.openDesktopWindow({ size: { width: 300, height: 200 }, focus: 'on-demand' })
+  const node = win.node
+  assert.equal(node.unfocusable, true)
+  const field = new godot.LineEdit()
+  field.window = node
+  const changes = []
+  win.keyboard.onChange((active, detail) => changes.push([active, detail.restoredApp ?? null]))
+  // A click on a button does not take the keyboard.
+  node.focus(new godot.BaseButton())
+  assert.equal(win.keyboard.active, false)
+  // The user clicks the text field.
+  node.focus(field)
+  assert.equal(win.keyboard.active, true)
+  assert.equal(node.unfocusable, false)
+  assert.deepEqual(native.called('begin_keyboard_input').at(-1), ['begin_keyboard_input', 1001])
+  // Return submits: the field releases the focus on the next frame, the window gives the keyboard back.
+  field.text_submitted.emit('hello')
+  frames.flushFrames()
+  assert.equal(win.keyboard.active, false)
+  assert.equal(node.unfocusable, true)
+  assert.deepEqual(native.called('end_keyboard_input').at(-1), ['end_keyboard_input', 1001, true])
+  // Escape dismisses as well.
+  node.focus(field)
+  node.window_input.emit(new godot.InputEventKey(4194305, true))
+  frames.flushFrames()
+  assert.equal(win.keyboard.active, false)
+  // Clicking into another app: no focus restore.
+  node.focus(field)
+  native.emit('app_activation_changed', false)
+  assert.equal(win.keyboard.active, false)
+  assert.deepEqual(native.called('end_keyboard_input').at(-1), ['end_keyboard_input', 1001, false])
+  assert.deepEqual(changes, [
+    [true, null],
+    [false, 'com.example.editor'],
+    [true, null],
+    [false, 'com.example.editor'],
+    [true, null],
+    [false, null],
+  ])
+  // A click elsewhere in the window dismisses the field.
+  node.focus(field)
+  node.hovered = null
+  node.window_input.emit(new godot.InputEventMouseButton(1, true, 5, 5))
+  frames.flushFrames()
+  assert.equal(win.keyboard.active, false)
+  // Mode never: text fields do not make the window key.
+  win.setFlags({ focus: 'never' })
+  node.focus(field)
+  assert.equal(win.keyboard.active, false)
+})
+
+test('drag starts past the threshold on non-interactive areas; a still press is a click', () => {
+  const { tree } = setup()
+  const win = desktop.openDesktopWindow({ size: { width: 300, height: 200 } })
+  const node = win.node
+  const clicks = []
+  const stop = desktop.enableWindowDrag(win, { thresholdPt: 3, onClick: (position) => clicks.push(position) })
+  state().display.mouse = { x: 100, y: 100 }
+  node.window_input.emit(new godot.InputEventMouseButton(1, true, 10, 10))
+  state().display.mouse = { x: 104, y: 100 }
+  node.window_input.emit(new godot.InputEventMouseMotion())
+  assert.deepEqual(state().display.drags, [], 'below 3 pt × 2 px')
+  state().display.mouse = { x: 110, y: 100 }
+  node.window_input.emit(new godot.InputEventMouseMotion())
+  assert.deepEqual(state().display.drags, [1])
+  node.window_input.emit(new godot.InputEventMouseButton(1, false, 10, 10))
+  assert.deepEqual(clicks, [])
+  node.window_input.emit(new godot.InputEventMouseButton(1, true, 12, 13))
+  node.window_input.emit(new godot.InputEventMouseButton(1, false, 12, 13))
+  assert.deepEqual(clicks, [{ x: 12, y: 13 }])
+  // Presses on interactive controls belong to them.
+  node.hovered = new godot.BaseButton()
+  node.window_input.emit(new godot.InputEventMouseButton(1, true, 10, 10))
+  state().display.mouse = { x: 200, y: 200 }
+  node.window_input.emit(new godot.InputEventMouseMotion())
+  assert.equal(state().display.drags.length, 1)
+  // Without system drag support the window follows the mouse.
+  node.hovered = null
+  state().display.features.delete(27)
+  node.position = new godot.Vector2i(50, 60)
+  state().display.mouse = { x: 0, y: 0 }
+  node.window_input.emit(new godot.InputEventMouseButton(1, true, 1, 1))
+  state().display.mouse = { x: 30, y: 40 }
+  node.window_input.emit(new godot.InputEventMouseMotion())
+  assert.deepEqual([node.position.x, node.position.y], [80, 100])
+  stop()
+  assert.equal(node.window_input.count, 0)
+  void tree
+})
+
+test('settings rules: transparency, separate windows, Windows renderer', () => {
+  const issues = desktop.desktopSettingIssues(
+    {
+      perPixelTransparencyAllowed: false,
+      embedSubwindows: true,
+      rootTransparent: false,
+      rootTransparentBackground: false,
+      windowsRenderingDriver: 'vulkan',
+      renderingMethod: 'mobile',
+    },
+    { transparent: true, extraWindows: true, rootTransparent: true },
+  )
+  assert.deepEqual(
+    issues.map((issue) => [issue.severity, issue.setting]),
+    [
+      ['error', 'display/window/per_pixel_transparency/allowed'],
+      ['error', 'display/window/subwindows/embed_subwindows'],
+      ['warning', 'display/window/size/transparent'],
+      ['warning', 'rendering/rendering_device/driver.windows'],
+    ],
+  )
+  assert.deepEqual(
+    desktop.desktopSettingIssues(
+      { perPixelTransparencyAllowed: true, embedSubwindows: false, rootTransparent: true, rootTransparentBackground: true, windowsRenderingDriver: 'd3d12', renderingMethod: 'mobile' },
+      { transparent: true, extraWindows: true, rootTransparent: true },
+    ),
+    [],
+  )
+})

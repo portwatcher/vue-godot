@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { installManualScheduler, installNative, resetAll, state } from './helpers.mjs'
+
+const desktop = await import('../dist/index.js')
+const device = await import('@vue-godot/device')
+
+test('without the add-on, native features report missing-plugin on macOS and unsupported elsewhere', () => {
+  resetAll()
+  assert.equal(desktop.nativeDesktop.isAvailable(), false)
+  assert.throws(() => desktop.setAccessoryMode(true), (error) => error.code === 'missing-plugin')
+  assert.equal(desktop.getDesktopFeatureStatus('all-spaces').state, 'missing-plugin')
+  state().features = new Set(['windows', 'pc'])
+  assert.throws(() => desktop.registerGlobalHotkey('Ctrl+Alt+Space', {}), (error) => error.code === 'unsupported-platform')
+  assert.equal(desktop.getDesktopFeatureStatus('secure-storage').state, 'unsupported-platform')
+  // Godot features keep working without the add-on.
+  assert.equal(desktop.getDesktopFeatureStatus('tray').state, 'supported')
+  assert.equal(desktop.activateApp().method, 'display-server')
+  assert.deepEqual(state().display.foreground, [0])
+})
+
+test('feature statuses follow the platform and project settings', () => {
+  resetAll()
+  installNative()
+  assert.equal(desktop.getDesktopFeatureStatus('all-spaces').state, 'supported')
+  assert.equal(desktop.getDesktopFeatureStatus('transparent-window').state, 'export-misconfiguration')
+  state().project['display/window/per_pixel_transparency/allowed'] = true
+  assert.equal(desktop.getDesktopFeatureStatus('transparent-window').state, 'supported')
+  assert.equal(desktop.getDesktopFeatureStatus('launch-at-login').state, 'export-misconfiguration')
+  state().features.add('template')
+  assert.equal(desktop.getDesktopFeatureStatus('launch-at-login').state, 'supported')
+  state().display.name = 'Wayland'
+  assert.equal(desktop.getDesktopFeatureStatus('always-on-top').state, 'unsupported-platform')
+  state().display.name = 'headless'
+  assert.equal(desktop.getDesktopFeatureStatus('tray').state, 'unsupported-platform')
+  const statuses = desktop.getDesktopFeatureStatuses()
+  assert.deepEqual(Object.keys(statuses), [...desktop.DESKTOP_FEATURES])
+})
+
+test('accessory mode, activation and focus hand-off go through the add-on', () => {
+  resetAll()
+  const native = installNative()
+  desktop.setAccessoryMode(true)
+  assert.equal(desktop.isAccessoryMode(), true)
+  desktop.setAccessoryMode(false)
+  assert.deepEqual(native.called('set_activation_policy').map((call) => call[1]), ['accessory', 'regular'])
+  assert.equal(desktop.activateApp().method, 'native')
+  assert.equal(desktop.yieldAppFocus(), true)
+  const seen = []
+  const stop = desktop.onAppActivationChange((active) => seen.push(active))
+  native.emit('app_activation_changed', false)
+  stop()
+  native.emit('app_activation_changed', true)
+  assert.deepEqual(seen, [false])
+})
+
+test('global hotkeys need Cmd or Ctrl and deliver press and release', () => {
+  resetAll()
+  const native = installNative()
+  const events = []
+  const hotkey = desktop.registerGlobalHotkey('Ctrl+Alt+Space', { onPress: () => events.push('down'), onRelease: () => events.push('up') })
+  assert.deepEqual(native.called('hotkey_register')[0], ['hotkey_register', 'Space', 6])
+  native.emit('global_hotkey', hotkey.id, true)
+  native.emit('global_hotkey', hotkey.id, false)
+  native.emit('global_hotkey', 999, true)
+  assert.deepEqual(events, ['down', 'up'])
+  hotkey.dispose()
+  hotkey.dispose()
+  assert.equal(native.called('hotkey_unregister').length, 1)
+  assert.throws(() => desktop.registerGlobalHotkey('Alt+Shift+K', {}), /needs Cmd or Ctrl/)
+  installNative({ hotkey_register: () => ({ ok: false, error: 'in-use', code: -9878 }) })
+  assert.throws(() => desktop.registerGlobalHotkey('Cmd+K', {}), /in-use \(-9878\)/)
+})
+
+test('installDesktop registers capabilities, Keychain storage and the microphone adapter', async () => {
+  resetAll()
+  const clock = installManualScheduler()
+  const native = installNative()
+  state().project['application/config/name'] = 'Demo App'
+  const previous = device.registerDeviceCapability({
+    capability: 'permissions',
+    pluginName: 'previous',
+    queryPermission: ({ name }) => (name === 'camera' ? 'granted' : 'unknown'),
+  })
+  const installation = desktop.installDesktop()
+  assert.equal(installation, desktop.installDesktop(), 'idempotent')
+  assert.equal(installation.nativeVersion, '0.0.1')
+  assert.equal(await device.isSupported('all-spaces'), true)
+  await device.setSecureItem('token', 's3cret')
+  assert.equal(native.keychain.get('Demo App/token'), 's3cret')
+  assert.equal(await device.getSecureItem('token'), 's3cret')
+  await device.removeSecureItem('token')
+  assert.equal(await device.getSecureItem('token'), null)
+  const permissions = device.deviceCapabilities.getAdapter('permissions')
+  assert.equal(await permissions.queryPermission({ name: 'microphone' }), 'prompt')
+  assert.equal(await permissions.queryPermission({ name: 'camera' }), 'granted')
+  const request = permissions.requestPermission({ name: 'microphone' })
+  native.emit('microphone_permission_result', 'granted')
+  assert.equal(await request, 'granted')
+  clock.tick(300)
+  assert.equal(native.called('finish_launch').length, 1)
+  installation.uninstall()
+  assert.equal(device.deviceCapabilities.getAdapter('permissions').pluginName, 'previous')
+  previous()
+})
+
+test('a microphone request without the usage string is an export misconfiguration', async () => {
+  resetAll()
+  installNative({ microphone_request: () => ({ ok: false, error: 'missing-usage-description' }) })
+  await assert.rejects(desktop.requestMicrophonePermission(), (error) => error.code === 'export-misconfiguration')
+})
+
+test('launch at login: macOS only in an exported app, Linux through XDG autostart', async () => {
+  resetAll()
+  const native = installNative({
+    login_item_status: () => ({ ok: true, status: 'not-registered' }),
+    login_item_set: (enabled) => ({ ok: true, status: enabled ? 'enabled' : 'not-registered' }),
+  })
+  assert.equal(desktop.getLaunchAtLoginStatus(), 'not-registered')
+  assert.equal(await desktop.setLaunchAtLogin(true), 'enabled')
+  assert.equal(await desktop.setLaunchAtLogin(false), 'not-registered')
+  assert.deepEqual(native.called('login_item_set').map((call) => call[1]), [true, false])
+  installNative({ login_item_set: () => ({ ok: false, error: 'not-exported' }) })
+  await assert.rejects(desktop.setLaunchAtLogin(true), (error) => error.code === 'export-misconfiguration')
+
+  resetAll()
+  state().features = new Set(['linux', 'pc', 'template'])
+  state().env = { HOME: '/home/u', __executable: '/opt/demo/Demo Desktop' }
+  state().project['application/config/name'] = 'Demo Desktop'
+  assert.equal(desktop.getLaunchAtLoginStatus(), 'not-registered')
+  assert.equal(await desktop.setLaunchAtLogin(true), 'enabled')
+  const file = state().files['/home/u/.config/autostart/Demo-Desktop.desktop']
+  assert.match(file, /Exec="\/opt\/demo\/Demo Desktop"/)
+  assert.equal(await desktop.setLaunchAtLogin(false), 'not-registered')
+  assert.equal(desktop.linuxAutostartEntry('x', '/a/"b"$c').includes('Exec="/a/\\"b\\"\\$c"'), true)
+  state().features = new Set(['windows', 'pc', 'template'])
+  await assert.rejects(desktop.setLaunchAtLogin(true), (error) => error.code === 'unsupported-platform')
+})

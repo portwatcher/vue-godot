@@ -195,24 +195,23 @@ export async function startLoopbackRedirectReceiver(options: LoopbackRedirectOpt
       const peer = server.take_connection()
       if (peer) pending.push({ peer, buffer: '', openedAt: Date.now() })
     }
-    for (let index = pending.length - 1; index >= 0; index--) {
-      const connection = pending[index]
+    // Arrival order: an early request is answered before a later one settles the receiver.
+    for (const connection of [...pending]) {
       connection.peer.poll()
       const status = Number(connection.peer.get_status())
-      if (status !== StreamPeerTCP.Status.STATUS_CONNECTED) {
-        pending.splice(index, 1)
-        continue
+      let done = status !== StreamPeerTCP.Status.STATUS_CONNECTED
+      if (!done) {
+        connection.buffer += readAvailable(connection.peer)
+        try {
+          done = handle(connection)
+        } catch (error) {
+          connection.peer.disconnect_from_host()
+          done = true
+          console.error('[vue-godot/desktop] loopback receiver:', error)
+        }
       }
-      connection.buffer += readAvailable(connection.peer)
-      let done = false
-      try {
-        done = handle(connection)
-      } catch (error) {
-        connection.peer.disconnect_from_host()
-        done = true
-        console.error('[vue-godot/desktop] loopback receiver:', error)
-      }
-      if (done) pending.splice(index, 1)
+      const position = pending.indexOf(connection)
+      if (done && position >= 0) pending.splice(position, 1)
       if (settled) return
     }
   }

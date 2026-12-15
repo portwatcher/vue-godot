@@ -1,0 +1,150 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { godot, installManualScheduler, installNative, resetAll, state } from './helpers.mjs'
+
+const vue = await import('@vue/runtime-core')
+const desktopVue = await import('../dist/vue/index.js')
+const desktop = await import('../dist/index.js')
+
+// A minimal renderer over the fake Godot nodes, shaped like runtime-tscn.
+function createTestApp(component) {
+  const renderer = vue.createRenderer({
+    createElement(tag) {
+      const classes = { Window: godot.Window, Node: godot.Node, Control: godot.Control, LineEdit: godot.LineEdit }
+      return new (classes[tag] ?? godot.Node)()
+    },
+    insert(child, parent, anchor) {
+      child.parent = parent
+      if (child instanceof godot.Control) child.window = parent instanceof godot.Window ? parent : parent.window ?? null
+      const index = anchor ? parent.children.indexOf(anchor) : -1
+      if (index >= 0) parent.children.splice(index, 0, child)
+      else parent.children.push(child)
+    },
+    remove(child) {
+      child.parent?.remove_child(child)
+    },
+    createText: () => new godot.Node(),
+    createComment: () => new godot.Node(),
+    setText() {},
+    setElementText() {},
+    parentNode: (node) => node.parent ?? null,
+    nextSibling(node) {
+      const siblings = node.parent?.children ?? []
+      return siblings[siblings.indexOf(node) + 1] ?? null
+    },
+    patchProp(el, key, _previous, next) {
+      el[key] = next
+    },
+  })
+  return renderer.createApp(component)
+}
+
+async function flush(clock) {
+  for (let i = 0; i < 4; i++) {
+    await vue.nextTick()
+    clock.flushFrames()
+  }
+}
+
+test('DesktopWindow creates a hidden Window, configures it, then shows it; v-model follows', async () => {
+  const tree = resetAll()
+  const clock = installManualScheduler()
+  installNative()
+  state().project['display/window/subwindows/embed_subwindows'] = false
+  desktop.resetMainDesktopWindow()
+  const visible = vue.ref(true)
+  let ready = null
+  const app = createTestApp({
+    render: () =>
+      vue.h(
+        desktopVue.DesktopWindow,
+        {
+          visible: visible.value,
+          'onUpdate:visible': (value) => {
+            visible.value = value
+          },
+          size: { width: 300, height: 200 },
+          position: 'top-left',
+          borderless: true,
+          focus: 'on-demand',
+          drag: true,
+          onReady: (win) => {
+            ready = win
+          },
+        },
+        () => [vue.withDirectives(vue.h('Control'), [[desktopVue.vHitArea, 4]])],
+      ),
+  })
+  app.mount(tree.root)
+  await flush(clock)
+  const node = tree.root.children[0]
+  assert.ok(node instanceof godot.Window)
+  assert.equal(ready.node, node)
+  assert.equal(node.visible, true)
+  assert.equal(node.borderless, true)
+  assert.equal(node.unfocusable, true)
+  assert.deepEqual([node.size.x, node.size.y], [600, 400])
+  assert.ok(node.mouse_passthrough_polygon.length >= 4, 'v-hit-area shape applied')
+  visible.value = false
+  await flush(clock)
+  assert.equal(node.visible, false)
+  node.show()
+  await flush(clock)
+  assert.equal(visible.value, true, 'a show from elsewhere updates v-model')
+  app.unmount()
+  assert.equal(node.window_input.count, 0, 'drag listener removed')
+})
+
+test('TrayIcon builds its menu from child components in template order', async () => {
+  const tree = resetAll()
+  const clock = installManualScheduler()
+  installNative()
+  const showAbout = vue.ref(false)
+  const talk = vue.ref(true)
+  const selected = []
+  const app = createTestApp({
+    render: () =>
+      vue.h(desktopVue.TrayIcon, { icon: 'res://icon.svg', tooltip: 'Demo' }, () => [
+        vue.h(desktopVue.TrayMenuItem, { label: 'Show', onSelect: () => selected.push('show') }),
+        vue.h(desktopVue.TrayMenuCheckbox, {
+          label: 'Talk',
+          checked: talk.value,
+          'onUpdate:checked': (value) => {
+            talk.value = value
+          },
+        }),
+        showAbout.value ? vue.h(desktopVue.TrayMenuItem, { label: 'About' }) : null,
+        vue.h(desktopVue.TrayMenuSeparator),
+        vue.h(desktopVue.TraySubmenu, { label: 'More' }, () => [vue.h(desktopVue.TrayMenuItem, { label: 'Help' })]),
+      ]),
+  })
+  app.mount(tree.root)
+  await flush(clock)
+  const indicator = Object.values(state().display.indicators)[0]
+  const menu = () => godot.NativeMenu.menu(indicator.menu)
+  assert.deepEqual(menu().items.map((item) => item.label ?? '-'), ['Show', 'Talk', '-', 'More'])
+  assert.equal(godot.NativeMenu.menu(menu().items[3].submenu).items[0].label, 'Help')
+  showAbout.value = true
+  await flush(clock)
+  assert.deepEqual(menu().items.map((item) => item.label ?? '-'), ['Show', 'Talk', 'About', '-', 'More'])
+  menu().items[1].callback.call(menu().items[1].tag)
+  await flush(clock)
+  assert.equal(talk.value, false)
+  assert.equal(menu().items[1].checked, false)
+  menu().items[0].callback.call(menu().items[0].tag)
+  assert.deepEqual(selected, ['show'])
+  app.unmount()
+  assert.equal(Object.keys(state().display.indicators).length, 0)
+})
+
+test('desktopPlugin registers components and the directive; tags list is lower case', () => {
+  const components = []
+  const directives = []
+  desktopVue.desktopPlugin.install({ component: (name) => components.push(name), directive: (name) => directives.push(name) })
+  assert.deepEqual(components, ['DesktopWindow', 'TrayIcon', 'TrayMenuItem', 'TrayMenuCheckbox', 'TrayMenuSeparator', 'TraySubmenu'])
+  assert.deepEqual(directives, ['hit-area'])
+  assert.deepEqual(
+    [...desktopVue.DESKTOP_COMPONENT_TAGS],
+    components.map((name) => name.toLowerCase()),
+  )
+})
