@@ -131,6 +131,16 @@ Vue Godot chooses compatibility backends with these rules:
 | `MediaStream` subset                    | `browser` + `device` adapter | `partial`         | Adapter-provided audio/video tracks       | Depends on adapter                            | Same as getUserMedia                                      | Unit, html-demo smoke | Supports stream id/active/track lists and track stop; no browser codec, recorder, or constraint negotiation API yet.                                                     |
 | `Notification`                          | `browser` + `device` adapter | `requires-plugin` | `@vue-godot/device` `NotificationAdapter` | Android, iOS, desktop where an adapter exists | Android `POST_NOTIFICATIONS`; platform notification setup | Unit, html-demo smoke | Installed by `installBrowserAPIs()` only after an adapter is registered; native plugins still own delivery, prompts, and platform channels.                              |
 
+## Desktop Layer
+
+`@vue-godot/desktop` (windows, click passthrough, tray, loopback sign-in) and
+the optional native add-on `vuegodot_desktop`. Status per platform is in the
+[desktop guide](platforms/desktop.md#capabilities-per-platform): macOS
+`supported` (real-window proof on macOS 26, Godot 4.8), Windows and Linux
+`partial` (Godot-backed features only; the rest returns `unsupported-platform`).
+Loopback receiver and PKCE helpers are `supported` on every platform with
+networking.
+
 ## Device Capability Layer
 
 | API                                                                    | Owner    | Status            | Godot backend                                                                                                                                                                 | Platforms                                                                                                | Permissions/export                                                                                                         | Tests                                                       | Caveats                                                                                                                                                                                                                                                                       |

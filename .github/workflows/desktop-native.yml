@@ -1,0 +1,92 @@
+name: Desktop Native Add-on
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/desktop-native.yml'
+      - 'package*.json'
+      - 'packages/desktop/**'
+  push:
+    branches:
+      - develop
+      - main
+    paths:
+      - '.github/workflows/desktop-native.yml'
+      - 'package*.json'
+      - 'packages/desktop/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos-build-and-smoke:
+    runs-on: macos-15
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Unit tests
+        run: npm test --workspace=packages/desktop
+
+      - name: Build vuegodot_desktop (universal, debug + release)
+        run: npm run build:native --workspace=packages/desktop
+
+      - name: Check both slices
+        run: |
+          for framework in packages/desktop/addon/vuegodot_desktop/bin/*.framework; do
+            binary="$framework/$(basename "$framework" .framework)"
+            lipo -info "$binary"
+            lipo "$binary" -verify_arch arm64 x86_64
+          done
+
+      - name: Setup official Godot
+        uses: ./.github/actions/setup-godot
+        with:
+          version: 4.7.1-stable
+
+      - name: Stock-Godot headless smoke
+        env:
+          VGD_SMOKE_SKIP_KEYCHAIN: '1'
+        run: npm run smoke:native --workspace=packages/desktop
+
+  linux-stub-build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Build the stub add-on (typed unsupported on Linux)
+        run: npm run build:native --workspace=packages/desktop -- --target template_debug

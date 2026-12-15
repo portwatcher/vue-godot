@@ -1,0 +1,92 @@
+name: Desktop Native Add-on Release
+
+# Builds the vuegodot_desktop add-on archive. It publishes a GitHub release
+# only for a `desktop-native-v*` tag; a manual run uploads the archive as a
+# workflow artifact.
+
+on:
+  push:
+    tags:
+      - 'desktop-native-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Build vuegodot_desktop (universal, debug + release)
+        run: npm run build:native --workspace=packages/desktop
+
+      - name: Sign ad hoc and package
+        run: |
+          version="$(node -p "require('./packages/desktop/package.json').version")"
+          for framework in packages/desktop/addon/vuegodot_desktop/bin/*.framework; do
+            codesign --force --sign - "$framework"
+            codesign --verify --strict "$framework"
+          done
+          mkdir -p .artifacts/desktop-native
+          archive=".artifacts/desktop-native/vuegodot-desktop-v${version}.zip"
+          (cd packages/desktop && ditto -c -k --keepParent addon/vuegodot_desktop "../../$archive")
+          (cd .artifacts/desktop-native && shasum -a 256 "$(basename "$archive")" > SHA256SUMS)
+          node -e "
+            const fs = require('fs');
+            const lock = require('./packages/godot-js-runtime/native/deps.lock.json');
+            fs.writeFileSync('.artifacts/desktop-native/manifest.json', JSON.stringify({
+              name: 'vuegodot_desktop', version: '${version}', gitCommit: process.env.GITHUB_SHA,
+              godotMinimum: '4.4', godotCpp: lock.dependencies.godotCpp.commit,
+              platforms: ['macos.universal'],
+            }, null, 2));
+          "
+          cat .artifacts/desktop-native/SHA256SUMS
+
+      - name: Upload archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-desktop
+          path: .artifacts/desktop-native/
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/desktop-native-v')
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download archive
+        uses: actions/download-artifact@v8
+        with:
+          name: vuegodot-desktop
+          path: release
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME"
+          --repo "$GITHUB_REPOSITORY"
+          --title "vuegodot_desktop ${GITHUB_REF_NAME#desktop-native-v}"
+          --notes "Native desktop add-on for @vue-godot/desktop (macOS universal). Verify with SHA256SUMS."
+          release/*

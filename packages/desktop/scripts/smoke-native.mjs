@@ -66,6 +66,9 @@ export function runNativeSmoke() {
     if (!report.has_singleton) failures.push('singleton VueGodotDesktop missing')
     if (process.platform === 'darwin') {
       if (report.platform !== 'macos') failures.push(`platform ${report.platform}`)
+    }
+    // CI runners may have no unlocked login keychain: VGD_SMOKE_SKIP_KEYCHAIN=1 skips that part.
+    if (process.platform === 'darwin' && process.env.VGD_SMOKE_SKIP_KEYCHAIN !== '1') {
       if (!report.keychain_set?.ok) failures.push(`keychain_set ${JSON.stringify(report.keychain_set)}`)
       if (report.keychain_get?.value !== 'value-1 ✓') failures.push(`keychain_get ${JSON.stringify(report.keychain_get)}`)
       if (!report.keychain_delete?.deleted) failures.push('keychain_delete did not delete')
