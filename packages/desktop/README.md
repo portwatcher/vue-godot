@@ -24,6 +24,14 @@ repository, or take it from a `desktop-native-v*` release once one is
 published). Without it these features report `missing-plugin`; everything
 else works.
 
+The npm package carries **no** `.gdextension` file: in a stand-alone app
+`node_modules/` sits inside the Godot project, and a second descriptor there
+would make Godot load the native library twice ("Attempt to register extension
+class 'VueGodotDesktop', which appears to be already registered"). The add-on
+exists only in `addons/vuegodot_desktop/`. Keep `node_modules/.gdignore`
+(`vue-godot integrate` writes it, `vue-godot doctor` warns when it is missing)
+so that Godot does not scan JavaScript packages at all.
+
 Project settings (`integrate --desktop` writes the first two):
 
 | Setting | Value | Why |
@@ -103,6 +111,7 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | `registerGlobalHotkey(accelerator, { onPress, onRelease })` / `useGlobalHotkey()` | function, composable | System-wide hotkey with press and release (push-to-talk), no extra macOS permission; needs Cmd or Ctrl. |
 | `getMicrophonePermission()`, `requestMicrophonePermission()` | function | `AVCaptureDevice` status and request; also through `navigator.permissions` / `queryPermission({ name: 'microphone' })`. |
 | `createKeychainSecureStorageAdapter(service)` | function | The `SecureStorageAdapter` that `installDesktop()` registers. |
+| `getDeviceName()` / `getDeviceNameInfo()` | function | Human-readable name of this computer (for example to label a sign-in session): macOS computer name (add-on), Windows `COMPUTERNAME`, Linux `/etc/hostname` or `HOSTNAME`; otherwise `DeviceCapabilityError` (`missing-plugin` / `unsupported-platform`). `getDesktopFeatureStatus('device-name')` reports it. |
 | `nativeDesktop` | object | Typed access to the add-on (used by everything above). |
 | `DESKTOP_COMPONENT_TAGS` (`@vue-godot/desktop/tags`) | constant | Lower-case component tags for Vite configs, loadable in Node. |
 

@@ -99,6 +99,7 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
   const defaults = {
     get_version: () => '0.0.1',
     get_platform: () => 'macos',
+    get_computer_name: () => 'Jury’s MacBook Pro',
     get_supported_features: () => [...features],
     set_window_all_spaces: () => true,
     get_window_all_spaces: () => false,

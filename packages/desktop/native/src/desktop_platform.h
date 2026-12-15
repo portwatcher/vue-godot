@@ -26,6 +26,8 @@ void scene_init(godot::Object *singleton);
 void shutdown();
 
 godot::String platform_name();
+// User-visible computer name (macOS: System Settings › General › About › Name); empty when unknown.
+godot::String computer_name();
 godot::PackedStringArray supported_features();
 
 // Windows are addressed by DisplayServer.window_get_native_handle(WINDOW_HANDLE, id).

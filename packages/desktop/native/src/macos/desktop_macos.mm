@@ -6,6 +6,7 @@
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
 #import <Security/Security.h>
+#import <SystemConfiguration/SystemConfiguration.h>
 #import <ServiceManagement/ServiceManagement.h>
 
 #include <objc/message.h>
@@ -326,6 +327,14 @@ void shutdown() {
 }
 
 String platform_name() { return "macos"; }
+
+String computer_name() {
+	CFStringRef name = SCDynamicStoreCopyComputerName(nullptr, nullptr);
+	if (name == nullptr) {
+		return String();
+	}
+	return to_godot((__bridge_transfer NSString *)name);
+}
 
 PackedStringArray supported_features() {
 	PackedStringArray features;

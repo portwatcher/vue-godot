@@ -109,6 +109,8 @@ export type { GlobalHotkey, GlobalHotkeyHandlers } from './platform/hotkey.js'
 export { parseAccelerator } from './platform/accelerator.js'
 export { DESKTOP_PLUGIN_NAME, createKeychainSecureStorageAdapter } from './platform/secure-storage.js'
 export { createMicrophonePermissionAdapter, getMicrophonePermission, requestMicrophonePermission } from './platform/permissions.js'
+export { cleanDeviceName, getDeviceName, getDeviceNameInfo } from './platform/device-name.js'
+export type { DeviceName, DeviceNameSource } from './platform/device-name.js'
 export { currentDesktopPlatform, isExportedApp } from './platform/os.js'
 export type { DesktopPlatform } from './platform/os.js'
 

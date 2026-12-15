@@ -16,6 +16,7 @@ protected:
 public:
 	String get_version() const;
 	String get_platform() const;
+	String get_computer_name() const;
 	PackedStringArray get_supported_features() const;
 
 	bool set_window_all_spaces(int64_t handle, bool enabled);

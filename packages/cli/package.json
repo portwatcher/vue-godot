@@ -1,7 +1,7 @@
 {
   "name": "@vue-godot/cli",
   "version": "0.0.3",
-  "description": "CLI tool for vue-godot projects — generates types, scaffolds projects, and more",
+  "description": "CLI tool for vue-godot projects \u2014 generates types, scaffolds projects, and more",
   "type": "module",
   "repository": {
     "type": "git",
@@ -29,7 +29,8 @@
     "bin",
     "dist",
     "scripts",
-    "templates"
+    "templates",
+    "!**/*.uid"
   ],
   "publishConfig": {
     "access": "public"

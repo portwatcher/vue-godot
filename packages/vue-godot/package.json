@@ -22,7 +22,8 @@
   },
   "files": [
     "bin",
-    "dist"
+    "dist",
+    "!**/*.uid"
   ],
   "publishConfig": {
     "access": "public"

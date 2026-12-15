@@ -26,7 +26,8 @@
   },
   "files": [
     "dist",
-    "volar-plugin.cjs"
+    "volar-plugin.cjs",
+    "!**/*.uid"
   ],
   "publishConfig": {
     "access": "public"

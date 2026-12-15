@@ -19,6 +19,7 @@ void scene_init(Object *) {}
 void shutdown() {}
 
 String platform_name() { return "unsupported"; }
+String computer_name() { return String(); }
 PackedStringArray supported_features() { return PackedStringArray(); }
 
 bool set_window_all_spaces(int64_t, bool) { return false; }

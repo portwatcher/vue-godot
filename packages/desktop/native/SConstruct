@@ -23,6 +23,7 @@ if env["platform"] == "macos":
             "-framework", "AVFoundation",
             "-framework", "Carbon",
             "-framework", "Security",
+            "-framework", "SystemConfiguration",
             "-weak_framework", "ServiceManagement",
         ],
     )

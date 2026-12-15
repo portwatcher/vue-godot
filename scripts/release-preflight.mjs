@@ -343,6 +343,12 @@ function checkPackDryRun() {
         failures.push(`${config.name}: package tarball missing ${expectedFile}`)
       }
     }
+    // Godot *.uid files and loadable .gdextension descriptors never ship on npm.
+    for (const file of files) {
+      if (file.endsWith('.uid') || file.endsWith('.gdextension')) {
+        failures.push(`${config.name}: package tarball must not include ${file}`)
+      }
+    }
 
     console.log(
       `[release-preflight] ${config.name} dry-run tarball ${pack.filename} includes ${files.size} files`,

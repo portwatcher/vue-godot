@@ -221,6 +221,15 @@ crash report. The second import is clean. To avoid it, list the extensions in
 `.godot/extension_list.cfg` before the first import, one `res://…gdextension`
 path per line (`apps/desktop-companion-demo/scripts/prepare-addons.mjs` does).
 
+### "Extension Class … Appears To Be Already Registered"
+
+Godot found a second `.gdextension` for the same library, usually inside a
+`node_modules/` folder in the project. Keep the add-on only under `addons/`,
+keep `node_modules/.gdignore` (`vue-godot doctor` checks it), and remove the
+extra path from `.godot/extension_list.cfg`. Vue Godot packages on npm carry no
+`.gdextension` and no Godot `.uid` files (a repository test checks the
+tarballs).
+
 ### Desktop Components Render As Plain Nodes
 
 `<DesktopWindow>` or `<TrayIcon>` appearing as empty Godot `Node`s means the

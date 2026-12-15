@@ -30,7 +30,7 @@
   },
   "files": [
     "dist",
-    "addon/vuegodot_desktop/vuegodot_desktop.gdextension"
+    "!**/*.uid"
   ],
   "publishConfig": {
     "access": "public"

@@ -70,7 +70,16 @@ on those systems by this project yet.
 | Secure storage | Add-on Keychain (proved) | — | — | — |
 | Microphone permission status/request | Add-on `AVCaptureDevice` | `unknown` | `unknown` | `unknown` |
 | App Nap opt-out while windows are visible | Add-on (proved: exported app 1 fps → 25–30 fps in the background) | n/a | n/a | n/a |
+| Device name (`getDeviceName()`) | Add-on: computer name (proved) | Package: `COMPUTERNAME` | Package: `/etc/hostname`, `HOSTNAME` | Package: `/etc/hostname`, `HOSTNAME` |
 | Loopback sign-in receiver, `crypto` | Package (all platforms) | Package | Package | Package |
+
+### Installing The Add-On
+
+Copy `addons/vuegodot_desktop/` into the project (from the repository build
+or a `desktop-native-v*` release). The `@vue-godot/desktop` npm package holds
+no `.gdextension`, so a `node_modules/` folder inside the Godot project never
+makes Godot load the library a second time; keep `node_modules/.gdignore`
+anyway (written by `vue-godot integrate`, checked by `vue-godot doctor`).
 
 ### Project Settings
 

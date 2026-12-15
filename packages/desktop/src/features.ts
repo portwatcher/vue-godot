@@ -3,6 +3,7 @@ import { DisplayServer } from 'godot'
 import type { DeviceCapabilityStatus } from '@vue-godot/device'
 import { nativeDesktop } from './native/bridge.js'
 import { nativeFeatureError } from './platform/errors.js'
+import { getDeviceNameInfo } from './platform/device-name.js'
 import { currentDesktopPlatform, isExportedApp } from './platform/os.js'
 import { DESKTOP_PLUGIN_NAME } from './platform/secure-storage.js'
 import { isTraySupported } from './tray/tray.js'
@@ -27,6 +28,7 @@ export const DESKTOP_FEATURES = [
   'global-hotkey',
   'secure-storage',
   'microphone-permission',
+  'device-name',
 ] as const
 
 export type DesktopFeature = (typeof DESKTOP_FEATURES)[number]
@@ -34,7 +36,7 @@ export type DesktopFeature = (typeof DESKTOP_FEATURES)[number]
 const PASSTHROUGH_SERVERS = new Set(['macOS', 'Windows', 'X11', 'Wayland'])
 
 /** Features that need no window: they work in a headless run too. */
-const PROCESS_FEATURES = new Set<DesktopFeature>(['secure-storage', 'microphone-permission', 'launch-at-login'])
+const PROCESS_FEATURES = new Set<DesktopFeature>(['secure-storage', 'microphone-permission', 'launch-at-login', 'device-name'])
 
 function supported(capability: DesktopFeature, pluginName?: string): DeviceCapabilityStatus {
   return pluginName ? { capability, state: 'supported', pluginName } : { capability, state: 'supported' }
@@ -90,6 +92,14 @@ export function getDesktopFeatureStatus(feature: DesktopFeature): DeviceCapabili
         }
       }
       return fromNative(feature)
+    case 'device-name':
+      try {
+        getDeviceNameInfo()
+        return platform === 'macos' ? supported(feature, DESKTOP_PLUGIN_NAME) : supported(feature)
+      } catch (error) {
+        const code = (error as { code?: DeviceCapabilityStatus['state'] }).code ?? 'unsupported-platform'
+        return { capability: feature, state: code, message: error instanceof Error ? error.message : String(error) }
+      }
     default:
       return fromNative(feature)
   }

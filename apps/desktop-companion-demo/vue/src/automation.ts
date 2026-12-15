@@ -6,6 +6,7 @@
 import {
   createPkceChallenge,
   getDesktopFeatureStatuses,
+  getDeviceNameInfo,
   getLaunchAtLoginStatus,
   installDesktop,
   isTraySupported,
@@ -84,6 +85,8 @@ async function runSmoke(): Promise<void> {
   if (OS.has_feature('macos')) {
     expect('native-loaded', nativeDesktop.isAvailable(), checks['native'])
     expect('keychain', await actions.keychainRoundTrip(), demo.keychain)
+    const deviceName = getDeviceNameInfo()
+    expect('device-name', deviceName.name.length > 0 && deviceName.source === 'computer-name', { length: deviceName.name.length, source: deviceName.source })
   }
   const statuses = getDesktopFeatureStatuses()
   checks['statuses'] = Object.fromEntries(Object.entries(statuses).map(([name, status]) => [name, status.state]))

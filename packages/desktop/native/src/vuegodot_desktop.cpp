@@ -11,6 +11,7 @@ namespace godot {
 void VueGodotDesktop::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_version"), &VueGodotDesktop::get_version);
 	ClassDB::bind_method(D_METHOD("get_platform"), &VueGodotDesktop::get_platform);
+	ClassDB::bind_method(D_METHOD("get_computer_name"), &VueGodotDesktop::get_computer_name);
 	ClassDB::bind_method(D_METHOD("get_supported_features"), &VueGodotDesktop::get_supported_features);
 
 	ClassDB::bind_method(D_METHOD("set_window_all_spaces", "handle", "enabled"), &VueGodotDesktop::set_window_all_spaces);
@@ -53,6 +54,7 @@ void VueGodotDesktop::_bind_methods() {
 
 String VueGodotDesktop::get_version() const { return VUEGODOT_DESKTOP_VERSION; }
 String VueGodotDesktop::get_platform() const { return vgd::platform_name(); }
+String VueGodotDesktop::get_computer_name() const { return vgd::computer_name(); }
 PackedStringArray VueGodotDesktop::get_supported_features() const { return vgd::supported_features(); }
 
 bool VueGodotDesktop::set_window_all_spaces(int64_t handle, bool enabled) { return vgd::set_window_all_spaces(handle, enabled); }

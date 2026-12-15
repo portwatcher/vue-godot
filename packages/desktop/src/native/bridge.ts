@@ -115,6 +115,11 @@ export const nativeDesktop = {
     const value = invoke('get_platform')
     return value === undefined ? 'missing-plugin' : String(value)
   },
+  /** User-visible computer name; '' when unknown or without the add-on. */
+  computerName(): string {
+    const value = invoke('get_computer_name')
+    return value === undefined || value === null ? '' : String(value)
+  },
   features(): ReadonlySet<NativeDesktopFeature> {
     if (featureCache) return featureCache
     const names = packedStringArrayToStrings(invoke('get_supported_features'))
