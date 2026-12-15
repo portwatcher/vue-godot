@@ -5,6 +5,9 @@
 // The harness moves the mouse, types into the demo's text field (only while
 // the demo is in front, IME test with Pinyin when enabled), switches the input
 // source for that test and restores cursor, input source and front app.
+// Before each synthetic event it reads the lock flag and the window list; when
+// the companion is off screen or another app's window covers it, the harness
+// sends nothing more and exits with status 4 (proof.json says what blocked).
 // Run 1: full checks. Run 2: launch_in_background=true (override.cfg), launch checks only.
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -39,6 +42,14 @@ function runHarness(label, executable, args, env = {}) {
   return { label, status: result.status, outDir }
 }
 
+const STOPPED_BY_GUARD = 4
+
+function describeRun(run) {
+  if (run.status === 0) return 'passed'
+  if (run.status === STOPPED_BY_GUARD) return 'stopped before sending input (screen locked or companion covered)'
+  return `failed (${run.status})`
+}
+
 if (process.platform !== 'darwin') throw new Error('The real-window proof runs on macOS')
 compileHarness()
 const appBundle = option('--app')
@@ -51,18 +62,21 @@ if (appBundle) {
 } else {
   const { executable } = requireGodotExecutable()
   runs.push(runHarness('editor-run', executable, ['--path', projectDir], { VGD_PROOF_SKIP: skip }))
-  const override = path.join(projectDir, 'override.cfg')
-  fs.writeFileSync(override, '[vue_godot_desktop]\n\nmacos/launch_in_background=true\nmacos/activation_policy="accessory"\n')
-  try {
-    runs.push(
-      runHarness('launch-in-background', executable, ['--path', projectDir], {
-        VGD_PROOF_BACKGROUND: '1',
-        VGD_PROOF_SKIP: 'clicks,keyboard,tray,sign-in,hide,hotkey,measure',
-      }),
-    )
-  } finally {
-    fs.rmSync(override, { force: true })
+  // A run the guard stopped says nothing about the next one: do not start it.
+  if (runs[0].status !== STOPPED_BY_GUARD) {
+    const override = path.join(projectDir, 'override.cfg')
+    fs.writeFileSync(override, '[vue_godot_desktop]\n\nmacos/launch_in_background=true\nmacos/activation_policy="accessory"\n')
+    try {
+      runs.push(
+        runHarness('launch-in-background', executable, ['--path', projectDir], {
+          VGD_PROOF_BACKGROUND: '1',
+          VGD_PROOF_SKIP: 'clicks,keyboard,tray,sign-in,hide,hotkey,measure',
+        }),
+      )
+    } finally {
+      fs.rmSync(override, { force: true })
+    }
   }
 }
-for (const run of runs) console.log(`[proof] ${run.label}: ${run.status === 0 ? 'passed' : `failed (${run.status})`} → ${run.outDir}/proof.json`)
+for (const run of runs) console.log(`[proof] ${run.label}: ${describeRun(run)} → ${run.outDir}/proof.json`)
 if (runs.some((run) => run.status !== 0)) process.exit(1)

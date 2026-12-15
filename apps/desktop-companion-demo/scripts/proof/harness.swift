@@ -10,7 +10,10 @@
 //
 // It moves the mouse and types: it refuses to run while the screen is locked,
 // types only while the demo is the frontmost app, and restores the cursor, the
-// frontmost app and the input source at the end.
+// frontmost app and the input source at the end. Before every synthetic event
+// it reads the lock flag and the window list again and stops (exit 4, nothing
+// more sent) when the companion is not on screen or another app's window, such
+// as a system overlay, is in front of it or under the event's point.
 //
 // Usage: harness <outdir> <executable> [godot args...]
 import AppKit
@@ -172,6 +175,88 @@ func petWindowInfo() -> [String: Any]? {
     return abs(b.width - rect.width) < 2 && abs(b.height - rect.height) < 2 && (w[kCGWindowLayer as String] as? Int ?? 0) > 0
   }
 }
+// ---- Input guard ----
+// Mission Control's full-screen Dock layer, Notification Center or a Control
+// Center panel in front of the companion would take the event. The guard reads
+// the state before each event; when something blocks, the proof records what
+// it saw (the window list, never a screenshot), releases a button it holds,
+// restores the input source and the frontmost app, and stops.
+var catcher: NSWindow? = nil
+let harnessPid = ProcessInfo.processInfo.processIdentifier
+var mouseButtonDown = false
+var lastMousePoint = CGPoint.zero
+func onScreenWindows() -> [[String: Any]] {
+  // Front to back.
+  CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+}
+func describe(_ w: [String: Any]) -> [String: Any] {
+  let b = bounds(w)
+  return [
+    "owner": w[kCGWindowOwnerName as String] ?? "?",
+    "pid": w[kCGWindowOwnerPID as String] ?? -1,
+    "name": w[kCGWindowName as String] ?? "",
+    "layer": w[kCGWindowLayer as String] ?? -1,
+    "bounds": [b.minX, b.minY, b.width, b.height],
+  ]
+}
+func visible(_ w: [String: Any]) -> Bool { (w[kCGWindowAlpha as String] as? Double ?? 1) > 0 }
+func inputBlocker(_ point: CGPoint?, requireCompanion: Bool) -> String? {
+  let session = CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:]
+  if session["CGSSessionScreenIsLocked"] as? Bool == true { return "the screen is locked" }
+  if session[kCGSessionOnConsoleKey as String] as? Bool == false { return "the session is not on the console" }
+  if !requireCompanion { return nil }
+  guard let pet = petWindowInfo(), pet[kCGWindowIsOnscreen as String] as? Bool == true else {
+    return "the companion window is not on screen"
+  }
+  let petNumber = pet[kCGWindowNumber as String] as? Int
+  let petBounds = bounds(pet)
+  for w in onScreenWindows() {
+    if (w[kCGWindowNumber as String] as? Int) == petNumber { break }
+    let owner = w[kCGWindowOwnerPID as String] as? pid_t ?? 0
+    if owner == pid || owner == harnessPid || !visible(w) { continue }
+    if bounds(w).intersects(petBounds) {
+      return "a window of \(w[kCGWindowOwnerName as String] ?? "?") (layer \(w[kCGWindowLayer as String] ?? -1)) is in front of the companion"
+    }
+  }
+  if let point = point {
+    let hit = onScreenWindows().first { w in
+      (w[kCGWindowOwnerPID as String] as? pid_t) != harnessPid && visible(w) && bounds(w).contains(point)
+    }
+    if (hit?[kCGWindowOwnerPID as String] as? pid_t) != pid {
+      return "the window under (\(Int(point.x)), \(Int(point.y))) belongs to \(hit?[kCGWindowOwnerName as String] ?? "no app"), not the demo"
+    }
+  }
+  return nil
+}
+func guardInput(_ what: String, at point: CGPoint? = nil, requireCompanion: Bool = true) {
+  guard let reason = inputBlocker(point, requireCompanion: requireCompanion) else { return }
+  var released = false
+  if mouseButtonDown {
+    // Never leave the button held: release it where it was pressed last.
+    CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: lastMousePoint, mouseButton: .left)?.post(tap: .cghidEventTap)
+    mouseButtonDown = false
+    released = true
+  }
+  record("guard.input_blocked", false, [
+    "before": what,
+    "reason": reason,
+    "released_button": released,
+    "front": frontName(),
+    "cursor_left_at": [lastMousePoint.x, lastMousePoint.y],
+    "windows_front_to_back": onScreenWindows().prefix(20).map(describe),
+  ])
+  catcher?.orderOut(nil)
+  // No cursor move here: that would be one more event over whatever blocks.
+  TISSelectInputSource(savedInputSource)
+  savedFront?.activate(options: [])
+  let data = try? JSONSerialization.data(withJSONObject: ["results": results, "frontBefore": savedFront?.localizedName ?? "?", "stopped": reason], options: [.prettyPrinted, .sortedKeys])
+  FileManager.default.createFile(atPath: outDir + "/proof.json", contents: data)
+  print("STOPPED before \(what): \(reason)")
+  if process.isRunning { process.terminate(); pump(0.5) }
+  ProcessInfo.processInfo.endActivity(harnessActivity)
+  exit(4)
+}
+
 // ---- Accessory mode: needed to show over a full-screen app on the current Space ----
 let regularOnScreen = { () -> Bool in
   guard let pet = petWindowInfo() else { return false }
@@ -221,9 +306,14 @@ final class CatcherView: NSView {
   override func draw(_ dirtyRect: NSRect) { NSColor(red: 1, green: 0, blue: 1, alpha: 1).setFill(); dirtyRect.fill() }
 }
 func post(_ type: CGEventType, _ point: CGPoint, flags: CGEventFlags = []) {
+  // A release always goes out: it ends a press this harness started.
+  if type != .leftMouseUp { guardInput("mouse event \(type.rawValue)", at: point) }
   let event = CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
   event?.flags = flags
   event?.post(tap: .cghidEventTap)
+  lastMousePoint = point
+  if type == .leftMouseDown { mouseButtonDown = true }
+  if type == .leftMouseUp { mouseButtonDown = false }
 }
 func click(_ point: CGPoint) {
   post(.mouseMoved, point); pump(0.3)
@@ -239,7 +329,6 @@ func pointInPolygon(_ p: CGPoint, _ poly: [[Double]]) -> Bool {
   }
   return inside
 }
-var catcher: NSWindow? = nil
 if !skip.contains("clicks"), let rect = petRect(), let polygon = value("pet.polygon") as? [[Double]], let scale = value("pet.contentScale") as? Double {
   // Inside: the chest, found by scanning the outline. Outside: the top-left corner.
   var inside: CGPoint? = nil
@@ -314,6 +403,7 @@ if !skip.contains("clicks"), let rect = petRect(), let polygon = value("pet.poly
 
 // ---- Keyboard input with focus hand-back ----
 func key(_ code: CGKeyCode, flags: CGEventFlags = []) {
+  guardInput("key \(code)")
   for down in [true, false] {
     let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
     event?.flags = flags
@@ -410,6 +500,8 @@ func findMenuItem(_ element: AXUIElement, _ title: String, _ depth: Int = 0) -> 
   return nil
 }
 func pressTray(_ title: String) -> Bool {
+  // Accessibility presses on the demo's own menu: the companion may be hidden here.
+  guardInput("tray item \(title)", requireCompanion: false)
   guard let extras = attribute(axApp, "AXExtrasMenuBar"),
         let item = (attribute(extras as! AXUIElement, kAXChildrenAttribute) as? [AXUIElement])?.first else { return false }
   AXUIElementPerformAction(item, kAXPressAction as CFString)
@@ -487,6 +579,7 @@ if !skip.contains("hotkey") {
   savedFront?.activate(options: []); pump(0.6)
   let presses = value("hotkeyPresses") as? Int ?? 0
   let flags: CGEventFlags = [.maskControl, .maskAlternate]
+  guardInput("global hotkey")
   CGEvent(keyboardEventSource: nil, virtualKey: 35, keyDown: true).map { $0.flags = flags; $0.post(tap: .cghidEventTap) }
   let down = waitFor(2) { value("hotkeyDown") as? Bool == true }
   CGEvent(keyboardEventSource: nil, virtualKey: 35, keyDown: false).map { $0.flags = flags; $0.post(tap: .cghidEventTap) }
