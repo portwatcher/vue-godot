@@ -211,9 +211,9 @@ test('integrate writes router and helper starter files', async () => {
     assert.match(viteConfig, /vueGodotHtmlCss\(\)/)
     assert.match(
       viteConfig,
-      /import \{ commonJsBundleBanner \} from '@vue-godot\/runtime-tscn\/bundle-format'/,
+      /import \{ commonJsBundleFormat \} from '@vue-godot\/runtime-tscn\/bundle-format'/,
     )
-    assert.match(viteConfig, /banner: commonJsBundleBanner/)
+    assert.match(viteConfig, /commonJsBundleFormat\(\),/)
     assert.match(mainTs, /import '\.\/app\.css'/)
     assert.match(mainTs, /app\.use\(router\)/)
     assert.match(appCss, /\.starter-card/)

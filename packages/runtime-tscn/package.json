@@ -1,6 +1,6 @@
 {
   "name": "@vue-godot/runtime-tscn",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Vue runtime renderer for Godot TSCN files",
   "type": "module",
   "repository": {
@@ -52,6 +52,7 @@
   "devDependencies": {
     "@types/node": "^22.13.10",
     "ts-node": "^10.9.2",
-    "typescript": "^5.8.2"
+    "typescript": "^5.8.2",
+    "vite7": "npm:vite@^7.3.8"
   }
 }

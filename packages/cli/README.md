@@ -241,8 +241,9 @@ Volar sees one unambiguous component definition.
 
 Check local project setup, package specs and installed versions, the manually
 installed GodotJS add-on, stock-Godot declarations,
-Vite/Volar configuration, export settings, migration risks, and plugin-backed
-API hints.
+Vite/Volar configuration (including the `commonJsBundleFormat()` plugin, an
+error on Vite 7 and later), export settings, migration risks, and
+plugin-backed API hints.
 
 ```bash
 vue-godot doctor [dir] [options]

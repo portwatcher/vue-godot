@@ -20036,6 +20036,8 @@ declare module 'godot' {
     to_string(): string
     tr(message: StringName | string, context?: StringName | string): string
     tr_n(message: StringName | string, plural_message: StringName | string, n: number, context?: StringName | string): string
+    /** Destroys the object now. Throws a `TypeError` for `RefCounted` objects, which Godot frees by reference count. */
+    free(): void
     static readonly NOTIFICATION_EXTENSION_RELOADED: Integer
     static readonly NOTIFICATION_POSTINITIALIZE: Integer
     static readonly NOTIFICATION_PREDELETE: Integer

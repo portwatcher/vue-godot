@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { commonJsBundleBanner } from '@vue-godot/runtime-tscn/bundle-format'
+import { commonJsBundleFormat } from '@vue-godot/runtime-tscn/bundle-format'
 import { defineConfig } from 'vite'
 
 const fixtureRoot = path.resolve(
@@ -10,6 +10,7 @@ const fixtureRoot = path.resolve(
 
 export default defineConfig({
   root: fixtureRoot,
+  plugins: [commonJsBundleFormat()],
   build: {
     lib: {
       entry: path.join(fixtureRoot, 'src/main.ts'),
@@ -22,7 +23,6 @@ export default defineConfig({
     rollupOptions: {
       external: ['godot'],
       output: {
-        banner: commonJsBundleBanner,
         chunkFileNames: 'chunks/[name].js',
         exports: 'named',
       },

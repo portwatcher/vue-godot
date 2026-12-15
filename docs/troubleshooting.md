@@ -116,6 +116,26 @@ Expected setup:
 Run `npm run build`, confirm `dist/app.js` exists, and restore missing
 `.gdignore` files if a hand-edited project lost them.
 
+### `ReferenceError: exports is not defined` From `app.js`
+
+GodotJS evaluated a CommonJS bundle as an ES module: a `.js` file counts as
+CommonJS only when it starts with `/*! godotjs:format=commonjs */`. Vite 7 and
+later drop `build.rollupOptions.output.banner` comments from library builds,
+so configs that set only `banner: commonJsBundleBanner` lose the marker after
+a Vite upgrade. Add the plugin, which writes the banner after all other
+transforms (`vue-godot doctor` reports a config without it):
+
+```ts
+import { commonJsBundleFormat } from '@vue-godot/runtime-tscn/bundle-format'
+
+export default defineConfig({
+  plugins: [commonJsBundleFormat(), vue(/* ... */)],
+  // ...
+})
+```
+
+The plugin needs `@vue-godot/runtime-tscn` 0.0.3 or later.
+
 ### Godot Cannot Load A Chunk
 
 Generated configs keep secondary chunk names stable with:
@@ -186,6 +206,23 @@ GodotJS reflects classes of other GDExtensions (and engine API newer than
 - For editor types, run `vue-godot gen-types --godot <Godot executable>`
   (or set `GODOT_BIN`); the packaged declarations do not know project
   GDExtensions.
+
+### `StreamPeerTCP.Status` Is `undefined`, Or Godot Crashes On A Singleton
+
+GodotJS 0.0.2 has two defects. They are fixed on `develop`; no further
+release is published under the name GodotJS, and the first release under
+the new name godot-js-runtime contains the fix:
+
+- On Godot 4.5 and later, class enums that Godot moved to a new base class
+  are `undefined` (`StreamPeerTCP.Status`, the `EditorFileDialog` enums).
+- Reading a member that a singleton does not have, as the first lookup on
+  that singleton, can crash Godot (signal 11). Reading `IP.ResolverStatus`
+  on Godot 4.4.1 does this.
+
+Until that release, use a build from `develop`. On 0.0.2, read such values
+from ClassDB:
+`ClassDB.class_get_integer_constant('StreamPeerTCP', 'STATUS_CONNECTED')`
+(`2`).
 
 ### `TypeError: Godot property ... expected BaseMaterial3D,ShaderMaterial`
 

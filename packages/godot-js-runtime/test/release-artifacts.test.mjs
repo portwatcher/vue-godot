@@ -146,6 +146,7 @@ test('the universal ZIP is a clean manual-copy Godot add-on', () => {
       'addons/godotjs/LICENSE',
       'addons/godotjs/README.md',
       'addons/godotjs/THIRD_PARTY_NOTICES.md',
+      'addons/godotjs/licenses/GodotJS-MIT.txt',
       'addons/godotjs/licenses/godot-cpp-MIT.md',
       'addons/godotjs/licenses/quickjs-ng-MIT.txt',
       'addons/godotjs/PROVENANCE.json',

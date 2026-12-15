@@ -82,6 +82,7 @@ function requiredAddonEntries(archiveRoot) {
   const sourceFiles = [
     ['LICENSE', 'addons/godotjs/LICENSE'],
     ['THIRD_PARTY_NOTICES.md', 'addons/godotjs/THIRD_PARTY_NOTICES.md'],
+    ['licenses/GodotJS-MIT.txt', 'addons/godotjs/licenses/GodotJS-MIT.txt'],
     ['licenses/godot-cpp-MIT.md', 'addons/godotjs/licenses/godot-cpp-MIT.md'],
     ['licenses/quickjs-ng-MIT.txt', 'addons/godotjs/licenses/quickjs-ng-MIT.txt'],
     ['addon/godotjs/README.md', 'addons/godotjs/README.md'],
