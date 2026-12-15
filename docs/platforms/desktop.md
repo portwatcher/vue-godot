@@ -59,7 +59,7 @@ on those systems by this project yet.
 | Click passthrough polygon | Godot, applied once per frame (proved) | Godot (`SetWindowRgn`) | Godot (XShape) | Godot |
 | Tray icon + native menu | Godot (proved through Accessibility) | Godot | — | — |
 | Real hide of the main window | Add-on `orderOut:` (proved) | Godot (minimize) | Godot (minimize) | Godot (minimize) |
-| All Spaces, over full-screen apps | Add-on (proved) | — | — | — |
+| All Spaces, over full-screen apps | Add-on (proved in accessory mode; regular policy through the non-activating panel style, see below) | — | — | — |
 | Accessory mode (no Dock icon) | Add-on (proved) | — | — | — |
 | Click does not activate the app | Add-on, non-public AppKit call (proved; see [Non-Public API](#non-public-api-on-macos)) | — | — | — |
 | Keyboard focus on demand, focus handed back | Add-on (proved, IME included) | Godot focus only, no hand-back | Godot focus only | Godot focus only |
@@ -108,7 +108,10 @@ so that no Dock icon appears during launch.
 
 "Click does not activate the app" relies on `-[NSWindow _setPreventsActivation:]`,
 which is not public API (`NSPanel` uses it internally for its non-activating
-style). The add-on calls it only behind a `respondsToSelector:` check and while
+style). The same windows also report `NSWindowStyleMaskNonactivatingPanel` from
+`-styleMask` (an override added to the window's class, active for those windows
+only): macOS lets a regular app's window float over another app's full-screen
+Space only as a non-activating panel, and Godot's windows are `NSWindow`s. The add-on calls it only behind a `respondsToSelector:` check and while
 `vue_godot_desktop/macos/nonactivating_windows=true` (default). With the
 setting off, or without the method, a click or drag on the companion window
 activates the app: the user's app loses the focus, the menu bar switches, and

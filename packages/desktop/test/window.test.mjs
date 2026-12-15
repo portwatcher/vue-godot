@@ -43,6 +43,25 @@ test('openDesktopWindow applies flags and a point frame in pixels', () => {
   assert.deepEqual(native.called('set_window_all_spaces').at(-1), ['set_window_all_spaces', 1001, false])
 })
 
+test('an all-Spaces window gets the non-activating style before it joins all Spaces, at every show', () => {
+  const { native } = setup()
+  const order = () =>
+    native.calls
+      .filter(([name]) => name === 'set_window_nonactivating' || name === 'set_window_all_spaces')
+      .map(([name, , enabled]) => `${name}:${enabled}`)
+  const pairs = (calls) => calls.length > 0 && calls.length % 2 === 0 && calls.every((call, index) =>
+    call === (index % 2 === 0 ? 'set_window_nonactivating:true' : 'set_window_all_spaces:true'))
+  const win = desktop.openDesktopWindow({ size: { width: 300, height: 450 }, focus: 'on-demand', allSpaces: true })
+  // The add-on orders the window in again when it joins all Spaces; macOS then
+  // decides whether it may float over another app's full-screen Space.
+  assert.ok(pairs(order()), order().join(', '))
+  native.calls.length = 0
+  win.hide()
+  win.show() // Godot creates a new native window on show
+  assert.ok(pairs(order()), order().join(', '))
+  win.dispose()
+})
+
 test('the main window hides for real through the add-on and reports visibility', () => {
   const { tree, native } = setup()
   const main = desktop.getMainDesktopWindow({ pauseWhenHidden: true, pauseTargets: [tree.root] })

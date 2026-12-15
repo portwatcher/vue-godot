@@ -179,8 +179,18 @@ class DesktopWindowController implements DesktopWindow {
     this.node.unfocusable = focus !== 'normal' && !this.keyboard.active
     this.flags = merged
     this.keyboard.setMode(focus)
-    this.applyAllSpaces()
+    this.applyNativeWindowStyle()
+  }
+
+  /**
+   * Non-activating style first, all Spaces second: the add-on orders the
+   * window in again when it joins all Spaces, and macOS decides then whether
+   * it may float over another app's full-screen Space (a regular app's window
+   * may when it is a non-activating panel).
+   */
+  private applyNativeWindowStyle(): void {
     this.applyNonactivating()
+    this.applyAllSpaces()
   }
 
   /**
@@ -265,10 +275,10 @@ class DesktopWindowController implements DesktopWindow {
       this.hiddenNatively = false
       if (changed) this.afterVisibilityChange(true)
     } else {
+      // Godot makes a new native window here (it destroyed the old one on hide).
       this.node.show()
     }
-    this.applyAllSpaces()
-    this.applyNonactivating()
+    this.applyNativeWindowStyle()
     if (options.activate) {
       activateApp(Math.max(0, this.id))
       if (this.flags.focus === 'normal' || this.flags.focus === undefined) this.node.grab_focus()
@@ -309,10 +319,7 @@ class DesktopWindowController implements DesktopWindow {
   }
 
   private afterVisibilityChange(visible: boolean): void {
-    if (visible) {
-      this.applyAllSpaces()
-      this.applyNonactivating()
-    }
+    if (visible) this.applyNativeWindowStyle()
     if (this.options.pauseWhenHidden) this.setPaused(!visible)
     if (!visible) this.saveFrameIfMoved()
     for (const listener of [...this.listeners]) listener(visible)

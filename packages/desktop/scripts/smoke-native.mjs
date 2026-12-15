@@ -7,6 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { godotCommandArguments } from '../../godot-js-runtime/scripts/godot-command.mjs'
 import { installAddon, packageRoot, requireGodotExecutable } from './lib/godot.mjs'
+import { runPanelStyleCheck } from './check-panel-style.mjs'
 
 // The Keychain round trip runs through the asynchronous API: each call must
 // return its request id at once, and the main loop must keep iterating while
@@ -197,7 +198,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     if (!packed.singleton) failures.push('packed package: singleton missing')
     if (packed.doubleLoad) failures.push('packed package: Godot loaded the extension twice')
     if (packed.extensionsListed.length !== 1) failures.push(`packed package: extensions ${packed.extensionsListed.join(', ')}`)
-    console.log(JSON.stringify({ godot: version, ...report, packedPackageInsideProject: packed }, null, 2))
+    // The non-activating panel style on real AppKit windows that are never shown.
+    const panelStyle = process.platform === 'darwin' ? runPanelStyleCheck() : { ok: true, skipped: true }
+    if (!panelStyle.ok) failures.push(`panel style: ${panelStyle.failures.join('; ')}`)
+    console.log(JSON.stringify({ godot: version, ...report, packedPackageInsideProject: packed, panelStyle }, null, 2))
     if (failures.length) {
       console.error(`[smoke-native] failed: ${failures.join('; ')}`)
       process.exit(1)

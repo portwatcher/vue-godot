@@ -83,6 +83,8 @@ interface VueGodotDesktopSingleton {
   order_front_window(handle: number, makeKey: boolean): boolean
   is_window_on_screen(handle: number): boolean
   set_window_nonactivating(handle: number, enabled: boolean): boolean
+  is_window_on_active_space(handle: number): boolean
+  is_window_nonactivating_panel(handle: number): boolean
   set_activation_policy(policy: string): boolean
   get_activation_policy(): string
   activate_app(): unknown
@@ -207,6 +209,13 @@ export const nativeDesktop = {
   },
   setWindowNonactivating(handle: number, enabled: boolean): boolean {
     return withNative((desktop) => desktop.set_window_nonactivating(handle, enabled)) === true
+  },
+  /** NSWindow.isOnActiveSpace: the window is shown on the Space the user sees. */
+  isWindowOnActiveSpace(handle: number): boolean {
+    return withNative((desktop) => desktop.is_window_on_active_space(handle)) === true
+  },
+  isWindowNonactivatingPanel(handle: number): boolean {
+    return withNative((desktop) => desktop.is_window_nonactivating_panel(handle)) === true
   },
 
   setActivationPolicy(policy: NativeActivationPolicy): boolean {

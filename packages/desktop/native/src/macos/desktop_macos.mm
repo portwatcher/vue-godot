@@ -22,6 +22,7 @@
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include "desktop_platform.h"
+#include "panel_style.h"
 
 using namespace godot;
 
@@ -242,12 +243,24 @@ void login_status_refresh_async() {
 	}
 }
 
+void bring_stranded_all_spaces_windows_to_active_space();
+
 void install_app_observers() {
 	if (g_observers != nil) {
 		return;
 	}
 	g_observers = [NSMutableArray array];
 	NSNotificationCenter *workspace_center = [[NSWorkspace sharedWorkspace] notificationCenter];
+	[g_observers addObject:[workspace_center addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification
+														 object:nil
+														  queue:[NSOperationQueue mainQueue]
+													 usingBlock:^(NSNotification *note) {
+														 bring_stranded_all_spaces_windows_to_active_space();
+														 // Once more after the Space animation settled.
+														 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(300 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+															 bring_stranded_all_spaces_windows_to_active_space();
+														 });
+													 }]];
 	[g_observers addObject:[workspace_center addObserverForName:NSWorkspaceDidActivateApplicationNotification
 														 object:nil
 														  queue:[NSOperationQueue mainQueue]
@@ -289,7 +302,9 @@ void remove_window_observers(NSNumber *key) {
 }
 
 // A window joins the active Space (including a full-screen app's Space) when
-// it is ordered in after its behaviour or the app's policy changed.
+// it is ordered in after its behaviour, its non-activating style or the app's
+// policy changed. Godot orders a sub-window that takes no focus relative to
+// the main window, which puts it on the main window's (desktop) Space.
 void bring_to_active_space(NSWindow *window) {
 	if (window != nil && window.isVisible) {
 		NSWindowCollectionBehavior behavior = window.collectionBehavior;
@@ -305,6 +320,25 @@ void bring_all_spaces_windows_to_active_space() {
 		bring_to_active_space(window);
 	}
 }
+
+// After a Space change (the user switched Spaces, or macOS switched because
+// an app was activated or handed the activation back): a shown all-Spaces
+// window that did not come along is ordered in again. Windows already on the
+// active Space are left alone (no flicker).
+void bring_stranded_all_spaces_windows_to_active_space() {
+	for (NSWindow *window in g_all_spaces_original.keyEnumerator) {
+		if (window.isVisible && !window.isOnActiveSpace) {
+			bring_to_active_space(window);
+		}
+	}
+}
+
+void bring_all_spaces_windows_to_active_space_soon() {
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(150 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+		bring_all_spaces_windows_to_active_space();
+	});
+}
+
 
 void reapply_all_spaces(NSWindow *window) {
 	if (window != nil && [g_all_spaces_original objectForKey:window] != nil &&
@@ -548,7 +582,25 @@ bool set_window_nonactivating(int64_t handle, bool enabled) {
 		return false;
 	}
 	((void (*)(id, SEL, BOOL))objc_msgSend)(window, selector, enabled ? YES : NO);
+	// The panel style lets the window float over another app's full-screen
+	// Space while the app is regular (see panel_style.h).
+	const bool was_panel = vgd_macos::has_nonactivating_panel_style(window);
+	vgd_macos::set_nonactivating_panel_style(window, enabled);
+	// The style counts when the window is ordered in.
+	if (was_panel != enabled && [g_all_spaces_original objectForKey:window] != nil) {
+		bring_to_active_space(window);
+	}
 	return true;
+}
+
+bool is_window_on_active_space(int64_t handle) {
+	NSWindow *window = window_from_handle(handle);
+	return window != nil && window.isVisible && window.isOnActiveSpace;
+}
+
+bool is_window_nonactivating_panel(int64_t handle) {
+	NSWindow *window = window_from_handle(handle);
+	return window != nil && (window.styleMask & NSWindowStyleMaskNonactivatingPanel) != 0;
 }
 
 bool set_activation_policy(const String &policy) {
@@ -577,9 +629,7 @@ bool set_activation_policy(const String &policy) {
 	BOOL changed = [NSApp setActivationPolicy:value];
 	if (changed) {
 		// After the switch the windows are still on the Space they were on.
-		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(150 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
-			bring_all_spaces_windows_to_active_space();
-		});
+		bring_all_spaces_windows_to_active_space_soon();
 	}
 	return changed;
 }
@@ -611,6 +661,7 @@ Dictionary activate_app() {
 	result["was_active"] = (bool)NSApp.isActive;
 	if (NSApp.activationPolicy == NSApplicationActivationPolicyProhibited) {
 		[NSApp setActivationPolicy:configured_policy()];
+		bring_all_spaces_windows_to_active_space_soon();
 	}
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"

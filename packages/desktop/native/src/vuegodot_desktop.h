@@ -25,6 +25,8 @@ public:
 	bool order_front_window(int64_t handle, bool make_key);
 	bool is_window_on_screen(int64_t handle) const;
 	bool set_window_nonactivating(int64_t handle, bool enabled);
+	bool is_window_on_active_space(int64_t handle) const;
+	bool is_window_nonactivating_panel(int64_t handle) const;
 
 	bool set_activation_policy(const String &policy);
 	String get_activation_policy() const;

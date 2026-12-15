@@ -343,6 +343,16 @@ App Nap can also throttle exported apps that are not in front.
 visible. Godot also draws nothing to windows that are completely covered, so
 the frame rate drops while no window of the app is visible.
 
+### A Desktop Window Does Not Show Over A Full-Screen App (macOS)
+
+Check the window's options and the app's policy: `allSpaces` and a `focus` of
+`'on-demand'` or `'never'` (a regular app's window floats over another app's
+full-screen Space only as a non-activating panel; accessory mode needs no
+more), and `vue_godot_desktop/macos/nonactivating_windows` not set to `false`.
+The read-only proof checks it with any app in full screen on the visible Space
+and sends no input:
+`npm run proof:macos --workspace=desktop-companion-demo -- --fullscreen-space`.
+
 ### `JavaScript Promise job drain failed: InternalError: interrupted`
 
 godot-js-runtime stops JavaScript that runs longer than

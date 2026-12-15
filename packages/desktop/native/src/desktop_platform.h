@@ -36,8 +36,13 @@ bool get_window_all_spaces(int64_t handle);
 bool order_out_window(int64_t handle);
 bool order_front_window(int64_t handle, bool make_key);
 bool is_window_on_screen(int64_t handle);
-// Clicks on a non-activating window do not activate the app.
+// Clicks on a non-activating window do not activate the app; the window also
+// reports the non-activating panel style, which lets it float over another
+// app's full-screen Space while the app is regular.
 bool set_window_nonactivating(int64_t handle, bool enabled);
+// NSWindow.isOnActiveSpace (false for a hidden window).
+bool is_window_on_active_space(int64_t handle);
+bool is_window_nonactivating_panel(int64_t handle);
 
 // "regular" | "accessory" | "prohibited" | "unsupported"
 bool set_activation_policy(const godot::String &policy);
