@@ -42,6 +42,11 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Build workspace dependencies
+        run: |
+          npm run build --workspace=packages/device
+          npm run build --workspace=packages/browser
+
       - name: Unit tests
         run: npm test --workspace=packages/desktop
 
