@@ -61,6 +61,81 @@ function methodNames(className, wantStatic) {
   return names
 }
 
+// Every enum (with every value), constant and static method of the
+// generated classes is on the class export, as in GodotJS 0.0.1. On a newer
+// engine, Godot may move members to new base classes (StreamPeerTCP.Status
+// moved to StreamPeerSocket). The expected surface comes from the pinned
+// extension_api.json (generated-surface.json, written by the smoke). A value
+// is either the pinned one or the running engine's (enums gain members, so
+// *_MAX values grow). Runs before anything else touches these classes.
+// The first lookup on a singleton whose class is filled lazily answers a
+// missing member with undefined (it used to free the lazy prototype while
+// QuickJS still walked it). Runs before anything else touches singletons.
+function verifySingletonFirstLookup() {
+  const names = Engine.get_singleton_list()
+  for (let index = 0; index < names.size(); index++) {
+    const singleton = GodotClasses[names[index]]
+    if (singleton !== undefined && singleton !== null) {
+      assertExtension(
+        singleton.godotjs_missing_member === undefined,
+        `missing member of singleton ${names[index]}`,
+      )
+    }
+  }
+  return names.size()
+}
+
+function verifyGeneratedSurface() {
+  const surface = JSON.parse(
+    FileAccess.get_file_as_string('res://generated-surface.json'),
+  )
+  const matches = (className, name, actual, pinned) =>
+    Number(actual) === pinned ||
+    (ClassDB.class_has_integer_constant(className, name) &&
+      Number(actual) ===
+        Number(ClassDB.class_get_integer_constant(className, name)))
+  const missing = []
+  const counts = { enums: 0, values: 0, constants: 0, statics: 0 }
+  for (const entry of surface) {
+    const target = GodotClasses[entry.name]
+    if (target === undefined || target === null) {
+      missing.push(`${entry.name} (export)`)
+      continue
+    }
+    for (const [enumName, values] of entry.enums) {
+      counts.enums++
+      const enumObject = target[enumName]
+      if (typeof enumObject !== 'object' || enumObject === null) {
+        missing.push(`${entry.name}.${enumName}`)
+        continue
+      }
+      for (const [valueName, value] of values) {
+        counts.values++
+        if (!matches(entry.name, valueName, enumObject[valueName], value)) {
+          missing.push(`${entry.name}.${enumName}.${valueName}`)
+        }
+      }
+    }
+    for (const [constantName, value] of entry.constants) {
+      counts.constants++
+      if (!matches(entry.name, constantName, target[constantName], value)) {
+        missing.push(`${entry.name}.${constantName}`)
+      }
+    }
+    for (const methodName of entry.statics) {
+      counts.statics++
+      if (typeof target[methodName] !== 'function') {
+        missing.push(`${entry.name}.${methodName}()`)
+      }
+    }
+  }
+  assertExtension(
+    missing.length === 0,
+    `generated static surface misses ${missing.length}: ${missing.slice(0, 20).join(', ')}`,
+  )
+  return `classes=${surface.length} enums=${counts.enums} values=${counts.values} constants=${counts.constants} statics=${counts.statics}`
+}
+
 function verifyStaticsBeforeInstances() {
   assertExtension(
     typeof FixtureActor === 'function',
@@ -458,6 +533,11 @@ export default class ExtensionProbe extends Node {
 
   _ready() {
     try {
+      const singletons = verifySingletonFirstLookup()
+      const surface = verifyGeneratedSurface()
+      console.log(
+        `[godotjs] GENERATED_SURFACE PASS ${surface} singletons=${singletons}`,
+      )
       verifyStaticsBeforeInstances()
       console.log('[godotjs] EXTENSION_STATICS PASS')
       verifyInstances()

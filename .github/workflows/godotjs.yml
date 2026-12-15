@@ -112,6 +112,61 @@ jobs:
           npm run smoke:native --workspace=packages/godot-js-runtime --
           --skip-build
 
+  # The generated tables are pinned to Godot 4.4.1; on newer engines GodotJS
+  # fills members from ClassDB, and Godot moves members between classes
+  # (4.5 moved StreamPeerTCP.Status to the new StreamPeerSocket). Run the
+  # stock smoke, including the generated static surface check, on the latest
+  # official stable release as well.
+  linux-debug-stock-latest:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Register the latest official stable Godot
+        id: latest
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: >-
+          node scripts/resolve-latest-godot-stable.mjs
+          --output .artifacts/latest-godot/stable-release.json
+          --github-output "$GITHUB_OUTPUT"
+          --write-catalogs
+
+      - name: Setup official Godot
+        uses: ./.github/actions/setup-godot
+        with:
+          version: ${{ steps.latest.outputs.version }}
+
+      - name: Build Linux debug extension and test GDExtensions
+        run: >-
+          npm run build:native --workspace=packages/godot-js-runtime --
+          --platform linux
+          --arch x86_64
+          --target template_debug
+          --fixtures
+
+      - name: Smoke on the latest official stable Godot
+        run: >-
+          npm run smoke:native --workspace=packages/godot-js-runtime --
+          --skip-build
+
   macos-native-sanitizers:
     runs-on: macos-26
     timeout-minutes: 30

@@ -176,6 +176,20 @@ GodotJS reflects classes of other GDExtensions (and engine API newer than
   (or set `GODOT_BIN`); the packaged declarations do not know project
   GDExtensions.
 
+### `StreamPeerTCP.Status` Is `undefined`, Or Godot Crashes On A Singleton
+
+GodotJS 0.0.2 has two defects, fixed in 0.0.3:
+
+- On Godot 4.5 and later, class enums that Godot moved to a new base class
+  are `undefined` (`StreamPeerTCP.Status`, the `EditorFileDialog` enums).
+- Reading a member that a singleton does not have, as the first lookup on
+  that singleton, can crash Godot (signal 11). Reading `IP.ResolverStatus`
+  on Godot 4.4.1 does this.
+
+Upgrade GodotJS to 0.0.3 or later. On 0.0.2, read such values from ClassDB:
+`ClassDB.class_get_integer_constant('StreamPeerTCP', 'STATUS_CONNECTED')`
+(`2`).
+
 ### `TypeError: Godot property ... expected BaseMaterial3D,ShaderMaterial`
 
 GodotJS 0.0.1 refused every value for properties whose Godot type is an

@@ -319,6 +319,40 @@ function prepareFixture() {
 // Stages the stock-extension project: GodotJS next to two test GDExtensions
 // whose classes the generated binding tables do not know. The fixture
 // libraries come from `build-native --fixtures` (native/bin/fixtures).
+const pinnedApiPath = path.join(
+  packageRoot,
+  'native/third_party/godot-cpp/gdextension/extension_api.json',
+)
+
+// The static surface of the generated (pinned 4.4.1) classes: every class
+// enum with its values, every constant and every static method. GodotJS
+// 0.0.1 exposed exactly this on the class exports; reflection on newer
+// engines must keep all of it.
+export function generatedStaticSurface(apiPath = pinnedApiPath) {
+  const api = JSON.parse(fs.readFileSync(apiPath, 'utf-8'))
+  return api.classes
+    .map((value) => ({
+      name: value.name,
+      enums: (value.enums ?? []).map((enumValue) => [
+        enumValue.name,
+        enumValue.values.map((entry) => [entry.name, entry.value]),
+      ]),
+      constants: (value.constants ?? []).map((constant) => [
+        constant.name,
+        constant.value,
+      ]),
+      statics: (value.methods ?? [])
+        .filter((method) => method.is_static)
+        .map((method) => method.name),
+    }))
+    .filter(
+      (value) =>
+        value.enums.length > 0 ||
+        value.constants.length > 0 ||
+        value.statics.length > 0,
+    )
+}
+
 export function stageExtensionFixture(projectRoot, options = {}) {
   const addonRoot = options.addonRoot ?? path.join(packageRoot, 'addon/godotjs')
   const fixtureBinaryRoot =
@@ -352,10 +386,15 @@ export function stageExtensionFixture(projectRoot, options = {}) {
     path.join(godotCache, 'extension_list.cfg'),
     `${extensionList.join('\n')}\n`,
   )
+  fs.writeFileSync(
+    path.join(projectRoot, 'generated-surface.json'),
+    JSON.stringify(generatedStaticSurface()),
+  )
 }
 
 const extensionMarkers = [
   'EXTENSION_STATICS PASS',
+  'GENERATED_SURFACE PASS',
   'EXTENSION_CLASSES PASS',
   'EXTENSION_SINGLETON PASS',
   'ENGINE_NEWER_API PASS',
