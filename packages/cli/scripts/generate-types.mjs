@@ -603,6 +603,15 @@ function renderBuiltin(value, docsVersion) {
       '    values(): Array<Value>',
     )
   }
+  if (value.name === 'Array' || value.name === 'Dictionary') {
+    // godot-js-runtime adds toPlain() to the Array and Dictionary wrappers.
+    lines.push(
+      '    /** Plain JavaScript data, deeply: arrays and objects; StringName and NodePath become strings; value types and objects stay wrappers. */',
+      value.name === 'Array'
+        ? '    toPlain(): unknown[]'
+        : '    toPlain(): Record<string, unknown>',
+    )
+  }
   if (packedTypedArrays.has(value.name)) {
     lines.push(`    toTypedArray(): ${packedTypedArrays.get(value.name)}`)
   } else if (value.name.startsWith('Packed')) {

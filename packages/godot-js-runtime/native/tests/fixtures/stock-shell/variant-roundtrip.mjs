@@ -5,6 +5,7 @@ import {
   Callable,
   Color,
   Dictionary,
+  JSON as GodotJSON,
   Node,
   NodePath,
   Object as GodotObject,
@@ -202,6 +203,84 @@ assertVariant(
   callbackCalls === 1,
   'Callable remains invocable after round-trip',
 )
+
+// toPlain(): plain JavaScript data from nested Godot containers.
+const plainSource = {
+  name: 'pet',
+  tags: ['a', 'b'],
+  nested: { level: 2, list: [1, { deep: true }, null] },
+}
+const plainDictionary = new Dictionary(plainSource)
+const plainCopy = plainDictionary.toPlain()
+assertVariant(
+  JSON.stringify(plainCopy) === JSON.stringify(plainSource),
+  'Dictionary.toPlain() returns the plain data',
+)
+assertVariant(
+  Array.isArray(plainCopy.tags) && Array.isArray(plainCopy.nested.list),
+  'nested Godot arrays become JavaScript arrays',
+)
+assertVariant(
+  Object.getPrototypeOf(plainCopy.nested) === Object.prototype,
+  'nested Dictionary becomes a plain object',
+)
+const plainArray = new GodotArray([1, 'x', { k: [2, 3] }]).toPlain()
+assertVariant(
+  JSON.stringify(plainArray) === '[1,"x",{"k":[2,3]}]',
+  'Array.toPlain() returns the plain data',
+)
+const mixed = new Dictionary()
+mixed.set(new StringName('name'), new StringName('value'))
+mixed.set('path', new NodePath('A/B'))
+mixed.set(7, 'seven')
+mixed.set('packed', new PackedInt32Array([4, 5]))
+mixed.set('position', new Vector2(1, 2))
+mixed.set('owner', signalOwner)
+mixed.set('__proto__', 'data')
+const mixedPlain = mixed.toPlain()
+assertVariant(
+  mixedPlain.name === 'value',
+  'StringName key and value become strings',
+)
+assertVariant(mixedPlain.path === 'A/B', 'NodePath becomes a string')
+assertVariant(
+  mixedPlain['7'] === 'seven',
+  'non-string keys use their string form',
+)
+assertVariant(
+  JSON.stringify(mixedPlain.packed) === '[4,5]',
+  'packed arrays become arrays',
+)
+assertVariant(
+  mixedPlain.position instanceof Vector2 && mixedPlain.position.y === 2,
+  'value types stay wrappers',
+)
+assertVariant(mixedPlain.owner === signalOwner, 'objects stay wrappers')
+assertVariant(
+  Object.getPrototypeOf(mixedPlain) === Object.prototype &&
+    Object.prototype.hasOwnProperty.call(mixedPlain, '__proto__') &&
+    Object.getOwnPropertyDescriptor(mixedPlain, '__proto__').value === 'data',
+  'a "__proto__" key stays data',
+)
+assertVariant(
+  JSON.stringify(GodotJSON.parse_string('{"a":[1,{"b":"c"}]}').toPlain()) ===
+    '{"a":[1,{"b":"c"}]}',
+  'parsed Godot JSON becomes plain data',
+)
+const selfContaining = new GodotArray()
+selfContaining.append(selfContaining)
+let cycleError = ''
+try {
+  selfContaining.toPlain()
+} catch (error) {
+  cycleError = String(error)
+}
+assertVariant(
+  cycleError.includes('RangeError') &&
+    cycleError.includes('maximum nesting depth'),
+  'a container holding itself stops at the depth limit',
+)
+selfContaining.clear()
 
 signalOwner.free()
 objectValue.free()

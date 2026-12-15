@@ -134,6 +134,8 @@ declare module 'godot' {
     slice(begin: Integer, end?: Integer, step?: Integer, deep?: boolean): Array<Element>
     sort(): void
     sort_custom(func: Callable | ((...args: GodotVariant[]) => GodotVariant)): void
+    /** Plain JavaScript data, deeply: arrays and objects; StringName and NodePath become strings; value types and objects stay wrappers. */
+    toPlain(): unknown[]
   }
 
   /**
@@ -464,6 +466,8 @@ declare module 'godot' {
     set(key: Key, value: Value): boolean
     keys(): Array<Key>
     values(): Array<Value>
+    /** Plain JavaScript data, deeply: arrays and objects; StringName and NodePath become strings; value types and objects stay wrappers. */
+    toPlain(): Record<string, unknown>
   }
 
   /**
