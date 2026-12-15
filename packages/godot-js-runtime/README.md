@@ -115,8 +115,18 @@ Members are filled on first use, per class: when an object of the class (or
 a subclass) is wrapped, when the class is constructed or extended, or on the
 first lookup of a member that the constructor does not have yet (so static
 methods and constants exist before any instance). Singletons of such classes
-fill on their first property lookup. On Godot 4.4.x nothing extra runs for
-generated classes.
+fill on their first property lookup; a singleton object carries the
+constants and enums of its class and of its ancestors (Godot's `IP`
+singleton is a platform subclass such as `IPUnix`). On Godot 4.4.x nothing
+extra runs for generated classes.
+
+On a newer Godot, the static surface of the generated classes stays
+complete: every enum, enum value, constant and static method of the pinned
+4.4.1 API is on its class, also when Godot moved it to a new base class
+(Godot 4.5 moved `StreamPeerTCP.Status` to `StreamPeerSocket`). Enum values
+follow the running engine where it lists them (new members, grown `*_MAX`
+values). The stock smoke checks all of it on 4.4.1 and on the latest stable
+Godot.
 
 Limits:
 
