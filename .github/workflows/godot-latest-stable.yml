@@ -158,6 +158,8 @@ jobs:
           {
             echo "godot-js-runtime $GODOT_JS_RUNTIME_VERSION verified on official Godot $GODOT_VERSION."
             echo
+            echo "> **Origin and credits.** godot-js-runtime is based on [GodotJS](https://github.com/godotjs/GodotJS), the TypeScript and JavaScript support for Godot 4 by huliangjie and the [GodotJS contributors](https://github.com/godotjs/GodotJS/graphs/contributors), published under the MIT licence. It is a modified, independent variant maintained in vue-godot: a GDExtension for unmodified Godot built on QuickJS-ng and godot-cpp. It is not the GodotJS project and is not endorsed by it. Versions 0.0.1 and 0.0.2 were released under the name GodotJS; they are not GodotJS versions. Thank you to the GodotJS authors and contributors. The GodotJS licence ships in addons/godot_js_runtime/licenses/GodotJS-MIT.txt; see the [third-party notices]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/packages/godot-js-runtime/THIRD_PARTY_NOTICES.md)."
+            echo
             echo "Install by extracting the universal ZIP at the Godot project root; it creates addons/godot_js_runtime. godot-js-runtime is not distributed through npm."
             echo
             echo "All stock-editor smoke tests and the macOS, Windows, Linux, Android, iOS, and Web debug/release export gates passed before publication. godot-js-runtime retains Godot 4.4.1 as its minimum compatibility floor."
