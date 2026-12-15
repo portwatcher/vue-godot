@@ -1,3 +1,4 @@
+import * as GodotClasses from 'godot'
 import {
   Array as GodotArray,
   Callable,
@@ -171,6 +172,22 @@ function verifyEngineApi() {
   node.free()
   for (const name of methodNames('FileAccess', true)) {
     assertExtension(typeof FileAccess[name] === 'function', `FileAccess static ${name}`)
+  }
+  // Class enums carry every value that the running engine registers.
+  for (const [className, enumName] of [
+    ['Node', 'ProcessMode'],
+    ['Node', 'AutoTranslateMode'],
+    ['Animation', 'InterpolationType'],
+  ]) {
+    const constructor = GodotClasses[className]
+    const values = ClassDB.class_get_enum_constants(className, enumName, true)
+    for (let index = 0; index < values.size(); index++) {
+      const name = values[index]
+      assertExtension(
+        constructor[enumName][name] === ClassDB.class_get_integer_constant(className, name),
+        `${className}.${enumName}.${name}`,
+      )
+    }
   }
 }
 

@@ -144,15 +144,6 @@ bool reflect_properties(
 			continue;
 		}
 		entry.type = reflected_type_name(property);
-		godot::Variant setter;
-		std::string setter_error;
-		if (call_class_db(
-					"class_get_property_setter",
-					{ class_name, godot::StringName(godot_string(entry.name)) },
-					setter,
-					setter_error)) {
-			entry.writable = !static_cast<godot::String>(setter).is_empty();
-		}
 		reflected.properties.push_back(std::move(entry));
 	}
 	return true;
@@ -384,6 +375,22 @@ bool reflect_class(
 			reflect_properties(name, reflected, error) &&
 			reflect_signals(name, reflected, error) &&
 			reflect_constants(name, reflected, error);
+}
+
+bool reflect_property_writable(
+		const std::string &class_name,
+		const std::string &property_name) {
+	godot::Variant setter;
+	std::string error;
+	if (!call_class_db(
+				"class_get_property_setter",
+				{ godot::StringName(godot_string(class_name)),
+						godot::StringName(godot_string(property_name)) },
+				setter,
+				error)) {
+		return true;
+	}
+	return !static_cast<godot::String>(setter).is_empty();
 }
 
 std::string reflected_type_name(const godot::Dictionary &property_info) {

@@ -29,6 +29,12 @@ const exampleSmokeApps = [
     dir: path.join(repoRoot, 'apps/game-ui-demo'),
     marker: '[vue-godot-smoke] game-ui-demo passed',
   },
+  {
+    id: 'template-ref',
+    workspace: '@vue-godot/example-template-ref',
+    dir: path.join(repoRoot, 'apps/template-ref'),
+    marker: '[vue-godot-smoke] template-ref passed',
+  },
 ]
 
 function startFetchSmokeServer() {

@@ -176,6 +176,14 @@ struct GodotBinding::Impl {
 		std::string name;
 	};
 
+	// State of a singleton's one-shot lazy prototype (see
+	// named_singleton_object).
+	struct LazyPrototypeState {
+		std::uint32_t class_index = NO_INDEX;
+		std::uint64_t object_id = 0;
+		bool resolved = false;
+	};
+
 	// The part of a method description that argument checks and
 	// conversion need, for generated and reflected methods alike.
 	struct MethodView {
@@ -261,6 +269,7 @@ struct GodotBinding::Impl {
 	JSRuntime *runtime = nullptr;
 	JSClassID object_class_id = 0;
 	JSClassID constructor_class_id = 0;
+	JSClassID lazy_prototype_class_id = 0;
 	std::vector<JSClassID> builtin_class_ids;
 	std::unordered_map<JSClassID, std::uint32_t> builtin_index_by_class_id;
 	std::vector<JSValue> class_prototypes;
@@ -691,7 +700,8 @@ struct GodotBinding::Impl {
 
 	JSValue wrap_object(
 			const godot::Variant &value,
-			JSValueConst prototype_override = JS_UNDEFINED) {
+			JSValueConst prototype_override = JS_UNDEFINED,
+			bool defer_members = false) {
 		const std::uint64_t object_id =
 				godot::internal::gdextension_interface_variant_get_object_instance_id(
 						value._native_ptr());
@@ -723,7 +733,7 @@ struct GodotBinding::Impl {
 		const auto object_class = class_index_by_name.find("Object");
 		const std::uint32_t resolved_class_index = class_index.value_or(
 				object_class == class_index_by_name.end() ? NO_INDEX : object_class->second);
-		if (!ensure_class_ready(resolved_class_index)) {
+		if (!defer_members && !ensure_class_ready(resolved_class_index)) {
 			return JS_EXCEPTION;
 		}
 		JSValue prototype = !JS_IsUndefined(prototype_override)
@@ -3478,10 +3488,13 @@ struct GodotBinding::Impl {
 				return false;
 			}
 		}
-		if (!define_enums(
-					constructor.get(),
-					binding_class.enums_offset,
-					binding_class.enums_count)) {
+		// On an engine newer than the tables, class enums may have gained
+		// values; they are then filled from ClassDB on first lookup.
+		if (!supplement_generated_classes &&
+				!define_enums(
+						constructor.get(),
+						binding_class.enums_offset,
+						binding_class.enums_count)) {
 			return false;
 		}
 		if (JS_SetConstructor(context, constructor.get(), prototype.get()) < 0) {
@@ -3707,7 +3720,9 @@ struct GodotBinding::Impl {
 						prototype,
 						property.name.c_str(),
 						js_dynamic_property_getter,
-						property.writable ? js_dynamic_property_setter : nullptr,
+						reflect_property_writable(record.name, property.name)
+								? js_dynamic_property_setter
+								: nullptr,
 						property_index)) {
 				return false;
 			}
@@ -3776,7 +3791,12 @@ struct GodotBinding::Impl {
 							values.release())) {
 				return false;
 			}
-			record.static_value_names.push_back(reflected_enum.name);
+			if (std::find(
+						record.static_value_names.begin(),
+						record.static_value_names.end(),
+						reflected_enum.name) == record.static_value_names.end()) {
+				record.static_value_names.push_back(reflected_enum.name);
+			}
 		}
 		return true;
 	}
@@ -3984,6 +4004,16 @@ struct GodotBinding::Impl {
 
 	// Wraps an engine singleton and copies the integer constants and enums
 	// of its class onto it, so `Engine.SomeEnum` works on the object.
+	// Wraps an engine singleton and copies the integer constants and enums
+	// of its class onto it, so `Engine.SomeEnum` works on the object.
+	//
+	// When the members of the singleton's class are not filled yet (a
+	// reflected class, or a generated class on a newer engine), filling them
+	// now would reflect dozens of large server classes at every runtime start.
+	// The wrapper then gets a one-shot lazy prototype in front of its class
+	// prototype: the first property lookup that reaches it fills the class,
+	// copies the static values, and puts the class prototype back, so later
+	// lookups do not pass through it.
 	JSValue named_singleton_object(const char *name) {
 		godot::StringName singleton_name(name);
 		GDExtensionObjectPtr owner =
@@ -3992,28 +4022,118 @@ struct GodotBinding::Impl {
 		if (owner == nullptr) {
 			return JS_ThrowInternalError(context, "Godot singleton %s is unavailable", name);
 		}
-		JSValue wrapper = wrap_object(object_variant(owner));
+		JSValue wrapper = wrap_object(object_variant(owner), JS_UNDEFINED, true);
 		WrapperPayload *payload = JS_IsException(wrapper) ? nullptr : wrapper_payload(wrapper);
 		if (payload == nullptr || payload->class_index >= class_records.size()) {
 			return wrapper;
 		}
-		const ClassRecord &record = class_records[payload->class_index];
-		const JSValueConst constructor = class_constructors[payload->class_index];
+		const std::uint32_t class_index = payload->class_index;
+		if (class_members_ready[class_index] != 0U) {
+			if (!copy_static_values(wrapper, class_index)) {
+				JS_FreeValue(context, wrapper);
+				return JS_EXCEPTION;
+			}
+			return wrapper;
+		}
+		JSValue lazy_prototype = JS_NewObjectProtoClass(
+				context,
+				class_prototypes[class_index],
+				lazy_prototype_class_id);
+		if (JS_IsException(lazy_prototype)) {
+			JS_FreeValue(context, wrapper);
+			return JS_EXCEPTION;
+		}
+		auto *state = new LazyPrototypeState{ class_index, payload->object_id, false };
+		JS_SetOpaque(lazy_prototype, state);
+		const int status = JS_SetPrototype(context, wrapper, lazy_prototype);
+		JS_FreeValue(context, lazy_prototype);
+		if (status < 0) {
+			JS_FreeValue(context, wrapper);
+			return JS_EXCEPTION;
+		}
+		return wrapper;
+	}
+
+	bool copy_static_values(JSValueConst wrapper, std::uint32_t class_index) {
+		const ClassRecord &record = class_records[class_index];
+		const JSValueConst constructor = class_constructors[class_index];
 		for (const std::string &value_name : record.static_value_names) {
 			ScopedJSValue value(
 					context,
 					JS_GetPropertyStr(context, constructor, value_name.c_str()));
 			if (JS_IsException(value.get()) ||
-					JS_SetPropertyStr(
-							context,
-							wrapper,
-							value_name.c_str(),
-							value.release()) < 0) {
-				JS_FreeValue(context, wrapper);
-				return JS_EXCEPTION;
+					!define_own_value(wrapper, value_name.c_str(), value.release())) {
+				return false;
 			}
 		}
-		return wrapper;
+		return true;
+	}
+
+	static void lazy_prototype_finalizer(JSRuntime *, JSValueConst value) {
+		JSClassID class_id = 0;
+		delete static_cast<LazyPrototypeState *>(JS_GetAnyOpaque(value, &class_id));
+	}
+
+	static int lazy_prototype_get_own_property(
+			JSContext *call_context,
+			JSPropertyDescriptor *descriptor,
+			JSValueConst object,
+			JSAtom property) {
+		Impl *binding = from_context(call_context);
+		auto *state = binding == nullptr
+				? nullptr
+				: static_cast<LazyPrototypeState *>(
+						  JS_GetOpaque(object, binding->lazy_prototype_class_id));
+		if (state == nullptr || state->resolved) {
+			return 0;
+		}
+		state->resolved = true;
+		const std::uint32_t class_index = state->class_index;
+		if (!binding->ensure_class_ready(class_index)) {
+			return -1;
+		}
+		ScopedJSValue wrapper(call_context, binding->cached_wrapper(state->object_id));
+		if (JS_IsException(wrapper.get())) {
+			return -1;
+		}
+		if (JS_IsObject(wrapper.get())) {
+			if (!binding->copy_static_values(wrapper.get(), class_index) ||
+					JS_SetPrototype(
+							call_context,
+							wrapper.get(),
+							binding->class_prototypes[class_index]) < 0) {
+				return -1;
+			}
+			const int own = JS_GetOwnProperty(call_context, descriptor, wrapper.get(), property);
+			if (own != 0) {
+				return own;
+			}
+		}
+		// Answer this lookup from the class prototype chain; getters run
+		// with the original receiver.
+		ScopedJSValue current(
+				call_context,
+				JS_DupValue(call_context, binding->class_prototypes[class_index]));
+		while (JS_IsObject(current.get())) {
+			const int found = JS_GetOwnProperty(call_context, descriptor, current.get(), property);
+			if (found != 0) {
+				return found;
+			}
+			ScopedJSValue parent(call_context, JS_GetPrototype(call_context, current.get()));
+			if (JS_IsException(parent.get())) {
+				return -1;
+			}
+			current = std::move(parent);
+		}
+		return 0;
+	}
+
+	// The live wrapper of an object, or undefined.
+	JSValue cached_wrapper(std::uint64_t object_id) {
+		const auto cached = object_wrappers.find(object_id);
+		return cached == object_wrappers.end()
+				? JS_UNDEFINED
+				: dereference_weak_reference(cached->second.weak_reference);
 	}
 
 	JSValue variant_namespace() const {
@@ -4227,6 +4347,17 @@ struct GodotBinding::Impl {
 		constructor_class_definition.exotic = &constructor_exotic_methods;
 		if (JS_NewClass(runtime, constructor_class_id, &constructor_class_definition) < 0) {
 			error = "QuickJS-ng could not register the Godot class constructor class";
+			return false;
+		}
+		lazy_prototype_class_id = JS_NewClassID(runtime, &lazy_prototype_class_id);
+		static JSClassExoticMethods lazy_prototype_exotic_methods{};
+		lazy_prototype_exotic_methods.get_own_property = lazy_prototype_get_own_property;
+		JSClassDef lazy_prototype_definition{};
+		lazy_prototype_definition.class_name = "GodotLazyPrototype";
+		lazy_prototype_definition.finalizer = lazy_prototype_finalizer;
+		lazy_prototype_definition.exotic = &lazy_prototype_exotic_methods;
+		if (JS_NewClass(runtime, lazy_prototype_class_id, &lazy_prototype_definition) < 0) {
+			error = "QuickJS-ng could not register the Godot lazy prototype class";
 			return false;
 		}
 		ScopedJSValue function_constructor(

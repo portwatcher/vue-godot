@@ -43,7 +43,6 @@ struct ReflectedMethod {
 struct ReflectedProperty {
 	std::string name;
 	std::string type;
-	bool writable = true;
 };
 
 struct ReflectedSignal {
@@ -105,6 +104,12 @@ bool reflect_class(
 		const std::string &class_name,
 		ReflectedClass &reflected,
 		std::string &error);
+
+// True when ClassDB has a setter for the property (asked one property at a
+// time: only for properties that the binding defines).
+bool reflect_property_writable(
+		const std::string &class_name,
+		const std::string &property_name);
 
 // Converts a ClassDB PropertyInfo dictionary to the type spelling of
 // extension_api.json.

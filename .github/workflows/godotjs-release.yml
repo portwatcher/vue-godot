@@ -151,13 +151,13 @@ jobs:
           --workdir /workspace
           emscripten/emsdk@sha256:2d3fb46aa26bf2824b14c1c12a4002c1a04751b0e935f907a101c2554610214d
           node packages/godot-js-runtime/scripts/build-release-artifacts.mjs
-          --platform web --mode all --clean
+          --platform web --mode all --clean --fixtures
 
       - name: Build release artifacts
         if: matrix.platform != 'web'
         run: >-
           npm run build:release --workspace=packages/godot-js-runtime --
-          --platform "${{ matrix.platform }}" --mode all --clean
+          --platform "${{ matrix.platform }}" --mode all --clean --fixtures
 
       - name: Verify release artifacts
         run: >-
@@ -169,6 +169,17 @@ jobs:
         with:
           name: godotjs-${{ matrix.platform }}
           path: packages/godot-js-runtime/addon/godotjs/bin
+          compression-level: 0
+          if-no-files-found: error
+
+      # Test GDExtensions for the two-extension export smoke. Not part of
+      # the release ZIP (the name avoids the godotjs-* download pattern).
+      - name: Upload fixture GDExtensions
+        if: matrix.platform != 'ios'
+        uses: actions/upload-artifact@v7
+        with:
+          name: extension-fixtures-${{ matrix.platform }}
+          path: packages/godot-js-runtime/native/bin/fixtures
           compression-level: 0
           if-no-files-found: error
 
@@ -307,7 +318,14 @@ jobs:
           name: godotjs-release
           path: .artifacts/godotjs/${{ needs.package-release.outputs.godotjs_version }}
 
-      - name: Export both applications in debug and release modes
+      - name: Download fixture GDExtensions
+        uses: actions/download-artifact@v8
+        with:
+          pattern: extension-fixtures-*
+          path: packages/godot-js-runtime/native/bin/fixtures
+          merge-multiple: true
+
+      - name: Export all applications in debug and release modes
         shell: bash
         run: >-
           node packages/godot-js-runtime/scripts/smoke-platform-exports.mjs
