@@ -297,6 +297,14 @@ npm run proof:macos --workspace=desktop-companion-demo   # real windows (moves t
 npm run export:macos --workspace=desktop-companion-demo  # exported, thinned, signed app
 ```
 
+CI: `desktop-native.yml` builds the add-on and runs `smoke:native` (stock
+Godot, no JavaScript runtime); `desktop-demo-smoke.yml` builds the JavaScript
+runtime and the add-on from the tree and runs the demo's headless smoke, so a
+runtime change that breaks the desktop layer fails there. The demo smoke fails
+on any JavaScript error in the Godot log, also one thrown inside a Godot
+callback. `VGD_SMOKE_SKIP_KEYCHAIN=1` skips the Keychain round trip on runners
+without an unlocked login keychain.
+
 ## License
 
 MIT

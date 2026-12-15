@@ -97,7 +97,9 @@ async function runSmoke(): Promise<void> {
   checks['native'] = { available: nativeDesktop.isAvailable(), version: nativeDesktop.version(), platform: nativeDesktop.platform() }
   if (OS.has_feature('macos')) {
     expect('native-loaded', nativeDesktop.isAvailable(), checks['native'])
-    expect('keychain', await actions.keychainRoundTrip(), demo.keychain)
+    // CI runners have no unlocked login keychain (same switch as smoke:native).
+    if (OS.get_environment('VGD_SMOKE_SKIP_KEYCHAIN') === '1') checks['keychain'] = 'skipped'
+    else expect('keychain', await actions.keychainRoundTrip(), demo.keychain)
     const deviceName = getDeviceNameInfo()
     expect('device-name', deviceName.name.length > 0 && deviceName.source === 'computer-name', { length: deviceName.name.length, source: deviceName.source })
   }
