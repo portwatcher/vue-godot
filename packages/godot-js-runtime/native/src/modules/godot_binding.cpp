@@ -3671,35 +3671,42 @@ struct GodotBinding::Impl {
 		const JSValueConst prototype = class_prototypes[class_index];
 		const JSValueConst constructor = class_constructors[class_index];
 		for (const ReflectedMethod &method : reflected.methods) {
-			const JSValueConst target = method.is_static ? constructor : prototype;
-			const int exists = has_own_property(target, method.name.c_str());
-			if (exists < 0) {
-				return false;
-			}
-			if (exists > 0) {
-				continue;
-			}
-			const auto method_index = static_cast<std::uint32_t>(dynamic_methods.size());
-			DynamicMethod &entry = dynamic_methods.emplace_back();
-			entry.owner = class_index;
-			entry.name = method.name;
-			entry.godot_name = godot::StringName(godot_string(method.name));
-			entry.arguments = method.arguments;
-			entry.required_arguments_count = method.required_arguments_count;
-			entry.flags = (method.is_static ? METHOD_STATIC : 0U) |
-					(method.is_vararg ? METHOD_VARARG : 0U) |
-					(method.is_virtual ? METHOD_VIRTUAL : 0U);
-			entry.has_hash = method.has_hash;
-			entry.hash = method.hash;
-			if (!define_own_value(
-						target,
-						method.name.c_str(),
-						indexed_function(
-								js_dynamic_method,
-								method.name.c_str(),
-								method.required_arguments_count,
-								method_index))) {
-				return false;
+			// A name-only method (release template) may be static or not:
+			// define it on both sides.
+			for (const bool as_static : { false, true }) {
+				if (!method.name_only && as_static != method.is_static) {
+					continue;
+				}
+				const JSValueConst target = as_static ? constructor : prototype;
+				const int exists = has_own_property(target, method.name.c_str());
+				if (exists < 0) {
+					return false;
+				}
+				if (exists > 0) {
+					continue;
+				}
+				const auto method_index = static_cast<std::uint32_t>(dynamic_methods.size());
+				DynamicMethod &entry = dynamic_methods.emplace_back();
+				entry.owner = class_index;
+				entry.name = method.name;
+				entry.godot_name = godot::StringName(godot_string(method.name));
+				entry.arguments = method.arguments;
+				entry.required_arguments_count = method.required_arguments_count;
+				entry.flags = (as_static ? METHOD_STATIC : 0U) |
+						(method.is_vararg ? METHOD_VARARG : 0U) |
+						(method.is_virtual ? METHOD_VIRTUAL : 0U);
+				entry.has_hash = method.has_hash;
+				entry.hash = method.hash;
+				if (!define_own_value(
+							target,
+							method.name.c_str(),
+							indexed_function(
+									js_dynamic_method,
+									method.name.c_str(),
+									method.required_arguments_count,
+									method_index))) {
+					return false;
+				}
 			}
 		}
 		for (const ReflectedProperty &property : reflected.properties) {

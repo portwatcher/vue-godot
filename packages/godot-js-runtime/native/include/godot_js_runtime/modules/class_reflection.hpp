@@ -38,6 +38,11 @@ struct ReflectedMethod {
 	// engines do. Without a hash the binding calls by name.
 	bool has_hash = false;
 	std::uint32_t hash = 0;
+	// Release export templates report ClassDB methods by name only. Then
+	// the argument types are unknown ("Variant", checked by Godot), and so
+	// is whether the method is static: the binding defines it both on the
+	// prototype and on the constructor.
+	bool name_only = false;
 };
 
 struct ReflectedProperty {

@@ -95,6 +95,31 @@ bool reflect_methods(
 		if (entry.name.empty()) {
 			continue;
 		}
+		if (!method.has(godot::String("args"))) {
+			// Release export template: names only.
+			if (entry.name[0] == '_') {
+				continue;
+			}
+			godot::Variant count;
+			std::string count_error;
+			std::int64_t argument_count = 0;
+			if (call_class_db(
+						"class_get_method_argument_count",
+						{ class_name, godot::StringName(godot_string(entry.name)), true },
+						count,
+						count_error) &&
+					count.get_type() == godot::Variant::INT) {
+				argument_count = static_cast<std::int64_t>(count);
+			}
+			for (std::int64_t argument = 0; argument < argument_count; ++argument) {
+				entry.arguments.push_back(
+						{ "argument_" + std::to_string(argument), "Variant" });
+			}
+			entry.is_vararg = true;
+			entry.name_only = true;
+			reflected.methods.push_back(std::move(entry));
+			continue;
+		}
 		const std::int64_t flags = dictionary_integer(method, "flags");
 		// Same filter as Godot's extension_api.json dump: hidden "_" methods
 		// and core virtual methods are not part of the scripting API.
