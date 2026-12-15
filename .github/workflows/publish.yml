@@ -63,6 +63,16 @@ jobs:
       - name: Install virtual display
         run: sudo apt-get update && sudo apt-get install -y xvfb
 
+      # The release preflight runs the stock-Godot smokes, which load the
+      # Linux godot-js-runtime library and the two test GDExtensions. The build
+      # rewrites the tracked source manifest; restore it, because the
+      # publish script refuses a dirty working tree.
+      - name: Build Linux godot-js-runtime GDExtension and test GDExtensions
+        run: |
+          npm run build:native --workspace=packages/godot-js-runtime -- \
+            --platform linux --arch x86_64 --target template_debug --fixtures
+          git checkout -- packages/godot-js-runtime/addon/godot_js_runtime/manifest.json
+
       - name: Publish
         env:
           NPM_DIST_TAG: ${{ inputs.dist_tag || 'latest' }}

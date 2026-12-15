@@ -10,3 +10,5 @@ addon/godot_js_runtime/bin/*
 # The export-extension fixture keeps hand-written scripts in dist/, where the
 # export include filter looks for application scripts.
 !/native/tests/fixtures/export-extension/dist/
+# Build output of revisions from before the rename to godot-js-runtime.
+addon/godotjs/
