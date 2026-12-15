@@ -32,11 +32,21 @@ import { classifySource, loadTexture } from '../utils/textureLoader.js'
  *   <Img src="res://icon.svg" :style="{ width: 64, height: 64, objectFit: 'contain' }"></Img>
  *   <Img src="data:image/png;base64,iVBOR..."></Img>
  *   <Img src="https://example.com/photo.jpg"></Img>
+ *   <Img :src="signedUrl" :cache-key="'portrait:' + id"></Img>
+ *
+ * Remote images go through the in-memory remote texture cache: components
+ * that show one URL share one request and one texture. `cacheKey` replaces
+ * the URL as the cache key (signed URLs whose query changes).
  */
 export const Img = defineComponent({
   name: 'Img',
   props: {
     src: {
+      type: String,
+      default: undefined,
+    },
+    /** Remote images: cache key instead of the URL (signed URLs). */
+    cacheKey: {
       type: String,
       default: undefined,
     },
@@ -48,9 +58,12 @@ export const Img = defineComponent({
     const loading = ref(false)
 
     // String `src` prop — handles local, data-URI, and remote sources.
+    // A load that finishes after `src` changed again is dropped.
+    let loadVersion = 0
     watch(
-      () => props.src,
-      async (src) => {
+      () => [props.src, props.cacheKey] as const,
+      async ([src, cacheKey]) => {
+        const version = ++loadVersion
         if (!src) {
           texture.value = null
           return
@@ -62,13 +75,15 @@ export const Img = defineComponent({
           // Async path — show nothing (or stale texture) while loading.
           loading.value = true
           try {
-            texture.value = await loadTexture(src)
+            const loaded = await loadTexture(src, { cacheKey })
+            if (version === loadVersion) texture.value = loaded
           } finally {
-            loading.value = false
+            if (version === loadVersion) loading.value = false
           }
         } else {
           // Synchronous path (local resources and data URIs).
-          texture.value = await loadTexture(src)
+          const loaded = await loadTexture(src)
+          if (version === loadVersion) texture.value = loaded
         }
       },
       { immediate: true },

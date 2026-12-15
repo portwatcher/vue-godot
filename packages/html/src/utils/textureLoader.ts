@@ -8,6 +8,10 @@ import {
 } from 'godot'
 import { resolveAssetPath } from './assetResolver.js'
 import { parseDataUri } from './dataUri.js'
+import {
+  loadThroughRemoteTextureCache,
+  type DecodedRemoteTexture,
+} from './remoteTextureCache.js'
 
 /**
  * Union of all `Image.load_*_from_buffer` method names.
@@ -196,17 +200,42 @@ export function loadSvgTextureFromFile(
 // Remote fetching
 // ---------------------------------------------------------------------------
 
+/** Options for loading a remote (`http://` / `https://`) image. */
+export interface RemoteTextureOptions {
+  /**
+   * Key for the in-memory texture cache and for sharing a request in flight,
+   * instead of the URL as given. Use it for signed URLs whose query changes
+   * while the image stays the same. An empty string means the URL.
+   */
+  cacheKey?: string
+}
+
 /**
  * Fetch a remote image and return it as an ImageTexture.
  *
  * Uses `@vue-godot/browser`'s fetch implementation which is built on
  * Godot's HTTPClient — no browser APIs required.
  *
- * Returns `null` if the request fails or the format is unsupported.
+ * Loads go through the in-memory remote texture cache: overlapping loads of
+ * one key share one request, and a decoded texture is reused until it is
+ * evicted or cleared (see `configureRemoteTextureCache`). The key is the URL
+ * as given, or `options.cacheKey`.
+ *
+ * Returns `null` if the request fails or the format is unsupported; such
+ * results are not cached.
  */
-export async function fetchRemoteTexture(
+export function fetchRemoteTexture(
   url: string,
+  options: RemoteTextureOptions = {},
 ): Promise<ImageTexture | null> {
+  return loadThroughRemoteTextureCache(options.cacheKey || url, () =>
+    downloadRemoteTexture(url),
+  )
+}
+
+async function downloadRemoteTexture(
+  url: string,
+): Promise<DecodedRemoteTexture | null> {
   const res = await godotFetch(url)
   if (!res.ok) return null
 
@@ -230,7 +259,10 @@ export async function fetchRemoteTexture(
   const err = callImageLoader(image, loaderMethod, buffer)
   if (err !== 0) return null
 
-  return ImageTexture.create_from_image(image)
+  return {
+    texture: ImageTexture.create_from_image(image),
+    bytes: Number(image.get_data_size()),
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -243,12 +275,14 @@ export async function fetchRemoteTexture(
  * Supported source types:
  *   - Godot resource paths (`res://`, `user://`, relative)
  *   - Data URIs (`data:image/png;base64,…`)
- *   - Remote URLs (`http://`, `https://`)
+ *   - Remote URLs (`http://`, `https://`), through the remote texture cache
+ *     (`options.cacheKey` replaces the URL as the cache key)
  *
  * Returns a Promise that resolves to the texture or `null`.
  */
 export async function loadTexture(
   src: string,
+  options: RemoteTextureOptions = {},
 ): Promise<Texture2D | ImageTexture | null> {
   const kind = classifySource(src)
 
@@ -278,7 +312,7 @@ export async function loadTexture(
   }
 
   if (kind === 'remote') {
-    return fetchRemoteTexture(src)
+    return fetchRemoteTexture(src, options)
   }
 
   return null

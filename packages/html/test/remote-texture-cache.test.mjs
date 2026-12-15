@@ -1,0 +1,285 @@
+import assert from 'node:assert/strict'
+import http from 'node:http'
+import { register } from 'node:module'
+import test from 'node:test'
+import { reactive } from '@vue/runtime-core'
+
+register(new URL('./godot-browser-loader.mjs', import.meta.url).href)
+
+const { fetchRemoteTexture, loadTexture } = await import(
+  '../dist/utils/textureLoader.js'
+)
+const cache = await import('../dist/utils/remoteTextureCache.js')
+const { Img } = await import('../dist/components/Img.js')
+
+// A local server that counts every request it gets.
+const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+const requests = []
+const server = http.createServer((req, res) => {
+  requests.push(req.url)
+  const path = req.url.split('?')[0]
+  setTimeout(
+    () => {
+      if (path === '/missing.png') {
+        res.writeHead(404)
+        res.end()
+      } else if (path === '/not-an-image') {
+        res.writeHead(200, { 'content-type': 'text/plain' })
+        res.end('hello')
+      } else {
+        res.writeHead(200, { 'content-type': 'image/png' })
+        res.end(PNG)
+      }
+    },
+    path === '/slow.png' ? 150 : 20,
+  )
+})
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+const base = `http://127.0.0.1:${server.address().port}`
+
+// The mocked @vue-godot/browser fetch hands requests to Node's fetch.
+let throwFor = null
+globalThis.__htmlTestFetchHandler = (url) => {
+  if (throwFor && String(url).includes(throwFor)) {
+    return Promise.reject(new TypeError('connection refused'))
+  }
+  return fetch(url)
+}
+test.after(() => {
+  globalThis.__htmlTestFetchHandler = null
+  server.close()
+})
+
+const count = (url) => requests.filter((entry) => entry === url).length
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+function reset() {
+  cache.clearRemoteTextureCache()
+  cache.configureRemoteTextureCache(cache.DEFAULT_REMOTE_TEXTURE_CACHE_LIMITS)
+  requests.length = 0
+  throwFor = null
+  delete globalThis.__htmlTestImageDataSize
+}
+
+// Render an <Img> and wait (up to 2 s, the requests are real) for its texture.
+async function renderImg(props) {
+  const render = Img.setup(props, { emit: () => {}, slots: {} })
+  for (let waited = 0; waited < 2000; waited += 10) {
+    const vnode = render()
+    if (vnode.props.texture != null) return vnode
+    await delay(10)
+  }
+  return render()
+}
+
+test('overlapping loads of one URL share one request and one texture', async () => {
+  reset()
+  const before = cache.getRemoteTextureCacheStats()
+  const url = `${base}/one.png`
+  const [a, b, c] = await Promise.all([
+    fetchRemoteTexture(url),
+    fetchRemoteTexture(url),
+    loadTexture(url),
+  ])
+  assert.equal(count('/one.png'), 1)
+  assert.ok(a)
+  assert.equal(b, a)
+  assert.equal(c, a)
+  const after = cache.getRemoteTextureCacheStats()
+  assert.equal(after.misses - before.misses, 1)
+  assert.equal(after.shared - before.shared, 2)
+  assert.equal(after.inFlight, 0)
+})
+
+test('a later load of the same URL comes from the cache', async () => {
+  reset()
+  const url = `${base}/two.png`
+  const first = await fetchRemoteTexture(url)
+  const hits = cache.getRemoteTextureCacheStats().hits
+  const second = await fetchRemoteTexture(url)
+  assert.equal(count('/two.png'), 1)
+  assert.equal(second, first)
+  assert.equal(cache.getRemoteTextureCacheStats().hits, hits + 1)
+})
+
+test('two <Img> components with one URL make one request', async () => {
+  reset()
+  const src = `${base}/portrait.png`
+  const [first, second] = await Promise.all([
+    renderImg({ src }),
+    renderImg({ src }),
+  ])
+  const third = await renderImg({ src })
+  assert.equal(count('/portrait.png'), 1)
+  assert.ok(first.props.texture)
+  assert.equal(second.props.texture, first.props.texture)
+  assert.equal(third.props.texture, first.props.texture)
+})
+
+test('failed loads are not cached', async () => {
+  reset()
+  assert.equal(await fetchRemoteTexture(`${base}/missing.png`), null)
+  assert.equal(await fetchRemoteTexture(`${base}/missing.png`), null)
+  assert.equal(count('/missing.png'), 2)
+
+  assert.equal(await fetchRemoteTexture(`${base}/not-an-image`), null)
+  assert.equal(await fetchRemoteTexture(`${base}/not-an-image`), null)
+  assert.equal(count('/not-an-image'), 2)
+
+  // Overlapping failing loads still share their one request.
+  const both = await Promise.all([
+    fetchRemoteTexture(`${base}/missing.png`),
+    fetchRemoteTexture(`${base}/missing.png`),
+  ])
+  assert.deepEqual(both, [null, null])
+  assert.equal(count('/missing.png'), 3)
+
+  // A thrown error reaches every waiting load and is not kept either.
+  throwFor = '/down.png'
+  const results = await Promise.allSettled([
+    fetchRemoteTexture(`${base}/down.png`),
+    fetchRemoteTexture(`${base}/down.png`),
+  ])
+  assert.deepEqual(
+    results.map((result) => result.status),
+    ['rejected', 'rejected'],
+  )
+  throwFor = null
+  assert.ok(await fetchRemoteTexture(`${base}/down.png`))
+  assert.equal(count('/down.png'), 1)
+  assert.equal(cache.getRemoteTextureCacheStats().entries, 1)
+})
+
+test('the least recently used texture leaves first when the count bound is reached', async () => {
+  reset()
+  cache.configureRemoteTextureCache({ maxEntries: 2 })
+  const a = await fetchRemoteTexture(`${base}/a.png`)
+  await fetchRemoteTexture(`${base}/b.png`)
+  assert.equal(await fetchRemoteTexture(`${base}/a.png`), a) // a is now the most recent
+  await fetchRemoteTexture(`${base}/c.png`) // drops b
+  assert.equal(cache.getRemoteTextureCacheStats().entries, 2)
+  assert.equal(await fetchRemoteTexture(`${base}/a.png`), a)
+  await fetchRemoteTexture(`${base}/b.png`)
+  assert.deepEqual(
+    [count('/a.png'), count('/b.png'), count('/c.png')],
+    [1, 2, 1],
+  )
+  assert.ok(cache.getRemoteTextureCacheStats().evictions >= 2)
+})
+
+test('the byte bound counts decoded sizes; a texture over the bound is not kept', async () => {
+  reset()
+  globalThis.__htmlTestImageDataSize = 1000
+  cache.configureRemoteTextureCache({ maxBytes: 2500 })
+  await fetchRemoteTexture(`${base}/x.png`)
+  await fetchRemoteTexture(`${base}/y.png`)
+  await fetchRemoteTexture(`${base}/z.png`)
+  let stats = cache.getRemoteTextureCacheStats()
+  assert.equal(stats.entries, 2)
+  assert.equal(stats.bytes, 2000)
+  await fetchRemoteTexture(`${base}/x.png`)
+  assert.equal(count('/x.png'), 2) // x was evicted
+
+  globalThis.__htmlTestImageDataSize = 3000
+  assert.ok(await fetchRemoteTexture(`${base}/huge.png`))
+  stats = cache.getRemoteTextureCacheStats()
+  assert.equal(stats.entries, 2)
+  assert.equal(stats.bytes, 2000)
+
+  // Lowering a bound trims at once.
+  cache.configureRemoteTextureCache({ maxBytes: 1000 })
+  assert.equal(cache.getRemoteTextureCacheStats().entries, 1)
+})
+
+test('cacheKey replaces the URL for signed URLs whose query changes', async () => {
+  reset()
+  const first = await fetchRemoteTexture(`${base}/sig.png?s=1`, {
+    cacheKey: 'portrait:7',
+  })
+  const second = await loadTexture(`${base}/sig.png?s=2`, {
+    cacheKey: 'portrait:7',
+  })
+  assert.equal(second, first)
+  assert.equal(count('/sig.png?s=1') + count('/sig.png?s=2'), 1)
+
+  // Without a key the URL as given is the key.
+  await fetchRemoteTexture(`${base}/sig.png?s=3`)
+  await fetchRemoteTexture(`${base}/sig.png?s=4`)
+  assert.equal(count('/sig.png?s=3') + count('/sig.png?s=4'), 2)
+
+  // <Img cache-key> uses the same key.
+  const vnode = await renderImg({
+    src: `${base}/sig.png?s=5`,
+    cacheKey: 'portrait:7',
+  })
+  assert.equal(vnode.props.texture, first)
+  assert.equal(count('/sig.png?s=5'), 0)
+})
+
+test('clearing drops cached textures and keeps a cleared request from being stored', async () => {
+  reset()
+  const one = await fetchRemoteTexture(`${base}/k1.png`)
+  await fetchRemoteTexture(`${base}/k2.png`)
+  cache.clearRemoteTextureCache(`${base}/k1.png`)
+  assert.notEqual(await fetchRemoteTexture(`${base}/k1.png`), one)
+  await fetchRemoteTexture(`${base}/k2.png`)
+  assert.deepEqual([count('/k1.png'), count('/k2.png')], [2, 1])
+
+  cache.clearRemoteTextureCache()
+  assert.equal(cache.getRemoteTextureCacheStats().entries, 0)
+  await fetchRemoteTexture(`${base}/k2.png`)
+  assert.equal(count('/k2.png'), 2)
+
+  // Cleared while in flight: the waiting load still gets its texture, it is not
+  // stored, and a load after the clear starts a new request.
+  const pending = fetchRemoteTexture(`${base}/slow.png`)
+  await delay(10)
+  cache.clearRemoteTextureCache(`${base}/slow.png`)
+  const fresh = fetchRemoteTexture(`${base}/slow.png`)
+  const [old, current] = await Promise.all([pending, fresh])
+  assert.ok(old)
+  assert.ok(current)
+  assert.notEqual(old, current)
+  assert.equal(count('/slow.png'), 2)
+  assert.equal(await fetchRemoteTexture(`${base}/slow.png`), current)
+})
+
+test('an evicted texture stays usable; the next load decodes a new one', async () => {
+  reset()
+  cache.configureRemoteTextureCache({ maxEntries: 1 })
+  const shown = await fetchRemoteTexture(`${base}/shown.png`)
+  await fetchRemoteTexture(`${base}/other.png`) // evicts shown
+  assert.equal(shown.__mock, true) // the node's texture object is untouched
+  const again = await fetchRemoteTexture(`${base}/shown.png`)
+  assert.ok(again)
+  assert.notEqual(again, shown)
+  assert.equal(count('/shown.png'), 2)
+})
+
+test('maxEntries 0 keeps nothing but still shares requests in flight; bounds are checked', async () => {
+  reset()
+  cache.configureRemoteTextureCache({ maxEntries: 0 })
+  const [a, b] = await Promise.all([
+    fetchRemoteTexture(`${base}/zero.png`),
+    fetchRemoteTexture(`${base}/zero.png`),
+  ])
+  assert.equal(b, a)
+  await fetchRemoteTexture(`${base}/zero.png`)
+  assert.equal(count('/zero.png'), 2)
+  assert.equal(cache.getRemoteTextureCacheStats().entries, 0)
+
+  assert.throws(() => cache.configureRemoteTextureCache({ maxEntries: -1 }), RangeError)
+  assert.throws(() => cache.configureRemoteTextureCache({ maxBytes: 1.5 }), RangeError)
+})
+
+test('<Img> keeps the texture of its latest src when an older load finishes later', async () => {
+  reset()
+  const fast = `${base}/fast.png`
+  const fastTexture = await fetchRemoteTexture(fast)
+  const props = reactive({ src: `${base}/slow.png` })
+  const render = Img.setup(props, { emit: () => {}, slots: {} })
+  await delay(10)
+  props.src = fast
+  await delay(250) // the slow load has finished by now
+  assert.equal(render().props.texture, fastTexture)
+})

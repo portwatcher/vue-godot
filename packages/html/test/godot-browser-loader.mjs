@@ -309,6 +309,11 @@ export function load(url, context, nextLoad) {
             return this._loadBuffer(buffer, 'png')
           }
 
+          // Decoded size; tests set __htmlTestImageDataSize to drive the cache's byte bound.
+          get_data_size() {
+            return globalThis.__htmlTestImageDataSize ?? this._bufferByteLength ?? 0
+          }
+
           load_jpg_from_buffer(buffer) {
             return this._loadBuffer(buffer, 'jpg')
           }
@@ -456,6 +461,7 @@ export function load(url, context, nextLoad) {
 
         globalThis.__audioTestFetchHandler = null
         globalThis.__videoTestFetchHandler = null
+        globalThis.__htmlTestFetchHandler = null
 
         function contentTypeForUrl(url) {
           const value = String(url)
@@ -471,6 +477,9 @@ export function load(url, context, nextLoad) {
         }
 
         export async function fetch(url) {
+          if (globalThis.__htmlTestFetchHandler) {
+            return globalThis.__htmlTestFetchHandler(url)
+          }
           if (globalThis.__audioTestFetchHandler) {
             return globalThis.__audioTestFetchHandler(url)
           }
