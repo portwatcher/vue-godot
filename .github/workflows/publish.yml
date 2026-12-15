@@ -34,8 +34,13 @@ jobs:
     timeout-minutes: 120
 
     steps:
+      # Full history: the release preflight checks that the runtime
+      # manifest's gitCommit is an ancestor of HEAD, which a shallow
+      # checkout cannot answer.
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Setup Node
         uses: actions/setup-node@v7
