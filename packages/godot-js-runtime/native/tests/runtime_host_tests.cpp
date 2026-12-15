@@ -1,16 +1,20 @@
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <functional>
 #include <iostream>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
+#include "godot_js_runtime/runtime/execution_budget.hpp"
 #include "godot_js_runtime/runtime/module_resolver.hpp"
 #include "godot_js_runtime/runtime/module_format.hpp"
 #include "godot_js_runtime/runtime/resource_provider.hpp"
 #include "godot_js_runtime/runtime/runtime_host.hpp"
+#include "godot_js_runtime/runtime/runtime_module_provider.hpp"
 #include "godot_js_runtime/runtime/source_map.hpp"
 
 namespace {
@@ -19,10 +23,14 @@ using godot_js_runtime::ConsoleLevel;
 using godot_js_runtime::ConsoleMessage;
 using godot_js_runtime::ConsoleSink;
 using godot_js_runtime::EvaluationResult;
+using godot_js_runtime::ExecutionBudget;
+using godot_js_runtime::JavaScriptReentryScope;
+using godot_js_runtime::NativeCallScope;
 using godot_js_runtime::ModuleKind;
 using godot_js_runtime::ModuleResolution;
 using godot_js_runtime::ResourceProvider;
 using godot_js_runtime::RuntimeHost;
+using godot_js_runtime::RuntimeModuleProvider;
 using godot_js_runtime::RuntimeOptions;
 using godot_js_runtime::SourceMap;
 using godot_js_runtime::SourceMapRegistry;
@@ -524,12 +532,139 @@ void test_deterministic_teardown() {
 	}
 }
 
+// Native functions that stand in for Godot calls made from JavaScript:
+// nativeSleep(ms) blocks in native code; nativeCallback(fn, ms) blocks, then
+// calls back into JavaScript, as a signal handler would.
+class NativeCallsProvider final : public RuntimeModuleProvider {
+public:
+	static NativeCallsProvider *active;
+	ExecutionBudget *budget = nullptr;
+
+	bool supports_module(const std::string &) const noexcept override {
+		return false;
+	}
+
+	bool install(JSContext *context, std::string &) override {
+		active = this;
+		JSValue global = JS_GetGlobalObject(context);
+		JS_SetPropertyStr(context, global, "nativeSleep", JS_NewCFunction(context, native_sleep, "nativeSleep", 1));
+		JS_SetPropertyStr(context, global, "nativeCallback", JS_NewCFunction(context, native_callback, "nativeCallback", 2));
+		JS_FreeValue(context, global);
+		return true;
+	}
+
+	JSModuleDef *load_es_module(JSContext *, const std::string &) override {
+		return nullptr;
+	}
+
+	JSValue load_commonjs_module(JSContext *, const std::string &) override {
+		return JS_UNDEFINED;
+	}
+
+	void shutdown(JSContext *) noexcept override {
+		active = nullptr;
+	}
+
+	const std::vector<std::string> &feature_names() const noexcept override {
+		static const std::vector<std::string> none;
+		return none;
+	}
+
+	void attach_execution_budget(ExecutionBudget *execution_budget) noexcept override {
+		budget = execution_budget;
+	}
+
+private:
+	static void sleep_milliseconds(JSContext *context, JSValueConst value) {
+		std::int32_t milliseconds = 0;
+		JS_ToInt32(context, &milliseconds, value);
+		std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds));
+	}
+
+	static JSValue native_sleep(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
+		NativeCallScope native_call(active->budget, "Test", "nativeSleep");
+		sleep_milliseconds(context, argc > 0 ? argv[0] : JS_UNDEFINED);
+		return JS_UNDEFINED;
+	}
+
+	static JSValue native_callback(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
+		NativeCallScope native_call(active->budget, "Test", "nativeCallback");
+		sleep_milliseconds(context, argc > 1 ? argv[1] : JS_UNDEFINED);
+		JavaScriptReentryScope reentry(active->budget);
+		return JS_Call(context, argv[0], JS_UNDEFINED, 0, nullptr);
+	}
+};
+
+NativeCallsProvider *NativeCallsProvider::active = nullptr;
+
+void test_execution_limit_counts_javascript_only() {
+	MemoryResources resources;
+	RecordingConsole console;
+	RuntimeOptions options = leak_checked_options();
+	options.execution_timeout_milliseconds = 200;
+	NativeCallsProvider provider;
+	RuntimeHost runtime(resources, console, options, &provider);
+	expect(provider.budget != nullptr, "the host did not attach its execution budget");
+
+	expect_ok(
+			runtime.evaluate_script(
+					"nativeSleep(400); let sum = 0; for (let i = 0; i < 1000; i++) sum += i; sum",
+					"res://tests/native-time.js"),
+			"time in a native call counted toward the execution limit");
+
+	const EvaluationResult after_native = runtime.evaluate_script(
+			"nativeSleep(50); while (true) {}",
+			"res://tests/native-then-loop.js");
+	expect_failure(after_native, "JavaScript loop after a native call");
+	const std::string &message = after_native.exception->message;
+	expect(message.rfind("interrupted", 0) == 0, "the limit error no longer starts with 'interrupted': " + message);
+	expect(message.find("JavaScript ran for") != std::string::npos, "the limit error does not report the JavaScript time: " + message);
+	expect(message.find("Test.nativeSleep") != std::string::npos, "the limit error does not name the longest native call: " + message);
+	expect(message.find("were not counted") != std::string::npos, "the limit error does not say native time is excluded: " + message);
+	expect(message.find("does not continue") != std::string::npos, "the limit error does not say the call stops: " + message);
+
+	expect_ok(
+			runtime.evaluate_script(
+					"nativeCallback(() => { let sum = 0; for (let i = 0; i < 1000; i++) sum += i; return sum }, 400)",
+					"res://tests/native-callback.js"),
+			"a long native call before a callback counted toward the execution limit");
+	expect_failure(
+			runtime.evaluate_script(
+					"nativeCallback(() => { while (true) {} }, 10)",
+					"res://tests/native-callback-loop.js"),
+			"JavaScript in a callback inside a native call");
+
+	expect_ok(
+			runtime.evaluate_script(
+					"globalThis.finished = 0;"
+					"for (let job = 0; job < 3; job++) Promise.resolve().then(() => {"
+					"  const end = Date.now() + 120; while (Date.now() < end) {} globalThis.finished++ })",
+					"res://tests/promise-jobs.js"),
+			"Promise job scheduling");
+	expect_ok(runtime.pump_jobs(), "three Promise jobs under the limit each");
+	const EvaluationResult finished = runtime.evaluate_script("globalThis.finished");
+	expect_ok(finished, "Promise job count read");
+	expect(finished.value == "3", "Promise jobs shared one execution limit: " + finished.value);
+
+	expect_ok(
+			runtime.evaluate_script(
+					"Promise.resolve().then(() => { while (true) {} })",
+					"res://tests/promise-loop.js"),
+			"Promise loop scheduling");
+	const EvaluationResult looping_job = runtime.pump_jobs();
+	expect_failure(looping_job, "a looping Promise job");
+	expect(
+			looping_job.exception->message.find("An interrupted Promise job does not continue") != std::string::npos,
+			"the Promise job limit error does not name the job: " + looping_job.exception->message);
+}
+
 } // namespace
 
 int main() {
 	const std::vector<std::pair<std::string, std::function<void()>>> tests = {
 		{ "evaluation, exceptions, console, features", test_evaluation_exceptions_console_and_features },
 		{ "Promises, interrupt, memory, job limits", test_promises_interrupt_memory_and_job_limits },
+		{ "execution limit counts JavaScript only", test_execution_limit_counts_javascript_only },
 		{ "module resolution", test_module_resolution },
 		{ "ESM, JSON, cycles, cache, bad paths", test_esm_json_cycles_cache_and_bad_paths },
 		{ "CommonJS, JSON, cycles, cache, Vite chunks", test_commonjs_json_cycles_cache_and_vite_chunks },

@@ -86,6 +86,29 @@ npm run build:native --workspace=packages/godot-js-runtime -- --run-tests
 Native dependencies are immutable, checksummed pins in `native/deps.lock.json`.
 The build uses public GDExtension/godot-cpp APIs and embeds QuickJS-ng.
 
+Cost of the native boundary on an official Godot (headless), optionally next
+to another build (runs alternate; `--library release` measures the release
+library with the editor binary):
+
+```bash
+npm run build:native --workspace=packages/godot-js-runtime -- --target template_release
+npm run bench:binding --workspace=packages/godot-js-runtime -- --godot <Godot> --library release \
+  --baseline-addon <addons/godot_js_runtime of another build>
+```
+
+It measures method calls by argument and result type, property access,
+builtins and callbacks, and the native stages of a 50-bone hit-region update
+of `@vue-godot/desktop` (recorded outline polygons, `native/tests/fixtures/binding-bench`)
+with one `new Vector2` per point and with the batch conversions.
+
+Generated methods of engine classes are called with ptrcall when every
+declared argument is given and every argument and the result have a known
+native encoding (the encoding godot-cpp uses; methods returning a `RefCounted`
+class keep the Variant call); otherwise through Variants with Godot's default
+arguments. Method binds of engine classes are resolved once; those of other
+GDExtensions' classes on every call, because an editor hot reload replaces
+them.
+
 Build all platform payloads in CI, then assemble the universal release:
 
 ```bash
@@ -134,6 +157,59 @@ Keys become own properties, so a `"__proto__"` key stays data. A container that
 holds itself throws a `RangeError` at the nesting limit (64). The other way,
 plain arrays and objects become `Array` and `Dictionary` in `new Array(...)`,
 `new Dictionary(...)` and wherever a Godot API takes a Variant.
+
+### Batch conversions for packed arrays
+
+Building a `PackedVector2Array` from points with one `new Vector2(...)` per
+point crosses the native boundary once per point. The numeric packed arrays
+convert from and to typed arrays in one copy instead:
+
+```ts
+import { Geometry2D, PackedVector2Array } from 'godot'
+
+const flat = new Float32Array(points.length * 2) // [x0, y0, x1, y1, ...]
+points.forEach((p, i) => flat.set([p.x, p.y], i * 2))
+const polygon = PackedVector2Array.fromTypedArray(flat)
+
+const merged = Geometry2D.merge_polygons(polygon, other)
+const components = merged[0].toFloat32Array() // Float32Array [x0, y0, ...]
+```
+
+| API                                   | Classes                                                                                                    | Takes / returns                                                                                               |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `PackedXArray.fromTypedArray(values)` | `PackedByteArray`, `PackedInt32Array`, `PackedInt64Array`, `PackedFloat32Array`, `PackedFloat64Array`      | `Uint8Array`/`Uint8ClampedArray`/`Int8Array`, `Int32Array`, `BigInt64Array`, `Float32Array` or `Float64Array` |
+|                                       | `PackedVector2Array`, `PackedVector3Array`, `PackedVector4Array`, `PackedColorArray`                       | `Float32Array` or `Float64Array` of flat components; the length must be a multiple of 2, 3 or 4               |
+| `packed.toFloat32Array()`             | `PackedFloat32Array`, `PackedVector2Array`, `PackedVector3Array`, `PackedVector4Array`, `PackedColorArray` | a new `Float32Array` of the flat components                                                                   |
+
+A typed array of another element type throws a `TypeError`, a length that is
+not a multiple of the component count a `RangeError`. A view (`subarray`) is
+read from its offset. `toTypedArray()` keeps its behaviour: typed arrays for
+the scalar packed arrays, arrays of wrappers for the vector and color arrays.
+
+## Execution limit
+
+`godot_js_runtime/runtime/execution_timeout_milliseconds` (default 5000; 0
+turns it off) stops JavaScript that runs too long, such as an endless loop.
+The limit counts JavaScript execution only:
+
+- Time spent inside native calls (Godot methods, property accessors, utility
+  functions, `new` of Godot classes) is not counted. JavaScript that Godot
+  runs during such a call (a signal callback, a script method) counts again.
+- Each run gets the whole limit: a script method that Godot calls (such as
+  `_ready` or `_process`), and each Promise job of the per-frame job queue on
+  its own. A `Callable` or signal handler that Godot calls outside such a run
+  has no limit.
+- A stopped run ends with an uncatchable `InternalError` whose message starts
+  with `interrupted` and says how long JavaScript ran, how much native time
+  was not counted and which native call took longest, for example
+  `interrupted: JavaScript ran for 5001 ms, over the 5000 ms limit (godot_js_runtime/runtime/execution_timeout_milliseconds); native calls in this Promise job took 6012 ms and were not counted (longest: VueGodotDesktop.keychain_get, 6012 ms). An interrupted Promise job does not continue: code after its await never runs.`
+- An interrupted run does not continue. In an `async` function, the code after
+  the `await` that was running never runs, and its Promise never settles.
+
+A loop that spends almost all of its time blocked in native calls (for
+example `while (!done) OS.delay_msec(100)`) is therefore not stopped by the
+limit; it freezes the frame like any long native call. Keep waits
+asynchronous (signals, `await`, timers).
 
 ## GDExtension classes and newer engine API
 

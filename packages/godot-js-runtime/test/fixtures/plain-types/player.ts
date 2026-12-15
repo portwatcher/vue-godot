@@ -6,6 +6,7 @@ import {
   Input,
   Node2D,
   PackedByteArray,
+  PackedVector2Array,
   Timer,
   Vector2,
 } from 'godot'
@@ -63,6 +64,13 @@ client.request_raw(
   new ArrayBuffer(0),
 )
 const buffer: ArrayBuffer = to_array_buffer(bytes)
+const outline = PackedVector2Array.fromTypedArray(
+  new Float32Array([0, 0, 1, 0, 1, 1]),
+)
+const outlineComponents: Float32Array = outline.toFloat32Array()
+const bytesFromTyped: PackedByteArray = PackedByteArray.fromTypedArray(
+  new Uint8Array([4]),
+)
 const timeoutPromise: Promise<void> = new Timer().timeout.as_promise()
 
 void modernCallable
@@ -72,6 +80,8 @@ void image
 void stream
 void client
 void buffer
+void outlineComponents
+void bytesFromTyped
 void timeoutPromise
 void runtimeVersion()
 void runtimeFeatures()

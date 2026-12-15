@@ -4,9 +4,9 @@
 #ifndef GODOT_JS_RUNTIME_GENERATED_UTILITY_DISPATCH_GEN_HPP
 #define GODOT_JS_RUNTIME_GENERATED_UTILITY_DISPATCH_GEN_HPP
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
-#include <vector>
 
 #include <godot_cpp/variant/variant.hpp>
 
@@ -20,7 +20,8 @@ struct UtilityCallResult {
 
 UtilityCallResult call_utility(
 		std::uint32_t utility_index,
-		const std::vector<godot::Variant> &arguments);
+		const godot::Variant *arguments,
+		std::size_t argument_count);
 
 } // namespace godot_js_runtime::generated
 
