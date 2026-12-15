@@ -8,6 +8,11 @@
 // accessory mode, real hide, activation after a loopback redirect, the global
 // hotkey, the cost of the skeleton outline, and a clean quit.
 //
+// VGD_PROOF_FULLSCREEN_SPACE=1 runs a read-only check instead (no synthetic
+// input): with another app in full screen, is the companion shown on that
+// Space at start, with the regular policy, after hide/show and with the
+// accessory policy?
+//
 // It moves the mouse and types: it refuses to run while the screen is locked,
 // types only while the demo is the frontmost app, and restores the cursor, the
 // frontmost app and the input source at the end. Before every synthetic event
@@ -114,6 +119,42 @@ func restoreUser() {
   savedFront?.activate(options: [])
 }
 
+// ---- Full-screen Space (read-only mode, VGD_PROOF_FULLSCREEN_SPACE=1) ----
+// No public API names the Space of a window (Space ids need private CGS
+// calls). The check uses public facts instead: from the window list, another
+// app's layer-0 window covers the main screen and the Dock's layer-20 window
+// (present on desktop Spaces) is not on screen; from the demo, the pet's
+// NSWindow.isOnActiveSpace and the window list's kCGWindowIsOnscreen.
+func fullScreenSpaceState() -> [String: Any] {
+  let screen = CGDisplayBounds(CGMainDisplayID())
+  let me = ProcessInfo.processInfo.processIdentifier
+  let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+  let dockWindow = list.contains { w in
+    (w[kCGWindowOwnerName as String] as? String) == "Dock" && (w[kCGWindowLayer as String] as? Int) == 20
+  }
+  let covering = list.first { w in
+    let b = bounds(w)
+    return (w[kCGWindowLayer as String] as? Int) == 0 && (w[kCGWindowOwnerPID as String] as? pid_t) != me
+      && b.width >= screen.width - 1 && b.height >= screen.height - 60
+  }
+  return [
+    "visible": covering != nil && !dockWindow,
+    "app": covering?[kCGWindowOwnerName as String] ?? NSNull(),
+    "dock_window_on_screen": dockWindow,
+    "screen": [screen.width, screen.height],
+  ]
+}
+let fullScreenOnly = env["VGD_PROOF_FULLSCREEN_SPACE"] == "1"
+if fullScreenOnly {
+  let state = fullScreenSpaceState()
+  if state["visible"] as? Bool != true {
+    // Nothing launched, nothing sent: the operator puts an app in full screen first.
+    print("{\"error\": \"no full-screen Space is visible\", \"state\": \"\(state)\"}")
+    exit(5)
+  }
+  record("fullscreen.precondition (info)", true, state)
+}
+
 // ---- Launch ----
 let launchedAt = Date()
 let process = Process()
@@ -150,6 +191,83 @@ let expectBackground = env["VGD_PROOF_BACKGROUND"] == "1"
 record(expectBackground ? "launch.focus_kept" : "launch.focus (info)", expectBackground ? frontPid() != pid : true,
        ["front": frontName(), "launch": value("native.launch") ?? NSNull(), "policy": value("native.policy") ?? NSNull()])
 if frontPid() == pid { savedFront?.activate(options: []); pump(0.5) }
+
+// Read-only: no synthetic event in this mode. The demo changes its policy and
+// shows or hides the pet through its command file; the harness reads the
+// window list and the demo's status.
+if fullScreenOnly {
+  func petState() -> [String: Any] {
+    return [
+      "pet_cg_on_screen": petWindowInfo()?[kCGWindowIsOnscreen as String] as? Bool ?? false,
+      "pet_on_active_space": value("native.petOnActiveSpace") ?? NSNull(),
+      "pet_not_occluded": value("native.petOnScreen") ?? NSNull(),
+      "pet_panel_style": value("native.petPanelStyle") ?? NSNull(),
+      "policy": runningPolicy(),
+      "front": frontName(),
+      "fullscreen_space": fullScreenSpaceState(),
+    ]
+  }
+  func expectOnFullScreenSpace(_ name: String) {
+    let shown = waitFor(3) {
+      (petWindowInfo()?[kCGWindowIsOnscreen as String] as? Bool) == true && value("native.petOnActiveSpace") as? Bool == true
+    }
+    let state = petState()
+    let stillFullScreen = (state["fullscreen_space"] as? [String: Any])?["visible"] as? Bool == true
+    record("fullscreen.\(name)", shown && stillFullScreen, state)
+  }
+  expectOnFullScreenSpace("start_in_background")
+  command("accessory", ["off"])
+  _ = waitFor(3) { runningPolicy() == "regular" }
+  // Regular policy with a Dock icon: the client's state while its main window is open.
+  expectOnFullScreenSpace("regular_policy")
+  command("hide-pet")
+  _ = waitFor(3) { value("petVisible") as? Bool == false }
+  command("show-pet")
+  _ = waitFor(3) { value("petVisible") as? Bool == true }
+  expectOnFullScreenSpace("shown_again_regular")
+  command("accessory", ["on"])
+  _ = waitFor(3) { runningPolicy() == "accessory" }
+  expectOnFullScreenSpace("accessory_policy")
+  if env["VGD_PROOF_FULLSCREEN_ACTIVATE"] == "1" {
+    // Opt-in: the app activates itself (macOS shows the Space of its main
+    // window), then the harness gives the activation back to the app that was
+    // in front, which returns to its full-screen Space. App activation only.
+    command("accessory", ["off"])
+    _ = waitFor(3) { runningPolicy() == "regular" }
+    command("activate")
+    _ = waitFor(3) { frontPid() == pid }
+    savedFront?.activate(options: [])
+    _ = waitFor(3) { frontPid() != pid }
+    pump(1.0)
+    expectOnFullScreenSpace("after_activation_handed_back")
+  }
+  // Opt-in: the operator may switch Spaces by hand meanwhile; the harness only samples.
+  let observeSeconds = Double(env["VGD_PROOF_OBSERVE_SECONDS"] ?? "0") ?? 0
+  if observeSeconds > 0 {
+    var samples: [[String: Any]] = []
+    var last = ""
+    let end = Date().addingTimeInterval(observeSeconds)
+    while Date() < end {
+      let fullScreen = fullScreenSpaceState()
+      let onScreen = petWindowInfo()?[kCGWindowIsOnscreen as String] as? Bool ?? false
+      let key = "\(fullScreen["visible"] ?? false)|\(fullScreen["app"] ?? "")|\(onScreen)"
+      if key != last {
+        samples.append(["t": Date().timeIntervalSince(launchedAt), "fullscreen_space": fullScreen, "pet_cg_on_screen": onScreen])
+        last = key
+      }
+      pump(0.5)
+    }
+    let missed = samples.filter { ($0["pet_cg_on_screen"] as? Bool) != true }
+    record("fullscreen.space_switches_observed", missed.isEmpty, ["changes": samples])
+  }
+  let data = try JSONSerialization.data(withJSONObject: ["results": results, "frontBefore": savedFront?.localizedName ?? "?", "mode": "fullscreen-space"], options: [.prettyPrinted, .sortedKeys])
+  FileManager.default.createFile(atPath: outDir + "/proof.json", contents: data)
+  let failed = results.filter { ($0["ok"] as? Bool) != true }.count
+  print("SUMMARY \(results.count - failed)/\(results.count) passed (full-screen Space, read-only)")
+  if process.isRunning { process.terminate(); pump(0.5) }
+  ProcessInfo.processInfo.endActivity(harnessActivity)
+  exit(failed == 0 ? 0 : 1)
+}
 
 // ---- Window geometry ----
 func windows() -> [[String: Any]] {

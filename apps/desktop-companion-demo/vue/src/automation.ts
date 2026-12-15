@@ -4,6 +4,7 @@
 //   --status=<path>      write the demo state as JSON every 200 ms
 //   --commands=<path>    poll a JSON command file ({ "seq": n, "cmd": "...", "args": [...] })
 import {
+  activateApp,
   createPkceChallenge,
   getDesktopFeatureStatuses,
   getDeviceNameInfo,
@@ -210,6 +211,10 @@ async function runCommand(cmd: string, args: unknown[]): Promise<void> {
       return actions.setPetVisible(false)
     case 'show-main':
       return actions.showMain()
+    case 'activate':
+      // As an app does after a sign-in redirect or when its main window opens.
+      activateApp()
+      return
     case 'hide-main':
       demo.mainVisible = false
       return
@@ -377,6 +382,8 @@ export function startAutomation(): () => void {
               launch: nativeDesktop.launchInfo(),
               petAllSpaces: handles.pet ? nativeDesktop.getWindowAllSpaces(petHandle()) : false,
               petOnScreen: handles.pet ? nativeDesktop.isWindowOnScreen(petHandle()) : false,
+              petOnActiveSpace: handles.pet ? nativeDesktop.isWindowOnActiveSpace(petHandle()) : false,
+              petPanelStyle: handles.pet ? nativeDesktop.isWindowNonactivatingPanel(petHandle()) : false,
             }
           : null,
         pet: windowState('pet'),

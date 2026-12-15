@@ -1,5 +1,12 @@
 // macOS real-window proof of the demo (see scripts/proof/harness.swift).
 //   node scripts/proof-macos.mjs [--app <Exported.app> [--login-item]] [--skip clicks,keyboard,...]
+//   node scripts/proof-macos.mjs --fullscreen-space [--app <Exported.app>] [--observe <seconds>] [--activate]
+// --fullscreen-space is read-only (no synthetic input): with another app in
+// full screen on the visible Space (the operator's own browser is enough), it
+// checks that the companion shows on that Space at start, with the regular
+// policy, after hide/show and with the accessory policy. --observe samples
+// while the operator switches Spaces by hand; --activate also lets the app
+// activate itself and hands the activation back (macOS switches Spaces).
 // --login-item registers the exported app as a login item and unregisters it
 // again (SMAppService); the run checks that the status is back afterwards.
 // The harness moves the mouse, types into the demo's text field (only while
@@ -43,10 +50,12 @@ function runHarness(label, executable, args, env = {}) {
 }
 
 const STOPPED_BY_GUARD = 4
+const NO_FULLSCREEN_SPACE = 5
 
 function describeRun(run) {
   if (run.status === 0) return 'passed'
   if (run.status === STOPPED_BY_GUARD) return 'stopped before sending input (screen locked or companion covered)'
+  if (run.status === NO_FULLSCREEN_SPACE) return 'not run: no full-screen Space is visible (put an app in full screen first)'
   return `failed (${run.status})`
 }
 
@@ -55,7 +64,18 @@ compileHarness()
 const appBundle = option('--app')
 const skip = option('--skip') ?? ''
 const runs = []
-if (appBundle) {
+const fullScreenSpace = process.argv.includes('--fullscreen-space')
+const fullScreenEnv = {
+  VGD_PROOF_FULLSCREEN_SPACE: '1',
+  VGD_PROOF_OBSERVE_SECONDS: option('--observe') ?? '0',
+  VGD_PROOF_FULLSCREEN_ACTIVATE: process.argv.includes('--activate') ? '1' : '0',
+}
+if (fullScreenSpace) {
+  const executable = appBundle
+    ? path.join(appBundle, 'Contents/MacOS', fs.readdirSync(path.join(appBundle, 'Contents/MacOS'))[0])
+    : requireGodotExecutable().executable
+  runs.push(runHarness('fullscreen-space', executable, appBundle ? [] : ['--path', projectDir], fullScreenEnv))
+} else if (appBundle) {
   const name = path.basename(appBundle, '.app')
   const executable = path.join(appBundle, 'Contents/MacOS', fs.readdirSync(path.join(appBundle, 'Contents/MacOS'))[0] ?? name)
   runs.push(runHarness('exported', executable, [], { VGD_PROOF_SKIP: skip, VGD_PROOF_LOGIN_ITEM: process.argv.includes('--login-item') ? '1' : '0' }))
