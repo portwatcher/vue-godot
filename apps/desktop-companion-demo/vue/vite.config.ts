@@ -1,12 +1,14 @@
 import vue from '@vitejs/plugin-vue'
 import { DESKTOP_COMPONENT_TAGS } from '@vue-godot/desktop/tags'
-import { commonJsBundleBanner } from '@vue-godot/runtime-tscn/bundle-format'
+import { commonJsBundleFormat } from '@vue-godot/runtime-tscn/bundle-format'
 import { defineConfig } from 'vite'
 
 const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 
 export default defineConfig({
   plugins: [
+    // GodotJS reads app.js as CommonJS only behind its format banner.
+    commonJsBundleFormat(),
     vue({
       template: {
         compilerOptions: {
@@ -33,7 +35,6 @@ export default defineConfig({
     rollupOptions: {
       external: ['godot'],
       output: {
-        banner: commonJsBundleBanner,
         chunkFileNames: 'chunks/[name].js',
         exports: 'named',
       },
