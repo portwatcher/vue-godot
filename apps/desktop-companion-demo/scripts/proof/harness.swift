@@ -252,21 +252,45 @@ if !skip.contains("clicks"), let rect = petRect(), let polygon = value("pet.poly
   let window = NSWindow(contentRect: NSRect(x: rect.minX, y: screenTopY - rect.maxY, width: rect.width, height: rect.height), styleMask: .borderless, backing: .buffered, defer: false)
   let view = CatcherView()
   window.contentView = view
-  window.level = .normal
-  window.orderFront(nil)
+  // Above every app's normal windows (a full-screen-sized window of the app in
+  // front would otherwise cover it and take the click that passes through the
+  // companion), below the companion's floating level.
+  window.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1)
+  window.orderFrontRegardless()
   catcher = window
   pump(0.5)
+  // The window under the outside point once the companion lets the click through.
+  let catcherNumber = window.windowNumber
+  func windowBelowCompanion(_ point: CGPoint) -> [String: Any] {
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+    let petNumber = petWindowInfo()?[kCGWindowNumber as String] as? Int
+    let hit = list.first { w in
+      let number = w[kCGWindowNumber as String] as? Int
+      return number != petNumber && bounds(w).contains(point) && (w[kCGWindowAlpha as String] as? Double ?? 1) > 0
+    }
+    return [
+      "owner": hit?[kCGWindowOwnerName as String] ?? NSNull(),
+      "layer": hit?[kCGWindowLayer as String] ?? NSNull(),
+      "is_catcher": (hit?[kCGWindowNumber as String] as? Int) == catcherNumber,
+    ]
+  }
+  let below = windowBelowCompanion(outside)
   let bubbleBefore = value("bubble") as? String ?? ""
+  let hitsBeforeOutside = view.hits
   click(outside)
-  record("passthrough.outside_goes_below", !pointInPolygon(outsideLocal, polygon) && view.hits == 1 && (value("bubble") as? String ?? "") == bubbleBefore, ["catcher_hits": view.hits])
+  let outsideHits = view.hits - hitsBeforeOutside
+  record("passthrough.outside_goes_below", !pointInPolygon(outsideLocal, polygon) && outsideHits == 1 && (value("bubble") as? String ?? "") == bubbleBefore, ["catcher_hits": outsideHits, "window_below": below])
   if let inside = inside {
     // The catcher belongs to the harness, so the outside click made the harness active: give the
     // focus back to the user's app, then check that clicking the companion leaves it there.
     savedFront?.activate(options: []); pump(0.6)
     let frontBefore = frontPid()
+    let hitsBeforeInside = view.hits
     click(inside)
+    // The status file is written every 200 ms: wait for the toggled bubble.
+    let toggled = waitFor(2) { (value("bubble") as? String ?? "") != bubbleBefore }
     let bubbleAfter = value("bubble") as? String ?? ""
-    record("passthrough.inside_goes_to_godot", view.hits == 1 && bubbleAfter != bubbleBefore, ["catcher_hits": view.hits, "bubble": bubbleAfter])
+    record("passthrough.inside_goes_to_godot", view.hits == hitsBeforeInside && toggled, ["catcher_hits": view.hits - hitsBeforeInside, "bubble": bubbleAfter])
     record("focus.click_does_not_activate", frontPid() == frontBefore && value("pet.keyboardActive") as? Bool == false, ["front": frontName()])
     // Drag by (-60, -40) points from inside the outline.
     let before = petRect()!
@@ -334,9 +358,12 @@ if !skip.contains("keyboard"), let field = fieldPoint() {
     }
     _ = typeIfDemoFront([36]) // Return submits
     let submitted = waitFor(3) { value("lastSubmitted") as? String == "abc" }
-    let restored = waitFor(3) { frontPid() == previous }
+    // Both together: the user's app is in front again and the field gave the keyboard back.
+    let restoreStart = Date()
+    let restored = waitFor(5) { frontPid() == previous && value("pet.keyboardActive") as? Bool == false }
+    let restoreSeconds = Date().timeIntervalSince(restoreStart)
     record("keyboard.typed_and_submitted", typed && submitted, ["lastSubmitted": value("lastSubmitted") ?? NSNull()])
-    record("keyboard.focus_returns_after_return", restored && value("pet.keyboardActive") as? Bool == false, ["front": frontName(), "expected": previousName])
+    record("keyboard.focus_returns_after_return", restored, ["front": frontName(), "expected": previousName, "keyboardActive": value("pet.keyboardActive") ?? NSNull(), "seconds": restoreSeconds])
   }
   // IME: Pinyin, "nihao" + space commits 你好.
   let sources = TISCreateInputSourceList([kTISPropertyInputSourceID as String: "com.apple.inputmethod.SCIM.ITABC"] as CFDictionary, false)?.takeRetainedValue() as? [TISInputSource] ?? []
