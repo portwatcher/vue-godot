@@ -543,6 +543,10 @@ struct GodotBinding::Impl {
 		godot::Variant value;
 	};
 	static constexpr std::size_t STRING_CONVERSION_SLOTS = 256U;
+	// Longer strings are converted every time: the cache would keep them
+	// alive twice (JavaScript and Godot copies) until their slot is reused.
+	// Names and paths, which the cache is for, are far shorter.
+	static constexpr std::int64_t STRING_CONVERSION_MAX_LENGTH = 256;
 	std::vector<StringConversionEntry> string_conversions;
 	// Class tags of the generated classes, looked up once (an engine
 	// class's tag is fixed for the process); nullptr until looked up.
@@ -2136,12 +2140,15 @@ struct GodotBinding::Impl {
 				if (!JS_IsString(value)) {
 					return false;
 				}
-				const godot::Variant *converted =
-						javascript_string_variant(conversion_context, value, type.kind);
-				if (converted == nullptr) {
+				if (const godot::Variant *cached = cached_string_variant(value, type.kind)) {
+					emit(*cached);
+					return true;
+				}
+				godot::Variant converted;
+				if (!javascript_string_variant(conversion_context, value, type.kind, converted)) {
 					return false;
 				}
-				emit(*converted);
+				emit(std::move(converted));
 				return true;
 			}
 			case ArgumentKind::OBJECT: {
@@ -2192,41 +2199,56 @@ struct GodotBinding::Impl {
 		});
 	}
 
-	// A JavaScript string as a Godot String, StringName or NodePath (a
-	// Variant to copy from, valid until the next conversion; null when the
-	// string cannot be read). The last conversions are kept by string
-	// identity (the cache holds a reference, so an entry's string cannot be
-	// freed and its address reused; JavaScript strings are immutable), which
-	// spares the UTF-8 decoding and, for StringName, the lookup in Godot's
-	// global table.
-	const godot::Variant *javascript_string_variant(
+	// The cache slot of a JavaScript string converted to `kind`.
+	StringConversionEntry &string_conversion_slot(JSValueConst value, ArgumentKind kind) {
+		const auto address = reinterpret_cast<std::uintptr_t>(JS_VALUE_GET_PTR(value));
+		return string_conversions[
+				((address >> 4U) ^ static_cast<std::uintptr_t>(kind)) & (STRING_CONVERSION_SLOTS - 1U)];
+	}
+
+	// A JavaScript string converted earlier to a Godot String, StringName
+	// or NodePath (valid until the next conversion), or null. The last
+	// conversions of short strings are kept by string identity (the cache
+	// holds a reference, so an entry's string cannot be freed and its
+	// address reused; JavaScript strings are immutable), which spares the
+	// UTF-8 decoding and, for StringName, the lookup in Godot's global table.
+	const godot::Variant *cached_string_variant(JSValueConst value, ArgumentKind kind) {
+		const StringConversionEntry &entry = string_conversion_slot(value, kind);
+		return entry.kind == kind && JS_VALUE_GET_PTR(entry.string) == JS_VALUE_GET_PTR(value) &&
+						JS_IsString(entry.string)
+				? &entry.value
+				: nullptr;
+	}
+
+	// A JavaScript string as a Godot String, StringName or NodePath, kept
+	// in the cache when it is short; false when the string cannot be read.
+	bool javascript_string_variant(
 			JSContext *conversion_context,
 			JSValueConst value,
-			ArgumentKind kind) {
-		const auto address = reinterpret_cast<std::uintptr_t>(JS_VALUE_GET_PTR(value));
-		StringConversionEntry &entry = string_conversions[
-				((address >> 4U) ^ static_cast<std::uintptr_t>(kind)) & (STRING_CONVERSION_SLOTS - 1U)];
-		if (entry.kind == kind && JS_VALUE_GET_PTR(entry.string) == JS_VALUE_GET_PTR(value) &&
-				JS_IsString(entry.string)) {
-			return &entry.value;
-		}
+			ArgumentKind kind,
+			godot::Variant &result) {
 		godot::String converted;
 		std::string error;
 		if (!javascript_string_value(conversion_context, value, converted, error)) {
 			clear_exception(conversion_context);
-			return nullptr;
+			return false;
 		}
+		const bool cached = converted.length() <= STRING_CONVERSION_MAX_LENGTH;
 		if (kind == ArgumentKind::STRING_NAME) {
-			entry.value = godot::StringName(converted);
+			result = godot::StringName(converted);
 		} else if (kind == ArgumentKind::NODE_PATH) {
-			entry.value = godot::NodePath(converted);
+			result = godot::NodePath(converted);
 		} else {
-			entry.value = converted;
+			result = std::move(converted);
 		}
-		JS_FreeValue(conversion_context, entry.string);
-		entry.string = JS_DupValue(conversion_context, value);
-		entry.kind = kind;
-		return &entry.value;
+		if (cached) {
+			StringConversionEntry &entry = string_conversion_slot(value, kind);
+			entry.value = result;
+			JS_FreeValue(conversion_context, entry.string);
+			entry.string = JS_DupValue(conversion_context, value);
+			entry.kind = kind;
+		}
+		return true;
 	}
 
 	void clear_string_conversions(JSContext *release_context) {
@@ -2406,6 +2428,7 @@ struct GodotBinding::Impl {
 		// Second pass, in argument order: values Godot reads from a Variant.
 		// The buffer holds at most INLINE_CAPACITY values, so they never
 		// move and the pointers into them stay valid.
+		bool ran_javascript = false;
 		for (int index = 0; index < argument_count; ++index) {
 			const ArgumentType &type = argument_type(method, index);
 			switch (type.kind) {
@@ -2415,6 +2438,11 @@ struct GodotBinding::Impl {
 				case ArgumentKind::BUILTIN:
 				case ArgumentKind::VARIANT: {
 					if (!fast_argument_into(call_context, arguments[index], type, prepared.values)) {
+						// Converting a JavaScript object or array (not a
+						// Godot wrapper) reads its properties, which can run
+						// JavaScript (a getter); primitives cannot.
+						ran_javascript = ran_javascript ||
+								(JS_IsObject(arguments[index]) && wrapper_payload(arguments[index]) == nullptr);
 						godot::Variant value;
 						if (!convert_method_argument(
 									call_context,
@@ -2436,7 +2464,41 @@ struct GodotBinding::Impl {
 					break;
 			}
 		}
+		// JavaScript that ran in the second pass may have freed an object
+		// the first pass resolved: look the objects up again.
+		if (ran_javascript && !objects_still_alive(call_context, method, argument_count, arguments, prepared)) {
+			return PtrPreparation::FAILED;
+		}
 		return PtrPreparation::READY;
+	}
+
+	bool objects_still_alive(
+			JSContext *call_context,
+			const MethodView &method,
+			int argument_count,
+			JSValueConst *arguments,
+			const PtrArguments &prepared) {
+		for (int index = 0; index < argument_count; ++index) {
+			if (argument_type(method, index).kind != ArgumentKind::OBJECT) {
+				continue;
+			}
+			const GDExtensionObjectPtr object = prepared.plain[index].object;
+			if (object == nullptr) {
+				continue;
+			}
+			const WrapperPayload *payload = wrapper_payload(arguments[index]);
+			if (payload == nullptr ||
+					godot::internal::gdextension_interface_object_get_instance_from_id(payload->object_id) != object) {
+				JS_ThrowReferenceError(
+						call_context,
+						"%s.%s argument %d cannot use a Godot object freed while the arguments were converted",
+						method.owner_name,
+						method.name,
+						index);
+				return false;
+			}
+		}
+		return true;
 	}
 
 	// Calls `invoke(result_pointer)` with storage for a result of
@@ -2927,7 +2989,6 @@ struct GodotBinding::Impl {
 								payload->object_id) != nullptr);
 			}
 		}
-		NativeCallScope native_call(execution_budget, "godot", utility.name);
 		const UtilityState &state = utility_state(utility_index, method);
 		if (state.function != nullptr &&
 				argument_count == static_cast<int>(method.arguments_count)) {
@@ -2939,6 +3000,7 @@ struct GodotBinding::Impl {
 			}
 			if (preparation == PtrPreparation::READY) {
 				return ptrcall_result(call_context, method, state.return_type, [&](GDExtensionTypePtr result) {
+					NativeCallScope native_call(execution_budget, "godot", utility.name);
 					state.function(result, prepared.data(), argument_count);
 				});
 			}
@@ -2952,8 +3014,10 @@ struct GodotBinding::Impl {
 					converted)) {
 			return JS_EXCEPTION;
 		}
-		generated::UtilityCallResult result =
-				generated::call_utility(utility_index, converted.data(), converted.size());
+		generated::UtilityCallResult result = [&] {
+			NativeCallScope native_call(execution_budget, "godot", utility.name);
+			return generated::call_utility(utility_index, converted.data(), converted.size());
+		}();
 		if (!result.ok) {
 			return JS_ThrowTypeError(
 					call_context,

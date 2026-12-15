@@ -57,6 +57,12 @@ function boundary(root) {
     for (let index = 0; index < CALLS; index++)
       sink += node.is_ancestor_of(other) ? 1 : 0
   })
+  // An object argument with a Variant argument that takes the general
+  // conversion. The value does not change, so the setter returns early.
+  measure('call.object_and_variant_arguments', 'ns', CALLS, () => {
+    for (let index = 0; index < CALLS; index++)
+      sink += godot.ClassDB.class_set_property(other, 'process_priority', 1)
+  })
   measure('call.no_arguments', 'ns', CALLS, () => {
     for (let index = 0; index < CALLS; index++) sink += node.get_child_count()
   })

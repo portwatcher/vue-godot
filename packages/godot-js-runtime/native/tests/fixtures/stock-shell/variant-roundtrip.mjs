@@ -30,6 +30,7 @@ import {
   Timer,
   Transform2D,
   Transform3D,
+  UndoRedo,
   Variant,
   Vector2,
   Vector2i,
@@ -451,6 +452,29 @@ try {
 assertVariant(
   receiverError === 'TypeError',
   'object argument of the wrong kind',
+)
+// A later argument's conversion runs JavaScript (a getter of an object
+// converted to a Dictionary) that frees an object argument resolved before.
+const undoRedo = new UndoRedo()
+const undoTarget = new Node()
+undoRedo.create_action('freed argument')
+let freedArgumentError = ''
+try {
+  undoRedo.add_do_property(undoTarget, 'name', {
+    get value() {
+      undoTarget.free()
+      return 1
+    },
+  })
+} catch (error) {
+  freedArgumentError = `${error.name}: ${error.message}`
+}
+undoRedo.commit_action(false)
+undoRedo.free()
+assertVariant(
+  freedArgumentError.startsWith('ReferenceError: ') &&
+    freedArgumentError.includes('freed while the arguments were converted'),
+  `object argument freed by a later argument (${freedArgumentError})`,
 )
 callParent.free()
 

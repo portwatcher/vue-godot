@@ -534,11 +534,15 @@ void test_deterministic_teardown() {
 
 // Native functions that stand in for Godot calls made from JavaScript:
 // nativeSleep(ms) blocks in native code; nativeCallback(fn, ms) blocks, then
-// calls back into JavaScript, as a signal handler would.
+// calls back into JavaScript, as a signal handler would; nativePump(before,
+// after) blocks, drains the Promise jobs of `host` from inside the native
+// call (as loading a script does), and blocks again.
 class NativeCallsProvider final : public RuntimeModuleProvider {
 public:
 	static NativeCallsProvider *active;
 	ExecutionBudget *budget = nullptr;
+	RuntimeHost *host = nullptr;
+	std::vector<EvaluationResult> nested_pumps;
 
 	bool supports_module(const std::string &) const noexcept override {
 		return false;
@@ -549,6 +553,7 @@ public:
 		JSValue global = JS_GetGlobalObject(context);
 		JS_SetPropertyStr(context, global, "nativeSleep", JS_NewCFunction(context, native_sleep, "nativeSleep", 1));
 		JS_SetPropertyStr(context, global, "nativeCallback", JS_NewCFunction(context, native_callback, "nativeCallback", 2));
+		JS_SetPropertyStr(context, global, "nativePump", JS_NewCFunction(context, native_pump, "nativePump", 2));
 		JS_FreeValue(context, global);
 		return true;
 	}
@@ -593,6 +598,14 @@ private:
 		JavaScriptReentryScope reentry(active->budget);
 		return JS_Call(context, argv[0], JS_UNDEFINED, 0, nullptr);
 	}
+
+	static JSValue native_pump(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
+		NativeCallScope native_call(active->budget, "Test", "nativePump");
+		sleep_milliseconds(context, argc > 0 ? argv[0] : JS_UNDEFINED);
+		active->nested_pumps.push_back(active->host->pump_jobs());
+		sleep_milliseconds(context, argc > 1 ? argv[1] : JS_UNDEFINED);
+		return JS_UNDEFINED;
+	}
 };
 
 NativeCallsProvider *NativeCallsProvider::active = nullptr;
@@ -602,13 +615,16 @@ void test_execution_limit_counts_javascript_only() {
 	RecordingConsole console;
 	RuntimeOptions options = leak_checked_options();
 	options.execution_timeout_milliseconds = 200;
+	// Without a limit for the whole pump, the async loop below would run
+	// this many 90 ms jobs and then fail on the job limit, not hang.
+	options.max_jobs_per_pump = 32;
 	NativeCallsProvider provider;
 	RuntimeHost runtime(resources, console, options, &provider);
 	expect(provider.budget != nullptr, "the host did not attach its execution budget");
 
 	expect_ok(
 			runtime.evaluate_script(
-					"nativeSleep(400); let sum = 0; for (let i = 0; i < 1000; i++) sum += i; sum",
+					"nativeSleep(400); let sum = 0; for (let i = 0; i < 100000; i++) sum += i; sum",
 					"res://tests/native-time.js"),
 			"time in a native call counted toward the execution limit");
 
@@ -625,7 +641,7 @@ void test_execution_limit_counts_javascript_only() {
 
 	expect_ok(
 			runtime.evaluate_script(
-					"nativeCallback(() => { let sum = 0; for (let i = 0; i < 1000; i++) sum += i; return sum }, 400)",
+					"nativeCallback(() => { let sum = 0; for (let i = 0; i < 100000; i++) sum += i; return sum }, 400)",
 					"res://tests/native-callback.js"),
 			"a long native call before a callback counted toward the execution limit");
 	expect_failure(
@@ -634,17 +650,18 @@ void test_execution_limit_counts_javascript_only() {
 					"res://tests/native-callback-loop.js"),
 			"JavaScript in a callback inside a native call");
 
+	// The Promise jobs of one pump share one limit.
 	expect_ok(
 			runtime.evaluate_script(
+					"globalThis.spin = (ms) => { const end = Date.now() + ms; while (Date.now() < end) {} };"
 					"globalThis.finished = 0;"
-					"for (let job = 0; job < 3; job++) Promise.resolve().then(() => {"
-					"  const end = Date.now() + 120; while (Date.now() < end) {} globalThis.finished++ })",
+					"for (let job = 0; job < 3; job++) Promise.resolve().then(() => { spin(40); globalThis.finished++ })",
 					"res://tests/promise-jobs.js"),
 			"Promise job scheduling");
-	expect_ok(runtime.pump_jobs(), "three Promise jobs under the limit each");
+	expect_ok(runtime.pump_jobs(), "three Promise jobs under the limit together");
 	const EvaluationResult finished = runtime.evaluate_script("globalThis.finished");
 	expect_ok(finished, "Promise job count read");
-	expect(finished.value == "3", "Promise jobs shared one execution limit: " + finished.value);
+	expect(finished.value == "3", "Promise jobs under the limit did not all run: " + finished.value);
 
 	expect_ok(
 			runtime.evaluate_script(
@@ -656,6 +673,67 @@ void test_execution_limit_counts_javascript_only() {
 	expect(
 			looping_job.exception->message.find("An interrupted Promise job does not continue") != std::string::npos,
 			"the Promise job limit error does not name the job: " + looping_job.exception->message);
+
+	// An async loop whose every turn stays under the limit: one pump runs
+	// all its turns (each await is a new job), so only a limit for the whole
+	// pump stops it.
+	expect_ok(
+			runtime.evaluate_script(
+					"globalThis.turns = 0;"
+					"(async function spinForever() { for (;;) { spin(90); globalThis.turns++; await null } })()",
+					"res://tests/async-spin.js"),
+			"async loop start");
+	const auto pump_started = std::chrono::steady_clock::now();
+	const EvaluationResult spinning = runtime.pump_jobs();
+	const auto pump_milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(
+			std::chrono::steady_clock::now() - pump_started)
+										   .count();
+	expect_failure(spinning, "an async loop of short Promise jobs");
+	const std::string &spin_message = spinning.exception->message;
+	expect(spin_message.rfind("interrupted", 0) == 0, "the async loop was not stopped by the limit: " + spin_message);
+	expect(spin_message.find("Promise jobs of one pump (this job:") != std::string::npos,
+			"the pump limit error does not count the jobs: " + spin_message);
+	expect(pump_milliseconds < 1000,
+			"one pump of short Promise jobs ran for " + std::to_string(pump_milliseconds) + " ms");
+	const EvaluationResult turns = runtime.evaluate_script("globalThis.turns");
+	expect_ok(turns, "async loop turn count read");
+	expect(std::stoi(turns.value) <= 4, "the async loop ran " + turns.value + " turns in one pump");
+	expect_ok(runtime.pump_jobs(), "an interrupted async loop leaves no jobs behind");
+}
+
+// A pump nested in a native call (a script loaded while JavaScript runs)
+// counts toward the call around it, and must not reset its clock.
+void test_nested_pump_keeps_the_outer_execution() {
+	MemoryResources resources;
+	RecordingConsole console;
+	RuntimeOptions options = leak_checked_options();
+	options.execution_timeout_milliseconds = 200;
+	NativeCallsProvider provider;
+	RuntimeHost runtime(resources, console, options, &provider);
+	provider.host = &runtime;
+
+	// The native time on both sides of the nested pump is excluded.
+	expect_ok(
+			runtime.evaluate_script(
+					"Promise.resolve().then(() => {});"
+					"nativePump(150, 300);"
+					"let sum = 0; for (let i = 0; i < 100000; i++) sum += i; sum",
+					"res://tests/nested-pump-native.js"),
+			"native time after a nested pump counted as JavaScript");
+	expect(provider.nested_pumps.size() == 1 && provider.nested_pumps[0].ok &&
+					provider.nested_pumps[0].jobs_executed == 1,
+			"the nested pump did not run its job");
+
+	// The JavaScript on both sides of the nested pump shares one limit, and
+	// the error names the call, not a Promise job.
+	const EvaluationResult renewed = runtime.evaluate_script(
+			"const spin = (ms) => { const end = Date.now() + ms; while (Date.now() < end) {} };"
+			"Promise.resolve().then(() => {});"
+			"spin(150); nativePump(0, 0); spin(150); 'not interrupted'",
+			"res://tests/nested-pump-limit.js");
+	expect_failure(renewed, "JavaScript over the limit around a nested pump");
+	expect(renewed.exception->message.find("An interrupted call does not continue") != std::string::npos,
+			"a nested pump changed the label of the call: " + renewed.exception->message);
 }
 
 } // namespace
@@ -665,6 +743,7 @@ int main() {
 		{ "evaluation, exceptions, console, features", test_evaluation_exceptions_console_and_features },
 		{ "Promises, interrupt, memory, job limits", test_promises_interrupt_memory_and_job_limits },
 		{ "execution limit counts JavaScript only", test_execution_limit_counts_javascript_only },
+		{ "nested pump keeps the outer execution", test_nested_pump_keeps_the_outer_execution },
 		{ "module resolution", test_module_resolution },
 		{ "ESM, JSON, cycles, cache, bad paths", test_esm_json_cycles_cache_and_bad_paths },
 		{ "CommonJS, JSON, cycles, cache, Vite chunks", test_commonjs_json_cycles_cache_and_vite_chunks },

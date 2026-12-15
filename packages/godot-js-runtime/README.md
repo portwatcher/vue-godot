@@ -196,15 +196,23 @@ The limit counts JavaScript execution only:
   functions, `new` of Godot classes) is not counted. JavaScript that Godot
   runs during such a call (a signal callback, a script method) counts again.
 - Each run gets the whole limit: a script method that Godot calls (such as
-  `_ready` or `_process`), and each Promise job of the per-frame job queue on
-  its own. A `Callable` or signal handler that Godot calls outside such a run
-  has no limit.
+  `_ready` or `_process`), and one drain of the Promise job queue (once per
+  frame, and after a script module loads). All the Promise jobs that one
+  drain runs share that one limit, so an `async` loop that awaits between
+  short steps (`for (;;) { work(); await null }`) cannot hold the frame longer
+  than a single call can. JavaScript that runs inside another run, such as
+  the jobs drained while a script loads during a call, counts toward that
+  call. A `Callable` or signal handler that Godot calls outside such a run has
+  no limit.
 - A stopped run ends with an uncatchable `InternalError` whose message starts
   with `interrupted` and says how long JavaScript ran, how much native time
-  was not counted and which native call took longest, for example
-  `interrupted: JavaScript ran for 5001 ms, over the 5000 ms limit (godot_js_runtime/runtime/execution_timeout_milliseconds); native calls in this Promise job took 6012 ms and were not counted (longest: VueGodotDesktop.keychain_get, 6012 ms). An interrupted Promise job does not continue: code after its await never runs.`
+  was not counted and which native call took longest. For Promise jobs it
+  also says how many jobs the drain ran and how long the interrupted one ran,
+  for example
+  `interrupted: JavaScript ran for 5001 ms in 6 Promise jobs of one pump (this job: 900 ms), over the 5000 ms limit (godot_js_runtime/runtime/execution_timeout_milliseconds); native calls in these Promise jobs took 6012 ms and were not counted (longest: VueGodotDesktop.keychain_get, 6012 ms). An interrupted Promise job does not continue: code after its await never runs.`
 - An interrupted run does not continue. In an `async` function, the code after
-  the `await` that was running never runs, and its Promise never settles.
+  the `await` that was running never runs, and its Promise never settles. The
+  Promise jobs that the drain had not reached run in the next one.
 
 A loop that spends almost all of its time blocked in native calls (for
 example `while (!done) OS.delay_msec(100)`) is therefore not stopped by the

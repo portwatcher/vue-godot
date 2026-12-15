@@ -20,7 +20,9 @@ public:
 	static std::uint64_t now_ticks() noexcept;
 	static std::uint64_t ticks_to_nanoseconds(std::uint64_t ticks) noexcept;
 
-	// Starts a new execution: nothing excluded yet.
+	// Starts a new execution: nothing excluded yet. Only the outermost
+	// execution may restart: inside a nested one this would drop the native
+	// call it is nested in (its time would count as JavaScript).
 	void restart() noexcept {
 		native_depth = 0;
 		saved_depths.clear();
