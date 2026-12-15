@@ -19,6 +19,35 @@ test('without the add-on, native features report missing-plugin on macOS and uns
   assert.deepEqual(state().display.foreground, [0])
 })
 
+test('a singleton that GodotJS does not export counts as missing, with one warning', (t) => {
+  resetAll()
+  // GodotJS 0.0.1 registers the class but does not export it from 'godot'.
+  state().singletons.VueGodotDesktop = { call: () => true }
+  const warn = t.mock.method(console, 'warn', () => undefined)
+  assert.equal(desktop.nativeDesktop.isAvailable(), false)
+  assert.equal(desktop.nativeDesktop.isAvailable(), false)
+  assert.equal(desktop.nativeDesktop.platform(), 'missing-plugin')
+  assert.equal(warn.mock.callCount(), 1)
+  assert.match(String(warn.mock.calls[0].arguments[0]), /GodotJS 0\.0\.2 or newer/)
+})
+
+test('native calls use the direct members of the exported singleton', () => {
+  resetAll()
+  const native = installNative()
+  assert.equal(desktop.nativeDesktop.version(), '0.0.1')
+  assert.equal(desktop.nativeDesktop.setWindowNonactivating(1001, true), true)
+  assert.deepEqual(native.called('set_window_nonactivating').at(-1), ['set_window_nonactivating', 1001, true])
+  const seen = []
+  const off = desktop.nativeDesktop.connect('app_activation_changed', (active) => seen.push(active))
+  assert.equal(native.listeners('app_activation_changed'), 1)
+  native.emit('app_activation_changed', true)
+  off()
+  off()
+  native.emit('app_activation_changed', false)
+  assert.deepEqual(seen, [true])
+  assert.equal(native.listeners('app_activation_changed'), 0)
+})
+
 test('feature statuses follow the platform and project settings', () => {
   resetAll()
   installNative()

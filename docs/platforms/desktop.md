@@ -81,6 +81,11 @@ no `.gdextension`, so a `node_modules/` folder inside the Godot project never
 makes Godot load the library a second time; keep `node_modules/.gdignore`
 anyway (written by `vue-godot integrate`, checked by `vue-godot doctor`).
 
+The package reaches the add-on through the `VueGodotDesktop` singleton that
+GodotJS 0.0.2 and newer export from `godot`. With GodotJS 0.0.1 the add-on
+loads but counts as missing (`missing-plugin`), and one console warning names
+the required version.
+
 ### Project Settings
 
 | Setting | Value | Why |

@@ -74,6 +74,11 @@ interface PendingConnection {
 
 const encoder = new GodotTextEncoder()
 
+// StreamPeerTCP.Status.STATUS_CONNECTED. Godot 4.5 moved the enum to the new
+// base class StreamPeerSocket (same values), so the class member that the
+// pinned 4.4.1 typings name is not there on every engine; the value is.
+const PEER_STATUS_CONNECTED = 2
+
 function readAvailable(peer: StreamPeerTCP): string {
   const available = Number(peer.get_available_bytes())
   if (available <= 0) return ''
@@ -199,7 +204,7 @@ export async function startLoopbackRedirectReceiver(options: LoopbackRedirectOpt
     for (const connection of [...pending]) {
       connection.peer.poll()
       const status = Number(connection.peer.get_status())
-      let done = status !== StreamPeerTCP.Status.STATUS_CONNECTED
+      let done = status !== PEER_STATUS_CONNECTED
       if (!done) {
         connection.buffer += readAvailable(connection.peer)
         try {

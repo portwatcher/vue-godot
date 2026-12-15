@@ -13,8 +13,16 @@ import { createHash, randomBytes } from 'node:crypto'
 const state = (globalThis.__godot ??= {})
 let nextInstanceId = 1
 
+// GodotJS 0.0.2+ exports GDExtension singletons from the godot module.
+export let VueGodotDesktop = undefined
+export function setExtensionSingleton(name, value) {
+  if (name !== 'VueGodotDesktop') throw new Error('fake godot module: unknown extension ' + name)
+  VueGodotDesktop = value
+}
+
 export function resetGodot() {
   for (const key of Object.keys(state)) delete state[key]
+  VueGodotDesktop = undefined
   Object.assign(state, {
     singletons: {},
     display: {
@@ -333,7 +341,7 @@ class ByteArray {
 }
 
 export class StreamPeerTCP extends GodotObject {
-  static Status = { STATUS_NONE: 0, STATUS_CONNECTING: 1, STATUS_CONNECTED: 2, STATUS_ERROR: 3 }
+  // No Status here: on Godot 4.5+ the enum is on StreamPeerSocket, and GodotJS 0.0.2 does not show it on StreamPeerTCP.
   constructor(request = '') {
     super()
     this.incoming = Buffer.from(request, 'utf-8')

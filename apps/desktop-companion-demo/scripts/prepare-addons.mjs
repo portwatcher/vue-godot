@@ -2,7 +2,7 @@
 //   node scripts/prepare-addons.mjs [--godotjs-zip <release zip>]
 // GodotJS comes from the in-tree native build when it exists, else from a
 // verified release ZIP (default: .cache/godotjs-release/godot-4.8, filled by
-// `gh release download godotjs-v0.0.1-godot-4.8` and checked against its SHA256SUMS).
+// `gh release download godotjs-v0.0.2-godot-4.8` and checked against its SHA256SUMS).
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -39,7 +39,7 @@ function installGodotJs(zipOption) {
     fs.cpSync(inTreeGodotJs, destination, { recursive: true })
     return 'in-tree build'
   }
-  const zipPath = verifiedZip(path.resolve(zipOption ?? path.join(repoRoot, '.cache/godotjs-release/godot-4.8/godotjs-v0.0.1.zip')))
+  const zipPath = verifiedZip(path.resolve(zipOption ?? path.join(repoRoot, '.cache/godotjs-release/godot-4.8/godotjs-v0.0.2.zip')))
   const marker = path.join(destination, '.release-sha256')
   const hash = sha256(zipPath)
   if (fs.existsSync(marker) && fs.readFileSync(marker, 'utf-8').trim() === hash) return `release ${path.basename(zipPath)} (cached)`

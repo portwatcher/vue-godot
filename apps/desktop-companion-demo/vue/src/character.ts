@@ -52,6 +52,8 @@ export interface Character {
   root: Node3D
   camera: Camera3D
   skeleton: Skeleton3D
+  /** One mesh per bone, each with its material in `material_override`. */
+  meshes: MeshInstance3D[]
   hitRadius(bone: number): number
   /** World-space bounds of the character (all bone positions + radii). */
   worldBounds(): AABB
@@ -74,6 +76,7 @@ export function createCharacter(): Character {
   const skin = material(new Color(0.98, 0.82, 0.7, 1))
   const cloth = material(new Color(0.27, 0.45, 0.86, 1))
   const indices = new Map<string, number>()
+  const meshes: MeshInstance3D[] = []
   for (const spec of BONES) {
     const index = skeleton.add_bone(spec.name)
     indices.set(spec.name, index)
@@ -99,9 +102,9 @@ export function createCharacter(): Character {
       const down = /arm|thigh|shin/.test(spec.name)
       mesh.position = new Vector3(0, ((down ? -1 : 1) * spec.mesh.height) / 2, 0)
     }
-    // material_override is refused by GodotJS 0.0.1 for subclasses of its hint (see the STOP B note).
-    mesh.set_surface_override_material(0, /head|neck|forearm/.test(spec.name) ? skin : cloth)
+    mesh.material_override = /head|neck|forearm/.test(spec.name) ? skin : cloth
     attachment.add_child(mesh)
+    meshes.push(mesh)
   }
   const camera = new Camera3D()
   camera.fov = 30
@@ -122,6 +125,7 @@ export function createCharacter(): Character {
     root,
     camera,
     skeleton,
+    meshes,
     hitRadius: (bone) => hitRadii[bone] ?? 0.06,
     worldBounds() {
       let min = new Vector3(Infinity, Infinity, Infinity)

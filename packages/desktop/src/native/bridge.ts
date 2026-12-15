@@ -1,10 +1,13 @@
 // Typed access to the vuegodot_desktop GDExtension singleton.
 //
-// Until GodotJS exposes extension-class methods on the JS object, the
-// singleton is reached through Object.call(). This file is the only place in
-// the package that does so; everything else uses the typed functions below.
-import { Callable, Engine } from 'godot'
+// GodotJS 0.0.2+ exports the singleton of every loaded GDExtension from the
+// `godot` module and reflects its methods and signals as direct members. The
+// package declares the members it uses here, because the pinned typings it
+// builds against do not know project extensions. This file is the only place
+// that touches the singleton; everything else uses `nativeDesktop`.
+import * as godot from 'godot'
 import { packedStringArrayToStrings } from '@vue-godot/device'
+import { connectSignal } from '../utils/signals.js'
 import { readBoolean, readField, readNumber, readString } from '../utils/variant.js'
 
 export const NATIVE_DESKTOP_SINGLETON = 'VueGodotDesktop'
@@ -53,27 +56,68 @@ export type NativeLoginItemStatus =
 
 export type NativePermissionState = 'granted' | 'denied' | 'prompt' | 'unknown'
 
-interface NativeObject {
-  call(method: string, ...args: unknown[]): unknown
-  connect(signal: string, callable: unknown): unknown
-  disconnect(signal: string, callable: unknown): unknown
+export type NativeDesktopSignal = 'global_hotkey' | 'microphone_permission_result' | 'app_activation_changed'
+
+/** The members of the `VueGodotDesktop` singleton (Dictionary results stay `unknown`). */
+interface VueGodotDesktopSingleton {
+  get_version(): string
+  get_platform(): string
+  get_computer_name(): string
+  get_supported_features(): unknown
+  set_window_all_spaces(handle: number, enabled: boolean): boolean
+  get_window_all_spaces(handle: number): boolean
+  order_out_window(handle: number): boolean
+  order_front_window(handle: number, makeKey: boolean): boolean
+  is_window_on_screen(handle: number): boolean
+  set_window_nonactivating(handle: number, enabled: boolean): boolean
+  set_activation_policy(policy: string): boolean
+  get_activation_policy(): string
+  activate_app(): unknown
+  is_app_active(): boolean
+  set_app_nap_suppressed(suppressed: boolean): boolean
+  is_app_nap_suppressed(): boolean
+  yield_focus(): boolean
+  begin_keyboard_input(handle: number): unknown
+  end_keyboard_input(handle: number, restorePreviousApp: boolean): unknown
+  finish_launch(): unknown
+  get_launch_info(): unknown
+  login_item_status(): unknown
+  login_item_set(enabled: boolean): unknown
+  hotkey_register(key: string, modifiers: number): unknown
+  hotkey_unregister(id: number): boolean
+  hotkey_count(): number
+  keychain_get(service: string, account: string): unknown
+  keychain_set(service: string, account: string, secret: string): unknown
+  keychain_delete(service: string, account: string): unknown
+  microphone_status(): string
+  microphone_request(): unknown
+  readonly global_hotkey: unknown
+  readonly microphone_permission_result: unknown
+  readonly app_activation_changed: unknown
 }
 
-function isNativeObject(value: unknown): value is NativeObject {
+function isDesktopSingleton(value: unknown): value is VueGodotDesktopSingleton {
   if (typeof value !== 'object' || value === null) return false
   const record = value as Record<string, unknown>
-  return typeof record['call'] === 'function' && typeof record['connect'] === 'function'
+  return typeof record['get_version'] === 'function' && typeof record['get_supported_features'] === 'function'
 }
 
-let cached: NativeObject | null | undefined
+let cached: VueGodotDesktopSingleton | null | undefined
+let warnedOldRuntime = false
 
-function singleton(): NativeObject | null {
+function singleton(): VueGodotDesktopSingleton | null {
   if (cached !== undefined) return cached
   cached = null
   try {
-    if (Engine.has_singleton(NATIVE_DESKTOP_SINGLETON)) {
-      const value: unknown = Engine.get_singleton(NATIVE_DESKTOP_SINGLETON)
-      cached = isNativeObject(value) ? value : null
+    const value: unknown = (godot as unknown as Record<string, unknown>)[NATIVE_DESKTOP_SINGLETON]
+    if (isDesktopSingleton(value)) cached = value
+    else if (godot.Engine.has_singleton(NATIVE_DESKTOP_SINGLETON) && !warnedOldRuntime) {
+      // Loaded, but this GodotJS does not export extension singletons.
+      warnedOldRuntime = true
+      console.warn(
+        `[vue-godot/desktop] ${NATIVE_DESKTOP_SINGLETON} is loaded, but this GodotJS does not export it ` +
+          'from the godot module; @vue-godot/desktop needs GodotJS 0.0.2 or newer.',
+      )
     }
   } catch {
     cached = null
@@ -87,9 +131,10 @@ export function resetNativeDesktopCache(): void {
   featureCache = undefined
 }
 
-function invoke(method: string, ...args: unknown[]): unknown {
+/** Run `use` on the singleton; `undefined` without the add-on. */
+function withNative<T>(use: (desktop: VueGodotDesktopSingleton) => T): T | undefined {
   const target = singleton()
-  return target ? target.call(method, ...args) : undefined
+  return target ? use(target) : undefined
 }
 
 function result(value: unknown): NativeResult {
@@ -108,21 +153,21 @@ export const nativeDesktop = {
     return singleton() !== null
   },
   version(): string | null {
-    const value = invoke('get_version')
+    const value = withNative((desktop) => desktop.get_version())
     return value === undefined ? null : String(value)
   },
   platform(): string {
-    const value = invoke('get_platform')
+    const value = withNative((desktop) => desktop.get_platform())
     return value === undefined ? 'missing-plugin' : String(value)
   },
   /** User-visible computer name; '' when unknown or without the add-on. */
   computerName(): string {
-    const value = invoke('get_computer_name')
+    const value = withNative((desktop) => desktop.get_computer_name())
     return value === undefined || value === null ? '' : String(value)
   },
   features(): ReadonlySet<NativeDesktopFeature> {
     if (featureCache) return featureCache
-    const names = packedStringArrayToStrings(invoke('get_supported_features'))
+    const names = packedStringArrayToStrings(withNative((desktop) => desktop.get_supported_features()))
     featureCache = new Set(names as NativeDesktopFeature[])
     return featureCache
   },
@@ -131,122 +176,107 @@ export const nativeDesktop = {
   },
 
   setWindowAllSpaces(handle: number, enabled: boolean): boolean {
-    return invoke('set_window_all_spaces', handle, enabled) === true
+    return withNative((desktop) => desktop.set_window_all_spaces(handle, enabled)) === true
   },
   getWindowAllSpaces(handle: number): boolean {
-    return invoke('get_window_all_spaces', handle) === true
+    return withNative((desktop) => desktop.get_window_all_spaces(handle)) === true
   },
   orderOutWindow(handle: number): boolean {
-    return invoke('order_out_window', handle) === true
+    return withNative((desktop) => desktop.order_out_window(handle)) === true
   },
   orderFrontWindow(handle: number, makeKey: boolean): boolean {
-    return invoke('order_front_window', handle, makeKey) === true
+    return withNative((desktop) => desktop.order_front_window(handle, makeKey)) === true
   },
   isWindowOnScreen(handle: number): boolean {
-    return invoke('is_window_on_screen', handle) === true
+    return withNative((desktop) => desktop.is_window_on_screen(handle)) === true
   },
   setWindowNonactivating(handle: number, enabled: boolean): boolean {
-    return invoke('set_window_nonactivating', handle, enabled) === true
+    return withNative((desktop) => desktop.set_window_nonactivating(handle, enabled)) === true
   },
 
   setActivationPolicy(policy: NativeActivationPolicy): boolean {
-    return invoke('set_activation_policy', policy) === true
+    return withNative((desktop) => desktop.set_activation_policy(policy)) === true
   },
   getActivationPolicy(): NativeActivationPolicy | 'unsupported' {
-    const value = String(invoke('get_activation_policy') ?? 'unsupported')
+    const value = String(withNative((desktop) => desktop.get_activation_policy()) ?? 'unsupported')
     return value === 'regular' || value === 'accessory' || value === 'prohibited' ? value : 'unsupported'
   },
   activateApp(): NativeResult & { wasActive: boolean } {
-    const value = invoke('activate_app')
+    const value = withNative((desktop) => desktop.activate_app())
     return { ...result(value), wasActive: readBoolean(value, 'was_active') }
   },
   isAppActive(): boolean {
-    return invoke('is_app_active') === true
+    return withNative((desktop) => desktop.is_app_active()) === true
   },
   setAppNapSuppressed(suppressed: boolean): boolean {
-    return invoke('set_app_nap_suppressed', suppressed) === true
+    return withNative((desktop) => desktop.set_app_nap_suppressed(suppressed)) === true
   },
   isAppNapSuppressed(): boolean {
-    return invoke('is_app_nap_suppressed') === true
+    return withNative((desktop) => desktop.is_app_nap_suppressed()) === true
   },
   yieldFocus(): boolean {
-    return invoke('yield_focus') === true
+    return withNative((desktop) => desktop.yield_focus()) === true
   },
   beginKeyboardInput(handle: number): NativeResult & { returnApp: string } {
-    const value = invoke('begin_keyboard_input', handle)
+    const value = withNative((desktop) => desktop.begin_keyboard_input(handle))
     return { ...result(value), returnApp: readString(value, 'return_app') }
   },
   endKeyboardInput(handle: number, restorePreviousApp: boolean): NativeResult & { restored: boolean; app: string } {
-    const value = invoke('end_keyboard_input', handle, restorePreviousApp)
+    const value = withNative((desktop) => desktop.end_keyboard_input(handle, restorePreviousApp))
     return { ...result(value), restored: readBoolean(value, 'restored'), app: readString(value, 'app') }
   },
   finishLaunch(): NativeLaunchInfo {
-    return launchInfo(invoke('finish_launch'))
+    return launchInfo(withNative((desktop) => desktop.finish_launch()))
   },
   launchInfo(): NativeLaunchInfo {
-    return launchInfo(invoke('get_launch_info'))
+    return launchInfo(withNative((desktop) => desktop.get_launch_info()))
   },
 
   loginItemStatus(): NativeResult & { status: NativeLoginItemStatus } {
-    const value = invoke('login_item_status')
+    const value = withNative((desktop) => desktop.login_item_status())
     return { ...result(value), status: loginStatus(readString(value, 'status', 'unsupported')) }
   },
   setLoginItem(enabled: boolean): NativeResult & { status: NativeLoginItemStatus } {
-    const value = invoke('login_item_set', enabled)
+    const value = withNative((desktop) => desktop.login_item_set(enabled))
     return { ...result(value), status: loginStatus(readString(value, 'status', 'unsupported')) }
   },
 
   registerHotkey(key: string, modifiers: number): NativeResult & { id: number } {
-    const value = invoke('hotkey_register', key, modifiers)
+    const value = withNative((desktop) => desktop.hotkey_register(key, modifiers))
     return { ...result(value), id: readNumber(value, 'id') }
   },
   unregisterHotkey(id: number): boolean {
-    return invoke('hotkey_unregister', id) === true
+    return withNative((desktop) => desktop.hotkey_unregister(id)) === true
   },
   hotkeyCount(): number {
-    return Number(invoke('hotkey_count') ?? 0)
+    return Number(withNative((desktop) => desktop.hotkey_count()) ?? 0)
   },
 
   keychainGet(service: string, account: string): NativeResult & { found: boolean; value: string | null } {
-    const value = invoke('keychain_get', service, account)
+    const value = withNative((desktop) => desktop.keychain_get(service, account))
     const found = readBoolean(value, 'found')
     return { ...result(value), found, value: found ? readString(value, 'value') : null }
   },
   keychainSet(service: string, account: string, secret: string): NativeResult {
-    return result(invoke('keychain_set', service, account, secret))
+    return result(withNative((desktop) => desktop.keychain_set(service, account, secret)))
   },
   keychainDelete(service: string, account: string): NativeResult & { deleted: boolean } {
-    const value = invoke('keychain_delete', service, account)
+    const value = withNative((desktop) => desktop.keychain_delete(service, account))
     return { ...result(value), deleted: readBoolean(value, 'deleted') }
   },
 
   microphoneStatus(): NativePermissionState {
-    return permissionState(invoke('microphone_status'))
+    return permissionState(withNative((desktop) => desktop.microphone_status()))
   },
   microphoneRequest(): NativeResult & { status: NativePermissionState; pending: boolean } {
-    const value = invoke('microphone_request')
+    const value = withNative((desktop) => desktop.microphone_request())
     return { ...result(value), status: permissionState(readField(value, 'status')), pending: readBoolean(value, 'pending') }
   },
 
   /** Connect to a native signal; returns a disconnect function. */
-  connect(
-    signal: 'global_hotkey' | 'microphone_permission_result' | 'app_activation_changed',
-    handler: (...args: unknown[]) => void,
-  ): () => void {
+  connect(signal: NativeDesktopSignal, handler: (...args: never[]) => void): () => void {
     const target = singleton()
-    if (!target) return () => undefined
-    const callable = new Callable(Callable.create((...args: unknown[]) => handler(...args)))
-    target.connect(signal, callable)
-    let connected = true
-    return () => {
-      if (!connected) return
-      connected = false
-      try {
-        target.disconnect(signal, callable)
-      } catch {
-        // The singleton is gone at shutdown.
-      }
-    }
+    return target ? connectSignal(target[signal], handler) : () => undefined
   },
 }
 

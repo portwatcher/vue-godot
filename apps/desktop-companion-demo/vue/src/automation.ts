@@ -17,7 +17,20 @@ import {
 } from '@vue-godot/desktop'
 import { base64UrlEncode } from '@vue-godot/browser'
 import { packedStringArrayToStrings } from '@vue-godot/device'
-import { Callable, DisplayServer, Engine, FileAccess, Geometry2D, OS, RenderingServer, SceneTree, Time, Vector2, Vector3 } from 'godot'
+import {
+  Callable,
+  DisplayServer,
+  Engine,
+  FileAccess,
+  Geometry2D,
+  OS,
+  RenderingServer,
+  SceneTree,
+  StandardMaterial3D,
+  Time,
+  Vector2,
+  Vector3,
+} from 'godot'
 import { convexHull, createHitRegion, createPerspectiveProjector } from '@vue-godot/desktop'
 import type { HitShape } from '@vue-godot/desktop'
 import { createBoneChain } from './character'
@@ -101,6 +114,10 @@ async function runSmoke(): Promise<void> {
     expect('tray-typed-error', trayError === 'unsupported-platform', trayError)
   }
   expect('pet-window', handles.pet !== null, handles.pet ? handles.pet.getFrame() : null)
+  // GodotJS 0.0.2+ accepts a StandardMaterial3D for material_override (typed BaseMaterial3D | ShaderMaterial).
+  const meshes = handles.character?.meshes ?? []
+  const withMaterial = meshes.filter((mesh) => mesh.material_override instanceof StandardMaterial3D).length
+  expect('material-override', meshes.length > 0 && withMaterial === meshes.length, { meshes: meshes.length, withMaterial })
   checks['launchAtLogin'] = getLaunchAtLoginStatus()
   const report = { ok: failures.length === 0, failures, checks }
   console.log(`VGD_DEMO_SMOKE ${JSON.stringify(report)}`)

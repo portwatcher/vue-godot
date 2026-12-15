@@ -92,7 +92,6 @@ export const ALL_NATIVE_FEATURES = [
 /** Install a fake VueGodotDesktop singleton; `impl` overrides method results. */
 export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
   const calls = []
-  const signals = {}
   const keychain = new Map()
   let policy = 'regular'
   let hotkeyId = 0
@@ -106,6 +105,7 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     order_out_window: () => true,
     order_front_window: () => true,
     is_window_on_screen: () => true,
+    set_window_nonactivating: () => true,
     set_activation_policy: (value) => {
       policy = value
       return true
@@ -137,19 +137,19 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     microphone_status: () => 'prompt',
     microphone_request: () => ({ ok: true, status: 'prompt', pending: true }),
   }
+  // Direct members, as GodotJS reflects them: methods plus Signal objects.
   const object = {
-    call(method, ...args) {
-      calls.push([method, ...args])
-      const fn = impl[method] ?? defaults[method]
-      return fn ? fn(...args) : undefined
-    },
-    connect(signal, callable) {
-      ;(signals[signal] ??= []).push(callable)
-    },
-    disconnect(signal, callable) {
-      signals[signal] = (signals[signal] ?? []).filter((entry) => entry !== callable)
-    },
+    global_hotkey: new godot.FakeSignal(),
+    microphone_permission_result: new godot.FakeSignal(),
+    app_activation_changed: new godot.FakeSignal(),
   }
+  for (const method of new Set([...Object.keys(defaults), ...Object.keys(impl)])) {
+    object[method] = (...args) => {
+      calls.push([method, ...args])
+      return (impl[method] ?? defaults[method])(...args)
+    }
+  }
+  godot.setExtensionSingleton('VueGodotDesktop', object)
   state().singletons.VueGodotDesktop = object
   bridge.resetNativeDesktopCache()
   return {
@@ -157,8 +157,8 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     keychain,
     called: (method) => calls.filter(([name]) => name === method),
     emit(signal, ...args) {
-      for (const callable of [...(signals[signal] ?? [])]) callable.call(...args)
+      object[signal].emit(...args)
     },
-    listeners: (signal) => (signals[signal] ?? []).length,
+    listeners: (signal) => object[signal].count,
   }
 }

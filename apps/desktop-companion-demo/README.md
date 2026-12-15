@@ -42,7 +42,8 @@ npm run export:macos --workspace=desktop-companion-demo    # exported, arm64, ad
 
 `prepare:addons` takes GodotJS from the in-tree build when it exists, else from
 the verified release ZIP in `.cache/godotjs-release/godot-4.8/`
-(`gh release download godotjs-v0.0.1-godot-4.8 -p 'godotjs-v0.0.1.zip' -p SHA256SUMS`).
+(`gh release download godotjs-v0.0.2-godot-4.8 -p 'godotjs-v0.0.2.zip' -p SHA256SUMS`;
+GodotJS 0.0.2 or newer, which exports the add-on's singleton from `godot`).
 Godot comes from `npm run setup:godot -- --version 4.8-stable` (after
 `node scripts/resolve-latest-godot-stable.mjs --write-catalogs` while 4.8 is
 not in the checked-in catalog) or `GODOT_BIN`.
