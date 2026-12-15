@@ -1,5 +1,5 @@
 import vue from '@vitejs/plugin-vue'
-import { commonJsBundleBanner } from '@vue-godot/runtime-tscn/bundle-format'
+import { commonJsBundleFormat } from '@vue-godot/runtime-tscn/bundle-format'
 import { defineConfig } from 'vite'
 
 // Tags provided by @vue-godot/html — kept in sync with htmlTags from the package.
@@ -38,6 +38,8 @@ const htmlTags = [
 
 export default defineConfig({
   plugins: [
+    // GodotJS reads app.js as CommonJS only behind its format banner
+    commonJsBundleFormat(),
     vue({
       template: {
         compilerOptions: {
@@ -67,7 +69,6 @@ export default defineConfig({
     rollupOptions: {
       external: ['godot'],
       output: {
-        banner: commonJsBundleBanner,
         // Stable chunk paths avoid stale Godot editor resource dependencies
         // when Vite rebuilds while the project is open.
         chunkFileNames: 'chunks/[name].js',

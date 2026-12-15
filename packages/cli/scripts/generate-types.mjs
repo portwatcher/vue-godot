@@ -673,6 +673,14 @@ function renderClass(value, singletonNames, docsVersion) {
       lines.push(renderMethod(method, { isStatic: true }))
     }
   }
+  if (value.name === 'Object') {
+    // Godot's Object.free() is not a ClassDB method, so the API dump lacks
+    // it; GodotJS defines it on every object wrapper.
+    lines.push(
+      '    /** Destroys the object now. Throws a `TypeError` for `RefCounted` objects, which Godot frees by reference count. */',
+      '    free(): void',
+    )
+  }
   for (const constant of sorted(value.constants)) {
     lines.push(`    static readonly ${memberName(constant.name)}: Integer`)
   }

@@ -1099,6 +1099,26 @@ function diagnoseViteAndVolar(
     ])
   }
 
+  // GodotJS reads app.js as CommonJS only behind its format banner, and Vite 7
+  // library builds drop rollupOptions.output.banner.
+  if (viteConfig.includes('commonJsBundleFormat(')) {
+    addCheck(checks, 'ok', 'CommonJS bundle format plugin configured', [
+      'commonJsBundleFormat()',
+    ])
+  } else {
+    const viteVersion = installedPackageVersion(targetDir, 'vite')
+    const viteMajor = viteVersion ? Number.parseInt(viteVersion, 10) : 0
+    addCheck(
+      checks,
+      viteMajor >= 7 ? 'error' : 'warning',
+      'CommonJS bundle format plugin is missing',
+      [
+        `Vite ${viteVersion ?? 'version unknown'}: GodotJS evaluates app.js as an ES module unless it starts with /*! godotjs:format=commonjs */ ("exports is not defined"). Vite 7 and later drop rollupOptions.output.banner from library builds.`,
+        "Add commonJsBundleFormat() from '@vue-godot/runtime-tscn/bundle-format' to the Vite plugins.",
+      ],
+    )
+  }
+
   if (!htmlMode) {
     return
   }
