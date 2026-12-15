@@ -257,6 +257,7 @@ Options:
   --storage   Add a Web Storage helper module
   --network   Add a network reachability helper module
   --device-api Add a native/device adapter status helper module
+  --desktop   Add @vue-godot/desktop (desktop windows, tray, sign-in) and its project settings
 `,
   )
   process.exit(1)
@@ -271,11 +272,15 @@ function parseIntegrateArgs(argv: string[]) {
   let storage = false
   let network = false
   let deviceApi = false
+  let desktop = false
 
   for (let i = 0; i < argv.length; i++) {
     switch (argv[i]) {
       case '-f':
         force = true
+        break
+      case '--desktop':
+        desktop = true
         break
       case '--html':
         html = true
@@ -321,6 +326,7 @@ function parseIntegrateArgs(argv: string[]) {
     storage,
     network,
     deviceApi,
+    desktop,
   }
 }
 
@@ -449,6 +455,7 @@ switch (command) {
       storage: parsed.storage,
       network: parsed.network,
       deviceApi: parsed.deviceApi,
+      desktop: parsed.desktop,
     })
     break
   }

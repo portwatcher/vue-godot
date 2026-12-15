@@ -2,6 +2,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as readline from 'node:readline/promises'
 import { fileURLToPath } from 'node:url'
+import { applyDesktopIntegration } from './desktop.js'
 import { HTML_COMPONENT_TAGS } from './html-tags.js'
 
 export interface IntegrateOptions {
@@ -13,6 +14,8 @@ export interface IntegrateOptions {
   storage?: boolean
   network?: boolean
   deviceApi?: boolean
+  /** Add @vue-godot/desktop: desktop windows, tray, loopback sign-in, native add-on settings. */
+  desktop?: boolean
 }
 
 export interface ProjectFeatureOptions {
@@ -22,6 +25,7 @@ export interface ProjectFeatureOptions {
   storage?: boolean
   network?: boolean
   deviceApi?: boolean
+  desktop?: boolean
 }
 
 export interface ResolvedProjectFeatures {
@@ -31,6 +35,7 @@ export interface ResolvedProjectFeatures {
   storage: boolean
   network: boolean
   deviceApi: boolean
+  desktop: boolean
 }
 
 export type HtmlStarterProfile = 'default' | 'app' | 'game-ui'
@@ -45,6 +50,7 @@ const __dirname = path.dirname(__filename)
 const PACKAGE_SPECS = {
   '@vue-godot/browser': '^0.0.1',
   '@vue-godot/cli': '^0.0.3',
+  '@vue-godot/desktop': '^0.0.1',
   '@vue-godot/device': '^0.0.1',
   '@vue-godot/html': '^0.0.1',
   '@vue-godot/runtime-tscn': '^0.0.2',
@@ -317,16 +323,18 @@ export function resolveProjectFeatures(
   const storage = normalized.storage === true
   const network = normalized.network === true
   const deviceApi = normalized.deviceApi === true
+  const desktop = normalized.desktop === true
   const usesFeatureStarter = router || storage || network || deviceApi
   const html = normalized.html === true || usesFeatureStarter
 
   return {
     html,
-    device: normalized.device === true || html || deviceApi,
+    device: normalized.device === true || html || deviceApi || desktop,
     router,
     storage,
     network,
     deviceApi,
+    desktop,
   }
 }
 
@@ -334,7 +342,7 @@ export function newPackageJson(
   name: string,
   options?: boolean | ProjectFeatureOptions,
 ): Record<string, unknown> {
-  const { html, device, router } = resolveProjectFeatures(options)
+  const { html, device, router, desktop } = resolveProjectFeatures(options)
   const packageOverrides = readPackageSpecOverrides()
   const deps: Record<string, string> = {
     '@vue-godot/runtime-tscn': packageSpec(
@@ -358,6 +366,10 @@ export function newPackageJson(
       '@vue-godot/device',
       packageOverrides,
     )
+  }
+  if (desktop) {
+    deps['@vue-godot/browser'] = packageSpec('@vue-godot/browser', packageOverrides)
+    deps['@vue-godot/desktop'] = packageSpec('@vue-godot/desktop', packageOverrides)
   }
   return {
     name,
@@ -1049,7 +1061,7 @@ export function writeStarterFeatureFiles(
 
 export async function integrate(options: IntegrateOptions): Promise<void> {
   const { targetDir, force } = options
-  const { html, device, router, storage, network, deviceApi } =
+  const { html, device, router, storage, network, deviceApi, desktop } =
     resolveProjectFeatures(options)
   const absTarget = path.resolve(targetDir)
   const vueDir = path.join(absTarget, 'vue')
@@ -1161,6 +1173,10 @@ export async function integrate(options: IntegrateOptions): Promise<void> {
     )
   }
 
+  if (desktop) {
+    applyDesktopIntegration(absTarget, vueDir, process.cwd())
+  }
+
   /* --- package.json --- */
   const pkgJsonPath = path.join(absTarget, 'package.json')
 
@@ -1214,6 +1230,10 @@ export async function integrate(options: IntegrateOptions): Promise<void> {
         packageOverrides,
       )
     }
+    if (desktop) {
+      existing.dependencies['@vue-godot/browser'] ??= packageSpec('@vue-godot/browser', packageOverrides)
+      existing.dependencies['@vue-godot/desktop'] ??= packageSpec('@vue-godot/desktop', packageOverrides)
+    }
 
     fs.writeFileSync(pkgJsonPath, JSON.stringify(existing, null, 2) + '\n')
     console.log(`  updated ${path.relative(process.cwd(), pkgJsonPath)}`)
@@ -1229,6 +1249,7 @@ export async function integrate(options: IntegrateOptions): Promise<void> {
           storage,
           network,
           deviceApi,
+          desktop,
         }),
         null,
         2,
@@ -1245,6 +1266,11 @@ export async function integrate(options: IntegrateOptions): Promise<void> {
     `  1. npm install        (runs initial build and creates dist/app.js)`,
   )
   console.log(`  2. Extract the GodotJS release ZIP at the project root`)
+  if (desktop) {
+    console.log(
+      `     and the vuegodot_desktop add-on (addons/vuegodot_desktop) for the macOS features; see docs/platforms/desktop.md`,
+    )
+  }
   console.log(
     `  3. npm run dev          (rebuilds on change; Godot hot-reloads dist/app.js)`,
   )
