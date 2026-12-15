@@ -1,6 +1,6 @@
 {
   "godot": "4.8.0",
-  "addon": "/Users/jury/.npcify/desktop-client/program/runtime-builds/de0f7be/addons/godot_js_runtime",
+  "addon": "runtime-builds/de0f7be addons/godot_js_runtime (template_debug library, as loaded by the editor binary)",
   "runs": [
     {
       "godot": "4.8.0",

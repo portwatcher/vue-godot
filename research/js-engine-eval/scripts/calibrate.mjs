@@ -81,7 +81,11 @@ fs.mkdirSync(path.dirname(out), { recursive: true })
 fs.writeFileSync(
   out,
   JSON.stringify(
-    { godot: runs[0].godot, addon: path.resolve(options.addon), runs },
+    {
+      godot: runs[0].godot,
+      addon: path.basename(path.resolve(options.addon)),
+      runs,
+    },
     null,
     2,
   ),
