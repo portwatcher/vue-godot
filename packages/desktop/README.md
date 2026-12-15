@@ -32,7 +32,7 @@ Project settings (`integrate --desktop` writes the first two):
 | `display/window/subwindows/embed_subwindows` | `false` | `<DesktopWindow>` and `openDesktopWindow()` open real OS windows |
 | `vue_godot_desktop/macos/launch_in_background` | `false` | `true`: hand the activation back to the app in front at launch |
 | `vue_godot_desktop/macos/activation_policy` | `"regular"` | `"accessory"`: no Dock icon from the start |
-| `vue_godot_desktop/macos/nonactivating_windows` | `true` | `false`: no undocumented AppKit call (Mac App Store builds) |
+| `vue_godot_desktop/macos/nonactivating_windows` | `true` | `false`: no non-public AppKit call; required for Mac App Store builds (see below) |
 
 `vue-godot doctor` checks these, the Vite tags, the add-on, the Windows
 renderer for transparency and the macOS export keys.
@@ -143,8 +143,27 @@ and releases the field, Escape or a click elsewhere in the window dismisses
 it; then the window gives up the keyboard and the app that was in front gets
 the focus back. If the user clicks into another app meanwhile, that app keeps
 the focus. `win.keyboard.begin()` / `end({ restoreFocus })` do the same by
-hand. With `nonactivating_windows=false` a click activates the app (no
-undocumented call; use it for Mac App Store builds).
+hand.
+
+### Non-activating windows use a non-public AppKit call
+
+To keep a click on the window from activating the app, the add-on calls
+`-[NSWindow _setPreventsActivation:]`. This is **not public API**: it is what
+`NSPanel`'s non-activating style uses internally, and Godot's windows are not
+panels. The add-on calls it only when `NSWindow` responds to the selector, and
+only while `vue_godot_desktop/macos/nonactivating_windows` is `true` (the
+default). `getDesktopFeatureStatus('nonactivating-window')` reports whether it
+is in effect.
+
+When the setting is `false`, or a macOS version no longer has the method, a
+click or a drag on a `focus: 'never'` / `'on-demand'` window activates the app:
+the app the user was working in loses the focus, the menu bar switches to this
+app (a regular app also comes forward in the Dock), and macOS may move to the
+Space of the app's ordinary windows. Keyboard input on demand keeps working and
+still hands the focus back when the text field is dismissed.
+
+**A Mac App Store build must set `vue_godot_desktop/macos/nonactivating_windows=false`**:
+App Review rejects apps that call non-public API.
 
 ## Click passthrough
 

@@ -86,6 +86,7 @@ export const ALL_NATIVE_FEATURES = [
   'microphone-permission',
   'launch-at-login',
   'app-nap',
+  'nonactivating-window',
 ]
 
 /** Install a fake VueGodotDesktop singleton; `impl` overrides method results. */

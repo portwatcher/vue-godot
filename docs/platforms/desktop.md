@@ -61,7 +61,7 @@ on those systems by this project yet.
 | Real hide of the main window | Add-on `orderOut:` (proved) | Godot (minimize) | Godot (minimize) | Godot (minimize) |
 | All Spaces, over full-screen apps | Add-on (proved) | — | — | — |
 | Accessory mode (no Dock icon) | Add-on (proved) | — | — | — |
-| Click does not activate the app | Add-on (proved) | — | — | — |
+| Click does not activate the app | Add-on, non-public AppKit call (proved; see [Non-Public API](#non-public-api-on-macos)) | — | — | — |
 | Keyboard focus on demand, focus handed back | Add-on (proved, IME included) | Godot focus only, no hand-back | Godot focus only | Godot focus only |
 | Launch without taking the focus | Add-on (proved) | — | — | — |
 | Bring the app to the front | Add-on (proved after a loopback redirect, accessory on and off) | Godot | Godot | Limited by the compositor |
@@ -82,13 +82,24 @@ on those systems by this project yet.
 | `rendering/rendering_device/driver.windows` | `"d3d12"` | Transparent windows on Windows (or the Compatibility renderer) |
 | `vue_godot_desktop/macos/launch_in_background` | `true` / `false` | Give the launch activation back to the app in front |
 | `vue_godot_desktop/macos/activation_policy` | `"regular"` / `"accessory"` | Dock icon from the start or not |
-| `vue_godot_desktop/macos/nonactivating_windows` | `true` / `false` | `false` avoids the undocumented `_setPreventsActivation:` call (Mac App Store) |
+| `vue_godot_desktop/macos/nonactivating_windows` | `true` / `false` | `false` avoids the non-public `_setPreventsActivation:` call; **required for Mac App Store builds** |
 
 macOS export options for desktop companions: `privacy/microphone_usage_description`
 (and `codesign/entitlements/audio_input=true` with the hardened runtime) for
 the microphone; `<key>LSUIElement</key><true/>` in
 `application/additional_plist_content` when the app starts in accessory mode,
 so that no Dock icon appears during launch.
+
+### Non-Public API On macOS
+
+"Click does not activate the app" relies on `-[NSWindow _setPreventsActivation:]`,
+which is not public API (`NSPanel` uses it internally for its non-activating
+style). The add-on calls it only behind a `respondsToSelector:` check and while
+`vue_godot_desktop/macos/nonactivating_windows=true` (default). With the
+setting off, or without the method, a click or drag on the companion window
+activates the app: the user's app loses the focus, the menu bar switches, and
+macOS may move to the Space of the app's ordinary windows; text input on demand
+still hands the focus back afterwards. Mac App Store builds must turn it off.
 
 ### Behaviour Found On macOS
 
