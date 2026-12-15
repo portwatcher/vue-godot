@@ -89,7 +89,7 @@
 
 <script setup lang="ts">
 import { computed, markRaw, onBeforeUnmount, onMounted, shallowRef } from 'vue'
-import { createPowerPolicy, getDesktopFeatureStatuses } from '@vue-godot/desktop'
+import { createPowerPolicy, getDesktopFeatureStatuses, onLaunchAtLoginStatusChange } from '@vue-godot/desktop'
 import type { DesktopWindow, HitRegion, HitShape, PowerPolicy } from '@vue-godot/desktop'
 import { Callable, Color, Engine, LineEdit, Node3D, SceneTree, Time } from 'godot'
 import { createBoneChain, createCharacter } from './character'
@@ -174,8 +174,13 @@ function onSubmit(text: string) {
 
 let stopAnimation: (() => void) | null = null
 
+let stopLoginWatch: (() => void) | null = null
+
 onMounted(() => {
   actions.refreshStatus()
+  stopLoginWatch = onLaunchAtLoginStatusChange((status) => {
+    demo.launchAtLogin = status
+  })
   handles.chatField = chatField.value
   if (!stage.value) return
   const built = createCharacter()
@@ -195,6 +200,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  stopLoginWatch?.()
   stopAnimation?.()
   power?.dispose()
 })

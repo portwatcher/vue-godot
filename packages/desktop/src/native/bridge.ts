@@ -56,7 +56,11 @@ export type NativeLoginItemStatus =
 
 export type NativePermissionState = 'granted' | 'denied' | 'prompt' | 'unknown'
 
-export type NativeDesktopSignal = 'global_hotkey' | 'microphone_permission_result' | 'app_activation_changed'
+export type NativeDesktopSignal =
+  | 'global_hotkey'
+  | 'microphone_permission_result'
+  | 'app_activation_changed'
+  | 'login_item_status_changed'
 
 /** The members of the `VueGodotDesktop` singleton (Dictionary results stay `unknown`). */
 interface VueGodotDesktopSingleton {
@@ -94,6 +98,7 @@ interface VueGodotDesktopSingleton {
   readonly global_hotkey: unknown
   readonly microphone_permission_result: unknown
   readonly app_activation_changed: unknown
+  readonly login_item_status_changed: unknown
 }
 
 function isDesktopSingleton(value: unknown): value is VueGodotDesktopSingleton {
@@ -294,7 +299,8 @@ function launchInfo(value: unknown): NativeLaunchInfo {
   }
 }
 
-function loginStatus(value: string): NativeLoginItemStatus {
+/** Map the add-on's status text to a typed status (unknown text: 'unsupported'). */
+export function loginStatus(value: string): NativeLoginItemStatus {
   switch (value) {
     case 'enabled':
     case 'not-registered':

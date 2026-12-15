@@ -142,6 +142,7 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     global_hotkey: new godot.FakeSignal(),
     microphone_permission_result: new godot.FakeSignal(),
     app_activation_changed: new godot.FakeSignal(),
+    login_item_status_changed: new godot.FakeSignal(),
   }
   for (const method of new Set([...Object.keys(defaults), ...Object.keys(impl)])) {
     object[method] = (...args) => {

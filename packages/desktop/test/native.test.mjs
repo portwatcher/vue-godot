@@ -165,3 +165,21 @@ test('launch at login: macOS only in an exported app, Linux through XDG autostar
   state().features = new Set(['windows', 'pc', 'template'])
   await assert.rejects(desktop.setLaunchAtLogin(true), (error) => error.code === 'unsupported-platform')
 })
+
+test('launch-at-login changes reach onLaunchAtLoginStatusChange (macOS) and never fire elsewhere', () => {
+  resetAll()
+  const native = installNative()
+  const seen = []
+  const stop = desktop.onLaunchAtLoginStatusChange((status) => seen.push(status))
+  native.emit('login_item_status_changed', 'enabled')
+  native.emit('login_item_status_changed', 'something-new')
+  stop()
+  native.emit('login_item_status_changed', 'not-registered')
+  assert.deepEqual(seen, ['enabled', 'unsupported'])
+  assert.equal(native.listeners('login_item_status_changed'), 0)
+
+  state().features = new Set(['windows', 'pc'])
+  const none = desktop.onLaunchAtLoginStatusChange(() => seen.push('x'))
+  none()
+  assert.equal(native.listeners('login_item_status_changed'), 0)
+})

@@ -102,7 +102,12 @@ export {
   yieldAppFocus,
 } from './platform/app.js'
 export type { ActivateAppResult } from './platform/app.js'
-export { getLaunchAtLoginStatus, linuxAutostartEntry, setLaunchAtLogin } from './platform/login-item.js'
+export {
+  getLaunchAtLoginStatus,
+  linuxAutostartEntry,
+  onLaunchAtLoginStatusChange,
+  setLaunchAtLogin,
+} from './platform/login-item.js'
 export type { LaunchAtLoginOptions, LaunchAtLoginStatus } from './platform/login-item.js'
 export { registerGlobalHotkey, registeredGlobalHotkeyCount, unregisterAllGlobalHotkeys } from './platform/hotkey.js'
 export type { GlobalHotkey, GlobalHotkeyHandlers } from './platform/hotkey.js'

@@ -50,6 +50,7 @@ void VueGodotDesktop::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("global_hotkey", PropertyInfo(Variant::INT, "id"), PropertyInfo(Variant::BOOL, "pressed")));
 	ADD_SIGNAL(MethodInfo("microphone_permission_result", PropertyInfo(Variant::STRING, "status")));
 	ADD_SIGNAL(MethodInfo("app_activation_changed", PropertyInfo(Variant::BOOL, "active")));
+	ADD_SIGNAL(MethodInfo("login_item_status_changed", PropertyInfo(Variant::STRING, "status")));
 }
 
 String VueGodotDesktop::get_version() const { return VUEGODOT_DESKTOP_VERSION; }

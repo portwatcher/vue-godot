@@ -318,10 +318,20 @@ this) and register `desktopPlugin` from `@vue-godot/desktop/vue`.
 
 ### A Background Desktop App Runs At 1–2 fps (macOS)
 
-App Nap throttles exported apps that are not in front. `createPowerPolicy()`
-from `@vue-godot/desktop` opts out while a window is visible. Godot also draws
-nothing to windows that are completely covered, so the frame rate drops while
-no window of the app is visible.
+First look for a slow synchronous call on the main thread: sample the running
+app (`sample <pid> 3`) and read the main thread's stack. The exported desktop
+demo ran at 1 fps, also headless, because it read the launch-at-login status
+every 200 ms and each `SMAppService` status request took 100–300 ms (the
+system daemon checks the app's code); JavaScript jobs then also hit GodotJS's
+1000 ms execution limit (`InternalError: interrupted`). The add-on now caches
+that status and refreshes it on a background queue (30 fps, 0.3–0.7 ms per
+status read), so `getLaunchAtLoginStatus()` is cheap; apply the same rule to
+your own native calls.
+
+App Nap can also throttle exported apps that are not in front.
+`createPowerPolicy()` from `@vue-godot/desktop` opts out while a window is
+visible. Godot also draws nothing to windows that are completely covered, so
+the frame rate drops while no window of the app is visible.
 
 ## Reproducible Bug Reports
 

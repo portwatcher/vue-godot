@@ -1,10 +1,15 @@
 // Launch at login.
 // - macOS 13+: SMAppService.mainAppService through the add-on. It works only
 //   in an exported, signed .app (System Settings shows the bundle's name).
+//   Asking SMAppService costs 100-300 ms for an exported app, so the add-on
+//   caches the status and refreshes it in the background (at start, when the
+//   app becomes active, after a change, at most every 5 s on a read);
+//   getLaunchAtLoginStatus() reads the cache, onLaunchAtLoginStatusChange()
+//   reports changes.
 // - Linux: an XDG autostart entry (~/.config/autostart/<id>.desktop).
 // - Windows: not implemented yet (typed unsupported-platform).
 import { DirAccess, FileAccess, OS, ProjectSettings } from 'godot'
-import { nativeDesktop } from '../native/bridge.js'
+import { loginStatus, nativeDesktop } from '../native/bridge.js'
 import { nativeFeatureError } from './errors.js'
 import { currentDesktopPlatform, isExportedApp } from './os.js'
 
@@ -54,6 +59,16 @@ export function getLaunchAtLoginStatus(options: LaunchAtLoginOptions = {}): Laun
     return FileAccess.file_exists(linuxAutostartPath(options)) ? 'enabled' : 'not-registered'
   }
   return 'unsupported'
+}
+
+/**
+ * Call `handler` when the launch-at-login status changes, also when the user
+ * changes it in System Settings (seen when the app becomes active). macOS
+ * only; elsewhere it never fires. Returns a function that stops it.
+ */
+export function onLaunchAtLoginStatusChange(handler: (status: LaunchAtLoginStatus) => void): () => void {
+  if (currentDesktopPlatform() !== 'macos') return () => undefined
+  return nativeDesktop.connect('login_item_status_changed', (status: unknown) => handler(loginStatus(String(status))))
 }
 
 export async function setLaunchAtLogin(enabled: boolean, options: LaunchAtLoginOptions = {}): Promise<LaunchAtLoginStatus> {

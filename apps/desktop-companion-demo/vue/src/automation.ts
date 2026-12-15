@@ -237,6 +237,10 @@ async function runCommand(cmd: string, args: unknown[]): Promise<void> {
     case 'fps':
       Engine.max_fps = Number(args[0] ?? 30)
       return
+    case 'app-nap':
+      // Measurement only: 'off' lets macOS App Nap throttle the app again.
+      nativeDesktop.setAppNapSuppressed(on)
+      return
     case 'quit':
       return actions.quit()
     default:
@@ -337,6 +341,7 @@ export function startAutomation(): () => void {
   const stops: Array<() => void> = []
   if (statusPath) {
     const id = setInterval(() => {
+      const started = Time.get_ticks_usec()
       const status = {
         pid: OS.get_process_id(),
         ticksMs: Date.now(),
@@ -382,6 +387,8 @@ export function startAutomation(): () => void {
         capture,
         measure,
         log: demo.log,
+        // What building this status cost on the main thread (it must stay small).
+        statusCostMs: Number(Time.get_ticks_usec() - started) / 1000,
       }
       writeFile(statusPath, JSON.stringify(status))
     }, 200)

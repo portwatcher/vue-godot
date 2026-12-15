@@ -12,6 +12,8 @@
 #include <objc/message.h>
 #include <unistd.h>
 
+#include <atomic>
+#include <chrono>
 #include <map>
 
 #include <godot_cpp/classes/os.hpp>
@@ -147,6 +149,84 @@ bool is_exported_bundle() {
 	return os != nullptr && os->has_feature("template");
 }
 
+// Login item status. -[SMAppService status] is a synchronous XPC request to
+// the service management daemon, which checks the app's code on every call:
+// for an exported app of 75 MB one call took 100-300 ms (2-6 ms for a tiny
+// bundle). Asking it on every read stalled the main thread (a demo that
+// polled the status every 200 ms ran at 1 fps), so the add-on caches it and
+// fetches it on a background queue: at start, when the app becomes active,
+// after login_item_set, and at most every 5 s when it is read.
+constexpr long long kLoginStatusUnknown = -1;
+constexpr uint64_t kLoginStatusMaxAgeMs = 5000;
+std::atomic<long long> g_login_status{ kLoginStatusUnknown };
+std::atomic<uint64_t> g_login_fetched_ms{ 0 };
+std::atomic<bool> g_login_refreshing{ false };
+
+uint64_t monotonic_ms() {
+	return (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
+			std::chrono::steady_clock::now().time_since_epoch())
+			.count();
+}
+
+dispatch_queue_t login_queue() {
+	static dispatch_queue_t queue = nullptr;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		queue = dispatch_queue_create("org.vuegodot.desktop.login-item", DISPATCH_QUEUE_SERIAL);
+	});
+	return queue;
+}
+
+String login_status_name(long long status) {
+	if (@available(macOS 13.0, *)) {
+		switch ((SMAppServiceStatus)status) {
+			case SMAppServiceStatusEnabled:
+				return "enabled";
+			case SMAppServiceStatusRequiresApproval:
+				return "requires-approval";
+			case SMAppServiceStatusNotFound:
+				return "not-found";
+			default:
+				return "not-registered";
+		}
+	}
+	return "unsupported";
+}
+
+// On login_queue only. Emits login_item_status_changed (on the main queue)
+// when a known status changes.
+void login_status_fetch() {
+	if (@available(macOS 13.0, *)) {
+		long long previous = g_login_status.load();
+		long long current = (long long)[SMAppService mainAppService].status;
+		g_login_status.store(current);
+		g_login_fetched_ms.store(monotonic_ms());
+		if (previous != kLoginStatusUnknown && previous != current) {
+			String name = login_status_name(current);
+			dispatch_async(dispatch_get_main_queue(), ^{
+				emit_deferred("login_item_status_changed", name);
+			});
+		}
+	}
+}
+
+// Main thread. Starts a background fetch unless one is running.
+void login_status_refresh_async() {
+	if (@available(macOS 13.0, *)) {
+		if (!g_active || !is_exported_bundle()) {
+			return;
+		}
+		bool idle = false;
+		if (!g_login_refreshing.compare_exchange_strong(idle, true)) {
+			return;
+		}
+		dispatch_async(login_queue(), ^{
+			login_status_fetch();
+			g_login_refreshing.store(false);
+		});
+	}
+}
+
 void install_app_observers() {
 	if (g_observers != nil) {
 		return;
@@ -174,6 +254,8 @@ void install_app_observers() {
 												   }
 											   }
 											   emit_deferred("app_activation_changed", true);
+											   // The user may have changed it in System Settings meanwhile.
+											   login_status_refresh_async();
 										   }]];
 	[g_observers addObject:[center addObserverForName:NSApplicationDidResignActiveNotification
 											   object:nil
@@ -301,6 +383,7 @@ void core_init(const LaunchSettings &settings) {
 
 void scene_init(Object *singleton) {
 	g_singleton = singleton;
+	login_status_refresh_async(); // warm the cache before the app asks
 }
 
 void shutdown() {
@@ -469,6 +552,9 @@ bool set_activation_policy(const String &policy) {
 	if (g_launch_phase && !g_launch_finished && policy != "prohibited") {
 		return true; // applied by finish_launch()
 	}
+	if (NSApp.activationPolicy == value) {
+		return true; // macOS answers NO for a switch to the current policy
+	}
 	BOOL changed = [NSApp setActivationPolicy:value];
 	if (changed) {
 		// After the switch the windows are still on the Space they were on.
@@ -482,6 +568,10 @@ bool set_activation_policy(const String &policy) {
 String get_activation_policy() {
 	if (!app_ready()) {
 		return "unsupported";
+	}
+	if (g_launch_phase && !g_launch_finished) {
+		// Prohibited only until finish_launch() applies the configured policy.
+		return g_settings.accessory_policy ? "accessory" : "regular";
 	}
 	switch (NSApp.activationPolicy) {
 		case NSApplicationActivationPolicyRegular:
@@ -645,21 +735,18 @@ Dictionary login_item_status() {
 			result["status"] = "unsupported";
 			return result;
 		}
-		Dictionary result = success();
-		switch ([SMAppService mainAppService].status) {
-			case SMAppServiceStatusEnabled:
-				result["status"] = "enabled";
-				break;
-			case SMAppServiceStatusRequiresApproval:
-				result["status"] = "requires-approval";
-				break;
-			case SMAppServiceStatusNotFound:
-				result["status"] = "not-found";
-				break;
-			default:
-				result["status"] = "not-registered";
-				break;
+		if (g_login_status.load() == kLoginStatusUnknown) {
+			// First read: wait for the start-up fetch, or fetch now.
+			dispatch_sync(login_queue(), ^{
+				if (g_login_status.load() == kLoginStatusUnknown) {
+					login_status_fetch();
+				}
+			});
+		} else if (monotonic_ms() - g_login_fetched_ms.load() > kLoginStatusMaxAgeMs) {
+			login_status_refresh_async();
 		}
+		Dictionary result = success();
+		result["status"] = login_status_name(g_login_status.load());
 		return result;
 	}
 	return failure("unsupported");
@@ -676,6 +763,10 @@ Dictionary login_item_set(bool enabled) {
 		NSError *error = nil;
 		SMAppService *service = [SMAppService mainAppService];
 		BOOL ok = enabled ? [service registerAndReturnError:&error] : [service unregisterAndReturnError:&error];
+		// The status after a change (also after a refused one) replaces the cache at once.
+		dispatch_sync(login_queue(), ^{
+			login_status_fetch();
+		});
 		if (!ok) {
 			Dictionary result = failure(to_godot(error.localizedDescription));
 			result["code"] = (int64_t)error.code;

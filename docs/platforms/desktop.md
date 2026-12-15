@@ -69,7 +69,7 @@ on those systems by this project yet.
 | Global hotkey with press and release | Add-on, no extra permission (proved) | — | — | — |
 | Secure storage | Add-on Keychain (proved) | — | — | — |
 | Microphone permission status/request | Add-on `AVCaptureDevice` | `unknown` | `unknown` | `unknown` |
-| App Nap opt-out while windows are visible | Add-on (proved: exported app 1 fps → 25–30 fps in the background) | n/a | n/a | n/a |
+| App Nap opt-out while windows are visible | Add-on | n/a | n/a | n/a |
 | Device name (`getDeviceName()`) | Add-on: computer name (proved) | Package: `COMPUTERNAME` | Package: `/etc/hostname`, `HOSTNAME` | Package: `/etc/hostname`, `HOSTNAME` |
 | Loopback sign-in receiver, `crypto` | Package (all platforms) | Package | Package | Package |
 
@@ -124,15 +124,20 @@ still hands the focus back afterwards. Mac App Store builds must turn it off.
 - Godot keeps rendering at the display refresh rate (120 Hz on ProMotion) and
   does not pause hidden windows; use `createPowerPolicy` (frame cap, idle frame
   rate, render loop off while every window is hidden).
-- macOS App Nap throttles an exported app in the background to about 1 fps;
-  the power policy opts out while a window is visible.
+- macOS App Nap can throttle an exported app in the background; the power
+  policy opts out while a window is visible. A slow synchronous call on the
+  main thread looks the same: the exported demo's 1 fps came from reading the
+  launch-at-login status every 200 ms (100–300 ms per `SMAppService` request),
+  which the add-on now caches (see troubleshooting).
 - Godot draws nothing to windows that are fully covered (for example by
   Notification Center); the frame rate then drops until they are visible.
 - Godot 4.8 can crash when the editor quits after the first import that
   discovers a GDExtension. List the extensions in `.godot/extension_list.cfg`
   before the first import (the demo and smoke scripts do).
 - Launch at login works only in an exported app; macOS shows a "login item
-  added" notification when it is turned on.
+  added" notification when it is turned on. Reading the status is cheap (the
+  add-on caches the slow `SMAppService` answer and refreshes it in the
+  background); `onLaunchAtLoginStatusChange()` reports changes.
 
 ### Proofs And Exports
 

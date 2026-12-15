@@ -107,7 +107,7 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | `runLoopbackAuthorization(options)` | function | PKCE + state + receiver + system browser + state check + app to the front. |
 | `createPkcePair()`, `createPkceChallenge()`, `createOAuthState()` | function | RFC 7636 S256 helpers on `@vue-godot/browser` crypto. |
 | `setAccessoryMode()`, `isAccessoryMode()`, `activateApp()`, `yieldAppFocus()`, `onAppActivationChange()` | function | App-level focus and Dock icon (macOS add-on). |
-| `getLaunchAtLoginStatus()`, `setLaunchAtLogin()` | function | macOS `SMAppService` (exported, signed app); Linux XDG autostart; Windows unsupported. |
+| `getLaunchAtLoginStatus()`, `setLaunchAtLogin()`, `onLaunchAtLoginStatusChange()` | function | macOS `SMAppService` (exported, signed app; the status is cached, see below); Linux XDG autostart; Windows unsupported. |
 | `registerGlobalHotkey(accelerator, { onPress, onRelease })` / `useGlobalHotkey()` | function, composable | System-wide hotkey with press and release (push-to-talk), no extra macOS permission; needs Cmd or Ctrl. |
 | `getMicrophonePermission()`, `requestMicrophonePermission()` | function | `AVCaptureDevice` status and request; also through `navigator.permissions` / `queryPermission({ name: 'microphone' })`. |
 | `createKeychainSecureStorageAdapter(service)` | function | The `SecureStorageAdapter` that `installDesktop()` registers. |
@@ -263,6 +263,16 @@ Launch Services, as a Dock click does).
 - Launch at login uses `SMAppService.mainAppService` (macOS 13+) and works only
   in an exported app; System Settings shows the bundle's name. An ad-hoc
   signed app can register; distribute with a Developer ID.
+- Asking `SMAppService` for the status is a synchronous request to a system
+  daemon that checks the app's code: 100–300 ms for the 75 MB demo (2–6 ms
+  for a tiny bundle). The add-on therefore caches it and fetches it on a
+  background queue at start, when the app becomes active, after
+  `setLaunchAtLogin()`, and at most every 5 s when it is read, so
+  `getLaunchAtLoginStatus()` is cheap enough for a template or a status
+  poll. It can be up to 5 s behind a change made in System Settings while the
+  app stays active; `onLaunchAtLoginStatusChange(handler)` reports every
+  change it sees. (Before this, a demo that read the status every 200 ms ran
+  at 1 fps as an exported app.)
 - Keychain items belong to the code signature that created them. After an
   ad-hoc re-sign macOS asks once before another build reads them; in editor
   runs the items belong to Godot.app.
@@ -272,12 +282,16 @@ Launch Services, as a Dock click does).
   `export-misconfiguration` instead of letting macOS end the process.
 - Hotkeys use Carbon `RegisterEventHotKey`: no Accessibility or Input
   Monitoring permission. macOS 15+ refuses hotkeys with only Option/Shift.
-- App Nap throttles a background app to about 1 fps; `createPowerPolicy`
-  opts out while a window is visible and allows it again while idle.
+- App Nap can throttle a background app; `createPowerPolicy` opts out while
+  a window is visible and allows it again while idle. (A 1 fps exported demo
+  turned out to be the launch-at-login status polling, see above.)
 - No focus at launch: `vue_godot_desktop/macos/launch_in_background=true`.
   Godot activates the app when its main window first shows; the add-on gives
   the activation back to the app in front immediately (the proof checks that
-  the front app is unchanged after launch).
+  the front app is unchanged after launch). The app's policy is
+  "prohibited" until the launch finishes; `isAccessoryMode()` meanwhile
+  reports the configured policy, and switching to the policy the app already
+  has succeeds.
 
 ## Requirements
 
