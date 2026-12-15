@@ -1,5 +1,19 @@
 # GodotJS native source
 
+> **Origin and credits.** godot-js-runtime (released until 0.0.2 under the
+> name GodotJS) is based on [GodotJS](https://github.com/godotjs/GodotJS), the
+> TypeScript and JavaScript support for Godot 4 by huliangjie and the
+> [GodotJS contributors](https://github.com/godotjs/GodotJS/graphs/contributors),
+> published under the MIT licence. vue-godot ran on GodotJS builds until August
+> 2026; this runtime keeps GodotJS conventions: the `godot` module that scripts
+> import Godot classes from, default-exported script classes, and a
+> compatibility subset of the `godot-jsb` module. It is a modified, independent
+> variant maintained in vue-godot: a GDExtension for unmodified Godot built on
+> QuickJS-ng and godot-cpp. It is not the GodotJS project and is not endorsed
+> by it, and its 0.0.x versions are not GodotJS versions. Thank you to the
+> GodotJS authors and contributors. The GodotJS licence is in
+> `licenses/GodotJS-MIT.txt`; see `THIRD_PARTY_NOTICES.md`.
+
 This private workspace builds the GodotJS GDExtension. It is repository build
 infrastructure and is deliberately not publishable to npm.
 

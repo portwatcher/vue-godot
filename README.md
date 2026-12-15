@@ -2,6 +2,13 @@
 
 Write native apps and Godot game UI using Vue.js.
 
+> Its JavaScript runtime, godot-js-runtime (released until 0.0.2 under the
+> name GodotJS), is based on [GodotJS](https://github.com/godotjs/GodotJS) by
+> huliangjie and the GodotJS contributors. It is a modified, independent
+> variant maintained here, not the GodotJS project. See
+> [Install GodotJS in any Godot project](#install-godotjs-in-any-godot-project)
+> for the credits.
+
 ```vue
 <template>
   <HBoxContainer>
@@ -130,6 +137,21 @@ Both styles can be used in the same template.
 GodotJS is the standalone JavaScript GDExtension for unmodified official Godot.
 It is a Godot product in its own right; Vue Godot is a separate, optional npm
 framework that runs on it.
+
+> **Origin and credits.** godot-js-runtime (released until 0.0.2 under the
+> name GodotJS) is based on [GodotJS](https://github.com/godotjs/GodotJS), the
+> TypeScript and JavaScript support for Godot 4 by huliangjie and the
+> [GodotJS contributors](https://github.com/godotjs/GodotJS/graphs/contributors),
+> published under the MIT licence. Vue Godot ran on GodotJS builds until August
+> 2026; this runtime keeps GodotJS conventions: the `godot` module that scripts
+> import Godot classes from, default-exported script classes, and a
+> compatibility subset of the `godot-jsb` module. It is a modified, independent
+> variant maintained in this repository: a GDExtension for unmodified Godot
+> built on QuickJS-ng and godot-cpp. It is not the GodotJS project and is not
+> endorsed by it, and its 0.0.x versions are not GodotJS versions. Thank you to
+> the GodotJS authors and contributors. The GodotJS licence ships in
+> `addons/godotjs/licenses/GodotJS-MIT.txt`; see
+> [third-party notices](./packages/godot-js-runtime/THIRD_PARTY_NOTICES.md).
 
 Download the universal `godotjs-v*.zip` from
 [GitHub Releases](https://github.com/portwatcher/vue-godot/releases) and extract
