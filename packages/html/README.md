@@ -103,6 +103,36 @@ const { hits, misses, shared, entries, bytes } = getRemoteTextureCacheStats()
 The cache lives in memory only and does not read HTTP cache headers: a new
 run downloads every image again.
 
+### Image crop position and failed loads
+
+`objectFit: 'cover'` crops around the centre, as Godot's `TextureRect` does.
+`objectPosition` (CSS `object-position`: keywords such as `top`, `center top`,
+`left bottom`, or percentages such as `50% 0%`) keeps another part in view; a
+list of portraits keeps the heads with `center top`. `<Img>` then shows that
+region of the texture through an `AtlasTexture`; the box is the style's
+`width` and `height` in pixels, else the node's laid-out size (Godot's centred
+cover until the first layout). `objectPosition` applies to `cover` only.
+
+```vue
+<Img
+  :src="portraitUrl"
+  :style="{
+    width: 96,
+    height: 96,
+    objectFit: 'cover',
+    objectPosition: 'center top',
+  }"
+  @error="onPortraitMissing"
+></Img>
+```
+
+When a source gives no image (HTTP error, unknown format, decode error, a
+missing file, a thrown fetch error), `<Img>` emits `error` with
+`{ src, error }` (`error` is the thrown value or `null`) and logs one warning.
+The warning names a remote URL by origin and path only: the query and the
+fragment (which may hold a signature) are left out, also inside the text of a
+thrown error. Data URIs appear by MIME type only.
+
 ### CSS: Godot-native container mapping (not a JS layout engine)
 
 Rather than embedding a layout engine like Yoga, we map a CSS flexbox subset to Godot's native container system. This gives us GPU-side layout computed in C++ and a scene tree that game developers can inspect in the Godot editor.
@@ -186,6 +216,7 @@ Inline style inputs are intentionally limited to the Godot-backed subset below. 
 | `width`, `height`                                                                                                  | Maps numeric or pixel-string values to minimum/control size; maps percent strings to Godot Control anchor ratios with zero offsets.                                                                                                                 |
 | `minWidth`, `minHeight`, `maxWidth`, `maxHeight`                                                                   | Clamps container minimum size where the component uses container sizing.                                                                                                                                                                            |
 | `objectFit`                                                                                                        | Maps media texture stretch/expand behavior for `<Img>`, `<CameraView>`, and `<Svg>`.                                                                                                                                                                |
+| `objectPosition`                                                                                                   | With `objectFit: 'cover'` on `<Img>`: which part of the image stays in view (`center top` keeps the top of a portrait). Keywords and percentages; lengths are not supported.                                                                        |
 | `backgroundColor`                                                                                                  | Maps to a `PanelContainer` `StyleBoxFlat` background where supported.                                                                                                                                                                               |
 | `backgroundImage`                                                                                                  | Supports a single `url(...)` image and maps loaded textures to a stretched `StyleBoxTexture` background where supported.                                                                                                                            |
 | `borderColor`                                                                                                      | Maps to `StyleBoxFlat.border_color` where the component uses a panel style.                                                                                                                                                                         |

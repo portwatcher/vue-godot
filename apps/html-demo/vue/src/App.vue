@@ -492,6 +492,11 @@
   <!-- ===== Section: Img ===== -->
   <Span>--- Img ---</Span>
   <Img :src="demoSvgDataUri" :style="{ width: 64, height: 64 }"></Img>
+  <!-- Cover crop that keeps the top of the image (objectPosition). -->
+  <Img
+    :src="demoSvgDataUri"
+    :style="{ width: 64, height: 32, objectFit: 'cover', objectPosition: 'center top' }"
+  ></Img>
 
   <!-- ===== Section: CameraView ===== -->
   <Span>--- CameraView ---</Span>

@@ -263,8 +263,30 @@ export function load(url, context, nextLoad) {
             if (path.endsWith('.wav')) {
               return { __mock: true, __kind: 'wav', path, loop_mode: 0 }
             }
-            return { __mock: true, __kind: 'local', path, loop: false }
+            if (path.includes('__missing__')) return null
+            return {
+              __mock: true,
+              __kind: 'local',
+              path,
+              loop: false,
+              get_width: () => (globalThis.__htmlTestTextureSize ?? { width: 64 }).width,
+              get_height: () => (globalThis.__htmlTestTextureSize ?? { height: 64 }).height,
+            }
           },
+        }
+
+        export class Rect2 {
+          constructor(x = 0, y = 0, width = 0, height = 0) {
+            this.position = { x, y }
+            this.size = { x: width, y: height }
+          }
+        }
+
+        export class AtlasTexture {
+          __mock = true
+          __kind = 'atlas'
+          atlas = null
+          region = null
         }
 
         export const DirAccess = {
@@ -349,6 +371,14 @@ export function load(url, context, nextLoad) {
             t._scale = image._scale
             t._bufferByteLength = image._bufferByteLength
             return t
+          }
+
+          get_width() {
+            return (globalThis.__htmlTestTextureSize ?? { width: 64 }).width
+          }
+
+          get_height() {
+            return (globalThis.__htmlTestTextureSize ?? { height: 64 }).height
           }
         }
 

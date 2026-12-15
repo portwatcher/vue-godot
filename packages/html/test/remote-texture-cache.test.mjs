@@ -283,3 +283,69 @@ test('<Img> keeps the texture of its latest src when an older load finishes late
   await delay(250) // the slow load has finished by now
   assert.equal(render().props.texture, fastTexture)
 })
+
+function setupImgWithEvents(props) {
+  const events = []
+  const render = Img.setup(props, {
+    emit: (name, payload) => events.push([name, payload]),
+    slots: {},
+    attrs: {},
+  })
+  return { render, events }
+}
+
+async function until(predicate) {
+  for (let waited = 0; waited < 2000 && !predicate(); waited += 10) await delay(10)
+}
+
+test('<Img> emits error and warns once without the query when a load fails', async (t) => {
+  reset()
+  const warn = t.mock.method(console, 'warn', () => {})
+  const src = `${base}/missing.png?signature=SECRET-TOKEN&expires=1`
+  const { events } = setupImgWithEvents({ src })
+  await until(() => events.length > 0)
+  assert.deepEqual(events, [['error', { src, error: null }]])
+  assert.equal(warn.mock.callCount(), 1)
+  const message = warn.mock.calls[0].arguments.join(' ')
+  assert.match(message, /<Img> could not load http:\/\/127\.0\.0\.1:\d+\/missing\.png/)
+  assert.doesNotMatch(message, /SECRET-TOKEN|signature|expires/)
+})
+
+test('<Img> error carries a thrown error; its URL query is not logged', async (t) => {
+  reset()
+  const warn = t.mock.method(console, 'warn', () => {})
+  const src = `${base}/down.png?sig=SECRET-TOKEN`
+  throwFor = '/down.png'
+  const previous = globalThis.__htmlTestFetchHandler
+  globalThis.__htmlTestFetchHandler = (url) =>
+    Promise.reject(new TypeError(`connection refused for ${url}`))
+  try {
+    const { events } = setupImgWithEvents({ src })
+    await until(() => events.length > 0)
+    assert.equal(events.length, 1)
+    assert.equal(events[0][0], 'error')
+    assert.equal(events[0][1].src, src)
+    assert.ok(events[0][1].error instanceof TypeError)
+    const message = warn.mock.calls[0].arguments.join(' ')
+    assert.match(message, /connection refused for http:\/\/127\.0\.0\.1:\d+\/down\.png/)
+    assert.doesNotMatch(message, /SECRET-TOKEN|sig=/)
+  } finally {
+    globalThis.__htmlTestFetchHandler = previous
+    throwFor = null
+  }
+})
+
+test('<Img> emits error for a missing local file and not for a loaded image', async (t) => {
+  reset()
+  const warn = t.mock.method(console, 'warn', () => {})
+  const missing = setupImgWithEvents({ src: 'res://__missing__.png' })
+  await until(() => missing.events.length > 0)
+  assert.deepEqual(missing.events, [['error', { src: 'res://__missing__.png', error: null }]])
+  assert.match(warn.mock.calls[0].arguments.join(' '), /could not load res:\/\/__missing__\.png/)
+
+  const loaded = setupImgWithEvents({ src: `${base}/fine.png` })
+  await until(() => loaded.render().props.texture != null)
+  await delay(20)
+  assert.deepEqual(loaded.events, [])
+  assert.equal(warn.mock.callCount(), 1)
+})

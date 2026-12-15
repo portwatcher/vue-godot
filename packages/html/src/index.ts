@@ -131,6 +131,7 @@ export {
   loadTextureFromBinary,
   type RemoteTextureOptions,
 } from './utils/textureLoader.js'
+export type { HtmlImageErrorEvent } from './components/Img.js'
 export {
   clearRemoteTextureCache,
   configureRemoteTextureCache,

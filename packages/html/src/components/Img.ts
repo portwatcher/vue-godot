@@ -1,15 +1,31 @@
 import { defineComponent, h, ref, shallowRef, watch } from '@vue/runtime-core'
-import type { Texture2D } from 'godot'
+import { AtlasTexture, Rect2, type Control, type Texture2D } from 'godot'
 import {
   applyControlSizeProps,
   applyTransformStyleProps,
   applyMotionStyleProps,
 } from '../utils/controlStyle.js'
+import {
+  describeImageSourceForLog,
+  redactUrlQueries,
+} from '../utils/imageSourceLog.js'
+import { coverRegion, parseObjectPosition } from '../utils/objectPosition.js'
 import { warnUnsupportedStyleProps } from '../utils/styleMapping.js'
 import { htmlStyleProp } from '../utils/styleProps.js'
 import { useHtmlComponentStyleResolver } from '../utils/styleResolver.js'
-import { applyTextureRectObjectFitProps } from '../utils/textureRectFit.js'
+import {
+  applyPositionedCoverProps,
+  applyTextureRectObjectFitProps,
+} from '../utils/textureRectFit.js'
 import { classifySource, loadTexture } from '../utils/textureLoader.js'
+
+/** Payload of `<Img>`'s `error` event. */
+export interface HtmlImageErrorEvent {
+  /** The `src` that failed, as given (it may contain a signed query). */
+  src: string
+  /** The thrown error, or `null` when the source gave no usable image (HTTP error, unknown format, decode error, missing file). */
+  error: unknown
+}
 
 /**
  * <Img> — image display component.
@@ -26,6 +42,11 @@ import { classifySource, loadTexture } from '../utils/textureLoader.js'
  * Style support:
  *   - `width` / `height` → `custom_minimum_size`
  *   - `objectFit`        → `expand_mode` + `stretch_mode`
+ *   - `objectPosition`   → which part a `cover` crop keeps (`center top`)
+ *
+ * Events:
+ *   - `error` ({ src, error }) when a source gives no image; a console warning
+ *     names the source without the query of a URL.
  *
  * Usage:
  *   <Img src="./assets/logo.png"></Img>
@@ -33,6 +54,7 @@ import { classifySource, loadTexture } from '../utils/textureLoader.js'
  *   <Img src="data:image/png;base64,iVBOR..."></Img>
  *   <Img src="https://example.com/photo.jpg"></Img>
  *   <Img :src="signedUrl" :cache-key="'portrait:' + id"></Img>
+ *   <Img :src="portrait" :style="{ objectFit: 'cover', objectPosition: 'center top' }" @error="onMissing"></Img>
  *
  * Remote images go through the in-memory remote texture cache: components
  * that show one URL share one request and one texture. `cacheKey` replaces
@@ -52,10 +74,26 @@ export const Img = defineComponent({
     },
     style: htmlStyleProp,
   },
+  emits: {
+    error: (event: HtmlImageErrorEvent) => typeof event?.src === 'string',
+  },
   setup(props, context) {
     const resolveStyle = useHtmlComponentStyleResolver('Img', context?.attrs)
     const texture = shallowRef<Texture2D | null>(null)
     const loading = ref(false)
+    // Laid-out size of the node, for a positioned cover without an explicit size.
+    const measured = shallowRef<{ width: number; height: number } | null>(null)
+    let node: Control | null = null
+    let atlas: AtlasTexture | null = null
+
+    function reportFailure(src: string, error: unknown): void {
+      const reason =
+        error instanceof Error ? `: ${redactUrlQueries(error.message)}` : ''
+      console.warn(
+        `[vue-godot/html] <Img> could not load ${describeImageSourceForLog(src)}${reason}`,
+      )
+      context?.emit?.('error', { src, error: error ?? null })
+    }
 
     // String `src` prop — handles local, data-URI, and remote sources.
     // A load that finishes after `src` changed again is dropped.
@@ -69,34 +107,56 @@ export const Img = defineComponent({
           return
         }
 
-        const kind = classifySource(src)
-
-        if (kind === 'remote') {
-          // Async path — show nothing (or stale texture) while loading.
-          loading.value = true
-          try {
-            const loaded = await loadTexture(src, { cacheKey })
-            if (version === loadVersion) texture.value = loaded
-          } finally {
-            if (version === loadVersion) loading.value = false
-          }
-        } else {
-          // Synchronous path (local resources and data URIs).
-          const loaded = await loadTexture(src)
-          if (version === loadVersion) texture.value = loaded
+        const remote = classifySource(src) === 'remote'
+        // Remote: async; show nothing (or the stale texture) while loading.
+        if (remote) loading.value = true
+        let loaded: Texture2D | null = null
+        let failure: unknown = null
+        try {
+          loaded = await loadTexture(src, remote ? { cacheKey } : {})
+        } catch (error) {
+          failure = error
+        } finally {
+          if (remote && version === loadVersion) loading.value = false
         }
+        if (version !== loadVersion) return
+        texture.value = loaded
+        if (!loaded) reportFailure(src, failure)
       },
       { immediate: true },
     )
+
+    /** The visible region of a cover crop placed by `objectPosition`, or `null` for Godot's centred cover. */
+    function positionedCover(
+      source: Texture2D,
+      objectPosition: string | undefined,
+      box: { width: number; height: number } | null,
+    ): Texture2D | null {
+      const position = objectPosition ? parseObjectPosition(objectPosition) : null
+      if (!position || (position.x === 0.5 && position.y === 0.5) || !box) {
+        return null
+      }
+      const region = coverRegion(
+        { width: source.get_width(), height: source.get_height() },
+        box,
+        position,
+      )
+      if (!region) return null
+      atlas ??= new AtlasTexture()
+      if (atlas.atlas !== source) atlas.atlas = source
+      atlas.region = new Rect2(region.x, region.y, region.width, region.height)
+      return atlas
+    }
+
+    function measure(): void {
+      const size = node?.size
+      if (size) measured.value = { width: size.x, height: size.y }
+    }
 
     return () => {
       const style = resolveStyle(props.style).style
       warnUnsupportedStyleProps(style, 'Img')
       const nodeProps: Record<string, unknown> = {}
-
-      if (texture.value) {
-        nodeProps['texture'] = texture.value
-      }
 
       const resolvedSize = applyControlSizeProps(nodeProps, style)
       const hasExplicitSize =
@@ -106,6 +166,27 @@ export const Img = defineComponent({
         resolvedSize.heightRatio != null
 
       applyTextureRectObjectFitProps(nodeProps, style, hasExplicitSize)
+
+      if (texture.value) {
+        let shown: Texture2D | null = null
+        if (style?.objectFit === 'cover' && style.objectPosition) {
+          // The box: both sizes in pixels from the style, else the laid-out size.
+          const box =
+            resolvedSize.widthPixels != null && resolvedSize.heightPixels != null
+              ? {
+                  width: resolvedSize.widthPixels,
+                  height: resolvedSize.heightPixels,
+                }
+              : measured.value
+          shown = positionedCover(texture.value, style.objectPosition, box)
+          nodeProps['ref'] = (element: unknown) => {
+            node = (element as Control | null) ?? null
+          }
+          nodeProps['onResized'] = measure
+        }
+        if (shown) applyPositionedCoverProps(nodeProps)
+        nodeProps['texture'] = shown ?? texture.value
+      }
 
       // Flip — not supported; use CSS transform: scaleX(-1)/scaleY(-1)
       // in a future style update if needed.
