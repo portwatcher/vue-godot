@@ -101,9 +101,30 @@ test('generated C++ metadata records the same source fingerprint', () => {
   }
 })
 
+// Classes and singletons of the test GDExtensions: GodotJS reflects them
+// from ClassDB at run time, so they are not in the generated exports.
+function fixtureExtensionNames() {
+  const fixtureRoot = path.join(packageRoot, 'native/tests/extension_fixture')
+  const names = new Set()
+  for (const file of fs.readdirSync(fixtureRoot)) {
+    const source = fs.readFileSync(path.join(fixtureRoot, file), 'utf-8')
+    for (const match of source.matchAll(/GDREGISTER_CLASS\([\w:]*?(\w+)\)/g)) {
+      names.add(match[1])
+    }
+    for (const match of source.matchAll(/register_singleton\("(\w+)"/g)) {
+      names.add(match[1])
+    }
+  }
+  return names
+}
+
 test('godot module metadata exports every runtime import used by the repository', () => {
-  const exportNames = new Set(
-    exportsManifest.exports.map((entry) => entry.name),
+  const exportNames = new Set([
+    ...exportsManifest.exports.map((entry) => entry.name),
+    ...fixtureExtensionNames(),
+  ])
+  assert.ok(
+    exportNames.has('FixtureActor') && exportNames.has('FixtureService'),
   )
   const importedNames = runtimeGodotImports()
   assert.ok(importedNames.length > 20)

@@ -6,6 +6,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import {
+  applicationSupportsPlatform,
   exportApplications,
   exportPlatformPresets,
   exportSmokeFeature,
@@ -24,11 +25,27 @@ import {
 } from '../scripts/smoke-platform-exports.mjs'
 import { createWebExportServer } from '../scripts/serve-web-export.mjs'
 
-test('the generated export matrix covers both apps and every required platform', () => {
+test('the generated export matrix covers every app and every required platform', () => {
   assert.deepEqual(
     exportApplications.map((application) => application.id),
-    ['standalone', 'vue'],
+    ['standalone', 'vue', 'extensions'],
   )
+  const extensions = exportApplications.find(
+    (application) => application.id === 'extensions',
+  )
+  assert.deepEqual(extensions.fixtureExtensions, [
+    'godotjs_fixture_a',
+    'godotjs_fixture_b',
+  ])
+  assert.deepEqual(extensions.platforms, [
+    'macos',
+    'windows',
+    'linux',
+    'android',
+    'web',
+  ])
+  assert.equal(applicationSupportsPlatform(extensions, 'ios'), false)
+  assert.equal(applicationSupportsPlatform(exportApplications[0], 'ios'), true)
   assert.deepEqual(
     exportPlatformPresets.map((platform) => platform.id),
     ['macos', 'windows', 'linux', 'android', 'ios', 'web'],
