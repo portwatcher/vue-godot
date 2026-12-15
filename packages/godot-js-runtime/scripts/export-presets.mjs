@@ -44,7 +44,10 @@ export const exportApplications = Object.freeze([
     slug: 'godotjs-extensions-smoke',
     bundleId: 'org.vuegodot.javascript.extensions.smoke',
     root: path.join(packageRoot, 'native/tests/fixtures/export-extension'),
-    fixtureExtensions: Object.freeze(['godotjs_fixture_a', 'godotjs_fixture_b']),
+    fixtureExtensions: Object.freeze([
+      'godotjs_fixture_a',
+      'godotjs_fixture_b',
+    ]),
     platforms: Object.freeze(['macos', 'windows', 'linux', 'android', 'web']),
   }),
 ])

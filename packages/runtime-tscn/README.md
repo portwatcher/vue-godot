@@ -13,8 +13,11 @@ dependency.
 
 ## Features
 
-- Render Vue components into Godot scene nodes.
+- Render Vue components into Godot scene nodes, including node classes of
+  other GDExtensions (`<NpcifyCharacter>`).
 - Manipulate Godot node properties using Vue's reactivity system.
+- Hold Godot nodes in plain `ref()`, `reactive()` and template refs: GodotJS
+  marks its wrappers raw, so they never become reactive proxies.
 - Disconnect Vue-owned signal callables across an entire rendered subtree
   before its Godot nodes are queued for deletion.
 - Export `commonJsBundleBanner` from

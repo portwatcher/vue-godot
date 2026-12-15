@@ -24,7 +24,10 @@ const defaultOutputDirectory = path.join(packageRoot, 'templates/typings')
 // time (Variant built-ins, utility functions, global enums and constants).
 // Declarations generated from a newer engine or a project dump use these
 // sections, so they never promise members that the runtime lacks.
-const runtimeSurfacePath = path.join(packageRoot, 'templates/runtime-surface.json')
+const runtimeSurfacePath = path.join(
+  packageRoot,
+  'templates/runtime-surface.json',
+)
 const generatorVersion = 2
 
 const primitiveBuiltinTypes = new Map([

@@ -180,12 +180,26 @@ npm run dev
 
 ### `gen-types`
 
-Generate deterministic TypeScript declarations from Vue Godot's pinned
-official-Godot API, then generate Vue `GlobalComponents` augmentation.
-This gives Volar autocomplete and type checking for Godot node tags such as
-`<Button>` and `<Label>`. Generated props include settable Godot instance
-properties and exclude methods; the command also refreshes the Vue SFC shim
-without introducing permissive `any` types.
+Generate TypeScript declarations for the `godot` module, then generate Vue
+`GlobalComponents` augmentation. This gives Volar autocomplete and type
+checking for Godot node tags such as `<Button>` and `<Label>`, and for the
+node classes of the project's GDExtensions such as `<NpcifyCharacter>`.
+Generated props include settable Godot instance properties and exclude
+methods and signals; each Godot signal is a typed Vue event (`@pressed`,
+`@conversation-created` → `onPressed`, `onConversationCreated`). The command
+also refreshes the Vue SFC shim without introducing permissive `any` types.
+
+With a Godot executable (`--godot` or `GODOT_BIN`), Godot dumps its API
+inside the project (`--headless --path <project> --dump-extension-api`;
+it runs `--import` first when `.godot/extension_list.cfg` is missing). The
+declarations then include the classes of every GDExtension the project loads
+and the running engine's newer classes and members, which the GodotJS runtime
+reflects at run time. Variant built-ins, utility functions and global enums
+always come from the runtime's pinned surface
+(`templates/runtime-surface.json`), so the declarations never promise members
+that the runtime lacks. `typings/manifest.json` lists the GDExtension classes
+in `extensionClasses`. Without a Godot executable, the pinned Godot 4.4.1
+declarations are copied and project GDExtension classes are not declared.
 
 ```bash
 vue-godot gen-types [options]
@@ -194,9 +208,9 @@ vue-godot gen-types [options]
 | Option       | Default                                   | Description                                                     |
 | ------------ | ----------------------------------------- | --------------------------------------------------------------- |
 | `--typings`  | generated `./typings`                     | Use an existing declarations directory and skip runtime typegen |
-| `--godot`    | `GODOT_BIN` or pinned API                 | Official Godot executable used for version-matched declarations |
+| `--godot`    | `GODOT_BIN` or pinned API                 | Official Godot executable; dumps the API inside the project     |
 | `--out`      | `<typings>/godot.vue-components.gen.d.ts` | Output file path for the generated `.d.ts`                      |
-| `--ancestor` | `Control`                                 | Base class — only descendants are included                      |
+| `--ancestor` | `Control` + GDExtension nodes             | Base class — only descendants are included                      |
 | `--vue-src`  | `./vue/src`                               | Vue source dir — generates an `env.d.ts` shim here              |
 
 **Example:**
@@ -207,7 +221,9 @@ npx vue-godot gen-types
 ```
 
 `--typings` and `--godot` are mutually exclusive. Re-run after changing the
-Godot version. In projects using `@vue-godot/html`, names supplied by that
+Godot version or a GDExtension. Without `--ancestor`, the components are the
+`Control` descendants plus every `Node`-derived class of a project
+GDExtension. In projects using `@vue-godot/html`, names supplied by that
 component package are omitted from native `GlobalComponents` generation so
 Volar sees one unambiguous component definition.
 

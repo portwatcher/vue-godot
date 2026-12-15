@@ -162,7 +162,11 @@ test('generateSource adds Node-derived GDExtension classes and signal events', (
     })
     assert.doesNotMatch(explicit, /^\s+NpcifyCharacter: new \(\)/m)
     assert.deepEqual(
-      componentClassNames({ typingsDir: tempDir, outFile: '', ancestor: 'Node3D' }),
+      componentClassNames({
+        typingsDir: tempDir,
+        outFile: '',
+        ancestor: 'Node3D',
+      }),
       ['Node3D', 'NpcifyCharacter'],
     )
   } finally {

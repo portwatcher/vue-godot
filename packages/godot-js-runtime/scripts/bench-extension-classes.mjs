@@ -62,22 +62,30 @@ function runBench(godot, projectRoot) {
     { encoding: 'utf-8', timeout: 300_000, maxBuffer: 16 * 1024 * 1024 },
   )
   const output = `${result.stdout ?? ''}${result.stderr ?? ''}`
-  const line = output.split(/\r?\n/).find((entry) => entry.includes(`${RESULT_MARKER} {`))
+  const line = output
+    .split(/\r?\n/)
+    .find((entry) => entry.includes(`${RESULT_MARKER} {`))
   if (!line) {
     throw new Error(`benchmark printed no result\n${output}`)
   }
-  return JSON.parse(line.slice(line.indexOf(RESULT_MARKER) + RESULT_MARKER.length))
+  return JSON.parse(
+    line.slice(line.indexOf(RESULT_MARKER) + RESULT_MARKER.length),
+  )
 }
 
 function measure(godot, addonRoot, runs) {
-  const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'godotjs-extension-bench-'))
+  const projectRoot = fs.mkdtempSync(
+    path.join(os.tmpdir(), 'godotjs-extension-bench-'),
+  )
   try {
     stageExtensionFixture(projectRoot, { addonRoot })
     const samples = []
-    for (let run = 0; run < runs; run++) samples.push(runBench(godot, projectRoot))
+    for (let run = 0; run < runs; run++)
+      samples.push(runBench(godot, projectRoot))
     const merged = { godot: samples[0].godot }
     for (const key of Object.keys(samples[0])) {
-      if (key !== 'godot') merged[key] = median(samples.map((sample) => sample[key]))
+      if (key !== 'godot')
+        merged[key] = median(samples.map((sample) => sample[key]))
     }
     return merged
   } finally {
@@ -96,7 +104,11 @@ for (const godot of options.godot) {
 }
 const columns = [...new Set(rows.flatMap((row) => Object.keys(row)))]
 const format = (value) =>
-  typeof value === 'number' ? (Number.isInteger(value) ? String(value) : value.toFixed(1)) : String(value ?? '-')
+  typeof value === 'number'
+    ? Number.isInteger(value)
+      ? String(value)
+      : value.toFixed(1)
+    : String(value ?? '-')
 console.log(`| ${columns.join(' | ')} |`)
 console.log(`| ${columns.map(() => '---').join(' | ')} |`)
 for (const row of rows) {

@@ -33,7 +33,10 @@ function assertTemplateRef(condition: boolean, message: string): void {
 onMounted(() => {
   const container = hbox.value
   const text = label.value
-  assertTemplateRef(container instanceof HBoxContainer, 'template ref holds the node')
+  assertTemplateRef(
+    container instanceof HBoxContainer,
+    'template ref holds the node',
+  )
   assertTemplateRef(text instanceof Label, 'second template ref holds the node')
   if (!container || !text) return
 
@@ -47,14 +50,22 @@ onMounted(() => {
 
   nodes.last = text
   assertTemplateRef(nodes.last === text, 'reactive() keeps the Godot object')
-  assertTemplateRef(nodes.last.get_class() === 'Label', 'native call through reactive state')
+  assertTemplateRef(
+    nodes.last.get_class() === 'Label',
+    'native call through reactive state',
+  )
 
   const held = ref(text)
   assertTemplateRef(held.value === text, 'ref() keeps the Godot object')
   held.value.text = 'ref() works'
   assertTemplateRef(text.text === 'ref() works', 'property write through ref()')
 
-  console.log('template ref', container.get_class(), 'separation', container.get_theme_constant('separation'))
+  console.log(
+    'template ref',
+    container.get_class(),
+    'separation',
+    container.get_theme_constant('separation'),
+  )
   if (OS.has_environment(SMOKE_ENV) && OS.get_environment(SMOKE_ENV) !== '0') {
     console.log(SMOKE_PASS_MARKER)
     container.get_tree().quit()
