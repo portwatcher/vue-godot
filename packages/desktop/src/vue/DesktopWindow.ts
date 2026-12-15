@@ -125,9 +125,7 @@ export const DesktopWindow = defineComponent({
       const win = props.main ? getMainDesktopWindow(options()) : node.value ? attachDesktopWindow(node.value, options()) : null
       if (!win) return
       controller.value = markRaw(win)
-      if (!props.main) {
-        cleanups.push(connectSignal(win.node.close_requested, () => emit('close-request')))
-      }
+      cleanups.push(connectSignal(win.node.close_requested, () => emit('close-request')))
       cleanups.push(win.onVisibilityChange((visible) => emit('update:visible', visible)))
       cleanups.push(win.keyboard.onChange((active) => emit('keyboard-change', active)))
       cleanups.push(onHitAreasChange(win.node, syncHitRegion))

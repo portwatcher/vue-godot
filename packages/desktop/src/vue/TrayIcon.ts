@@ -68,6 +68,8 @@ export const TrayIcon = defineComponent({
   emits: {
     click: (_event: TrayClickEvent) => true,
     ready: (_tray: TrayIconHandle) => true,
+    /** No tray on this platform (DeviceCapabilityError 'unsupported-platform'). */
+    unsupported: (_error: unknown) => true,
   },
   setup(props, { emit, slots, expose }) {
     const container = shallowRef<Node | null>(null)
@@ -100,9 +102,16 @@ export const TrayIcon = defineComponent({
     })
 
     onMounted(() => {
-      tray.value = markRaw(
-        createTrayIcon({ icon: props.icon, tooltip: props.tooltip, onClick: (event) => emit('click', event) }),
-      )
+      try {
+        tray.value = markRaw(
+          createTrayIcon({ icon: props.icon, tooltip: props.tooltip, onClick: (event) => emit('click', event) }),
+        )
+      } catch (error) {
+        // A template must not fail where the platform has no tray (Linux, headless).
+        console.warn(`[vue-godot/desktop] <TrayIcon> not shown: ${error instanceof Error ? error.message : String(error)}`)
+        emit('unsupported', error)
+        return
+      }
       sync()
       emit('ready', tray.value)
     })

@@ -32,6 +32,9 @@ export type DesktopFeature = (typeof DESKTOP_FEATURES)[number]
 
 const PASSTHROUGH_SERVERS = new Set(['macOS', 'Windows', 'X11', 'Wayland'])
 
+/** Features that need no window: they work in a headless run too. */
+const PROCESS_FEATURES = new Set<DesktopFeature>(['secure-storage', 'microphone-permission', 'launch-at-login'])
+
 function supported(capability: DesktopFeature, pluginName?: string): DeviceCapabilityStatus {
   return pluginName ? { capability, state: 'supported', pluginName } : { capability, state: 'supported' }
 }
@@ -49,7 +52,7 @@ function fromNative(capability: DesktopFeature): DeviceCapabilityStatus {
 export function getDesktopFeatureStatus(feature: DesktopFeature): DeviceCapabilityStatus {
   const server = displayServerName()
   const platform = currentDesktopPlatform()
-  if (server === 'headless' || server === '') {
+  if ((server === 'headless' || server === '') && !PROCESS_FEATURES.has(feature)) {
     return unsupported(feature, 'No display server (headless run).')
   }
   switch (feature) {

@@ -1,6 +1,6 @@
 // Project settings that desktop windows depend on. The same rules run at run
 // time (console warnings, feature status) and in `vue-godot doctor`.
-import { ProjectSettings } from 'godot'
+import { OS, ProjectSettings } from 'godot'
 
 export interface DesktopSettingsSnapshot {
   perPixelTransparencyAllowed: boolean
@@ -84,7 +84,17 @@ const warned = new Set<string>()
 
 /** Warn once per setting; returns the issues for callers that report them. */
 export function warnDesktopSettings(needs: DesktopSettingsNeeds): DesktopSettingIssue[] {
-  const issues = desktopSettingIssues(readDesktopSettings(), needs)
+  // The Windows renderer note matters only when running on Windows.
+  const onWindows = (() => {
+    try {
+      return OS.has_feature('windows')
+    } catch {
+      return false
+    }
+  })()
+  const issues = desktopSettingIssues(readDesktopSettings(), needs).filter(
+    (issue) => onWindows || issue.setting !== 'rendering/rendering_device/driver.windows',
+  )
   for (const issue of issues) {
     if (warned.has(issue.setting)) continue
     warned.add(issue.setting)

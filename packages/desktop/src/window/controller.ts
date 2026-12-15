@@ -17,7 +17,7 @@ import {
 import type { DesktopWindowFrame, DesktopWindowPosition, Size } from './geometry.js'
 import { createKeyboardFocusController } from './keyboard.js'
 import type { KeyboardFocusController, KeyboardFocusMode } from './keyboard.js'
-import { listScreens } from './screens.js'
+import { displayServerName, listScreens } from './screens.js'
 import { warnDesktopSettings } from './settings.js'
 import { getDefaultWindowStateStore } from './state-store.js'
 import type { WindowStateStore } from './state-store.js'
@@ -63,6 +63,8 @@ export interface DesktopWindow {
   readonly isMain: boolean
   /** DisplayServer window ID, -1 while the OS window does not exist. */
   readonly id: number
+  /** Native window handle (NSWindow*, HWND, X11 Window), 0 while the OS window does not exist. */
+  readonly handle: number
   readonly visible: boolean
   readonly keyboard: KeyboardFocusController
   show(options?: { activate?: boolean }): void
@@ -183,7 +185,9 @@ class DesktopWindowController implements DesktopWindow {
   private applyAllSpaces(): void {
     if (this.flags.allSpaces === undefined) return
     if (!nativeDesktop.hasFeature('all-spaces')) {
-      if (this.flags.allSpaces) warnOnce('all-spaces', 'allSpaces is available on macOS with the vuegodot_desktop add-on only.')
+      if (this.flags.allSpaces && displayServerName() !== 'headless') {
+        warnOnce('all-spaces', 'allSpaces is available on macOS with the vuegodot_desktop add-on only.')
+      }
       return
     }
     const handle = this.handle

@@ -31,10 +31,14 @@ export interface HitRegionOptions {
 }
 
 export interface HitRegionStats {
+  /** Polygons pushed to the OS. */
   updates: number
+  /** Recomputations that found no change. */
   skipped: number
   lastCostUs: number
   maxCostUs: number
+  /** Sum over all recomputations (average = totalCostUs / (updates + skipped)). */
+  totalCostUs: number
   vertices: number
   pieces: number
 }
@@ -81,7 +85,7 @@ function pad(polygon: Polygon, deltaPx: number): Polygon[] {
 
 export function createHitRegion(win: DesktopWindow, options: HitRegionOptions = {}): HitRegion {
   const shapes = new Map<object, HitShape>()
-  const stats: HitRegionStats = { updates: 0, skipped: 0, lastCostUs: 0, maxCostUs: 0, vertices: 0, pieces: 0 }
+  const stats: HitRegionStats = { updates: 0, skipped: 0, lastCostUs: 0, maxCostUs: 0, totalCostUs: 0, vertices: 0, pieces: 0 }
   let applied: Polygon = []
   let signature = ''
   let disposed = false
@@ -138,6 +142,7 @@ export function createHitRegion(win: DesktopWindow, options: HitRegionOptions = 
       const cost = Number(Time.get_ticks_usec()) - started
       stats.lastCostUs = cost
       stats.maxCostUs = Math.max(stats.maxCostUs, cost)
+      stats.totalCostUs += cost
       if (!force && nextSignature === signature) {
         stats.skipped++
         return false
