@@ -341,7 +341,7 @@ class ByteArray {
 }
 
 export class StreamPeerTCP extends GodotObject {
-  // No Status here: on Godot 4.5+ the enum is on StreamPeerSocket, and GodotJS 0.0.2 does not show it on StreamPeerTCP.
+  static Status = { STATUS_NONE: 0, STATUS_CONNECTING: 1, STATUS_CONNECTED: 2, STATUS_ERROR: 3 }
   constructor(request = '') {
     super()
     this.incoming = Buffer.from(request, 'utf-8')
