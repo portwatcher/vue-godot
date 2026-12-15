@@ -1,0 +1,273 @@
+# @vue-godot/desktop
+
+Desktop layer for Vue Godot apps: OS windows from Vue (transparent, borderless,
+always on top, sized in points, remembered position, drag, real hide), click
+passthrough outside irregular content, tray menus, browser sign-in through a
+loopback redirect, and the first-party native add-on `vuegodot_desktop`
+(macOS: all Spaces, accessory mode, non-activating windows, keyboard focus
+hand-back, launch at login, global hotkeys, Keychain, microphone permission).
+
+macOS is complete. Windows and Linux use what stock Godot provides and report
+the rest as a typed `unsupported-platform` status (see the
+[platform table](../../docs/platforms/desktop.md#capabilities-per-platform)).
+
+## Installation
+
+```bash
+npm install @vue-godot/desktop @vue-godot/browser @vue-godot/device
+npx vue-godot integrate --desktop   # Vite tags, main.ts, project settings
+```
+
+The macOS features need the native add-on in `addons/vuegodot_desktop/`
+(build it with `npm run build:native --workspace=packages/desktop` in this
+repository, or take it from a `desktop-native-v*` release once one is
+published). Without it these features report `missing-plugin`; everything
+else works.
+
+Project settings (`integrate --desktop` writes the first two):
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| `display/window/per_pixel_transparency/allowed` | `true` | Transparent windows |
+| `display/window/subwindows/embed_subwindows` | `false` | `<DesktopWindow>` and `openDesktopWindow()` open real OS windows |
+| `vue_godot_desktop/macos/launch_in_background` | `false` | `true`: hand the activation back to the app in front at launch |
+| `vue_godot_desktop/macos/activation_policy` | `"regular"` | `"accessory"`: no Dock icon from the start |
+| `vue_godot_desktop/macos/nonactivating_windows` | `true` | `false`: no undocumented AppKit call (Mac App Store builds) |
+
+`vue-godot doctor` checks these, the Vite tags, the add-on, the Windows
+renderer for transparency and the macOS export keys.
+
+## Quick start
+
+```ts
+// vue/src/main.ts
+import { installBrowserAPIs } from '@vue-godot/browser'
+import { installDesktop } from '@vue-godot/desktop'
+import { desktopPlugin } from '@vue-godot/desktop/vue'
+import { createApp } from '@vue-godot/runtime-tscn'
+
+installBrowserAPIs()
+installDesktop({ secureStorageService: 'com.example.myapp' })
+createApp(App).use(desktopPlugin).mount(this)
+```
+
+```vue
+<template>
+  <DesktopWindow
+    v-model:visible="petVisible"
+    :size="{ width: 300, height: 420 }"
+    position="bottom-right"
+    transparent borderless always-on-top all-spaces
+    focus="on-demand" remember="pet" pause-when-hidden drag
+    :hit-shapes="characterShapes"
+    @click="toggleBubble"
+  >
+    <Node3D ref="stage"></Node3D>
+    <LineEdit v-hit-area="4" placeholder_text="Say something…"></LineEdit>
+  </DesktopWindow>
+
+  <TrayIcon icon="res://tray.svg" tooltip="My companion">
+    <TrayMenuItem :label="petVisible ? 'Hide' : 'Show'" @select="petVisible = !petVisible"></TrayMenuItem>
+    <TrayMenuCheckbox label="Talk by itself" v-model:checked="idleTalk"></TrayMenuCheckbox>
+    <TrayMenuSeparator></TrayMenuSeparator>
+    <TrayMenuItem label="Quit" accelerator="CmdOrCtrl+Q" @select="quit"></TrayMenuItem>
+  </TrayIcon>
+</template>
+```
+
+The Vite config must keep the desktop components out of `isCustomElement`:
+
+```ts
+import { DESKTOP_COMPONENT_TAGS } from '@vue-godot/desktop/tags'
+const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
+// isCustomElement: (tag) => tag[0] === tag[0].toUpperCase() && !desktopTags.includes(tag.toLowerCase())
+```
+
+## Provided APIs
+
+| API | Kind | Notes |
+| --- | --- | --- |
+| `installDesktop(options?)` | function | Registers every desktop feature with `@vue-godot/device` (`isSupported('tray')`…), the Keychain as the `secure-storage` adapter and the microphone permission adapter; ends a background launch. Idempotent. |
+| `getDesktopFeatureStatus(feature)` / `getDesktopFeatureStatuses()` | function | `DeviceCapabilityStatus` per feature: `supported`, `unsupported-platform`, `missing-plugin`, `export-misconfiguration`. |
+| `openDesktopWindow(options)` / `getMainDesktopWindow(options)` / `attachDesktopWindow(node, options)` | function | `DesktopWindow` controller: `show({ activate })`, `hide()`, `getFrame()`/`setFrame()` in points, `setFlags()`, `startDrag()`, `keyboard`, `onVisibilityChange()`, `handle`, `dispose()`. |
+| `<DesktopWindow>` | component | Props: `main`, `v-model:visible`, `title`, `size`, `position`, `margin`, `transparent`, `borderless`, `always-on-top`, `resizable`, `focus`, `all-spaces`, `content-scale`, `remember`, `pause-when-hidden`, `drag`, `drag-threshold`, `hit-shapes`, `hit-region-hz`, `when-empty`. Events: `close-request`, `click`, `keyboard-change`, `ready`. |
+| `enableWindowDrag(window, options)` | function | Press and drag on non-interactive areas; a still press is a click. |
+| `createHitRegion(window, options)` / `useHitRegion()` / `v-hit-area` | function, composable, directive | Click passthrough outside the union of hit shapes. |
+| `createTrayIcon(options)` / `useTrayIcon()` / `<TrayIcon>` + `<TrayMenuItem>`, `<TrayMenuCheckbox>`, `<TrayMenuSeparator>`, `<TraySubmenu>` | function, composable, components | Status-bar icon with a native menu (items, check items, submenus, separators, accelerators); rebuilt only when the menu changed, never while it is open. |
+| `createPowerPolicy(options)` / `usePowerPolicy()` | function, composable | Frame cap while visible, idle frame rate and no rendering while every window is hidden, App Nap opt-out while active (macOS). |
+| `startLoopbackRedirectReceiver(options)` | function | RFC 8252 loopback receiver on `127.0.0.1` with a system-chosen port. |
+| `runLoopbackAuthorization(options)` | function | PKCE + state + receiver + system browser + state check + app to the front. |
+| `createPkcePair()`, `createPkceChallenge()`, `createOAuthState()` | function | RFC 7636 S256 helpers on `@vue-godot/browser` crypto. |
+| `setAccessoryMode()`, `isAccessoryMode()`, `activateApp()`, `yieldAppFocus()`, `onAppActivationChange()` | function | App-level focus and Dock icon (macOS add-on). |
+| `getLaunchAtLoginStatus()`, `setLaunchAtLogin()` | function | macOS `SMAppService` (exported, signed app); Linux XDG autostart; Windows unsupported. |
+| `registerGlobalHotkey(accelerator, { onPress, onRelease })` / `useGlobalHotkey()` | function, composable | System-wide hotkey with press and release (push-to-talk), no extra macOS permission; needs Cmd or Ctrl. |
+| `getMicrophonePermission()`, `requestMicrophonePermission()` | function | `AVCaptureDevice` status and request; also through `navigator.permissions` / `queryPermission({ name: 'microphone' })`. |
+| `createKeychainSecureStorageAdapter(service)` | function | The `SecureStorageAdapter` that `installDesktop()` registers. |
+| `nativeDesktop` | object | Typed access to the add-on (used by everything above). |
+| `DESKTOP_COMPONENT_TAGS` (`@vue-godot/desktop/tags`) | constant | Lower-case component tags for Vite configs, loadable in Node. |
+
+## Windows in points
+
+Sizes and positions are points relative to the usable area of a screen (no
+menu bar, Dock or task bar). The package converts them to Godot's window
+coordinates: on macOS every coordinate is points × the largest screen scale;
+on Windows and X11 each screen has its own factor (DPI / 96), on Wayland the
+screen scale. With `contentScale: 'points'` (default) the window's
+`content_scale_factor` follows the screen, so Controls are laid out in points
+too. `remember` stores the screen and frame in
+`user://vue-godot-desktop/windows.json` and restores them on the same screen,
+on the same monitor at another index, or clamped on the primary screen.
+
+## Hiding, Spaces and full-screen apps (macOS)
+
+- `hide()` really hides: the main window with `orderOut:` through the add-on
+  (Godot cannot hide a borderless main window), other windows with `Window.hide()`.
+- `allSpaces` sets `CanJoinAllSpaces | FullScreenAuxiliary | Stationary |
+  IgnoresCycle` and applies it again after Godot changes the window.
+- A window shows over a full-screen app only if the app did not take the
+  focus when it was opened. Set `vue_godot_desktop/macos/launch_in_background=true`
+  (the add-on hands the launch activation back at once) or start in accessory
+  mode. Activating a regular app later (for example after sign-in) makes macOS
+  switch to the Space of its ordinary windows, as for any app.
+
+## Keyboard input in a window that must not take the focus
+
+`focus: 'on-demand'` gives the window `WINDOW_FLAG_NO_FOCUS` and makes it
+non-activating (the add-on calls `-[NSWindow _setPreventsActivation:]`, which
+is what `NSPanel`'s non-activating style does). A click on it does not
+activate the app, a drag does not either. When a `LineEdit`, `TextEdit` or a
+Control with the meta `vue_godot_keyboard_input = true` gets the GUI focus
+(the user clicked it), the window becomes key and the app active (input
+methods need an active app); the `LineEdit` enters editing. Return submits
+and releases the field, Escape or a click elsewhere in the window dismisses
+it; then the window gives up the keyboard and the app that was in front gets
+the focus back. If the user clicks into another app meanwhile, that app keeps
+the focus. `win.keyboard.begin()` / `end({ restoreFocus })` do the same by
+hand. With `nonactivating_windows=false` a click activates the app (no
+undocumented call; use it for Mac App Store builds).
+
+## Click passthrough
+
+Godot accepts one polygon per window (`Window.mouse_passthrough_polygon`); the
+whole region outside it lets clicks through to the app below. A hit region
+builds that polygon from shapes:
+
+| Shape | Input | Use |
+| --- | --- | --- |
+| `control` / `v-hit-area` | a Control | Buttons, text fields, speech bubbles |
+| `rect`, `polygon` | viewport rectangle, window-pixel polygon | Anything else |
+| `aabb` | `Camera3D` + world-space `AABB` (or a function returning it) | Coarse outline of any 3D content |
+| `skeleton` | `Camera3D` + `Skeleton3D` (+ bones, radius per bone in metres) | Animated skinned characters |
+| `meshes` | `Camera3D` + `GeometryInstance3D[]` | Rigid meshes (a skinned mesh's AABB is its rest pose) |
+| `alpha` | a viewport | Exact silhouette by GPU read-back; 5–11 ms per read-back, default 2 Hz |
+
+Overlapping pieces are united (Godot's `Geometry2D.merge_polygons` on native
+arrays); separate pieces are joined by zero-width bridges, which keeps the
+even-odd test of macOS, Windows (`CreatePolygonRgn`, `ALTERNATE`) and X11
+correct. The region recomputes at `hz` (default 15), skips the union when no
+shape moved more than `tolerancePx`, and pushes the polygon only when it
+changed. With no shape on screen `whenEmpty: 'pass-all'` sets
+`WINDOW_FLAG_MOUSE_PASSTHROUGH`. On macOS Godot applies passthrough once per
+frame, so the frame cap decides how fast the edge follows the cursor.
+
+**Skeleton or AABB for an animated skinned character.** Use `skeleton` with
+the 15–20 main bones (hips, spine, chest, neck, head, upper and lower arms,
+hands, thighs, shins, feet) and a radius per bone that covers the body around
+it: the outline follows the pose, so clicks between an arm and the body or
+around the legs reach the app below. Use `aabb` (world-space bounds) when a
+box is precise enough or the model has no skeleton. Cost per update in
+GodotJS 0.0.1 (QuickJS) on an M3 Pro, measured by the demo:
+
+| Shape | Per update | At 15 Hz |
+| --- | --- | --- |
+| `aabb` | 0.18 ms | 0.3 % of one core |
+| `skeleton`, 14 bones | 0.5 ms (headless) – 2.9 ms (in the running demo, with Controls) | ≈ 1–4 % |
+| `skeleton`, 50 bones | 1.5 ms (headless) – 2.3 ms (running demo) | ≈ 2–3.5 % |
+
+`region.stats` reports `lastCostUs`, `maxCostUs`, `totalCostUs` and the cost
+by stage (`stagesUs`).
+
+## Tray menus
+
+```ts
+const tray = createTrayIcon({
+  icon: 'res://tray.svg',
+  tooltip: 'My app',
+  menu: [
+    { label: 'Show', onSelect: show },
+    { type: 'checkbox', label: 'On all Spaces', checked: true, onChange: setAllSpaces },
+    { type: 'separator' },
+    { type: 'submenu', label: 'More', items: [{ label: 'About', onSelect: about }] },
+    { label: 'Quit', accelerator: 'CmdOrCtrl+Q', onSelect: quit },
+  ],
+})
+tray.setMenu(nextMenu) // rebuilt only if the structure changed; after the menu closes if it is open
+```
+
+On macOS a click on the icon opens the menu (`onClick` is not called when a
+menu is set); on Windows the right button opens it and the other buttons call
+`onClick`. Linux has no status indicator in Godot: `createTrayIcon` throws
+`unsupported-platform`, `<TrayIcon>` logs a warning and emits `unsupported`.
+
+## Browser sign-in (RFC 8252)
+
+```ts
+const result = await runLoopbackAuthorization({
+  buildAuthorizeUrl: ({ port, state, codeChallenge, codeChallengeMethod }) =>
+    `https://example.com/auth/native?port=${port}&state=${state}&code_challenge=${codeChallenge}&code_challenge_method=${codeChallengeMethod}`,
+  response: () => ({ title: 'Signed in', message: 'You can close this tab.' }),
+})
+// exchange result.code + result.codeVerifier with your server
+```
+
+The receiver listens on `127.0.0.1` at a port the system chooses, accepts only
+`GET` on the exact path (default `/callback`) with `Host: 127.0.0.1:<port>`
+(DNS-rebinding defence), answers 404/405/400 to anything else and keeps
+waiting, reads at most 8 KB per request, answers the accepted request with a
+small `no-store` page (or a 302), then stops listening. `state` is compared
+before anything else; an `error` redirect rejects with `OAuthRedirectError`.
+After the redirect the app comes to the front (`activateApp()`: macOS 14+
+refuses some self-activations from the background; an exported app then asks
+Launch Services, as a Dock click does).
+
+## macOS add-on and signing notes
+
+- Launch at login uses `SMAppService.mainAppService` (macOS 13+) and works only
+  in an exported app; System Settings shows the bundle's name. An ad-hoc
+  signed app can register; distribute with a Developer ID.
+- Keychain items belong to the code signature that created them. After an
+  ad-hoc re-sign macOS asks once before another build reads them; in editor
+  runs the items belong to Godot.app.
+- Microphone: set the export option `privacy/microphone_usage_description`
+  and, with the hardened runtime, `codesign/entitlements/audio_input`. Without
+  the usage string `requestMicrophonePermission()` rejects with
+  `export-misconfiguration` instead of letting macOS end the process.
+- Hotkeys use Carbon `RegisterEventHotKey`: no Accessibility or Input
+  Monitoring permission. macOS 15+ refuses hotkeys with only Option/Shift.
+- App Nap throttles a background app to about 1 fps; `createPowerPolicy`
+  opts out while a window is visible and allows it again while idle.
+- No focus at launch: `vue_godot_desktop/macos/launch_in_background=true`.
+  Godot activates the app when its main window first shows; the add-on gives
+  the activation back to the app in front immediately (the proof checks that
+  the front app is unchanged after launch).
+
+## Requirements
+
+- Godot 4.4+ (tested with official 4.8-stable), GodotJS, `@vue/runtime-core` 3.3+.
+- macOS 12+ for the add-on (launch at login: 13+). The add-on is built from
+  `native/` with the same godot-cpp commit as GodotJS.
+
+## Tests
+
+```bash
+npm test --workspace=packages/desktop          # unit tests with a fake engine
+npm run build:native --workspace=packages/desktop
+npm run smoke:native --workspace=packages/desktop   # stock Godot, headless
+npm run smoke --workspace=desktop-companion-demo     # GodotJS + add-on + Vue app, headless
+npm run proof:macos --workspace=desktop-companion-demo   # real windows (moves the mouse)
+npm run export:macos --workspace=desktop-companion-demo  # exported, thinned, signed app
+```
+
+## License
+
+MIT

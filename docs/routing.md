@@ -185,6 +185,25 @@ onOpenUrl((event) => {
 Android intent filters, iOS universal/app links, URL schemes, entitlements, and
 export settings remain native plugin responsibilities.
 
+### Returning From A Browser Sign-In On Desktop
+
+Desktop apps do not need a URL scheme to come back from a sign-in in the
+system browser: `runLoopbackAuthorization()` from `@vue-godot/desktop` listens
+on `http://127.0.0.1:<port>/callback` (RFC 8252), checks `state`, uses PKCE,
+and brings the app to the front when the browser returns. Route afterwards
+with the router as usual:
+
+```ts
+import { runLoopbackAuthorization } from '@vue-godot/desktop'
+
+const { code, codeVerifier } = await runLoopbackAuthorization({
+  buildAuthorizeUrl: ({ port, state, codeChallenge }) =>
+    `https://example.com/native-sign-in?port=${port}&state=${state}&code_challenge=${codeChallenge}&code_challenge_method=S256`,
+})
+await exchangeCode(code, codeVerifier)
+await router.replace('/home')
+```
+
 ## Back And Escape
 
 Use `onAppLifecycleEvent()` for Android back requests and window close

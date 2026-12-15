@@ -1,0 +1,43 @@
+# desktop-companion-demo
+
+Reference app and test bed of [`@vue-godot/desktop`](../../packages/desktop/README.md):
+a desktop companion with a normal window and a transparent, always-on-top
+window that holds an animated 3D character. It has no service code and makes
+no network request (the sign-in test redirects to itself).
+
+## What it shows
+
+| Feature | Where |
+| --- | --- |
+| Main window with the desktop API (`<DesktopWindow main>`) | `vue/src/App.vue` |
+| Transparent, borderless, on-top companion window, sized in points, remembered | `vue/src/App.vue` |
+| Click passthrough: skeleton or world-bounds outline + `v-hit-area` Controls | `vue/src/App.vue`, `vue/src/character.ts` |
+| Drag on the character, click toggles a speech bubble | `vue/src/App.vue` |
+| Text field that takes the keyboard on demand (IME) and gives the focus back | `vue/src/App.vue` (`focus="on-demand"`) |
+| Tray menu with reversible system changes and Quit | `vue/src/App.vue` |
+| Browser sign-in against a local redirect, app back to the front | `vue/src/store.ts` |
+| Keychain round trip, microphone permission, launch at login, hotkey `Ctrl+Option+P` | `vue/src/store.ts` |
+| Frame cap 30 fps, 2 fps and no rendering while hidden, App Nap opt-out | `vue/src/App.vue` (`createPowerPolicy`) |
+| Automation for the smoke and the proof (`--smoke`, `--status`, `--commands`, `--bench`) | `vue/src/automation.ts` |
+
+Quit from the tray undoes what the demo changed: hotkeys are unregistered, the
+Keychain test item (`org.vuegodot.desktop-companion-demo.test`) is removed, and
+launch at login is turned off if the demo turned it on.
+
+## Commands
+
+```bash
+npm run build:native --workspace=packages/desktop          # the vuegodot_desktop add-on (macOS)
+npm run build --workspace=desktop-companion-demo           # Vue bundle → dist/app.js
+npm run prepare:addons --workspace=desktop-companion-demo  # GodotJS + add-on into addons/
+npm run smoke --workspace=desktop-companion-demo           # headless Godot smoke
+npm run proof:macos --workspace=desktop-companion-demo     # real windows on macOS (moves the mouse)
+npm run export:macos --workspace=desktop-companion-demo    # exported, arm64, ad-hoc signed app
+```
+
+`prepare:addons` takes GodotJS from the in-tree build when it exists, else from
+the verified release ZIP in `.cache/godotjs-release/godot-4.8/`
+(`gh release download godotjs-v0.0.1-godot-4.8 -p 'godotjs-v0.0.1.zip' -p SHA256SUMS`).
+Godot comes from `npm run setup:godot -- --version 4.8-stable` (after
+`node scripts/resolve-latest-godot-stable.mjs --write-catalogs` while 4.8 is
+not in the checked-in catalog) or `GODOT_BIN`.

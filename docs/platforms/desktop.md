@@ -28,8 +28,101 @@ from an exported app.
 | Networking            | `fetch()`, `WebSocket`, and reachability probes depend on network access and host firewall/proxy policy.                  |
 | External URLs         | `openExternalUrl()` delegates to Godot `OS.shell_open()`.                                                                 |
 | Window lifecycle      | `onAppLifecycleEvent()` maps supported `DisplayServer` window events such as focus, blur, close request, and DPI changes. |
+| Desktop windows, tray | `@vue-godot/desktop`: see [Desktop Layer](#desktop-layer) below.                                                        |
 | Camera and microphone | Core Godot APIs and plugins vary by platform; use adapter status checks before showing capture UI.                        |
 | Sensors and vibration | Handheld sensors and vibration are usually unavailable on desktop; report unsupported states instead of faking data.      |
+
+## Desktop Layer
+
+[`@vue-godot/desktop`](../../packages/desktop/README.md) adds what desktop
+companion apps need: OS windows from Vue (transparent, borderless, on top,
+sized in points, remembered position, drag, real hide, frame cap), click
+passthrough outside irregular content, tray menus, browser sign-in through a
+loopback redirect, and the native add-on `vuegodot_desktop`. Run
+`vue-godot integrate --desktop` to add it to a project; `vue-godot doctor`
+checks the settings below. `apps/desktop-companion-demo` is the reference app.
+
+### Capabilities Per Platform
+
+"Add-on" means the `vuegodot_desktop` GDExtension (macOS build in this
+release); "—" means the call returns or throws a typed `unsupported-platform`
+status. Linux and Windows rows come from Godot's sources and have not been run
+on those systems by this project yet.
+
+| Feature | macOS | Windows | Linux X11 | Linux Wayland |
+| --- | --- | --- | --- | --- |
+| Transparent window | Godot (proved on 4.8, Metal, Mobile renderer) | Godot; needs D3D12 or the Compatibility renderer (Vulkan drivers mostly give opaque swap chains) | Godot; needs a compositor | Godot |
+| Borderless, always on top | Godot (proved: window layer 3) | Godot | Godot | Borderless; on top — |
+| Size and position in points, several screens | Godot + package (proved on one Retina screen; multi-screen rules unit-tested) | Godot + package (DPI / 96) | Godot + package | Position — |
+| Remembered position | Package | Package | Package | Size only |
+| Drag | Godot `window_start_drag` (proved) | Godot | Godot | Godot (xdg move) |
+| Click passthrough polygon | Godot, applied once per frame (proved) | Godot (`SetWindowRgn`) | Godot (XShape) | Godot |
+| Tray icon + native menu | Godot (proved through Accessibility) | Godot | — | — |
+| Real hide of the main window | Add-on `orderOut:` (proved) | Godot (minimize) | Godot (minimize) | Godot (minimize) |
+| All Spaces, over full-screen apps | Add-on (proved) | — | — | — |
+| Accessory mode (no Dock icon) | Add-on (proved) | — | — | — |
+| Click does not activate the app | Add-on (proved) | — | — | — |
+| Keyboard focus on demand, focus handed back | Add-on (proved, IME included) | Godot focus only, no hand-back | Godot focus only | Godot focus only |
+| Launch without taking the focus | Add-on (proved) | — | — | — |
+| Bring the app to the front | Add-on (proved after a loopback redirect, accessory on and off) | Godot | Godot | Limited by the compositor |
+| Launch at login | Add-on `SMAppService`, exported signed app, macOS 13+ (proved: register and unregister) | — | Package: XDG autostart entry | Package: XDG autostart entry |
+| Global hotkey with press and release | Add-on, no extra permission (proved) | — | — | — |
+| Secure storage | Add-on Keychain (proved) | — | — | — |
+| Microphone permission status/request | Add-on `AVCaptureDevice` | `unknown` | `unknown` | `unknown` |
+| App Nap opt-out while windows are visible | Add-on (proved: exported app 1 fps → 25–30 fps in the background) | n/a | n/a | n/a |
+| Loopback sign-in receiver, `crypto` | Package (all platforms) | Package | Package | Package |
+
+### Project Settings
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| `display/window/per_pixel_transparency/allowed` | `true` | Transparent windows |
+| `display/window/subwindows/embed_subwindows` | `false` | Separate OS windows |
+| `display/window/size/transparent` + `rendering/viewport/transparent_background` | `true` | Only for a transparent **main** window (first frames) |
+| `rendering/rendering_device/driver.windows` | `"d3d12"` | Transparent windows on Windows (or the Compatibility renderer) |
+| `vue_godot_desktop/macos/launch_in_background` | `true` / `false` | Give the launch activation back to the app in front |
+| `vue_godot_desktop/macos/activation_policy` | `"regular"` / `"accessory"` | Dock icon from the start or not |
+| `vue_godot_desktop/macos/nonactivating_windows` | `true` / `false` | `false` avoids the undocumented `_setPreventsActivation:` call (Mac App Store) |
+
+macOS export options for desktop companions: `privacy/microphone_usage_description`
+(and `codesign/entitlements/audio_input=true` with the hardened runtime) for
+the microphone; `<key>LSUIElement</key><true/>` in
+`application/additional_plist_content` when the app starts in accessory mode,
+so that no Dock icon appears during launch.
+
+### Behaviour Found On macOS
+
+- A window joins a full-screen app's Space only if the app did not take the
+  focus when the window opened: use `launch_in_background=true` or accessory
+  mode. Activating a regular app later moves the user to the Space of its
+  ordinary windows, as for any macOS app.
+- Godot keeps rendering at the display refresh rate (120 Hz on ProMotion) and
+  does not pause hidden windows; use `createPowerPolicy` (frame cap, idle frame
+  rate, render loop off while every window is hidden).
+- macOS App Nap throttles an exported app in the background to about 1 fps;
+  the power policy opts out while a window is visible.
+- Godot draws nothing to windows that are fully covered (for example by
+  Notification Center); the frame rate then drops until they are visible.
+- Godot 4.8 can crash when the editor quits after the first import that
+  discovers a GDExtension. List the extensions in `.godot/extension_list.cfg`
+  before the first import (the demo and smoke scripts do).
+- Launch at login works only in an exported app; macOS shows a "login item
+  added" notification when it is turned on.
+
+### Proofs And Exports
+
+```bash
+npm run smoke:native --workspace=packages/desktop        # add-on in stock Godot, headless
+npm run smoke --workspace=desktop-companion-demo          # GodotJS + add-on + Vue app, headless
+npm run proof:macos --workspace=desktop-companion-demo    # real windows; moves the mouse and types into the demo
+npm run export:macos --workspace=desktop-companion-demo   # export, arm64 thin, ad-hoc sign, start check
+```
+
+The real-window proof refuses to run while the screen is locked, types only
+while the demo is the frontmost app, never uses `screencapture` (Godot captures
+its own viewport), and restores the cursor, the input source and the front
+app. `--app <Exported.app> --login-item` repeats it on an exported app and
+adds one launch-at-login register/unregister pair.
 
 ## macOS Sandboxing And Permissions
 

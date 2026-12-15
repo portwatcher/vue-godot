@@ -52,3 +52,21 @@ Before changing the serious demo coverage:
 - run the Godot smoke path for each app when Godot is available
 - update package READMEs or compatibility docs if the demos expose new public
   API behavior
+
+## Desktop Companion Demo
+
+`apps/desktop-companion-demo` is the reference app of `@vue-godot/desktop` and
+its test bed. It has no service code and no network access. It demonstrates:
+
+- an ordinary main window and a transparent, borderless, always-on-top
+  companion window with an animated 3D character (a code-built skeleton)
+- click passthrough outside the character (skeleton or world-bounds outline)
+  plus `v-hit-area` Controls, drag, and a still click
+- a text field in the companion window that takes the keyboard only while it
+  is used, IME included, and hands the focus back
+- a tray menu where every system change is visible and reversible (all Spaces,
+  Dock icon, launch at login, push-to-talk hotkey) and a clean quit
+- browser sign-in against a local test redirect, Keychain round trip,
+  microphone permission, frame cap and idle mode
+- `npm run smoke` (headless), `npm run proof:macos` (real windows) and
+  `npm run export:macos` (exported, signed app)
