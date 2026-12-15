@@ -69,6 +69,10 @@ node scripts/run.mjs --processes 2 --samples 12 --settle 1 --out results-settle 
 sh scripts/sizes.sh                                        # stripped arm64 dylib sizes (after cmake --build .vendor/hermes-build --target hermesvmlean)
 node scripts/features.mjs                                  # writes results/features.md
 node scripts/calibrate.mjs --godot <official Godot 4.8 binary> --addon <addons/godot_js_runtime> --runs 3
+# then rename results/calibration.json to calibration-template-debug.json, or to
+# calibration-template-release.json after pointing macos.debug of a copy of the
+# add-on's .gdextension at the template_release library (the editor binary loads
+# the debug entry)
 node scripts/report.mjs                                    # tables for the report
 ```
 

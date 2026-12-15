@@ -9,7 +9,13 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const summary = JSON.parse(
   fs.readFileSync(path.join(root, 'results', 'summary.json'), 'utf-8'),
 )
-const calibrationPath = path.join(root, 'results', 'calibration.json')
+// The calibration with the add-on's template_release library (an exported
+// app's library); see README.
+const calibrationPath = path.join(
+  root,
+  'results',
+  'calibration-template-release.json',
+)
 const calibration = fs.existsSync(calibrationPath)
   ? JSON.parse(fs.readFileSync(calibrationPath, 'utf-8'))
   : null
@@ -125,7 +131,7 @@ out += table(
 
 if (calibration) {
   const names = Object.keys(calibration.runs[0].results)
-  out += `### Real runtime (godot-js-runtime, ${path.basename(path.dirname(path.dirname(calibration.addon)))}) on Godot ${calibration.godot}, headless; ${calibration.runs.length} processes\n\n| metric | unit | median of samples 2..n (p25–p75) |\n| --- | --- | --- |\n`
+  out += `### Real runtime (godot-js-runtime de0f7be, template_release library) on Godot ${calibration.godot}, headless; ${calibration.runs.length} processes\n\n| metric | unit | median of samples 2..n (p25–p75) |\n| --- | --- | --- |\n`
   for (const name of names) {
     const all = calibration.runs.flatMap((run) =>
       run.results[name].samples.length > 1

@@ -71,34 +71,34 @@ Machine: Apple M3 Pro, 12 cores, 18 GB, macOS 26.6.2, Apple clang version 21.0.0
 | after all workloads, 1000-row tree mounted, after GC | MB | 27.2 (26.7–27.3) | 312 (308–319) | 48.3 (45.3–52.3) | 36.0 (34.2–38.3) | 40.9 (40.8–41.4) | 38.0 (37.4–38.3) | 31.7 (31.5–32.4) | 285 (283–286) | 34.3 (34.2–34.8) | 49.5 (46.9–51.8) |
 | engine-reported heap, steady | MB | 12.8 (12.8–12.8) | 0.00 (0.00–0.00) | 6.99 (6.99–6.99) | 6.81 (6.81–6.81) | 6.82 (6.82–6.82) | 6.81 (6.81–6.81) | -1.00 (-1.00–-1.00) | -1.00 (-1.00–-1.00) | 10.0 (10.0–10.0) | 10.7 (10.2–11.2) |
 
-### Real runtime (godot-js-runtime, de0f7be) on Godot 4.8.0, headless; 3 processes
+### Real runtime (godot-js-runtime de0f7be, template_release library) on Godot 4.8.0, headless; 3 processes
 
 | metric | unit | median of samples 2..n (p25–p75) |
 | --- | --- | --- |
-| runtimeInitializationUs | us | 10587 (10587–10948) |
-| boundary.call_number_args | ns | 154 (152–158) |
-| boundary.call_string_arg | ns | 376 (373–383) |
-| boundary.method_returning_string | ns | 328 (324–329) |
-| boundary.property_read_string | ns | 279 (276–282) |
-| boundary.call_object_arg | ns | 329 (325–338) |
-| boundary.property_get_number | ns | 89.8 (87.5–92.3) |
-| boundary.property_set_number | ns | 108 (107–111) |
-| boundary.js_calls_native_calls_js | ns | 233 (229–237) |
-| boundary.builtin_create_vector3 | ns | 457 (446–462) |
-| boundary.builtin_chain_transform_origin_x | ns | 281 (278–290) |
-| boundary.object_create_free | ns | 887 (879–912) |
-| outline.50_bones_update | us | 437 (431–441) |
+| runtimeInitializationUs | us | 9890 (9890–9907) |
+| boundary.call_number_args | ns | 144 (143–145) |
+| boundary.call_string_arg | ns | 360 (356–379) |
+| boundary.method_returning_string | ns | 319 (316–329) |
+| boundary.property_read_string | ns | 264 (263–269) |
+| boundary.call_object_arg | ns | 309 (306–315) |
+| boundary.property_get_number | ns | 83.6 (82.7–85.0) |
+| boundary.property_set_number | ns | 104 (99.9–106) |
+| boundary.js_calls_native_calls_js | ns | 223 (219–226) |
+| boundary.builtin_create_vector3 | ns | 423 (417–429) |
+| boundary.builtin_chain_transform_origin_x | ns | 268 (264–273) |
+| boundary.object_create_free | ns | 865 (848–883) |
+| outline.50_bones_update | us | 414 (411–420) |
 | outline.polygons_per_update | count | 50.0 (50.0–50.0) |
-| region_update.outline | us | 357 (355–364) |
-| region_update.hash | us | 66.9 (66.2–67.5) |
-| region_update.packed | us | 332 (330–334) |
-| region_update.union | us | 480 (475–485) |
-| region_update.readback | us | 41.9 (41.5–42.5) |
-| region_update.bridge | us | 5.05 (5.00–5.30) |
-| region_update.total | us | 1316 (1306–1338) |
-| vue_godot.mount_1000_rows | ms | 43.5 (41.2–45.2) |
-| vue_godot.large_tree_update_1000_rows | ms | 12.5 (12.4–13.1) |
-| vue_godot.patch_text_1000_rows | ms | 5.93 (5.80–6.05) |
-| json.parse_200kB | ms | 4.27 (4.22–4.41) |
-| json.stringify_200kB | ms | 4.26 (4.21–4.31) |
+| region_update.outline | us | 334 (332–337) |
+| region_update.hash | us | 63.0 (62.5–64.4) |
+| region_update.packed | us | 309 (307–313) |
+| region_update.union | us | 452 (447–455) |
+| region_update.readback | us | 39.4 (39.0–39.9) |
+| region_update.bridge | us | 4.55 (4.45–4.80) |
+| region_update.total | us | 1231 (1223–1246) |
+| vue_godot.mount_1000_rows | ms | 38.9 (38.0–40.5) |
+| vue_godot.large_tree_update_1000_rows | ms | 11.2 (11.0–11.6) |
+| vue_godot.patch_text_1000_rows | ms | 5.26 (5.17–5.39) |
+| json.parse_200kB | ms | 4.06 (4.02–4.11) |
+| json.stringify_200kB | ms | 3.91 (3.83–3.93) |
 
