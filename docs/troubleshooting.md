@@ -212,6 +212,29 @@ platform guide:
 
 The browser package does not fake these APIs without a real backend.
 
+### Godot 4.8 Crashes After The First Headless Import
+
+On Godot 4.8 an editor run (`--headless --import`, or opening the project)
+can crash with signal 11 when it quits after the first import that discovers
+a GDExtension (GodotJS, `vuegodot_desktop`, other add-ons); macOS then shows a
+crash report. The second import is clean. To avoid it, list the extensions in
+`.godot/extension_list.cfg` before the first import, one `res://…gdextension`
+path per line (`apps/desktop-companion-demo/scripts/prepare-addons.mjs` does).
+
+### Desktop Components Render As Plain Nodes
+
+`<DesktopWindow>` or `<TrayIcon>` appearing as empty Godot `Node`s means the
+Vite config treats them as Godot classes. Keep `DESKTOP_COMPONENT_TAGS` from
+`@vue-godot/desktop/tags` out of `isCustomElement` (`vue-godot doctor` reports
+this) and register `desktopPlugin` from `@vue-godot/desktop/vue`.
+
+### A Background Desktop App Runs At 1–2 fps (macOS)
+
+App Nap throttles exported apps that are not in front. `createPowerPolicy()`
+from `@vue-godot/desktop` opts out while a window is visible. Godot also draws
+nothing to windows that are completely covered, so the frame rate drops while
+no window of the app is visible.
+
 ## Reproducible Bug Reports
 
 When filing or debugging a failure, capture:
