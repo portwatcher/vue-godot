@@ -93,6 +93,12 @@ export function createKeyboardFocusController(host: KeyboardHost): KeyboardFocus
         if (!isTextInputControl(control)) return
         watchField(control)
         if (!active) controller.begin()
+        // Godot 4.3+ LineEdit: focused is not editing; Return would only start editing.
+        if (LineEdit.is_instance(control)) {
+          scheduler().nextFrame(() => {
+            if (field === control && control.has_focus() && !control.is_editing()) control.edit()
+          })
+        }
       }),
     )
     modeCleanups.push(

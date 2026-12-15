@@ -18,6 +18,7 @@ void VueGodotDesktop::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("order_out_window", "handle"), &VueGodotDesktop::order_out_window);
 	ClassDB::bind_method(D_METHOD("order_front_window", "handle", "make_key"), &VueGodotDesktop::order_front_window);
 	ClassDB::bind_method(D_METHOD("is_window_on_screen", "handle"), &VueGodotDesktop::is_window_on_screen);
+	ClassDB::bind_method(D_METHOD("set_window_nonactivating", "handle", "enabled"), &VueGodotDesktop::set_window_nonactivating);
 
 	ClassDB::bind_method(D_METHOD("set_activation_policy", "policy"), &VueGodotDesktop::set_activation_policy);
 	ClassDB::bind_method(D_METHOD("get_activation_policy"), &VueGodotDesktop::get_activation_policy);
@@ -57,6 +58,7 @@ bool VueGodotDesktop::get_window_all_spaces(int64_t handle) const { return vgd::
 bool VueGodotDesktop::order_out_window(int64_t handle) { return vgd::order_out_window(handle); }
 bool VueGodotDesktop::order_front_window(int64_t handle, bool make_key) { return vgd::order_front_window(handle, make_key); }
 bool VueGodotDesktop::is_window_on_screen(int64_t handle) const { return vgd::is_window_on_screen(handle); }
+bool VueGodotDesktop::set_window_nonactivating(int64_t handle, bool enabled) { return vgd::set_window_nonactivating(handle, enabled); }
 
 bool VueGodotDesktop::set_activation_policy(const String &policy) { return vgd::set_activation_policy(policy); }
 String VueGodotDesktop::get_activation_policy() const { return vgd::get_activation_policy(); }

@@ -180,6 +180,17 @@ class DesktopWindowController implements DesktopWindow {
     this.flags = merged
     this.keyboard.setMode(focus)
     this.applyAllSpaces()
+    this.applyNonactivating()
+  }
+
+  /**
+   * A window that must not take the focus also must not activate the app when
+   * clicked (macOS: non-activating window style through the add-on).
+   */
+  private applyNonactivating(): void {
+    if (!nativeDesktop.hasFeature('nonactivating-window')) return
+    const handle = this.handle
+    if (handle) nativeDesktop.setWindowNonactivating(handle, (this.flags.focus ?? 'normal') !== 'normal')
   }
 
   private applyAllSpaces(): void {
@@ -257,6 +268,7 @@ class DesktopWindowController implements DesktopWindow {
       this.node.show()
     }
     this.applyAllSpaces()
+    this.applyNonactivating()
     if (options.activate) {
       activateApp(Math.max(0, this.id))
       if (this.flags.focus === 'normal' || this.flags.focus === undefined) this.node.grab_focus()
@@ -297,7 +309,10 @@ class DesktopWindowController implements DesktopWindow {
   }
 
   private afterVisibilityChange(visible: boolean): void {
-    if (visible) this.applyAllSpaces()
+    if (visible) {
+      this.applyAllSpaces()
+      this.applyNonactivating()
+    }
     if (this.options.pauseWhenHidden) this.setPaused(!visible)
     if (!visible) this.saveFrameIfMoved()
     for (const listener of [...this.listeners]) listener(visible)

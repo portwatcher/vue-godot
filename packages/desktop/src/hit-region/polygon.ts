@@ -74,9 +74,27 @@ export function circlePoints(center: Vec2, radius: number, segments = 12): Polyg
   return points
 }
 
-/** Hull of two circles: a "capsule" around a bone from `a` to `b`. */
+/**
+ * Outline of a "capsule" around a bone from `a` to `b`: a half circle around
+ * each end joined by the two sides. Computed directly (no hull, no sort): it
+ * runs for every bone on every update.
+ */
 export function capsulePolygon(a: Vec2, radiusA: number, b: Vec2, radiusB: number, segments = 12): Polygon {
-  return convexHull([...circlePoints(a, radiusA, segments), ...circlePoints(b, radiusB, segments)])
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  if (dx * dx + dy * dy < 1e-6) return circlePoints(a, Math.max(radiusA, radiusB), segments)
+  const angle = Math.atan2(dy, dx)
+  const half = Math.max(2, Math.round(segments / 2))
+  const points: Polygon = []
+  for (let i = 0; i <= half; i++) {
+    const t = angle - Math.PI / 2 + (i / half) * Math.PI
+    points.push({ x: b.x + Math.cos(t) * radiusB, y: b.y + Math.sin(t) * radiusB })
+  }
+  for (let i = 0; i <= half; i++) {
+    const t = angle + Math.PI / 2 + (i / half) * Math.PI
+    points.push({ x: a.x + Math.cos(t) * radiusA, y: a.y + Math.sin(t) * radiusA })
+  }
+  return points
 }
 
 function distanceToSegment(point: Vec2, a: Vec2, b: Vec2): number {
@@ -118,27 +136,38 @@ export function pointInPolygon(point: Vec2, polygon: readonly Vec2[]): boolean {
   return inside
 }
 
-export type MergePolygons = (a: Polygon, b: Polygon) => Polygon[]
+export interface UnionPiece<T> {
+  value: T
+  bounds: Bounds
+}
 
 /**
- * Union of polygons, outer boundaries only. Overlapping pieces are merged with
- * `merge` (Godot's Geometry2D.merge_polygons in the engine); holes of the
- * result are filled, which keeps the passthrough region a little larger and
- * never smaller than the shapes.
+ * Union of pieces, outer boundaries only. `merge` returns the outer
+ * boundaries of the union of two pieces (holes dropped by the caller): one
+ * boundary means they overlapped and became one piece. Bounds come from the
+ * inputs, so merged native polygons never need reading back while merging.
  */
-export function unionPolygons(polygons: readonly Polygon[], merge: MergePolygons, isHole: (polygon: Polygon) => boolean): Polygon[] {
-  const result: Array<{ polygon: Polygon; bounds: Bounds }> = []
-  for (const input of polygons) {
-    if (input.length < 3) continue
-    let current = { polygon: input, bounds: boundsOf(input) }
+export function unionPieces<T>(pieces: readonly UnionPiece<T>[], merge: (a: T, b: T) => T[]): UnionPiece<T>[] {
+  // Divide and conquer: neighbours (often adjacent bones) merge while small;
+  // large outlines meet only O(log n) times.
+  if (pieces.length <= 1) return pieces.slice()
+  const middle = Math.floor(pieces.length / 2)
+  const result = unionPieces(pieces.slice(0, middle), merge)
+  for (const input of unionPieces(pieces.slice(middle), merge)) {
+    let current = input
     let merged = true
     while (merged) {
       merged = false
       for (let i = 0; i < result.length; i++) {
         if (!boundsOverlap(current.bounds, result[i].bounds)) continue
-        const outers = merge(current.polygon, result[i].polygon).filter((polygon) => polygon.length >= 3 && !isHole(polygon))
+        const outers = merge(current.value, result[i].value)
         if (outers.length === 1) {
-          current = { polygon: outers[0], bounds: boundsOf(outers[0]) }
+          const a = current.bounds
+          const b = result[i].bounds
+          current = {
+            value: outers[0],
+            bounds: { minX: Math.min(a.minX, b.minX), minY: Math.min(a.minY, b.minY), maxX: Math.max(a.maxX, b.maxX), maxY: Math.max(a.maxY, b.maxY) },
+          }
           result.splice(i, 1)
           merged = true
           break
@@ -147,7 +176,20 @@ export function unionPolygons(polygons: readonly Polygon[], merge: MergePolygons
     }
     result.push(current)
   }
-  return result.map((entry) => entry.polygon)
+  return result
+}
+
+export type MergePolygons = (a: Polygon, b: Polygon) => Polygon[]
+
+/**
+ * Union of plain polygons, outer boundaries only (holes of the result are
+ * filled, which keeps the passthrough region a little larger, never smaller).
+ */
+export function unionPolygons(polygons: readonly Polygon[], merge: MergePolygons, isHole: (polygon: Polygon) => boolean): Polygon[] {
+  const pieces = polygons.filter((polygon) => polygon.length >= 3).map((polygon) => ({ value: polygon, bounds: boundsOf(polygon) }))
+  return unionPieces(pieces, (a, b) => merge(a, b).filter((polygon) => polygon.length >= 3 && !isHole(polygon))).map(
+    (piece) => piece.value,
+  )
 }
 
 /**
@@ -178,6 +220,20 @@ export function bridgePolygons(polygons: readonly Polygon[]): Polygon {
     ]
   }
   return outline
+}
+
+/** Numeric hash of polygons quantized to `quantum` pixels (cheap change test before the union). */
+export function polygonsHash(polygons: readonly (readonly Vec2[])[], quantum = 1): number {
+  const q = Math.max(quantum, 1e-6)
+  let hash = 2166136261
+  for (const polygon of polygons) {
+    hash = Math.imul(hash ^ polygon.length, 16777619)
+    for (const point of polygon) {
+      hash = Math.imul(hash ^ Math.round(point.x / q), 16777619)
+      hash = Math.imul(hash ^ Math.round(point.y / q), 16777619)
+    }
+  }
+  return hash >>> 0
 }
 
 /** Compact signature for change detection, quantized to `quantum` pixels. */

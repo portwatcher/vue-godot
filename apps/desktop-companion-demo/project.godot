@@ -30,5 +30,5 @@ textures/vram_compression/import_etc2_astc=true
 
 [vue_godot_desktop]
 
-macos/launch_in_background=false
+macos/launch_in_background=true
 macos/activation_policy="regular"

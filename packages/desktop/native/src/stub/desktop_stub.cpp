@@ -26,6 +26,7 @@ bool get_window_all_spaces(int64_t) { return false; }
 bool order_out_window(int64_t) { return false; }
 bool order_front_window(int64_t, bool) { return false; }
 bool is_window_on_screen(int64_t) { return false; }
+bool set_window_nonactivating(int64_t, bool) { return false; }
 
 bool set_activation_policy(const String &) { return false; }
 String get_activation_policy() { return "unsupported"; }

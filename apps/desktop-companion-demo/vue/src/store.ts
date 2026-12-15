@@ -16,7 +16,7 @@ import {
 } from '@vue-godot/desktop'
 import type { DesktopWindow, GlobalHotkey, HitRegion, LaunchAtLoginStatus } from '@vue-godot/desktop'
 import { Engine, SceneTree } from 'godot'
-import type { Skeleton3D } from 'godot'
+import type { LineEdit, Skeleton3D } from 'godot'
 import type { Character } from './character'
 
 export const KEYCHAIN_SERVICE = 'org.vuegodot.desktop-companion-demo.test'
@@ -50,6 +50,7 @@ export const handles: {
   hitRegion: () => HitRegion | null
   character: Character | null
   chain: Skeleton3D | null
+  chatField: LineEdit | null
   hotkey: GlobalHotkey | null
   /** In automation, the browser step is done by the harness. */
   openBrowser: (url: string) => void
@@ -59,6 +60,7 @@ export const handles: {
   hitRegion: () => null,
   character: null,
   chain: null,
+  chatField: null,
   hotkey: null,
   openBrowser: (url: string) => {
     openExternalUrl(url)

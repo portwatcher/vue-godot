@@ -16,7 +16,10 @@ import {
 } from '@vue-godot/desktop'
 import { base64UrlEncode } from '@vue-godot/browser'
 import { packedStringArrayToStrings } from '@vue-godot/device'
-import { Engine, FileAccess, OS, RenderingServer, SceneTree } from 'godot'
+import { Callable, DisplayServer, Engine, FileAccess, Geometry2D, OS, RenderingServer, SceneTree, Time, Vector2, Vector3 } from 'godot'
+import { convexHull, createHitRegion, createPerspectiveProjector } from '@vue-godot/desktop'
+import type { HitShape } from '@vue-godot/desktop'
+import { createBoneChain } from './character'
 import { actions, demo, handles, log } from './store'
 
 function argument(name: string): string | null {
@@ -219,7 +222,87 @@ async function runCommand(cmd: string, args: unknown[]): Promise<void> {
   }
 }
 
+function runBench(): void {
+  const pet = handles.pet
+  const character = handles.character
+  if (!pet || !character) {
+    console.log('VGD_BENCH no pet')
+    quit(1)
+    return
+  }
+  const chain = createBoneChain(50)
+  character.root.add_child(chain)
+  const time = (label: string, count: number, fn: () => void) => {
+    const start = Number(Time.get_ticks_usec())
+    for (let i = 0; i < count; i++) fn()
+    const per = (Number(Time.get_ticks_usec()) - start) / count
+    console.log(`VGD_BENCH ${label}: ${per.toFixed(1)} us`)
+  }
+  const camera = character.camera
+  const v = new Vector3(0.1, 1, 0)
+  time('unproject x100', 20, () => { for (let i = 0; i < 100; i++) camera.unproject_position(v) })
+  time('bone pose x50', 20, () => { for (let i = 0; i < 50; i++) chain.get_bone_global_pose(i) })
+  const circle = (cx: number) => Array.from({ length: 20 }, (_, i) => new Vector2(cx + Math.cos(i / 3.18) * 10, 100 + Math.sin(i / 3.18) * 10))
+  const a = circle(100)
+  const b = circle(110)
+  time('merge 20+20 x50', 10, () => { for (let i = 0; i < 50; i++) Geometry2D.merge_polygons(a, b) })
+  time('offset 20 x50', 10, () => { for (let i = 0; i < 50; i++) Geometry2D.offset_polygon(a, 4, 1) })
+  const merged = Geometry2D.merge_polygons(a, b)
+  time('readback merged', 50, () => { const p = merged[0]; for (let i = 0; i < p.size(); i++) p[i].x })
+  const pts = a.map((q) => ({ x: q.x, y: q.y }))
+  time('hull js 40 pts x50', 10, () => { for (let i = 0; i < 50; i++) convexHull([...pts, ...pts]) })
+  {
+    // The JS projector against Camera3D.unproject_position on the 50-bone chain.
+    const region = createHitRegion(pet, { hz: 1 })
+    region.setShapes([{ kind: 'skeleton', camera, skeleton: chain, radius: 0.04 }])
+    region.update()
+    let maxError = 0
+    const global = chain.global_transform
+    for (let bone = 0; bone < 50; bone++) {
+      const local = chain.get_bone_global_pose(bone).origin
+      const b = global.basis
+      const world = new Vector3(
+        b.x.x * local.x + b.y.x * local.y + b.z.x * local.z + global.origin.x,
+        b.x.y * local.x + b.y.y * local.y + b.z.y * local.z + global.origin.y,
+        b.x.z * local.x + b.y.z * local.y + b.z.z * local.z + global.origin.z,
+      )
+      const engine = camera.unproject_position(world)
+      const t = camera.get_camera_transform()
+      const projector = createPerspectiveProjector({
+        transform: { xx: t.basis.x.x, xy: t.basis.x.y, xz: t.basis.x.z, yx: t.basis.y.x, yy: t.basis.y.y, yz: t.basis.y.z, zx: t.basis.z.x, zy: t.basis.z.y, zz: t.basis.z.z, ox: t.origin.x, oy: t.origin.y, oz: t.origin.z },
+        fovDegrees: camera.fov,
+        keepWidth: Number(camera.keep_aspect) === 0,
+        near: camera.near,
+        width: camera.get_viewport().get_visible_rect().size.x,
+        height: camera.get_viewport().get_visible_rect().size.y,
+      })
+      const js = projector.project({ x: world.x, y: world.y, z: world.z })
+      if (js) maxError = Math.max(maxError, Math.hypot(js.x - engine.x, js.y - engine.y))
+    }
+    console.log(`VGD_BENCH projector max error vs unproject_position: ${maxError.toFixed(4)} px`)
+    region.dispose()
+  }
+  for (const [label, shapes] of [
+    ['region skeleton14', [{ kind: 'skeleton', camera, skeleton: character.skeleton, radius: 0.08 }]],
+    ['region chain50', [{ kind: 'skeleton', camera, skeleton: chain, radius: 0.04 }]],
+    ['region chain50 pad2', [{ kind: 'skeleton', camera, skeleton: chain, radius: 0.04, paddingPt: 2 }]],
+    ['region aabb', [{ kind: 'aabb', camera, aabb: () => character.worldBounds() }]],
+  ] as Array<[string, HitShape[]]>) {
+    const region = createHitRegion(pet, { hz: 1 })
+    region.setShapes(shapes)
+    time(label, 10, () => { region.invalidate(); region.update() })
+    console.log(`VGD_BENCH ${label} vertices=${region.stats.vertices} pieces=${region.stats.pieces} stages=${JSON.stringify(region.stats.stagesUs)}`)
+    region.dispose()
+  }
+  quit(0)
+}
+
 export function startAutomation(): () => void {
+  if (argument('bench') !== null) {
+    const tree: unknown = Engine.get_main_loop()
+    if (tree instanceof SceneTree) tree.create_timer(1.0).timeout.connect(new Callable(Callable.create(runBench)))
+    return () => undefined
+  }
   if (argument('smoke') !== null) {
     void runSmoke().catch((error) => {
       console.error(`VGD_DEMO_SMOKE ${JSON.stringify({ ok: false, failures: ['exception'], error: String(error) })}`)
@@ -246,6 +329,14 @@ export function startAutomation(): () => void {
         hotkeysRegistered: registeredGlobalHotkeyCount(),
         keyboardActive: demo.keyboardActive,
         lastSubmitted: demo.lastSubmitted,
+        chat: handles.chatField
+          ? {
+              text: handles.chatField.text,
+              editing: handles.chatField.is_editing(),
+              focused: handles.chatField.has_focus(),
+              ime: String(DisplayServer.ime_get_text()),
+            }
+          : null,
         bubble: demo.bubble,
         signIn: demo.signIn,
         keychain: demo.keychain,

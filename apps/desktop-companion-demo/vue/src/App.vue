@@ -89,8 +89,8 @@
 
 <script setup lang="ts">
 import { computed, markRaw, onBeforeUnmount, onMounted, shallowRef } from 'vue'
-import { getDesktopFeatureStatuses } from '@vue-godot/desktop'
-import type { DesktopWindow, HitRegion, HitShape } from '@vue-godot/desktop'
+import { createPowerPolicy, getDesktopFeatureStatuses } from '@vue-godot/desktop'
+import type { DesktopWindow, HitRegion, HitShape, PowerPolicy } from '@vue-godot/desktop'
 import { Callable, Color, Engine, LineEdit, Node3D, SceneTree, Time } from 'godot'
 import { createBoneChain, createCharacter } from './character'
 import type { Character } from './character'
@@ -143,13 +143,22 @@ const characterShapes = computed<HitShape[]>(() => {
   }
 })
 
+// 30 fps while a window is visible, 2 fps and no rendering while both are hidden.
+let power: PowerPolicy | null = null
+function setupPower() {
+  if (power || !handles.pet || !handles.main) return
+  power = createPowerPolicy({ activeFps: 30, idleFps: 2, windows: [handles.pet, handles.main] })
+}
+
 function onMainReady(win: DesktopWindow) {
   handles.main = win
+  setupPower()
 }
 
 function onPetReady(win: DesktopWindow) {
   handles.pet = win
   win.node.own_world_3d = true
+  setupPower()
 }
 
 function onCharacterClick() {
@@ -167,6 +176,7 @@ let stopAnimation: (() => void) | null = null
 
 onMounted(() => {
   actions.refreshStatus()
+  handles.chatField = chatField.value
   if (!stage.value) return
   const built = createCharacter()
   stage.value.add_child(built.root)
@@ -184,5 +194,8 @@ onMounted(() => {
   }
 })
 
-onBeforeUnmount(() => stopAnimation?.())
+onBeforeUnmount(() => {
+  stopAnimation?.()
+  power?.dispose()
+})
 </script>

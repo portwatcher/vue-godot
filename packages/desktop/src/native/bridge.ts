@@ -17,6 +17,7 @@ export type NativeDesktopFeature =
   | 'activate-app'
   | 'launch-in-background'
   | 'keyboard-input'
+  | 'nonactivating-window'
   | 'global-hotkey'
   | 'secure-storage'
   | 'microphone-permission'
@@ -137,6 +138,9 @@ export const nativeDesktop = {
   },
   isWindowOnScreen(handle: number): boolean {
     return invoke('is_window_on_screen', handle) === true
+  },
+  setWindowNonactivating(handle: number, enabled: boolean): boolean {
+    return invoke('set_window_nonactivating', handle, enabled) === true
   },
 
   setActivationPolicy(policy: NativeActivationPolicy): boolean {

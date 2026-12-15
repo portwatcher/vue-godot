@@ -16,6 +16,7 @@ struct LaunchSettings {
 	// Plain types only: this struct has static storage, and a godot::String
 	// must not be built before the GDExtension interface exists.
 	bool accessory_policy = false; // vue_godot_desktop/macos/activation_policy == "accessory"
+	bool nonactivating_windows = true; // vue_godot_desktop/macos/nonactivating_windows
 };
 
 // Called at MODULE_INITIALIZATION_LEVEL_CORE, before the main window exists.
@@ -33,6 +34,8 @@ bool get_window_all_spaces(int64_t handle);
 bool order_out_window(int64_t handle);
 bool order_front_window(int64_t handle, bool make_key);
 bool is_window_on_screen(int64_t handle);
+// Clicks on a non-activating window do not activate the app.
+bool set_window_nonactivating(int64_t handle, bool enabled);
 
 // "regular" | "accessory" | "prohibited" | "unsupported"
 bool set_activation_policy(const godot::String &policy);

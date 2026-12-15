@@ -8,6 +8,7 @@
 #import <Security/Security.h>
 #import <ServiceManagement/ServiceManagement.h>
 
+#include <objc/message.h>
 #include <unistd.h>
 
 #include <map>
@@ -187,6 +188,24 @@ void remove_window_observers(NSNumber *key) {
 	[g_window_observers removeObjectForKey:key];
 }
 
+// A window joins the active Space (including a full-screen app's Space) when
+// it is ordered in after its behaviour or the app's policy changed.
+void bring_to_active_space(NSWindow *window) {
+	if (window != nil && window.isVisible) {
+		NSWindowCollectionBehavior behavior = window.collectionBehavior;
+		[window orderOut:nil];
+		window.collectionBehavior = NSWindowCollectionBehaviorDefault;
+		window.collectionBehavior = behavior;
+		[window orderFrontRegardless];
+	}
+}
+
+void bring_all_spaces_windows_to_active_space() {
+	for (NSWindow *window in g_all_spaces_original.keyEnumerator) {
+		bring_to_active_space(window);
+	}
+}
+
 void reapply_all_spaces(NSWindow *window) {
 	if (window != nil && [g_all_spaces_original objectForKey:window] != nil &&
 			window.collectionBehavior != kAllSpacesBehavior) {
@@ -320,6 +339,10 @@ PackedStringArray supported_features() {
 		features.push_back("global-hotkey");
 	}
 	features.push_back("secure-storage");
+	if (NSApp != nil && g_settings.nonactivating_windows &&
+			[NSWindow instancesRespondToSelector:sel_registerName("_setPreventsActivation:")]) {
+		features.push_back("nonactivating-window");
+	}
 	features.push_back("microphone-permission");
 	if (@available(macOS 13.0, *)) {
 		features.push_back("launch-at-login");
@@ -338,6 +361,7 @@ bool set_window_all_spaces(int64_t handle, bool enabled) {
 			[g_all_spaces_original setObject:@(window.collectionBehavior) forKey:window];
 		}
 		window.collectionBehavior = kAllSpacesBehavior;
+		bring_to_active_space(window);
 		if (g_window_observers[key] == nil) {
 			NSMutableArray *tokens = [NSMutableArray array];
 			__weak NSWindow *weak_window = window;
@@ -396,6 +420,22 @@ bool is_window_on_screen(int64_t handle) {
 	return window != nil && window.isVisible && (window.occlusionState & NSWindowOcclusionStateVisible) != 0;
 }
 
+bool set_window_nonactivating(int64_t handle, bool enabled) {
+	NSWindow *window = window_from_handle(handle);
+	if (window == nil || !g_settings.nonactivating_windows) {
+		return false;
+	}
+	// What NSPanel's non-activating style does internally: a click on the
+	// window no longer activates the app. Undocumented AppKit; guarded, and
+	// off with vue_godot_desktop/macos/nonactivating_windows=false.
+	SEL selector = sel_registerName("_setPreventsActivation:");
+	if (![window respondsToSelector:selector]) {
+		return false;
+	}
+	((void (*)(id, SEL, BOOL))objc_msgSend)(window, selector, enabled ? YES : NO);
+	return true;
+}
+
 bool set_activation_policy(const String &policy) {
 	if (!app_ready()) {
 		return false;
@@ -413,10 +453,17 @@ bool set_activation_policy(const String &policy) {
 	if (policy != "prohibited") {
 		g_settings.accessory_policy = policy == "accessory";
 	}
-	if (g_launch_phase && policy != "prohibited") {
+	if (g_launch_phase && !g_launch_finished && policy != "prohibited") {
 		return true; // applied by finish_launch()
 	}
-	return [NSApp setActivationPolicy:value];
+	BOOL changed = [NSApp setActivationPolicy:value];
+	if (changed) {
+		// After the switch the windows are still on the Space they were on.
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(150 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+			bring_all_spaces_windows_to_active_space();
+		});
+	}
+	return changed;
 }
 
 String get_activation_policy() {
@@ -530,6 +577,7 @@ Dictionary finish_launch() {
 	g_launch_finished = true;
 	if (g_launch_phase) {
 		[NSApp setActivationPolicy:configured_policy()];
+		bring_all_spaces_windows_to_active_space();
 		if (NSApp.isActive) {
 			g_launch_yielded = give_activation_to(g_launch_previous_app) || g_launch_yielded;
 		}

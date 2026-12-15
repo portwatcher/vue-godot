@@ -88,6 +88,7 @@ export class PackedVector2Array {
   constructor(items = []) { this.items = [...items] }
   size() { return this.items.length }
   get(index) { return this.items[index] }
+  [Symbol.iterator]() { return this.items[Symbol.iterator]() }
 }
 export class RID { constructor(id = 0) { this.id = id } }
 
@@ -164,7 +165,9 @@ export class Tree extends Control {}
 export class TabBar extends Control {}
 export class TextEdit extends Control {}
 export class LineEdit extends Control {
-  constructor() { super(); this.text_submitted = new FakeSignal() }
+  constructor() { super(); this.text_submitted = new FakeSignal(); this.editing = false; this.editCalls = 0 }
+  is_editing() { return this.editing }
+  edit() { this.editing = true; this.editCalls++ }
 }
 export class SubViewportContainer extends Control {}
 export class Camera3D extends Node {}
@@ -304,7 +307,7 @@ function boundsOf(points) {
   const xs = points.map((p) => p.x), ys = points.map((p) => p.y)
   return { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) }
 }
-function rect(b) { return [new Vector2(b.minX, b.minY), new Vector2(b.maxX, b.minY), new Vector2(b.maxX, b.maxY), new Vector2(b.minX, b.maxY)] }
+function rect(b) { return new PackedVector2Array([new Vector2(b.minX, b.minY), new Vector2(b.maxX, b.minY), new Vector2(b.maxX, b.maxY), new Vector2(b.minX, b.maxY)]) }
 // Rectangle geometry is enough to test the orchestration; Godot's Clipper is
 // exercised by the stock-Godot smoke.
 export const Geometry2D = {
@@ -313,7 +316,7 @@ export const Geometry2D = {
     const pa = [...a], pb = [...b]
     const ba = boundsOf(pa), bb = boundsOf(pb)
     const overlap = ba.minX <= bb.maxX && bb.minX <= ba.maxX && ba.minY <= bb.maxY && bb.minY <= ba.maxY
-    if (!overlap) return [pa, pb]
+    if (!overlap) return [new PackedVector2Array(pa), new PackedVector2Array(pb)]
     return [rect({ minX: Math.min(ba.minX, bb.minX), minY: Math.min(ba.minY, bb.minY), maxX: Math.max(ba.maxX, bb.maxX), maxY: Math.max(ba.maxY, bb.maxY) })]
   },
   is_polygon_clockwise() { return false },

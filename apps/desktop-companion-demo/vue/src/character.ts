@@ -105,7 +105,7 @@ export function createCharacter(): Character {
   }
   const camera = new Camera3D()
   camera.fov = 30
-  camera.transform = new Transform3D(new Basis(), new Vector3(0, 1.0, 4.2))
+  camera.transform = new Transform3D(new Basis(), new Vector3(0, 0.95, 5.0))
   camera.current = true
   root.add_child(camera)
   const light = new DirectionalLight3D()

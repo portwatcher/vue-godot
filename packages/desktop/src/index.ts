@@ -49,8 +49,8 @@ export type { PowerPolicy, PowerPolicyOptions } from './power.js'
 
 export { createHitRegion } from './hit-region/region.js'
 export type { HitRegion, HitRegionOptions, HitRegionStats } from './hit-region/region.js'
-export { viewportPointToWindow } from './hit-region/shapes.js'
-export type { HitShape, HitShapeKind } from './hit-region/shapes.js'
+export { createPerspectiveProjector, viewportPointToWindow } from './hit-region/shapes.js'
+export type { HitShape, HitShapeKind, PerspectiveCamera } from './hit-region/shapes.js'
 export {
   bridgePolygons,
   capsulePolygon,

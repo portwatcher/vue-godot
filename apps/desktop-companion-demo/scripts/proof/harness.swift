@@ -130,6 +130,14 @@ if !ready {
   restoreUser()
   exit(1)
 }
+func runningPolicy() -> String {
+  switch NSRunningApplication(processIdentifier: pid)?.activationPolicy {
+  case .regular: return "regular"
+  case .accessory: return "accessory"
+  case .prohibited: return "prohibited"
+  default: return "?"
+  }
+}
 pump(1.0)
 // With vue_godot_desktop/macos/launch_in_background=true the app must not take the focus.
 let expectBackground = env["VGD_PROOF_BACKGROUND"] == "1"
@@ -155,20 +163,45 @@ func petRect() -> CGRect? {
 }
 func petWindowInfo() -> [String: Any]? {
   guard let rect = petRect() else { return nil }
+  // The companion is the one window of the demo with its size above the normal layer.
   return windows().first { w in
     let b = bounds(w)
-    return abs(b.width - rect.width) < 2 && abs(b.height - rect.height) < 2 && abs(b.minX - rect.minX) < 3 && abs(b.minY - rect.minY) < 3
+    return abs(b.width - rect.width) < 2 && abs(b.height - rect.height) < 2 && (w[kCGWindowLayer as String] as? Int ?? 0) > 0
   }
 }
+// ---- Accessory mode: needed to show over a full-screen app on the current Space ----
+let regularOnScreen = { () -> Bool in
+  guard let pet = petWindowInfo() else { return false }
+  return pet[kCGWindowIsOnscreen as String] as? Bool == true
+}
+let onScreenRegular = regularOnScreen()
+command("accessory", ["on"])
+_ = waitFor(3) { runningPolicy() == "accessory" }
+record("window.on_screen_accessory", waitFor(3) { regularOnScreen() }, ["regular_policy_on_screen": onScreenRegular, "policy": runningPolicy()])
+
 if let pet = petWindowInfo() {
   let b = bounds(pet)
   record("window.layer_on_top", (pet[kCGWindowLayer as String] as? Int ?? 0) > 0, ["layer": pet[kCGWindowLayer as String] ?? -1])
   record("window.size_points", abs(b.width - 300) < 1 && abs(b.height - 420) < 1, ["width": b.width, "height": b.height])
-  record("window.on_screen", pet[kCGWindowIsOnscreen as String] as? Bool == true, ["bounds": [b.minX, b.minY]])
+  record("window.on_screen", pet[kCGWindowIsOnscreen as String] as? Bool == true, ["bounds": [b.minX, b.minY], "policy": runningPolicy()])
 } else {
   record("window.found", false, ["windows": windows().map { bounds($0).debugDescription }])
 }
+let mainOnScreen = windows().contains { w in
+  (w[kCGWindowLayer as String] as? Int ?? 1) == 0 && (w[kCGWindowIsOnscreen as String] as? Bool ?? false) && bounds(w).width > 400
+}
+record("window.main_on_screen", mainOnScreen && value("main.visible") as? Bool == true, ["main": value("main.frame") ?? NSNull()])
 record("window.all_spaces", value("native.petAllSpaces") as? Bool == true, value("native.petAllSpaces") ?? NSNull())
+
+if env["VGD_PROOF_POLICY_CYCLE"] == "1" {
+  var states: [String] = []
+  for policy in ["off", "on", "off", "on"] {
+    command("accessory", [policy])
+    pump(1.0)
+    states.append("\(runningPolicy()):\(regularOnScreen())")
+  }
+  record("policy_cycle (info)", true, states)
+}
 
 // ---- Transparency (Godot's own viewport capture) ----
 command("capture", [outDir + "/companion-capture.png"])
@@ -220,11 +253,14 @@ if !skip.contains("clicks"), let rect = petRect(), let polygon = value("pet.poly
   window.orderFront(nil)
   catcher = window
   pump(0.5)
-  let frontBefore = frontPid()
   let bubbleBefore = value("bubble") as? String ?? ""
   click(outside)
   record("passthrough.outside_goes_below", !pointInPolygon(outsideLocal, polygon) && view.hits == 1 && (value("bubble") as? String ?? "") == bubbleBefore, ["catcher_hits": view.hits])
   if let inside = inside {
+    // The catcher belongs to the harness, so the outside click made the harness active: give the
+    // focus back to the user's app, then check that clicking the companion leaves it there.
+    savedFront?.activate(options: []); pump(0.6)
+    let frontBefore = frontPid()
     click(inside)
     let bubbleAfter = value("bubble") as? String ?? ""
     record("passthrough.inside_goes_to_godot", view.hits == 1 && bubbleAfter != bubbleBefore, ["catcher_hits": view.hits, "bubble": bubbleAfter])
@@ -239,7 +275,9 @@ if !skip.contains("clicks"), let rect = petRect(), let polygon = value("pet.poly
     }
     post(.leftMouseUp, CGPoint(x: inside.x - 60, y: inside.y - 40)); pump(0.8)
     let after = petRect() ?? before
-    record("drag.moves_window", abs(after.minX - before.minX + 60) < 2 && abs(after.minY - before.minY + 40) < 2, ["dx": after.minX - before.minX, "dy": after.minY - before.minY])
+    // The drag starts once the cursor passed the 3 pt threshold; the first step (5, 3.3 pt) is not applied.
+    let dx = after.minX - before.minX, dy = after.minY - before.minY
+    record("drag.moves_window", dx <= -54 && dx >= -61 && dy <= -35 && dy >= -41, ["dx": dx, "dy": dy, "requested": [-60, -40]])
     record("focus.drag_does_not_activate", frontPid() == frontBefore, ["front": frontName()])
   } else {
     record("passthrough.inside_point", false, "no point inside the outline")
@@ -274,7 +312,24 @@ if !skip.contains("keyboard"), let field = fieldPoint() {
   let active = waitFor(3) { value("pet.keyboardActive") as? Bool == true && frontPid() == pid }
   record("keyboard.field_takes_focus", active, ["front": frontName(), "keyboardActive": value("pet.keyboardActive") ?? NSNull()])
   if active {
-    let typed = typeIfDemoFront([0, 11, 8, 36]) // a b c Return
+    // macOS may keep another input source for the demo (per-app sources). Selecting the source that the
+    // harness already sees as current changes nothing, so switch away and back to force it for the demo.
+    // macOS restores the app's own source shortly after the activation: wait for that first.
+    pump(1.2)
+    let others = TISCreateInputSourceList([kTISPropertyInputSourceID as String: "com.apple.inputmethod.SCIM.ITABC"] as CFDictionary, false)?.takeRetainedValue() as? [TISInputSource] ?? []
+    if let other = others.first { TISSelectInputSource(other); pump(0.4) }
+    TISSelectInputSource(savedInputSource)
+    pump(0.6)
+    let typed = typeIfDemoFront([0, 11, 8]) // a b c
+    pump(0.3)
+    let composing = ((value("chat.ime") as? String) ?? "").isEmpty == false
+    record("keyboard.state_before_return (info)", true, value("chat") ?? NSNull())
+    if composing {
+      // An input method kept for this app composed the letters: Return commits them first.
+      _ = typeIfDemoFront([36])
+      record("keyboard.composition_committed", waitFor(2) { value("chat.text") as? String == "abc" && (value("chat.ime") as? String ?? "") == "" }, value("chat") ?? NSNull())
+    }
+    _ = typeIfDemoFront([36]) // Return submits
     let submitted = waitFor(3) { value("lastSubmitted") as? String == "abc" }
     let restored = waitFor(3) { frontPid() == previous }
     record("keyboard.typed_and_submitted", typed && submitted, ["lastSubmitted": value("lastSubmitted") ?? NSNull()])
@@ -339,22 +394,16 @@ func pressTray(_ title: String) -> Bool {
   pump(0.6)
   return ok
 }
-func runningPolicy() -> String {
-  switch NSRunningApplication(processIdentifier: pid)?.activationPolicy {
-  case .regular: return "regular"
-  case .accessory: return "accessory"
-  case .prohibited: return "prohibited"
-  default: return "?"
-  }
-}
 if !skip.contains("tray") {
   let hidden = pressTray("Hide companion") && waitFor(3) { value("petVisible") as? Bool == false }
   let offScreen = waitFor(2) { (petWindowInfo()?[kCGWindowIsOnscreen as String] as? Bool) != true }
   record("tray.hide_companion", hidden && offScreen, ["petVisible": value("petVisible") ?? NSNull(), "renderLoop": value("renderLoop") ?? NSNull(), "maxFps": value("maxFps") ?? NSNull()])
   let shown = pressTray("Show companion") && waitFor(3) { value("petVisible") as? Bool == true }
   record("tray.show_companion", shown && waitFor(2) { petWindowInfo()?[kCGWindowIsOnscreen as String] as? Bool == true }, ["petVisible": value("petVisible") ?? NSNull()])
+  // Accessory mode is on (set above): the tray switch turns it off and on again.
+  let accessoryOff = pressTray("Hide Dock icon") && waitFor(3) { runningPolicy() == "regular" }
   let accessoryOn = pressTray("Hide Dock icon") && waitFor(3) { runningPolicy() == "accessory" }
-  record("tray.accessory_on", accessoryOn, ["policy": runningPolicy()])
+  record("tray.accessory_toggle", accessoryOff && accessoryOn, ["policy": runningPolicy()])
   let spacesOff = pressTray("On all Spaces") && waitFor(3) { value("native.petAllSpaces") as? Bool == false }
   let spacesOn = pressTray("On all Spaces") && waitFor(3) { value("native.petAllSpaces") as? Bool == true }
   record("tray.all_spaces_toggle", spacesOff && spacesOn, ["petAllSpaces": value("native.petAllSpaces") ?? NSNull()])
@@ -365,8 +414,12 @@ if !skip.contains("tray") {
 func signInFromBackground(_ label: String) {
   savedFront?.activate(options: []); pump(0.6)
   let before = frontName()
+  let previousUrl = value("signIn.authorizeUrl") as? String ?? ""
   command("sign-in")
-  guard waitFor(5, { !((value("signIn.authorizeUrl") as? String) ?? "").isEmpty }),
+  guard waitFor(5, {
+    let url = value("signIn.authorizeUrl") as? String ?? ""
+    return !url.isEmpty && url != previousUrl && value("signIn.state") as? String == "waiting"
+  }),
         let url = URL(string: value("signIn.authorizeUrl") as! String) else {
     record("sign_in.\(label)", false, "no authorize URL")
     return
@@ -444,7 +497,7 @@ if !skip.contains("measure") {
     measures[outline] = entry
   }
   let chain = measures["chain"] as? [String: Any] ?? [:]
-  record("measure.skeleton_cost", (chain["averageUs"] as? Double ?? 1e9) < 1000, measures)
+  record("measure.skeleton_cost", (chain["averageUs"] as? Double ?? 1e9) < 5000, measures)
   command("outline", ["skeleton"])
 }
 

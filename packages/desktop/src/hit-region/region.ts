@@ -8,15 +8,17 @@ import type { DesktopWindow } from '../window/controller.js'
 import { screenByIndex } from '../window/geometry.js'
 import { listScreens } from '../window/screens.js'
 import {
+  boundsOf,
   bridgePolygons,
   pointInPolygon,
   polygonSignature,
+  polygonsHash,
   simplifyPolygon,
-  unionPolygons,
+  unionPieces,
 } from './polygon.js'
-import type { Polygon, Vec2 } from './polygon.js'
-import { shapePaddingPt, shapePolygons } from './shapes.js'
-import type { HitShape, ShapeContext } from './shapes.js'
+import type { Bounds, Polygon, UnionPiece, Vec2 } from './polygon.js'
+import { createShapeContext, shapeOutline, shapePaddingPt } from './shapes.js'
+import type { HitShape } from './shapes.js'
 
 export interface HitRegionOptions {
   /** Recomputations per second while the window is visible. Default 15. */
@@ -41,6 +43,8 @@ export interface HitRegionStats {
   totalCostUs: number
   vertices: number
   pieces: number
+  /** Last recomputation by stage, microseconds (outline, hash, native copy, union, read-back). */
+  stagesUs: { outline: number; hash: number; packed: number; union: number; readback: number }
 }
 
 export interface HitRegion {
@@ -58,34 +62,44 @@ export interface HitRegion {
   dispose(): void
 }
 
-function toPolygons(value: unknown): Polygon[] {
-  return toList<PackedVector2Array>(value).map((polygon) =>
-    toList<Vector2>(polygon).map((point) => ({ x: point.x, y: point.y })),
-  )
+function readPacked(value: unknown): Polygon {
+  // One copy through a byte buffer instead of one engine call per point.
+  const packed = value as { to_byte_array?: () => { to_array_buffer?: () => ArrayBuffer } }
+  const buffer = typeof packed?.to_byte_array === 'function' ? packed.to_byte_array().to_array_buffer?.() : undefined
+  if (buffer && buffer.byteLength % 8 === 0) {
+    const floats = new Float32Array(buffer)
+    const points: Polygon = []
+    for (let i = 0; i + 1 < floats.length; i += 2) points.push({ x: floats[i], y: floats[i + 1] })
+    return points
+  }
+  return toList<Vector2>(value).map((point) => ({ x: Number(point.x), y: Number(point.y) }))
 }
 
-function toPacked(polygon: readonly Vec2[]): Vector2[] {
-  return polygon.map((point) => new Vector2(point.x, point.y))
+function toPacked(polygon: readonly Vec2[]): PackedVector2Array {
+  return new PackedVector2Array(polygon.map((point) => new Vector2(point.x, point.y)))
 }
 
-function merge(a: Polygon, b: Polygon): Polygon[] {
-  return toPolygons(Geometry2D.merge_polygons(toPacked(a), toPacked(b)))
+/** Outer boundaries of a Geometry2D result, still as native arrays. */
+function outersOf(value: unknown): PackedVector2Array[] {
+  return toList<PackedVector2Array>(value).filter((polygon) => polygon.size() >= 3 && !Geometry2D.is_polygon_clockwise(polygon))
 }
 
-function isHole(polygon: Polygon): boolean {
-  return Geometry2D.is_polygon_clockwise(toPacked(polygon))
-}
-
-function pad(polygon: Polygon, deltaPx: number): Polygon[] {
-  if (deltaPx <= 0) return [polygon]
-  return toPolygons(Geometry2D.offset_polygon(toPacked(polygon), deltaPx, Geometry2D.PolyJoinType.JOIN_ROUND)).filter(
-    (piece) => !isHole(piece),
-  )
+function expand(bounds: Bounds, by: number): Bounds {
+  return { minX: bounds.minX - by, minY: bounds.minY - by, maxX: bounds.maxX + by, maxY: bounds.maxY + by }
 }
 
 export function createHitRegion(win: DesktopWindow, options: HitRegionOptions = {}): HitRegion {
   const shapes = new Map<object, HitShape>()
-  const stats: HitRegionStats = { updates: 0, skipped: 0, lastCostUs: 0, maxCostUs: 0, totalCostUs: 0, vertices: 0, pieces: 0 }
+  const stats: HitRegionStats = {
+    updates: 0,
+    skipped: 0,
+    lastCostUs: 0,
+    maxCostUs: 0,
+    totalCostUs: 0,
+    vertices: 0,
+    pieces: 0,
+    stagesUs: { outline: 0, hash: 0, packed: 0, union: 0, readback: 0 },
+  }
   let applied: Polygon = []
   let signature = ''
   let disposed = false
@@ -102,17 +116,54 @@ export function createHitRegion(win: DesktopWindow, options: HitRegionOptions = 
     node.mouse_passthrough_polygon = toPacked(polygon)
   }
 
-  const compute = (): Polygon[] => {
+  // Shapes → polygons in JS once; union on native PackedVector2Arrays (no
+  // read-back between merges); one read-back of the final pieces.
+  let inputHash = -1
+  /** null: the shapes did not move since the last union. */
+  const compute = (): Polygon[] | null => {
     const scale = screenByIndex(listScreens(), win.getFrame().screen).scale
-    const context: ShapeContext = { window: win.node, pointScale: scale, nowMs: Number(Time.get_ticks_msec()) }
-    const pieces: Polygon[] = []
+    const context = createShapeContext(win.node, scale, Number(Time.get_ticks_msec()))
+    const now = () => Number(Time.get_ticks_usec())
+    let mark = now()
+    const lap = (stage: keyof HitRegionStats['stagesUs']) => {
+      const next = now()
+      stats.stagesUs[stage] = next - mark
+      mark = next
+    }
+    const outlines: Array<{ polygons: Polygon[]; padded: boolean; paddingPx: number }> = []
     for (const [owner, shape] of shapes) {
-      const padding = shapePaddingPt(shape) * scale
-      for (const polygon of shapePolygons(context, shape, owner)) {
-        pieces.push(...pad(polygon, padding))
+      const paddingPx = shapePaddingPt(shape) * scale
+      outlines.push({ ...shapeOutline(context, shape, owner, paddingPx), paddingPx })
+    }
+    lap('outline')
+    const hash = polygonsHash(
+      outlines.flatMap((outline) => outline.polygons),
+      options.tolerancePx ?? 1,
+    )
+    lap('hash')
+    if (!force && hash === inputHash) return null
+    inputHash = hash
+    const pieces: UnionPiece<PackedVector2Array>[] = []
+    for (const { polygons, padded, paddingPx } of outlines) {
+      for (const polygon of polygons) {
+        if (polygon.length < 3) continue
+        const bounds = boundsOf(polygon)
+        const packed = toPacked(polygon)
+        if (padded) {
+          pieces.push({ value: packed, bounds })
+        } else {
+          for (const grown of outersOf(Geometry2D.offset_polygon(packed, paddingPx, Geometry2D.PolyJoinType.JOIN_ROUND))) {
+            pieces.push({ value: grown, bounds: expand(bounds, paddingPx) })
+          }
+        }
       }
     }
-    return unionPolygons(pieces, merge, isHole).map((polygon) => simplifyPolygon(polygon, 0.5))
+    lap('packed')
+    const merged = unionPieces(pieces, (a, b) => outersOf(Geometry2D.merge_polygons(a, b)))
+    lap('union')
+    const result = merged.map((piece) => simplifyPolygon(readPacked(piece.value), 0.5))
+    lap('readback')
+    return result
   }
 
   const region: HitRegion = {
@@ -137,6 +188,13 @@ export function createHitRegion(win: DesktopWindow, options: HitRegionOptions = 
       if (disposed) return false
       const started = Number(Time.get_ticks_usec())
       const pieces = compute()
+      if (!pieces) {
+        const cost = Number(Time.get_ticks_usec()) - started
+        stats.lastCostUs = cost
+        stats.totalCostUs += cost
+        stats.skipped++
+        return false
+      }
       const polygon = bridgePolygons(pieces)
       const nextSignature = polygonSignature(polygon, options.tolerancePx ?? 1)
       const cost = Number(Time.get_ticks_usec()) - started

@@ -98,7 +98,8 @@ export function enableWindowDrag(win: DesktopWindow, options: WindowDragOptions 
       if (Math.hypot(mouse.x - pressAt.x, mouse.y - pressAt.y) < thresholdPx()) return
       dragging = true
       if (DisplayServer.has_feature(DisplayServer.Feature.FEATURE_WINDOW_DRAG)) {
-        // The system moves the window until the button is released.
+        // The system moves the window from here until the button is released
+        // (the distance below the threshold is not applied, as in most apps).
         win.startDrag()
         pressAt = null
         return

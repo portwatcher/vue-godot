@@ -59,13 +59,98 @@ function xform2(t: Transform2D, p: Vec2): Vec2 {
   return { x: t.x.x * p.x + t.y.x * p.y + t.origin.x, y: t.x.y * p.x + t.y.y * p.y + t.origin.y }
 }
 
-function xform3(t: Transform3D, v: { x: number; y: number; z: number }): Vector3 {
+export interface Vec3 {
+  x: number
+  y: number
+  z: number
+}
+
+/** Plain numbers of a Transform3D, read once per update. */
+export interface Affine3 {
+  xx: number; xy: number; xz: number
+  yx: number; yy: number; yz: number
+  zx: number; zy: number; zz: number
+  ox: number; oy: number; oz: number
+}
+
+function affineOf(t: Transform3D): Affine3 {
   const b = t.basis
-  return new Vector3(
-    b.x.x * v.x + b.y.x * v.y + b.z.x * v.z + t.origin.x,
-    b.x.y * v.x + b.y.y * v.y + b.z.y * v.z + t.origin.y,
-    b.x.z * v.x + b.y.z * v.y + b.z.z * v.z + t.origin.z,
-  )
+  return {
+    xx: b.x.x, xy: b.x.y, xz: b.x.z,
+    yx: b.y.x, yy: b.y.y, yz: b.y.z,
+    zx: b.z.x, zy: b.z.y, zz: b.z.z,
+    ox: t.origin.x, oy: t.origin.y, oz: t.origin.z,
+  }
+}
+
+function apply3(a: Affine3, v: Vec3): Vec3 {
+  return {
+    x: a.xx * v.x + a.yx * v.y + a.zx * v.z + a.ox,
+    y: a.xy * v.x + a.yy * v.y + a.zy * v.z + a.oy,
+    z: a.xz * v.x + a.yz * v.y + a.zz * v.z + a.oz,
+  }
+}
+
+function xform3(t: Transform3D, v: Vec3): Vector3 {
+  const p = apply3(affineOf(t), v)
+  return new Vector3(p.x, p.y, p.z)
+}
+
+export interface PerspectiveCamera {
+  /** Camera transform (Camera3D.get_camera_transform()). */
+  transform: Affine3
+  fovDegrees: number
+  /** Camera3D.keep_aspect: true for KEEP_WIDTH. */
+  keepWidth: boolean
+  near: number
+  /** Visible size of the camera's viewport (the space unproject_position returns). */
+  width: number
+  height: number
+}
+
+/**
+ * Perspective projection in plain JavaScript, the same as
+ * Camera3D.unproject_position for a perspective camera: one native call per
+ * update instead of several per bone.
+ */
+export function createPerspectiveProjector(camera: PerspectiveCamera) {
+  const t = camera.transform
+  // Orthonormal camera axes (the basis may carry scale).
+  const lx = Math.hypot(t.xx, t.xy, t.xz) || 1
+  const ly = Math.hypot(t.yx, t.yy, t.yz) || 1
+  const lz = Math.hypot(t.zx, t.zy, t.zz) || 1
+  const half = Math.tan((camera.fovDegrees * Math.PI) / 360)
+  const focal = (camera.keepWidth ? camera.width : camera.height) / 2 / half
+  return {
+    /** Viewport position and pixels per world unit at that depth; null behind the near plane. */
+    project(world: Vec3): { x: number; y: number; scale: number } | null {
+      const dx = world.x - t.ox
+      const dy = world.y - t.oy
+      const dz = world.z - t.oz
+      const cx = (dx * t.xx + dy * t.xy + dz * t.xz) / lx
+      const cy = (dx * t.yx + dy * t.yy + dz * t.yz) / ly
+      const depth = -(dx * t.zx + dy * t.zy + dz * t.zz) / lz
+      if (depth <= camera.near) return null
+      const scale = focal / depth
+      return { x: camera.width / 2 + cx * scale, y: camera.height / 2 - cy * scale, scale }
+    },
+  }
+}
+
+const PROJECTION_PERSPECTIVE = 0
+const KEEP_WIDTH = 0
+
+function projectorFor(camera: Camera3D) {
+  if (Number(camera.projection) !== PROJECTION_PERSPECTIVE) return null
+  const size = camera.get_viewport().get_visible_rect().size
+  return createPerspectiveProjector({
+    transform: affineOf(camera.get_camera_transform()),
+    fovDegrees: Number(camera.fov),
+    keepWidth: Number(camera.keep_aspect) === KEEP_WIDTH,
+    near: Number(camera.near),
+    width: Number(size.x),
+    height: Number(size.y),
+  })
 }
 
 function sameObject(a: Viewport, b: Window): boolean {
@@ -105,10 +190,48 @@ export interface ShapeContext {
   pointScale: number
   /** Monotonic time in milliseconds (throttling of alpha read-backs). */
   nowMs: number
+  /** Per-update cache of viewport → window mappings (see `createShapeContext`). */
+  mappers?: Map<number, (point: Vec2) => Vec2>
+}
+
+export function createShapeContext(window: Window, pointScale: number, nowMs: number): ShapeContext {
+  return { window, pointScale, nowMs, mappers: new Map() }
+}
+
+/**
+ * Mapping of a viewport to window pixels as an affine function of plain
+ * numbers, built once per update: it runs for every point of every shape.
+ */
+function mapperFor(context: ShapeContext, viewport: Viewport): (point: Vec2) => Vec2 {
+  const key = Number(viewport.get_instance_id())
+  const cached = context.mappers?.get(key)
+  if (cached) return cached
+  const origin = viewportPointToWindow(viewport, { x: 0, y: 0 }, context.window)
+  const ex = viewportPointToWindow(viewport, { x: 1, y: 0 }, context.window)
+  const ey = viewportPointToWindow(viewport, { x: 0, y: 1 }, context.window)
+  const ax = ex.x - origin.x
+  const ay = ex.y - origin.y
+  const bx = ey.x - origin.x
+  const by = ey.y - origin.y
+  const mapper = (point: Vec2): Vec2 => ({ x: ax * point.x + bx * point.y + origin.x, y: ay * point.x + by * point.y + origin.y })
+  context.mappers?.set(key, mapper)
+  return mapper
 }
 
 function toWindow(context: ShapeContext, viewport: Viewport, points: readonly Vec2[]): Polygon {
-  return points.map((point) => viewportPointToWindow(viewport, point, context.window))
+  const map = mapperFor(context, viewport)
+  return points.map(map)
+}
+
+const boneParents = new WeakMap<object, number[]>()
+
+function parentsOf(skeleton: Skeleton3D): number[] {
+  const count = Number(skeleton.get_bone_count())
+  const cached = boneParents.get(skeleton)
+  if (cached && cached.length === count) return cached
+  const parents = Array.from({ length: count }, (_, bone) => Number(skeleton.get_bone_parent(bone)))
+  boneParents.set(skeleton, parents)
+  return parents
 }
 
 function project(camera: Camera3D, world: Vector3): Vec2 | null {
@@ -141,33 +264,53 @@ function resolveBones(skeleton: Skeleton3D, bones: readonly (number | string)[] 
     .filter((index) => index >= 0 && index < count)
 }
 
-function skeletonPolygons(context: ShapeContext, shape: Extract<HitShape, { kind: 'skeleton' }>): Polygon[] {
+function skeletonPolygons(context: ShapeContext, shape: Extract<HitShape, { kind: 'skeleton' }>, paddingPx: number): Polygon[] {
   const { camera, skeleton } = shape
-  const skeletonTransform = skeleton.global_transform
-  const cameraRight = camera.global_transform.basis.x
-  const rightLength = Math.hypot(cameraRight.x, cameraRight.y, cameraRight.z) || 1
+  const skeletonTransform = affineOf(skeleton.global_transform)
   const radiusOf = (bone: number) =>
     typeof shape.radius === 'function' ? shape.radius(bone) : (shape.radius ?? 0.06)
   const bones = resolveBones(skeleton, shape.bones)
   const selected = new Set(bones)
   const screen = new Map<number, { point: Vec2; radius: number } | null>()
-  const viewport = camera.get_viewport()
+  const map = mapperFor(context, camera.get_viewport())
+  // Window pixels per viewport unit (the mapping may scale).
+  const origin = map({ x: 0, y: 0 })
+  const unit = map({ x: 1, y: 0 })
+  const viewportToWindowScale = Math.hypot(unit.x - origin.x, unit.y - origin.y)
+  const parents = parentsOf(skeleton)
+  const projector = projectorFor(camera)
+  const cameraRight = projector ? null : camera.global_transform.basis.x
+  const rightLength = cameraRight ? Math.hypot(cameraRight.x, cameraRight.y, cameraRight.z) || 1 : 1
   const screenOf = (bone: number) => {
     if (screen.has(bone)) return screen.get(bone) ?? null
-    const world = xform3(skeletonTransform, skeleton.get_bone_global_pose(bone).origin)
-    const center = project(camera, world)
+    const local = skeleton.get_bone_global_pose(bone).origin
+    const world = apply3(skeletonTransform, { x: local.x, y: local.y, z: local.z })
     let entry: { point: Vec2; radius: number } | null = null
-    if (center) {
-      const r = radiusOf(bone)
-      const edgeWorld = new Vector3(
-        world.x + (cameraRight.x / rightLength) * r,
-        world.y + (cameraRight.y / rightLength) * r,
-        world.z + (cameraRight.z / rightLength) * r,
-      )
-      const edge = project(camera, edgeWorld)
-      const c = viewportPointToWindow(viewport, center, context.window)
-      const e = edge ? viewportPointToWindow(viewport, edge, context.window) : c
-      entry = { point: c, radius: Math.max(1, Math.hypot(e.x - c.x, e.y - c.y)) }
+    if (projector) {
+      const projected = projector.project(world)
+      if (projected) {
+        const radius = radiusOf(bone) * projected.scale * viewportToWindowScale
+        entry = { point: map(projected), radius: Math.max(1, radius) + paddingPx }
+      }
+    } else {
+      // Orthographic or frustum cameras: ask the engine.
+      const worldVector = new Vector3(world.x, world.y, world.z)
+      const center = project(camera, worldVector)
+      if (center && cameraRight) {
+        const r = radiusOf(bone)
+        const edge = project(
+          camera,
+          new Vector3(
+            world.x + (cameraRight.x / rightLength) * r,
+            world.y + (cameraRight.y / rightLength) * r,
+            world.z + (cameraRight.z / rightLength) * r,
+          ),
+        )
+        const c = map(center)
+        const e = edge ? map(edge) : c
+        // Padding widens the bone directly: no polygon offset per bone.
+        entry = { point: c, radius: Math.max(1, Math.hypot(e.x - c.x, e.y - c.y)) + paddingPx }
+      }
     }
     screen.set(bone, entry)
     return entry
@@ -176,12 +319,12 @@ function skeletonPolygons(context: ShapeContext, shape: Extract<HitShape, { kind
   for (const bone of bones) {
     const own = screenOf(bone)
     if (!own) continue
-    const parent = Number(skeleton.get_bone_parent(bone))
+    const parent = parents[bone] ?? -1
     const other = parent >= 0 && selected.has(parent) ? screenOf(parent) : null
     polygons.push(
       other
-        ? capsulePolygon(other.point, other.radius, own.point, own.radius, 10)
-        : convexHull(circlePoints(own.point, own.radius, 10)),
+        ? capsulePolygon(other.point, other.radius, own.point, own.radius, 8)
+        : circlePoints(own.point, own.radius, 8),
     )
   }
   return polygons
@@ -231,7 +374,19 @@ function controlPolygon(context: ShapeContext, control: Control): Polygon[] {
   return [toWindow(context, control.get_viewport(), corners)]
 }
 
-/** Polygons of one shape in window pixels (before padding and union). */
+export interface ShapeOutline {
+  polygons: Polygon[]
+  /** True when the padding is already part of the polygons. */
+  padded: boolean
+}
+
+/** Polygons of one shape in window pixels (before union). */
+export function shapeOutline(context: ShapeContext, shape: HitShape, owner: object, paddingPx: number): ShapeOutline {
+  if (shape.kind === 'skeleton') return { polygons: skeletonPolygons(context, shape, paddingPx), padded: true }
+  return { polygons: shapePolygons(context, shape, owner), padded: paddingPx <= 0 }
+}
+
+/** Polygons of one shape in window pixels, without padding. */
 export function shapePolygons(context: ShapeContext, shape: HitShape, owner: object): Polygon[] {
   switch (shape.kind) {
     case 'control':
@@ -255,7 +410,7 @@ export function shapePolygons(context: ShapeContext, shape: HitShape, owner: obj
       return projectedHull(context, shape.camera, aabbCorners(aabb).map((c) => new Vector3(c.x, c.y, c.z)))
     }
     case 'skeleton':
-      return skeletonPolygons(context, shape)
+      return skeletonPolygons(context, shape, 0)
     case 'meshes':
       return shape.instances.flatMap((instance) => {
         if (!instance.is_visible_in_tree()) return []

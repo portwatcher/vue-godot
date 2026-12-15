@@ -43,17 +43,15 @@ export function runNativeSmoke() {
     )
     fs.writeFileSync(path.join(project, 'smoke.gd'), smokeScript)
     installAddon(project)
-    // Godot 4.8 can crash when the editor quits after the first import that
-    // discovers a GDExtension (GodotJS and other add-ons do the same); the
-    // second import must be clean.
-    let importRun
-    for (let attempt = 0; attempt < 2; attempt++) {
-      importRun = spawnSync(
-        executable,
-        godotCommandArguments(['--headless', '--path', project, '--import']),
-        { encoding: 'utf-8', timeout: 180_000 },
-      )
-    }
+    // Listing the extension before the first import avoids a Godot 4.8 crash
+    // when the editor quits after discovering a new GDExtension.
+    fs.mkdirSync(path.join(project, '.godot'), { recursive: true })
+    fs.writeFileSync(path.join(project, '.godot/extension_list.cfg'), 'res://addons/vuegodot_desktop/vuegodot_desktop.gdextension\n')
+    const importRun = spawnSync(
+      executable,
+      godotCommandArguments(['--headless', '--path', project, '--import']),
+      { encoding: 'utf-8', timeout: 180_000 },
+    )
     if (importRun.status !== 0) throw new Error(`Import failed:\n${importRun.stdout}${importRun.stderr}`)
     const result = spawnSync(
       executable,

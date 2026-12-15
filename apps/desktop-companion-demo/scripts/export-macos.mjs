@@ -36,9 +36,7 @@ const { executable, version } = requireGodotExecutable()
 console.log(`[export] Godot ${version}`)
 run(npm, ['run', 'build'])
 run(process.execPath, ['scripts/prepare-addons.mjs'])
-for (let attempt = 0; attempt < 2; attempt++) {
-  run(executable, godotCommandArguments(['--headless', '--path', projectDir, '--import']), { allowFailure: true, timeout: 300_000 })
-}
+run(executable, godotCommandArguments(['--headless', '--path', projectDir, '--import']), { timeout: 300_000 })
 fs.rmSync(exportDir, { recursive: true, force: true })
 fs.mkdirSync(exportDir, { recursive: true })
 run(executable, godotCommandArguments(['--headless', '--path', projectDir, '--export-release', 'macOS', universalApp]))

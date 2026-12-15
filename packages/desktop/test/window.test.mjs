@@ -106,6 +106,8 @@ test('on-demand keyboard: key only while a text field is active, focus handed ba
   assert.equal(win.keyboard.active, true)
   assert.equal(node.unfocusable, false)
   assert.deepEqual(native.called('begin_keyboard_input').at(-1), ['begin_keyboard_input', 1001])
+  frames.flushFrames()
+  assert.equal(field.editCalls, 1, 'the LineEdit enters editing so Return submits')
   // Return submits: the field releases the focus on the next frame, the window gives the keyboard back.
   field.text_submitted.emit('hello')
   frames.flushFrames()
@@ -149,6 +151,7 @@ test('drag starts past the threshold on non-interactive areas; a still press is 
   const clicks = []
   const stop = desktop.enableWindowDrag(win, { thresholdPt: 3, onClick: (position) => clicks.push(position) })
   state().display.mouse = { x: 100, y: 100 }
+  const startX = node.position.x
   node.window_input.emit(new godot.InputEventMouseButton(1, true, 10, 10))
   state().display.mouse = { x: 104, y: 100 }
   node.window_input.emit(new godot.InputEventMouseMotion())
@@ -156,6 +159,7 @@ test('drag starts past the threshold on non-interactive areas; a still press is 
   state().display.mouse = { x: 110, y: 100 }
   node.window_input.emit(new godot.InputEventMouseMotion())
   assert.deepEqual(state().display.drags, [1])
+  assert.equal(node.position.x, startX, 'the system moves the window, not the library')
   node.window_input.emit(new godot.InputEventMouseButton(1, false, 10, 10))
   assert.deepEqual(clicks, [])
   node.window_input.emit(new godot.InputEventMouseButton(1, true, 12, 13))

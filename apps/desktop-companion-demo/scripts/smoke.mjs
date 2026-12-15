@@ -28,12 +28,9 @@ for (const [label, args] of [
     throw new Error(`${label} failed`)
   }
 }
-// Godot 4.8 may crash when the editor quits after the first import that finds
-// a GDExtension; the second import must be clean.
-let imported
-for (let attempt = 0; attempt < 2; attempt++) {
-  imported = run(executable, godotCommandArguments(['--headless', '--path', projectDir, '--import']), { timeout: 300_000 })
-}
+// prepare-addons lists both extensions in .godot/extension_list.cfg, so the
+// first import does not hit Godot 4.8's crash on newly found GDExtensions.
+const imported = run(executable, godotCommandArguments(['--headless', '--path', projectDir, '--import']), { timeout: 300_000 })
 if (imported.status !== 0) throw new Error(`Import failed:\n${imported.output}`)
 const smoke = run(executable, godotCommandArguments(['--headless', '--path', projectDir, '--', '--smoke']), { timeout: 120_000 })
 const line = smoke.output.split('\n').find((entry) => entry.includes('VGD_DEMO_SMOKE '))

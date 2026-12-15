@@ -84,7 +84,7 @@ test('DesktopWindow creates a hidden Window, configures it, then shows it; v-mod
   assert.equal(node.borderless, true)
   assert.equal(node.unfocusable, true)
   assert.deepEqual([node.size.x, node.size.y], [600, 400])
-  assert.ok(node.mouse_passthrough_polygon.length >= 4, 'v-hit-area shape applied')
+  assert.ok(node.mouse_passthrough_polygon.size() >= 4, 'v-hit-area shape applied')
   visible.value = false
   await flush(clock)
   assert.equal(node.visible, false)
