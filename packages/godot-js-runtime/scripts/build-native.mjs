@@ -86,6 +86,7 @@ function parseArgs(argv) {
     print: false,
     tests: false,
     runTests: false,
+    fixtures: false,
     sanitizers: [],
     iosSimulator: false,
     threads: undefined,
@@ -97,6 +98,8 @@ function parseArgs(argv) {
       options.clean = true
     } else if (argument === '--tests') {
       options.tests = true
+    } else if (argument === '--fixtures') {
+      options.fixtures = true
     } else if (argument === '--run-tests') {
       options.tests = true
       options.runTests = true
@@ -200,6 +203,7 @@ export function resolveNativeBuildPlan(options) {
   const target = options.target ?? 'template_debug'
   const jobs = options.jobs ?? Math.max(1, Math.min(os.cpus().length, 8))
   const buildTests = options.tests === true || options.runTests === true
+  const buildFixtures = options.fixtures === true
   const sanitizers = [...(options.sanitizers ?? [])]
   const iosSimulator = options.iosSimulator === true
   const threads = options.threads
@@ -236,6 +240,7 @@ export function resolveNativeBuildPlan(options) {
     jobs,
     nativeRoot,
     buildTests,
+    buildFixtures,
     runTests: options.runTests === true,
     sanitizers,
     iosSimulator,
@@ -263,6 +268,7 @@ export async function buildNative(options) {
       ...process.env,
       ...scons.environment,
       ...(plan.buildTests ? { GODOT_JS_RUNTIME_BUILD_TESTS: '1' } : {}),
+      ...(plan.buildFixtures ? { GODOT_JS_RUNTIME_BUILD_FIXTURES: '1' } : {}),
       ...(plan.sanitizers.length > 0
         ? { GODOT_JS_RUNTIME_SANITIZERS: plan.sanitizers.join(',') }
         : {}),

@@ -19,6 +19,12 @@ const stagingRoot = path.join(
 )
 const editorStagingRoot = path.join(stagingRoot, 'editor')
 const sceneStagingRoot = path.join(stagingRoot, 'scene')
+const extensionStagingRoot = path.join(stagingRoot, 'extension')
+const extensionFixtureRoot = path.join(
+  packageRoot,
+  'native/tests/fixtures/stock-extension',
+)
+export const fixtureExtensionNames = ['godotjs_fixture_a', 'godotjs_fixture_b']
 const expectedCallbackException = 'PHASE3_EXPECTED_CALLBACK_EXCEPTION'
 const typeGeneratorPath = path.join(
   packageRoot,
@@ -219,6 +225,70 @@ function prepareFixture() {
       'res://addons/godotjs/godotjs.gdextension\n',
     )
   }
+  stageExtensionFixture(extensionStagingRoot)
+}
+
+// Stages the stock-extension project: GodotJS next to two test GDExtensions
+// whose classes the generated binding tables do not know. The fixture
+// libraries come from `build-native --fixtures` (native/bin/fixtures).
+export function stageExtensionFixture(projectRoot, options = {}) {
+  const addonRoot = options.addonRoot ?? path.join(packageRoot, 'addon/godotjs')
+  const fixtureBinaryRoot =
+    options.fixtureBinaryRoot ?? path.join(packageRoot, 'native/bin/fixtures')
+  fs.rmSync(projectRoot, { recursive: true, force: true })
+  fs.cpSync(extensionFixtureRoot, projectRoot, { recursive: true })
+  fs.cpSync(addonRoot, path.join(projectRoot, 'addons/godotjs'), {
+    recursive: true,
+  })
+  const extensionList = ['res://addons/godotjs/godotjs.gdextension']
+  for (const name of fixtureExtensionNames) {
+    const source = path.join(fixtureBinaryRoot, name)
+    const libraries = fs.existsSync(source) ? fs.readdirSync(source) : []
+    if (libraries.length === 0) {
+      throw new Error(
+        `Fixture GDExtension ${name} is not built; run build-native with --fixtures`,
+      )
+    }
+    const destination = path.join(projectRoot, 'addons', name, 'bin')
+    fs.mkdirSync(destination, { recursive: true })
+    for (const library of libraries) {
+      fs.cpSync(path.join(source, library), path.join(destination, library), {
+        recursive: true,
+      })
+    }
+    extensionList.push(`res://addons/${name}/${name}.gdextension`)
+  }
+  const godotCache = path.join(projectRoot, '.godot')
+  fs.mkdirSync(godotCache, { recursive: true })
+  fs.writeFileSync(
+    path.join(godotCache, 'extension_list.cfg'),
+    `${extensionList.join('\n')}\n`,
+  )
+}
+
+const extensionMarkers = [
+  'EXTENSION_STATICS PASS',
+  'EXTENSION_CLASSES PASS',
+  'EXTENSION_SINGLETON PASS',
+  'ENGINE_NEWER_API PASS',
+  'VUE_RAW_MARKER PASS',
+  'EXTENSION_SCRIPT_EXTENDS PASS',
+  'EXTENSION_RELOAD PASS',
+]
+
+function runExtensionScene(executable, runNumber) {
+  const description = `extension-class probe ${String(runNumber)}`
+  const output = runGodot(
+    executable,
+    ['--headless', '--path', extensionStagingRoot, '--quit-after', '600'],
+    description,
+  )
+  verifyLifecycle(output, description)
+  for (const marker of extensionMarkers) {
+    assertCount(output, `[godotjs] ${marker}`, 1, description)
+  }
+  verifyProjectRuntimeBalance(output, description, 2)
+  return output
 }
 
 function verifyCleanOutput(output, description) {
@@ -323,6 +393,7 @@ export async function smokeStockGodot(options) {
       jobs: 8,
       clean: false,
       print: false,
+      fixtures: true,
     })
   }
   prepareFixture()
@@ -623,6 +694,11 @@ export async function smokeStockGodot(options) {
 
   const firstReload = runReloadScene(1)
   const secondReload = runReloadScene(2)
+
+  // The reload phase rewrites pet.mjs, so each run starts from a fresh copy.
+  const firstExtension = runExtensionScene(options.godot, 1)
+  stageExtensionFixture(extensionStagingRoot)
+  const secondExtension = runExtensionScene(options.godot, 2)
   if (options.verbose) {
     process.stdout.write(shellOutput)
     process.stdout.write(editorPlayOutput)
@@ -631,9 +707,11 @@ export async function smokeStockGodot(options) {
     process.stdout.write(contractOutput)
     process.stdout.write(firstReload)
     process.stdout.write(secondReload)
+    process.stdout.write(firstExtension)
+    process.stdout.write(secondExtension)
   }
   console.log(`[stock-smoke] PASS ${version}`)
-  const allOutput = `${shellOutput}${editorPlayOutput}${firstRun}${secondRun}${contractOutput}${firstReload}${secondReload}`
+  const allOutput = `${shellOutput}${editorPlayOutput}${firstRun}${secondRun}${contractOutput}${firstReload}${secondReload}${firstExtension}${secondExtension}`
   const extensionCycles = countOccurrences(
     allOutput,
     '[godotjs] TERMINATED',
@@ -650,6 +728,9 @@ export async function smokeStockGodot(options) {
   )
   console.log(
     `[stock-smoke] editor play/stop: ${String(editorPlayStarts)} balanced cycles`,
+  )
+  console.log(
+    `[stock-smoke] extension classes: ${String(extensionMarkers.length)} contracts in 2 runs with ${fixtureExtensionNames.join(' and ')}`,
   )
 }
 

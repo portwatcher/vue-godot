@@ -21,6 +21,7 @@ namespace {
 constexpr std::int64_t METHOD_FLAG_VIRTUAL = 8;
 constexpr std::int64_t METHOD_FLAG_VARARG = 16;
 constexpr std::int64_t METHOD_FLAG_STATIC = 32;
+constexpr std::int64_t METHOD_FLAG_OBJECT_CORE = 64;
 constexpr std::int64_t PROPERTY_USAGE_INTERNAL = 8;
 constexpr std::int64_t PROPERTY_USAGE_GROUP = 64;
 constexpr std::int64_t PROPERTY_USAGE_CATEGORY = 128;
@@ -95,6 +96,13 @@ bool reflect_methods(
 			continue;
 		}
 		const std::int64_t flags = dictionary_integer(method, "flags");
+		// Same filter as Godot's extension_api.json dump: hidden "_" methods
+		// and core virtual methods are not part of the scripting API.
+		const bool is_virtual = (flags & METHOD_FLAG_VIRTUAL) != 0;
+		if ((is_virtual && (flags & METHOD_FLAG_OBJECT_CORE) != 0) ||
+				(!is_virtual && entry.name[0] == '_')) {
+			continue;
+		}
 		entry.is_static = (flags & METHOD_FLAG_STATIC) != 0;
 		entry.is_vararg = (flags & METHOD_FLAG_VARARG) != 0;
 		entry.is_virtual = (flags & METHOD_FLAG_VIRTUAL) != 0;

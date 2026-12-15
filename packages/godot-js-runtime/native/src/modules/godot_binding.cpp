@@ -162,8 +162,6 @@ struct GodotBinding::Impl {
 		std::uint32_t flags = 0;
 		bool has_hash = false;
 		std::uint32_t hash = 0;
-		bool method_bind_resolved = false;
-		GDExtensionMethodBindPtr method_bind = nullptr;
 	};
 
 	struct DynamicProperty {
@@ -280,6 +278,8 @@ struct GodotBinding::Impl {
 	std::deque<DynamicSignal> dynamic_signals;
 	std::vector<std::string> export_names;
 	JSValue function_prototype = JS_UNDEFINED;
+	GDExtensionMethodBindPtr object_get_class = nullptr;
+	GDExtensionMethodBindPtr object_is_class_method = nullptr;
 	// True when the running engine is newer than the generated tables, so
 	// generated classes may lack members that ClassDB has.
 	bool supplement_generated_classes = false;
@@ -520,11 +520,54 @@ struct GodotBinding::Impl {
 		return object;
 	}
 
+	// Resolves Object.get_class and Object.is_class from the generated
+	// tables; both see the class names of other GDExtensions.
+	void resolve_object_method_binds() {
+		const auto object_class = class_index_by_name.find("Object");
+		if (object_class == class_index_by_name.end()) {
+			return;
+		}
+		const generated::BindingClass &binding_class = generated::CLASSES[object_class->second];
+		const godot::StringName class_name("Object");
+		for (std::uint32_t offset = 0; offset < binding_class.methods_count; ++offset) {
+			const generated::BindingMethod &method =
+					generated::METHODS[binding_class.methods_offset + offset];
+			GDExtensionMethodBindPtr *target = std::strcmp(method.name, "get_class") == 0
+					? &object_get_class
+					: std::strcmp(method.name, "is_class") == 0
+					? &object_is_class_method
+					: nullptr;
+			if (target != nullptr) {
+				const godot::StringName method_name(method.name);
+				*target = godot::internal::gdextension_interface_classdb_get_method_bind(
+						class_name._native_ptr(),
+						method_name._native_ptr(),
+						method.hash);
+			}
+		}
+	}
+
 	bool object_is_class(
 			GDExtensionObjectPtr object,
 			const char *class_name) const {
 		if (object == nullptr) {
 			return false;
+		}
+		const auto known = class_index_by_name.find(class_name);
+		if (object_is_class_method != nullptr &&
+				(known == class_index_by_name.end() || known->second >= generated::CLASSES_COUNT)) {
+			// Class tags of GDExtension classes are their native parent's,
+			// so ask Object.is_class() for anything outside the generated
+			// tables.
+			const godot::String name(class_name);
+			const GDExtensionConstTypePtr arguments[] = { name._native_ptr() };
+			GDExtensionBool result = 0;
+			godot::internal::gdextension_interface_object_method_bind_ptrcall(
+					object_is_class_method,
+					object,
+					arguments,
+					&result);
+			return result != 0;
 		}
 		godot::StringName name(class_name);
 		void *class_tag =
@@ -553,20 +596,40 @@ struct GodotBinding::Impl {
 		return depth;
 	}
 
-	std::optional<std::uint32_t> class_index_for_object(
-			GDExtensionObjectPtr object) {
-		if (object == nullptr) {
-			return std::nullopt;
+	// The class name of an object as ClassDB knows it. object_get_class_name
+	// reports objects of other GDExtensions as their nearest native class,
+	// so ask Object.get_class() (which returns the extension class name).
+	bool object_class_name(GDExtensionObjectPtr object, std::string &class_name) {
+		if (object_get_class != nullptr) {
+			godot::String name;
+			godot::internal::gdextension_interface_object_method_bind_ptrcall(
+					object_get_class,
+					object,
+					nullptr,
+					name._native_ptr());
+			class_name = standard_string(name);
+			return !class_name.empty();
 		}
 		godot::StringName runtime_class_name;
 		if (!godot::internal::gdextension_interface_object_get_class_name(
 					object,
 					godot::internal::library,
 					runtime_class_name._native_ptr())) {
+			return false;
+		}
+		class_name = standard_string(runtime_class_name);
+		return true;
+	}
+
+	std::optional<std::uint32_t> class_index_for_object(
+			GDExtensionObjectPtr object) {
+		if (object == nullptr) {
 			return std::nullopt;
 		}
-		const std::string class_name = standard_string(
-				static_cast<godot::String>(runtime_class_name));
+		std::string class_name;
+		if (!object_class_name(object, class_name)) {
+			return std::nullopt;
+		}
 		const auto exact = class_index_by_name.find(class_name);
 		if (exact != class_index_by_name.end()) {
 			return exact->second;
@@ -1492,7 +1555,7 @@ struct GodotBinding::Impl {
 	JSValue call_dynamic_method(
 			JSContext *call_context,
 			JSValueConst this_value,
-			DynamicMethod &method,
+			const DynamicMethod &method,
 			int argument_count,
 			JSValueConst *arguments) {
 		return invoke_class_method(
@@ -1508,7 +1571,7 @@ struct GodotBinding::Impl {
 	}
 
 	// Calls a ClassDB method. `dynamic_method` is null for generated
-	// methods; for reflected methods it caches the method bind.
+	// methods.
 	JSValue invoke_class_method(
 			JSContext *call_context,
 			JSValueConst this_value,
@@ -1516,7 +1579,7 @@ struct GodotBinding::Impl {
 			const godot::StringName &class_name,
 			const godot::StringName &method_name,
 			std::uint32_t hash,
-			DynamicMethod *dynamic_method,
+			const DynamicMethod *dynamic_method,
 			int argument_count,
 			JSValueConst *arguments) {
 		if (!validate_arity(call_context, method, argument_count)) {
@@ -1579,24 +1642,14 @@ struct GodotBinding::Impl {
 			if (object == nullptr) {
 				return JS_EXCEPTION;
 			}
+			// Looked up per call (as for generated methods): a hot reload of
+			// another GDExtension in the editor replaces its method binds.
 			GDExtensionMethodBindPtr method_bind = nullptr;
-			if (!is_virtual) {
-				if (dynamic_method == nullptr) {
-					method_bind = godot::internal::gdextension_interface_classdb_get_method_bind(
-							class_name._native_ptr(),
-							method_name._native_ptr(),
-							hash);
-				} else if (dynamic_method->has_hash) {
-					if (!dynamic_method->method_bind_resolved) {
-						dynamic_method->method_bind =
-								godot::internal::gdextension_interface_classdb_get_method_bind(
-										class_name._native_ptr(),
-										method_name._native_ptr(),
-										dynamic_method->hash);
-						dynamic_method->method_bind_resolved = true;
-					}
-					method_bind = dynamic_method->method_bind;
-				}
+			if (!is_virtual && (dynamic_method == nullptr || dynamic_method->has_hash)) {
+				method_bind = godot::internal::gdextension_interface_classdb_get_method_bind(
+						class_name._native_ptr(),
+						method_name._native_ptr(),
+						hash);
 			}
 			if (method_bind != nullptr) {
 				godot::internal::gdextension_interface_object_method_bind_call(
@@ -4189,6 +4242,7 @@ struct GodotBinding::Impl {
 			return false;
 		}
 		supplement_generated_classes = engine_is_newer_than_generated_tables();
+		resolve_object_method_binds();
 		class_members_ready.assign(
 				generated::CLASSES_COUNT,
 				supplement_generated_classes ? 0U : 1U);

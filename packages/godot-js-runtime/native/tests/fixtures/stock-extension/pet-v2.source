@@ -1,0 +1,11 @@
+import { FixtureActorChild } from 'godot'
+
+export default class Pet extends FixtureActorChild {
+  generation() {
+    return 2
+  }
+
+  describe_self() {
+    return `js2:${super.describe_self()}`
+  }
+}
