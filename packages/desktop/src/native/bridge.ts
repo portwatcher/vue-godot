@@ -42,6 +42,10 @@ export interface NativeLaunchInfo {
   prohibitedAtLaunch: boolean
   becameActiveAtLaunch: boolean
   yieldedAtLaunch: boolean
+  /** The guard on Godot's start-without-Launch-Services activation is installed. */
+  unbundledActivationGuarded: boolean
+  /** Godot's start-without-Launch-Services activation was skipped during the launch. */
+  unbundledActivationSkipped: boolean
   previousApp: string
   activationPolicy: string
   exported: boolean
@@ -97,7 +101,8 @@ interface VueGodotDesktopSingleton {
   is_window_on_screen(handle: number): boolean
   set_window_nonactivating(handle: number, enabled: boolean): boolean
   is_window_on_active_space(handle: number): boolean
-  is_window_nonactivating_panel(handle: number): boolean
+  is_window_nonactivating(handle: number): boolean
+  get_window_number(handle: number): number
   get_window_appearance(handle: number): unknown
   set_activation_policy(policy: string): boolean
   get_activation_policy(): string
@@ -228,8 +233,13 @@ export const nativeDesktop = {
   isWindowOnActiveSpace(handle: number): boolean {
     return withNative((desktop) => desktop.is_window_on_active_space(handle)) === true
   },
-  isWindowNonactivatingPanel(handle: number): boolean {
-    return withNative((desktop) => desktop.is_window_nonactivating_panel(handle)) === true
+  /** The window does not activate the app when clicked (see setWindowNonactivating). */
+  isWindowNonactivating(handle: number): boolean {
+    return withNative((desktop) => desktop.is_window_nonactivating(handle)) === true
+  },
+  /** NSWindow.windowNumber: the window list's kCGWindowNumber; 0 without a native window. */
+  getWindowNumber(handle: number): number {
+    return Number(withNative((desktop) => desktop.get_window_number(handle)) ?? 0)
   },
   /** isOpaque, background alpha, shadow and layer flag of the native window; null if there is none. */
   getWindowAppearance(handle: number): NativeWindowAppearance | null {
@@ -350,6 +360,8 @@ function launchInfo(value: unknown): NativeLaunchInfo {
     prohibitedAtLaunch: readBoolean(value, 'prohibited_at_launch'),
     becameActiveAtLaunch: readBoolean(value, 'became_active_at_launch'),
     yieldedAtLaunch: readBoolean(value, 'yielded_at_launch'),
+    unbundledActivationGuarded: readBoolean(value, 'unbundled_activation_guarded'),
+    unbundledActivationSkipped: readBoolean(value, 'unbundled_activation_skipped'),
     previousApp: readString(value, 'previous_app'),
     activationPolicy: readString(value, 'activation_policy', 'unsupported'),
     exported: readBoolean(value, 'exported'),

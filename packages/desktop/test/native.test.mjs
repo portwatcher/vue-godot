@@ -31,6 +31,40 @@ test('a singleton that the runtime does not export counts as missing, with one w
   assert.match(String(warn.mock.calls[0].arguments[0]), /godot-js-runtime 0\.1\.0 or newer/)
 })
 
+test('window queries: number, non-activating flag, see-through flags', () => {
+  resetAll()
+  installNative({
+    is_window_nonactivating: (handle) => handle === 1001,
+    get_window_number: (handle) => (handle === 1001 ? 4242 : 0),
+    get_window_appearance: (handle) =>
+      handle === 1001
+        ? { found: true, opaque: false, background_alpha: 0, has_shadow: false, alpha_value: 1, layer_opaque: null }
+        : { found: false },
+  })
+  assert.equal(desktop.nativeDesktop.isWindowNonactivating(1001), true)
+  assert.equal(desktop.nativeDesktop.isWindowNonactivating(7), false)
+  assert.equal(desktop.nativeDesktop.getWindowNumber(1001), 4242)
+  assert.equal(desktop.nativeDesktop.getWindowNumber(7), 0)
+  assert.deepEqual(desktop.nativeDesktop.getWindowAppearance(1001), {
+    opaque: false,
+    backgroundAlpha: 0,
+    hasShadow: false,
+    alphaValue: 1,
+    layerOpaque: null,
+  })
+  assert.equal(desktop.nativeDesktop.getWindowAppearance(7), null)
+})
+
+test('launch info reports the guard on Godot\'s start-without-Launch-Services activation', () => {
+  resetAll()
+  installNative({
+    get_launch_info: () => ({ ok: true, unbundled_activation_guarded: true, unbundled_activation_skipped: true }),
+  })
+  const info = desktop.nativeDesktop.launchInfo()
+  assert.equal(info.unbundledActivationGuarded, true)
+  assert.equal(info.unbundledActivationSkipped, true)
+})
+
 test('native calls use the direct members of the exported singleton', () => {
   resetAll()
   const native = installNative()

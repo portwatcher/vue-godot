@@ -29,7 +29,8 @@ bool order_front_window(int64_t, bool) { return false; }
 bool is_window_on_screen(int64_t) { return false; }
 bool set_window_nonactivating(int64_t, bool) { return false; }
 bool is_window_on_active_space(int64_t) { return false; }
-bool is_window_nonactivating_panel(int64_t) { return false; }
+bool is_window_nonactivating(int64_t) { return false; }
+int64_t get_window_number(int64_t) { return 0; }
 Dictionary get_window_appearance(int64_t) {
 	Dictionary result;
 	result["found"] = false;

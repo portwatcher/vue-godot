@@ -140,7 +140,10 @@ function windowState(key: 'pet' | 'main') {
     positionPx: [Number(win.node.position.x), Number(win.node.position.y)],
     sizePx: [Number(win.node.size.x), Number(win.node.size.y)],
     contentScale: win.node.content_scale_factor,
+    borderless: win.node.borderless,
     transparentBg: win.node.transparent_bg,
+    // The window list's kCGWindowNumber: the proof finds the window by it.
+    windowNumber: win.handle ? nativeDesktop.getWindowNumber(win.handle) : 0,
     transparentFlag: win.node.transparent,
     unfocusable: win.node.unfocusable,
     keyboardActive: win.keyboard.active,
@@ -398,7 +401,7 @@ export function startAutomation(): () => void {
               petAllSpaces: handles.pet ? nativeDesktop.getWindowAllSpaces(petHandle()) : false,
               petOnScreen: handles.pet ? nativeDesktop.isWindowOnScreen(petHandle()) : false,
               petOnActiveSpace: handles.pet ? nativeDesktop.isWindowOnActiveSpace(petHandle()) : false,
-              petPanelStyle: handles.pet ? nativeDesktop.isWindowNonactivatingPanel(petHandle()) : false,
+              petNonactivating: handles.pet ? nativeDesktop.isWindowNonactivating(petHandle()) : false,
               petAppearance: handles.pet ? nativeDesktop.getWindowAppearance(petHandle()) : null,
             }
           : null,

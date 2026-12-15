@@ -130,6 +130,10 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     order_front_window: () => true,
     is_window_on_screen: () => true,
     set_window_nonactivating: () => true,
+    is_window_nonactivating: () => false,
+    is_window_on_active_space: () => true,
+    get_window_number: () => 0,
+    get_window_appearance: () => ({ found: false }),
     set_activation_policy: (value) => {
       policy = value
       return true

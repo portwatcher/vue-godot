@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { godotCommandArguments } from '../../godot-js-runtime/scripts/godot-command.mjs'
 import { installAddon, packageRoot, requireGodotExecutable } from './lib/godot.mjs'
-import { runPanelStyleCheck } from './check-panel-style.mjs'
+import { runGodotAppKitCheck } from './check-godot-appkit.mjs'
 
 // The Keychain round trip runs through the asynchronous API: each call must
 // return its request id at once, and the main loop must keep iterating while
@@ -36,6 +36,9 @@ func _init() -> void:
 	report["login_item"] = d.login_item_status()
 	report["microphone"] = d.microphone_status()
 	report["invalid_window"] = d.order_out_window(12345)
+	report["invalid_window_number"] = d.get_window_number(12345)
+	report["invalid_window_nonactivating"] = d.is_window_nonactivating(12345)
+	report["invalid_window_appearance"] = d.get_window_appearance(12345)
 	d.keychain_result.connect(func(id: int, result: Dictionary) -> void: results[id] = result)
 	keychain_round_trip.call_deferred()
 
@@ -168,6 +171,9 @@ export function runNativeSmoke() {
       if (report.platform !== 'macos') failures.push(`platform ${report.platform}`)
       if (!(report.computer_name_length > 0)) failures.push('computer name empty')
     }
+    if (report.invalid_window_number !== 0) failures.push(`window number of an invalid handle: ${report.invalid_window_number}`)
+    if (report.invalid_window_nonactivating !== false) failures.push('invalid handle reported non-activating')
+    if (report.invalid_window_appearance?.found !== false) failures.push('appearance of an invalid handle')
     if (process.platform === 'darwin') {
       if (report.invalid_window !== false) failures.push('invalid window handle accepted')
       if (!(report.keychain_request_id > 0)) failures.push(`keychain request id ${report.keychain_request_id}`)
@@ -198,10 +204,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     if (!packed.singleton) failures.push('packed package: singleton missing')
     if (packed.doubleLoad) failures.push('packed package: Godot loaded the extension twice')
     if (packed.extensionsListed.length !== 1) failures.push(`packed package: extensions ${packed.extensionsListed.join(', ')}`)
-    // The non-activating panel style on real AppKit windows that are never shown.
-    const panelStyle = process.platform === 'darwin' ? runPanelStyleCheck() : { ok: true, skipped: true }
-    if (!panelStyle.ok) failures.push(`panel style: ${panelStyle.failures.join('; ')}`)
-    console.log(JSON.stringify({ godot: version, ...report, packedPackageInsideProject: packed, panelStyle }, null, 2))
+    // Non-activating windows and the launch guard on real AppKit (no window is shown).
+    const godotAppKit = process.platform === 'darwin' ? runGodotAppKitCheck() : { ok: true, skipped: true }
+    if (!godotAppKit.ok) failures.push(`godot appkit: ${godotAppKit.failures.join('; ')}`)
+    console.log(JSON.stringify({ godot: version, ...report, packedPackageInsideProject: packed, godotAppKit }, null, 2))
     if (failures.length) {
       console.error(`[smoke-native] failed: ${failures.join('; ')}`)
       process.exit(1)

@@ -156,25 +156,82 @@ if fullScreenOnly {
 }
 
 // ---- Launch ----
-let launchedAt = Date()
-let process = Process()
-process.executableURL = URL(fileURLWithPath: executable)
-process.arguments = extraArgs + ["--audio-driver", "Dummy", "--", "--status=" + statusPath, "--commands=" + commandPath]
-process.standardOutput = FileHandle(forWritingAtPath: "/dev/null")
+// VGD_PROOF_LAUNCH_SERVICES=activate|background starts the app bundle through
+// Launch Services, as the Dock or Finder (activate) or a login item or
+// `open -g` (background) do. Otherwise the harness runs the executable itself;
+// Godot treats that as a start from a terminal.
+let launchServices = env["VGD_PROOF_LAUNCH_SERVICES"] ?? ""
+let godotArgs = extraArgs + ["--audio-driver", "Dummy", "--", "--status=" + statusPath, "--commands=" + commandPath]
 let errorLog = outDir + "/godot-stderr.log"
 FileManager.default.createFile(atPath: errorLog, contents: nil)
-process.standardError = FileHandle(forWritingAtPath: errorLog)
-try process.run()
-let pid = process.processIdentifier
-defer {
-  if process.isRunning { process.terminate() }
+// Front app and Space just before the launch, then every change until ready.
+let launchedAt = Date()
+func spaceFacts() -> [String: Any] {
+  return ["t": Date().timeIntervalSince(launchedAt), "front": frontName(), "fullscreen_space": fullScreenSpaceState()]
 }
+if fullScreenOnly { record("space.before_launch (info)", true, spaceFacts()) }
+let process = Process()
+var launchedApp: NSRunningApplication? = nil
+if launchServices.isEmpty {
+  process.executableURL = URL(fileURLWithPath: executable)
+  process.arguments = godotArgs
+  process.standardOutput = FileHandle(forWritingAtPath: "/dev/null")
+  process.standardError = FileHandle(forWritingAtPath: errorLog)
+  try process.run()
+} else {
+  let bundle = URL(fileURLWithPath: executable).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+  let configuration = NSWorkspace.OpenConfiguration()
+  configuration.arguments = ["--log-file", errorLog] + godotArgs
+  configuration.activates = launchServices != "background"
+  configuration.createsNewApplicationInstance = true
+  configuration.addsToRecentItems = false
+  let opened = DispatchSemaphore(value: 0)
+  var openError: Error? = nil
+  NSWorkspace.shared.openApplication(at: bundle, configuration: configuration) { app, error in
+    launchedApp = app
+    openError = error
+    opened.signal()
+  }
+  if opened.wait(timeout: .now() + 30) == .timedOut || launchedApp == nil {
+    print("{\"error\": \"Launch Services did not start \(bundle.path): \(String(describing: openError))\"}")
+    exit(1)
+  }
+}
+let pid = launchedApp?.processIdentifier ?? process.processIdentifier
+func demoRunning() -> Bool {
+  if let app = launchedApp { return !app.isTerminated }
+  return process.isRunning
+}
+func stopDemo() {
+  guard demoRunning() else { return }
+  if let app = launchedApp {
+    app.terminate()
+    if !waitFor(3, { app.isTerminated }) { app.forceTerminate() }
+  } else {
+    process.terminate()
+  }
+}
+defer { stopDemo() }
+if fullScreenOnly { record("space.after_launch (info)", true, spaceFacts()) }
 
-let ready = waitFor(30) { ((value("pet.polygon") as? [Any])?.count ?? 0) >= 3 }
-record("launch.ready", ready, ["seconds": Date().timeIntervalSince(launchedAt)])
+var launchTimeline: [[String: Any]] = []
+var lastLaunchKey = ""
+let ready = waitFor(30) {
+  if fullScreenOnly {
+    let facts = spaceFacts()
+    let space = facts["fullscreen_space"] as? [String: Any] ?? [:]
+    let key = "\(facts["front"] ?? "")|\(space["visible"] ?? "")|\(space["dock_window_on_screen"] ?? "")"
+    if key != lastLaunchKey {
+      launchTimeline.append(facts)
+      lastLaunchKey = key
+    }
+  }
+  return ((value("pet.polygon") as? [Any])?.count ?? 0) >= 3
+}
+record("launch.ready", ready, ["seconds": Date().timeIntervalSince(launchedAt), "launch_services": launchServices.isEmpty ? "no (executable run directly)" : launchServices])
 if !ready {
   restoreUser()
-  process.terminate()
+  stopDemo()
   exit(1)
 }
 func runningPolicy() -> String {
@@ -196,12 +253,18 @@ if frontPid() == pid { savedFront?.activate(options: []); pump(0.5) }
 // shows or hides the pet through its command file; the harness reads the
 // window list and the demo's status.
 if fullScreenOnly {
+  record("space.launch_timeline (info)", true, launchTimeline)
+  // The launch must leave the user on the full-screen Space they were on.
+  let afterLaunch = spaceFacts()
+  record("fullscreen.launch_kept_space", (afterLaunch["fullscreen_space"] as? [String: Any])?["visible"] as? Bool == true,
+         ["now": afterLaunch, "launch": value("native.launch") ?? NSNull()])
   func petState() -> [String: Any] {
     return [
+      "pet_window_number": value("pet.windowNumber") ?? NSNull(),
       "pet_cg_on_screen": petWindowInfo()?[kCGWindowIsOnscreen as String] as? Bool ?? false,
       "pet_on_active_space": value("native.petOnActiveSpace") ?? NSNull(),
       "pet_not_occluded": value("native.petOnScreen") ?? NSNull(),
-      "pet_panel_style": value("native.petPanelStyle") ?? NSNull(),
+      "pet_nonactivating": value("native.petNonactivating") ?? NSNull(),
       "policy": runningPolicy(),
       "front": frontName(),
       "fullscreen_space": fullScreenSpaceState(),
@@ -215,33 +278,45 @@ if fullScreenOnly {
     let stillFullScreen = (state["fullscreen_space"] as? [String: Any])?["visible"] as? Bool == true
     record("fullscreen.\(name)", shown && stillFullScreen, state)
   }
+  // Transparency without a screen capture: the native window's flags (no
+  // shadow, background alpha 0, not opaque), Godot's borderless flag and the
+  // viewport's transparent_bg, and Godot's own viewport image (the background
+  // strip around the character). Same limits after every show and policy change.
+  func expectTransparent(_ name: String) {
+    let path = outDir + "/capture-\(name).png"
+    command("capture", [path])
+    _ = waitFor(5) { value("capture.path") as? String == path }
+    pump(0.3) // one more status after the capture
+    let appearance = value("native.petAppearance") as? [String: Any]
+    let borderMaxAlpha = value("capture.borderMaxAlpha") as? Double ?? 1
+    let ok = appearance?["opaque"] as? Bool == false && (appearance?["backgroundAlpha"] as? Double ?? 1) < 0.01
+      && appearance?["hasShadow"] as? Bool == false && value("pet.borderless") as? Bool == true
+      && value("pet.transparentBg") as? Bool == true && borderMaxAlpha < 0.01
+    record("fullscreen.transparency.\(name)", ok, [
+      "window": appearance ?? NSNull(),
+      "borderless": value("pet.borderless") ?? NSNull(),
+      "viewport_transparent_bg": value("pet.transparentBg") ?? NSNull(),
+      "window_transparent_flag": value("pet.transparentFlag") ?? NSNull(),
+      "viewport_image": value("capture") ?? NSNull(),
+    ])
+  }
   expectOnFullScreenSpace("start_in_background")
-  // Transparency, without a screen capture: the native window's flags and
-  // Godot's own viewport image (alpha of the background around the character).
-  command("capture", [outDir + "/companion-capture.png"])
-  _ = waitFor(5) { value("capture") is [String: Any] }
-  let appearance = value("native.petAppearance") as? [String: Any]
-  let borderMaxAlpha = value("capture.borderMaxAlpha") as? Double ?? 1
-  let seeThrough = appearance?["opaque"] as? Bool == false && (appearance?["backgroundAlpha"] as? Double ?? 1) < 0.01
-    && value("pet.transparentBg") as? Bool == true && borderMaxAlpha < 0.01
-  record("fullscreen.transparency", seeThrough, [
-    "window": appearance ?? NSNull(),
-    "viewport_transparent_bg": value("pet.transparentBg") ?? NSNull(),
-    "window_transparent_flag": value("pet.transparentFlag") ?? NSNull(),
-    "viewport_image": value("capture") ?? NSNull(),
-  ])
+  expectTransparent("start")
   command("accessory", ["off"])
   _ = waitFor(3) { runningPolicy() == "regular" }
   // Regular policy with a Dock icon: the client's state while its main window is open.
   expectOnFullScreenSpace("regular_policy")
+  expectTransparent("regular")
   command("hide-pet")
   _ = waitFor(3) { value("petVisible") as? Bool == false }
   command("show-pet")
   _ = waitFor(3) { value("petVisible") as? Bool == true }
   expectOnFullScreenSpace("shown_again_regular")
+  expectTransparent("shown_again_regular")
   command("accessory", ["on"])
   _ = waitFor(3) { runningPolicy() == "accessory" }
   expectOnFullScreenSpace("accessory_policy")
+  expectTransparent("accessory")
   if env["VGD_PROOF_FULLSCREEN_ACTIVATE"] == "1" {
     // Opt-in: the app activates itself (macOS shows the Space of its main
     // window), then the harness gives the activation back to the app that was
@@ -254,6 +329,7 @@ if fullScreenOnly {
     _ = waitFor(3) { frontPid() != pid }
     pump(1.0)
     expectOnFullScreenSpace("after_activation_handed_back")
+    expectTransparent("after_activation_handed_back")
   }
   // Opt-in: the operator may switch Spaces by hand meanwhile; the harness only samples.
   let observeSeconds = Double(env["VGD_PROOF_OBSERVE_SECONDS"] ?? "0") ?? 0
@@ -274,11 +350,12 @@ if fullScreenOnly {
     let missed = samples.filter { ($0["pet_cg_on_screen"] as? Bool) != true }
     record("fullscreen.space_switches_observed", missed.isEmpty, ["changes": samples])
   }
-  let data = try JSONSerialization.data(withJSONObject: ["results": results, "frontBefore": savedFront?.localizedName ?? "?", "mode": "fullscreen-space"], options: [.prettyPrinted, .sortedKeys])
+  let data = try JSONSerialization.data(withJSONObject: ["results": results, "frontBefore": savedFront?.localizedName ?? "?", "mode": "fullscreen-space", "launch_services": launchServices.isEmpty ? "no" : launchServices], options: [.prettyPrinted, .sortedKeys])
   FileManager.default.createFile(atPath: outDir + "/proof.json", contents: data)
   let failed = results.filter { ($0["ok"] as? Bool) != true }.count
   print("SUMMARY \(results.count - failed)/\(results.count) passed (full-screen Space, read-only)")
-  if process.isRunning { process.terminate(); pump(0.5) }
+  stopDemo()
+  pump(0.5)
   ProcessInfo.processInfo.endActivity(harnessActivity)
   exit(failed == 0 ? 0 : 1)
 }
@@ -300,12 +377,11 @@ func petRect() -> CGRect? {
   return CGRect(x: px[0] / scale, y: px[1] / scale, width: size[0] / scale, height: size[1] / scale)
 }
 func petWindowInfo() -> [String: Any]? {
-  guard let rect = petRect() else { return nil }
-  // The companion is the one window of the demo with its size above the normal layer.
-  return windows().first { w in
-    let b = bounds(w)
-    return abs(b.width - rect.width) < 2 && abs(b.height - rect.height) < 2 && (w[kCGWindowLayer as String] as? Int ?? 0) > 0
-  }
+  // By the window list's kCGWindowNumber (NSWindow.windowNumber, from the
+  // demo). Godot makes a new native window at every show, so the number
+  // changes; an old window of the same size is never taken for the pet.
+  guard let number = value("pet.windowNumber") as? Int, number > 0 else { return nil }
+  return windows().first { ($0[kCGWindowNumber as String] as? Int) == number }
 }
 // ---- Input guard ----
 // Mission Control's full-screen Dock layer, Notification Center or a Control
@@ -384,7 +460,8 @@ func guardInput(_ what: String, at point: CGPoint? = nil, requireCompanion: Bool
   let data = try? JSONSerialization.data(withJSONObject: ["results": results, "frontBefore": savedFront?.localizedName ?? "?", "stopped": reason], options: [.prettyPrinted, .sortedKeys])
   FileManager.default.createFile(atPath: outDir + "/proof.json", contents: data)
   print("STOPPED before \(what): \(reason)")
-  if process.isRunning { process.terminate(); pump(0.5) }
+  stopDemo()
+  pump(0.5)
   ProcessInfo.processInfo.endActivity(harnessActivity)
   exit(4)
 }
@@ -798,8 +875,8 @@ if env["VGD_PROOF_LOGIN_ITEM"] == "1" {
 
 // ---- Quit through the tray; nothing left behind ----
 let quitOk = pressTray("Quit")
-let exited = waitFor(5) { !process.isRunning }
-record("quit.from_tray", quitOk && exited, ["exitCode": process.isRunning ? -1 : Int(process.terminationStatus)])
+let exited = waitFor(5) { !demoRunning() }
+record("quit.from_tray", quitOk && exited, ["exitCode": demoRunning() || launchedApp != nil ? -1 : Int(process.terminationStatus)])
 let keychainCheck = Process()
 keychainCheck.executableURL = URL(fileURLWithPath: "/usr/bin/security")
 keychainCheck.arguments = ["find-generic-password", "-s", "org.vuegodot.desktop-companion-demo.test", "-a", "demo-token"]
@@ -816,6 +893,7 @@ FileManager.default.createFile(atPath: outDir + "/proof.json", contents: data)
 let failed = results.filter { ($0["ok"] as? Bool) != true }.count
 print("SUMMARY \(results.count - failed)/\(results.count) passed")
 // exit() skips `defer`: stop the demo here if the tray quit did not.
-if process.isRunning { process.terminate(); pump(0.5) }
+stopDemo()
+pump(0.5)
 ProcessInfo.processInfo.endActivity(harnessActivity)
 exit(failed == 0 ? 0 : 1)

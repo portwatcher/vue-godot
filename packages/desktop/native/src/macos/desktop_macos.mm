@@ -22,7 +22,7 @@
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include "desktop_platform.h"
-#include "panel_style.h"
+#include "godot_appkit.h"
 
 using namespace godot;
 
@@ -87,6 +87,8 @@ bool g_launch_finished = false;
 bool g_launch_became_active = false;
 bool g_launch_yielded = false;
 bool g_launch_prohibited = false;
+bool g_unbundled_guard_installed = false;
+bool g_unbundled_activation_skipped = false;
 
 String app_id(NSRunningApplication *app) {
 	if (app == nil) {
@@ -422,6 +424,13 @@ void core_init(const LaunchSettings &settings) {
 		// configured policy without activating the app.
 		g_launch_phase = true;
 		g_launch_prohibited = [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+		// Started without Launch Services (a terminal, or a process that runs
+		// the executable itself), Godot makes the process a foreground app and
+		// activates it, past the prohibited policy. Skipped during the launch:
+		// finish_launch() sets the configured policy instead.
+		g_unbundled_guard_installed = vgd_macos::install_unbundled_activation_guard(
+				[]() { return g_launch_phase; },
+				[]() { g_unbundled_activation_skipped = true; });
 		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
 			vgd::finish_launch();
 		});
@@ -576,18 +585,14 @@ bool set_window_nonactivating(int64_t handle, bool enabled) {
 	}
 	// What NSPanel's non-activating style does internally: a click on the
 	// window no longer activates the app. Undocumented AppKit; guarded, and
-	// off with vue_godot_desktop/macos/nonactivating_windows=false.
-	SEL selector = sel_registerName("_setPreventsActivation:");
-	if (![window respondsToSelector:selector]) {
+	// off with vue_godot_desktop/macos/nonactivating_windows=false. The style
+	// mask stays as Godot set it (see godot_appkit.h).
+	const bool was = vgd_macos::prevents_activation(window);
+	if (!vgd_macos::set_prevents_activation(window, enabled)) {
 		return false;
 	}
-	((void (*)(id, SEL, BOOL))objc_msgSend)(window, selector, enabled ? YES : NO);
-	// The panel style lets the window float over another app's full-screen
-	// Space while the app is regular (see panel_style.h).
-	const bool was_panel = vgd_macos::has_nonactivating_panel_style(window);
-	vgd_macos::set_nonactivating_panel_style(window, enabled);
-	// The style counts when the window is ordered in.
-	if (was_panel != enabled && [g_all_spaces_original objectForKey:window] != nil) {
+	// macOS places a window when it is ordered in.
+	if (was != enabled && [g_all_spaces_original objectForKey:window] != nil) {
 		bring_to_active_space(window);
 	}
 	return true;
@@ -598,9 +603,13 @@ bool is_window_on_active_space(int64_t handle) {
 	return window != nil && window.isVisible && window.isOnActiveSpace;
 }
 
-bool is_window_nonactivating_panel(int64_t handle) {
+bool is_window_nonactivating(int64_t handle) {
+	return vgd_macos::prevents_activation(window_from_handle(handle));
+}
+
+int64_t get_window_number(int64_t handle) {
 	NSWindow *window = window_from_handle(handle);
-	return window != nil && (window.styleMask & NSWindowStyleMaskNonactivatingPanel) != 0;
+	return window != nil ? (int64_t)window.windowNumber : 0;
 }
 
 Dictionary get_window_appearance(int64_t handle) {
@@ -807,6 +816,8 @@ Dictionary get_launch_info() {
 	info["prohibited_at_launch"] = g_launch_prohibited;
 	info["became_active_at_launch"] = g_launch_became_active;
 	info["yielded_at_launch"] = g_launch_yielded;
+	info["unbundled_activation_guarded"] = g_unbundled_guard_installed;
+	info["unbundled_activation_skipped"] = g_unbundled_activation_skipped;
 	info["previous_app"] = app_id(g_launch_previous_app);
 	info["activation_policy"] = get_activation_policy();
 	info["exported"] = g_active && is_exported_bundle();

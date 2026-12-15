@@ -59,11 +59,11 @@ on those systems by this project yet.
 | Click passthrough polygon | Godot, applied once per frame (proved) | Godot (`SetWindowRgn`) | Godot (XShape) | Godot |
 | Tray icon + native menu | Godot (proved through Accessibility) | Godot | — | — |
 | Real hide of the main window | Add-on `orderOut:` (proved) | Godot (minimize) | Godot (minimize) | Godot (minimize) |
-| All Spaces, over full-screen apps | Add-on (proved in accessory mode; regular policy through the non-activating panel style, see below) | — | — | — |
+| All Spaces, over full-screen apps | Add-on (proved in accessory mode; regular policy not proved, see the package README) | — | — | — |
 | Accessory mode (no Dock icon) | Add-on (proved) | — | — | — |
 | Click does not activate the app | Add-on, non-public AppKit call (proved; see [Non-Public API](#non-public-api-on-macos)) | — | — | — |
 | Keyboard focus on demand, focus handed back | Add-on (proved, IME included) | Godot focus only, no hand-back | Godot focus only | Godot focus only |
-| Launch without taking the focus | Add-on (proved) | — | — | — |
+| Launch without taking the focus | Add-on (proved; Godot's activation for starts without Launch Services skipped during the launch) | — | — | — |
 | Bring the app to the front | Add-on (proved after a loopback redirect, accessory on and off) | Godot | Godot | Limited by the compositor |
 | Launch at login | Add-on `SMAppService`, exported signed app, macOS 13+ (proved: register and unregister) | — | Package: XDG autostart entry | Package: XDG autostart entry |
 | Global hotkey with press and release | Add-on, no extra permission (proved) | — | — | — |
@@ -102,16 +102,18 @@ macOS export options for desktop companions: `privacy/microphone_usage_descripti
 (and `codesign/entitlements/audio_input=true` with the hardened runtime) for
 the microphone; `<key>LSUIElement</key><true/>` in
 `application/additional_plist_content` when the app starts in accessory mode,
-so that no Dock icon appears during launch.
+so that no Dock icon appears during launch (not `LSBackgroundOnly`: such an app
+can never be active, so keyboard input on demand cannot work). The app's own
+start code must not activate it (`activateApp()`, `setAccessoryMode(false)`
+with an ordinary window open, `show({ activate: true })`) if the user may be
+on another app's full-screen Space: activation moves them to a desktop Space.
 
 ### Non-Public API On macOS
 
 "Click does not activate the app" relies on `-[NSWindow _setPreventsActivation:]`,
 which is not public API (`NSPanel` uses it internally for its non-activating
-style). The same windows also report `NSWindowStyleMaskNonactivatingPanel` from
-`-styleMask` (an override added to the window's class, active for those windows
-only): macOS lets a regular app's window float over another app's full-screen
-Space only as a non-activating panel, and Godot's windows are `NSWindow`s. The add-on calls it only behind a `respondsToSelector:` check and while
+style). The window's style mask is left as Godot set it: Godot reads
+"borderless" as `styleMask == NSWindowStyleMaskBorderless`. The add-on calls it only behind a `respondsToSelector:` check and while
 `vue_godot_desktop/macos/nonactivating_windows=true` (default). With the
 setting off, or without the method, a click or drag on the companion window
 activates the app: the user's app loses the focus, the menu bar switches, and

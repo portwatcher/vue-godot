@@ -345,13 +345,36 @@ the frame rate drops while no window of the app is visible.
 
 ### A Desktop Window Does Not Show Over A Full-Screen App (macOS)
 
-Check the window's options and the app's policy: `allSpaces` and a `focus` of
-`'on-demand'` or `'never'` (a regular app's window floats over another app's
-full-screen Space only as a non-activating panel; accessory mode needs no
-more), and `vue_godot_desktop/macos/nonactivating_windows` not set to `false`.
-The read-only proof checks it with any app in full screen on the visible Space
-and sends no input:
+Check the window's options and the app's policy: `allSpaces`, a `focus` of
+`'on-demand'` or `'never'`, and `vue_godot_desktop/macos/nonactivating_windows`
+not set to `false`. Accessory mode is the known way for a window to float over
+another app's full-screen Space; for a regular app it is not proved. If the
+user is moved to a desktop Space at launch, see "The App Moves The User Off A
+Full-Screen Space At Launch". The read-only proof checks it with any app in
+full screen on the visible Space and sends no input:
 `npm run proof:macos --workspace=desktop-companion-demo -- --fullscreen-space`.
+
+### The App Moves The User Off A Full-Screen Space At Launch (macOS)
+
+The app was activated: macOS shows the Space of its ordinary windows. Set
+`vue_godot_desktop/macos/launch_in_background=true` (and
+`activation_policy="accessory"` with `LSUIElement` for a companion), and do
+not call `activateApp()` or `setAccessoryMode(false)` from start code.
+`nativeDesktop.launchInfo()` tells what happened: `becameActiveAtLaunch`,
+`yieldedAtLaunch`, and `unbundledActivationSkipped` (Godot's activation for an
+app started without Launch Services, for example from a terminal, which the
+add-on skips during the launch).
+
+### A Transparent Window Gets A Title Bar Or A Shadow After Hide And Show (macOS)
+
+Godot makes a new native window at each show of a window other than the main
+one, from the flags it read back from the old one, and it reads "borderless"
+as `styleMask == NSWindowStyleMaskBorderless`. Code that changes the reported
+style mask of a Godot window (for example to add
+`NSWindowStyleMaskNonactivatingPanel`) makes the next show create a titled
+window; a transparent titled window gets a shadow and a background alpha of
+0.004. `@vue-godot/desktop` leaves the style mask alone;
+`nativeDesktop.getWindowAppearance(handle)` shows the native flags.
 
 ### `JavaScript Promise job drain failed: InternalError: interrupted`
 

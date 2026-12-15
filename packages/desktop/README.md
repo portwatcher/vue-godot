@@ -134,25 +134,30 @@ on the same monitor at another index, or clamped on the primary screen.
   (Godot cannot hide a borderless main window), other windows with `Window.hide()`.
 - `allSpaces` sets `CanJoinAllSpaces | FullScreenAuxiliary | Stationary |
   IgnoresCycle` and applies it again after Godot changes the window.
-- Over another app's full-screen Space: macOS lets a window of a regular app
-  (one with a Dock icon) float there only when it is a non-activating panel.
-  Godot creates every window as an `NSWindow` subclass, never an `NSPanel`, so
-  for a window with `focus: 'on-demand'` or `'never'` the add-on makes it
-  report the non-activating panel style (`NSWindowStyleMaskNonactivatingPanel`
-  from `-styleMask`, for that window only) in addition to keeping clicks from
-  activating the app. An accessory-mode app's windows may float there anyway.
-  A `focus: 'normal'` window with `allSpaces` in a regular app stays off other
-  apps' full-screen Spaces. The read-only proof `--fullscreen-space` (see
-  Tests) checks this on a real full-screen Space.
+- Over another app's full-screen Space: an accessory-mode app's all-Spaces
+  windows may float there. For a regular app (one with a Dock icon) macOS is
+  known to allow it for non-activating panels (`NSPanel`); Godot creates every
+  window as an `NSWindow` subclass. The add-on makes a `focus: 'on-demand'` or
+  `'never'` window non-activating (see below) and leaves its style mask alone:
+  Godot reads "borderless" as `styleMask == NSWindowStyleMaskBorderless`, and
+  a window that reported the panel style bit came back from its next show
+  with a title bar and a shadow. Whether a regular app's non-activating window
+  shows over another app's full-screen Space is not proved yet; the read-only
+  proof `--fullscreen-space` (see Tests) checks it. Accessory mode is the
+  known way.
 - The add-on orders an all-Spaces window in again whenever that decides where
-  it shows: when it joins all Spaces (after the non-activating style is set),
+  it shows: when it joins all Spaces (after it was made non-activating),
   after an activation-policy change, after `activateApp()` ends a background
   launch, and after every Space change in which it did not come along (the user
   switched Spaces, or macOS switched because an app was activated or handed
   the activation back). Godot orders a window that takes no focus relative to
   the main window, which puts it on the main window's Space first.
 - `nativeDesktop.isWindowOnActiveSpace(handle)` reports
-  `NSWindow.isOnActiveSpace`.
+  `NSWindow.isOnActiveSpace`; `isWindowNonactivating(handle)` whether the
+  add-on made the window non-activating; `getWindowNumber(handle)` the
+  `NSWindow.windowNumber`, which is `kCGWindowNumber` in the window list
+  (Godot makes a new native window, with a new number, at every show of a
+  window other than the main one).
 - `nativeDesktop.getWindowAppearance(handle)` reports what makes a window
   see-through without a screen capture: `opaque` (`NSWindow.isOpaque`),
   `backgroundAlpha`, `hasShadow`, `alphaValue` and `layerOpaque` (the content
@@ -163,7 +168,7 @@ on the same monitor at another index, or clamped on the primary screen.
 - Activating a regular app (for example after sign-in) makes macOS switch to
   the Space of its ordinary windows, as for any app; the all-Spaces window
   comes along. `vue_godot_desktop/macos/launch_in_background=true` keeps the
-  launch from doing that (the add-on hands the launch activation back at once).
+  launch from doing that (see Launch without taking the focus below).
 
 ## Keyboard input in a window that must not take the focus
 
@@ -185,17 +190,13 @@ hand.
 To keep a click on the window from activating the app, the add-on calls
 `-[NSWindow _setPreventsActivation:]`. This is **not public API**: it is what
 `NSPanel`'s non-activating style uses internally, and Godot's windows are not
-panels. For the same windows it also adds a `-styleMask` override to the
-window's class that reports `NSWindowStyleMaskNonactivatingPanel` for those
-windows only (public API, used outside `NSPanel`; the class of the window
-object is not changed, because AppKit observes windows with KVO). The add-on calls it only when `NSWindow` responds to the selector, and
+panels. The add-on calls it only when `NSWindow` responds to the selector, and
 only while `vue_godot_desktop/macos/nonactivating_windows` is `true` (the
 default). `getDesktopFeatureStatus('nonactivating-window')` reports whether it
 is in effect.
 
 When the setting is `false`, or a macOS version no longer has the method, a
-regular app's window no longer floats over another app's full-screen Space,
-and a click or a drag on a `focus: 'never'` / `'on-demand'` window activates the app:
+click or a drag on a `focus: 'never'` / `'on-demand'` window activates the app:
 the app the user was working in loses the focus, the menu bar switches to this
 app (a regular app also comes forward in the Dock), and macOS may move to the
 Space of the app's ordinary windows. Keyboard input on demand keeps working and
@@ -362,13 +363,47 @@ follows Apple's documented codes; the prompt itself was not clicked in a test.
 - App Nap can throttle a background app; `createPowerPolicy` opts out while
   a window is visible and allows it again while idle. (A 1 fps exported demo
   turned out to be the launch-at-login status polling, see above.)
-- No focus at launch: `vue_godot_desktop/macos/launch_in_background=true`.
-  Godot activates the app when its main window first shows; the add-on gives
-  the activation back to the app in front immediately (the proof checks that
-  the front app is unchanged after launch). The app's policy is
-  "prohibited" until the launch finishes; `isAccessoryMode()` meanwhile
-  reports the configured policy, and switching to the policy the app already
-  has succeeds.
+- No focus at launch: `vue_godot_desktop/macos/launch_in_background=true`,
+  see [Launch without taking the focus](#launch-without-taking-the-focus-macos).
+
+## Launch without taking the focus (macOS)
+
+An app that activates moves the user to the Space of its ordinary windows:
+from another app's full-screen Space, to a desktop Space. With
+`vue_godot_desktop/macos/launch_in_background=true`:
+
+- The app's policy is "prohibited" from the add-on's start until the launch
+  finishes, so Godot's activation when its main window first shows, and the
+  activation Launch Services asks for when the Dock or Finder opens the app,
+  are refused. `finishLaunch()` (called by `installDesktop`, or after 5 s)
+  sets the configured policy without activating; an activation that gets
+  through during the launch is handed back to the app that was in front.
+  `isAccessoryMode()` meanwhile reports the configured policy, and switching
+  to the policy the app already has succeeds.
+- Started without Launch Services (from a terminal, or by a process that runs
+  the executable inside the bundle itself, as a test harness does), Godot runs
+  a workaround that makes the process a foreground application
+  (`TransformProcessType`) and activates it, past the prohibited policy. The
+  add-on skips that workaround during the launch; `launchInfo()` reports
+  `unbundledActivationGuarded` and `unbundledActivationSkipped`. Started from
+  the Dock, Finder, a login item or `open`, Godot does not run it.
+- `launchInfo().becameActiveAtLaunch` and `yieldedAtLaunch` say whether an
+  activation got through and was handed back.
+
+What stays with the app (the add-on cannot set it):
+
+- Export option `application/additional_plist_content` with
+  `<key>LSUIElement</key><true/>` for an app that starts in accessory mode:
+  no Dock icon and no menu bar during the launch. Do not use
+  `LSBackgroundOnly`: such an app can never be active, so keyboard input on
+  demand cannot work.
+- Project settings `vue_godot_desktop/macos/launch_in_background=true` and
+  `vue_godot_desktop/macos/activation_policy="accessory"`.
+- The app's own start code: calling `activateApp()` or `setAccessoryMode(false)`
+  with an ordinary window open, or showing a `focus: 'normal'` window with
+  `show({ activate: true })`, activates the app and moves the user to that
+  window's Space. A new ordinary window opened while the user is on another
+  app's full-screen Space is placed on a desktop Space.
 
 ## Requirements
 
@@ -386,6 +421,7 @@ npm run smoke:native --workspace=packages/desktop   # stock Godot, headless
 npm run smoke --workspace=desktop-companion-demo     # godot-js-runtime + add-on + Vue app, headless
 npm run proof:macos --workspace=desktop-companion-demo   # real windows (moves the mouse)
 npm run proof:macos --workspace=desktop-companion-demo -- --fullscreen-space   # read-only, another app in full screen
+npm run proof:macos --workspace=desktop-companion-demo -- --fullscreen-space --app <Exported.app> --launch-services
 npm run export:macos --workspace=desktop-companion-demo  # exported, thinned, signed app
 ```
 
@@ -397,9 +433,24 @@ on any JavaScript error in the Godot log, also one thrown inside a Godot
 callback or an interrupted Promise job. `VGD_SMOKE_SKIP_KEYCHAIN=1` skips the
 Keychain round trip on runners without an unlocked login keychain.
 
-`smoke:native` also compiles `native/src/macos/panel_style.mm` with a small
-AppKit program and checks the non-activating panel style on windows that are
-never ordered in (`scripts/check-panel-style.mjs`).
+`smoke:native` also compiles `native/src/macos/godot_appkit.mm` with a small
+AppKit program (`scripts/check-godot-appkit.mjs`), with windows that are never
+ordered in: a non-activating borderless window still has
+`styleMask == NSWindowStyleMaskBorderless`, no shadow and background alpha 0,
+and the launch guard skips a stand-in for Godot's unbundled-start activation
+only while the launch runs.
+
+The read-only full-screen proof records the front app and whether the Dock's
+window is on screen (it is not on a full-screen Space) before and after the
+launch, every change until the demo is ready, and at each check; it checks
+that the launch kept the full-screen Space, and after the start, the regular
+policy, hide/show and the accessory policy that the pet is on that Space and
+see-through (not opaque, background alpha < 0.01, no shadow, borderless,
+`transparent_bg`, viewport border strip alpha < 0.01). It finds the pet in the
+window list by its window number. `--launch-services activate|background`
+starts the exported app (or the editor binary) through Launch Services as
+the Dock (activate) or a login item (background) does; without it the harness
+runs the executable itself.
 
 `smoke:native` runs the Keychain round trip through the asynchronous calls
 with `VUEGODOT_DESKTOP_TEST_KEYCHAIN_DELAY_MS=400`: the add-on holds each

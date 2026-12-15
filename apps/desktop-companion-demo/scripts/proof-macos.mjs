@@ -1,12 +1,19 @@
 // macOS real-window proof of the demo (see scripts/proof/harness.swift).
 //   node scripts/proof-macos.mjs [--app <Exported.app> [--login-item]] [--skip clicks,keyboard,...]
 //   node scripts/proof-macos.mjs --fullscreen-space [--app <Exported.app>] [--observe <seconds>] [--activate]
+//                                [--launch-services activate|background]
 // --fullscreen-space is read-only (no synthetic input): with another app in
 // full screen on the visible Space (the operator's own browser is enough), it
-// checks that the companion shows on that Space at start, with the regular
-// policy, after hide/show and with the accessory policy. --observe samples
-// while the operator switches Spaces by hand; --activate also lets the app
-// activate itself and hands the activation back (macOS switches Spaces).
+// checks that the launch keeps that Space, that the companion shows on it at
+// start, with the regular policy, after hide/show and with the accessory
+// policy, and that it stays see-through (no shadow, background alpha 0) after
+// each of those steps. It records the front app and the Space before and
+// after the launch and at each check. --observe samples while the operator
+// switches Spaces by hand; --activate also lets the app activate itself and
+// hands the activation back (macOS switches Spaces).
+// --launch-services starts the app bundle through Launch Services, as the Dock
+// or Finder (activate) or a login item (background) do; without it the
+// harness runs the executable itself, which Godot treats as a terminal start.
 // --login-item registers the exported app as a login item and unregisters it
 // again (SMAppService); the run checks that the status is back afterwards.
 // The harness moves the mouse, types into the demo's text field (only while
@@ -70,11 +77,25 @@ const fullScreenEnv = {
   VGD_PROOF_OBSERVE_SECONDS: option('--observe') ?? '0',
   VGD_PROOF_FULLSCREEN_ACTIVATE: process.argv.includes('--activate') ? '1' : '0',
 }
+const launchServicesValue = option('--launch-services')
+const launchServices = process.argv.includes('--launch-services')
+  ? launchServicesValue && !launchServicesValue.startsWith('--')
+    ? launchServicesValue
+    : 'activate'
+  : ''
+if (launchServices && !['activate', 'background'].includes(launchServices)) {
+  throw new Error('--launch-services takes activate or background')
+}
 if (fullScreenSpace) {
   const executable = appBundle
     ? path.join(appBundle, 'Contents/MacOS', fs.readdirSync(path.join(appBundle, 'Contents/MacOS'))[0])
     : requireGodotExecutable().executable
-  runs.push(runHarness('fullscreen-space', executable, appBundle ? [] : ['--path', projectDir], fullScreenEnv))
+  runs.push(
+    runHarness('fullscreen-space', executable, appBundle ? [] : ['--path', projectDir], {
+      ...fullScreenEnv,
+      VGD_PROOF_LAUNCH_SERVICES: launchServices,
+    }),
+  )
 } else if (appBundle) {
   const name = path.basename(appBundle, '.app')
   const executable = path.join(appBundle, 'Contents/MacOS', fs.readdirSync(path.join(appBundle, 'Contents/MacOS'))[0] ?? name)
