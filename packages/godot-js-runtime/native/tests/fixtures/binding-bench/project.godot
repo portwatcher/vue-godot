@@ -1,0 +1,25 @@
+config_version=5
+
+[application]
+
+config/name="godot-js-runtime binding benchmark"
+run/main_scene="res://bench.tscn"
+config/features=PackedStringArray("4.4")
+
+[native_extensions]
+
+paths=["res://addons/godot_js_runtime/godot_js_runtime.gdextension"]
+
+[audio]
+
+driver/driver="Dummy"
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+
+[godot_js_runtime]
+
+runtime/maximum_promise_jobs_per_frame=1000000
+runtime/execution_timeout_milliseconds=600000

@@ -451,6 +451,8 @@ test('godot-js-runtime native source uses only public GDExtension and godot-cpp 
       )
       assert.ok(
         includePath === 'gdextension_interface.h' ||
+          // The coarse Mach clock of the execution limit (a system header).
+          includePath === 'mach/mach_time.h' ||
           !includePath.includes('/') ||
           includePath.startsWith('godot_cpp/') ||
           includePath.startsWith('godot_js_runtime/'),

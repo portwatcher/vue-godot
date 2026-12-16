@@ -12,9 +12,11 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -50,6 +52,7 @@
 #include "godot_js_runtime/generated/binding_metadata.gen.hpp"
 #include "godot_js_runtime/generated/utility_dispatch.gen.hpp"
 #include "godot_js_runtime/modules/class_reflection.hpp"
+#include "godot_js_runtime/runtime/execution_budget.hpp"
 #include "godot_js_runtime/runtime/native_dispatch.hpp"
 #include "godot_js_runtime/runtime/scoped_js_value.hpp"
 #include "godot_js_runtime/runtime/string_conversion.hpp"
@@ -96,11 +99,204 @@ bool is_packed_variant_type(godot::Variant::Type type) {
 			type <= godot::Variant::PACKED_VECTOR4_ARRAY;
 }
 
+// A new typed array over a copy of `byte_count` bytes. The typed array
+// constructor reads offset and length arguments (argv[1], argv[2]) whether
+// or not they are passed, so all three are given.
+JSValue typed_array_from_bytes(
+		JSContext *context,
+		const std::uint8_t *bytes,
+		std::size_t byte_count,
+		std::size_t element_count,
+		JSTypedArrayEnum typed_array_type) {
+	JSValue buffer = JS_NewArrayBufferCopy(context, byte_count == 0U ? nullptr : bytes, byte_count);
+	if (JS_IsException(buffer)) {
+		return JS_EXCEPTION;
+	}
+	JSValueConst arguments[] = {
+		buffer,
+		JS_NewInt32(context, 0),
+		JS_NewInt64(context, static_cast<std::int64_t>(element_count)),
+	};
+	JSValue result = JS_NewTypedArray(context, 3, arguments, typed_array_type);
+	JS_FreeValue(context, buffer);
+	return result;
+}
+
+// The converted arguments of one native call, with the array of Variant
+// pointers that Godot takes: on the stack for the usual handful, on the
+// heap beyond that (no allocation per call in the common case).
+class ArgumentBuffer {
+public:
+	static constexpr std::size_t INLINE_CAPACITY = 8U;
+
+	ArgumentBuffer() = default;
+	ArgumentBuffer(const ArgumentBuffer &) = delete;
+	ArgumentBuffer &operator=(const ArgumentBuffer &) = delete;
+
+	~ArgumentBuffer() {
+		for (std::size_t index = 0; index < inline_count; ++index) {
+			inline_values()[index].~Variant();
+		}
+	}
+
+	void reserve(std::size_t capacity) {
+		if (capacity > INLINE_CAPACITY && !on_heap) {
+			move_to_heap(capacity);
+		}
+	}
+
+	// Constructs the next value in place from `source` (anything a Variant
+	// is constructed from).
+	template <typename Source>
+	void emplace(Source &&source) {
+		if (!on_heap && inline_count == INLINE_CAPACITY) {
+			move_to_heap(INLINE_CAPACITY * 2U);
+		}
+		if (on_heap) {
+			if (heap_values.size() == heap_values.capacity()) {
+				move_to_heap(heap_values.capacity() * 2U);
+			}
+			heap_values.emplace_back(std::forward<Source>(source));
+			heap_pointers.push_back(&heap_values.back());
+			return;
+		}
+		godot::Variant *slot = new (inline_values() + inline_count)
+				godot::Variant(std::forward<Source>(source));
+		inline_pointers[inline_count] = slot;
+		++inline_count;
+	}
+
+	void push(godot::Variant &&value) {
+		if (!on_heap && inline_count == INLINE_CAPACITY) {
+			move_to_heap(INLINE_CAPACITY * 2U);
+		}
+		if (on_heap) {
+			if (heap_values.size() == heap_values.capacity()) {
+				move_to_heap(heap_values.capacity() * 2U);
+			}
+			heap_values.push_back(std::move(value));
+			heap_pointers.push_back(&heap_values.back());
+			return;
+		}
+		godot::Variant *slot =
+				new (inline_values() + inline_count) godot::Variant(std::move(value));
+		inline_pointers[inline_count] = slot;
+		++inline_count;
+	}
+
+	std::size_t size() const {
+		return on_heap ? heap_values.size() : inline_count;
+	}
+
+	bool empty() const {
+		return size() == 0U;
+	}
+
+	godot::Variant &operator[](std::size_t index) {
+		return on_heap ? heap_values[index] : inline_values()[index];
+	}
+
+	const godot::Variant *const *pointers() const {
+		return on_heap ? heap_pointers.data() : inline_pointers;
+	}
+
+	const godot::Variant **mutable_pointers() {
+		return on_heap ? heap_pointers.data() : inline_pointers;
+	}
+
+	// The values themselves, contiguous.
+	const godot::Variant *data() {
+		return on_heap ? heap_values.data() : inline_values();
+	}
+
+private:
+	godot::Variant *inline_values() {
+		return reinterpret_cast<godot::Variant *>(inline_storage);
+	}
+
+	// Moves every value to the heap vector, which then has room for
+	// `capacity` values without moving again (the pointers stay valid).
+	void move_to_heap(std::size_t capacity) {
+		std::vector<godot::Variant> values;
+		values.reserve(capacity);
+		if (on_heap) {
+			for (godot::Variant &value : heap_values) {
+				values.push_back(std::move(value));
+			}
+		} else {
+			for (std::size_t index = 0; index < inline_count; ++index) {
+				values.push_back(std::move(inline_values()[index]));
+				inline_values()[index].~Variant();
+			}
+			inline_count = 0;
+		}
+		heap_values = std::move(values);
+		heap_pointers.clear();
+		heap_pointers.reserve(capacity);
+		for (godot::Variant &value : heap_values) {
+			heap_pointers.push_back(&value);
+		}
+		on_heap = true;
+	}
+
+	alignas(godot::Variant) std::byte inline_storage[INLINE_CAPACITY * sizeof(godot::Variant)];
+	const godot::Variant *inline_pointers[INLINE_CAPACITY] = {};
+	std::size_t inline_count = 0;
+	bool on_heap = false;
+	std::vector<godot::Variant> heap_values;
+	std::vector<const godot::Variant *> heap_pointers;
+};
+
 } // namespace
 
 struct GodotBinding::Impl {
 	struct WrapperPayload;
 	struct CallbackRoot;
+
+	// How a value of a declared type ("int", "enum::Node.ProcessMode",
+	// "Node3D", "Vector2", ...) is converted, parsed once from the type
+	// spelling. SLOW: always through to_variant.
+	enum class ArgumentKind : std::uint8_t {
+		UNPARSED,
+		SLOW,
+		VARIANT,
+		BOOL,
+		INT,
+		FLOAT,
+		STRING,
+		STRING_NAME,
+		NODE_PATH,
+		OBJECT,
+		BUILTIN,
+	};
+
+	struct ArgumentType {
+		ArgumentKind kind = ArgumentKind::UNPARSED;
+		// BUILTIN (and STRING, STRING_NAME, NODE_PATH): the Variant type.
+		godot::Variant::Type variant_type = godot::Variant::NIL;
+		// OBJECT: the expected class, NO_INDEX for any object.
+		std::uint32_t class_index = NO_INDEX;
+	};
+
+	// How a method's return value comes back from a ptrcall (NONE: the
+	// method is called through Variants).
+	enum class ReturnKind : std::uint8_t {
+		NONE,
+		VOID,
+		BOOL,
+		INT,
+		FLOAT,
+		STRING,
+		OBJECT,
+		VARIANT,
+		BUILTIN,
+	};
+
+	struct ReturnType {
+		ReturnKind kind = ReturnKind::NONE;
+		godot::Variant::Type variant_type = godot::Variant::NIL;
+	};
+
 
 	struct WeakObjectEntry {
 		JSValue weak_reference = JS_UNDEFINED;
@@ -141,9 +337,52 @@ struct GodotBinding::Impl {
 	// higher indexes are classes reflected from ClassDB at run time
 	// (classes of other GDExtensions and engine classes newer than the
 	// generated tables).
+	// A method bind resolved once and reused. Only for methods of engine
+	// classes: their binds live as long as the process, while a hot reload
+	// of another GDExtension in the editor replaces the binds of its classes
+	// (those are looked up per call).
+	struct MethodBindCache {
+		GDExtensionMethodBindPtr method_bind = nullptr;
+		bool resolved = false;
+	};
+
+	enum class PtrcallSupport : std::uint8_t {
+		UNKNOWN,
+		NO,
+		YES,
+	};
+
+	// What a generated method needs per call, built on its first call.
+	struct GeneratedMethodState {
+		godot::StringName method_name;
+		MethodBindCache bind_cache;
+		// Whether calls with every declared argument may use ptrcall (see
+		// ptrcall_support), and how its result is read.
+		PtrcallSupport ptrcall = PtrcallSupport::UNKNOWN;
+		ReturnType return_type;
+	};
+
+	// A generated utility function called through its pointer when its
+	// signature has only plain types (see utility_state).
+	struct UtilityState {
+		bool resolved = false;
+		GDExtensionPtrUtilityFunction function = nullptr;
+		ReturnType return_type;
+	};
+
+	// What a generated property needs per access, built on its first use.
+	struct GeneratedPropertyState {
+		godot::StringName name;
+		// The type that assigned values are converted to (an editor hint
+		// such as "BaseMaterial3D,ShaderMaterial" resolved to its class).
+		std::string value_type;
+		ArgumentType value_kind;
+	};
+
 	struct ClassRecord {
 		std::string name;
 		godot::StringName godot_name;
+		bool godot_name_ready = false;
 		std::uint32_t parent = NO_INDEX;
 		bool generated = false;
 		bool instantiable = false;
@@ -162,6 +401,9 @@ struct GodotBinding::Impl {
 		std::uint32_t flags = 0;
 		bool has_hash = false;
 		std::uint32_t hash = 0;
+		// Used only when the owner is an engine class (see MethodBindCache).
+		MethodBindCache bind_cache;
+		mutable std::vector<ArgumentType> argument_types;
 	};
 
 	struct DynamicProperty {
@@ -194,6 +436,9 @@ struct GodotBinding::Impl {
 		std::uint16_t required_arguments_count = 0;
 		const generated::BindingArgument *generated_arguments = nullptr;
 		const ReflectedArgument *reflected_arguments = nullptr;
+		// Parsed argument types, filled on first use (same length as the
+		// declared arguments).
+		ArgumentType *argument_types = nullptr;
 
 		const char *argument_name(int index) const {
 			return generated_arguments != nullptr
@@ -285,6 +530,36 @@ struct GodotBinding::Impl {
 	std::deque<DynamicMethod> dynamic_methods;
 	std::deque<DynamicProperty> dynamic_properties;
 	std::deque<DynamicSignal> dynamic_signals;
+	// Per generated method, property and builtin member, filled on first
+	// use (indexes as in the generated tables).
+	std::vector<std::unique_ptr<GeneratedMethodState>> generated_method_states;
+	std::vector<std::unique_ptr<GeneratedPropertyState>> generated_property_states;
+	std::vector<std::unique_ptr<godot::StringName>> builtin_member_names;
+	std::vector<ArgumentType> generated_argument_types;
+	std::vector<UtilityState> utility_states;
+	struct StringConversionEntry {
+		JSValue string = JS_UNDEFINED;
+		ArgumentKind kind = ArgumentKind::UNPARSED;
+		godot::Variant value;
+	};
+	static constexpr std::size_t STRING_CONVERSION_SLOTS = 256U;
+	// Longer strings are converted every time: the cache would keep them
+	// alive twice (JavaScript and Godot copies) until their slot is reused.
+	// Names and paths, which the cache is for, are far shorter.
+	static constexpr std::int64_t STRING_CONVERSION_MAX_LENGTH = 256;
+	std::vector<StringConversionEntry> string_conversions;
+	// Class tags of the generated classes, looked up once (an engine
+	// class's tag is fixed for the process); nullptr until looked up.
+	std::vector<void *> generated_class_tags;
+	std::vector<std::uint8_t> generated_class_tag_resolved;
+	// Pointer to the internal value of a Variant, per Variant type
+	// (Godot 4.4+); empty when the engine does not offer it.
+	std::vector<GDExtensionVariantGetInternalPtrFunc> variant_internal_getters;
+	GDExtensionObjectPtr class_db_singleton = nullptr;
+	// The host's accounting of time in native calls (not counted by the
+	// execution limit); null when the host gives none.
+	ExecutionBudget *execution_budget = nullptr;
+	godot::StringName class_call_static_name;
 	std::vector<std::string> export_names;
 	// Value types of generated properties whose dump type is an editor hint
 	// ("BaseMaterial3D,ShaderMaterial" -> "Material"), by that hint.
@@ -303,6 +578,7 @@ struct GodotBinding::Impl {
 	std::vector<std::weak_ptr<CallbackRoot>> callback_roots;
 	std::vector<std::shared_ptr<CallbackRoot>> deferred_callback_releases;
 	std::vector<SignalConnection> signal_connections;
+	std::size_t signal_connections_prune_size = 64U;
 	JSValue weak_reference_constructor = JS_UNDEFINED;
 	JSValue module_object = JS_UNDEFINED;
 	std::uint64_t next_wrapper_serial = 1;
@@ -361,21 +637,43 @@ struct GodotBinding::Impl {
 
 	static std::mutex context_bindings_mutex;
 	static std::unordered_map<JSContext *, Impl *> context_bindings;
+	// Bumped on every registration change, so a thread's cached lookup
+	// below is valid only while no context was added or removed since.
+	static std::atomic_uint64_t context_bindings_generation;
 
+	struct ContextBindingCache {
+		JSContext *context = nullptr;
+		Impl *binding = nullptr;
+		std::uint64_t generation = 0;
+	};
+
+	// Every native callback starts here, so the common case (the same
+	// context as the previous call on this thread) takes no lock.
 	static Impl *from_context(JSContext *lookup_context) {
+		thread_local ContextBindingCache cache;
+		if (cache.context == lookup_context &&
+				cache.generation == context_bindings_generation.load(std::memory_order_acquire)) {
+			return cache.binding;
+		}
 		std::lock_guard<std::mutex> lock(context_bindings_mutex);
 		const auto iterator = context_bindings.find(lookup_context);
-		return iterator == context_bindings.end() ? nullptr : iterator->second;
+		Impl *binding = iterator == context_bindings.end() ? nullptr : iterator->second;
+		cache.context = lookup_context;
+		cache.binding = binding;
+		cache.generation = context_bindings_generation.load(std::memory_order_acquire);
+		return binding;
 	}
 
 	static void register_context(JSContext *binding_context, Impl *binding) {
 		std::lock_guard<std::mutex> lock(context_bindings_mutex);
 		context_bindings.emplace(binding_context, binding);
+		context_bindings_generation.fetch_add(1, std::memory_order_acq_rel);
 	}
 
 	static void unregister_context(JSContext *binding_context) {
 		std::lock_guard<std::mutex> lock(context_bindings_mutex);
 		context_bindings.erase(binding_context);
+		context_bindings_generation.fetch_add(1, std::memory_order_acq_rel);
 	}
 
 	static void object_finalizer(JSRuntime *, JSValueConst value) {
@@ -778,13 +1076,20 @@ struct GodotBinding::Impl {
 		return wrapper;
 	}
 
-	JSValue wrap_builtin(const godot::Variant &value, std::uint32_t builtin_index) {
+	// `movable`, when given, is `value` itself and may be moved into the
+	// wrapper instead of copied.
+	JSValue wrap_builtin(
+			const godot::Variant &value,
+			std::uint32_t builtin_index,
+			godot::Variant *movable = nullptr) {
 		if (builtin_index >= builtin_class_ids.size() ||
 				builtin_index >= builtin_prototypes.size()) {
 			return JS_ThrowInternalError(context, "Godot builtin wrapper metadata is invalid");
 		}
-		const bool identity_container = value.get_type() == godot::Variant::ARRAY ||
-				value.get_type() == godot::Variant::DICTIONARY;
+		// Read before `value` may be moved into the payload.
+		const godot::Variant::Type type = value.get_type();
+		const bool identity_container = type == godot::Variant::ARRAY ||
+				type == godot::Variant::DICTIONARY;
 		if (identity_container) {
 			for (auto iterator = container_wrappers.begin();
 					iterator != container_wrappers.end();) {
@@ -815,14 +1120,23 @@ struct GodotBinding::Impl {
 			return wrapper;
 		}
 		const std::uint64_t serial = identity_container ? next_wrapper_serial++ : 0;
-		auto *payload = new WrapperPayload{
-			this,
-			value,
-			builtin_index,
-			NO_INDEX,
-			0,
-			serial,
-		};
+		auto *payload = movable != nullptr
+				? new WrapperPayload{
+					  this,
+					  std::move(*movable),
+					  builtin_index,
+					  NO_INDEX,
+					  0,
+					  serial,
+				  }
+				: new WrapperPayload{
+					  this,
+					  value,
+					  builtin_index,
+					  NO_INDEX,
+					  0,
+					  serial,
+				  };
 		JS_SetOpaque(wrapper, payload);
 		live_wrappers.fetch_add(1, std::memory_order_acq_rel);
 		if (identity_container) {
@@ -841,10 +1155,12 @@ struct GodotBinding::Impl {
 			container_wrappers.push_back(
 					{ weak_reference.release(), serial });
 		}
-		const godot::Variant::Type type = value.get_type();
 		if (type == godot::Variant::STRING_NAME || type == godot::Variant::NODE_PATH ||
 				type == godot::Variant::RID) {
-			if (JS_FreezeObject(context, wrapper) < 0) {
+			// Frozen: these wrappers have no own properties (no indexing, no
+			// keys), so making them non-extensible freezes them, without the
+			// property walk of JS_FreezeObject.
+			if (JS_PreventExtensions(context, wrapper) < 0) {
 				JS_FreeValue(context, wrapper);
 				return JS_EXCEPTION;
 			}
@@ -853,6 +1169,16 @@ struct GodotBinding::Impl {
 	}
 
 	JSValue from_variant(const godot::Variant &value) {
+		return from_variant_value(value, nullptr);
+	}
+
+	// For a result that is not needed afterwards: a value-type result is
+	// moved into its wrapper.
+	JSValue from_variant(godot::Variant &&value) {
+		return from_variant_value(value, &value);
+	}
+
+	JSValue from_variant_value(const godot::Variant &value, godot::Variant *movable) {
 		const godot::Variant::Type type = value.get_type();
 		switch (type) {
 			case godot::Variant::NIL:
@@ -880,7 +1206,8 @@ struct GodotBinding::Impl {
 		}
 		return wrap_builtin(
 				value,
-				static_cast<std::uint32_t>(builtin_index_by_variant_type[type_index]));
+				static_cast<std::uint32_t>(builtin_index_by_variant_type[type_index]),
+				movable);
 	}
 
 	bool construct_variant(
@@ -888,18 +1215,23 @@ struct GodotBinding::Impl {
 			const std::vector<godot::Variant> &arguments,
 			godot::Variant &result,
 			std::string &error) const {
-		std::vector<const godot::Variant *> argument_pointers;
-		argument_pointers.reserve(arguments.size());
-		for (const godot::Variant &argument : arguments) {
-			argument_pointers.push_back(&argument);
+		const godot::Variant *inline_pointers[ArgumentBuffer::INLINE_CAPACITY];
+		std::vector<const godot::Variant *> heap_pointers;
+		const godot::Variant **argument_pointers = inline_pointers;
+		if (arguments.size() > ArgumentBuffer::INLINE_CAPACITY) {
+			heap_pointers.resize(arguments.size());
+			argument_pointers = heap_pointers.data();
+		}
+		for (std::size_t index = 0; index < arguments.size(); ++index) {
+			argument_pointers[index] = &arguments[index];
 		}
 		GDExtensionCallError call_error{};
 		alignas(godot::Variant) std::byte storage[sizeof(godot::Variant)]{};
 		godot::internal::gdextension_interface_variant_construct(
 				static_cast<GDExtensionVariantType>(type),
 				storage,
-				reinterpret_cast<GDExtensionConstVariantPtr *>(argument_pointers.data()),
-				static_cast<std::int32_t>(argument_pointers.size()),
+				reinterpret_cast<GDExtensionConstVariantPtr *>(argument_pointers),
+				static_cast<std::int32_t>(arguments.size()),
 				&call_error);
 		if (call_error.error == GDEXTENSION_CALL_OK) {
 			result = godot::Variant(
@@ -1463,7 +1795,70 @@ struct GodotBinding::Impl {
 		return false;
 	}
 
-	static MethodView method_view(
+	const godot::StringName &class_godot_name(std::uint32_t class_index) {
+		ClassRecord &record = class_records[class_index];
+		if (!record.godot_name_ready) {
+			record.godot_name = godot::StringName(godot_string(record.name));
+			record.godot_name_ready = true;
+		}
+		return record.godot_name;
+	}
+
+	GeneratedMethodState &generated_method_state(std::uint32_t method_index) {
+		std::unique_ptr<GeneratedMethodState> &state =
+				generated_method_states[method_index];
+		if (state == nullptr) {
+			state = std::make_unique<GeneratedMethodState>();
+			state->method_name = godot::StringName(generated::METHODS[method_index].name);
+		}
+		return *state;
+	}
+
+	GeneratedPropertyState &generated_property_state(std::uint32_t property_index) {
+		std::unique_ptr<GeneratedPropertyState> &state =
+				generated_property_states[property_index];
+		if (state == nullptr) {
+			const generated::BindingProperty &property = generated::PROPERTIES[property_index];
+			state = std::make_unique<GeneratedPropertyState>();
+			state->name = godot::StringName(property.name);
+			state->value_type = generated_property_value_type(property.type);
+			state->value_kind = parse_argument_type(state->value_type.c_str());
+		}
+		return *state;
+	}
+
+	const godot::StringName &builtin_member_name(std::uint32_t member_index) {
+		std::unique_ptr<godot::StringName> &name = builtin_member_names[member_index];
+		if (name == nullptr) {
+			name = std::make_unique<godot::StringName>(
+					generated::BUILTIN_MEMBERS[member_index].name);
+		}
+		return *name;
+	}
+
+	// The method bind for a call: resolved once when `cache` is given (engine
+	// classes), otherwise looked up on every call.
+	static GDExtensionMethodBindPtr method_bind_for(
+			const godot::StringName &class_name,
+			const godot::StringName &method_name,
+			std::uint32_t hash,
+			MethodBindCache *cache) {
+		if (cache != nullptr && cache->resolved) {
+			return cache->method_bind;
+		}
+		GDExtensionMethodBindPtr method_bind =
+				godot::internal::gdextension_interface_classdb_get_method_bind(
+						class_name._native_ptr(),
+						method_name._native_ptr(),
+						hash);
+		if (cache != nullptr) {
+			cache->method_bind = method_bind;
+			cache->resolved = true;
+		}
+		return method_bind;
+	}
+
+	MethodView method_view(
 			const generated::BindingMethod &method,
 			const char *owner_name) {
 		MethodView view;
@@ -1473,6 +1868,9 @@ struct GodotBinding::Impl {
 		view.arguments_count = method.arguments_count;
 		view.required_arguments_count = method.required_arguments_count;
 		view.generated_arguments = &generated::ARGUMENTS[method.arguments_offset];
+		if (method.arguments_offset + method.arguments_count <= generated_argument_types.size()) {
+			view.argument_types = &generated_argument_types[method.arguments_offset];
+		}
 		return view;
 	}
 
@@ -1484,7 +1882,382 @@ struct GodotBinding::Impl {
 		view.arguments_count = static_cast<std::uint16_t>(method.arguments.size());
 		view.required_arguments_count = method.required_arguments_count;
 		view.reflected_arguments = method.arguments.data();
+		if (method.argument_types.size() != method.arguments.size()) {
+			method.argument_types.assign(method.arguments.size(), ArgumentType{});
+		}
+		view.argument_types = method.argument_types.data();
 		return view;
+	}
+
+	ArgumentType parse_argument_type(const char *type) const {
+		ArgumentType parsed;
+		parsed.kind = ArgumentKind::SLOW;
+		const std::string name(type);
+		if (name == "Variant") {
+			parsed.kind = ArgumentKind::VARIANT;
+		} else if (name == "bool") {
+			parsed.kind = ArgumentKind::BOOL;
+		} else if (name == "int" || starts_with(name, "enum::") ||
+				starts_with(name, "bitfield::")) {
+			parsed.kind = ArgumentKind::INT;
+		} else if (name == "float") {
+			parsed.kind = ArgumentKind::FLOAT;
+		} else if (name == "String") {
+			parsed.kind = ArgumentKind::STRING;
+			parsed.variant_type = godot::Variant::STRING;
+		} else if (name == "StringName") {
+			parsed.kind = ArgumentKind::STRING_NAME;
+			parsed.variant_type = godot::Variant::STRING_NAME;
+		} else if (name == "NodePath") {
+			parsed.kind = ArgumentKind::NODE_PATH;
+			parsed.variant_type = godot::Variant::NODE_PATH;
+		} else if (name == "Object") {
+			parsed.kind = ArgumentKind::OBJECT;
+		} else if (const auto known_class = class_index_by_name.find(name);
+				known_class != class_index_by_name.end()) {
+			parsed.kind = ArgumentKind::OBJECT;
+			parsed.class_index = known_class->second;
+		} else if (starts_with(name, "typedarray::")) {
+			parsed.kind = ArgumentKind::BUILTIN;
+			parsed.variant_type = godot::Variant::ARRAY;
+		} else if (starts_with(name, "typeddictionary::")) {
+			parsed.kind = ArgumentKind::BUILTIN;
+			parsed.variant_type = godot::Variant::DICTIONARY;
+		} else if (const auto builtin = builtin_index_by_name.find(name);
+				builtin != builtin_index_by_name.end()) {
+			const auto variant_type = static_cast<godot::Variant::Type>(
+					generated::BUILTINS[builtin->second].variant_type);
+			if (variant_type != godot::Variant::NIL) {
+				parsed.kind = ArgumentKind::BUILTIN;
+				parsed.variant_type = variant_type;
+			}
+		}
+		return parsed;
+	}
+
+	const ArgumentType &generated_argument_type(std::uint32_t argument_index) {
+		ArgumentType &type = generated_argument_types[argument_index];
+		if (type.kind == ArgumentKind::UNPARSED) {
+			type = parse_argument_type(generated::ARGUMENTS[argument_index].type);
+		}
+		return type;
+	}
+
+	const ArgumentType &argument_type(const MethodView &method, int index) {
+		static const ArgumentType vararg_type{ ArgumentKind::VARIANT };
+		static const ArgumentType slow_type{ ArgumentKind::SLOW };
+		if (index >= static_cast<int>(method.arguments_count)) {
+			return vararg_type;
+		}
+		if (method.argument_types == nullptr) {
+			return slow_type;
+		}
+		ArgumentType &type = method.argument_types[index];
+		if (type.kind == ArgumentKind::UNPARSED) {
+			type = parse_argument_type(method.argument_type(index));
+		}
+		return type;
+	}
+
+	// How the result of a method returning `type` is read after a ptrcall.
+	// Methods returning a RefCounted class hand over a reference (Ref<T>),
+	// so they keep the Variant call.
+	ReturnType parse_return_type(const char *type) const {
+		ReturnType parsed;
+		const std::string name(type == nullptr ? "" : type);
+		if (name.empty()) {
+			parsed.kind = ReturnKind::VOID;
+		} else if (name == "Variant") {
+			parsed.kind = ReturnKind::VARIANT;
+		} else if (name == "bool") {
+			parsed.kind = ReturnKind::BOOL;
+		} else if (name == "int" || starts_with(name, "enum::") ||
+				starts_with(name, "bitfield::")) {
+			parsed.kind = ReturnKind::INT;
+		} else if (name == "float") {
+			parsed.kind = ReturnKind::FLOAT;
+		} else if (name == "String") {
+			parsed.kind = ReturnKind::STRING;
+		} else if (name == "Object") {
+			parsed.kind = ReturnKind::OBJECT;
+		} else if (const auto known_class = class_index_by_name.find(name);
+				known_class != class_index_by_name.end()) {
+			const std::uint32_t class_index = known_class->second;
+			if (class_index < generated::CLASSES_COUNT &&
+					!generated::CLASSES[class_index].is_refcounted) {
+				parsed.kind = ReturnKind::OBJECT;
+			}
+		} else if (starts_with(name, "typedarray::")) {
+			parsed.kind = ReturnKind::BUILTIN;
+			parsed.variant_type = godot::Variant::ARRAY;
+		} else if (starts_with(name, "typeddictionary::")) {
+			parsed.kind = ReturnKind::BUILTIN;
+			parsed.variant_type = godot::Variant::DICTIONARY;
+		} else if (const auto builtin = builtin_index_by_name.find(name);
+				builtin != builtin_index_by_name.end()) {
+			const auto variant_type = static_cast<godot::Variant::Type>(
+					generated::BUILTINS[builtin->second].variant_type);
+			if (variant_type != godot::Variant::NIL) {
+				parsed.kind = ReturnKind::BUILTIN;
+				parsed.variant_type = variant_type;
+			}
+		}
+		return parsed;
+	}
+
+	bool ptrcall_available() const {
+		return !variant_internal_getters.empty();
+	}
+
+	// Whether a generated class method may be called with ptrcall when every
+	// declared argument is given: an instance method of an engine class
+	// that is not vararg or virtual, with only argument and return types
+	// whose ptrcall encoding is known (the encoding godot-cpp uses).
+	bool generated_method_ptrcall(
+			std::uint32_t method_index,
+			const MethodView &view,
+			GeneratedMethodState &state) {
+		if (state.ptrcall != PtrcallSupport::UNKNOWN) {
+			return state.ptrcall == PtrcallSupport::YES;
+		}
+		const generated::BindingMethod &method = generated::METHODS[method_index];
+		const bool supported = method.owner_kind == generated::BindingOwnerKind::CLASS &&
+				(method.flags & (METHOD_STATIC | METHOD_VARARG | METHOD_VIRTUAL)) == 0 &&
+				ptrcall_signature(view, state.return_type, method.return_type, true);
+		state.ptrcall = supported ? PtrcallSupport::YES : PtrcallSupport::NO;
+		return supported;
+	}
+
+	void *generated_class_tag(std::uint32_t class_index) {
+		if (generated_class_tag_resolved[class_index] == 0U) {
+			const godot::StringName &name = class_godot_name(class_index);
+			generated_class_tags[class_index] =
+					godot::internal::gdextension_interface_classdb_get_class_tag(
+							name._native_ptr());
+			generated_class_tag_resolved[class_index] = 1U;
+		}
+		return generated_class_tags[class_index];
+	}
+
+	// object_is_class for a parsed OBJECT argument type, with the class tag
+	// of a generated class looked up once.
+	bool object_has_argument_class(GDExtensionObjectPtr object, const ArgumentType &type) {
+		if (type.class_index == NO_INDEX) {
+			return true;
+		}
+		if (type.class_index < generated::CLASSES_COUNT &&
+				type.class_index < generated_class_tags.size()) {
+			void *class_tag = generated_class_tag(type.class_index);
+			return class_tag != nullptr &&
+					godot::internal::gdextension_interface_object_cast_to(object, class_tag) != nullptr;
+		}
+		return object_is_class(object, class_records[type.class_index].name.c_str());
+	}
+
+	// The live Godot object of an argument for a parsed OBJECT type: true
+	// with `object` set (nullptr for null and undefined), false when the
+	// value is not one (to_variant then reports why).
+	bool object_argument(
+			JSValueConst value,
+			const ArgumentType &type,
+			GDExtensionObjectPtr &object,
+			WrapperPayload *&payload) {
+		if (JS_IsNull(value) || JS_IsUndefined(value)) {
+			object = nullptr;
+			payload = nullptr;
+			return true;
+		}
+		payload = wrapper_payload(value);
+		if (payload == nullptr || !payload->is_object()) {
+			return false;
+		}
+		object = godot::internal::gdextension_interface_object_get_instance_from_id(
+				payload->object_id);
+		return object != nullptr && object_has_argument_class(object, type);
+	}
+
+	// A JavaScript number as a Godot int, with the checks of
+	// number_to_integer; false for anything else (bigint included).
+	static bool plain_integer(JSValueConst value, std::int64_t &result) {
+		if (!JS_IsNumber(value)) {
+			return false;
+		}
+		if (JS_VALUE_GET_TAG(value) == JS_TAG_INT) {
+			result = JS_VALUE_GET_INT(value);
+			return true;
+		}
+		const double numeric = JS_VALUE_GET_FLOAT64(value);
+		if (!std::isfinite(numeric) || std::trunc(numeric) != numeric ||
+				numeric < static_cast<double>(std::numeric_limits<std::int64_t>::min()) ||
+				numeric > static_cast<double>(std::numeric_limits<std::int64_t>::max())) {
+			return false;
+		}
+		result = static_cast<std::int64_t>(numeric);
+		return true;
+	}
+
+	static double plain_number(JSValueConst value) {
+		return JS_VALUE_GET_TAG(value) == JS_TAG_INT
+				? static_cast<double>(JS_VALUE_GET_INT(value))
+				: JS_VALUE_GET_FLOAT64(value);
+	}
+
+	// to_variant for the common cases of a parsed argument type, with the
+	// same result. `emit(source)` receives what the Variant is constructed
+	// from (so a caller can construct it in place). False when it does not
+	// handle the value (the caller then uses to_variant, which also reports
+	// errors); `emit` is then not called.
+	template <typename Emit>
+	bool fast_argument(
+			JSContext *conversion_context,
+			JSValueConst value,
+			const ArgumentType &type,
+			Emit &&emit) {
+		switch (type.kind) {
+			case ArgumentKind::BOOL:
+				if (!JS_IsBool(value)) {
+					return false;
+				}
+				emit(JS_VALUE_GET_BOOL(value) != 0);
+				return true;
+			case ArgumentKind::INT: {
+				std::int64_t integer = 0;
+				if (!plain_integer(value, integer)) {
+					return false;
+				}
+				emit(integer);
+				return true;
+			}
+			case ArgumentKind::FLOAT:
+				if (!JS_IsNumber(value)) {
+					return false;
+				}
+				emit(plain_number(value));
+				return true;
+			case ArgumentKind::STRING:
+			case ArgumentKind::STRING_NAME:
+			case ArgumentKind::NODE_PATH: {
+				if (!JS_IsString(value)) {
+					return false;
+				}
+				if (const godot::Variant *cached = cached_string_variant(value, type.kind)) {
+					emit(*cached);
+					return true;
+				}
+				godot::Variant converted;
+				if (!javascript_string_variant(conversion_context, value, type.kind, converted)) {
+					return false;
+				}
+				emit(std::move(converted));
+				return true;
+			}
+			case ArgumentKind::OBJECT: {
+				GDExtensionObjectPtr object = nullptr;
+				WrapperPayload *payload = nullptr;
+				if (!object_argument(value, type, object, payload)) {
+					return false;
+				}
+				if (payload == nullptr) {
+					emit(godot::Variant());
+				} else {
+					emit(payload->value);
+				}
+				return true;
+			}
+			case ArgumentKind::BUILTIN: {
+				WrapperPayload *payload = wrapper_payload(value);
+				if (payload == nullptr || payload->is_object() ||
+						payload->value.get_type() != type.variant_type) {
+					return false;
+				}
+				emit(payload->value);
+				return true;
+			}
+			default:
+				return false;
+		}
+	}
+
+	bool fast_argument_variant(
+			JSContext *conversion_context,
+			JSValueConst value,
+			const ArgumentType &type,
+			godot::Variant &result) {
+		return fast_argument(conversion_context, value, type, [&](auto &&source) {
+			result = godot::Variant(std::forward<decltype(source)>(source));
+		});
+	}
+
+	// fast_argument into the next slot of `buffer` (constructed in place).
+	bool fast_argument_into(
+			JSContext *conversion_context,
+			JSValueConst value,
+			const ArgumentType &type,
+			ArgumentBuffer &buffer) {
+		return fast_argument(conversion_context, value, type, [&](auto &&source) {
+			buffer.emplace(std::forward<decltype(source)>(source));
+		});
+	}
+
+	// The cache slot of a JavaScript string converted to `kind`.
+	StringConversionEntry &string_conversion_slot(JSValueConst value, ArgumentKind kind) {
+		const auto address = reinterpret_cast<std::uintptr_t>(JS_VALUE_GET_PTR(value));
+		return string_conversions[
+				((address >> 4U) ^ static_cast<std::uintptr_t>(kind)) & (STRING_CONVERSION_SLOTS - 1U)];
+	}
+
+	// A JavaScript string converted earlier to a Godot String, StringName
+	// or NodePath (valid until the next conversion), or null. The last
+	// conversions of short strings are kept by string identity (the cache
+	// holds a reference, so an entry's string cannot be freed and its
+	// address reused; JavaScript strings are immutable), which spares the
+	// UTF-8 decoding and, for StringName, the lookup in Godot's global table.
+	const godot::Variant *cached_string_variant(JSValueConst value, ArgumentKind kind) {
+		const StringConversionEntry &entry = string_conversion_slot(value, kind);
+		return entry.kind == kind && JS_VALUE_GET_PTR(entry.string) == JS_VALUE_GET_PTR(value) &&
+						JS_IsString(entry.string)
+				? &entry.value
+				: nullptr;
+	}
+
+	// A JavaScript string as a Godot String, StringName or NodePath, kept
+	// in the cache when it is short; false when the string cannot be read.
+	bool javascript_string_variant(
+			JSContext *conversion_context,
+			JSValueConst value,
+			ArgumentKind kind,
+			godot::Variant &result) {
+		godot::String converted;
+		std::string error;
+		if (!javascript_string_value(conversion_context, value, converted, error)) {
+			clear_exception(conversion_context);
+			return false;
+		}
+		const bool cached = converted.length() <= STRING_CONVERSION_MAX_LENGTH;
+		if (kind == ArgumentKind::STRING_NAME) {
+			result = godot::StringName(converted);
+		} else if (kind == ArgumentKind::NODE_PATH) {
+			result = godot::NodePath(converted);
+		} else {
+			result = std::move(converted);
+		}
+		if (cached) {
+			StringConversionEntry &entry = string_conversion_slot(value, kind);
+			entry.value = result;
+			JS_FreeValue(conversion_context, entry.string);
+			entry.string = JS_DupValue(conversion_context, value);
+			entry.kind = kind;
+		}
+		return true;
+	}
+
+	void clear_string_conversions(JSContext *release_context) {
+		for (StringConversionEntry &entry : string_conversions) {
+			JS_FreeValue(release_context, entry.string);
+			entry.string = JS_UNDEFINED;
+			entry.kind = ArgumentKind::UNPARSED;
+			entry.value = godot::Variant();
+		}
 	}
 
 	bool validate_arity(
@@ -1507,35 +2280,369 @@ struct GodotBinding::Impl {
 		return true;
 	}
 
+	// One argument through to_variant; throws the argument TypeError on
+	// failure.
+	bool convert_method_argument(
+			JSContext *call_context,
+			const MethodView &method,
+			int index,
+			JSValueConst value,
+			godot::Variant &result) {
+		const bool declared = index < method.arguments_count;
+		const std::string expected = declared ? method.argument_type(index) : "Variant";
+		std::string error;
+		if (to_variant(call_context, value, expected, result, error)) {
+			return true;
+		}
+		clear_exception(call_context);
+		JS_ThrowTypeError(
+				call_context,
+				"%s.%s argument %d ('%s') expected %s; received %s: %s",
+				method.owner_name,
+				method.name,
+				index,
+				declared ? method.argument_name(index) : "vararg",
+				expected.c_str(),
+				describe_value(call_context, value).c_str(),
+				error.c_str());
+		return false;
+	}
+
 	bool convert_method_arguments(
 			JSContext *call_context,
 			const MethodView &method,
 			int argument_count,
 			JSValueConst *arguments,
-			std::vector<godot::Variant> &converted) {
+			ArgumentBuffer &converted) {
 		converted.reserve(static_cast<std::size_t>(argument_count));
 		for (int index = 0; index < argument_count; ++index) {
-			const bool declared = index < method.arguments_count;
-			const std::string expected = declared ? method.argument_type(index) : "Variant";
-			godot::Variant value;
-			std::string error;
-			if (!to_variant(call_context, arguments[index], expected, value, error)) {
-				clear_exception(call_context);
-				JS_ThrowTypeError(
+			if (fast_argument_into(
 						call_context,
-						"%s.%s argument %d ('%s') expected %s; received %s: %s",
-						method.owner_name,
-						method.name,
-						index,
-						declared ? method.argument_name(index) : "vararg",
-						expected.c_str(),
-						describe_value(call_context, arguments[index]).c_str(),
-						error.c_str());
+						arguments[index],
+						argument_type(method, index),
+						converted)) {
+				continue;
+			}
+			godot::Variant value;
+			if (!convert_method_argument(call_context, method, index, arguments[index], value)) {
 				return false;
 			}
-			converted.push_back(std::move(value));
+			converted.push(std::move(value));
 		}
 		return true;
+	}
+
+	// Arguments as Godot reads them in a ptrcall: pointers to native values
+	// (bool, int64, double, object pointer) or into Variant storage.
+	struct PtrArguments {
+		union PlainArgument {
+			GDExtensionBool boolean;
+			std::int64_t integer;
+			double real;
+			GDExtensionObjectPtr object;
+		};
+		PlainArgument plain[ArgumentBuffer::INLINE_CAPACITY];
+		const void *pointers[ArgumentBuffer::INLINE_CAPACITY] = {};
+		ArgumentBuffer values;
+
+		const GDExtensionConstTypePtr *data() const {
+			return reinterpret_cast<const GDExtensionConstTypePtr *>(pointers);
+		}
+	};
+
+	enum class PtrPreparation {
+		READY,
+		// An argument is not of a plain form; nothing with side effects was
+		// done, so the caller makes the Variant call (which also reports
+		// conversion errors).
+		NOT_PLAIN,
+		// A JavaScript exception is pending (an argument error, the same as
+		// the Variant call would throw).
+		FAILED,
+	};
+
+	PtrPreparation prepare_ptr_arguments(
+			JSContext *call_context,
+			const MethodView &method,
+			int argument_count,
+			JSValueConst *arguments,
+			PtrArguments &prepared) {
+		if (argument_count > static_cast<int>(ArgumentBuffer::INLINE_CAPACITY)) {
+			return PtrPreparation::NOT_PLAIN;
+		}
+		// First pass: only checks, so falling back has nothing to undo.
+		for (int index = 0; index < argument_count; ++index) {
+			const ArgumentType &type = argument_type(method, index);
+			const JSValueConst value = arguments[index];
+			PtrArguments::PlainArgument &plain = prepared.plain[index];
+			switch (type.kind) {
+				case ArgumentKind::BOOL:
+					if (!JS_IsBool(value)) {
+						return PtrPreparation::NOT_PLAIN;
+					}
+					plain.boolean = JS_VALUE_GET_BOOL(value) != 0 ? 1U : 0U;
+					prepared.pointers[index] = &plain.boolean;
+					break;
+				case ArgumentKind::INT:
+					if (!plain_integer(value, plain.integer)) {
+						return PtrPreparation::NOT_PLAIN;
+					}
+					prepared.pointers[index] = &plain.integer;
+					break;
+				case ArgumentKind::FLOAT:
+					if (!JS_IsNumber(value)) {
+						return PtrPreparation::NOT_PLAIN;
+					}
+					plain.real = plain_number(value);
+					prepared.pointers[index] = &plain.real;
+					break;
+				case ArgumentKind::OBJECT: {
+					WrapperPayload *payload = nullptr;
+					if (!object_argument(value, type, plain.object, payload)) {
+						return PtrPreparation::NOT_PLAIN;
+					}
+					prepared.pointers[index] = &plain.object;
+					break;
+				}
+				case ArgumentKind::STRING:
+				case ArgumentKind::STRING_NAME:
+				case ArgumentKind::NODE_PATH:
+					if (!JS_IsString(value)) {
+						return PtrPreparation::NOT_PLAIN;
+					}
+					break;
+				case ArgumentKind::BUILTIN: {
+					const WrapperPayload *payload = wrapper_payload(value);
+					if (payload == nullptr || payload->is_object() ||
+							payload->value.get_type() != type.variant_type) {
+						return PtrPreparation::NOT_PLAIN;
+					}
+					break;
+				}
+				case ArgumentKind::VARIANT:
+					break;
+				default:
+					return PtrPreparation::NOT_PLAIN;
+			}
+		}
+		// Second pass, in argument order: values Godot reads from a Variant.
+		// The buffer holds at most INLINE_CAPACITY values, so they never
+		// move and the pointers into them stay valid.
+		bool ran_javascript = false;
+		for (int index = 0; index < argument_count; ++index) {
+			const ArgumentType &type = argument_type(method, index);
+			switch (type.kind) {
+				case ArgumentKind::STRING:
+				case ArgumentKind::STRING_NAME:
+				case ArgumentKind::NODE_PATH:
+				case ArgumentKind::BUILTIN:
+				case ArgumentKind::VARIANT: {
+					if (!fast_argument_into(call_context, arguments[index], type, prepared.values)) {
+						// Converting a JavaScript object or array (not a
+						// Godot wrapper) reads its properties, which can run
+						// JavaScript (a getter); primitives cannot.
+						ran_javascript = ran_javascript ||
+								(JS_IsObject(arguments[index]) && wrapper_payload(arguments[index]) == nullptr);
+						godot::Variant value;
+						if (!convert_method_argument(
+									call_context,
+									method,
+									index,
+									arguments[index],
+									value)) {
+							return PtrPreparation::FAILED;
+						}
+						prepared.values.push(std::move(value));
+					}
+					godot::Variant &stored = prepared.values[prepared.values.size() - 1U];
+					prepared.pointers[index] = type.kind == ArgumentKind::VARIANT
+							? static_cast<const void *>(stored._native_ptr())
+							: variant_internal_getters[type.variant_type](stored._native_ptr());
+					break;
+				}
+				default:
+					break;
+			}
+		}
+		// JavaScript that ran in the second pass may have freed an object
+		// the first pass resolved: look the objects up again.
+		if (ran_javascript && !objects_still_alive(call_context, method, argument_count, arguments, prepared)) {
+			return PtrPreparation::FAILED;
+		}
+		return PtrPreparation::READY;
+	}
+
+	bool objects_still_alive(
+			JSContext *call_context,
+			const MethodView &method,
+			int argument_count,
+			JSValueConst *arguments,
+			const PtrArguments &prepared) {
+		for (int index = 0; index < argument_count; ++index) {
+			if (argument_type(method, index).kind != ArgumentKind::OBJECT) {
+				continue;
+			}
+			const GDExtensionObjectPtr object = prepared.plain[index].object;
+			if (object == nullptr) {
+				continue;
+			}
+			const WrapperPayload *payload = wrapper_payload(arguments[index]);
+			if (payload == nullptr ||
+					godot::internal::gdextension_interface_object_get_instance_from_id(payload->object_id) != object) {
+				JS_ThrowReferenceError(
+						call_context,
+						"%s.%s argument %d cannot use a Godot object freed while the arguments were converted",
+						method.owner_name,
+						method.name,
+						index);
+				return false;
+			}
+		}
+		return true;
+	}
+
+	// Calls `invoke(result_pointer)` with storage for a result of
+	// `return_type` and converts the result as from_variant would.
+	template <typename Invoke>
+	JSValue ptrcall_result(
+			JSContext *call_context,
+			const MethodView &method,
+			const ReturnType &return_type,
+			Invoke invoke) {
+		switch (return_type.kind) {
+			case ReturnKind::VOID:
+				invoke(nullptr);
+				// The Variant call returns a nil Variant, which is null.
+				return JS_NULL;
+			case ReturnKind::BOOL: {
+				GDExtensionBool result = 0;
+				invoke(&result);
+				return JS_NewBool(call_context, result != 0);
+			}
+			case ReturnKind::INT: {
+				std::int64_t result = 0;
+				invoke(&result);
+				return javascript_integer(call_context, result);
+			}
+			case ReturnKind::FLOAT: {
+				double result = 0;
+				invoke(&result);
+				return JS_NewFloat64(call_context, result);
+			}
+			case ReturnKind::STRING: {
+				godot::String result;
+				invoke(result._native_ptr());
+				return javascript_string(call_context, result);
+			}
+			case ReturnKind::OBJECT: {
+				GDExtensionObjectPtr result = nullptr;
+				invoke(&result);
+				return result == nullptr ? JS_NULL : from_variant(object_variant(result));
+			}
+			case ReturnKind::VARIANT: {
+				godot::Variant result;
+				invoke(result._native_ptr());
+				return from_variant(std::move(result));
+			}
+			case ReturnKind::BUILTIN: {
+				godot::Variant result;
+				GDExtensionCallError construct_error{};
+				godot::internal::gdextension_interface_variant_construct(
+						static_cast<GDExtensionVariantType>(return_type.variant_type),
+						result._native_ptr(),
+						nullptr,
+						0,
+						&construct_error);
+				if (construct_error.error != GDEXTENSION_CALL_OK) {
+					return JS_ThrowInternalError(
+							call_context,
+							"Could not prepare the result of %s.%s",
+							method.owner_name,
+							method.name);
+				}
+				invoke(variant_internal_getters[return_type.variant_type](result._native_ptr()));
+				return from_variant(std::move(result));
+			}
+			default:
+				return JS_ThrowInternalError(call_context, "Unsupported ptrcall result");
+		}
+	}
+
+	// A method call through ptrcall: arguments go to Godot as pointers to
+	// their native values and the result comes back the same way, without
+	// Variant conversions on the Godot side. `handled` is false when an
+	// argument is not of a plain form (the caller makes the Variant call).
+	JSValue ptrcall_method(
+			JSContext *call_context,
+			JSValueConst this_value,
+			const MethodView &method,
+			const ReturnType &return_type,
+			GDExtensionMethodBindPtr method_bind,
+			int argument_count,
+			JSValueConst *arguments,
+			bool &handled) {
+		PtrArguments prepared;
+		const PtrPreparation preparation = prepare_ptr_arguments(
+				call_context, method, argument_count, arguments, prepared);
+		handled = preparation != PtrPreparation::NOT_PLAIN;
+		if (preparation != PtrPreparation::READY) {
+			return preparation == PtrPreparation::FAILED ? JS_EXCEPTION : JS_UNDEFINED;
+		}
+		// As in the Variant call: the receiver is checked after the
+		// arguments.
+		GDExtensionObjectPtr object = validated_object(call_context, this_value, method.name);
+		if (object == nullptr) {
+			return JS_EXCEPTION;
+		}
+		NativeCallScope native_call(execution_budget, method.owner_name, method.name);
+		return ptrcall_result(call_context, method, return_type, [&](GDExtensionTypePtr result) {
+			godot::internal::gdextension_interface_object_method_bind_ptrcall(
+					method_bind, object, prepared.data(), result);
+		});
+	}
+
+	// Whether every argument and the result of a signature have a known
+	// ptrcall encoding (and the Variant storage accessors exist).
+	bool ptrcall_signature(const MethodView &view, ReturnType &return_type, const char *return_spelling, bool objects) {
+		if (!ptrcall_available()) {
+			return false;
+		}
+		for (int index = 0; index < static_cast<int>(view.arguments_count); ++index) {
+			const ArgumentType &type = argument_type(view, index);
+			if (type.kind == ArgumentKind::SLOW || type.kind == ArgumentKind::UNPARSED ||
+					(!objects && type.kind == ArgumentKind::OBJECT) ||
+					(type.variant_type != godot::Variant::NIL &&
+							variant_internal_getters[type.variant_type] == nullptr)) {
+				return false;
+			}
+		}
+		return_type = parse_return_type(return_spelling);
+		return return_type.kind != ReturnKind::NONE &&
+				(objects || return_type.kind != ReturnKind::OBJECT) &&
+				(return_type.kind != ReturnKind::BUILTIN ||
+						variant_internal_getters[return_type.variant_type] != nullptr);
+	}
+
+	UtilityState &utility_state(std::uint32_t utility_index, const MethodView &view) {
+		UtilityState &state = utility_states[utility_index];
+		if (state.resolved) {
+			return state;
+		}
+		state.resolved = true;
+		const generated::BindingUtility &utility = generated::UTILITIES[utility_index];
+		const generated::BindingMethod &method = generated::METHODS[utility.method_index];
+		// Object arguments and results keep the generated dispatch, which
+		// handles is_instance_valid and instance_from_id itself.
+		if ((method.flags & METHOD_VARARG) != 0 ||
+				std::strcmp(utility.name, "is_instance_valid") == 0 ||
+				!ptrcall_signature(view, state.return_type, method.return_type, false)) {
+			return state;
+		}
+		const godot::StringName name(utility.name);
+		state.function = godot::internal::gdextension_interface_variant_get_ptr_utility_function(
+				name._native_ptr(),
+				method.hash);
+		return state;
 	}
 
 	JSValue throw_godot_call_error(
@@ -1557,18 +2664,22 @@ struct GodotBinding::Impl {
 	JSValue call_class_method(
 			JSContext *call_context,
 			JSValueConst this_value,
-			const generated::BindingMethod &method,
+			std::uint32_t method_index,
 			int argument_count,
 			JSValueConst *arguments) {
-		const generated::BindingClass &owner = generated::CLASSES[method.owner_index];
+		const generated::BindingMethod &method = generated::METHODS[method_index];
+		GeneratedMethodState &state = generated_method_state(method_index);
+		const MethodView view = method_view(method, generated::CLASSES[method.owner_index].name);
 		return invoke_class_method(
 				call_context,
 				this_value,
-				method_view(method, owner.name),
-				godot::StringName(owner.name),
-				godot::StringName(method.name),
+				view,
+				class_godot_name(method.owner_index),
+				state.method_name,
 				method.hash,
 				nullptr,
+				&state.bind_cache,
+				generated_method_ptrcall(method_index, view, state) ? &state.return_type : nullptr,
 				argument_count,
 				arguments);
 	}
@@ -1576,23 +2687,28 @@ struct GodotBinding::Impl {
 	JSValue call_dynamic_method(
 			JSContext *call_context,
 			JSValueConst this_value,
-			const DynamicMethod &method,
+			DynamicMethod &method,
 			int argument_count,
 			JSValueConst *arguments) {
 		return invoke_class_method(
 				call_context,
 				this_value,
 				method_view(method),
-				class_records[method.owner].godot_name,
+				class_godot_name(method.owner),
 				method.godot_name,
 				method.hash,
 				&method,
+				class_records[method.owner].generated ? &method.bind_cache : nullptr,
+				nullptr,
 				argument_count,
 				arguments);
 	}
 
 	// Calls a ClassDB method. `dynamic_method` is null for generated
-	// methods.
+	// methods; `bind_cache` is null when the method bind must be looked up
+	// on every call (classes of other GDExtensions); `ptrcall_return` is set
+	// when the method may be called with ptrcall (generated_method_ptrcall),
+	// which happens when every declared argument is given.
 	JSValue invoke_class_method(
 			JSContext *call_context,
 			JSValueConst this_value,
@@ -1601,12 +2717,34 @@ struct GodotBinding::Impl {
 			const godot::StringName &method_name,
 			std::uint32_t hash,
 			const DynamicMethod *dynamic_method,
+			MethodBindCache *bind_cache,
+			const ReturnType *ptrcall_return,
 			int argument_count,
 			JSValueConst *arguments) {
 		if (!validate_arity(call_context, method, argument_count)) {
 			return JS_EXCEPTION;
 		}
-		std::vector<godot::Variant> converted;
+		if (ptrcall_return != nullptr &&
+				argument_count == static_cast<int>(method.arguments_count)) {
+			GDExtensionMethodBindPtr method_bind =
+					method_bind_for(class_name, method_name, hash, bind_cache);
+			if (method_bind != nullptr) {
+				bool handled = false;
+				JSValue result = ptrcall_method(
+						call_context,
+						this_value,
+						method,
+						*ptrcall_return,
+						method_bind,
+						argument_count,
+						arguments,
+						handled);
+				if (handled) {
+					return result;
+				}
+			}
+		}
+		ArgumentBuffer converted;
 		if (!convert_method_arguments(
 					call_context,
 					method,
@@ -1615,46 +2753,39 @@ struct GodotBinding::Impl {
 					converted)) {
 			return JS_EXCEPTION;
 		}
-		std::vector<const godot::Variant *> argument_pointers;
-		argument_pointers.reserve(converted.size());
-		for (const godot::Variant &argument : converted) {
-			argument_pointers.push_back(&argument);
-		}
 
 		godot::Variant result;
 		GDExtensionCallError call_error{};
 		const bool is_static = (method.flags & METHOD_STATIC) != 0;
 		const bool is_virtual = (method.flags & METHOD_VIRTUAL) != 0;
+		NativeCallScope native_call(execution_budget, method.owner_name, method.name);
 		if (is_static) {
-			godot::StringName class_db_name("ClassDB");
-			GDExtensionObjectPtr class_db_owner =
-					godot::internal::gdextension_interface_global_get_singleton(
-							class_db_name._native_ptr());
-			if (class_db_owner == nullptr) {
+			if (class_db_singleton == nullptr) {
+				const godot::StringName class_db_name("ClassDB");
+				class_db_singleton =
+						godot::internal::gdextension_interface_global_get_singleton(
+								class_db_name._native_ptr());
+				class_call_static_name = godot::StringName("class_call_static");
+			}
+			if (class_db_singleton == nullptr) {
 				return JS_ThrowInternalError(
 						call_context,
 						"Godot ClassDB is unavailable for compatible static call %s.%s",
 						method.owner_name,
 						method.name);
 			}
-			std::vector<godot::Variant> fallback_arguments;
+			ArgumentBuffer fallback_arguments;
 			fallback_arguments.reserve(converted.size() + 2U);
-			fallback_arguments.emplace_back(class_name);
-			fallback_arguments.emplace_back(method_name);
-			fallback_arguments.insert(
-					fallback_arguments.end(),
-					converted.begin(),
-					converted.end());
-			std::vector<const godot::Variant *> fallback_pointers;
-			fallback_pointers.reserve(fallback_arguments.size());
-			for (const godot::Variant &argument : fallback_arguments) {
-				fallback_pointers.push_back(&argument);
+			fallback_arguments.push(godot::Variant(class_name));
+			fallback_arguments.push(godot::Variant(method_name));
+			for (std::size_t index = 0; index < converted.size(); ++index) {
+				fallback_arguments.push(std::move(converted[index]));
 			}
-			godot::Variant class_db = object_variant(class_db_owner);
+			godot::Variant class_db = object_variant(class_db_singleton);
 			class_db.callp(
-					godot::StringName("class_call_static"),
-					fallback_pointers.data(),
-					static_cast<int>(fallback_pointers.size()),
+					class_call_static_name,
+					fallback_arguments.mutable_pointers(),
+					static_cast<int>(fallback_arguments.size()),
 					result,
 					call_error);
 		} else {
@@ -1663,21 +2794,16 @@ struct GodotBinding::Impl {
 			if (object == nullptr) {
 				return JS_EXCEPTION;
 			}
-			// Looked up per call (as for generated methods): a hot reload of
-			// another GDExtension in the editor replaces its method binds.
 			GDExtensionMethodBindPtr method_bind = nullptr;
 			if (!is_virtual && (dynamic_method == nullptr || dynamic_method->has_hash)) {
-				method_bind = godot::internal::gdextension_interface_classdb_get_method_bind(
-						class_name._native_ptr(),
-						method_name._native_ptr(),
-						hash);
+				method_bind = method_bind_for(class_name, method_name, hash, bind_cache);
 			}
 			if (method_bind != nullptr) {
 				godot::internal::gdextension_interface_object_method_bind_call(
 						method_bind,
 						object,
-						reinterpret_cast<GDExtensionConstVariantPtr *>(argument_pointers.data()),
-						static_cast<GDExtensionInt>(argument_pointers.size()),
+						reinterpret_cast<const GDExtensionConstVariantPtr *>(converted.pointers()),
+						static_cast<GDExtensionInt>(converted.size()),
 						result._native_ptr(),
 						&call_error);
 			} else {
@@ -1692,8 +2818,8 @@ struct GodotBinding::Impl {
 				}
 				payload->value.callp(
 						method_name,
-						argument_pointers.data(),
-						static_cast<int>(argument_pointers.size()),
+						converted.mutable_pointers(),
+						static_cast<int>(converted.size()),
 						result,
 						call_error);
 			}
@@ -1705,22 +2831,23 @@ struct GodotBinding::Impl {
 					method.name,
 					call_error);
 		}
-		return from_variant(result);
+		return from_variant(std::move(result));
 	}
 
 	JSValue call_builtin_method(
 			JSContext *call_context,
 			JSValueConst this_value,
-			const generated::BindingMethod &method,
+			std::uint32_t method_index,
 			int argument_count,
 			JSValueConst *arguments) {
+		const generated::BindingMethod &method = generated::METHODS[method_index];
 		const generated::BindingBuiltin &owner = generated::BUILTINS[method.owner_index];
 		const char *owner_name = owner.name;
 		const MethodView view = method_view(method, owner_name);
 		if (!validate_arity(call_context, view, argument_count)) {
 			return JS_EXCEPTION;
 		}
-		std::vector<godot::Variant> converted;
+		ArgumentBuffer converted;
 		if (!convert_method_arguments(
 					call_context,
 					view,
@@ -1729,20 +2856,17 @@ struct GodotBinding::Impl {
 					converted)) {
 			return JS_EXCEPTION;
 		}
-		std::vector<const godot::Variant *> argument_pointers;
-		argument_pointers.reserve(converted.size());
-		for (const godot::Variant &argument : converted) {
-			argument_pointers.push_back(&argument);
-		}
+		const godot::StringName &method_name = generated_method_state(method_index).method_name;
 		godot::Variant result;
 		GDExtensionCallError call_error{};
 		WrapperPayload *payload = nullptr;
+		NativeCallScope native_call(execution_budget, owner_name, method.name);
 		if ((method.flags & METHOD_STATIC) != 0) {
 			godot::Variant::callp_static(
 					static_cast<godot::Variant::Type>(owner.variant_type),
-					godot::StringName(method.name),
-					argument_pointers.data(),
-					static_cast<int>(argument_pointers.size()),
+					method_name,
+					converted.mutable_pointers(),
+					static_cast<int>(converted.size()),
 					result,
 					call_error);
 		} else {
@@ -1757,9 +2881,9 @@ struct GodotBinding::Impl {
 						describe_value(call_context, this_value).c_str());
 			}
 			payload->value.callp(
-					godot::StringName(method.name),
-					argument_pointers.data(),
-					static_cast<int>(argument_pointers.size()),
+					method_name,
+					converted.mutable_pointers(),
+					static_cast<int>(converted.size()),
 					result,
 					call_error);
 		}
@@ -1796,8 +2920,21 @@ struct GodotBinding::Impl {
 				}
 			}
 		}
+		maybe_prune_signal_connections(
+				payload != nullptr && payload->value.get_type() == godot::Variant::SIGNAL);
+		return from_variant(std::move(result));
+	}
+
+	// Pruning asks Godot about every tracked connection, so it runs after
+	// Signal methods and otherwise only once the list has doubled since the
+	// last pruning (not on every builtin method call).
+	void maybe_prune_signal_connections(bool signal_method) {
+		if (!signal_method && signal_connections.size() < signal_connections_prune_size) {
+			return;
+		}
 		prune_signal_connections();
-		return from_variant(result);
+		signal_connections_prune_size =
+				std::max<std::size_t>(64U, signal_connections.size() * 2U);
 	}
 
 	void prune_signal_connections() {
@@ -1852,7 +2989,23 @@ struct GodotBinding::Impl {
 								payload->object_id) != nullptr);
 			}
 		}
-		std::vector<godot::Variant> converted;
+		const UtilityState &state = utility_state(utility_index, method);
+		if (state.function != nullptr &&
+				argument_count == static_cast<int>(method.arguments_count)) {
+			PtrArguments prepared;
+			const PtrPreparation preparation = prepare_ptr_arguments(
+					call_context, method, argument_count, arguments, prepared);
+			if (preparation == PtrPreparation::FAILED) {
+				return JS_EXCEPTION;
+			}
+			if (preparation == PtrPreparation::READY) {
+				return ptrcall_result(call_context, method, state.return_type, [&](GDExtensionTypePtr result) {
+					NativeCallScope native_call(execution_budget, "godot", utility.name);
+					state.function(result, prepared.data(), argument_count);
+				});
+			}
+		}
+		ArgumentBuffer converted;
 		if (!convert_method_arguments(
 					call_context,
 					method,
@@ -1861,8 +3014,10 @@ struct GodotBinding::Impl {
 					converted)) {
 			return JS_EXCEPTION;
 		}
-		const generated::UtilityCallResult result =
-				generated::call_utility(utility_index, converted);
+		generated::UtilityCallResult result = [&] {
+			NativeCallScope native_call(execution_budget, "godot", utility.name);
+			return generated::call_utility(utility_index, converted.data(), converted.size());
+		}();
 		if (!result.ok) {
 			return JS_ThrowTypeError(
 					call_context,
@@ -1870,7 +3025,7 @@ struct GodotBinding::Impl {
 					utility.name,
 					result.error.c_str());
 		}
-		return from_variant(result.value);
+		return from_variant(std::move(result.value));
 	}
 
 	static bool function_data_index(
@@ -1904,7 +3059,7 @@ struct GodotBinding::Impl {
 			return binding->call_class_method(
 					call_context,
 					this_value,
-					method,
+					method_index,
 					argument_count,
 					arguments);
 		}
@@ -1912,7 +3067,7 @@ struct GodotBinding::Impl {
 			return binding->call_builtin_method(
 					call_context,
 					this_value,
-					method,
+					method_index,
 					argument_count,
 					arguments);
 		}
@@ -2007,6 +3162,7 @@ struct GodotBinding::Impl {
 			object_value = object_variant(owner);
 		} else {
 			std::string error;
+			NativeCallScope native_call(binding->execution_budget, class_name, "new");
 			if (!binding->instantiate_class(class_name, object_value, error)) {
 				return JS_ThrowInternalError(call_context, "%s", error.c_str());
 			}
@@ -2258,16 +3414,21 @@ struct GodotBinding::Impl {
 				candidate_arguments.reserve(static_cast<std::size_t>(argument_count));
 				bool conversion_ok = true;
 				for (int index = 0; index < argument_count; ++index) {
-					const generated::BindingArgument &argument =
-							generated::ARGUMENTS[candidate.arguments_offset + index];
+					const std::uint32_t argument_index = candidate.arguments_offset + index;
+					const generated::BindingArgument &argument = generated::ARGUMENTS[argument_index];
 					godot::Variant converted_argument;
 					std::string error;
-					if (!binding->to_variant(
+					if (!binding->fast_argument_variant(
 								call_context,
 								arguments[index],
-								argument.type,
-								converted_argument,
-								error)) {
+								binding->generated_argument_type(argument_index),
+								converted_argument) &&
+							!binding->to_variant(
+									call_context,
+									arguments[index],
+									argument.type,
+									converted_argument,
+									error)) {
 						binding->clear_exception(call_context);
 						if (first_conversion_error.empty()) {
 							first_conversion_error =
@@ -2336,6 +3497,7 @@ struct GodotBinding::Impl {
 			return JS_EXCEPTION;
 		}
 		bool valid = false;
+		NativeCallScope native_call(execution_budget, owner_name, name);
 		godot::Variant result = payload->value.get_named(godot_name, valid);
 		if (!valid) {
 			return JS_ThrowTypeError(
@@ -2345,7 +3507,7 @@ struct GodotBinding::Impl {
 					name,
 					type);
 		}
-		return from_variant(result);
+		return from_variant(std::move(result));
 	}
 
 	std::string generated_property_value_type(const char *type) {
@@ -2366,7 +3528,8 @@ struct GodotBinding::Impl {
 			const char *owner_name,
 			const char *name,
 			const godot::StringName &godot_name,
-			const std::string &type) {
+			const std::string &type,
+			const ArgumentType *value_kind = nullptr) {
 		WrapperPayload *payload = wrapper_payload(this_value);
 		GDExtensionObjectPtr object = validated_object(call_context, this_value, name);
 		if (payload == nullptr || object == nullptr) {
@@ -2374,7 +3537,9 @@ struct GodotBinding::Impl {
 		}
 		godot::Variant converted;
 		std::string error;
-		if (!to_variant(call_context, value, type, converted, error)) {
+		if ((value_kind == nullptr ||
+					!fast_argument_variant(call_context, value, *value_kind, converted)) &&
+				!to_variant(call_context, value, type, converted, error)) {
 			clear_exception(call_context);
 			return JS_ThrowTypeError(
 					call_context,
@@ -2386,6 +3551,7 @@ struct GodotBinding::Impl {
 					error.c_str());
 		}
 		bool valid = false;
+		NativeCallScope native_call(execution_budget, owner_name, name);
 		payload->value.set_named(godot_name, converted, valid);
 		if (!valid) {
 			return JS_ThrowTypeError(
@@ -2446,7 +3612,7 @@ struct GodotBinding::Impl {
 				this_value,
 				generated::CLASSES[property.owner_index].name,
 				property.name,
-				godot::StringName(property.name),
+				binding->generated_property_state(property_index).name,
 				property.type);
 	}
 
@@ -2465,14 +3631,16 @@ struct GodotBinding::Impl {
 			return JS_ThrowInternalError(call_context, "Generated Godot property state is unavailable");
 		}
 		const generated::BindingProperty &property = generated::PROPERTIES[property_index];
+		const GeneratedPropertyState &state = binding->generated_property_state(property_index);
 		return binding->set_object_property(
 				call_context,
 				this_value,
 				arguments[0],
 				generated::CLASSES[property.owner_index].name,
 				property.name,
-				godot::StringName(property.name),
-				binding->generated_property_value_type(property.type));
+				state.name,
+				state.value_type,
+				&state.value_kind);
 	}
 
 	static JSValue js_dynamic_method(
@@ -2595,7 +3763,7 @@ struct GodotBinding::Impl {
 		}
 		bool valid = false;
 		godot::Variant result = payload->value.get_named(
-				godot::StringName(member.name),
+				binding->builtin_member_name(member_index),
 				valid);
 		if (!valid) {
 			return JS_ThrowTypeError(
@@ -2604,7 +3772,7 @@ struct GodotBinding::Impl {
 					generated::BUILTINS[member.owner_index].name,
 					member.name);
 		}
-		return binding->from_variant(result);
+		return binding->from_variant(std::move(result));
 	}
 
 	static JSValue js_builtin_member_setter(
@@ -2651,7 +3819,7 @@ struct GodotBinding::Impl {
 					error.c_str());
 		}
 		bool valid = false;
-		payload->value.set_named(godot::StringName(member.name), converted, valid);
+		payload->value.set_named(binding->builtin_member_name(member_index), converted, valid);
 		if (!valid) {
 			return JS_ThrowTypeError(
 					call_context,
@@ -3111,6 +4279,7 @@ struct GodotBinding::Impl {
 			callable,
 			static_cast<std::uint64_t>(signal.get_object_id()),
 		});
+		binding->maybe_prune_signal_connections(false);
 		return promise.release();
 	}
 
@@ -3132,7 +4301,7 @@ struct GodotBinding::Impl {
 		const godot::PackedByteArray bytes = payload->value;
 		return JS_NewArrayBufferCopy(
 				call_context,
-				bytes.ptr(),
+				bytes.is_empty() ? nullptr : bytes.ptr(),
 				static_cast<std::size_t>(bytes.size()));
 	}
 
@@ -3142,19 +4311,16 @@ struct GodotBinding::Impl {
 			const godot::Variant &value,
 			JSTypedArrayEnum typed_array_type) {
 		const PackedType packed = value;
-		const std::size_t byte_count =
-				static_cast<std::size_t>(packed.size()) * sizeof(ElementType);
-		ScopedJSValue buffer(
+		const auto element_count = static_cast<std::size_t>(packed.size());
+		// ptr() of an empty packed array makes Godot report an index error.
+		return typed_array_from_bytes(
 				call_context,
-				JS_NewArrayBufferCopy(
-						call_context,
-						reinterpret_cast<const std::uint8_t *>(packed.ptr()),
-						byte_count));
-		if (JS_IsException(buffer.get())) {
-			return JS_EXCEPTION;
-		}
-		JSValueConst arguments[] = { buffer.get() };
-		return JS_NewTypedArray(call_context, 1, arguments, typed_array_type);
+				element_count == 0U
+						? nullptr
+						: reinterpret_cast<const std::uint8_t *>(packed.ptr()),
+				element_count * sizeof(ElementType),
+				element_count,
+				typed_array_type);
 	}
 
 	JSValue packed_to_typed_array(
@@ -3165,7 +4331,7 @@ struct GodotBinding::Impl {
 				const godot::PackedByteArray packed = value;
 				return JS_NewUint8ArrayCopy(
 						call_context,
-						packed.ptr(),
+						packed.is_empty() ? nullptr : packed.ptr(),
 						static_cast<std::size_t>(packed.size()));
 			}
 			case godot::Variant::PACKED_INT32_ARRAY:
@@ -3335,6 +4501,319 @@ struct GodotBinding::Impl {
 					"toTypedArray requires a packed Godot array receiver");
 		}
 		return binding->packed_to_typed_array(call_context, payload->value);
+	}
+
+	// Components per element of the float-based packed arrays; 0 for the
+	// others.
+	static int packed_float_components(godot::Variant::Type type) {
+		switch (type) {
+			case godot::Variant::PACKED_FLOAT32_ARRAY:
+			case godot::Variant::PACKED_FLOAT64_ARRAY:
+				return 1;
+			case godot::Variant::PACKED_VECTOR2_ARRAY:
+				return 2;
+			case godot::Variant::PACKED_VECTOR3_ARRAY:
+				return 3;
+			case godot::Variant::PACKED_VECTOR4_ARRAY:
+			case godot::Variant::PACKED_COLOR_ARRAY:
+				return 4;
+			default:
+				return 0;
+		}
+	}
+
+	// The flat components of a float-based packed array as a new
+	// Float32Array (one copy, no wrapper per element).
+	template <typename Packed, typename Component>
+	static JSValue float32_components(
+			JSContext *call_context,
+			const godot::Variant &value,
+			int components) {
+		const Packed packed = value;
+		const std::size_t count =
+				static_cast<std::size_t>(packed.size()) * static_cast<std::size_t>(components);
+		if (count == 0U) {
+			return typed_array_from_bytes(call_context, nullptr, 0U, 0U, JS_TYPED_ARRAY_FLOAT32);
+		}
+		if constexpr (std::is_same_v<Component, float>) {
+			return typed_array_from_bytes(
+					call_context,
+					reinterpret_cast<const std::uint8_t *>(packed.ptr()),
+					count * sizeof(float),
+					count,
+					JS_TYPED_ARRAY_FLOAT32);
+		} else {
+			const auto *source = reinterpret_cast<const Component *>(packed.ptr());
+			std::vector<float> converted(count);
+			for (std::size_t index = 0; index < count; ++index) {
+				converted[index] = static_cast<float>(source[index]);
+			}
+			return typed_array_from_bytes(
+					call_context,
+					reinterpret_cast<const std::uint8_t *>(converted.data()),
+					count * sizeof(float),
+					count,
+					JS_TYPED_ARRAY_FLOAT32);
+		}
+	}
+
+	// PackedFloat32Array, PackedVector2/3/4Array, PackedColorArray:
+	// toFloat32Array() returns the flat components ([x0, y0, x1, y1, ...]).
+	static JSValue js_packed_to_float32_array(
+			JSContext *call_context,
+			JSValueConst this_value,
+			int,
+			JSValueConst *) {
+		Impl *binding = from_context(call_context);
+		WrapperPayload *payload = binding == nullptr
+				? nullptr
+				: binding->wrapper_payload(this_value);
+		const godot::Variant::Type type = payload == nullptr
+				? godot::Variant::NIL
+				: payload->value.get_type();
+		switch (type) {
+			case godot::Variant::PACKED_FLOAT32_ARRAY:
+				return float32_components<godot::PackedFloat32Array, float>(
+						call_context, payload->value, 1);
+			case godot::Variant::PACKED_VECTOR2_ARRAY:
+				return float32_components<godot::PackedVector2Array, godot::real_t>(
+						call_context, payload->value, 2);
+			case godot::Variant::PACKED_VECTOR3_ARRAY:
+				return float32_components<godot::PackedVector3Array, godot::real_t>(
+						call_context, payload->value, 3);
+			case godot::Variant::PACKED_VECTOR4_ARRAY:
+				return float32_components<godot::PackedVector4Array, godot::real_t>(
+						call_context, payload->value, 4);
+			case godot::Variant::PACKED_COLOR_ARRAY:
+				return float32_components<godot::PackedColorArray, float>(
+						call_context, payload->value, 4);
+			default:
+				return JS_ThrowTypeError(
+						call_context,
+						"toFloat32Array requires a PackedFloat32Array, PackedVector2Array, PackedVector3Array, PackedVector4Array or PackedColorArray receiver");
+		}
+	}
+
+	// Copies `count` numbers of a Float32Array or Float64Array into the
+	// components of a packed array.
+	template <typename Packed, typename Component>
+	static bool fill_packed_components(
+			Packed &packed,
+			std::size_t elements,
+			const std::uint8_t *bytes,
+			bool source_is_float64) {
+		if (packed.resize(static_cast<std::int64_t>(elements)) != godot::OK) {
+			return false;
+		}
+		if (elements == 0U) {
+			return true;
+		}
+		const std::size_t count = elements * (sizeof(typename std::remove_reference_t<decltype(packed[0])>) / sizeof(Component));
+		auto *target = reinterpret_cast<Component *>(packed.ptrw());
+		if (source_is_float64 == std::is_same_v<Component, double>) {
+			std::memcpy(target, bytes, count * sizeof(Component));
+			return true;
+		}
+		if (source_is_float64) {
+			const auto *source = reinterpret_cast<const double *>(bytes);
+			for (std::size_t index = 0; index < count; ++index) {
+				target[index] = static_cast<Component>(source[index]);
+			}
+		} else {
+			const auto *source = reinterpret_cast<const float *>(bytes);
+			for (std::size_t index = 0; index < count; ++index) {
+				target[index] = static_cast<Component>(source[index]);
+			}
+		}
+		return true;
+	}
+
+	template <typename Packed>
+	static bool fill_packed_bytes(Packed &packed, std::size_t elements, const std::uint8_t *bytes) {
+		if (packed.resize(static_cast<std::int64_t>(elements)) != godot::OK) {
+			return false;
+		}
+		if (elements != 0U) {
+			std::memcpy(
+					packed.ptrw(),
+					bytes,
+					elements * sizeof(typename std::remove_reference_t<decltype(packed[0])>));
+		}
+		return true;
+	}
+
+	// PackedXArray.fromTypedArray(values) for the numeric packed arrays: one
+	// copy from a typed array, no Variant per element. Vector and color
+	// arrays take flat components ([x0, y0, x1, y1, ...]).
+	static JSValue js_packed_from_typed_array(
+			JSContext *call_context,
+			JSValueConst,
+			int argument_count,
+			JSValueConst *arguments,
+			int,
+			JSValueConst *function_data) {
+		Impl *binding = from_context(call_context);
+		std::uint32_t builtin_index = 0;
+		if (binding == nullptr ||
+				!function_data_index(call_context, function_data, builtin_index) ||
+				builtin_index >= generated::BUILTINS_COUNT) {
+			return JS_ThrowInternalError(call_context, "Generated builtin state is unavailable");
+		}
+		const generated::BindingBuiltin &builtin = generated::BUILTINS[builtin_index];
+		const auto type = static_cast<godot::Variant::Type>(builtin.variant_type);
+		const int components = packed_float_components(type);
+		const char *accepted = type == godot::Variant::PACKED_BYTE_ARRAY
+				? "Uint8Array, Uint8ClampedArray or Int8Array"
+				: type == godot::Variant::PACKED_INT32_ARRAY
+				? "Int32Array"
+				: type == godot::Variant::PACKED_INT64_ARRAY
+				? "BigInt64Array"
+				: "Float32Array or Float64Array";
+		const int typed_array_type = argument_count < 1
+				? -1
+				: JS_GetTypedArrayType(arguments[0]);
+		bool accepted_type = false;
+		switch (type) {
+			case godot::Variant::PACKED_BYTE_ARRAY:
+				accepted_type = typed_array_type == JS_TYPED_ARRAY_UINT8 ||
+						typed_array_type == JS_TYPED_ARRAY_UINT8C ||
+						typed_array_type == JS_TYPED_ARRAY_INT8;
+				break;
+			case godot::Variant::PACKED_INT32_ARRAY:
+				accepted_type = typed_array_type == JS_TYPED_ARRAY_INT32;
+				break;
+			case godot::Variant::PACKED_INT64_ARRAY:
+				accepted_type = typed_array_type == JS_TYPED_ARRAY_BIG_INT64;
+				break;
+			default:
+				accepted_type = components > 0 &&
+						(typed_array_type == JS_TYPED_ARRAY_FLOAT32 ||
+								typed_array_type == JS_TYPED_ARRAY_FLOAT64);
+				break;
+		}
+		if (!accepted_type) {
+			return JS_ThrowTypeError(
+					call_context,
+					"%s.fromTypedArray expects a %s; received %s",
+					builtin.name,
+					accepted,
+					argument_count < 1
+							? "no argument"
+							: binding->describe_value(call_context, arguments[0]).c_str());
+		}
+		std::size_t byte_offset = 0;
+		std::size_t byte_length = 0;
+		std::size_t bytes_per_element = 0;
+		ScopedJSValue buffer(
+				call_context,
+				JS_GetTypedArrayBuffer(
+						call_context,
+						arguments[0],
+						&byte_offset,
+						&byte_length,
+						&bytes_per_element));
+		if (JS_IsException(buffer.get())) {
+			return JS_EXCEPTION;
+		}
+		std::size_t buffer_size = 0;
+		const std::uint8_t *base = JS_GetArrayBuffer(call_context, &buffer_size, buffer.get());
+		if (base == nullptr && byte_length != 0U) {
+			return JS_EXCEPTION;
+		}
+		if (bytes_per_element == 0U || byte_offset + byte_length > buffer_size) {
+			return JS_ThrowTypeError(
+					call_context,
+					"%s.fromTypedArray received a detached or out-of-range typed array",
+					builtin.name);
+		}
+		const std::uint8_t *bytes = base == nullptr ? nullptr : base + byte_offset;
+		const std::size_t count = byte_length / bytes_per_element;
+		if (components > 1 && count % static_cast<std::size_t>(components) != 0U) {
+			return JS_ThrowRangeError(
+					call_context,
+					"%s.fromTypedArray expects a length that is a multiple of %d (flat components); received %zu",
+					builtin.name,
+					components,
+					count);
+		}
+		const std::size_t elements = components > 1
+				? count / static_cast<std::size_t>(components)
+				: count;
+		const bool float64 = typed_array_type == JS_TYPED_ARRAY_FLOAT64;
+		godot::Variant result;
+		bool filled = false;
+		switch (type) {
+			case godot::Variant::PACKED_BYTE_ARRAY: {
+				godot::PackedByteArray packed;
+				filled = fill_packed_bytes(packed, elements, bytes);
+				result = packed;
+				break;
+			}
+			case godot::Variant::PACKED_INT32_ARRAY: {
+				godot::PackedInt32Array packed;
+				filled = fill_packed_bytes(packed, elements, bytes);
+				result = packed;
+				break;
+			}
+			case godot::Variant::PACKED_INT64_ARRAY: {
+				godot::PackedInt64Array packed;
+				filled = fill_packed_bytes(packed, elements, bytes);
+				result = packed;
+				break;
+			}
+			case godot::Variant::PACKED_FLOAT32_ARRAY: {
+				godot::PackedFloat32Array packed;
+				filled = fill_packed_components<godot::PackedFloat32Array, float>(
+						packed, elements, bytes, float64);
+				result = packed;
+				break;
+			}
+			case godot::Variant::PACKED_FLOAT64_ARRAY: {
+				godot::PackedFloat64Array packed;
+				filled = fill_packed_components<godot::PackedFloat64Array, double>(
+						packed, elements, bytes, float64);
+				result = packed;
+				break;
+			}
+			case godot::Variant::PACKED_VECTOR2_ARRAY: {
+				godot::PackedVector2Array packed;
+				filled = fill_packed_components<godot::PackedVector2Array, godot::real_t>(
+						packed, elements, bytes, float64);
+				result = packed;
+				break;
+			}
+			case godot::Variant::PACKED_VECTOR3_ARRAY: {
+				godot::PackedVector3Array packed;
+				filled = fill_packed_components<godot::PackedVector3Array, godot::real_t>(
+						packed, elements, bytes, float64);
+				result = packed;
+				break;
+			}
+			case godot::Variant::PACKED_VECTOR4_ARRAY: {
+				godot::PackedVector4Array packed;
+				filled = fill_packed_components<godot::PackedVector4Array, godot::real_t>(
+						packed, elements, bytes, float64);
+				result = packed;
+				break;
+			}
+			case godot::Variant::PACKED_COLOR_ARRAY: {
+				godot::PackedColorArray packed;
+				filled = fill_packed_components<godot::PackedColorArray, float>(
+						packed, elements, bytes, float64);
+				result = packed;
+				break;
+			}
+			default:
+				break;
+		}
+		if (!filled) {
+			return JS_ThrowRangeError(
+					call_context,
+					"%s.fromTypedArray could not allocate %zu elements",
+					builtin.name,
+					elements);
+		}
+		return binding->from_variant(std::move(result));
 	}
 
 	static JSValue js_class_is_instance(
@@ -3722,6 +5201,7 @@ struct GodotBinding::Impl {
 		ClassRecord record;
 		record.name = class_name;
 		record.godot_name = godot::StringName(godot_string(class_name));
+		record.godot_name_ready = true;
 		record.parent = *parent;
 		class_records.push_back(std::move(record));
 		class_members_ready.push_back(0U);
@@ -3831,9 +5311,7 @@ struct GodotBinding::Impl {
 		// re-enter it.
 		class_members_ready[class_index] = 1U;
 		ClassRecord &record = class_records[class_index];
-		if (record.godot_name.is_empty()) {
-			record.godot_name = godot::StringName(godot_string(record.name));
-		}
+		class_godot_name(class_index);
 		const JSValueConst prototype = class_prototypes[class_index];
 		const JSValueConst constructor = class_constructors[class_index];
 		ReflectedClass reflected;
@@ -4044,6 +5522,20 @@ struct GodotBinding::Impl {
 				return false;
 			}
 		}
+		const auto builtin_type = static_cast<godot::Variant::Type>(builtin.variant_type);
+		if (packed_float_components(builtin_type) > 0 &&
+				builtin_type != godot::Variant::PACKED_FLOAT64_ARRAY &&
+				JS_SetPropertyStr(
+						context,
+						prototype.get(),
+						"toFloat32Array",
+						JS_NewCFunction(
+								context,
+								js_packed_to_float32_array,
+								"toFloat32Array",
+								0)) < 0) {
+			return false;
+		}
 		if ((std::strcmp(builtin.name, "Array") == 0 ||
 					std::strcmp(builtin.name, "Dictionary") == 0) &&
 				JS_SetPropertyStr(
@@ -4094,6 +5586,16 @@ struct GodotBinding::Impl {
 					js_builtin_is_instance,
 					1,
 					builtin_index)) {
+			return false;
+		}
+		if (is_packed_variant_type(builtin_type) &&
+				builtin_type != godot::Variant::PACKED_STRING_ARRAY &&
+				!define_data_function(
+						constructor.get(),
+						"fromTypedArray",
+						js_packed_from_typed_array,
+						1,
+						builtin_index)) {
 			return false;
 		}
 		for (std::uint32_t offset = 0; offset < builtin.methods_count; ++offset) {
@@ -4569,6 +6071,23 @@ struct GodotBinding::Impl {
 		}
 		supplement_generated_classes = engine_is_newer_than_generated_tables();
 		resolve_object_method_binds();
+		generated_method_states.resize(generated::METHODS_COUNT);
+		generated_property_states.resize(generated::PROPERTIES_COUNT);
+		builtin_member_names.resize(generated::BUILTIN_MEMBERS_COUNT);
+		generated_argument_types.assign(generated::ARGUMENTS_COUNT, ArgumentType{});
+		utility_states.assign(generated::UTILITIES_COUNT, UtilityState{});
+		string_conversions.resize(STRING_CONVERSION_SLOTS);
+		generated_class_tags.assign(generated::CLASSES_COUNT, nullptr);
+		generated_class_tag_resolved.assign(generated::CLASSES_COUNT, 0U);
+		variant_internal_getters.clear();
+		if (godot::internal::gdextension_interface_variant_get_ptr_internal_getter != nullptr) {
+			variant_internal_getters.resize(static_cast<std::size_t>(godot::Variant::VARIANT_MAX), nullptr);
+			for (int type = 1; type < static_cast<int>(godot::Variant::VARIANT_MAX); ++type) {
+				variant_internal_getters[static_cast<std::size_t>(type)] =
+						godot::internal::gdextension_interface_variant_get_ptr_internal_getter(
+								static_cast<GDExtensionVariantType>(type));
+			}
+		}
 		class_members_ready.assign(
 				generated::CLASSES_COUNT,
 				supplement_generated_classes ? 0U : 1U);
@@ -4778,6 +6297,15 @@ struct GodotBinding::Impl {
 			value = JS_UNDEFINED;
 		}
 		class_index_by_prototype.clear();
+		generated_method_states.clear();
+		generated_property_states.clear();
+		builtin_member_names.clear();
+		generated_argument_types.clear();
+		utility_states.clear();
+		clear_string_conversions(shutdown_context);
+		string_conversions.clear();
+		generated_class_tags.clear();
+		generated_class_tag_resolved.clear();
 		JS_FreeValue(shutdown_context, function_prototype);
 		function_prototype = JS_UNDEFINED;
 		JS_FreeValue(shutdown_context, weak_reference_constructor);
@@ -4792,6 +6320,7 @@ struct GodotBinding::Impl {
 std::mutex GodotBinding::Impl::context_bindings_mutex;
 std::unordered_map<JSContext *, GodotBinding::Impl *>
 		GodotBinding::Impl::context_bindings;
+std::atomic_uint64_t GodotBinding::Impl::context_bindings_generation = 1;
 
 GodotBinding::Impl::JavaScriptCallable::~JavaScriptCallable() {
 	if (root != nullptr && root->binding != nullptr) {
@@ -4875,6 +6404,8 @@ void GodotBinding::Impl::JavaScriptCallable::call(
 		}
 		javascript_arguments.push_back(converted);
 	}
+	std::optional<JavaScriptReentryScope> reentry;
+	reentry.emplace(binding->execution_budget);
 	ScopedJSValue result(
 			binding->context,
 			JS_Call(
@@ -4883,6 +6414,7 @@ void GodotBinding::Impl::JavaScriptCallable::call(
 					root->target,
 					argument_count,
 					javascript_arguments.data()));
+	reentry.reset();
 	for (JSValue value : javascript_arguments) {
 		JS_FreeValue(binding->context, value);
 	}
@@ -4974,6 +6506,10 @@ JSValue GodotBinding::load_commonjs_module(
 
 void GodotBinding::after_garbage_collection(JSContext *) noexcept {
 	impl->after_garbage_collection();
+}
+
+void GodotBinding::attach_execution_budget(ExecutionBudget *budget) noexcept {
+	impl->execution_budget = budget;
 }
 
 void GodotBinding::shutdown(JSContext *context) noexcept {

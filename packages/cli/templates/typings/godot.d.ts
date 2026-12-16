@@ -564,6 +564,8 @@ declare module 'godot' {
     to_int64_array(): PackedInt64Array
     toTypedArray(): Uint8Array
     to_array_buffer(): ArrayBuffer
+    /** A packed array from a typed array in one copy; vectors and colors take flat components ([x0, y0, x1, y1, ...]). */
+    static fromTypedArray(values: Uint8Array | Uint8ClampedArray | Int8Array): PackedByteArray
   }
 
   /**
@@ -599,6 +601,10 @@ declare module 'godot' {
     sort(): void
     to_byte_array(): PackedByteArray
     toTypedArray(): GodotVariant[]
+    /** A packed array from a typed array in one copy; vectors and colors take flat components ([x0, y0, x1, y1, ...]). */
+    static fromTypedArray(values: Float32Array | Float64Array): PackedColorArray
+    /** The flat components as a Float32Array ([x0, y0, x1, y1, ...]), in one copy. */
+    toFloat32Array(): Float32Array
   }
 
   /**
@@ -634,6 +640,10 @@ declare module 'godot' {
     sort(): void
     to_byte_array(): PackedByteArray
     toTypedArray(): Float32Array
+    /** A packed array from a typed array in one copy; vectors and colors take flat components ([x0, y0, x1, y1, ...]). */
+    static fromTypedArray(values: Float32Array | Float64Array): PackedFloat32Array
+    /** The flat components as a Float32Array ([x0, y0, x1, y1, ...]), in one copy. */
+    toFloat32Array(): Float32Array
   }
 
   /**
@@ -669,6 +679,8 @@ declare module 'godot' {
     sort(): void
     to_byte_array(): PackedByteArray
     toTypedArray(): Float64Array
+    /** A packed array from a typed array in one copy; vectors and colors take flat components ([x0, y0, x1, y1, ...]). */
+    static fromTypedArray(values: Float32Array | Float64Array): PackedFloat64Array
   }
 
   /**
@@ -704,6 +716,8 @@ declare module 'godot' {
     sort(): void
     to_byte_array(): PackedByteArray
     toTypedArray(): Int32Array
+    /** A packed array from a typed array in one copy; vectors and colors take flat components ([x0, y0, x1, y1, ...]). */
+    static fromTypedArray(values: Int32Array): PackedInt32Array
   }
 
   /**
@@ -739,6 +753,8 @@ declare module 'godot' {
     sort(): void
     to_byte_array(): PackedByteArray
     toTypedArray(): BigInt64Array
+    /** A packed array from a typed array in one copy; vectors and colors take flat components ([x0, y0, x1, y1, ...]). */
+    static fromTypedArray(values: BigInt64Array): PackedInt64Array
   }
 
   /**
@@ -809,6 +825,10 @@ declare module 'godot' {
     sort(): void
     to_byte_array(): PackedByteArray
     toTypedArray(): GodotVariant[]
+    /** A packed array from a typed array in one copy; vectors and colors take flat components ([x0, y0, x1, y1, ...]). */
+    static fromTypedArray(values: Float32Array | Float64Array): PackedVector2Array
+    /** The flat components as a Float32Array ([x0, y0, x1, y1, ...]), in one copy. */
+    toFloat32Array(): Float32Array
   }
 
   /**
@@ -844,6 +864,10 @@ declare module 'godot' {
     sort(): void
     to_byte_array(): PackedByteArray
     toTypedArray(): GodotVariant[]
+    /** A packed array from a typed array in one copy; vectors and colors take flat components ([x0, y0, x1, y1, ...]). */
+    static fromTypedArray(values: Float32Array | Float64Array): PackedVector3Array
+    /** The flat components as a Float32Array ([x0, y0, x1, y1, ...]), in one copy. */
+    toFloat32Array(): Float32Array
   }
 
   /**
@@ -879,6 +903,10 @@ declare module 'godot' {
     sort(): void
     to_byte_array(): PackedByteArray
     toTypedArray(): GodotVariant[]
+    /** A packed array from a typed array in one copy; vectors and colors take flat components ([x0, y0, x1, y1, ...]). */
+    static fromTypedArray(values: Float32Array | Float64Array): PackedVector4Array
+    /** The flat components as a Float32Array ([x0, y0, x1, y1, ...]), in one copy. */
+    toFloat32Array(): Float32Array
   }
 
   /**
