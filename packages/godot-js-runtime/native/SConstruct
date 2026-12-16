@@ -143,10 +143,15 @@ if env["platform"] == "macos":
         GODOT_JS_RUNTIME_FRAMEWORK_EXECUTABLE=library_base,
         GODOT_JS_RUNTIME_VERSION=runtime_version,
     )
+    # The plist has no file inputs: the action depends on the version and the
+    # executable name, so a version change rewrites it in an incremental build.
     framework_info_plist = framework_env.Command(
         os.path.join(framework_dir, "Resources", "Info.plist"),
         [],
-        write_macos_framework_info_plist,
+        Action(
+            write_macos_framework_info_plist,
+            varlist=["GODOT_JS_RUNTIME_VERSION", "GODOT_JS_RUNTIME_FRAMEWORK_EXECUTABLE"],
+        ),
     )
 elif env["platform"] == "ios":
     ios_output_dir = env.Dir("bin/ios").abspath

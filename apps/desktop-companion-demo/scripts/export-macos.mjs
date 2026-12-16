@@ -7,7 +7,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { godotCommandArguments } from '../../../packages/godot-js-runtime/scripts/godot-command.mjs'
-import { requireGodotExecutable } from '../../../packages/desktop/scripts/lib/godot.mjs'
+import { frameworkPlistVersions, staleFrameworks } from '../../../packages/desktop/scripts/lib/frameworks.mjs'
+import { repoRoot, requireGodotExecutable } from '../../../packages/desktop/scripts/lib/godot.mjs'
 
 const projectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const exportDir = path.join(projectDir, 'export')
@@ -62,6 +63,13 @@ const smoke = run(binary, ['--headless', '--', '--smoke'], { allowFailure: true,
 const line = smoke.output.split('\n').find((entry) => entry.includes('VGD_DEMO_SMOKE '))
 const report = line ? JSON.parse(line.slice(line.indexOf('VGD_DEMO_SMOKE ') + 15)) : null
 const plist = run('plutil', ['-p', path.join(thinApp, 'Contents/Info.plist')]).output
+// The bundled frameworks carry their package versions in Info.plist.
+const packageVersion = (dir) => JSON.parse(fs.readFileSync(path.join(repoRoot, dir, 'package.json'), 'utf-8')).version
+const frameworksDir = path.join(thinApp, 'Contents/Frameworks')
+const staleVersions = [
+  ...staleFrameworks(frameworksDir, 'vuegodot_desktop', packageVersion('packages/desktop')),
+  ...staleFrameworks(frameworksDir, 'godot_js_runtime', packageVersion('packages/godot-js-runtime')),
+]
 const summary = {
   godot: version,
   universalMb: universalSize,
@@ -70,12 +78,17 @@ const summary = {
   codesign: 'ad hoc, --verify --deep --strict ok',
   microphoneUsageDescription: plist.includes('NSMicrophoneUsageDescription'),
   exportedSmoke: report ? { ok: report.ok, failures: report.failures, launchAtLogin: report.checks?.launchAtLogin } : 'no report',
+  frameworks: frameworkPlistVersions(frameworksDir),
   app: thinApp,
 }
 console.log(JSON.stringify(summary, null, 2))
 fs.writeFileSync(path.join(exportDir, 'export-summary.json'), JSON.stringify(summary, null, 2))
 if (!report?.ok) {
   console.error(smoke.output.slice(-4000))
+  process.exit(1)
+}
+if (staleVersions.length) {
+  console.error(`[export] framework Info.plist versions differ from package.json: ${JSON.stringify(staleVersions)}`)
   process.exit(1)
 }
 console.log('[export] passed')
