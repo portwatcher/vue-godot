@@ -42,8 +42,8 @@
     "smoke:native": "node scripts/smoke-native.mjs"
   },
   "dependencies": {
-    "@vue-godot/browser": "^0.0.1",
-    "@vue-godot/device": "^0.0.1",
+    "@vue-godot/browser": "^0.0.2",
+    "@vue-godot/device": "^0.0.2",
     "@vue/runtime-core": "^3.3.0"
   },
   "peerDependencies": {

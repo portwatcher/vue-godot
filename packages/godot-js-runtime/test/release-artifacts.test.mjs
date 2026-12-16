@@ -107,7 +107,7 @@ test('the universal ZIP is a clean manual-copy Godot add-on', () => {
     const options = {
       platforms,
       binDirectory,
-      releaseBaseUrl: 'https://example.invalid/releases/v0.1.0',
+      releaseBaseUrl: 'https://example.invalid/releases/v0.2.0',
       sourceDateEpoch: 123,
       gitCommit: '0123456789abcdef0123456789abcdef01234567',
     }
@@ -130,11 +130,11 @@ test('the universal ZIP is a clean manual-copy Godot add-on', () => {
     )
     assert.ok(
       first.manifest.artifacts.every((artifact) =>
-        artifact.url.startsWith('https://example.invalid/releases/v0.1.0/'),
+        artifact.url.startsWith('https://example.invalid/releases/v0.2.0/'),
       ),
     )
     const archiveName = first.archives[0].name
-    assert.equal(archiveName, 'godot-js-runtime-v0.1.0.zip')
+    assert.equal(archiveName, 'godot-js-runtime-v0.2.0.zip')
     assert.equal(
       sha256(fs.readFileSync(path.join(firstOutput, archiveName))),
       sha256(fs.readFileSync(path.join(secondOutput, archiveName))),

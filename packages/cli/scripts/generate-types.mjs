@@ -134,6 +134,27 @@ const packedTypedArrays = new Map([
   ['PackedFloat32Array', 'Float32Array'],
   ['PackedFloat64Array', 'Float64Array'],
 ])
+// godot-js-runtime: PackedXArray.fromTypedArray(values) takes these typed
+// arrays (flat components for vectors and colors), and toFloat32Array()
+// returns the flat components of the float-based packed arrays.
+const packedTypedArraySources = new Map([
+  ['PackedByteArray', 'Uint8Array | Uint8ClampedArray | Int8Array'],
+  ['PackedInt32Array', 'Int32Array'],
+  ['PackedInt64Array', 'BigInt64Array'],
+  ['PackedFloat32Array', 'Float32Array | Float64Array'],
+  ['PackedFloat64Array', 'Float32Array | Float64Array'],
+  ['PackedVector2Array', 'Float32Array | Float64Array'],
+  ['PackedVector3Array', 'Float32Array | Float64Array'],
+  ['PackedVector4Array', 'Float32Array | Float64Array'],
+  ['PackedColorArray', 'Float32Array | Float64Array'],
+])
+const packedFloat32Components = new Set([
+  'PackedFloat32Array',
+  'PackedVector2Array',
+  'PackedVector3Array',
+  'PackedVector4Array',
+  'PackedColorArray',
+])
 const packedInputElements = new Map([
   ['PackedByteArray', 'number'],
   ['PackedColorArray', 'Color'],
@@ -619,6 +640,18 @@ function renderBuiltin(value, docsVersion) {
   }
   if (value.name === 'PackedByteArray')
     lines.push('    to_array_buffer(): ArrayBuffer')
+  if (packedTypedArraySources.has(value.name)) {
+    lines.push(
+      '    /** A packed array from a typed array in one copy; vectors and colors take flat components ([x0, y0, x1, y1, ...]). */',
+      `    static fromTypedArray(values: ${packedTypedArraySources.get(value.name)}): ${value.name}`,
+    )
+  }
+  if (packedFloat32Components.has(value.name)) {
+    lines.push(
+      '    /** The flat components as a Float32Array ([x0, y0, x1, y1, ...]), in one copy. */',
+      '    toFloat32Array(): Float32Array',
+    )
+  }
   for (const constant of sorted(value.constants)) {
     lines.push(
       `    static readonly ${memberName(constant.name)}: ${

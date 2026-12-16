@@ -7,6 +7,7 @@ import {
   Dictionary,
   JSON as GodotJSON,
   Node,
+  Node2D,
   NodePath,
   Object as GodotObject,
   PackedByteArray,
@@ -29,6 +30,7 @@ import {
   Timer,
   Transform2D,
   Transform3D,
+  UndoRedo,
   Variant,
   Vector2,
   Vector2i,
@@ -36,6 +38,9 @@ import {
   Vector3i,
   Vector4,
   Vector4i,
+  abs as godotAbs,
+  clampi,
+  maxf,
   typeof as godotTypeof,
 } from 'godot'
 
@@ -281,6 +286,197 @@ assertVariant(
   'a container holding itself stops at the depth limit',
 )
 selfContaining.clear()
+
+// Batch conversions between typed arrays and packed arrays (flat
+// components for vectors and colors, one copy each way).
+const listOf = (values) => Array.from(values).join(',')
+const packedPoints = PackedVector2Array.fromTypedArray(
+  new Float32Array([1, 2, 3.5, -4]),
+)
+assertVariant(
+  packedPoints.size() === 2 &&
+    packedPoints.get(1).x === 3.5 &&
+    packedPoints.get(1).y === -4,
+  'PackedVector2Array.fromTypedArray reads flat components',
+)
+assertVariant(
+  packedPoints.toFloat32Array() instanceof Float32Array &&
+    listOf(packedPoints.toFloat32Array()) === '1,2,3.5,-4',
+  'PackedVector2Array.toFloat32Array returns flat components',
+)
+assertVariant(
+  PackedVector2Array.fromTypedArray(new Float64Array([0.5, 1.5])).get(0).y ===
+    1.5,
+  'PackedVector2Array.fromTypedArray takes a Float64Array',
+)
+assertVariant(
+  PackedVector3Array.fromTypedArray(new Float32Array([1, 2, 3, 4, 5, 6])).get(1)
+    .z === 6 &&
+    listOf(new PackedVector3Array([new Vector3(1, 2, 3)]).toFloat32Array()) ===
+      '1,2,3',
+  'PackedVector3Array batch conversions',
+)
+assertVariant(
+  PackedVector4Array.fromTypedArray(new Float32Array([1, 2, 3, 4])).get(0).w ===
+    4,
+  'PackedVector4Array.fromTypedArray',
+)
+const batchColors = PackedColorArray.fromTypedArray(
+  new Float32Array([1, 0.5, 0, 1]),
+)
+assertVariant(
+  batchColors.get(0).g === 0.5 &&
+    listOf(batchColors.toFloat32Array()) === '1,0.5,0,1',
+  'PackedColorArray batch conversions',
+)
+assertVariant(
+  listOf(
+    PackedFloat32Array.fromTypedArray(
+      new Float32Array([0.25, 2]),
+    ).toTypedArray(),
+  ) === '0.25,2' &&
+    listOf(
+      PackedFloat64Array.fromTypedArray(
+        new Float64Array([0.1, 2]),
+      ).toTypedArray(),
+    ) === '0.1,2' &&
+    listOf(
+      PackedInt32Array.fromTypedArray(new Int32Array([-1, 7])).toTypedArray(),
+    ) === '-1,7' &&
+    PackedInt64Array.fromTypedArray(
+      new BigInt64Array([9007199254740993n]),
+    ).toTypedArray()[0] === 9007199254740993n &&
+    listOf(
+      PackedByteArray.fromTypedArray(new Uint8Array([0, 255])).toTypedArray(),
+    ) === '0,255',
+  'fromTypedArray of the scalar packed arrays',
+)
+assertVariant(
+  listOf(
+    PackedVector2Array.fromTypedArray(
+      new Float32Array([9, 9, 1, 2, 3, 4]).subarray(2),
+    ).toFloat32Array(),
+  ) === '1,2,3,4',
+  'fromTypedArray reads a view from its offset',
+)
+assertVariant(
+  PackedVector2Array.fromTypedArray(new Float32Array(0)).size() === 0 &&
+    new PackedVector2Array().toFloat32Array().length === 0 &&
+    new PackedInt32Array().toTypedArray().length === 0 &&
+    listOf(new PackedInt32Array([1, 2, 3]).toTypedArray()) === '1,2,3' &&
+    listOf(new PackedFloat64Array([0.5]).toTypedArray()) === '0.5',
+  'empty and filled toTypedArray copies',
+)
+const batchErrors = []
+for (const attempt of [
+  () => PackedVector2Array.fromTypedArray(new Float32Array(3)),
+  () => PackedVector2Array.fromTypedArray([1, 2]),
+  () => PackedInt32Array.fromTypedArray(new Float32Array(1)),
+]) {
+  try {
+    attempt()
+    batchErrors.push('none')
+  } catch (error) {
+    batchErrors.push(error.name)
+  }
+}
+assertVariant(
+  batchErrors.join() === 'RangeError,TypeError,TypeError',
+  `fromTypedArray rejects bad input (${batchErrors.join()})`,
+)
+assertVariant(
+  typeof PackedStringArray.fromTypedArray === 'undefined' &&
+    typeof new PackedFloat64Array().toFloat32Array === 'undefined',
+  'batch conversions only on numeric packed arrays',
+)
+
+// Value wrappers that cannot change stay frozen, also when they are a
+// method result.
+assertVariant(
+  Object.isFrozen(new StringName('frozen')) &&
+    Object.isFrozen(new NodePath('a/b')) &&
+    Object.isFrozen(objectValue.get_name()),
+  'StringName and NodePath wrappers are frozen',
+)
+
+// Method results through every return kind of the direct (ptrcall) path,
+// and the Variant path for omitted default arguments.
+const callParent = new Node()
+const callChild = new Node2D()
+callParent.add_child(callChild)
+callChild.position = new Vector2(3, 4)
+assertVariant(callParent.set_meta('k', 5) === null, 'void method returns null')
+assertVariant(callParent.has_meta('k') === true, 'bool result')
+assertVariant(callParent.get_child_count() === 1, 'int result')
+assertVariant(signalOwner.get_wait_time() === 1, 'float result')
+assertVariant(callParent.get_class() === 'Node', 'String result')
+assertVariant(
+  callChild.get_parent() === callParent && callParent.get_parent() === null,
+  'object result keeps wrapper identity',
+)
+assertVariant(
+  callParent.get_meta('k') === 5 && callParent.get_meta('missing', 'd') === 'd',
+  'Variant result with and without the default argument',
+)
+assertVariant(callChild.get_position().y === 4, 'value-type result')
+assertVariant(
+  callParent.is_ancestor_of(callChild) && !callChild.is_ancestor_of(callParent),
+  'object argument',
+)
+callParent.set_process_mode(Node.ProcessMode.PROCESS_MODE_DISABLED)
+assertVariant(
+  callParent.get_process_mode() === Node.ProcessMode.PROCESS_MODE_DISABLED,
+  'enum argument and result',
+)
+assertVariant(
+  maxf(1, 2.5) === 2.5 && clampi(5, 0, 3) === 3 && godotAbs(-3) === 3,
+  'utility functions',
+)
+let argumentError = ''
+try {
+  callParent.has_meta(5)
+} catch (error) {
+  argumentError = `${error.name}: ${error.message}`
+}
+assertVariant(
+  argumentError.startsWith('TypeError: ') &&
+    argumentError.includes("has_meta argument 0 ('name') expected StringName"),
+  `argument error (${argumentError})`,
+)
+let receiverError = ''
+try {
+  callParent.is_ancestor_of(dictionaryValue)
+} catch (error) {
+  receiverError = error.name
+}
+assertVariant(
+  receiverError === 'TypeError',
+  'object argument of the wrong kind',
+)
+// A later argument's conversion runs JavaScript (a getter of an object
+// converted to a Dictionary) that frees an object argument resolved before.
+const undoRedo = new UndoRedo()
+const undoTarget = new Node()
+undoRedo.create_action('freed argument')
+let freedArgumentError = ''
+try {
+  undoRedo.add_do_property(undoTarget, 'name', {
+    get value() {
+      undoTarget.free()
+      return 1
+    },
+  })
+} catch (error) {
+  freedArgumentError = `${error.name}: ${error.message}`
+}
+undoRedo.commit_action(false)
+undoRedo.free()
+assertVariant(
+  freedArgumentError.startsWith('ReferenceError: ') &&
+    freedArgumentError.includes('freed while the arguments were converted'),
+  `object argument freed by a later argument (${freedArgumentError})`,
+)
+callParent.free()
 
 signalOwner.free()
 objectValue.free()

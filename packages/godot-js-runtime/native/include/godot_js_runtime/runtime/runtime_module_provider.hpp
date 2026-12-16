@@ -8,6 +8,8 @@
 
 namespace godot_js_runtime {
 
+class ExecutionBudget;
+
 // A provider is owned by the caller and must outlive the RuntimeHost using it.
 // It may expose native-backed virtual modules without coupling the core host to
 // Godot or another embedding API.
@@ -24,6 +26,10 @@ public:
 			JSContext *context,
 			const std::string &specifier) = 0;
 	virtual void after_garbage_collection(JSContext *) noexcept {
+	}
+	// The host's accounting of native call time (see ExecutionBudget),
+	// given before install(); it outlives the provider's use of the context.
+	virtual void attach_execution_budget(ExecutionBudget *) noexcept {
 	}
 	virtual void shutdown(JSContext *context) noexcept = 0;
 	virtual const std::vector<std::string> &feature_names() const noexcept = 0;

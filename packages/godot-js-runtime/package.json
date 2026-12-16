@@ -1,7 +1,7 @@
 {
   "name": "@vue-godot/internal-godot-js-runtime",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Private build infrastructure for the godot-js-runtime GDExtension",
   "type": "module",
   "repository": {
@@ -29,7 +29,8 @@
     "generate:manifest": "node scripts/generate-extension-manifest.mjs",
     "smoke:native": "node scripts/smoke-stock-godot.mjs",
     "smoke:exports": "node scripts/smoke-platform-exports.mjs",
-    "bench:extension-classes": "node scripts/bench-extension-classes.mjs"
+    "bench:extension-classes": "node scripts/bench-extension-classes.mjs",
+    "bench:binding": "node scripts/bench-binding.mjs"
   },
   "keywords": [
     "godot",

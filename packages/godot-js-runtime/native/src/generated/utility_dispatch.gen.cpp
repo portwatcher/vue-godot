@@ -4,6 +4,7 @@
 #include "godot_js_runtime/generated/utility_dispatch.gen.hpp"
 
 #include <cstddef>
+#include <vector>
 
 #include <godot_cpp/godot.hpp>
 #include <godot_cpp/variant/string_name.hpp>
@@ -12,6 +13,15 @@
 namespace godot_js_runtime::generated {
 
 namespace {
+
+// Utility functions are resolved once: they do not change while the
+// engine runs.
+GDExtensionPtrUtilityFunction utility_function(const char *name, GDExtensionInt hash) {
+	const godot::StringName utility_name(name);
+	return godot::internal::gdextension_interface_variant_get_ptr_utility_function(
+			utility_name._native_ptr(),
+			hash);
+}
 
 godot::Variant object_variant(GDExtensionObjectPtr object) {
 	if (object == nullptr) return godot::Variant();
@@ -29,774 +39,763 @@ godot::Variant object_variant(GDExtensionObjectPtr object) {
 
 UtilityCallResult call_utility(
 		std::uint32_t utility_index,
-		const std::vector<godot::Variant> &arguments) {
+		const godot::Variant *arguments,
+		std::size_t argument_count) {
 	switch (utility_index) {
 		case 0U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "abs expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::abs(arguments[0])), {} };
 		}
 		case 1U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "absf expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::absf(static_cast<double>(arguments[0]))), {} };
 		}
 		case 2U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "absi expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::absi(static_cast<std::int64_t>(arguments[0]))), {} };
 		}
 		case 3U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "acos expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::acos(static_cast<double>(arguments[0]))), {} };
 		}
 		case 4U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "acosh expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::acosh(static_cast<double>(arguments[0]))), {} };
 		}
 		case 5U: {
-			if (arguments.size() != 2U) {
+			if (argument_count != 2U) {
 				return { false, godot::Variant(), "angle_difference expects 2 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::angle_difference(static_cast<double>(arguments[0]), static_cast<double>(arguments[1]))), {} };
 		}
 		case 6U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "asin expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::asin(static_cast<double>(arguments[0]))), {} };
 		}
 		case 7U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "asinh expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::asinh(static_cast<double>(arguments[0]))), {} };
 		}
 		case 8U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "atan expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::atan(static_cast<double>(arguments[0]))), {} };
 		}
 		case 9U: {
-			if (arguments.size() != 2U) {
+			if (argument_count != 2U) {
 				return { false, godot::Variant(), "atan2 expects 2 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::atan2(static_cast<double>(arguments[0]), static_cast<double>(arguments[1]))), {} };
 		}
 		case 10U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "atanh expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::atanh(static_cast<double>(arguments[0]))), {} };
 		}
 		case 11U: {
-			if (arguments.size() != 5U) {
+			if (argument_count != 5U) {
 				return { false, godot::Variant(), "bezier_derivative expects 5 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::bezier_derivative(static_cast<double>(arguments[0]), static_cast<double>(arguments[1]), static_cast<double>(arguments[2]), static_cast<double>(arguments[3]), static_cast<double>(arguments[4]))), {} };
 		}
 		case 12U: {
-			if (arguments.size() != 5U) {
+			if (argument_count != 5U) {
 				return { false, godot::Variant(), "bezier_interpolate expects 5 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::bezier_interpolate(static_cast<double>(arguments[0]), static_cast<double>(arguments[1]), static_cast<double>(arguments[2]), static_cast<double>(arguments[3]), static_cast<double>(arguments[4]))), {} };
 		}
 		case 13U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "bytes_to_var expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::bytes_to_var(static_cast<godot::PackedByteArray>(arguments[0]))), {} };
 		}
 		case 14U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "bytes_to_var_with_objects expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::bytes_to_var_with_objects(static_cast<godot::PackedByteArray>(arguments[0]))), {} };
 		}
 		case 15U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "ceil expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::ceil(arguments[0])), {} };
 		}
 		case 16U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "ceilf expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::ceilf(static_cast<double>(arguments[0]))), {} };
 		}
 		case 17U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "ceili expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::ceili(static_cast<double>(arguments[0]))), {} };
 		}
 		case 18U: {
-			if (arguments.size() != 3U) {
+			if (argument_count != 3U) {
 				return { false, godot::Variant(), "clamp expects 3 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::clamp(arguments[0], arguments[1], arguments[2])), {} };
 		}
 		case 19U: {
-			if (arguments.size() != 3U) {
+			if (argument_count != 3U) {
 				return { false, godot::Variant(), "clampf expects 3 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::clampf(static_cast<double>(arguments[0]), static_cast<double>(arguments[1]), static_cast<double>(arguments[2]))), {} };
 		}
 		case 20U: {
-			if (arguments.size() != 3U) {
+			if (argument_count != 3U) {
 				return { false, godot::Variant(), "clampi expects 3 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::clampi(static_cast<std::int64_t>(arguments[0]), static_cast<std::int64_t>(arguments[1]), static_cast<std::int64_t>(arguments[2]))), {} };
 		}
 		case 21U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "cos expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::cos(static_cast<double>(arguments[0]))), {} };
 		}
 		case 22U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "cosh expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::cosh(static_cast<double>(arguments[0]))), {} };
 		}
 		case 23U: {
-			if (arguments.size() != 5U) {
+			if (argument_count != 5U) {
 				return { false, godot::Variant(), "cubic_interpolate expects 5 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::cubic_interpolate(static_cast<double>(arguments[0]), static_cast<double>(arguments[1]), static_cast<double>(arguments[2]), static_cast<double>(arguments[3]), static_cast<double>(arguments[4]))), {} };
 		}
 		case 24U: {
-			if (arguments.size() != 5U) {
+			if (argument_count != 5U) {
 				return { false, godot::Variant(), "cubic_interpolate_angle expects 5 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::cubic_interpolate_angle(static_cast<double>(arguments[0]), static_cast<double>(arguments[1]), static_cast<double>(arguments[2]), static_cast<double>(arguments[3]), static_cast<double>(arguments[4]))), {} };
 		}
 		case 25U: {
-			if (arguments.size() != 8U) {
+			if (argument_count != 8U) {
 				return { false, godot::Variant(), "cubic_interpolate_angle_in_time expects 8 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::cubic_interpolate_angle_in_time(static_cast<double>(arguments[0]), static_cast<double>(arguments[1]), static_cast<double>(arguments[2]), static_cast<double>(arguments[3]), static_cast<double>(arguments[4]), static_cast<double>(arguments[5]), static_cast<double>(arguments[6]), static_cast<double>(arguments[7]))), {} };
 		}
 		case 26U: {
-			if (arguments.size() != 8U) {
+			if (argument_count != 8U) {
 				return { false, godot::Variant(), "cubic_interpolate_in_time expects 8 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::cubic_interpolate_in_time(static_cast<double>(arguments[0]), static_cast<double>(arguments[1]), static_cast<double>(arguments[2]), static_cast<double>(arguments[3]), static_cast<double>(arguments[4]), static_cast<double>(arguments[5]), static_cast<double>(arguments[6]), static_cast<double>(arguments[7]))), {} };
 		}
 		case 27U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "db_to_linear expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::db_to_linear(static_cast<double>(arguments[0]))), {} };
 		}
 		case 28U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "deg_to_rad expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::deg_to_rad(static_cast<double>(arguments[0]))), {} };
 		}
 		case 29U: {
-			if (arguments.size() != 2U) {
+			if (argument_count != 2U) {
 				return { false, godot::Variant(), "ease expects 2 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::ease(static_cast<double>(arguments[0]), static_cast<double>(arguments[1]))), {} };
 		}
 		case 30U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "error_string expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::error_string(static_cast<std::int64_t>(arguments[0]))), {} };
 		}
 		case 31U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "exp expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::exp(static_cast<double>(arguments[0]))), {} };
 		}
 		case 32U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "floor expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::floor(arguments[0])), {} };
 		}
 		case 33U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "floorf expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::floorf(static_cast<double>(arguments[0]))), {} };
 		}
 		case 34U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "floori expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::floori(static_cast<double>(arguments[0]))), {} };
 		}
 		case 35U: {
-			if (arguments.size() != 2U) {
+			if (argument_count != 2U) {
 				return { false, godot::Variant(), "fmod expects 2 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::fmod(static_cast<double>(arguments[0]), static_cast<double>(arguments[1]))), {} };
 		}
 		case 36U: {
-			if (arguments.size() != 2U) {
+			if (argument_count != 2U) {
 				return { false, godot::Variant(), "fposmod expects 2 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::fposmod(static_cast<double>(arguments[0]), static_cast<double>(arguments[1]))), {} };
 		}
 		case 37U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "hash expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::hash(arguments[0])), {} };
 		}
 		case 38U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "instance_from_id expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(object_variant(godot::internal::gdextension_interface_object_get_instance_from_id(static_cast<std::int64_t>(arguments[0])))), {} };
 		}
 		case 39U: {
-			if (arguments.size() != 3U) {
+			if (argument_count != 3U) {
 				return { false, godot::Variant(), "inverse_lerp expects 3 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::inverse_lerp(static_cast<double>(arguments[0]), static_cast<double>(arguments[1]), static_cast<double>(arguments[2]))), {} };
 		}
 		case 40U: {
-			if (arguments.size() != 2U) {
+			if (argument_count != 2U) {
 				return { false, godot::Variant(), "is_equal_approx expects 2 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::is_equal_approx(static_cast<double>(arguments[0]), static_cast<double>(arguments[1]))), {} };
 		}
 		case 41U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "is_finite expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::is_finite(static_cast<double>(arguments[0]))), {} };
 		}
 		case 42U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "is_inf expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::is_inf(static_cast<double>(arguments[0]))), {} };
 		}
 		case 43U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "is_instance_id_valid expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::is_instance_id_valid(static_cast<std::int64_t>(arguments[0]))), {} };
 		}
 		case 44U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "is_instance_valid expects 1 argument(s)" };
 			}
 			return { true, godot::Variant((arguments[0].get_type() == godot::Variant::OBJECT && godot::internal::gdextension_interface_object_get_instance_from_id(godot::internal::gdextension_interface_variant_get_object_instance_id(arguments[0]._native_ptr())) != nullptr)), {} };
 		}
 		case 45U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "is_nan expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::is_nan(static_cast<double>(arguments[0]))), {} };
 		}
 		case 46U: {
-			if (arguments.size() != 2U) {
+			if (argument_count != 2U) {
 				return { false, godot::Variant(), "is_same expects 2 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::is_same(arguments[0], arguments[1])), {} };
 		}
 		case 47U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "is_zero_approx expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::is_zero_approx(static_cast<double>(arguments[0]))), {} };
 		}
 		case 48U: {
-			if (arguments.size() != 3U) {
+			if (argument_count != 3U) {
 				return { false, godot::Variant(), "lerp expects 3 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::lerp(arguments[0], arguments[1], arguments[2])), {} };
 		}
 		case 49U: {
-			if (arguments.size() != 3U) {
+			if (argument_count != 3U) {
 				return { false, godot::Variant(), "lerp_angle expects 3 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::lerp_angle(static_cast<double>(arguments[0]), static_cast<double>(arguments[1]), static_cast<double>(arguments[2]))), {} };
 		}
 		case 50U: {
-			if (arguments.size() != 3U) {
+			if (argument_count != 3U) {
 				return { false, godot::Variant(), "lerpf expects 3 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::lerpf(static_cast<double>(arguments[0]), static_cast<double>(arguments[1]), static_cast<double>(arguments[2]))), {} };
 		}
 		case 51U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "linear_to_db expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::linear_to_db(static_cast<double>(arguments[0]))), {} };
 		}
 		case 52U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "log expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::log(static_cast<double>(arguments[0]))), {} };
 		}
 		case 53U: {
-			godot::StringName name("max");
-			GDExtensionPtrUtilityFunction function = godot::internal::gdextension_interface_variant_get_ptr_utility_function(name._native_ptr(), 3896050336U);
+			static const GDExtensionPtrUtilityFunction function = utility_function("max", 3896050336U);
 			if (function == nullptr) {
 				return { false, godot::Variant(), "Godot utility function is unavailable: max" };
 			}
 			std::vector<const godot::Variant *> pointers;
-			pointers.reserve(arguments.size());
-			for (const godot::Variant &argument : arguments) pointers.push_back(&argument);
+			pointers.reserve(argument_count);
+			for (std::size_t argument = 0; argument < argument_count; ++argument) pointers.push_back(&arguments[argument]);
 			godot::Variant result;
 			function(result._native_ptr(), reinterpret_cast<const GDExtensionConstTypePtr *>(pointers.data()), static_cast<GDExtensionInt>(pointers.size()));
 			return { true, result, {} };
 		}
 		case 54U: {
-			if (arguments.size() != 2U) {
+			if (argument_count != 2U) {
 				return { false, godot::Variant(), "maxf expects 2 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::maxf(static_cast<double>(arguments[0]), static_cast<double>(arguments[1]))), {} };
 		}
 		case 55U: {
-			if (arguments.size() != 2U) {
+			if (argument_count != 2U) {
 				return { false, godot::Variant(), "maxi expects 2 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::maxi(static_cast<std::int64_t>(arguments[0]), static_cast<std::int64_t>(arguments[1]))), {} };
 		}
 		case 56U: {
-			godot::StringName name("min");
-			GDExtensionPtrUtilityFunction function = godot::internal::gdextension_interface_variant_get_ptr_utility_function(name._native_ptr(), 3896050336U);
+			static const GDExtensionPtrUtilityFunction function = utility_function("min", 3896050336U);
 			if (function == nullptr) {
 				return { false, godot::Variant(), "Godot utility function is unavailable: min" };
 			}
 			std::vector<const godot::Variant *> pointers;
-			pointers.reserve(arguments.size());
-			for (const godot::Variant &argument : arguments) pointers.push_back(&argument);
+			pointers.reserve(argument_count);
+			for (std::size_t argument = 0; argument < argument_count; ++argument) pointers.push_back(&arguments[argument]);
 			godot::Variant result;
 			function(result._native_ptr(), reinterpret_cast<const GDExtensionConstTypePtr *>(pointers.data()), static_cast<GDExtensionInt>(pointers.size()));
 			return { true, result, {} };
 		}
 		case 57U: {
-			if (arguments.size() != 2U) {
+			if (argument_count != 2U) {
 				return { false, godot::Variant(), "minf expects 2 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::minf(static_cast<double>(arguments[0]), static_cast<double>(arguments[1]))), {} };
 		}
 		case 58U: {
-			if (arguments.size() != 2U) {
+			if (argument_count != 2U) {
 				return { false, godot::Variant(), "mini expects 2 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::mini(static_cast<std::int64_t>(arguments[0]), static_cast<std::int64_t>(arguments[1]))), {} };
 		}
 		case 59U: {
-			if (arguments.size() != 3U) {
+			if (argument_count != 3U) {
 				return { false, godot::Variant(), "move_toward expects 3 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::move_toward(static_cast<double>(arguments[0]), static_cast<double>(arguments[1]), static_cast<double>(arguments[2]))), {} };
 		}
 		case 60U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "nearest_po2 expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::nearest_po2(static_cast<std::int64_t>(arguments[0]))), {} };
 		}
 		case 61U: {
-			if (arguments.size() != 2U) {
+			if (argument_count != 2U) {
 				return { false, godot::Variant(), "pingpong expects 2 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::pingpong(static_cast<double>(arguments[0]), static_cast<double>(arguments[1]))), {} };
 		}
 		case 62U: {
-			if (arguments.size() != 2U) {
+			if (argument_count != 2U) {
 				return { false, godot::Variant(), "posmod expects 2 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::posmod(static_cast<std::int64_t>(arguments[0]), static_cast<std::int64_t>(arguments[1]))), {} };
 		}
 		case 63U: {
-			if (arguments.size() != 2U) {
+			if (argument_count != 2U) {
 				return { false, godot::Variant(), "pow expects 2 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::pow(static_cast<double>(arguments[0]), static_cast<double>(arguments[1]))), {} };
 		}
 		case 64U: {
-			godot::StringName name("print");
-			GDExtensionPtrUtilityFunction function = godot::internal::gdextension_interface_variant_get_ptr_utility_function(name._native_ptr(), 2648703342U);
+			static const GDExtensionPtrUtilityFunction function = utility_function("print", 2648703342U);
 			if (function == nullptr) {
 				return { false, godot::Variant(), "Godot utility function is unavailable: print" };
 			}
 			std::vector<const godot::Variant *> pointers;
-			pointers.reserve(arguments.size());
-			for (const godot::Variant &argument : arguments) pointers.push_back(&argument);
+			pointers.reserve(argument_count);
+			for (std::size_t argument = 0; argument < argument_count; ++argument) pointers.push_back(&arguments[argument]);
 			godot::Variant result;
 			function(result._native_ptr(), reinterpret_cast<const GDExtensionConstTypePtr *>(pointers.data()), static_cast<GDExtensionInt>(pointers.size()));
 			return { true, result, {} };
 		}
 		case 65U: {
-			godot::StringName name("print_rich");
-			GDExtensionPtrUtilityFunction function = godot::internal::gdextension_interface_variant_get_ptr_utility_function(name._native_ptr(), 2648703342U);
+			static const GDExtensionPtrUtilityFunction function = utility_function("print_rich", 2648703342U);
 			if (function == nullptr) {
 				return { false, godot::Variant(), "Godot utility function is unavailable: print_rich" };
 			}
 			std::vector<const godot::Variant *> pointers;
-			pointers.reserve(arguments.size());
-			for (const godot::Variant &argument : arguments) pointers.push_back(&argument);
+			pointers.reserve(argument_count);
+			for (std::size_t argument = 0; argument < argument_count; ++argument) pointers.push_back(&arguments[argument]);
 			godot::Variant result;
 			function(result._native_ptr(), reinterpret_cast<const GDExtensionConstTypePtr *>(pointers.data()), static_cast<GDExtensionInt>(pointers.size()));
 			return { true, result, {} };
 		}
 		case 66U: {
-			godot::StringName name("print_verbose");
-			GDExtensionPtrUtilityFunction function = godot::internal::gdextension_interface_variant_get_ptr_utility_function(name._native_ptr(), 2648703342U);
+			static const GDExtensionPtrUtilityFunction function = utility_function("print_verbose", 2648703342U);
 			if (function == nullptr) {
 				return { false, godot::Variant(), "Godot utility function is unavailable: print_verbose" };
 			}
 			std::vector<const godot::Variant *> pointers;
-			pointers.reserve(arguments.size());
-			for (const godot::Variant &argument : arguments) pointers.push_back(&argument);
+			pointers.reserve(argument_count);
+			for (std::size_t argument = 0; argument < argument_count; ++argument) pointers.push_back(&arguments[argument]);
 			godot::Variant result;
 			function(result._native_ptr(), reinterpret_cast<const GDExtensionConstTypePtr *>(pointers.data()), static_cast<GDExtensionInt>(pointers.size()));
 			return { true, result, {} };
 		}
 		case 67U: {
-			godot::StringName name("printerr");
-			GDExtensionPtrUtilityFunction function = godot::internal::gdextension_interface_variant_get_ptr_utility_function(name._native_ptr(), 2648703342U);
+			static const GDExtensionPtrUtilityFunction function = utility_function("printerr", 2648703342U);
 			if (function == nullptr) {
 				return { false, godot::Variant(), "Godot utility function is unavailable: printerr" };
 			}
 			std::vector<const godot::Variant *> pointers;
-			pointers.reserve(arguments.size());
-			for (const godot::Variant &argument : arguments) pointers.push_back(&argument);
+			pointers.reserve(argument_count);
+			for (std::size_t argument = 0; argument < argument_count; ++argument) pointers.push_back(&arguments[argument]);
 			godot::Variant result;
 			function(result._native_ptr(), reinterpret_cast<const GDExtensionConstTypePtr *>(pointers.data()), static_cast<GDExtensionInt>(pointers.size()));
 			return { true, result, {} };
 		}
 		case 68U: {
-			godot::StringName name("printraw");
-			GDExtensionPtrUtilityFunction function = godot::internal::gdextension_interface_variant_get_ptr_utility_function(name._native_ptr(), 2648703342U);
+			static const GDExtensionPtrUtilityFunction function = utility_function("printraw", 2648703342U);
 			if (function == nullptr) {
 				return { false, godot::Variant(), "Godot utility function is unavailable: printraw" };
 			}
 			std::vector<const godot::Variant *> pointers;
-			pointers.reserve(arguments.size());
-			for (const godot::Variant &argument : arguments) pointers.push_back(&argument);
+			pointers.reserve(argument_count);
+			for (std::size_t argument = 0; argument < argument_count; ++argument) pointers.push_back(&arguments[argument]);
 			godot::Variant result;
 			function(result._native_ptr(), reinterpret_cast<const GDExtensionConstTypePtr *>(pointers.data()), static_cast<GDExtensionInt>(pointers.size()));
 			return { true, result, {} };
 		}
 		case 69U: {
-			godot::StringName name("prints");
-			GDExtensionPtrUtilityFunction function = godot::internal::gdextension_interface_variant_get_ptr_utility_function(name._native_ptr(), 2648703342U);
+			static const GDExtensionPtrUtilityFunction function = utility_function("prints", 2648703342U);
 			if (function == nullptr) {
 				return { false, godot::Variant(), "Godot utility function is unavailable: prints" };
 			}
 			std::vector<const godot::Variant *> pointers;
-			pointers.reserve(arguments.size());
-			for (const godot::Variant &argument : arguments) pointers.push_back(&argument);
+			pointers.reserve(argument_count);
+			for (std::size_t argument = 0; argument < argument_count; ++argument) pointers.push_back(&arguments[argument]);
 			godot::Variant result;
 			function(result._native_ptr(), reinterpret_cast<const GDExtensionConstTypePtr *>(pointers.data()), static_cast<GDExtensionInt>(pointers.size()));
 			return { true, result, {} };
 		}
 		case 70U: {
-			godot::StringName name("printt");
-			GDExtensionPtrUtilityFunction function = godot::internal::gdextension_interface_variant_get_ptr_utility_function(name._native_ptr(), 2648703342U);
+			static const GDExtensionPtrUtilityFunction function = utility_function("printt", 2648703342U);
 			if (function == nullptr) {
 				return { false, godot::Variant(), "Godot utility function is unavailable: printt" };
 			}
 			std::vector<const godot::Variant *> pointers;
-			pointers.reserve(arguments.size());
-			for (const godot::Variant &argument : arguments) pointers.push_back(&argument);
+			pointers.reserve(argument_count);
+			for (std::size_t argument = 0; argument < argument_count; ++argument) pointers.push_back(&arguments[argument]);
 			godot::Variant result;
 			function(result._native_ptr(), reinterpret_cast<const GDExtensionConstTypePtr *>(pointers.data()), static_cast<GDExtensionInt>(pointers.size()));
 			return { true, result, {} };
 		}
 		case 71U: {
-			godot::StringName name("push_error");
-			GDExtensionPtrUtilityFunction function = godot::internal::gdextension_interface_variant_get_ptr_utility_function(name._native_ptr(), 2648703342U);
+			static const GDExtensionPtrUtilityFunction function = utility_function("push_error", 2648703342U);
 			if (function == nullptr) {
 				return { false, godot::Variant(), "Godot utility function is unavailable: push_error" };
 			}
 			std::vector<const godot::Variant *> pointers;
-			pointers.reserve(arguments.size());
-			for (const godot::Variant &argument : arguments) pointers.push_back(&argument);
+			pointers.reserve(argument_count);
+			for (std::size_t argument = 0; argument < argument_count; ++argument) pointers.push_back(&arguments[argument]);
 			godot::Variant result;
 			function(result._native_ptr(), reinterpret_cast<const GDExtensionConstTypePtr *>(pointers.data()), static_cast<GDExtensionInt>(pointers.size()));
 			return { true, result, {} };
 		}
 		case 72U: {
-			godot::StringName name("push_warning");
-			GDExtensionPtrUtilityFunction function = godot::internal::gdextension_interface_variant_get_ptr_utility_function(name._native_ptr(), 2648703342U);
+			static const GDExtensionPtrUtilityFunction function = utility_function("push_warning", 2648703342U);
 			if (function == nullptr) {
 				return { false, godot::Variant(), "Godot utility function is unavailable: push_warning" };
 			}
 			std::vector<const godot::Variant *> pointers;
-			pointers.reserve(arguments.size());
-			for (const godot::Variant &argument : arguments) pointers.push_back(&argument);
+			pointers.reserve(argument_count);
+			for (std::size_t argument = 0; argument < argument_count; ++argument) pointers.push_back(&arguments[argument]);
 			godot::Variant result;
 			function(result._native_ptr(), reinterpret_cast<const GDExtensionConstTypePtr *>(pointers.data()), static_cast<GDExtensionInt>(pointers.size()));
 			return { true, result, {} };
 		}
 		case 73U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "rad_to_deg expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::rad_to_deg(static_cast<double>(arguments[0]))), {} };
 		}
 		case 74U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "rand_from_seed expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::rand_from_seed(static_cast<std::int64_t>(arguments[0]))), {} };
 		}
 		case 75U: {
-			if (arguments.size() != 0U) {
+			if (argument_count != 0U) {
 				return { false, godot::Variant(), "randf expects 0 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::randf()), {} };
 		}
 		case 76U: {
-			if (arguments.size() != 2U) {
+			if (argument_count != 2U) {
 				return { false, godot::Variant(), "randf_range expects 2 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::randf_range(static_cast<double>(arguments[0]), static_cast<double>(arguments[1]))), {} };
 		}
 		case 77U: {
-			if (arguments.size() != 2U) {
+			if (argument_count != 2U) {
 				return { false, godot::Variant(), "randfn expects 2 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::randfn(static_cast<double>(arguments[0]), static_cast<double>(arguments[1]))), {} };
 		}
 		case 78U: {
-			if (arguments.size() != 0U) {
+			if (argument_count != 0U) {
 				return { false, godot::Variant(), "randi expects 0 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::randi()), {} };
 		}
 		case 79U: {
-			if (arguments.size() != 2U) {
+			if (argument_count != 2U) {
 				return { false, godot::Variant(), "randi_range expects 2 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::randi_range(static_cast<std::int64_t>(arguments[0]), static_cast<std::int64_t>(arguments[1]))), {} };
 		}
 		case 80U: {
-			if (arguments.size() != 0U) {
+			if (argument_count != 0U) {
 				return { false, godot::Variant(), "randomize expects 0 argument(s)" };
 			}
 			godot::UtilityFunctions::randomize();
 			return { true, godot::Variant(), {} };
 		}
 		case 81U: {
-			if (arguments.size() != 5U) {
+			if (argument_count != 5U) {
 				return { false, godot::Variant(), "remap expects 5 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::remap(static_cast<double>(arguments[0]), static_cast<double>(arguments[1]), static_cast<double>(arguments[2]), static_cast<double>(arguments[3]), static_cast<double>(arguments[4]))), {} };
 		}
 		case 82U: {
-			if (arguments.size() != 0U) {
+			if (argument_count != 0U) {
 				return { false, godot::Variant(), "rid_allocate_id expects 0 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::rid_allocate_id()), {} };
 		}
 		case 83U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "rid_from_int64 expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::rid_from_int64(static_cast<std::int64_t>(arguments[0]))), {} };
 		}
 		case 84U: {
-			if (arguments.size() != 3U) {
+			if (argument_count != 3U) {
 				return { false, godot::Variant(), "rotate_toward expects 3 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::rotate_toward(static_cast<double>(arguments[0]), static_cast<double>(arguments[1]), static_cast<double>(arguments[2]))), {} };
 		}
 		case 85U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "round expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::round(arguments[0])), {} };
 		}
 		case 86U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "roundf expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::roundf(static_cast<double>(arguments[0]))), {} };
 		}
 		case 87U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "roundi expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::roundi(static_cast<double>(arguments[0]))), {} };
 		}
 		case 88U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "seed expects 1 argument(s)" };
 			}
 			godot::UtilityFunctions::seed(static_cast<std::int64_t>(arguments[0]));
 			return { true, godot::Variant(), {} };
 		}
 		case 89U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "sign expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::sign(arguments[0])), {} };
 		}
 		case 90U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "signf expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::signf(static_cast<double>(arguments[0]))), {} };
 		}
 		case 91U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "signi expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::signi(static_cast<std::int64_t>(arguments[0]))), {} };
 		}
 		case 92U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "sin expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::sin(static_cast<double>(arguments[0]))), {} };
 		}
 		case 93U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "sinh expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::sinh(static_cast<double>(arguments[0]))), {} };
 		}
 		case 94U: {
-			if (arguments.size() != 3U) {
+			if (argument_count != 3U) {
 				return { false, godot::Variant(), "smoothstep expects 3 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::smoothstep(static_cast<double>(arguments[0]), static_cast<double>(arguments[1]), static_cast<double>(arguments[2]))), {} };
 		}
 		case 95U: {
-			if (arguments.size() != 2U) {
+			if (argument_count != 2U) {
 				return { false, godot::Variant(), "snapped expects 2 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::snapped(arguments[0], arguments[1])), {} };
 		}
 		case 96U: {
-			if (arguments.size() != 2U) {
+			if (argument_count != 2U) {
 				return { false, godot::Variant(), "snappedf expects 2 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::snappedf(static_cast<double>(arguments[0]), static_cast<double>(arguments[1]))), {} };
 		}
 		case 97U: {
-			if (arguments.size() != 2U) {
+			if (argument_count != 2U) {
 				return { false, godot::Variant(), "snappedi expects 2 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::snappedi(static_cast<double>(arguments[0]), static_cast<std::int64_t>(arguments[1]))), {} };
 		}
 		case 98U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "sqrt expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::sqrt(static_cast<double>(arguments[0]))), {} };
 		}
 		case 99U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "step_decimals expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::step_decimals(static_cast<double>(arguments[0]))), {} };
 		}
 		case 100U: {
-			godot::StringName name("str");
-			GDExtensionPtrUtilityFunction function = godot::internal::gdextension_interface_variant_get_ptr_utility_function(name._native_ptr(), 32569176U);
+			static const GDExtensionPtrUtilityFunction function = utility_function("str", 32569176U);
 			if (function == nullptr) {
 				return { false, godot::Variant(), "Godot utility function is unavailable: str" };
 			}
 			std::vector<const godot::Variant *> pointers;
-			pointers.reserve(arguments.size());
-			for (const godot::Variant &argument : arguments) pointers.push_back(&argument);
+			pointers.reserve(argument_count);
+			for (std::size_t argument = 0; argument < argument_count; ++argument) pointers.push_back(&arguments[argument]);
 			godot::Variant result;
 			function(result._native_ptr(), reinterpret_cast<const GDExtensionConstTypePtr *>(pointers.data()), static_cast<GDExtensionInt>(pointers.size()));
 			return { true, result, {} };
 		}
 		case 101U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "str_to_var expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::str_to_var(static_cast<godot::String>(arguments[0]))), {} };
 		}
 		case 102U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "tan expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::tan(static_cast<double>(arguments[0]))), {} };
 		}
 		case 103U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "tanh expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::tanh(static_cast<double>(arguments[0]))), {} };
 		}
 		case 104U: {
-			if (arguments.size() != 2U) {
+			if (argument_count != 2U) {
 				return { false, godot::Variant(), "type_convert expects 2 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::type_convert(arguments[0], static_cast<std::int64_t>(arguments[1]))), {} };
 		}
 		case 105U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "type_string expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::type_string(static_cast<std::int64_t>(arguments[0]))), {} };
 		}
 		case 106U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "typeof expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::type_of(arguments[0])), {} };
 		}
 		case 107U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "var_to_bytes expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::var_to_bytes(arguments[0])), {} };
 		}
 		case 108U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "var_to_bytes_with_objects expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::var_to_bytes_with_objects(arguments[0])), {} };
 		}
 		case 109U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "var_to_str expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::var_to_str(arguments[0])), {} };
 		}
 		case 110U: {
-			if (arguments.size() != 1U) {
+			if (argument_count != 1U) {
 				return { false, godot::Variant(), "weakref expects 1 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::weakref(arguments[0])), {} };
 		}
 		case 111U: {
-			if (arguments.size() != 3U) {
+			if (argument_count != 3U) {
 				return { false, godot::Variant(), "wrap expects 3 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::wrap(arguments[0], arguments[1], arguments[2])), {} };
 		}
 		case 112U: {
-			if (arguments.size() != 3U) {
+			if (argument_count != 3U) {
 				return { false, godot::Variant(), "wrapf expects 3 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::wrapf(static_cast<double>(arguments[0]), static_cast<double>(arguments[1]), static_cast<double>(arguments[2]))), {} };
 		}
 		case 113U: {
-			if (arguments.size() != 3U) {
+			if (argument_count != 3U) {
 				return { false, godot::Variant(), "wrapi expects 3 argument(s)" };
 			}
 			return { true, godot::Variant(godot::UtilityFunctions::wrapi(static_cast<std::int64_t>(arguments[0]), static_cast<std::int64_t>(arguments[1]), static_cast<std::int64_t>(arguments[2]))), {} };

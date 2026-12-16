@@ -1,5 +1,7 @@
 #include "godot_js_runtime/runtime/runtime_host.hpp"
 
+#include "godot_js_runtime/runtime/execution_budget.hpp"
+
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -54,12 +56,26 @@ struct RuntimeHost::Impl {
 	class ExecutionGuard {
 	public:
 		explicit ExecutionGuard(Impl &host) : host(host), owner(host.begin_execution()) {
+			// A nested execution is JavaScript that native code runs inside
+			// a native call (a script callback): it counts toward the limit
+			// of the execution it is nested in.
+			if (!owner) {
+				host.execution_budget.enter_javascript();
+			}
 		}
 
 		~ExecutionGuard() {
 			if (owner) {
 				host.end_execution();
+			} else {
+				host.execution_budget.leave_javascript();
 			}
+		}
+
+		// False for a nested execution, which must leave the clock and the
+		// label of the execution it is nested in alone.
+		bool owns_execution() const noexcept {
+			return owner;
 		}
 
 	private:
@@ -97,8 +113,21 @@ struct RuntimeHost::Impl {
 	std::string current_source = "<runtime>";
 	std::atomic_bool interrupt_requested = false;
 	bool execution_active = false;
-	std::chrono::steady_clock::time_point execution_deadline;
+	// The execution limit counts JavaScript time: wall time since
+	// execution_started minus the native calls in execution_budget. A call
+	// and all the Promise jobs of one pump are one execution each; nested
+	// executions count toward the one they are nested in.
+	std::chrono::steady_clock::time_point execution_started;
 	std::chrono::steady_clock::time_point next_interrupt_check;
+	ExecutionBudget execution_budget;
+	const char *execution_label = "call";
+	// For the limit error of a pump: the Promise jobs it has started and
+	// the JavaScript time counted before the current one.
+	std::size_t execution_jobs = 0;
+	std::chrono::nanoseconds javascript_before_job{ 0 };
+	// Why the last execution was interrupted by the limit; attached to the
+	// "interrupted" exception when it is captured.
+	std::optional<std::string> pending_timeout_message;
 	std::string startup_error;
 
 	Impl(
@@ -149,6 +178,9 @@ struct RuntimeHost::Impl {
 				promise_rejection_tracker,
 				this);
 		JS_SetModuleLoaderFunc(runtime, module_normalizer, module_loader, this);
+		if (module_provider != nullptr) {
+			module_provider->attach_execution_budget(&execution_budget);
+		}
 
 		context = JS_NewContext(runtime);
 		if (context == nullptr) {
@@ -193,12 +225,24 @@ struct RuntimeHost::Impl {
 			return false;
 		}
 		execution_active = true;
-		next_interrupt_check = std::chrono::steady_clock::now();
-		if (options.execution_timeout_milliseconds > 0) {
-			execution_deadline = next_interrupt_check +
-					std::chrono::milliseconds(options.execution_timeout_milliseconds);
-		}
+		pending_timeout_message.reset();
+		restart_execution_clock("call");
 		return true;
+	}
+
+	void restart_execution_clock(const char *label) {
+		execution_label = label;
+		execution_jobs = 0;
+		javascript_before_job = std::chrono::nanoseconds(0);
+		execution_started = std::chrono::steady_clock::now();
+		next_interrupt_check = execution_started;
+		execution_budget.restart();
+	}
+
+	// The JavaScript time of the current execution up to `now`.
+	std::chrono::nanoseconds javascript_time(std::chrono::steady_clock::time_point now) const {
+		return std::chrono::duration_cast<std::chrono::nanoseconds>(now - execution_started) -
+				std::chrono::nanoseconds(execution_budget.excluded_nanoseconds());
 	}
 
 	void end_execution() {
@@ -224,7 +268,45 @@ struct RuntimeHost::Impl {
 		}
 		host->next_interrupt_check = now + std::chrono::milliseconds(
 				host->options.interrupt_interval_milliseconds);
-		return now >= host->execution_deadline ? 1 : 0;
+		const auto javascript = host->javascript_time(now);
+		if (javascript < std::chrono::milliseconds(host->options.execution_timeout_milliseconds)) {
+			return 0;
+		}
+		host->pending_timeout_message = host->timeout_message(javascript);
+		return 1;
+	}
+
+	std::string timeout_message(std::chrono::nanoseconds javascript) const {
+		using std::chrono::duration_cast;
+		using std::chrono::milliseconds;
+		std::string message = "interrupted: JavaScript ran for " +
+				std::to_string(duration_cast<milliseconds>(javascript).count()) + " ms";
+		if (execution_jobs > 0) {
+			// The Promise jobs of one pump share the limit: say how much
+			// the interrupted job used, so a short job that ran after long
+			// ones is not mistaken for the cause.
+			message += " in " + std::to_string(execution_jobs) + " Promise job" +
+					(execution_jobs == 1 ? "" : "s") + " of one pump (this job: " +
+					std::to_string(duration_cast<milliseconds>(javascript - javascript_before_job).count()) +
+					" ms)";
+		}
+		message += ", over the " + std::to_string(options.execution_timeout_milliseconds) +
+				" ms limit (godot_js_runtime/runtime/execution_timeout_milliseconds)";
+		const std::chrono::nanoseconds native(execution_budget.excluded_nanoseconds());
+		const char *owner = execution_budget.longest_native_owner();
+		const char *name = execution_budget.longest_native_name();
+		if (name != nullptr) {
+			message += execution_jobs > 0 ? "; native calls in these Promise jobs took "
+										  : "; native calls in this call took ";
+			message += std::to_string(duration_cast<milliseconds>(native).count()) +
+					" ms and were not counted (longest: " +
+					(owner != nullptr && owner[0] != '\0' ? std::string(owner) + "." : std::string()) +
+					name + ", " +
+					std::to_string(execution_budget.longest_native_nanoseconds() / 1000000ULL) + " ms)";
+		}
+		message += ". An interrupted " + std::string(execution_label) +
+				" does not continue: code after its await never runs.";
+		return message;
 	}
 
 	static void promise_rejection_tracker(
@@ -861,6 +943,11 @@ struct RuntimeHost::Impl {
 			}
 		}
 		converted.stack = source_maps.remap_stack(converted.stack);
+		if (pending_timeout_message.has_value() && converted.name == "InternalError" &&
+				converted.message == "interrupted") {
+			converted.message = *pending_timeout_message;
+			pending_timeout_message.reset();
+		}
 		return converted;
 	}
 
@@ -1468,9 +1555,21 @@ struct RuntimeHost::Impl {
 			return host_error("JavaScript runtime has been shut down");
 		}
 		ExecutionGuard execution_guard(*this);
+		// The Promise jobs of one pump share one execution limit, so a chain
+		// of short jobs (an async loop that awaits) cannot hold the frame
+		// longer than one call can. A nested pump (a script loaded while
+		// JavaScript runs) counts toward the execution it is nested in.
+		const bool owner = execution_guard.owns_execution();
+		if (owner) {
+			execution_label = "Promise job";
+		}
 		EvaluationResult result;
 		result.ok = true;
 		while (JS_IsJobPending(runtime) && result.jobs_executed < options.max_jobs_per_pump) {
+			if (owner) {
+				++execution_jobs;
+				javascript_before_job = javascript_time(std::chrono::steady_clock::now());
+			}
 			JSContext *job_context = nullptr;
 			const int status = JS_ExecutePendingJob(runtime, &job_context);
 			if (status < 0) {

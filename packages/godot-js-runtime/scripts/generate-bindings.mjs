@@ -221,7 +221,7 @@ function utilityResult(returnType, expression) {
 function renderUtilityCase(value, index) {
   const argumentsList = value.arguments ?? []
   if (value.is_vararg) {
-    return `\t\tcase ${index}U: {\n\t\t\tgodot::StringName name(${cppString(value.name)});\n\t\t\tGDExtensionPtrUtilityFunction function = godot::internal::gdextension_interface_variant_get_ptr_utility_function(name._native_ptr(), ${value.hash}U);\n\t\t\tif (function == nullptr) {\n\t\t\t\treturn { false, godot::Variant(), "Godot utility function is unavailable: ${value.name}" };\n\t\t\t}\n\t\t\tstd::vector<const godot::Variant *> pointers;\n\t\t\tpointers.reserve(arguments.size());\n\t\t\tfor (const godot::Variant &argument : arguments) pointers.push_back(&argument);\n\t\t\tgodot::Variant result;\n\t\t\tfunction(result._native_ptr(), reinterpret_cast<const GDExtensionConstTypePtr *>(pointers.data()), static_cast<GDExtensionInt>(pointers.size()));\n\t\t\treturn { true, result, {} };\n\t\t}`
+    return `\t\tcase ${index}U: {\n\t\t\tstatic const GDExtensionPtrUtilityFunction function = utility_function(${cppString(value.name)}, ${value.hash}U);\n\t\t\tif (function == nullptr) {\n\t\t\t\treturn { false, godot::Variant(), "Godot utility function is unavailable: ${value.name}" };\n\t\t\t}\n\t\t\tstd::vector<const godot::Variant *> pointers;\n\t\t\tpointers.reserve(argument_count);\n\t\t\tfor (std::size_t argument = 0; argument < argument_count; ++argument) pointers.push_back(&arguments[argument]);\n\t\t\tgodot::Variant result;\n\t\t\tfunction(result._native_ptr(), reinterpret_cast<const GDExtensionConstTypePtr *>(pointers.data()), static_cast<GDExtensionInt>(pointers.size()));\n\t\t\treturn { true, result, {} };\n\t\t}`
   }
   const callArguments = argumentsList
     .map((argument, argumentIndex) =>
@@ -235,7 +235,7 @@ function renderUtilityCase(value, index) {
       : value.name === 'instance_from_id'
         ? 'object_variant(godot::internal::gdextension_interface_object_get_instance_from_id(static_cast<std::int64_t>(arguments[0])))'
         : `godot::UtilityFunctions::${utilityCppName}(${callArguments})`
-  return `\t\tcase ${index}U: {\n\t\t\tif (arguments.size() != ${argumentsList.length}U) {\n\t\t\t\treturn { false, godot::Variant(), "${value.name} expects ${argumentsList.length} argument(s)" };\n\t\t\t}\n\t\t\t${utilityResult(value.return_type, expression)}\n\t\t}`
+  return `\t\tcase ${index}U: {\n\t\t\tif (argument_count != ${argumentsList.length}U) {\n\t\t\t\treturn { false, godot::Variant(), "${value.name} expects ${argumentsList.length} argument(s)" };\n\t\t\t}\n\t\t\t${utilityResult(value.return_type, expression)}\n\t\t}`
 }
 
 const apiSource = requiredFile(
@@ -658,9 +658,9 @@ const utilityHeader = `${generatedBanner}
 #ifndef GODOT_JS_RUNTIME_GENERATED_UTILITY_DISPATCH_GEN_HPP
 #define GODOT_JS_RUNTIME_GENERATED_UTILITY_DISPATCH_GEN_HPP
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
-#include <vector>
 
 #include <godot_cpp/variant/variant.hpp>
 
@@ -674,7 +674,8 @@ struct UtilityCallResult {
 
 UtilityCallResult call_utility(
 \t\tstd::uint32_t utility_index,
-\t\tconst std::vector<godot::Variant> &arguments);
+\t\tconst godot::Variant *arguments,
+\t\tstd::size_t argument_count);
 
 } // namespace godot_js_runtime::generated
 
@@ -686,6 +687,7 @@ const utilitySource = `${generatedBanner}
 #include "godot_js_runtime/generated/utility_dispatch.gen.hpp"
 
 #include <cstddef>
+#include <vector>
 
 #include <godot_cpp/godot.hpp>
 #include <godot_cpp/variant/string_name.hpp>
@@ -694,6 +696,15 @@ const utilitySource = `${generatedBanner}
 namespace godot_js_runtime::generated {
 
 namespace {
+
+// Utility functions are resolved once: they do not change while the
+// engine runs.
+GDExtensionPtrUtilityFunction utility_function(const char *name, GDExtensionInt hash) {
+	const godot::StringName utility_name(name);
+	return godot::internal::gdextension_interface_variant_get_ptr_utility_function(
+			utility_name._native_ptr(),
+			hash);
+}
 
 godot::Variant object_variant(GDExtensionObjectPtr object) {
 	if (object == nullptr) return godot::Variant();
@@ -711,7 +722,8 @@ godot::Variant object_variant(GDExtensionObjectPtr object) {
 
 UtilityCallResult call_utility(
 \t\tstd::uint32_t utility_index,
-\t\tconst std::vector<godot::Variant> &arguments) {
+\t\tconst godot::Variant *arguments,
+\t\tstd::size_t argument_count) {
 \tswitch (utility_index) {
 ${sortedUtilityFunctions.map(renderUtilityCase).join('\n')}
 \t\tdefault:
