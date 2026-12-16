@@ -75,8 +75,10 @@ on those systems by this project yet.
 
 ### Installing The Add-On
 
-Copy `addons/vuegodot_desktop/` into the project (from the repository build
-or a `desktop-native-v*` release). The `@vue-godot/desktop` npm package holds
+Copy `addons/vuegodot_desktop/` into the project: unpack
+`vuegodot-desktop-v<version>.zip` from a `desktop-native-v<version>` GitHub
+release (verify it with the release's `SHA256SUMS`), or use the repository
+build. The `@vue-godot/desktop` npm package holds
 no `.gdextension`, so a `node_modules/` folder inside the Godot project never
 makes Godot load the library a second time; keep `node_modules/.gdignore`
 anyway (written by `vue-godot integrate`, checked by `vue-godot doctor`).

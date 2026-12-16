@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  compareVersions,
   isFullCommitSha,
   normalizeCommitSha,
   runtimeReleaseManifestErrors,
@@ -108,4 +109,23 @@ test('godot-js-runtime release manifest validator requires the complete pinned m
     ).join('\n'),
     /one universal ZIP/,
   )
+})
+
+test('compareVersions follows semver precedence, prereleases below their release', () => {
+  // npm's latest of a new package can be a placeholder prerelease: the real
+  // release must count as newer, or release:publish skips it.
+  assert.equal(compareVersions('0.0.1', '0.0.1-placeholder.0'), 1)
+  assert.equal(compareVersions('0.0.1-placeholder.0', '0.0.1'), -1)
+  assert.equal(compareVersions('0.0.1', '0.0.0-stage'), 1)
+  assert.equal(compareVersions('0.0.0-stage', '0.0.1-placeholder.0'), -1)
+  assert.equal(compareVersions('0.0.5', '0.0.4'), 1)
+  assert.equal(compareVersions('0.0.4', '0.0.5'), -1)
+  assert.equal(compareVersions('0.0.2', '0.0.2'), 0)
+  assert.equal(compareVersions('0.1.0', '0.0.9'), 1)
+  assert.equal(compareVersions('1.0.0-alpha.2', '1.0.0-alpha.10'), -1)
+  assert.equal(compareVersions('1.0.0-alpha', '1.0.0-alpha.1'), -1)
+  assert.equal(compareVersions('1.0.0-alpha.1', '1.0.0-beta'), -1)
+  assert.equal(compareVersions('1.0.0-1', '1.0.0-alpha'), -1)
+  assert.equal(compareVersions('1.0.0-rc-1', '1.0.0-rc-1'), 0)
+  assert.equal(compareVersions('1.0.0+build.5', '1.0.0+build.9'), 0)
 })
