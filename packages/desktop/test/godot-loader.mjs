@@ -108,7 +108,10 @@ export class Node extends GodotObject {
   get_child(index) { return this.children[index] ?? null }
   get_parent() { return this.parent }
   queue_free() {}
+  // Tests set outOfTree (left the scene tree) or freed.
+  is_inside_tree() { return !this.outOfTree && !this.freed }
 }
+export function is_instance_valid(value) { return value != null && !value.freed }
 export class Viewport extends Node {
   constructor() {
     super()

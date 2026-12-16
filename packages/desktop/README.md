@@ -278,7 +278,16 @@ correct. The region recomputes at `hz` (default 15), skips the union when no
 shape moved more than `tolerancePx`, and pushes the polygon only when it
 changed. With no shape on screen `whenEmpty: 'pass-all'` sets
 `WINDOW_FLAG_MOUSE_PASSTHROUGH`. On macOS Godot applies passthrough once per
-frame, so the frame cap decides how fast the edge follows the cursor.
+frame, so the frame cap decides how fast the edge follows the cursor: a click
+less than a frame after the pointer moved lands as the previous frame decided
+(proved: 29 ms after a move from the body into a gap of the outline, the click
+reached the window; 338 ms after, it passed through). Automation should wait
+two frames between moving the pointer and pressing.
+
+A shape whose node is freed or outside the scene tree (a skeleton, camera,
+mesh, Control or viewport of a model that is being replaced, before the next
+update removes the shape) is empty for that update; its global transform is
+not read, so Godot raises no `!is_inside_tree()` error.
 
 **Skeleton or AABB for an animated skinned character.** Use `skeleton` with
 the 15–20 main bones (hips, spine, chest, neck, head, upper and lower arms,

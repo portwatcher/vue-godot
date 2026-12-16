@@ -22,6 +22,7 @@ import {
   Window,
 } from 'godot'
 import { toList } from '../utils/collections.js'
+import { isNodeInTree } from '../utils/nodes.js'
 import { capsulePolygon, circlePoints, convexHull } from './polygon.js'
 import type { Polygon, Vec2 } from './polygon.js'
 
@@ -380,14 +381,38 @@ export interface ShapeOutline {
   padded: boolean
 }
 
+/**
+ * The nodes a shape reads are all usable. A freed node, or one outside the
+ * scene tree (a model that is being replaced leaves the tree before the next
+ * Vue update removes its shape), gives an empty shape for that update.
+ */
+function sourcesInTree(shape: HitShape): boolean {
+  switch (shape.kind) {
+    case 'control':
+      return isNodeInTree(shape.control)
+    case 'aabb':
+    case 'meshes':
+      return isNodeInTree(shape.camera)
+    case 'skeleton':
+      return isNodeInTree(shape.camera) && isNodeInTree(shape.skeleton)
+    case 'alpha':
+      return !shape.viewport || isNodeInTree(shape.viewport)
+    case 'rect':
+    case 'polygon':
+      return true
+  }
+}
+
 /** Polygons of one shape in window pixels (before union). */
 export function shapeOutline(context: ShapeContext, shape: HitShape, owner: object, paddingPx: number): ShapeOutline {
+  if (!sourcesInTree(shape)) return { polygons: [], padded: true }
   if (shape.kind === 'skeleton') return { polygons: skeletonPolygons(context, shape, paddingPx), padded: true }
   return { polygons: shapePolygons(context, shape, owner), padded: paddingPx <= 0 }
 }
 
 /** Polygons of one shape in window pixels, without padding. */
 export function shapePolygons(context: ShapeContext, shape: HitShape, owner: object): Polygon[] {
+  if (!sourcesInTree(shape)) return []
   switch (shape.kind) {
     case 'control':
       return controlPolygon(context, shape.control)
@@ -413,7 +438,7 @@ export function shapePolygons(context: ShapeContext, shape: HitShape, owner: obj
       return skeletonPolygons(context, shape, 0)
     case 'meshes':
       return shape.instances.flatMap((instance) => {
-        if (!instance.is_visible_in_tree()) return []
+        if (!isNodeInTree(instance) || !instance.is_visible_in_tree()) return []
         const transform = instance.global_transform
         return projectedHull(context, shape.camera, aabbCorners(instance.get_aabb()).map((c) => xform3(transform, c)))
       })

@@ -53,6 +53,48 @@ test('hit regions union Controls, bridge pieces, and skip unchanged updates', ()
   assert.equal(region.stats.updates, before, 'no timer after dispose')
 })
 
+test('a shape whose node left the scene tree or was freed is empty for that update (no engine error)', () => {
+  resetAll()
+  installManualScheduler()
+  installNative()
+  state().project['display/window/subwindows/embed_subwindows'] = false
+  const win = desktop.openDesktopWindow({ size: { width: 300, height: 200 }, contentScale: 'pixels' })
+  const region = desktop.createHitRegion(win, { hz: 10 })
+  const body = control(win, 0, 0, 50, 50)
+  // A model between leaving the tree and the next Vue update: reading its
+  // global transform would raise Condition "!is_inside_tree()".
+  const skeleton = new godot.Skeleton3D()
+  skeleton.outOfTree = true
+  Object.defineProperty(skeleton, 'global_transform', {
+    get() {
+      throw new Error('global_transform read on a node outside the tree')
+    },
+  })
+  const camera = new godot.Camera3D()
+  const field = control(win, 100, 100, 40, 20)
+  region.setShapes([
+    { kind: 'control', control: body },
+    { kind: 'skeleton', camera, skeleton },
+    { kind: 'control', control: field },
+    { kind: 'meshes', camera, instances: [] },
+  ])
+  field.outOfTree = true
+  assert.equal(region.update(), true)
+  assert.ok(region.contains({ x: 10, y: 10 }), 'the body control still counts')
+  assert.ok(!region.contains({ x: 110, y: 110 }), 'the control outside the tree gives no area')
+  // A freed node: the same.
+  field.outOfTree = false
+  field.freed = true
+  region.update()
+  assert.ok(!region.contains({ x: 110, y: 110 }))
+  // Back in the tree: its area returns.
+  field.freed = false
+  region.update()
+  assert.ok(region.contains({ x: 110, y: 110 }))
+  region.dispose()
+  win.dispose()
+})
+
 test('hidden windows are not recomputed; showing forces an update', () => {
   resetAll()
   const clock = installManualScheduler()
