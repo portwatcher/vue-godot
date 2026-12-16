@@ -251,8 +251,18 @@ test('drag starts past the threshold on non-interactive areas; a still press is 
   state().display.mouse = { x: 110, y: 100 }
   node.window_input.emit(new godot.InputEventMouseMotion())
   assert.deepEqual(state().display.drags, [1])
-  assert.equal(node.position.x, startX, 'the system moves the window, not the library')
+  // The system moves the window from here on; the 10 px moved so far are applied first.
+  assert.equal(node.position.x, startX + 10, 'the pressed point stays under the mouse')
   node.window_input.emit(new godot.InputEventMouseButton(1, false, 10, 10))
+  // One motion event that carries the whole distance (a flick, or a harness with few events).
+  const jumpFrom = [node.position.x, node.position.y]
+  state().display.mouse = { x: 300, y: 300 }
+  node.window_input.emit(new godot.InputEventMouseButton(1, true, 20, 20))
+  state().display.mouse = { x: 240, y: 260 }
+  node.window_input.emit(new godot.InputEventMouseMotion())
+  assert.deepEqual(state().display.drags, [1, 1])
+  assert.deepEqual([node.position.x, node.position.y], [jumpFrom[0] - 60, jumpFrom[1] - 40])
+  node.window_input.emit(new godot.InputEventMouseButton(1, false, 20, 20))
   assert.deepEqual(clicks, [])
   node.window_input.emit(new godot.InputEventMouseButton(1, true, 12, 13))
   node.window_input.emit(new godot.InputEventMouseButton(1, false, 12, 13))
@@ -262,7 +272,7 @@ test('drag starts past the threshold on non-interactive areas; a still press is 
   node.window_input.emit(new godot.InputEventMouseButton(1, true, 10, 10))
   state().display.mouse = { x: 200, y: 200 }
   node.window_input.emit(new godot.InputEventMouseMotion())
-  assert.equal(state().display.drags.length, 1)
+  assert.equal(state().display.drags.length, 2)
   // Without system drag support the window follows the mouse.
   node.hovered = null
   state().display.features.delete(27)

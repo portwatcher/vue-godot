@@ -1,7 +1,9 @@
 // Move a window by pressing and dragging in it. A press on an interactive
 // Control (button, text field, slider, list…) is left to that Control; a
 // press anywhere else drags once the mouse moved past a small threshold, and
-// a release without movement is reported as a click.
+// a release without movement is reported as a click. The point the user
+// pressed stays under the mouse: the distance moved before the drag started
+// is applied too.
 import {
   BaseButton,
   Control,
@@ -98,8 +100,13 @@ export function enableWindowDrag(win: DesktopWindow, options: WindowDragOptions 
       if (Math.hypot(mouse.x - pressAt.x, mouse.y - pressAt.y) < thresholdPx()) return
       dragging = true
       if (DisplayServer.has_feature(DisplayServer.Feature.FEATURE_WINDOW_DRAG)) {
-        // The system moves the window from here until the button is released
-        // (the distance below the threshold is not applied, as in most apps).
+        // The system moves the window from the mouse position at this point
+        // until the button is released. Apply the distance moved so far first:
+        // one motion event can carry all of it (a fast flick, or a test that
+        // sends few events), and the pressed point stays under the mouse.
+        if (pressWindowAt) {
+          node.position = new Vector2i(pressWindowAt.x + mouse.x - pressAt.x, pressWindowAt.y + mouse.y - pressAt.y)
+        }
         win.startDrag()
         pressAt = null
         return

@@ -591,6 +591,41 @@ func click(_ point: CGPoint) {
   post(.mouseMoved, point); pump(0.3)
   post(.leftMouseDown, point); pump(0.06); post(.leftMouseUp, point); pump(0.4)
 }
+// Distance from a point to the nearest polygon edge (window pixels).
+func distanceToEdges(_ p: CGPoint, _ poly: [[Double]]) -> Double {
+  var best = Double.infinity
+  var j = poly.count - 1
+  for i in 0..<poly.count {
+    let ax = poly[j][0], ay = poly[j][1], bx = poly[i][0], by = poly[i][1]
+    let vx = bx - ax, vy = by - ay
+    let length = vx * vx + vy * vy
+    let t = length > 0 ? max(0, min(1, ((Double(p.x) - ax) * vx + (Double(p.y) - ay) * vy) / length)) : 0
+    let dx = Double(p.x) - (ax + t * vx), dy = Double(p.y) - (ay + t * vy)
+    best = min(best, (dx * dx + dy * dy).squareRoot())
+    j = i
+  }
+  return best
+}
+// A gap of the outline (between an arm and the body, say): outside the
+// polygon, with the polygon to its left and right on the same row; the point
+// with the most room to the edges.
+func gapPoint(_ poly: [[Double]]) -> (point: CGPoint, clearance: Double)? {
+  let xs = poly.map { $0[0] }, ys = poly.map { $0[1] }
+  guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else { return nil }
+  var best: (point: CGPoint, clearance: Double)? = nil
+  for y in stride(from: minY + 4, to: maxY - 4, by: 3) {
+    for x in stride(from: minX + 4, to: maxX - 4, by: 3) {
+      let p = CGPoint(x: x, y: y)
+      if pointInPolygon(p, poly) { continue }
+      let left = stride(from: x - 3, through: minX, by: -3).contains { pointInPolygon(CGPoint(x: $0, y: y), poly) }
+      let right = stride(from: x + 3, through: maxX, by: 3).contains { pointInPolygon(CGPoint(x: $0, y: y), poly) }
+      guard left && right else { continue }
+      let clearance = distanceToEdges(p, poly)
+      if clearance > (best?.clearance ?? 0) { best = (p, clearance) }
+    }
+  }
+  return best
+}
 func pointInPolygon(_ p: CGPoint, _ poly: [[Double]]) -> Bool {
   var inside = false
   var j = poly.count - 1
@@ -641,6 +676,27 @@ if !skip.contains("clicks"), let rect = petRect(), let polygon = value("pet.poly
   click(outside)
   let outsideHits = view.hits - hitsBeforeOutside
   record("passthrough.outside_goes_below", !pointInPolygon(outsideLocal, polygon) && outsideHits == 1 && (value("bubble") as? String ?? "") == bubbleBefore, ["catcher_hits": outsideHits, "window_below": below])
+  // A click in a gap of the outline the library reports goes below too. The
+  // polygon is read from the status just before the click (its age: the
+  // status is at most 200 ms old; stats.updates counts the pushes to the OS).
+  if let gapPolygon = value("pet.polygon") as? [[Double]], let gap = gapPoint(gapPolygon), gap.clearance >= 6, let gapRect = petRect() {
+    let statsBefore = value("pet.stats") as? [String: Any] ?? [:]
+    let global = CGPoint(x: gapRect.minX + gap.point.x / scale, y: gapRect.minY + gap.point.y / scale)
+    let hitsBeforeGap = view.hits
+    let bubbleBeforeGap = value("bubble") as? String ?? ""
+    click(global)
+    let gapHits = view.hits - hitsBeforeGap
+    let statsAfter = value("pet.stats") as? [String: Any] ?? [:]
+    record("passthrough.gap_goes_below", gapHits == 1 && (value("bubble") as? String ?? "") == bubbleBeforeGap, [
+      "catcher_hits": gapHits, "local_px": [gap.point.x, gap.point.y], "clearance_px": gap.clearance,
+      "global_pt": [global.x, global.y], "pet_rect_pt": [gapRect.minX, gapRect.minY, gapRect.width, gapRect.height],
+      "scale": scale, "vertices": gapPolygon.count,
+      "updates_before": statsBefore["updates"] ?? NSNull(), "updates_after": statsAfter["updates"] ?? NSNull(),
+      "window_below": windowBelowCompanion(global),
+    ])
+  } else {
+    record("passthrough.gap_goes_below", true, "untested: the outline has no gap 6 px wide")
+  }
   if let inside = inside {
     // The catcher belongs to the harness, so the outside click made the harness active: give the
     // focus back to the user's app, then check that clicking the companion leaves it there.
@@ -663,9 +719,20 @@ if !skip.contains("clicks"), let rect = petRect(), let polygon = value("pet.poly
     }
     post(.leftMouseUp, CGPoint(x: inside.x - 60, y: inside.y - 40)); pump(0.8)
     let after = petRect() ?? before
-    // The drag starts once the cursor passed the 3 pt threshold; the first step (5, 3.3 pt) is not applied.
+    // The drag starts once the cursor passed the 3 pt threshold; the distance until then is applied too.
     let dx = after.minX - before.minX, dy = after.minY - before.minY
-    record("drag.moves_window", dx <= -54 && dx >= -61 && dy <= -35 && dy >= -41, ["dx": dx, "dy": dy, "requested": [-60, -40]])
+    record("drag.moves_window", abs(dx + 60) <= 2 && abs(dy + 40) <= 2, ["dx": dx, "dy": dy, "requested": [-60, -40]])
+    // The same distance back in one jump (down, one drag event, up), as a
+    // harness that sends few events does.
+    let jumpStart = CGPoint(x: inside.x + dx, y: inside.y + dy)
+    let beforeJump = petRect() ?? after
+    post(.mouseMoved, jumpStart); pump(0.3)
+    post(.leftMouseDown, jumpStart); pump(0.15)
+    post(.leftMouseDragged, CGPoint(x: jumpStart.x + 60, y: jumpStart.y + 40)); pump(0.2)
+    post(.leftMouseUp, CGPoint(x: jumpStart.x + 60, y: jumpStart.y + 40)); pump(0.8)
+    let afterJump = petRect() ?? beforeJump
+    let jumpDx = afterJump.minX - beforeJump.minX, jumpDy = afterJump.minY - beforeJump.minY
+    record("drag.single_jump", abs(jumpDx - 60) <= 2 && abs(jumpDy - 40) <= 2, ["dx": jumpDx, "dy": jumpDy, "requested": [60, 40]])
     record("focus.drag_does_not_activate", frontPid() == frontBefore, ["front": frontName()])
   } else {
     record("passthrough.inside_point", false, "no point inside the outline")
@@ -697,9 +764,16 @@ func fieldPoint() -> CGPoint? {
 if !skip.contains("keyboard"), let field = fieldPoint() {
   let previous = frontPid()
   let previousName = frontName()
+  let fieldRect = petRect()
+  let fieldScale = value("pet.contentScale") as? Double ?? 1
+  let fieldPolygon = value("pet.polygon") as? [[Double]] ?? []
+  let fieldLocal = CGPoint(x: (field.x - (fieldRect?.minX ?? 0)) * fieldScale, y: (field.y - (fieldRect?.minY ?? 0)) * fieldScale)
   click(field)
   let active = waitFor(3) { value("pet.keyboardActive") as? Bool == true && frontPid() == pid }
-  record("keyboard.field_takes_focus", active, ["front": frontName(), "keyboardActive": value("pet.keyboardActive") ?? NSNull()])
+  record("keyboard.field_takes_focus", active, [
+    "front": frontName(), "keyboardActive": value("pet.keyboardActive") ?? NSNull(),
+    "field_local_px": [fieldLocal.x, fieldLocal.y], "field_inside_polygon": pointInPolygon(fieldLocal, fieldPolygon),
+  ])
   if active {
     // macOS may keep another input source for the demo (per-app sources). Selecting the source that the
     // harness already sees as current changes nothing, so switch away and back to force it for the demo.
