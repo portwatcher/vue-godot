@@ -9,6 +9,7 @@ import {
   releasePackageConfigsInPublishOrder,
   repoRoot,
   run,
+  waitForRegistryVersions,
 } from './release-utils.mjs'
 
 const packageConfigs = releasePackageConfigsInPublishOrder()
@@ -210,11 +211,35 @@ function runPreflight() {
   })
 }
 
+// One version as the registry serves it now (not from the local npm cache).
+function isOnRegistry(name, version) {
+  const result = run(npmCommand, ['view', `${name}@${version}`, 'version', '--json', '--prefer-online'])
+  if (result.status !== 0) return false
+  try {
+    return parseNpmJson(result.stdout, `${name}@${version} npm view`) === version
+  } catch {
+    return false
+  }
+}
+
+function waitForPublishedVersions(candidates) {
+  console.log('[release-publish] waiting until npm serves the published versions')
+  const { waitedMs } = waitForRegistryVersions(
+    candidates.map(({ name, version }) => ({ name, version })),
+    {
+      isPublished: isOnRegistry,
+      log: (message) => console.log(`[release-publish] ${message}`),
+    },
+  )
+  console.log(`[release-publish] all published versions are on npm after ${Math.round(waitedMs / 1000)} s`)
+}
+
 function runPublicSmoke(cliVersion) {
   console.log('[release-publish] running public CLI smoke')
   runRequired(npmCommand, ['run', 'smoke:public-cli'], {
     env: {
       ...process.env,
+      npm_config_prefer_online: 'true',
       VUE_GODOT_PUBLIC_CLI_SPEC: `vue-godot@${cliVersion}`,
     },
     stdio: 'inherit',
@@ -253,6 +278,8 @@ function main() {
   }
 
   if (!options.skipPublicSmoke) {
+    // The smoke installs the new versions: npm serves them a few minutes after the publish.
+    waitForPublishedVersions(candidates)
     const cliAlias = readJson('packages/vue-godot/package.json')
     runPublicSmoke(cliAlias.version)
   }

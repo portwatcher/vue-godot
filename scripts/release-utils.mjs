@@ -176,6 +176,45 @@ export function run(command, commandArgs, options = {}) {
   })
 }
 
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+/**
+ * Wait until npm serves every `{ name, version }` (a new version takes a few
+ * minutes after `npm publish`). `isPublished(name, version)` asks the
+ * registry; the clock and sleep are parameters for tests. Throws, naming
+ * what is still missing, after `timeoutMs`.
+ */
+export function waitForRegistryVersions(packages, options) {
+  const {
+    isPublished,
+    timeoutMs = 10 * 60_000,
+    intervalMs = 15_000,
+    now = Date.now,
+    sleep = sleepSync,
+    log = () => {},
+  } = options
+  const started = now()
+  let missing = [...packages]
+  for (;;) {
+    missing = missing.filter(({ name, version }) => !isPublished(name, version))
+    const waitedMs = now() - started
+    if (missing.length === 0) return { waitedMs }
+    if (waitedMs >= timeoutMs) {
+      throw new Error(
+        `Still not on the npm registry after ${Math.round(waitedMs / 1000)} s: ${missing
+          .map(({ name, version }) => `${name}@${version}`)
+          .join(', ')}`,
+      )
+    }
+    log(
+      `waiting for ${missing.map(({ name, version }) => `${name}@${version}`).join(', ')} (${Math.round(waitedMs / 1000)} s)`,
+    )
+    sleep(Math.min(intervalMs, timeoutMs - waitedMs))
+  }
+}
+
 export function isFullCommitSha(value) {
   return typeof value === 'string' && /^[0-9a-f]{40}$/i.test(value)
 }
