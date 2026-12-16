@@ -1035,14 +1035,11 @@ Dictionary login_item_set(bool enabled) {
 	return failure("unsupported");
 }
 
-Dictionary hotkey_register(const String &key, int64_t modifiers) {
-	if (!app_ready()) {
-		return failure("unsupported");
-	}
-	UInt32 code = 0;
-	if (!key_code_for(key, code)) {
-		return failure("unknown-key");
-	}
+} // namespace vgd
+
+namespace {
+
+UInt32 carbon_modifiers_for(int64_t modifiers) {
 	UInt32 carbon_modifiers = 0;
 	if (modifiers & 1) {
 		carbon_modifiers |= shiftKey;
@@ -1055,6 +1052,75 @@ Dictionary hotkey_register(const String &key, int64_t modifiers) {
 	}
 	if (modifiers & 8) {
 		carbon_modifiers |= cmdKey;
+	}
+	return carbon_modifiers;
+}
+
+// An enabled macOS keyboard shortcut (System Settings > Keyboard > Keyboard
+// Shortcuts, and the defaults behind it) with the same key and modifiers.
+// The system takes such a key before any app, yet RegisterEventHotKey still
+// answers noErr: on macOS 26 Control+Space ("Select the previous input
+// source", on by default with two or more input sources) registered with
+// noErr, also with kEventHotKeyExclusive, and never fired.
+bool system_shortcut_uses(UInt32 code, UInt32 carbon_modifiers) {
+	CFArrayRef shortcuts = nullptr;
+	if (CopySymbolicHotKeys(&shortcuts) != noErr || shortcuts == nullptr) {
+		return false;
+	}
+	const UInt32 mask = cmdKey | shiftKey | optionKey | controlKey;
+	bool found = false;
+	for (CFIndex i = 0; i < CFArrayGetCount(shortcuts) && !found; i++) {
+		CFDictionaryRef shortcut = (CFDictionaryRef)CFArrayGetValueAtIndex(shortcuts, i);
+		CFNumberRef key_number = (CFNumberRef)CFDictionaryGetValue(shortcut, kHISymbolicHotKeyCode);
+		CFNumberRef modifier_number = (CFNumberRef)CFDictionaryGetValue(shortcut, kHISymbolicHotKeyModifiers);
+		CFBooleanRef enabled = (CFBooleanRef)CFDictionaryGetValue(shortcut, kHISymbolicHotKeyEnabled);
+		SInt64 shortcut_code = -1;
+		SInt64 shortcut_modifiers = 0;
+		if (key_number == nullptr || !CFNumberGetValue(key_number, kCFNumberSInt64Type, &shortcut_code)) {
+			continue;
+		}
+		if (modifier_number != nullptr) {
+			CFNumberGetValue(modifier_number, kCFNumberSInt64Type, &shortcut_modifiers);
+		}
+		found = enabled != nullptr && CFBooleanGetValue(enabled) && shortcut_code == (SInt64)code &&
+				((UInt32)shortcut_modifiers & mask) == (carbon_modifiers & mask);
+	}
+	CFRelease(shortcuts);
+	return found;
+}
+
+// The key and modifiers as Carbon wants them, or the reason they cannot work.
+// The check needs no application object (a headless run can ask).
+Dictionary hotkey_prepare(const String &key, int64_t modifiers, UInt32 &code, UInt32 &carbon_modifiers, bool for_register) {
+	if (for_register ? !app_ready() : !g_active) {
+		return failure("unsupported");
+	}
+	if (!key_code_for(key, code)) {
+		return failure("unknown-key");
+	}
+	carbon_modifiers = carbon_modifiers_for(modifiers);
+	if (system_shortcut_uses(code, carbon_modifiers)) {
+		return failure("system-shortcut");
+	}
+	return success();
+}
+
+} // namespace
+
+namespace vgd {
+
+Dictionary hotkey_check(const String &key, int64_t modifiers) {
+	UInt32 code = 0;
+	UInt32 carbon_modifiers = 0;
+	return hotkey_prepare(key, modifiers, code, carbon_modifiers, false);
+}
+
+Dictionary hotkey_register(const String &key, int64_t modifiers) {
+	UInt32 code = 0;
+	UInt32 carbon_modifiers = 0;
+	Dictionary prepared = hotkey_prepare(key, modifiers, code, carbon_modifiers, true);
+	if (!bool(prepared["ok"])) {
+		return prepared;
 	}
 	if (g_hotkey_handler == nullptr) {
 		EventTypeSpec types[2] = { { kEventClassKeyboard, kEventHotKeyPressed }, { kEventClassKeyboard, kEventHotKeyReleased } };

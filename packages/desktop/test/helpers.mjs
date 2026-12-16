@@ -156,6 +156,7 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     login_item_status: () => ({ ok: false, error: 'not-exported', status: 'unsupported' }),
     login_item_set: () => ({ ok: false, error: 'not-exported' }),
     hotkey_register: () => ({ ok: true, id: ++hotkeyId }),
+    hotkey_check: () => ({ ok: true }),
     hotkey_unregister: () => true,
     hotkey_count: () => 0,
     keychain_get_async: (service, account) => keychainAsync('read', service, account),
@@ -174,6 +175,8 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     window_space_placement: new godot.FakeSignal(),
   }
   for (const method of new Set([...Object.keys(defaults), ...Object.keys(impl)])) {
+    // `{ method: undefined }`: an older add-on without that method.
+    if (Object.hasOwn(impl, method) && impl[method] === undefined) continue
     object[method] = (...args) => {
       calls.push([method, ...args])
       return (impl[method] ?? defaults[method])(...args)

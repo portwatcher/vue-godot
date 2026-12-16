@@ -117,7 +117,9 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | `createPkcePair()`, `createPkceChallenge()`, `createOAuthState()` | function | RFC 7636 S256 helpers on `@vue-godot/browser` crypto. |
 | `setAccessoryMode()`, `isAccessoryMode()`, `activateApp()`, `yieldAppFocus()`, `onAppActivationChange()` | function | App-level focus and Dock icon (macOS add-on). |
 | `getLaunchAtLoginStatus()`, `setLaunchAtLogin()`, `onLaunchAtLoginStatusChange()` | function | macOS `SMAppService` (exported, signed app; the status is cached, see below); Linux XDG autostart; Windows unsupported. |
-| `registerGlobalHotkey(accelerator, { onPress, onRelease })` / `useGlobalHotkey()` | function, composable | System-wide hotkey with press and release (push-to-talk), no extra macOS permission; needs Cmd or Ctrl. |
+| `registerGlobalHotkey(accelerator, { onPress, onRelease })` / `useGlobalHotkey(accelerator, handlers, enabled?, { onError })` | function, composable | System-wide hotkey with press and release (push-to-talk), no extra macOS permission; needs Cmd or Ctrl. A combination macOS would not deliver throws `GlobalHotkeyError` with a `reason` (see "Global hotkeys"). |
+| `checkGlobalHotkey(accelerator)` | function | `{ available: true }` or `{ available: false, reason, message }` without registering: the Cmd-or-Ctrl rule and the enabled macOS keyboard shortcuts. |
+| `GlobalHotkeyError` / `isGlobalHotkeyError()` | class, guard | A refused hotkey: a `DeviceCapabilityError` (`unsupported-platform`, `global-hotkey`) with `reason` (`needs-cmd-or-ctrl`, `unknown-key`, `system-shortcut`, `in-use`, `failed`), `accelerator` and `status` (OSStatus). |
 | `getMicrophonePermission()`, `requestMicrophonePermission()` | function | `AVCaptureDevice` status and request; also through `navigator.permissions` / `queryPermission({ name: 'microphone' })`. |
 | `createKeychainSecureStorageAdapter(service, { timeoutMs })` | function | The asynchronous `SecureStorageAdapter` that `installDesktop()` registers: the Keychain call runs off the main thread, so a Keychain prompt never blocks the app (see [Secure storage](#secure-storage-keychain)). |
 | `SecureStorageError`, `isSecureStorageError()`, `keychainFailureReason(status)`, `DEFAULT_KEYCHAIN_TIMEOUT_MS` | class, function, constant | A failed Keychain request: `reason` (`denied`, `cancelled`, `interaction-not-allowed`, `timeout`, `failed`), `operation` (`read`, `write`, `delete`) and the macOS `status`. |
@@ -448,6 +450,7 @@ follows Apple's documented codes; the prompt itself was not clicked in a test.
   `export-misconfiguration` instead of letting macOS end the process.
 - Hotkeys use Carbon `RegisterEventHotKey`: no Accessibility or Input
   Monitoring permission. macOS 15+ refuses hotkeys with only Option/Shift.
+  See "Global hotkeys" for combinations that macOS itself uses.
   To test one with synthetic events, send each modifier key down on its own
   (a `flagsChanged` event), then the key, then the modifiers up. A key event
   that only carries modifier flags leaves those modifiers set for the login
@@ -458,6 +461,49 @@ follows Apple's documented codes; the prompt itself was not clicked in a test.
   turned out to be the launch-at-login status polling, see above.)
 - No focus at launch: `vue_godot_desktop/macos/launch_in_background=true`,
   see [Launch without taking the focus](#launch-without-taking-the-focus-macos).
+
+## Global hotkeys (macOS)
+
+`RegisterEventHotKey` answers `noErr` for a combination that an enabled macOS
+keyboard shortcut uses, and the system then takes the key before any app: the
+hotkey never fires and nothing reports it. Checked on macOS 26: Control+Space,
+Control+Shift+Space, Control+Option+Space and Command+Space all registered
+with `noErr`, also with `kEventHotKeyExclusive`, while Control+Space
+("Select the previous input source", on by default once two input sources
+are enabled) and Control+Option+Space were enabled system shortcuts.
+
+So the add-on (0.0.3+) reads the system shortcuts first (`CopySymbolicHotKeys`:
+the shortcuts of System Settings › Keyboard › Keyboard Shortcuts and their
+defaults, with their enabled state) and refuses a combination that an enabled
+one uses:
+
+```ts
+import { checkGlobalHotkey, isGlobalHotkeyError, registerGlobalHotkey } from '@vue-godot/desktop'
+
+const check = checkGlobalHotkey('Ctrl+Space')
+// { available: false, reason: 'system-shortcut', message: 'Global hotkey "Ctrl+Space" is a macOS keyboard shortcut …' }
+
+try {
+  registerGlobalHotkey('Ctrl+Shift+Space', { onPress, onRelease })
+} catch (error) {
+  if (isGlobalHotkeyError(error)) showHotkeyProblem(error.reason, error.message)
+}
+```
+
+| `reason` | Meaning |
+| --- | --- |
+| `needs-cmd-or-ctrl` | Only Option and/or Shift: macOS 15+ refuses it |
+| `unknown-key` | The add-on has no key code for the key |
+| `system-shortcut` | An enabled macOS keyboard shortcut uses it; turn that shortcut off or pick another combination |
+| `in-use` | Carbon refused it as registered already (`eventHotKeyExistsErr`) |
+| `failed` | Any other OSStatus (`status`) |
+
+What the add-on cannot see: another app that registered the same combination
+with Carbon (both registrations succeed), and a key that an input method or
+another app takes through an event tap. A shortcut the user turns on later
+takes the key from then on; `checkGlobalHotkey()` tells at the time it is
+called. With add-on 0.0.2 `checkGlobalHotkey()` only applies the
+Cmd-or-Ctrl rule.
 
 ## Launch without taking the focus (macOS)
 

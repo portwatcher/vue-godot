@@ -80,6 +80,9 @@ godot::Dictionary login_item_set(bool enabled);
 // key: "A".."Z", "0".."9", "F1".."F20", "Space", "Return", "Escape", "Tab",
 // "Left", "Right", "Up", "Down". modifiers: 1 shift, 2 ctrl, 4 alt, 8 cmd.
 godot::Dictionary hotkey_register(const godot::String &key, int64_t modifiers);
+// Whether hotkey_register could work, without registering: ok, or error
+// "unknown-key" | "system-shortcut" (an enabled macOS shortcut uses it) | "unsupported".
+godot::Dictionary hotkey_check(const godot::String &key, int64_t modifiers);
 bool hotkey_unregister(int64_t id);
 int64_t hotkey_count();
 

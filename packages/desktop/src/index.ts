@@ -110,8 +110,20 @@ export {
   setLaunchAtLogin,
 } from './platform/login-item.js'
 export type { LaunchAtLoginOptions, LaunchAtLoginStatus } from './platform/login-item.js'
-export { registerGlobalHotkey, registeredGlobalHotkeyCount, unregisterAllGlobalHotkeys } from './platform/hotkey.js'
-export type { GlobalHotkey, GlobalHotkeyHandlers } from './platform/hotkey.js'
+export {
+  GlobalHotkeyError,
+  checkGlobalHotkey,
+  isGlobalHotkeyError,
+  registerGlobalHotkey,
+  registeredGlobalHotkeyCount,
+  unregisterAllGlobalHotkeys,
+} from './platform/hotkey.js'
+export type {
+  GlobalHotkey,
+  GlobalHotkeyCheck,
+  GlobalHotkeyFailureReason,
+  GlobalHotkeyHandlers,
+} from './platform/hotkey.js'
 export { parseAccelerator } from './platform/accelerator.js'
 export {
   DEFAULT_KEYCHAIN_TIMEOUT_MS,

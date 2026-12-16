@@ -49,6 +49,7 @@ public:
 	Dictionary login_item_set(bool enabled);
 
 	Dictionary hotkey_register(const String &key, int64_t modifiers);
+	Dictionary hotkey_check(const String &key, int64_t modifiers) const;
 	bool hotkey_unregister(int64_t id);
 	int64_t hotkey_count() const;
 

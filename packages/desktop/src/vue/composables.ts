@@ -83,14 +83,18 @@ export function usePowerPolicy(options: PowerPolicyOptions): ShallowRef<PowerPol
   return policy
 }
 
-/** A global hotkey while `enabled` is true (default) and the component is mounted. */
+/**
+ * A global hotkey while `enabled` is true (default) and the component is
+ * mounted. A refusal (GlobalHotkeyError with its `reason`, or a
+ * DeviceCapabilityError) goes to `options.onError`, else to console.warn.
+ */
 export function useGlobalHotkey(
   accelerator: MaybeRefOrGetter<string>,
   handlers: GlobalHotkeyHandlers,
   enabled: MaybeRefOrGetter<boolean> = true,
+  options: { onError?: (error: unknown) => void } = {},
 ): ShallowRef<GlobalHotkey | null> {
   const hotkey = shallowRef<GlobalHotkey | null>(null)
-  const error = shallowRef<unknown>(null)
   const stop = watch(
     () => [toValue(accelerator), toValue(enabled)] as const,
     ([value, on], _previous, onCleanup) => {
@@ -98,14 +102,13 @@ export function useGlobalHotkey(
       try {
         const created = markRaw(registerGlobalHotkey(value, handlers))
         hotkey.value = created
-        error.value = null
         onCleanup(() => {
           created.dispose()
           if (hotkey.value === created) hotkey.value = null
         })
       } catch (caught) {
-        error.value = caught
-        console.warn('[vue-godot/desktop]', caught instanceof Error ? caught.message : caught)
+        if (options.onError) options.onError(caught)
+        else console.warn('[vue-godot/desktop]', caught instanceof Error ? caught.message : caught)
       }
     },
     { immediate: true },

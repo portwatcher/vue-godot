@@ -44,6 +44,7 @@ void VueGodotDesktop::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("login_item_set", "enabled"), &VueGodotDesktop::login_item_set);
 
 	ClassDB::bind_method(D_METHOD("hotkey_register", "key", "modifiers"), &VueGodotDesktop::hotkey_register);
+	ClassDB::bind_method(D_METHOD("hotkey_check", "key", "modifiers"), &VueGodotDesktop::hotkey_check);
 	ClassDB::bind_method(D_METHOD("hotkey_unregister", "id"), &VueGodotDesktop::hotkey_unregister);
 	ClassDB::bind_method(D_METHOD("hotkey_count"), &VueGodotDesktop::hotkey_count);
 
@@ -97,6 +98,7 @@ Dictionary VueGodotDesktop::login_item_status() const { return vgd::login_item_s
 Dictionary VueGodotDesktop::login_item_set(bool enabled) { return vgd::login_item_set(enabled); }
 
 Dictionary VueGodotDesktop::hotkey_register(const String &key, int64_t modifiers) { return vgd::hotkey_register(key, modifiers); }
+Dictionary VueGodotDesktop::hotkey_check(const String &key, int64_t modifiers) const { return vgd::hotkey_check(key, modifiers); }
 bool VueGodotDesktop::hotkey_unregister(int64_t id) { return vgd::hotkey_unregister(id); }
 int64_t VueGodotDesktop::hotkey_count() const { return vgd::hotkey_count(); }
 

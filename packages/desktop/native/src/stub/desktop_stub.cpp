@@ -60,6 +60,7 @@ Dictionary login_item_status() { return unsupported(); }
 Dictionary login_item_set(bool) { return unsupported(); }
 
 Dictionary hotkey_register(const String &, int64_t) { return unsupported(); }
+Dictionary hotkey_check(const String &, int64_t) { return unsupported(); }
 bool hotkey_unregister(int64_t) { return false; }
 int64_t hotkey_count() { return 0; }
 

@@ -36,6 +36,11 @@ func _init() -> void:
 	report["policy"] = d.get_activation_policy()
 	report["launch"] = d.get_launch_info()
 	report["hotkeys"] = d.hotkey_count()
+	# The system-shortcut check needs no window: an unknown key, a free
+	# combination, and Control+Space (taken when input-source switching is on).
+	report["hotkey_check_unknown"] = d.hotkey_check("Nope", 2)
+	report["hotkey_check_free"] = d.hotkey_check("F19", 10)
+	report["hotkey_check_ctrl_space"] = d.hotkey_check("Space", 2)
 	report["login_item"] = d.login_item_status()
 	report["microphone"] = d.microphone_status()
 	report["invalid_window"] = d.order_out_window(12345)
@@ -180,6 +185,8 @@ export function runNativeSmoke() {
     if (report.invalid_window_appearance?.found !== false) failures.push('appearance of an invalid handle')
     if (report.invalid_window_placement?.found !== false) failures.push('Space placement of an invalid handle')
     if (process.platform === 'darwin') {
+      if (report.hotkey_check_unknown?.error !== 'unknown-key') failures.push(`hotkey_check unknown key: ${JSON.stringify(report.hotkey_check_unknown)}`)
+      if (report.hotkey_check_free?.ok !== true) failures.push(`hotkey_check Cmd+Ctrl+F19: ${JSON.stringify(report.hotkey_check_free)}`)
       if (report.invalid_window !== false) failures.push('invalid window handle accepted')
       if (!(report.keychain_request_id > 0)) failures.push(`keychain request id ${report.keychain_request_id}`)
       // The call only queues the request; the test delay alone is 400 ms.

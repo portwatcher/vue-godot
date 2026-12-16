@@ -148,6 +148,8 @@ interface VueGodotDesktopSingleton {
   login_item_status(): unknown
   login_item_set(enabled: boolean): unknown
   hotkey_register(key: string, modifiers: number): unknown
+  /** Add-on 0.0.3+. */
+  hotkey_check?(key: string, modifiers: number): unknown
   hotkey_unregister(id: number): boolean
   hotkey_count(): number
   keychain_get_async(service: string, account: string): number
@@ -364,6 +366,11 @@ export const nativeDesktop = {
   registerHotkey(key: string, modifiers: number): NativeResult & { id: number } {
     const value = withNative((desktop) => desktop.hotkey_register(key, modifiers))
     return { ...result(value), id: readNumber(value, 'id') }
+  },
+  /** Whether a hotkey could work, without registering it; null with an add-on that cannot tell. */
+  checkHotkey(key: string, modifiers: number): NativeResult | null {
+    const value = withNative((desktop) => (desktop.hotkey_check ? desktop.hotkey_check(key, modifiers) : undefined))
+    return value === undefined ? null : result(value)
   },
   unregisterHotkey(id: number): boolean {
     return withNative((desktop) => desktop.hotkey_unregister(id)) === true
