@@ -1,7 +1,7 @@
 // Checks prompt_return.mm without a screen: a fake app, a virtual clock and a
 // fake window server that, when a system prompt closes, makes the most recent
-// regular app the front process (what the unified log of a real run showed).
-// Prints PROMPT_RETURN {json}; exits 1 on a failure.
+// app that was front *as a regular app* the front app (what the screen proofs
+// of 2026-12-17 showed). Prints PROMPT_RETURN {json}; exits 1 on a failure.
 #import <Foundation/Foundation.h>
 
 #include <algorithm>
@@ -26,12 +26,13 @@ struct Env {
 	std::vector<Timer> timers;
 	bool regular = false; // the app's policy now (accessory at the start)
 	bool configured_accessory = true;
+	bool enabled = true;
 	bool active = true;
-	// What has the front: "app", "prompt" (a system prompt process),
-	// "browser" or "settings" (regular apps), "spotlight" (neither).
-	std::string front = "app";
-	int set_regular_yes = 0;
-	int set_regular_no = 0;
+	// The app was front while it had the regular policy (the window server
+	// hands the front back only to such an app).
+	bool front_as_regular = false;
+	std::string front = "app"; // "app", "prompt", "browser"
+	int dock_icon_shown = 0;
 };
 
 Env env;
@@ -60,27 +61,24 @@ void run_until(double end) {
 	env.now = end;
 }
 
-void install(bool enabled = true) {
+void install() {
 	env = Env();
 	PromptReturnHooks hooks;
 	hooks.app_active = ^BOOL {
 		return env.active;
 	};
-	hooks.front_is_prompt = ^BOOL {
-		return env.front == "prompt";
-	};
-	hooks.front_is_other_regular_app = ^BOOL {
-		return env.front == "browser" || env.front == "settings";
-	};
 	hooks.may_switch = ^BOOL {
-		return enabled && env.configured_accessory && !env.regular;
+		return env.enabled && env.configured_accessory && !env.regular;
 	};
 	hooks.set_regular = ^(BOOL regular) {
 		env.regular = regular;
 		if (regular) {
-			env.set_regular_yes++;
+			env.dock_icon_shown++;
+			if (env.front == "app") {
+				env.front_as_regular = true; // front while regular
+			}
 		} else {
-			env.set_regular_no++;
+			env.front_as_regular = false;
 		}
 	};
 	hooks.after = ^(double seconds, void (^block)(void)) {
@@ -89,192 +87,117 @@ void install(bool enabled = true) {
 	prompt_return_install(hooks);
 }
 
-// The prompt takes the front from the active app.
 void prompt_opens() {
-	if (env.active) {
-		env.active = false;
-		prompt_return_app_resigned();
-	}
+	env.active = false;
 	env.front = "prompt";
 }
 
-// The prompt closes: the window server makes the most recent regular app the
-// front process. The app was front before the prompt, so it wins only while
-// it has the regular policy.
 void prompt_closes() {
-	if (env.regular) {
+	if (env.front_as_regular) {
 		env.front = "app";
 		env.active = true;
-		prompt_return_app_activated();
 	} else {
 		env.front = "browser";
 	}
 }
 
-void scenario_prompt_returns_front() {
+void scenario_regular_before_prompt() {
 	install();
-	prompt_return_begin();
-	run_until(1.0);
+	check(prompt_return_begin(true), "before: switched at the start of the operation");
+	check(env.regular && env.dock_icon_shown == 1, "before: regular before the prompt shows");
 	prompt_opens();
-	run_until(1.05);
-	check(!env.regular, "prompt: no switch before the check delay");
-	run_until(1.2);
-	check(env.regular, "prompt: regular while the prompt is open");
-	check(prompt_return_switch_active(), "prompt: switch reported active");
-	run_until(5.0);
+	run_until(3.0);
 	prompt_closes();
+	check(env.active && env.front == "app", "before: the app is front again after the prompt");
 	prompt_return_end();
-	check(env.active && env.front == "app", "prompt: the app is front again after the prompt");
-	check(!env.regular, "prompt: accessory again once active");
-	check(env.set_regular_yes == 1 && env.set_regular_no == 1, "prompt: one switch and one switch back");
-	check(!prompt_return_switch_active(), "prompt: switch off at the end");
-	run_until(10.0);
-	check(!env.regular && env.active, "prompt: stays accessory and active");
-	passed.push_back("prompt-returns-front");
+	check(env.regular, "before: still regular right after the operation");
+	run_until(3.0 + kPromptReturnSettle + 0.01);
+	check(!env.regular, "before: accessory again after the settle time");
+	check(!prompt_return_switch_active(), "before: switch off");
+	passed.push_back("regular-before-prompt-returns-front");
 }
 
-void scenario_without_return() {
-	install(false);
-	prompt_return_begin();
+void scenario_setting_off() {
+	install();
+	env.enabled = false;
+	check(!prompt_return_begin(true), "off: no switch");
 	prompt_opens();
-	run_until(1.0);
 	prompt_closes();
 	prompt_return_end();
-	check(!env.active && env.front == "browser", "off: the regular app takes the front (the defect)");
-	check(env.set_regular_yes == 0, "off: no switch");
+	check(!env.active && env.front == "browser", "off: the browser takes the front (the defect)");
 	passed.push_back("setting-off-reproduces-defect");
 }
 
-void scenario_user_went_elsewhere() {
+void scenario_cannot_prompt() {
 	install();
-	prompt_return_begin();
-	// The user clicks the browser while a quick Keychain read runs.
-	env.active = false;
-	env.front = "browser";
-	prompt_return_app_resigned();
-	run_until(1.0);
-	prompt_return_end();
-	check(env.set_regular_yes == 0, "elsewhere: no switch when a regular app took the front");
-	passed.push_back("no-switch-for-regular-app");
-}
-
-void scenario_inactive_at_start() {
-	install();
-	env.active = false;
-	env.front = "browser";
-	prompt_return_begin();
-	env.front = "prompt"; // the prompt opens over the browser; the app never resigns
-	run_until(1.0);
-	env.front = "browser";
+	check(!prompt_return_begin(false), "no prompt: no switch");
 	prompt_return_end();
 	run_until(5.0);
-	check(env.set_regular_yes == 0 && !env.regular, "inactive: no switch when the app was not front");
-	passed.push_back("no-switch-when-inactive");
+	check(env.dock_icon_shown == 0, "no prompt: no Dock icon");
+	passed.push_back("no-dock-icon-when-no-prompt-is-possible");
 }
 
-void scenario_front_went_elsewhere_after() {
+void scenario_not_active() {
 	install();
-	prompt_return_begin();
-	prompt_opens();
+	env.active = false;
+	env.front = "browser"; // a tray action while the user is in the browser
+	check(!prompt_return_begin(true), "inactive: no switch");
+	env.front = "prompt";
 	run_until(1.0);
-	check(env.regular, "after: regular while the prompt is open");
-	// The prompt closes and the user is already in the browser.
-	env.front = "browser";
+	env.front = "browser"; // the prompt closes: back where the user was
+	prompt_return_end();
+	run_until(5.0);
+	check(env.dock_icon_shown == 0 && !env.regular, "inactive: untouched");
+	passed.push_back("inactive-app-untouched");
+}
+
+void scenario_overlapping() {
+	install();
+	prompt_return_begin(true);
+	prompt_return_begin(true);
+	check(env.dock_icon_shown == 1, "overlap: one switch");
 	prompt_return_end();
 	run_until(2.0);
-	check(env.regular, "after: still regular within the grace period");
+	check(env.regular, "overlap: regular while one is still running");
+	prompt_return_end();
 	run_until(3.0);
-	check(!env.regular, "after: accessory again after the grace period");
-	check(env.set_regular_no == 1, "after: one switch back");
-	passed.push_back("grace-period-switch-back");
+	check(!env.regular, "overlap: accessory after the last one");
+	passed.push_back("overlapping-operations");
 }
 
-void scenario_two_prompts() {
+void scenario_next_within_settle() {
 	install();
-	prompt_return_begin();
-	prompt_opens();
-	run_until(1.0);
-	prompt_closes();
-	check(env.active && !env.regular, "two: first prompt returns the front");
-	prompt_opens();
+	prompt_return_begin(true);
+	prompt_return_end();
+	run_until(kPromptReturnSettle / 2);
+	prompt_return_begin(true); // a second prompt right after the first
 	run_until(2.0);
-	check(env.regular, "two: regular again for the second prompt");
-	prompt_closes();
+	check(env.regular && env.dock_icon_shown == 1, "settle: no flicker between two prompts");
 	prompt_return_end();
-	check(env.active && !env.regular, "two: second prompt returns the front");
-	check(prompt_return_switch_count() == 2, "two: two switches");
-	passed.push_back("two-prompts");
+	run_until(3.0);
+	check(!env.regular, "settle: accessory after the second");
+	passed.push_back("no-flicker-between-prompts");
 }
 
-void scenario_configured_regular() {
+void scenario_app_policy() {
 	install();
-	env.configured_accessory = false;
-	env.regular = true;
-	prompt_return_begin();
-	prompt_opens();
-	run_until(1.0);
-	check(env.set_regular_yes == 0, "regular: no switch for a regular app");
-	prompt_closes();
-	prompt_return_end();
-	check(env.active, "regular: a regular app gets the front back by itself");
-	passed.push_back("regular-app-untouched");
-}
-
-void scenario_app_sets_policy() {
-	install();
-	prompt_return_begin();
-	prompt_opens();
-	run_until(1.0);
-	check(env.regular, "own: switched");
-	// The app makes itself regular (it opens its main window) during the prompt.
-	prompt_return_drop_switch();
-	prompt_closes();
+	prompt_return_begin(true);
+	prompt_return_drop_switch(); // the app makes itself regular meanwhile
 	prompt_return_end();
 	run_until(5.0);
-	check(env.regular && env.set_regular_no == 0, "own: the app's own policy stays");
+	check(env.regular, "own: the app's own policy stays");
 	passed.push_back("app-policy-kept");
-}
-
-void scenario_not_a_prompt() {
-	install();
-	prompt_return_begin();
-	// Spotlight or Notification Center takes the front during a Keychain read.
-	env.active = false;
-	env.front = "spotlight";
-	prompt_return_app_resigned();
-	run_until(1.0);
-	check(env.set_regular_yes == 0, "spotlight: no switch for a process that is not a system prompt");
-	prompt_return_end();
-	passed.push_back("no-switch-for-other-agents");
-}
-
-void scenario_open_settings() {
-	install();
-	prompt_return_begin(); // the screen-capture request holds its operation
-	prompt_opens();
-	run_until(1.0);
-	check(env.regular, "settings: regular while the prompt is open");
-	// "Open System Settings": a regular app takes the front, the operation still runs.
-	env.front = "settings";
-	prompt_return_front_changed();
-	run_until(2.0);
-	check(env.regular, "settings: still regular within the grace period");
-	run_until(3.0);
-	check(!env.regular, "settings: accessory again after the grace period, operation still running");
-	check(prompt_return_pending() == 1, "settings: the operation is still pending");
-	prompt_return_end();
-	passed.push_back("other-regular-app-ends-switch");
 }
 
 void scenario_uninstall() {
 	install();
-	prompt_return_begin();
-	prompt_opens();
-	prompt_return_uninstall();
-	run_until(5.0);
-	check(env.set_regular_yes == 0, "uninstall: no switch after uninstall");
+	prompt_return_begin(true);
 	prompt_return_end();
-	check(prompt_return_pending() == 0, "uninstall: nothing pending");
+	prompt_return_uninstall();
+	const bool regular = env.regular;
+	run_until(5.0);
+	check(env.regular == regular, "uninstall: no switch back after uninstall");
+	check(prompt_return_pending() == 0 && !prompt_return_begin(true), "uninstall: inactive");
 	passed.push_back("uninstall");
 }
 
@@ -282,16 +205,13 @@ void scenario_uninstall() {
 
 int main() {
 	@autoreleasepool {
-		scenario_prompt_returns_front();
-		scenario_without_return();
-		scenario_user_went_elsewhere();
-		scenario_inactive_at_start();
-		scenario_front_went_elsewhere_after();
-		scenario_two_prompts();
-		scenario_configured_regular();
-		scenario_app_sets_policy();
-		scenario_not_a_prompt();
-		scenario_open_settings();
+		scenario_regular_before_prompt();
+		scenario_setting_off();
+		scenario_cannot_prompt();
+		scenario_not_active();
+		scenario_overlapping();
+		scenario_next_within_settle();
+		scenario_app_policy();
 		scenario_uninstall();
 		NSMutableArray *names = [NSMutableArray array];
 		for (const std::string &name : passed) {

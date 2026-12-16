@@ -75,6 +75,7 @@ export type NativeDesktopSignal =
   | 'window_wheel'
   | 'screen_capture_result'
   | 'screen_state_changed'
+  | 'launch_finished'
 
 /** One Keychain request's outcome, from the keychain_result signal. */
 export interface NativeKeychainResult extends NativeResult {
@@ -191,6 +192,8 @@ interface VueGodotDesktopSingleton {
   readonly window_wheel?: unknown
   readonly screen_capture_result?: unknown
   readonly screen_state_changed?: unknown
+  /** Add-on 0.0.4+. */
+  readonly launch_finished?: unknown
 }
 
 function isDesktopSingleton(value: unknown): value is VueGodotDesktopSingleton {
@@ -462,6 +465,12 @@ export const nativeDesktop = {
   },
   screenCaptureRelease(): void {
     withNative((desktop) => desktop.screen_capture_release?.())
+  },
+
+  /** The add-on has this signal (newer add-ons add signals). */
+  hasSignal(signal: NativeDesktopSignal): boolean {
+    const target = singleton()
+    return target ? (target as unknown as Record<string, unknown>)[signal] !== undefined : false
   },
 
   /** Connect to a native signal; returns a disconnect function. */

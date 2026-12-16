@@ -3,11 +3,12 @@
 //
 // 1. A Godot app with the add-on (activation policy "accessory") is launched
 //    through Launch Services and becomes the front app with one small window.
-// 2. It starts one Keychain read that the add-on holds for 4 s
-//    (VUEGODOT_DESKTOP_TEST_KEYCHAIN_DELAY_MS; the item does not exist, so
-//    macOS shows no real prompt).
-// 3. Meanwhile an LSUIElement stand-in (like SecurityAgent) takes the front
-//    with a small window and quits 1.5 s later.
+// 2. It starts one Keychain read that the add-on treats as one that needs a
+//    prompt (VUEGODOT_DESKTOP_TEST_KEYCHAIN_PROMPT=1) and holds for 4 s
+//    (VUEGODOT_DESKTOP_TEST_KEYCHAIN_DELAY_MS); the item does not exist, so
+//    macOS shows no real prompt. The add-on takes the regular policy first.
+// 3. Then an LSUIElement stand-in (like SecurityAgent) takes the front with a
+//    small window and quits 1.5 s later.
 // 4. An observer records every app activation and active-Space change.
 // Pass: after the stand-in quits the Godot app is the front app again and the
 // Space did not change. `--control` turns prompt_foreground_return off: then
@@ -56,7 +57,7 @@ func _run() -> void:
 	print("VGD_PROOF keychain-started")
 	var last := ""
 	var t := 0.0
-	while t < 7.0:
+	while t < 12.0:
 		var state = d.get_prompt_return_state()
 		var key := JSON.stringify(state)
 		if key != last:
@@ -184,9 +185,10 @@ async function main() {
       log,
       '--env',
       'VUEGODOT_DESKTOP_TEST_KEYCHAIN_DELAY_MS=4000',
-      // The stand-in counts as a system prompt process, like SecurityAgent.
+      // Every Keychain request is treated as one that needs a prompt: the
+      // add-on switches before it (the item does not exist; no real prompt).
       '--env',
-      'VUEGODOT_DESKTOP_TEST_PROMPT_AGENT=org.vuegodot.proof.prompt-stand-in',
+      'VUEGODOT_DESKTOP_TEST_KEYCHAIN_PROMPT=1',
       '--args',
       '--path',
       project,
@@ -209,7 +211,11 @@ async function main() {
         if (!line.startsWith('VGD_PROOF ')) continue
         const [, kind, ...rest] = line.split(' ')
         if (kind === 'ready') godotPid = JSON.parse(rest.join(' ')).pid
-        if (kind === 'keychain-started' && !standInAt) {
+        // The stand-in prompt opens once the app took the regular policy
+        // for the request (the add-on switches before a prompt can show).
+        const switched = kind === 'state' && JSON.parse(rest.join(' ')).state?.switched === true
+        const startStandIn = regular || control ? kind === 'keychain-started' : switched
+        if (startStandIn && !standInAt) {
           standInAt = Date.now() / 1000
           run('open', ['-n', bundle, '--args', 'stand-in', '1.5'])
         }

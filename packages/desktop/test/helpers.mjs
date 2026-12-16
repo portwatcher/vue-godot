@@ -183,6 +183,7 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     window_wheel: new godot.FakeSignal(),
     screen_capture_result: new godot.FakeSignal(),
     screen_state_changed: new godot.FakeSignal(),
+    launch_finished: new godot.FakeSignal(),
   }
   for (const method of new Set([...Object.keys(defaults), ...Object.keys(impl)])) {
     // `{ method: undefined }`: an older add-on without that method.
@@ -192,6 +193,8 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
       return (impl[method] ?? defaults[method])(...args)
     }
   }
+  // `{ signal: undefined }`: an older add-on without that signal.
+  for (const [key, value] of Object.entries(impl)) if (value === undefined) delete object[key]
   godot.setExtensionSingleton('VueGodotDesktop', object)
   state().singletons.VueGodotDesktop = object
   bridge.resetNativeDesktopCache()

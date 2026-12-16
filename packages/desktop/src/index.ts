@@ -103,6 +103,8 @@ export {
   activateApp,
   finishBackgroundLaunch,
   getLaunchInfo,
+  isDesktopInputReady,
+  whenDesktopInputReady,
   isAccessoryMode,
   isAppActive,
   onAppActivationChange,

@@ -126,6 +126,7 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | `setAccessoryMode()`, `isAccessoryMode()`, `activateApp()`, `yieldAppFocus()`, `onAppActivationChange()` | function | App-level focus and Dock icon (macOS add-on). |
 | `getLaunchAtLoginStatus()`, `setLaunchAtLogin()`, `onLaunchAtLoginStatusChange()` | function | macOS `SMAppService` (exported, signed app; the status is cached, see below); Linux XDG autostart; Windows unsupported. |
 | `registerGlobalHotkey(accelerator, { onPress, onRelease })` / `useGlobalHotkey(accelerator, handlers, enabled?, { onError })` | function, composable | System-wide hotkey with press and release (push-to-talk), no extra macOS permission; needs Cmd or Ctrl. A combination macOS would not deliver throws `GlobalHotkeyError` with a `reason` (see "Global hotkeys"). |
+| `isDesktopInputReady()` / `whenDesktopInputReady()` | function | Mouse and wheel input reaches the app's windows (no background launch, or it has ended); wait for it before showing a window that takes input (see "Launch without taking the focus"). |
 | `getScreenCapturePermission()` / `requestScreenCapturePermission()` | function | Screen Recording permission: read without a prompt; the system prompt only on request (see "Screen capture"). |
 | `captureScreen(options)` / `watchScreen(options)` / `releaseScreenCapture()` | function | A small picture (default JPEG in 640 x 360) of the display a window is on, without the app's own windows, with a brightness grid to skip unchanged screens; `watchScreen` takes one every `periodMs` until `stop()`. macOS 14+ with the add-on (feature `screen-capture`). |
 | `ScreenCaptureError` / `isScreenCaptureError()` | class, guard | `reason`: `not-granted`, `screen-unavailable`, `unsupported`, `no-display`, `capture-failed`, `timeout`. |
@@ -383,9 +384,15 @@ fractions of the window from its top-left) and moves the result into the
 screen's usable area unless `keepOnScreen: false`. With the add-on (feature
 `anchored-resize`, macOS) size and position change in one `NSWindow` frame
 change and Godot's window delegate updates the Window node at once; elsewhere
-the size changes first, then the position. Not checked on a screen yet:
-whether the transparent content shows one stretched frame between the frame
-change and Godot's next render.
+the size changes first, then the position. A screen proof (`proof-wheel.mjs`)
+showed one call keeping the bottom and the centre in place, and Godot's node
+with the new size one frame later; whether the transparent content shows one
+stretched frame in between cannot be seen without a picture.
+
+A screen proof with real wheel input (`proof-wheel.mjs`, app not active):
+wheel lines and a phased pixel gesture inside a pet window's hit region reach
+the pet (Godot's events and the add-on's, with began / changed / ended), and
+lines outside it reach the window below.
 
 ## Tray menus
 
@@ -598,15 +605,32 @@ How it works (add-on, feature `screen-capture`):
   timer, and takes the next picture when the screen is back.
 - Between two pictures nothing records: the add-on runs no `SCStream` and
   keeps no capture session, only the list of displays and apps
-  (`SCShareableContent`, released by `stop()`). macOS shows its
-  screen-recording indicator in the menu bar while ScreenCaptureKit takes a
-  picture; how long it stays visible after one single picture, and what
-  Control Center lists, is checked on a screen (see below).
+  (`SCShareableContent`, released by `stop()`).
 
-Not yet measured on a screen (needs the permission and reads the real
-screen): the time, CPU and GPU cost of one picture at 5 s and 15 s periods,
-memory, the cost when nothing changed, what the menu bar's recording
-indicator shows for single pictures, and whether macOS 26 applies a new
+Measured on an M3 Pro, macOS 26, 1728 x 1117 display, 2026-12-17
+(`measure-screen-capture.mjs --windowed`, the app's own window at 5 fps):
+
+| | Per picture | Our process CPU | WindowServer CPU |
+| --- | --- | --- | --- |
+| No pictures | — | 0.36 % | 3.2 % |
+| One every 5 s | capture 61–81 ms, processing 1–3 ms, JPEG 15.7 KB (557 x 360) | 0.20 % | 11.5 % |
+| One every 15 s | same | 0.13 % | 5.6 % |
+| 64 x 36 pictures, every 5 s | capture 76 ms, 1.1 KB | 0.20 % | 12.8 % |
+
+- The cost is in WindowServer: about 0.35–0.5 s of CPU per picture, whatever
+  its size. Skipping an unchanged picture saves only the encoding (about
+  1 ms), and a small picture is no cheaper probe. At one picture every 20 s
+  that is about 2 % of one core. A continuous `SCStream` was not used: it
+  would keep the recording indicator on.
+- Memory stays flat between pictures. Without a window of its own the app is
+  missing from the shareable content and the add-on fetches it before every
+  picture (+300 ms).
+- The recording indicator: Control Center's log shows the screen recording as
+  *active* for about 10–50 ms per picture and then as *recent* for about 20 s.
+  With a period of 20 s or less the recent state never ends between pictures.
+  Its attribution is the app that is responsible for the process.
+
+Not checked on a screen yet: whether macOS 26 applies a newly granted
 permission without a restart. Windows and Linux: `unsupported`.
 
 ### Screen state
@@ -677,6 +701,25 @@ Cmd-or-Ctrl rule.
 
 ## Launch without taking the focus (macOS)
 
+During a background launch the app has the prohibited policy (an app that
+may not be activated and is not meant to have windows). Do not rely on mouse
+or wheel input before the launch has ended: a screen proof that sent wheel
+input in that phase recorded no delivery (its records were incomplete), and
+after `finish_launch()` every event arrived. `installDesktop()` ends the launch
+after the first frames; before you show a window that takes input (a pet),
+wait for it:
+
+```ts
+import { whenDesktopInputReady } from '@vue-godot/desktop'
+
+await whenDesktopInputReady() // at once without a background launch
+showPet()
+```
+
+`isDesktopInputReady()` answers synchronously. With add-on 0.0.4+ the wait
+ends on the add-on's `launch_finished` signal; with an older one by a check
+every 250 ms (at most 6 s).
+
 An app that activates moves the user to the Space of its ordinary windows:
 from another app's full-screen Space, to a desktop Space. With
 `vue_godot_desktop/macos/launch_in_background=true`:
@@ -740,21 +783,34 @@ front, and when it closed WindowServer's `BringNextToFront` chose the browser
 UserNotificationCenter, a menu bar app) handed the front to the most recent
 regular app.
 
-The add-on handles the prompts it causes itself (feature
-`prompt-foreground-return`): while a Keychain request or a microphone or
-screen-capture permission request runs and an accessory app loses the front to
-a system prompt process (SecurityAgent, UserNotificationCenter,
-CoreServicesUIAgent, the accessibility prompt; not Spotlight, Notification
-Center or a menu bar extra), the app takes the regular policy (a Dock icon
-appears) so that macOS hands the front back to it when the prompt closes. The
-accessory policy comes back when the app is active again, 1.5 s after another
-regular app took the front (the user chose "Open System Settings" or clicked
-elsewhere), or 1.5 s after the last such request ended. The screen-capture
-request is covered for 20 s (its prompt stays after the call returns).
-`proof-prompt-return.mjs` shows it on a screen (see Tests).
-`isAccessoryMode()` keeps reporting the accessory policy;
+A screen proof (macOS 26, no input; an LSUIElement window stood in for
+SecurityAgent) showed the rule more exactly: macOS hands the front back to the
+most recent app that was front **as a regular app**. An accessory app that
+takes the regular policy only after the prompt appeared is still skipped (the
+browser got the front; add-on 0.0.3 did that and it did not work); an app that
+had the regular policy while it was front got the front back.
+
+So the add-on (0.0.4+, feature `prompt-foreground-return`) makes an active
+accessory app regular **before** an operation of its own that can show a
+system prompt, and only then:
+
+- a Keychain request runs first with securityd's prompts disallowed; only when
+  macOS answers "interaction not allowed" (a prompt would show) does the app
+  take the regular policy and the request run again with the prompt allowed.
+  A request that needs no prompt never shows a Dock icon;
+- `requestMicrophonePermission()` while the permission is undecided;
+- `requestScreenCapturePermission()` while it is not granted (until the app is
+  front again after the prompt, at most 60 s).
+
+The accessory policy comes back 0.5 s after the last such operation ended,
+when macOS has handed the front back; all-Spaces windows are placed again after
+each change. An app that is **not active** at that moment (a tray action while
+the user is in another app) is left as it is: the prompt opens over the other
+app and macOS hands the front back to that app, where the user was.
+`isAccessoryMode()` keeps reporting the accessory policy meanwhile;
 `setAccessoryMode(false)` meanwhile keeps the regular policy for good. Off with
 `vue_godot_desktop/macos/prompt_foreground_return=false`.
+`proof-prompt-return.mjs` checks it on a screen (see Tests).
 
 What stays with the app:
 

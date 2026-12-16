@@ -2,6 +2,7 @@
 // the app to the front, handing the focus back, launch in the background.
 import { DisplayServer } from 'godot'
 import { nativeDesktop } from '../native/bridge.js'
+import { scheduler } from '../utils/scheduler.js'
 import type { NativeLaunchInfo } from '../native/bridge.js'
 import { nativeFeatureError } from './errors.js'
 
@@ -71,4 +72,45 @@ export function finishBackgroundLaunch(): NativeLaunchInfo | null {
 
 export function getLaunchInfo(): NativeLaunchInfo | null {
   return nativeDesktop.isAvailable() ? nativeDesktop.launchInfo() : null
+}
+
+/**
+ * Mouse and wheel input reaches the app's windows. During a background launch
+ * (`vue_godot_desktop/macos/launch_in_background`) the app has the prohibited
+ * policy and macOS delivers none, until `finishBackgroundLaunch()` (which
+ * `installDesktop()` calls after the first frames) or the add-on's own 5 s
+ * limit. Show a window that takes input (a pet) only once this is true.
+ */
+export function isDesktopInputReady(): boolean {
+  if (!nativeDesktop.hasFeature('launch-in-background')) return true
+  const info = nativeDesktop.launchInfo()
+  return !info.launchInBackground || info.finished
+}
+
+/**
+ * Resolves once isDesktopInputReady(): at once when it already is; then on the
+ * add-on's launch_finished signal (0.0.4+), with an older add-on by a check
+ * every 250 ms (at most 6 s, the add-on ends a launch after 5 s).
+ */
+export function whenDesktopInputReady(): Promise<void> {
+  if (isDesktopInputReady()) return Promise.resolve()
+  return new Promise((resolve) => {
+    let done = false
+    const cleanups: Array<() => void> = []
+    const finish = () => {
+      if (done) return
+      done = true
+      for (const cleanup of cleanups.splice(0)) cleanup()
+      resolve()
+    }
+    if (nativeDesktop.hasSignal('launch_finished')) cleanups.push(nativeDesktop.connect('launch_finished', finish))
+    let waited = 0
+    const check = () => {
+      if (done) return
+      waited += 250
+      if (isDesktopInputReady() || waited >= 6000) finish()
+      else cleanups.push(scheduler().after(250, check))
+    }
+    cleanups.push(scheduler().after(250, check))
+  })
 }

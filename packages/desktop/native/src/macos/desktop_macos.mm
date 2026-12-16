@@ -83,6 +83,12 @@ NSRunningApplication *g_keyboard_return_app = nil;
 NSMutableArray *g_observers = nil;
 NSMapTable<NSWindow *, NSNumber *> *g_all_spaces_original = nil;
 NSMutableDictionary<NSNumber *, NSArray *> *g_window_observers = nil;
+// prompt_return is installed (an application object exists); read from the Keychain queue.
+std::atomic<bool> g_prompt_return_ready{ false };
+// The end of a Screen Recording request that waits for the app to be front again.
+void (^g_screen_prompt_end)(void) = nil;
+bool g_screen_prompt_saw_resign = false;
+void end_screen_prompt_if_returned();
 // Removes the screen capture's observer and cache (defined with it below).
 void capture_shutdown();
 
@@ -418,8 +424,6 @@ void install_app_observers() {
 														 if (app != nil && !is_self(app)) {
 															 g_last_other_app = app;
 														 }
-														 // The user went to another app during a prompt switch.
-														 vgd_macos::prompt_return_front_changed();
 													 }]];
 	NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
 	[g_observers addObject:[center addObserverForName:NSApplicationDidBecomeActiveNotification
@@ -435,9 +439,8 @@ void install_app_observers() {
 											   // Active with the accessory policy of a placement (the user
 											   // clicked a window, keyboard input): back to regular now.
 											   vgd_macos::space_placement_app_activated();
-											   // Front again after a system prompt: the configured
-											   // accessory policy again (prompt_return.h).
-											   vgd_macos::prompt_return_app_activated();
+											   // Front again after the Screen Recording prompt.
+											   end_screen_prompt_if_returned();
 											   emit_deferred("app_activation_changed", true);
 											   // The user may have changed it in System Settings meanwhile.
 											   login_status_refresh_async();
@@ -446,8 +449,8 @@ void install_app_observers() {
 											   object:nil
 												queue:[NSOperationQueue mainQueue]
 										   usingBlock:^(NSNotification *note) {
-											   // A system prompt of the add-on may have taken the front.
-											   vgd_macos::prompt_return_app_resigned();
+											   // The Screen Recording prompt (or anything else) took the front.
+											   g_screen_prompt_saw_resign = g_screen_prompt_end != nil;
 											   emit_deferred("app_activation_changed", false);
 										   }]];
 }
@@ -548,47 +551,13 @@ void install_space_placement() {
 	vgd_macos::space_placement_install(hooks);
 }
 
-// The processes that show system prompts: securityd's Keychain and
-// authorization dialogs (SecurityAgent), TCC's permission alerts
-// (UserNotificationCenter: the microphone prompt of a real run), Launch
-// Services' alerts (CoreServicesUIAgent) and the accessibility prompt. Not
-// Spotlight, Notification Center or menu bar extras. Tests add a stand-in with
-// VUEGODOT_DESKTOP_TEST_PROMPT_AGENT=<bundle id>.
-bool is_system_prompt_app(NSRunningApplication *app) {
-	NSString *bundle = app.bundleIdentifier;
-	if (bundle == nil || is_self(app)) {
-		return false;
-	}
-	static NSSet<NSString *> *agents = nil;
-	static dispatch_once_t once;
-	dispatch_once(&once, ^{
-		NSMutableSet *set = [NSMutableSet setWithArray:@[
-			@"com.apple.SecurityAgent", @"com.apple.UserNotificationCenter", @"com.apple.coreservices.uiagent",
-			@"com.apple.accessibility.universalAccessAuthWarn"
-		]];
-		const char *test = getenv("VUEGODOT_DESKTOP_TEST_PROMPT_AGENT");
-		if (test != nullptr && test[0] != '\0') {
-			[set addObject:@(test)];
-		}
-		agents = set;
-	});
-	return [agents containsObject:bundle];
-}
-
-// An accessory app takes the regular policy while a system prompt of the
-// add-on (Keychain, microphone, screen capture) has the front, so that macOS
-// hands the front back to it (prompt_return.h). Main thread.
+// An active accessory app takes the regular policy before an add-on
+// operation that can show a system prompt, so that macOS hands the front back
+// to it when the prompt closes (prompt_return.h). Main thread.
 void install_prompt_return() {
 	vgd_macos::PromptReturnHooks hooks;
 	hooks.app_active = ^BOOL {
 		return NSApp.isActive;
-	};
-	hooks.front_is_prompt = ^BOOL {
-		return is_system_prompt_app([[NSWorkspace sharedWorkspace] frontmostApplication]);
-	};
-	hooks.front_is_other_regular_app = ^BOOL {
-		NSRunningApplication *front = [[NSWorkspace sharedWorkspace] frontmostApplication];
-		return front != nil && !is_self(front) && front.activationPolicy == NSApplicationActivationPolicyRegular;
 	};
 	hooks.may_switch = ^BOOL {
 		return g_settings.prompt_foreground_return && g_settings.accessory_policy &&
@@ -612,21 +581,35 @@ void install_prompt_return() {
 		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), block);
 	};
 	vgd_macos::prompt_return_install(hooks);
+	g_prompt_return_ready = true;
 }
 
-// Main thread: an add-on operation that can show a system prompt starts. The
+// Main thread: an add-on operation that can show a system prompt now starts
+// (the app takes the regular policy first if it is active and accessory). The
 // returned block ends it; call it once, from any thread.
 void (^begin_prompt_operation(void))(void) {
 	if (NSApp == nil) {
 		return ^{
 		};
 	}
-	vgd_macos::prompt_return_begin();
+	vgd_macos::prompt_return_begin(true);
 	return ^{
 		dispatch_async(dispatch_get_main_queue(), ^{
 			vgd_macos::prompt_return_end();
 		});
 	};
+}
+
+// The Screen Recording request returns at once and its prompt stays: the
+// operation ends when the app is front again after the prompt took the front
+// (or after 60 s).
+void end_screen_prompt_if_returned() {
+	if (g_screen_prompt_end != nil && g_screen_prompt_saw_resign) {
+		void (^end)(void) = g_screen_prompt_end;
+		g_screen_prompt_end = nil;
+		g_screen_prompt_saw_resign = false;
+		end();
+	}
 }
 
 void reapply_all_spaces(NSWindow *window) {
@@ -1322,6 +1305,9 @@ Dictionary finish_launch() {
 		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
 			g_launch_phase = false;
 		});
+		// The prohibited policy of the launch is gone: from now on macOS
+		// delivers mouse and wheel events to the app's windows.
+		emit_deferred("launch_finished", true);
 	}
 	return get_launch_info();
 }
@@ -1658,21 +1644,74 @@ NSDictionary *keychain_remove(NSString *service, NSString *account) {
 
 // Main thread: returns the request id at once (0 when Keychain access is not
 // available in this process); `work` runs on keychain_queue.
+// Tests only: VUEGODOT_DESKTOP_TEST_KEYCHAIN_PROMPT=1 treats every first
+// attempt as "interaction not allowed", so the switch before a prompt runs
+// without a real prompt (scripts/proof-prompt-return.mjs).
+bool keychain_test_prompt() {
+	static bool prompt = false;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		const char *text = getenv("VUEGODOT_DESKTOP_TEST_KEYCHAIN_PROMPT");
+		prompt = text != nullptr && text[0] == '1';
+	});
+	return prompt;
+}
+
+// On keychain_queue only: the SecItem calls of `work` with securityd's
+// prompts allowed or not (SecKeychainSetUserInteractionAllowed, process-wide;
+// the queue runs one request at a time).
+NSDictionary *keychain_attempt(NSDictionary *(^work)(void), bool allow_ui) {
+	if (allow_ui) {
+		return work();
+	}
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+	Boolean previous = true;
+	SecKeychainGetUserInteractionAllowed(&previous);
+	SecKeychainSetUserInteractionAllowed(false);
+	NSDictionary *values = work();
+	SecKeychainSetUserInteractionAllowed(previous);
+#pragma clang diagnostic pop
+	return values;
+}
+
 int64_t keychain_submit(const char *operation, NSDictionary *(^work)(void)) {
 	if (!g_active) {
 		return 0;
 	}
 	const int64_t request = g_keychain_next_request.fetch_add(1);
-	// A SecItem call may show securityd's "allow access" prompt.
-	void (^end_prompt)(void) = begin_prompt_operation();
 	dispatch_async(keychain_queue(), ^{
 		@autoreleasepool {
 			const int64_t delay = keychain_test_delay_ms();
 			if (delay > 0) {
 				usleep((useconds_t)(delay * 1000));
 			}
-			NSMutableDictionary *values = [work() mutableCopy];
-			end_prompt();
+			// First without UI: most requests need no prompt, and then the app
+			// takes no regular policy (no Dock icon).
+			NSDictionary *first = keychain_attempt(work, false);
+			const bool needs_prompt = keychain_test_prompt() || [first[@"code"] intValue] == errSecInteractionNotAllowed;
+			NSMutableDictionary *values = [first mutableCopy];
+			if (needs_prompt) {
+				// A prompt will show: an active accessory app takes the regular
+				// policy first (prompt_return.h), then the request runs again
+				// with the prompt allowed. Without an application object
+				// (headless) the main queue may not run: no switch there.
+				const bool guarded = g_prompt_return_ready.load();
+				if (guarded) {
+					dispatch_sync(dispatch_get_main_queue(), ^{
+						vgd_macos::prompt_return_begin(true);
+					});
+				}
+				if (delay > 0) {
+					usleep((useconds_t)(delay * 1000)); // the stand-in prompt stays this long
+				}
+				values = [keychain_attempt(work, true) mutableCopy];
+				if (guarded) {
+					dispatch_async(dispatch_get_main_queue(), ^{
+						vgd_macos::prompt_return_end();
+					});
+				}
+			}
 			values[@"operation"] = @(operation);
 			emit_result_from_any_thread("keychain_result", request, ^Dictionary {
 				return dictionary_of(values);
@@ -2050,13 +2089,30 @@ Dictionary screen_capture_request() {
 	}
 	g_capture_requested = true;
 	// macOS shows the prompt only the first time; the call returns at once
-	// and the prompt stays. The front-return guard covers it for 20 s; it
-	// acts only if a system prompt process takes the front, and it ends early
-	// when the user goes to System Settings (prompt_return.h).
+	// and the prompt stays. An active accessory app takes the regular policy
+	// first (prompt_return.h); that ends when the app is front again after the
+	// prompt took the front, or after 60 s.
+	if (g_screen_prompt_end != nil) {
+		void (^previous)(void) = g_screen_prompt_end;
+		g_screen_prompt_end = nil;
+		previous();
+	}
 	void (^end_prompt)(void) = begin_prompt_operation();
+	__block bool ended = false;
+	void (^end_once)(void) = ^{
+		if (!ended) {
+			ended = true;
+			end_prompt();
+		}
+	};
+	g_screen_prompt_end = end_once;
+	g_screen_prompt_saw_resign = false;
 	const bool granted = CGRequestScreenCaptureAccess();
-	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-		end_prompt();
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(60 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+		if (g_screen_prompt_end == end_once) {
+			g_screen_prompt_end = nil;
+		}
+		end_once();
 	});
 	status["granted"] = granted;
 	status["requested"] = true;
