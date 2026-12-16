@@ -771,7 +771,19 @@ npm run proof:macos --workspace=desktop-companion-demo -- --fullscreen-space   #
 npm run proof:macos --workspace=desktop-companion-demo -- --fullscreen-space --app <Exported.app> --launch-services
 npm run export:macos --workspace=desktop-companion-demo  # exported, thinned, signed app
 VGD_CAPTURE_MEASURE=1 node packages/desktop/scripts/measure-screen-capture.mjs  # reads the real screen: time, CPU, memory per picture
+node packages/desktop/scripts/proof-prompt-return.mjs --slot [--control]  # windows, no input: front after a prompt
 ```
+
+`proof-prompt-return.mjs` launches a Godot app with the add-on as an
+accessory app through Launch Services, holds one Keychain read for 4 s (the
+add-on's test delay; the item does not exist, so no real prompt) and opens an
+LSUIElement stand-in for SecurityAgent that takes the front and quits after
+1.5 s. An observer records app activations and Space changes. It passes when
+the Godot app is the front app again and the Space did not change; with
+`--control` (`prompt_foreground_return=false`) macOS should give the front to
+the most recent regular app instead. No input is sent; it puts the front app
+back at the end. The add-on's `get_prompt_return_state()` reports the
+guard's state and the activation policy macOS has.
 
 `measure-screen-capture.mjs` takes pictures of the real screen through the
 add-on (5 s and 15 s periods, then the unchanged path with format `none`) in

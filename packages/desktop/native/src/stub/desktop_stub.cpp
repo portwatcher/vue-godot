@@ -81,6 +81,7 @@ Dictionary get_screen_state() {
 	result["system_sleeping"] = false;
 	return result;
 }
+Dictionary get_prompt_return_state() { return unsupported(); }
 Dictionary screen_capture_status() {
 	Dictionary result = unsupported();
 	result["supported"] = false;

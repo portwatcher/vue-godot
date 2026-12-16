@@ -113,6 +113,10 @@ godot::Dictionary microphone_request();
 // screen_state_changed(state) when one of them changes.
 godot::Dictionary get_screen_state();
 
+// Diagnostics of prompt_return.h: pending, switched, switches, and the
+// activation policy macOS has now (get_activation_policy reports the configured one).
+godot::Dictionary get_prompt_return_state();
+
 // Screen capture (macOS 14+, ScreenCaptureKit). Status without a prompt:
 // ok, supported, granted, requested (this run asked).
 godot::Dictionary screen_capture_status();

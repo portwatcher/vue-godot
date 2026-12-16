@@ -1996,3 +1996,29 @@ Dictionary get_screen_state() {
 }
 
 } // namespace vgd
+
+namespace vgd {
+
+Dictionary get_prompt_return_state() {
+	if (!app_ready()) {
+		return failure("unsupported");
+	}
+	Dictionary result = success();
+	result["pending"] = vgd_macos::prompt_return_pending();
+	result["switched"] = vgd_macos::prompt_return_switch_active();
+	result["switches"] = vgd_macos::prompt_return_switch_count();
+	switch (NSApp.activationPolicy) {
+		case NSApplicationActivationPolicyRegular:
+			result["policy_now"] = "regular";
+			break;
+		case NSApplicationActivationPolicyAccessory:
+			result["policy_now"] = "accessory";
+			break;
+		default:
+			result["policy_now"] = "prohibited";
+	}
+	result["active"] = (bool)NSApp.isActive;
+	return result;
+}
+
+} // namespace vgd

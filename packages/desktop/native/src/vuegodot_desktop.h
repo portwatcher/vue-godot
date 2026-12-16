@@ -63,6 +63,7 @@ public:
 	Dictionary microphone_request();
 
 	Dictionary get_screen_state() const;
+	Dictionary get_prompt_return_state() const;
 	Dictionary screen_capture_status() const;
 	Dictionary screen_capture_request();
 	int64_t screen_capture_async(const Dictionary &options);
