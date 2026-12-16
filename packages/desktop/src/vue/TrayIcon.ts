@@ -23,6 +23,7 @@ import type { InjectionKey, PropType } from '@vue/runtime-core'
 import { Node, Texture2D } from 'godot'
 import type { TrayMenuItem as TrayMenuItemData } from '../tray/model.js'
 import { createTrayIcon } from '../tray/tray.js'
+import { holdAwake } from '../utils/wake.js'
 import type { TrayClickEvent, TrayIcon as TrayIconHandle } from '../tray/tray.js'
 
 interface MenuRegistry {
@@ -76,16 +77,21 @@ export const TrayIcon = defineComponent({
     const tray = shallowRef<TrayIconHandle | null>(null)
     const items = new Map<number, () => TrayMenuItemData>()
     let scheduled = false
+    // The next tick runs with the next frame: keep the app out of idle until then.
+    let syncHold: (() => void) | null = null
     expose({ tray })
 
     const sync = () => {
       scheduled = false
+      syncHold?.()
+      syncHold = null
       if (!tray.value) return
       tray.value.setMenu(props.menu ?? (container.value ? readChildren(container.value, items) : []))
     }
     const schedule = () => {
       if (scheduled) return
       scheduled = true
+      syncHold ??= holdAwake()
       void nextTick(sync)
     }
 
@@ -126,6 +132,8 @@ export const TrayIcon = defineComponent({
       (tooltip) => tray.value?.setTooltip(tooltip),
     )
     onBeforeUnmount(() => {
+      syncHold?.()
+      syncHold = null
       tray.value?.dispose()
       tray.value = null
     })

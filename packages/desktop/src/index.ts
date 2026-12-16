@@ -45,6 +45,7 @@ export type { WindowStateStore } from './window/state-store.js'
 export { desktopSettingIssues, readDesktopSettings } from './window/settings.js'
 export type { DesktopSettingIssue, DesktopSettingsNeeds, DesktopSettingsSnapshot } from './window/settings.js'
 export { createPowerPolicy } from './power.js'
+export { holdAwake } from './utils/wake.js'
 export type { PowerPolicy, PowerPolicyOptions } from './power.js'
 
 export { createHitRegion } from './hit-region/region.js'
