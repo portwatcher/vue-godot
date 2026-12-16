@@ -26,6 +26,10 @@ into `addons/`, or build it with `npm run build:native --workspace=packages/desk
 in this repository. Without it these features report `missing-plugin`;
 everything else works.
 
+| `@vue-godot/desktop` | Native add-on |
+| --- | --- |
+| 0.0.1, 0.0.2 | `desktop-native-v0.0.1` |
+
 The npm package carries **no** `.gdextension` file: in a stand-alone app
 `node_modules/` sits inside the Godot project, and a second descriptor there
 would make Godot load the native library twice ("Attempt to register extension
