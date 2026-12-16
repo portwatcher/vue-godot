@@ -30,6 +30,7 @@ static void initialize_vuegodot_desktop(ModuleInitializationLevel p_level) {
 		settings.accessory_policy = String(project_setting("vue_godot_desktop/macos/activation_policy", "regular")) == "accessory";
 		settings.nonactivating_windows = bool(project_setting("vue_godot_desktop/macos/nonactivating_windows", true));
 		settings.full_screen_accessory_switch = bool(project_setting("vue_godot_desktop/macos/full_screen_accessory_switch", true));
+		settings.prompt_foreground_return = bool(project_setting("vue_godot_desktop/macos/prompt_foreground_return", true));
 		vgd::core_init(settings);
 		return;
 	}

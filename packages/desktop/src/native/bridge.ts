@@ -26,6 +26,11 @@ export type NativeDesktopFeature =
   | 'secure-storage'
   | 'microphone-permission'
   | 'launch-at-login'
+  | 'prompt-foreground-return'
+  | 'wheel-phases'
+  | 'anchored-resize'
+  | 'screen-capture'
+  | 'screen-state'
 
 export type NativeActivationPolicy = 'regular' | 'accessory' | 'prohibited'
 
@@ -67,6 +72,9 @@ export type NativeDesktopSignal =
   | 'login_item_status_changed'
   | 'keychain_result'
   | 'window_space_placement'
+  | 'window_wheel'
+  | 'screen_capture_result'
+  | 'screen_state_changed'
 
 /** One Keychain request's outcome, from the keychain_result signal. */
 export interface NativeKeychainResult extends NativeResult {
@@ -131,6 +139,17 @@ interface VueGodotDesktopSingleton {
   get_window_number(handle: number): number
   get_window_appearance(handle: number): unknown
   get_window_space_placement(handle: number): unknown
+  /** Add-on 0.0.3+ (feature wheel-phases). */
+  set_window_wheel_events?(handle: number, enabled: boolean): boolean
+  /** Add-on 0.0.3+ (feature anchored-resize). */
+  set_window_size_anchored?(
+    handle: number,
+    width: number,
+    height: number,
+    anchorX: number,
+    anchorY: number,
+    keepOnScreen: boolean,
+  ): unknown
   prepare_all_spaces_show(): boolean
   set_window_recreatable(handle: number, enabled: boolean): boolean
   set_activation_policy(policy: string): boolean
@@ -147,6 +166,8 @@ interface VueGodotDesktopSingleton {
   login_item_status(): unknown
   login_item_set(enabled: boolean): unknown
   hotkey_register(key: string, modifiers: number): unknown
+  /** Add-on 0.0.3+. */
+  hotkey_check?(key: string, modifiers: number): unknown
   hotkey_unregister(id: number): boolean
   hotkey_count(): number
   keychain_get_async(service: string, account: string): number
@@ -154,12 +175,22 @@ interface VueGodotDesktopSingleton {
   keychain_delete_async(service: string, account: string): number
   microphone_status(): string
   microphone_request(): unknown
+  /** Add-on 0.0.3+ (feature screen-state). */
+  get_screen_state?(): unknown
+  /** Add-on 0.0.3+ (feature screen-capture). */
+  screen_capture_status?(): unknown
+  screen_capture_request?(): unknown
+  screen_capture_async?(options: Record<string, unknown>): number
+  screen_capture_release?(): void
   readonly global_hotkey: unknown
   readonly microphone_permission_result: unknown
   readonly app_activation_changed: unknown
   readonly login_item_status_changed: unknown
   readonly keychain_result: unknown
   readonly window_space_placement: unknown
+  readonly window_wheel?: unknown
+  readonly screen_capture_result?: unknown
+  readonly screen_state_changed?: unknown
 }
 
 function isDesktopSingleton(value: unknown): value is VueGodotDesktopSingleton {
@@ -301,6 +332,25 @@ export const nativeDesktop = {
   setWindowRecreatable(handle: number, enabled: boolean): boolean {
     return withNative((desktop) => desktop.set_window_recreatable(handle, enabled)) === true
   },
+  /** Report the window's scroll and magnify events as window_wheel (feature wheel-phases). */
+  setWindowWheelEvents(handle: number, enabled: boolean): boolean {
+    return withNative((desktop) => desktop.set_window_wheel_events?.(handle, enabled)) === true
+  },
+  /**
+   * Content size in points with the anchor (fractions from the top-left)
+   * kept in place, in one frame change (feature anchored-resize).
+   */
+  setWindowSizeAnchored(
+    handle: number,
+    size: { width: number; height: number },
+    anchor: { x: number; y: number },
+    keepOnScreen: boolean,
+  ): NativeResult {
+    const value = withNative((desktop) =>
+      desktop.set_window_size_anchored?.(handle, size.width, size.height, anchor.x, anchor.y, keepOnScreen),
+    )
+    return result(value)
+  },
   /** How the add-on placed an all-Spaces window on the active Space; null without a native window. */
   getWindowSpacePlacement(handle: number): NativeWindowSpacePlacement | null {
     const value = withNative((desktop) => desktop.get_window_space_placement(handle))
@@ -364,6 +414,11 @@ export const nativeDesktop = {
     const value = withNative((desktop) => desktop.hotkey_register(key, modifiers))
     return { ...result(value), id: readNumber(value, 'id') }
   },
+  /** Whether a hotkey could work, without registering it; null with an add-on that cannot tell. */
+  checkHotkey(key: string, modifiers: number): NativeResult | null {
+    const value = withNative((desktop) => (desktop.hotkey_check ? desktop.hotkey_check(key, modifiers) : undefined))
+    return value === undefined ? null : result(value)
+  },
   unregisterHotkey(id: number): boolean {
     return withNative((desktop) => desktop.hotkey_unregister(id)) === true
   },
@@ -391,6 +446,24 @@ export const nativeDesktop = {
     return { ...result(value), status: permissionState(readField(value, 'status')), pending: readBoolean(value, 'pending') }
   },
 
+  // Screen capture: the status needs no prompt; a picture answers with
+  // screen_capture_result(id, result) (request id 0: not possible here).
+  screenCaptureStatus(): NativeScreenCaptureStatus {
+    return screenCaptureStatus(withNative((desktop) => desktop.screen_capture_status?.()))
+  },
+  screenCaptureRequest(): NativeScreenCaptureStatus {
+    return screenCaptureStatus(withNative((desktop) => desktop.screen_capture_request?.()))
+  },
+  screenCaptureAsync(options: Record<string, unknown>): number {
+    return Number(withNative((desktop) => desktop.screen_capture_async?.(options)) ?? 0)
+  },
+  screenState(): unknown {
+    return withNative((desktop) => desktop.get_screen_state?.())
+  },
+  screenCaptureRelease(): void {
+    withNative((desktop) => desktop.screen_capture_release?.())
+  },
+
   /** Connect to a native signal; returns a disconnect function. */
   connect(signal: NativeDesktopSignal, handler: (...args: never[]) => void): () => void {
     const target = singleton()
@@ -407,6 +480,61 @@ export function readKeychainResult(value: unknown): NativeKeychainResult {
     found,
     value: found ? readString(value, 'value') : null,
     deleted: readBoolean(value, 'deleted'),
+  }
+}
+
+export interface NativeScreenCaptureStatus {
+  supported: boolean
+  granted: boolean
+  /** This run asked for the permission. */
+  requested: boolean
+}
+
+function screenCaptureStatus(value: unknown): NativeScreenCaptureStatus {
+  return {
+    supported: readBoolean(value, 'supported'),
+    granted: readBoolean(value, 'granted'),
+    requested: readBoolean(value, 'requested'),
+  }
+}
+
+/** One scroll or magnify event, from the window_wheel signal. */
+export interface NativeWheelInfo {
+  kind: 'scroll' | 'magnify'
+  /** Lines (scroll without precise deltas), points (precise), unused for magnify. */
+  dx: number
+  dy: number
+  precise: boolean
+  magnification: number
+  phase: string
+  momentum: string
+  inverted: boolean
+  shift: boolean
+  ctrl: boolean
+  alt: boolean
+  meta: boolean
+  /** Points from the top-left of the window content (window/wheel.ts scales to Godot's pixels). */
+  x: number
+  y: number
+}
+
+/** Read the Dictionary that window_wheel carries. */
+export function readWheelInfo(value: unknown): NativeWheelInfo {
+  return {
+    kind: readString(value, 'kind') === 'magnify' ? 'magnify' : 'scroll',
+    dx: readNumber(value, 'dx'),
+    dy: readNumber(value, 'dy'),
+    precise: readBoolean(value, 'precise'),
+    magnification: readNumber(value, 'magnification'),
+    phase: readString(value, 'phase', 'none'),
+    momentum: readString(value, 'momentum', 'none'),
+    inverted: readBoolean(value, 'inverted'),
+    shift: readBoolean(value, 'shift'),
+    ctrl: readBoolean(value, 'ctrl'),
+    alt: readBoolean(value, 'alt'),
+    meta: readBoolean(value, 'meta'),
+    x: readNumber(value, 'x'),
+    y: readNumber(value, 'y'),
   }
 }
 

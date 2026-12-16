@@ -6,6 +6,9 @@ import { activateApp } from '../platform/app.js'
 import { getSceneTree, scheduler } from '../utils/scheduler.js'
 import { connectSignal } from '../utils/signals.js'
 import {
+  anchorFraction,
+  anchoredFrame,
+  clampFrame,
   frameToPixels,
   framesEqual,
   pixelsToFrame,
@@ -14,7 +17,7 @@ import {
   screenByIndex,
   screenKey,
 } from './geometry.js'
-import type { DesktopWindowFrame, DesktopWindowPosition, Size } from './geometry.js'
+import type { DesktopWindowFrame, DesktopWindowPosition, Size, WindowAnchor } from './geometry.js'
 import { createKeyboardFocusController } from './keyboard.js'
 import type { KeyboardFocusController, KeyboardFocusMode } from './keyboard.js'
 import { displayServerName, listScreens } from './screens.js'
@@ -58,6 +61,13 @@ export interface DesktopWindowOptions extends DesktopWindowFlags {
   pauseTargets?: readonly Node[]
 }
 
+export interface DesktopWindowResizeOptions {
+  /** The point that stays in place. Default `top-left`. */
+  anchor?: WindowAnchor
+  /** Move the result into the screen's usable area. Default true. */
+  keepOnScreen?: boolean
+}
+
 export interface DesktopWindow {
   readonly node: Window
   readonly isMain: boolean
@@ -71,10 +81,22 @@ export interface DesktopWindow {
   hide(): void
   getFrame(): DesktopWindowFrame
   setFrame(frame: Partial<DesktopWindowFrame>): void
+  /**
+   * New size in points with the anchor point kept where it is (for a desktop
+   * pet: `bottom`, its feet). With the add-on (macOS, feature
+   * `anchored-resize`) size and position change in one frame change;
+   * elsewhere size, then position. Returns the new frame.
+   */
+  resize(size: Size, options?: DesktopWindowResizeOptions): DesktopWindowFrame
   setFlags(flags: DesktopWindowFlags): void
   /** Start moving the window with the mouse (call on a mouse press). */
   startDrag(): void
   onVisibilityChange(handler: (visible: boolean) => void): () => void
+  /**
+   * Called with the native handle each time the OS window is made anew
+   * (Godot makes a new one at every show of a window other than the main one).
+   */
+  onNativeWindow(handler: (handle: number) => void): () => void
   dispose(): void
 }
 
@@ -101,6 +123,8 @@ class DesktopWindowController implements DesktopWindow {
   private replacingNativeWindow = false
   private warnedPlacement = false
   private readonly listeners = new Set<(visible: boolean) => void>()
+  private readonly nativeWindowListeners = new Set<(handle: number) => void>()
+  private lastNativeHandle = 0
   private readonly cleanups: Array<() => void> = []
   private lastSaved: DesktopWindowFrame | null = null
   private savedProcessModes = new Map<Node, number>()
@@ -246,6 +270,11 @@ class DesktopWindowController implements DesktopWindow {
   private applyNativeWindowStyle(): void {
     this.applyNonactivating()
     this.applyAllSpaces()
+    const handle = this.handle
+    if (handle !== 0 && handle !== this.lastNativeHandle) {
+      this.lastNativeHandle = handle
+      for (const listener of [...this.nativeWindowListeners]) listener(handle)
+    }
   }
 
   /**
@@ -315,6 +344,23 @@ class DesktopWindowController implements DesktopWindow {
     this.applyFrame(restoreFrame({ ...next, screenKey: '' }, screens))
   }
 
+  resize(size: Size, options: DesktopWindowResizeOptions = {}): DesktopWindowFrame {
+    const anchor = anchorFraction(options.anchor ?? 'top-left')
+    const keepOnScreen = options.keepOnScreen ?? true
+    const handle = this.handle
+    if (handle && nativeDesktop.hasFeature('anchored-resize')) {
+      // One NSWindow frame change; Godot's window delegate updates the node.
+      if (nativeDesktop.setWindowSizeAnchored(handle, size, anchor, keepOnScreen).ok) {
+        const frame = this.getFrame()
+        this.applyContentScale(frame.screen)
+        return frame
+      }
+    }
+    const next = anchoredFrame(this.getFrame(), size, anchor)
+    this.applyFrame(keepOnScreen ? clampFrame(next, screenByIndex(listScreens(), next.screen)) : next)
+    return this.getFrame()
+  }
+
   setFlags(flags: DesktopWindowFlags): void {
     this.applyFlags(flags)
   }
@@ -376,6 +422,11 @@ class DesktopWindowController implements DesktopWindow {
     return () => this.listeners.delete(handler)
   }
 
+  onNativeWindow(handler: (handle: number) => void): () => void {
+    this.nativeWindowListeners.add(handler)
+    return () => this.nativeWindowListeners.delete(handler)
+  }
+
   private afterVisibilityChange(visible: boolean): void {
     if (visible) this.applyNativeWindowStyle()
     if (this.options.pauseWhenHidden) this.setPaused(!visible)
@@ -402,6 +453,7 @@ class DesktopWindowController implements DesktopWindow {
     this.disposed = true
     for (const cleanup of this.cleanups.splice(0)) cleanup()
     this.listeners.clear()
+    this.nativeWindowListeners.clear()
     if (this.flags.allSpaces && nativeDesktop.hasFeature('all-spaces')) {
       const handle = this.handle
       if (handle) nativeDesktop.setWindowAllSpaces(handle, false)
@@ -455,4 +507,4 @@ export function resetMainDesktopWindow(): void {
   mainWindow = null
 }
 
-export type { DesktopWindowFrame, DesktopWindowPosition }
+export type { DesktopWindowFrame, DesktopWindowPosition, WindowAnchor }

@@ -31,6 +31,8 @@ public:
 	Dictionary get_window_space_placement(int64_t handle) const;
 	bool prepare_all_spaces_show();
 	bool set_window_recreatable(int64_t handle, bool enabled);
+	bool set_window_wheel_events(int64_t handle, bool enabled);
+	Dictionary set_window_size_anchored(int64_t handle, double width, double height, double anchor_x, double anchor_y, bool keep_on_screen);
 	Dictionary get_window_appearance(int64_t handle) const;
 
 	bool set_activation_policy(const String &policy);
@@ -49,6 +51,7 @@ public:
 	Dictionary login_item_set(bool enabled);
 
 	Dictionary hotkey_register(const String &key, int64_t modifiers);
+	Dictionary hotkey_check(const String &key, int64_t modifiers) const;
 	bool hotkey_unregister(int64_t id);
 	int64_t hotkey_count() const;
 
@@ -58,6 +61,13 @@ public:
 
 	String microphone_status() const;
 	Dictionary microphone_request();
+
+	Dictionary get_screen_state() const;
+	Dictionary get_prompt_return_state() const;
+	Dictionary screen_capture_status() const;
+	Dictionary screen_capture_request();
+	int64_t screen_capture_async(const Dictionary &options);
+	void screen_capture_release();
 };
 
 } // namespace godot

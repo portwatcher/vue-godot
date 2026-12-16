@@ -139,6 +139,8 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     get_window_space_placement: () => ({ found: false }),
     prepare_all_spaces_show: () => false,
     set_window_recreatable: () => true,
+    set_window_wheel_events: () => true,
+    set_window_size_anchored: () => ({ ok: false, error: 'unsupported' }),
     set_activation_policy: (value) => {
       policy = value
       return true
@@ -156,6 +158,7 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     login_item_status: () => ({ ok: false, error: 'not-exported', status: 'unsupported' }),
     login_item_set: () => ({ ok: false, error: 'not-exported' }),
     hotkey_register: () => ({ ok: true, id: ++hotkeyId }),
+    hotkey_check: () => ({ ok: true }),
     hotkey_unregister: () => true,
     hotkey_count: () => 0,
     keychain_get_async: (service, account) => keychainAsync('read', service, account),
@@ -163,6 +166,11 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     keychain_delete_async: (service, account) => keychainAsync('delete', service, account),
     microphone_status: () => 'prompt',
     microphone_request: () => ({ ok: true, status: 'prompt', pending: true }),
+    screen_capture_status: () => ({ ok: true, supported: true, granted: false, requested: false }),
+    screen_capture_request: () => ({ ok: true, supported: true, granted: false, requested: true }),
+    screen_capture_async: () => 0,
+    screen_capture_release: () => undefined,
+    get_screen_state: () => ({ ok: true, locked: false, screensaver: false, displays_asleep: false, session_active: true, system_sleeping: false }),
   }
   // Direct members, as godot-js-runtime reflects them: methods plus Signal objects.
   const object = {
@@ -172,8 +180,13 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     login_item_status_changed: new godot.FakeSignal(),
     keychain_result: new godot.FakeSignal(),
     window_space_placement: new godot.FakeSignal(),
+    window_wheel: new godot.FakeSignal(),
+    screen_capture_result: new godot.FakeSignal(),
+    screen_state_changed: new godot.FakeSignal(),
   }
   for (const method of new Set([...Object.keys(defaults), ...Object.keys(impl)])) {
+    // `{ method: undefined }`: an older add-on without that method.
+    if (Object.hasOwn(impl, method) && impl[method] === undefined) continue
     object[method] = (...args) => {
       calls.push([method, ...args])
       return (impl[method] ?? defaults[method])(...args)

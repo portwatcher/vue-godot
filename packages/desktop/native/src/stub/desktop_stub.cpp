@@ -38,6 +38,8 @@ Dictionary get_window_space_placement(int64_t) {
 }
 bool prepare_all_spaces_show() { return false; }
 bool set_window_recreatable(int64_t, bool) { return false; }
+bool set_window_wheel_events(int64_t, bool) { return false; }
+Dictionary set_window_size_anchored(int64_t, double, double, double, double, bool) { return unsupported(); }
 Dictionary get_window_appearance(int64_t) {
 	Dictionary result;
 	result["found"] = false;
@@ -60,6 +62,7 @@ Dictionary login_item_status() { return unsupported(); }
 Dictionary login_item_set(bool) { return unsupported(); }
 
 Dictionary hotkey_register(const String &, int64_t) { return unsupported(); }
+Dictionary hotkey_check(const String &, int64_t) { return unsupported(); }
 bool hotkey_unregister(int64_t) { return false; }
 int64_t hotkey_count() { return 0; }
 
@@ -69,5 +72,25 @@ int64_t keychain_delete_async(const String &, const String &) { return 0; }
 
 String microphone_status() { return "unknown"; }
 Dictionary microphone_request() { return unsupported(); }
+Dictionary get_screen_state() {
+	Dictionary result = unsupported();
+	result["locked"] = false;
+	result["screensaver"] = false;
+	result["displays_asleep"] = false;
+	result["session_active"] = true;
+	result["system_sleeping"] = false;
+	return result;
+}
+Dictionary get_prompt_return_state() { return unsupported(); }
+Dictionary screen_capture_status() {
+	Dictionary result = unsupported();
+	result["supported"] = false;
+	result["granted"] = false;
+	result["requested"] = false;
+	return result;
+}
+Dictionary screen_capture_request() { return screen_capture_status(); }
+int64_t screen_capture_async(const Dictionary &) { return 0; }
+void screen_capture_release() {}
 
 } // namespace vgd

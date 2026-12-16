@@ -8,8 +8,10 @@ export { DESKTOP_FEATURES, getDesktopFeatureStatus, getDesktopFeatureStatuses } 
 export type { DesktopFeature } from './features.js'
 
 export { attachDesktopWindow, getMainDesktopWindow, openDesktopWindow, resetMainDesktopWindow } from './window/controller.js'
-export type { DesktopWindow, DesktopWindowFlags, DesktopWindowOptions } from './window/controller.js'
+export type { DesktopWindow, DesktopWindowFlags, DesktopWindowOptions, DesktopWindowResizeOptions } from './window/controller.js'
 export {
+  anchorFraction,
+  anchoredFrame,
   clampFrame,
   coordinateModelFor,
   frameToPixels,
@@ -27,12 +29,17 @@ export type {
   DesktopWindowPosition,
   SavedWindowFrame,
   ScreenInfo,
+  WindowAnchor,
 } from './window/geometry.js'
 export { listScreens } from './window/screens.js'
 export { KEYBOARD_INPUT_META, isTextInputControl } from './window/keyboard.js'
 export type { KeyboardFocusController, KeyboardFocusMode } from './window/keyboard.js'
 export { NO_DRAG_META, enableWindowDrag, isInteractiveControl } from './window/drag.js'
 export type { WindowDragOptions } from './window/drag.js'
+export { onWindowWheel } from './window/wheel.js'
+export type { WindowWheelOptions } from './window/wheel.js'
+export { PINCH_FACTOR_PER_STEP, TRACKPAD_POINTS_PER_STEP } from './window/wheel-model.js'
+export type { DesktopWheelEvent, WheelModifiers, WheelPhase, WheelSource } from './window/wheel-model.js'
 export {
   DEFAULT_WINDOW_STATE_PATH,
   createFileWindowStateStore,
@@ -110,9 +117,43 @@ export {
   setLaunchAtLogin,
 } from './platform/login-item.js'
 export type { LaunchAtLoginOptions, LaunchAtLoginStatus } from './platform/login-item.js'
-export { registerGlobalHotkey, registeredGlobalHotkeyCount, unregisterAllGlobalHotkeys } from './platform/hotkey.js'
-export type { GlobalHotkey, GlobalHotkeyHandlers } from './platform/hotkey.js'
+export {
+  GlobalHotkeyError,
+  checkGlobalHotkey,
+  isGlobalHotkeyError,
+  registerGlobalHotkey,
+  registeredGlobalHotkeyCount,
+  unregisterAllGlobalHotkeys,
+} from './platform/hotkey.js'
+export type {
+  GlobalHotkey,
+  GlobalHotkeyCheck,
+  GlobalHotkeyFailureReason,
+  GlobalHotkeyHandlers,
+} from './platform/hotkey.js'
 export { parseAccelerator } from './platform/accelerator.js'
+export { getScreenState, onScreenStateChange } from './platform/screen-state.js'
+export type { ScreenState } from './platform/screen-state.js'
+export {
+  ScreenCaptureError,
+  captureScreen,
+  getScreenCapturePermission,
+  isScreenCaptureError,
+  releaseScreenCapture,
+  requestScreenCapturePermission,
+  watchScreen,
+} from './platform/screen-capture.js'
+export type {
+  ScreenCapture,
+  ScreenCaptureFailureReason,
+  ScreenCaptureFormat,
+  ScreenCaptureLuma,
+  ScreenCaptureOptions,
+  ScreenCapturePermission,
+  ScreenCapturePermissionState,
+  ScreenWatch,
+  ScreenWatchOptions,
+} from './platform/screen-capture.js'
 export {
   DEFAULT_KEYCHAIN_TIMEOUT_MS,
   DESKTOP_PLUGIN_NAME,

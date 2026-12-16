@@ -165,6 +165,47 @@ test('global hotkeys need Cmd or Ctrl and deliver press and release', () => {
   assert.throws(() => desktop.registerGlobalHotkey('Alt+Shift+K', {}), /needs Cmd or Ctrl/)
   installNative({ hotkey_register: () => ({ ok: false, error: 'in-use', code: -9878 }) })
   assert.throws(() => desktop.registerGlobalHotkey('Cmd+K', {}), /in-use \(-9878\)/)
+  assert.throws(
+    () => desktop.registerGlobalHotkey('Cmd+K', {}),
+    (error) => desktop.isGlobalHotkeyError(error) && error.reason === 'in-use' && error.status === -9878 && error.capability === 'global-hotkey',
+  )
+})
+
+// The add-on's own matching of system shortcuts runs on the real add-on in
+// smoke:native (Control+Space is reported as system-shortcut on a Mac with
+// input-source switching on); this test covers how its answer reaches the app.
+test("the add-on's system-shortcut refusal reaches the app as a GlobalHotkeyError, and the check asks first", () => {
+  resetAll()
+  // A fake add-on that reports Control+Space as an enabled system shortcut.
+  const taken = (key, modifiers) => (key === 'Space' && modifiers === 2 ? { ok: false, error: 'system-shortcut' } : { ok: true })
+  const native = installNative({
+    hotkey_check: taken,
+    hotkey_register: (key, modifiers) => {
+      const checked = taken(key, modifiers)
+      return checked.ok ? { ok: true, id: 7 } : checked
+    },
+  })
+  assert.deepEqual(desktop.checkGlobalHotkey('Ctrl+Space'), {
+    available: false,
+    reason: 'system-shortcut',
+    message:
+      'Global hotkey "Ctrl+Space" is a macOS keyboard shortcut that is turned on ' +
+      '(System Settings › Keyboard › Keyboard Shortcuts; Control+Space selects the previous input source): ' +
+      'the system takes the key, so the hotkey would never fire.',
+  })
+  assert.deepEqual(desktop.checkGlobalHotkey('Ctrl+Shift+Space'), { available: true })
+  assert.equal(desktop.checkGlobalHotkey('Alt+K').reason, 'needs-cmd-or-ctrl')
+  assert.deepEqual(native.called('hotkey_check').at(-1), ['hotkey_check', 'Space', 3])
+  const before = native.called('hotkey_register').length
+  assert.throws(
+    () => desktop.registerGlobalHotkey('Ctrl+Space', {}),
+    (error) => error instanceof desktop.GlobalHotkeyError && error.reason === 'system-shortcut' && error.accelerator === 'Ctrl+Space',
+  )
+  assert.equal(native.called('hotkey_register').length, before + 1)
+  assert.equal(desktop.registerGlobalHotkey('Ctrl+Shift+Space', {}).id, 7)
+  // An add-on without hotkey_check (0.0.2): the check cannot tell, registration decides.
+  installNative({ hotkey_check: undefined })
+  assert.deepEqual(desktop.checkGlobalHotkey('Ctrl+Space'), { available: true })
 })
 
 test('installDesktop registers capabilities, Keychain storage and the microphone adapter', async () => {

@@ -215,9 +215,15 @@ export class InputEventKey extends InputEvent {
   constructor(keycode = 0, pressed = true) { super(); this.keycode = keycode; this.pressed = pressed; this.echo = false }
 }
 export class InputEventMouseButton extends InputEvent {
-  constructor(button_index = 1, pressed = true, x = 0, y = 0) { super(); this.button_index = button_index; this.pressed = pressed; this.position = new Vector2(x, y) }
+  constructor(button_index = 1, pressed = true, x = 0, y = 0, factor = 1) { super(); this.button_index = button_index; this.pressed = pressed; this.position = new Vector2(x, y); this.factor = factor }
 }
 export class InputEventMouseMotion extends InputEvent {}
+export class InputEventPanGesture extends InputEvent {
+  constructor(dx = 0, dy = 0, x = 0, y = 0) { super(); this.delta = new Vector2(dx, dy); this.position = new Vector2(x, y) }
+}
+export class InputEventMagnifyGesture extends InputEvent {
+  constructor(factor = 1, x = 0, y = 0) { super(); this.factor = factor; this.position = new Vector2(x, y) }
+}
 
 export class SceneTree extends GodotObject {
   constructor() { super(); this.root = new Window(); this.root.windowId = 0; this.process_frame = new FakeSignal() }

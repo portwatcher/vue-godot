@@ -18,6 +18,7 @@ struct LaunchSettings {
 	bool accessory_policy = false; // vue_godot_desktop/macos/activation_policy == "accessory"
 	bool nonactivating_windows = true; // vue_godot_desktop/macos/nonactivating_windows
 	bool full_screen_accessory_switch = true; // vue_godot_desktop/macos/full_screen_accessory_switch
+	bool prompt_foreground_return = true; // vue_godot_desktop/macos/prompt_foreground_return
 };
 
 // Called at MODULE_INITIALIZATION_LEVEL_CORE, before the main window exists.
@@ -55,6 +56,16 @@ bool prepare_all_spaces_show();
 // The app can make this native window anew (DesktopWindow other than the main
 // window): a placement may ask for that ("recreate").
 bool set_window_recreatable(int64_t handle, bool enabled);
+// Scroll and magnify events of this window: the singleton emits
+// window_wheel(handle, info) with the deltas, the phase and the momentum
+// phase that Godot's input events do not carry. Godot still gets the event.
+bool set_window_wheel_events(int64_t handle, bool enabled);
+// One frame change: content size in points, the point at (anchor_x,
+// anchor_y) of the window (fractions of its size from the top-left) stays
+// where it is; keep_on_screen moves the result into the screen's usable area.
+// ok, x, y, width, height (points, screen coordinates from the top-left of
+// the primary screen).
+godot::Dictionary set_window_size_anchored(int64_t handle, double width, double height, double anchor_x, double anchor_y, bool keep_on_screen);
 // isOpaque, backgroundColor alpha, hasShadow, alphaValue and the content
 // layer's opaque flag: what makes a window see-through, read without a capture.
 godot::Dictionary get_window_appearance(int64_t handle);
@@ -79,6 +90,9 @@ godot::Dictionary login_item_set(bool enabled);
 // key: "A".."Z", "0".."9", "F1".."F20", "Space", "Return", "Escape", "Tab",
 // "Left", "Right", "Up", "Down". modifiers: 1 shift, 2 ctrl, 4 alt, 8 cmd.
 godot::Dictionary hotkey_register(const godot::String &key, int64_t modifiers);
+// Whether hotkey_register could work, without registering: ok, or error
+// "unknown-key" | "system-shortcut" (an enabled macOS shortcut uses it) | "unsupported".
+godot::Dictionary hotkey_check(const godot::String &key, int64_t modifiers);
 bool hotkey_unregister(int64_t id);
 int64_t hotkey_count();
 
@@ -92,5 +106,30 @@ int64_t keychain_delete_async(const godot::String &service, const godot::String 
 // "granted" | "denied" | "prompt" | "unknown"
 godot::String microphone_status();
 godot::Dictionary microphone_request();
+
+// What the screen shows the user now, without polling: ok, locked,
+// screensaver, displays_asleep, session_active (this user's session is on
+// the console), system_sleeping. The singleton emits
+// screen_state_changed(state) when one of them changes.
+godot::Dictionary get_screen_state();
+
+// Diagnostics of prompt_return.h: pending, switched, switches, and the
+// activation policy macOS has now (get_activation_policy reports the configured one).
+godot::Dictionary get_prompt_return_state();
+
+// Screen capture (macOS 14+, ScreenCaptureKit). Status without a prompt:
+// ok, supported, granted, requested (this run asked).
+godot::Dictionary screen_capture_status();
+// The system prompt (macOS shows it once per app), then the status.
+godot::Dictionary screen_capture_request();
+// One picture of a display, taken and processed off the main thread: the
+// request id at once (0: not possible here); the singleton emits
+// screen_capture_result(request_id, result) on the main thread. Options:
+// window (native handle) or screen (Godot index), max_width, max_height,
+// format ("jpeg" | "png" | "none"), quality, columns, rows, previous (the
+// luma grid of an earlier picture), skip_below, include_own_windows.
+int64_t screen_capture_async(const godot::Dictionary &options);
+// Drop the cached shareable content (the next picture fetches it again).
+void screen_capture_release();
 
 } // namespace vgd

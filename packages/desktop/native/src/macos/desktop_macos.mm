@@ -5,6 +5,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <Security/Security.h>
 #import <SystemConfiguration/SystemConfiguration.h>
 #import <ServiceManagement/ServiceManagement.h>
@@ -22,7 +23,9 @@
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include "desktop_platform.h"
+#include "capture_image.h"
 #include "godot_appkit.h"
+#include "prompt_return.h"
 #include "space_placement.h"
 
 using namespace godot;
@@ -80,6 +83,12 @@ NSRunningApplication *g_keyboard_return_app = nil;
 NSMutableArray *g_observers = nil;
 NSMapTable<NSWindow *, NSNumber *> *g_all_spaces_original = nil;
 NSMutableDictionary<NSNumber *, NSArray *> *g_window_observers = nil;
+// Removes the screen capture's observer and cache (defined with it below).
+void capture_shutdown();
+
+// Windows whose scroll and magnify events the add-on reports (weak).
+NSHashTable<NSWindow *> *g_wheel_windows = nil;
+id g_wheel_monitor = nil;
 
 id<NSObject> g_app_nap_activity = nil;
 
@@ -141,6 +150,37 @@ void emit_deferred2_from_any_thread(const char *signal, const Variant &arg1, con
 	if (g_singleton != nullptr) {
 		g_singleton->call_deferred("emit_signal", StringName(signal), arg1, arg2);
 	}
+}
+
+// From a worker queue: `build` makes the Godot values only while the
+// singleton exists, under the lock that shutdown() takes to clear it. A
+// worker that finishes after shutdown builds nothing.
+void emit_result_from_any_thread(const char *signal, int64_t request, Dictionary (^build)(void)) {
+	std::lock_guard<std::mutex> lock(g_singleton_mutex);
+	if (g_singleton != nullptr) {
+		Dictionary result = build();
+		g_singleton->call_deferred("emit_signal", StringName(signal), request, result);
+	}
+}
+
+// A worker's plain result (NSString, NSNumber, BOOL values) as a Dictionary.
+// Under the singleton lock only (emit_result_from_any_thread).
+Dictionary dictionary_of(NSDictionary *values) {
+	Dictionary result;
+	for (NSString *key in values) {
+		id value = values[key];
+		if ([value isKindOfClass:[NSString class]]) {
+			result[String::utf8([key UTF8String])] = String::utf8([(NSString *)value UTF8String]);
+		} else if ([value isKindOfClass:[NSNumber class]]) {
+			NSNumber *number = value;
+			if (CFGetTypeID((__bridge CFTypeRef)number) == CFBooleanGetTypeID()) {
+				result[String::utf8([key UTF8String])] = (bool)number.boolValue;
+			} else {
+				result[String::utf8([key UTF8String])] = (int64_t)number.longLongValue;
+			}
+		}
+	}
+	return result;
 }
 
 // Hands the activation back to `app`. Only an active app may yield.
@@ -246,11 +286,121 @@ void login_status_refresh_async() {
 	}
 }
 
+// What the screen shows the user (get_screen_state). Main thread; read once
+// at the start, then kept by notifications, never polled.
+struct ScreenState {
+	bool known = false;
+	bool locked = false;
+	bool screensaver = false;
+	bool displays_asleep = false;
+	bool session_active = true;
+	bool system_sleeping = false;
+};
+ScreenState g_screen_state;
+
+ScreenState read_screen_state() {
+	ScreenState state;
+	state.known = true;
+	CFDictionaryRef session = CGSessionCopyCurrentDictionary();
+	if (session != nullptr) {
+		// CGSSessionScreenIsLocked is not in the headers, but it is what the
+		// lock screen sets; kCGSessionOnConsoleKey is public.
+		CFBooleanRef locked = (CFBooleanRef)CFDictionaryGetValue(session, CFSTR("CGSSessionScreenIsLocked"));
+		CFBooleanRef console = (CFBooleanRef)CFDictionaryGetValue(session, kCGSessionOnConsoleKey);
+		state.locked = locked != nullptr && CFBooleanGetValue(locked);
+		state.session_active = console == nullptr || CFBooleanGetValue(console);
+		CFRelease(session);
+	}
+	state.displays_asleep = CGDisplayIsAsleep(CGMainDisplayID());
+	state.screensaver = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.ScreenSaver.Engine"].count > 0;
+	return state;
+}
+
+Dictionary screen_state_dictionary(const ScreenState &state) {
+	Dictionary result;
+	result["ok"] = true;
+	result["locked"] = state.locked;
+	result["screensaver"] = state.screensaver;
+	result["displays_asleep"] = state.displays_asleep;
+	result["session_active"] = state.session_active;
+	result["system_sleeping"] = state.system_sleeping;
+	return result;
+}
+
+bool screen_shows_desktop(const ScreenState &state) {
+	return !state.locked && !state.screensaver && !state.displays_asleep && state.session_active && !state.system_sleeping;
+}
+
+// Kept by the observers where they run; read afresh otherwise (headless).
+ScreenState current_screen_state() {
+	return (g_observers != nil && g_screen_state.known) ? g_screen_state : read_screen_state();
+}
+
+void update_screen_state(void (^change)(ScreenState &state)) {
+	if (!g_screen_state.known) {
+		g_screen_state = read_screen_state();
+	}
+	ScreenState next = g_screen_state;
+	change(next);
+	const bool changed = next.locked != g_screen_state.locked || next.screensaver != g_screen_state.screensaver ||
+			next.displays_asleep != g_screen_state.displays_asleep || next.session_active != g_screen_state.session_active ||
+			next.system_sleeping != g_screen_state.system_sleeping;
+	g_screen_state = next;
+	if (changed) {
+		emit_deferred("screen_state_changed", screen_state_dictionary(next));
+	}
+}
+
+void observe(NSNotificationCenter *center, NSNotificationName name, void (^change)(ScreenState &state)) {
+	[g_observers addObject:[center addObserverForName:name
+											   object:nil
+												queue:[NSOperationQueue mainQueue]
+										   usingBlock:^(NSNotification *note) {
+											   update_screen_state(change);
+										   }]];
+}
+
+void install_screen_state_observers() {
+	NSNotificationCenter *workspace = [[NSWorkspace sharedWorkspace] notificationCenter];
+	NSNotificationCenter *distributed = [NSDistributedNotificationCenter defaultCenter];
+	observe(distributed, @"com.apple.screenIsLocked", ^(ScreenState &state) {
+		state.locked = true;
+	});
+	observe(distributed, @"com.apple.screenIsUnlocked", ^(ScreenState &state) {
+		state.locked = false;
+	});
+	observe(distributed, @"com.apple.screensaver.didstart", ^(ScreenState &state) {
+		state.screensaver = true;
+	});
+	observe(distributed, @"com.apple.screensaver.didstop", ^(ScreenState &state) {
+		state.screensaver = false;
+	});
+	observe(workspace, NSWorkspaceScreensDidSleepNotification, ^(ScreenState &state) {
+		state.displays_asleep = true;
+	});
+	observe(workspace, NSWorkspaceScreensDidWakeNotification, ^(ScreenState &state) {
+		state.displays_asleep = false;
+	});
+	observe(workspace, NSWorkspaceSessionDidResignActiveNotification, ^(ScreenState &state) {
+		state.session_active = false;
+	});
+	observe(workspace, NSWorkspaceSessionDidBecomeActiveNotification, ^(ScreenState &state) {
+		state.session_active = true;
+	});
+	observe(workspace, NSWorkspaceWillSleepNotification, ^(ScreenState &state) {
+		state.system_sleeping = true;
+	});
+	observe(workspace, NSWorkspaceDidWakeNotification, ^(ScreenState &state) {
+		state.system_sleeping = false;
+	});
+}
+
 void install_app_observers() {
 	if (g_observers != nil) {
 		return;
 	}
 	g_observers = [NSMutableArray array];
+	install_screen_state_observers();
 	NSNotificationCenter *workspace_center = [[NSWorkspace sharedWorkspace] notificationCenter];
 	[g_observers addObject:[workspace_center addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification
 														 object:nil
@@ -268,6 +418,8 @@ void install_app_observers() {
 														 if (app != nil && !is_self(app)) {
 															 g_last_other_app = app;
 														 }
+														 // The user went to another app during a prompt switch.
+														 vgd_macos::prompt_return_front_changed();
 													 }]];
 	NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
 	[g_observers addObject:[center addObserverForName:NSApplicationDidBecomeActiveNotification
@@ -283,6 +435,9 @@ void install_app_observers() {
 											   // Active with the accessory policy of a placement (the user
 											   // clicked a window, keyboard input): back to regular now.
 											   vgd_macos::space_placement_app_activated();
+											   // Front again after a system prompt: the configured
+											   // accessory policy again (prompt_return.h).
+											   vgd_macos::prompt_return_app_activated();
 											   emit_deferred("app_activation_changed", true);
 											   // The user may have changed it in System Settings meanwhile.
 											   login_status_refresh_async();
@@ -291,6 +446,8 @@ void install_app_observers() {
 											   object:nil
 												queue:[NSOperationQueue mainQueue]
 										   usingBlock:^(NSNotification *note) {
+											   // A system prompt of the add-on may have taken the front.
+											   vgd_macos::prompt_return_app_resigned();
 											   emit_deferred("app_activation_changed", false);
 										   }]];
 }
@@ -355,10 +512,16 @@ void install_space_placement() {
 	hooks.bring = ^(id window) {
 		bring_to_active_space((NSWindow *)window);
 	};
+	// Only while the app is not active: an active app (the user is in its
+	// main window) never switches, so it cannot lose the activation here.
+	// Not while a system prompt of the add-on has the front either: an
+	// accessory app would not get the front back when it closes
+	// (prompt_return.h).
 	hooks.may_switch_to_accessory = ^BOOL {
 		return g_settings.full_screen_accessory_switch && !g_settings.accessory_policy &&
 				!(g_launch_phase && !g_launch_finished) &&
-				NSApp.activationPolicy == NSApplicationActivationPolicyRegular && !NSApp.isActive;
+				NSApp.activationPolicy == NSApplicationActivationPolicyRegular && !NSApp.isActive &&
+				vgd_macos::prompt_return_pending() == 0;
 	};
 	hooks.accessory_now = ^BOOL {
 		return NSApp.activationPolicy != NSApplicationActivationPolicyRegular;
@@ -383,6 +546,87 @@ void install_space_placement() {
 		emit_deferred2("window_space_placement", (int64_t)(intptr_t)(__bridge void *)window, placement_dictionary(state));
 	};
 	vgd_macos::space_placement_install(hooks);
+}
+
+// The processes that show system prompts: securityd's Keychain and
+// authorization dialogs (SecurityAgent), TCC's permission alerts
+// (UserNotificationCenter: the microphone prompt of a real run), Launch
+// Services' alerts (CoreServicesUIAgent) and the accessibility prompt. Not
+// Spotlight, Notification Center or menu bar extras. Tests add a stand-in with
+// VUEGODOT_DESKTOP_TEST_PROMPT_AGENT=<bundle id>.
+bool is_system_prompt_app(NSRunningApplication *app) {
+	NSString *bundle = app.bundleIdentifier;
+	if (bundle == nil || is_self(app)) {
+		return false;
+	}
+	static NSSet<NSString *> *agents = nil;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		NSMutableSet *set = [NSMutableSet setWithArray:@[
+			@"com.apple.SecurityAgent", @"com.apple.UserNotificationCenter", @"com.apple.coreservices.uiagent",
+			@"com.apple.accessibility.universalAccessAuthWarn"
+		]];
+		const char *test = getenv("VUEGODOT_DESKTOP_TEST_PROMPT_AGENT");
+		if (test != nullptr && test[0] != '\0') {
+			[set addObject:@(test)];
+		}
+		agents = set;
+	});
+	return [agents containsObject:bundle];
+}
+
+// An accessory app takes the regular policy while a system prompt of the
+// add-on (Keychain, microphone, screen capture) has the front, so that macOS
+// hands the front back to it (prompt_return.h). Main thread.
+void install_prompt_return() {
+	vgd_macos::PromptReturnHooks hooks;
+	hooks.app_active = ^BOOL {
+		return NSApp.isActive;
+	};
+	hooks.front_is_prompt = ^BOOL {
+		return is_system_prompt_app([[NSWorkspace sharedWorkspace] frontmostApplication]);
+	};
+	hooks.front_is_other_regular_app = ^BOOL {
+		NSRunningApplication *front = [[NSWorkspace sharedWorkspace] frontmostApplication];
+		return front != nil && !is_self(front) && front.activationPolicy == NSApplicationActivationPolicyRegular;
+	};
+	hooks.may_switch = ^BOOL {
+		return g_settings.prompt_foreground_return && g_settings.accessory_policy &&
+				!(g_launch_phase && !g_launch_finished) &&
+				NSApp.activationPolicy == NSApplicationActivationPolicyAccessory;
+	};
+	hooks.set_regular = ^(BOOL regular) {
+		BOOL changed = NO;
+		if (regular) {
+			changed = [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+		} else if (g_settings.accessory_policy && NSApp.activationPolicy == NSApplicationActivationPolicyRegular) {
+			changed = [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+		}
+		if (changed) {
+			// As after any policy change: all-Spaces windows that stayed on
+			// another Space are placed again (space_placement.h).
+			vgd_macos::space_placement_request();
+		}
+	};
+	hooks.after = ^(double seconds, void (^block)(void)) {
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), block);
+	};
+	vgd_macos::prompt_return_install(hooks);
+}
+
+// Main thread: an add-on operation that can show a system prompt starts. The
+// returned block ends it; call it once, from any thread.
+void (^begin_prompt_operation(void))(void) {
+	if (NSApp == nil) {
+		return ^{
+		};
+	}
+	vgd_macos::prompt_return_begin();
+	return ^{
+		dispatch_async(dispatch_get_main_queue(), ^{
+			vgd_macos::prompt_return_end();
+		});
+	};
 }
 
 void reapply_all_spaces(NSWindow *window) {
@@ -456,6 +700,7 @@ void core_init(const LaunchSettings &settings) {
 		return; // headless: Keychain, microphone and login-item calls still work
 	}
 	install_space_placement();
+	install_prompt_return();
 	NSRunningApplication *front = [[NSWorkspace sharedWorkspace] frontmostApplication];
 	if (front != nil && !is_self(front)) {
 		g_launch_previous_app = front;
@@ -509,9 +754,17 @@ void shutdown() {
 	for (id token in g_observers) {
 		[[NSNotificationCenter defaultCenter] removeObserver:token];
 		[[[NSWorkspace sharedWorkspace] notificationCenter] removeObserver:token];
+		[[NSDistributedNotificationCenter defaultCenter] removeObserver:token];
 	}
 	g_observers = nil;
 	vgd_macos::space_placement_uninstall();
+	vgd_macos::prompt_return_uninstall();
+	if (g_wheel_monitor != nil) {
+		[NSEvent removeMonitor:g_wheel_monitor];
+		g_wheel_monitor = nil;
+	}
+	g_wheel_windows = nil;
+	capture_shutdown();
 	std::lock_guard<std::mutex> lock(g_singleton_mutex);
 	g_singleton = nullptr; // Keychain requests still running emit nothing
 }
@@ -547,6 +800,19 @@ PackedStringArray supported_features() {
 		features.push_back("nonactivating-window");
 	}
 	features.push_back("microphone-permission");
+	if (NSApp != nil && g_settings.prompt_foreground_return) {
+		features.push_back("prompt-foreground-return");
+	}
+	if (NSApp != nil) {
+		features.push_back("wheel-phases");
+		features.push_back("anchored-resize");
+	}
+	if (NSApp != nil) {
+		features.push_back("screen-state");
+	}
+	if (@available(macOS 14.0, *)) {
+		features.push_back("screen-capture");
+	}
 	if (@available(macOS 13.0, *)) {
 		features.push_back("launch-at-login");
 	}
@@ -660,6 +926,155 @@ int64_t get_window_number(int64_t handle) {
 	return window != nil ? (int64_t)window.windowNumber : 0;
 }
 
+} // namespace vgd
+
+namespace {
+
+String event_phase_name(NSEventPhase phase) {
+	if (phase & NSEventPhaseBegan) {
+		return "began";
+	}
+	if (phase & NSEventPhaseChanged) {
+		return "changed";
+	}
+	if (phase & NSEventPhaseEnded) {
+		return "ended";
+	}
+	if (phase & NSEventPhaseCancelled) {
+		return "cancelled";
+	}
+	if (phase & NSEventPhaseMayBegin) {
+		return "may-begin";
+	}
+	if (phase & NSEventPhaseStationary) {
+		return "stationary";
+	}
+	return "none";
+}
+
+// Points from the top-left of the content. Godot's events use points x its
+// screen_get_max_scale(), which Godot fixes at start (1 with HiDPI off): the
+// TypeScript side multiplies by Godot's own value.
+Vector2 window_point_from_top_left(NSWindow *window, NSPoint location) {
+	const NSRect content = [window contentRectForFrameRect:window.frame];
+	return Vector2(location.x, content.size.height - location.y);
+}
+
+// Local monitor, on the main thread while Godot pumps events. It sees the
+// events macOS delivers to the app's windows, also while the app is not
+// active; a window that ignores mouse events (outside the click region) gets
+// none. The event goes on to Godot unchanged.
+NSEvent *report_wheel_event(NSEvent *event) {
+	NSWindow *window = event.window;
+	if (window == nil || ![g_wheel_windows containsObject:window]) {
+		return event;
+	}
+	Dictionary info;
+	if (event.type == NSEventTypeScrollWheel) {
+		const bool precise = event.hasPreciseScrollingDeltas;
+		info["kind"] = "scroll";
+		info["precise"] = precise;
+		// Lines for a wheel without precise deltas, points otherwise.
+		info["dx"] = (double)(precise ? event.scrollingDeltaX : event.deltaX);
+		info["dy"] = (double)(precise ? event.scrollingDeltaY : event.deltaY);
+		info["phase"] = event_phase_name(event.phase);
+		info["momentum"] = event_phase_name(event.momentumPhase);
+		info["inverted"] = (bool)event.isDirectionInvertedFromDevice;
+	} else if (event.type == NSEventTypeMagnify) {
+		info["kind"] = "magnify";
+		info["magnification"] = (double)event.magnification;
+		info["phase"] = event_phase_name(event.phase);
+		info["momentum"] = "none";
+	} else {
+		return event;
+	}
+	const NSEventModifierFlags flags = event.modifierFlags;
+	info["shift"] = (bool)(flags & NSEventModifierFlagShift);
+	info["ctrl"] = (bool)(flags & NSEventModifierFlagControl);
+	info["alt"] = (bool)(flags & NSEventModifierFlagOption);
+	info["meta"] = (bool)(flags & NSEventModifierFlagCommand);
+	const Vector2 position = window_point_from_top_left(window, event.locationInWindow);
+	info["x"] = position.x;
+	info["y"] = position.y;
+	info["timestamp"] = (double)event.timestamp;
+	emit_deferred2("window_wheel", (int64_t)(intptr_t)(__bridge void *)window, info);
+	return event;
+}
+
+void update_wheel_monitor() {
+	const bool wanted = g_wheel_windows != nil && g_wheel_windows.allObjects.count > 0;
+	if (wanted && g_wheel_monitor == nil) {
+		g_wheel_monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskScrollWheel | NSEventMaskMagnify
+																handler:^NSEvent *(NSEvent *event) {
+																	return report_wheel_event(event);
+																}];
+	} else if (!wanted && g_wheel_monitor != nil) {
+		[NSEvent removeMonitor:g_wheel_monitor];
+		g_wheel_monitor = nil;
+	}
+}
+
+} // namespace
+
+namespace vgd {
+
+bool set_window_wheel_events(int64_t handle, bool enabled) {
+	NSWindow *window = window_from_handle(handle);
+	if (window == nil || !app_ready()) {
+		return false;
+	}
+	if (g_wheel_windows == nil) {
+		g_wheel_windows = [NSHashTable weakObjectsHashTable];
+	}
+	if (enabled) {
+		[g_wheel_windows addObject:window];
+	} else {
+		[g_wheel_windows removeObject:window];
+	}
+	update_wheel_monitor();
+	return true;
+}
+
+Dictionary set_window_size_anchored(int64_t handle, double width, double height, double anchor_x, double anchor_y, bool keep_on_screen) {
+	NSWindow *window = window_from_handle(handle);
+	if (window == nil || !app_ready()) {
+		return failure("invalid-window");
+	}
+	if (!(width >= 1 && height >= 1)) {
+		return failure("invalid-size");
+	}
+	anchor_x = anchor_x < 0 ? 0 : (anchor_x > 1 ? 1 : anchor_x);
+	anchor_y = anchor_y < 0 ? 0 : (anchor_y > 1 ? 1 : anchor_y);
+	// Cocoa: points, origin at the bottom-left of the primary screen.
+	const NSRect content = [window contentRectForFrameRect:window.frame];
+	const double fixed_x = content.origin.x + anchor_x * content.size.width;
+	const double fixed_y = content.origin.y + (1 - anchor_y) * content.size.height;
+	NSRect next = NSMakeRect(fixed_x - anchor_x * width, fixed_y - (1 - anchor_y) * height, width, height);
+	if (keep_on_screen) {
+		NSScreen *screen = window.screen ?: [NSScreen mainScreen];
+		const NSRect usable = screen.visibleFrame;
+		if (next.size.width <= usable.size.width) {
+			next.origin.x = MIN(MAX(next.origin.x, NSMinX(usable)), NSMaxX(usable) - next.size.width);
+		}
+		if (next.size.height <= usable.size.height) {
+			next.origin.y = MIN(MAX(next.origin.y, NSMinY(usable)), NSMaxY(usable) - next.size.height);
+		} else {
+			next.origin.y = NSMaxY(usable) - next.size.height; // the top stays reachable
+		}
+	}
+	// One setFrame: size and position change together. Godot's window
+	// delegate updates the window's size and position synchronously.
+	[window setFrame:[window frameRectForContentRect:next] display:YES animate:NO];
+	const NSRect placed = [window contentRectForFrameRect:window.frame];
+	const NSRect primary = [NSScreen screens].firstObject.frame;
+	Dictionary result = success();
+	result["x"] = (double)placed.origin.x;
+	result["y"] = (double)(NSMaxY(primary) - NSMaxY(placed));
+	result["width"] = (double)placed.size.width;
+	result["height"] = (double)placed.size.height;
+	return result;
+}
+
 bool set_window_recreatable(int64_t handle, bool enabled) {
 	NSWindow *window = window_from_handle(handle);
 	if (window == nil) {
@@ -737,6 +1152,12 @@ bool set_activation_policy(const String &policy) {
 		}
 		vgd_macos::space_placement_drop_switch(); // the app's own policy from now on
 	}
+	if (vgd_macos::prompt_return_switch_active()) {
+		if (value == NSApplicationActivationPolicyAccessory) {
+			return true; // the prompt return switches back to accessory
+		}
+		vgd_macos::prompt_return_drop_switch(); // the app's own policy from now on
+	}
 	if (NSApp.activationPolicy == value) {
 		return true; // macOS answers NO for a switch to the current policy
 	}
@@ -758,6 +1179,9 @@ String get_activation_policy() {
 	}
 	if (vgd_macos::space_placement_switch_active()) {
 		return "regular"; // accessory only for the time of a window placement
+	}
+	if (vgd_macos::prompt_return_switch_active()) {
+		return "accessory"; // regular only while a system prompt has the front
 	}
 	switch (NSApp.activationPolicy) {
 		case NSApplicationActivationPolicyRegular:
@@ -970,14 +1394,11 @@ Dictionary login_item_set(bool enabled) {
 	return failure("unsupported");
 }
 
-Dictionary hotkey_register(const String &key, int64_t modifiers) {
-	if (!app_ready()) {
-		return failure("unsupported");
-	}
-	UInt32 code = 0;
-	if (!key_code_for(key, code)) {
-		return failure("unknown-key");
-	}
+} // namespace vgd
+
+namespace {
+
+UInt32 carbon_modifiers_for(int64_t modifiers) {
 	UInt32 carbon_modifiers = 0;
 	if (modifiers & 1) {
 		carbon_modifiers |= shiftKey;
@@ -990,6 +1411,130 @@ Dictionary hotkey_register(const String &key, int64_t modifiers) {
 	}
 	if (modifiers & 8) {
 		carbon_modifiers |= cmdKey;
+	}
+	return carbon_modifiers;
+}
+
+// An enabled macOS keyboard shortcut (System Settings > Keyboard > Keyboard
+// Shortcuts, and the defaults behind it) with the same key and modifiers.
+// The system takes such a key before any app, yet RegisterEventHotKey still
+// answers noErr: on macOS 26 Control+Space ("Select the previous input
+// source", on by default with two or more input sources) registered with
+// noErr, also with kEventHotKeyExclusive, and never fired.
+// The input-source shortcuts (symbolic hot keys 60 "Select the previous
+// input source" and 61 "Select next source in Input menu"), as the user set
+// them or their defaults (Control+Space, Control+Option+Space).
+bool is_input_source_shortcut(UInt32 code, UInt32 carbon_modifiers) {
+	UInt64 flags = 0;
+	if (carbon_modifiers & cmdKey) {
+		flags |= NSEventModifierFlagCommand;
+	}
+	if (carbon_modifiers & shiftKey) {
+		flags |= NSEventModifierFlagShift;
+	}
+	if (carbon_modifiers & optionKey) {
+		flags |= NSEventModifierFlagOption;
+	}
+	if (carbon_modifiers & controlKey) {
+		flags |= NSEventModifierFlagControl;
+	}
+	const UInt64 mask = NSEventModifierFlagCommand | NSEventModifierFlagShift | NSEventModifierFlagOption | NSEventModifierFlagControl;
+	NSDictionary *all = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AppleSymbolicHotKeys"), CFSTR("com.apple.symbolichotkeys")));
+	NSDictionary *defaults = @{ @"60" : @[ @32, @49, @(NSEventModifierFlagControl) ], @"61" : @[ @32, @49, @(NSEventModifierFlagControl | NSEventModifierFlagOption) ] };
+	for (NSString *identifier in @[ @"60", @"61" ]) {
+		NSArray *parameters = defaults[identifier];
+		NSDictionary *entry = [all isKindOfClass:[NSDictionary class]] ? all[identifier] : nil;
+		NSArray *set = [entry isKindOfClass:[NSDictionary class]] ? entry[@"value"][@"parameters"] : nil;
+		if ([set isKindOfClass:[NSArray class]] && set.count >= 3) {
+			parameters = set;
+		}
+		if ([parameters[1] unsignedIntValue] == code && ([parameters[2] unsignedLongLongValue] & mask) == (flags & mask)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Keyboard input sources the user can switch to. With one, the input-source
+// shortcuts have nothing to do, and macOS greys them out in System Settings.
+CFIndex selectable_keyboard_input_sources() {
+	NSDictionary *filter = @{
+		(__bridge NSString *)kTISPropertyInputSourceIsSelectCapable : @YES,
+		(__bridge NSString *)kTISPropertyInputSourceCategory : (__bridge NSString *)kTISCategoryKeyboardInputSource,
+	};
+	CFArrayRef sources = TISCreateInputSourceList((__bridge CFDictionaryRef)filter, false);
+	if (sources == nullptr) {
+		return 0;
+	}
+	const CFIndex count = CFArrayGetCount(sources);
+	CFRelease(sources);
+	return count;
+}
+
+bool system_shortcut_uses(UInt32 code, UInt32 carbon_modifiers) {
+	CFArrayRef shortcuts = nullptr;
+	if (CopySymbolicHotKeys(&shortcuts) != noErr || shortcuts == nullptr) {
+		return false;
+	}
+	const UInt32 mask = cmdKey | shiftKey | optionKey | controlKey;
+	bool found = false;
+	for (CFIndex i = 0; i < CFArrayGetCount(shortcuts) && !found; i++) {
+		CFDictionaryRef shortcut = (CFDictionaryRef)CFArrayGetValueAtIndex(shortcuts, i);
+		CFNumberRef key_number = (CFNumberRef)CFDictionaryGetValue(shortcut, kHISymbolicHotKeyCode);
+		CFNumberRef modifier_number = (CFNumberRef)CFDictionaryGetValue(shortcut, kHISymbolicHotKeyModifiers);
+		CFBooleanRef enabled = (CFBooleanRef)CFDictionaryGetValue(shortcut, kHISymbolicHotKeyEnabled);
+		SInt64 shortcut_code = -1;
+		SInt64 shortcut_modifiers = 0;
+		if (key_number == nullptr || !CFNumberGetValue(key_number, kCFNumberSInt64Type, &shortcut_code)) {
+			continue;
+		}
+		if (modifier_number != nullptr) {
+			CFNumberGetValue(modifier_number, kCFNumberSInt64Type, &shortcut_modifiers);
+		}
+		found = enabled != nullptr && CFBooleanGetValue(enabled) && shortcut_code == (SInt64)code &&
+				((UInt32)shortcut_modifiers & mask) == (carbon_modifiers & mask);
+	}
+	CFRelease(shortcuts);
+	// Not verified on a Mac with one input source: whether macOS then still
+	// takes the key. Its settings grey the shortcut out, so it is let through.
+	if (found && is_input_source_shortcut(code, carbon_modifiers) && selectable_keyboard_input_sources() <= 1) {
+		return false;
+	}
+	return found;
+}
+
+// The key and modifiers as Carbon wants them, or the reason they cannot work.
+// The check needs no application object (a headless run can ask).
+Dictionary hotkey_prepare(const String &key, int64_t modifiers, UInt32 &code, UInt32 &carbon_modifiers, bool for_register) {
+	if (for_register ? !app_ready() : !g_active) {
+		return failure("unsupported");
+	}
+	if (!key_code_for(key, code)) {
+		return failure("unknown-key");
+	}
+	carbon_modifiers = carbon_modifiers_for(modifiers);
+	if (system_shortcut_uses(code, carbon_modifiers)) {
+		return failure("system-shortcut");
+	}
+	return success();
+}
+
+} // namespace
+
+namespace vgd {
+
+Dictionary hotkey_check(const String &key, int64_t modifiers) {
+	UInt32 code = 0;
+	UInt32 carbon_modifiers = 0;
+	return hotkey_prepare(key, modifiers, code, carbon_modifiers, false);
+}
+
+Dictionary hotkey_register(const String &key, int64_t modifiers) {
+	UInt32 code = 0;
+	UInt32 carbon_modifiers = 0;
+	Dictionary prepared = hotkey_prepare(key, modifiers, code, carbon_modifiers, true);
+	if (!bool(prepared["ok"])) {
+		return prepared;
 	}
 	if (g_hotkey_handler == nullptr) {
 		EventTypeSpec types[2] = { { kEventClassKeyboard, kEventHotKeyPressed }, { kEventClassKeyboard, kEventHotKeyReleased } };
@@ -1067,38 +1612,31 @@ NSMutableDictionary *keychain_query(NSString *service, NSString *account) {
 
 // The OSStatus goes back as `code`; the TypeScript layer maps it to a reason
 // (denied, cancelled, interaction-not-allowed, failed).
-Dictionary keychain_failure(OSStatus status) {
+NSDictionary *keychain_failure(OSStatus status) {
 	NSString *message = CFBridgingRelease(SecCopyErrorMessageString(status, nullptr));
-	Dictionary result = failure(message != nil ? to_godot(message) : String("keychain error"));
-	result["code"] = (int64_t)status;
-	return result;
+	return @{ @"ok" : @NO, @"error" : message ?: @"keychain error", @"code" : @(status) };
 }
 
 // On keychain_queue only.
-Dictionary keychain_read(NSString *service, NSString *account) {
+NSDictionary *keychain_read(NSString *service, NSString *account) {
 	NSMutableDictionary *query = keychain_query(service, account);
 	query[(__bridge id)kSecReturnData] = @YES;
 	query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
 	CFTypeRef data = nullptr;
 	OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &data);
 	if (status == errSecItemNotFound) {
-		Dictionary result = success();
-		result["found"] = false;
-		return result;
+		return @{ @"ok" : @YES, @"found" : @NO };
 	}
 	if (status != errSecSuccess) {
 		return keychain_failure(status);
 	}
 	NSData *bytes = CFBridgingRelease(data);
 	NSString *value = [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];
-	Dictionary result = success();
-	result["found"] = true;
-	result["value"] = to_godot(value);
-	return result;
+	return @{ @"ok" : @YES, @"found" : @YES, @"value" : value ?: @"" };
 }
 
 // On keychain_queue only.
-Dictionary keychain_write(NSString *service, NSString *account, NSData *bytes) {
+NSDictionary *keychain_write(NSString *service, NSString *account, NSData *bytes) {
 	NSMutableDictionary *query = keychain_query(service, account);
 	OSStatus status = SecItemUpdate((__bridge CFDictionaryRef)query,
 			(__bridge CFDictionaryRef) @{ (__bridge id)kSecValueData : bytes });
@@ -1106,36 +1644,39 @@ Dictionary keychain_write(NSString *service, NSString *account, NSData *bytes) {
 		query[(__bridge id)kSecValueData] = bytes;
 		status = SecItemAdd((__bridge CFDictionaryRef)query, nullptr);
 	}
-	return status == errSecSuccess ? success() : keychain_failure(status);
+	return status == errSecSuccess ? @{ @"ok" : @YES } : keychain_failure(status);
 }
 
 // On keychain_queue only.
-Dictionary keychain_remove(NSString *service, NSString *account) {
+NSDictionary *keychain_remove(NSString *service, NSString *account) {
 	OSStatus status = SecItemDelete((__bridge CFDictionaryRef)keychain_query(service, account));
 	if (status == errSecItemNotFound || status == errSecSuccess) {
-		Dictionary result = success();
-		result["deleted"] = status == errSecSuccess;
-		return result;
+		return @{ @"ok" : @YES, @"deleted" : @(status == errSecSuccess) };
 	}
 	return keychain_failure(status);
 }
 
 // Main thread: returns the request id at once (0 when Keychain access is not
 // available in this process); `work` runs on keychain_queue.
-int64_t keychain_submit(const char *operation, Dictionary (^work)(void)) {
+int64_t keychain_submit(const char *operation, NSDictionary *(^work)(void)) {
 	if (!g_active) {
 		return 0;
 	}
 	const int64_t request = g_keychain_next_request.fetch_add(1);
+	// A SecItem call may show securityd's "allow access" prompt.
+	void (^end_prompt)(void) = begin_prompt_operation();
 	dispatch_async(keychain_queue(), ^{
 		@autoreleasepool {
 			const int64_t delay = keychain_test_delay_ms();
 			if (delay > 0) {
 				usleep((useconds_t)(delay * 1000));
 			}
-			Dictionary result = work();
-			result["operation"] = String(operation);
-			emit_deferred2_from_any_thread("keychain_result", request, result);
+			NSMutableDictionary *values = [work() mutableCopy];
+			end_prompt();
+			values[@"operation"] = @(operation);
+			emit_result_from_any_thread("keychain_result", request, ^Dictionary {
+				return dictionary_of(values);
+			});
 		}
 	});
 	return request;
@@ -1146,7 +1687,7 @@ int64_t keychain_submit(const char *operation, Dictionary (^work)(void)) {
 int64_t keychain_get_async(const String &service, const String &account) {
 	NSString *service_ns = to_ns(service);
 	NSString *account_ns = to_ns(account);
-	return keychain_submit("read", ^Dictionary {
+	return keychain_submit("read", ^NSDictionary * {
 		return keychain_read(service_ns, account_ns);
 	});
 }
@@ -1155,7 +1696,7 @@ int64_t keychain_set_async(const String &service, const String &account, const S
 	NSString *service_ns = to_ns(service);
 	NSString *account_ns = to_ns(account);
 	NSData *bytes = [to_ns(value) dataUsingEncoding:NSUTF8StringEncoding];
-	return keychain_submit("write", ^Dictionary {
+	return keychain_submit("write", ^NSDictionary * {
 		return keychain_write(service_ns, account_ns, bytes);
 	});
 }
@@ -1163,7 +1704,7 @@ int64_t keychain_set_async(const String &service, const String &account, const S
 int64_t keychain_delete_async(const String &service, const String &account) {
 	NSString *service_ns = to_ns(service);
 	NSString *account_ns = to_ns(account);
-	return keychain_submit("delete", ^Dictionary {
+	return keychain_submit("delete", ^NSDictionary * {
 		return keychain_remove(service_ns, account_ns);
 	});
 }
@@ -1204,8 +1745,10 @@ Dictionary microphone_request() {
 		emit_deferred("microphone_permission_result", current);
 		return result;
 	}
+	void (^end_prompt)(void) = begin_prompt_operation();
 	[AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio
 							 completionHandler:^(BOOL granted) {
+								 end_prompt();
 								 // The handler runs on an arbitrary queue: emit from the main thread.
 								 dispatch_async(dispatch_get_main_queue(), ^{
 									 emit_deferred("microphone_permission_result", granted ? String("granted") : String("denied"));
@@ -1214,6 +1757,409 @@ Dictionary microphone_request() {
 	Dictionary result = success();
 	result["status"] = current;
 	result["pending"] = true;
+	return result;
+}
+
+} // namespace vgd
+
+// ---- Screen capture (ScreenCaptureKit, macOS 14+) ----
+
+namespace {
+
+dispatch_queue_t capture_queue() {
+	static dispatch_queue_t queue = nullptr;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		queue = dispatch_queue_create("org.vuegodot.desktop.capture", DISPATCH_QUEUE_SERIAL);
+	});
+	return queue;
+}
+
+std::atomic<int64_t> g_capture_next_request{ 1 };
+std::atomic<bool> g_capture_requested{ false };
+// A release or a display change makes the cached content stale.
+std::atomic<uint64_t> g_capture_generation{ 0 };
+// SCShareableContent, used and replaced on capture_queue only.
+id g_capture_content = nil;
+uint64_t g_capture_content_generation = 0;
+id g_capture_screen_observer = nil;
+
+struct CaptureParams {
+	CGDirectDisplayID display = 0;
+	int max_width = 640;
+	int max_height = 360;
+	int format = 0; // 0 jpeg, 1 png, 2 none: no Godot value leaves the main thread
+	double quality = 0.7;
+	int columns = 16;
+	int rows = 9;
+	std::vector<uint8_t> previous;
+	double skip_below = -1;
+	bool include_own_windows = false;
+	// The app had a window on screen when the picture was asked for.
+	bool own_window_visible = false;
+};
+
+double capture_ms_since(uint64_t start_ns) {
+	return (double)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start_ns) / 1e6;
+}
+
+CGDirectDisplayID display_of(NSScreen *screen) {
+	NSNumber *number = screen.deviceDescription[@"NSScreenNumber"];
+	return number != nil ? (CGDirectDisplayID)number.unsignedIntValue : 0;
+}
+
+// Main thread: the display of a window, else of a Godot screen index (Godot
+// lists NSScreen.screens in order), else the main display.
+CGDirectDisplayID resolve_display(const Dictionary &options) {
+	const int64_t handle = int64_t(options.get("window", 0));
+	if (handle != 0 && NSApp != nil) {
+		NSWindow *window = window_from_handle(handle);
+		if (window != nil && window.screen != nil) {
+			return display_of(window.screen);
+		}
+	}
+	const int64_t index = int64_t(options.get("screen", -1));
+	NSArray<NSScreen *> *screens = [NSScreen screens];
+	if (index >= 0 && index < (int64_t)screens.count) {
+		return display_of(screens[(NSUInteger)index]);
+	}
+	return CGMainDisplayID();
+}
+
+std::vector<uint8_t> bytes_of(const Variant &value) {
+	std::vector<uint8_t> bytes;
+	if (value.get_type() == Variant::PACKED_BYTE_ARRAY) {
+		PackedByteArray packed = value;
+		bytes.assign(packed.ptr(), packed.ptr() + packed.size());
+	} else if (value.get_type() == Variant::ARRAY) {
+		Array array = value;
+		for (int64_t i = 0; i < array.size(); i++) {
+			const int64_t item = int64_t(array[i]);
+			bytes.push_back((uint8_t)(item < 0 ? 0 : (item > 255 ? 255 : item)));
+		}
+	}
+	return bytes;
+}
+
+PackedByteArray packed_of(const void *bytes, size_t length) {
+	PackedByteArray packed;
+	packed.resize((int64_t)length);
+	if (length > 0) {
+		memcpy(packed.ptrw(), bytes, length);
+	}
+	return packed;
+}
+
+const char *capture_format_name(int format) {
+	return format == 1 ? "png" : (format == 2 ? "none" : "jpeg");
+}
+
+// From the capture queue (or a ScreenCaptureKit callback).
+void emit_capture_failure(int64_t request, const char *error, int64_t code) {
+	emit_result_from_any_thread("screen_capture_result", request, ^Dictionary {
+		Dictionary result = failure(error);
+		result["code"] = code;
+		return result;
+	});
+}
+
+// On capture_queue: brightness grid, change, encoding; then the result.
+void finish_capture(int64_t request, const CaptureParams &params, CGImageRef image, uint64_t started_ns, double capture_ms) {
+	const uint64_t process_start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+	const std::vector<uint8_t> grid = vgd_macos::luma_grid(image, params.columns, params.rows);
+	const double change = vgd_macos::luma_change(grid, params.previous);
+	const bool skipped = params.skip_below >= 0 && change >= 0 && change < params.skip_below;
+	NSData *encoded = nil;
+	if (!skipped && params.format != 2) {
+		encoded = vgd_macos::encode_image(image, params.format != 1, params.quality);
+	}
+	const int64_t width = (int64_t)CGImageGetWidth(image);
+	const int64_t height = (int64_t)CGImageGetHeight(image);
+	const double process_ms = capture_ms_since(process_start);
+	const double total_ms = capture_ms_since(started_ns);
+	const int format = skipped ? 2 : params.format;
+	const int columns = params.columns;
+	const int rows = params.rows;
+	const int64_t display = (int64_t)params.display;
+	emit_result_from_any_thread("screen_capture_result", request, ^Dictionary {
+		Dictionary result = success();
+		result["width"] = width;
+		result["height"] = height;
+		result["format"] = capture_format_name(format);
+		result["data"] = encoded != nil ? packed_of(encoded.bytes, encoded.length) : PackedByteArray();
+		result["luma"] = packed_of(grid.data(), grid.size());
+		result["columns"] = columns;
+		result["rows"] = rows;
+		result["change"] = change;
+		result["skipped"] = skipped;
+		result["display"] = display;
+		result["capture_ms"] = capture_ms;
+		result["process_ms"] = process_ms;
+		result["total_ms"] = total_ms;
+		return result;
+	});
+}
+
+void capture_with_content(int64_t request, CaptureParams params, id content_object, bool fresh, uint64_t started_ns) API_AVAILABLE(macos(14.0));
+
+// On capture_queue: fetch the shareable content (cached until a release or
+// a display change), then capture.
+void capture_on_queue(int64_t request, CaptureParams params, uint64_t started_ns) API_AVAILABLE(macos(14.0)) {
+	const uint64_t generation = g_capture_generation.load();
+	if (g_capture_content != nil && g_capture_content_generation == generation) {
+		capture_with_content(request, params, g_capture_content, false, started_ns);
+		return;
+	}
+	// All windows, not only those on screen: the app is listed whenever it has
+	// a window, also one on another Space or about to be shown.
+	[SCShareableContent getShareableContentExcludingDesktopWindows:NO
+											   onScreenWindowsOnly:NO
+												 completionHandler:^(SCShareableContent *content, NSError *error) {
+													 dispatch_async(capture_queue(), ^{
+														 if (content == nil) {
+															 const bool declined = error != nil && [error.domain isEqualToString:SCStreamErrorDomain] &&
+																	 error.code == SCStreamErrorUserDeclined;
+															 emit_capture_failure(request, declined ? "not-granted" : "capture-failed", error != nil ? (int64_t)error.code : 0);
+															 return;
+														 }
+														 if (g_capture_generation.load() == generation) {
+															 g_capture_content = content;
+															 g_capture_content_generation = generation;
+														 }
+														 capture_with_content(request, params, content, true, started_ns);
+													 });
+												 }];
+}
+
+void capture_with_content(int64_t request, CaptureParams params, id content_object, bool fresh, uint64_t started_ns) {
+	SCShareableContent *content = content_object;
+	SCDisplay *display = nil;
+	for (SCDisplay *candidate in content.displays) {
+		if (candidate.displayID == params.display) {
+			display = candidate;
+		}
+	}
+	if (display == nil) {
+		if (!fresh) {
+			g_capture_content = nil; // a display came or went: fetch again once
+			capture_on_queue(request, params, started_ns);
+		} else {
+			emit_capture_failure(request, "no-display", 0);
+		}
+		return;
+	}
+	NSMutableArray<SCRunningApplication *> *excluded = [NSMutableArray array];
+	if (!params.include_own_windows) {
+		const pid_t self = getpid();
+		for (SCRunningApplication *application in content.applications) {
+			if (application.processID == self) {
+				[excluded addObject:application];
+			}
+		}
+	}
+	// Content fetched while the app had no window does not list it: fetch
+	// again before a picture that could show the app's own windows, and never
+	// take one when the app has a window that cannot be left out.
+	if (!params.include_own_windows && excluded.count == 0) {
+		if (!fresh) {
+			g_capture_content = nil;
+			capture_on_queue(request, params, started_ns);
+			return;
+		}
+		if (params.own_window_visible) {
+			emit_capture_failure(request, "capture-failed", 0);
+			return;
+		}
+	}
+	// By application: also the windows the app makes after this content was
+	// fetched (Godot makes a new native window at every show).
+	SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display excludingApplications:excluded exceptingWindows:@[]];
+	SCStreamConfiguration *configuration = [[SCStreamConfiguration alloc] init];
+	const vgd_macos::CaptureSize size = vgd_macos::capture_fit(display.width, display.height, params.max_width, params.max_height);
+	configuration.width = (size_t)size.width; // the window server scales; no full-size picture
+	configuration.height = (size_t)size.height;
+	configuration.showsCursor = NO;
+	configuration.capturesAudio = NO;
+	configuration.pixelFormat = kCVPixelFormatType_32BGRA;
+	configuration.colorSpaceName = kCGColorSpaceSRGB;
+	const uint64_t capture_start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+	[SCScreenshotManager captureImageWithFilter:filter
+								  configuration:configuration
+							  completionHandler:^(CGImageRef image, NSError *error) {
+								  const double capture_ms = capture_ms_since(capture_start);
+								  if (image != nullptr) {
+									  CGImageRetain(image);
+								  }
+								  dispatch_async(capture_queue(), ^{
+									  if (image == nullptr) {
+										  const bool declined = error != nil && [error.domain isEqualToString:SCStreamErrorDomain] &&
+												  error.code == SCStreamErrorUserDeclined;
+										  emit_capture_failure(request, declined ? "not-granted" : "capture-failed", error != nil ? (int64_t)error.code : 0);
+										  return;
+									  }
+									  finish_capture(request, params, image, started_ns, capture_ms);
+									  CGImageRelease(image);
+								  });
+							  }];
+}
+
+void capture_shutdown() {
+	if (g_capture_screen_observer != nil) {
+		[[NSNotificationCenter defaultCenter] removeObserver:g_capture_screen_observer];
+		g_capture_screen_observer = nil;
+	}
+	g_capture_generation++;
+	dispatch_async(capture_queue(), ^{
+		g_capture_content = nil;
+	});
+}
+
+void watch_screen_changes() {
+	if (g_capture_screen_observer != nil || NSApp == nil) {
+		return;
+	}
+	g_capture_screen_observer = [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidChangeScreenParametersNotification
+																				 object:nil
+																				  queue:[NSOperationQueue mainQueue]
+																			 usingBlock:^(NSNotification *note) {
+																				 g_capture_generation++;
+																			 }];
+}
+
+} // namespace
+
+namespace vgd {
+
+Dictionary screen_capture_status() {
+	Dictionary result = success();
+	bool supported = false;
+	if (@available(macOS 14.0, *)) {
+		supported = g_active;
+	}
+	result["supported"] = supported;
+	// CGPreflightScreenCaptureAccess shows no prompt.
+	result["granted"] = supported && CGPreflightScreenCaptureAccess();
+	result["requested"] = g_capture_requested.load();
+	return result;
+}
+
+Dictionary screen_capture_request() {
+	Dictionary status = screen_capture_status();
+	if (!bool(status["supported"]) || bool(status["granted"])) {
+		return status;
+	}
+	g_capture_requested = true;
+	// macOS shows the prompt only the first time; the call returns at once
+	// and the prompt stays. The front-return guard covers it for 20 s; it
+	// acts only if a system prompt process takes the front, and it ends early
+	// when the user goes to System Settings (prompt_return.h).
+	void (^end_prompt)(void) = begin_prompt_operation();
+	const bool granted = CGRequestScreenCaptureAccess();
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+		end_prompt();
+	});
+	status["granted"] = granted;
+	status["requested"] = true;
+	return status;
+}
+
+int64_t screen_capture_async(const Dictionary &options) {
+	if (!g_active) {
+		return 0;
+	}
+	if (@available(macOS 14.0, *)) {
+		watch_screen_changes();
+		const int64_t request = g_capture_next_request.fetch_add(1);
+		const uint64_t started_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+		CaptureParams params;
+		params.display = resolve_display(options);
+		params.max_width = (int)int64_t(options.get("max_width", 640));
+		params.max_height = (int)int64_t(options.get("max_height", 360));
+		const String format = String(options.get("format", "jpeg"));
+		params.format = format == "png" ? 1 : (format == "none" ? 2 : 0);
+		params.quality = double(options.get("quality", 0.7));
+		params.columns = (int)std::max<int64_t>(1, std::min<int64_t>(64, int64_t(options.get("columns", 16))));
+		params.rows = (int)std::max<int64_t>(1, std::min<int64_t>(64, int64_t(options.get("rows", 9))));
+		params.previous = bytes_of(options.get("previous", Variant()));
+		params.skip_below = double(options.get("skip_below", -1.0));
+		// A grid from another display cannot tell whether this one changed.
+		const int64_t previous_display = int64_t(options.get("previous_display", 0));
+		if (previous_display != 0 && previous_display != (int64_t)params.display) {
+			params.previous.clear();
+		}
+		params.include_own_windows = bool(options.get("include_own_windows", false));
+		for (NSWindow *window in (NSApp != nil ? [NSApp windows] : @[])) {
+			params.own_window_visible = params.own_window_visible || window.isVisible;
+		}
+		// Locked, screensaver, displays asleep, another user's session: the
+		// picture would show no desktop (and must not be taken).
+		if (!screen_shows_desktop(current_screen_state())) {
+			dispatch_async(capture_queue(), ^{
+				emit_capture_failure(request, "screen-unavailable", 0);
+			});
+			return request;
+		}
+		// Without the permission ScreenCaptureKit would show the system
+		// prompt itself: that is requestScreenCapturePermission()'s job.
+		if (!CGPreflightScreenCaptureAccess()) {
+			dispatch_async(capture_queue(), ^{
+				emit_capture_failure(request, "not-granted", 0);
+			});
+			return request;
+		}
+		dispatch_async(capture_queue(), ^{
+			capture_on_queue(request, params, started_ns);
+		});
+		return request;
+	}
+	return 0;
+}
+
+void screen_capture_release() {
+	g_capture_generation++;
+	dispatch_async(capture_queue(), ^{
+		g_capture_content = nil;
+	});
+}
+
+} // namespace vgd
+
+namespace vgd {
+
+Dictionary get_screen_state() {
+	if (!g_active) {
+		Dictionary result = failure("unsupported");
+		return result;
+	}
+	if (g_observers != nil && !g_screen_state.known) {
+		g_screen_state = read_screen_state();
+	}
+	return screen_state_dictionary(current_screen_state());
+}
+
+} // namespace vgd
+
+namespace vgd {
+
+Dictionary get_prompt_return_state() {
+	if (!app_ready()) {
+		return failure("unsupported");
+	}
+	Dictionary result = success();
+	result["pending"] = vgd_macos::prompt_return_pending();
+	result["switched"] = vgd_macos::prompt_return_switch_active();
+	result["switches"] = vgd_macos::prompt_return_switch_count();
+	switch (NSApp.activationPolicy) {
+		case NSApplicationActivationPolicyRegular:
+			result["policy_now"] = "regular";
+			break;
+		case NSApplicationActivationPolicyAccessory:
+			result["policy_now"] = "accessory";
+			break;
+		default:
+			result["policy_now"] = "prohibited";
+	}
+	result["active"] = (bool)NSApp.isActive;
 	return result;
 }
 

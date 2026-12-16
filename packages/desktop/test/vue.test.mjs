@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { godot, installManualScheduler, installNative, resetAll, state } from './helpers.mjs'
+import { ALL_NATIVE_FEATURES, godot, installManualScheduler, installNative, resetAll, state } from './helpers.mjs'
 
 const vue = await import('@vue/runtime-core')
 const desktopVue = await import('../dist/vue/index.js')
@@ -93,6 +93,79 @@ test('DesktopWindow creates a hidden Window, configures it, then shows it; v-mod
   assert.equal(visible.value, true, 'a show from elsewhere updates v-model')
   app.unmount()
   assert.equal(node.window_input.count, 0, 'drag listener removed')
+})
+
+test('DesktopWindow @wheel: events inside the hit area only, and no listener without @wheel', async () => {
+  const tree = resetAll()
+  const clock = installManualScheduler()
+  installNative()
+  state().project['display/window/subwindows/embed_subwindows'] = false
+  desktop.resetMainDesktopWindow()
+  const wheels = []
+  const make = (withWheel) =>
+    createTestApp({
+      render: () =>
+        vue.h(
+          desktopVue.DesktopWindow,
+          {
+            size: { width: 300, height: 200 },
+            position: 'top-left',
+            ...(withWheel ? { onWheel: (event) => wheels.push(event) } : {}),
+          },
+          () => [vue.withDirectives(vue.h('Control'), [[desktopVue.vHitArea, 4]])],
+        ),
+    })
+  const app = make(true)
+  app.mount(tree.root)
+  await flush(clock)
+  const node = tree.root.children[0]
+  node.window_input.emit(new godot.InputEventPanGesture(0, -32, 10, 10))
+  node.window_input.emit(new godot.InputEventPanGesture(0, -32, 500, 300))
+  clock.tick(300)
+  assert.deepEqual(
+    wheels.map((event) => `${event.source}:${event.phase}:${event.steps}`),
+    ['trackpad:start:1', 'trackpad:end:0'],
+  )
+  app.unmount()
+  const plain = make(false)
+  const before = tree.root.children.length
+  plain.mount(tree.root)
+  await flush(clock)
+  const second = tree.root.children[before]
+  assert.equal(second.window_input.count, 0, 'no wheel listener without @wheel')
+  plain.unmount()
+})
+
+test('DesktopWindow @wheel with the add-on: its own events, inside the hit area only', async () => {
+  const tree = resetAll()
+  const clock = installManualScheduler()
+  const native = installNative({}, [...ALL_NATIVE_FEATURES, 'wheel-phases'])
+  state().project['display/window/subwindows/embed_subwindows'] = false
+  desktop.resetMainDesktopWindow()
+  const wheels = []
+  const app = createTestApp({
+    render: () =>
+      vue.h(
+        desktopVue.DesktopWindow,
+        { size: { width: 300, height: 200 }, position: 'top-left', onWheel: (event) => wheels.push(event) },
+        () => [vue.withDirectives(vue.h('Control'), [[desktopVue.vHitArea, 4]])],
+      ),
+  })
+  app.mount(tree.root)
+  await flush(clock)
+  const node = tree.root.children[0]
+  const handle = native.called('set_window_wheel_events').at(-1)[1]
+  assert.deepEqual(native.called('set_window_wheel_events').at(-1), ['set_window_wheel_events', handle, true])
+  node.window_input.emit(new godot.InputEventPanGesture(0, -32, 10, 10)) // Godot's copy: ignored
+  // Points from the add-on: (5, 5) is inside the area at scale 2, (250, 150) is not.
+  native.emit('window_wheel', handle, { kind: 'scroll', precise: true, dx: 0, dy: 32, phase: 'began', momentum: 'none', x: 5, y: 5 })
+  native.emit('window_wheel', handle, { kind: 'scroll', precise: true, dx: 0, dy: 32, phase: 'changed', momentum: 'none', x: 250, y: 150 })
+  assert.deepEqual(
+    wheels.map((event) => `${event.source}:${event.phase}:${event.steps}`),
+    ['trackpad:start:1', 'trackpad:end:0'],
+  )
+  app.unmount()
+  assert.deepEqual(native.called('set_window_wheel_events').at(-1), ['set_window_wheel_events', handle, false])
 })
 
 test('TrayIcon builds its menu from child components in template order', async () => {

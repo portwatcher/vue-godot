@@ -48,6 +48,7 @@ Project settings (`integrate --desktop` writes the first two):
 | `vue_godot_desktop/macos/activation_policy` | `"regular"` | `"accessory"`: no Dock icon from the start |
 | `vue_godot_desktop/macos/nonactivating_windows` | `true` | `false`: no non-public AppKit call; required for Mac App Store builds (see below) |
 | `vue_godot_desktop/macos/full_screen_accessory_switch` | `true` | `false`: a regular app does not switch to the accessory policy for a moment to place an all-Spaces window on another app's full-screen Space (see below) |
+| `vue_godot_desktop/macos/prompt_foreground_return` | `true` | `false`: an accessory app does not take the regular policy while a system prompt of the add-on is open (see "System prompts and accessory apps") |
 
 `vue-godot doctor` checks these, the Vite tags, the add-on, the Windows
 renderer for transparency and the macOS export keys.
@@ -104,8 +105,10 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | --- | --- | --- |
 | `installDesktop(options?)` | function | Registers every desktop feature with `@vue-godot/device` (`isSupported('tray')`…), the Keychain as the `secure-storage` adapter (`secureStorageService`, `secureStorageTimeoutMs`) and the microphone permission adapter; ends a background launch. Idempotent. |
 | `getDesktopFeatureStatus(feature)` / `getDesktopFeatureStatuses()` | function | `DeviceCapabilityStatus` per feature: `supported`, `unsupported-platform`, `missing-plugin`, `export-misconfiguration`. |
-| `openDesktopWindow(options)` / `getMainDesktopWindow(options)` / `attachDesktopWindow(node, options)` | function | `DesktopWindow` controller: `show({ activate })`, `hide()`, `getFrame()`/`setFrame()` in points, `setFlags()`, `startDrag()`, `keyboard`, `onVisibilityChange()`, `handle`, `dispose()`. |
-| `<DesktopWindow>` | component | Props: `main`, `v-model:visible`, `title`, `size`, `position`, `margin`, `transparent`, `borderless`, `always-on-top`, `resizable`, `focus`, `all-spaces`, `content-scale`, `remember`, `pause-when-hidden`, `drag`, `drag-threshold`, `hit-shapes`, `hit-region-hz`, `when-empty`. Events: `close-request`, `click`, `keyboard-change`, `ready`. |
+| `openDesktopWindow(options)` / `getMainDesktopWindow(options)` / `attachDesktopWindow(node, options)` | function | `DesktopWindow` controller: `show({ activate })`, `hide()`, `getFrame()`/`setFrame()` in points, `resize(size, { anchor, keepOnScreen })` (see "Wheel and resize around an anchor"), `setFlags()`, `startDrag()`, `keyboard`, `onVisibilityChange()`, `onNativeWindow()` (each new OS window, with its handle), `handle`, `dispose()`. |
+| `<DesktopWindow>` | component | Props: `main`, `v-model:visible`, `title`, `size`, `position`, `margin`, `transparent`, `borderless`, `always-on-top`, `resizable`, `focus`, `all-spaces`, `content-scale`, `remember`, `pause-when-hidden`, `drag`, `drag-threshold`, `hit-shapes`, `hit-region-hz`, `when-empty`. Events: `close-request`, `click`, `wheel` (`DesktopWheelEvent`, inside the hit region), `keyboard-change`, `ready`. |
+| `onWindowWheel(window, handler, { contains, endAfterMs, ignoreMomentum })` | function | Mouse wheel, two-finger scrolling and pinch as one `DesktopWheelEvent` (`steps`, `source`, `phase`, `momentum`, `position`, `delta`, `inverted`, `modifiers`); with the add-on (feature `wheel-phases`) with the system's phases. |
+| `anchorFraction(anchor)` / `anchoredFrame(frame, size, anchor)` | function | The geometry of `resize()`: an anchor (`bottom`, `top-left`… or `{ x, y }` fractions) and the frame that keeps it in place. |
 | `enableWindowDrag(window, options)` | function | Press and drag on non-interactive areas; a still press is a click. The drag starts past `thresholdPt` (3 pt); the distance moved until then is applied too, so the pressed point stays under the mouse, also when one motion event carries the whole move. |
 | `createHitRegion(window, options)` / `useHitRegion()` / `v-hit-area` | function, composable, directive | Click passthrough outside the union of hit shapes. |
 | `createTrayIcon(options)` / `useTrayIcon()` / `<TrayIcon>` + `<TrayMenuItem>`, `<TrayMenuCheckbox>`, `<TrayMenuSeparator>`, `<TraySubmenu>` | function, composable, components | Status-bar icon with a native menu (items, check items, submenus, separators, accelerators); rebuilt only when the menu changed, never while it is open. |
@@ -116,7 +119,13 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | `createPkcePair()`, `createPkceChallenge()`, `createOAuthState()` | function | RFC 7636 S256 helpers on `@vue-godot/browser` crypto. |
 | `setAccessoryMode()`, `isAccessoryMode()`, `activateApp()`, `yieldAppFocus()`, `onAppActivationChange()` | function | App-level focus and Dock icon (macOS add-on). |
 | `getLaunchAtLoginStatus()`, `setLaunchAtLogin()`, `onLaunchAtLoginStatusChange()` | function | macOS `SMAppService` (exported, signed app; the status is cached, see below); Linux XDG autostart; Windows unsupported. |
-| `registerGlobalHotkey(accelerator, { onPress, onRelease })` / `useGlobalHotkey()` | function, composable | System-wide hotkey with press and release (push-to-talk), no extra macOS permission; needs Cmd or Ctrl. |
+| `registerGlobalHotkey(accelerator, { onPress, onRelease })` / `useGlobalHotkey(accelerator, handlers, enabled?, { onError })` | function, composable | System-wide hotkey with press and release (push-to-talk), no extra macOS permission; needs Cmd or Ctrl. A combination macOS would not deliver throws `GlobalHotkeyError` with a `reason` (see "Global hotkeys"). |
+| `getScreenCapturePermission()` / `requestScreenCapturePermission()` | function | Screen Recording permission: read without a prompt; the system prompt only on request (see "Screen capture"). |
+| `captureScreen(options)` / `watchScreen(options)` / `releaseScreenCapture()` | function | A small picture (default JPEG in 640 x 360) of the display a window is on, without the app's own windows, with a brightness grid to skip unchanged screens; `watchScreen` takes one every `periodMs` until `stop()`. macOS 14+ with the add-on (feature `screen-capture`). |
+| `ScreenCaptureError` / `isScreenCaptureError()` | class, guard | `reason`: `not-granted`, `screen-unavailable`, `unsupported`, `no-display`, `capture-failed`, `timeout`. |
+| `getScreenState()` / `onScreenStateChange(handler)` | function | `locked`, `screensaver`, `displaysAsleep`, `sessionActive`, `systemSleeping`, `visible`; kept by system notifications, never polled (macOS add-on, feature `screen-state`). |
+| `checkGlobalHotkey(accelerator)` | function | `{ available: true }` or `{ available: false, reason, message }` without registering: the Cmd-or-Ctrl rule and the enabled macOS keyboard shortcuts. |
+| `GlobalHotkeyError` / `isGlobalHotkeyError()` | class, guard | A refused hotkey: a `DeviceCapabilityError` (`unsupported-platform`, `global-hotkey`) with `reason` (`needs-cmd-or-ctrl`, `unknown-key`, `system-shortcut`, `in-use`, `failed`), `accelerator` and `status` (OSStatus). |
 | `getMicrophonePermission()`, `requestMicrophonePermission()` | function | `AVCaptureDevice` status and request; also through `navigator.permissions` / `queryPermission({ name: 'microphone' })`. |
 | `createKeychainSecureStorageAdapter(service, { timeoutMs })` | function | The asynchronous `SecureStorageAdapter` that `installDesktop()` registers: the Keychain call runs off the main thread, so a Keychain prompt never blocks the app (see [Secure storage](#secure-storage-keychain)). |
 | `SecureStorageError`, `isSecureStorageError()`, `keychainFailureReason(status)`, `DEFAULT_KEYCHAIN_TIMEOUT_MS` | class, function, constant | A failed Keychain request: `reason` (`denied`, `cancelled`, `interaction-not-allowed`, `timeout`, `failed`), `operation` (`read`, `write`, `delete`) and the macOS `status`. |
@@ -316,6 +325,62 @@ GodotJS 0.0.1 (QuickJS) on an M3 Pro, measured by the demo:
 `region.stats` reports `lastCostUs`, `maxCostUs`, `totalCostUs` and the cost
 by stage (`stagesUs`).
 
+## Wheel and resize around an anchor
+
+A desktop pet that grows and shrinks with the mouse wheel while the pointer is
+on it:
+
+```vue
+<DesktopWindow :hit-shapes="shapes" @wheel="onWheel" ...></DesktopWindow>
+```
+
+```ts
+function onWheel(event: DesktopWheelEvent) {
+  if (event.momentum || event.phase === 'end') return
+  const height = clamp(petHeight * 1.05 ** event.steps, minHeight, maxHeight)
+  petWindow.resize({ width: height / 2, height }, { anchor: 'bottom' }) // the feet stay
+}
+```
+
+What arrives, macOS, Godot 4.8 (`godot_content_view.mm`), for a window that is
+not key and an app that is not active:
+
+| Device | Godot event | With the add-on (`wheel-phases`) |
+| --- | --- | --- |
+| Mouse wheel | `InputEventMouseButton` `WHEEL_UP`/`WHEEL_DOWN` (and left/right), `factor` in lines (accelerated: a fast turn gives several lines per event), a release after each | `scroll`, `precise: false`, `dy` in lines, phase `none` |
+| Trackpad, Magic Mouse | `InputEventPanGesture`, `delta` = minus the scrolling delta in points; the momentum after the fingers lift comes the same way, without a flag | `scroll`, `precise: true`, `dy` in points, `phase` began/changed/ended, then `momentum` began/changed/ended; `inverted` = natural scrolling |
+| Pinch | `InputEventMagnifyGesture`, `factor` = 1 + magnification | `magnify`, `magnification`, `phase` |
+
+macOS sends a scroll event to the window under the pointer whether or not the
+app is active. Outside the hit region the window ignores the mouse (Godot
+applies the passthrough polygon once per main-loop iteration), so the event
+goes to the window below, as clicks do; inside it, the window gets it.
+
+`DesktopWheelEvent` gives one meaning to all three:
+
+- `steps`: positive for scrolling up and for a pinch that opens. One line of a
+  wheel (one notch when turned slowly), 32 points of two-finger scrolling
+  (`TRACKPAD_POINTS_PER_STEP`, the same 32 Godot uses), or a pinch by 10 %
+  (`PINCH_FACTOR_PER_STEP`) is one step. With natural scrolling on
+  (`inverted: true`) macOS has already reversed the direction.
+- `phase`: `start`, `change`, `end`. With the add-on a trackpad or pinch
+  gesture ends with the system's own end (the fingers lift), and the momentum
+  that follows is a gesture of its own with `momentum: true`
+  (`ignoreMomentum` drops it). A wheel, and everything without the add-on,
+  ends after `endAfterMs` (150) without events; then `end` has `steps` 0.
+- Only events inside `contains` (the `<DesktopWindow>` hit region) are
+  delivered; one outside ends an open gesture.
+
+`DesktopWindow.resize(size, { anchor, keepOnScreen })` keeps the anchor point
+in place (`'bottom'`: the bottom centre, a pet's feet; or `{ x, y }` as
+fractions of the window from its top-left) and moves the result into the
+screen's usable area unless `keepOnScreen: false`. With the add-on (feature
+`anchored-resize`, macOS) size and position change in one `NSWindow` frame
+change and Godot's window delegate updates the Window node at once; elsewhere
+the size changes first, then the position. Not checked on a screen yet:
+whether the transparent content shows one stretched frame between the frame
+change and Godot's next render.
+
 ## Tray menus
 
 ```ts
@@ -447,6 +512,7 @@ follows Apple's documented codes; the prompt itself was not clicked in a test.
   `export-misconfiguration` instead of letting macOS end the process.
 - Hotkeys use Carbon `RegisterEventHotKey`: no Accessibility or Input
   Monitoring permission. macOS 15+ refuses hotkeys with only Option/Shift.
+  See "Global hotkeys" for combinations that macOS itself uses.
   To test one with synthetic events, send each modifier key down on its own
   (a `flagsChanged` event), then the key, then the modifiers up. A key event
   that only carries modifier flags leaves those modifiers set for the login
@@ -457,6 +523,151 @@ follows Apple's documented codes; the prompt itself was not clicked in a test.
   turned out to be the launch-at-login status polling, see above.)
 - No focus at launch: `vue_godot_desktop/macos/launch_in_background=true`,
   see [Launch without taking the focus](#launch-without-taking-the-focus-macos).
+
+## Screen capture (macOS 14+)
+
+For an app that looks at the screen now and then (a vision model, seconds
+apart), not for recording video:
+
+```ts
+import { getScreenCapturePermission, requestScreenCapturePermission, watchScreen } from '@vue-godot/desktop'
+
+if (getScreenCapturePermission().state !== 'granted') {
+  // At the moment the feature is turned on, not at start.
+  requestScreenCapturePermission()
+}
+const watch = watchScreen({
+  window: petWindow, // the display the pet is on
+  periodMs: 5000,
+  onPicture: (picture) => sendToModel(picture.data), // JPEG bytes, 640 x 360 box
+  onError: (error) => console.warn(error),
+})
+// later
+watch.stop()
+```
+
+How it works (add-on, feature `screen-capture`):
+
+- One picture per call with ScreenCaptureKit's `SCScreenshotManager`; no
+  stream runs between pictures. The filter is the display minus this app
+  (`excludingApplications`, so windows that Godot makes later are left out
+  too; cached content that does not list the app yet is fetched again): the
+  pet and the app's other windows are not in the picture. The window server scales to the requested size (default: the
+  largest size in 640 x 360 with the display's aspect ratio, 557 x 360 for a
+  1728 x 1117 display); no full-size picture is made. No cursor, no audio.
+- `getScreenCapturePermission()` reads `CGPreflightScreenCaptureAccess()`:
+  no prompt. `captureScreen()` without the permission fails with
+  `not-granted` and does not touch ScreenCaptureKit (which would show the
+  system prompt itself). Only `requestScreenCapturePermission()` shows the
+  prompt (`CGRequestScreenCaptureAccess()`; macOS shows it once per app, after
+  that the user turns it on in System Settings › Privacy & Security ›
+  Screen & System Audio Recording). An accessory app gets the front back after
+  that prompt (see "System prompts and accessory apps").
+  `restartMayBeNeeded` is true when this run asked and the permission is
+  still not seen: macOS may apply a newly granted permission to a running app
+  only after a restart.
+- The completion and all processing run on the add-on's capture queue: a
+  16 x 9 brightness grid (`luma`, exact cell means), the change against
+  `previous` (mean absolute difference, 0–255), and the JPEG (ImageIO,
+  `quality` 0.7) unless the change is below `skipIfUnchangedBelow`. The main
+  thread only receives the result. On synthetic 640 x 360 pictures (M3 Pro,
+  `smoke:native`): grid 2–3 ms, JPEG 0.8 ms, about 53 KB.
+- `watchScreen` takes the next picture `periodMs` after the previous one
+  ended, never two at once; a picture that changed by less than 2 against the
+  last *delivered* picture is neither encoded nor delivered, so a slow change
+  (a progress bar, a scrolling log) is delivered once it adds up. An
+  exception thrown by `onPicture` goes to `onError` and the watch goes on. `stop()` cancels the timer, drops a picture in
+  progress and releases the cached ScreenCaptureKit content
+  (`releaseScreenCapture()`). Pictures never hold the app awake: with the
+  power policy idle (2 fps) a result arrives up to one idle frame late.
+- A display change (`NSApplicationDidChangeScreenParametersNotification`)
+  drops the cached content; a display that is gone fails with `no-display`.
+  The display is resolved at every picture: when the pet moves to another
+  display, the next picture comes from that display, and a brightness grid
+  from the previous display is not compared (`luma.display`).
+- No picture while the screen shows nothing: `captureScreen()` fails with
+  `screen-unavailable` when the screen is locked, the screensaver runs, the
+  displays sleep, another user's session is on the console or the system goes
+  to sleep. `watchScreen` then waits for the `screen-state` event, with no
+  timer, and takes the next picture when the screen is back.
+- Between two pictures nothing records: the add-on runs no `SCStream` and
+  keeps no capture session, only the list of displays and apps
+  (`SCShareableContent`, released by `stop()`). macOS shows its
+  screen-recording indicator in the menu bar while ScreenCaptureKit takes a
+  picture; how long it stays visible after one single picture, and what
+  Control Center lists, is checked on a screen (see below).
+
+Not yet measured on a screen (needs the permission and reads the real
+screen): the time, CPU and GPU cost of one picture at 5 s and 15 s periods,
+memory, the cost when nothing changed, what the menu bar's recording
+indicator shows for single pictures, and whether macOS 26 applies a new
+permission without a restart. Windows and Linux: `unsupported`.
+
+### Screen state
+
+```ts
+import { getScreenState, onScreenStateChange } from '@vue-godot/desktop'
+
+if (getScreenState().visible) takePicture()
+const stop = onScreenStateChange((state) => (state.visible ? resume() : pause()))
+```
+
+The add-on reads the state once (`CGSessionCopyCurrentDictionary` for the
+lock and the console session, `CGDisplayIsAsleep` for the main display, a
+running screensaver engine) and then follows system notifications:
+`com.apple.screenIsLocked` / `screenIsUnlocked` and
+`com.apple.screensaver.didstart` / `didstop` (distributed), and NSWorkspace's
+screens did sleep / wake, session did resign / become active, will sleep /
+did wake. Nothing polls, so the state never keeps an idle app awake. Without
+the add-on `supported` is false and `visible` true.
+
+## Global hotkeys (macOS)
+
+`RegisterEventHotKey` answers `noErr` for a combination that an enabled macOS
+keyboard shortcut uses, and the system then takes the key before any app: the
+hotkey never fires and nothing reports it. Checked on macOS 26: Control+Space,
+Control+Shift+Space, Control+Option+Space and Command+Space all registered
+with `noErr`, also with `kEventHotKeyExclusive`, while Control+Space
+("Select the previous input source", on by default once two input sources
+are enabled) and Control+Option+Space were enabled system shortcuts.
+
+So the add-on (0.0.3+) reads the system shortcuts first (`CopySymbolicHotKeys`:
+the shortcuts of System Settings › Keyboard › Keyboard Shortcuts and their
+defaults, with their enabled state) and refuses a combination that an enabled
+one uses:
+
+```ts
+import { checkGlobalHotkey, isGlobalHotkeyError, registerGlobalHotkey } from '@vue-godot/desktop'
+
+const check = checkGlobalHotkey('Ctrl+Space')
+// { available: false, reason: 'system-shortcut', message: 'Global hotkey "Ctrl+Space" is a macOS keyboard shortcut …' }
+
+try {
+  registerGlobalHotkey('Ctrl+Shift+Space', { onPress, onRelease })
+} catch (error) {
+  if (isGlobalHotkeyError(error)) showHotkeyProblem(error.reason, error.message)
+}
+```
+
+| `reason` | Meaning |
+| --- | --- |
+| `needs-cmd-or-ctrl` | Only Option and/or Shift: macOS 15+ refuses it |
+| `unknown-key` | The add-on has no key code for the key |
+| `system-shortcut` | An enabled macOS keyboard shortcut uses it; turn that shortcut off or pick another combination |
+| `in-use` | Carbon refused it as registered already (`eventHotKeyExistsErr`) |
+| `failed` | Any other OSStatus (`status`) |
+
+The input-source shortcuts (Control+Space and Control+Option+Space, or what
+the user set for them) count only while two or more keyboard input sources
+are enabled: with one, System Settings greys them out (not checked on a Mac
+with one input source whether macOS still takes the key then).
+
+What the add-on cannot see: another app that registered the same combination
+with Carbon (both registrations succeed), and a key that an input method or
+another app takes through an event tap. A shortcut the user turns on later
+takes the key from then on; `checkGlobalHotkey()` tells at the time it is
+called. With add-on 0.0.2 `checkGlobalHotkey()` only applies the
+Cmd-or-Ctrl rule.
 
 ## Launch without taking the focus (macOS)
 
@@ -501,16 +712,63 @@ What stays with the app (the add-on cannot set it):
   to the accessory policy (the Dock icon is gone for that moment). An app
   that shows the Window node itself, or turns the switch off, gets the
   placement steps above (up to about 4 s).
+- System prompts and accessory apps: see the next section.
 - The first start of a newly exported or newly installed app can take several
   seconds longer than later starts: macOS checks the new bundle and compiles
   Godot's Metal shaders (in the proof, 7.3 s for a fresh copy of the demo,
   then 1–2 s).
 
+### System prompts and accessory apps (macOS)
+
+When a system prompt closes (the Keychain "allow access" prompt, the
+microphone or Screen Recording permission prompt), macOS makes the most recent
+**regular** app the front app. An accessory app (no Dock icon) is skipped, even
+when it was the front app before the prompt. If that regular app is in full
+screen on its own Space, macOS switches to that Space: the user who added a pet
+from the app's window lands in the browser's full-screen Space.
+
+The unified log of such a run (macOS 26) showed it in launchservicesd's
+`SETFRONT` lines: the accessory app is `foreground=0`, SecurityAgent took the
+front, and when it closed WindowServer's `BringNextToFront` chose the browser
+(`foreground=1`). Every agent window in that log (SecurityAgent,
+UserNotificationCenter, a menu bar app) handed the front to the most recent
+regular app.
+
+The add-on handles the prompts it causes itself (feature
+`prompt-foreground-return`): while a Keychain request or a microphone or
+screen-capture permission request runs and an accessory app loses the front to
+a system prompt process (SecurityAgent, UserNotificationCenter,
+CoreServicesUIAgent, the accessibility prompt; not Spotlight, Notification
+Center or a menu bar extra), the app takes the regular policy (a Dock icon
+appears) so that macOS hands the front back to it when the prompt closes. The
+accessory policy comes back when the app is active again, 1.5 s after another
+regular app took the front (the user chose "Open System Settings" or clicked
+elsewhere), or 1.5 s after the last such request ended. The screen-capture
+request is covered for 20 s (its prompt stays after the call returns).
+`proof-prompt-return.mjs` shows it on a screen (see Tests).
+`isAccessoryMode()` keeps reporting the accessory policy;
+`setAccessoryMode(false)` meanwhile keeps the regular policy for good. Off with
+`vue_godot_desktop/macos/prompt_foreground_return=false`.
+
+What stays with the app:
+
+- A prompt the app causes outside the add-on (Godot opening the microphone
+  when `audio/driver/enable_input` is on, another library's Keychain call) is
+  not covered. Request the microphone with `requestMicrophonePermission()` at
+  the moment it is needed, before audio input starts.
+- An app whose ordinary window is open should use the regular policy
+  (`setAccessoryMode(false)`): macOS then hands it the front after any prompt,
+  and the window is in the Dock and in Command-Tab like any app's.
+- A Keychain item written by one ad hoc signed build makes macOS ask once per
+  item in every newer ad hoc build (`securityd`: "code requirement check
+  failed"). A Developer ID signed app with a stable designated requirement is
+  not asked again after an update.
+
 ## Requirements
 
 - Godot 4.4+ (tested with official 4.8-stable), godot-js-runtime 0.1.0+ (it
   exports GDExtension singletons from `godot`), `@vue/runtime-core` 3.3+.
-- macOS 12+ for the add-on (launch at login: 13+). The add-on is built from
+- macOS 12+ for the add-on (launch at login: 13+; screen capture: 14+). The add-on is built from
   `native/` with the same godot-cpp commit as godot-js-runtime.
 
 ## Tests
@@ -524,7 +782,27 @@ npm run proof:macos --workspace=desktop-companion-demo   # real windows (moves t
 npm run proof:macos --workspace=desktop-companion-demo -- --fullscreen-space   # read-only, another app in full screen
 npm run proof:macos --workspace=desktop-companion-demo -- --fullscreen-space --app <Exported.app> --launch-services
 npm run export:macos --workspace=desktop-companion-demo  # exported, thinned, signed app
+VGD_CAPTURE_MEASURE=1 node packages/desktop/scripts/measure-screen-capture.mjs  # reads the real screen: time, CPU, memory per picture
+node packages/desktop/scripts/proof-prompt-return.mjs --slot [--control]  # windows, no input: front after a prompt
 ```
+
+`proof-prompt-return.mjs` launches a Godot app with the add-on as an
+accessory app through Launch Services, holds one Keychain read for 4 s (the
+add-on's test delay; the item does not exist, so no real prompt) and opens an
+LSUIElement stand-in for SecurityAgent that takes the front and quits after
+1.5 s. An observer records app activations and Space changes. It passes when
+the Godot app is the front app again and the Space did not change; with
+`--control` (`prompt_foreground_return=false`) macOS should give the front to
+the most recent regular app instead. No input is sent; it puts the front app
+back at the end. The add-on's `get_prompt_return_state()` reports the
+guard's state and the activation policy macOS has.
+
+`measure-screen-capture.mjs` takes pictures of the real screen through the
+add-on (5 s and 15 s periods, then the unchanged path with format `none`) in
+a headless Godot, keeps them in memory only and prints numbers: capture and
+processing time, JPEG size, Godot's CPU and memory and WindowServer's CPU
+against an idle baseline. It never asks for the permission and runs only with
+`VGD_CAPTURE_MEASURE=1`.
 
 CI: `desktop-native.yml` builds the add-on and runs `smoke:native` (stock
 Godot, no JavaScript runtime); `desktop-demo-smoke.yml` builds the JavaScript
@@ -552,6 +830,18 @@ app setting its own policy or activating meanwhile (also an activation that
 macOS refuses: no second switch), the main window (no switch, failed at once,
 the 10 s limit left for the others), the status of a window hidden during a
 placement or placed after a "recreate", and a timer from before an uninstall.
+It also compiles `native/src/macos/prompt_return.mm` with a check program
+(`scripts/check-prompt-return.mjs`) on a fake app and a fake window server
+that hands the front to the most recent regular app when a prompt closes: the
+front comes back after a prompt, the setting off reproduces the defect, no
+switch when a regular app took the front or the app was not front, the switch
+back after the grace period, two prompts in one request, a regular app left
+alone, the app's own policy kept, and an uninstall. And it compiles
+`native/src/macos/capture_image.mm` (`scripts/check-capture-image.mjs`) on
+synthetic pictures: the output size, the brightness grid, the change measure
+(0 for the same picture, a clear change for a moved window), JPEG and PNG
+encoding, with their cost. No picture of the screen is taken; the status of
+the Screen Recording permission is read without a prompt.
 
 The read-only full-screen proof records the front app and whether the Dock's
 window is on screen (it is not on a full-screen Space) before and after the
