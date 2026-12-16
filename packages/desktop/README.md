@@ -152,10 +152,15 @@ on the same monitor at another index, or clamped on the primary screen.
   a window that reported the panel style bit came back from its next show
   with a title bar and a shadow.
 - So `DesktopWindow` lets Godot make an all-Spaces window under the
-  accessory policy: before it shows one (and before a new native window, see
-  step 3) while the app has the regular policy and is not active, the add-on
-  switches to the accessory policy (`nativeDesktop.prepareAllSpacesShow()`),
-  and switches back once the window is on the active Space.
+  accessory policy: before `show()` makes one (the window was hidden; and
+  before a new native window, see step 3) while the app has the regular policy
+  and is not active, the add-on switches to the accessory policy
+  (`nativeDesktop.prepareAllSpacesShow()`), and switches back once the window
+  is on the active Space. `show()` on a window that is already visible makes no
+  native window and does not switch. A native window that Godot made before
+  `DesktopWindow` could switch (a `Window` node that was already visible when
+  it was attached, or one shown with `Window.show()` directly) gets the
+  placement steps below.
 - The add-on also places every shown all-Spaces window that is not on
   the active Space (windows already there are left alone), when a window joins
   all Spaces (at every show), after an activation-policy change (also at the
@@ -164,28 +169,39 @@ on the same monitor at another index, or clamped on the primary screen.
   1. It orders the window in again 0.15 s, 0.5 s and 1.5 s after that (a
      policy change reaches the window server late) and stops once the window
      is on the active Space.
-  2. While the app has the regular policy and is not active, it switches to
-     the accessory policy for the time of the placement and back to regular
-     when it ends. The Dock icon is gone meanwhile (a full-screen Space shows
-     no Dock). `getActivationPolicy()` and `isAccessoryMode()` report the
-     regular policy meanwhile; `setAccessoryMode(true)` keeps the accessory
-     policy; `activateApp()` switches back at once.
+  2. While the app has the regular policy and is not active, and one of those
+     windows can get a new native window (step 3), it switches to the
+     accessory policy for the time of the placement and back to regular when
+     it ends. The Dock icon is gone meanwhile (a full-screen Space shows no
+     Dock). `getActivationPolicy()` and `isAccessoryMode()` report the regular
+     policy meanwhile; `setAccessoryMode(true)` keeps the accessory policy.
+     The app becoming active (a click on one of its windows, keyboard input,
+     `activateApp()`) switches back at once, and the placement does not switch
+     again, also when macOS refuses the activation.
      `vue_godot_desktop/macos/full_screen_accessory_switch=false` turns the
      switch off.
-  3. If the window is still off the active Space 2.5 s after the request while
-     the app has (or switched to) the accessory policy, the add-on asks for a
-     new native window: `DesktopWindow` hides and shows its `Window` node (no
-     visibility events reach the app), and Godot orders the new window in
-     under that policy, as at the launch. At most once in 10 s.
-  4. Otherwise the placement failed, and `DesktopWindow` logs one warning.
+  3. If such a window is still off the active Space 2.5 s after the request
+     while the app has (or switched to) the accessory policy, the add-on asks
+     for a new native window: `DesktopWindow` hides and shows its `Window` node
+     and Godot orders the new window in under that policy, as at the launch.
+     At most once in 10 s. Only windows that `DesktopWindow` marks
+     (`nativeDesktop.setWindowRecreatable()`, every window but the main one)
+     get this step. No `onVisibilityChange` or `update:visible` event reaches
+     the app, but `Window.visibility_changed` fires false and true for a
+     listener connected to the node itself.
+  4. Otherwise the placement failed (at once for a window that cannot get a
+     new native window, such as the main window), and `DesktopWindow` logs one
+     warning.
   In the read-only proof before the switch at show existed, step 3 placed a
   regular app's new window, about 2.5 s after the show; steps 1 and 2 did
   not. Steps 1 and 2 still serve windows that a policy change or a Space
   change left behind.
 - `nativeDesktop.getWindowSpacePlacement(handle)` reports the placement:
   `status` (`idle`, `pending`, `placed` after at least one retry, `recreate`,
-  `failed`), `attempts`, `accessorySwitch`, `allSpaces`, `onActiveSpace` and
-  `switchActive`; `null` without a native window. The add-on also emits
+  `failed`; a window hidden during a placement reads `idle`), `attempts`
+  (order-ins in this placement, which runs from a request until it is placed
+  or fails; requests meanwhile continue it), `accessorySwitch`, `allSpaces`,
+  `onActiveSpace` and `switchActive`; `null` without a native window. The add-on also emits
   `window_space_placement(handle, result)`, which `DesktopWindow` handles.
 - `nativeDesktop.isWindowOnActiveSpace(handle)` reports
   `NSWindow.isOnActiveSpace`; `isWindowNonactivating(handle)` whether the
@@ -489,9 +505,12 @@ decides at each order-in and for one that keeps a window where it was made:
 retries, the accessory switch and its end, the switch before a window is made
 (placed at once when the window server sees the policy in time, a new native
 window when it does not, no switch while the app is active, a switch that
-never sees a window ends), a new native window, the 10 s limit, a newer
-request replacing a running one, and the app setting its own policy or
-activating meanwhile.
+never sees a window ends), a new native window (reported deferred, as the
+add-on emits it), the 10 s limit, a newer request replacing a running one, the
+app setting its own policy or activating meanwhile (also an activation that
+macOS refuses: no second switch), the main window (no switch, failed at once,
+the 10 s limit left for the others), the status of a window hidden during a
+placement or placed after a "recreate", and a timer from before an uninstall.
 
 The read-only full-screen proof records the front app and whether the Dock's
 window is on screen (it is not on a full-screen Space) before and after the

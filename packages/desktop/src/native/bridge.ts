@@ -132,6 +132,7 @@ interface VueGodotDesktopSingleton {
   get_window_appearance(handle: number): unknown
   get_window_space_placement(handle: number): unknown
   prepare_all_spaces_show(): boolean
+  set_window_recreatable(handle: number, enabled: boolean): boolean
   set_activation_policy(policy: string): boolean
   get_activation_policy(): string
   activate_app(): unknown
@@ -291,6 +292,14 @@ export const nativeDesktop = {
    */
   prepareAllSpacesShow(): boolean {
     return withNative((desktop) => desktop.prepare_all_spaces_show()) === true
+  },
+  /**
+   * The app can make this native window anew (DesktopWindow does for every
+   * window but the main one): only such a window gets the new native window
+   * of a placement ("recreate").
+   */
+  setWindowRecreatable(handle: number, enabled: boolean): boolean {
+    return withNative((desktop) => desktop.set_window_recreatable(handle, enabled)) === true
   },
   /** How the add-on placed an all-Spaces window on the active Space; null without a native window. */
   getWindowSpacePlacement(handle: number): NativeWindowSpacePlacement | null {

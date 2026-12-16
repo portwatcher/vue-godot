@@ -52,6 +52,9 @@ godot::Dictionary get_window_space_placement(int64_t handle);
 // for its placement while the app has the regular policy and is not active.
 // True while that switch is on.
 bool prepare_all_spaces_show();
+// The app can make this native window anew (DesktopWindow other than the main
+// window): a placement may ask for that ("recreate").
+bool set_window_recreatable(int64_t handle, bool enabled);
 // isOpaque, backgroundColor alpha, hasShadow, alphaValue and the content
 // layer's opaque flag: what makes a window see-through, read without a capture.
 godot::Dictionary get_window_appearance(int64_t handle);

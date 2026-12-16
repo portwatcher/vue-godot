@@ -30,6 +30,7 @@ public:
 	int64_t get_window_number(int64_t handle) const;
 	Dictionary get_window_space_placement(int64_t handle) const;
 	bool prepare_all_spaces_show();
+	bool set_window_recreatable(int64_t handle, bool enabled);
 	Dictionary get_window_appearance(int64_t handle) const;
 
 	bool set_activation_policy(const String &policy);

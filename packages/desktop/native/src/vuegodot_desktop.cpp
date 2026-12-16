@@ -25,6 +25,7 @@ void VueGodotDesktop::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_window_number", "handle"), &VueGodotDesktop::get_window_number);
 	ClassDB::bind_method(D_METHOD("get_window_space_placement", "handle"), &VueGodotDesktop::get_window_space_placement);
 	ClassDB::bind_method(D_METHOD("prepare_all_spaces_show"), &VueGodotDesktop::prepare_all_spaces_show);
+	ClassDB::bind_method(D_METHOD("set_window_recreatable", "handle", "enabled"), &VueGodotDesktop::set_window_recreatable);
 	ClassDB::bind_method(D_METHOD("get_window_appearance", "handle"), &VueGodotDesktop::get_window_appearance);
 
 	ClassDB::bind_method(D_METHOD("set_activation_policy", "policy"), &VueGodotDesktop::set_activation_policy);
@@ -77,6 +78,7 @@ bool VueGodotDesktop::is_window_nonactivating(int64_t handle) const { return vgd
 int64_t VueGodotDesktop::get_window_number(int64_t handle) const { return vgd::get_window_number(handle); }
 Dictionary VueGodotDesktop::get_window_space_placement(int64_t handle) const { return vgd::get_window_space_placement(handle); }
 bool VueGodotDesktop::prepare_all_spaces_show() { return vgd::prepare_all_spaces_show(); }
+bool VueGodotDesktop::set_window_recreatable(int64_t handle, bool enabled) { return vgd::set_window_recreatable(handle, enabled); }
 Dictionary VueGodotDesktop::get_window_appearance(int64_t handle) const { return vgd::get_window_appearance(handle); }
 
 bool VueGodotDesktop::set_activation_policy(const String &policy) { return vgd::set_activation_policy(policy); }

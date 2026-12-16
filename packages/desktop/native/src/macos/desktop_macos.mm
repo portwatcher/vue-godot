@@ -280,6 +280,9 @@ void install_app_observers() {
 													   g_launch_yielded = true;
 												   }
 											   }
+											   // Active with the accessory policy of a placement (the user
+											   // clicked a window, keyboard input): back to regular now.
+											   vgd_macos::space_placement_app_activated();
 											   emit_deferred("app_activation_changed", true);
 											   // The user may have changed it in System Settings meanwhile.
 											   login_status_refresh_async();
@@ -320,6 +323,10 @@ void bring_all_spaces_windows_to_active_space() {
 	}
 }
 
+// Set by DesktopWindow on the native windows it can make anew (all but the
+// main window): only those get step 3 of the placement.
+char kRecreatableKey;
+
 Dictionary placement_dictionary(NSDictionary *state) {
 	Dictionary result;
 	result["status"] = to_godot(state[@"status"] ?: @"idle");
@@ -355,6 +362,9 @@ void install_space_placement() {
 	};
 	hooks.accessory_now = ^BOOL {
 		return NSApp.activationPolicy != NSApplicationActivationPolicyRegular;
+	};
+	hooks.can_recreate = ^BOOL(id window) {
+		return objc_getAssociatedObject(window, &kRecreatableKey) != nil;
 	};
 	hooks.set_accessory = ^(BOOL accessory) {
 		if (accessory) {
@@ -650,6 +660,15 @@ int64_t get_window_number(int64_t handle) {
 	return window != nil ? (int64_t)window.windowNumber : 0;
 }
 
+bool set_window_recreatable(int64_t handle, bool enabled) {
+	NSWindow *window = window_from_handle(handle);
+	if (window == nil) {
+		return false;
+	}
+	objc_setAssociatedObject(window, &kRecreatableKey, enabled ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	return true;
+}
+
 bool prepare_all_spaces_show() {
 	if (!app_ready()) {
 		return false;
@@ -757,7 +776,9 @@ Dictionary activate_app() {
 	}
 	Dictionary result = success();
 	result["was_active"] = (bool)NSApp.isActive;
-	vgd_macos::space_placement_end_switch(); // an active regular app shows its Dock icon
+	// An active regular app shows its Dock icon. The activation below is
+	// asynchronous and macOS may refuse it: the placement switches no more.
+	vgd_macos::space_placement_app_activated();
 	if (NSApp.activationPolicy == NSApplicationActivationPolicyProhibited) {
 		[NSApp setActivationPolicy:configured_policy()];
 		vgd_macos::space_placement_request();

@@ -267,7 +267,10 @@ class DesktopWindowController implements DesktopWindow {
       return
     }
     const handle = this.handle
-    if (handle) nativeDesktop.setWindowAllSpaces(handle, this.flags.allSpaces === true)
+    if (!handle) return
+    // Godot makes a new native window at every show: mark each one.
+    if (!this.isMain) nativeDesktop.setWindowRecreatable(handle, this.flags.allSpaces === true)
+    nativeDesktop.setWindowAllSpaces(handle, this.flags.allSpaces === true)
   }
 
   private applyContentScale(screenIndex: number): void {
@@ -329,7 +332,7 @@ class DesktopWindowController implements DesktopWindow {
       const changed = this.hiddenNatively
       this.hiddenNatively = false
       if (changed) this.afterVisibilityChange(true)
-    } else {
+    } else if (!this.node.visible) {
       // Godot makes a new native window here (it destroyed the old one on hide).
       this.makeNativeWindow()
     }

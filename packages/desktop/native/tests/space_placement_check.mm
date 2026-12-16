@@ -20,6 +20,7 @@ using namespace vgd_macos;
 @property(nonatomic) BOOL onSpace;
 @property(nonatomic) BOOL madeUnderAccessory;
 @property(nonatomic) NSInteger brings;
+@property(nonatomic) BOOL recreatable;
 @end
 @implementation FakeWindow
 @end
@@ -75,6 +76,7 @@ FakeWindow *make_window() {
 	// Made while another app's full-screen Space is active.
 	window.madeUnderAccessory = effective_accessory();
 	window.onSpace = window.madeUnderAccessory;
+	window.recreatable = YES;
 	[env.windows addObject:window];
 	return window;
 }
@@ -123,6 +125,9 @@ void install() {
 	hooks.accessory_now = ^BOOL {
 		return !env.regular;
 	};
+	hooks.can_recreate = ^BOOL(id window) {
+		return ((FakeWindow *)window).recreatable;
+	};
 	hooks.set_accessory = ^(BOOL accessory) {
 		if (accessory) {
 			env.switches_on += 1;
@@ -140,11 +145,14 @@ void install() {
 	hooks.report = ^(id window, NSString *status, NSDictionary *state) {
 		env.reports.push_back(report_name(window, status, state));
 		if (env.recreate_on_report && [status isEqualToString:@"recreate"]) {
-			// The controller hides and shows the Godot window: the old native
-			// window goes, a new one is made and gets the all-Spaces behaviour.
-			[env.windows removeObjectIdenticalTo:window];
-			make_window();
-			space_placement_request();
+			// The add-on emits the signal deferred: the controller hides and
+			// shows the Godot window on a later main-loop iteration; the old
+			// native window goes, a new one gets the all-Spaces behaviour.
+			env.timers.push_back({ env.now + 0.02, env.order++, ^{
+				[env.windows removeObjectIdenticalTo:window];
+				make_window();
+				space_placement_request();
+			} });
 		}
 	};
 	space_placement_install(hooks);
@@ -285,16 +293,91 @@ int main() {
 		run_until(10);
 		check(env.switches_off == 0 && !env.regular && !space_placement_switch_active(), "drop: the app's accessory policy is kept");
 
-		// 10. The app activates itself during the switch: back to regular at once.
+		// 10. The app becomes active during the switch (a click on a window,
+		// keyboard input): back to regular at once, no second switch.
 		reset(true, true);
 		window = make_window();
 		space_placement_request();
 		run_until(0.2);
 		env.active = true;
-		space_placement_end_switch();
-		check(env.switches_off == 1 && env.regular && !space_placement_switch_active(), "end: back to regular at once");
+		space_placement_app_activated();
+		check(env.switches_off == 1 && env.regular && !space_placement_switch_active(), "activated: back to regular at once");
 		run_until(10);
-		check(env.switches_on == 1, "end: no second switch while active");
+		check(env.switches_on == 1, "activated: no second switch while active");
+
+		// 10b. activateApp from the background, and macOS refuses the
+		// activation (the app stays inactive): no second switch either.
+		reset(true, true);
+		window = make_window();
+		space_placement_request();
+		run_until(0.2);
+		space_placement_app_activated(); // env.active stays false
+		run_until(10);
+		check(env.switches_on == 1 && env.switches_off == 1 && env.regular, "refused activation: no second switch " + std::to_string(env.switches_on));
+		// A new window shown later may switch again.
+		check(space_placement_begin_switch() && env.switches_on == 2, "refused activation: a later show switches again");
+		run_until(20);
+
+		// 16. A window the app cannot make anew (the main window): no switch,
+		// three order-ins, failed at once at 2.5 s, no "recreate"; the 10 s
+		// budget stays for the others.
+		reset(true, true);
+		env.recreate_on_report = true;
+		window = make_window();
+		window.recreatable = NO;
+		space_placement_request();
+		run_until(10);
+		check(env.switches_on == 0 && window.brings == 3, "main: no switch, three order-ins");
+		check(env.reports == std::vector<std::string>{ "failed:0:3:no-switch" }, "main: failed, no recreate " + reports());
+		FakeWindow *pet = make_window();
+		space_placement_request();
+		run_until(20);
+		check(has_report("recreate:1:3:switch") && env.windows.lastObject.onSpace, "main: the budget stays for the pet " + reports());
+
+		// 17. Mixed: the pet is recreated, the main window reported failed.
+		reset(true, true);
+		env.recreate_on_report = true;
+		FakeWindow *mainWindow = make_window();
+		mainWindow.recreatable = NO;
+		pet = make_window();
+		space_placement_request();
+		run_until(10);
+		check(has_report("failed:0:") && has_report("recreate:1:"), "mixed: failed for main, recreate for pet " + reports());
+		check(env.windows.lastObject.onSpace && env.regular && !space_placement_switch_active(), "mixed: pet placed, back to regular");
+		(void)pet;
+
+		// 18. Status: a window hidden during the placement is idle afterwards;
+		// a "recreate" window that is placed later reads "placed".
+		reset(true, true);
+		FakeWindow *hidden = make_window();
+		FakeWindow *kept = make_window();
+		space_placement_request();
+		run_until(0.2);
+		[env.windows removeObjectIdenticalTo:hidden]; // hidden by the app
+		kept.madeUnderAccessory = YES; // the next order-in places it
+		run_until(10);
+		check([space_placement_state(hidden)[@"status"] isEqualToString:@"idle"], "status: hidden window idle, not pending");
+		check([space_placement_state(kept)[@"status"] isEqualToString:@"placed"], "status: kept window placed");
+		reset(true, true);
+		window = make_window(); // recreate asked, but the app makes none
+		space_placement_request();
+		run_until(2.55); // after the 2.5 s check, before the follow-up order-in
+		check([space_placement_state(window)[@"status"] isEqualToString:@"recreate"], "status: recreate asked");
+		window.onSpace = YES; // on the active Space before the follow-up order-in (a Space change)
+		run_until(10);
+		check([space_placement_state(window)[@"status"] isEqualToString:@"placed"], "status: recreate cleared once placed");
+
+		// 19. A timer from before an uninstall does not act on a placement
+		// requested after the next install.
+		reset(true, false);
+		env.active = true;
+		window = make_window();
+		space_placement_request(); // its timers stay queued
+		space_placement_uninstall();
+		install();
+		space_placement_request();
+		run_until(10);
+		check(window.brings == 3, "reinstall: only the new placement orders in, brings=" + std::to_string(window.brings));
 
 		// 12. The switch before the window is made (DesktopWindow.show): with a
 		// window server that sees the policy at once, the new window is made

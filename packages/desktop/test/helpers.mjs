@@ -136,6 +136,7 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     get_window_appearance: () => ({ found: false }),
     get_window_space_placement: () => ({ found: false }),
     prepare_all_spaces_show: () => false,
+    set_window_recreatable: () => true,
     set_activation_policy: (value) => {
       policy = value
       return true

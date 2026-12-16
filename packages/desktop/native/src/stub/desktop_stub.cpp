@@ -37,6 +37,7 @@ Dictionary get_window_space_placement(int64_t) {
 	return result;
 }
 bool prepare_all_spaces_show() { return false; }
+bool set_window_recreatable(int64_t, bool) { return false; }
 Dictionary get_window_appearance(int64_t) {
 	Dictionary result;
 	result["found"] = false;

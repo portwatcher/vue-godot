@@ -21,13 +21,19 @@
 // Space only:
 // 1. order the window in again at 0.15 s, 0.5 s and 1.5 s after the request
 //    (a policy change reaches the window server late);
-// 2. while the app has the regular policy and is not active, switch to the
-//    accessory policy for the time of the placement, then back;
-// 3. if a window is still off the active Space after 2.5 s while the app has
-//    (or switched to) the accessory policy, ask the app for a new native
+// 2. while the app has the regular policy and is not active, and one of those
+//    windows can get a new native window, switch to the accessory policy for
+//    the time of the placement, then back;
+// 3. if such a window is still off the active Space after 2.5 s while the app
+//    has (or switched to) the accessory policy, ask the app for a new native
 //    window ("recreate"), which Godot orders in under that policy as it did
 //    at the launch; at most once per 10 s;
-// 4. otherwise report "failed".
+// 4. otherwise report "failed" (at once for a window that cannot get a new
+//    native window, such as the main window).
+//
+// A placement runs from a request until it ends (placed or failed); requests
+// meanwhile continue it, and "attempts" counts its order-ins. The app becoming
+// active ends the switch, and the placement switches no more.
 //
 // The hooks keep the ladder testable without a screen
 // (native/tests/space_placement_check.mm).
@@ -47,6 +53,9 @@ struct SpacePlacementHooks {
 	BOOL (^may_switch_to_accessory)(void);
 	// The app has the accessory (or prohibited) policy now.
 	BOOL (^accessory_now)(void);
+	// The app can give this window a new native window (DesktopWindow other
+	// than the main window).
+	BOOL (^can_recreate)(id window);
 	// YES: the accessory policy for the time of the placement; NO: back.
 	void (^set_accessory)(BOOL accessory);
 	void (^after)(double seconds, void (^block)(void));
@@ -71,8 +80,9 @@ bool space_placement_begin_switch();
 bool space_placement_switch_active();
 // The app set a policy itself: keep it, no switch back.
 void space_placement_drop_switch();
-// Switch back now (the app activates itself); the placement goes on.
-void space_placement_end_switch();
+// The app became active, or activates itself (activation is asynchronous and
+// macOS may refuse it): switch back now and switch no more in this placement.
+void space_placement_app_activated();
 // attempts, accessory_switch, status ("idle", "pending", "placed",
 // "recreate", "failed") of one window.
 NSDictionary *space_placement_state(id window);

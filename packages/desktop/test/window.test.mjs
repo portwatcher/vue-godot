@@ -81,6 +81,14 @@ test('an all-Spaces window is prepared for the accessory switch before Godot mak
   assert.ok(preparedBeforeShow)
   assert.equal(order()[0], 'prepare_all_spaces_show')
   assert.ok(order().includes('set_window_all_spaces'))
+  // Each new native window is marked as one the app can make anew.
+  assert.deepEqual(native.called('set_window_recreatable').at(-1), ['set_window_recreatable', win.handle, true])
+
+  // show() on a window that is already visible makes no native window: no switch.
+  native.calls.length = 0
+  win.show()
+  win.show({ activate: true })
+  assert.equal(native.called('prepare_all_spaces_show').length, 0)
 
   // The fallback new native window is prepared the same way.
   native.calls.length = 0
@@ -95,6 +103,13 @@ test('an all-Spaces window is prepared for the accessory switch before Godot mak
   plain.show()
   assert.equal(native.called('prepare_all_spaces_show').length, 0)
   plain.dispose()
+
+  // The main window cannot be made anew: never marked.
+  native.calls.length = 0
+  const main = desktop.getMainDesktopWindow({ allSpaces: true })
+  main.show()
+  assert.equal(native.called('set_window_recreatable').length, 0)
+  assert.ok(native.called('set_window_all_spaces').length > 0)
 })
 
 test('a window the add-on cannot place gets a new native window, without visibility events; a failure warns once', () => {
