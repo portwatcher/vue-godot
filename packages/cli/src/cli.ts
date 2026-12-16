@@ -261,6 +261,7 @@ Options:
   --storage   Add a Web Storage helper module
   --network   Add a network reachability helper module
   --device-api Add a native/device adapter status helper module
+  --desktop   Add @vue-godot/desktop (desktop windows, tray, sign-in) and its project settings
   --migrate-runtime
               Only migrate a GodotJS 0.0.x project (addons/godotjs) to
               godot-js-runtime: settings, extension list, export presets,
@@ -280,6 +281,7 @@ function parseIntegrateArgs(argv: string[]) {
   let storage = false
   let network = false
   let deviceApi = false
+  let desktop = false
   let migrateRuntime = false
   let yes = false
 
@@ -287,6 +289,9 @@ function parseIntegrateArgs(argv: string[]) {
     switch (argv[i]) {
       case '-f':
         force = true
+        break
+      case '--desktop':
+        desktop = true
         break
       case '--migrate-runtime':
         migrateRuntime = true
@@ -338,6 +343,7 @@ function parseIntegrateArgs(argv: string[]) {
     storage,
     network,
     deviceApi,
+    desktop,
     migrateRuntime,
     yes,
   }
@@ -473,6 +479,7 @@ switch (command) {
       storage: parsed.storage,
       network: parsed.network,
       deviceApi: parsed.deviceApi,
+      desktop: parsed.desktop,
       migrateRuntime: parsed.migrateRuntime,
       yes: parsed.yes,
     })

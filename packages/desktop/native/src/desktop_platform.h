@@ -1,0 +1,96 @@
+// Platform layer of the vuegodot_desktop GDExtension.
+// macos/desktop_macos.mm implements it on macOS; stub/desktop_stub.cpp reports
+// "unsupported" on the other platforms so that phase 2 is additive.
+#pragma once
+
+#include <godot_cpp/classes/object.hpp>
+#include <godot_cpp/variant/dictionary.hpp>
+#include <godot_cpp/variant/packed_string_array.hpp>
+#include <godot_cpp/variant/string.hpp>
+
+namespace vgd {
+
+struct LaunchSettings {
+	bool editor_hint = false;
+	bool launch_in_background = false;
+	// Plain types only: this struct has static storage, and a godot::String
+	// must not be built before the GDExtension interface exists.
+	bool accessory_policy = false; // vue_godot_desktop/macos/activation_policy == "accessory"
+	bool nonactivating_windows = true; // vue_godot_desktop/macos/nonactivating_windows
+	bool full_screen_accessory_switch = true; // vue_godot_desktop/macos/full_screen_accessory_switch
+};
+
+// Called at MODULE_INITIALIZATION_LEVEL_CORE, before the main window exists.
+void core_init(const LaunchSettings &settings);
+// Called at MODULE_INITIALIZATION_LEVEL_SCENE after the singleton exists.
+void scene_init(godot::Object *singleton);
+void shutdown();
+
+godot::String platform_name();
+// User-visible computer name (macOS: System Settings › General › About › Name); empty when unknown.
+godot::String computer_name();
+godot::PackedStringArray supported_features();
+
+// Windows are addressed by DisplayServer.window_get_native_handle(WINDOW_HANDLE, id).
+bool set_window_all_spaces(int64_t handle, bool enabled);
+bool get_window_all_spaces(int64_t handle);
+bool order_out_window(int64_t handle);
+bool order_front_window(int64_t handle, bool make_key);
+bool is_window_on_screen(int64_t handle);
+// Clicks on a non-activating window do not activate the app.
+bool set_window_nonactivating(int64_t handle, bool enabled);
+// NSWindow.isOnActiveSpace (false for a hidden window).
+bool is_window_on_active_space(int64_t handle);
+bool is_window_nonactivating(int64_t handle);
+// NSWindow.windowNumber, the window list's kCGWindowNumber (0 without a window).
+int64_t get_window_number(int64_t handle);
+// How the add-on placed an all-Spaces window on the active Space: found,
+// status ("idle", "pending", "placed", "recreate", "failed"), attempts,
+// accessory_switch, all_spaces, on_active_space, switch_active.
+godot::Dictionary get_window_space_placement(int64_t handle);
+// Before Godot makes a new all-Spaces window: switch to the accessory policy
+// for its placement while the app has the regular policy and is not active.
+// True while that switch is on.
+bool prepare_all_spaces_show();
+// The app can make this native window anew (DesktopWindow other than the main
+// window): a placement may ask for that ("recreate").
+bool set_window_recreatable(int64_t handle, bool enabled);
+// isOpaque, backgroundColor alpha, hasShadow, alphaValue and the content
+// layer's opaque flag: what makes a window see-through, read without a capture.
+godot::Dictionary get_window_appearance(int64_t handle);
+
+// "regular" | "accessory" | "prohibited" | "unsupported"
+bool set_activation_policy(const godot::String &policy);
+godot::String get_activation_policy();
+godot::Dictionary activate_app();
+// While held, macOS does not App-Nap the app (visible desktop windows keep their frame rate).
+bool set_app_nap_suppressed(bool suppressed);
+bool is_app_nap_suppressed();
+bool is_app_active();
+bool yield_focus();
+godot::Dictionary begin_keyboard_input(int64_t handle);
+godot::Dictionary end_keyboard_input(int64_t handle, bool restore_previous_app);
+godot::Dictionary finish_launch();
+godot::Dictionary get_launch_info();
+
+godot::Dictionary login_item_status();
+godot::Dictionary login_item_set(bool enabled);
+
+// key: "A".."Z", "0".."9", "F1".."F20", "Space", "Return", "Escape", "Tab",
+// "Left", "Right", "Up", "Down". modifiers: 1 shift, 2 ctrl, 4 alt, 8 cmd.
+godot::Dictionary hotkey_register(const godot::String &key, int64_t modifiers);
+bool hotkey_unregister(int64_t id);
+int64_t hotkey_count();
+
+// Keychain (generic passwords): each call returns a request id at once (0 when
+// unavailable) and runs off the main thread; the singleton emits
+// keychain_result(request_id, result) on the main thread when it is done.
+int64_t keychain_get_async(const godot::String &service, const godot::String &account);
+int64_t keychain_set_async(const godot::String &service, const godot::String &account, const godot::String &value);
+int64_t keychain_delete_async(const godot::String &service, const godot::String &account);
+
+// "granted" | "denied" | "prompt" | "unknown"
+godot::String microphone_status();
+godot::Dictionary microphone_request();
+
+} // namespace vgd

@@ -12,6 +12,11 @@ import { GodotAbortController, GodotAbortSignal } from './abort.js'
 import { atob, btoa } from './base64.js'
 import { GodotBlob } from './blob.js'
 import {
+  GodotSubtleCrypto,
+  GodotWebCrypto,
+  crypto as godotCrypto,
+} from './crypto.js'
+import {
   GodotClipboard,
   clipboard as godotClipboard,
   isClipboardSupported,
@@ -171,6 +176,9 @@ export function installBrowserAPIs(): void {
   }
   polyfill('atob', atob)
   polyfill('btoa', btoa)
+  polyfill('Crypto', GodotWebCrypto)
+  polyfill('SubtleCrypto', GodotSubtleCrypto)
+  polyfill('crypto', godotCrypto)
   polyfill('AbortController', GodotAbortController)
   polyfill('AbortSignal', GodotAbortSignal)
   polyfill('setTimeout', godotSetTimeout)

@@ -1,0 +1,22 @@
+# Godot 4+ specific ignores
+.godot/
+/android/
+
+# Add-ons copied by `npm run prepare:addons`
+addons/godot_js_runtime/
+addons/godotjs/
+addons/vuegodot_desktop/
+override.cfg
+
+# Generated declarations
+typings/*.d.ts
+typings/manifest.json
+!typings/.gdignore
+
+# Node
+node_modules/
+
+# Build and export output
+dist/
+build/
+export/

@@ -13,6 +13,38 @@ export function load(url, context, nextLoad) {
       format: 'module',
       shortCircuit: true,
       source: `
+        import { createHash, randomBytes } from 'node:crypto'
+
+        export class Crypto {
+          generate_random_bytes(size) {
+            globalThis.__godotCryptoCalls = (globalThis.__godotCryptoCalls ?? 0) + 1
+            return new MockByteArray(new Uint8Array(randomBytes(size)))
+          }
+        }
+
+        export class HashingContext {
+          static HashType = { HASH_MD5: 0, HASH_SHA1: 1, HASH_SHA256: 2 }
+
+          start(type) {
+            this.updates = 0
+            this.hash = createHash(type === 1 ? 'sha1' : type === 2 ? 'sha256' : 'md5')
+            return 0
+          }
+
+          update(chunk) {
+            const bytes = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk)
+            // Godot's HashingContext refuses an empty chunk.
+            if (bytes.byteLength === 0) return 1
+            this.updates++
+            this.hash.update(bytes)
+            return 0
+          }
+
+          finish() {
+            return new MockByteArray(new Uint8Array(this.hash.digest()))
+          }
+        }
+
         const MethodName = {
           0: 'GET',
           1: 'HEAD',

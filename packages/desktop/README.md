@@ -1,0 +1,549 @@
+# @vue-godot/desktop
+
+Desktop layer for Vue Godot apps: OS windows from Vue (transparent, borderless,
+always on top, sized in points, remembered position, drag, real hide), click
+passthrough outside irregular content, tray menus, browser sign-in through a
+loopback redirect, and the first-party native add-on `vuegodot_desktop`
+(macOS: all Spaces, accessory mode, non-activating windows, keyboard focus
+hand-back, launch at login, global hotkeys, Keychain, microphone permission).
+
+macOS is complete. Windows and Linux use what stock Godot provides and report
+the rest as a typed `unsupported-platform` status (see the
+[platform table](../../docs/platforms/desktop.md#capabilities-per-platform)).
+
+## Installation
+
+```bash
+npm install @vue-godot/desktop @vue-godot/browser @vue-godot/device
+npx vue-godot integrate --desktop   # Vite tags, main.ts, project settings
+```
+
+The macOS features need the native add-on in `addons/vuegodot_desktop/`
+(build it with `npm run build:native --workspace=packages/desktop` in this
+repository, or take it from a `desktop-native-v*` release once one is
+published). Without it these features report `missing-plugin`; everything
+else works.
+
+The npm package carries **no** `.gdextension` file: in a stand-alone app
+`node_modules/` sits inside the Godot project, and a second descriptor there
+would make Godot load the native library twice ("Attempt to register extension
+class 'VueGodotDesktop', which appears to be already registered"). The add-on
+exists only in `addons/vuegodot_desktop/`. Keep `node_modules/.gdignore`
+(`vue-godot integrate` writes it, `vue-godot doctor` warns when it is missing)
+so that Godot does not scan JavaScript packages at all.
+
+Project settings (`integrate --desktop` writes the first two):
+
+| Setting | Value | Why |
+| --- | --- | --- |
+| `display/window/per_pixel_transparency/allowed` | `true` | Transparent windows |
+| `display/window/subwindows/embed_subwindows` | `false` | `<DesktopWindow>` and `openDesktopWindow()` open real OS windows |
+| `vue_godot_desktop/macos/launch_in_background` | `false` | `true`: hand the activation back to the app in front at launch |
+| `vue_godot_desktop/macos/activation_policy` | `"regular"` | `"accessory"`: no Dock icon from the start |
+| `vue_godot_desktop/macos/nonactivating_windows` | `true` | `false`: no non-public AppKit call; required for Mac App Store builds (see below) |
+| `vue_godot_desktop/macos/full_screen_accessory_switch` | `true` | `false`: a regular app does not switch to the accessory policy for a moment to place an all-Spaces window on another app's full-screen Space (see below) |
+
+`vue-godot doctor` checks these, the Vite tags, the add-on, the Windows
+renderer for transparency and the macOS export keys.
+
+## Quick start
+
+```ts
+// vue/src/main.ts
+import { installBrowserAPIs } from '@vue-godot/browser'
+import { installDesktop } from '@vue-godot/desktop'
+import { desktopPlugin } from '@vue-godot/desktop/vue'
+import { createApp } from '@vue-godot/runtime-tscn'
+
+installBrowserAPIs()
+installDesktop({ secureStorageService: 'com.example.myapp' })
+createApp(App).use(desktopPlugin).mount(this)
+```
+
+```vue
+<template>
+  <DesktopWindow
+    v-model:visible="petVisible"
+    :size="{ width: 300, height: 420 }"
+    position="bottom-right"
+    transparent borderless always-on-top all-spaces
+    focus="on-demand" remember="pet" pause-when-hidden drag
+    :hit-shapes="characterShapes"
+    @click="toggleBubble"
+  >
+    <Node3D ref="stage"></Node3D>
+    <LineEdit v-hit-area="4" placeholder_text="Say something…"></LineEdit>
+  </DesktopWindow>
+
+  <TrayIcon icon="res://tray.svg" tooltip="My companion">
+    <TrayMenuItem :label="petVisible ? 'Hide' : 'Show'" @select="petVisible = !petVisible"></TrayMenuItem>
+    <TrayMenuCheckbox label="Talk by itself" v-model:checked="idleTalk"></TrayMenuCheckbox>
+    <TrayMenuSeparator></TrayMenuSeparator>
+    <TrayMenuItem label="Quit" accelerator="CmdOrCtrl+Q" @select="quit"></TrayMenuItem>
+  </TrayIcon>
+</template>
+```
+
+The Vite config must keep the desktop components out of `isCustomElement`:
+
+```ts
+import { DESKTOP_COMPONENT_TAGS } from '@vue-godot/desktop/tags'
+const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
+// isCustomElement: (tag) => tag[0] === tag[0].toUpperCase() && !desktopTags.includes(tag.toLowerCase())
+```
+
+## Provided APIs
+
+| API | Kind | Notes |
+| --- | --- | --- |
+| `installDesktop(options?)` | function | Registers every desktop feature with `@vue-godot/device` (`isSupported('tray')`…), the Keychain as the `secure-storage` adapter (`secureStorageService`, `secureStorageTimeoutMs`) and the microphone permission adapter; ends a background launch. Idempotent. |
+| `getDesktopFeatureStatus(feature)` / `getDesktopFeatureStatuses()` | function | `DeviceCapabilityStatus` per feature: `supported`, `unsupported-platform`, `missing-plugin`, `export-misconfiguration`. |
+| `openDesktopWindow(options)` / `getMainDesktopWindow(options)` / `attachDesktopWindow(node, options)` | function | `DesktopWindow` controller: `show({ activate })`, `hide()`, `getFrame()`/`setFrame()` in points, `setFlags()`, `startDrag()`, `keyboard`, `onVisibilityChange()`, `handle`, `dispose()`. |
+| `<DesktopWindow>` | component | Props: `main`, `v-model:visible`, `title`, `size`, `position`, `margin`, `transparent`, `borderless`, `always-on-top`, `resizable`, `focus`, `all-spaces`, `content-scale`, `remember`, `pause-when-hidden`, `drag`, `drag-threshold`, `hit-shapes`, `hit-region-hz`, `when-empty`. Events: `close-request`, `click`, `keyboard-change`, `ready`. |
+| `enableWindowDrag(window, options)` | function | Press and drag on non-interactive areas; a still press is a click. The drag starts past `thresholdPt` (3 pt); the distance moved until then is applied too, so the pressed point stays under the mouse, also when one motion event carries the whole move. |
+| `createHitRegion(window, options)` / `useHitRegion()` / `v-hit-area` | function, composable, directive | Click passthrough outside the union of hit shapes. |
+| `createTrayIcon(options)` / `useTrayIcon()` / `<TrayIcon>` + `<TrayMenuItem>`, `<TrayMenuCheckbox>`, `<TrayMenuSeparator>`, `<TraySubmenu>` | function, composable, components | Status-bar icon with a native menu (items, check items, submenus, separators, accelerators); rebuilt only when the menu changed, never while it is open. |
+| `createPowerPolicy(options)` / `usePowerPolicy()` | function, composable | Frame cap while visible, idle frame rate and no rendering while every window is hidden, App Nap opt-out while active (macOS). |
+| `startLoopbackRedirectReceiver(options)` | function | RFC 8252 loopback receiver on `127.0.0.1` with a system-chosen port. |
+| `runLoopbackAuthorization(options)` | function | PKCE + state + receiver + system browser + state check + app to the front. |
+| `createPkcePair()`, `createPkceChallenge()`, `createOAuthState()` | function | RFC 7636 S256 helpers on `@vue-godot/browser` crypto. |
+| `setAccessoryMode()`, `isAccessoryMode()`, `activateApp()`, `yieldAppFocus()`, `onAppActivationChange()` | function | App-level focus and Dock icon (macOS add-on). |
+| `getLaunchAtLoginStatus()`, `setLaunchAtLogin()`, `onLaunchAtLoginStatusChange()` | function | macOS `SMAppService` (exported, signed app; the status is cached, see below); Linux XDG autostart; Windows unsupported. |
+| `registerGlobalHotkey(accelerator, { onPress, onRelease })` / `useGlobalHotkey()` | function, composable | System-wide hotkey with press and release (push-to-talk), no extra macOS permission; needs Cmd or Ctrl. |
+| `getMicrophonePermission()`, `requestMicrophonePermission()` | function | `AVCaptureDevice` status and request; also through `navigator.permissions` / `queryPermission({ name: 'microphone' })`. |
+| `createKeychainSecureStorageAdapter(service, { timeoutMs })` | function | The asynchronous `SecureStorageAdapter` that `installDesktop()` registers: the Keychain call runs off the main thread, so a Keychain prompt never blocks the app (see [Secure storage](#secure-storage-keychain)). |
+| `SecureStorageError`, `isSecureStorageError()`, `keychainFailureReason(status)`, `DEFAULT_KEYCHAIN_TIMEOUT_MS` | class, function, constant | A failed Keychain request: `reason` (`denied`, `cancelled`, `interaction-not-allowed`, `timeout`, `failed`), `operation` (`read`, `write`, `delete`) and the macOS `status`. |
+| `getDeviceName()` / `getDeviceNameInfo()` | function | Human-readable name of this computer (for example to label a sign-in session): macOS computer name (add-on), Windows `COMPUTERNAME`, Linux `/etc/hostname` or `HOSTNAME`; otherwise `DeviceCapabilityError` (`missing-plugin` / `unsupported-platform`). `getDesktopFeatureStatus('device-name')` reports it. |
+| `nativeDesktop` | object | Typed access to the add-on (used by everything above). It calls the direct members of the `VueGodotDesktop` singleton that godot-js-runtime 0.1.0+ exports from `godot`; with GodotJS 0.0.1 (the runtime's earlier name) the add-on counts as missing and one warning names the required version. |
+| `DESKTOP_COMPONENT_TAGS` (`@vue-godot/desktop/tags`) | constant | Lower-case component tags for Vite configs, loadable in Node. |
+
+## Windows in points
+
+Sizes and positions are points relative to the usable area of a screen (no
+menu bar, Dock or task bar). The package converts them to Godot's window
+coordinates: on macOS every coordinate is points × the largest screen scale;
+on Windows and X11 each screen has its own factor (DPI / 96), on Wayland the
+screen scale. With `contentScale: 'points'` (default) the window's
+`content_scale_factor` follows the screen, so Controls are laid out in points
+too. `remember` stores the screen and frame in
+`user://vue-godot-desktop/windows.json` and restores them on the same screen,
+on the same monitor at another index, or clamped on the primary screen.
+
+## Hiding, Spaces and full-screen apps (macOS)
+
+- `hide()` really hides: the main window with `orderOut:` through the add-on
+  (Godot cannot hide a borderless main window), other windows with `Window.hide()`.
+- `allSpaces` sets `CanJoinAllSpaces | FullScreenAuxiliary | Stationary |
+  IgnoresCycle` and applies it again after Godot changes the window.
+- Over another app's full-screen Space, the read-only proof (macOS 26, Godot
+  4.8, see Tests) showed: a window ordered in while the app had the accessory
+  policy shows there, and stays after a switch to the regular policy. A window
+  that Godot made while the app had the regular policy (Godot makes a new
+  native window at every show of a window other than the main one) landed on
+  a desktop Space; the all-Spaces behaviour and ordering it in again did not
+  move it, nor did three more order-ins under the accessory policy. A new
+  native window that Godot made under the accessory policy joined the
+  full-screen Space and stayed there after the switch back to regular: macOS
+  decides when a window is first ordered in. For a regular app (one with a Dock icon) macOS is known to
+  allow it for non-activating panels (`NSPanel`); Godot creates every window
+  as an `NSWindow` subclass. The add-on makes a `focus: 'on-demand'` or
+  `'never'` window non-activating (see below) and leaves its style mask alone:
+  Godot reads "borderless" as `styleMask == NSWindowStyleMaskBorderless`, and
+  a window that reported the panel style bit came back from its next show
+  with a title bar and a shadow.
+- So `DesktopWindow` lets Godot make an all-Spaces window under the
+  accessory policy: before `show()` makes one (the window was hidden; and
+  before a new native window, see step 3) while the app has the regular policy
+  and is not active, the add-on switches to the accessory policy
+  (`nativeDesktop.prepareAllSpacesShow()`), and switches back once the window
+  is on the active Space. `show()` on a window that is already visible makes no
+  native window and does not switch. A native window that Godot made before
+  `DesktopWindow` could switch (a `Window` node that was already visible when
+  it was attached, or one shown with `Window.show()` directly) gets the
+  placement steps below.
+- The add-on also places every shown all-Spaces window that is not on
+  the active Space (windows already there are left alone), when a window joins
+  all Spaces (at every show), after an activation-policy change (also at the
+  end of a background launch and when `activateApp()` ends it) and after every
+  Space change:
+  1. It orders the window in again 0.15 s, 0.5 s and 1.5 s after that (a
+     policy change reaches the window server late) and stops once the window
+     is on the active Space.
+  2. While the app has the regular policy and is not active, and one of those
+     windows can get a new native window (step 3), it switches to the
+     accessory policy for the time of the placement and back to regular when
+     it ends. The Dock icon is gone meanwhile (a full-screen Space shows no
+     Dock). `getActivationPolicy()` and `isAccessoryMode()` report the regular
+     policy meanwhile; `setAccessoryMode(true)` keeps the accessory policy.
+     The app becoming active (a click on one of its windows, keyboard input,
+     `activateApp()`) switches back at once, and the placement does not switch
+     again, also when macOS refuses the activation.
+     `vue_godot_desktop/macos/full_screen_accessory_switch=false` turns the
+     switch off.
+  3. If such a window is still off the active Space 2.5 s after the request
+     while the app has (or switched to) the accessory policy, the add-on asks
+     for a new native window: `DesktopWindow` hides and shows its `Window` node
+     and Godot orders the new window in under that policy, as at the launch.
+     At most once in 10 s. Only windows that `DesktopWindow` marks
+     (`nativeDesktop.setWindowRecreatable()`, every window but the main one)
+     get this step. No `onVisibilityChange` or `update:visible` event reaches
+     the app, but `Window.visibility_changed` fires false and true for a
+     listener connected to the node itself.
+  4. Otherwise the placement failed (at once for a window that cannot get a
+     new native window, such as the main window), and `DesktopWindow` logs one
+     warning.
+  In the read-only proof before the switch at show existed, step 3 placed a
+  regular app's new window, about 2.5 s after the show; steps 1 and 2 did
+  not. Steps 1 and 2 still serve windows that a policy change or a Space
+  change left behind.
+- `nativeDesktop.getWindowSpacePlacement(handle)` reports the placement:
+  `status` (`idle`, `pending`, `placed` after at least one retry, `recreate`,
+  `failed`; a window hidden during a placement reads `idle`), `attempts`
+  (order-ins in this placement, which runs from a request until it is placed
+  or fails; requests meanwhile continue it), `accessorySwitch`, `allSpaces`,
+  `onActiveSpace` and `switchActive`; `null` without a native window. The add-on also emits
+  `window_space_placement(handle, result)`, which `DesktopWindow` handles.
+- `nativeDesktop.isWindowOnActiveSpace(handle)` reports
+  `NSWindow.isOnActiveSpace`; `isWindowNonactivating(handle)` whether the
+  add-on made the window non-activating; `getWindowNumber(handle)` the
+  `NSWindow.windowNumber`, which is `kCGWindowNumber` in the window list
+  (Godot makes a new native window, with a new number, at every show of a
+  window other than the main one).
+- `nativeDesktop.getWindowAppearance(handle)` reports what makes a window
+  see-through without a screen capture: `opaque` (`NSWindow.isOpaque`),
+  `backgroundAlpha`, `hasShadow`, `alphaValue` and `layerOpaque` (the content
+  layer); `null` without a native window. Together with the viewport's
+  `transparent_bg` and the alpha of Godot's own viewport image it shows that
+  the background is transparent; how the desktop composites it is only seen on
+  screen.
+- Activating a regular app (for example after sign-in) makes macOS switch to
+  the Space of its ordinary windows, as for any app; the all-Spaces window
+  comes along. `vue_godot_desktop/macos/launch_in_background=true` keeps the
+  launch from doing that (see Launch without taking the focus below).
+
+## Keyboard input in a window that must not take the focus
+
+`focus: 'on-demand'` gives the window `WINDOW_FLAG_NO_FOCUS` and makes it
+non-activating (the add-on calls `-[NSWindow _setPreventsActivation:]`, which
+is what `NSPanel`'s non-activating style does). A click on it does not
+activate the app, a drag does not either. When a `LineEdit`, `TextEdit` or a
+Control with the meta `vue_godot_keyboard_input = true` gets the GUI focus
+(the user clicked it), the window becomes key and the app active (input
+methods need an active app); the `LineEdit` enters editing. Return submits
+and releases the field, Escape or a click elsewhere in the window dismisses
+it; then the window gives up the keyboard and the app that was in front gets
+the focus back. If the user clicks into another app meanwhile, that app keeps
+the focus. `win.keyboard.begin()` / `end({ restoreFocus })` do the same by
+hand.
+
+### Non-activating windows use a non-public AppKit call
+
+To keep a click on the window from activating the app, the add-on calls
+`-[NSWindow _setPreventsActivation:]`. This is **not public API**: it is what
+`NSPanel`'s non-activating style uses internally, and Godot's windows are not
+panels. The add-on calls it only when `NSWindow` responds to the selector, and
+only while `vue_godot_desktop/macos/nonactivating_windows` is `true` (the
+default). `getDesktopFeatureStatus('nonactivating-window')` reports whether it
+is in effect.
+
+When the setting is `false`, or a macOS version no longer has the method, a
+click or a drag on a `focus: 'never'` / `'on-demand'` window activates the app:
+the app the user was working in loses the focus, the menu bar switches to this
+app (a regular app also comes forward in the Dock), and macOS may move to the
+Space of the app's ordinary windows. Keyboard input on demand keeps working and
+still hands the focus back when the text field is dismissed.
+
+**A Mac App Store build must set `vue_godot_desktop/macos/nonactivating_windows=false`**:
+App Review rejects apps that call non-public API.
+
+## Click passthrough
+
+Godot accepts one polygon per window (`Window.mouse_passthrough_polygon`); the
+whole region outside it lets clicks through to the app below. A hit region
+builds that polygon from shapes:
+
+| Shape | Input | Use |
+| --- | --- | --- |
+| `control` / `v-hit-area` | a Control | Buttons, text fields, speech bubbles |
+| `rect`, `polygon` | viewport rectangle, window-pixel polygon | Anything else |
+| `aabb` | `Camera3D` + world-space `AABB` (or a function returning it) | Coarse outline of any 3D content |
+| `skeleton` | `Camera3D` + `Skeleton3D` (+ bones, radius per bone in metres) | Animated skinned characters |
+| `meshes` | `Camera3D` + `GeometryInstance3D[]` | Rigid meshes (a skinned mesh's AABB is its rest pose) |
+| `alpha` | a viewport | Exact silhouette by GPU read-back; 5–11 ms per read-back, default 2 Hz |
+
+Overlapping pieces are united (Godot's `Geometry2D.merge_polygons` on native
+arrays); separate pieces are joined by zero-width bridges, which keeps the
+even-odd test of macOS, Windows (`CreatePolygonRgn`, `ALTERNATE`) and X11
+correct. The region recomputes at `hz` (default 15), skips the union when no
+shape moved more than `tolerancePx`, and pushes the polygon only when it
+changed. With no shape on screen `whenEmpty: 'pass-all'` sets
+`WINDOW_FLAG_MOUSE_PASSTHROUGH`. On macOS Godot applies passthrough once per
+frame, so the frame cap decides how fast the edge follows the cursor: a click
+less than a frame after the pointer moved lands as the previous frame decided
+(proved: 29 ms after a move from the body into a gap of the outline, the click
+reached the window; 338 ms after, it passed through). Automation should wait
+two frames between moving the pointer and pressing.
+
+A shape whose node is freed or outside the scene tree (a skeleton, camera,
+mesh, Control or viewport of a model that is being replaced, before the next
+update removes the shape) is empty for that update; its global transform is
+not read, so Godot raises no `!is_inside_tree()` error.
+
+**Skeleton or AABB for an animated skinned character.** Use `skeleton` with
+the 15–20 main bones (hips, spine, chest, neck, head, upper and lower arms,
+hands, thighs, shins, feet) and a radius per bone that covers the body around
+it: the outline follows the pose, so clicks between an arm and the body or
+around the legs reach the app below. Use `aabb` (world-space bounds) when a
+box is precise enough or the model has no skeleton. Cost per update in
+GodotJS 0.0.1 (QuickJS) on an M3 Pro, measured by the demo:
+
+| Shape | Per update | At 15 Hz |
+| --- | --- | --- |
+| `aabb` | 0.18 ms | 0.3 % of one core |
+| `skeleton`, 14 bones | 0.5 ms (headless) – 2.9 ms (in the running demo, with Controls) | ≈ 1–4 % |
+| `skeleton`, 50 bones | 1.5 ms (headless) – 2.3 ms (running demo) | ≈ 2–3.5 % |
+
+`region.stats` reports `lastCostUs`, `maxCostUs`, `totalCostUs` and the cost
+by stage (`stagesUs`).
+
+## Tray menus
+
+```ts
+const tray = createTrayIcon({
+  icon: 'res://tray.svg',
+  tooltip: 'My app',
+  menu: [
+    { label: 'Show', onSelect: show },
+    { type: 'checkbox', label: 'On all Spaces', checked: true, onChange: setAllSpaces },
+    { type: 'separator' },
+    { type: 'submenu', label: 'More', items: [{ label: 'About', onSelect: about }] },
+    { label: 'Quit', accelerator: 'CmdOrCtrl+Q', onSelect: quit },
+  ],
+})
+tray.setMenu(nextMenu) // rebuilt only if the structure changed; after the menu closes if it is open
+```
+
+On macOS a click on the icon opens the menu (`onClick` is not called when a
+menu is set); on Windows the right button opens it and the other buttons call
+`onClick`. Linux has no status indicator in Godot: `createTrayIcon` throws
+`unsupported-platform`, `<TrayIcon>` logs a warning and emits `unsupported`.
+
+## Browser sign-in (RFC 8252)
+
+```ts
+const result = await runLoopbackAuthorization({
+  buildAuthorizeUrl: ({ port, state, codeChallenge, codeChallengeMethod }) =>
+    `https://example.com/auth/native?port=${port}&state=${state}&code_challenge=${codeChallenge}&code_challenge_method=${codeChallengeMethod}`,
+  response: () => ({ title: 'Signed in', message: 'You can close this tab.' }),
+})
+// exchange result.code + result.codeVerifier with your server
+```
+
+The receiver listens on `127.0.0.1` at a port the system chooses, accepts only
+`GET` on the exact path (default `/callback`) with `Host: 127.0.0.1:<port>`
+(DNS-rebinding defence), answers 404/405/400 to anything else and keeps
+waiting, reads at most 8 KB per request, answers the accepted request with a
+small `no-store` page (or a 302), then stops listening. `state` is compared
+before anything else; an `error` redirect rejects with `OAuthRedirectError`.
+After the redirect the app comes to the front (`activateApp()`: macOS 14+
+refuses some self-activations from the background; an exported app then asks
+Launch Services, as a Dock click does).
+
+## Secure storage (Keychain)
+
+`installDesktop()` registers the macOS Keychain (generic passwords in the
+login keychain; service = `secureStorageService`, account = key) as the
+`@vue-godot/device` secure-storage adapter, so `getSecureItem()`,
+`setSecureItem()` and `removeSecureItem()` use it.
+
+Every request is asynchronous. A Keychain call can wait for the user: macOS
+asks "allow access?" when a build with another code signature reads an item
+(each new ad hoc build asks once per item), and the call waits for as long as
+the prompt is open. The add-on therefore runs each request on its own serial
+queue and answers with the `keychain_result` signal on a later main-loop
+iteration. Neither the main thread (rendering, input) nor the JavaScript job
+that asked waits; the app can show its UI, and a "waiting for Keychain
+access" state if it likes, while the Promise is pending. Requests run one at
+a time in the order they are made, so a read after a write sees the write,
+and a request queued behind an open prompt waits for it.
+
+```ts
+import { getSecureItem } from '@vue-godot/device'
+import { isSecureStorageError } from '@vue-godot/desktop'
+
+try {
+  const token = await getSecureItem('session')
+} catch (error) {
+  if (isSecureStorageError(error) && error.reason === 'denied') {
+    // the user chose Deny: sign in again
+  }
+}
+```
+
+A failed request rejects with `SecureStorageError`:
+
+| `reason` | When |
+|---|---|
+| `denied` | The user chose Deny in the prompt (`errSecAuthFailed`, -25293). |
+| `cancelled` | The user cancelled a Keychain dialog, for example the unlock dialog (`errSecUserCanceled`, -128). |
+| `interaction-not-allowed` | macOS had to ask but could not show a prompt, for example while the screen is locked (`errSecInteractionNotAllowed`, -25308). |
+| `timeout` | No answer within `timeoutMs` (`installDesktop({ secureStorageTimeoutMs })`, default 60 000; 0 waits without limit). The Keychain call itself cannot be stopped: it still finishes, and a write may still be stored. |
+| `failed` | Any other status: `status` holds the `OSStatus`, the message says what macOS reports. |
+
+A missing add-on or an editor process rejects with the usual
+`DeviceCapabilityError` for `secure-storage`. The status-to-reason mapping
+follows Apple's documented codes; the prompt itself was not clicked in a test.
+
+## macOS add-on and signing notes
+
+- Launch at login uses `SMAppService.mainAppService` (macOS 13+) and works only
+  in an exported app; System Settings shows the bundle's name. An ad-hoc
+  signed app can register; distribute with a Developer ID.
+- Asking `SMAppService` for the status is a synchronous request to a system
+  daemon that checks the app's code: 100–300 ms for the 75 MB demo (2–6 ms
+  for a tiny bundle). The add-on therefore caches it and fetches it on a
+  background queue at start, when the app becomes active, after
+  `setLaunchAtLogin()`, and at most every 5 s when it is read, so
+  `getLaunchAtLoginStatus()` is cheap enough for a template or a status
+  poll. It can be up to 5 s behind a change made in System Settings while the
+  app stays active; `onLaunchAtLoginStatusChange(handler)` reports every
+  change it sees. (Before this, a demo that read the status every 200 ms ran
+  at 1 fps as an exported app.)
+- Keychain items belong to the code signature that created them. After an
+  ad-hoc re-sign macOS asks once before another build reads them; in editor
+  runs the items belong to Godot.app. A Developer ID signature keeps the same
+  designated requirement across builds, so a signed update does not ask
+  again. The request is asynchronous either way (see Secure storage).
+- Microphone: set the export option `privacy/microphone_usage_description`
+  and, with the hardened runtime, `codesign/entitlements/audio_input`. Without
+  the usage string `requestMicrophonePermission()` rejects with
+  `export-misconfiguration` instead of letting macOS end the process.
+- Hotkeys use Carbon `RegisterEventHotKey`: no Accessibility or Input
+  Monitoring permission. macOS 15+ refuses hotkeys with only Option/Shift.
+- App Nap can throttle a background app; `createPowerPolicy` opts out while
+  a window is visible and allows it again while idle. (A 1 fps exported demo
+  turned out to be the launch-at-login status polling, see above.)
+- No focus at launch: `vue_godot_desktop/macos/launch_in_background=true`,
+  see [Launch without taking the focus](#launch-without-taking-the-focus-macos).
+
+## Launch without taking the focus (macOS)
+
+An app that activates moves the user to the Space of its ordinary windows:
+from another app's full-screen Space, to a desktop Space. With
+`vue_godot_desktop/macos/launch_in_background=true`:
+
+- The app's policy is "prohibited" from the add-on's start until the launch
+  finishes, so Godot's activation when its main window first shows, and the
+  activation Launch Services asks for when the Dock or Finder opens the app,
+  are refused. `finishLaunch()` (called by `installDesktop`, or after 5 s)
+  sets the configured policy without activating; an activation that gets
+  through during the launch is handed back to the app that was in front.
+  `isAccessoryMode()` meanwhile reports the configured policy, and switching
+  to the policy the app already has succeeds.
+- Started without Launch Services (from a terminal, or by a process that runs
+  the executable inside the bundle itself, as a test harness does), Godot runs
+  a workaround that makes the process a foreground application
+  (`TransformProcessType`) and activates it, past the prohibited policy. The
+  add-on skips that workaround during the launch; `launchInfo()` reports
+  `unbundledActivationGuarded` and `unbundledActivationSkipped`. Started from
+  the Dock, Finder, a login item or `open`, Godot does not run it.
+- `launchInfo().becameActiveAtLaunch` and `yieldedAtLaunch` say whether an
+  activation got through and was handed back.
+
+What stays with the app (the add-on cannot set it):
+
+- Export option `application/additional_plist_content` with
+  `<key>LSUIElement</key><true/>` for an app that starts in accessory mode:
+  no Dock icon and no menu bar during the launch. Do not use
+  `LSBackgroundOnly`: such an app can never be active, so keyboard input on
+  demand cannot work.
+- Project settings `vue_godot_desktop/macos/launch_in_background=true` and
+  `vue_godot_desktop/macos/activation_policy="accessory"`.
+- The app's own start code: calling `activateApp()` or `setAccessoryMode(false)`
+  with an ordinary window open, or showing a `focus: 'normal'` window with
+  `show({ activate: true })`, activates the app and moves the user to that
+  window's Space. A new ordinary window opened while the user is on another
+  app's full-screen Space is placed on a desktop Space.
+- An all-Spaces window (a desktop pet) that `DesktopWindow` shows while the
+  app has the regular policy and is not active is made under a short switch
+  to the accessory policy (the Dock icon is gone for that moment). An app
+  that shows the Window node itself, or turns the switch off, gets the
+  placement steps above (up to about 4 s).
+- The first start of a newly exported or newly installed app can take several
+  seconds longer than later starts: macOS checks the new bundle and compiles
+  Godot's Metal shaders (in the proof, 7.3 s for a fresh copy of the demo,
+  then 1–2 s).
+
+## Requirements
+
+- Godot 4.4+ (tested with official 4.8-stable), godot-js-runtime 0.1.0+ (it
+  exports GDExtension singletons from `godot`), `@vue/runtime-core` 3.3+.
+- macOS 12+ for the add-on (launch at login: 13+). The add-on is built from
+  `native/` with the same godot-cpp commit as godot-js-runtime.
+
+## Tests
+
+```bash
+npm test --workspace=packages/desktop          # unit tests with a fake engine
+npm run build:native --workspace=packages/desktop
+npm run smoke:native --workspace=packages/desktop   # stock Godot, headless
+npm run smoke --workspace=desktop-companion-demo     # godot-js-runtime + add-on + Vue app, headless
+npm run proof:macos --workspace=desktop-companion-demo   # real windows (moves the mouse)
+npm run proof:macos --workspace=desktop-companion-demo -- --fullscreen-space   # read-only, another app in full screen
+npm run proof:macos --workspace=desktop-companion-demo -- --fullscreen-space --app <Exported.app> --launch-services
+npm run export:macos --workspace=desktop-companion-demo  # exported, thinned, signed app
+```
+
+CI: `desktop-native.yml` builds the add-on and runs `smoke:native` (stock
+Godot, no JavaScript runtime); `desktop-demo-smoke.yml` builds the JavaScript
+runtime and the add-on from the tree and runs the demo's headless smoke, so a
+runtime change that breaks the desktop layer fails there. The demo smoke fails
+on any JavaScript error in the Godot log, also one thrown inside a Godot
+callback or an interrupted Promise job. `VGD_SMOKE_SKIP_KEYCHAIN=1` skips the
+Keychain round trip on runners without an unlocked login keychain.
+
+`smoke:native` also compiles `native/src/macos/godot_appkit.mm` with a small
+AppKit program (`scripts/check-godot-appkit.mjs`), with windows that are never
+ordered in: a non-activating borderless window still has
+`styleMask == NSWindowStyleMaskBorderless`, no shadow and background alpha 0,
+and the launch guard skips a stand-in for Godot's unbundled-start activation
+only while the launch runs. It also compiles `native/src/macos/space_placement.mm`
+with a check program (`scripts/check-space-placement.mjs`) that runs the
+placement steps on fake windows with a virtual clock, for a window server that
+decides at each order-in and for one that keeps a window where it was made:
+retries, the accessory switch and its end, the switch before a window is made
+(placed at once when the window server sees the policy in time, a new native
+window when it does not, no switch while the app is active, a switch that
+never sees a window ends), a new native window (reported deferred, as the
+add-on emits it), the 10 s limit, a newer request replacing a running one, the
+app setting its own policy or activating meanwhile (also an activation that
+macOS refuses: no second switch), the main window (no switch, failed at once,
+the 10 s limit left for the others), the status of a window hidden during a
+placement or placed after a "recreate", and a timer from before an uninstall.
+
+The read-only full-screen proof records the front app and whether the Dock's
+window is on screen (it is not on a full-screen Space) before and after the
+launch, every change until the demo is ready, and at each check; it checks
+that the launch kept the full-screen Space, and after the start, the regular
+policy, hide/show and the accessory policy that the pet is on that Space and
+see-through (not opaque, background alpha < 0.01, no shadow, borderless,
+`transparent_bg`, viewport border strip alpha < 0.01). After each step it
+records the pet's Space over time (window number, window list, `isOnActiveSpace`,
+the add-on's placement, the app's policy as other apps see it, the front app),
+for 3 s after the switch back to the accessory policy. It finds the pet in the
+window list by its window number. A full-screen app may draw its Space with
+several full-width windows (Chrome does); the check adds up their height. `--launch-services activate|background`
+starts the exported app (or the editor binary) through Launch Services as
+the Dock (activate) or a login item (background) does; without it the harness
+runs the executable itself.
+
+`smoke:native` runs the Keychain round trip through the asynchronous calls
+with `VUEGODOT_DESKTOP_TEST_KEYCHAIN_DELAY_MS=400`: the add-on holds each
+request that long on its queue (standing in for an open prompt), and the
+smoke checks that the call returned at once and that the main loop kept
+running meanwhile. The variable is for tests only; it delays every Keychain
+request of the process that has it set.
+
+## License
+
+MIT

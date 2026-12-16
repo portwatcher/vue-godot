@@ -1,0 +1,9 @@
+native/third_party/
+native/.sconsign.dblite
+native/compile_commands.json
+native/**/*.o
+native/**/*.os
+native/**/*.obj
+native/src/gen/
+addon/vuegodot_desktop/bin/*
+!addon/vuegodot_desktop/bin/.gitkeep

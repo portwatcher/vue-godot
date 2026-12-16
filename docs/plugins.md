@@ -1,10 +1,22 @@
 # Plugin And Adapter Guide
 
-Vue Godot does not bundle native camera, microphone, location, deep-link,
-notification, or share-sheet plugins. Instead, native integrations register
-adapters through `@vue-godot/device`, and browser-like wrappers in
-`@vue-godot/browser` expose those capabilities only when a real backend is
-present.
+Vue Godot does not bundle native camera, microphone capture, location,
+deep-link, notification, or share-sheet plugins for mobile. Instead, native
+integrations register adapters through `@vue-godot/device`, and browser-like
+wrappers in `@vue-godot/browser` expose those capabilities only when a real
+backend is present.
+
+For desktop apps Vue Godot ships one first-party native add-on,
+`vuegodot_desktop` (a small GDExtension, built from
+`packages/desktop/native` with the same godot-cpp commit as godot-js-runtime). It is
+optional: copy `addons/vuegodot_desktop/` into the project to enable the
+macOS desktop features of [`@vue-godot/desktop`](../packages/desktop/README.md)
+(all Spaces, accessory mode, non-activating windows, keyboard focus hand-back,
+real hide, launch at login, global hotkeys, App Nap opt-out). `installDesktop()`
+registers its Keychain store as the `secure-storage` adapter and its
+`AVCaptureDevice` status as the microphone `PermissionAdapter`. Without the
+add-on these report `missing-plugin`; on Windows and Linux they report
+`unsupported-platform` until the add-on gains those platforms.
 
 ## Adapter Lifecycle
 
@@ -86,6 +98,7 @@ Current first-party contracts:
 | `notifications` | `NotificationAdapter` | `Notification` and direct `@vue-godot/device/system` helper |
 | `permissions` | `PermissionAdapter` | `navigator.permissions.query()` adapter-first lookup |
 | `share` | `ShareAdapter` | Direct `@vue-godot/device/system` helper |
+| `secure-storage` | `SecureStorageAdapter` | `getSecureItem()` / `setSecureItem()` / `removeSecureItem()`; macOS Keychain implementation in `@vue-godot/desktop` |
 
 Adapters may be implemented by a Godot script plugin, a native Android/iOS
 plugin, desktop integration code, or app-specific JavaScript that bridges to a

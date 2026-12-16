@@ -150,6 +150,7 @@ vue-godot integrate [dir] [options]
 | `--storage`    | Add a Web Storage helper module                                |
 | `--network`    | Add a network reachability helper module                       |
 | `--device-api` | Add a native/device adapter status helper module               |
+| `--desktop`    | Add `@vue-godot/desktop` and its project settings              |
 
 This command:
 
@@ -160,6 +161,15 @@ This command:
 5. Adds `@vue-godot/device` when `--device` is provided, including when combined with `--html`
 6. Adds starter feature modules when `--router`, `--storage`, `--network`, or `--device-api` are provided
 7. Adds production export guidance and a non-failing export-setting warning script
+8. With `--desktop`: adds `@vue-godot/desktop` (and `@vue-godot/browser`,
+   `@vue-godot/device`), keeps the desktop component tags out of
+   `isCustomElement` in `vue/vite.config.ts`, calls `installDesktop()` and
+   `app.use(desktopPlugin)` in `vue/src/main.ts`, and writes
+   `display/window/per_pixel_transparency/allowed=true`,
+   `display/window/subwindows/embed_subwindows=false` and the default
+   `[vue_godot_desktop]` options into `project.godot` (existing
+   `vue_godot_desktop` values are kept). The native add-on
+   `addons/vuegodot_desktop/` is copied by hand, like the godot-js-runtime add-on.
 
 The copied `vue/` template and `node_modules/`, `gen/`, and `typings/` ignore
 markers keep Godot's asset scan focused on generated `dist/` output rather
@@ -247,6 +257,14 @@ vue-godot doctor [dir] [options]
 | ---------------- | -------------------------------------------------------------------------- |
 | `--exports-only` | Only scan `vue/`, `src/`, and `export_presets.cfg` for permission warnings |
 | `--migration`    | Scan CSS/Vue source for web-to-Godot migration risks                       |
+
+For projects that depend on `@vue-godot/desktop`, `doctor` also checks:
+transparency and separate-window project settings against the features the
+source uses (error), the `vuegodot_desktop` add-on (warning), the Vite tags of
+`<DesktopWindow>`/`<TrayIcon>` (error), the Windows renderer for transparent
+windows (warning), and the macOS export keys for the microphone usage text,
+the `audio_input` entitlement and `LSUIElement` for accessory launches
+(warning).
 
 `doctor` exits with a non-zero status only for errors. Missing export presets,
 missing `node_modules`, and adapter-backed API setup are warnings because they

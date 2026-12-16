@@ -1,0 +1,30 @@
+{
+  "name": "desktop-companion-demo",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Desktop companion demo for @vue-godot/desktop: transparent on-top window with a 3D character, click passthrough, drag, tray menu, browser sign-in, Keychain",
+  "type": "commonjs",
+  "scripts": {
+    "build": "npm run build:deps && vite build -c vue/vite.config.ts",
+    "build:deps": "npm run --workspace=@vue-godot/runtime-tscn build && npm run --workspace=@vue-godot/device build && npm run --workspace=@vue-godot/browser build && npm run --workspace=@vue-godot/desktop build",
+    "dev": "npm run build:deps && vite build --watch -c vue/vite.config.ts",
+    "prepare:addons": "node scripts/prepare-addons.mjs",
+    "smoke": "node scripts/smoke.mjs",
+    "proof:macos": "node scripts/proof-macos.mjs",
+    "export:macos": "node scripts/export-macos.mjs",
+    "gen:types": "vue-godot gen-types"
+  },
+  "devDependencies": {
+    "@types/node": "^20.11.18",
+    "@vitejs/plugin-vue": "^5.2.4",
+    "@vue-godot/cli": "*",
+    "vite": "^6.3.5"
+  },
+  "dependencies": {
+    "@vue-godot/browser": "*",
+    "@vue-godot/desktop": "*",
+    "@vue-godot/device": "*",
+    "@vue-godot/runtime-tscn": "*",
+    "@vue/runtime-core": "^3.5.14"
+  }
+}

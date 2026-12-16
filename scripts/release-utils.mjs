@@ -69,6 +69,18 @@ export const releasePackageConfigs = [
     expectedFiles: ['dist/index.js', 'dist/index.d.ts'],
   },
   {
+    name: '@vue-godot/desktop',
+    dir: 'packages/desktop',
+    expectedFiles: [
+      'dist/index.js',
+      'dist/index.d.ts',
+      'dist/vue/index.js',
+      'dist/vue/index.d.ts',
+      'dist/tags.js',
+      'dist/tags.d.ts',
+    ],
+  },
+  {
     name: '@vue-godot/html',
     dir: 'packages/html',
     expectedFiles: ['dist/index.js', 'dist/index.d.ts', 'volar-plugin.cjs'],
@@ -79,6 +91,7 @@ const publishOrder = [
   '@vue-godot/runtime-tscn',
   '@vue-godot/device',
   '@vue-godot/browser',
+  '@vue-godot/desktop',
   '@vue-godot/html',
   '@vue-godot/cli',
   'vue-godot',

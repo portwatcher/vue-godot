@@ -1,0 +1,210 @@
+// Tray / status-bar icon with a native menu (DisplayServer status indicator +
+// NativeMenu). macOS and Windows; Linux has no status indicator in Godot.
+import { DisplayServer, Image, ImageTexture, NativeMenu, RID, ResourceLoader, Texture2D } from 'godot'
+import { createDeviceCapabilityError } from '@vue-godot/device'
+import { godotKeyForAccelerator, parseAccelerator } from '../platform/accelerator.js'
+import { currentDesktopPlatform } from '../platform/os.js'
+import { scheduler } from '../utils/scheduler.js'
+import { findItem, itemPath, itemType, menuSignature } from './model.js'
+import type { TrayMenuCheckboxItem, TrayMenuItem, TrayMenuSubmenuItem, TrayMenuActionItem } from './model.js'
+
+export interface TrayClickEvent {
+  /** Godot MouseButton value (1 left, 2 right, 3 middle). */
+  button: number
+  position: { x: number; y: number }
+}
+
+export interface TrayIconOptions {
+  /** A Texture2D, a res:// resource path, or an image file path. */
+  icon: Texture2D | string
+  tooltip?: string
+  menu?: readonly TrayMenuItem[]
+  /**
+   * Called on a click on the icon. On macOS a click opens the menu when one
+   * is set and this callback is not called; on Windows the right button
+   * opens the menu and other buttons call it.
+   */
+  onClick?: (event: TrayClickEvent) => void
+}
+
+export interface TrayIcon {
+  readonly id: number
+  setMenu(menu: readonly TrayMenuItem[]): void
+  setIcon(icon: Texture2D | string): void
+  setTooltip(tooltip: string): void
+  /** The menu items as last set (for tests and dev tools). */
+  readonly menu: readonly TrayMenuItem[]
+  /** Run the action of the item at `path` (e.g. "0", "2/1"), as a menu click does. */
+  activate(path: string): void
+  dispose(): void
+}
+
+export function isTraySupported(): boolean {
+  try {
+    return DisplayServer.has_feature(DisplayServer.Feature.FEATURE_STATUS_INDICATOR)
+  } catch {
+    return false
+  }
+}
+
+function loadIcon(icon: Texture2D | string): Texture2D {
+  if (typeof icon !== 'string') return icon
+  if (icon.startsWith('res://') || icon.startsWith('uid://')) {
+    const resource: unknown = ResourceLoader.load(icon)
+    if (resource && Texture2D.is_instance(resource)) return resource
+  }
+  const image = Image.load_from_file(icon)
+  if (!image) throw new Error(`Cannot load tray icon "${icon}"`)
+  return ImageTexture.create_from_image(image)
+}
+
+export function createTrayIcon(options: TrayIconOptions): TrayIcon {
+  if (!isTraySupported()) {
+    throw createDeviceCapabilityError('unsupported-platform', 'tray', {
+      message: `Tray icons are not available with the ${String(DisplayServer.get_name())} display server.`,
+    })
+  }
+  const isMac = currentDesktopPlatform() === 'macos'
+  let items: readonly TrayMenuItem[] = []
+  let signature = ''
+  let rootMenu: RID | null = null
+  let submenus: RID[] = []
+  let pendingRebuild = false
+  let disposed = false
+  let onClick = options.onClick
+
+  const id = Number(
+    DisplayServer.create_status_indicator(loadIcon(options.icon), options.tooltip ?? '', (...args: unknown[]) => {
+      const position = (args[1] ?? {}) as { x?: unknown; y?: unknown }
+      onClick?.({ button: Number(args[0]), position: { x: Number(position.x ?? 0), y: Number(position.y ?? 0) } })
+    }),
+  )
+
+  const run = (path: string) => {
+    const item = findItem(items, path)
+    if (!item) return
+    switch (itemType(item)) {
+      case 'checkbox': {
+        const checkbox = item as TrayMenuCheckboxItem
+        checkbox.onChange?.(!checkbox.checked)
+        break
+      }
+      case 'item':
+        ;(item as TrayMenuActionItem).onSelect?.()
+        break
+      default:
+        break
+    }
+  }
+
+  const accelerator = (text: string | undefined): number => {
+    if (!text) return 0
+    try {
+      return godotKeyForAccelerator(parseAccelerator(text, isMac))
+    } catch {
+      return 0
+    }
+  }
+
+  const fill = (menu: RID, level: readonly TrayMenuItem[], path: number[]) => {
+    level.forEach((item, index) => {
+      const tag = itemPath([...path, index])
+      const callback = (selectedTag: unknown) => run(String(selectedTag ?? tag))
+      switch (itemType(item)) {
+        case 'separator':
+          NativeMenu.add_separator(menu)
+          break
+        case 'checkbox': {
+          const checkbox = item as TrayMenuCheckboxItem
+          const position = NativeMenu.add_check_item(menu, checkbox.label, callback, callback, tag, accelerator(checkbox.accelerator))
+          NativeMenu.set_item_checked(menu, position, checkbox.checked)
+          if (checkbox.enabled === false) NativeMenu.set_item_disabled(menu, position, true)
+          break
+        }
+        case 'submenu': {
+          const submenu = item as TrayMenuSubmenuItem
+          const child = NativeMenu.create_menu()
+          submenus.push(child)
+          fill(child, submenu.items, [...path, index])
+          const position = NativeMenu.add_submenu_item(menu, submenu.label, child, tag)
+          if (submenu.enabled === false) NativeMenu.set_item_disabled(menu, position, true)
+          break
+        }
+        default: {
+          const action = item as TrayMenuActionItem
+          const position = NativeMenu.add_item(menu, action.label, callback, callback, tag, accelerator(action.accelerator))
+          if (action.enabled === false) NativeMenu.set_item_disabled(menu, position, true)
+        }
+      }
+    })
+  }
+
+  const freeSubmenus = () => {
+    for (const menu of submenus) NativeMenu.free_menu(menu)
+    submenus = []
+  }
+
+  const rebuild = () => {
+    pendingRebuild = false
+    if (disposed) return
+    if (items.length === 0) {
+      if (rootMenu) {
+        // An empty RID detaches the menu from the indicator.
+        DisplayServer.status_indicator_set_menu(id, new RID())
+        NativeMenu.free_menu(rootMenu)
+        rootMenu = null
+      }
+      freeSubmenus()
+      return
+    }
+    if (!rootMenu) {
+      rootMenu = NativeMenu.create_menu()
+      NativeMenu.set_popup_close_callback(rootMenu, () => {
+        if (pendingRebuild) scheduler().nextFrame(rebuild)
+      })
+      DisplayServer.status_indicator_set_menu(id, rootMenu)
+    }
+    NativeMenu.clear(rootMenu)
+    freeSubmenus()
+    fill(rootMenu, items, [])
+  }
+
+  const tray: TrayIcon = {
+    id,
+    get menu() {
+      return items
+    },
+    setMenu(menu) {
+      items = menu
+      const next = menuSignature(menu)
+      if (next === signature) return
+      signature = next
+      // Rebuilding an open menu disturbs it: wait until it closes.
+      if (rootMenu && NativeMenu.is_opened(rootMenu)) {
+        pendingRebuild = true
+        return
+      }
+      rebuild()
+    },
+    setIcon(icon) {
+      DisplayServer.status_indicator_set_icon(id, loadIcon(icon))
+    },
+    setTooltip(tooltip) {
+      DisplayServer.status_indicator_set_tooltip(id, tooltip)
+    },
+    activate(path) {
+      run(path)
+    },
+    dispose() {
+      if (disposed) return
+      disposed = true
+      onClick = undefined
+      DisplayServer.delete_status_indicator(id)
+      if (rootMenu) NativeMenu.free_menu(rootMenu)
+      rootMenu = null
+      freeSubmenus()
+    },
+  }
+  if (options.menu) tray.setMenu(options.menu)
+  return tray
+}

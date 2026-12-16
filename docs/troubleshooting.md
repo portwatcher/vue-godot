@@ -170,6 +170,17 @@ components render incorrectly, compare your config with
 `apps/html-demo/vue/vite.config.ts` and ensure `htmlPlugin` is registered in
 `main.ts`.
 
+### My Own Component Renders As An Empty Node (`Cannot get class 'SignInView'`)
+
+The generated Vite config treats every capitalized tag as a Godot class, before
+Vue looks for a component. A PascalCase tag for one of your own single-file
+components (`<SignInView>`) therefore reaches `ClassDB`: Godot prints
+`Cannot get class 'SignInView'`, the renderer warns
+`Unsupported Godot node class "SignInView"` and inserts an empty `Node`. Use
+kebab-case for your own components in templates (`<sign-in-view></sign-in-view>`)
+or `<component :is="SignInView"></component>`; see
+[naming your own components](runtime.md#naming-your-own-components).
+
 ### Volar Or TypeScript Does Not Know Godot Tags
 
 Install godot-js-runtime by extracting its release ZIP at the project root, then
@@ -289,6 +300,107 @@ platform guide:
 - [Desktop](./platforms/desktop.md)
 
 The browser package does not fake these APIs without a real backend.
+
+### Godot 4.8 Crashes After The First Headless Import
+
+On Godot 4.8 an editor run (`--headless --import`, or opening the project)
+can crash with signal 11 when it quits after the first import that discovers
+a GDExtension (godot-js-runtime, `vuegodot_desktop`, other add-ons); macOS then shows a
+crash report. The second import is clean. To avoid it, list the extensions in
+`.godot/extension_list.cfg` before the first import, one `res://…gdextension`
+path per line (`apps/desktop-companion-demo/scripts/prepare-addons.mjs` does).
+
+### "Extension Class … Appears To Be Already Registered"
+
+Godot found a second `.gdextension` for the same library, usually inside a
+`node_modules/` folder in the project. Keep the add-on only under `addons/`,
+keep `node_modules/.gdignore` (`vue-godot doctor` checks it), and remove the
+extra path from `.godot/extension_list.cfg`. Vue Godot packages on npm carry no
+`.gdextension` and no Godot `.uid` files (a repository test checks the
+tarballs).
+
+### Desktop Components Render As Plain Nodes
+
+`<DesktopWindow>` or `<TrayIcon>` appearing as empty Godot `Node`s means the
+Vite config treats them as Godot classes. Keep `DESKTOP_COMPONENT_TAGS` from
+`@vue-godot/desktop/tags` out of `isCustomElement` (`vue-godot doctor` reports
+this) and register `desktopPlugin` from `@vue-godot/desktop/vue`.
+
+### A Background Desktop App Runs At 1–2 fps (macOS)
+
+First look for a slow synchronous call on the main thread: sample the running
+app (`sample <pid> 3`) and read the main thread's stack. The exported desktop
+demo ran at 1 fps, also headless, because it read the launch-at-login status
+every 200 ms and each `SMAppService` status request took 100–300 ms (the
+system daemon checks the app's code); JavaScript jobs then also hit the runtime's
+execution limit (`InternalError: interrupted`, see below). The add-on now caches
+that status and refreshes it on a background queue (30 fps, 0.3–0.7 ms per
+status read), so `getLaunchAtLoginStatus()` is cheap; apply the same rule to
+your own native calls.
+
+App Nap can also throttle exported apps that are not in front.
+`createPowerPolicy()` from `@vue-godot/desktop` opts out while a window is
+visible. Godot also draws nothing to windows that are completely covered, so
+the frame rate drops while no window of the app is visible.
+
+### A Desktop Window Does Not Show Over A Full-Screen App (macOS)
+
+Check the window's options and the app's policy: `allSpaces`, a `focus` of
+`'on-demand'` or `'never'`, and `vue_godot_desktop/macos/nonactivating_windows`
+not set to `false`. Accessory mode is the known way for a window to float over
+another app's full-screen Space. A window that Godot made while the app had
+the regular policy (after a hide and show, for example) lands on a desktop
+Space, because macOS decides when a window is first ordered in. `DesktopWindow`
+therefore switches a regular, inactive app to the accessory policy for a
+moment before Godot makes such a window (unless
+`vue_godot_desktop/macos/full_screen_accessory_switch=false`); if the window
+still lands off the active Space, the add-on retries and, last, lets Godot make
+a new native window under that policy. `nativeDesktop.getWindowSpacePlacement(handle)`
+says how far it got; a `DesktopWindow` logs one warning
+(`kept the all-Spaces window ... off the active Space`) when it failed. Show
+the window while the app has the accessory policy where you can. If the
+user is moved to a desktop Space at launch, see "The App Moves The User Off A
+Full-Screen Space At Launch". The read-only proof checks it with any app in
+full screen on the visible Space and sends no input:
+`npm run proof:macos --workspace=desktop-companion-demo -- --fullscreen-space`.
+
+### The App Moves The User Off A Full-Screen Space At Launch (macOS)
+
+The app was activated: macOS shows the Space of its ordinary windows. Set
+`vue_godot_desktop/macos/launch_in_background=true` (and
+`activation_policy="accessory"` with `LSUIElement` for a companion), and do
+not call `activateApp()` or `setAccessoryMode(false)` from start code.
+`nativeDesktop.launchInfo()` tells what happened: `becameActiveAtLaunch`,
+`yieldedAtLaunch`, and `unbundledActivationSkipped` (Godot's activation for an
+app started without Launch Services, for example from a terminal, which the
+add-on skips during the launch).
+
+### A Transparent Window Gets A Title Bar Or A Shadow After Hide And Show (macOS)
+
+Godot makes a new native window at each show of a window other than the main
+one, from the flags it read back from the old one, and it reads "borderless"
+as `styleMask == NSWindowStyleMaskBorderless`. Code that changes the reported
+style mask of a Godot window (for example to add
+`NSWindowStyleMaskNonactivatingPanel`) makes the next show create a titled
+window; a transparent titled window gets a shadow and a background alpha of
+0.004. `@vue-godot/desktop` leaves the style mask alone;
+`nativeDesktop.getWindowAppearance(handle)` shows the native flags.
+
+### `JavaScript Promise job drain failed: InternalError: interrupted`
+
+godot-js-runtime stops JavaScript that runs longer than
+`godot_js_runtime/runtime/execution_timeout_milliseconds` (5000 ms by default
+in a project). The time counts from the start of one run (a callback, or all
+Promise jobs of one frame together) and includes the time spent inside native
+calls. A synchronous native call that waits, for a system prompt, a daemon or
+the network, ends the run with this error, and an `await` that was running in
+it does not continue: a sign-in restore, for example, never finishes.
+
+Make such calls asynchronous: the native side works on another thread and
+answers with a signal. `@vue-godot/desktop` does this for the Keychain (a
+Keychain "allow access" prompt can stay open for as long as the user leaves
+it) and for the launch-at-login status. Raising the setting only moves the
+limit.
 
 ## Reproducible Bug Reports
 

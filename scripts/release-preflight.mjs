@@ -135,6 +135,7 @@ function checkPackageMetadata(packagesByName) {
 
   const browser = packagesByName.get('@vue-godot/browser')
   const device = packagesByName.get('@vue-godot/device')
+  const desktop = packagesByName.get('@vue-godot/desktop')
   const html = packagesByName.get('@vue-godot/html')
   const runtime = packagesByName.get('@vue-godot/runtime-tscn')
   const cli = packagesByName.get('@vue-godot/cli')
@@ -152,6 +153,25 @@ function checkPackageMetadata(packagesByName) {
       '@vue-godot/browser dependency @vue-godot/device',
       browser.dependencies?.['@vue-godot/device'],
       expectedRange(device.version),
+    )
+  }
+  if (desktop && browser && device) {
+    assertEqual(
+      '@vue-godot/desktop dependency @vue-godot/browser',
+      desktop.dependencies?.['@vue-godot/browser'],
+      expectedRange(browser.version),
+    )
+    assertEqual(
+      '@vue-godot/desktop dependency @vue-godot/device',
+      desktop.dependencies?.['@vue-godot/device'],
+      expectedRange(device.version),
+    )
+  }
+  if (desktop && runtime) {
+    assertEqual(
+      '@vue-godot/desktop peer dependency @vue-godot/runtime-tscn',
+      desktop.peerDependencies?.['@vue-godot/runtime-tscn'],
+      '>=0.0.1',
     )
   }
   if (html && runtime) {
@@ -341,6 +361,12 @@ function checkPackDryRun() {
     for (const expectedFile of expectedFiles) {
       if (!files.has(expectedFile)) {
         failures.push(`${config.name}: package tarball missing ${expectedFile}`)
+      }
+    }
+    // Godot *.uid files and loadable .gdextension descriptors never ship on npm.
+    for (const file of files) {
+      if (file.endsWith('.uid') || file.endsWith('.gdextension')) {
+        failures.push(`${config.name}: package tarball must not include ${file}`)
       }
     }
 

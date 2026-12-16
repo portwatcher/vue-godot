@@ -1,0 +1,1220 @@
+// macOS implementation of the vuegodot_desktop platform layer.
+// Windows are addressed by the NSWindow pointer that
+// DisplayServer.window_get_native_handle(WINDOW_HANDLE, id) returns; every
+// handle is checked against [NSApp windows] before use.
+#import <AVFoundation/AVFoundation.h>
+#import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
+#import <Security/Security.h>
+#import <SystemConfiguration/SystemConfiguration.h>
+#import <ServiceManagement/ServiceManagement.h>
+
+#include <objc/message.h>
+#include <unistd.h>
+
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
+#include <map>
+#include <mutex>
+
+#include <godot_cpp/classes/os.hpp>
+#include <godot_cpp/variant/utility_functions.hpp>
+
+#include "desktop_platform.h"
+#include "godot_appkit.h"
+#include "space_placement.h"
+
+using namespace godot;
+
+namespace {
+
+NSString *to_ns(const String &value) {
+	CharString utf8 = value.utf8();
+	NSString *result = [NSString stringWithUTF8String:utf8.get_data()];
+	return result != nil ? result : @"";
+}
+
+String to_godot(NSString *value) {
+	if (value == nil) {
+		return String();
+	}
+	return String::utf8([value UTF8String]);
+}
+
+Dictionary failure(const String &error) {
+	Dictionary result;
+	result["ok"] = false;
+	result["error"] = error;
+	return result;
+}
+
+Dictionary success() {
+	Dictionary result;
+	result["ok"] = true;
+	return result;
+}
+
+const NSWindowCollectionBehavior kAllSpacesBehavior =
+		NSWindowCollectionBehaviorCanJoinAllSpaces |
+		NSWindowCollectionBehaviorFullScreenAuxiliary |
+		NSWindowCollectionBehaviorStationary |
+		NSWindowCollectionBehaviorIgnoresCycle;
+
+Object *g_singleton = nullptr;
+// Guards g_singleton for emits from background queues (Keychain results);
+// the main thread sets and clears it under this lock.
+std::mutex g_singleton_mutex;
+vgd::LaunchSettings g_settings;
+bool g_active = false; // false in the editor process and before core_init
+
+// Window and activation calls also need the application object, which a
+// headless run does not create.
+bool app_ready() {
+	return g_active && NSApp != nil;
+}
+
+NSRunningApplication *g_launch_previous_app = nil;
+NSRunningApplication *g_last_other_app = nil;
+NSRunningApplication *g_keyboard_return_app = nil;
+NSMutableArray *g_observers = nil;
+NSMapTable<NSWindow *, NSNumber *> *g_all_spaces_original = nil;
+NSMutableDictionary<NSNumber *, NSArray *> *g_window_observers = nil;
+
+id<NSObject> g_app_nap_activity = nil;
+
+bool g_launch_phase = false;
+bool g_launch_finished = false;
+bool g_launch_became_active = false;
+bool g_launch_yielded = false;
+bool g_launch_prohibited = false;
+bool g_unbundled_guard_installed = false;
+bool g_unbundled_activation_skipped = false;
+
+String app_id(NSRunningApplication *app) {
+	if (app == nil) {
+		return String();
+	}
+	NSString *bundle_id = app.bundleIdentifier;
+	return to_godot(bundle_id != nil ? bundle_id : app.localizedName);
+}
+
+bool is_self(NSRunningApplication *app) {
+	return app != nil && app.processIdentifier == getpid();
+}
+
+NSWindow *window_from_handle(int64_t handle) {
+	if (handle == 0 || NSApp == nil) {
+		return nil;
+	}
+	for (NSWindow *window in [NSApp windows]) {
+		if ((int64_t)(intptr_t)(__bridge void *)window == handle) {
+			return window;
+		}
+	}
+	return nil;
+}
+
+NSApplicationActivationPolicy configured_policy() {
+	return g_settings.accessory_policy
+			? NSApplicationActivationPolicyAccessory
+			: NSApplicationActivationPolicyRegular;
+}
+
+void emit_deferred(const StringName &signal, const Variant &arg) {
+	if (g_singleton != nullptr) {
+		g_singleton->call_deferred("emit_signal", signal, arg);
+	}
+}
+
+void emit_deferred2(const StringName &signal, const Variant &arg1, const Variant &arg2) {
+	if (g_singleton != nullptr) {
+		g_singleton->call_deferred("emit_signal", signal, arg1, arg2);
+	}
+}
+
+// From any thread: call_deferred queues the emit on Godot's main message
+// queue (thread-safe), which the main loop flushes every iteration, with or
+// without a display server.
+void emit_deferred2_from_any_thread(const char *signal, const Variant &arg1, const Variant &arg2) {
+	std::lock_guard<std::mutex> lock(g_singleton_mutex);
+	if (g_singleton != nullptr) {
+		g_singleton->call_deferred("emit_signal", StringName(signal), arg1, arg2);
+	}
+}
+
+// Hands the activation back to `app`. Only an active app may yield.
+bool give_activation_to(NSRunningApplication *app) {
+	if (app == nil || app.terminated || is_self(app)) {
+		return false;
+	}
+	if (@available(macOS 14.0, *)) {
+		[NSApp yieldActivationToApplication:app];
+		return [app activateFromApplication:[NSRunningApplication currentApplication] options:0];
+	}
+	return [app activateWithOptions:0];
+}
+
+bool is_exported_bundle() {
+	NSBundle *bundle = [NSBundle mainBundle];
+	NSString *identifier = bundle.bundleIdentifier;
+	if (![bundle.bundlePath hasSuffix:@".app"] || identifier == nil) {
+		return false;
+	}
+	if ([identifier hasPrefix:@"org.godotengine."]) {
+		return false;
+	}
+	OS *os = OS::get_singleton();
+	return os != nullptr && os->has_feature("template");
+}
+
+// Login item status. -[SMAppService status] is a synchronous XPC request to
+// the service management daemon, which checks the app's code on every call:
+// for an exported app of 75 MB one call took 100-300 ms (2-6 ms for a tiny
+// bundle). Asking it on every read stalled the main thread (a demo that
+// polled the status every 200 ms ran at 1 fps), so the add-on caches it and
+// fetches it on a background queue: at start, when the app becomes active,
+// after login_item_set, and at most every 5 s when it is read.
+constexpr long long kLoginStatusUnknown = -1;
+constexpr uint64_t kLoginStatusMaxAgeMs = 5000;
+std::atomic<long long> g_login_status{ kLoginStatusUnknown };
+std::atomic<uint64_t> g_login_fetched_ms{ 0 };
+std::atomic<bool> g_login_refreshing{ false };
+
+uint64_t monotonic_ms() {
+	return (uint64_t)std::chrono::duration_cast<std::chrono::milliseconds>(
+			std::chrono::steady_clock::now().time_since_epoch())
+			.count();
+}
+
+dispatch_queue_t login_queue() {
+	static dispatch_queue_t queue = nullptr;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		queue = dispatch_queue_create("org.vuegodot.desktop.login-item", DISPATCH_QUEUE_SERIAL);
+	});
+	return queue;
+}
+
+String login_status_name(long long status) {
+	if (@available(macOS 13.0, *)) {
+		switch ((SMAppServiceStatus)status) {
+			case SMAppServiceStatusEnabled:
+				return "enabled";
+			case SMAppServiceStatusRequiresApproval:
+				return "requires-approval";
+			case SMAppServiceStatusNotFound:
+				return "not-found";
+			default:
+				return "not-registered";
+		}
+	}
+	return "unsupported";
+}
+
+// On login_queue only. Emits login_item_status_changed (on the main queue)
+// when a known status changes.
+void login_status_fetch() {
+	if (@available(macOS 13.0, *)) {
+		long long previous = g_login_status.load();
+		long long current = (long long)[SMAppService mainAppService].status;
+		g_login_status.store(current);
+		g_login_fetched_ms.store(monotonic_ms());
+		if (previous != kLoginStatusUnknown && previous != current) {
+			String name = login_status_name(current);
+			dispatch_async(dispatch_get_main_queue(), ^{
+				emit_deferred("login_item_status_changed", name);
+			});
+		}
+	}
+}
+
+// Main thread. Starts a background fetch unless one is running.
+void login_status_refresh_async() {
+	if (@available(macOS 13.0, *)) {
+		if (!g_active || !is_exported_bundle()) {
+			return;
+		}
+		bool idle = false;
+		if (!g_login_refreshing.compare_exchange_strong(idle, true)) {
+			return;
+		}
+		dispatch_async(login_queue(), ^{
+			login_status_fetch();
+			g_login_refreshing.store(false);
+		});
+	}
+}
+
+void install_app_observers() {
+	if (g_observers != nil) {
+		return;
+	}
+	g_observers = [NSMutableArray array];
+	NSNotificationCenter *workspace_center = [[NSWorkspace sharedWorkspace] notificationCenter];
+	[g_observers addObject:[workspace_center addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification
+														 object:nil
+														  queue:[NSOperationQueue mainQueue]
+													 usingBlock:^(NSNotification *note) {
+														 // Shown all-Spaces windows that did not come along
+														 // are placed again (space_placement.h).
+														 vgd_macos::space_placement_request();
+													 }]];
+	[g_observers addObject:[workspace_center addObserverForName:NSWorkspaceDidActivateApplicationNotification
+														 object:nil
+														  queue:[NSOperationQueue mainQueue]
+													 usingBlock:^(NSNotification *note) {
+														 NSRunningApplication *app = note.userInfo[NSWorkspaceApplicationKey];
+														 if (app != nil && !is_self(app)) {
+															 g_last_other_app = app;
+														 }
+													 }]];
+	NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+	[g_observers addObject:[center addObserverForName:NSApplicationDidBecomeActiveNotification
+											   object:nil
+												queue:[NSOperationQueue mainQueue]
+										   usingBlock:^(NSNotification *note) {
+											   if (g_launch_phase) {
+												   g_launch_became_active = true;
+												   if (give_activation_to(g_launch_previous_app != nil ? g_launch_previous_app : g_last_other_app)) {
+													   g_launch_yielded = true;
+												   }
+											   }
+											   // Active with the accessory policy of a placement (the user
+											   // clicked a window, keyboard input): back to regular now.
+											   vgd_macos::space_placement_app_activated();
+											   emit_deferred("app_activation_changed", true);
+											   // The user may have changed it in System Settings meanwhile.
+											   login_status_refresh_async();
+										   }]];
+	[g_observers addObject:[center addObserverForName:NSApplicationDidResignActiveNotification
+											   object:nil
+												queue:[NSOperationQueue mainQueue]
+										   usingBlock:^(NSNotification *note) {
+											   emit_deferred("app_activation_changed", false);
+										   }]];
+}
+
+void remove_window_observers(NSNumber *key) {
+	NSArray *tokens = g_window_observers[key];
+	for (id token in tokens) {
+		[[NSNotificationCenter defaultCenter] removeObserver:token];
+	}
+	[g_window_observers removeObjectForKey:key];
+}
+
+// A window joins the active Space (including a full-screen app's Space) when
+// it is ordered in after its behaviour, its non-activating style or the app's
+// policy changed. Godot orders a sub-window that takes no focus relative to
+// the main window, which puts it on the main window's (desktop) Space.
+void bring_to_active_space(NSWindow *window) {
+	if (window != nil && window.isVisible) {
+		NSWindowCollectionBehavior behavior = window.collectionBehavior;
+		[window orderOut:nil];
+		window.collectionBehavior = NSWindowCollectionBehaviorDefault;
+		window.collectionBehavior = behavior;
+		[window orderFrontRegardless];
+	}
+}
+
+void bring_all_spaces_windows_to_active_space() {
+	for (NSWindow *window in g_all_spaces_original.keyEnumerator) {
+		bring_to_active_space(window);
+	}
+}
+
+// Set by DesktopWindow on the native windows it can make anew (all but the
+// main window): only those get step 3 of the placement.
+char kRecreatableKey;
+
+Dictionary placement_dictionary(NSDictionary *state) {
+	Dictionary result;
+	result["status"] = to_godot(state[@"status"] ?: @"idle");
+	result["attempts"] = (int64_t)[state[@"attempts"] integerValue];
+	result["accessory_switch"] = (bool)[state[@"accessory_switch"] boolValue];
+	return result;
+}
+
+// All-Spaces windows that are not on the active Space are placed again with
+// retries, a short switch to the accessory policy and, last, a new native
+// window (space_placement.h). Main thread.
+void install_space_placement() {
+	vgd_macos::SpacePlacementHooks hooks;
+	hooks.windows = ^NSArray * {
+		NSMutableArray *shown = [NSMutableArray array];
+		for (NSWindow *window in g_all_spaces_original.keyEnumerator) {
+			if (window.isVisible) {
+				[shown addObject:window];
+			}
+		}
+		return shown;
+	};
+	hooks.on_active_space = ^BOOL(id window) {
+		return ((NSWindow *)window).isOnActiveSpace;
+	};
+	hooks.bring = ^(id window) {
+		bring_to_active_space((NSWindow *)window);
+	};
+	hooks.may_switch_to_accessory = ^BOOL {
+		return g_settings.full_screen_accessory_switch && !g_settings.accessory_policy &&
+				!(g_launch_phase && !g_launch_finished) &&
+				NSApp.activationPolicy == NSApplicationActivationPolicyRegular && !NSApp.isActive;
+	};
+	hooks.accessory_now = ^BOOL {
+		return NSApp.activationPolicy != NSApplicationActivationPolicyRegular;
+	};
+	hooks.can_recreate = ^BOOL(id window) {
+		return objc_getAssociatedObject(window, &kRecreatableKey) != nil;
+	};
+	hooks.set_accessory = ^(BOOL accessory) {
+		if (accessory) {
+			[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+		} else if (!g_settings.accessory_policy && NSApp.activationPolicy == NSApplicationActivationPolicyAccessory) {
+			[NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+		}
+	};
+	hooks.after = ^(double seconds, void (^block)(void)) {
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), block);
+	};
+	hooks.now = ^double {
+		return [NSProcessInfo processInfo].systemUptime;
+	};
+	hooks.report = ^(id window, NSString *status, NSDictionary *state) {
+		emit_deferred2("window_space_placement", (int64_t)(intptr_t)(__bridge void *)window, placement_dictionary(state));
+	};
+	vgd_macos::space_placement_install(hooks);
+}
+
+void reapply_all_spaces(NSWindow *window) {
+	if (window != nil && [g_all_spaces_original objectForKey:window] != nil &&
+			window.collectionBehavior != kAllSpacesBehavior) {
+		window.collectionBehavior = kAllSpacesBehavior;
+	}
+}
+
+// ---- Global hotkeys (Carbon: press and release events, no extra permission) ----
+
+struct HotkeyEntry {
+	EventHotKeyRef ref = nullptr;
+};
+std::map<int64_t, HotkeyEntry> g_hotkeys;
+int64_t g_next_hotkey_id = 1;
+EventHandlerRef g_hotkey_handler = nullptr;
+const OSType kHotkeySignature = 'VGDk';
+
+OSStatus hotkey_event_handler(EventHandlerCallRef, EventRef event, void *) {
+	EventHotKeyID hotkey_id;
+	if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, nullptr,
+				sizeof(hotkey_id), nullptr, &hotkey_id) != noErr ||
+			hotkey_id.signature != kHotkeySignature) {
+		return eventNotHandledErr;
+	}
+	bool pressed = GetEventKind(event) == kEventHotKeyPressed;
+	emit_deferred2("global_hotkey", (int64_t)hotkey_id.id, pressed);
+	return noErr;
+}
+
+bool key_code_for(const String &key, UInt32 &code) {
+	static const std::map<std::string, UInt32> codes = {
+		{ "A", kVK_ANSI_A }, { "B", kVK_ANSI_B }, { "C", kVK_ANSI_C }, { "D", kVK_ANSI_D }, { "E", kVK_ANSI_E },
+		{ "F", kVK_ANSI_F }, { "G", kVK_ANSI_G }, { "H", kVK_ANSI_H }, { "I", kVK_ANSI_I }, { "J", kVK_ANSI_J },
+		{ "K", kVK_ANSI_K }, { "L", kVK_ANSI_L }, { "M", kVK_ANSI_M }, { "N", kVK_ANSI_N }, { "O", kVK_ANSI_O },
+		{ "P", kVK_ANSI_P }, { "Q", kVK_ANSI_Q }, { "R", kVK_ANSI_R }, { "S", kVK_ANSI_S }, { "T", kVK_ANSI_T },
+		{ "U", kVK_ANSI_U }, { "V", kVK_ANSI_V }, { "W", kVK_ANSI_W }, { "X", kVK_ANSI_X }, { "Y", kVK_ANSI_Y },
+		{ "Z", kVK_ANSI_Z }, { "0", kVK_ANSI_0 }, { "1", kVK_ANSI_1 }, { "2", kVK_ANSI_2 }, { "3", kVK_ANSI_3 },
+		{ "4", kVK_ANSI_4 }, { "5", kVK_ANSI_5 }, { "6", kVK_ANSI_6 }, { "7", kVK_ANSI_7 }, { "8", kVK_ANSI_8 },
+		{ "9", kVK_ANSI_9 }, { "F1", kVK_F1 }, { "F2", kVK_F2 }, { "F3", kVK_F3 }, { "F4", kVK_F4 },
+		{ "F5", kVK_F5 }, { "F6", kVK_F6 }, { "F7", kVK_F7 }, { "F8", kVK_F8 }, { "F9", kVK_F9 },
+		{ "F10", kVK_F10 }, { "F11", kVK_F11 }, { "F12", kVK_F12 }, { "F13", kVK_F13 }, { "F14", kVK_F14 },
+		{ "F15", kVK_F15 }, { "F16", kVK_F16 }, { "F17", kVK_F17 }, { "F18", kVK_F18 }, { "F19", kVK_F19 },
+		{ "F20", kVK_F20 }, { "SPACE", kVK_Space }, { "RETURN", kVK_Return }, { "ENTER", kVK_Return },
+		{ "ESCAPE", kVK_Escape }, { "TAB", kVK_Tab }, { "LEFT", kVK_LeftArrow }, { "RIGHT", kVK_RightArrow },
+		{ "UP", kVK_UpArrow }, { "DOWN", kVK_DownArrow },
+	};
+	CharString name = key.to_upper().utf8();
+	auto found = codes.find(std::string(name.get_data()));
+	if (found == codes.end()) {
+		return false;
+	}
+	code = found->second;
+	return true;
+}
+
+} // namespace
+
+namespace vgd {
+
+void core_init(const LaunchSettings &settings) {
+	g_settings = settings;
+	if (settings.editor_hint) {
+		return;
+	}
+	g_active = true;
+	g_all_spaces_original = [NSMapTable weakToStrongObjectsMapTable];
+	g_window_observers = [NSMutableDictionary dictionary];
+	if (NSApp == nil) {
+		return; // headless: Keychain, microphone and login-item calls still work
+	}
+	install_space_placement();
+	NSRunningApplication *front = [[NSWorkspace sharedWorkspace] frontmostApplication];
+	if (front != nil && !is_self(front)) {
+		g_launch_previous_app = front;
+		g_last_other_app = front;
+	}
+	install_app_observers();
+	if (settings.launch_in_background) {
+		// A prohibited app cannot be activated: Godot's activation when it
+		// shows the main window is refused. finish_launch() restores the
+		// configured policy without activating the app.
+		g_launch_phase = true;
+		g_launch_prohibited = [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+		// Started without Launch Services (a terminal, or a process that runs
+		// the executable itself), Godot makes the process a foreground app and
+		// activates it, past the prohibited policy. Skipped during the launch:
+		// finish_launch() sets the configured policy instead.
+		g_unbundled_guard_installed = vgd_macos::install_unbundled_activation_guard(
+				[]() { return g_launch_phase; },
+				[]() { g_unbundled_activation_skipped = true; });
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+			vgd::finish_launch();
+		});
+	} else if (settings.accessory_policy) {
+		[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+	}
+}
+
+void scene_init(Object *singleton) {
+	{
+		std::lock_guard<std::mutex> lock(g_singleton_mutex);
+		g_singleton = singleton;
+	}
+	login_status_refresh_async(); // warm the cache before the app asks
+}
+
+void shutdown() {
+	vgd::set_app_nap_suppressed(false);
+	for (auto &entry : g_hotkeys) {
+		if (entry.second.ref != nullptr) {
+			UnregisterEventHotKey(entry.second.ref);
+		}
+	}
+	g_hotkeys.clear();
+	if (g_hotkey_handler != nullptr) {
+		RemoveEventHandler(g_hotkey_handler);
+		g_hotkey_handler = nullptr;
+	}
+	for (NSNumber *key in [g_window_observers allKeys]) {
+		remove_window_observers(key);
+	}
+	for (id token in g_observers) {
+		[[NSNotificationCenter defaultCenter] removeObserver:token];
+		[[[NSWorkspace sharedWorkspace] notificationCenter] removeObserver:token];
+	}
+	g_observers = nil;
+	vgd_macos::space_placement_uninstall();
+	std::lock_guard<std::mutex> lock(g_singleton_mutex);
+	g_singleton = nullptr; // Keychain requests still running emit nothing
+}
+
+String platform_name() { return "macos"; }
+
+String computer_name() {
+	CFStringRef name = SCDynamicStoreCopyComputerName(nullptr, nullptr);
+	if (name == nullptr) {
+		return String();
+	}
+	return to_godot((__bridge_transfer NSString *)name);
+}
+
+PackedStringArray supported_features() {
+	PackedStringArray features;
+	if (!g_active) {
+		return features;
+	}
+	if (NSApp != nil) {
+		features.push_back("all-spaces");
+		features.push_back("accessory-mode");
+		features.push_back("real-hide");
+		features.push_back("activate-app");
+		features.push_back("launch-in-background");
+		features.push_back("keyboard-input");
+		features.push_back("global-hotkey");
+	}
+	features.push_back("secure-storage");
+	features.push_back("app-nap");
+	if (NSApp != nil && g_settings.nonactivating_windows &&
+			[NSWindow instancesRespondToSelector:sel_registerName("_setPreventsActivation:")]) {
+		features.push_back("nonactivating-window");
+	}
+	features.push_back("microphone-permission");
+	if (@available(macOS 13.0, *)) {
+		features.push_back("launch-at-login");
+	}
+	return features;
+}
+
+bool set_window_all_spaces(int64_t handle, bool enabled) {
+	NSWindow *window = window_from_handle(handle);
+	if (window == nil || !app_ready()) {
+		return false;
+	}
+	NSNumber *key = @(window.windowNumber);
+	if (enabled) {
+		if ([g_all_spaces_original objectForKey:window] == nil) {
+			[g_all_spaces_original setObject:@(window.collectionBehavior) forKey:window];
+		}
+		window.collectionBehavior = kAllSpacesBehavior;
+		bring_to_active_space(window);
+		// A window Godot made while the app has the regular policy stays on a
+		// desktop Space; the placement retries (space_placement.h).
+		vgd_macos::space_placement_request();
+		if (g_window_observers[key] == nil) {
+			NSMutableArray *tokens = [NSMutableArray array];
+			__weak NSWindow *weak_window = window;
+			for (NSNotificationName name in @[ NSWindowDidChangeScreenNotification, NSWindowDidExitFullScreenNotification,
+						 NSWindowDidEnterFullScreenNotification, NSWindowDidChangeOcclusionStateNotification,
+						 NSWindowDidBecomeKeyNotification ]) {
+				[tokens addObject:[[NSNotificationCenter defaultCenter] addObserverForName:name
+																					object:window
+																					 queue:[NSOperationQueue mainQueue]
+																				usingBlock:^(NSNotification *note) {
+																					reapply_all_spaces(weak_window);
+																				}]];
+			}
+			g_window_observers[key] = tokens;
+		}
+		return true;
+	}
+	NSNumber *original = [g_all_spaces_original objectForKey:window];
+	if (original != nil) {
+		window.collectionBehavior = (NSWindowCollectionBehavior)original.unsignedIntegerValue;
+		[g_all_spaces_original removeObjectForKey:window];
+	}
+	remove_window_observers(key);
+	return true;
+}
+
+bool get_window_all_spaces(int64_t handle) {
+	NSWindow *window = window_from_handle(handle);
+	return window != nil && (window.collectionBehavior & kAllSpacesBehavior) == kAllSpacesBehavior;
+}
+
+bool order_out_window(int64_t handle) {
+	NSWindow *window = window_from_handle(handle);
+	if (window == nil) {
+		return false;
+	}
+	[window orderOut:nil];
+	return true;
+}
+
+bool order_front_window(int64_t handle, bool make_key) {
+	NSWindow *window = window_from_handle(handle);
+	if (window == nil) {
+		return false;
+	}
+	if (make_key && window.canBecomeKeyWindow) {
+		[window makeKeyAndOrderFront:nil];
+	} else {
+		[window orderFrontRegardless];
+	}
+	return true;
+}
+
+bool is_window_on_screen(int64_t handle) {
+	NSWindow *window = window_from_handle(handle);
+	return window != nil && window.isVisible && (window.occlusionState & NSWindowOcclusionStateVisible) != 0;
+}
+
+bool set_window_nonactivating(int64_t handle, bool enabled) {
+	NSWindow *window = window_from_handle(handle);
+	if (window == nil || !g_settings.nonactivating_windows) {
+		return false;
+	}
+	// What NSPanel's non-activating style does internally: a click on the
+	// window no longer activates the app. Undocumented AppKit; guarded, and
+	// off with vue_godot_desktop/macos/nonactivating_windows=false. The style
+	// mask stays as Godot set it (see godot_appkit.h).
+	const bool was = vgd_macos::prevents_activation(window);
+	if (!vgd_macos::set_prevents_activation(window, enabled)) {
+		return false;
+	}
+	// macOS places a window when it is ordered in.
+	if (was != enabled && [g_all_spaces_original objectForKey:window] != nil) {
+		bring_to_active_space(window);
+	}
+	return true;
+}
+
+bool is_window_on_active_space(int64_t handle) {
+	NSWindow *window = window_from_handle(handle);
+	return window != nil && window.isVisible && window.isOnActiveSpace;
+}
+
+bool is_window_nonactivating(int64_t handle) {
+	return vgd_macos::prevents_activation(window_from_handle(handle));
+}
+
+int64_t get_window_number(int64_t handle) {
+	NSWindow *window = window_from_handle(handle);
+	return window != nil ? (int64_t)window.windowNumber : 0;
+}
+
+bool set_window_recreatable(int64_t handle, bool enabled) {
+	NSWindow *window = window_from_handle(handle);
+	if (window == nil) {
+		return false;
+	}
+	objc_setAssociatedObject(window, &kRecreatableKey, enabled ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	return true;
+}
+
+bool prepare_all_spaces_show() {
+	if (!app_ready()) {
+		return false;
+	}
+	// macOS decides whether a window may join another app's full-screen Space
+	// when the window is first ordered in: Godot makes the next one under the
+	// accessory policy (space_placement.h).
+	return vgd_macos::space_placement_begin_switch();
+}
+
+Dictionary get_window_space_placement(int64_t handle) {
+	NSWindow *window = window_from_handle(handle);
+	NSDictionary *state = window != nil ? vgd_macos::space_placement_state(window) : nil;
+	Dictionary result = state != nil ? placement_dictionary(state) : Dictionary();
+	result["found"] = state != nil;
+	if (state == nil) {
+		return result;
+	}
+	result["all_spaces"] = [g_all_spaces_original objectForKey:window] != nil;
+	result["on_active_space"] = window.isVisible && window.isOnActiveSpace;
+	result["switch_active"] = vgd_macos::space_placement_switch_active();
+	return result;
+}
+
+Dictionary get_window_appearance(int64_t handle) {
+	Dictionary result;
+	NSWindow *window = window_from_handle(handle);
+	result["found"] = window != nil;
+	if (window == nil) {
+		return result;
+	}
+	result["opaque"] = (bool)window.isOpaque;
+	NSColor *background = window.backgroundColor;
+	NSColor *srgb = [background colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
+	result["background_alpha"] = (double)(srgb != nil ? srgb.alphaComponent : background.alphaComponent);
+	result["has_shadow"] = (bool)window.hasShadow;
+	result["alpha_value"] = (double)window.alphaValue;
+	CALayer *layer = window.contentView.layer;
+	result["layer_opaque"] = layer != nil ? Variant((bool)layer.isOpaque) : Variant();
+	return result;
+}
+
+bool set_activation_policy(const String &policy) {
+	if (!app_ready()) {
+		return false;
+	}
+	NSApplicationActivationPolicy value;
+	if (policy == "regular") {
+		value = NSApplicationActivationPolicyRegular;
+	} else if (policy == "accessory") {
+		value = NSApplicationActivationPolicyAccessory;
+	} else if (policy == "prohibited") {
+		value = NSApplicationActivationPolicyProhibited;
+	} else {
+		return false;
+	}
+	if (policy != "prohibited") {
+		g_settings.accessory_policy = policy == "accessory";
+	}
+	if (g_launch_phase && !g_launch_finished && policy != "prohibited") {
+		return true; // applied by finish_launch()
+	}
+	if (vgd_macos::space_placement_switch_active()) {
+		if (value == NSApplicationActivationPolicyRegular) {
+			return true; // the placement switches back to regular when it ends
+		}
+		vgd_macos::space_placement_drop_switch(); // the app's own policy from now on
+	}
+	if (NSApp.activationPolicy == value) {
+		return true; // macOS answers NO for a switch to the current policy
+	}
+	BOOL changed = [NSApp setActivationPolicy:value];
+	if (changed) {
+		// After the switch the windows are still on the Space they were on.
+		vgd_macos::space_placement_request();
+	}
+	return changed;
+}
+
+String get_activation_policy() {
+	if (!app_ready()) {
+		return "unsupported";
+	}
+	if (g_launch_phase && !g_launch_finished) {
+		// Prohibited only until finish_launch() applies the configured policy.
+		return g_settings.accessory_policy ? "accessory" : "regular";
+	}
+	if (vgd_macos::space_placement_switch_active()) {
+		return "regular"; // accessory only for the time of a window placement
+	}
+	switch (NSApp.activationPolicy) {
+		case NSApplicationActivationPolicyRegular:
+			return "regular";
+		case NSApplicationActivationPolicyAccessory:
+			return "accessory";
+		case NSApplicationActivationPolicyProhibited:
+			return "prohibited";
+	}
+	return "unsupported";
+}
+
+Dictionary activate_app() {
+	if (!app_ready()) {
+		return failure("unsupported");
+	}
+	Dictionary result = success();
+	result["was_active"] = (bool)NSApp.isActive;
+	// An active regular app shows its Dock icon. The activation below is
+	// asynchronous and macOS may refuse it: the placement switches no more.
+	vgd_macos::space_placement_app_activated();
+	if (NSApp.activationPolicy == NSApplicationActivationPolicyProhibited) {
+		[NSApp setActivationPolicy:configured_policy()];
+		vgd_macos::space_placement_request();
+	}
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+	[NSApp activateIgnoringOtherApps:YES];
+#pragma clang diagnostic pop
+	if (@available(macOS 14.0, *)) {
+		[NSApp activate];
+	}
+	// macOS 14+ may refuse a self-activation from the background. An exported
+	// app can then ask Launch Services to open itself, as a Dock click does.
+	bool exported = is_exported_bundle();
+	result["launch_services_fallback"] = exported;
+	if (exported) {
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(150 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+			if (!NSApp.isActive) {
+				NSWorkspaceOpenConfiguration *configuration = [NSWorkspaceOpenConfiguration configuration];
+				configuration.activates = YES;
+				configuration.createsNewApplicationInstance = NO;
+				[[NSWorkspace sharedWorkspace] openApplicationAtURL:[NSBundle mainBundle].bundleURL
+													  configuration:configuration
+												  completionHandler:nil];
+			}
+		});
+	}
+	return result;
+}
+
+bool set_app_nap_suppressed(bool suppressed) {
+	if (!g_active) {
+		return false;
+	}
+	if (suppressed && g_app_nap_activity == nil) {
+		g_app_nap_activity = [[NSProcessInfo processInfo]
+				beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep
+								  reason:@"Desktop windows stay visible and animated"];
+	} else if (!suppressed && g_app_nap_activity != nil) {
+		[[NSProcessInfo processInfo] endActivity:g_app_nap_activity];
+		g_app_nap_activity = nil;
+	}
+	return true;
+}
+
+bool is_app_nap_suppressed() {
+	return g_app_nap_activity != nil;
+}
+
+bool is_app_active() {
+	return app_ready() && NSApp.isActive;
+}
+
+bool yield_focus() {
+	if (!app_ready() || !NSApp.isActive) {
+		return false;
+	}
+	return give_activation_to(g_last_other_app);
+}
+
+Dictionary begin_keyboard_input(int64_t handle) {
+	if (!app_ready()) {
+		return failure("unsupported");
+	}
+	NSWindow *window = window_from_handle(handle);
+	if (window == nil) {
+		return failure("invalid-window");
+	}
+	NSRunningApplication *front = [[NSWorkspace sharedWorkspace] frontmostApplication];
+	g_keyboard_return_app = (front != nil && !is_self(front)) ? front : (NSApp.isActive ? g_keyboard_return_app : g_last_other_app);
+	if (NSApp.activationPolicy == NSApplicationActivationPolicyProhibited) {
+		[NSApp setActivationPolicy:configured_policy()];
+	}
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+	[NSApp activateIgnoringOtherApps:YES];
+#pragma clang diagnostic pop
+	[window makeKeyAndOrderFront:nil];
+	Dictionary result = success();
+	result["can_become_key"] = (bool)window.canBecomeKeyWindow;
+	result["return_app"] = app_id(g_keyboard_return_app);
+	return result;
+}
+
+Dictionary end_keyboard_input(int64_t handle, bool restore_previous_app) {
+	if (!app_ready()) {
+		return failure("unsupported");
+	}
+	NSRunningApplication *target = g_keyboard_return_app != nil ? g_keyboard_return_app : g_last_other_app;
+	g_keyboard_return_app = nil;
+	Dictionary result = success();
+	bool restored = false;
+	// Only hand the focus back while this app still has it: when the user
+	// already clicked into another app, that app keeps the focus.
+	if (restore_previous_app && NSApp.isActive) {
+		restored = give_activation_to(target);
+	}
+	result["restored"] = restored;
+	result["app"] = app_id(target);
+	return result;
+}
+
+Dictionary finish_launch() {
+	Dictionary result = get_launch_info();
+	if (!app_ready() || g_launch_finished) {
+		return result;
+	}
+	g_launch_finished = true;
+	if (g_launch_phase) {
+		[NSApp setActivationPolicy:configured_policy()];
+		bring_all_spaces_windows_to_active_space();
+		vgd_macos::space_placement_request(); // the new policy reaches the window server late
+		if (NSApp.isActive) {
+			g_launch_yielded = give_activation_to(g_launch_previous_app) || g_launch_yielded;
+		}
+		// Keep watching shortly: a late activation is still handed back.
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+			g_launch_phase = false;
+		});
+	}
+	return get_launch_info();
+}
+
+Dictionary get_launch_info() {
+	Dictionary info;
+	info["ok"] = app_ready();
+	info["launch_in_background"] = g_settings.launch_in_background;
+	info["finished"] = g_launch_finished;
+	info["prohibited_at_launch"] = g_launch_prohibited;
+	info["became_active_at_launch"] = g_launch_became_active;
+	info["yielded_at_launch"] = g_launch_yielded;
+	info["unbundled_activation_guarded"] = g_unbundled_guard_installed;
+	info["unbundled_activation_skipped"] = g_unbundled_activation_skipped;
+	info["previous_app"] = app_id(g_launch_previous_app);
+	info["activation_policy"] = get_activation_policy();
+	info["exported"] = g_active && is_exported_bundle();
+	return info;
+}
+
+Dictionary login_item_status() {
+	if (!g_active) {
+		return failure("unsupported");
+	}
+	if (@available(macOS 13.0, *)) {
+		if (!is_exported_bundle()) {
+			Dictionary result = failure("not-exported");
+			result["status"] = "unsupported";
+			return result;
+		}
+		if (g_login_status.load() == kLoginStatusUnknown) {
+			// First read: wait for the start-up fetch, or fetch now.
+			dispatch_sync(login_queue(), ^{
+				if (g_login_status.load() == kLoginStatusUnknown) {
+					login_status_fetch();
+				}
+			});
+		} else if (monotonic_ms() - g_login_fetched_ms.load() > kLoginStatusMaxAgeMs) {
+			login_status_refresh_async();
+		}
+		Dictionary result = success();
+		result["status"] = login_status_name(g_login_status.load());
+		return result;
+	}
+	return failure("unsupported");
+}
+
+Dictionary login_item_set(bool enabled) {
+	if (!g_active) {
+		return failure("unsupported");
+	}
+	if (@available(macOS 13.0, *)) {
+		if (!is_exported_bundle()) {
+			return failure("not-exported");
+		}
+		NSError *error = nil;
+		SMAppService *service = [SMAppService mainAppService];
+		BOOL ok = enabled ? [service registerAndReturnError:&error] : [service unregisterAndReturnError:&error];
+		// The status after a change (also after a refused one) replaces the cache at once.
+		dispatch_sync(login_queue(), ^{
+			login_status_fetch();
+		});
+		if (!ok) {
+			Dictionary result = failure(to_godot(error.localizedDescription));
+			result["code"] = (int64_t)error.code;
+			return result;
+		}
+		return login_item_status();
+	}
+	return failure("unsupported");
+}
+
+Dictionary hotkey_register(const String &key, int64_t modifiers) {
+	if (!app_ready()) {
+		return failure("unsupported");
+	}
+	UInt32 code = 0;
+	if (!key_code_for(key, code)) {
+		return failure("unknown-key");
+	}
+	UInt32 carbon_modifiers = 0;
+	if (modifiers & 1) {
+		carbon_modifiers |= shiftKey;
+	}
+	if (modifiers & 2) {
+		carbon_modifiers |= controlKey;
+	}
+	if (modifiers & 4) {
+		carbon_modifiers |= optionKey;
+	}
+	if (modifiers & 8) {
+		carbon_modifiers |= cmdKey;
+	}
+	if (g_hotkey_handler == nullptr) {
+		EventTypeSpec types[2] = { { kEventClassKeyboard, kEventHotKeyPressed }, { kEventClassKeyboard, kEventHotKeyReleased } };
+		if (InstallApplicationEventHandler(&hotkey_event_handler, 2, types, nullptr, &g_hotkey_handler) != noErr) {
+			return failure("handler-failed");
+		}
+	}
+	int64_t id = g_next_hotkey_id++;
+	EventHotKeyID hotkey_id = { kHotkeySignature, (UInt32)id };
+	EventHotKeyRef ref = nullptr;
+	OSStatus status = RegisterEventHotKey(code, carbon_modifiers, hotkey_id, GetApplicationEventTarget(), 0, &ref);
+	if (status != noErr) {
+		Dictionary result = failure(status == eventHotKeyExistsErr ? "in-use" : "register-failed");
+		result["code"] = (int64_t)status;
+		return result;
+	}
+	g_hotkeys[id].ref = ref;
+	Dictionary result = success();
+	result["id"] = id;
+	return result;
+}
+
+bool hotkey_unregister(int64_t id) {
+	auto found = g_hotkeys.find(id);
+	if (found == g_hotkeys.end()) {
+		return false;
+	}
+	UnregisterEventHotKey(found->second.ref);
+	g_hotkeys.erase(found);
+	return true;
+}
+
+int64_t hotkey_count() {
+	return (int64_t)g_hotkeys.size();
+}
+
+namespace {
+
+// Keychain requests run one at a time, in the order they are made, on their
+// own serial queue. A SecItem call can wait for the user for as long as macOS
+// shows its "allow access" prompt (each new ad hoc signature asks once per
+// item); that wait must hold neither the main thread nor the JavaScript job
+// that asked. The result arrives as keychain_result(request_id, result).
+dispatch_queue_t keychain_queue() {
+	static dispatch_queue_t queue = nullptr;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		queue = dispatch_queue_create("org.vuegodot.desktop.keychain", DISPATCH_QUEUE_SERIAL);
+	});
+	return queue;
+}
+
+std::atomic<int64_t> g_keychain_next_request{ 1 };
+
+// Tests only: VUEGODOT_DESKTOP_TEST_KEYCHAIN_DELAY_MS holds every request on
+// the Keychain queue for that long, standing in for an open prompt.
+int64_t keychain_test_delay_ms() {
+	static int64_t delay = -1;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		const char *text = getenv("VUEGODOT_DESKTOP_TEST_KEYCHAIN_DELAY_MS");
+		long long value = text != nullptr ? atoll(text) : 0;
+		delay = value > 0 ? (int64_t)value : 0;
+	});
+	return delay;
+}
+
+NSMutableDictionary *keychain_query(NSString *service, NSString *account) {
+	NSMutableDictionary *query = [NSMutableDictionary dictionary];
+	query[(__bridge id)kSecClass] = (__bridge id)kSecClassGenericPassword;
+	query[(__bridge id)kSecAttrService] = service;
+	query[(__bridge id)kSecAttrAccount] = account;
+	return query;
+}
+
+// The OSStatus goes back as `code`; the TypeScript layer maps it to a reason
+// (denied, cancelled, interaction-not-allowed, failed).
+Dictionary keychain_failure(OSStatus status) {
+	NSString *message = CFBridgingRelease(SecCopyErrorMessageString(status, nullptr));
+	Dictionary result = failure(message != nil ? to_godot(message) : String("keychain error"));
+	result["code"] = (int64_t)status;
+	return result;
+}
+
+// On keychain_queue only.
+Dictionary keychain_read(NSString *service, NSString *account) {
+	NSMutableDictionary *query = keychain_query(service, account);
+	query[(__bridge id)kSecReturnData] = @YES;
+	query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
+	CFTypeRef data = nullptr;
+	OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &data);
+	if (status == errSecItemNotFound) {
+		Dictionary result = success();
+		result["found"] = false;
+		return result;
+	}
+	if (status != errSecSuccess) {
+		return keychain_failure(status);
+	}
+	NSData *bytes = CFBridgingRelease(data);
+	NSString *value = [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];
+	Dictionary result = success();
+	result["found"] = true;
+	result["value"] = to_godot(value);
+	return result;
+}
+
+// On keychain_queue only.
+Dictionary keychain_write(NSString *service, NSString *account, NSData *bytes) {
+	NSMutableDictionary *query = keychain_query(service, account);
+	OSStatus status = SecItemUpdate((__bridge CFDictionaryRef)query,
+			(__bridge CFDictionaryRef) @{ (__bridge id)kSecValueData : bytes });
+	if (status == errSecItemNotFound) {
+		query[(__bridge id)kSecValueData] = bytes;
+		status = SecItemAdd((__bridge CFDictionaryRef)query, nullptr);
+	}
+	return status == errSecSuccess ? success() : keychain_failure(status);
+}
+
+// On keychain_queue only.
+Dictionary keychain_remove(NSString *service, NSString *account) {
+	OSStatus status = SecItemDelete((__bridge CFDictionaryRef)keychain_query(service, account));
+	if (status == errSecItemNotFound || status == errSecSuccess) {
+		Dictionary result = success();
+		result["deleted"] = status == errSecSuccess;
+		return result;
+	}
+	return keychain_failure(status);
+}
+
+// Main thread: returns the request id at once (0 when Keychain access is not
+// available in this process); `work` runs on keychain_queue.
+int64_t keychain_submit(const char *operation, Dictionary (^work)(void)) {
+	if (!g_active) {
+		return 0;
+	}
+	const int64_t request = g_keychain_next_request.fetch_add(1);
+	dispatch_async(keychain_queue(), ^{
+		@autoreleasepool {
+			const int64_t delay = keychain_test_delay_ms();
+			if (delay > 0) {
+				usleep((useconds_t)(delay * 1000));
+			}
+			Dictionary result = work();
+			result["operation"] = String(operation);
+			emit_deferred2_from_any_thread("keychain_result", request, result);
+		}
+	});
+	return request;
+}
+
+} // namespace
+
+int64_t keychain_get_async(const String &service, const String &account) {
+	NSString *service_ns = to_ns(service);
+	NSString *account_ns = to_ns(account);
+	return keychain_submit("read", ^Dictionary {
+		return keychain_read(service_ns, account_ns);
+	});
+}
+
+int64_t keychain_set_async(const String &service, const String &account, const String &value) {
+	NSString *service_ns = to_ns(service);
+	NSString *account_ns = to_ns(account);
+	NSData *bytes = [to_ns(value) dataUsingEncoding:NSUTF8StringEncoding];
+	return keychain_submit("write", ^Dictionary {
+		return keychain_write(service_ns, account_ns, bytes);
+	});
+}
+
+int64_t keychain_delete_async(const String &service, const String &account) {
+	NSString *service_ns = to_ns(service);
+	NSString *account_ns = to_ns(account);
+	return keychain_submit("delete", ^Dictionary {
+		return keychain_remove(service_ns, account_ns);
+	});
+}
+
+static String microphone_state(AVAuthorizationStatus status) {
+	switch (status) {
+		case AVAuthorizationStatusAuthorized:
+			return "granted";
+		case AVAuthorizationStatusDenied:
+		case AVAuthorizationStatusRestricted:
+			return "denied";
+		case AVAuthorizationStatusNotDetermined:
+			return "prompt";
+	}
+	return "unknown";
+}
+
+String microphone_status() {
+	if (!g_active) {
+		return "unknown";
+	}
+	return microphone_state([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio]);
+}
+
+Dictionary microphone_request() {
+	if (!g_active) {
+		return failure("unsupported");
+	}
+	// Without the usage string macOS terminates the process on request.
+	if ([[NSBundle mainBundle] objectForInfoDictionaryKey:@"NSMicrophoneUsageDescription"] == nil) {
+		return failure("missing-usage-description");
+	}
+	String current = microphone_status();
+	if (current != "prompt") {
+		Dictionary result = success();
+		result["status"] = current;
+		result["pending"] = false;
+		emit_deferred("microphone_permission_result", current);
+		return result;
+	}
+	[AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio
+							 completionHandler:^(BOOL granted) {
+								 // The handler runs on an arbitrary queue: emit from the main thread.
+								 dispatch_async(dispatch_get_main_queue(), ^{
+									 emit_deferred("microphone_permission_result", granted ? String("granted") : String("denied"));
+								 });
+							 }];
+	Dictionary result = success();
+	result["status"] = current;
+	result["pending"] = true;
+	return result;
+}
+
+} // namespace vgd

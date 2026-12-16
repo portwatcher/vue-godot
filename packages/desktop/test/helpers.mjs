@@ -1,0 +1,193 @@
+// Shared test helpers: register the fake engine, a manual scheduler and a
+// fake vuegodot_desktop singleton.
+import { register } from 'node:module'
+
+register(new URL('./godot-loader.mjs', import.meta.url).href)
+
+const godot = await import('godot')
+const scheduler = await import('../dist/utils/scheduler.js')
+const bridge = await import('../dist/native/bridge.js')
+
+export { godot }
+
+export function state() {
+  return globalThis.__godot
+}
+
+export function resetAll() {
+  godot.resetGodot()
+  bridge.resetNativeDesktopCache()
+  const tree = new godot.SceneTree()
+  state().tree = tree
+  return tree
+}
+
+/** A scheduler driven by tick(ms); nextFrame callbacks run on flushFrames(). */
+export function installManualScheduler() {
+  let now = 0
+  let nextId = 1
+  const timers = new Map()
+  let frames = []
+  const manual = {
+    every(intervalMs, callback) {
+      const id = nextId++
+      timers.set(id, { at: now + intervalMs, intervalMs, callback })
+      return () => timers.delete(id)
+    },
+    after(delayMs, callback) {
+      const id = nextId++
+      timers.set(id, { at: now + delayMs, callback, once: true })
+      return () => timers.delete(id)
+    },
+    nextFrame(callback) {
+      const entry = { callback, cancelled: false }
+      frames.push(entry)
+      return () => {
+        entry.cancelled = true
+      }
+    },
+  }
+  scheduler.setScheduler(manual)
+  return {
+    tick(ms) {
+      const end = now + ms
+      for (;;) {
+        let due = null
+        let dueId = null
+        for (const [id, timer] of timers) if (timer.at <= end && (!due || timer.at < due.at)) [due, dueId] = [timer, id]
+        if (!due) break
+        now = due.at
+        if (due.once) timers.delete(dueId)
+        else due.at += due.intervalMs
+        due.callback()
+      }
+      now = end
+    },
+    flushFrames() {
+      for (let i = 0; i < 10 && frames.length; i++) {
+        const batch = frames
+        frames = []
+        for (const entry of batch) if (!entry.cancelled) entry.callback()
+      }
+    },
+    timerCount: () => timers.size,
+  }
+}
+
+export const ALL_NATIVE_FEATURES = [
+  'all-spaces',
+  'accessory-mode',
+  'real-hide',
+  'activate-app',
+  'launch-in-background',
+  'keyboard-input',
+  'global-hotkey',
+  'secure-storage',
+  'microphone-permission',
+  'launch-at-login',
+  'app-nap',
+  'nonactivating-window',
+]
+
+/** Install a fake VueGodotDesktop singleton; `impl` overrides method results. */
+export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
+  const calls = []
+  const keychain = new Map()
+  // The add-on answers Keychain requests on a later main-loop iteration; the
+  // fake answers after `delayMs` of real time. `respond(operation, service,
+  // account, value)` may return a result in place of the in-memory store.
+  const keychainControl = { delayMs: 0, respond: null }
+  let keychainRequest = 0
+  const keychainStore = {
+    read: (service, account) => {
+      const key = `${service}/${account}`
+      return keychain.has(key) ? { ok: true, found: true, value: keychain.get(key) } : { ok: true, found: false }
+    },
+    write: (service, account, value) => {
+      keychain.set(`${service}/${account}`, value)
+      return { ok: true }
+    },
+    delete: (service, account) => ({ ok: true, deleted: keychain.delete(`${service}/${account}`) }),
+  }
+  const keychainAsync = (operation, ...args) => {
+    const id = ++keychainRequest
+    setTimeout(() => {
+      const result = keychainControl.respond?.(operation, ...args) ?? keychainStore[operation](...args)
+      object.keychain_result.emit(id, { ...result, operation })
+    }, keychainControl.delayMs)
+    return id
+  }
+  let policy = 'regular'
+  let hotkeyId = 0
+  const defaults = {
+    get_version: () => '0.0.1',
+    get_platform: () => 'macos',
+    get_computer_name: () => 'Jury’s MacBook Pro',
+    get_supported_features: () => [...features],
+    set_window_all_spaces: () => true,
+    get_window_all_spaces: () => false,
+    order_out_window: () => true,
+    order_front_window: () => true,
+    is_window_on_screen: () => true,
+    set_window_nonactivating: () => true,
+    is_window_nonactivating: () => false,
+    is_window_on_active_space: () => true,
+    get_window_number: () => 0,
+    get_window_appearance: () => ({ found: false }),
+    get_window_space_placement: () => ({ found: false }),
+    prepare_all_spaces_show: () => false,
+    set_window_recreatable: () => true,
+    set_activation_policy: (value) => {
+      policy = value
+      return true
+    },
+    get_activation_policy: () => policy,
+    activate_app: () => ({ ok: true, was_active: false }),
+    is_app_active: () => true,
+    set_app_nap_suppressed: () => true,
+    is_app_nap_suppressed: () => false,
+    yield_focus: () => true,
+    begin_keyboard_input: () => ({ ok: true, return_app: 'com.example.editor' }),
+    end_keyboard_input: (_handle, restore) => ({ ok: true, restored: restore, app: 'com.example.editor' }),
+    finish_launch: () => ({ ok: true, finished: true }),
+    get_launch_info: () => ({ ok: true }),
+    login_item_status: () => ({ ok: false, error: 'not-exported', status: 'unsupported' }),
+    login_item_set: () => ({ ok: false, error: 'not-exported' }),
+    hotkey_register: () => ({ ok: true, id: ++hotkeyId }),
+    hotkey_unregister: () => true,
+    hotkey_count: () => 0,
+    keychain_get_async: (service, account) => keychainAsync('read', service, account),
+    keychain_set_async: (service, account, value) => keychainAsync('write', service, account, value),
+    keychain_delete_async: (service, account) => keychainAsync('delete', service, account),
+    microphone_status: () => 'prompt',
+    microphone_request: () => ({ ok: true, status: 'prompt', pending: true }),
+  }
+  // Direct members, as godot-js-runtime reflects them: methods plus Signal objects.
+  const object = {
+    global_hotkey: new godot.FakeSignal(),
+    microphone_permission_result: new godot.FakeSignal(),
+    app_activation_changed: new godot.FakeSignal(),
+    login_item_status_changed: new godot.FakeSignal(),
+    keychain_result: new godot.FakeSignal(),
+    window_space_placement: new godot.FakeSignal(),
+  }
+  for (const method of new Set([...Object.keys(defaults), ...Object.keys(impl)])) {
+    object[method] = (...args) => {
+      calls.push([method, ...args])
+      return (impl[method] ?? defaults[method])(...args)
+    }
+  }
+  godot.setExtensionSingleton('VueGodotDesktop', object)
+  state().singletons.VueGodotDesktop = object
+  bridge.resetNativeDesktopCache()
+  return {
+    calls,
+    keychain,
+    keychainControl,
+    called: (method) => calls.filter(([name]) => name === method),
+    emit(signal, ...args) {
+      object[signal].emit(...args)
+    },
+    listeners: (signal) => object[signal].count,
+  }
+}

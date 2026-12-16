@@ -1,0 +1,79 @@
+name: Desktop Demo Smoke
+
+# The desktop companion demo, headless on stock Godot, with the JavaScript
+# runtime and the vuegodot_desktop add-on built from this tree. A runtime change
+# that breaks the desktop layer (for example the loopback receiver's real TCP
+# requests) fails here; desktop-native.yml runs only the add-on without the
+# runtime.
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/desktop-demo-smoke.yml'
+      - 'package*.json'
+      - 'apps/desktop-companion-demo/**'
+      - 'packages/desktop/**'
+      - 'packages/godot-js-runtime/**'
+      - 'packages/browser/**'
+      - 'packages/device/**'
+      - 'packages/runtime-tscn/**'
+  push:
+    branches:
+      - develop
+      - main
+    paths:
+      - '.github/workflows/desktop-demo-smoke.yml'
+      - 'package*.json'
+      - 'apps/desktop-companion-demo/**'
+      - 'packages/desktop/**'
+      - 'packages/godot-js-runtime/**'
+      - 'packages/browser/**'
+      - 'packages/device/**'
+      - 'packages/runtime-tscn/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos-demo-smoke:
+    runs-on: macos-26
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Build the runtime from the tree (macOS universal, debug)
+        run: npm run build:native --workspace=packages/godot-js-runtime
+
+      - name: Build vuegodot_desktop (macOS universal, debug)
+        run: npm run build:native --workspace=packages/desktop -- --target template_debug
+
+      - name: Setup official Godot
+        uses: ./.github/actions/setup-godot
+        with:
+          version: 4.7.1-stable
+
+      # Builds the Vue bundle and its workspace packages, installs the in-tree
+      # runtime and the add-on into the demo, imports once and runs --smoke:
+      # crypto vectors, loopback 404/405/200 over real TCP, native add-on through
+      # the runtime, device name, material_override, typed headless states.
+      - name: Demo headless smoke
+        env:
+          VGD_SMOKE_SKIP_KEYCHAIN: '1'
+        run: npm run smoke --workspace=desktop-companion-demo
