@@ -13,6 +13,7 @@ import {
   repoRoot,
   run,
 } from './release-utils.mjs'
+import { comparePublishedContent, sameVersionContentFailure } from './release-content.mjs'
 
 function usage() {
   console.log(`Usage: node scripts/release-preflight.mjs [options]
@@ -434,6 +435,17 @@ function checkRegistry(packagesByName) {
       console.log(
         `[release-preflight] ${config.name}@${pkg.version} already matches the registry`,
       )
+      // Same version: the packed content must be the published content too.
+      try {
+        const difference = comparePublishedContent({ name: config.name, dir: config.dir, version: pkg.version })
+        const failure = sameVersionContentFailure(config.name, pkg.version, difference)
+        if (failure) failures.push(failure)
+        else console.log(`[release-preflight] ${config.name}@${pkg.version} packs the published content`)
+      } catch (error) {
+        failures.push(
+          `${config.name}@${pkg.version}: unable to compare with the published tarball: ${error instanceof Error ? error.message : String(error)}`,
+        )
+      }
     }
   }
 
