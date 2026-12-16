@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { godot, installManualScheduler, resetAll, state } from './helpers.mjs'
+import { godot, installManualScheduler, installNative, resetAll, state } from './helpers.mjs'
 
 const { createTrayIcon, isTraySupported } = await import('../dist/tray/tray.js')
 const { menuSignature, findItem } = await import('../dist/tray/model.js')
@@ -118,6 +118,96 @@ test('a tray menu change or action keeps the app out of idle until the menu is c
   assert.equal(isHeldAwake(), true)
   tray.dispose()
   assert.equal(isHeldAwake(), false)
+})
+
+// What AppKit does for a status-item menu, however it is opened (a click, an
+// Accessibility press from VoiceOver or a harness, the keyboard): Godot calls
+// the open callback from menuNeedsUpdate:, sets is_opened in menuWillOpen:,
+// and calls the close callback (deferred) after menuDidClose:. The
+// status-item click callback is not called when the item has a menu.
+function openMenu(menu) {
+  menu.onOpen?.call()
+  menu.opened = true
+}
+function closeMenu(menu) {
+  menu.opened = false
+  menu.onClose?.call()
+}
+
+test('opening the tray menu without a click (Accessibility, keyboard) wakes the app until after it closes', async () => {
+  resetAll()
+  const frames = installManualScheduler()
+  const { isHeldAwake } = await import('../dist/utils/wake.js')
+  const clicks = []
+  const events = []
+  const tray = createTrayIcon({ icon: 'res://icon.svg', onClick: (event) => clicks.push(event), menu: [{ label: 'Show', onSelect: () => events.push('show') }] })
+  const menu = menuOf(tray)
+  assert.equal(typeof menu.onOpen, 'function', 'the root menu has an open callback')
+  assert.equal(isHeldAwake(), false)
+  openMenu(menu)
+  assert.equal(isHeldAwake(), true, 'held from the moment the menu opens')
+  assert.deepEqual(clicks, [], 'no click callback was involved')
+  frames.tick(5000)
+  assert.equal(isHeldAwake(), true, 'held for as long as the menu stays open')
+  // The item action arrives (deferred by Godot), then the close callback.
+  menu.items[0].callback.call(menu.items[0].tag)
+  closeMenu(menu)
+  assert.deepEqual(events, ['show'])
+  frames.tick(999)
+  assert.equal(isHeldAwake(), true, 'a second after the close, the choice still applies at the active rate')
+  frames.tick(1)
+  assert.equal(isHeldAwake(), false)
+  // Closed with no choice: released a second after the close.
+  openMenu(menu)
+  openMenu(menu)
+  closeMenu(menu)
+  frames.tick(1000)
+  assert.equal(isHeldAwake(), false, 'one hold per open menu')
+})
+
+test('a tray menu open callback with no menu shown, or a disposed tray, does not keep the app awake', async () => {
+  resetAll()
+  const frames = installManualScheduler()
+  const { isHeldAwake } = await import('../dist/utils/wake.js')
+  const tray = createTrayIcon({ icon: 'res://icon.svg', menu: [{ label: 'A' }] })
+  const menu = menuOf(tray)
+  // The platform asked for an update but never opened the menu.
+  menu.onOpen.call()
+  assert.equal(isHeldAwake(), true)
+  frames.tick(1000)
+  assert.equal(isHeldAwake(), false, 'released at the first check that finds the menu closed')
+  // Disposed while open: released at once.
+  openMenu(menu)
+  assert.equal(isHeldAwake(), true)
+  tray.dispose()
+  assert.equal(isHeldAwake(), false)
+  menu.onOpen.call()
+  assert.equal(isHeldAwake(), false, 'a disposed tray takes no new hold')
+})
+
+test('the power policy leaves idle when the tray menu opens and returns after it closes', async () => {
+  resetAll()
+  const frames = installManualScheduler()
+  installNative()
+  const { createPowerPolicy, openDesktopWindow } = await import('../dist/index.js')
+  const win = openDesktopWindow({ size: { width: 100, height: 100 } })
+  const policy = createPowerPolicy({ activeFps: 60, idleFps: 2, windows: [win] })
+  const tray = createTrayIcon({ icon: 'res://icon.svg', menu: [{ label: 'Show', onSelect: () => win.show() }] })
+  const menu = menuOf(tray)
+  win.hide()
+  frames.tick(1000)
+  assert.equal(policy.idle, true, 'the window is hidden: idle')
+  assert.equal(state().engine.max_fps, 2)
+  openMenu(menu)
+  assert.equal(policy.idle, false, 'active as soon as the menu opens, before any choice')
+  assert.equal(state().engine.max_fps, 60)
+  closeMenu(menu)
+  frames.tick(1000)
+  assert.equal(policy.idle, false, 'the hold ends a second after the close; idle follows after idleDelayMs')
+  frames.tick(1000)
+  assert.equal(policy.idle, true)
+  policy.dispose()
+  tray.dispose()
 })
 
 test('dispose removes the indicator and frees the menus; no indicator support is a typed error', () => {

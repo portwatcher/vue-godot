@@ -77,9 +77,39 @@ export function createTrayIcon(options: TrayIconOptions): TrayIcon {
   let disposed = false
   // Keeps the power policy active while a menu change waits for the menu to close.
   let rebuildHold: (() => void) | null = null
+  // Keeps it active from the moment the menu opens until a second after it closes.
+  let menuHold: (() => void) | null = null
   // A tray action usually changes app state (and so the menu): stay active meanwhile.
   const holdAfterInteraction = () => {
     const release = holdAwake()
+    scheduler().after(INTERACTION_HOLD_MS, release)
+  }
+  const releaseMenuHold = () => {
+    menuHold?.()
+    menuHold = null
+  }
+  // While the menu has not closed: check again later. An open callback with no
+  // menu shown after it (the platform may ask for an update without opening)
+  // releases the hold here instead of keeping the app awake.
+  const checkMenuHold = () => {
+    if (!menuHold) return
+    if (rootMenu && NativeMenu.is_opened(rootMenu)) scheduler().after(INTERACTION_HOLD_MS, checkMenuHold)
+    else releaseMenuHold()
+  }
+  // The native menu's open callback runs however the menu opens: a click on
+  // the icon, Accessibility (VoiceOver) or the keyboard. On macOS a click on
+  // an icon with a menu opens the menu and never reaches the click callback.
+  const onMenuOpen = () => {
+    if (disposed || menuHold) return
+    menuHold = holdAwake()
+    scheduler().after(INTERACTION_HOLD_MS, checkMenuHold)
+  }
+  const onMenuClose = () => {
+    if (pendingRebuild) scheduler().nextFrame(rebuild)
+    if (!menuHold) return
+    // Stay active a second longer, so what the menu choice changes applies at once.
+    const release = menuHold
+    menuHold = null
     scheduler().after(INTERACTION_HOLD_MS, release)
   }
   let onClick = options.onClick
@@ -174,9 +204,8 @@ export function createTrayIcon(options: TrayIconOptions): TrayIcon {
     }
     if (!rootMenu) {
       rootMenu = NativeMenu.create_menu()
-      NativeMenu.set_popup_close_callback(rootMenu, () => {
-        if (pendingRebuild) scheduler().nextFrame(rebuild)
-      })
+      NativeMenu.set_popup_open_callback(rootMenu, onMenuOpen)
+      NativeMenu.set_popup_close_callback(rootMenu, onMenuClose)
       DisplayServer.status_indicator_set_menu(id, rootMenu)
     }
     NativeMenu.clear(rootMenu)
@@ -217,6 +246,7 @@ export function createTrayIcon(options: TrayIconOptions): TrayIcon {
       onClick = undefined
       rebuildHold?.()
       rebuildHold = null
+      releaseMenuHold()
       DisplayServer.delete_status_indicator(id)
       if (rootMenu) NativeMenu.free_menu(rootMenu)
       rootMenu = null

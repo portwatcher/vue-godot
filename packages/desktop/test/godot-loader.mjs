@@ -331,6 +331,7 @@ export class NativeMenu {
   static free_menu(rid) { NativeMenu.menu(rid).freed = true }
   static is_opened(rid) { return NativeMenu.menu(rid).opened }
   static set_popup_close_callback(rid, callback) { NativeMenu.menu(rid).onClose = callback }
+  static set_popup_open_callback(rid, callback) { NativeMenu.menu(rid).onOpen = callback }
 }
 
 function boundsOf(points) {
