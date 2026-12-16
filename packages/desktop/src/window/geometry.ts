@@ -219,3 +219,48 @@ export function framesEqual(a: DesktopWindowFrame, b: DesktopWindowFrame, tolera
     Math.abs(a.height - b.height) <= tolerance
   )
 }
+
+/** A point of a window that stays in place when it changes size. */
+export type WindowAnchor =
+  | 'top-left'
+  | 'top'
+  | 'top-right'
+  | 'left'
+  | 'center'
+  | 'right'
+  | 'bottom-left'
+  | 'bottom'
+  | 'bottom-right'
+  /** Fractions of the window size from its top-left corner (0..1). */
+  | { x: number; y: number }
+
+const ANCHORS: Record<Exclude<WindowAnchor, { x: number; y: number }>, Point> = {
+  'top-left': { x: 0, y: 0 },
+  top: { x: 0.5, y: 0 },
+  'top-right': { x: 1, y: 0 },
+  left: { x: 0, y: 0.5 },
+  center: { x: 0.5, y: 0.5 },
+  right: { x: 1, y: 0.5 },
+  'bottom-left': { x: 0, y: 1 },
+  bottom: { x: 0.5, y: 1 },
+  'bottom-right': { x: 1, y: 1 },
+}
+
+/** The anchor as fractions of the window size, each clamped to 0..1. */
+export function anchorFraction(anchor: WindowAnchor): Point {
+  const point = typeof anchor === 'string' ? ANCHORS[anchor] : anchor
+  const clamp = (value: number) => (Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0)
+  return { x: clamp(point.x), y: clamp(point.y) }
+}
+
+/** `frame` resized to `size` with the anchor point kept where it is (points). */
+export function anchoredFrame(frame: DesktopWindowFrame, size: Size, anchor: WindowAnchor): DesktopWindowFrame {
+  const fraction = anchorFraction(anchor)
+  return {
+    screen: frame.screen,
+    x: frame.x + fraction.x * (frame.width - size.width),
+    y: frame.y + fraction.y * (frame.height - size.height),
+    width: size.width,
+    height: size.height,
+  }
+}

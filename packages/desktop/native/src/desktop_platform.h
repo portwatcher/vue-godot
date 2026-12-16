@@ -56,6 +56,16 @@ bool prepare_all_spaces_show();
 // The app can make this native window anew (DesktopWindow other than the main
 // window): a placement may ask for that ("recreate").
 bool set_window_recreatable(int64_t handle, bool enabled);
+// Scroll and magnify events of this window: the singleton emits
+// window_wheel(handle, info) with the deltas, the phase and the momentum
+// phase that Godot's input events do not carry. Godot still gets the event.
+bool set_window_wheel_events(int64_t handle, bool enabled);
+// One frame change: content size in points, the point at (anchor_x,
+// anchor_y) of the window (fractions of its size from the top-left) stays
+// where it is; keep_on_screen moves the result into the screen's usable area.
+// ok, x, y, width, height (points, screen coordinates from the top-left of
+// the primary screen).
+godot::Dictionary set_window_size_anchored(int64_t handle, double width, double height, double anchor_x, double anchor_y, bool keep_on_screen);
 // isOpaque, backgroundColor alpha, hasShadow, alphaValue and the content
 // layer's opaque flag: what makes a window see-through, read without a capture.
 godot::Dictionary get_window_appearance(int64_t handle);

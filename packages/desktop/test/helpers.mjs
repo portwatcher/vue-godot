@@ -139,6 +139,8 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     get_window_space_placement: () => ({ found: false }),
     prepare_all_spaces_show: () => false,
     set_window_recreatable: () => true,
+    set_window_wheel_events: () => true,
+    set_window_size_anchored: () => ({ ok: false, error: 'unsupported' }),
     set_activation_policy: (value) => {
       policy = value
       return true
@@ -173,6 +175,7 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     login_item_status_changed: new godot.FakeSignal(),
     keychain_result: new godot.FakeSignal(),
     window_space_placement: new godot.FakeSignal(),
+    window_wheel: new godot.FakeSignal(),
   }
   for (const method of new Set([...Object.keys(defaults), ...Object.keys(impl)])) {
     // `{ method: undefined }`: an older add-on without that method.

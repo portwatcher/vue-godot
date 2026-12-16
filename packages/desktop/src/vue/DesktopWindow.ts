@@ -3,13 +3,14 @@
 //   <DesktopWindow v-model:visible="shown" :size="{ width: 300, height: 450 }"
 //     position="bottom-right" transparent borderless always-on-top
 //     focus="on-demand" all-spaces remember="pet" pause-when-hidden drag
-//     :hit-shapes="shapes" @click="toggleChat">
+//     :hit-shapes="shapes" @click="toggleChat" @wheel="scale">
 //     <Panel v-hit-area></Panel>
 //   </DesktopWindow>
 //
 // With `main` it configures the main window instead of creating one.
 import {
   defineComponent,
+  getCurrentInstance,
   h,
   inject,
   markRaw,
@@ -28,6 +29,8 @@ import { connectSignal } from '../utils/signals.js'
 import { attachDesktopWindow, getMainDesktopWindow } from '../window/controller.js'
 import type { DesktopWindow as DesktopWindowHandle, DesktopWindowOptions } from '../window/controller.js'
 import { enableWindowDrag } from '../window/drag.js'
+import { onWindowWheel } from '../window/wheel.js'
+import type { DesktopWheelEvent } from '../window/wheel-model.js'
 import type { DesktopWindowPosition, Size } from '../window/geometry.js'
 import type { KeyboardFocusMode } from '../window/keyboard.js'
 import { hitAreasOf, onHitAreasChange } from './hitAreas.js'
@@ -75,10 +78,13 @@ export const DesktopWindow = defineComponent({
     'update:visible': (_visible: boolean) => true,
     'close-request': () => true,
     click: (_position: { x: number; y: number }) => true,
+    /** Wheel, two-finger scrolling or pinch inside the hit region (whole window without one). */
+    wheel: (_event: DesktopWheelEvent) => true,
     'keyboard-change': (_active: boolean) => true,
     ready: (_window: DesktopWindowHandle) => true,
   },
   setup(props, { emit, slots, expose }) {
+    const instance = getCurrentInstance()
     const node = shallowRef<Window | null>(null)
     const controller = shallowRef<DesktopWindowHandle | null>(null)
     const hitRegion = shallowRef<HitRegion | null>(null)
@@ -134,6 +140,14 @@ export const DesktopWindow = defineComponent({
           enableWindowDrag(win, {
             thresholdPt: props.dragThreshold,
             onClick: (position) => emit('click', position),
+            contains: (position) => !hitRegion.value || hitRegion.value.contains(position),
+          }),
+        )
+      }
+      // Only with a @wheel listener: the add-on then reports this window's scroll events.
+      if (typeof instance?.vnode.props?.onWheel === 'function' || Array.isArray(instance?.vnode.props?.onWheel)) {
+        cleanups.push(
+          onWindowWheel(win, (event) => emit('wheel', event), {
             contains: (position) => !hitRegion.value || hitRegion.value.contains(position),
           }),
         )

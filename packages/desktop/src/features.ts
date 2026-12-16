@@ -30,6 +30,8 @@ export const DESKTOP_FEATURES = [
   'microphone-permission',
   'device-name',
   'prompt-foreground-return',
+  'wheel-phases',
+  'anchored-resize',
 ] as const
 
 export type DesktopFeature = (typeof DESKTOP_FEATURES)[number]

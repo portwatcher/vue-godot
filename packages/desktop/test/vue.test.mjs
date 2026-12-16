@@ -95,6 +95,47 @@ test('DesktopWindow creates a hidden Window, configures it, then shows it; v-mod
   assert.equal(node.window_input.count, 0, 'drag listener removed')
 })
 
+test('DesktopWindow @wheel: events inside the hit area only, and no listener without @wheel', async () => {
+  const tree = resetAll()
+  const clock = installManualScheduler()
+  installNative()
+  state().project['display/window/subwindows/embed_subwindows'] = false
+  desktop.resetMainDesktopWindow()
+  const wheels = []
+  const make = (withWheel) =>
+    createTestApp({
+      render: () =>
+        vue.h(
+          desktopVue.DesktopWindow,
+          {
+            size: { width: 300, height: 200 },
+            position: 'top-left',
+            ...(withWheel ? { onWheel: (event) => wheels.push(event) } : {}),
+          },
+          () => [vue.withDirectives(vue.h('Control'), [[desktopVue.vHitArea, 4]])],
+        ),
+    })
+  const app = make(true)
+  app.mount(tree.root)
+  await flush(clock)
+  const node = tree.root.children[0]
+  node.window_input.emit(new godot.InputEventPanGesture(0, -32, 10, 10))
+  node.window_input.emit(new godot.InputEventPanGesture(0, -32, 500, 300))
+  clock.tick(300)
+  assert.deepEqual(
+    wheels.map((event) => `${event.source}:${event.phase}:${event.steps}`),
+    ['trackpad:start:1', 'trackpad:end:0'],
+  )
+  app.unmount()
+  const plain = make(false)
+  const before = tree.root.children.length
+  plain.mount(tree.root)
+  await flush(clock)
+  const second = tree.root.children[before]
+  assert.equal(second.window_input.count, 0, 'no wheel listener without @wheel')
+  plain.unmount()
+})
+
 test('TrayIcon builds its menu from child components in template order', async () => {
   const tree = resetAll()
   const clock = installManualScheduler()

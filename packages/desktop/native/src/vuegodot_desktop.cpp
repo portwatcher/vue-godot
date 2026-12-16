@@ -26,6 +26,8 @@ void VueGodotDesktop::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_window_space_placement", "handle"), &VueGodotDesktop::get_window_space_placement);
 	ClassDB::bind_method(D_METHOD("prepare_all_spaces_show"), &VueGodotDesktop::prepare_all_spaces_show);
 	ClassDB::bind_method(D_METHOD("set_window_recreatable", "handle", "enabled"), &VueGodotDesktop::set_window_recreatable);
+	ClassDB::bind_method(D_METHOD("set_window_wheel_events", "handle", "enabled"), &VueGodotDesktop::set_window_wheel_events);
+	ClassDB::bind_method(D_METHOD("set_window_size_anchored", "handle", "width", "height", "anchor_x", "anchor_y", "keep_on_screen"), &VueGodotDesktop::set_window_size_anchored);
 	ClassDB::bind_method(D_METHOD("get_window_appearance", "handle"), &VueGodotDesktop::get_window_appearance);
 
 	ClassDB::bind_method(D_METHOD("set_activation_policy", "policy"), &VueGodotDesktop::set_activation_policy);
@@ -59,6 +61,7 @@ void VueGodotDesktop::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("microphone_permission_result", PropertyInfo(Variant::STRING, "status")));
 	ADD_SIGNAL(MethodInfo("app_activation_changed", PropertyInfo(Variant::BOOL, "active")));
 	ADD_SIGNAL(MethodInfo("window_space_placement", PropertyInfo(Variant::INT, "handle"), PropertyInfo(Variant::DICTIONARY, "result")));
+	ADD_SIGNAL(MethodInfo("window_wheel", PropertyInfo(Variant::INT, "handle"), PropertyInfo(Variant::DICTIONARY, "info")));
 	ADD_SIGNAL(MethodInfo("login_item_status_changed", PropertyInfo(Variant::STRING, "status")));
 	ADD_SIGNAL(MethodInfo("keychain_result", PropertyInfo(Variant::INT, "request_id"), PropertyInfo(Variant::DICTIONARY, "result")));
 }
@@ -80,6 +83,10 @@ int64_t VueGodotDesktop::get_window_number(int64_t handle) const { return vgd::g
 Dictionary VueGodotDesktop::get_window_space_placement(int64_t handle) const { return vgd::get_window_space_placement(handle); }
 bool VueGodotDesktop::prepare_all_spaces_show() { return vgd::prepare_all_spaces_show(); }
 bool VueGodotDesktop::set_window_recreatable(int64_t handle, bool enabled) { return vgd::set_window_recreatable(handle, enabled); }
+bool VueGodotDesktop::set_window_wheel_events(int64_t handle, bool enabled) { return vgd::set_window_wheel_events(handle, enabled); }
+Dictionary VueGodotDesktop::set_window_size_anchored(int64_t handle, double width, double height, double anchor_x, double anchor_y, bool keep_on_screen) {
+	return vgd::set_window_size_anchored(handle, width, height, anchor_x, anchor_y, keep_on_screen);
+}
 Dictionary VueGodotDesktop::get_window_appearance(int64_t handle) const { return vgd::get_window_appearance(handle); }
 
 bool VueGodotDesktop::set_activation_policy(const String &policy) { return vgd::set_activation_policy(policy); }

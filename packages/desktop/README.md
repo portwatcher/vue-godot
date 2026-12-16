@@ -105,8 +105,10 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | --- | --- | --- |
 | `installDesktop(options?)` | function | Registers every desktop feature with `@vue-godot/device` (`isSupported('tray')`…), the Keychain as the `secure-storage` adapter (`secureStorageService`, `secureStorageTimeoutMs`) and the microphone permission adapter; ends a background launch. Idempotent. |
 | `getDesktopFeatureStatus(feature)` / `getDesktopFeatureStatuses()` | function | `DeviceCapabilityStatus` per feature: `supported`, `unsupported-platform`, `missing-plugin`, `export-misconfiguration`. |
-| `openDesktopWindow(options)` / `getMainDesktopWindow(options)` / `attachDesktopWindow(node, options)` | function | `DesktopWindow` controller: `show({ activate })`, `hide()`, `getFrame()`/`setFrame()` in points, `setFlags()`, `startDrag()`, `keyboard`, `onVisibilityChange()`, `handle`, `dispose()`. |
-| `<DesktopWindow>` | component | Props: `main`, `v-model:visible`, `title`, `size`, `position`, `margin`, `transparent`, `borderless`, `always-on-top`, `resizable`, `focus`, `all-spaces`, `content-scale`, `remember`, `pause-when-hidden`, `drag`, `drag-threshold`, `hit-shapes`, `hit-region-hz`, `when-empty`. Events: `close-request`, `click`, `keyboard-change`, `ready`. |
+| `openDesktopWindow(options)` / `getMainDesktopWindow(options)` / `attachDesktopWindow(node, options)` | function | `DesktopWindow` controller: `show({ activate })`, `hide()`, `getFrame()`/`setFrame()` in points, `resize(size, { anchor, keepOnScreen })` (see "Wheel and resize around an anchor"), `setFlags()`, `startDrag()`, `keyboard`, `onVisibilityChange()`, `onNativeWindow()` (each new OS window, with its handle), `handle`, `dispose()`. |
+| `<DesktopWindow>` | component | Props: `main`, `v-model:visible`, `title`, `size`, `position`, `margin`, `transparent`, `borderless`, `always-on-top`, `resizable`, `focus`, `all-spaces`, `content-scale`, `remember`, `pause-when-hidden`, `drag`, `drag-threshold`, `hit-shapes`, `hit-region-hz`, `when-empty`. Events: `close-request`, `click`, `wheel` (`DesktopWheelEvent`, inside the hit region), `keyboard-change`, `ready`. |
+| `onWindowWheel(window, handler, { contains, endAfterMs, ignoreMomentum })` | function | Mouse wheel, two-finger scrolling and pinch as one `DesktopWheelEvent` (`steps`, `source`, `phase`, `momentum`, `position`, `delta`, `inverted`, `modifiers`); with the add-on (feature `wheel-phases`) with the system's phases. |
+| `anchorFraction(anchor)` / `anchoredFrame(frame, size, anchor)` | function | The geometry of `resize()`: an anchor (`bottom`, `top-left`… or `{ x, y }` fractions) and the frame that keeps it in place. |
 | `enableWindowDrag(window, options)` | function | Press and drag on non-interactive areas; a still press is a click. The drag starts past `thresholdPt` (3 pt); the distance moved until then is applied too, so the pressed point stays under the mouse, also when one motion event carries the whole move. |
 | `createHitRegion(window, options)` / `useHitRegion()` / `v-hit-area` | function, composable, directive | Click passthrough outside the union of hit shapes. |
 | `createTrayIcon(options)` / `useTrayIcon()` / `<TrayIcon>` + `<TrayMenuItem>`, `<TrayMenuCheckbox>`, `<TrayMenuSeparator>`, `<TraySubmenu>` | function, composable, components | Status-bar icon with a native menu (items, check items, submenus, separators, accelerators); rebuilt only when the menu changed, never while it is open. |
@@ -318,6 +320,62 @@ GodotJS 0.0.1 (QuickJS) on an M3 Pro, measured by the demo:
 
 `region.stats` reports `lastCostUs`, `maxCostUs`, `totalCostUs` and the cost
 by stage (`stagesUs`).
+
+## Wheel and resize around an anchor
+
+A desktop pet that grows and shrinks with the mouse wheel while the pointer is
+on it:
+
+```vue
+<DesktopWindow :hit-shapes="shapes" @wheel="onWheel" ...></DesktopWindow>
+```
+
+```ts
+function onWheel(event: DesktopWheelEvent) {
+  if (event.momentum || event.phase === 'end') return
+  const height = clamp(petHeight * 1.05 ** event.steps, minHeight, maxHeight)
+  petWindow.resize({ width: height / 2, height }, { anchor: 'bottom' }) // the feet stay
+}
+```
+
+What arrives, macOS, Godot 4.8 (`godot_content_view.mm`), for a window that is
+not key and an app that is not active:
+
+| Device | Godot event | With the add-on (`wheel-phases`) |
+| --- | --- | --- |
+| Mouse wheel | `InputEventMouseButton` `WHEEL_UP`/`WHEEL_DOWN` (and left/right), `factor` in lines (accelerated: a fast turn gives several lines per event), a release after each | `scroll`, `precise: false`, `dy` in lines, phase `none` |
+| Trackpad, Magic Mouse | `InputEventPanGesture`, `delta` = minus the scrolling delta in points; the momentum after the fingers lift comes the same way, without a flag | `scroll`, `precise: true`, `dy` in points, `phase` began/changed/ended, then `momentum` began/changed/ended; `inverted` = natural scrolling |
+| Pinch | `InputEventMagnifyGesture`, `factor` = 1 + magnification | `magnify`, `magnification`, `phase` |
+
+macOS sends a scroll event to the window under the pointer whether or not the
+app is active. Outside the hit region the window ignores the mouse (Godot
+applies the passthrough polygon once per main-loop iteration), so the event
+goes to the window below, as clicks do; inside it, the window gets it.
+
+`DesktopWheelEvent` gives one meaning to all three:
+
+- `steps`: positive for scrolling up and for a pinch that opens. One line of a
+  wheel (one notch when turned slowly), 32 points of two-finger scrolling
+  (`TRACKPAD_POINTS_PER_STEP`, the same 32 Godot uses), or a pinch by 10 %
+  (`PINCH_FACTOR_PER_STEP`) is one step. With natural scrolling on
+  (`inverted: true`) macOS has already reversed the direction.
+- `phase`: `start`, `change`, `end`. With the add-on a trackpad or pinch
+  gesture ends with the system's own end (the fingers lift), and the momentum
+  that follows is a gesture of its own with `momentum: true`
+  (`ignoreMomentum` drops it). A wheel, and everything without the add-on,
+  ends after `endAfterMs` (150) without events; then `end` has `steps` 0.
+- Only events inside `contains` (the `<DesktopWindow>` hit region) are
+  delivered; one outside ends an open gesture.
+
+`DesktopWindow.resize(size, { anchor, keepOnScreen })` keeps the anchor point
+in place (`'bottom'`: the bottom centre, a pet's feet; or `{ x, y }` as
+fractions of the window from its top-left) and moves the result into the
+screen's usable area unless `keepOnScreen: false`. With the add-on (feature
+`anchored-resize`, macOS) size and position change in one `NSWindow` frame
+change and Godot's window delegate updates the Window node at once; elsewhere
+the size changes first, then the position. Not checked on a screen yet:
+whether the transparent content shows one stretched frame between the frame
+change and Godot's next render.
 
 ## Tray menus
 

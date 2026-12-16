@@ -27,6 +27,8 @@ export type NativeDesktopFeature =
   | 'microphone-permission'
   | 'launch-at-login'
   | 'prompt-foreground-return'
+  | 'wheel-phases'
+  | 'anchored-resize'
 
 export type NativeActivationPolicy = 'regular' | 'accessory' | 'prohibited'
 
@@ -68,6 +70,7 @@ export type NativeDesktopSignal =
   | 'login_item_status_changed'
   | 'keychain_result'
   | 'window_space_placement'
+  | 'window_wheel'
 
 /** One Keychain request's outcome, from the keychain_result signal. */
 export interface NativeKeychainResult extends NativeResult {
@@ -132,6 +135,17 @@ interface VueGodotDesktopSingleton {
   get_window_number(handle: number): number
   get_window_appearance(handle: number): unknown
   get_window_space_placement(handle: number): unknown
+  /** Add-on 0.0.3+ (feature wheel-phases). */
+  set_window_wheel_events?(handle: number, enabled: boolean): boolean
+  /** Add-on 0.0.3+ (feature anchored-resize). */
+  set_window_size_anchored?(
+    handle: number,
+    width: number,
+    height: number,
+    anchorX: number,
+    anchorY: number,
+    keepOnScreen: boolean,
+  ): unknown
   prepare_all_spaces_show(): boolean
   set_window_recreatable(handle: number, enabled: boolean): boolean
   set_activation_policy(policy: string): boolean
@@ -163,6 +177,7 @@ interface VueGodotDesktopSingleton {
   readonly login_item_status_changed: unknown
   readonly keychain_result: unknown
   readonly window_space_placement: unknown
+  readonly window_wheel?: unknown
 }
 
 function isDesktopSingleton(value: unknown): value is VueGodotDesktopSingleton {
@@ -304,6 +319,25 @@ export const nativeDesktop = {
   setWindowRecreatable(handle: number, enabled: boolean): boolean {
     return withNative((desktop) => desktop.set_window_recreatable(handle, enabled)) === true
   },
+  /** Report the window's scroll and magnify events as window_wheel (feature wheel-phases). */
+  setWindowWheelEvents(handle: number, enabled: boolean): boolean {
+    return withNative((desktop) => desktop.set_window_wheel_events?.(handle, enabled)) === true
+  },
+  /**
+   * Content size in points with the anchor (fractions from the top-left)
+   * kept in place, in one frame change (feature anchored-resize).
+   */
+  setWindowSizeAnchored(
+    handle: number,
+    size: { width: number; height: number },
+    anchor: { x: number; y: number },
+    keepOnScreen: boolean,
+  ): NativeResult {
+    const value = withNative((desktop) =>
+      desktop.set_window_size_anchored?.(handle, size.width, size.height, anchor.x, anchor.y, keepOnScreen),
+    )
+    return result(value)
+  },
   /** How the add-on placed an all-Spaces window on the active Space; null without a native window. */
   getWindowSpacePlacement(handle: number): NativeWindowSpacePlacement | null {
     const value = withNative((desktop) => desktop.get_window_space_placement(handle))
@@ -415,6 +449,46 @@ export function readKeychainResult(value: unknown): NativeKeychainResult {
     found,
     value: found ? readString(value, 'value') : null,
     deleted: readBoolean(value, 'deleted'),
+  }
+}
+
+/** One scroll or magnify event, from the window_wheel signal. */
+export interface NativeWheelInfo {
+  kind: 'scroll' | 'magnify'
+  /** Lines (scroll without precise deltas), points (precise), unused for magnify. */
+  dx: number
+  dy: number
+  precise: boolean
+  magnification: number
+  phase: string
+  momentum: string
+  inverted: boolean
+  shift: boolean
+  ctrl: boolean
+  alt: boolean
+  meta: boolean
+  /** Window pixels, as Godot's input events report positions. */
+  x: number
+  y: number
+}
+
+/** Read the Dictionary that window_wheel carries. */
+export function readWheelInfo(value: unknown): NativeWheelInfo {
+  return {
+    kind: readString(value, 'kind') === 'magnify' ? 'magnify' : 'scroll',
+    dx: readNumber(value, 'dx'),
+    dy: readNumber(value, 'dy'),
+    precise: readBoolean(value, 'precise'),
+    magnification: readNumber(value, 'magnification'),
+    phase: readString(value, 'phase', 'none'),
+    momentum: readString(value, 'momentum', 'none'),
+    inverted: readBoolean(value, 'inverted'),
+    shift: readBoolean(value, 'shift'),
+    ctrl: readBoolean(value, 'ctrl'),
+    alt: readBoolean(value, 'alt'),
+    meta: readBoolean(value, 'meta'),
+    x: readNumber(value, 'x'),
+    y: readNumber(value, 'y'),
   }
 }
 

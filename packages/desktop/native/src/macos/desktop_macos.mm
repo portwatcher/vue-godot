@@ -81,6 +81,9 @@ NSRunningApplication *g_keyboard_return_app = nil;
 NSMutableArray *g_observers = nil;
 NSMapTable<NSWindow *, NSNumber *> *g_all_spaces_original = nil;
 NSMutableDictionary<NSNumber *, NSArray *> *g_window_observers = nil;
+// Windows whose scroll and magnify events the add-on reports (weak).
+NSHashTable<NSWindow *> *g_wheel_windows = nil;
+id g_wheel_monitor = nil;
 
 id<NSObject> g_app_nap_activity = nil;
 
@@ -565,6 +568,11 @@ void shutdown() {
 	g_observers = nil;
 	vgd_macos::space_placement_uninstall();
 	vgd_macos::prompt_return_uninstall();
+	if (g_wheel_monitor != nil) {
+		[NSEvent removeMonitor:g_wheel_monitor];
+		g_wheel_monitor = nil;
+	}
+	g_wheel_windows = nil;
 	std::lock_guard<std::mutex> lock(g_singleton_mutex);
 	g_singleton = nullptr; // Keychain requests still running emit nothing
 }
@@ -602,6 +610,10 @@ PackedStringArray supported_features() {
 	features.push_back("microphone-permission");
 	if (NSApp != nil && g_settings.prompt_foreground_return) {
 		features.push_back("prompt-foreground-return");
+	}
+	if (NSApp != nil) {
+		features.push_back("wheel-phases");
+		features.push_back("anchored-resize");
 	}
 	if (@available(macOS 13.0, *)) {
 		features.push_back("launch-at-login");
@@ -714,6 +726,159 @@ bool is_window_nonactivating(int64_t handle) {
 int64_t get_window_number(int64_t handle) {
 	NSWindow *window = window_from_handle(handle);
 	return window != nil ? (int64_t)window.windowNumber : 0;
+}
+
+} // namespace vgd
+
+namespace {
+
+String event_phase_name(NSEventPhase phase) {
+	if (phase & NSEventPhaseBegan) {
+		return "began";
+	}
+	if (phase & NSEventPhaseChanged) {
+		return "changed";
+	}
+	if (phase & NSEventPhaseEnded) {
+		return "ended";
+	}
+	if (phase & NSEventPhaseCancelled) {
+		return "cancelled";
+	}
+	if (phase & NSEventPhaseMayBegin) {
+		return "may-begin";
+	}
+	if (phase & NSEventPhaseStationary) {
+		return "stationary";
+	}
+	return "none";
+}
+
+// Window pixels from the top-left, as Godot's input events report them:
+// Godot's macOS display server scales by the largest backing scale factor of
+// all screens (screen_get_max_scale).
+Vector2 godot_window_position(NSWindow *window, NSPoint location) {
+	CGFloat scale = 1;
+	for (NSScreen *screen in [NSScreen screens]) {
+		scale = MAX(scale, screen.backingScaleFactor);
+	}
+	const NSRect content = [window contentRectForFrameRect:window.frame];
+	return Vector2(location.x * scale, (content.size.height - location.y) * scale);
+}
+
+// Local monitor, on the main thread while Godot pumps events. It sees the
+// events macOS delivers to the app's windows, also while the app is not
+// active; a window that ignores mouse events (outside the click region) gets
+// none. The event goes on to Godot unchanged.
+NSEvent *report_wheel_event(NSEvent *event) {
+	NSWindow *window = event.window;
+	if (window == nil || ![g_wheel_windows containsObject:window]) {
+		return event;
+	}
+	Dictionary info;
+	if (event.type == NSEventTypeScrollWheel) {
+		const bool precise = event.hasPreciseScrollingDeltas;
+		info["kind"] = "scroll";
+		info["precise"] = precise;
+		// Lines for a wheel without precise deltas, points otherwise.
+		info["dx"] = (double)(precise ? event.scrollingDeltaX : event.deltaX);
+		info["dy"] = (double)(precise ? event.scrollingDeltaY : event.deltaY);
+		info["phase"] = event_phase_name(event.phase);
+		info["momentum"] = event_phase_name(event.momentumPhase);
+		info["inverted"] = (bool)event.isDirectionInvertedFromDevice;
+	} else if (event.type == NSEventTypeMagnify) {
+		info["kind"] = "magnify";
+		info["magnification"] = (double)event.magnification;
+		info["phase"] = event_phase_name(event.phase);
+		info["momentum"] = "none";
+	} else {
+		return event;
+	}
+	const NSEventModifierFlags flags = event.modifierFlags;
+	info["shift"] = (bool)(flags & NSEventModifierFlagShift);
+	info["ctrl"] = (bool)(flags & NSEventModifierFlagControl);
+	info["alt"] = (bool)(flags & NSEventModifierFlagOption);
+	info["meta"] = (bool)(flags & NSEventModifierFlagCommand);
+	const Vector2 position = godot_window_position(window, event.locationInWindow);
+	info["x"] = position.x;
+	info["y"] = position.y;
+	info["timestamp"] = (double)event.timestamp;
+	emit_deferred2("window_wheel", (int64_t)(intptr_t)(__bridge void *)window, info);
+	return event;
+}
+
+void update_wheel_monitor() {
+	const bool wanted = g_wheel_windows != nil && g_wheel_windows.allObjects.count > 0;
+	if (wanted && g_wheel_monitor == nil) {
+		g_wheel_monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskScrollWheel | NSEventMaskMagnify
+																handler:^NSEvent *(NSEvent *event) {
+																	return report_wheel_event(event);
+																}];
+	} else if (!wanted && g_wheel_monitor != nil) {
+		[NSEvent removeMonitor:g_wheel_monitor];
+		g_wheel_monitor = nil;
+	}
+}
+
+} // namespace
+
+namespace vgd {
+
+bool set_window_wheel_events(int64_t handle, bool enabled) {
+	NSWindow *window = window_from_handle(handle);
+	if (window == nil || !app_ready()) {
+		return false;
+	}
+	if (g_wheel_windows == nil) {
+		g_wheel_windows = [NSHashTable weakObjectsHashTable];
+	}
+	if (enabled) {
+		[g_wheel_windows addObject:window];
+	} else {
+		[g_wheel_windows removeObject:window];
+	}
+	update_wheel_monitor();
+	return true;
+}
+
+Dictionary set_window_size_anchored(int64_t handle, double width, double height, double anchor_x, double anchor_y, bool keep_on_screen) {
+	NSWindow *window = window_from_handle(handle);
+	if (window == nil || !app_ready()) {
+		return failure("invalid-window");
+	}
+	if (!(width >= 1 && height >= 1)) {
+		return failure("invalid-size");
+	}
+	anchor_x = anchor_x < 0 ? 0 : (anchor_x > 1 ? 1 : anchor_x);
+	anchor_y = anchor_y < 0 ? 0 : (anchor_y > 1 ? 1 : anchor_y);
+	// Cocoa: points, origin at the bottom-left of the primary screen.
+	const NSRect content = [window contentRectForFrameRect:window.frame];
+	const double fixed_x = content.origin.x + anchor_x * content.size.width;
+	const double fixed_y = content.origin.y + (1 - anchor_y) * content.size.height;
+	NSRect next = NSMakeRect(fixed_x - anchor_x * width, fixed_y - (1 - anchor_y) * height, width, height);
+	if (keep_on_screen) {
+		NSScreen *screen = window.screen ?: [NSScreen mainScreen];
+		const NSRect usable = screen.visibleFrame;
+		if (next.size.width <= usable.size.width) {
+			next.origin.x = MIN(MAX(next.origin.x, NSMinX(usable)), NSMaxX(usable) - next.size.width);
+		}
+		if (next.size.height <= usable.size.height) {
+			next.origin.y = MIN(MAX(next.origin.y, NSMinY(usable)), NSMaxY(usable) - next.size.height);
+		} else {
+			next.origin.y = NSMaxY(usable) - next.size.height; // the top stays reachable
+		}
+	}
+	// One setFrame: size and position change together. Godot's window
+	// delegate updates the window's size and position synchronously.
+	[window setFrame:[window frameRectForContentRect:next] display:YES animate:NO];
+	const NSRect placed = [window contentRectForFrameRect:window.frame];
+	const NSRect primary = [NSScreen screens].firstObject.frame;
+	Dictionary result = success();
+	result["x"] = (double)placed.origin.x;
+	result["y"] = (double)(NSMaxY(primary) - NSMaxY(placed));
+	result["width"] = (double)placed.size.width;
+	result["height"] = (double)placed.size.height;
+	return result;
 }
 
 bool set_window_recreatable(int64_t handle, bool enabled) {

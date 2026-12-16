@@ -31,6 +31,8 @@ public:
 	Dictionary get_window_space_placement(int64_t handle) const;
 	bool prepare_all_spaces_show();
 	bool set_window_recreatable(int64_t handle, bool enabled);
+	bool set_window_wheel_events(int64_t handle, bool enabled);
+	Dictionary set_window_size_anchored(int64_t handle, double width, double height, double anchor_x, double anchor_y, bool keep_on_screen);
 	Dictionary get_window_appearance(int64_t handle) const;
 
 	bool set_activation_policy(const String &policy);

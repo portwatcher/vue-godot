@@ -8,8 +8,10 @@ export { DESKTOP_FEATURES, getDesktopFeatureStatus, getDesktopFeatureStatuses } 
 export type { DesktopFeature } from './features.js'
 
 export { attachDesktopWindow, getMainDesktopWindow, openDesktopWindow, resetMainDesktopWindow } from './window/controller.js'
-export type { DesktopWindow, DesktopWindowFlags, DesktopWindowOptions } from './window/controller.js'
+export type { DesktopWindow, DesktopWindowFlags, DesktopWindowOptions, DesktopWindowResizeOptions } from './window/controller.js'
 export {
+  anchorFraction,
+  anchoredFrame,
   clampFrame,
   coordinateModelFor,
   frameToPixels,
@@ -27,12 +29,17 @@ export type {
   DesktopWindowPosition,
   SavedWindowFrame,
   ScreenInfo,
+  WindowAnchor,
 } from './window/geometry.js'
 export { listScreens } from './window/screens.js'
 export { KEYBOARD_INPUT_META, isTextInputControl } from './window/keyboard.js'
 export type { KeyboardFocusController, KeyboardFocusMode } from './window/keyboard.js'
 export { NO_DRAG_META, enableWindowDrag, isInteractiveControl } from './window/drag.js'
 export type { WindowDragOptions } from './window/drag.js'
+export { onWindowWheel } from './window/wheel.js'
+export type { WindowWheelOptions } from './window/wheel.js'
+export { PINCH_FACTOR_PER_STEP, TRACKPAD_POINTS_PER_STEP } from './window/wheel-model.js'
+export type { DesktopWheelEvent, WheelModifiers, WheelPhase, WheelSource } from './window/wheel-model.js'
 export {
   DEFAULT_WINDOW_STATE_PATH,
   createFileWindowStateStore,
