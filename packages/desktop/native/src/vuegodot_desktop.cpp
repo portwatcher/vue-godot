@@ -57,6 +57,7 @@ void VueGodotDesktop::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("microphone_status"), &VueGodotDesktop::microphone_status);
 	ClassDB::bind_method(D_METHOD("microphone_request"), &VueGodotDesktop::microphone_request);
 
+	ClassDB::bind_method(D_METHOD("get_screen_state"), &VueGodotDesktop::get_screen_state);
 	ClassDB::bind_method(D_METHOD("screen_capture_status"), &VueGodotDesktop::screen_capture_status);
 	ClassDB::bind_method(D_METHOD("screen_capture_request"), &VueGodotDesktop::screen_capture_request);
 	ClassDB::bind_method(D_METHOD("screen_capture_async", "options"), &VueGodotDesktop::screen_capture_async);
@@ -67,6 +68,7 @@ void VueGodotDesktop::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("app_activation_changed", PropertyInfo(Variant::BOOL, "active")));
 	ADD_SIGNAL(MethodInfo("window_space_placement", PropertyInfo(Variant::INT, "handle"), PropertyInfo(Variant::DICTIONARY, "result")));
 	ADD_SIGNAL(MethodInfo("window_wheel", PropertyInfo(Variant::INT, "handle"), PropertyInfo(Variant::DICTIONARY, "info")));
+	ADD_SIGNAL(MethodInfo("screen_state_changed", PropertyInfo(Variant::DICTIONARY, "state")));
 	ADD_SIGNAL(MethodInfo("screen_capture_result", PropertyInfo(Variant::INT, "request_id"), PropertyInfo(Variant::DICTIONARY, "result")));
 	ADD_SIGNAL(MethodInfo("login_item_status_changed", PropertyInfo(Variant::STRING, "status")));
 	ADD_SIGNAL(MethodInfo("keychain_result", PropertyInfo(Variant::INT, "request_id"), PropertyInfo(Variant::DICTIONARY, "result")));
@@ -121,6 +123,7 @@ int64_t VueGodotDesktop::keychain_delete_async(const String &service, const Stri
 
 String VueGodotDesktop::microphone_status() const { return vgd::microphone_status(); }
 Dictionary VueGodotDesktop::microphone_request() { return vgd::microphone_request(); }
+Dictionary VueGodotDesktop::get_screen_state() const { return vgd::get_screen_state(); }
 Dictionary VueGodotDesktop::screen_capture_status() const { return vgd::screen_capture_status(); }
 Dictionary VueGodotDesktop::screen_capture_request() { return vgd::screen_capture_request(); }
 int64_t VueGodotDesktop::screen_capture_async(const Dictionary &options) { return vgd::screen_capture_async(options); }

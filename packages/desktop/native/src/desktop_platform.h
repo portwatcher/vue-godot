@@ -107,6 +107,12 @@ int64_t keychain_delete_async(const godot::String &service, const godot::String 
 godot::String microphone_status();
 godot::Dictionary microphone_request();
 
+// What the screen shows the user now, without polling: ok, locked,
+// screensaver, displays_asleep, session_active (this user's session is on
+// the console), system_sleeping. The singleton emits
+// screen_state_changed(state) when one of them changes.
+godot::Dictionary get_screen_state();
+
 // Screen capture (macOS 14+, ScreenCaptureKit). Status without a prompt:
 // ok, supported, granted, requested (this run asked).
 godot::Dictionary screen_capture_status();

@@ -4,7 +4,7 @@ import { ALL_NATIVE_FEATURES, installManualScheduler, installNative, resetAll, s
 
 const desktop = await import('../dist/index.js')
 
-const FEATURES = [...ALL_NATIVE_FEATURES, 'screen-capture']
+const FEATURES = [...ALL_NATIVE_FEATURES, 'screen-capture', 'screen-state']
 const packed = (bytes) => ({ to_array_buffer: () => new Uint8Array(bytes).buffer })
 
 /** A fake add-on that answers each picture request on the next timer tick. */
@@ -73,6 +73,7 @@ test('one picture: options go to the add-on, bytes and the grid come back', asyn
     columns: 16,
     rows: 9,
     previous: [],
+    previous_display: 0,
     skip_below: -1,
     include_own_windows: false,
   })
@@ -160,4 +161,65 @@ test('watchScreen stops on not-granted and reports it', async () => {
   assert.equal(errors[0].reason, 'not-granted')
   assert.equal(watch.running, false)
   assert.equal(state().display !== undefined, true)
+})
+
+test('screen state: read without polling, events on change; no state without the add-on', () => {
+  resetAll()
+  const native = installNative({}, FEATURES)
+  assert.deepEqual(desktop.getScreenState(), {
+    supported: true,
+    locked: false,
+    screensaver: false,
+    displaysAsleep: false,
+    sessionActive: true,
+    systemSleeping: false,
+    visible: true,
+  })
+  const seen = []
+  const stop = desktop.onScreenStateChange((state) => seen.push(state))
+  native.emit('screen_state_changed', { locked: true, screensaver: false, displays_asleep: false, session_active: true, system_sleeping: false })
+  assert.equal(seen[0].locked, true)
+  assert.equal(seen[0].visible, false)
+  stop()
+  native.emit('screen_state_changed', { locked: false, session_active: true })
+  assert.equal(seen.length, 1)
+  installNative({}, ALL_NATIVE_FEATURES)
+  assert.equal(desktop.getScreenState().supported, false)
+  assert.equal(desktop.getScreenState().visible, true)
+})
+
+test('capture refuses a hidden screen; the watch waits for the screen without a timer', async () => {
+  resetAll()
+  const clock = installManualScheduler()
+  let locked = true
+  const native = installNative(
+    {
+      get_screen_state: () => ({ ok: true, locked, screensaver: false, displays_asleep: false, session_active: true, system_sleeping: false }),
+      screen_capture_async: (options) => {
+        const id = 1 + native.called('screen_capture_async').length
+        setTimeout(() => native.emit('screen_capture_result', id, picture(options, { display: 2 })), 0)
+        return id
+      },
+    },
+    FEATURES,
+  )
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+  const pictures = []
+  const watch = desktop.watchScreen({ periodMs: 5000, onPicture: (capture) => pictures.push(capture) })
+  await settle()
+  assert.equal(native.called('screen_capture_async').length, 0, 'locked: no picture')
+  assert.equal(clock.timerCount(), 0, 'no timer while waiting for the screen')
+  locked = false
+  native.emit('screen_state_changed', { locked: false, screensaver: false, displays_asleep: false, session_active: true, system_sleeping: false })
+  await settle()
+  assert.equal(pictures.length, 1, 'the picture comes when the screen is back')
+  assert.equal(pictures[0].luma.display, 2)
+  clock.tick(5000)
+  await settle()
+  const second = native.called('screen_capture_async')[1][1]
+  assert.equal(second.previous_display, 2, 'the grid says which display it came from')
+  watch.stop()
+  // The add-on itself refuses while the screen shows nothing.
+  captureNative(() => ({ ok: false, error: 'screen-unavailable', code: 0 }))
+  await assert.rejects(desktop.captureScreen(), (error) => error.reason === 'screen-unavailable')
 })

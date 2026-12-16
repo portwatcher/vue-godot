@@ -13,6 +13,7 @@ import { nativeDesktop } from '../native/bridge.js'
 import { readBoolean, readField, readNumber, readString } from '../utils/variant.js'
 import { scheduler } from '../utils/scheduler.js'
 import type { DesktopWindow } from '../window/controller.js'
+import { getScreenState, onScreenStateChange } from './screen-state.js'
 
 export type ScreenCapturePermissionState = 'granted' | 'not-granted' | 'unsupported'
 
@@ -34,6 +35,8 @@ export interface ScreenCaptureLuma {
   columns: number
   rows: number
   values: Uint8Array
+  /** The display it was taken on: a grid from another display is not compared. */
+  display?: number
 }
 
 export interface ScreenCaptureOptions {
@@ -80,12 +83,20 @@ export interface ScreenCapture {
 
 /**
  * - `not-granted`: no Screen Recording permission (nothing was captured, no prompt shown).
+ * - `screen-unavailable`: the screen is locked, the screensaver runs, the
+ *   displays sleep or another user's session is on the console (see getScreenState()); nothing was captured.
  * - `unsupported`: not macOS 14+ with the add-on.
  * - `no-display`: the display is gone.
  * - `capture-failed`: ScreenCaptureKit failed (`status` has its error code).
  * - `timeout`: no answer within `timeoutMs`.
  */
-export type ScreenCaptureFailureReason = 'not-granted' | 'unsupported' | 'no-display' | 'capture-failed' | 'timeout'
+export type ScreenCaptureFailureReason =
+  | 'not-granted'
+  | 'screen-unavailable'
+  | 'unsupported'
+  | 'no-display'
+  | 'capture-failed'
+  | 'timeout'
 
 export class ScreenCaptureError extends DeviceCapabilityError {
   readonly reason: ScreenCaptureFailureReason
@@ -141,6 +152,7 @@ function bytesOf(value: unknown): Uint8Array {
 function failureReason(error: string): ScreenCaptureFailureReason {
   switch (error) {
     case 'not-granted':
+    case 'screen-unavailable':
     case 'no-display':
     case 'unsupported':
       return error
@@ -153,6 +165,8 @@ function failureMessage(reason: ScreenCaptureFailureReason, status: number): str
   switch (reason) {
     case 'not-granted':
       return 'Screen capture needs the Screen Recording permission (requestScreenCapturePermission()).'
+    case 'screen-unavailable':
+      return 'The screen is locked, the screensaver runs or the displays sleep: no picture was taken.'
     case 'unsupported':
       return 'Screen capture needs macOS 14 or newer and the vuegodot_desktop add-on.'
     case 'no-display':
@@ -173,7 +187,12 @@ function readCapture(value: unknown, format: ScreenCaptureFormat): ScreenCapture
     height: readNumber(value, 'height'),
     format: skipped ? 'none' : format,
     data: skipped || format === 'none' || data.length === 0 ? null : data,
-    luma: { columns: readNumber(value, 'columns'), rows: readNumber(value, 'rows'), values: bytesOf(readField(value, 'luma')) },
+    luma: {
+      columns: readNumber(value, 'columns'),
+      rows: readNumber(value, 'rows'),
+      values: bytesOf(readField(value, 'luma')),
+      display: readNumber(value, 'display'),
+    },
     change: change >= 0 ? change : null,
     skipped,
     display: readNumber(value, 'display'),
@@ -201,6 +220,7 @@ export function captureScreen(options: ScreenCaptureOptions = {}): Promise<Scree
     columns: options.grid?.columns ?? 16,
     rows: options.grid?.rows ?? 9,
     previous: options.previous ? [...options.previous.values] : [],
+    previous_display: options.previous?.display ?? 0,
     skip_below: options.previous && options.skipIfUnchangedBelow !== undefined ? options.skipIfUnchangedBelow : -1,
     include_own_windows: options.includeOwnWindows === true,
   }
@@ -277,7 +297,10 @@ export interface ScreenWatch {
 
 /**
  * Take a picture every `periodMs` (one at a time, never overlapping). A
- * picture that did not change enough is not encoded. An error goes to
+ * picture that did not change enough is not encoded. While the screen is
+ * locked, the screensaver runs or the displays sleep (getScreenState()), no
+ * picture is taken: the watch waits for the screen-state event, without a
+ * timer, and takes the next picture when the screen is back. An error goes to
  * `onError` (default console.warn) and the watch keeps going, except for
  * `not-granted` and `unsupported`, which stop it.
  */
@@ -287,6 +310,7 @@ export function watchScreen(options: ScreenWatchOptions): ScreenWatch {
   let last: ScreenCapture | null = null
   let previous: ScreenCaptureLuma | null = null
   let cancelTimer: () => void = () => undefined
+  let stopWaiting: () => void = () => undefined
 
   const schedule = () => {
     if (!running) return
@@ -296,8 +320,22 @@ export function watchScreen(options: ScreenWatchOptions): ScreenWatch {
     if (options.onError) options.onError(error)
     else console.warn('[vue-godot/desktop]', error instanceof Error ? error.message : error)
   }
+  // Event-driven: no timer runs while the screen shows nothing.
+  const waitForScreen = () => {
+    stopWaiting()
+    stopWaiting = onScreenStateChange((state) => {
+      if (!running || !state.visible) return
+      stopWaiting()
+      stopWaiting = () => undefined
+      shoot()
+    })
+  }
   const shoot = () => {
     if (!running) return
+    if (!getScreenState().visible) {
+      waitForScreen()
+      return
+    }
     captureScreen({
       ...options,
       previous,
@@ -314,6 +352,10 @@ export function watchScreen(options: ScreenWatchOptions): ScreenWatch {
       },
       (error: unknown) => {
         if (!running) return
+        if (isScreenCaptureError(error) && error.reason === 'screen-unavailable') {
+          waitForScreen() // locked or asleep meanwhile: not an error
+          return
+        }
         fail(error)
         if (isScreenCaptureError(error) && (error.reason === 'not-granted' || error.reason === 'unsupported')) {
           watch.stop()
@@ -335,6 +377,7 @@ export function watchScreen(options: ScreenWatchOptions): ScreenWatch {
       if (!running) return
       running = false
       cancelTimer()
+      stopWaiting()
       releaseScreenCapture()
     },
   }

@@ -72,6 +72,15 @@ int64_t keychain_delete_async(const String &, const String &) { return 0; }
 
 String microphone_status() { return "unknown"; }
 Dictionary microphone_request() { return unsupported(); }
+Dictionary get_screen_state() {
+	Dictionary result = unsupported();
+	result["locked"] = false;
+	result["screensaver"] = false;
+	result["displays_asleep"] = false;
+	result["session_active"] = true;
+	result["system_sleeping"] = false;
+	return result;
+}
 Dictionary screen_capture_status() {
 	Dictionary result = unsupported();
 	result["supported"] = false;

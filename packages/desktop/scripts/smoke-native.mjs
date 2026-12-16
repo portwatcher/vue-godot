@@ -44,6 +44,7 @@ func _init() -> void:
 	report["hotkey_check_ctrl_space"] = d.hotkey_check("Space", 2)
 	# The Screen Recording status is read without a prompt; no picture is taken.
 	report["screen_capture_status"] = d.screen_capture_status()
+	report["screen_state"] = d.get_screen_state()
 	report["login_item"] = d.login_item_status()
 	report["microphone"] = d.microphone_status()
 	report["invalid_window"] = d.order_out_window(12345)
@@ -189,6 +190,7 @@ export function runNativeSmoke() {
     if (report.invalid_window_placement?.found !== false) failures.push('Space placement of an invalid handle')
     if (process.platform === 'darwin') {
       if (typeof report.screen_capture_status?.supported !== 'boolean') failures.push(`screen_capture_status: ${JSON.stringify(report.screen_capture_status)}`)
+      if (typeof report.screen_state?.locked !== 'boolean' || typeof report.screen_state?.displays_asleep !== 'boolean') failures.push(`screen state: ${JSON.stringify(report.screen_state)}`)
       if (report.screen_capture_status?.requested !== false) failures.push('screen capture: requested without a request')
       if (report.hotkey_check_unknown?.error !== 'unknown-key') failures.push(`hotkey_check unknown key: ${JSON.stringify(report.hotkey_check_unknown)}`)
       if (report.hotkey_check_free?.ok !== true) failures.push(`hotkey_check Cmd+Ctrl+F19: ${JSON.stringify(report.hotkey_check_free)}`)

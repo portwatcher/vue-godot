@@ -30,6 +30,7 @@ export type NativeDesktopFeature =
   | 'wheel-phases'
   | 'anchored-resize'
   | 'screen-capture'
+  | 'screen-state'
 
 export type NativeActivationPolicy = 'regular' | 'accessory' | 'prohibited'
 
@@ -73,6 +74,7 @@ export type NativeDesktopSignal =
   | 'window_space_placement'
   | 'window_wheel'
   | 'screen_capture_result'
+  | 'screen_state_changed'
 
 /** One Keychain request's outcome, from the keychain_result signal. */
 export interface NativeKeychainResult extends NativeResult {
@@ -173,6 +175,8 @@ interface VueGodotDesktopSingleton {
   keychain_delete_async(service: string, account: string): number
   microphone_status(): string
   microphone_request(): unknown
+  /** Add-on 0.0.3+ (feature screen-state). */
+  get_screen_state?(): unknown
   /** Add-on 0.0.3+ (feature screen-capture). */
   screen_capture_status?(): unknown
   screen_capture_request?(): unknown
@@ -186,6 +190,7 @@ interface VueGodotDesktopSingleton {
   readonly window_space_placement: unknown
   readonly window_wheel?: unknown
   readonly screen_capture_result?: unknown
+  readonly screen_state_changed?: unknown
 }
 
 function isDesktopSingleton(value: unknown): value is VueGodotDesktopSingleton {
@@ -451,6 +456,9 @@ export const nativeDesktop = {
   },
   screenCaptureAsync(options: Record<string, unknown>): number {
     return Number(withNative((desktop) => desktop.screen_capture_async?.(options)) ?? 0)
+  },
+  screenState(): unknown {
+    return withNative((desktop) => desktop.get_screen_state?.())
   },
   screenCaptureRelease(): void {
     withNative((desktop) => desktop.screen_capture_release?.())

@@ -122,7 +122,8 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | `registerGlobalHotkey(accelerator, { onPress, onRelease })` / `useGlobalHotkey(accelerator, handlers, enabled?, { onError })` | function, composable | System-wide hotkey with press and release (push-to-talk), no extra macOS permission; needs Cmd or Ctrl. A combination macOS would not deliver throws `GlobalHotkeyError` with a `reason` (see "Global hotkeys"). |
 | `getScreenCapturePermission()` / `requestScreenCapturePermission()` | function | Screen Recording permission: read without a prompt; the system prompt only on request (see "Screen capture"). |
 | `captureScreen(options)` / `watchScreen(options)` / `releaseScreenCapture()` | function | A small picture (default JPEG in 640 x 360) of the display a window is on, without the app's own windows, with a brightness grid to skip unchanged screens; `watchScreen` takes one every `periodMs` until `stop()`. macOS 14+ with the add-on (feature `screen-capture`). |
-| `ScreenCaptureError` / `isScreenCaptureError()` | class, guard | `reason`: `not-granted`, `unsupported`, `no-display`, `capture-failed`, `timeout`. |
+| `ScreenCaptureError` / `isScreenCaptureError()` | class, guard | `reason`: `not-granted`, `screen-unavailable`, `unsupported`, `no-display`, `capture-failed`, `timeout`. |
+| `getScreenState()` / `onScreenStateChange(handler)` | function | `locked`, `screensaver`, `displaysAsleep`, `sessionActive`, `systemSleeping`, `visible`; kept by system notifications, never polled (macOS add-on, feature `screen-state`). |
 | `checkGlobalHotkey(accelerator)` | function | `{ available: true }` or `{ available: false, reason, message }` without registering: the Cmd-or-Ctrl rule and the enabled macOS keyboard shortcuts. |
 | `GlobalHotkeyError` / `isGlobalHotkeyError()` | class, guard | A refused hotkey: a `DeviceCapabilityError` (`unsupported-platform`, `global-hotkey`) with `reason` (`needs-cmd-or-ctrl`, `unknown-key`, `system-shortcut`, `in-use`, `failed`), `accelerator` and `status` (OSStatus). |
 | `getMicrophonePermission()`, `requestMicrophonePermission()` | function | `AVCaptureDevice` status and request; also through `navigator.permissions` / `queryPermission({ name: 'microphone' })`. |
@@ -579,12 +580,44 @@ How it works (add-on, feature `screen-capture`):
   power policy idle (2 fps) a result arrives up to one idle frame late.
 - A display change (`NSApplicationDidChangeScreenParametersNotification`)
   drops the cached content; a display that is gone fails with `no-display`.
+  The display is resolved at every picture: when the pet moves to another
+  display, the next picture comes from that display, and a brightness grid
+  from the previous display is not compared (`luma.display`).
+- No picture while the screen shows nothing: `captureScreen()` fails with
+  `screen-unavailable` when the screen is locked, the screensaver runs, the
+  displays sleep, another user's session is on the console or the system goes
+  to sleep. `watchScreen` then waits for the `screen-state` event, with no
+  timer, and takes the next picture when the screen is back.
+- Between two pictures nothing records: the add-on runs no `SCStream` and
+  keeps no capture session, only the list of displays and apps
+  (`SCShareableContent`, released by `stop()`). macOS shows its
+  screen-recording indicator in the menu bar while ScreenCaptureKit takes a
+  picture; how long it stays visible after one single picture, and what
+  Control Center lists, is checked on a screen (see below).
 
 Not yet measured on a screen (needs the permission and reads the real
 screen): the time, CPU and GPU cost of one picture at 5 s and 15 s periods,
 memory, the cost when nothing changed, what the menu bar's recording
 indicator shows for single pictures, and whether macOS 26 applies a new
 permission without a restart. Windows and Linux: `unsupported`.
+
+### Screen state
+
+```ts
+import { getScreenState, onScreenStateChange } from '@vue-godot/desktop'
+
+if (getScreenState().visible) takePicture()
+const stop = onScreenStateChange((state) => (state.visible ? resume() : pause()))
+```
+
+The add-on reads the state once (`CGSessionCopyCurrentDictionary` for the
+lock and the console session, `CGDisplayIsAsleep` for the main display, a
+running screensaver engine) and then follows system notifications:
+`com.apple.screenIsLocked` / `screenIsUnlocked` and
+`com.apple.screensaver.didstart` / `didstop` (distributed), and NSWorkspace's
+screens did sleep / wake, session did resign / become active, will sleep /
+did wake. Nothing polls, so the state never keeps an idle app awake. Without
+the add-on `supported` is false and `visible` true.
 
 ## Global hotkeys (macOS)
 

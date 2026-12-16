@@ -170,6 +170,7 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     screen_capture_request: () => ({ ok: true, supported: true, granted: false, requested: true }),
     screen_capture_async: () => 0,
     screen_capture_release: () => undefined,
+    get_screen_state: () => ({ ok: true, locked: false, screensaver: false, displays_asleep: false, session_active: true, system_sleeping: false }),
   }
   // Direct members, as godot-js-runtime reflects them: methods plus Signal objects.
   const object = {
@@ -181,6 +182,7 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     window_space_placement: new godot.FakeSignal(),
     window_wheel: new godot.FakeSignal(),
     screen_capture_result: new godot.FakeSignal(),
+    screen_state_changed: new godot.FakeSignal(),
   }
   for (const method of new Set([...Object.keys(defaults), ...Object.keys(impl)])) {
     // `{ method: undefined }`: an older add-on without that method.

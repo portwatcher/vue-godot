@@ -255,11 +255,121 @@ void login_status_refresh_async() {
 	}
 }
 
+// What the screen shows the user (get_screen_state). Main thread; read once
+// at the start, then kept by notifications, never polled.
+struct ScreenState {
+	bool known = false;
+	bool locked = false;
+	bool screensaver = false;
+	bool displays_asleep = false;
+	bool session_active = true;
+	bool system_sleeping = false;
+};
+ScreenState g_screen_state;
+
+ScreenState read_screen_state() {
+	ScreenState state;
+	state.known = true;
+	CFDictionaryRef session = CGSessionCopyCurrentDictionary();
+	if (session != nullptr) {
+		// CGSSessionScreenIsLocked is not in the headers, but it is what the
+		// lock screen sets; kCGSessionOnConsoleKey is public.
+		CFBooleanRef locked = (CFBooleanRef)CFDictionaryGetValue(session, CFSTR("CGSSessionScreenIsLocked"));
+		CFBooleanRef console = (CFBooleanRef)CFDictionaryGetValue(session, kCGSessionOnConsoleKey);
+		state.locked = locked != nullptr && CFBooleanGetValue(locked);
+		state.session_active = console == nullptr || CFBooleanGetValue(console);
+		CFRelease(session);
+	}
+	state.displays_asleep = CGDisplayIsAsleep(CGMainDisplayID());
+	state.screensaver = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.ScreenSaver.Engine"].count > 0;
+	return state;
+}
+
+Dictionary screen_state_dictionary(const ScreenState &state) {
+	Dictionary result;
+	result["ok"] = true;
+	result["locked"] = state.locked;
+	result["screensaver"] = state.screensaver;
+	result["displays_asleep"] = state.displays_asleep;
+	result["session_active"] = state.session_active;
+	result["system_sleeping"] = state.system_sleeping;
+	return result;
+}
+
+bool screen_shows_desktop(const ScreenState &state) {
+	return !state.locked && !state.screensaver && !state.displays_asleep && state.session_active && !state.system_sleeping;
+}
+
+// Kept by the observers where they run; read afresh otherwise (headless).
+ScreenState current_screen_state() {
+	return (g_observers != nil && g_screen_state.known) ? g_screen_state : read_screen_state();
+}
+
+void update_screen_state(void (^change)(ScreenState &state)) {
+	if (!g_screen_state.known) {
+		g_screen_state = read_screen_state();
+	}
+	ScreenState next = g_screen_state;
+	change(next);
+	const bool changed = next.locked != g_screen_state.locked || next.screensaver != g_screen_state.screensaver ||
+			next.displays_asleep != g_screen_state.displays_asleep || next.session_active != g_screen_state.session_active ||
+			next.system_sleeping != g_screen_state.system_sleeping;
+	g_screen_state = next;
+	if (changed) {
+		emit_deferred("screen_state_changed", screen_state_dictionary(next));
+	}
+}
+
+void observe(NSNotificationCenter *center, NSNotificationName name, void (^change)(ScreenState &state)) {
+	[g_observers addObject:[center addObserverForName:name
+											   object:nil
+												queue:[NSOperationQueue mainQueue]
+										   usingBlock:^(NSNotification *note) {
+											   update_screen_state(change);
+										   }]];
+}
+
+void install_screen_state_observers() {
+	NSNotificationCenter *workspace = [[NSWorkspace sharedWorkspace] notificationCenter];
+	NSNotificationCenter *distributed = [NSDistributedNotificationCenter defaultCenter];
+	observe(distributed, @"com.apple.screenIsLocked", ^(ScreenState &state) {
+		state.locked = true;
+	});
+	observe(distributed, @"com.apple.screenIsUnlocked", ^(ScreenState &state) {
+		state.locked = false;
+	});
+	observe(distributed, @"com.apple.screensaver.didstart", ^(ScreenState &state) {
+		state.screensaver = true;
+	});
+	observe(distributed, @"com.apple.screensaver.didstop", ^(ScreenState &state) {
+		state.screensaver = false;
+	});
+	observe(workspace, NSWorkspaceScreensDidSleepNotification, ^(ScreenState &state) {
+		state.displays_asleep = true;
+	});
+	observe(workspace, NSWorkspaceScreensDidWakeNotification, ^(ScreenState &state) {
+		state.displays_asleep = false;
+	});
+	observe(workspace, NSWorkspaceSessionDidResignActiveNotification, ^(ScreenState &state) {
+		state.session_active = false;
+	});
+	observe(workspace, NSWorkspaceSessionDidBecomeActiveNotification, ^(ScreenState &state) {
+		state.session_active = true;
+	});
+	observe(workspace, NSWorkspaceWillSleepNotification, ^(ScreenState &state) {
+		state.system_sleeping = true;
+	});
+	observe(workspace, NSWorkspaceDidWakeNotification, ^(ScreenState &state) {
+		state.system_sleeping = false;
+	});
+}
+
 void install_app_observers() {
 	if (g_observers != nil) {
 		return;
 	}
 	g_observers = [NSMutableArray array];
+	install_screen_state_observers();
 	NSNotificationCenter *workspace_center = [[NSWorkspace sharedWorkspace] notificationCenter];
 	[g_observers addObject:[workspace_center addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification
 														 object:nil
@@ -369,10 +479,16 @@ void install_space_placement() {
 	hooks.bring = ^(id window) {
 		bring_to_active_space((NSWindow *)window);
 	};
+	// Only while the app is not active: an active app (the user is in its
+	// main window) never switches, so it cannot lose the activation here.
+	// Not while a system prompt of the add-on has the front either: an
+	// accessory app would not get the front back when it closes
+	// (prompt_return.h).
 	hooks.may_switch_to_accessory = ^BOOL {
 		return g_settings.full_screen_accessory_switch && !g_settings.accessory_policy &&
 				!(g_launch_phase && !g_launch_finished) &&
-				NSApp.activationPolicy == NSApplicationActivationPolicyRegular && !NSApp.isActive;
+				NSApp.activationPolicy == NSApplicationActivationPolicyRegular && !NSApp.isActive &&
+				vgd_macos::prompt_return_pending() == 0;
 	};
 	hooks.accessory_now = ^BOOL {
 		return NSApp.activationPolicy != NSApplicationActivationPolicyRegular;
@@ -569,6 +685,7 @@ void shutdown() {
 	for (id token in g_observers) {
 		[[NSNotificationCenter defaultCenter] removeObserver:token];
 		[[[NSWorkspace sharedWorkspace] notificationCenter] removeObserver:token];
+		[[NSDistributedNotificationCenter defaultCenter] removeObserver:token];
 	}
 	g_observers = nil;
 	vgd_macos::space_placement_uninstall();
@@ -620,6 +737,9 @@ PackedStringArray supported_features() {
 	if (NSApp != nil) {
 		features.push_back("wheel-phases");
 		features.push_back("anchored-resize");
+	}
+	if (NSApp != nil) {
+		features.push_back("screen-state");
 	}
 	if (@available(macOS 14.0, *)) {
 		features.push_back("screen-capture");
@@ -1823,7 +1943,20 @@ int64_t screen_capture_async(const Dictionary &options) {
 		params.rows = (int)std::max<int64_t>(1, std::min<int64_t>(64, int64_t(options.get("rows", 9))));
 		params.previous = bytes_of(options.get("previous", Variant()));
 		params.skip_below = double(options.get("skip_below", -1.0));
+		// A grid from another display cannot tell whether this one changed.
+		const int64_t previous_display = int64_t(options.get("previous_display", 0));
+		if (previous_display != 0 && previous_display != (int64_t)params.display) {
+			params.previous.clear();
+		}
 		params.include_own_windows = bool(options.get("include_own_windows", false));
+		// Locked, screensaver, displays asleep, another user's session: the
+		// picture would show no desktop (and must not be taken).
+		if (!screen_shows_desktop(current_screen_state())) {
+			dispatch_async(capture_queue(), ^{
+				emit_capture(request, capture_failure("screen-unavailable", 0));
+			});
+			return request;
+		}
 		// Without the permission ScreenCaptureKit would show the system
 		// prompt itself: that is requestScreenCapturePermission()'s job.
 		if (!CGPreflightScreenCaptureAccess()) {
@@ -1849,3 +1982,17 @@ void screen_capture_release() {
 
 } // namespace vgd
 
+namespace vgd {
+
+Dictionary get_screen_state() {
+	if (!g_active) {
+		Dictionary result = failure("unsupported");
+		return result;
+	}
+	if (g_observers != nil && !g_screen_state.known) {
+		g_screen_state = read_screen_state();
+	}
+	return screen_state_dictionary(current_screen_state());
+}
+
+} // namespace vgd

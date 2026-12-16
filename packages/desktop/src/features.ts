@@ -33,6 +33,7 @@ export const DESKTOP_FEATURES = [
   'wheel-phases',
   'anchored-resize',
   'screen-capture',
+  'screen-state',
 ] as const
 
 export type DesktopFeature = (typeof DESKTOP_FEATURES)[number]

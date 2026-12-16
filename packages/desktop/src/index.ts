@@ -132,6 +132,8 @@ export type {
   GlobalHotkeyHandlers,
 } from './platform/hotkey.js'
 export { parseAccelerator } from './platform/accelerator.js'
+export { getScreenState, onScreenStateChange } from './platform/screen-state.js'
+export type { ScreenState } from './platform/screen-state.js'
 export {
   ScreenCaptureError,
   captureScreen,
