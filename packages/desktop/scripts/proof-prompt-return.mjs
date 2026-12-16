@@ -28,6 +28,9 @@ import { installAddon, requireGodotExecutable } from './lib/godot.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const control = process.argv.includes('--control')
+// --regular: the app has the regular policy from the start (it is a foreground
+// app while it is front), instead of switching only when the prompt shows.
+const regular = process.argv.includes('--regular')
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const proofScript = `extends SceneTree
@@ -109,7 +112,7 @@ window/size/viewport_width=360
 window/size/viewport_height=160
 
 [vue_godot_desktop]
-macos/activation_policy="accessory"
+macos/activation_policy="${regular ? 'regular' : 'accessory'}"
 macos/prompt_foreground_return=${control ? 'false' : 'true'}
 `,
   )
@@ -134,11 +137,25 @@ async function main() {
   let observer = null
   let godotPid = 0
   let frontBefore = null
+  let fullScreenBefore = null
   try {
     const { binary, bundle } = buildHelpers(dir)
     const project = makeProject(dir)
     spawnSync(executable, godotCommandArguments(['--headless', '--path', project, '--import']), { timeout: 180_000 })
 
+    // Precondition: another app's full-screen Space is the visible one.
+    const before = JSON.parse(run(binary, ['fullscreen']).trim())
+    if (before.locked === true) {
+      console.log(JSON.stringify({ stopped: 'the screen is locked: nothing launched', before }, null, 2))
+      process.exitCode = 5
+      return
+    }
+    if (process.argv.includes('--require-fullscreen') && before.state.visible !== true) {
+      console.log(JSON.stringify({ stopped: 'no full-screen Space is visible: nothing launched, nothing sent', before }, null, 2))
+      process.exitCode = 5
+      return
+    }
+    fullScreenBefore = before
     observer = spawn(binary, ['observe'], { stdio: ['pipe', 'pipe', 'inherit'] })
     let observerBuffer = ''
     observer.stdout.on('data', (chunk) => {
@@ -178,15 +195,18 @@ async function main() {
     ])
     const lines = []
     let standInAt = 0
+    let offset = 0
+    let partial = ''
     const deadline = Date.now() + 40_000
     while (Date.now() < deadline) {
       const text = fs.readFileSync(log, 'utf-8')
-      for (const line of text.split('\n').slice(lines.length)) {
-        if (!line.startsWith('VGD_PROOF ')) {
-          lines.push(line)
-          continue
-        }
+      const fresh = partial + text.slice(offset)
+      offset = text.length
+      const parts = fresh.split('\n')
+      partial = parts.pop() ?? '' // an incomplete last line waits for the next read
+      for (const line of parts) {
         lines.push(line)
+        if (!line.startsWith('VGD_PROOF ')) continue
         const [, kind, ...rest] = line.split(' ')
         if (kind === 'ready') godotPid = JSON.parse(rest.join(' ')).pid
         if (kind === 'keychain-started' && !standInAt) {
@@ -204,23 +224,30 @@ async function main() {
     const spaceChanges = events.filter((event) => event.event === 'space' && standInAt && event.t >= standInAt).length
     const report = {
       control,
+      regular,
+      fullScreenBefore,
+      fullScreenAfter: JSON.parse(run(binary, ['fullscreen']).trim()),
       frontBefore,
       godotPid,
       standInTookFront: Boolean(standIn),
       frontAfterStandIn: frontAfter,
       spaceChanges,
+      events: events.map((event) => ({ t: Number((event.t - (events[0]?.t ?? 0)).toFixed(2)), event: event.event, app: event.app?.bundle ?? event.front?.bundle, fullscreen: event.fullscreen?.visible })),
       proof: proofLines,
     }
     const backToGodot = frontAfter?.pid === godotPid
     report.pass = control ? !backToGodot : Boolean(standIn) && backToGodot && spaceChanges === 0
+    report.backToApp = backToGodot
     console.log(JSON.stringify(report, null, 2))
     process.exitCode = report.pass ? 0 : 1
   } finally {
     // Put the user's front app back, then quit what this run started.
     if (godotPid) spawnSync('kill', [String(godotPid)])
     if (observer) {
-      if (frontBefore?.pid) observer.stdin.write(`activate ${frontBefore.pid}\n`)
-      await wait(800)
+      // Through Launch Services, as a Dock click: also back to its full-screen Space.
+      if (frontBefore?.bundle) spawnSync('open', ['-b', frontBefore.bundle])
+      else if (frontBefore?.pid) observer.stdin.write(`activate ${frontBefore.pid}\n`)
+      await wait(1500)
       observer.stdin.write('quit\n')
       observer.stdin.end()
     }
