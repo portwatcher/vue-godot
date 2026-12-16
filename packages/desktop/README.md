@@ -110,7 +110,7 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | `createHitRegion(window, options)` / `useHitRegion()` / `v-hit-area` | function, composable, directive | Click passthrough outside the union of hit shapes. |
 | `createTrayIcon(options)` / `useTrayIcon()` / `<TrayIcon>` + `<TrayMenuItem>`, `<TrayMenuCheckbox>`, `<TrayMenuSeparator>`, `<TraySubmenu>` | function, composable, components | Status-bar icon with a native menu (items, check items, submenus, separators, accelerators); rebuilt only when the menu changed, never while it is open. |
 | `createPowerPolicy(options)` / `usePowerPolicy()` | function, composable | Frame cap while visible, idle frame rate and no rendering while every window is hidden, App Nap opt-out while active (macOS). Goes idle `idleDelayMs` (default 1000) after the last window hides; leaves idle at once. |
-| `holdAwake()` | function | Keeps every power policy out of idle until the returned release function is called (the tray uses it while its menu is about to change). |
+| `holdAwake()` | function | Keeps every power policy out of idle until the returned release function is called (the tray uses it while its menu is open and while a menu change is pending). |
 | `startLoopbackRedirectReceiver(options)` | function | RFC 8252 loopback receiver on `127.0.0.1` with a system-chosen port. |
 | `runLoopbackAuthorization(options)` | function | PKCE + state + receiver + system browser + state check + app to the front. |
 | `createPkcePair()`, `createPkceChallenge()`, `createOAuthState()` | function | RFC 7636 S256 helpers on `@vue-godot/browser` crypto. |
@@ -341,9 +341,16 @@ A menu change can wait for a frame: `setMenu()` on an open menu rebuilds it
 on the next frame after it closes, and `<TrayIcon>` applies changes on the
 next tick (godot-js-runtime runs Promise jobs once per frame). So that a
 label changed by a menu action ("Hide" → "Show") is current when the menu
-opens again, the tray keeps the power policy out of idle while such a change
-is pending (`holdAwake()`) and for one second after a click or a menu action,
-and the power policy goes idle only one second after the last window hides.
+opens again, the tray keeps the power policy out of idle (`holdAwake()`):
+
+- from the moment the menu opens until one second after it closes. The hold
+  starts in the native menu's open callback, so it acts however the menu
+  opens: a click, Accessibility (VoiceOver, test harnesses) or the keyboard.
+  On macOS a click on an icon with a menu never reaches `onClick`.
+- while a menu change is pending;
+- for one second after a click that calls `onClick` or a menu action.
+
+The power policy goes idle only one second after the last window hides.
 Without that, the next frame came at the idle frame rate (2 fps in the demo)
 or later under App Nap. Linux has no status indicator in Godot: `createTrayIcon` throws
 `unsupported-platform`, `<TrayIcon>` logs a warning and emits `unsupported`.
@@ -440,6 +447,11 @@ follows Apple's documented codes; the prompt itself was not clicked in a test.
   `export-misconfiguration` instead of letting macOS end the process.
 - Hotkeys use Carbon `RegisterEventHotKey`: no Accessibility or Input
   Monitoring permission. macOS 15+ refuses hotkeys with only Option/Shift.
+  To test one with synthetic events, send each modifier key down on its own
+  (a `flagsChanged` event), then the key, then the modifiers up. A key event
+  that only carries modifier flags leaves those modifiers set for the login
+  session, and Godot on macOS turns a later click with Control into a right
+  click.
 - App Nap can throttle a background app; `createPowerPolicy` opts out while
   a window is visible and allows it again while idle. (A 1 fps exported demo
   turned out to be the launch-at-login status polling, see above.)

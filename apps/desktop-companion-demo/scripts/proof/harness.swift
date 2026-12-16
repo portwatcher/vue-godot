@@ -135,6 +135,7 @@ func returnToStartSpace() {
   spaceReturn = ["needed": true, "returned": back, "front": frontName(), "fullscreen_space": fullScreenSpaceState()]
 }
 func restoreUser() {
+  releaseModifiers()
   CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: savedCursor, mouseButton: .left)?.post(tap: .cghidEventTap)
   TISSelectInputSource(savedInputSource)
   savedFront?.activate(options: [])
@@ -480,6 +481,10 @@ var catcher: NSWindow? = nil
 let harnessPid = ProcessInfo.processInfo.processIdentifier
 var mouseButtonDown = false
 var lastMousePoint = CGPoint.zero
+// Modifier keys this harness holds down, in press order (released on a stop,
+// like the button).
+var heldModifiers: [CGKeyCode] = []
+let modifierFlags: [CGKeyCode: CGEventFlags] = [55: .maskCommand, 56: .maskShift, 58: .maskAlternate, 59: .maskControl]
 func onScreenWindows() -> [[String: Any]] {
   // Front to back.
   CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
@@ -540,10 +545,12 @@ func guardInput(_ what: String, at point: CGPoint? = nil, requireCompanion: Bool
     mouseButtonDown = false
     released = true
   }
+  let releasedModifiers = releaseModifiers()
   record("guard.input_blocked", false, [
     "before": what,
     "reason": reason,
     "released_button": released,
+    "released_modifiers": releasedModifiers,
     "front": frontName(),
     "cursor_left_at": [lastMousePoint.x, lastMousePoint.y],
     "windows_front_to_back": onScreenWindows().prefix(20).map(describe),
@@ -817,6 +824,50 @@ func key(_ code: CGKeyCode, flags: CGEventFlags = []) {
     pump(0.04)
   }
 }
+// A chord as a keyboard makes it: each modifier key goes down on its own (a
+// flagsChanged event), then the key, then the modifiers go up. A key event that
+// only carries modifier flags leaves them set in the session's modifier state
+// for the rest of the login session; later synthetic clicks then carry
+// Control, and Godot on macOS turns a Control-click into a right click.
+func heldFlags() -> CGEventFlags {
+  heldModifiers.reduce(into: CGEventFlags()) { flags, code in flags.insert(modifierFlags[code] ?? []) }
+}
+func postModifier(_ code: CGKeyCode, down: Bool) {
+  if down { heldModifiers.append(code) } else { heldModifiers.removeAll { $0 == code } }
+  let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
+  event?.type = .flagsChanged
+  event?.flags = heldFlags()
+  event?.post(tap: .cghidEventTap)
+}
+/// Releases the modifiers this harness holds, last pressed first. Returns the released key codes.
+@discardableResult
+func releaseModifiers() -> [Int] {
+  let released = heldModifiers.reversed().map { Int($0) }
+  for code in heldModifiers.reversed() {
+    postModifier(code, down: false)
+    pump(0.02)
+  }
+  return released
+}
+func chord(_ modifiers: [CGKeyCode], _ code: CGKeyCode, keyDown: Bool) {
+  if keyDown {
+    for modifier in modifiers {
+      postModifier(modifier, down: true)
+      pump(0.02)
+    }
+  }
+  let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: keyDown)
+  event?.flags = heldFlags()
+  event?.post(tap: .cghidEventTap)
+  if !keyDown { releaseModifiers() }
+}
+/// Command, Shift, Option or Control set in the session's modifier state
+/// (synthetic or physical).
+func sessionModifiers() -> [String] {
+  let flags = CGEventSource.flagsState(.combinedSessionState)
+  let names: [(CGEventFlags, String)] = [(.maskCommand, "command"), (.maskShift, "shift"), (.maskAlternate, "option"), (.maskControl, "control")]
+  return names.filter { flags.contains($0.0) }.map { $0.1 }
+}
 func typeIfDemoFront(_ codes: [CGKeyCode]) -> Bool {
   for code in codes {
     guard frontPid() == pid else { return false }
@@ -1004,15 +1055,20 @@ if !skip.contains("hotkey") {
   command("hotkey", ["on"])
   savedFront?.activate(options: []); pump(0.6)
   let presses = value("hotkeyPresses") as? Int ?? 0
-  let flags: CGEventFlags = [.maskControl, .maskAlternate]
+  // Control+Option+P: Control (59) and Option (58) go down and up on their own.
+  let modifiers: [CGKeyCode] = [59, 58]
   // The key goes to the app in front unless the hotkey takes it: only while it is registered.
   if waitFor(2, { (value("hotkeysRegistered") as? Int ?? 0) >= 1 }) {
+    let before = sessionModifiers()
     guardInput("global hotkey")
-    CGEvent(keyboardEventSource: nil, virtualKey: 35, keyDown: true).map { $0.flags = flags; $0.post(tap: .cghidEventTap) }
+    chord(modifiers, 35, keyDown: true)
     let down = waitFor(2) { value("hotkeyDown") as? Bool == true }
-    CGEvent(keyboardEventSource: nil, virtualKey: 35, keyDown: false).map { $0.flags = flags; $0.post(tap: .cghidEventTap) }
+    chord(modifiers, 35, keyDown: false)
     let up = waitFor(2) { value("hotkeyDown") as? Bool == false }
     record("hotkey.press_and_release", down && up && (value("hotkeyPresses") as? Int ?? 0) == presses + 1, ["front": frontName(), "registered": value("hotkeysRegistered") ?? NSNull()])
+    // Nothing the chord set may stay set: a held Control turns later clicks into right clicks.
+    let after = sessionModifiers()
+    record("hotkey.modifiers_released", heldModifiers.isEmpty && after.allSatisfy(before.contains), ["before": before, "after": after])
   } else {
     record("hotkey.press_and_release", false, ["not_sent": "the hotkey is not registered", "registered": value("hotkeysRegistered") ?? NSNull()])
   }

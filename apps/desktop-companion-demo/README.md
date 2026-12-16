@@ -40,6 +40,12 @@ npm run proof:macos --workspace=desktop-companion-demo     # real windows on mac
 npm run export:macos --workspace=desktop-companion-demo    # exported, arm64, ad-hoc signed app
 ```
 
+The proof (`scripts/proof/harness.swift`) presses the hotkey as a keyboard
+does: Control and Option go down on their own, then P, then they go up again.
+It records `hotkey.modifiers_released`, and it releases any modifier it holds
+before it stops. A held Control would turn the proof's later clicks into
+right clicks.
+
 `prepare:addons` takes godot-js-runtime from the in-tree build when it has a
 macOS framework, else from the verified release ZIP in
 `.cache/godot-js-runtime-release/godot-4.8/`
