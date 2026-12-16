@@ -9,6 +9,7 @@ import { godotCommandArguments } from '../../godot-js-runtime/scripts/godot-comm
 import { staleFrameworks } from './lib/frameworks.mjs'
 import { installAddon, packageRoot, requireGodotExecutable } from './lib/godot.mjs'
 import { runGodotAppKitCheck } from './check-godot-appkit.mjs'
+import { runCaptureImageCheck } from './check-capture-image.mjs'
 import { runPromptReturnCheck } from './check-prompt-return.mjs'
 import { runSpacePlacementCheck } from './check-space-placement.mjs'
 
@@ -41,6 +42,8 @@ func _init() -> void:
 	report["hotkey_check_unknown"] = d.hotkey_check("Nope", 2)
 	report["hotkey_check_free"] = d.hotkey_check("F19", 10)
 	report["hotkey_check_ctrl_space"] = d.hotkey_check("Space", 2)
+	# The Screen Recording status is read without a prompt; no picture is taken.
+	report["screen_capture_status"] = d.screen_capture_status()
 	report["login_item"] = d.login_item_status()
 	report["microphone"] = d.microphone_status()
 	report["invalid_window"] = d.order_out_window(12345)
@@ -185,6 +188,8 @@ export function runNativeSmoke() {
     if (report.invalid_window_appearance?.found !== false) failures.push('appearance of an invalid handle')
     if (report.invalid_window_placement?.found !== false) failures.push('Space placement of an invalid handle')
     if (process.platform === 'darwin') {
+      if (typeof report.screen_capture_status?.supported !== 'boolean') failures.push(`screen_capture_status: ${JSON.stringify(report.screen_capture_status)}`)
+      if (report.screen_capture_status?.requested !== false) failures.push('screen capture: requested without a request')
       if (report.hotkey_check_unknown?.error !== 'unknown-key') failures.push(`hotkey_check unknown key: ${JSON.stringify(report.hotkey_check_unknown)}`)
       if (report.hotkey_check_free?.ok !== true) failures.push(`hotkey_check Cmd+Ctrl+F19: ${JSON.stringify(report.hotkey_check_free)}`)
       if (report.invalid_window !== false) failures.push('invalid window handle accepted')
@@ -232,9 +237,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     // An accessory app gets the front back after a system prompt (fake app and window server).
     const promptReturn = process.platform === 'darwin' ? runPromptReturnCheck() : { ok: true, skipped: true }
     if (!promptReturn.ok) failures.push(`prompt return: ${promptReturn.failures.join('; ')}`)
+    // Capture image steps on synthetic pictures: size, brightness grid, change, encoding and their cost.
+    const captureImage = process.platform === 'darwin' ? runCaptureImageCheck() : { ok: true, skipped: true }
+    if (!captureImage.ok) failures.push(`capture image: ${captureImage.failures.join('; ')}`)
     console.log(
       JSON.stringify(
-        { godot: version, ...report, packedPackageInsideProject: packed, godotAppKit, spacePlacement, promptReturn },
+        { godot: version, ...report, packedPackageInsideProject: packed, godotAppKit, spacePlacement, promptReturn, captureImage },
         null,
         2,
       ),

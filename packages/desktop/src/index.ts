@@ -133,6 +133,26 @@ export type {
 } from './platform/hotkey.js'
 export { parseAccelerator } from './platform/accelerator.js'
 export {
+  ScreenCaptureError,
+  captureScreen,
+  getScreenCapturePermission,
+  isScreenCaptureError,
+  releaseScreenCapture,
+  requestScreenCapturePermission,
+  watchScreen,
+} from './platform/screen-capture.js'
+export type {
+  ScreenCapture,
+  ScreenCaptureFailureReason,
+  ScreenCaptureFormat,
+  ScreenCaptureLuma,
+  ScreenCaptureOptions,
+  ScreenCapturePermission,
+  ScreenCapturePermissionState,
+  ScreenWatch,
+  ScreenWatchOptions,
+} from './platform/screen-capture.js'
+export {
   DEFAULT_KEYCHAIN_TIMEOUT_MS,
   DESKTOP_PLUGIN_NAME,
   SecureStorageError,

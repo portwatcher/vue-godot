@@ -120,6 +120,9 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | `setAccessoryMode()`, `isAccessoryMode()`, `activateApp()`, `yieldAppFocus()`, `onAppActivationChange()` | function | App-level focus and Dock icon (macOS add-on). |
 | `getLaunchAtLoginStatus()`, `setLaunchAtLogin()`, `onLaunchAtLoginStatusChange()` | function | macOS `SMAppService` (exported, signed app; the status is cached, see below); Linux XDG autostart; Windows unsupported. |
 | `registerGlobalHotkey(accelerator, { onPress, onRelease })` / `useGlobalHotkey(accelerator, handlers, enabled?, { onError })` | function, composable | System-wide hotkey with press and release (push-to-talk), no extra macOS permission; needs Cmd or Ctrl. A combination macOS would not deliver throws `GlobalHotkeyError` with a `reason` (see "Global hotkeys"). |
+| `getScreenCapturePermission()` / `requestScreenCapturePermission()` | function | Screen Recording permission: read without a prompt; the system prompt only on request (see "Screen capture"). |
+| `captureScreen(options)` / `watchScreen(options)` / `releaseScreenCapture()` | function | A small picture (default JPEG in 640 x 360) of the display a window is on, without the app's own windows, with a brightness grid to skip unchanged screens; `watchScreen` takes one every `periodMs` until `stop()`. macOS 14+ with the add-on (feature `screen-capture`). |
+| `ScreenCaptureError` / `isScreenCaptureError()` | class, guard | `reason`: `not-granted`, `unsupported`, `no-display`, `capture-failed`, `timeout`. |
 | `checkGlobalHotkey(accelerator)` | function | `{ available: true }` or `{ available: false, reason, message }` without registering: the Cmd-or-Ctrl rule and the enabled macOS keyboard shortcuts. |
 | `GlobalHotkeyError` / `isGlobalHotkeyError()` | class, guard | A refused hotkey: a `DeviceCapabilityError` (`unsupported-platform`, `global-hotkey`) with `reason` (`needs-cmd-or-ctrl`, `unknown-key`, `system-shortcut`, `in-use`, `failed`), `accelerator` and `status` (OSStatus). |
 | `getMicrophonePermission()`, `requestMicrophonePermission()` | function | `AVCaptureDevice` status and request; also through `navigator.permissions` / `queryPermission({ name: 'microphone' })`. |
@@ -520,6 +523,69 @@ follows Apple's documented codes; the prompt itself was not clicked in a test.
 - No focus at launch: `vue_godot_desktop/macos/launch_in_background=true`,
   see [Launch without taking the focus](#launch-without-taking-the-focus-macos).
 
+## Screen capture (macOS 14+)
+
+For an app that looks at the screen now and then (a vision model, seconds
+apart), not for recording video:
+
+```ts
+import { getScreenCapturePermission, requestScreenCapturePermission, watchScreen } from '@vue-godot/desktop'
+
+if (getScreenCapturePermission().state !== 'granted') {
+  // At the moment the feature is turned on, not at start.
+  requestScreenCapturePermission()
+}
+const watch = watchScreen({
+  window: petWindow, // the display the pet is on
+  periodMs: 5000,
+  onPicture: (picture) => sendToModel(picture.data), // JPEG bytes, 640 x 360 box
+  onError: (error) => console.warn(error),
+})
+// later
+watch.stop()
+```
+
+How it works (add-on, feature `screen-capture`):
+
+- One picture per call with ScreenCaptureKit's `SCScreenshotManager`; no
+  stream runs between pictures. The filter is the display minus this app
+  (`excludingApplications`, so windows that Godot makes later are left out
+  too; cached content that does not list the app yet is fetched again): the
+  pet and the app's other windows are not in the picture. The window server scales to the requested size (default: the
+  largest size in 640 x 360 with the display's aspect ratio, 557 x 360 for a
+  1728 x 1117 display); no full-size picture is made. No cursor, no audio.
+- `getScreenCapturePermission()` reads `CGPreflightScreenCaptureAccess()`:
+  no prompt. `captureScreen()` without the permission fails with
+  `not-granted` and does not touch ScreenCaptureKit (which would show the
+  system prompt itself). Only `requestScreenCapturePermission()` shows the
+  prompt (`CGRequestScreenCaptureAccess()`; macOS shows it once per app, after
+  that the user turns it on in System Settings › Privacy & Security ›
+  Screen & System Audio Recording). An accessory app gets the front back after
+  that prompt (see "System prompts and accessory apps").
+  `restartMayBeNeeded` is true when this run asked and the permission is
+  still not seen: macOS may apply a newly granted permission to a running app
+  only after a restart.
+- The completion and all processing run on the add-on's capture queue: a
+  16 x 9 brightness grid (`luma`, exact cell means), the change against
+  `previous` (mean absolute difference, 0–255), and the JPEG (ImageIO,
+  `quality` 0.7) unless the change is below `skipIfUnchangedBelow`. The main
+  thread only receives the result. On synthetic 640 x 360 pictures (M3 Pro,
+  `smoke:native`): grid 2–3 ms, JPEG 0.8 ms, about 53 KB.
+- `watchScreen` takes the next picture `periodMs` after the previous one
+  ended, never two at once; a picture that changed by less than 2 is neither
+  encoded nor delivered. `stop()` cancels the timer, drops a picture in
+  progress and releases the cached ScreenCaptureKit content
+  (`releaseScreenCapture()`). Pictures never hold the app awake: with the
+  power policy idle (2 fps) a result arrives up to one idle frame late.
+- A display change (`NSApplicationDidChangeScreenParametersNotification`)
+  drops the cached content; a display that is gone fails with `no-display`.
+
+Not yet measured on a screen (needs the permission and reads the real
+screen): the time, CPU and GPU cost of one picture at 5 s and 15 s periods,
+memory, the cost when nothing changed, what the menu bar's recording
+indicator shows for single pictures, and whether macOS 26 applies a new
+permission without a restart. Windows and Linux: `unsupported`.
+
 ## Global hotkeys (macOS)
 
 `RegisterEventHotKey` answers `noErr` for a combination that an enabled macOS
@@ -657,7 +723,7 @@ What stays with the app:
 
 - Godot 4.4+ (tested with official 4.8-stable), godot-js-runtime 0.1.0+ (it
   exports GDExtension singletons from `godot`), `@vue/runtime-core` 3.3+.
-- macOS 12+ for the add-on (launch at login: 13+). The add-on is built from
+- macOS 12+ for the add-on (launch at login: 13+; screen capture: 14+). The add-on is built from
   `native/` with the same godot-cpp commit as godot-js-runtime.
 
 ## Tests
@@ -705,7 +771,12 @@ that hands the front to the most recent regular app when a prompt closes: the
 front comes back after a prompt, the setting off reproduces the defect, no
 switch when a regular app took the front or the app was not front, the switch
 back after the grace period, two prompts in one request, a regular app left
-alone, the app's own policy kept, and an uninstall.
+alone, the app's own policy kept, and an uninstall. And it compiles
+`native/src/macos/capture_image.mm` (`scripts/check-capture-image.mjs`) on
+synthetic pictures: the output size, the brightness grid, the change measure
+(0 for the same picture, a clear change for a moved window), JPEG and PNG
+encoding, with their cost. No picture of the screen is taken; the status of
+the Screen Recording permission is read without a prompt.
 
 The read-only full-screen proof records the front app and whether the Dock's
 window is on screen (it is not on a full-screen Space) before and after the

@@ -107,4 +107,19 @@ int64_t keychain_delete_async(const godot::String &service, const godot::String 
 godot::String microphone_status();
 godot::Dictionary microphone_request();
 
+// Screen capture (macOS 14+, ScreenCaptureKit). Status without a prompt:
+// ok, supported, granted, requested (this run asked).
+godot::Dictionary screen_capture_status();
+// The system prompt (macOS shows it once per app), then the status.
+godot::Dictionary screen_capture_request();
+// One picture of a display, taken and processed off the main thread: the
+// request id at once (0: not possible here); the singleton emits
+// screen_capture_result(request_id, result) on the main thread. Options:
+// window (native handle) or screen (Godot index), max_width, max_height,
+// format ("jpeg" | "png" | "none"), quality, columns, rows, previous (the
+// luma grid of an earlier picture), skip_below, include_own_windows.
+int64_t screen_capture_async(const godot::Dictionary &options);
+// Drop the cached shareable content (the next picture fetches it again).
+void screen_capture_release();
+
 } // namespace vgd

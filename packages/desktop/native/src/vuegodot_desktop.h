@@ -61,6 +61,11 @@ public:
 
 	String microphone_status() const;
 	Dictionary microphone_request();
+
+	Dictionary screen_capture_status() const;
+	Dictionary screen_capture_request();
+	int64_t screen_capture_async(const Dictionary &options);
+	void screen_capture_release();
 };
 
 } // namespace godot

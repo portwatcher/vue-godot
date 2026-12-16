@@ -29,6 +29,7 @@ export type NativeDesktopFeature =
   | 'prompt-foreground-return'
   | 'wheel-phases'
   | 'anchored-resize'
+  | 'screen-capture'
 
 export type NativeActivationPolicy = 'regular' | 'accessory' | 'prohibited'
 
@@ -71,6 +72,7 @@ export type NativeDesktopSignal =
   | 'keychain_result'
   | 'window_space_placement'
   | 'window_wheel'
+  | 'screen_capture_result'
 
 /** One Keychain request's outcome, from the keychain_result signal. */
 export interface NativeKeychainResult extends NativeResult {
@@ -171,6 +173,11 @@ interface VueGodotDesktopSingleton {
   keychain_delete_async(service: string, account: string): number
   microphone_status(): string
   microphone_request(): unknown
+  /** Add-on 0.0.3+ (feature screen-capture). */
+  screen_capture_status?(): unknown
+  screen_capture_request?(): unknown
+  screen_capture_async?(options: Record<string, unknown>): number
+  screen_capture_release?(): void
   readonly global_hotkey: unknown
   readonly microphone_permission_result: unknown
   readonly app_activation_changed: unknown
@@ -178,6 +185,7 @@ interface VueGodotDesktopSingleton {
   readonly keychain_result: unknown
   readonly window_space_placement: unknown
   readonly window_wheel?: unknown
+  readonly screen_capture_result?: unknown
 }
 
 function isDesktopSingleton(value: unknown): value is VueGodotDesktopSingleton {
@@ -433,6 +441,21 @@ export const nativeDesktop = {
     return { ...result(value), status: permissionState(readField(value, 'status')), pending: readBoolean(value, 'pending') }
   },
 
+  // Screen capture: the status needs no prompt; a picture answers with
+  // screen_capture_result(id, result) (request id 0: not possible here).
+  screenCaptureStatus(): NativeScreenCaptureStatus {
+    return screenCaptureStatus(withNative((desktop) => desktop.screen_capture_status?.()))
+  },
+  screenCaptureRequest(): NativeScreenCaptureStatus {
+    return screenCaptureStatus(withNative((desktop) => desktop.screen_capture_request?.()))
+  },
+  screenCaptureAsync(options: Record<string, unknown>): number {
+    return Number(withNative((desktop) => desktop.screen_capture_async?.(options)) ?? 0)
+  },
+  screenCaptureRelease(): void {
+    withNative((desktop) => desktop.screen_capture_release?.())
+  },
+
   /** Connect to a native signal; returns a disconnect function. */
   connect(signal: NativeDesktopSignal, handler: (...args: never[]) => void): () => void {
     const target = singleton()
@@ -449,6 +472,21 @@ export function readKeychainResult(value: unknown): NativeKeychainResult {
     found,
     value: found ? readString(value, 'value') : null,
     deleted: readBoolean(value, 'deleted'),
+  }
+}
+
+export interface NativeScreenCaptureStatus {
+  supported: boolean
+  granted: boolean
+  /** This run asked for the permission. */
+  requested: boolean
+}
+
+function screenCaptureStatus(value: unknown): NativeScreenCaptureStatus {
+  return {
+    supported: readBoolean(value, 'supported'),
+    granted: readBoolean(value, 'granted'),
+    requested: readBoolean(value, 'requested'),
   }
 }
 

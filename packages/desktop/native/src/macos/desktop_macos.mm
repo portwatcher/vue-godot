@@ -5,6 +5,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
+#import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <Security/Security.h>
 #import <SystemConfiguration/SystemConfiguration.h>
 #import <ServiceManagement/ServiceManagement.h>
@@ -22,6 +23,7 @@
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include "desktop_platform.h"
+#include "capture_image.h"
 #include "godot_appkit.h"
 #include "prompt_return.h"
 #include "space_placement.h"
@@ -81,6 +83,9 @@ NSRunningApplication *g_keyboard_return_app = nil;
 NSMutableArray *g_observers = nil;
 NSMapTable<NSWindow *, NSNumber *> *g_all_spaces_original = nil;
 NSMutableDictionary<NSNumber *, NSArray *> *g_window_observers = nil;
+// Removes the screen capture's observer and cache (defined with it below).
+void capture_shutdown();
+
 // Windows whose scroll and magnify events the add-on reports (weak).
 NSHashTable<NSWindow *> *g_wheel_windows = nil;
 id g_wheel_monitor = nil;
@@ -573,6 +578,7 @@ void shutdown() {
 		g_wheel_monitor = nil;
 	}
 	g_wheel_windows = nil;
+	capture_shutdown();
 	std::lock_guard<std::mutex> lock(g_singleton_mutex);
 	g_singleton = nullptr; // Keychain requests still running emit nothing
 }
@@ -614,6 +620,9 @@ PackedStringArray supported_features() {
 	if (NSApp != nil) {
 		features.push_back("wheel-phases");
 		features.push_back("anchored-resize");
+	}
+	if (@available(macOS 14.0, *)) {
+		features.push_back("screen-capture");
 	}
 	if (@available(macOS 13.0, *)) {
 		features.push_back("launch-at-login");
@@ -1519,3 +1528,324 @@ Dictionary microphone_request() {
 }
 
 } // namespace vgd
+
+// ---- Screen capture (ScreenCaptureKit, macOS 14+) ----
+
+namespace {
+
+dispatch_queue_t capture_queue() {
+	static dispatch_queue_t queue = nullptr;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		queue = dispatch_queue_create("org.vuegodot.desktop.capture", DISPATCH_QUEUE_SERIAL);
+	});
+	return queue;
+}
+
+std::atomic<int64_t> g_capture_next_request{ 1 };
+std::atomic<bool> g_capture_requested{ false };
+// A release or a display change makes the cached content stale.
+std::atomic<uint64_t> g_capture_generation{ 0 };
+// SCShareableContent, used and replaced on capture_queue only.
+id g_capture_content = nil;
+uint64_t g_capture_content_generation = 0;
+id g_capture_screen_observer = nil;
+
+struct CaptureParams {
+	CGDirectDisplayID display = 0;
+	int max_width = 640;
+	int max_height = 360;
+	String format = "jpeg";
+	double quality = 0.7;
+	int columns = 16;
+	int rows = 9;
+	std::vector<uint8_t> previous;
+	double skip_below = -1;
+	bool include_own_windows = false;
+};
+
+double capture_ms_since(uint64_t start_ns) {
+	return (double)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start_ns) / 1e6;
+}
+
+CGDirectDisplayID display_of(NSScreen *screen) {
+	NSNumber *number = screen.deviceDescription[@"NSScreenNumber"];
+	return number != nil ? (CGDirectDisplayID)number.unsignedIntValue : 0;
+}
+
+// Main thread: the display of a window, else of a Godot screen index (Godot
+// lists NSScreen.screens in order), else the main display.
+CGDirectDisplayID resolve_display(const Dictionary &options) {
+	const int64_t handle = int64_t(options.get("window", 0));
+	if (handle != 0 && NSApp != nil) {
+		NSWindow *window = window_from_handle(handle);
+		if (window != nil && window.screen != nil) {
+			return display_of(window.screen);
+		}
+	}
+	const int64_t index = int64_t(options.get("screen", -1));
+	NSArray<NSScreen *> *screens = [NSScreen screens];
+	if (index >= 0 && index < (int64_t)screens.count) {
+		return display_of(screens[(NSUInteger)index]);
+	}
+	return CGMainDisplayID();
+}
+
+std::vector<uint8_t> bytes_of(const Variant &value) {
+	std::vector<uint8_t> bytes;
+	if (value.get_type() == Variant::PACKED_BYTE_ARRAY) {
+		PackedByteArray packed = value;
+		bytes.assign(packed.ptr(), packed.ptr() + packed.size());
+	} else if (value.get_type() == Variant::ARRAY) {
+		Array array = value;
+		for (int64_t i = 0; i < array.size(); i++) {
+			const int64_t item = int64_t(array[i]);
+			bytes.push_back((uint8_t)(item < 0 ? 0 : (item > 255 ? 255 : item)));
+		}
+	}
+	return bytes;
+}
+
+PackedByteArray packed_of(const void *bytes, size_t length) {
+	PackedByteArray packed;
+	packed.resize((int64_t)length);
+	if (length > 0) {
+		memcpy(packed.ptrw(), bytes, length);
+	}
+	return packed;
+}
+
+void emit_capture(int64_t request, Dictionary result) {
+	emit_deferred2_from_any_thread("screen_capture_result", request, result);
+}
+
+Dictionary capture_failure(const String &error, int64_t code) {
+	Dictionary result = failure(error);
+	result["code"] = code;
+	return result;
+}
+
+// On capture_queue: brightness grid, change, encoding; then the result.
+void finish_capture(int64_t request, const CaptureParams &params, CGImageRef image, uint64_t started_ns, double capture_ms) {
+	const uint64_t process_start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+	const std::vector<uint8_t> grid = vgd_macos::luma_grid(image, params.columns, params.rows);
+	const double change = vgd_macos::luma_change(grid, params.previous);
+	const bool skipped = params.skip_below >= 0 && change >= 0 && change < params.skip_below;
+	NSData *encoded = nil;
+	if (!skipped && params.format != "none") {
+		encoded = vgd_macos::encode_image(image, params.format != "png", params.quality);
+	}
+	Dictionary result = success();
+	result["width"] = (int64_t)CGImageGetWidth(image);
+	result["height"] = (int64_t)CGImageGetHeight(image);
+	result["format"] = skipped ? String("none") : params.format;
+	result["data"] = encoded != nil ? packed_of(encoded.bytes, encoded.length) : PackedByteArray();
+	result["luma"] = packed_of(grid.data(), grid.size());
+	result["columns"] = params.columns;
+	result["rows"] = params.rows;
+	result["change"] = change;
+	result["skipped"] = skipped;
+	result["display"] = (int64_t)params.display;
+	result["capture_ms"] = capture_ms;
+	result["process_ms"] = capture_ms_since(process_start);
+	result["total_ms"] = capture_ms_since(started_ns);
+	emit_capture(request, result);
+}
+
+void capture_with_content(int64_t request, CaptureParams params, id content_object, bool fresh, uint64_t started_ns) API_AVAILABLE(macos(14.0));
+
+// On capture_queue: fetch the shareable content (cached until a release or
+// a display change), then capture.
+void capture_on_queue(int64_t request, CaptureParams params, uint64_t started_ns) API_AVAILABLE(macos(14.0)) {
+	const uint64_t generation = g_capture_generation.load();
+	if (g_capture_content != nil && g_capture_content_generation == generation) {
+		capture_with_content(request, params, g_capture_content, false, started_ns);
+		return;
+	}
+	[SCShareableContent getShareableContentExcludingDesktopWindows:NO
+											   onScreenWindowsOnly:YES
+												 completionHandler:^(SCShareableContent *content, NSError *error) {
+													 dispatch_async(capture_queue(), ^{
+														 if (content == nil) {
+															 const bool declined = error != nil && [error.domain isEqualToString:SCStreamErrorDomain] &&
+																	 error.code == SCStreamErrorUserDeclined;
+															 emit_capture(request, capture_failure(declined ? "not-granted" : "capture-failed", error != nil ? (int64_t)error.code : 0));
+															 return;
+														 }
+														 if (g_capture_generation.load() == generation) {
+															 g_capture_content = content;
+															 g_capture_content_generation = generation;
+														 }
+														 capture_with_content(request, params, content, true, started_ns);
+													 });
+												 }];
+}
+
+void capture_with_content(int64_t request, CaptureParams params, id content_object, bool fresh, uint64_t started_ns) {
+	SCShareableContent *content = content_object;
+	SCDisplay *display = nil;
+	for (SCDisplay *candidate in content.displays) {
+		if (candidate.displayID == params.display) {
+			display = candidate;
+		}
+	}
+	if (display == nil) {
+		if (!fresh) {
+			g_capture_content = nil; // a display came or went: fetch again once
+			capture_on_queue(request, params, started_ns);
+		} else {
+			emit_capture(request, capture_failure("no-display", 0));
+		}
+		return;
+	}
+	NSMutableArray<SCRunningApplication *> *excluded = [NSMutableArray array];
+	if (!params.include_own_windows) {
+		const pid_t self = getpid();
+		for (SCRunningApplication *application in content.applications) {
+			if (application.processID == self) {
+				[excluded addObject:application];
+			}
+		}
+	}
+	// Content fetched while the app had no window on screen does not list it;
+	// fetch again before a picture that could show the app's own windows.
+	if (!params.include_own_windows && excluded.count == 0 && !fresh) {
+		g_capture_content = nil;
+		capture_on_queue(request, params, started_ns);
+		return;
+	}
+	// By application: also the windows the app makes after this content was
+	// fetched (Godot makes a new native window at every show).
+	SCContentFilter *filter = [[SCContentFilter alloc] initWithDisplay:display excludingApplications:excluded exceptingWindows:@[]];
+	SCStreamConfiguration *configuration = [[SCStreamConfiguration alloc] init];
+	const vgd_macos::CaptureSize size = vgd_macos::capture_fit(display.width, display.height, params.max_width, params.max_height);
+	configuration.width = (size_t)size.width; // the window server scales; no full-size picture
+	configuration.height = (size_t)size.height;
+	configuration.showsCursor = NO;
+	configuration.capturesAudio = NO;
+	configuration.pixelFormat = kCVPixelFormatType_32BGRA;
+	configuration.colorSpaceName = kCGColorSpaceSRGB;
+	const uint64_t capture_start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+	[SCScreenshotManager captureImageWithFilter:filter
+								  configuration:configuration
+							  completionHandler:^(CGImageRef image, NSError *error) {
+								  const double capture_ms = capture_ms_since(capture_start);
+								  if (image != nullptr) {
+									  CGImageRetain(image);
+								  }
+								  dispatch_async(capture_queue(), ^{
+									  if (image == nullptr) {
+										  const bool declined = error != nil && [error.domain isEqualToString:SCStreamErrorDomain] &&
+												  error.code == SCStreamErrorUserDeclined;
+										  emit_capture(request, capture_failure(declined ? "not-granted" : "capture-failed", error != nil ? (int64_t)error.code : 0));
+										  return;
+									  }
+									  finish_capture(request, params, image, started_ns, capture_ms);
+									  CGImageRelease(image);
+								  });
+							  }];
+}
+
+void capture_shutdown() {
+	if (g_capture_screen_observer != nil) {
+		[[NSNotificationCenter defaultCenter] removeObserver:g_capture_screen_observer];
+		g_capture_screen_observer = nil;
+	}
+	g_capture_generation++;
+	dispatch_async(capture_queue(), ^{
+		g_capture_content = nil;
+	});
+}
+
+void watch_screen_changes() {
+	if (g_capture_screen_observer != nil || NSApp == nil) {
+		return;
+	}
+	g_capture_screen_observer = [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidChangeScreenParametersNotification
+																				 object:nil
+																				  queue:[NSOperationQueue mainQueue]
+																			 usingBlock:^(NSNotification *note) {
+																				 g_capture_generation++;
+																			 }];
+}
+
+} // namespace
+
+namespace vgd {
+
+Dictionary screen_capture_status() {
+	Dictionary result = success();
+	bool supported = false;
+	if (@available(macOS 14.0, *)) {
+		supported = g_active;
+	}
+	result["supported"] = supported;
+	// CGPreflightScreenCaptureAccess shows no prompt.
+	result["granted"] = supported && CGPreflightScreenCaptureAccess();
+	result["requested"] = g_capture_requested.load();
+	return result;
+}
+
+Dictionary screen_capture_request() {
+	Dictionary status = screen_capture_status();
+	if (!bool(status["supported"]) || bool(status["granted"])) {
+		return status;
+	}
+	g_capture_requested = true;
+	// The prompt stays open after the call returns: the front-return guard
+	// (prompt_return.h) covers it for up to a minute.
+	void (^end_prompt)(void) = begin_prompt_operation();
+	const bool granted = CGRequestScreenCaptureAccess();
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(60 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+		end_prompt();
+	});
+	status["granted"] = granted;
+	status["requested"] = true;
+	return status;
+}
+
+int64_t screen_capture_async(const Dictionary &options) {
+	if (!g_active) {
+		return 0;
+	}
+	if (@available(macOS 14.0, *)) {
+		watch_screen_changes();
+		const int64_t request = g_capture_next_request.fetch_add(1);
+		const uint64_t started_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+		CaptureParams params;
+		params.display = resolve_display(options);
+		params.max_width = (int)int64_t(options.get("max_width", 640));
+		params.max_height = (int)int64_t(options.get("max_height", 360));
+		const String format = String(options.get("format", "jpeg"));
+		params.format = format == "png" || format == "none" ? format : String("jpeg");
+		params.quality = double(options.get("quality", 0.7));
+		params.columns = (int)std::max<int64_t>(1, std::min<int64_t>(64, int64_t(options.get("columns", 16))));
+		params.rows = (int)std::max<int64_t>(1, std::min<int64_t>(64, int64_t(options.get("rows", 9))));
+		params.previous = bytes_of(options.get("previous", Variant()));
+		params.skip_below = double(options.get("skip_below", -1.0));
+		params.include_own_windows = bool(options.get("include_own_windows", false));
+		// Without the permission ScreenCaptureKit would show the system
+		// prompt itself: that is requestScreenCapturePermission()'s job.
+		if (!CGPreflightScreenCaptureAccess()) {
+			dispatch_async(capture_queue(), ^{
+				emit_capture(request, capture_failure("not-granted", 0));
+			});
+			return request;
+		}
+		dispatch_async(capture_queue(), ^{
+			capture_on_queue(request, params, started_ns);
+		});
+		return request;
+	}
+	return 0;
+}
+
+void screen_capture_release() {
+	g_capture_generation++;
+	dispatch_async(capture_queue(), ^{
+		g_capture_content = nil;
+	});
+}
+
+} // namespace vgd
+

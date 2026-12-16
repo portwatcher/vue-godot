@@ -166,6 +166,10 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     keychain_delete_async: (service, account) => keychainAsync('delete', service, account),
     microphone_status: () => 'prompt',
     microphone_request: () => ({ ok: true, status: 'prompt', pending: true }),
+    screen_capture_status: () => ({ ok: true, supported: true, granted: false, requested: false }),
+    screen_capture_request: () => ({ ok: true, supported: true, granted: false, requested: true }),
+    screen_capture_async: () => 0,
+    screen_capture_release: () => undefined,
   }
   // Direct members, as godot-js-runtime reflects them: methods plus Signal objects.
   const object = {
@@ -176,6 +180,7 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     keychain_result: new godot.FakeSignal(),
     window_space_placement: new godot.FakeSignal(),
     window_wheel: new godot.FakeSignal(),
+    screen_capture_result: new godot.FakeSignal(),
   }
   for (const method of new Set([...Object.keys(defaults), ...Object.keys(impl)])) {
     // `{ method: undefined }`: an older add-on without that method.

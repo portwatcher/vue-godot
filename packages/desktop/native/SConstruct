@@ -25,6 +25,8 @@ if env["platform"] == "macos":
             "-framework", "Security",
             "-framework", "SystemConfiguration",
             "-weak_framework", "ServiceManagement",
+            "-framework", "ImageIO",
+            "-weak_framework", "ScreenCaptureKit",
         ],
     )
 else:

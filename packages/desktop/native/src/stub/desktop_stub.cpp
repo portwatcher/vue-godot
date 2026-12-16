@@ -72,5 +72,15 @@ int64_t keychain_delete_async(const String &, const String &) { return 0; }
 
 String microphone_status() { return "unknown"; }
 Dictionary microphone_request() { return unsupported(); }
+Dictionary screen_capture_status() {
+	Dictionary result = unsupported();
+	result["supported"] = false;
+	result["granted"] = false;
+	result["requested"] = false;
+	return result;
+}
+Dictionary screen_capture_request() { return screen_capture_status(); }
+int64_t screen_capture_async(const Dictionary &) { return 0; }
+void screen_capture_release() {}
 
 } // namespace vgd
