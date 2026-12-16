@@ -41,7 +41,14 @@ jobs:
 
       - name: Sign ad hoc and package
         run: |
-          version="$(node -p "require('./packages/desktop/package.json').version")"
+          package_version="$(node -p "require('./packages/desktop/package.json').version")"
+          # The add-on has its own version, the tag's (desktop-native-v0.0.2 is
+          # built from @vue-godot/desktop 0.0.3); a manual run uses the package's.
+          if [[ "$GITHUB_REF" == refs/tags/desktop-native-v* ]]; then
+            version="${GITHUB_REF_NAME#desktop-native-v}"
+          else
+            version="$package_version"
+          fi
           for framework in packages/desktop/addon/vuegodot_desktop/bin/*.framework; do
             codesign --force --sign - "$framework"
             codesign --verify --strict "$framework"
@@ -54,7 +61,7 @@ jobs:
             const fs = require('fs');
             const lock = require('./packages/godot-js-runtime/native/deps.lock.json');
             fs.writeFileSync('.artifacts/desktop-native/manifest.json', JSON.stringify({
-              name: 'vuegodot_desktop', version: '${version}', gitCommit: process.env.GITHUB_SHA,
+              name: 'vuegodot_desktop', version: '${version}', packageVersion: '${package_version}', gitCommit: process.env.GITHUB_SHA,
               godotMinimum: '4.4', godotCpp: lock.dependencies.godotCpp.commit,
               platforms: ['macos.universal'],
             }, null, 2));

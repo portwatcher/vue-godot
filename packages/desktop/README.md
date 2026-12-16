@@ -19,8 +19,8 @@ npx vue-godot integrate --desktop   # Vite tags, main.ts, project settings
 ```
 
 The macOS features need the native add-on in `addons/vuegodot_desktop/`.
-Download `vuegodot-desktop-v0.0.1.zip` from the
-[`desktop-native-v0.0.1`](https://github.com/portwatcher/vue-godot/releases/tag/desktop-native-v0.0.1)
+Download `vuegodot-desktop-v0.0.2.zip` from the
+[`desktop-native-v0.0.2`](https://github.com/portwatcher/vue-godot/releases/tag/desktop-native-v0.0.2)
 GitHub release (check it against the release's `SHA256SUMS`) and unpack it
 into `addons/`, or build it with `npm run build:native --workspace=packages/desktop`
 in this repository. Without it these features report `missing-plugin`;
@@ -29,6 +29,12 @@ everything else works.
 | `@vue-godot/desktop` | Native add-on |
 | --- | --- |
 | 0.0.1, 0.0.2 | `desktop-native-v0.0.1` |
+| 0.0.3 | `desktop-native-v0.0.2` (built from `@vue-godot/desktop` 0.0.3: `get_version()` and the framework's `Info.plist` say 0.0.3) |
+
+With an older add-on `@vue-godot/desktop` 0.0.3 reports the new features
+(`prompt-foreground-return`, `wheel-phases`, `anchored-resize`,
+`screen-capture`, `screen-state`, the hotkey check) as not available and keeps
+working without them.
 
 The npm package carries **no** `.gdextension` file: in a stand-alone app
 `node_modules/` sits inside the Godot project, and a second descriptor there

@@ -1,6 +1,6 @@
 {
   "name": "@vue-godot/cli",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "description": "CLI tool for vue-godot projects — generates types, scaffolds projects, and more",
   "type": "module",
   "repository": {
