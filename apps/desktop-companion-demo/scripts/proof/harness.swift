@@ -118,6 +118,7 @@ var finished = false
 // activating the user's app again does not move back when it is already in
 // front; opening it through Launch Services does, as a click on its Dock icon.
 var startedOnFullScreenSpace = false
+var startFullScreenApp = ""
 var spaceReturn: [String: Any]? = nil
 func returnToStartSpace() {
   guard startedOnFullScreenSpace, let app = savedFront, let url = app.bundleURL else { return }
@@ -185,6 +186,7 @@ func fullScreenSpaceState() -> [String: Any] {
 }
 let fullScreenOnly = env["VGD_PROOF_FULLSCREEN_SPACE"] == "1"
 startedOnFullScreenSpace = fullScreenSpaceState()["visible"] as? Bool == true
+startFullScreenApp = fullScreenSpaceState()["app"] as? String ?? ""
 if fullScreenOnly {
   let state = fullScreenSpaceState()
   if state["visible"] as? Bool != true {
@@ -497,6 +499,14 @@ func inputBlocker(_ point: CGPoint?, requireCompanion: Bool) -> String? {
   let session = CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:]
   if session["CGSSessionScreenIsLocked"] as? Bool == true { return "the screen is locked" }
   if session[kCGSessionOnConsoleKey as String] as? Bool == false { return "the session is not on the console" }
+  if startedOnFullScreenSpace {
+    // The user's full-screen window may be driven by someone else: if it left
+    // full screen or the Space changed, send nothing more.
+    let state = fullScreenSpaceState()
+    if state["visible"] as? Bool != true || (state["app"] as? String ?? "") != startFullScreenApp {
+      return "the full-screen Space of \(startFullScreenApp) is no longer the one on screen"
+    }
+  }
   if !requireCompanion { return nil }
   guard let pet = petWindowInfo(), pet[kCGWindowIsOnscreen as String] as? Bool == true else {
     return "the companion window is not on screen"
@@ -995,12 +1005,17 @@ if !skip.contains("hotkey") {
   savedFront?.activate(options: []); pump(0.6)
   let presses = value("hotkeyPresses") as? Int ?? 0
   let flags: CGEventFlags = [.maskControl, .maskAlternate]
-  guardInput("global hotkey")
-  CGEvent(keyboardEventSource: nil, virtualKey: 35, keyDown: true).map { $0.flags = flags; $0.post(tap: .cghidEventTap) }
-  let down = waitFor(2) { value("hotkeyDown") as? Bool == true }
-  CGEvent(keyboardEventSource: nil, virtualKey: 35, keyDown: false).map { $0.flags = flags; $0.post(tap: .cghidEventTap) }
-  let up = waitFor(2) { value("hotkeyDown") as? Bool == false }
-  record("hotkey.press_and_release", down && up && (value("hotkeyPresses") as? Int ?? 0) == presses + 1, ["front": frontName(), "registered": value("hotkeysRegistered") ?? NSNull()])
+  // The key goes to the app in front unless the hotkey takes it: only while it is registered.
+  if waitFor(2, { (value("hotkeysRegistered") as? Int ?? 0) >= 1 }) {
+    guardInput("global hotkey")
+    CGEvent(keyboardEventSource: nil, virtualKey: 35, keyDown: true).map { $0.flags = flags; $0.post(tap: .cghidEventTap) }
+    let down = waitFor(2) { value("hotkeyDown") as? Bool == true }
+    CGEvent(keyboardEventSource: nil, virtualKey: 35, keyDown: false).map { $0.flags = flags; $0.post(tap: .cghidEventTap) }
+    let up = waitFor(2) { value("hotkeyDown") as? Bool == false }
+    record("hotkey.press_and_release", down && up && (value("hotkeyPresses") as? Int ?? 0) == presses + 1, ["front": frontName(), "registered": value("hotkeysRegistered") ?? NSNull()])
+  } else {
+    record("hotkey.press_and_release", false, ["not_sent": "the hotkey is not registered", "registered": value("hotkeysRegistered") ?? NSNull()])
+  }
   command("hotkey", ["off"])
   record("hotkey.unregistered", waitFor(2) { value("hotkeysRegistered") as? Int == 0 }, value("hotkeysRegistered") ?? NSNull())
 }
