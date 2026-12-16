@@ -167,6 +167,9 @@ async function main() {
       log,
       '--env',
       'VUEGODOT_DESKTOP_TEST_KEYCHAIN_DELAY_MS=4000',
+      // The stand-in counts as a system prompt process, like SecurityAgent.
+      '--env',
+      'VUEGODOT_DESKTOP_TEST_PROMPT_AGENT=org.vuegodot.proof.prompt-stand-in',
       '--args',
       '--path',
       project,

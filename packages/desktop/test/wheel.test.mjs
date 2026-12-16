@@ -174,6 +174,35 @@ test('with the add-on the window reports its own events, with phases, on every n
   assert.deepEqual(native.called('set_window_wheel_events').at(-1), ['set_window_wheel_events', 1002, false])
 })
 
+test('two listeners on one window: the add-on keeps reporting until the last one stops; positions use Godot\'s scale', () => {
+  const { native } = setup([...ALL_NATIVE_FEATURES, 'wheel-phases'])
+  const win = desktop.openDesktopWindow({ size: { width: 300, height: 450 } })
+  const first = []
+  const second = []
+  const stopFirst = desktop.onWindowWheel(win, (event) => first.push(event))
+  const stopSecond = desktop.onWindowWheel(win, (event) => second.push(event))
+  assert.equal(native.called('set_window_wheel_events').length, 1, 'one registration for both')
+  const report = () =>
+    native.emit('window_wheel', 1001, { kind: 'scroll', precise: false, dx: 0, dy: 1, phase: 'none', momentum: 'none', x: 5, y: 6 })
+  report()
+  assert.equal(first.length, 1)
+  assert.equal(second.length, 1)
+  // The add-on reports points; Godot's events use points x its max scale (2 here, fixed at start).
+  assert.deepEqual(first[0].position, { x: 10, y: 12 })
+  stopFirst()
+  assert.equal(native.called('set_window_wheel_events').length, 1, 'still registered for the second listener')
+  report()
+  assert.equal(second.length, 2, 'the second listener still gets events')
+  stopSecond()
+  assert.deepEqual(native.called('set_window_wheel_events').at(-1), ['set_window_wheel_events', 1001, false])
+  state().display.maxScale = 1 // HiDPI off: Godot's events are in points
+  const third = []
+  const stopThird = desktop.onWindowWheel(win, (event) => third.push(event))
+  report()
+  assert.deepEqual(third[0].position, { x: 5, y: 6 })
+  stopThird()
+})
+
 test('resize with the add-on: one native frame change with the anchor as fractions', () => {
   const { native } = setup([...ALL_NATIVE_FEATURES, 'anchored-resize'])
   const win = desktop.openDesktopWindow({ size: { width: 300, height: 400 }, position: { x: 100, y: 200 } })

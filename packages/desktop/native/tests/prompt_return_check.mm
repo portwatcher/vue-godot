@@ -27,7 +27,8 @@ struct Env {
 	bool regular = false; // the app's policy now (accessory at the start)
 	bool configured_accessory = true;
 	bool active = true;
-	// What has the front: "app", "prompt", "browser" (a regular app).
+	// What has the front: "app", "prompt" (a system prompt process),
+	// "browser" or "settings" (regular apps), "spotlight" (neither).
 	std::string front = "app";
 	int set_regular_yes = 0;
 	int set_regular_no = 0;
@@ -65,8 +66,11 @@ void install(bool enabled = true) {
 	hooks.app_active = ^BOOL {
 		return env.active;
 	};
+	hooks.front_is_prompt = ^BOOL {
+		return env.front == "prompt";
+	};
 	hooks.front_is_other_regular_app = ^BOOL {
-		return env.front == "browser";
+		return env.front == "browser" || env.front == "settings";
 	};
 	hooks.may_switch = ^BOOL {
 		return enabled && env.configured_accessory && !env.regular;
@@ -231,6 +235,37 @@ void scenario_app_sets_policy() {
 	passed.push_back("app-policy-kept");
 }
 
+void scenario_not_a_prompt() {
+	install();
+	prompt_return_begin();
+	// Spotlight or Notification Center takes the front during a Keychain read.
+	env.active = false;
+	env.front = "spotlight";
+	prompt_return_app_resigned();
+	run_until(1.0);
+	check(env.set_regular_yes == 0, "spotlight: no switch for a process that is not a system prompt");
+	prompt_return_end();
+	passed.push_back("no-switch-for-other-agents");
+}
+
+void scenario_open_settings() {
+	install();
+	prompt_return_begin(); // the screen-capture request holds its operation
+	prompt_opens();
+	run_until(1.0);
+	check(env.regular, "settings: regular while the prompt is open");
+	// "Open System Settings": a regular app takes the front, the operation still runs.
+	env.front = "settings";
+	prompt_return_front_changed();
+	run_until(2.0);
+	check(env.regular, "settings: still regular within the grace period");
+	run_until(3.0);
+	check(!env.regular, "settings: accessory again after the grace period, operation still running");
+	check(prompt_return_pending() == 1, "settings: the operation is still pending");
+	prompt_return_end();
+	passed.push_back("other-regular-app-ends-switch");
+}
+
 void scenario_uninstall() {
 	install();
 	prompt_return_begin();
@@ -255,6 +290,8 @@ int main() {
 		scenario_two_prompts();
 		scenario_configured_regular();
 		scenario_app_sets_policy();
+		scenario_not_a_prompt();
+		scenario_open_settings();
 		scenario_uninstall();
 		NSMutableArray *names = [NSMutableArray array];
 		for (const std::string &name : passed) {

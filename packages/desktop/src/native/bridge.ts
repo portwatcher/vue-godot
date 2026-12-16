@@ -513,7 +513,7 @@ export interface NativeWheelInfo {
   ctrl: boolean
   alt: boolean
   meta: boolean
-  /** Window pixels, as Godot's input events report positions. */
+  /** Points from the top-left of the window content (window/wheel.ts scales to Godot's pixels). */
   x: number
   y: number
 }

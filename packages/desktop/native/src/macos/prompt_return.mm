@@ -26,7 +26,7 @@ void check_front(uint64_t generation) {
 	if (!g_installed || generation != g_generation || g_switched || g_pending == 0) {
 		return;
 	}
-	if (g_hooks.app_active() || g_hooks.front_is_other_regular_app() || !g_hooks.may_switch()) {
+	if (g_hooks.app_active() || !g_hooks.front_is_prompt() || !g_hooks.may_switch()) {
 		return;
 	}
 	g_switched = true;
@@ -97,6 +97,20 @@ void prompt_return_app_activated() {
 	}
 	g_generation++;
 	switch_back();
+}
+
+void prompt_return_front_changed() {
+	if (!g_installed || !g_switched || g_hooks.app_active() || !g_hooks.front_is_other_regular_app()) {
+		return;
+	}
+	// The user went to another app (for example System Settings from the
+	// prompt): no Dock icon for the rest of the operation.
+	const uint64_t generation = ++g_generation;
+	g_hooks.after(kPromptReturnGrace, ^{
+		if (g_installed && generation == g_generation && g_switched && !g_hooks.app_active()) {
+			switch_back();
+		}
+	});
 }
 
 bool prompt_return_switch_active() {

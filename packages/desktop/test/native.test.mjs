@@ -171,9 +171,12 @@ test('global hotkeys need Cmd or Ctrl and deliver press and release', () => {
   )
 })
 
-test('a hotkey that an enabled macOS shortcut uses is refused, not registered silently', () => {
+// The add-on's own matching of system shortcuts runs on the real add-on in
+// smoke:native (Control+Space is reported as system-shortcut on a Mac with
+// input-source switching on); this test covers how its answer reaches the app.
+test("the add-on's system-shortcut refusal reaches the app as a GlobalHotkeyError, and the check asks first", () => {
   resetAll()
-  // The add-on finds Control+Space among the enabled system shortcuts (input sources).
+  // A fake add-on that reports Control+Space as an enabled system shortcut.
   const taken = (key, modifiers) => (key === 'Space' && modifiers === 2 ? { ok: false, error: 'system-shortcut' } : { ok: true })
   const native = installNative({
     hotkey_check: taken,
@@ -185,9 +188,11 @@ test('a hotkey that an enabled macOS shortcut uses is refused, not registered si
   assert.deepEqual(desktop.checkGlobalHotkey('Ctrl+Space'), {
     available: false,
     reason: 'system-shortcut',
-    message: desktop.checkGlobalHotkey('Ctrl+Space').message,
+    message:
+      'Global hotkey "Ctrl+Space" is a macOS keyboard shortcut that is turned on ' +
+      '(System Settings › Keyboard › Keyboard Shortcuts; Control+Space selects the previous input source): ' +
+      'the system takes the key, so the hotkey would never fire.',
   })
-  assert.match(desktop.checkGlobalHotkey('Ctrl+Space').message, /macOS keyboard shortcut .* would never fire/)
   assert.deepEqual(desktop.checkGlobalHotkey('Ctrl+Shift+Space'), { available: true })
   assert.equal(desktop.checkGlobalHotkey('Alt+K').reason, 'needs-cmd-or-ctrl')
   assert.deepEqual(native.called('hotkey_check').at(-1), ['hotkey_check', 'Space', 3])

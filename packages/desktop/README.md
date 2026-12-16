@@ -573,8 +573,10 @@ How it works (add-on, feature `screen-capture`):
   thread only receives the result. On synthetic 640 x 360 pictures (M3 Pro,
   `smoke:native`): grid 2–3 ms, JPEG 0.8 ms, about 53 KB.
 - `watchScreen` takes the next picture `periodMs` after the previous one
-  ended, never two at once; a picture that changed by less than 2 is neither
-  encoded nor delivered. `stop()` cancels the timer, drops a picture in
+  ended, never two at once; a picture that changed by less than 2 against the
+  last *delivered* picture is neither encoded nor delivered, so a slow change
+  (a progress bar, a scrolling log) is delivered once it adds up. An
+  exception thrown by `onPicture` goes to `onError` and the watch goes on. `stop()` cancels the timer, drops a picture in
   progress and releases the cached ScreenCaptureKit content
   (`releaseScreenCapture()`). Pictures never hold the app awake: with the
   power policy idle (2 fps) a result arrives up to one idle frame late.
@@ -655,6 +657,11 @@ try {
 | `in-use` | Carbon refused it as registered already (`eventHotKeyExistsErr`) |
 | `failed` | Any other OSStatus (`status`) |
 
+The input-source shortcuts (Control+Space and Control+Option+Space, or what
+the user set for them) count only while two or more keyboard input sources
+are enabled: with one, System Settings greys them out (not checked on a Mac
+with one input source whether macOS still takes the key then).
+
 What the add-on cannot see: another app that registered the same combination
 with Carbon (both registrations succeed), and a key that an input method or
 another app takes through an event tap. A shortcut the user turns on later
@@ -730,10 +737,15 @@ regular app.
 The add-on handles the prompts it causes itself (feature
 `prompt-foreground-return`): while a Keychain request or a microphone or
 screen-capture permission request runs and an accessory app loses the front to
-a process that is not a regular app, the app takes the regular policy (a Dock
-icon appears) so that macOS hands the front back to it when the prompt closes.
-The accessory policy comes back when the app is active again, or 1.5 s after
-the last such request ended if the user went to another app meanwhile.
+a system prompt process (SecurityAgent, UserNotificationCenter,
+CoreServicesUIAgent, the accessibility prompt; not Spotlight, Notification
+Center or a menu bar extra), the app takes the regular policy (a Dock icon
+appears) so that macOS hands the front back to it when the prompt closes. The
+accessory policy comes back when the app is active again, 1.5 s after another
+regular app took the front (the user chose "Open System Settings" or clicked
+elsewhere), or 1.5 s after the last such request ended. The screen-capture
+request is covered for 20 s (its prompt stays after the call returns).
+`proof-prompt-return.mjs` shows it on a screen (see Tests).
 `isAccessoryMode()` keeps reporting the accessory policy;
 `setAccessoryMode(false)` meanwhile keeps the regular policy for good. Off with
 `vue_godot_desktop/macos/prompt_foreground_return=false`.

@@ -152,6 +152,37 @@ void emit_deferred2_from_any_thread(const char *signal, const Variant &arg1, con
 	}
 }
 
+// From a worker queue: `build` makes the Godot values only while the
+// singleton exists, under the lock that shutdown() takes to clear it. A
+// worker that finishes after shutdown builds nothing.
+void emit_result_from_any_thread(const char *signal, int64_t request, Dictionary (^build)(void)) {
+	std::lock_guard<std::mutex> lock(g_singleton_mutex);
+	if (g_singleton != nullptr) {
+		Dictionary result = build();
+		g_singleton->call_deferred("emit_signal", StringName(signal), request, result);
+	}
+}
+
+// A worker's plain result (NSString, NSNumber, BOOL values) as a Dictionary.
+// Under the singleton lock only (emit_result_from_any_thread).
+Dictionary dictionary_of(NSDictionary *values) {
+	Dictionary result;
+	for (NSString *key in values) {
+		id value = values[key];
+		if ([value isKindOfClass:[NSString class]]) {
+			result[String::utf8([key UTF8String])] = String::utf8([(NSString *)value UTF8String]);
+		} else if ([value isKindOfClass:[NSNumber class]]) {
+			NSNumber *number = value;
+			if (CFGetTypeID((__bridge CFTypeRef)number) == CFBooleanGetTypeID()) {
+				result[String::utf8([key UTF8String])] = (bool)number.boolValue;
+			} else {
+				result[String::utf8([key UTF8String])] = (int64_t)number.longLongValue;
+			}
+		}
+	}
+	return result;
+}
+
 // Hands the activation back to `app`. Only an active app may yield.
 bool give_activation_to(NSRunningApplication *app) {
 	if (app == nil || app.terminated || is_self(app)) {
@@ -387,6 +418,8 @@ void install_app_observers() {
 														 if (app != nil && !is_self(app)) {
 															 g_last_other_app = app;
 														 }
+														 // The user went to another app during a prompt switch.
+														 vgd_macos::prompt_return_front_changed();
 													 }]];
 	NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
 	[g_observers addObject:[center addObserverForName:NSApplicationDidBecomeActiveNotification
@@ -515,6 +548,33 @@ void install_space_placement() {
 	vgd_macos::space_placement_install(hooks);
 }
 
+// The processes that show system prompts: securityd's Keychain and
+// authorization dialogs (SecurityAgent), TCC's permission alerts
+// (UserNotificationCenter: the microphone prompt of a real run), Launch
+// Services' alerts (CoreServicesUIAgent) and the accessibility prompt. Not
+// Spotlight, Notification Center or menu bar extras. Tests add a stand-in with
+// VUEGODOT_DESKTOP_TEST_PROMPT_AGENT=<bundle id>.
+bool is_system_prompt_app(NSRunningApplication *app) {
+	NSString *bundle = app.bundleIdentifier;
+	if (bundle == nil || is_self(app)) {
+		return false;
+	}
+	static NSSet<NSString *> *agents = nil;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		NSMutableSet *set = [NSMutableSet setWithArray:@[
+			@"com.apple.SecurityAgent", @"com.apple.UserNotificationCenter", @"com.apple.coreservices.uiagent",
+			@"com.apple.accessibility.universalAccessAuthWarn"
+		]];
+		const char *test = getenv("VUEGODOT_DESKTOP_TEST_PROMPT_AGENT");
+		if (test != nullptr && test[0] != '\0') {
+			[set addObject:@(test)];
+		}
+		agents = set;
+	});
+	return [agents containsObject:bundle];
+}
+
 // An accessory app takes the regular policy while a system prompt of the
 // add-on (Keychain, microphone, screen capture) has the front, so that macOS
 // hands the front back to it (prompt_return.h). Main thread.
@@ -522,6 +582,9 @@ void install_prompt_return() {
 	vgd_macos::PromptReturnHooks hooks;
 	hooks.app_active = ^BOOL {
 		return NSApp.isActive;
+	};
+	hooks.front_is_prompt = ^BOOL {
+		return is_system_prompt_app([[NSWorkspace sharedWorkspace] frontmostApplication]);
 	};
 	hooks.front_is_other_regular_app = ^BOOL {
 		NSRunningApplication *front = [[NSWorkspace sharedWorkspace] frontmostApplication];
@@ -533,10 +596,16 @@ void install_prompt_return() {
 				NSApp.activationPolicy == NSApplicationActivationPolicyAccessory;
 	};
 	hooks.set_regular = ^(BOOL regular) {
+		BOOL changed = NO;
 		if (regular) {
-			[NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+			changed = [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
 		} else if (g_settings.accessory_policy && NSApp.activationPolicy == NSApplicationActivationPolicyRegular) {
-			[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+			changed = [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+		}
+		if (changed) {
+			// As after any policy change: all-Spaces windows that stayed on
+			// another Space are placed again (space_placement.h).
+			vgd_macos::space_placement_request();
 		}
 	};
 	hooks.after = ^(double seconds, void (^block)(void)) {
@@ -883,16 +952,12 @@ String event_phase_name(NSEventPhase phase) {
 	return "none";
 }
 
-// Window pixels from the top-left, as Godot's input events report them:
-// Godot's macOS display server scales by the largest backing scale factor of
-// all screens (screen_get_max_scale).
-Vector2 godot_window_position(NSWindow *window, NSPoint location) {
-	CGFloat scale = 1;
-	for (NSScreen *screen in [NSScreen screens]) {
-		scale = MAX(scale, screen.backingScaleFactor);
-	}
+// Points from the top-left of the content. Godot's events use points x its
+// screen_get_max_scale(), which Godot fixes at start (1 with HiDPI off): the
+// TypeScript side multiplies by Godot's own value.
+Vector2 window_point_from_top_left(NSWindow *window, NSPoint location) {
 	const NSRect content = [window contentRectForFrameRect:window.frame];
-	return Vector2(location.x * scale, (content.size.height - location.y) * scale);
+	return Vector2(location.x, content.size.height - location.y);
 }
 
 // Local monitor, on the main thread while Godot pumps events. It sees the
@@ -928,7 +993,7 @@ NSEvent *report_wheel_event(NSEvent *event) {
 	info["ctrl"] = (bool)(flags & NSEventModifierFlagControl);
 	info["alt"] = (bool)(flags & NSEventModifierFlagOption);
 	info["meta"] = (bool)(flags & NSEventModifierFlagCommand);
-	const Vector2 position = godot_window_position(window, event.locationInWindow);
+	const Vector2 position = window_point_from_top_left(window, event.locationInWindow);
 	info["x"] = position.x;
 	info["y"] = position.y;
 	info["timestamp"] = (double)event.timestamp;
@@ -1356,6 +1421,56 @@ UInt32 carbon_modifiers_for(int64_t modifiers) {
 // answers noErr: on macOS 26 Control+Space ("Select the previous input
 // source", on by default with two or more input sources) registered with
 // noErr, also with kEventHotKeyExclusive, and never fired.
+// The input-source shortcuts (symbolic hot keys 60 "Select the previous
+// input source" and 61 "Select next source in Input menu"), as the user set
+// them or their defaults (Control+Space, Control+Option+Space).
+bool is_input_source_shortcut(UInt32 code, UInt32 carbon_modifiers) {
+	UInt64 flags = 0;
+	if (carbon_modifiers & cmdKey) {
+		flags |= NSEventModifierFlagCommand;
+	}
+	if (carbon_modifiers & shiftKey) {
+		flags |= NSEventModifierFlagShift;
+	}
+	if (carbon_modifiers & optionKey) {
+		flags |= NSEventModifierFlagOption;
+	}
+	if (carbon_modifiers & controlKey) {
+		flags |= NSEventModifierFlagControl;
+	}
+	const UInt64 mask = NSEventModifierFlagCommand | NSEventModifierFlagShift | NSEventModifierFlagOption | NSEventModifierFlagControl;
+	NSDictionary *all = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("AppleSymbolicHotKeys"), CFSTR("com.apple.symbolichotkeys")));
+	NSDictionary *defaults = @{ @"60" : @[ @32, @49, @(NSEventModifierFlagControl) ], @"61" : @[ @32, @49, @(NSEventModifierFlagControl | NSEventModifierFlagOption) ] };
+	for (NSString *identifier in @[ @"60", @"61" ]) {
+		NSArray *parameters = defaults[identifier];
+		NSDictionary *entry = [all isKindOfClass:[NSDictionary class]] ? all[identifier] : nil;
+		NSArray *set = [entry isKindOfClass:[NSDictionary class]] ? entry[@"value"][@"parameters"] : nil;
+		if ([set isKindOfClass:[NSArray class]] && set.count >= 3) {
+			parameters = set;
+		}
+		if ([parameters[1] unsignedIntValue] == code && ([parameters[2] unsignedLongLongValue] & mask) == (flags & mask)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+// Keyboard input sources the user can switch to. With one, the input-source
+// shortcuts have nothing to do, and macOS greys them out in System Settings.
+CFIndex selectable_keyboard_input_sources() {
+	NSDictionary *filter = @{
+		(__bridge NSString *)kTISPropertyInputSourceIsSelectCapable : @YES,
+		(__bridge NSString *)kTISPropertyInputSourceCategory : (__bridge NSString *)kTISCategoryKeyboardInputSource,
+	};
+	CFArrayRef sources = TISCreateInputSourceList((__bridge CFDictionaryRef)filter, false);
+	if (sources == nullptr) {
+		return 0;
+	}
+	const CFIndex count = CFArrayGetCount(sources);
+	CFRelease(sources);
+	return count;
+}
+
 bool system_shortcut_uses(UInt32 code, UInt32 carbon_modifiers) {
 	CFArrayRef shortcuts = nullptr;
 	if (CopySymbolicHotKeys(&shortcuts) != noErr || shortcuts == nullptr) {
@@ -1380,6 +1495,11 @@ bool system_shortcut_uses(UInt32 code, UInt32 carbon_modifiers) {
 				((UInt32)shortcut_modifiers & mask) == (carbon_modifiers & mask);
 	}
 	CFRelease(shortcuts);
+	// Not verified on a Mac with one input source: whether macOS then still
+	// takes the key. Its settings grey the shortcut out, so it is let through.
+	if (found && is_input_source_shortcut(code, carbon_modifiers) && selectable_keyboard_input_sources() <= 1) {
+		return false;
+	}
 	return found;
 }
 
@@ -1492,38 +1612,31 @@ NSMutableDictionary *keychain_query(NSString *service, NSString *account) {
 
 // The OSStatus goes back as `code`; the TypeScript layer maps it to a reason
 // (denied, cancelled, interaction-not-allowed, failed).
-Dictionary keychain_failure(OSStatus status) {
+NSDictionary *keychain_failure(OSStatus status) {
 	NSString *message = CFBridgingRelease(SecCopyErrorMessageString(status, nullptr));
-	Dictionary result = failure(message != nil ? to_godot(message) : String("keychain error"));
-	result["code"] = (int64_t)status;
-	return result;
+	return @{ @"ok" : @NO, @"error" : message ?: @"keychain error", @"code" : @(status) };
 }
 
 // On keychain_queue only.
-Dictionary keychain_read(NSString *service, NSString *account) {
+NSDictionary *keychain_read(NSString *service, NSString *account) {
 	NSMutableDictionary *query = keychain_query(service, account);
 	query[(__bridge id)kSecReturnData] = @YES;
 	query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
 	CFTypeRef data = nullptr;
 	OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &data);
 	if (status == errSecItemNotFound) {
-		Dictionary result = success();
-		result["found"] = false;
-		return result;
+		return @{ @"ok" : @YES, @"found" : @NO };
 	}
 	if (status != errSecSuccess) {
 		return keychain_failure(status);
 	}
 	NSData *bytes = CFBridgingRelease(data);
 	NSString *value = [[NSString alloc] initWithData:bytes encoding:NSUTF8StringEncoding];
-	Dictionary result = success();
-	result["found"] = true;
-	result["value"] = to_godot(value);
-	return result;
+	return @{ @"ok" : @YES, @"found" : @YES, @"value" : value ?: @"" };
 }
 
 // On keychain_queue only.
-Dictionary keychain_write(NSString *service, NSString *account, NSData *bytes) {
+NSDictionary *keychain_write(NSString *service, NSString *account, NSData *bytes) {
 	NSMutableDictionary *query = keychain_query(service, account);
 	OSStatus status = SecItemUpdate((__bridge CFDictionaryRef)query,
 			(__bridge CFDictionaryRef) @{ (__bridge id)kSecValueData : bytes });
@@ -1531,23 +1644,21 @@ Dictionary keychain_write(NSString *service, NSString *account, NSData *bytes) {
 		query[(__bridge id)kSecValueData] = bytes;
 		status = SecItemAdd((__bridge CFDictionaryRef)query, nullptr);
 	}
-	return status == errSecSuccess ? success() : keychain_failure(status);
+	return status == errSecSuccess ? @{ @"ok" : @YES } : keychain_failure(status);
 }
 
 // On keychain_queue only.
-Dictionary keychain_remove(NSString *service, NSString *account) {
+NSDictionary *keychain_remove(NSString *service, NSString *account) {
 	OSStatus status = SecItemDelete((__bridge CFDictionaryRef)keychain_query(service, account));
 	if (status == errSecItemNotFound || status == errSecSuccess) {
-		Dictionary result = success();
-		result["deleted"] = status == errSecSuccess;
-		return result;
+		return @{ @"ok" : @YES, @"deleted" : @(status == errSecSuccess) };
 	}
 	return keychain_failure(status);
 }
 
 // Main thread: returns the request id at once (0 when Keychain access is not
 // available in this process); `work` runs on keychain_queue.
-int64_t keychain_submit(const char *operation, Dictionary (^work)(void)) {
+int64_t keychain_submit(const char *operation, NSDictionary *(^work)(void)) {
 	if (!g_active) {
 		return 0;
 	}
@@ -1560,10 +1671,12 @@ int64_t keychain_submit(const char *operation, Dictionary (^work)(void)) {
 			if (delay > 0) {
 				usleep((useconds_t)(delay * 1000));
 			}
-			Dictionary result = work();
+			NSMutableDictionary *values = [work() mutableCopy];
 			end_prompt();
-			result["operation"] = String(operation);
-			emit_deferred2_from_any_thread("keychain_result", request, result);
+			values[@"operation"] = @(operation);
+			emit_result_from_any_thread("keychain_result", request, ^Dictionary {
+				return dictionary_of(values);
+			});
 		}
 	});
 	return request;
@@ -1574,7 +1687,7 @@ int64_t keychain_submit(const char *operation, Dictionary (^work)(void)) {
 int64_t keychain_get_async(const String &service, const String &account) {
 	NSString *service_ns = to_ns(service);
 	NSString *account_ns = to_ns(account);
-	return keychain_submit("read", ^Dictionary {
+	return keychain_submit("read", ^NSDictionary * {
 		return keychain_read(service_ns, account_ns);
 	});
 }
@@ -1583,7 +1696,7 @@ int64_t keychain_set_async(const String &service, const String &account, const S
 	NSString *service_ns = to_ns(service);
 	NSString *account_ns = to_ns(account);
 	NSData *bytes = [to_ns(value) dataUsingEncoding:NSUTF8StringEncoding];
-	return keychain_submit("write", ^Dictionary {
+	return keychain_submit("write", ^NSDictionary * {
 		return keychain_write(service_ns, account_ns, bytes);
 	});
 }
@@ -1591,7 +1704,7 @@ int64_t keychain_set_async(const String &service, const String &account, const S
 int64_t keychain_delete_async(const String &service, const String &account) {
 	NSString *service_ns = to_ns(service);
 	NSString *account_ns = to_ns(account);
-	return keychain_submit("delete", ^Dictionary {
+	return keychain_submit("delete", ^NSDictionary * {
 		return keychain_remove(service_ns, account_ns);
 	});
 }
@@ -1675,13 +1788,15 @@ struct CaptureParams {
 	CGDirectDisplayID display = 0;
 	int max_width = 640;
 	int max_height = 360;
-	String format = "jpeg";
+	int format = 0; // 0 jpeg, 1 png, 2 none: no Godot value leaves the main thread
 	double quality = 0.7;
 	int columns = 16;
 	int rows = 9;
 	std::vector<uint8_t> previous;
 	double skip_below = -1;
 	bool include_own_windows = false;
+	// The app had a window on screen when the picture was asked for.
+	bool own_window_visible = false;
 };
 
 double capture_ms_since(uint64_t start_ns) {
@@ -1735,14 +1850,17 @@ PackedByteArray packed_of(const void *bytes, size_t length) {
 	return packed;
 }
 
-void emit_capture(int64_t request, Dictionary result) {
-	emit_deferred2_from_any_thread("screen_capture_result", request, result);
+const char *capture_format_name(int format) {
+	return format == 1 ? "png" : (format == 2 ? "none" : "jpeg");
 }
 
-Dictionary capture_failure(const String &error, int64_t code) {
-	Dictionary result = failure(error);
-	result["code"] = code;
-	return result;
+// From the capture queue (or a ScreenCaptureKit callback).
+void emit_capture_failure(int64_t request, const char *error, int64_t code) {
+	emit_result_from_any_thread("screen_capture_result", request, ^Dictionary {
+		Dictionary result = failure(error);
+		result["code"] = code;
+		return result;
+	});
 }
 
 // On capture_queue: brightness grid, change, encoding; then the result.
@@ -1752,24 +1870,34 @@ void finish_capture(int64_t request, const CaptureParams &params, CGImageRef ima
 	const double change = vgd_macos::luma_change(grid, params.previous);
 	const bool skipped = params.skip_below >= 0 && change >= 0 && change < params.skip_below;
 	NSData *encoded = nil;
-	if (!skipped && params.format != "none") {
-		encoded = vgd_macos::encode_image(image, params.format != "png", params.quality);
+	if (!skipped && params.format != 2) {
+		encoded = vgd_macos::encode_image(image, params.format != 1, params.quality);
 	}
-	Dictionary result = success();
-	result["width"] = (int64_t)CGImageGetWidth(image);
-	result["height"] = (int64_t)CGImageGetHeight(image);
-	result["format"] = skipped ? String("none") : params.format;
-	result["data"] = encoded != nil ? packed_of(encoded.bytes, encoded.length) : PackedByteArray();
-	result["luma"] = packed_of(grid.data(), grid.size());
-	result["columns"] = params.columns;
-	result["rows"] = params.rows;
-	result["change"] = change;
-	result["skipped"] = skipped;
-	result["display"] = (int64_t)params.display;
-	result["capture_ms"] = capture_ms;
-	result["process_ms"] = capture_ms_since(process_start);
-	result["total_ms"] = capture_ms_since(started_ns);
-	emit_capture(request, result);
+	const int64_t width = (int64_t)CGImageGetWidth(image);
+	const int64_t height = (int64_t)CGImageGetHeight(image);
+	const double process_ms = capture_ms_since(process_start);
+	const double total_ms = capture_ms_since(started_ns);
+	const int format = skipped ? 2 : params.format;
+	const int columns = params.columns;
+	const int rows = params.rows;
+	const int64_t display = (int64_t)params.display;
+	emit_result_from_any_thread("screen_capture_result", request, ^Dictionary {
+		Dictionary result = success();
+		result["width"] = width;
+		result["height"] = height;
+		result["format"] = capture_format_name(format);
+		result["data"] = encoded != nil ? packed_of(encoded.bytes, encoded.length) : PackedByteArray();
+		result["luma"] = packed_of(grid.data(), grid.size());
+		result["columns"] = columns;
+		result["rows"] = rows;
+		result["change"] = change;
+		result["skipped"] = skipped;
+		result["display"] = display;
+		result["capture_ms"] = capture_ms;
+		result["process_ms"] = process_ms;
+		result["total_ms"] = total_ms;
+		return result;
+	});
 }
 
 void capture_with_content(int64_t request, CaptureParams params, id content_object, bool fresh, uint64_t started_ns) API_AVAILABLE(macos(14.0));
@@ -1782,14 +1910,16 @@ void capture_on_queue(int64_t request, CaptureParams params, uint64_t started_ns
 		capture_with_content(request, params, g_capture_content, false, started_ns);
 		return;
 	}
+	// All windows, not only those on screen: the app is listed whenever it has
+	// a window, also one on another Space or about to be shown.
 	[SCShareableContent getShareableContentExcludingDesktopWindows:NO
-											   onScreenWindowsOnly:YES
+											   onScreenWindowsOnly:NO
 												 completionHandler:^(SCShareableContent *content, NSError *error) {
 													 dispatch_async(capture_queue(), ^{
 														 if (content == nil) {
 															 const bool declined = error != nil && [error.domain isEqualToString:SCStreamErrorDomain] &&
 																	 error.code == SCStreamErrorUserDeclined;
-															 emit_capture(request, capture_failure(declined ? "not-granted" : "capture-failed", error != nil ? (int64_t)error.code : 0));
+															 emit_capture_failure(request, declined ? "not-granted" : "capture-failed", error != nil ? (int64_t)error.code : 0);
 															 return;
 														 }
 														 if (g_capture_generation.load() == generation) {
@@ -1814,7 +1944,7 @@ void capture_with_content(int64_t request, CaptureParams params, id content_obje
 			g_capture_content = nil; // a display came or went: fetch again once
 			capture_on_queue(request, params, started_ns);
 		} else {
-			emit_capture(request, capture_failure("no-display", 0));
+			emit_capture_failure(request, "no-display", 0);
 		}
 		return;
 	}
@@ -1827,12 +1957,19 @@ void capture_with_content(int64_t request, CaptureParams params, id content_obje
 			}
 		}
 	}
-	// Content fetched while the app had no window on screen does not list it;
-	// fetch again before a picture that could show the app's own windows.
-	if (!params.include_own_windows && excluded.count == 0 && !fresh) {
-		g_capture_content = nil;
-		capture_on_queue(request, params, started_ns);
-		return;
+	// Content fetched while the app had no window does not list it: fetch
+	// again before a picture that could show the app's own windows, and never
+	// take one when the app has a window that cannot be left out.
+	if (!params.include_own_windows && excluded.count == 0) {
+		if (!fresh) {
+			g_capture_content = nil;
+			capture_on_queue(request, params, started_ns);
+			return;
+		}
+		if (params.own_window_visible) {
+			emit_capture_failure(request, "capture-failed", 0);
+			return;
+		}
 	}
 	// By application: also the windows the app makes after this content was
 	// fetched (Godot makes a new native window at every show).
@@ -1857,7 +1994,7 @@ void capture_with_content(int64_t request, CaptureParams params, id content_obje
 									  if (image == nullptr) {
 										  const bool declined = error != nil && [error.domain isEqualToString:SCStreamErrorDomain] &&
 												  error.code == SCStreamErrorUserDeclined;
-										  emit_capture(request, capture_failure(declined ? "not-granted" : "capture-failed", error != nil ? (int64_t)error.code : 0));
+										  emit_capture_failure(request, declined ? "not-granted" : "capture-failed", error != nil ? (int64_t)error.code : 0);
 										  return;
 									  }
 									  finish_capture(request, params, image, started_ns, capture_ms);
@@ -1912,11 +2049,13 @@ Dictionary screen_capture_request() {
 		return status;
 	}
 	g_capture_requested = true;
-	// The prompt stays open after the call returns: the front-return guard
-	// (prompt_return.h) covers it for up to a minute.
+	// macOS shows the prompt only the first time; the call returns at once
+	// and the prompt stays. The front-return guard covers it for 20 s; it
+	// acts only if a system prompt process takes the front, and it ends early
+	// when the user goes to System Settings (prompt_return.h).
 	void (^end_prompt)(void) = begin_prompt_operation();
 	const bool granted = CGRequestScreenCaptureAccess();
-	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(60 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
 		end_prompt();
 	});
 	status["granted"] = granted;
@@ -1937,7 +2076,7 @@ int64_t screen_capture_async(const Dictionary &options) {
 		params.max_width = (int)int64_t(options.get("max_width", 640));
 		params.max_height = (int)int64_t(options.get("max_height", 360));
 		const String format = String(options.get("format", "jpeg"));
-		params.format = format == "png" || format == "none" ? format : String("jpeg");
+		params.format = format == "png" ? 1 : (format == "none" ? 2 : 0);
 		params.quality = double(options.get("quality", 0.7));
 		params.columns = (int)std::max<int64_t>(1, std::min<int64_t>(64, int64_t(options.get("columns", 16))));
 		params.rows = (int)std::max<int64_t>(1, std::min<int64_t>(64, int64_t(options.get("rows", 9))));
@@ -1949,11 +2088,14 @@ int64_t screen_capture_async(const Dictionary &options) {
 			params.previous.clear();
 		}
 		params.include_own_windows = bool(options.get("include_own_windows", false));
+		for (NSWindow *window in (NSApp != nil ? [NSApp windows] : @[])) {
+			params.own_window_visible = params.own_window_visible || window.isVisible;
+		}
 		// Locked, screensaver, displays asleep, another user's session: the
 		// picture would show no desktop (and must not be taken).
 		if (!screen_shows_desktop(current_screen_state())) {
 			dispatch_async(capture_queue(), ^{
-				emit_capture(request, capture_failure("screen-unavailable", 0));
+				emit_capture_failure(request, "screen-unavailable", 0);
 			});
 			return request;
 		}
@@ -1961,7 +2103,7 @@ int64_t screen_capture_async(const Dictionary &options) {
 		// prompt itself: that is requestScreenCapturePermission()'s job.
 		if (!CGPreflightScreenCaptureAccess()) {
 			dispatch_async(capture_queue(), ^{
-				emit_capture(request, capture_failure("not-granted", 0));
+				emit_capture_failure(request, "not-granted", 0);
 			});
 			return request;
 		}

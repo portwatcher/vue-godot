@@ -152,15 +152,65 @@ test('watchScreen: one picture at a time, unchanged ones not delivered, stop rel
 
 test('watchScreen stops on not-granted and reports it', async () => {
   resetAll()
-  installManualScheduler()
-  captureNative(() => ({ ok: false, error: 'not-granted', code: 0 }))
+  const clock = installManualScheduler()
   const errors = []
+  const { requests } = captureNative(() => ({ ok: false, error: 'not-granted', code: 0 }))
   const watch = desktop.watchScreen({ periodMs: 1000, onPicture: () => undefined, onError: (error) => errors.push(error) })
   await new Promise((resolve) => setTimeout(resolve, 5))
   assert.equal(errors.length, 1)
   assert.equal(errors[0].reason, 'not-granted')
   assert.equal(watch.running, false)
-  assert.equal(state().display !== undefined, true)
+  clock.tick(10_000)
+  await new Promise((resolve) => setTimeout(resolve, 5))
+  assert.equal(requests.length, 1, 'no request after the watch stopped')
+})
+
+test('watchScreen compares with the last delivered picture: a slow change is delivered once it adds up', async () => {
+  resetAll()
+  const clock = installManualScheduler()
+  // Each picture is one step brighter; the fake add-on compares as the real one does.
+  let brightness = 100
+  const { requests } = captureNative((options) => {
+    const value = brightness++
+    const previous = options.previous
+    const change = previous.length ? Math.abs(value - previous[0]) : -1
+    return picture(options, { luma: packed(new Array(144).fill(value)), change, skipped: change >= 0 && change < options.skip_below })
+  })
+  const delivered = []
+  const watch = desktop.watchScreen({ periodMs: 1000, onPicture: (capture) => delivered.push(capture.luma.values[0]) })
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+  await settle()
+  for (let i = 0; i < 4; i++) {
+    clock.tick(1000)
+    await settle()
+  }
+  watch.stop()
+  assert.equal(requests.length, 5)
+  // 100 delivered; 101 is 1 away (skipped); 102 is 2 away from 100, the last delivered: delivered.
+  assert.deepEqual(delivered, [100, 102, 104])
+})
+
+test('an exception in onPicture goes to onError and the watch keeps going', async () => {
+  resetAll()
+  const clock = installManualScheduler()
+  let shot = 0
+  const { requests } = captureNative((options) => picture(options, { luma: packed(new Array(144).fill(shot++ * 50)) }))
+  const errors = []
+  const watch = desktop.watchScreen({
+    periodMs: 1000,
+    onPicture: () => {
+      throw new Error('client bug')
+    },
+    onError: (error) => errors.push(error.message),
+  })
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+  await settle()
+  clock.tick(1000)
+  await settle()
+  assert.deepEqual(errors, ['client bug', 'client bug'])
+  assert.equal(requests.length, 2, 'the next picture still came')
+  assert.equal(watch.running, true)
+  watch.stop()
 })
 
 test('screen state: read without polling, events on change; no state without the add-on', () => {

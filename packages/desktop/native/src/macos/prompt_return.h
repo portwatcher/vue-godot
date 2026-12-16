@@ -14,11 +14,15 @@
 //
 // So while an operation of the add-on that can show a system prompt runs
 // (a Keychain request, the microphone or screen-capture request) and this app
-// loses the front to a process that is not a regular app, the app takes the
+// loses the front to a system prompt process (SecurityAgent,
+// UserNotificationCenter, CoreServicesUIAgent, the accessibility prompt; not
+// Spotlight, Notification Center or a menu bar extra), the app takes the
 // regular policy (a Dock icon appears) so that macOS hands the front back to
 // it when the prompt closes. The configured accessory policy comes back when
-// the app is active again, or when no such operation is left and the app is
-// still inactive after a grace period (the user went to another app).
+// the app is active again, when another regular app takes the front (the user
+// chose "Open System Settings" or clicked elsewhere) and the app is still
+// inactive after a grace period, or when no such operation is left and the app
+// is still inactive after the grace period.
 //
 // Only for an app whose configured policy is accessory and that has it now;
 // off with vue_godot_desktop/macos/prompt_foreground_return=false.
@@ -33,8 +37,10 @@ namespace vgd_macos {
 
 struct PromptReturnHooks {
 	BOOL (^app_active)(void);
+	// The process that has the front now is a system prompt process.
+	BOOL (^front_is_prompt)(void);
 	// The process that has the front now is another regular app (the user
-	// went there), not a prompt.
+	// went there).
 	BOOL (^front_is_other_regular_app)(void);
 	// The configured policy is accessory, the app has it now, the setting is
 	// on and the launch is over.
@@ -59,6 +65,8 @@ void prompt_return_end();
 // NSApplicationDidResignActiveNotification / DidBecomeActive (main thread).
 void prompt_return_app_resigned();
 void prompt_return_app_activated();
+// Another app became the front app (NSWorkspaceDidActivateApplicationNotification).
+void prompt_return_front_changed();
 // The temporary regular policy is on.
 bool prompt_return_switch_active();
 // The app set a policy itself: keep it, no switch back.

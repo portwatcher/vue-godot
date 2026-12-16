@@ -302,7 +302,9 @@ export interface ScreenWatch {
  * picture is taken: the watch waits for the screen-state event, without a
  * timer, and takes the next picture when the screen is back. An error goes to
  * `onError` (default console.warn) and the watch keeps going, except for
- * `not-granted` and `unsupported`, which stop it.
+ * `not-granted` and `unsupported`, which stop it; so does an exception thrown
+ * by `onPicture`. A skipped picture is compared with the last delivered one,
+ * so a slow change is delivered once it adds up to the threshold.
  */
 export function watchScreen(options: ScreenWatchOptions): ScreenWatch {
   const periodMs = Math.max(250, options.periodMs)
@@ -343,10 +345,16 @@ export function watchScreen(options: ScreenWatchOptions): ScreenWatch {
     }).then(
       (capture) => {
         if (!running) return
-        previous = capture.luma
-        if (!capture.skipped || options.deliverSkipped) {
-          if (!capture.skipped) last = capture
-          options.onPicture(capture)
+        // Compare with the last delivered picture, not the last one taken: a
+        // slow change (a progress bar, a scrolling log) adds up until it shows.
+        if (!capture.skipped) {
+          previous = capture.luma
+          last = capture
+        }
+        try {
+          if (!capture.skipped || options.deliverSkipped) options.onPicture(capture)
+        } catch (error) {
+          fail(error)
         }
         schedule()
       },

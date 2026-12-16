@@ -8,7 +8,7 @@
 // add-on with their system phase and momentum phase; otherwise from Godot's
 // InputEventMouseButton (wheel), InputEventPanGesture (trackpad) and
 // InputEventMagnifyGesture (pinch), with phases inferred from timing.
-import { InputEventMagnifyGesture, InputEventMouseButton, InputEventPanGesture } from 'godot'
+import { DisplayServer, InputEventMagnifyGesture, InputEventMouseButton, InputEventPanGesture } from 'godot'
 import { nativeDesktop, readWheelInfo } from '../native/bridge.js'
 import { scheduler } from '../utils/scheduler.js'
 import { connectSignal } from '../utils/signals.js'
@@ -33,6 +33,27 @@ const MOUSE_BUTTON_WHEEL_UP = 4
 const MOUSE_BUTTON_WHEEL_DOWN = 5
 const MOUSE_BUTTON_WHEEL_LEFT = 6
 const MOUSE_BUTTON_WHEEL_RIGHT = 7
+
+// Listeners per native window: the add-on reports a window while at least one
+// listener wants it (two listeners on one window must not stop each other).
+const nativeWheelUsers = new Map<number, number>()
+
+function retainNativeWheel(handle: number): boolean {
+  const count = nativeWheelUsers.get(handle) ?? 0
+  if (count === 0 && !nativeDesktop.setWindowWheelEvents(handle, true)) return false
+  nativeWheelUsers.set(handle, count + 1)
+  return true
+}
+
+function releaseNativeWheel(handle: number): void {
+  const count = nativeWheelUsers.get(handle) ?? 0
+  if (count <= 1) {
+    nativeWheelUsers.delete(handle)
+    if (count === 1) nativeDesktop.setWindowWheelEvents(handle, false)
+  } else {
+    nativeWheelUsers.set(handle, count - 1)
+  }
+}
 
 const SYSTEM_PHASES = new Set<SystemPhase>(['none', 'began', 'changed', 'ended', 'cancelled', 'may-begin', 'stationary'])
 
@@ -85,11 +106,15 @@ export function sampleFromGodotEvent(event: unknown): WheelSample | null {
   return null
 }
 
-/** The add-on's window_wheel Dictionary as a sample. */
-export function sampleFromNative(value: unknown): WheelSample {
+/**
+ * The add-on's window_wheel Dictionary as a sample. The add-on reports the
+ * position in points; Godot's macOS events use points × its largest screen
+ * scale, which Godot fixes at start (1 with HiDPI off), so this side scales.
+ */
+export function sampleFromNative(value: unknown, scale = Number(DisplayServer.screen_get_max_scale()) || 1): WheelSample {
   const info = readWheelInfo(value)
   const modifiers = { shift: info.shift, ctrl: info.ctrl, alt: info.alt, meta: info.meta }
-  const position = { x: info.x, y: info.y }
+  const position = { x: info.x * scale, y: info.y * scale }
   if (info.kind === 'magnify') {
     return {
       source: 'pinch',
@@ -154,7 +179,8 @@ export function onWindowWheel(
   const native = nativeDesktop.hasFeature('wheel-phases')
   const register = (handle: number) => {
     if (!native || stopped || handle === 0 || handle === nativeHandle) return
-    nativeHandle = nativeDesktop.setWindowWheelEvents(handle, true) ? handle : 0
+    if (nativeHandle !== 0) releaseNativeWheel(nativeHandle) // the old native window is gone
+    nativeHandle = retainNativeWheel(handle) ? handle : 0
   }
   if (native) {
     register(win.handle)
@@ -179,7 +205,7 @@ export function onWindowWheel(
     stopped = true
     cancelQuiet()
     for (const cleanup of cleanups.splice(0)) cleanup()
-    if (nativeHandle !== 0 && nativeHandle === win.handle) nativeDesktop.setWindowWheelEvents(nativeHandle, false)
+    if (nativeHandle !== 0) releaseNativeWheel(nativeHandle)
     nativeHandle = 0
   }
 }
