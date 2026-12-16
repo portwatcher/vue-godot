@@ -113,10 +113,31 @@ let savedCursor = CGEvent(source: nil)?.location ?? .zero
 let savedFront = NSWorkspace.shared.frontmostApplication
 let savedInputSource = TISCopyCurrentKeyboardInputSource().takeRetainedValue()
 var finished = false
+// The user's full-screen Space at the start: the run ends there again. An app
+// that activates moves the user to the Space of its ordinary windows, and
+// activating the user's app again does not move back when it is already in
+// front; opening it through Launch Services does, as a click on its Dock icon.
+var startedOnFullScreenSpace = false
+var spaceReturn: [String: Any]? = nil
+func returnToStartSpace() {
+  guard startedOnFullScreenSpace, let app = savedFront, let url = app.bundleURL else { return }
+  if fullScreenSpaceState()["visible"] as? Bool == true {
+    spaceReturn = ["needed": false]
+    return
+  }
+  let configuration = NSWorkspace.OpenConfiguration()
+  configuration.activates = true
+  configuration.createsNewApplicationInstance = false
+  configuration.addsToRecentItems = false
+  NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, _ in }
+  let back = waitFor(4) { fullScreenSpaceState()["visible"] as? Bool == true }
+  spaceReturn = ["needed": true, "returned": back, "front": frontName(), "fullscreen_space": fullScreenSpaceState()]
+}
 func restoreUser() {
   CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: savedCursor, mouseButton: .left)?.post(tap: .cghidEventTap)
   TISSelectInputSource(savedInputSource)
   savedFront?.activate(options: [])
+  returnToStartSpace()
 }
 
 // ---- Full-screen Space (read-only mode, VGD_PROOF_FULLSCREEN_SPACE=1) ----
@@ -163,6 +184,7 @@ func fullScreenSpaceState() -> [String: Any] {
   ]
 }
 let fullScreenOnly = env["VGD_PROOF_FULLSCREEN_SPACE"] == "1"
+startedOnFullScreenSpace = fullScreenSpaceState()["visible"] as? Bool == true
 if fullScreenOnly {
   let state = fullScreenSpaceState()
   if state["visible"] as? Bool != true {
@@ -520,7 +542,8 @@ func guardInput(_ what: String, at point: CGPoint? = nil, requireCompanion: Bool
   // No cursor move here: that would be one more event over whatever blocks.
   TISSelectInputSource(savedInputSource)
   savedFront?.activate(options: [])
-  let data = try? JSONSerialization.data(withJSONObject: ["results": results, "frontBefore": savedFront?.localizedName ?? "?", "stopped": reason], options: [.prettyPrinted, .sortedKeys])
+  returnToStartSpace()
+  let data = try? JSONSerialization.data(withJSONObject: ["results": results, "frontBefore": savedFront?.localizedName ?? "?", "stopped": reason, "space_return": spaceReturn ?? NSNull()], options: [.prettyPrinted, .sortedKeys])
   FileManager.default.createFile(atPath: outDir + "/proof.json", contents: data)
   print("STOPPED before \(what): \(reason)")
   stopDemo()
@@ -652,6 +675,8 @@ if !skip.contains("clicks"), let rect = petRect(), let polygon = value("pet.poly
   // front would otherwise cover it and take the click that passes through the
   // companion), below the companion's floating level.
   window.level = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue - 1)
+  // On another app's full-screen Space too (the harness is an accessory app).
+  window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
   window.orderFrontRegardless()
   catcher = window
   pump(0.5)
@@ -670,30 +695,60 @@ if !skip.contains("clicks"), let rect = petRect(), let polygon = value("pet.poly
       "is_catcher": (hit?[kCGWindowNumber as String] as? Int) == catcherNumber,
     ]
   }
+  // A click that passes through the companion must land on the catcher, never
+  // on the user's window below (their full-screen page, say): no click otherwise.
+  func catcherUnder(_ point: CGPoint) -> Bool { windowBelowCompanion(point)["is_catcher"] as? Bool == true }
   let below = windowBelowCompanion(outside)
   let bubbleBefore = value("bubble") as? String ?? ""
-  let hitsBeforeOutside = view.hits
-  click(outside)
-  let outsideHits = view.hits - hitsBeforeOutside
-  record("passthrough.outside_goes_below", !pointInPolygon(outsideLocal, polygon) && outsideHits == 1 && (value("bubble") as? String ?? "") == bubbleBefore, ["catcher_hits": outsideHits, "window_below": below])
+  if catcherUnder(outside) {
+    let hitsBeforeOutside = view.hits
+    click(outside)
+    let outsideHits = view.hits - hitsBeforeOutside
+    record("passthrough.outside_goes_below", !pointInPolygon(outsideLocal, polygon) && outsideHits == 1 && (value("bubble") as? String ?? "") == bubbleBefore, ["catcher_hits": outsideHits, "window_below": below])
+  } else {
+    record("passthrough.outside_goes_below", false, ["not_sent": "the catcher is not under the point", "window_below": below])
+  }
   // A click in a gap of the outline the library reports goes below too. The
   // polygon is read from the status just before the click (its age: the
   // status is at most 200 ms old; stats.updates counts the pushes to the OS).
-  if let gapPolygon = value("pet.polygon") as? [[Double]], let gap = gapPoint(gapPolygon), gap.clearance >= 6, let gapRect = petRect() {
+  if let gapPolygon = value("pet.polygon") as? [[Double]], let gap = gapPoint(gapPolygon), gap.clearance >= 6, let gapRect = petRect(),
+     catcherUnder(CGPoint(x: gapRect.minX + gap.point.x / scale, y: gapRect.minY + gap.point.y / scale)) {
     let statsBefore = value("pet.stats") as? [String: Any] ?? [:]
     let global = CGPoint(x: gapRect.minX + gap.point.x / scale, y: gapRect.minY + gap.point.y / scale)
-    let hitsBeforeGap = view.hits
-    let bubbleBeforeGap = value("bubble") as? String ?? ""
-    click(global)
-    let gapHits = view.hits - hitsBeforeGap
+    // Both clicks start with the pointer on the body (the window takes clicks
+    // there) and move to the gap: once with 0.3 s to the click (several frames:
+    // Godot updates the click-through once per frame), once at once.
+    let body = inside ?? CGPoint(x: gapRect.midX, y: gapRect.midY)
+    func gapClick(waitAfterMove: Double) -> [String: Any] {
+      post(.mouseMoved, body); pump(0.4)
+      let hits = view.hits
+      let bubble = value("bubble") as? String ?? ""
+      let moved = Date()
+      post(.mouseMoved, global)
+      if waitAfterMove > 0 { pump(waitAfterMove) }
+      let down = Date()
+      post(.leftMouseDown, global); pump(0.06); post(.leftMouseUp, global); pump(0.4)
+      _ = waitFor(0.5) { false }
+      let gapHits = view.hits - hits
+      return [
+        "catcher_hits": gapHits, "pet_took_it": (value("bubble") as? String ?? "") != bubble,
+        "move_to_press_ms": (down.timeIntervalSince(moved) * 1000).rounded(), "fps": value("fps") ?? NSNull(),
+      ]
+    }
+    let waited = gapClick(waitAfterMove: 0.3)
+    let immediate = gapClick(waitAfterMove: 0)
     let statsAfter = value("pet.stats") as? [String: Any] ?? [:]
-    record("passthrough.gap_goes_below", gapHits == 1 && (value("bubble") as? String ?? "") == bubbleBeforeGap, [
-      "catcher_hits": gapHits, "local_px": [gap.point.x, gap.point.y], "clearance_px": gap.clearance,
+    record("passthrough.gap_goes_below", waited["catcher_hits"] as? Int == 1 && waited["pet_took_it"] as? Bool == false, [
+      "waited_0_3_s": waited, "local_px": [gap.point.x, gap.point.y], "clearance_px": gap.clearance,
       "global_pt": [global.x, global.y], "pet_rect_pt": [gapRect.minX, gapRect.minY, gapRect.width, gapRect.height],
       "scale": scale, "vertices": gapPolygon.count,
       "updates_before": statsBefore["updates"] ?? NSNull(), "updates_after": statsAfter["updates"] ?? NSNull(),
       "window_below": windowBelowCompanion(global),
     ])
+    // Info: the same click straight after the move (from the body).
+    record("passthrough.gap_click_right_after_move (info)", true, immediate)
+  } else if let gapPolygon = value("pet.polygon") as? [[Double]], gapPoint(gapPolygon)?.clearance ?? 0 >= 6 {
+    record("passthrough.gap_goes_below", false, ["not_sent": "the catcher is not under the gap point"])
   } else {
     record("passthrough.gap_goes_below", true, "untested: the outline has no gap 6 px wide")
   }
@@ -703,9 +758,10 @@ if !skip.contains("clicks"), let rect = petRect(), let polygon = value("pet.poly
     savedFront?.activate(options: []); pump(0.6)
     let frontBefore = frontPid()
     let hitsBeforeInside = view.hits
+    let bubbleBeforeInside = value("bubble") as? String ?? ""
     click(inside)
     // The status file is written every 200 ms: wait for the toggled bubble.
-    let toggled = waitFor(2) { (value("bubble") as? String ?? "") != bubbleBefore }
+    let toggled = waitFor(2) { (value("bubble") as? String ?? "") != bubbleBeforeInside }
     let bubbleAfter = value("bubble") as? String ?? ""
     record("passthrough.inside_goes_to_godot", view.hits == hitsBeforeInside && toggled, ["catcher_hits": view.hits - hitsBeforeInside, "bubble": bubbleAfter])
     record("focus.click_does_not_activate", frontPid() == frontBefore && value("pet.keyboardActive") as? Bool == false, ["front": frontName()])
@@ -737,7 +793,8 @@ if !skip.contains("clicks"), let rect = petRect(), let polygon = value("pet.poly
   } else {
     record("passthrough.inside_point", false, "no point inside the outline")
   }
-  window.orderOut(nil)
+  // The catcher stays until the typing ends: a click on the text field that
+  // passed through would land on it, not on the user's window.
 }
 
 // ---- Keyboard input with focus hand-back ----
@@ -761,7 +818,18 @@ func fieldPoint() -> CGPoint? {
   guard let rect = petRect() else { return nil }
   return CGPoint(x: rect.minX + 150, y: rect.minY + 389)
 }
-if !skip.contains("keyboard"), let field = fieldPoint() {
+func catcherUnderPoint(_ point: CGPoint) -> Bool {
+  guard let window = catcher, window.isVisible else { return skip.contains("clicks") }
+  let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+  let petNumber = petWindowInfo()?[kCGWindowNumber as String] as? Int
+  let hit = list.first { w in
+    (w[kCGWindowNumber as String] as? Int) != petNumber && bounds(w).contains(point) && (w[kCGWindowAlpha as String] as? Double ?? 1) > 0
+  }
+  return (hit?[kCGWindowNumber as String] as? Int) == window.windowNumber
+}
+if !skip.contains("keyboard"), let field = fieldPoint(), !catcherUnderPoint(field) {
+  record("keyboard.field_takes_focus", false, ["not_sent": "the catcher is not under the text field point"])
+} else if !skip.contains("keyboard"), let field = fieldPoint() {
   let previous = frontPid()
   let previousName = frontName()
   let fieldRect = petRect()
@@ -830,6 +898,8 @@ if !skip.contains("keyboard"), let field = fieldPoint() {
     record("keyboard.escape_dismisses", waitFor(3) { value("pet.keyboardActive") as? Bool == false && frontPid() == previous }, ["front": frontName()])
   }
 }
+
+catcher?.orderOut(nil)
 
 // ---- Tray menu through Accessibility ----
 let axApp = AXUIElementCreateApplication(pid)
@@ -1025,6 +1095,7 @@ record("quit.no_keychain_entry", keychainCheck.terminationStatus == 44, ["securi
 
 catcher?.orderOut(nil)
 restoreUser()
+if let back = spaceReturn { record("space.back_on_the_start_full_screen_space", back["needed"] as? Bool == false || back["returned"] as? Bool == true, back) }
 let data = try JSONSerialization.data(withJSONObject: ["results": results, "frontBefore": savedFront?.localizedName ?? "?"], options: [.prettyPrinted, .sortedKeys])
 FileManager.default.createFile(atPath: outDir + "/proof.json", contents: data)
 let failed = results.filter { ($0["ok"] as? Bool) != true }.count
