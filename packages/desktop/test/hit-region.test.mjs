@@ -129,6 +129,45 @@ test('hit regions use the batch packed-array conversions when the runtime has th
   assert.deepEqual(batch.applied, perPoint.applied)
 })
 
+test('power policy: a wake hold keeps it active; showing a window during the grace stays active', async () => {
+  resetAll()
+  const clock = installManualScheduler()
+  installNative()
+  const { isHeldAwake } = await import('../dist/utils/wake.js')
+  const win = desktop.openDesktopWindow({ size: { width: 100, height: 100 } })
+  const policy = desktop.createPowerPolicy({ activeFps: 30, idleFps: 2, windows: [win] })
+  const release = desktop.holdAwake()
+  assert.equal(isHeldAwake(), true)
+  win.hide()
+  clock.tick(5000)
+  assert.equal(policy.idle, false, 'held: no idle')
+  assert.equal(state().engine.max_fps, 30)
+  release()
+  release() // a second release changes nothing
+  assert.equal(isHeldAwake(), false)
+  assert.equal(policy.idle, false, 'the grace starts at the release')
+  clock.tick(999)
+  assert.equal(policy.idle, false)
+  clock.tick(1)
+  assert.equal(policy.idle, true)
+  assert.equal(state().engine.max_fps, 2)
+  // Leaving idle is immediate; hiding again and showing within the grace never idles.
+  win.show()
+  assert.equal(policy.idle, false)
+  win.hide()
+  clock.tick(500)
+  win.show()
+  clock.tick(2000)
+  assert.equal(policy.idle, false)
+  assert.equal(state().engine.max_fps, 30)
+  // idleDelayMs: 0 idles at once.
+  policy.dispose()
+  const immediate = desktop.createPowerPolicy({ activeFps: 30, idleFps: 2, idleDelayMs: 0, windows: [win] })
+  win.hide()
+  assert.equal(immediate.idle, true)
+  immediate.dispose()
+})
+
 test('hidden windows are not recomputed; showing forces an update', () => {
   resetAll()
   const clock = installManualScheduler()
@@ -148,7 +187,7 @@ test('hidden windows are not recomputed; showing forces an update', () => {
 
 test('power policy caps frames and idles while every window is hidden', () => {
   resetAll()
-  installManualScheduler()
+  const clock = installManualScheduler()
   const native = installNative()
   state().engine.max_fps = 0
   const win = desktop.openDesktopWindow({ size: { width: 100, height: 100 } })
@@ -159,6 +198,11 @@ test('power policy caps frames and idles while every window is hidden', () => {
   policy.onChange((idle) => changes.push(idle))
   assert.deepEqual(native.called('set_app_nap_suppressed').at(-1), ['set_app_nap_suppressed', true])
   win.hide()
+  // Active 1 s longer (pending UI updates apply at the active rate); nothing to render meanwhile.
+  assert.equal(state().engine.max_fps, 30)
+  assert.equal(state().rendering.render_loop_enabled, false)
+  assert.equal(policy.idle, false)
+  clock.tick(1000)
   assert.equal(state().engine.max_fps, 2)
   assert.deepEqual(native.called('set_app_nap_suppressed').at(-1), ['set_app_nap_suppressed', false])
   assert.equal(state().os.low_processor_usage_mode, true)
@@ -171,6 +215,7 @@ test('power policy caps frames and idles while every window is hidden', () => {
   assert.deepEqual(changes, [true, false])
   const unfocused = desktop.createPowerPolicy({ activeFps: 30, idleFps: 5, idleWhen: 'all-hidden-or-unfocused', windows: [win] })
   native.emit('app_activation_changed', false)
+  clock.tick(1000)
   assert.equal(unfocused.idle, true)
   assert.equal(state().engine.max_fps, 5)
   assert.equal(state().rendering.render_loop_enabled, true, 'visible windows keep rendering')
