@@ -737,7 +737,15 @@ npm run proof:macos --workspace=desktop-companion-demo   # real windows (moves t
 npm run proof:macos --workspace=desktop-companion-demo -- --fullscreen-space   # read-only, another app in full screen
 npm run proof:macos --workspace=desktop-companion-demo -- --fullscreen-space --app <Exported.app> --launch-services
 npm run export:macos --workspace=desktop-companion-demo  # exported, thinned, signed app
+VGD_CAPTURE_MEASURE=1 node packages/desktop/scripts/measure-screen-capture.mjs  # reads the real screen: time, CPU, memory per picture
 ```
+
+`measure-screen-capture.mjs` takes pictures of the real screen through the
+add-on (5 s and 15 s periods, then the unchanged path with format `none`) in
+a headless Godot, keeps them in memory only and prints numbers: capture and
+processing time, JPEG size, Godot's CPU and memory and WindowServer's CPU
+against an idle baseline. It never asks for the permission and runs only with
+`VGD_CAPTURE_MEASURE=1`.
 
 CI: `desktop-native.yml` builds the add-on and runs `smoke:native` (stock
 Godot, no JavaScript runtime); `desktop-demo-smoke.yml` builds the JavaScript
