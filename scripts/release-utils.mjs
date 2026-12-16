@@ -215,18 +215,47 @@ export function formatCommandFailure(command, commandArgs, result) {
     .join('\n')
 }
 
+function parseVersion(version) {
+  // major.minor.patch[-prerelease][+build]; build metadata has no precedence.
+  const [core, ...prerelease] = String(version).split('+')[0].split('-')
+  return {
+    core: core.split('.').map((part) => Number(part)),
+    prerelease: prerelease.length ? prerelease.join('-').split('.') : [],
+  }
+}
+
+/**
+ * Semver precedence: -1, 0 or 1. A release ranks above its prereleases
+ * (0.0.1 > 0.0.1-placeholder.0), as the npm registry's `latest` can be a
+ * prerelease.
+ */
 export function compareVersions(left, right) {
-  const leftParts = left.split('.').map((part) => Number(part))
-  const rightParts = right.split('.').map((part) => Number(part))
-  for (
-    let index = 0;
-    index < Math.max(leftParts.length, rightParts.length);
-    index++
-  ) {
-    const leftValue = leftParts[index] ?? 0
-    const rightValue = rightParts[index] ?? 0
+  const a = parseVersion(left)
+  const b = parseVersion(right)
+  for (let index = 0; index < Math.max(a.core.length, b.core.length); index++) {
+    const leftValue = a.core[index] ?? 0
+    const rightValue = b.core[index] ?? 0
     if (leftValue > rightValue) return 1
     if (leftValue < rightValue) return -1
+  }
+  if (!a.prerelease.length || !b.prerelease.length) {
+    return Math.sign(b.prerelease.length - a.prerelease.length)
+  }
+  for (let index = 0; index < Math.max(a.prerelease.length, b.prerelease.length); index++) {
+    const leftPart = a.prerelease[index]
+    const rightPart = b.prerelease[index]
+    if (leftPart === undefined) return -1
+    if (rightPart === undefined) return 1
+    const leftNumeric = /^\d+$/.test(leftPart)
+    const rightNumeric = /^\d+$/.test(rightPart)
+    if (leftNumeric && rightNumeric) {
+      const difference = Number(leftPart) - Number(rightPart)
+      if (difference !== 0) return Math.sign(difference)
+    } else if (leftNumeric !== rightNumeric) {
+      return leftNumeric ? -1 : 1 // numeric identifiers rank lower
+    } else if (leftPart !== rightPart) {
+      return leftPart > rightPart ? 1 : -1
+    }
   }
   return 0
 }
