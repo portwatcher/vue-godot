@@ -95,6 +95,40 @@ test('a shape whose node left the scene tree or was freed is empty for that upda
   win.dispose()
 })
 
+test('hit regions use the batch packed-array conversions when the runtime has them; without them the region is the same', () => {
+  const regionWith = (batch) => {
+    resetAll()
+    installManualScheduler()
+    installNative()
+    state().project['display/window/subwindows/embed_subwindows'] = false
+    state().noBatchPacking = !batch
+    const win = desktop.openDesktopWindow({ size: { width: 300, height: 200 }, contentScale: 'pixels' })
+    const region = desktop.createHitRegion(win, { hz: 10 })
+    // Apart (the fake union passes them through) and at fractions a float32 holds exactly.
+    region.setShapes([
+      { kind: 'control', control: control(win, 10.25, 20.5, 30.75, 40.125) },
+      { kind: 'control', control: control(win, 150.5, 60.25, 20.5, 10.75), paddingPt: 2 },
+    ])
+    region.update()
+    const result = {
+      polygon: region.polygon.map((point) => [point.x, point.y]),
+      applied: [...win.node.mouse_passthrough_polygon].map((point) => [point.x, point.y]),
+      packs: state().batchPacks ?? 0,
+      reads: state().batchReads ?? 0,
+    }
+    region.dispose()
+    win.dispose()
+    return result
+  }
+  const batch = regionWith(true)
+  const perPoint = regionWith(false)
+  assert.ok(batch.packs > 0 && batch.reads > 0, 'runtime 0.2.0: fromTypedArray and toFloat32Array')
+  assert.equal(perPoint.packs + perPoint.reads, 0, 'runtime 0.1.0: per-point path')
+  assert.ok(batch.polygon.length >= 8)
+  assert.deepEqual(batch.polygon, perPoint.polygon)
+  assert.deepEqual(batch.applied, perPoint.applied)
+})
+
 test('hidden windows are not recomputed; showing forces an update', () => {
   resetAll()
   const clock = installManualScheduler()

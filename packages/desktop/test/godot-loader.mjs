@@ -94,6 +94,25 @@ export class Transform3D {
 export class AABB { constructor(position = new Vector3(), size = new Vector3()) { this.position = position; this.size = size } }
 export class PackedVector2Array {
   constructor(items = []) { this.items = [...items] }
+  // godot-js-runtime 0.2.0 batch conversions; state.noBatchPacking stands in for 0.1.0.
+  static get fromTypedArray() {
+    if (state.noBatchPacking) return undefined
+    return (values) => {
+      state.batchPacks = (state.batchPacks ?? 0) + 1
+      const items = []
+      for (let i = 0; i + 1 < values.length; i += 2) items.push(new Vector2(values[i], values[i + 1]))
+      return new PackedVector2Array(items)
+    }
+  }
+  get toFloat32Array() {
+    if (state.noBatchPacking) return undefined
+    return () => {
+      state.batchReads = (state.batchReads ?? 0) + 1
+      const flat = new Float32Array(this.items.length * 2)
+      this.items.forEach((point, index) => { flat[index * 2] = point.x; flat[index * 2 + 1] = point.y })
+      return flat
+    }
+  }
   size() { return this.items.length }
   get(index) { return this.items[index] }
   [Symbol.iterator]() { return this.items[Symbol.iterator]() }

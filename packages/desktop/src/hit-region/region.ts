@@ -62,12 +62,25 @@ export interface HitRegion {
   dispose(): void
 }
 
-function readPacked(value: unknown): Polygon {
+// godot-js-runtime 0.2.0+ converts packed arrays from and to typed arrays in
+// one copy (fromTypedArray / toFloat32Array). Older runtimes lack them: the
+// region then takes the paths below them, with the same result.
+type PackedReadBack = {
+  toFloat32Array?: () => Float32Array
+  to_byte_array?: () => { to_array_buffer?: () => ArrayBuffer }
+}
+
+function flatComponents(value: unknown): Float32Array | null {
+  const packed = value as PackedReadBack | null
+  if (typeof packed?.toFloat32Array === 'function') return packed.toFloat32Array()
   // One copy through a byte buffer instead of one engine call per point.
-  const packed = value as { to_byte_array?: () => { to_array_buffer?: () => ArrayBuffer } }
   const buffer = typeof packed?.to_byte_array === 'function' ? packed.to_byte_array().to_array_buffer?.() : undefined
-  if (buffer && buffer.byteLength % 8 === 0) {
-    const floats = new Float32Array(buffer)
+  return buffer && buffer.byteLength % 8 === 0 ? new Float32Array(buffer) : null
+}
+
+function readPacked(value: unknown): Polygon {
+  const floats = flatComponents(value)
+  if (floats) {
     const points: Polygon = []
     for (let i = 0; i + 1 < floats.length; i += 2) points.push({ x: floats[i], y: floats[i + 1] })
     return points
@@ -76,6 +89,14 @@ function readPacked(value: unknown): Polygon {
 }
 
 function toPacked(polygon: readonly Vec2[]): PackedVector2Array {
+  if (typeof PackedVector2Array.fromTypedArray === 'function') {
+    const flat = new Float32Array(polygon.length * 2)
+    for (let i = 0; i < polygon.length; i++) {
+      flat[i * 2] = polygon[i].x
+      flat[i * 2 + 1] = polygon[i].y
+    }
+    return PackedVector2Array.fromTypedArray(flat)
+  }
   return new PackedVector2Array(polygon.map((point) => new Vector2(point.x, point.y)))
 }
 

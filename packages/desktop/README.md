@@ -276,7 +276,10 @@ arrays); separate pieces are joined by zero-width bridges, which keeps the
 even-odd test of macOS, Windows (`CreatePolygonRgn`, `ALTERNATE`) and X11
 correct. The region recomputes at `hz` (default 15), skips the union when no
 shape moved more than `tolerancePx`, and pushes the polygon only when it
-changed. With no shape on screen `whenEmpty: 'pass-all'` sets
+changed. With godot-js-runtime 0.2.0 or newer it converts polygons to and from
+packed arrays in one copy each (`PackedVector2Array.fromTypedArray`,
+`toFloat32Array`); with 0.1.0 it takes the per-point path, with the same
+region. With no shape on screen `whenEmpty: 'pass-all'` sets
 `WINDOW_FLAG_MOUSE_PASSTHROUGH`. On macOS Godot applies passthrough once per
 frame, so the frame cap decides how fast the edge follows the cursor: a click
 less than a frame after the pointer moved lands as the previous frame decided
