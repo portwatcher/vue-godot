@@ -18,11 +18,13 @@ npm install @vue-godot/desktop @vue-godot/browser @vue-godot/device
 npx vue-godot integrate --desktop   # Vite tags, main.ts, project settings
 ```
 
-The macOS features need the native add-on in `addons/vuegodot_desktop/`
-(build it with `npm run build:native --workspace=packages/desktop` in this
-repository, or take it from a `desktop-native-v*` release once one is
-published). Without it these features report `missing-plugin`; everything
-else works.
+The macOS features need the native add-on in `addons/vuegodot_desktop/`.
+Download `vuegodot-desktop-v0.0.1.zip` from the
+[`desktop-native-v0.0.1`](https://github.com/portwatcher/vue-godot/releases/tag/desktop-native-v0.0.1)
+GitHub release (check it against the release's `SHA256SUMS`) and unpack it
+into `addons/`, or build it with `npm run build:native --workspace=packages/desktop`
+in this repository. Without it these features report `missing-plugin`;
+everything else works.
 
 The npm package carries **no** `.gdextension` file: in a stand-alone app
 `node_modules/` sits inside the Godot project, and a second descriptor there
