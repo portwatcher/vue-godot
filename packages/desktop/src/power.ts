@@ -3,6 +3,8 @@
 // hidden; a desktop companion has to do both itself.
 import { DisplayServer, Engine, OS, RenderingServer } from 'godot'
 import { nativeDesktop } from './native/bridge.js'
+import { scheduler } from './utils/scheduler.js'
+import { isHeldAwake, onWakeHoldChange } from './utils/wake.js'
 import type { DesktopWindow } from './window/controller.js'
 
 export interface PowerPolicyOptions {
@@ -14,6 +16,12 @@ export interface PowerPolicyOptions {
   idleWhen?: 'all-hidden' | 'all-hidden-or-unfocused'
   /** Windows to watch. Default: none (only `setIdle` decides). */
   windows?: readonly DesktopWindow[]
+  /**
+   * Stay active this long after the app would become idle, so updates that
+   * wait for the next frame (a tray menu label after "Hide", a Vue update)
+   * apply at the active frame rate. Leaving idle is immediate. Default 1000.
+   */
+  idleDelayMs?: number
   /** OS.low_processor_usage_mode while idle. Default true. */
   lowProcessorModeWhenIdle?: boolean
   /** Stop the render loop while every window is hidden. Default true. */
@@ -47,6 +55,7 @@ export function createPowerPolicy(options: PowerPolicyOptions): PowerPolicy {
   let idle = false
   let appActive = true
   let disposed = false
+  let cancelIdleTimer: (() => void) | null = null
 
   const appFocused = () => {
     if (nativeDesktop.hasFeature('activate-app')) return appActive
@@ -66,17 +75,43 @@ export function createPowerPolicy(options: PowerPolicyOptions): PowerPolicy {
     RenderingServer.render_loop_enabled = !(allHidden && options.stopRenderingWhenHidden !== false)
   }
 
-  const evaluate = () => {
-    if (disposed) return
-    const allHidden = windows.size > 0 && [...windows].every((window) => !window.visible)
-    const unfocused = options.idleWhen === 'all-hidden-or-unfocused' && !appFocused()
-    const nextIdle = allHidden || unfocused
+  const setIdle = (nextIdle: boolean, allHidden: boolean) => {
     apply(nextIdle, allHidden)
     if (nextIdle !== idle) {
       idle = nextIdle
       for (const listener of [...listeners]) listener(idle)
     }
   }
+
+  const evaluate = () => {
+    if (disposed) return
+    const allHidden = windows.size > 0 && [...windows].every((window) => !window.visible)
+    const unfocused = options.idleWhen === 'all-hidden-or-unfocused' && !appFocused()
+    // A hold (tray menu about to change, say) keeps the app active.
+    const wantIdle = (allHidden || unfocused) && !isHeldAwake()
+    if (!wantIdle) {
+      cancelIdleTimer?.()
+      cancelIdleTimer = null
+      setIdle(false, allHidden)
+      return
+    }
+    const delay = options.idleDelayMs ?? 1000
+    if (idle || delay <= 0) {
+      setIdle(true, allHidden)
+      return
+    }
+    // Active a little longer; the render loop follows the windows at once.
+    apply(false, allHidden)
+    cancelIdleTimer ??= scheduler().after(delay, () => {
+      cancelIdleTimer = null
+      if (disposed) return
+      const hidden = windows.size > 0 && [...windows].every((window) => !window.visible)
+      const unfocusedNow = options.idleWhen === 'all-hidden-or-unfocused' && !appFocused()
+      if ((hidden || unfocusedNow) && !isHeldAwake()) setIdle(true, hidden)
+    })
+  }
+
+  const stopWakeHolds = onWakeHoldChange(() => evaluate())
 
   const stopActivation = nativeDesktop.connect('app_activation_changed', (active) => {
     appActive = active === true
@@ -107,6 +142,9 @@ export function createPowerPolicy(options: PowerPolicyOptions): PowerPolicy {
       if (disposed) return
       disposed = true
       stopActivation()
+      stopWakeHolds()
+      cancelIdleTimer?.()
+      cancelIdleTimer = null
       for (const unsubscribe of unsubscribers.values()) unsubscribe()
       unsubscribers.clear()
       windows.clear()

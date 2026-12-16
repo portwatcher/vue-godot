@@ -86,6 +86,40 @@ test('an unchanged menu is not rebuilt, an open menu is rebuilt after it closes'
   assert.equal(menu.items[0].label, 'B')
 })
 
+test('a tray menu change or action keeps the app out of idle until the menu is current', async () => {
+  resetAll()
+  const frames = installManualScheduler()
+  const { isHeldAwake } = await import('../dist/utils/wake.js')
+  const events = []
+  const tray = createTrayIcon({ icon: 'res://icon.svg', menu: [{ label: 'Hide', onSelect: () => events.push('hide') }] })
+  const menu = menuOf(tray)
+  assert.equal(isHeldAwake(), false)
+  // The menu is open when the app changes it (after "Hide"): held until the rebuild.
+  menu.opened = true
+  tray.setMenu([{ label: 'Show', onSelect: () => events.push('show') }])
+  assert.equal(isHeldAwake(), true)
+  menu.opened = false
+  menu.onClose.call()
+  assert.equal(isHeldAwake(), true, 'the rebuild waits for the next frame')
+  frames.flushFrames()
+  assert.equal(menu.items[0].label, 'Show')
+  assert.equal(isHeldAwake(), false)
+  // A menu action holds for a second, so the app's reaction applies at the active rate.
+  menu.items[0].callback.call(menu.items[0].tag)
+  assert.deepEqual(events, ['show'])
+  assert.equal(isHeldAwake(), true)
+  frames.tick(999)
+  assert.equal(isHeldAwake(), true)
+  frames.tick(1)
+  assert.equal(isHeldAwake(), false)
+  // Disposing releases a pending hold.
+  menu.opened = true
+  tray.setMenu([{ label: 'Hide again' }])
+  assert.equal(isHeldAwake(), true)
+  tray.dispose()
+  assert.equal(isHeldAwake(), false)
+})
+
 test('dispose removes the indicator and frees the menus; no indicator support is a typed error', () => {
   resetAll()
   installManualScheduler()

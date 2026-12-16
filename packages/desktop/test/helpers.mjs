@@ -7,6 +7,7 @@ register(new URL('./godot-loader.mjs', import.meta.url).href)
 const godot = await import('godot')
 const scheduler = await import('../dist/utils/scheduler.js')
 const bridge = await import('../dist/native/bridge.js')
+const wake = await import('../dist/utils/wake.js')
 
 export { godot }
 
@@ -17,6 +18,7 @@ export function state() {
 export function resetAll() {
   godot.resetGodot()
   bridge.resetNativeDesktopCache()
+  wake.resetWakeHolds()
   const tree = new godot.SceneTree()
   state().tree = tree
   return tree

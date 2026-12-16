@@ -5,6 +5,7 @@ import { createDeviceCapabilityError } from '@vue-godot/device'
 import { godotKeyForAccelerator, parseAccelerator } from '../platform/accelerator.js'
 import { currentDesktopPlatform } from '../platform/os.js'
 import { scheduler } from '../utils/scheduler.js'
+import { holdAwake } from '../utils/wake.js'
 import { findItem, itemPath, itemType, menuSignature } from './model.js'
 import type { TrayMenuCheckboxItem, TrayMenuItem, TrayMenuSubmenuItem, TrayMenuActionItem } from './model.js'
 
@@ -58,6 +59,9 @@ function loadIcon(icon: Texture2D | string): Texture2D {
   return ImageTexture.create_from_image(image)
 }
 
+/** How long a tray click or menu action keeps the app out of idle (ms). */
+const INTERACTION_HOLD_MS = 1000
+
 export function createTrayIcon(options: TrayIconOptions): TrayIcon {
   if (!isTraySupported()) {
     throw createDeviceCapabilityError('unsupported-platform', 'tray', {
@@ -71,10 +75,18 @@ export function createTrayIcon(options: TrayIconOptions): TrayIcon {
   let submenus: RID[] = []
   let pendingRebuild = false
   let disposed = false
+  // Keeps the power policy active while a menu change waits for the menu to close.
+  let rebuildHold: (() => void) | null = null
+  // A tray action usually changes app state (and so the menu): stay active meanwhile.
+  const holdAfterInteraction = () => {
+    const release = holdAwake()
+    scheduler().after(INTERACTION_HOLD_MS, release)
+  }
   let onClick = options.onClick
 
   const id = Number(
     DisplayServer.create_status_indicator(loadIcon(options.icon), options.tooltip ?? '', (...args: unknown[]) => {
+      holdAfterInteraction()
       const position = (args[1] ?? {}) as { x?: unknown; y?: unknown }
       onClick?.({ button: Number(args[0]), position: { x: Number(position.x ?? 0), y: Number(position.y ?? 0) } })
     }),
@@ -83,6 +95,7 @@ export function createTrayIcon(options: TrayIconOptions): TrayIcon {
   const run = (path: string) => {
     const item = findItem(items, path)
     if (!item) return
+    holdAfterInteraction()
     switch (itemType(item)) {
       case 'checkbox': {
         const checkbox = item as TrayMenuCheckboxItem
@@ -146,6 +159,8 @@ export function createTrayIcon(options: TrayIconOptions): TrayIcon {
 
   const rebuild = () => {
     pendingRebuild = false
+    rebuildHold?.()
+    rebuildHold = null
     if (disposed) return
     if (items.length === 0) {
       if (rootMenu) {
@@ -182,6 +197,7 @@ export function createTrayIcon(options: TrayIconOptions): TrayIcon {
       // Rebuilding an open menu disturbs it: wait until it closes.
       if (rootMenu && NativeMenu.is_opened(rootMenu)) {
         pendingRebuild = true
+        rebuildHold ??= holdAwake()
         return
       }
       rebuild()
@@ -199,6 +215,8 @@ export function createTrayIcon(options: TrayIconOptions): TrayIcon {
       if (disposed) return
       disposed = true
       onClick = undefined
+      rebuildHold?.()
+      rebuildHold = null
       DisplayServer.delete_status_indicator(id)
       if (rootMenu) NativeMenu.free_menu(rootMenu)
       rootMenu = null
