@@ -5,7 +5,7 @@ namespace godot_js_runtime {
 
 inline constexpr char PRODUCT_NAME[] = "godot-js-runtime";
 inline constexpr char PACKAGE_NAME[] = "godot-js-runtime";
-inline constexpr char VERSION[] = "0.1.0";
+inline constexpr char VERSION[] = "0.2.0";
 inline constexpr char MINIMUM_GODOT_VERSION[] = "4.4";
 
 } // namespace godot_js_runtime
