@@ -29,6 +29,7 @@ export const DESKTOP_FEATURES = [
   'secure-storage',
   'microphone-permission',
   'device-name',
+  'prompt-foreground-return',
 ] as const
 
 export type DesktopFeature = (typeof DESKTOP_FEATURES)[number]

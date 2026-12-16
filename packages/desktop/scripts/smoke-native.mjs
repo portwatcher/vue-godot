@@ -9,6 +9,7 @@ import { godotCommandArguments } from '../../godot-js-runtime/scripts/godot-comm
 import { staleFrameworks } from './lib/frameworks.mjs'
 import { installAddon, packageRoot, requireGodotExecutable } from './lib/godot.mjs'
 import { runGodotAppKitCheck } from './check-godot-appkit.mjs'
+import { runPromptReturnCheck } from './check-prompt-return.mjs'
 import { runSpacePlacementCheck } from './check-space-placement.mjs'
 
 // The Keychain round trip runs through the asynchronous API: each call must
@@ -221,8 +222,15 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     // Placement of all-Spaces windows on the active Space (fake windows, virtual clock).
     const spacePlacement = process.platform === 'darwin' ? runSpacePlacementCheck() : { ok: true, skipped: true }
     if (!spacePlacement.ok) failures.push(`space placement: ${spacePlacement.failures.join('; ')}`)
+    // An accessory app gets the front back after a system prompt (fake app and window server).
+    const promptReturn = process.platform === 'darwin' ? runPromptReturnCheck() : { ok: true, skipped: true }
+    if (!promptReturn.ok) failures.push(`prompt return: ${promptReturn.failures.join('; ')}`)
     console.log(
-      JSON.stringify({ godot: version, ...report, packedPackageInsideProject: packed, godotAppKit, spacePlacement }, null, 2),
+      JSON.stringify(
+        { godot: version, ...report, packedPackageInsideProject: packed, godotAppKit, spacePlacement, promptReturn },
+        null,
+        2,
+      ),
     )
     if (failures.length) {
       console.error(`[smoke-native] failed: ${failures.join('; ')}`)

@@ -48,6 +48,7 @@ Project settings (`integrate --desktop` writes the first two):
 | `vue_godot_desktop/macos/activation_policy` | `"regular"` | `"accessory"`: no Dock icon from the start |
 | `vue_godot_desktop/macos/nonactivating_windows` | `true` | `false`: no non-public AppKit call; required for Mac App Store builds (see below) |
 | `vue_godot_desktop/macos/full_screen_accessory_switch` | `true` | `false`: a regular app does not switch to the accessory policy for a moment to place an all-Spaces window on another app's full-screen Space (see below) |
+| `vue_godot_desktop/macos/prompt_foreground_return` | `true` | `false`: an accessory app does not take the regular policy while a system prompt of the add-on is open (see "System prompts and accessory apps") |
 
 `vue-godot doctor` checks these, the Vite tags, the add-on, the Windows
 renderer for transparency and the macOS export keys.
@@ -501,10 +502,52 @@ What stays with the app (the add-on cannot set it):
   to the accessory policy (the Dock icon is gone for that moment). An app
   that shows the Window node itself, or turns the switch off, gets the
   placement steps above (up to about 4 s).
+- System prompts and accessory apps: see the next section.
 - The first start of a newly exported or newly installed app can take several
   seconds longer than later starts: macOS checks the new bundle and compiles
   Godot's Metal shaders (in the proof, 7.3 s for a fresh copy of the demo,
   then 1–2 s).
+
+### System prompts and accessory apps (macOS)
+
+When a system prompt closes (the Keychain "allow access" prompt, the
+microphone or Screen Recording permission prompt), macOS makes the most recent
+**regular** app the front app. An accessory app (no Dock icon) is skipped, even
+when it was the front app before the prompt. If that regular app is in full
+screen on its own Space, macOS switches to that Space: the user who added a pet
+from the app's window lands in the browser's full-screen Space.
+
+The unified log of such a run (macOS 26) showed it in launchservicesd's
+`SETFRONT` lines: the accessory app is `foreground=0`, SecurityAgent took the
+front, and when it closed WindowServer's `BringNextToFront` chose the browser
+(`foreground=1`). Every agent window in that log (SecurityAgent,
+UserNotificationCenter, a menu bar app) handed the front to the most recent
+regular app.
+
+The add-on handles the prompts it causes itself (feature
+`prompt-foreground-return`): while a Keychain request or a microphone or
+screen-capture permission request runs and an accessory app loses the front to
+a process that is not a regular app, the app takes the regular policy (a Dock
+icon appears) so that macOS hands the front back to it when the prompt closes.
+The accessory policy comes back when the app is active again, or 1.5 s after
+the last such request ended if the user went to another app meanwhile.
+`isAccessoryMode()` keeps reporting the accessory policy;
+`setAccessoryMode(false)` meanwhile keeps the regular policy for good. Off with
+`vue_godot_desktop/macos/prompt_foreground_return=false`.
+
+What stays with the app:
+
+- A prompt the app causes outside the add-on (Godot opening the microphone
+  when `audio/driver/enable_input` is on, another library's Keychain call) is
+  not covered. Request the microphone with `requestMicrophonePermission()` at
+  the moment it is needed, before audio input starts.
+- An app whose ordinary window is open should use the regular policy
+  (`setAccessoryMode(false)`): macOS then hands it the front after any prompt,
+  and the window is in the Dock and in Command-Tab like any app's.
+- A Keychain item written by one ad hoc signed build makes macOS ask once per
+  item in every newer ad hoc build (`securityd`: "code requirement check
+  failed"). A Developer ID signed app with a stable designated requirement is
+  not asked again after an update.
 
 ## Requirements
 
@@ -552,6 +595,13 @@ app setting its own policy or activating meanwhile (also an activation that
 macOS refuses: no second switch), the main window (no switch, failed at once,
 the 10 s limit left for the others), the status of a window hidden during a
 placement or placed after a "recreate", and a timer from before an uninstall.
+It also compiles `native/src/macos/prompt_return.mm` with a check program
+(`scripts/check-prompt-return.mjs`) on a fake app and a fake window server
+that hands the front to the most recent regular app when a prompt closes: the
+front comes back after a prompt, the setting off reproduces the defect, no
+switch when a regular app took the front or the app was not front, the switch
+back after the grace period, two prompts in one request, a regular app left
+alone, the app's own policy kept, and an uninstall.
 
 The read-only full-screen proof records the front app and whether the Dock's
 window is on screen (it is not on a full-screen Space) before and after the

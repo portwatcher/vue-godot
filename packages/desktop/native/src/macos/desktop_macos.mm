@@ -23,6 +23,7 @@
 
 #include "desktop_platform.h"
 #include "godot_appkit.h"
+#include "prompt_return.h"
 #include "space_placement.h"
 
 using namespace godot;
@@ -283,6 +284,9 @@ void install_app_observers() {
 											   // Active with the accessory policy of a placement (the user
 											   // clicked a window, keyboard input): back to regular now.
 											   vgd_macos::space_placement_app_activated();
+											   // Front again after a system prompt: the configured
+											   // accessory policy again (prompt_return.h).
+											   vgd_macos::prompt_return_app_activated();
 											   emit_deferred("app_activation_changed", true);
 											   // The user may have changed it in System Settings meanwhile.
 											   login_status_refresh_async();
@@ -291,6 +295,8 @@ void install_app_observers() {
 											   object:nil
 												queue:[NSOperationQueue mainQueue]
 										   usingBlock:^(NSNotification *note) {
+											   // A system prompt of the add-on may have taken the front.
+											   vgd_macos::prompt_return_app_resigned();
 											   emit_deferred("app_activation_changed", false);
 										   }]];
 }
@@ -385,6 +391,51 @@ void install_space_placement() {
 	vgd_macos::space_placement_install(hooks);
 }
 
+// An accessory app takes the regular policy while a system prompt of the
+// add-on (Keychain, microphone, screen capture) has the front, so that macOS
+// hands the front back to it (prompt_return.h). Main thread.
+void install_prompt_return() {
+	vgd_macos::PromptReturnHooks hooks;
+	hooks.app_active = ^BOOL {
+		return NSApp.isActive;
+	};
+	hooks.front_is_other_regular_app = ^BOOL {
+		NSRunningApplication *front = [[NSWorkspace sharedWorkspace] frontmostApplication];
+		return front != nil && !is_self(front) && front.activationPolicy == NSApplicationActivationPolicyRegular;
+	};
+	hooks.may_switch = ^BOOL {
+		return g_settings.prompt_foreground_return && g_settings.accessory_policy &&
+				!(g_launch_phase && !g_launch_finished) &&
+				NSApp.activationPolicy == NSApplicationActivationPolicyAccessory;
+	};
+	hooks.set_regular = ^(BOOL regular) {
+		if (regular) {
+			[NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+		} else if (g_settings.accessory_policy && NSApp.activationPolicy == NSApplicationActivationPolicyRegular) {
+			[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+		}
+	};
+	hooks.after = ^(double seconds, void (^block)(void)) {
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), block);
+	};
+	vgd_macos::prompt_return_install(hooks);
+}
+
+// Main thread: an add-on operation that can show a system prompt starts. The
+// returned block ends it; call it once, from any thread.
+void (^begin_prompt_operation(void))(void) {
+	if (NSApp == nil) {
+		return ^{
+		};
+	}
+	vgd_macos::prompt_return_begin();
+	return ^{
+		dispatch_async(dispatch_get_main_queue(), ^{
+			vgd_macos::prompt_return_end();
+		});
+	};
+}
+
 void reapply_all_spaces(NSWindow *window) {
 	if (window != nil && [g_all_spaces_original objectForKey:window] != nil &&
 			window.collectionBehavior != kAllSpacesBehavior) {
@@ -456,6 +507,7 @@ void core_init(const LaunchSettings &settings) {
 		return; // headless: Keychain, microphone and login-item calls still work
 	}
 	install_space_placement();
+	install_prompt_return();
 	NSRunningApplication *front = [[NSWorkspace sharedWorkspace] frontmostApplication];
 	if (front != nil && !is_self(front)) {
 		g_launch_previous_app = front;
@@ -512,6 +564,7 @@ void shutdown() {
 	}
 	g_observers = nil;
 	vgd_macos::space_placement_uninstall();
+	vgd_macos::prompt_return_uninstall();
 	std::lock_guard<std::mutex> lock(g_singleton_mutex);
 	g_singleton = nullptr; // Keychain requests still running emit nothing
 }
@@ -547,6 +600,9 @@ PackedStringArray supported_features() {
 		features.push_back("nonactivating-window");
 	}
 	features.push_back("microphone-permission");
+	if (NSApp != nil && g_settings.prompt_foreground_return) {
+		features.push_back("prompt-foreground-return");
+	}
 	if (@available(macOS 13.0, *)) {
 		features.push_back("launch-at-login");
 	}
@@ -737,6 +793,12 @@ bool set_activation_policy(const String &policy) {
 		}
 		vgd_macos::space_placement_drop_switch(); // the app's own policy from now on
 	}
+	if (vgd_macos::prompt_return_switch_active()) {
+		if (value == NSApplicationActivationPolicyAccessory) {
+			return true; // the prompt return switches back to accessory
+		}
+		vgd_macos::prompt_return_drop_switch(); // the app's own policy from now on
+	}
 	if (NSApp.activationPolicy == value) {
 		return true; // macOS answers NO for a switch to the current policy
 	}
@@ -758,6 +820,9 @@ String get_activation_policy() {
 	}
 	if (vgd_macos::space_placement_switch_active()) {
 		return "regular"; // accessory only for the time of a window placement
+	}
+	if (vgd_macos::prompt_return_switch_active()) {
+		return "accessory"; // regular only while a system prompt has the front
 	}
 	switch (NSApp.activationPolicy) {
 		case NSApplicationActivationPolicyRegular:
@@ -1127,6 +1192,8 @@ int64_t keychain_submit(const char *operation, Dictionary (^work)(void)) {
 		return 0;
 	}
 	const int64_t request = g_keychain_next_request.fetch_add(1);
+	// A SecItem call may show securityd's "allow access" prompt.
+	void (^end_prompt)(void) = begin_prompt_operation();
 	dispatch_async(keychain_queue(), ^{
 		@autoreleasepool {
 			const int64_t delay = keychain_test_delay_ms();
@@ -1134,6 +1201,7 @@ int64_t keychain_submit(const char *operation, Dictionary (^work)(void)) {
 				usleep((useconds_t)(delay * 1000));
 			}
 			Dictionary result = work();
+			end_prompt();
 			result["operation"] = String(operation);
 			emit_deferred2_from_any_thread("keychain_result", request, result);
 		}
@@ -1204,8 +1272,10 @@ Dictionary microphone_request() {
 		emit_deferred("microphone_permission_result", current);
 		return result;
 	}
+	void (^end_prompt)(void) = begin_prompt_operation();
 	[AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio
 							 completionHandler:^(BOOL granted) {
+								 end_prompt();
 								 // The handler runs on an arbitrary queue: emit from the main thread.
 								 dispatch_async(dispatch_get_main_queue(), ^{
 									 emit_deferred("microphone_permission_result", granted ? String("granted") : String("denied"));

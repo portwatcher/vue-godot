@@ -18,6 +18,7 @@ struct LaunchSettings {
 	bool accessory_policy = false; // vue_godot_desktop/macos/activation_policy == "accessory"
 	bool nonactivating_windows = true; // vue_godot_desktop/macos/nonactivating_windows
 	bool full_screen_accessory_switch = true; // vue_godot_desktop/macos/full_screen_accessory_switch
+	bool prompt_foreground_return = true; // vue_godot_desktop/macos/prompt_foreground_return
 };
 
 // Called at MODULE_INITIALIZATION_LEVEL_CORE, before the main window exists.

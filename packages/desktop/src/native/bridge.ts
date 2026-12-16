@@ -26,6 +26,7 @@ export type NativeDesktopFeature =
   | 'secure-storage'
   | 'microphone-permission'
   | 'launch-at-login'
+  | 'prompt-foreground-return'
 
 export type NativeActivationPolicy = 'regular' | 'accessory' | 'prohibited'
 
