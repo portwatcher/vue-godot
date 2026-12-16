@@ -8,6 +8,7 @@ import path from 'node:path'
 import { godotCommandArguments } from '../../godot-js-runtime/scripts/godot-command.mjs'
 import { installAddon, packageRoot, requireGodotExecutable } from './lib/godot.mjs'
 import { runGodotAppKitCheck } from './check-godot-appkit.mjs'
+import { runSpacePlacementCheck } from './check-space-placement.mjs'
 
 // The Keychain round trip runs through the asynchronous API: each call must
 // return its request id at once, and the main loop must keep iterating while
@@ -39,6 +40,7 @@ func _init() -> void:
 	report["invalid_window_number"] = d.get_window_number(12345)
 	report["invalid_window_nonactivating"] = d.is_window_nonactivating(12345)
 	report["invalid_window_appearance"] = d.get_window_appearance(12345)
+	report["invalid_window_placement"] = d.get_window_space_placement(12345)
 	d.keychain_result.connect(func(id: int, result: Dictionary) -> void: results[id] = result)
 	keychain_round_trip.call_deferred()
 
@@ -174,6 +176,7 @@ export function runNativeSmoke() {
     if (report.invalid_window_number !== 0) failures.push(`window number of an invalid handle: ${report.invalid_window_number}`)
     if (report.invalid_window_nonactivating !== false) failures.push('invalid handle reported non-activating')
     if (report.invalid_window_appearance?.found !== false) failures.push('appearance of an invalid handle')
+    if (report.invalid_window_placement?.found !== false) failures.push('Space placement of an invalid handle')
     if (process.platform === 'darwin') {
       if (report.invalid_window !== false) failures.push('invalid window handle accepted')
       if (!(report.keychain_request_id > 0)) failures.push(`keychain request id ${report.keychain_request_id}`)
@@ -207,7 +210,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     // Non-activating windows and the launch guard on real AppKit (no window is shown).
     const godotAppKit = process.platform === 'darwin' ? runGodotAppKitCheck() : { ok: true, skipped: true }
     if (!godotAppKit.ok) failures.push(`godot appkit: ${godotAppKit.failures.join('; ')}`)
-    console.log(JSON.stringify({ godot: version, ...report, packedPackageInsideProject: packed, godotAppKit }, null, 2))
+    // Placement of all-Spaces windows on the active Space (fake windows, virtual clock).
+    const spacePlacement = process.platform === 'darwin' ? runSpacePlacementCheck() : { ok: true, skipped: true }
+    if (!spacePlacement.ok) failures.push(`space placement: ${spacePlacement.failures.join('; ')}`)
+    console.log(
+      JSON.stringify({ godot: version, ...report, packedPackageInsideProject: packed, godotAppKit, spacePlacement }, null, 2),
+    )
     if (failures.length) {
       console.error(`[smoke-native] failed: ${failures.join('; ')}`)
       process.exit(1)

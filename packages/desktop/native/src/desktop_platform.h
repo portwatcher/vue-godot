@@ -17,6 +17,7 @@ struct LaunchSettings {
 	// must not be built before the GDExtension interface exists.
 	bool accessory_policy = false; // vue_godot_desktop/macos/activation_policy == "accessory"
 	bool nonactivating_windows = true; // vue_godot_desktop/macos/nonactivating_windows
+	bool full_screen_accessory_switch = true; // vue_godot_desktop/macos/full_screen_accessory_switch
 };
 
 // Called at MODULE_INITIALIZATION_LEVEL_CORE, before the main window exists.
@@ -43,6 +44,10 @@ bool is_window_on_active_space(int64_t handle);
 bool is_window_nonactivating(int64_t handle);
 // NSWindow.windowNumber, the window list's kCGWindowNumber (0 without a window).
 int64_t get_window_number(int64_t handle);
+// How the add-on placed an all-Spaces window on the active Space: found,
+// status ("idle", "pending", "placed", "recreate", "failed"), attempts,
+// accessory_switch, all_spaces, on_active_space, switch_active.
+godot::Dictionary get_window_space_placement(int64_t handle);
 // isOpaque, backgroundColor alpha, hasShadow, alphaValue and the content
 // layer's opaque flag: what makes a window see-through, read without a capture.
 godot::Dictionary get_window_appearance(int64_t handle);

@@ -134,6 +134,7 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     is_window_on_active_space: () => true,
     get_window_number: () => 0,
     get_window_appearance: () => ({ found: false }),
+    get_window_space_placement: () => ({ found: false }),
     set_activation_policy: (value) => {
       policy = value
       return true
@@ -166,6 +167,7 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     app_activation_changed: new godot.FakeSignal(),
     login_item_status_changed: new godot.FakeSignal(),
     keychain_result: new godot.FakeSignal(),
+    window_space_placement: new godot.FakeSignal(),
   }
   for (const method of new Set([...Object.keys(defaults), ...Object.keys(impl)])) {
     object[method] = (...args) => {

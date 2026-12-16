@@ -41,6 +41,7 @@ Project settings (`integrate --desktop` writes the first two):
 | `vue_godot_desktop/macos/launch_in_background` | `false` | `true`: hand the activation back to the app in front at launch |
 | `vue_godot_desktop/macos/activation_policy` | `"regular"` | `"accessory"`: no Dock icon from the start |
 | `vue_godot_desktop/macos/nonactivating_windows` | `true` | `false`: no non-public AppKit call; required for Mac App Store builds (see below) |
+| `vue_godot_desktop/macos/full_screen_accessory_switch` | `true` | `false`: a regular app does not switch to the accessory policy for a moment to place an all-Spaces window on another app's full-screen Space (see below) |
 
 `vue-godot doctor` checks these, the Vite tags, the add-on, the Windows
 renderer for transparency and the macOS export keys.
@@ -134,24 +135,50 @@ on the same monitor at another index, or clamped on the primary screen.
   (Godot cannot hide a borderless main window), other windows with `Window.hide()`.
 - `allSpaces` sets `CanJoinAllSpaces | FullScreenAuxiliary | Stationary |
   IgnoresCycle` and applies it again after Godot changes the window.
-- Over another app's full-screen Space: an accessory-mode app's all-Spaces
-  windows may float there. For a regular app (one with a Dock icon) macOS is
-  known to allow it for non-activating panels (`NSPanel`); Godot creates every
-  window as an `NSWindow` subclass. The add-on makes a `focus: 'on-demand'` or
+- Over another app's full-screen Space, the read-only proof (macOS 26, Godot
+  4.8, see Tests) showed: a window ordered in while the app had the accessory
+  policy shows there, and stays after a switch to the regular policy. A window
+  that Godot made while the app had the regular policy (Godot makes a new
+  native window at every show of a window other than the main one) landed on
+  a desktop Space; the all-Spaces behaviour and ordering it in again did not
+  move it, nor did one more order-in 150 ms after a switch back to the
+  accessory policy. For a regular app (one with a Dock icon) macOS is known to
+  allow it for non-activating panels (`NSPanel`); Godot creates every window
+  as an `NSWindow` subclass. The add-on makes a `focus: 'on-demand'` or
   `'never'` window non-activating (see below) and leaves its style mask alone:
   Godot reads "borderless" as `styleMask == NSWindowStyleMaskBorderless`, and
   a window that reported the panel style bit came back from its next show
-  with a title bar and a shadow. Whether a regular app's non-activating window
-  shows over another app's full-screen Space is not proved yet; the read-only
-  proof `--fullscreen-space` (see Tests) checks it. Accessory mode is the
-  known way.
-- The add-on orders an all-Spaces window in again whenever that decides where
-  it shows: when it joins all Spaces (after it was made non-activating),
-  after an activation-policy change, after `activateApp()` ends a background
-  launch, and after every Space change in which it did not come along (the user
-  switched Spaces, or macOS switched because an app was activated or handed
-  the activation back). Godot orders a window that takes no focus relative to
-  the main window, which puts it on the main window's Space first.
+  with a title bar and a shadow.
+- The add-on therefore places every shown all-Spaces window that is not on
+  the active Space (windows already there are left alone), when a window joins
+  all Spaces (at every show), after an activation-policy change (also at the
+  end of a background launch and when `activateApp()` ends it) and after every
+  Space change:
+  1. It orders the window in again 0.15 s, 0.5 s and 1.5 s after that (a
+     policy change reaches the window server late) and stops once the window
+     is on the active Space.
+  2. While the app has the regular policy and is not active, it switches to
+     the accessory policy for the time of the placement and back to regular
+     when it ends. The Dock icon is gone meanwhile (a full-screen Space shows
+     no Dock). `getActivationPolicy()` and `isAccessoryMode()` report the
+     regular policy meanwhile; `setAccessoryMode(true)` keeps the accessory
+     policy; `activateApp()` switches back at once.
+     `vue_godot_desktop/macos/full_screen_accessory_switch=false` turns the
+     switch off.
+  3. If the window is still off the active Space 2.5 s after the request while
+     the app has (or switched to) the accessory policy, the add-on asks for a
+     new native window: `DesktopWindow` hides and shows its `Window` node (no
+     visibility events reach the app), and Godot orders the new window in
+     under that policy, as at the launch. At most once in 10 s.
+  4. Otherwise the placement failed, and `DesktopWindow` logs one warning.
+  Which step places a regular app's new window on a full-screen Space is for
+  the read-only proof to show; showing the window while the app has the
+  accessory policy is the known way.
+- `nativeDesktop.getWindowSpacePlacement(handle)` reports the placement:
+  `status` (`idle`, `pending`, `placed` after at least one retry, `recreate`,
+  `failed`), `attempts`, `accessorySwitch`, `allSpaces`, `onActiveSpace` and
+  `switchActive`; `null` without a native window. The add-on also emits
+  `window_space_placement(handle, result)`, which `DesktopWindow` handles.
 - `nativeDesktop.isWindowOnActiveSpace(handle)` reports
   `NSWindow.isOnActiveSpace`; `isWindowNonactivating(handle)` whether the
   add-on made the window non-activating; `getWindowNumber(handle)` the
@@ -404,6 +431,10 @@ What stays with the app (the add-on cannot set it):
   `show({ activate: true })`, activates the app and moves the user to that
   window's Space. A new ordinary window opened while the user is on another
   app's full-screen Space is placed on a desktop Space.
+- Where it can, the app shows an all-Spaces window (a desktop pet) while it
+  has the accessory policy. A window shown under the regular policy reaches
+  another app's full-screen Space only through the placement steps above (up
+  to about 4 s, with a short switch of the Dock icon).
 
 ## Requirements
 
@@ -438,7 +469,13 @@ AppKit program (`scripts/check-godot-appkit.mjs`), with windows that are never
 ordered in: a non-activating borderless window still has
 `styleMask == NSWindowStyleMaskBorderless`, no shadow and background alpha 0,
 and the launch guard skips a stand-in for Godot's unbundled-start activation
-only while the launch runs.
+only while the launch runs. It also compiles `native/src/macos/space_placement.mm`
+with a check program (`scripts/check-space-placement.mjs`) that runs the
+placement steps on fake windows with a virtual clock, for a window server that
+decides at each order-in and for one that keeps a window where it was made:
+retries, the accessory switch and its end, a new native window, the 10 s
+limit, a newer request replacing a running one, and the app setting its own
+policy or activating meanwhile.
 
 The read-only full-screen proof records the front app and whether the Dock's
 window is on screen (it is not on a full-screen Space) before and after the
@@ -446,8 +483,12 @@ launch, every change until the demo is ready, and at each check; it checks
 that the launch kept the full-screen Space, and after the start, the regular
 policy, hide/show and the accessory policy that the pet is on that Space and
 see-through (not opaque, background alpha < 0.01, no shadow, borderless,
-`transparent_bg`, viewport border strip alpha < 0.01). It finds the pet in the
-window list by its window number. `--launch-services activate|background`
+`transparent_bg`, viewport border strip alpha < 0.01). After each step it
+records the pet's Space over time (window number, window list, `isOnActiveSpace`,
+the add-on's placement, the app's policy as other apps see it, the front app),
+for 3 s after the switch back to the accessory policy. It finds the pet in the
+window list by its window number. A full-screen app may draw its Space with
+several full-width windows (Chrome does); the check adds up their height. `--launch-services activate|background`
 starts the exported app (or the editor binary) through Launch Services as
 the Dock (activate) or a login item (background) does; without it the harness
 runs the executable itself.

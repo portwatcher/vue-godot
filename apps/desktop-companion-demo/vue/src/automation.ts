@@ -403,6 +403,7 @@ export function startAutomation(): () => void {
               petOnActiveSpace: handles.pet ? nativeDesktop.isWindowOnActiveSpace(petHandle()) : false,
               petNonactivating: handles.pet ? nativeDesktop.isWindowNonactivating(petHandle()) : false,
               petAppearance: handles.pet ? nativeDesktop.getWindowAppearance(petHandle()) : null,
+              petPlacement: handles.pet ? nativeDesktop.getWindowSpacePlacement(petHandle()) : null,
             }
           : null,
         pet: windowState('pet'),

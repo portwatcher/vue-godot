@@ -348,7 +348,14 @@ the frame rate drops while no window of the app is visible.
 Check the window's options and the app's policy: `allSpaces`, a `focus` of
 `'on-demand'` or `'never'`, and `vue_godot_desktop/macos/nonactivating_windows`
 not set to `false`. Accessory mode is the known way for a window to float over
-another app's full-screen Space; for a regular app it is not proved. If the
+another app's full-screen Space. A window that Godot made while the app had
+the regular policy (after a hide and show, for example) lands on a desktop
+Space; the add-on then retries, switches to the accessory policy for a moment
+(unless `vue_godot_desktop/macos/full_screen_accessory_switch=false`) and, last,
+lets Godot make a new native window. `nativeDesktop.getWindowSpacePlacement(handle)`
+says how far it got; a `DesktopWindow` logs one warning
+(`kept the all-Spaces window ... off the active Space`) when it failed. Show
+the window while the app has the accessory policy where you can. If the
 user is moved to a desktop Space at launch, see "The App Moves The User Off A
 Full-Screen Space At Launch". The read-only proof checks it with any app in
 full screen on the visible Space and sends no input:

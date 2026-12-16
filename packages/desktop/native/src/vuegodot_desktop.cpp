@@ -23,6 +23,7 @@ void VueGodotDesktop::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_window_on_active_space", "handle"), &VueGodotDesktop::is_window_on_active_space);
 	ClassDB::bind_method(D_METHOD("is_window_nonactivating", "handle"), &VueGodotDesktop::is_window_nonactivating);
 	ClassDB::bind_method(D_METHOD("get_window_number", "handle"), &VueGodotDesktop::get_window_number);
+	ClassDB::bind_method(D_METHOD("get_window_space_placement", "handle"), &VueGodotDesktop::get_window_space_placement);
 	ClassDB::bind_method(D_METHOD("get_window_appearance", "handle"), &VueGodotDesktop::get_window_appearance);
 
 	ClassDB::bind_method(D_METHOD("set_activation_policy", "policy"), &VueGodotDesktop::set_activation_policy);
@@ -54,6 +55,7 @@ void VueGodotDesktop::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("global_hotkey", PropertyInfo(Variant::INT, "id"), PropertyInfo(Variant::BOOL, "pressed")));
 	ADD_SIGNAL(MethodInfo("microphone_permission_result", PropertyInfo(Variant::STRING, "status")));
 	ADD_SIGNAL(MethodInfo("app_activation_changed", PropertyInfo(Variant::BOOL, "active")));
+	ADD_SIGNAL(MethodInfo("window_space_placement", PropertyInfo(Variant::INT, "handle"), PropertyInfo(Variant::DICTIONARY, "result")));
 	ADD_SIGNAL(MethodInfo("login_item_status_changed", PropertyInfo(Variant::STRING, "status")));
 	ADD_SIGNAL(MethodInfo("keychain_result", PropertyInfo(Variant::INT, "request_id"), PropertyInfo(Variant::DICTIONARY, "result")));
 }
@@ -72,6 +74,7 @@ bool VueGodotDesktop::set_window_nonactivating(int64_t handle, bool enabled) { r
 bool VueGodotDesktop::is_window_on_active_space(int64_t handle) const { return vgd::is_window_on_active_space(handle); }
 bool VueGodotDesktop::is_window_nonactivating(int64_t handle) const { return vgd::is_window_nonactivating(handle); }
 int64_t VueGodotDesktop::get_window_number(int64_t handle) const { return vgd::get_window_number(handle); }
+Dictionary VueGodotDesktop::get_window_space_placement(int64_t handle) const { return vgd::get_window_space_placement(handle); }
 Dictionary VueGodotDesktop::get_window_appearance(int64_t handle) const { return vgd::get_window_appearance(handle); }
 
 bool VueGodotDesktop::set_activation_policy(const String &policy) { return vgd::set_activation_policy(policy); }

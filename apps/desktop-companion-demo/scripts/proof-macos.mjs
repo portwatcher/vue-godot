@@ -8,7 +8,9 @@
 // start, with the regular policy, after hide/show and with the accessory
 // policy, and that it stays see-through (no shadow, background alpha 0) after
 // each of those steps. It records the front app and the Space before and
-// after the launch and at each check. --observe samples while the operator
+// after the launch and at each check, and after each step the pet's Space over
+// time with the add-on's placement (retries, a short switch to the accessory
+// policy, a new native window). --observe samples while the operator
 // switches Spaces by hand; --activate also lets the app activate itself and
 // hands the activation back (macOS switches Spaces).
 // --launch-services starts the app bundle through Launch Services, as the Dock

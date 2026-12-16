@@ -28,6 +28,7 @@ public:
 	bool is_window_on_active_space(int64_t handle) const;
 	bool is_window_nonactivating(int64_t handle) const;
 	int64_t get_window_number(int64_t handle) const;
+	Dictionary get_window_space_placement(int64_t handle) const;
 	Dictionary get_window_appearance(int64_t handle) const;
 
 	bool set_activation_policy(const String &policy);

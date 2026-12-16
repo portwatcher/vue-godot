@@ -66,6 +66,7 @@ export type NativeDesktopSignal =
   | 'app_activation_changed'
   | 'login_item_status_changed'
   | 'keychain_result'
+  | 'window_space_placement'
 
 /** One Keychain request's outcome, from the keychain_result signal. */
 export interface NativeKeychainResult extends NativeResult {
@@ -88,6 +89,31 @@ export interface NativeWindowAppearance {
   layerOpaque: boolean | null
 }
 
+/**
+ * Where the add-on stands with placing an all-Spaces window on the active
+ * Space (macOS): `pending` while it retries, `placed` once it got there after
+ * at least one retry, `recreate` when it asks for a new native window (see
+ * DesktopWindow), `failed` when macOS kept the window off the active Space.
+ */
+export type NativeSpacePlacementStatus = 'idle' | 'pending' | 'placed' | 'recreate' | 'failed'
+
+/** One window's placement, as the window_space_placement signal reports it. */
+export interface NativeSpacePlacementResult {
+  status: NativeSpacePlacementStatus
+  /** Times the window was ordered in again in this placement. */
+  attempts: number
+  /** The app switched to the accessory policy for the placement. */
+  accessorySwitch: boolean
+}
+
+/** A window's placement with its current state (getWindowSpacePlacement). */
+export interface NativeWindowSpacePlacement extends NativeSpacePlacementResult {
+  allSpaces: boolean
+  onActiveSpace: boolean
+  /** The temporary accessory switch is on now. */
+  switchActive: boolean
+}
+
 /** The members of the `VueGodotDesktop` singleton (Dictionary results stay `unknown`). */
 interface VueGodotDesktopSingleton {
   get_version(): string
@@ -104,6 +130,7 @@ interface VueGodotDesktopSingleton {
   is_window_nonactivating(handle: number): boolean
   get_window_number(handle: number): number
   get_window_appearance(handle: number): unknown
+  get_window_space_placement(handle: number): unknown
   set_activation_policy(policy: string): boolean
   get_activation_policy(): string
   activate_app(): unknown
@@ -130,6 +157,7 @@ interface VueGodotDesktopSingleton {
   readonly app_activation_changed: unknown
   readonly login_item_status_changed: unknown
   readonly keychain_result: unknown
+  readonly window_space_placement: unknown
 }
 
 function isDesktopSingleton(value: unknown): value is VueGodotDesktopSingleton {
@@ -254,6 +282,17 @@ export const nativeDesktop = {
       layerOpaque: typeof layer === 'boolean' ? layer : null,
     }
   },
+  /** How the add-on placed an all-Spaces window on the active Space; null without a native window. */
+  getWindowSpacePlacement(handle: number): NativeWindowSpacePlacement | null {
+    const value = withNative((desktop) => desktop.get_window_space_placement(handle))
+    if (!readBoolean(value, 'found')) return null
+    return {
+      ...readSpacePlacementResult(value),
+      allSpaces: readBoolean(value, 'all_spaces'),
+      onActiveSpace: readBoolean(value, 'on_active_space'),
+      switchActive: readBoolean(value, 'switch_active'),
+    }
+  },
 
   setActivationPolicy(policy: NativeActivationPolicy): boolean {
     return withNative((desktop) => desktop.set_activation_policy(policy)) === true
@@ -349,6 +388,17 @@ export function readKeychainResult(value: unknown): NativeKeychainResult {
     found,
     value: found ? readString(value, 'value') : null,
     deleted: readBoolean(value, 'deleted'),
+  }
+}
+
+/** Read the Dictionary that window_space_placement carries. */
+export function readSpacePlacementResult(value: unknown): NativeSpacePlacementResult {
+  const status = readString(value, 'status')
+  return {
+    status:
+      status === 'pending' || status === 'placed' || status === 'recreate' || status === 'failed' ? status : 'idle',
+    attempts: readNumber(value, 'attempts'),
+    accessorySwitch: readBoolean(value, 'accessory_switch'),
   }
 }
 

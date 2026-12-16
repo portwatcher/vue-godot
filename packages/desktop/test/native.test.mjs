@@ -55,6 +55,38 @@ test('window queries: number, non-activating flag, see-through flags', () => {
   assert.equal(desktop.nativeDesktop.getWindowAppearance(7), null)
 })
 
+test('window Space placement: status, retries and the accessory switch', () => {
+  resetAll()
+  installNative({
+    get_window_space_placement: (handle) => {
+      if (handle === 1001) {
+        return {
+          found: true,
+          status: 'placed',
+          attempts: 2,
+          accessory_switch: true,
+          all_spaces: true,
+          on_active_space: true,
+          switch_active: false,
+        }
+      }
+      if (handle === 1002) return { found: true, status: 'something-new', attempts: 0 }
+      return { found: false }
+    },
+  })
+  assert.deepEqual(desktop.nativeDesktop.getWindowSpacePlacement(1001), {
+    status: 'placed',
+    attempts: 2,
+    accessorySwitch: true,
+    allSpaces: true,
+    onActiveSpace: true,
+    switchActive: false,
+  })
+  // A status this version does not know reads as idle.
+  assert.equal(desktop.nativeDesktop.getWindowSpacePlacement(1002).status, 'idle')
+  assert.equal(desktop.nativeDesktop.getWindowSpacePlacement(7), null)
+})
+
 test('launch info reports the guard on Godot\'s start-without-Launch-Services activation', () => {
   resetAll()
   installNative({

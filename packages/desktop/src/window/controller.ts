@@ -1,7 +1,7 @@
 // DesktopWindow: one OS window (the main window or a Godot Window node with
 // embed_subwindows=false) with desktop behaviour on top of Godot's flags.
 import { DisplayServer, Node, Vector2i, Window } from 'godot'
-import { nativeDesktop } from '../native/bridge.js'
+import { nativeDesktop, readSpacePlacementResult } from '../native/bridge.js'
 import { activateApp } from '../platform/app.js'
 import { getSceneTree, scheduler } from '../utils/scheduler.js'
 import { connectSignal } from '../utils/signals.js'
@@ -97,6 +97,9 @@ class DesktopWindowController implements DesktopWindow {
   private flags: DesktopWindowFlags = {}
   private hiddenNatively = false
   private disposed = false
+  /** Hide and show that only replace the native window (no visibility events). */
+  private replacingNativeWindow = false
+  private warnedPlacement = false
   private readonly listeners = new Set<(visible: boolean) => void>()
   private readonly cleanups: Array<() => void> = []
   private lastSaved: DesktopWindowFrame | null = null
@@ -110,9 +113,50 @@ class DesktopWindowController implements DesktopWindow {
     this.cleanups.push(() => this.keyboard.dispose())
     this.cleanups.push(
       connectSignal(node.visibility_changed, () => {
-        if (!this.isMain) this.afterVisibilityChange(node.visible)
+        if (!this.isMain && !this.replacingNativeWindow) this.afterVisibilityChange(node.visible)
       }),
     )
+    this.cleanups.push(
+      nativeDesktop.connect('window_space_placement', (handle: number, value: unknown) =>
+        this.onSpacePlacement(Number(handle), value),
+      ),
+    )
+  }
+
+  /**
+   * The add-on could not order an all-Spaces window onto the active Space
+   * (macOS keeps a window that Godot made while the app had the regular
+   * policy off another app's full-screen Space). `recreate`: Godot makes a new
+   * native window now, under the accessory policy the add-on switched to;
+   * `failed`: macOS kept it off, said once in the log.
+   */
+  private onSpacePlacement(handle: number, value: unknown): void {
+    if (this.disposed || handle === 0 || handle !== this.handle) return
+    const placement = readSpacePlacementResult(value)
+    if (placement.status === 'recreate') {
+      this.replaceNativeWindow()
+    } else if (placement.status === 'failed' && !this.warnedPlacement) {
+      this.warnedPlacement = true
+      console.warn(
+        `[vue-godot/desktop] macOS kept the all-Spaces window "${this.node.title}" off the active Space ` +
+          `(another app's full-screen Space) after ${placement.attempts} tries` +
+          `${placement.accessorySwitch ? ' and a switch to the accessory policy' : ''}. ` +
+          'Show it while the app has the accessory policy (setAccessoryMode(true)); see "All Spaces" in the README.',
+      )
+    }
+  }
+
+  /** Godot destroys the native window on hide and makes a new one on show. */
+  private replaceNativeWindow(): void {
+    if (this.isMain || !this.node.visible) return
+    this.replacingNativeWindow = true
+    try {
+      this.node.hide()
+      this.node.show()
+    } finally {
+      this.replacingNativeWindow = false
+    }
+    this.applyNativeWindowStyle()
   }
 
   get id(): number {

@@ -59,7 +59,7 @@ on those systems by this project yet.
 | Click passthrough polygon | Godot, applied once per frame (proved) | Godot (`SetWindowRgn`) | Godot (XShape) | Godot |
 | Tray icon + native menu | Godot (proved through Accessibility) | Godot | — | — |
 | Real hide of the main window | Add-on `orderOut:` (proved) | Godot (minimize) | Godot (minimize) | Godot (minimize) |
-| All Spaces, over full-screen apps | Add-on (proved in accessory mode; regular policy not proved, see the package README) | — | — | — |
+| All Spaces, over full-screen apps | Add-on (proved in accessory mode; a regular app's new window is placed with retries, a short accessory switch or a new native window, not proved yet, see the package README) | — | — | — |
 | Accessory mode (no Dock icon) | Add-on (proved) | — | — | — |
 | Click does not activate the app | Add-on, non-public AppKit call (proved; see [Non-Public API](#non-public-api-on-macos)) | — | — | — |
 | Keyboard focus on demand, focus handed back | Add-on (proved, IME included) | Godot focus only, no hand-back | Godot focus only | Godot focus only |
@@ -97,6 +97,7 @@ runtime's earlier name) the add-on loads but counts as missing
 | `vue_godot_desktop/macos/launch_in_background` | `true` / `false` | Give the launch activation back to the app in front |
 | `vue_godot_desktop/macos/activation_policy` | `"regular"` / `"accessory"` | Dock icon from the start or not |
 | `vue_godot_desktop/macos/nonactivating_windows` | `true` / `false` | `false` avoids the non-public `_setPreventsActivation:` call; **required for Mac App Store builds** |
+| `vue_godot_desktop/macos/full_screen_accessory_switch` | `true` / `false` | `false`: a regular app does not switch to the accessory policy for a moment to place an all-Spaces window on another app's full-screen Space |
 
 macOS export options for desktop companions: `privacy/microphone_usage_description`
 (and `codesign/entitlements/audio_input=true` with the hardened runtime) for
@@ -126,6 +127,13 @@ still hands the focus back afterwards. Mac App Store builds must turn it off.
   focus when the window opened: use `launch_in_background=true` or accessory
   mode. Activating a regular app later moves the user to the Space of its
   ordinary windows, as for any macOS app.
+- A window ordered in under the accessory policy stays on another app's
+  full-screen Space after a switch to the regular policy; a window Godot makes
+  under the regular policy (at every show of a window other than the main one)
+  lands on a desktop Space, and ordering it in again does not move it. The
+  add-on places such windows with retries, a short switch to the accessory
+  policy and, last, a new native window (package README, "Hiding, Spaces and
+  full-screen apps").
 - Godot keeps rendering at the display refresh rate (120 Hz on ProMotion) and
   does not pause hidden windows; use `createPowerPolicy` (frame cap, idle frame
   rate, render loop off while every window is hidden).

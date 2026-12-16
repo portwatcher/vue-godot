@@ -23,6 +23,7 @@
 
 #include "desktop_platform.h"
 #include "godot_appkit.h"
+#include "space_placement.h"
 
 using namespace godot;
 
@@ -245,8 +246,6 @@ void login_status_refresh_async() {
 	}
 }
 
-void bring_stranded_all_spaces_windows_to_active_space();
-
 void install_app_observers() {
 	if (g_observers != nil) {
 		return;
@@ -257,11 +256,9 @@ void install_app_observers() {
 														 object:nil
 														  queue:[NSOperationQueue mainQueue]
 													 usingBlock:^(NSNotification *note) {
-														 bring_stranded_all_spaces_windows_to_active_space();
-														 // Once more after the Space animation settled.
-														 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(300 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
-															 bring_stranded_all_spaces_windows_to_active_space();
-														 });
+														 // Shown all-Spaces windows that did not come along
+														 // are placed again (space_placement.h).
+														 vgd_macos::space_placement_request();
 													 }]];
 	[g_observers addObject:[workspace_center addObserverForName:NSWorkspaceDidActivateApplicationNotification
 														 object:nil
@@ -323,24 +320,60 @@ void bring_all_spaces_windows_to_active_space() {
 	}
 }
 
-// After a Space change (the user switched Spaces, or macOS switched because
-// an app was activated or handed the activation back): a shown all-Spaces
-// window that did not come along is ordered in again. Windows already on the
-// active Space are left alone (no flicker).
-void bring_stranded_all_spaces_windows_to_active_space() {
-	for (NSWindow *window in g_all_spaces_original.keyEnumerator) {
-		if (window.isVisible && !window.isOnActiveSpace) {
-			bring_to_active_space(window);
+Dictionary placement_dictionary(NSDictionary *state) {
+	Dictionary result;
+	result["status"] = to_godot(state[@"status"] ?: @"idle");
+	result["attempts"] = (int64_t)[state[@"attempts"] integerValue];
+	result["accessory_switch"] = (bool)[state[@"accessory_switch"] boolValue];
+	return result;
+}
+
+// All-Spaces windows that are not on the active Space are placed again with
+// retries, a short switch to the accessory policy and, last, a new native
+// window (space_placement.h). Main thread.
+void install_space_placement() {
+	vgd_macos::SpacePlacementHooks hooks;
+	hooks.windows = ^NSArray * {
+		NSMutableArray *shown = [NSMutableArray array];
+		for (NSWindow *window in g_all_spaces_original.keyEnumerator) {
+			if (window.isVisible) {
+				[shown addObject:window];
+			}
 		}
-	}
+		return shown;
+	};
+	hooks.on_active_space = ^BOOL(id window) {
+		return ((NSWindow *)window).isOnActiveSpace;
+	};
+	hooks.bring = ^(id window) {
+		bring_to_active_space((NSWindow *)window);
+	};
+	hooks.may_switch_to_accessory = ^BOOL {
+		return g_settings.full_screen_accessory_switch && !g_settings.accessory_policy &&
+				!(g_launch_phase && !g_launch_finished) &&
+				NSApp.activationPolicy == NSApplicationActivationPolicyRegular && !NSApp.isActive;
+	};
+	hooks.accessory_now = ^BOOL {
+		return NSApp.activationPolicy != NSApplicationActivationPolicyRegular;
+	};
+	hooks.set_accessory = ^(BOOL accessory) {
+		if (accessory) {
+			[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+		} else if (!g_settings.accessory_policy && NSApp.activationPolicy == NSApplicationActivationPolicyAccessory) {
+			[NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+		}
+	};
+	hooks.after = ^(double seconds, void (^block)(void)) {
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), block);
+	};
+	hooks.now = ^double {
+		return [NSProcessInfo processInfo].systemUptime;
+	};
+	hooks.report = ^(id window, NSString *status, NSDictionary *state) {
+		emit_deferred2("window_space_placement", (int64_t)(intptr_t)(__bridge void *)window, placement_dictionary(state));
+	};
+	vgd_macos::space_placement_install(hooks);
 }
-
-void bring_all_spaces_windows_to_active_space_soon() {
-	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(150 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
-		bring_all_spaces_windows_to_active_space();
-	});
-}
-
 
 void reapply_all_spaces(NSWindow *window) {
 	if (window != nil && [g_all_spaces_original objectForKey:window] != nil &&
@@ -412,6 +445,7 @@ void core_init(const LaunchSettings &settings) {
 	if (NSApp == nil) {
 		return; // headless: Keychain, microphone and login-item calls still work
 	}
+	install_space_placement();
 	NSRunningApplication *front = [[NSWorkspace sharedWorkspace] frontmostApplication];
 	if (front != nil && !is_self(front)) {
 		g_launch_previous_app = front;
@@ -467,6 +501,7 @@ void shutdown() {
 		[[[NSWorkspace sharedWorkspace] notificationCenter] removeObserver:token];
 	}
 	g_observers = nil;
+	vgd_macos::space_placement_uninstall();
 	std::lock_guard<std::mutex> lock(g_singleton_mutex);
 	g_singleton = nullptr; // Keychain requests still running emit nothing
 }
@@ -520,6 +555,9 @@ bool set_window_all_spaces(int64_t handle, bool enabled) {
 		}
 		window.collectionBehavior = kAllSpacesBehavior;
 		bring_to_active_space(window);
+		// A window Godot made while the app has the regular policy stays on a
+		// desktop Space; the placement retries (space_placement.h).
+		vgd_macos::space_placement_request();
 		if (g_window_observers[key] == nil) {
 			NSMutableArray *tokens = [NSMutableArray array];
 			__weak NSWindow *weak_window = window;
@@ -612,6 +650,20 @@ int64_t get_window_number(int64_t handle) {
 	return window != nil ? (int64_t)window.windowNumber : 0;
 }
 
+Dictionary get_window_space_placement(int64_t handle) {
+	NSWindow *window = window_from_handle(handle);
+	NSDictionary *state = window != nil ? vgd_macos::space_placement_state(window) : nil;
+	Dictionary result = state != nil ? placement_dictionary(state) : Dictionary();
+	result["found"] = state != nil;
+	if (state == nil) {
+		return result;
+	}
+	result["all_spaces"] = [g_all_spaces_original objectForKey:window] != nil;
+	result["on_active_space"] = window.isVisible && window.isOnActiveSpace;
+	result["switch_active"] = vgd_macos::space_placement_switch_active();
+	return result;
+}
+
 Dictionary get_window_appearance(int64_t handle) {
 	Dictionary result;
 	NSWindow *window = window_from_handle(handle);
@@ -650,13 +702,19 @@ bool set_activation_policy(const String &policy) {
 	if (g_launch_phase && !g_launch_finished && policy != "prohibited") {
 		return true; // applied by finish_launch()
 	}
+	if (vgd_macos::space_placement_switch_active()) {
+		if (value == NSApplicationActivationPolicyRegular) {
+			return true; // the placement switches back to regular when it ends
+		}
+		vgd_macos::space_placement_drop_switch(); // the app's own policy from now on
+	}
 	if (NSApp.activationPolicy == value) {
 		return true; // macOS answers NO for a switch to the current policy
 	}
 	BOOL changed = [NSApp setActivationPolicy:value];
 	if (changed) {
 		// After the switch the windows are still on the Space they were on.
-		bring_all_spaces_windows_to_active_space_soon();
+		vgd_macos::space_placement_request();
 	}
 	return changed;
 }
@@ -668,6 +726,9 @@ String get_activation_policy() {
 	if (g_launch_phase && !g_launch_finished) {
 		// Prohibited only until finish_launch() applies the configured policy.
 		return g_settings.accessory_policy ? "accessory" : "regular";
+	}
+	if (vgd_macos::space_placement_switch_active()) {
+		return "regular"; // accessory only for the time of a window placement
 	}
 	switch (NSApp.activationPolicy) {
 		case NSApplicationActivationPolicyRegular:
@@ -686,9 +747,10 @@ Dictionary activate_app() {
 	}
 	Dictionary result = success();
 	result["was_active"] = (bool)NSApp.isActive;
+	vgd_macos::space_placement_end_switch(); // an active regular app shows its Dock icon
 	if (NSApp.activationPolicy == NSApplicationActivationPolicyProhibited) {
 		[NSApp setActivationPolicy:configured_policy()];
-		bring_all_spaces_windows_to_active_space_soon();
+		vgd_macos::space_placement_request();
 	}
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -797,6 +859,7 @@ Dictionary finish_launch() {
 	if (g_launch_phase) {
 		[NSApp setActivationPolicy:configured_policy()];
 		bring_all_spaces_windows_to_active_space();
+		vgd_macos::space_placement_request(); // the new policy reaches the window server late
 		if (NSApp.isActive) {
 			g_launch_yielded = give_activation_to(g_launch_previous_app) || g_launch_yielded;
 		}

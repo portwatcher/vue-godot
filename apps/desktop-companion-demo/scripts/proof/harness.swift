@@ -283,15 +283,58 @@ if fullScreenOnly {
       "pet_on_active_space": value("native.petOnActiveSpace") ?? NSNull(),
       "pet_not_occluded": value("native.petOnScreen") ?? NSNull(),
       "pet_nonactivating": value("native.petNonactivating") ?? NSNull(),
+      "pet_placement": value("native.petPlacement") ?? NSNull(),
       "policy": runningPolicy(),
       "front": frontName(),
       "fullscreen_space": fullScreenSpaceState(),
     ]
   }
-  func expectOnFullScreenSpace(_ name: String) {
-    let shown = waitFor(3) {
-      (petWindowInfo()?[kCGWindowIsOnscreen as String] as? Bool) == true && value("native.petOnActiveSpace") as? Bool == true
+  func petShown() -> Bool {
+    (petWindowInfo()?[kCGWindowIsOnscreen as String] as? Bool) == true && value("native.petOnActiveSpace") as? Bool == true
+  }
+  // The pet's Space over time after a step: every change of the native window,
+  // its place (window list and NSWindow.isOnActiveSpace), the add-on's
+  // placement (retries, accessory switch, new native window), the app's
+  // policy as other apps see it, the front app and the full-screen Space.
+  // Samples until the pet has been shown for `settle` seconds, at most `limit`.
+  func spaceTimeline(_ name: String, settle: Double, limit: Double = 7) {
+    let start = Date()
+    var samples: [[String: Any]] = []
+    var last = ""
+    var shownSince: Date? = nil
+    while Date().timeIntervalSince(start) < limit {
+      let shown = petShown()
+      shownSince = shown ? (shownSince ?? Date()) : nil
+      let fullScreen = fullScreenSpaceState()
+      let placement = value("native.petPlacement") as? [String: Any] ?? [:]
+      let sample: [String: Any] = [
+        "pet_window_number": value("pet.windowNumber") ?? NSNull(),
+        "pet_cg_on_screen": petWindowInfo()?[kCGWindowIsOnscreen as String] as? Bool ?? false,
+        "pet_on_active_space": value("native.petOnActiveSpace") ?? NSNull(),
+        "placement": placement["status"] ?? NSNull(),
+        "attempts": placement["attempts"] ?? NSNull(),
+        "accessory_switch": placement["accessorySwitch"] ?? NSNull(),
+        "switch_active": placement["switchActive"] ?? NSNull(),
+        "policy": runningPolicy(),
+        "front": frontName(),
+        "fullscreen_space": fullScreen["visible"] ?? false,
+      ]
+      // Fixed field order: a Dictionary's description has none.
+      let key = sample.keys.sorted().map { "\($0)=\(sample[$0]!)" }.joined(separator: ";")
+      if key != last {
+        var entry = sample
+        entry["t"] = (Date().timeIntervalSince(start) * 1000).rounded() / 1000
+        samples.append(entry)
+        last = key
+      }
+      if let since = shownSince, Date().timeIntervalSince(since) >= settle { break }
+      pump(0.1)
     }
+    record("fullscreen.space_timeline.\(name) (info)", true, samples)
+  }
+  func expectOnFullScreenSpace(_ name: String, settle: Double = 0.5) {
+    spaceTimeline(name, settle: settle)
+    let shown = petShown()
     let state = petState()
     let stillFullScreen = (state["fullscreen_space"] as? [String: Any])?["visible"] as? Bool == true
     record("fullscreen.\(name)", shown && stillFullScreen, state)
@@ -333,7 +376,9 @@ if fullScreenOnly {
   expectTransparent("shown_again_regular")
   command("accessory", ["on"])
   _ = waitFor(3) { runningPolicy() == "accessory" }
-  expectOnFullScreenSpace("accessory_policy")
+  // Over time after the change back to accessory: the pet must get to the
+  // full-screen Space and stay there.
+  expectOnFullScreenSpace("accessory_policy", settle: 3)
   expectTransparent("accessory")
   if env["VGD_PROOF_FULLSCREEN_ACTIVATE"] == "1" {
     // Opt-in: the app activates itself (macOS shows the Space of its main

@@ -136,5 +136,8 @@ export type {
   NativeDesktopFeature,
   NativeKeychainResult,
   NativeLaunchInfo,
+  NativeSpacePlacementResult,
+  NativeSpacePlacementStatus,
   NativeWindowAppearance,
+  NativeWindowSpacePlacement,
 } from './native/bridge.js'

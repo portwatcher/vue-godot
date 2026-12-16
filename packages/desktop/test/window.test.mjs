@@ -62,6 +62,44 @@ test('an all-Spaces window gets the non-activating style before it joins all Spa
   win.dispose()
 })
 
+test('a window the add-on cannot place gets a new native window, without visibility events; a failure warns once', () => {
+  const { native } = setup()
+  const win = desktop.openDesktopWindow({ title: 'Pet', size: { width: 300, height: 450 }, focus: 'never', allSpaces: true })
+  const seen = []
+  win.onVisibilityChange((visible) => seen.push(visible))
+  const toggles = []
+  win.node.visibility_changed.connect(new godot.Callable(() => toggles.push(win.node.visible)))
+  const handle = win.handle
+  native.calls.length = 0
+  native.emit('window_space_placement', handle, { status: 'recreate', attempts: 3, accessory_switch: true })
+  // Godot destroys the native window on hide and makes a new one on show.
+  assert.deepEqual(toggles, [false, true])
+  assert.deepEqual(seen, [])
+  assert.equal(win.visible, true)
+  assert.deepEqual(native.called('set_window_all_spaces').at(-1), ['set_window_all_spaces', handle, true])
+
+  // Another window's report, or one that arrives for an old native window: ignored.
+  native.calls.length = 0
+  native.emit('window_space_placement', handle + 1, { status: 'recreate' })
+  assert.deepEqual(toggles, [false, true])
+  assert.equal(native.called('set_window_all_spaces').length, 0)
+
+  const warnings = []
+  const original = console.warn
+  console.warn = (message) => warnings.push(String(message))
+  try {
+    native.emit('window_space_placement', handle, { status: 'failed', attempts: 3, accessory_switch: true })
+    native.emit('window_space_placement', handle, { status: 'failed', attempts: 3, accessory_switch: true })
+    native.emit('window_space_placement', handle, { status: 'placed', attempts: 2 })
+  } finally {
+    console.warn = original
+  }
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /"Pet" off the active Space .* after 3 tries and a switch to the accessory policy/)
+  win.dispose()
+  assert.equal(native.listeners('window_space_placement'), 0)
+})
+
 test('the main window hides for real through the add-on and reports visibility', () => {
   const { tree, native } = setup()
   const main = desktop.getMainDesktopWindow({ pauseWhenHidden: true, pauseTargets: [tree.root] })
