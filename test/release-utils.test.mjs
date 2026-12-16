@@ -3,6 +3,7 @@ import test from 'node:test'
 
 import {
   compareVersions,
+  waitForRegistryVersions,
   isFullCommitSha,
   normalizeCommitSha,
   runtimeReleaseManifestErrors,
@@ -128,4 +129,68 @@ test('compareVersions follows semver precedence, prereleases below their release
   assert.equal(compareVersions('1.0.0-1', '1.0.0-alpha'), -1)
   assert.equal(compareVersions('1.0.0-rc-1', '1.0.0-rc-1'), 0)
   assert.equal(compareVersions('1.0.0+build.5', '1.0.0+build.9'), 0)
+})
+
+function fakeClock() {
+  let time = 0
+  return { now: () => time, sleep: (ms) => { time += ms }, elapsed: () => time }
+}
+
+test('waitForRegistryVersions waits until npm serves every published version', () => {
+  const clock = fakeClock()
+  const visibleAt = { '@vue-godot/desktop@0.0.1': 90_000, '@vue-godot/cli@0.0.5': 30_000, 'vue-godot@0.0.5': 0 }
+  const asked = []
+  const result = waitForRegistryVersions(
+    [
+      { name: '@vue-godot/desktop', version: '0.0.1' },
+      { name: '@vue-godot/cli', version: '0.0.5' },
+      { name: 'vue-godot', version: '0.0.5' },
+    ],
+    {
+      isPublished: (name, version) => {
+        asked.push(`${name}@${version}`)
+        return clock.now() >= visibleAt[`${name}@${version}`]
+      },
+      intervalMs: 15_000,
+      timeoutMs: 600_000,
+      now: clock.now,
+      sleep: clock.sleep,
+    },
+  )
+  assert.equal(result.waitedMs, 90_000)
+  // A version that showed up is not asked for again.
+  assert.equal(asked.filter((entry) => entry === 'vue-godot@0.0.5').length, 1)
+  assert.equal(asked.filter((entry) => entry === '@vue-godot/cli@0.0.5').length, 3)
+})
+
+test('waitForRegistryVersions gives up after the limit and names what is missing', () => {
+  const clock = fakeClock()
+  assert.throws(
+    () =>
+      waitForRegistryVersions(
+        [
+          { name: '@vue-godot/desktop', version: '0.0.1' },
+          { name: 'vue-godot', version: '0.0.5' },
+        ],
+        {
+          isPublished: (name) => name === 'vue-godot',
+          intervalMs: 15_000,
+          timeoutMs: 60_000,
+          now: clock.now,
+          sleep: clock.sleep,
+        },
+      ),
+    /Still not on the npm registry after 60 s: @vue-godot\/desktop@0\.0\.1$/,
+  )
+  assert.equal(clock.elapsed(), 60_000, 'the last sleep is cut to the limit')
+})
+
+test('waitForRegistryVersions returns at once when everything is already there', () => {
+  const clock = fakeClock()
+  const result = waitForRegistryVersions([{ name: 'vue-godot', version: '0.0.5' }], {
+    isPublished: () => true,
+    now: clock.now,
+    sleep: () => assert.fail('no wait needed'),
+  })
+  assert.equal(result.waitedMs, 0)
 })
