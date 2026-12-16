@@ -540,6 +540,11 @@ starts the exported app (or the editor binary) through Launch Services as
 the Dock (activate) or a login item (background) does; without it the harness
 runs the executable itself.
 
+`smoke:native` also checks that the add-on frameworks' `Info.plist` carries the
+package version, and `export:macos` of the demo checks the same for both
+bundled frameworks (`vuegodot_desktop` and `godot_js_runtime`); the SConstructs
+rewrite the plist when the version changes, also in an incremental build.
+
 `smoke:native` runs the Keychain round trip through the asynchronous calls
 with `VUEGODOT_DESKTOP_TEST_KEYCHAIN_DELAY_MS=400`: the add-on holds each
 request that long on its queue (standing in for an open prompt), and the

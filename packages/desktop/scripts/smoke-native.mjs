@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { godotCommandArguments } from '../../godot-js-runtime/scripts/godot-command.mjs'
+import { staleFrameworks } from './lib/frameworks.mjs'
 import { installAddon, packageRoot, requireGodotExecutable } from './lib/godot.mjs'
 import { runGodotAppKitCheck } from './check-godot-appkit.mjs'
 import { runSpacePlacementCheck } from './check-space-placement.mjs'
@@ -210,6 +211,13 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     // Non-activating windows and the launch guard on real AppKit (no window is shown).
     const godotAppKit = process.platform === 'darwin' ? runGodotAppKitCheck() : { ok: true, skipped: true }
     if (!godotAppKit.ok) failures.push(`godot appkit: ${godotAppKit.failures.join('; ')}`)
+    // The framework plist carries the package version (an incremental build rewrites it).
+    if (process.platform === 'darwin') {
+      const version = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf-8')).version
+      for (const stale of staleFrameworks(path.join(packageRoot, 'addon/vuegodot_desktop/bin'), 'vuegodot_desktop', version)) {
+        failures.push(`framework ${stale.framework}: Info.plist version ${stale.version}, package ${version}`)
+      }
+    }
     // Placement of all-Spaces windows on the active Space (fake windows, virtual clock).
     const spacePlacement = process.platform === 'darwin' ? runSpacePlacementCheck() : { ok: true, skipped: true }
     if (!spacePlacement.ok) failures.push(`space placement: ${spacePlacement.failures.join('; ')}`)

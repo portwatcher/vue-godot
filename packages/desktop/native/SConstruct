@@ -81,8 +81,12 @@ if env["platform"] == "macos":
         LINKFLAGS=["-Wl,-install_name,@rpath/" + library_base + ".framework/" + library_base]
     )
     library = env.SharedLibrary(os.path.join(framework_dir, library_base), source=sources)
+    # No file inputs: the action depends on the version and the executable
+    # name, so a version change rewrites the plist in an incremental build.
     plist = env.Clone(VGD_FRAMEWORK_EXECUTABLE=library_base, VGD_VERSION=package_version).Command(
-        os.path.join(framework_dir, "Resources", "Info.plist"), [], write_framework_info_plist
+        os.path.join(framework_dir, "Resources", "Info.plist"),
+        [],
+        Action(write_framework_info_plist, varlist=["VGD_VERSION", "VGD_FRAMEWORK_EXECUTABLE"]),
     )
     Default([library, plist])
 else:
