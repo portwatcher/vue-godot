@@ -62,6 +62,9 @@ public:
 	String microphone_status() const;
 	Dictionary microphone_request();
 
+	Dictionary microphone_capture_start(const Dictionary &options);
+	bool microphone_capture_stop();
+	Dictionary microphone_capture_state() const;
 	Dictionary get_screen_state() const;
 	Dictionary get_prompt_return_state() const;
 	Dictionary screen_capture_status() const;

@@ -31,6 +31,7 @@ export type NativeDesktopFeature =
   | 'anchored-resize'
   | 'screen-capture'
   | 'screen-state'
+  | 'microphone-capture'
 
 export type NativeActivationPolicy = 'regular' | 'accessory' | 'prohibited'
 
@@ -76,6 +77,8 @@ export type NativeDesktopSignal =
   | 'screen_capture_result'
   | 'screen_state_changed'
   | 'launch_finished'
+  | 'microphone_block'
+  | 'microphone_capture_event'
 
 /** One Keychain request's outcome, from the keychain_result signal. */
 export interface NativeKeychainResult extends NativeResult {
@@ -176,6 +179,10 @@ interface VueGodotDesktopSingleton {
   keychain_delete_async(service: string, account: string): number
   microphone_status(): string
   microphone_request(): unknown
+  /** Add-on 0.0.4+ (feature microphone-capture). */
+  microphone_capture_start?(options: Record<string, unknown>): unknown
+  microphone_capture_stop?(): boolean
+  microphone_capture_state?(): unknown
   /** Add-on 0.0.3+ (feature screen-state). */
   get_screen_state?(): unknown
   /** Add-on 0.0.3+ (feature screen-capture). */
@@ -194,6 +201,8 @@ interface VueGodotDesktopSingleton {
   readonly screen_state_changed?: unknown
   /** Add-on 0.0.4+. */
   readonly launch_finished?: unknown
+  readonly microphone_block?: unknown
+  readonly microphone_capture_event?: unknown
 }
 
 function isDesktopSingleton(value: unknown): value is VueGodotDesktopSingleton {
@@ -459,6 +468,15 @@ export const nativeDesktop = {
   },
   screenCaptureAsync(options: Record<string, unknown>): number {
     return Number(withNative((desktop) => desktop.screen_capture_async?.(options)) ?? 0)
+  },
+  microphoneCaptureStart(options: Record<string, unknown>): unknown {
+    return withNative((desktop) => desktop.microphone_capture_start?.(options))
+  },
+  microphoneCaptureStop(): boolean {
+    return withNative((desktop) => desktop.microphone_capture_stop?.()) === true
+  },
+  microphoneCaptureState(): unknown {
+    return withNative((desktop) => desktop.microphone_capture_state?.())
   },
   screenState(): unknown {
     return withNative((desktop) => desktop.get_screen_state?.())

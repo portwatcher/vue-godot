@@ -34,6 +34,7 @@ export const DESKTOP_FEATURES = [
   'anchored-resize',
   'screen-capture',
   'screen-state',
+  'microphone-capture',
 ] as const
 
 export type DesktopFeature = (typeof DESKTOP_FEATURES)[number]
@@ -47,6 +48,7 @@ const PROCESS_FEATURES = new Set<DesktopFeature>([
   'launch-at-login',
   'device-name',
   'screen-capture',
+  'microphone-capture',
 ])
 
 function supported(capability: DesktopFeature, pluginName?: string): DeviceCapabilityStatus {

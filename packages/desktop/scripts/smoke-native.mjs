@@ -9,6 +9,7 @@ import { godotCommandArguments } from '../../godot-js-runtime/scripts/godot-comm
 import { staleFrameworks } from './lib/frameworks.mjs'
 import { installAddon, packageRoot, requireGodotExecutable } from './lib/godot.mjs'
 import { runGodotAppKitCheck } from './check-godot-appkit.mjs'
+import { runAudioBlocksCheck } from './check-audio-blocks.mjs'
 import { runCaptureImageCheck } from './check-capture-image.mjs'
 import { runPromptReturnCheck } from './check-prompt-return.mjs'
 import { runSpacePlacementCheck } from './check-space-placement.mjs'
@@ -45,6 +46,10 @@ func _init() -> void:
 	# The Screen Recording status is read without a prompt; no picture is taken.
 	report["screen_capture_status"] = d.screen_capture_status()
 	report["screen_state"] = d.get_screen_state()
+	# The capture start refuses without the permission and opens no device
+	# (VUEGODOT_DESKTOP_TEST_MICROPHONE_STATUS=denied stands in for a refusal).
+	report["microphone_capture_refused"] = d.microphone_capture_start({"block_ms": 20})
+	report["microphone_capture_state"] = d.microphone_capture_state()
 	report["login_item"] = d.login_item_status()
 	report["microphone"] = d.microphone_status()
 	report["invalid_window"] = d.order_out_window(12345)
@@ -171,7 +176,11 @@ export function runNativeSmoke() {
       {
         encoding: 'utf-8',
         timeout: 120_000,
-        env: { ...process.env, VUEGODOT_DESKTOP_TEST_KEYCHAIN_DELAY_MS: String(KEYCHAIN_TEST_DELAY_MS) },
+        env: {
+          ...process.env,
+          VUEGODOT_DESKTOP_TEST_KEYCHAIN_DELAY_MS: String(KEYCHAIN_TEST_DELAY_MS),
+          VUEGODOT_DESKTOP_TEST_MICROPHONE_STATUS: 'denied',
+        },
       },
     )
     const output = `${result.stdout ?? ''}${result.stderr ?? ''}`
@@ -191,6 +200,8 @@ export function runNativeSmoke() {
     if (process.platform === 'darwin') {
       if (typeof report.screen_capture_status?.supported !== 'boolean') failures.push(`screen_capture_status: ${JSON.stringify(report.screen_capture_status)}`)
       if (typeof report.screen_state?.locked !== 'boolean' || typeof report.screen_state?.displays_asleep !== 'boolean') failures.push(`screen state: ${JSON.stringify(report.screen_state)}`)
+      if (report.microphone_capture_refused?.error !== 'not-granted') failures.push(`microphone capture start without permission: ${JSON.stringify(report.microphone_capture_refused)}`)
+      if (report.microphone_capture_state?.running !== false) failures.push('microphone capture running after a refusal')
       if (report.screen_capture_status?.requested !== false) failures.push('screen capture: requested without a request')
       if (report.hotkey_check_unknown?.error !== 'unknown-key') failures.push(`hotkey_check unknown key: ${JSON.stringify(report.hotkey_check_unknown)}`)
       if (report.hotkey_check_free?.ok !== true) failures.push(`hotkey_check Cmd+Ctrl+F19: ${JSON.stringify(report.hotkey_check_free)}`)
@@ -242,9 +253,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     // Capture image steps on synthetic pictures: size, brightness grid, change, encoding and their cost.
     const captureImage = process.platform === 'darwin' ? runCaptureImageCheck() : { ok: true, skipped: true }
     if (!captureImage.ok) failures.push(`capture image: ${captureImage.failures.join('; ')}`)
+    // Microphone blocks and levels from a fake source.
+    const audioBlocks = process.platform === 'darwin' ? runAudioBlocksCheck() : { ok: true, skipped: true }
+    if (!audioBlocks.ok) failures.push(`audio blocks: ${audioBlocks.failures.join('; ')}`)
     console.log(
       JSON.stringify(
-        { godot: version, ...report, packedPackageInsideProject: packed, godotAppKit, spacePlacement, promptReturn, captureImage },
+        { godot: version, ...report, packedPackageInsideProject: packed, godotAppKit, spacePlacement, promptReturn, captureImage, audioBlocks },
         null,
         2,
       ),

@@ -23,6 +23,7 @@
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include "desktop_platform.h"
+#include "audio_blocks.h"
 #include "capture_image.h"
 #include "godot_appkit.h"
 #include "prompt_return.h"
@@ -748,6 +749,7 @@ void shutdown() {
 	}
 	g_wheel_windows = nil;
 	capture_shutdown();
+	vgd::microphone_capture_stop();
 	std::lock_guard<std::mutex> lock(g_singleton_mutex);
 	g_singleton = nullptr; // Keychain requests still running emit nothing
 }
@@ -793,6 +795,7 @@ PackedStringArray supported_features() {
 	if (NSApp != nil) {
 		features.push_back("screen-state");
 	}
+	features.push_back("microphone-capture");
 	if (@available(macOS 14.0, *)) {
 		features.push_back("screen-capture");
 	}
@@ -2220,3 +2223,229 @@ Dictionary get_prompt_return_state() {
 }
 
 } // namespace vgd
+
+// ---- Microphone capture (AVAudioEngine), between an explicit start and stop ----
+
+namespace {
+
+AVAudioEngine *g_mic_engine = nil;
+// The running session (0: none); the tap compares it before every block.
+std::atomic<int64_t> g_mic_session{ 0 };
+int64_t g_mic_next_session = 1;
+double g_mic_block_ms = 20;
+bool g_mic_voice_processing = false;
+// Fed on the tap's thread only (one engine at a time).
+vgd_macos::AudioBlocker g_mic_blocker;
+id g_mic_config_observer = nil;
+AudioObjectPropertyListenerBlock g_mic_default_listener = nil;
+uint64_t g_mic_restart_generation = 0;
+NSString *g_mic_device_name = @"";
+double g_mic_sample_rate = 0;
+int64_t g_mic_channels = 0;
+
+// Tests only: VUEGODOT_DESKTOP_TEST_MICROPHONE_STATUS replaces the permission
+// state that the start checks (the smoke checks the refusal without a device).
+String microphone_status_for_capture() {
+	const char *test = getenv("VUEGODOT_DESKTOP_TEST_MICROPHONE_STATUS");
+	return (test != nullptr && test[0] != '\0') ? String(test) : vgd::microphone_status();
+}
+
+NSString *default_input_device_name() {
+	AudioObjectPropertyAddress address = { kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal,
+		kAudioObjectPropertyElementMain };
+	AudioDeviceID device = kAudioObjectUnknown;
+	UInt32 size = sizeof(device);
+	if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, 0, nullptr, &size, &device) != noErr ||
+			device == kAudioObjectUnknown) {
+		return @"";
+	}
+	AudioObjectPropertyAddress name_address = { kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal,
+		kAudioObjectPropertyElementMain };
+	CFStringRef name = nullptr;
+	size = sizeof(name);
+	if (AudioObjectGetPropertyData(device, &name_address, 0, nullptr, &size, &name) != noErr || name == nullptr) {
+		return @"";
+	}
+	return (__bridge_transfer NSString *)name;
+}
+
+Dictionary mic_device_info() {
+	Dictionary info;
+	info["device"] = to_godot(g_mic_device_name);
+	info["sample_rate"] = g_mic_sample_rate;
+	info["channels"] = g_mic_channels;
+	info["block_frames"] = (int64_t)g_mic_blocker.block_frames();
+	return info;
+}
+
+void mic_close_engine() {
+	if (g_mic_config_observer != nil) {
+		[[NSNotificationCenter defaultCenter] removeObserver:g_mic_config_observer];
+		g_mic_config_observer = nil;
+	}
+	if (g_mic_engine != nil) {
+		[g_mic_engine.inputNode removeTapOnBus:0];
+		[g_mic_engine stop];
+		g_mic_engine = nil; // the device is released: the microphone indicator goes off
+	}
+}
+
+void mic_schedule_restart();
+
+// Main thread: an engine on the default input device for `session`.
+Dictionary mic_open_engine(int64_t session) {
+	AVAudioEngine *engine = [[AVAudioEngine alloc] init];
+	AVAudioInputNode *input = engine.inputNode;
+	if (g_mic_voice_processing) {
+		NSError *error = nil;
+		if (![input setVoiceProcessingEnabled:YES error:&error]) {
+			Dictionary result = failure("start-failed");
+			result["code"] = error != nil ? (int64_t)error.code : (int64_t)0;
+			return result;
+		}
+	}
+	AVAudioFormat *format = [input outputFormatForBus:0];
+	if (format == nil || format.sampleRate <= 0 || format.channelCount == 0) {
+		return failure("no-device");
+	}
+	g_mic_blocker.configure(format.sampleRate, g_mic_block_ms);
+	g_mic_sample_rate = format.sampleRate;
+	g_mic_channels = (int64_t)format.channelCount;
+	g_mic_device_name = default_input_device_name();
+	const double rate = format.sampleRate;
+	// The tap runs on an AVAudioEngine thread, not the main thread.
+	[input installTapOnBus:0
+				bufferSize:(AVAudioFrameCount)g_mic_blocker.block_frames()
+					format:format
+					 block:^(AVAudioPCMBuffer *buffer, AVAudioTime *when) {
+						 if (g_mic_session.load() != session || buffer.floatChannelData == nullptr) {
+							 return;
+						 }
+						 g_mic_blocker.push(buffer.floatChannelData, (int)buffer.format.channelCount, (int)buffer.frameLength,
+								 [&](const float *mono, int frames, float rms, float peak) {
+									 const std::vector<float> samples(mono, mono + frames);
+									 emit_result_from_any_thread("microphone_block", session, ^Dictionary {
+										 PackedVector2Array packed;
+										 packed.resize((int64_t)samples.size());
+										 Vector2 *write = packed.ptrw();
+										 for (size_t i = 0; i < samples.size(); i++) {
+											 write[i] = Vector2(samples[i], samples[i]);
+										 }
+										 Dictionary block;
+										 block["frames"] = packed;
+										 block["sample_rate"] = rate;
+										 block["frame_count"] = (int64_t)samples.size();
+										 block["rms"] = (double)rms;
+										 block["peak"] = (double)peak;
+										 return block;
+									 });
+								 });
+					 }];
+	[engine prepare];
+	NSError *error = nil;
+	if (![engine startAndReturnError:&error]) {
+		[input removeTapOnBus:0];
+		Dictionary result = failure("start-failed");
+		result["code"] = error != nil ? (int64_t)error.code : (int64_t)0;
+		return result;
+	}
+	g_mic_engine = engine;
+	g_mic_config_observer = [[NSNotificationCenter defaultCenter] addObserverForName:AVAudioEngineConfigurationChangeNotification
+																			 object:engine
+																			  queue:[NSOperationQueue mainQueue]
+																		 usingBlock:^(NSNotification *note) {
+																			 mic_schedule_restart();
+																		 }];
+	Dictionary result = mic_device_info();
+	result["ok"] = true;
+	result["session"] = session;
+	return result;
+}
+
+// Main thread: the default input device or the engine's configuration
+// changed. Coalesced; the capture goes on with the new default device.
+void mic_schedule_restart() {
+	const uint64_t generation = ++g_mic_restart_generation;
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(150 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+		const int64_t session = g_mic_session.load();
+		if (generation != g_mic_restart_generation || session == 0) {
+			return;
+		}
+		mic_close_engine();
+		Dictionary opened = mic_open_engine(session);
+		Dictionary info = opened;
+		if (bool(opened["ok"])) {
+			info["event"] = "device-changed";
+		} else {
+			info["event"] = String(opened["error"]) == "no-device" ? "device-lost" : "error";
+			g_mic_session = 0;
+		}
+		emit_deferred2("microphone_capture_event", session, info);
+	});
+}
+
+void mic_listen_default_device(bool listen) {
+	AudioObjectPropertyAddress address = { kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal,
+		kAudioObjectPropertyElementMain };
+	if (listen && g_mic_default_listener == nil) {
+		g_mic_default_listener = ^(UInt32 count, const AudioObjectPropertyAddress *addresses) {
+			mic_schedule_restart();
+		};
+		AudioObjectAddPropertyListenerBlock(kAudioObjectSystemObject, &address, dispatch_get_main_queue(), g_mic_default_listener);
+	} else if (!listen && g_mic_default_listener != nil) {
+		AudioObjectRemovePropertyListenerBlock(kAudioObjectSystemObject, &address, dispatch_get_main_queue(), g_mic_default_listener);
+		g_mic_default_listener = nil;
+	}
+}
+
+} // namespace
+
+namespace vgd {
+
+Dictionary microphone_capture_start(const Dictionary &options) {
+	if (!g_active) {
+		return failure("unsupported");
+	}
+	// Never opens the device without the permission: the request (and its
+	// prompt) is requestMicrophonePermission()'s job, at the moment it is needed.
+	const String status = microphone_status_for_capture();
+	if (status != "granted") {
+		Dictionary result = failure("not-granted");
+		result["status"] = status;
+		return result;
+	}
+	microphone_capture_stop(); // one capture at a time
+	const double block_ms = double(options.get("block_ms", 20.0));
+	g_mic_block_ms = block_ms < 5 ? 5 : (block_ms > 200 ? 200 : block_ms);
+	g_mic_voice_processing = bool(options.get("voice_processing", false));
+	const int64_t session = g_mic_next_session++;
+	g_mic_session = session;
+	Dictionary opened = mic_open_engine(session);
+	if (!bool(opened["ok"])) {
+		g_mic_session = 0;
+		return opened;
+	}
+	mic_listen_default_device(true);
+	return opened;
+}
+
+bool microphone_capture_stop() {
+	const bool running = g_mic_session.load() != 0 || g_mic_engine != nil;
+	g_mic_session = 0;
+	g_mic_restart_generation++;
+	mic_listen_default_device(false);
+	mic_close_engine();
+	return running;
+}
+
+Dictionary microphone_capture_state() {
+	Dictionary result = mic_device_info();
+	result["ok"] = g_active;
+	result["running"] = g_mic_session.load() != 0;
+	result["session"] = g_mic_session.load();
+	result["voice_processing"] = g_mic_voice_processing;
+	return result;
+}
+
+} // namespace vgd
+

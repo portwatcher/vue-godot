@@ -134,6 +134,20 @@ export type {
   GlobalHotkeyHandlers,
 } from './platform/hotkey.js'
 export { parseAccelerator } from './platform/accelerator.js'
+export {
+  MicrophoneCaptureError,
+  isMicrophoneCaptureError,
+  readMicrophoneBlock,
+  startMicrophoneCapture,
+} from './platform/microphone-capture.js'
+export type {
+  MicrophoneBlock,
+  MicrophoneCapture,
+  MicrophoneCaptureFailureReason,
+  MicrophoneCaptureOptions,
+  MicrophoneDevice,
+  MicrophoneLevel,
+} from './platform/microphone-capture.js'
 export { getScreenState, onScreenStateChange } from './platform/screen-state.js'
 export type { ScreenState } from './platform/screen-state.js'
 export {

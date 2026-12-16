@@ -184,6 +184,8 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     screen_capture_result: new godot.FakeSignal(),
     screen_state_changed: new godot.FakeSignal(),
     launch_finished: new godot.FakeSignal(),
+    microphone_block: new godot.FakeSignal(),
+    microphone_capture_event: new godot.FakeSignal(),
   }
   for (const method of new Set([...Object.keys(defaults), ...Object.keys(impl)])) {
     // `{ method: undefined }`: an older add-on without that method.

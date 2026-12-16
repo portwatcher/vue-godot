@@ -127,6 +127,8 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | `getLaunchAtLoginStatus()`, `setLaunchAtLogin()`, `onLaunchAtLoginStatusChange()` | function | macOS `SMAppService` (exported, signed app; the status is cached, see below); Linux XDG autostart; Windows unsupported. |
 | `registerGlobalHotkey(accelerator, { onPress, onRelease })` / `useGlobalHotkey(accelerator, handlers, enabled?, { onError })` | function, composable | System-wide hotkey with press and release (push-to-talk), no extra macOS permission; needs Cmd or Ctrl. A combination macOS would not deliver throws `GlobalHotkeyError` with a `reason` (see "Global hotkeys"). |
 | `isDesktopInputReady()` / `whenDesktopInputReady()` | function | Mouse and wheel input reaches the app's windows (no background launch, or it has ended); wait for it before showing a window that takes input (see "Launch without taking the focus"). |
+| `startMicrophoneCapture(options)` | function | Microphone capture between start and `stop()`, in blocks of `blockMs` (20) as a PackedVector2Array with the sample rate and level; asks for the permission only when undecided and never opens the device without it (see "Microphone capture"). macOS with add-on 0.0.4+ (feature `microphone-capture`). |
+| `MicrophoneCaptureError` / `isMicrophoneCaptureError()` / `readMicrophoneBlock()` | class, guard, function | `reason`: `not-granted`, `no-device`, `device-lost`, `start-failed`, `unsupported`. |
 | `getScreenCapturePermission()` / `requestScreenCapturePermission()` | function | Screen Recording permission: read without a prompt; the system prompt only on request (see "Screen capture"). |
 | `captureScreen(options)` / `watchScreen(options)` / `releaseScreenCapture()` | function | A small picture (default JPEG in 640 x 360) of the display a window is on, without the app's own windows, with a brightness grid to skip unchanged screens; `watchScreen` takes one every `periodMs` until `stop()`. macOS 14+ with the add-on (feature `screen-capture`). |
 | `ScreenCaptureError` / `isScreenCaptureError()` | class, guard | `reason`: `not-granted`, `screen-unavailable`, `unsupported`, `no-display`, `capture-failed`, `timeout`. |
@@ -651,6 +653,64 @@ screens did sleep / wake, session did resign / become active, will sleep /
 did wake. Nothing polls, so the state never keeps an idle app awake. Without
 the add-on `supported` is false and `visible` true.
 
+## Microphone capture (macOS)
+
+With `audio/driver/enable_input=true` Godot 4.8 builds its CoreAudio input at
+engine start and macOS shows the microphone prompt then (seen 22 s after a
+launch, before sign-in). Godot reads that setting only at start. So keep it
+off and capture through the add-on between an explicit start and stop:
+
+```ts
+import { startMicrophoneCapture } from '@vue-godot/desktop'
+
+const capture = await startMicrophoneCapture({
+  blockMs: 20, // 960 frames at 48 kHz
+  onBlock: (block) => sdk.push_voice_audio(block.frames, block.sampleRate),
+  onError: (error) => console.warn(error.reason),
+  onDeviceChange: (device) => console.log(device.name),
+})
+// later
+capture.stop() // the device is released and the microphone indicator goes off
+```
+
+- **Permission:** the start reads the state without a prompt; when it is
+  undecided it calls `requestMicrophonePermission()` (the prompt comes now,
+  and an active accessory app takes the regular policy for it, see "System
+  prompts and accessory apps"); when it is refused it rejects with
+  `not-granted` and the add-on never opens the device (it checks again
+  itself).
+- **Blocks:** AVAudioEngine's input tap runs off the main thread; the add-on
+  mixes the channels to mono, cuts blocks of `blockMs` and measures RMS and
+  peak (on a fake source: 1.7 ms of CPU per second of audio). `block.frames`
+  is a Godot `PackedVector2Array` with the mono sample in x and y, made once
+  in the add-on: pass it on as it is (an SDK's `push_voice_audio(frames,
+  mix_rate)` takes stereo frames). `block.samples()` copies the mono samples
+  into a `Float32Array` when you need them. No resampling: `sampleRate` is the
+  device's.
+- **Device:** the default input device at start; when the default changes
+  (or AVAudioEngine reports a configuration change) the capture goes on with
+  the new one and `onDeviceChange` says so; when none is left it stops with
+  `device-lost`.
+- **Power:** the app is held awake while the capture runs (`holdAwake`), so
+  blocks keep their pace when the power policy would idle.
+- One capture at a time: a new start stops the running one.
+
+`voiceProcessing: true` turns on Apple's voice processing on the input
+(`setVoiceProcessingEnabled`: echo cancellation, noise suppression, automatic
+gain). Off by default, and not checked with sound:
+
+- macOS cancels the echo of what plays through the **same** voice-processing
+  unit. Godot plays a pet's voice through its own CoreAudio output, so the
+  pet's own voice is most likely not cancelled; that would need the playback
+  to go through the add-on's engine.
+- macOS lowers ("ducks") other audio while voice processing runs, the pet's
+  voice included (macOS 14+ can lower it less); the input becomes mono at a
+  fixed rate; processing adds about 10–20 ms; a Bluetooth headset may switch
+  to its call profile, and every playback then sounds worse.
+
+Not checked with a real microphone (it needs the user's word): blocks from a
+real device, the device change, the indicator going off at `stop()`.
+
 ## Global hotkeys (macOS)
 
 `RegisterEventHotKey` answers `noErr` for a combination that an enabled macOS
@@ -894,11 +954,15 @@ the 10 s limit left for the others), the status of a window hidden during a
 placement or placed after a "recreate", and a timer from before an uninstall.
 It also compiles `native/src/macos/prompt_return.mm` with a check program
 (`scripts/check-prompt-return.mjs`) on a fake app and a fake window server
-that hands the front to the most recent regular app when a prompt closes: the
-front comes back after a prompt, the setting off reproduces the defect, no
-switch when a regular app took the front or the app was not front, the switch
-back after the grace period, two prompts in one request, a regular app left
-alone, the app's own policy kept, and an uninstall. And it compiles
+that hands the front to the most recent app that was front as a regular app
+when a prompt closes: the switch before the prompt brings the front back, the
+setting off reproduces the defect, no Dock icon for an operation that cannot
+prompt, an inactive app left alone, overlapping operations, no flicker
+between two prompts, the app's own policy kept, and an uninstall. It compiles
+`native/src/macos/audio_blocks.mm` (`scripts/check-audio-blocks.mjs`) with a
+fake microphone: stereo buffers of uneven lengths become continuous mono
+blocks of 20 ms with their RMS and peak. The smoke checks that the capture
+start refuses without the permission and opens no device. And it compiles
 `native/src/macos/capture_image.mm` (`scripts/check-capture-image.mjs`) on
 synthetic pictures: the output size, the brightness grid, the change measure
 (0 for the same picture, a clear change for a moved window), JPEG and PNG
