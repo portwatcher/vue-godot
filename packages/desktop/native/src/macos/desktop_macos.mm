@@ -650,6 +650,16 @@ int64_t get_window_number(int64_t handle) {
 	return window != nil ? (int64_t)window.windowNumber : 0;
 }
 
+bool prepare_all_spaces_show() {
+	if (!app_ready()) {
+		return false;
+	}
+	// macOS decides whether a window may join another app's full-screen Space
+	// when the window is first ordered in: Godot makes the next one under the
+	// accessory policy (space_placement.h).
+	return vgd_macos::space_placement_begin_switch();
+}
+
 Dictionary get_window_space_placement(int64_t handle) {
 	NSWindow *window = window_from_handle(handle);
 	NSDictionary *state = window != nil ? vgd_macos::space_placement_state(window) : nil;

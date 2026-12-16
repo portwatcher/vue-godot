@@ -152,11 +152,22 @@ class DesktopWindowController implements DesktopWindow {
     this.replacingNativeWindow = true
     try {
       this.node.hide()
-      this.node.show()
+      this.makeNativeWindow()
     } finally {
       this.replacingNativeWindow = false
     }
     this.applyNativeWindowStyle()
+  }
+
+  /**
+   * Show the Window node, which makes a new native window. macOS decides at
+   * that first order-in whether an all-Spaces window may join another app's
+   * full-screen Space; the add-on switches a regular, inactive app to the
+   * accessory policy first (and back once the window is placed).
+   */
+  private makeNativeWindow(): void {
+    if (this.flags.allSpaces && nativeDesktop.hasFeature('all-spaces')) nativeDesktop.prepareAllSpacesShow()
+    this.node.show()
   }
 
   get id(): number {
@@ -320,7 +331,7 @@ class DesktopWindowController implements DesktopWindow {
       if (changed) this.afterVisibilityChange(true)
     } else {
       // Godot makes a new native window here (it destroyed the old one on hide).
-      this.node.show()
+      this.makeNativeWindow()
     }
     this.applyNativeWindowStyle()
     if (options.activate) {

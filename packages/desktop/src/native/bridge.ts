@@ -131,6 +131,7 @@ interface VueGodotDesktopSingleton {
   get_window_number(handle: number): number
   get_window_appearance(handle: number): unknown
   get_window_space_placement(handle: number): unknown
+  prepare_all_spaces_show(): boolean
   set_activation_policy(policy: string): boolean
   get_activation_policy(): string
   activate_app(): unknown
@@ -281,6 +282,15 @@ export const nativeDesktop = {
       alphaValue: readNumber(value, 'alpha_value'),
       layerOpaque: typeof layer === 'boolean' ? layer : null,
     }
+  },
+  /**
+   * Before Godot makes a new all-Spaces window (macOS): switch to the accessory
+   * policy for its placement while the app has the regular policy and is not
+   * active, because macOS decides at the first order-in whether a window may
+   * join another app's full-screen Space. True while that switch is on.
+   */
+  prepareAllSpacesShow(): boolean {
+    return withNative((desktop) => desktop.prepare_all_spaces_show()) === true
   },
   /** How the add-on placed an all-Spaces window on the active Space; null without a native window. */
   getWindowSpacePlacement(handle: number): NativeWindowSpacePlacement | null {

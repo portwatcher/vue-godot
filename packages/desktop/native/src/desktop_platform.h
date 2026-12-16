@@ -48,6 +48,10 @@ int64_t get_window_number(int64_t handle);
 // status ("idle", "pending", "placed", "recreate", "failed"), attempts,
 // accessory_switch, all_spaces, on_active_space, switch_active.
 godot::Dictionary get_window_space_placement(int64_t handle);
+// Before Godot makes a new all-Spaces window: switch to the accessory policy
+// for its placement while the app has the regular policy and is not active.
+// True while that switch is on.
+bool prepare_all_spaces_show();
 // isOpaque, backgroundColor alpha, hasShadow, alphaValue and the content
 // layer's opaque flag: what makes a window see-through, read without a capture.
 godot::Dictionary get_window_appearance(int64_t handle);

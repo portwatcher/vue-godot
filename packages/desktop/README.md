@@ -141,15 +141,22 @@ on the same monitor at another index, or clamped on the primary screen.
   that Godot made while the app had the regular policy (Godot makes a new
   native window at every show of a window other than the main one) landed on
   a desktop Space; the all-Spaces behaviour and ordering it in again did not
-  move it, nor did one more order-in 150 ms after a switch back to the
-  accessory policy. For a regular app (one with a Dock icon) macOS is known to
+  move it, nor did three more order-ins under the accessory policy. A new
+  native window that Godot made under the accessory policy joined the
+  full-screen Space and stayed there after the switch back to regular: macOS
+  decides when a window is first ordered in. For a regular app (one with a Dock icon) macOS is known to
   allow it for non-activating panels (`NSPanel`); Godot creates every window
   as an `NSWindow` subclass. The add-on makes a `focus: 'on-demand'` or
   `'never'` window non-activating (see below) and leaves its style mask alone:
   Godot reads "borderless" as `styleMask == NSWindowStyleMaskBorderless`, and
   a window that reported the panel style bit came back from its next show
   with a title bar and a shadow.
-- The add-on therefore places every shown all-Spaces window that is not on
+- So `DesktopWindow` lets Godot make an all-Spaces window under the
+  accessory policy: before it shows one (and before a new native window, see
+  step 3) while the app has the regular policy and is not active, the add-on
+  switches to the accessory policy (`nativeDesktop.prepareAllSpacesShow()`),
+  and switches back once the window is on the active Space.
+- The add-on also places every shown all-Spaces window that is not on
   the active Space (windows already there are left alone), when a window joins
   all Spaces (at every show), after an activation-policy change (also at the
   end of a background launch and when `activateApp()` ends it) and after every
@@ -171,9 +178,10 @@ on the same monitor at another index, or clamped on the primary screen.
      visibility events reach the app), and Godot orders the new window in
      under that policy, as at the launch. At most once in 10 s.
   4. Otherwise the placement failed, and `DesktopWindow` logs one warning.
-  Which step places a regular app's new window on a full-screen Space is for
-  the read-only proof to show; showing the window while the app has the
-  accessory policy is the known way.
+  In the read-only proof before the switch at show existed, step 3 placed a
+  regular app's new window, about 2.5 s after the show; steps 1 and 2 did
+  not. Steps 1 and 2 still serve windows that a policy change or a Space
+  change left behind.
 - `nativeDesktop.getWindowSpacePlacement(handle)` reports the placement:
   `status` (`idle`, `pending`, `placed` after at least one retry, `recreate`,
   `failed`), `attempts`, `accessorySwitch`, `allSpaces`, `onActiveSpace` and
@@ -431,10 +439,15 @@ What stays with the app (the add-on cannot set it):
   `show({ activate: true })`, activates the app and moves the user to that
   window's Space. A new ordinary window opened while the user is on another
   app's full-screen Space is placed on a desktop Space.
-- Where it can, the app shows an all-Spaces window (a desktop pet) while it
-  has the accessory policy. A window shown under the regular policy reaches
-  another app's full-screen Space only through the placement steps above (up
-  to about 4 s, with a short switch of the Dock icon).
+- An all-Spaces window (a desktop pet) that `DesktopWindow` shows while the
+  app has the regular policy and is not active is made under a short switch
+  to the accessory policy (the Dock icon is gone for that moment). An app
+  that shows the Window node itself, or turns the switch off, gets the
+  placement steps above (up to about 4 s).
+- The first start of a newly exported or newly installed app can take several
+  seconds longer than later starts: macOS checks the new bundle and compiles
+  Godot's Metal shaders (in the proof, 7.3 s for a fresh copy of the demo,
+  then 1–2 s).
 
 ## Requirements
 
@@ -473,9 +486,12 @@ only while the launch runs. It also compiles `native/src/macos/space_placement.m
 with a check program (`scripts/check-space-placement.mjs`) that runs the
 placement steps on fake windows with a virtual clock, for a window server that
 decides at each order-in and for one that keeps a window where it was made:
-retries, the accessory switch and its end, a new native window, the 10 s
-limit, a newer request replacing a running one, and the app setting its own
-policy or activating meanwhile.
+retries, the accessory switch and its end, the switch before a window is made
+(placed at once when the window server sees the policy in time, a new native
+window when it does not, no switch while the app is active, a switch that
+never sees a window ends), a new native window, the 10 s limit, a newer
+request replacing a running one, and the app setting its own policy or
+activating meanwhile.
 
 The read-only full-screen proof records the front app and whether the Dock's
 window is on screen (it is not on a full-screen Space) before and after the

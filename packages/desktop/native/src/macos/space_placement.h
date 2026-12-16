@@ -1,18 +1,24 @@
 // Placement of all-Spaces windows on the active Space, another app's
 // full-screen Space included (macOS).
 //
-// What the proof on a real full-screen Space showed (Godot 4.8, macOS 26):
+// What the proofs on a real full-screen Space showed (Godot 4.8, macOS 26):
 // - A window that was ordered in while the app had the accessory policy
 //   joined the full-screen Space, and stayed there after the switch to the
 //   regular policy.
 // - A window that Godot made while the app had the regular policy (Godot
 //   makes a new native window at every show) landed on a desktop Space. It
 //   stayed there after the add-on gave it the all-Spaces behaviour and
-//   ordered it in again, and after the switch back to the accessory policy
-//   with one more order-in 150 ms later.
+//   ordered it in again, after three more order-ins under the accessory
+//   policy, and after the switch back to the accessory policy.
+// - A new native window that Godot made under the accessory policy joined
+//   the full-screen Space and stayed after the switch back to regular. macOS
+//   decides when a window is first ordered in.
 //
-// The placement therefore climbs a ladder, for the windows that are not on
-// the active Space only:
+// So a window should be made under the accessory policy:
+// space_placement_begin_switch() switches before DesktopWindow lets Godot make
+// the window (while the app has the regular policy and is not active). The
+// placement then climbs a ladder, for the windows that are not on the active
+// Space only:
 // 1. order the window in again at 0.15 s, 0.5 s and 1.5 s after the request
 //    (a policy change reaches the window server late);
 // 2. while the app has the regular policy and is not active, switch to the
@@ -57,6 +63,10 @@ void space_placement_install(const SpacePlacementHooks &hooks);
 void space_placement_uninstall();
 // Start a placement (supersedes one that is running).
 void space_placement_request();
+// Before a new all-Spaces window is made: the accessory switch now, if the
+// app may switch (see may_switch_to_accessory), and a placement that switches
+// back once the window is on the active Space. True while the switch is on.
+bool space_placement_begin_switch();
 // The temporary accessory switch is on.
 bool space_placement_switch_active();
 // The app set a policy itself: keep it, no switch back.

@@ -296,6 +296,49 @@ int main() {
 		run_until(10);
 		check(env.switches_on == 1, "end: no second switch while active");
 
+		// 12. The switch before the window is made (DesktopWindow.show): with a
+		// window server that sees the policy at once, the new window is made
+		// under the accessory policy and joins the active Space: no order-in, no
+		// new native window, back to regular.
+		reset(true, true);
+		env.lag = 0;
+		env.recreate_on_report = true;
+		check(space_placement_begin_switch(), "begin: switch on");
+		window = make_window();
+		space_placement_request(); // set_window_all_spaces
+		run_until(10);
+		check(window.onSpace && window.brings == 0 && env.windows.count == 1, "begin: placed as made, brings=" + std::to_string(window.brings));
+		check(env.reports.empty(), "begin: nothing to report " + reports());
+		check(env.switches_on == 1 && env.switches_off == 1 && env.regular && !space_placement_switch_active(), "begin: back to regular");
+
+		// 13. The policy reaches the window server late: the window is made
+		// under regular after all; the new native window is the fallback.
+		reset(true, true);
+		env.recreate_on_report = true;
+		check(space_placement_begin_switch(), "begin late: switch on");
+		window = make_window();
+		space_placement_request();
+		run_until(10);
+		check(env.windows.lastObject.onSpace && has_report("recreate:0:3:switch"), "begin late: placed by a new native window " + reports());
+		check(env.switches_on == 1 && env.switches_off == 1 && env.regular, "begin late: one switch, back to regular");
+
+		// 14. No switch while the app is active, with the switch turned off, or
+		// with the accessory policy already.
+		reset(true, true);
+		env.active = true;
+		check(!space_placement_begin_switch() && env.switches_on == 0, "begin: not while active");
+		reset(true, true);
+		env.switch_allowed = false;
+		check(!space_placement_begin_switch() && env.switches_on == 0, "begin: not when turned off");
+		reset(false, true);
+		check(!space_placement_begin_switch() && env.switches_on == 0, "begin: not under accessory");
+
+		// 15. The window is never shown: the switch does not stay on.
+		reset(true, true);
+		check(space_placement_begin_switch(), "begin unused: switch on");
+		run_until(10);
+		check(env.switches_off == 1 && env.regular && !space_placement_switch_active(), "begin unused: back to regular");
+
 		// 11. Not installed: a request does nothing.
 		space_placement_uninstall();
 		space_placement_request();

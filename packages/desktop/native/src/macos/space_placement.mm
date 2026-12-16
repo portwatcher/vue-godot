@@ -158,6 +158,22 @@ void space_placement_request() {
 	});
 }
 
+bool space_placement_begin_switch() {
+	if (!g_installed) {
+		return false;
+	}
+	if (!g_switched && g_hooks.may_switch_to_accessory()) {
+		g_switched = true;
+		g_hooks.set_accessory(YES);
+	}
+	if (g_switched) {
+		// Ends the switch once the new window is placed (or the placement
+		// failed); the window requests one too when it joins all Spaces.
+		space_placement_request();
+	}
+	return g_switched;
+}
+
 bool space_placement_switch_active() {
 	return g_installed && g_switched;
 }

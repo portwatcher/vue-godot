@@ -130,10 +130,11 @@ still hands the focus back afterwards. Mac App Store builds must turn it off.
 - A window ordered in under the accessory policy stays on another app's
   full-screen Space after a switch to the regular policy; a window Godot makes
   under the regular policy (at every show of a window other than the main one)
-  lands on a desktop Space, and ordering it in again does not move it. The
-  add-on places such windows with retries, a short switch to the accessory
-  policy and, last, a new native window (package README, "Hiding, Spaces and
-  full-screen apps").
+  lands on a desktop Space, and ordering it in again does not move it: macOS
+  decides when a window is first ordered in. `DesktopWindow` switches a
+  regular, inactive app to the accessory policy for a moment before Godot
+  makes such a window; retries and, last, a new native window are the
+  fallback (package README, "Hiding, Spaces and full-screen apps").
 - Godot keeps rendering at the display refresh rate (120 Hz on ProMotion) and
   does not pause hidden windows; use `createPowerPolicy` (frame cap, idle frame
   rate, render loop off while every window is hidden).

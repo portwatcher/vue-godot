@@ -62,6 +62,41 @@ test('an all-Spaces window gets the non-activating style before it joins all Spa
   win.dispose()
 })
 
+test('an all-Spaces window is prepared for the accessory switch before Godot makes its native window', () => {
+  const { native } = setup()
+  const order = () =>
+    native.calls
+      .map(([name]) => name)
+      .filter((name) => ['prepare_all_spaces_show', 'set_window_nonactivating', 'set_window_all_spaces'].includes(name))
+  const win = desktop.openDesktopWindow({ size: { width: 300, height: 450 }, focus: 'never', allSpaces: true })
+  win.hide()
+  native.calls.length = 0
+  let preparedBeforeShow = false
+  const show = win.node.show.bind(win.node)
+  win.node.show = () => {
+    preparedBeforeShow = native.called('prepare_all_spaces_show').length === 1
+    show()
+  }
+  win.show()
+  assert.ok(preparedBeforeShow)
+  assert.equal(order()[0], 'prepare_all_spaces_show')
+  assert.ok(order().includes('set_window_all_spaces'))
+
+  // The fallback new native window is prepared the same way.
+  native.calls.length = 0
+  native.emit('window_space_placement', win.handle, { status: 'recreate', attempts: 3, accessory_switch: true })
+  assert.equal(order()[0], 'prepare_all_spaces_show')
+  win.dispose()
+
+  // Without allSpaces: nothing to prepare.
+  native.calls.length = 0
+  const plain = desktop.openDesktopWindow({ size: { width: 200, height: 200 }, focus: 'never' })
+  plain.hide()
+  plain.show()
+  assert.equal(native.called('prepare_all_spaces_show').length, 0)
+  plain.dispose()
+})
+
 test('a window the add-on cannot place gets a new native window, without visibility events; a failure warns once', () => {
   const { native } = setup()
   const win = desktop.openDesktopWindow({ title: 'Pet', size: { width: 300, height: 450 }, focus: 'never', allSpaces: true })

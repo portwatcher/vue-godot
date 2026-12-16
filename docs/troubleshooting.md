@@ -350,9 +350,12 @@ Check the window's options and the app's policy: `allSpaces`, a `focus` of
 not set to `false`. Accessory mode is the known way for a window to float over
 another app's full-screen Space. A window that Godot made while the app had
 the regular policy (after a hide and show, for example) lands on a desktop
-Space; the add-on then retries, switches to the accessory policy for a moment
-(unless `vue_godot_desktop/macos/full_screen_accessory_switch=false`) and, last,
-lets Godot make a new native window. `nativeDesktop.getWindowSpacePlacement(handle)`
+Space, because macOS decides when a window is first ordered in. `DesktopWindow`
+therefore switches a regular, inactive app to the accessory policy for a
+moment before Godot makes such a window (unless
+`vue_godot_desktop/macos/full_screen_accessory_switch=false`); if the window
+still lands off the active Space, the add-on retries and, last, lets Godot make
+a new native window under that policy. `nativeDesktop.getWindowSpacePlacement(handle)`
 says how far it got; a `DesktopWindow` logs one warning
 (`kept the all-Spaces window ... off the active Space`) when it failed. Show
 the window while the app has the accessory policy where you can. If the
