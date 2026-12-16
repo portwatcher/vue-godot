@@ -132,14 +132,32 @@ func fullScreenSpaceState() -> [String: Any] {
   let dockWindow = list.contains { w in
     (w[kCGWindowOwnerName as String] as? String) == "Dock" && (w[kCGWindowLayer as String] as? Int) == 20
   }
-  let covering = list.first { w in
+  // A full-screen app may draw its Space with several full-width windows
+  // (Chrome: tab strip, toolbar and content windows stacked from y=33): it
+  // covers the screen when the union of their heights does.
+  var spans: [pid_t: [(CGFloat, CGFloat)]] = [:]
+  var owners: [pid_t: String] = [:]
+  for w in list {
     let b = bounds(w)
-    return (w[kCGWindowLayer as String] as? Int) == 0 && (w[kCGWindowOwnerPID as String] as? pid_t) != me
-      && b.width >= screen.width - 1 && b.height >= screen.height - 60
+    guard (w[kCGWindowLayer as String] as? Int) == 0, let pid = w[kCGWindowOwnerPID as String] as? pid_t, pid != me,
+      b.width >= screen.width - 1 else { continue }
+    spans[pid, default: []].append((b.minY, b.maxY))
+    owners[pid] = w[kCGWindowOwnerName as String] as? String ?? "?"
   }
+  func coveredHeight(_ ranges: [(CGFloat, CGFloat)]) -> CGFloat {
+    var total: CGFloat = 0
+    var end: CGFloat = -.greatestFiniteMagnitude
+    for (lo, hi) in ranges.sorted(by: { $0.0 < $1.0 }) where hi > end {
+      total += hi - max(lo, end)
+      end = hi
+    }
+    return total
+  }
+  let covering = spans.first { coveredHeight($0.value) >= screen.height - 60 }
   return [
     "visible": covering != nil && !dockWindow,
-    "app": covering?[kCGWindowOwnerName as String] ?? NSNull(),
+    "app": covering.map { owners[$0.key] ?? "?" } ?? NSNull(),
+    "covering_windows": covering?.value.count ?? 0,
     "dock_window_on_screen": dockWindow,
     "screen": [screen.width, screen.height],
   ]
