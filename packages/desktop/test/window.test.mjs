@@ -560,14 +560,20 @@ test('on-demand NSPanel emits text_changed (v-model), handles focus switches, se
 
   // Panel -> Fallback (fieldC session 3 -> TextEdit D):
   // Final ruling: NO in-place cross-kind move. Ends the active panel session completely,
-  // releases focus from TextEdit D, and starts nothing; the next click starts fallback normally!
+  // defers focus release from TextEdit D until nextFrame (so focus_entered precedes focus_exited),
+  // and starts nothing; the next click starts fallback normally!
+  const textDFocusOrder = []
+  textD.focus_entered.connect(new godot.Callable(() => textDFocusOrder.push('enter')))
+  textD.focus_exited.connect(new godot.Callable(() => textDFocusOrder.push('exit')))
   node.focus(textD)
   assert.equal(native.called('end_input_panel').at(-1)[1], 3)
   assert.equal(fieldC.has_theme_color_override('font_color'), false)
   assert.equal(win.keyboard.active, false, 'Panel -> Fallback ends session instead of moving in place')
-  assert.equal(textD.has_focus(), false, 'Panel -> Fallback releases focus from the new field')
   assert.equal(native.called('begin_keyboard_input').length, 0, 'Panel -> Fallback starts nothing')
   assert.equal(node.unfocusable, true)
+  frames.flushFrames()
+  assert.equal(textD.has_focus(), false, 'Panel -> Fallback releases focus from the new field after one frame')
+  assert.deepEqual(textDFocusOrder, ['enter', 'exit'], 'TextEdit focus_entered precedes focus_exited')
   assert.deepEqual(transitionEvents, [
     { active: true, restoredApp: undefined },
     { active: false, restoredApp: undefined },
@@ -598,16 +604,19 @@ test('on-demand NSPanel emits text_changed (v-model), handles focus switches, se
   assert.deepEqual(transitionEvents, [{ active: true, restoredApp: undefined }], 'Fallback -> Fallback emits no spurious onChange')
 
   // Fallback -> Panel (TextEdit E -> fieldC):
-  // Final ruling (Round 4 #2): NO in-place cross-kind move. Ends fallback completely via
-  // end_keyboard_input(handle, true), releases focus from fieldC, and starts NO panel!
+  // Final ruling (Round 4 #2, Round 5 #1): NO in-place cross-kind move. Ends fallback completely via
+  // end_keyboard_input(handle, true), defers focus release from fieldC so LineEdit NOTIFICATION_FOCUS_ENTER
+  // never re-grabs focus or opens a panel in place, and releases focus after one frame!
   const panelsBeforeCross = native.called('begin_input_panel').length
   node.focus(fieldC)
   assert.equal(win.keyboard.active, false, 'Fallback -> Panel ends fallback instead of racing panel with async activation')
-  assert.equal(fieldC.has_focus(), false, 'Fallback -> Panel releases focus from fieldC')
   assert.equal(native.called('end_keyboard_input').length, 1, 'Fallback -> Panel ends fallback by normal end path')
   assert.equal(native.called('end_keyboard_input')[0][2], true)
   assert.equal(native.called('begin_input_panel').length, panelsBeforeCross, 'Fallback -> Panel starts no panel in place')
   assert.equal(node.unfocusable, true)
+  frames.flushFrames()
+  assert.equal(fieldC.has_focus(), false, 'Fallback -> Panel releases focus from fieldC after one frame')
+  assert.equal(native.called('begin_input_panel').length, panelsBeforeCross, 'Fallback -> Panel still starts no panel after frame')
 
   // User's next click on fieldC starts a clean panel session (zero half-held fallback state).
   node.focus(fieldC)
@@ -638,7 +647,8 @@ test('on-demand NSPanel emits text_changed (v-model), handles focus switches, se
   assert.equal(unfocusableDuringHiddenKb, false, 'node.unfocusable is cleared before begin_keyboard_input runs')
   assert.equal(winHiddenKb.keyboard.active, false, 'window-hidden refusal does not activate fallback')
   assert.equal(winHiddenKb.node.unfocusable, true, 'node.unfocusable restored to true after begin_keyboard_input fails')
-  assert.equal(textHiddenKb.has_focus(), false, 'field loses focus when begin_keyboard_input fails')
+  frames.flushFrames()
+  assert.equal(textHiddenKb.has_focus(), false, 'field loses focus after frame when begin_keyboard_input fails')
   assert.equal(winHiddenKbNative.called('begin_keyboard_input').length, 1)
 
   // Round 4 #1 (DisplayServer fallback): node.unfocusable is ALSO false before window_move_to_foreground runs.
@@ -684,15 +694,66 @@ test('on-demand NSPanel emits text_changed (v-model), handles focus switches, se
   panelFailHidden = true
   winP2P.node.focus(p2pB)
   assert.equal(winP2P.keyboard.active, false, 'Panel -> Panel parent-hidden sets active=false')
-  assert.equal(p2pB.has_focus(), false, 'Panel -> Panel parent-hidden releases focus from B')
   assert.equal(panelHiddenNative.called('begin_keyboard_input').length, 0, 'Panel -> Panel parent-hidden never activates fallback')
   assert.deepEqual(p2pEvents, [true, false], 'Panel -> Panel parent-hidden emits onChange(false)')
+  frames.flushFrames()
+  assert.equal(p2pB.has_focus(), false, 'Panel -> Panel parent-hidden releases focus from B after one frame')
   // Once window is visible again, refocusing p2pB opens a new panel cleanly (not stuck!).
   panelFailHidden = false
   winP2P.node.focus(p2pB)
   assert.equal(winP2P.keyboard.active, true, 'refocusing B recovers cleanly after parent-hidden')
   assert.equal(panelSeq, 2)
   assert.deepEqual(p2pEvents, [true, false, true])
+
+  // Round 5 #1: Panel -> Panel where second begin_input_panel returns failed (not hidden)
+  // must NOT recurse or escalate to fallback!
+  let failP2PMode = false
+  let failP2PSeq = 0
+  const failP2PNative = installNative(
+    {
+      begin_input_panel: () => (failP2PMode ? { ok: false, error: 'panel-error', session: 0 } : { ok: true, session: ++failP2PSeq }),
+    },
+    ['all-spaces', 'keyboard-input', 'nonactivating-input-panel', 'nonactivating-window'],
+  )
+  const winP2PFail = desktop.openDesktopWindow({ size: { width: 300, height: 520 }, focus: 'on-demand' })
+  const p2pFailA = new godot.LineEdit()
+  p2pFailA.window = winP2PFail.node
+  const p2pFailB = new godot.LineEdit()
+  p2pFailB.window = winP2PFail.node
+  winP2PFail.node.focus(p2pFailA)
+  assert.equal(winP2PFail.keyboard.active, true)
+  failP2PMode = true
+  winP2PFail.node.focus(p2pFailB)
+  frames.flushFrames()
+  assert.equal(winP2PFail.keyboard.active, false, 'Panel -> Panel failed ends session without fallback')
+  assert.equal(failP2PNative.called('begin_keyboard_input').length, 0, 'Panel -> Panel failed never escalates to fallback')
+  assert.equal(p2pFailB.has_focus(), false, 'Panel -> Panel failed releases focus after one frame')
+
+  // Round 5 #1: setMode and dispose cancel pending deferred focus releases.
+  const cancelNative = installNative({}, ['all-spaces', 'keyboard-input', 'nonactivating-input-panel', 'nonactivating-window'])
+  const winCancelMode = desktop.openDesktopWindow({ size: { width: 300, height: 520 }, focus: 'on-demand' })
+  const cancelText = new godot.TextEdit()
+  cancelText.window = winCancelMode.node
+  const cancelLine = new godot.LineEdit()
+  cancelLine.window = winCancelMode.node
+  winCancelMode.node.focus(cancelText)
+  assert.equal(winCancelMode.keyboard.holdsWindowFocus, true)
+  winCancelMode.node.focus(cancelLine)
+  assert.equal(cancelNative.called('begin_input_panel').length, 0)
+  winCancelMode.setFlags({ focus: 'normal' })
+  frames.flushFrames()
+  assert.equal(cancelLine.has_focus(), true, 'setMode cancels pending deferred focus release')
+
+  const winCancelDispose = desktop.openDesktopWindow({ size: { width: 300, height: 520 }, focus: 'on-demand' })
+  const disposeText = new godot.TextEdit()
+  disposeText.window = winCancelDispose.node
+  const disposeLine = new godot.LineEdit()
+  disposeLine.window = winCancelDispose.node
+  winCancelDispose.node.focus(disposeText)
+  winCancelDispose.node.focus(disposeLine)
+  winCancelDispose.dispose()
+  frames.flushFrames()
+  assert.equal(disposeLine.has_focus(), true, 'dispose cancels pending deferred focus release')
 
   // Hidden / minimized on-demand window refuses both panel and fallback activation (Round 3 #2).
   // Case A: subwindow hidden via node.hide() / win.hide().
@@ -711,10 +772,12 @@ test('on-demand NSPanel emits text_changed (v-model), handles focus switches, se
   const panelsBeforeHiddenFocus = subHideNative.called('begin_input_panel').length
   const fbBeforeHiddenFocus = subHideNative.called('begin_keyboard_input').length
   subHideWin.node.focus(subHideLine)
+  frames.flushFrames()
+  assert.equal(subHideLine.has_focus(), false, 'hidden window releases LineEdit focus after one frame without recursion')
   subHideWin.node.focus(subHideText)
+  frames.flushFrames()
   assert.equal(subHideWin.keyboard.active, false, 'hidden window refuses focus')
-  assert.equal(subHideLine.has_focus(), false)
-  assert.equal(subHideText.has_focus(), false)
+  assert.equal(subHideText.has_focus(), false, 'hidden window releases TextEdit focus after one frame')
   assert.equal(subHideNative.called('begin_input_panel').length, panelsBeforeHiddenFocus, 'hidden window opens no panel')
   assert.equal(subHideNative.called('begin_keyboard_input').length, fbBeforeHiddenFocus, 'hidden window takes no fallback activation')
 
@@ -728,7 +791,9 @@ test('on-demand NSPanel emits text_changed (v-model), handles focus switches, se
   assert.equal(mainWin.visible, false)
   assert.equal(mainWin.node.visible, true)
   mainWin.node.focus(mainField)
+  frames.flushFrames()
   assert.equal(mainWin.keyboard.active, false, 'natively hidden main window refuses panel and fallback')
+  assert.equal(mainField.has_focus(), false, 'natively hidden main window releases focus after frame')
   assert.equal(mainNative.called('begin_input_panel').length, 0)
   assert.equal(mainNative.called('begin_keyboard_input').length, 0)
   assert.equal(mainWin.node.unfocusable, true)
@@ -737,7 +802,9 @@ test('on-demand NSPanel emits text_changed (v-model), handles focus switches, se
   mainWin.show()
   state().display.modes[mainWin.id] = godot.DisplayServer.WindowMode.WINDOW_MODE_MINIMIZED
   mainWin.node.focus(mainField)
+  frames.flushFrames()
   assert.equal(mainWin.keyboard.active, false, 'minimized window refuses panel and fallback')
+  assert.equal(mainField.has_focus(), false, 'minimized window releases focus after frame')
   assert.equal(mainNative.called('begin_input_panel').length, 0)
   assert.equal(mainNative.called('begin_keyboard_input').length, 0)
   state().display.modes[mainWin.id] = 0
@@ -751,7 +818,9 @@ test('on-demand NSPanel emits text_changed (v-model), handles focus switches, se
   const fieldHiddenNative = new godot.LineEdit()
   fieldHiddenNative.window = winHiddenNative.node
   winHiddenNative.node.focus(fieldHiddenNative)
+  frames.flushFrames()
   assert.equal(winHiddenNative.keyboard.active, false, 'parent-hidden error must not activate fallback')
+  assert.equal(fieldHiddenNative.has_focus(), false, 'parent-hidden releases focus after frame without recursion')
   assert.equal(hiddenPanelNative.called('begin_keyboard_input').length, 0, 'parent-hidden must never call begin_keyboard_input')
   assert.equal(winHiddenNative.node.unfocusable, true)
 

@@ -288,6 +288,7 @@ export function createKeyboardFocusController(
   host: KeyboardHost,
 ): KeyboardFocusController {
   let mode: KeyboardFocusMode = 'normal'
+  let disposed = false
   let sessionKind: KeyboardSessionKind = 'none'
   let field: Control | null = null
   let panelSession = 0
@@ -299,6 +300,7 @@ export function createKeyboardFocusController(
   let modeCleanups: Array<() => void> = []
   let fieldCleanups: Array<() => void> = []
   let panelCleanups: Array<() => void> = []
+  const pendingFocusReleases = new Set<() => void>()
 
   const notify = (value: boolean, detail: { restoredApp?: string } = {}) => {
     for (const listener of [...listeners]) {
@@ -368,9 +370,41 @@ export function createKeyboardFocusController(
     return undefined
   }
 
+  const clearPendingFocusReleases = (): void => {
+    for (const cancel of [...pendingFocusReleases]) {
+      cancel()
+    }
+    pendingFocusReleases.clear()
+  }
+
   const releaseControlFocus = (control: Control | null): void => {
-    if (control && is_instance_valid(control) && control.has_focus()) {
-      control.release_focus()
+    if (!control || !is_instance_valid(control) || !control.has_focus()) {
+      return
+    }
+    // Defer release_focus() to process_frame so Godot finishes
+    // Viewport::_gui_control_grab_focus (NOTIFICATION_FOCUS_ENTER) and
+    // _gui_call_input before focus leaves the field; calling release_focus()
+    // synchronously inside gui_focus_changed causes LineEdit to re-grab focus
+    // (re-opening the panel or recursing) and delivers focus_entered after
+    // focus_exited on TextEdit.
+    let done = false
+    let cancel: () => void = () => undefined
+    const run = () => {
+      done = true
+      pendingFocusReleases.delete(cancel)
+      if (
+        !disposed &&
+        mode === 'on-demand' &&
+        field !== control &&
+        is_instance_valid(control) &&
+        control.has_focus()
+      ) {
+        control.release_focus()
+      }
+    }
+    cancel = scheduler().nextFrame(run)
+    if (!done) {
+      pendingFocusReleases.add(cancel)
     }
   }
 
@@ -699,6 +733,7 @@ export function createKeyboardFocusController(
       if (sessionKind !== 'none') {
         controller.end({ restoreFocus: false })
       }
+      clearPendingFocusReleases()
       for (const cleanup of modeCleanups.splice(0)) {
         cleanup()
       }
@@ -755,9 +790,11 @@ export function createKeyboardFocusController(
       return () => listeners.delete(handler)
     },
     dispose() {
+      disposed = true
       if (sessionKind !== 'none') {
         controller.end({ restoreFocus: false })
       }
+      clearPendingFocusReleases()
       for (const cleanup of modeCleanups.splice(0)) {
         cleanup()
       }

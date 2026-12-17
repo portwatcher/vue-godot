@@ -149,11 +149,17 @@ export class Viewport extends Node {
   gui_release_focus() {
     const owner = this.focusOwner
     this.focusOwner = null
-    owner?.focus_exited.emit()
+    owner?._onFocusExit()
   }
   focus(control) {
+    if (control === this.focusOwner) return
+    const prev = this.focusOwner
     this.focusOwner = control
+    prev?._onFocusExit()
     this.gui_focus_changed.emit(control)
+    // Mirror Godot Viewport::_gui_control_grab_focus: NOTIFICATION_FOCUS_ENTER
+    // runs unconditionally after gui_focus_changed.
+    control?._onFocusEnter()
   }
 }
 export class SubViewport extends Viewport {}
@@ -172,7 +178,7 @@ export class Window extends Viewport {
   }
   get_window_id() { return this.visible ? this.windowId : -1 }
   show() { if (!this.visible) { this.visible = true; this.visibility_changed.emit() } }
-  hide() { if (this.visible) { this.visible = false; this.visibility_changed.emit() } }
+  hide() { if (this.visible) { this.visible = false; this.gui_release_focus(); this.visibility_changed.emit() } }
   grab_focus() { this.focusGrabs++ }
 }
 export class Color {
@@ -184,6 +190,7 @@ export class Control extends Node {
     this.size = new Vector2(100, 40)
     this.globalOrigin = new Vector2(0, 0)
     this.visibleInTree = true
+    this.focus_entered = new FakeSignal()
     this.focus_exited = new FakeSignal()
     this.tree_exited = new FakeSignal()
     this.resized = new FakeSignal()
@@ -204,9 +211,19 @@ export class Control extends Node {
     if (this.freed) throw new Error('Attempted to call has_focus on freed instance')
     return this.window?.focusOwner === this
   }
+  grab_focus() {
+    if (this.freed) throw new Error('Attempted to call grab_focus on freed instance')
+    this.window?.focus(this)
+  }
   release_focus() {
     if (this.freed) throw new Error('Attempted to call release_focus on freed instance')
     if (this.has_focus()) this.window.gui_release_focus()
+  }
+  _onFocusEnter() {
+    this.focus_entered.emit()
+  }
+  _onFocusExit() {
+    this.focus_exited.emit()
   }
   has_theme_color_override(name) { return this.themeColors.has(name) }
   get_theme_color(name) { return this.themeColors.get(name) ?? new Color(0.2, 0.2, 0.2, 1) }
@@ -247,7 +264,26 @@ export class LineEdit extends Control {
     this.editCalls = 0
   }
   is_editing() { return this.editing }
-  edit() { this.editing = true; this.editCalls++ }
+  _onFocusEnter() {
+    super._onFocusEnter()
+    // Mirror Godot LineEdit NOTIFICATION_FOCUS_ENTER -> _edit(): if focus was
+    // released synchronously during gui_focus_changed, LineEdit re-grabs focus.
+    if (!this.has_focus()) {
+      this.grab_focus()
+    }
+  }
+  _onFocusExit() {
+    this.editing = false
+    super._onFocusExit()
+  }
+  edit() {
+    if (!this.has_focus()) {
+      this.grab_focus()
+      return
+    }
+    this.editing = true
+    this.editCalls++
+  }
 }
 export class SubViewportContainer extends Control {}
 export class Camera3D extends Node {}
