@@ -126,12 +126,15 @@ export type {
 } from './utils/styleResolver.js'
 export {
   computeBoundedDimensions,
+  computeCoverCropPlan,
   configureRemoteTextureConcurrency,
   createTextureFromBuffer,
   DEFAULT_MAX_CONCURRENT_REMOTE_LOADS,
   fetchRemoteTexture,
   loadTexture,
   loadTextureFromBinary,
+  type CoverCropPlan,
+  type RemoteTextureFit,
   type RemoteTextureOptions,
 } from './utils/textureLoader.js'
 export type { HtmlImageErrorEvent } from './components/Img.js'

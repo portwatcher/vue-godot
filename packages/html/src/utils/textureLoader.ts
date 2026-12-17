@@ -3,11 +3,13 @@ import {
   FileAccess,
   Image,
   ImageTexture,
+  Rect2i,
   ResourceLoader,
   type Texture2D,
 } from 'godot'
 import { resolveAssetPath } from './assetResolver.js'
 import { parseDataUri } from './dataUri.js'
+import { coverRegion, parseObjectPosition } from './objectPosition.js'
 import {
   loadThroughRemoteTextureCache,
   type DecodedRemoteTexture,
@@ -200,6 +202,15 @@ export function loadSvgTextureFromFile(
 // Remote fetching
 // ---------------------------------------------------------------------------
 
+/** How `maxWidth`/`maxHeight` fit a decoded remote image before GPU upload. */
+export type RemoteTextureFit = 'contain' | 'cover'
+
+/** Decode-time cover crop and optional downscale plan in source pixels. */
+export interface CoverCropPlan {
+  crop: { x: number; y: number; width: number; height: number }
+  resize: { width: number; height: number } | null
+}
+
 /** Options for loading a remote (`http://` / `https://`) image. */
 export interface RemoteTextureOptions {
   /**
@@ -208,10 +219,21 @@ export interface RemoteTextureOptions {
    * while the image stays the same. An empty string means the URL.
    */
   cacheKey?: string
-  /** Downscale decoded image proportionally so its width does not exceed this (pixels). */
+  /** Downscale decoded image so its width does not exceed this (pixels). */
   maxWidth?: number
-  /** Downscale decoded image proportionally so its height does not exceed this (pixels). */
+  /** Downscale decoded image so its height does not exceed this (pixels). */
   maxHeight?: number
+  /**
+   * Fit mode when `maxWidth`/`maxHeight` are set:
+   * - `'contain'` (default): preserve full aspect ratio within bounds.
+   * - `'cover'`: crop to the `maxWidth × maxHeight` aspect ratio at decode time
+   *   (positioned by `cropPosition`, default `'center center'`) before resizing,
+   *   saving GPU memory when displaying with `objectFit: 'cover'`. Requires both
+   *   `maxWidth` and `maxHeight`; falls back to `'contain'` otherwise.
+   */
+  fit?: RemoteTextureFit
+  /** CSS `object-position` anchor for `fit: 'cover'` (e.g. `'center top'`). */
+  cropPosition?: string
   /** Generate mipmaps on the decoded image before uploading to the GPU. */
   mipmaps?: boolean
 }
@@ -294,6 +316,57 @@ export const computeBoundedDimensions = function (
   }
 }
 
+const resolveCropPosition = function (
+  cropPosition?: string,
+): { x: number; y: number } {
+  return (
+    (cropPosition ? parseObjectPosition(cropPosition) : null) ?? {
+      x: 0.5,
+      y: 0.5,
+    }
+  )
+}
+
+/** Compute decode-time cover crop rectangle and optional downscale target, never upscaling. */
+export const computeCoverCropPlan = function (
+  width: number,
+  height: number,
+  maxWidth?: number,
+  maxHeight?: number,
+  cropPosition?: string,
+): CoverCropPlan | null {
+  const boundW = normalizeMaxDimension(maxWidth)
+  const boundH = normalizeMaxDimension(maxHeight)
+  if (width <= 0 || height <= 0 || boundW === null || boundH === null) {
+    return null
+  }
+  const pos = resolveCropPosition(cropPosition)
+  const region = coverRegion(
+    { width, height },
+    { width: boundW, height: boundH },
+    pos,
+  )
+  if (!region) {
+    return null
+  }
+  const cropX = Math.max(0, Math.min(width - 1, Math.round(region.x)))
+  const cropY = Math.max(0, Math.min(height - 1, Math.round(region.y)))
+  const cropW = Math.max(1, Math.min(width - cropX, Math.round(region.width)))
+  const cropH = Math.max(1, Math.min(height - cropY, Math.round(region.height)))
+  let resize: { width: number; height: number } | null = null
+  if (cropW > boundW || cropH > boundH) {
+    const scale = Math.min(boundW / cropW, boundH / cropH)
+    resize = {
+      width: Math.max(1, Math.round(cropW * scale)),
+      height: Math.max(1, Math.round(cropH * scale)),
+    }
+  }
+  return {
+    crop: { x: cropX, y: cropY, width: cropW, height: cropH },
+    resize,
+  }
+}
+
 const resolveRemoteCacheKey = function (
   url: string,
   options: RemoteTextureOptions,
@@ -302,10 +375,15 @@ const resolveRemoteCacheKey = function (
   const w = normalizeMaxDimension(options.maxWidth) ?? 0
   const h = normalizeMaxDimension(options.maxHeight) ?? 0
   const m = options.mipmaps === true ? 1 : 0
+  const cover = options.fit === 'cover' && w > 0 && h > 0
   if (w === 0 && h === 0 && m === 0) {
     return base
   }
-  return `${base}\0w=${w},h=${h},m=${m}`
+  if (!cover) {
+    return `${base}\0w=${w},h=${h},m=${m}`
+  }
+  const pos = resolveCropPosition(options.cropPosition)
+  return `${base}\0w=${w},h=${h},m=${m},f=cover,px=${pos.x},py=${pos.y}`
 }
 
 /**
@@ -358,24 +436,57 @@ async function downloadRemoteTexture(
     return null
   }
 
-  const image = new Image()
+  let image = new Image()
   const err = callImageLoader(image, loaderMethod, buffer)
   if (err !== 0) {
     return null
   }
 
-  const target = computeBoundedDimensions(
-    Number(image.get_width()),
-    Number(image.get_height()),
-    options.maxWidth,
-    options.maxHeight,
-  )
-  if (target) {
-    image.resize(
-      target.width,
-      target.height,
-      Image.Interpolation.INTERPOLATE_BILINEAR,
+  const srcWidth = Number(image.get_width())
+  const srcHeight = Number(image.get_height())
+  const coverPlan =
+    options.fit === 'cover'
+      ? computeCoverCropPlan(
+          srcWidth,
+          srcHeight,
+          options.maxWidth,
+          options.maxHeight,
+          options.cropPosition,
+        )
+      : null
+  if (coverPlan) {
+    const { crop, resize } = coverPlan
+    if (
+      crop.x !== 0 ||
+      crop.y !== 0 ||
+      crop.width !== srcWidth ||
+      crop.height !== srcHeight
+    ) {
+      image = image.get_region(
+        new Rect2i(crop.x, crop.y, crop.width, crop.height),
+      )
+    }
+    if (resize) {
+      image.resize(
+        resize.width,
+        resize.height,
+        Image.Interpolation.INTERPOLATE_BILINEAR,
+      )
+    }
+  } else {
+    const target = computeBoundedDimensions(
+      srcWidth,
+      srcHeight,
+      options.maxWidth,
+      options.maxHeight,
     )
+    if (target) {
+      image.resize(
+        target.width,
+        target.height,
+        Image.Interpolation.INTERPOLATE_BILINEAR,
+      )
+    }
   }
   if (options.mipmaps === true) {
     image.generate_mipmaps()

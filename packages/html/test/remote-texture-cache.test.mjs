@@ -8,6 +8,7 @@ register(new URL('./godot-browser-loader.mjs', import.meta.url).href)
 
 const {
   computeBoundedDimensions,
+  computeCoverCropPlan,
   configureRemoteTextureConcurrency,
   DEFAULT_MAX_CONCURRENT_REMOTE_LOADS,
   fetchRemoteTexture,
@@ -489,4 +490,173 @@ test('remote texture concurrency caps simultaneous in-flight fetches', async () 
   } finally {
     globalThis.__htmlTestFetchHandler = previous
   }
+})
+
+test('computeCoverCropPlan crops to target aspect and never upscales', () => {
+  assert.deepEqual(
+    computeCoverCropPlan(1600, 2000, 400, 500, 'center top'),
+    {
+      crop: { x: 0, y: 0, width: 1600, height: 2000 },
+      resize: { width: 400, height: 500 },
+    },
+  )
+  assert.deepEqual(
+    computeCoverCropPlan(1600, 1600, 400, 500, 'center top'),
+    {
+      crop: { x: 160, y: 0, width: 1280, height: 1600 },
+      resize: { width: 400, height: 500 },
+    },
+  )
+  assert.deepEqual(
+    computeCoverCropPlan(1000, 2000, 400, 500, 'center top'),
+    {
+      crop: { x: 0, y: 0, width: 1000, height: 1250 },
+      resize: { width: 400, height: 500 },
+    },
+  )
+  assert.deepEqual(
+    computeCoverCropPlan(1000, 2000, 400, 500, 'center bottom'),
+    {
+      crop: { x: 0, y: 750, width: 1000, height: 1250 },
+      resize: { width: 400, height: 500 },
+    },
+  )
+  assert.deepEqual(
+    computeCoverCropPlan(1920, 1080, 400, 500, 'center top'),
+    {
+      crop: { x: 528, y: 0, width: 864, height: 1080 },
+      resize: { width: 400, height: 500 },
+    },
+  )
+  assert.deepEqual(
+    computeCoverCropPlan(1920, 1080, 400, 500, 'left top'),
+    {
+      crop: { x: 0, y: 0, width: 864, height: 1080 },
+      resize: { width: 400, height: 500 },
+    },
+  )
+  // Small image: crops aspect ratio without upscaling.
+  assert.deepEqual(
+    computeCoverCropPlan(200, 400, 400, 500, 'center top'),
+    {
+      crop: { x: 0, y: 0, width: 200, height: 250 },
+      resize: null,
+    },
+  )
+  // Missing or invalid bounds fall back to null.
+  assert.equal(computeCoverCropPlan(1000, 2000, 400, undefined), null)
+  assert.equal(computeCoverCropPlan(1000, 2000, undefined, 500), null)
+  assert.equal(computeCoverCropPlan(0, 2000, 400, 500), null)
+})
+
+test('fetchRemoteTexture decode-time cover crop isolates cache variants and crops before resize', async () => {
+  reset()
+  globalThis.__htmlTestImageDimensions = { width: 1920, height: 1080 }
+
+  const coverCenter = await fetchRemoteTexture(`${base}/wide.png?sig=1`, {
+    cacheKey: 'portrait:wide',
+    maxWidth: 400,
+    maxHeight: 500,
+    fit: 'cover',
+    cropPosition: 'center top',
+    mipmaps: true,
+  })
+  assert.ok(coverCenter)
+  assert.deepEqual(coverCenter._cropRect, {
+    x: 528,
+    y: 0,
+    width: 864,
+    height: 1080,
+  })
+  assert.equal(coverCenter._width, 400)
+  assert.equal(coverCenter._height, 500)
+  assert.equal(coverCenter._mipmaps, true)
+
+  const coverLeft = await fetchRemoteTexture(`${base}/wide.png?sig=2`, {
+    cacheKey: 'portrait:wide',
+    maxWidth: 400,
+    maxHeight: 500,
+    fit: 'cover',
+    cropPosition: 'left top',
+    mipmaps: true,
+  })
+  assert.ok(coverLeft)
+  assert.notEqual(coverLeft, coverCenter)
+  assert.deepEqual(coverLeft._cropRect, {
+    x: 0,
+    y: 0,
+    width: 864,
+    height: 1080,
+  })
+  assert.equal(coverLeft._width, 400)
+  assert.equal(coverLeft._height, 500)
+
+  const contain = await fetchRemoteTexture(`${base}/wide.png?sig=3`, {
+    cacheKey: 'portrait:wide',
+    maxWidth: 400,
+    maxHeight: 500,
+    fit: 'contain',
+    mipmaps: true,
+  })
+  assert.ok(contain)
+  assert.notEqual(contain, coverCenter)
+  assert.equal(contain._cropRect, null)
+  assert.equal(contain._width, 400)
+  assert.equal(contain._height, 225)
+
+  // Clearing by base cacheKey removes every cover and contain variant.
+  cache.clearRemoteTextureCache('portrait:wide')
+  assert.equal(cache.getRemoteTextureCacheStats().entries, 0)
+
+  // Tall 1:2 image with top anchor crops from y=0 and scales to 400x500.
+  globalThis.__htmlTestImageDimensions = { width: 1000, height: 2000 }
+  const tallCover = await fetchRemoteTexture(`${base}/tall.png`, {
+    maxWidth: 400,
+    maxHeight: 500,
+    fit: 'cover',
+    cropPosition: 'center top',
+  })
+  assert.ok(tallCover)
+  assert.deepEqual(tallCover._cropRect, {
+    x: 0,
+    y: 0,
+    width: 1000,
+    height: 1250,
+  })
+  assert.equal(tallCover._width, 400)
+  assert.equal(tallCover._height, 500)
+})
+
+test('<Img decodeFit="cover"> forwards style.objectPosition and decode bounds', async () => {
+  reset()
+  globalThis.__htmlTestImageDimensions = { width: 1000, height: 2000 }
+  const props = reactive({
+    src: `${base}/img-cover.png`,
+    maxWidth: 400,
+    maxHeight: 500,
+    decodeFit: 'cover',
+    mipmaps: true,
+    style: {
+      width: '200px',
+      height: '250px',
+      objectFit: 'cover',
+      objectPosition: 'center top',
+    },
+  })
+  const render = Img.setup(props, { emit: () => {} })
+  await delay(60)
+  const vnode = render()
+  const shown = vnode.props.texture
+  assert.ok(shown)
+  // Img wraps in AtlasTexture for non-center objectPosition, or directly shows the ImageTexture.
+  const underlying = shown.__kind === 'atlas' ? shown.atlas : shown
+  assert.deepEqual(underlying._cropRect, {
+    x: 0,
+    y: 0,
+    width: 1000,
+    height: 1250,
+  })
+  assert.equal(underlying._width, 400)
+  assert.equal(underlying._height, 500)
+  assert.equal(underlying._mipmaps, true)
 })

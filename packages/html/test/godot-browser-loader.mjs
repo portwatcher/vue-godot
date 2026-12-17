@@ -282,6 +282,13 @@ export function load(url, context, nextLoad) {
           }
         }
 
+        export class Rect2i {
+          constructor(x = 0, y = 0, width = 0, height = 0) {
+            this.position = { x, y }
+            this.size = { x: width, y: height }
+          }
+        }
+
         export class AtlasTexture {
           __mock = true
           __kind = 'atlas'
@@ -357,6 +364,23 @@ export function load(url, context, nextLoad) {
             this._resized = true
           }
 
+          get_region(rect) {
+            const cropped = new Image()
+            cropped._loaded = this._loaded
+            cropped._format = this._format
+            cropped._scale = this._scale
+            cropped._bufferByteLength = this._bufferByteLength
+            cropped._width = rect.size.x
+            cropped._height = rect.size.y
+            cropped._cropRect = {
+              x: rect.position.x,
+              y: rect.position.y,
+              width: rect.size.x,
+              height: rect.size.y,
+            }
+            return cropped
+          }
+
           generate_mipmaps() {
             this._mipmaps = true
             return 0
@@ -415,6 +439,7 @@ export function load(url, context, nextLoad) {
             t._height = image._height
             t._mipmaps = image._mipmaps
             t._resized = image._resized
+            t._cropRect = image._cropRect ?? null
             return t
           }
 

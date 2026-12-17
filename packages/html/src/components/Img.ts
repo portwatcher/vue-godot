@@ -1,4 +1,11 @@
-import { defineComponent, h, ref, shallowRef, watch } from '@vue/runtime-core'
+import {
+  defineComponent,
+  h,
+  ref,
+  shallowRef,
+  watch,
+  type PropType,
+} from '@vue/runtime-core'
 import { AtlasTexture, Rect2, type Control, type Texture2D } from 'godot'
 import {
   applyControlSizeProps,
@@ -17,7 +24,11 @@ import {
   applyPositionedCoverProps,
   applyTextureRectObjectFitProps,
 } from '../utils/textureRectFit.js'
-import { classifySource, loadTexture } from '../utils/textureLoader.js'
+import {
+  classifySource,
+  loadTexture,
+  type RemoteTextureFit,
+} from '../utils/textureLoader.js'
 
 /** Payload of `<Img>`'s `error` event. */
 export interface HtmlImageErrorEvent {
@@ -72,14 +83,28 @@ export const Img = defineComponent({
       type: String,
       default: undefined,
     },
-    /** Remote images: maximum decoded texture width in pixels (aspect preserved). */
+    /** Remote images: maximum decoded texture width in pixels. */
     maxWidth: {
       type: Number,
       default: undefined,
     },
-    /** Remote images: maximum decoded texture height in pixels (aspect preserved). */
+    /** Remote images: maximum decoded texture height in pixels. */
     maxHeight: {
       type: Number,
+      default: undefined,
+    },
+    /**
+     * Remote images: fit mode for `maxWidth`/`maxHeight` decoding
+     * (`'contain'` preserves aspect ratio; `'cover'` crops to the target aspect
+     * ratio before resizing using `cropPosition` or `style.objectPosition`).
+     */
+    decodeFit: {
+      type: String as PropType<RemoteTextureFit>,
+      default: 'contain',
+    },
+    /** Remote images: CSS `object-position` anchor for `decodeFit="cover"`. */
+    cropPosition: {
+      type: String,
       default: undefined,
     },
     /** Remote images: generate mipmaps on the decoded texture. */
@@ -120,9 +145,21 @@ export const Img = defineComponent({
           props.cacheKey,
           props.maxWidth,
           props.maxHeight,
+          props.decodeFit,
+          props.decodeFit === 'cover'
+            ? (props.cropPosition ?? resolveStyle(props.style).style?.objectPosition)
+            : undefined,
           props.mipmaps,
         ] as const,
-      async ([src, cacheKey, maxWidth, maxHeight, mipmaps]) => {
+      async ([
+        src,
+        cacheKey,
+        maxWidth,
+        maxHeight,
+        decodeFit,
+        cropPosition,
+        mipmaps,
+      ]) => {
         const version = ++loadVersion
         if (!src) {
           texture.value = null
@@ -137,7 +174,16 @@ export const Img = defineComponent({
         try {
           loaded = await loadTexture(
             src,
-            remote ? { cacheKey, maxWidth, maxHeight, mipmaps } : {},
+            remote
+              ? {
+                  cacheKey,
+                  maxWidth,
+                  maxHeight,
+                  fit: decodeFit,
+                  cropPosition,
+                  mipmaps,
+                }
+              : {},
           )
         } catch (error) {
           failure = error
