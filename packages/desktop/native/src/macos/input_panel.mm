@@ -281,16 +281,19 @@ static void configure_text_field(NSTextField *field, id<NSTextFieldDelegate> del
 	if (tv == nil) {
 		return;
 	}
-	NSTextInputContext *ctx = [tv inputContext];
-	[ctx discardMarkedText];
+	// Clear client-side marked range and remove preedit text BEFORE notifying
+	// NSTextInputContext so a synchronous IME callback cannot commit preedit.
 	if ([tv hasMarkedText]) {
 		const NSRange marked = tv.markedRange;
+		[tv unmarkText];
 		if (marked.location != NSNotFound && marked.length > 0 && NSMaxRange(marked) <= tv.string.length) {
 			[tv replaceCharactersInRange:marked withString:@""];
 			tv.selectedRange = NSMakeRange(marked.location, 0);
 		}
-		[tv unmarkText];
 	}
+	NSTextInputContext *ctx = [tv inputContext];
+	[ctx discardMarkedText];
+	[ctx invalidateCharacterCoordinates];
 }
 
 - (void)endFieldEditing {
@@ -407,16 +410,17 @@ static void configure_text_field(NSTextField *field, id<NSTextFieldDelegate> del
 			const NSRange marked = textView.markedRange;
 			_suppressingDidChange = YES;
 			[textView unmarkText];
-			// Keep macOS TSM / NSTextInputContext in step with the committed text
-			// so the next IME composition starts cleanly without stale preedit.
-			NSTextInputContext *ctx = [textView inputContext];
-			[ctx discardMarkedText];
-			[ctx invalidateCharacterCoordinates];
 			const NSUInteger endLoc = marked.location != NSNotFound
 					? MIN(marked.location + marked.length, textView.string.length)
 					: textView.string.length;
+			// Collapse selection BEFORE discardMarkedText so a synchronous IME
+			// callback cannot delete selected text, and invalidate coordinates
+			// AFTER enforceMaxLength finishes any truncation.
 			textView.selectedRange = NSMakeRange(endLoc, 0);
+			NSTextInputContext *ctx = [textView inputContext];
+			[ctx discardMarkedText];
 			[self enforceMaxLength:textView];
+			[ctx invalidateCharacterCoordinates];
 			_suppressingDidChange = NO;
 			if (_activeSession > 0) {
 				const std::string committed = vgd_macos::nsstring_to_utf8([self currentText:textView]);

@@ -339,16 +339,19 @@ export function createKeyboardFocusController(
     if (!isHostVisible()) {
       return false
     }
+    // Clear WINDOW_FLAG_NO_FOCUS BEFORE makeKeyAndOrderFront / window_move_to_foreground
+    // so AppKit's canBecomeKeyWindow is YES when the window is made key.
+    host.node.unfocusable = false
     const handle = host.handle
     if (handle && nativeDesktop.hasFeature('keyboard-input')) {
       const started = nativeDesktop.beginKeyboardInput(handle)
       if (!started.ok) {
+        host.node.unfocusable = mode !== 'normal'
         return false
       }
     } else {
       DisplayServer.window_move_to_foreground(Math.max(0, host.id))
     }
-    host.node.unfocusable = false
     sessionKind = 'fallback'
     return true
   }
@@ -363,6 +366,20 @@ export function createKeyboardFocusController(
       }
     }
     return undefined
+  }
+
+  const releaseControlFocus = (control: Control | null): void => {
+    if (control && is_instance_valid(control) && control.has_focus()) {
+      control.release_focus()
+    }
+  }
+
+  const abortHidden = (control: Control | null): void => {
+    sessionKind = 'none'
+    cleanupPanelState(false)
+    releaseField()
+    host.node.unfocusable = mode !== 'normal'
+    releaseControlFocus(control)
   }
 
   const releaseField = () => {
@@ -561,51 +578,44 @@ export function createKeyboardFocusController(
   const installOnDemand = () => {
     modeCleanups.push(
       connectSignal(host.node.gui_focus_changed, (control: Control) => {
-        if (!isTextInputControl(control) || !isHostVisible()) {
+        if (!isTextInputControl(control)) {
+          return
+        }
+        if (!isHostVisible()) {
+          if (sessionKind !== 'none') {
+            controller.end({ restoreFocus: false })
+          }
+          releaseControlFocus(control)
           return
         }
         if (sessionKind !== 'none' && field !== control) {
-          // One session has one kind (`panel` or `fallback`). Moving between
-          // different kinds ends the old session completely before starting the
-          // new one; moving within the same kind keeps `active` without flashes.
           const wantPanel = canUsePanel(control)
-          if (sessionKind === 'panel' && wantPanel) {
-            watchField(control)
-            cleanupPanelState(true)
-            const started = startPanel(control)
-            if (started === 'hidden' && host.id === -999) {
-              sessionKind = 'none'
-              releaseField()
-              notify(false, {})
-            } else if (started === 'failed' && !startFallback()) {
-              sessionKind = 'none'
-              releaseField()
-              notify(false, {})
-            }
-          } else if (sessionKind === 'panel' && !wantPanel) {
-            cleanupPanelState(true)
-            sessionKind = 'none'
-            watchField(control)
-            if (!startFallback()) {
-              releaseField()
-              notify(false, {})
-            }
-          } else if (sessionKind === 'fallback' && wantPanel) {
-            endFallback(true)
-            sessionKind = 'none'
-            watchField(control)
-            const started = startPanel(control)
-            if (started === 'hidden') {
-              releaseField()
-              notify(false, {})
-            } else if (started === 'failed' && !startFallback()) {
-              releaseField()
-              notify(false, {})
-            }
-          } else {
-            // Fallback -> Fallback: keep the active fallback session and return app.
-            watchField(control)
+          const sameKind =
+            (sessionKind === 'panel' && wantPanel) ||
+            (sessionKind === 'fallback' && !wantPanel)
+          if (!sameKind) {
+            // No in-place move between panel and fallback kinds: end the active
+            // session by its normal end path, release focus from the new field,
+            // and start nothing; the next click begins a fresh session.
+            controller.end({ restoreFocus: true })
+            releaseControlFocus(control)
+            return
           }
+          if (sessionKind === 'panel' && canUsePanel(control)) {
+            // Same kind: Panel -> Panel (LineEdit A -> LineEdit B).
+            watchField(control)
+            cleanupPanelState(true)
+            sessionKind = 'none'
+            const started = startPanel(control)
+            if (started === 'ok') {
+              return
+            }
+            abortHidden(control)
+            notify(false, {})
+            return
+          }
+          // Same kind: Fallback -> Fallback (TextEdit A -> TextEdit B).
+          watchField(control)
         } else {
           watchField(control)
           if (sessionKind === 'none') {
@@ -702,18 +712,19 @@ export function createKeyboardFocusController(
       if (mode !== 'on-demand' || sessionKind !== 'none') {
         return sessionKind !== 'none'
       }
+      const target = field
       if (!isHostVisible()) {
-        releaseField()
+        abortHidden(target)
         return false
       }
-      if (canUsePanel(field)) {
-        const started = startPanel(field)
+      if (canUsePanel(target)) {
+        const started = startPanel(target)
         if (started === 'ok') {
           notify(true)
           return true
         }
         if (started === 'hidden') {
-          releaseField()
+          abortHidden(target)
           return false
         }
       }
@@ -721,7 +732,7 @@ export function createKeyboardFocusController(
         notify(true)
         return true
       }
-      releaseField()
+      abortHidden(target)
       return false
     },
     end(options = {}) {

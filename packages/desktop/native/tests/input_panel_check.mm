@@ -7,25 +7,42 @@
 
 #include "../src/macos/input_panel.h"
 
-// Spy NSTextInputContext & NSTextView subclass verifying TSM sync on Return commit (Round 3 #4).
+// Spy NSTextInputContext & NSTextView subclass verifying TSM sync & exact ordering (Round 3 #4, Round 4 #4).
 @interface ImeContextSpy : NSTextInputContext
+@property (nonatomic, weak) NSTextView *ownerView;
 @property (nonatomic) int discardCalls;
 @property (nonatomic) int invalidateCoordsCalls;
+@property (nonatomic) NSRange selectedRangeAtDiscard;
+@property (nonatomic) BOOL hasMarkedTextAtDiscard;
+@property (nonatomic) NSUInteger firstInvalidateLengthAfterDiscard;
+@property (nonatomic) BOOL commitSyncOnDiscard;
 @end
 
 @implementation ImeContextSpy
 - (void)discardMarkedText {
 	self.discardCalls += 1;
+	if (self.ownerView != nil) {
+		self.selectedRangeAtDiscard = self.ownerView.selectedRange;
+		self.hasMarkedTextAtDiscard = [self.ownerView hasMarkedText];
+		if (self.commitSyncOnDiscard && [self.ownerView hasMarkedText]) {
+			// Simulate an IME that synchronously unmarks on discardMarkedText if marked text wasn't cleared first.
+			[self.ownerView unmarkText];
+		}
+	}
 	[super discardMarkedText];
 }
 - (void)invalidateCharacterCoordinates {
 	self.invalidateCoordsCalls += 1;
+	if (self.ownerView != nil && self.discardCalls > 0 && self.firstInvalidateLengthAfterDiscard == NSNotFound) {
+		self.firstInvalidateLengthAfterDiscard = self.ownerView.string.length;
+	}
 	[super invalidateCharacterCoordinates];
 }
 @end
 
 @interface ImeContextSpyTextView : NSTextView
 @property (nonatomic, strong) ImeContextSpy *spyContext;
+@property (nonatomic) BOOL preserveSelectionOnUnmark;
 @end
 
 @implementation ImeContextSpyTextView
@@ -33,11 +50,21 @@
 	self = [super initWithFrame:frame];
 	if (self) {
 		_spyContext = [[ImeContextSpy alloc] initWithClient:self];
+		_spyContext.ownerView = self;
+		_spyContext.firstInvalidateLengthAfterDiscard = NSNotFound;
 	}
 	return self;
 }
 - (NSTextInputContext *)inputContext {
 	return self.spyContext;
+}
+- (void)unmarkText {
+	const NSRange prev = self.selectedRange;
+	[super unmarkText];
+	if (self.preserveSelectionOnUnmark && prev.length > 0 && NSMaxRange(prev) <= self.string.length) {
+		// Simulate clause selection surviving unmarkText so caller must collapse selectedRange before discardMarkedText.
+		[super setSelectedRange:prev];
+	}
 }
 @end
 
@@ -362,24 +389,53 @@ int main() {
 		vgd_macos::InputPanelConfig unlimitedCfg = cfg;
 		unlimitedCfg.max_length = 0;
 		unlimitedCfg.text = "";
-		const size_t changesBeforeR3Ime = changes.size();
-		const int64_t sR3Ime = vgd_macos::input_panel_begin(parentAllSpaces, unlimitedCfg, cbs);
-		check(sR3Ime > sOrderOut && vgd_macos::input_panel_activate_editor_for_test(), @"Round 3 IME session editor activated");
-		NSTextView *r3Editor = (NSTextView *)[vgd_macos::input_panel_field_for_test() currentEditor];
-
-		// Verify with ImeContextSpyTextView that Return commit calls discardMarkedText & invalidateCharacterCoordinates.
+		// Verify with ImeContextSpyTextView (max_length=2) exact Round 4 #4 ordering:
+		// 1) Return collapses non-empty selection BEFORE discardMarkedText, and calls invalidateCharacterCoordinates AFTER enforceMaxLength truncation.
+		vgd_macos::InputPanelConfig boundedSpyCfg = cfg;
+		boundedSpyCfg.max_length = 2;
+		boundedSpyCfg.text = "";
+		const int64_t sOrderSpy = vgd_macos::input_panel_begin(parentAllSpaces, boundedSpyCfg, cbs);
+		check(sOrderSpy > sOrderOut, @"order-spy session started");
 		ImeContextSpyTextView *ctxSpyView = [[ImeContextSpyTextView alloc] initWithFrame:NSMakeRect(0, 0, 200, 30)];
-		[ctxSpyView setMarkedText:@"にほんご" selectedRange:NSMakeRange(4, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
-		check([ctxSpyView hasMarkedText], @"spy view has marked text");
+		ctxSpyView.preserveSelectionOnUnmark = YES;
+		// Non-empty clause selection {0, 2} within 4-char marked text "にほんご".
+		[ctxSpyView setMarkedText:@"にほんご" selectedRange:NSMakeRange(0, 2) replacementRange:NSMakeRange(NSNotFound, 0)];
+		check([ctxSpyView hasMarkedText] && ctxSpyView.selectedRange.length == 2, @"spy view has marked text with non-empty clause selection");
 		ctxSpyView.spyContext.discardCalls = 0;
 		ctxSpyView.spyContext.invalidateCoordsCalls = 0;
+		ctxSpyView.spyContext.selectedRangeAtDiscard = NSMakeRange(NSNotFound, 0);
+		ctxSpyView.spyContext.firstInvalidateLengthAfterDiscard = NSNotFound;
 		check(vgd_macos::input_panel_simulate_command_for_test(@selector(insertNewline:), ctxSpyView), @"Return commit on spy view handled");
-		check(![ctxSpyView hasMarkedText] && [ctxSpyView.string isEqualToString:@"にほんご"], @"Return commit preserves committed text on spy view");
+		check(![ctxSpyView hasMarkedText] && [ctxSpyView.string isEqualToString:@"にほ"], @"Return commit truncates to max_length=2 on spy view");
 		check(ctxSpyView.spyContext.discardCalls == 1, @"Return commit calls inputContext discardMarkedText");
-		check(ctxSpyView.spyContext.invalidateCoordsCalls >= 1, @"Return commit calls inputContext invalidateCharacterCoordinates");
+		check(ctxSpyView.spyContext.selectedRangeAtDiscard.location == 4 && ctxSpyView.spyContext.selectedRangeAtDiscard.length == 0,
+				@"Return collapses selection to endLoc BEFORE discardMarkedText");
+		check(ctxSpyView.spyContext.invalidateCoordsCalls >= 1 && ctxSpyView.spyContext.firstInvalidateLengthAfterDiscard == 2,
+				@"Return calls invalidateCharacterCoordinates AFTER enforceMaxLength truncation");
+
+		// 2) Escape clears & unmarks client marked range BEFORE discardMarkedText (so a synchronous IME callback cannot commit preedit)
+		// and calls invalidateCharacterCoordinates.
+		ctxSpyView.preserveSelectionOnUnmark = NO;
+		ctxSpyView.selectedRange = NSMakeRange(ctxSpyView.string.length, 0);
+		[ctxSpyView setMarkedText:@"かな" selectedRange:NSMakeRange(2, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+		ctxSpyView.spyContext.discardCalls = 0;
+		ctxSpyView.spyContext.invalidateCoordsCalls = 0;
+		ctxSpyView.spyContext.hasMarkedTextAtDiscard = YES;
+		ctxSpyView.spyContext.firstInvalidateLengthAfterDiscard = NSNotFound;
+		ctxSpyView.spyContext.commitSyncOnDiscard = YES;
+		check(vgd_macos::input_panel_simulate_command_for_test(@selector(cancelOperation:), ctxSpyView), @"Escape on spy view handled");
+		check(ctxSpyView.spyContext.discardCalls == 1 && !ctxSpyView.spyContext.hasMarkedTextAtDiscard,
+				@"Escape clears marked range BEFORE discardMarkedText");
+		check(ctxSpyView.spyContext.invalidateCoordsCalls >= 1 && ctxSpyView.spyContext.firstInvalidateLengthAfterDiscard == 2,
+				@"Escape calls invalidateCharacterCoordinates after removing preedit");
+		check([ctxSpyView.string isEqualToString:@"にほ"], @"Escape preserves committed text even when IME commits synchronously on discard");
+		check(vgd_macos::input_panel_end(sOrderSpy), @"order-spy session ended");
 
 		// Verify on the real NSTextView field editor (max_length=0): Return commits, then a NEXT composition commits cleanly.
-		changes.resize(changesBeforeR3Ime);
+		const size_t changesBeforeR3Ime = changes.size();
+		const int64_t sR3Ime = vgd_macos::input_panel_begin(parentAllSpaces, unlimitedCfg, cbs);
+		check(sR3Ime > sOrderSpy && vgd_macos::input_panel_activate_editor_for_test(), @"Round 3 IME session editor activated");
+		NSTextView *r3Editor = (NSTextView *)[vgd_macos::input_panel_field_for_test() currentEditor];
 		r3Editor.string = @"";
 		r3Editor.selectedRange = NSMakeRange(0, 0);
 		[r3Editor setMarkedText:@"にほんご" selectedRange:NSMakeRange(4, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
