@@ -255,7 +255,7 @@ class DesktopWindowController implements DesktopWindow {
     if (merged.borderless !== undefined) this.node.borderless = merged.borderless
     if (merged.alwaysOnTop !== undefined) this.node.always_on_top = merged.alwaysOnTop
     if (merged.resizable !== undefined) this.node.unresizable = !merged.resizable
-    this.node.unfocusable = focus !== 'normal' && !this.keyboard.active
+    this.node.unfocusable = focus !== 'normal' && !this.keyboard.holdsWindowFocus
     this.flags = merged
     this.keyboard.setMode(focus)
     this.applyNativeWindowStyle()

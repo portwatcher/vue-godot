@@ -86,6 +86,7 @@ NSRunningApplication *g_launch_previous_app = nil;
 NSRunningApplication *g_last_other_app = nil;
 NSRunningApplication *g_keyboard_return_app = nil;
 bool g_keyboard_was_active = false;
+bool g_keyboard_session_open = false;
 NSMutableArray *g_observers = nil;
 NSMapTable<NSWindow *, NSNumber *> *g_all_spaces_original = nil;
 NSMutableDictionary<NSNumber *, NSArray *> *g_window_observers = nil;
@@ -455,6 +456,9 @@ void install_app_observers() {
 											   object:nil
 												queue:[NSOperationQueue mainQueue]
 										   usingBlock:^(NSNotification *note) {
+											   g_keyboard_session_open = false;
+											   g_keyboard_return_app = nil;
+											   g_keyboard_was_active = false;
 											   emit_deferred("app_activation_changed", false);
 										   }]];
 }
@@ -691,6 +695,9 @@ void shutdown() {
 	capture_shutdown();
 	microphone_capture_shutdown();
 	vgd_macos::input_panel_shutdown();
+	g_keyboard_session_open = false;
+	g_keyboard_return_app = nil;
+	g_keyboard_was_active = false;
 	// Timers still pending on the main queue (the launch's 5 s limit) do
 	// nothing from now on.
 	g_active = false;
@@ -1191,9 +1198,14 @@ Dictionary begin_keyboard_input(int64_t handle) {
 	if (window == nil) {
 		return failure("invalid-window");
 	}
-	g_keyboard_was_active = (bool)NSApp.isActive;
-	NSRunningApplication *front = [[NSWorkspace sharedWorkspace] frontmostApplication];
-	g_keyboard_return_app = (!g_keyboard_was_active && front != nil && !is_self(front)) ? front : nil;
+	// Capture return app only on the initial transition so a re-entrant call
+	// does not overwrite the original frontmost app with self.
+	if (!g_keyboard_session_open) {
+		g_keyboard_session_open = true;
+		g_keyboard_was_active = (bool)NSApp.isActive;
+		NSRunningApplication *front = [[NSWorkspace sharedWorkspace] frontmostApplication];
+		g_keyboard_return_app = (!g_keyboard_was_active && front != nil && !is_self(front)) ? front : nil;
+	}
 	if (NSApp.activationPolicy == NSApplicationActivationPolicyProhibited) {
 		[NSApp setActivationPolicy:configured_policy()];
 	}
@@ -1214,6 +1226,7 @@ Dictionary end_keyboard_input(int64_t handle, bool restore_previous_app) {
 	}
 	NSRunningApplication *target = g_keyboard_return_app;
 	const bool was_active = g_keyboard_was_active;
+	g_keyboard_session_open = false;
 	g_keyboard_return_app = nil;
 	g_keyboard_was_active = false;
 	Dictionary result = success();
@@ -1263,6 +1276,7 @@ static vgd_macos::InputPanelConfig read_input_panel_config(const Dictionary &opt
 	if (options.has("padding_bottom")) cfg.padding_bottom = (double)options["padding_bottom"];
 	if (options.has("font_size")) cfg.font_size = (double)options["font_size"];
 	if (options.has("max_length")) cfg.max_length = (int32_t)(int64_t)options["max_length"];
+	if (options.has("secret")) cfg.secret = (bool)options["secret"];
 	if (options.has("text")) {
 		CharString utf8 = String(options["text"]).utf8();
 		cfg.text = utf8.get_data() ? std::string(utf8.get_data()) : std::string();

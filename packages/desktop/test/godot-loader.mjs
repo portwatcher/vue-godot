@@ -140,7 +140,10 @@ export class Viewport extends Node {
     this.hovered = null
     this.finalScale = 1
   }
-  get_final_transform() { return new Transform2D(this.finalScale) }
+  get_final_transform() {
+    const scale = this.finalScale !== 1 ? this.finalScale : (this.content_scale_factor || 1)
+    return new Transform2D(scale)
+  }
   gui_get_focus_owner() { return this.focusOwner }
   gui_get_hovered_control() { return this.hovered }
   gui_release_focus() {
@@ -184,7 +187,11 @@ export class Control extends Node {
     this.focus_exited = new FakeSignal()
     this.tree_exited = new FakeSignal()
     this.resized = new FakeSignal()
+    this.item_rect_changed = new FakeSignal()
+    this.draw = new FakeSignal()
     this.themeColors = new Map()
+    this.themeFontSize = 14
+    this.themePadding = { left: 10, right: 10, top: 4, bottom: 4 }
     this.window = null
   }
   get_global_transform() { return new Transform2D(1, this.globalOrigin.x, this.globalOrigin.y) }
@@ -198,20 +205,36 @@ export class Control extends Node {
   get_theme_color(name) { return this.themeColors.get(name) ?? new Color(0.2, 0.2, 0.2, 1) }
   add_theme_color_override(name, color) { this.themeColors.set(name, color) }
   remove_theme_color_override(name) { this.themeColors.delete(name) }
-  get_theme_font_size() { return 14 }
+  get_theme_font_size() { return this.themeFontSize }
+  get_theme_stylebox() {
+    return {
+      content_margin_left: this.themePadding.left,
+      content_margin_right: this.themePadding.right,
+      content_margin_top: this.themePadding.top,
+      content_margin_bottom: this.themePadding.bottom,
+    }
+  }
 }
 export class BaseButton extends Control {}
 export class Range extends Control {}
 export class ItemList extends Control {}
 export class Tree extends Control {}
 export class TabBar extends Control {}
-export class TextEdit extends Control {}
+export class TextEdit extends Control {
+  constructor() {
+    super()
+    this.editable = true
+  }
+}
 export class LineEdit extends Control {
   constructor() {
     super()
     this.text = ''
     this.placeholder_text = ''
     this.max_length = 0
+    this.editable = true
+    this.secret = false
+    this.text_changed = new FakeSignal()
     this.text_submitted = new FakeSignal()
     this.editing = false
     this.editCalls = 0

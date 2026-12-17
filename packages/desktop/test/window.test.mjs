@@ -334,6 +334,7 @@ test('settings rules: transparency, separate windows, Windows renderer', () => {
 
 test('power policy supports per-window activeFps (0 = display refresh rate when main window is open)', () => {
   resetAll()
+  desktop.resetMainDesktopWindow()
   installNative()
   const clock = installManualScheduler()
   const main = desktop.getMainDesktopWindow()
@@ -352,73 +353,189 @@ test('power policy supports per-window activeFps (0 = display refresh rate when 
   policy.dispose()
 })
 
-test('on-demand keyboard uses non-activating NSPanel without activating app or switching Spaces', () => {
+test('non-activating NSPanel covers the exact field screen rectangle for content scale 1 and 2 (points and pixels)', () => {
+  // Case 1: Retina 2x display (maxScale=2), default contentScale='points' (content_scale_factor=2).
+  // LineEdit global rect is already in viewport points (18, 440, 264, 34).
   resetAll()
+  desktop.resetMainDesktopWindow()
+  const nativePoints2x = installNative({}, ['all-spaces', 'keyboard-input', 'nonactivating-input-panel', 'nonactivating-window'])
+  const winPoints2x = desktop.openDesktopWindow({ size: { width: 300, height: 520 }, focus: 'on-demand', contentScale: 'points' })
+  assert.equal(winPoints2x.node.content_scale_factor, 2)
+  const f1 = new godot.LineEdit()
+  f1.window = winPoints2x.node
+  f1.globalOrigin = new godot.Vector2(18, 440)
+  f1.size = new godot.Vector2(264, 34)
+  f1.themeFontSize = 14
+  f1.themePadding = { left: 12, right: 12, top: 8, bottom: 8 }
+  winPoints2x.node.focus(f1)
+  const call1 = nativePoints2x.called('begin_input_panel').at(-1)[2]
+  assert.deepEqual(
+    { x: call1.x, y: call1.y, width: call1.width, height: call1.height, font_size: call1.font_size, padding_left: call1.padding_left },
+    { x: 18, y: 440, width: 264, height: 34, font_size: 14, padding_left: 12 },
+    'Retina 2x with contentScale=points maps viewport points 1:1 to AppKit points',
+  )
+
+  // Case 2: Retina 2x display (maxScale=2), contentScale='pixels' (content_scale_factor=1).
+  // LineEdit global rect is in pixels (36, 880, 528, 68) -> AppKit points (18, 440, 264, 34).
+  resetAll()
+  desktop.resetMainDesktopWindow()
+  const nativePixels2x = installNative({}, ['all-spaces', 'keyboard-input', 'nonactivating-input-panel', 'nonactivating-window'])
+  const winPixels2x = desktop.openDesktopWindow({ size: { width: 300, height: 520 }, focus: 'on-demand', contentScale: 'pixels' })
+  assert.equal(winPixels2x.node.content_scale_factor, 1)
+  const f2 = new godot.LineEdit()
+  f2.window = winPixels2x.node
+  f2.globalOrigin = new godot.Vector2(36, 880)
+  f2.size = new godot.Vector2(528, 68)
+  f2.themeFontSize = 28
+  f2.themePadding = { left: 24, right: 24, top: 16, bottom: 16 }
+  winPixels2x.node.focus(f2)
+  const call2 = nativePixels2x.called('begin_input_panel').at(-1)[2]
+  assert.deepEqual(
+    { x: call2.x, y: call2.y, width: call2.width, height: call2.height, font_size: call2.font_size, padding_left: call2.padding_left },
+    { x: 18, y: 440, width: 264, height: 34, font_size: 14, padding_left: 12 },
+    'Retina 2x with contentScale=pixels divides pixel rect and font/padding by display scale 2',
+  )
+
+  // Case 3: Standard 1x display (maxScale=1), contentScale='points' (content_scale_factor=1).
+  resetAll()
+  desktop.resetMainDesktopWindow()
+  state().display.maxScale = 1
+  state().display.screens = [{ position: [0, 0], size: [1920, 1080], usable: [0, 25, 1920, 1055], scale: 1, dpi: 96 }]
+  const native1x = installNative({}, ['all-spaces', 'keyboard-input', 'nonactivating-input-panel', 'nonactivating-window'])
+  const win1x = desktop.openDesktopWindow({ size: { width: 300, height: 520 }, focus: 'on-demand', contentScale: 'points' })
+  assert.equal(win1x.node.content_scale_factor, 1)
+  const f3 = new godot.LineEdit()
+  f3.window = win1x.node
+  f3.globalOrigin = new godot.Vector2(18, 440)
+  f3.size = new godot.Vector2(264, 34)
+  f3.themeFontSize = 14
+  f3.themePadding = { left: 12, right: 12, top: 8, bottom: 8 }
+  win1x.node.focus(f3)
+  const call3 = native1x.called('begin_input_panel').at(-1)[2]
+  assert.deepEqual(
+    { x: call3.x, y: call3.y, width: call3.width, height: call3.height, font_size: call3.font_size, padding_left: call3.padding_left },
+    { x: 18, y: 440, width: 264, height: 34, font_size: 14, padding_left: 12 },
+    'Standard 1x display maps viewport points 1:1 to AppKit points',
+  )
+})
+
+test('on-demand NSPanel emits text_changed (v-model), handles focus switches, secret/editable, resize without text overwrite, and setFlags', () => {
+  resetAll()
+  desktop.resetMainDesktopWindow()
   const frames = installManualScheduler()
   const native = installNative({}, ['all-spaces', 'keyboard-input', 'nonactivating-input-panel', 'nonactivating-window'])
   const win = desktop.openDesktopWindow({ size: { width: 300, height: 520 }, focus: 'on-demand' })
   const node = win.node
-  node.content_scale_factor = 2
-  const field = new godot.LineEdit()
-  field.window = node
-  field.globalOrigin = new godot.Vector2(36, 880)
-  field.size = new godot.Vector2(528, 68)
-  field.placeholder_text = 'Write a reply'
-  field.max_length = 200
-  const submitted = []
-  field.text_submitted.connect(new godot.Callable((text) => submitted.push(text)))
 
-  const changes = []
-  win.keyboard.onChange((active, detail) => changes.push([active, detail.restoredApp ?? null]))
+  const fieldA = new godot.LineEdit()
+  fieldA.window = node
+  fieldA.globalOrigin = new godot.Vector2(18, 440)
+  fieldA.size = new godot.Vector2(264, 34)
+  fieldA.placeholder_text = 'Write a reply'
+  fieldA.max_length = 200
+  const changedA = []
+  const submittedA = []
+  const order = []
+  fieldA.text_changed.connect(new godot.Callable((text) => { changedA.push(text); order.push(`changed:${text}`) }))
+  fieldA.text_submitted.connect(new godot.Callable((text) => {
+    submittedA.push(text)
+    order.push(`submitted:${text}`)
+    // Simulate a submit handler freeing the field (must not throw).
+    fieldA.freed = true
+  }))
+  win.keyboard.onChange((active) => order.push(`active:${active}`))
 
-  // Focusing the LineEdit opens the non-activating NSPanel, keeping window unfocusable and never calling begin_keyboard_input.
-  node.focus(field)
+  // Normal (activating) windows never open the non-activating NSPanel.
+  const normalWin = desktop.openDesktopWindow({ size: { width: 400, height: 300 }, focus: 'normal' })
+  const normalField = new godot.LineEdit()
+  normalField.window = normalWin.node
+  normalWin.node.focus(normalField)
+  assert.equal(native.called('begin_input_panel').length, 0, 'normal window keeps Godot path')
+
+  // Non-editable LineEdit and TextEdit never open the panel or fallback keyboard input.
+  const roLine = new godot.LineEdit()
+  roLine.window = node
+  roLine.editable = false
+  node.focus(roLine)
+  assert.equal(win.keyboard.active, false)
+  assert.equal(native.called('begin_input_panel').length, 0)
+  assert.equal(native.called('begin_keyboard_input').length, 0)
+
+  const roText = new godot.TextEdit()
+  roText.window = node
+  roText.editable = false
+  node.focus(roText)
+  assert.equal(win.keyboard.active, false)
+  assert.equal(native.called('begin_keyboard_input').length, 0)
+
+  // Focus LineEdit A: opens NSPanel without activating app.
+  node.focus(fieldA)
   frames.flushFrames()
   assert.equal(win.keyboard.active, true)
-  assert.equal(node.unfocusable, true, 'GodotWindow stays unfocusable')
-  assert.equal(field.editCalls, 0, 'Godot LineEdit does not start its own editor while NSPanel handles text')
-  assert.equal(native.called('begin_keyboard_input').length, 0, 'app is never activated')
-  const beginCall = native.called('begin_input_panel').at(-1)
-  assert.equal(beginCall[1], 1001)
-  assert.equal(beginCall[2].x, 18)
-  assert.equal(beginCall[2].y, 440)
-  assert.equal(beginCall[2].width, 264)
-  assert.equal(beginCall[2].height, 34)
-  assert.equal(beginCall[2].placeholder, 'Write a reply')
-  assert.equal(beginCall[2].max_length, 200)
-  assert.equal(field.themeColors.get('font_color')?.a, 0, 'LineEdit glyphs hidden while NSPanel draws text')
+  assert.equal(node.unfocusable, true)
+  assert.equal(fieldA.editCalls, 0)
+  assert.equal(native.called('begin_keyboard_input').length, 0)
+  assert.equal(fieldA.themeColors.get('font_color')?.a, 0)
 
-  // Typing in NSPanel syncs text back to LineEdit.
+  // Focus re-render overwriting font_color (as <Input> does): draw re-hides glyphs and preserves new color for restore.
+  const focusedColor = new godot.Color(0.9, 0.1, 0.2, 1)
+  fieldA.add_theme_color_override('font_color', focusedColor)
+  fieldA.draw.emit()
+  assert.equal(fieldA.themeColors.get('font_color')?.a, 0, 'glyphs stay hidden after reactive color patch')
+
+  // setFlags while NSPanel is active must keep node.unfocusable = true.
+  win.setFlags({ alwaysOnTop: true })
+  assert.equal(node.unfocusable, true, 'setFlags keeps window unfocusable while NSPanel is active')
+
+  // Resizing or moving field sends geometry-only update (NEVER text, which would wipe IME).
+  fieldA.globalOrigin = new godot.Vector2(20, 420)
+  fieldA.item_rect_changed.emit()
+  const updateCall = native.called('update_input_panel').at(-1)
+  assert.equal(updateCall[1], 1)
+  assert.equal(updateCall[3].x, 20)
+  assert.equal(updateCall[3].y, 420)
+  assert.equal('text' in updateCall[3], false, 'resize/move update must not carry text')
+
+  // Typing emits text_changed (for v-model).
   native.emit('input_panel_changed', 1, '你好')
-  assert.equal(field.text, '你好')
+  assert.equal(fieldA.text, '你好')
+  assert.deepEqual(changedA, ['你好'])
 
-  // Pressing Enter submits text to LineEdit, restores glyphs, closes panel without calling end_keyboard_input.
+  // Enter emits text_changed (for new text), notify(false) BEFORE text_submitted, and survives freed field.
   native.emit('input_panel_submitted', 1, '你好世界')
   assert.equal(win.keyboard.active, false)
-  assert.equal(field.text, '你好世界')
-  assert.deepEqual(submitted, ['你好世界'])
-  assert.equal(field.has_theme_color_override('font_color'), false, 'LineEdit glyphs restored after submit')
-  assert.equal(native.called('end_keyboard_input').length, 0, 'no app focus hand-off or Space switch')
+  assert.deepEqual(changedA, ['你好', '你好世界'])
+  assert.deepEqual(submittedA, ['你好世界'])
+  assert.equal(fieldA.themeColors.get('font_color'), focusedColor, 'latest reactive color restored')
+  assert.ok(order.indexOf('active:false') < order.indexOf('submitted:你好世界'), 'notify(false) precedes text_submitted')
+  assert.equal(native.called('end_keyboard_input').length, 0)
 
-  // Escape / resign closes panel cleanly.
-  node.focus(field)
-  assert.equal(win.keyboard.active, true)
-  native.emit('input_panel_ended', 2, 'escape')
-  assert.equal(win.keyboard.active, false)
-  assert.equal(field.has_theme_color_override('font_color'), false)
+  // Secret password field passes secret: true, and switching directly from secret LineEdit B -> LineEdit C -> TextEdit D works cleanly.
+  const secretField = new godot.LineEdit()
+  secretField.window = node
+  secretField.secret = true
+  const fieldC = new godot.LineEdit()
+  fieldC.window = node
+  const textD = new godot.TextEdit()
+  textD.window = node
 
-  // Unmounting the LineEdit closes the active panel.
-  node.focus(field)
-  assert.equal(win.keyboard.active, true)
-  field.tree_exited.emit()
+  node.focus(secretField)
+  assert.equal(native.called('begin_input_panel').at(-1)[2].secret, true, 'secret LineEdit passes secret: true')
+  assert.equal(secretField.themeColors.get('font_color')?.a, 0)
+
+  // Direct switch from secretField (session 2) to fieldC (session 3) tears down session 2 and restores secretField glyphs.
+  node.focus(fieldC)
+  assert.equal(native.called('end_input_panel').at(-1)[1], 2)
+  assert.equal(secretField.has_theme_color_override('font_color'), false, 'previous field glyphs restored on focus switch')
+  assert.equal(native.called('begin_input_panel').at(-1)[2].secret, false)
+  assert.equal(fieldC.themeColors.get('font_color')?.a, 0)
+
+  // Direct switch from fieldC (panel session 3) to TextEdit D closes panel and opens fallback keyboard input.
+  node.focus(textD)
+  assert.equal(native.called('end_input_panel').at(-1)[1], 3)
+  assert.equal(fieldC.has_theme_color_override('font_color'), false)
+  assert.equal(native.called('begin_keyboard_input').length, 1)
+  assert.equal(node.unfocusable, false)
+  win.keyboard.end({ restoreFocus: false })
   assert.equal(win.keyboard.active, false)
-  assert.deepEqual(native.called('end_input_panel').at(-1), ['end_input_panel', 3])
-  assert.deepEqual(changes, [
-    [true, null],
-    [false, null],
-    [true, null],
-    [false, null],
-    [true, null],
-    [false, null],
-  ])
 })

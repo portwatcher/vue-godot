@@ -32,6 +32,7 @@ struct InputPanelConfig {
 	double padding_bottom = 4.0;
 	double font_size = 14.0;
 	int32_t max_length = 0;
+	bool secret = false;
 	std::string text;
 	std::string placeholder;
 	InputPanelColor text_color{ 0.15, 0.15, 0.18, 1.0 };
@@ -45,6 +46,13 @@ struct InputPanelCallbacks {
 	std::function<void(int64_t session, const std::string &text)> on_submit;
 	std::function<void(int64_t session, const std::string &reason)> on_end;
 };
+
+// Safe NSString -> UTF-8 conversion (never passes NULL to std::string).
+std::string nsstring_to_utf8(NSString *str);
+
+// Truncate an NSString to at most max_code_points Unicode scalar values
+// without ever splitting a UTF-16 surrogate pair (matching Godot LineEdit).
+NSString *truncate_code_points(NSString *value, int32_t max_code_points);
 
 // Convert a rect in top-left content points of parent_window into AppKit
 // screen coordinates (origin bottom-left).
@@ -76,8 +84,10 @@ NSPanel *input_panel_instance_for_test();
 NSTextField *input_panel_field_for_test();
 int64_t input_panel_active_session_for_test();
 void input_panel_simulate_change_for_test(const std::string &text);
-void input_panel_simulate_submit_for_test();
-void input_panel_simulate_escape_for_test();
+bool input_panel_simulate_command_for_test(SEL selector, NSTextView *editor_override);
 void input_panel_simulate_resign_for_test();
+void input_panel_simulate_parent_move_for_test(NSWindow *parent_window);
+void input_panel_simulate_parent_close_for_test(NSWindow *parent_window);
+bool input_panel_simulate_key_equivalent_for_test(NSString *chars, NSEventModifierFlags modifiers);
 
 } // namespace vgd_macos

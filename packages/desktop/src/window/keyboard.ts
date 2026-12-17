@@ -1,10 +1,11 @@
 // Keyboard focus for windows that must not take the focus (a companion
 // window beside other apps). In `on-demand` mode the window has
 // WINDOW_FLAG_NO_FOCUS. On macOS with the add-on (`nonactivating-input-panel`),
-// focusing a LineEdit opens a native non-activating NSPanel (`NSWindowStyleMaskNonactivatingPanel`)
-// positioned over the field so it receives keyboard and CJK IME input without
-// activating the app or switching Spaces. Elsewhere, the window becomes key
-// while a text field is edited and gives focus back when dismissed.
+// focusing an editable LineEdit opens a native non-activating NSPanel
+// (`NSWindowStyleMaskNonactivatingPanel`, public AppKit API) positioned over
+// the field so it receives keyboard and CJK IME input without activating the
+// app or switching Spaces. Elsewhere (and for TextEdit / custom controls), the
+// window becomes key while editing and gives focus back when dismissed.
 import {
   BaseButton,
   Color,
@@ -12,10 +13,12 @@ import {
   DisplayServer,
   InputEventKey,
   InputEventMouseButton,
+  is_instance_valid,
   LineEdit,
   TextEdit,
   Window,
 } from 'godot'
+import { viewportPointToWindow } from '../hit-region/shapes.js'
 import { nativeDesktop } from '../native/bridge.js'
 import { scheduler } from '../utils/scheduler.js'
 import { connectSignal } from '../utils/signals.js'
@@ -36,8 +39,10 @@ const PANEL_HIDDEN_COLORS = [
 
 export interface KeyboardFocusController {
   readonly mode: KeyboardFocusMode
-  /** True while a text field holds the keyboard. */
+  /** True while a text field holds the keyboard (via panel or window focus). */
   readonly active: boolean
+  /** True only when the Godot window itself must stay focusable (fallback path, not NSPanel). */
+  readonly holdsWindowFocus: boolean
   setMode(mode: KeyboardFocusMode): void
   /** Make the window (or non-activating input panel) key for typing now. */
   begin(): boolean
@@ -53,6 +58,7 @@ interface KeyboardHost {
   readonly node: Window
   readonly id: number
   readonly handle: number
+  onNativeWindow?: (handler: (handle: number) => void) => () => void
 }
 
 interface ThemeColorEntry {
@@ -80,30 +86,89 @@ const colorToDict = function (value: unknown): Record<string, number> | null {
   }
 }
 
-const readPanelOptions = function (
+/**
+ * Geometry and font/padding options in AppKit content points (never includes
+ * `text`, so resize/move updates cannot overwrite in-flight typing or IME).
+ */
+const readPanelRectOptions = function (
   host: KeyboardHost,
   control: LineEdit,
 ): Record<string, unknown> {
-  const scale = Number(host.node.content_scale_factor) || 1
+  const viewport = control.get_viewport?.() ?? host.node
   const rect = control.get_global_rect?.()
-  const pos = rect?.position ?? control.get_global_transform?.()?.origin ?? { x: 0, y: 0 }
-  const sz = rect?.size ?? control.size ?? { x: 200, y: 34 }
+  const origin = rect?.position ?? control.get_global_transform?.()?.origin ?? { x: 0, y: 0 }
+  const rectSize = rect?.size ?? control.size ?? { x: 200, y: 34 }
+  const rawX = Number(origin.x)
+  const rawY = Number(origin.y)
+  const rawW = Math.max(1, Number(rectSize.x))
+  const rawH = Math.max(1, Number(rectSize.y))
+
+  const topLeftPx = viewportPointToWindow(viewport, { x: rawX, y: rawY }, host.node)
+  const bottomRightPx = viewportPointToWindow(
+    viewport,
+    { x: rawX + rawW, y: rawY + rawH },
+    host.node,
+  )
+  const pointScale = Number(DisplayServer.screen_get_max_scale()) || 1
+  const pxW = Math.max(1, bottomRightPx.x - topLeftPx.x)
+  const pxH = Math.max(1, bottomRightPx.y - topLeftPx.y)
+  const transformScale = rawH > 0 ? pxH / rawH : Number(host.node.content_scale_factor) || 1
+  const metricScale = transformScale / pointScale
+
   const options: Record<string, unknown> = {
-    x: Number(pos.x) / scale,
-    y: Number(pos.y) / scale,
-    width: Math.max(1, Number(sz.x) / scale),
-    height: Math.max(1, Number(sz.y) / scale),
-    text: String(control.text ?? ''),
-    placeholder: String(control.placeholder_text ?? ''),
-    max_length: Number(control.max_length ?? 0),
+    x: topLeftPx.x / pointScale,
+    y: topLeftPx.y / pointScale,
+    width: Math.max(1, pxW / pointScale),
+    height: Math.max(1, pxH / pointScale),
   }
   try {
     const fontSize = Number(control.get_theme_font_size?.('font_size'))
     if (Number.isFinite(fontSize) && fontSize > 0) {
-      options.font_size = fontSize
+      options.font_size = fontSize * metricScale
     }
   } catch {
     // Use native default font size.
+  }
+  try {
+    const style = control.get_theme_stylebox?.('normal') as
+      | {
+          content_margin_left?: number
+          content_margin_right?: number
+          content_margin_top?: number
+          content_margin_bottom?: number
+        }
+      | null
+      | undefined
+    if (style) {
+      if (typeof style.content_margin_left === 'number' && style.content_margin_left >= 0) {
+        options.padding_left = style.content_margin_left * metricScale
+      }
+      if (typeof style.content_margin_right === 'number' && style.content_margin_right >= 0) {
+        options.padding_right = style.content_margin_right * metricScale
+      }
+      if (typeof style.content_margin_top === 'number' && style.content_margin_top >= 0) {
+        options.padding_top = style.content_margin_top * metricScale
+      }
+      if (typeof style.content_margin_bottom === 'number' && style.content_margin_bottom >= 0) {
+        options.padding_bottom = style.content_margin_bottom * metricScale
+      }
+    }
+  } catch {
+    // Use native default padding.
+  }
+  return options
+}
+
+const readPanelOptions = function (
+  host: KeyboardHost,
+  control: LineEdit,
+): Record<string, unknown> {
+  const options: Record<string, unknown> = {
+    ...readPanelRectOptions(host, control),
+    text: String(control.text ?? ''),
+    placeholder: String(control.placeholder_text ?? ''),
+    max_length: Number(control.max_length ?? 0),
+    secret: control.secret === true,
   }
   try {
     const textColor = colorToDict(control.get_theme_color?.('font_color'))
@@ -119,37 +184,13 @@ const readPanelOptions = function (
   } catch {
     // Use native default colors.
   }
-  try {
-    const style = control.get_theme_stylebox?.('normal') as
-      | {
-          content_margin_left?: number
-          content_margin_right?: number
-          content_margin_top?: number
-          content_margin_bottom?: number
-        }
-      | null
-      | undefined
-    if (style) {
-      if (typeof style.content_margin_left === 'number' && style.content_margin_left >= 0) {
-        options.padding_left = style.content_margin_left
-      }
-      if (typeof style.content_margin_right === 'number' && style.content_margin_right >= 0) {
-        options.padding_right = style.content_margin_right
-      }
-      if (typeof style.content_margin_top === 'number' && style.content_margin_top >= 0) {
-        options.padding_top = style.content_margin_top
-      }
-      if (typeof style.content_margin_bottom === 'number' && style.content_margin_bottom >= 0) {
-        options.padding_bottom = style.content_margin_bottom
-      }
-    }
-  } catch {
-    // Use native default padding.
-  }
   return options
 }
 
-const hideLineEditGlyphs = function (control: LineEdit): () => void {
+const hideLineEditGlyphs = function (control: LineEdit): {
+  keepHidden: () => void
+  restore: () => void
+} {
   const saved = new Map<string, ThemeColorEntry>()
   const transparent = new Color(0, 0, 0, 0)
   for (const key of PANEL_HIDDEN_COLORS) {
@@ -162,7 +203,26 @@ const hideLineEditGlyphs = function (control: LineEdit): () => void {
       // Mock or headless control without theme color APIs.
     }
   }
-  return () => {
+  const keepHidden = function (): void {
+    if (!is_instance_valid(control)) {
+      return
+    }
+    for (const key of PANEL_HIDDEN_COLORS) {
+      try {
+        const current = control.get_theme_color?.(key)
+        if (current && Number(current.a) > 0) {
+          saved.set(key, { hadOverride: true, previous: current })
+          control.add_theme_color_override?.(key, transparent)
+        }
+      } catch {
+        // Ignore missing theme methods.
+      }
+    }
+  }
+  const restore = function (): void {
+    if (!is_instance_valid(control)) {
+      return
+    }
     for (const [key, entry] of saved) {
       try {
         if (entry.hadOverride && entry.previous) {
@@ -175,14 +235,28 @@ const hideLineEditGlyphs = function (control: LineEdit): () => void {
       }
     }
   }
+  return { keepHidden, restore }
+}
+
+const syncLineEditText = function (target: LineEdit, value: string): void {
+  if (!is_instance_valid(target)) {
+    return
+  }
+  if (String(target.text ?? '') !== value) {
+    target.text = value
+    target.text_changed?.emit(value)
+  }
 }
 
 export function isTextInputControl(control: unknown): control is Control {
   if (!control) {
     return false
   }
-  if (LineEdit.is_instance(control) || TextEdit.is_instance(control)) {
-    return true
+  if (LineEdit.is_instance(control)) {
+    return control.editable !== false
+  }
+  if (TextEdit.is_instance(control)) {
+    return control.editable !== false
   }
   const node = control as Control
   try {
@@ -270,7 +344,12 @@ export function createKeyboardFocusController(
       fieldCleanups.push(
         connectSignal(control.text_submitted, () =>
           scheduler().nextFrame(() => {
-            if (field === control && control.has_focus()) {
+            if (
+              panelSession === 0 &&
+              field === control &&
+              is_instance_valid(control) &&
+              control.has_focus()
+            ) {
               control.release_focus()
             }
           }),
@@ -289,12 +368,30 @@ export function createKeyboardFocusController(
     }
     panelSession = started.session
     panelField = target
-    restorePanelGlyphs = hideLineEditGlyphs(target)
+    const glyphs = hideLineEditGlyphs(target)
+    restorePanelGlyphs = glyphs.restore
     const session = panelSession
+    const openedHandle = handle
+
+    // Keep glyphs hidden if focus triggers a Vue re-render (e.g. <Input :style>).
+    panelCleanups.push(scheduler().nextFrame(() => {
+      if (panelSession === session) {
+        glyphs.keepHidden()
+      }
+    }))
+    if (target.draw) {
+      panelCleanups.push(
+        connectSignal(target.draw, () => {
+          if (panelSession === session) {
+            glyphs.keepHidden()
+          }
+        }),
+      )
+    }
     panelCleanups.push(
       nativeDesktop.connect('input_panel_changed', (sid: unknown, text: unknown) => {
         if (Number(sid) === session && panelField) {
-          panelField.text = String(text ?? '')
+          syncLineEditText(panelField, String(text ?? ''))
         }
       }),
     )
@@ -308,14 +405,16 @@ export function createKeyboardFocusController(
         active = false
         cleanupPanelState(false)
         releaseField()
-        if (submittedTarget) {
-          submittedTarget.text = value
+        if (submittedTarget && is_instance_valid(submittedTarget)) {
+          syncLineEditText(submittedTarget, value)
+        }
+        notify(false, {})
+        if (submittedTarget && is_instance_valid(submittedTarget)) {
           submittedTarget.text_submitted.emit(value)
-          if (submittedTarget.has_focus()) {
+          if (is_instance_valid(submittedTarget) && submittedTarget.has_focus()) {
             submittedTarget.release_focus()
           }
         }
-        notify(false, {})
       }),
     )
     panelCleanups.push(
@@ -327,21 +426,37 @@ export function createKeyboardFocusController(
         active = false
         cleanupPanelState(false)
         releaseField()
-        if (endedTarget && endedTarget.has_focus()) {
+        if (endedTarget && is_instance_valid(endedTarget) && endedTarget.has_focus()) {
           endedTarget.release_focus()
         }
         notify(false, {})
       }),
     )
+    const updateGeometry = () => {
+      if (
+        panelSession === session &&
+        panelField &&
+        is_instance_valid(panelField) &&
+        host.handle
+      ) {
+        nativeDesktop.updateInputPanel(
+          session,
+          host.handle,
+          readPanelRectOptions(host, panelField),
+        )
+      }
+    }
     if (target.resized) {
+      panelCleanups.push(connectSignal(target.resized, updateGeometry))
+    }
+    if (target.item_rect_changed) {
+      panelCleanups.push(connectSignal(target.item_rect_changed, updateGeometry))
+    }
+    if (host.onNativeWindow) {
       panelCleanups.push(
-        connectSignal(target.resized, () => {
-          if (panelSession === session && panelField && host.handle) {
-            nativeDesktop.updateInputPanel(
-              session,
-              host.handle,
-              readPanelOptions(host, panelField),
-            )
+        host.onNativeWindow((nextHandle) => {
+          if (panelSession === session && nextHandle !== openedHandle) {
+            controller.end({ restoreFocus: false })
           }
         }),
       )
@@ -355,6 +470,9 @@ export function createKeyboardFocusController(
         if (!isTextInputControl(control)) {
           return
         }
+        if (active && field !== control) {
+          controller.end({ restoreFocus: false })
+        }
         watchField(control)
         if (!active) {
           controller.begin()
@@ -366,6 +484,7 @@ export function createKeyboardFocusController(
             if (
               panelSession === 0 &&
               field === control &&
+              is_instance_valid(control) &&
               control.has_focus() &&
               !control.is_editing()
             ) {
@@ -425,6 +544,9 @@ export function createKeyboardFocusController(
     get active() {
       return active
     },
+    get holdsWindowFocus() {
+      return active && panelSession === 0
+    },
     setMode(next) {
       if (next === mode) {
         return
@@ -451,6 +573,7 @@ export function createKeyboardFocusController(
         handle &&
         field &&
         LineEdit.is_instance(field) &&
+        field.editable !== false &&
         nativeDesktop.hasFeature('nonactivating-input-panel') &&
         beginPanel(handle, field)
       ) {
