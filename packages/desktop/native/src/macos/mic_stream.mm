@@ -1,11 +1,14 @@
 #include "mic_stream.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 
 namespace vgd_macos {
 
 namespace {
+
+std::atomic<uint64_t> g_next_stream_id{ 1 };
 
 struct UnfairLock {
 	explicit UnfairLock(os_unfair_lock *lock) : lock_(lock) { os_unfair_lock_lock(lock_); }
@@ -15,9 +18,16 @@ struct UnfairLock {
 
 } // namespace
 
-MicStream::MicStream(double sample_rate, double block_ms, int capacity) :
-		sample_rate_(sample_rate > 0 ? sample_rate : 48000), capacity_(capacity < 1 ? 1 : capacity) {
+MicStream::MicStream(double sample_rate, double block_ms, int capacity, int channels) :
+		id_(g_next_stream_id.fetch_add(1)),
+		sample_rate_(sample_rate > 0 ? sample_rate : 48000),
+		capacity_(capacity < 1 ? 1 : capacity),
+		channels_(channels < 1 ? 1 : channels) {
 	blocker_.configure(sample_rate_, block_ms);
+	scratch_.assign((size_t)channels_ * kChunkFrames, 0.0f);
+	for (int channel = 0; channel < channels_; channel++) {
+		scratch_planes_.push_back(scratch_.data() + (size_t)channel * kChunkFrames);
+	}
 	block_frames_ = blocker_.block_frames();
 	storage_.assign((size_t)capacity_ * (size_t)block_frames_, 0.0f);
 	rms_.assign((size_t)capacity_, 0.0f);
@@ -33,12 +43,54 @@ bool MicStream::push(const float *const *channels, int channel_count, int frames
 	return queued;
 }
 
+bool MicStream::push(MicSamples kind, const void *const *channels, int channel_count, int frames, bool interleaved) {
+	switch (kind) {
+		case MicSamples::float32:
+			return push(reinterpret_cast<const float *const *>(channels), channel_count, frames, interleaved);
+		case MicSamples::int16:
+			return push_integer<int16_t>(channels, channel_count, frames, interleaved, 1.0f / 32768.0f);
+		case MicSamples::int32:
+			return push_integer<int32_t>(channels, channel_count, frames, interleaved, 1.0f / 2147483648.0f);
+		case MicSamples::other:
+			return false;
+	}
+	return false;
+}
+
+template <typename Sample>
+bool MicStream::push_integer(const void *const *channels, int channel_count, int frames, bool interleaved, float scale) {
+	if (channels == nullptr || channels[0] == nullptr || channel_count < 1 || channel_count > channels_ || frames < 1) {
+		return false;
+	}
+	bool queued = false;
+	for (int start = 0; start < frames; start += kChunkFrames) {
+		const int count = std::min(kChunkFrames, frames - start);
+		for (int channel = 0; channel < channel_count; channel++) {
+			float *plane = scratch_.data() + (size_t)channel * kChunkFrames;
+			if (interleaved) {
+				const Sample *row = static_cast<const Sample *>(channels[0]) + (size_t)start * channel_count + channel;
+				for (int frame = 0; frame < count; frame++) {
+					plane[frame] = (float)row[(size_t)frame * channel_count] * scale;
+				}
+			} else {
+				const Sample *source = static_cast<const Sample *>(channels[channel]) + start;
+				for (int frame = 0; frame < count; frame++) {
+					plane[frame] = (float)source[frame] * scale;
+				}
+			}
+		}
+		queued = push(scratch_planes_.data(), channel_count, count, false) || queued;
+	}
+	return queued;
+}
+
 bool MicStream::mark_bad_format() {
 	if (bad_format_) {
 		return false;
 	}
 	bad_format_ = true;
-	return true;
+	UnfairLock lock(&lock_);
+	return !closed_; // a closed stream's late buffer is no one's concern
 }
 
 bool MicStream::commit(const float *mono, float rms, float peak) {

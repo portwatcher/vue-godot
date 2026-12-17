@@ -2098,12 +2098,17 @@ Dictionary get_screen_state() {
 // a headless run, where nothing drains the main dispatch queue. The tap
 // thread only feeds its engine's MicStream (mic_stream.h): no allocation, no
 // Godot call, only the stream's own short lock. When it queued a block and
-// no wake-up is pending, one microphone_capture_ready(session) signal is
-// queued for the main loop, and the app reads everything that is ready with
-// microphone_capture_drain(session). So Godot's message queue holds at most
-// one entry of the capture however long the main loop does not run (a tray
-// menu is open), and each stream keeps at most max_queue_ms of blocks: the
-// oldest are dropped and counted.
+// the session's wake-up is not pending, one microphone_capture_ready(session)
+// signal is queued for the main loop, and the app reads everything that is
+// ready with microphone_capture_drain(session). So Godot's message queue
+// holds at most one entry of the capture however long the main loop does not
+// run (a tray menu is open), and each stream keeps at most max_queue_ms of
+// blocks: the oldest are dropped and counted.
+//
+// The tap takes the input bus's own format (no conversion is asked of
+// AVAudioEngine, so no format can be refused): the stream mixes any channel
+// count and converts 16- and 32-bit integer samples itself; any other format
+// ends the capture with unsupported-format.
 
 namespace {
 
@@ -2123,18 +2128,29 @@ struct MicOpen {
 	std::string exception;
 };
 
+// One session's wake-up: pending from a queued block until the app drains.
+// Each session has its own, so a late wake-up of an ended session can never
+// hold back the next one's.
+struct MicWake {
+	explicit MicWake(int64_t id) : session(id) {}
+	const int64_t session;
+	std::atomic<bool> pending{ false };
+};
+
 // Any thread:
 std::atomic<int64_t> g_mic_session{ 0 }; // the running session, 0: none
-std::atomic<bool> g_mic_wake_pending{ false };
 std::mutex g_mic_chain_mutex;
-std::shared_ptr<vgd_macos::MicChain> g_mic_chain; // under g_mic_chain_mutex
-int64_t g_mic_chain_session = 0; // under g_mic_chain_mutex
+// Under g_mic_chain_mutex: what the app drains, for g_mic_chain_session.
+std::shared_ptr<vgd_macos::MicChain> g_mic_chain;
+std::shared_ptr<MicWake> g_mic_chain_wake;
+int64_t g_mic_chain_session = 0;
 
 // On mic_queue only:
 int64_t g_mic_next_session = 1;
 AVAudioEngine *g_mic_engine = nil;
 id g_mic_fake = nil; // the test source (VUEGODOT_DESKTOP_TEST_MICROPHONE_FAKE)
 std::shared_ptr<vgd_macos::MicStream> g_mic_stream;
+std::shared_ptr<MicWake> g_mic_wake;
 id g_mic_config_observer = nil;
 AudioObjectPropertyListenerBlock g_mic_default_listener = nil;
 uint64_t g_mic_restart_generation = 0;
@@ -2161,46 +2177,83 @@ String microphone_status_for_capture() {
 }
 
 // Tests only: VUEGODOT_DESKTOP_TEST_MICROPHONE_FAKE=1 lets the start option
-// test_fake ("steady", "change", "stale") replace the device by a generated
-// source on its own thread, through the same stream, queue and restart code;
-// no device is opened (scripts/smoke-native.mjs).
+// test_fake replace the device by a generated source on its own thread,
+// through the same stream, queue and restart code; no device is opened
+// (scripts/smoke-native.mjs; mic_open_fake lists the modes).
 bool microphone_fake_allowed() {
 	const char *text = getenv("VUEGODOT_DESKTOP_TEST_MICROPHONE_FAKE");
 	return text != nullptr && text[0] == '1';
 }
 
+// mic_queue: the signal only for the session the app reads now; the value
+// is made under the singleton lock (nothing after shutdown).
 void mic_wake_fn(void *context) {
-	emit_deferred_from_any_thread("microphone_capture_ready", (int64_t)(intptr_t)context);
+	const int64_t session = (int64_t)(intptr_t)context;
+	{
+		std::lock_guard<std::mutex> lock(g_mic_chain_mutex);
+		if (session != g_mic_chain_session) {
+			return; // an ended session's late wake-up
+		}
+	}
+	emit_built_from_any_thread("microphone_capture_ready", ^Variant {
+		return session;
+	});
 }
 
 // Any thread (the tap thread too): one wake-up until the app drains.
-void mic_wake(int64_t session) {
-	if (!g_mic_wake_pending.exchange(true)) {
-		dispatch_async_f(mic_queue(), (void *)(intptr_t)session, mic_wake_fn);
+void mic_wake(MicWake *wake) {
+	if (wake != nullptr && !wake->pending.exchange(true)) {
+		dispatch_async_f(mic_queue(), (void *)(intptr_t)wake->session, mic_wake_fn);
 	}
 }
 
 void mic_end(int64_t session, const char *event, const std::string &error, int64_t code);
 
+// mic_queue: a stream could not read its buffers. Only the current stream
+// ends the session: a late report of a device that was already replaced
+// changes nothing.
 void mic_bad_format_fn(void *context) {
-	const int64_t session = (int64_t)(intptr_t)context;
-	if (session == g_mic_session.load()) {
-		mic_end(session, "error", "unsupported-format", 0);
+	const uint64_t stream = (uint64_t)(uintptr_t)context;
+	if (g_mic_stream && g_mic_stream->id() == stream && g_mic_session.load() != 0) {
+		mic_end(g_mic_session.load(), "error", "unsupported-format", 0);
 	}
 }
 
-// The tap thread: float samples into the stream; anything else ends the
-// capture with an error once (never silently).
-void mic_feed(vgd_macos::MicStream *stream, int64_t session, const float *const *channels, int channel_count, int frames,
-		bool interleaved, bool is_float) {
-	if (!is_float || channels == nullptr) {
+// The tap thread: samples into the stream; a format it cannot read ends the
+// capture once (never silently).
+void mic_feed(vgd_macos::MicStream *stream, MicWake *wake, vgd_macos::MicSamples kind, const void *const *channels,
+		int channel_count, int frames, bool interleaved) {
+	if (kind == vgd_macos::MicSamples::other || channels == nullptr) {
 		if (stream->mark_bad_format()) {
-			dispatch_async_f(mic_queue(), (void *)(intptr_t)session, mic_bad_format_fn);
+			dispatch_async_f(mic_queue(), (void *)(uintptr_t)stream->id(), mic_bad_format_fn);
 		}
 		return;
 	}
-	if (stream->push(channels, channel_count, frames, interleaved)) {
-		mic_wake(session);
+	if (stream->push(kind, channels, channel_count, frames, interleaved)) {
+		mic_wake(wake);
+	}
+}
+
+// The tap thread: an AVAudioPCMBuffer in its own format.
+void mic_feed_buffer(vgd_macos::MicStream *stream, MicWake *wake, AVAudioPCMBuffer *buffer) {
+	AVAudioFormat *format = buffer.format;
+	const int channels = (int)format.channelCount;
+	const int frames = (int)buffer.frameLength;
+	switch (format.commonFormat) {
+		case AVAudioPCMFormatFloat32:
+			mic_feed(stream, wake, vgd_macos::MicSamples::float32, (const void *const *)buffer.floatChannelData, channels, frames,
+					format.isInterleaved);
+			return;
+		case AVAudioPCMFormatInt16:
+			mic_feed(stream, wake, vgd_macos::MicSamples::int16, (const void *const *)buffer.int16ChannelData, channels, frames,
+					format.isInterleaved);
+			return;
+		case AVAudioPCMFormatInt32:
+			mic_feed(stream, wake, vgd_macos::MicSamples::int32, (const void *const *)buffer.int32ChannelData, channels, frames,
+					format.isInterleaved);
+			return;
+		default:
+			mic_feed(stream, wake, vgd_macos::MicSamples::other, nullptr, channels, frames, false);
 	}
 }
 
@@ -2229,8 +2282,8 @@ AudioDeviceID default_input_device() {
 void mic_schedule_restart(int64_t session);
 
 // mic_queue: a configuration change of `source`; a notification of an engine
-// that is no longer the current one (an older session, or before a restart)
-// changes nothing.
+// that is no longer the current one (an older session, or the device before a
+// restart) changes nothing.
 void mic_source_changed(id source, int64_t session) {
 	if (session == 0 || session != g_mic_session.load() || source == nil ||
 			(source != g_mic_engine && source != g_mic_fake)) {
@@ -2241,44 +2294,52 @@ void mic_source_changed(id source, int64_t session) {
 
 } // namespace
 
-// The test source: buffers of 10 ms of a sine on its own serial queue, at
-// real-time pace, into the stream as a tap would.
+// The test source: buffers of 10 ms of a 440 Hz sine (amplitude 0.25) on its
+// own serial queue, into the stream as a tap would.
 @interface VGDMicFakeSource : NSObject
 - (instancetype)initWithRate:(double)rate
 					channels:(int)channels
+						kind:(vgd_macos::MicSamples)kind
 				 interleaved:(BOOL)interleaved
 					  stream:(std::shared_ptr<vgd_macos::MicStream>)stream
-					 session:(int64_t)session;
-- (void)start;
-- (void)stop;
+						wake:(std::shared_ptr<MicWake>)wake;
+// At real-time pace, or `burst_ms` of audio at once and then nothing.
+- (void)startWithBurstMs:(int)burst_ms;
+// `late_bad_buffer`: one buffer it cannot read on its way out (the stream is
+// still open: a tap callback of a device that is being replaced).
+- (void)stopWithLateBadBuffer:(BOOL)late_bad_buffer lateWake:(BOOL)late_wake;
 @end
 
 @implementation VGDMicFakeSource {
 	std::shared_ptr<vgd_macos::MicStream> _stream;
-	int64_t _session;
+	std::shared_ptr<MicWake> _wake;
 	double _rate;
 	int _channels;
+	vgd_macos::MicSamples _kind;
 	BOOL _interleaved;
 	dispatch_queue_t _queue;
 	dispatch_source_t _timer;
 	std::vector<std::vector<float>> _planes;
-	std::vector<const float *> _pointers;
 	std::vector<float> _packed;
-	const float *_packedPointer;
+	std::vector<int16_t> _packed16;
+	std::vector<const void *> _pointers;
+	const void *_packedPointer;
 	int _frames;
 	int64_t _phase;
 }
 
 - (instancetype)initWithRate:(double)rate
 					channels:(int)channels
+						kind:(vgd_macos::MicSamples)kind
 				 interleaved:(BOOL)interleaved
 					  stream:(std::shared_ptr<vgd_macos::MicStream>)stream
-					 session:(int64_t)session {
+						wake:(std::shared_ptr<MicWake>)wake {
 	if ((self = [super init])) {
 		_stream = stream;
-		_session = session;
+		_wake = wake;
 		_rate = rate;
 		_channels = channels;
+		_kind = kind;
 		_interleaved = interleaved;
 		_frames = (int)(rate / 100);
 		_planes.assign((size_t)channels, std::vector<float>((size_t)_frames, 0.0f));
@@ -2286,17 +2347,26 @@ void mic_source_changed(id source, int64_t session) {
 			_pointers.push_back(plane.data());
 		}
 		_packed.assign((size_t)channels * (size_t)_frames, 0.0f);
-		_packedPointer = _packed.data();
+		_packed16.assign((size_t)channels * (size_t)_frames, 0);
+		_packedPointer = kind == vgd_macos::MicSamples::int16 ? (const void *)_packed16.data() : (const void *)_packed.data();
 		_phase = 0;
+		_queue = dispatch_queue_create("org.vuegodot.desktop.microphone.fake", DISPATCH_QUEUE_SERIAL);
 	}
 	return self;
 }
 
-- (void)start {
-	_queue = dispatch_queue_create("org.vuegodot.desktop.microphone.fake", DISPATCH_QUEUE_SERIAL);
+- (void)startWithBurstMs:(int)burst_ms {
+	__unsafe_unretained VGDMicFakeSource *source = self; // stop waits for the queue before the source goes
+	if (burst_ms > 0) {
+		dispatch_async(_queue, ^{
+			for (int i = 0; i < burst_ms / 10; i++) {
+				[source produce];
+			}
+		});
+		return;
+	}
 	_timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _queue);
 	dispatch_source_set_timer(_timer, dispatch_time(DISPATCH_TIME_NOW, 0), 10 * NSEC_PER_MSEC, NSEC_PER_MSEC);
-	__unsafe_unretained VGDMicFakeSource *source = self; // the timer is cancelled in stop, before the source goes
 	dispatch_source_set_event_handler(_timer, ^{
 		[source produce];
 	});
@@ -2309,19 +2379,33 @@ void mic_source_changed(id source, int64_t session) {
 		for (int c = 0; c < _channels; c++) {
 			_planes[(size_t)c][(size_t)f] = sample;
 			_packed[(size_t)f * _channels + c] = sample;
+			_packed16[(size_t)f * _channels + c] = (int16_t)std::lround(sample * 32767.0f);
 		}
 	}
 	_phase += _frames;
-	mic_feed(_stream.get(), _session, _interleaved ? &_packedPointer : _pointers.data(), _channels, _frames, _interleaved, true);
+	const void *const *channels = _interleaved ? &_packedPointer : _pointers.data();
+	mic_feed(_stream.get(), _wake.get(), _kind, _kind == vgd_macos::MicSamples::other ? nullptr : channels, _channels, _frames,
+			_interleaved);
 }
 
-- (void)stop {
+- (void)stopWithLateBadBuffer:(BOOL)late_bad_buffer lateWake:(BOOL)late_wake {
 	if (_timer != nil) {
 		dispatch_source_cancel(_timer);
-		// Wait for a running tick: after stop the source feeds nothing.
-		dispatch_sync(_queue, ^{
-		});
 		_timer = nil;
+	}
+	// Wait for a running tick or burst: after this the source feeds nothing.
+	dispatch_sync(_queue, ^{
+	});
+	if (late_bad_buffer) {
+		mic_feed(_stream.get(), _wake.get(), vgd_macos::MicSamples::other, nullptr, _channels, _frames, false);
+	}
+	if (late_wake) {
+		// A wake-up of this session that comes after the next one started.
+		std::shared_ptr<MicWake> wake = _wake;
+		wake->pending = false;
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+			mic_wake(wake.get());
+		});
 	}
 }
 @end
@@ -2331,47 +2415,72 @@ namespace {
 struct FakeDevice {
 	double rate;
 	int channels;
+	vgd_macos::MicSamples kind;
 	bool interleaved;
 };
 
-// mic_queue: the test source's next "device".
+// mic_queue: the test source's next "device". Modes:
+// - steady: 48 kHz float stereo (one buffer per channel), at real-time pace;
+// - burst: the same, 600 ms of audio at once, then nothing;
+// - change: 48 kHz float, 4 channels; a change after 300 ms to 16 kHz 16-bit
+//   interleaved stereo; a change after 300 ms more, and no device is left;
+// - restale: like change but one change only, and 700 ms after the start a
+//   late change notification of the first device (same session) must
+//   change nothing;
+// - lateformat: like change but one change only, and the first device
+//   delivers a buffer it cannot read while it is being replaced: the new
+//   device must go on;
+// - badformat: every buffer cannot be read (unsupported-format);
+// - stale: steady; 450 ms after the start a change notification of this
+//   source, which by then belongs to an ended session;
+// - latewake: steady; its stop sends one more wake-up 100 ms later.
 MicOpen mic_open_fake(int64_t session) {
 	MicOpen result;
-	static const FakeDevice change_devices[] = { { 48000, 2, true }, { 16000, 1, false } };
-	static const FakeDevice steady_device = { 48000, 2, false };
-	const bool change = g_mic_fake_mode == "change";
+	static const FakeDevice change_devices[] = {
+		{ 48000, 4, vgd_macos::MicSamples::float32, false },
+		{ 16000, 2, vgd_macos::MicSamples::int16, true },
+	};
+	static const FakeDevice steady_device = { 48000, 2, vgd_macos::MicSamples::float32, false };
+	static const FakeDevice bad_device = { 48000, 2, vgd_macos::MicSamples::other, false };
+	const bool change = g_mic_fake_mode == "change" || g_mic_fake_mode == "restale" || g_mic_fake_mode == "lateformat";
 	const int count = change ? 2 : 1;
 	if (g_mic_fake_device >= count) {
 		result.error = "no-device";
 		return result;
 	}
-	const FakeDevice device = change ? change_devices[g_mic_fake_device] : steady_device;
+	const FakeDevice device = change ? change_devices[g_mic_fake_device]
+									 : (g_mic_fake_mode == "badformat" ? bad_device : steady_device);
+	const int index = g_mic_fake_device;
 	g_mic_fake_device += 1;
-	auto stream = std::make_shared<vgd_macos::MicStream>(device.rate, g_mic_block_ms, g_mic_queue_blocks);
+	auto stream = std::make_shared<vgd_macos::MicStream>(device.rate, g_mic_block_ms, g_mic_queue_blocks, device.channels);
 	VGDMicFakeSource *source = [[VGDMicFakeSource alloc] initWithRate:device.rate
 															 channels:device.channels
+																 kind:device.kind
 														  interleaved:device.interleaved
 															   stream:stream
-															  session:session];
+																 wake:g_mic_wake];
 	g_mic_fake = source;
 	g_mic_stream = stream;
 	g_mic_sample_rate = device.rate;
 	g_mic_channels = device.channels;
 	g_mic_device_name = "Test input " + std::to_string(g_mic_fake_device);
-	[source start];
-	if (change) {
-		// The default input changes 300 ms after each open; after the last
-		// device none is left (device-lost).
-		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), mic_queue(), ^{
+	[source startWithBurstMs:g_mic_fake_mode == "burst" ? 600 : 0];
+	auto notify_after = ^(int ms) {
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)ms * NSEC_PER_MSEC), mic_queue(), ^{
 			mic_source_changed(source, session);
 		});
+	};
+	if (g_mic_fake_mode == "change") {
+		notify_after(300);
+	} else if (change && index == 0) {
+		// restale, lateformat: one change only, so that a wrong restart
+		// shows (no later restart of the second device hides it).
+		notify_after(300);
+		if (g_mic_fake_mode == "restale") {
+			notify_after(700); // by then this source was replaced
+		}
 	} else if (g_mic_fake_mode == "stale") {
-		// A configuration change of this source that arrives late, when the
-		// app has stopped this session and started another: it must change
-		// nothing.
-		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 450 * NSEC_PER_MSEC), mic_queue(), ^{
-			mic_source_changed(source, session);
-		});
+		notify_after(450);
 	}
 	result.ok = true;
 	return result;
@@ -2408,26 +2517,21 @@ MicOpen mic_open_source(int64_t session) {
 				return result;
 			}
 		}
-		AVAudioFormat *output = [input outputFormatForBus:0];
-		if (output == nil || output.sampleRate <= 0 || output.channelCount == 0) {
+		// The bus's own format: AVAudioEngine converts nothing, so it can
+		// refuse nothing (any channel count, also above 2); the stream reads
+		// float and integer samples itself.
+		AVAudioFormat *bus = [input outputFormatForBus:0];
+		if (bus == nil || bus.sampleRate <= 0 || bus.channelCount == 0) {
 			result.error = "no-device";
 			return result;
 		}
-		// Float samples, one buffer per channel, at the device's rate: what
-		// MicStream reads (the tap still checks each buffer).
-		AVAudioFormat *tap_format = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32
-																	 sampleRate:output.sampleRate
-																	   channels:output.channelCount
-																	interleaved:NO];
-		auto stream = std::make_shared<vgd_macos::MicStream>(output.sampleRate, g_mic_block_ms, g_mic_queue_blocks);
+		auto stream = std::make_shared<vgd_macos::MicStream>(bus.sampleRate, g_mic_block_ms, g_mic_queue_blocks, (int)bus.channelCount);
+		std::shared_ptr<MicWake> wake = g_mic_wake;
 		[input installTapOnBus:0
 					bufferSize:(AVAudioFrameCount)stream->block_frames()
-						format:tap_format
+						format:bus
 						 block:^(AVAudioPCMBuffer *buffer, AVAudioTime *when) {
-							 AVAudioFormat *format = buffer.format;
-							 mic_feed(stream.get(), session, buffer.floatChannelData, (int)format.channelCount,
-									 (int)buffer.frameLength, format.isInterleaved,
-									 format.commonFormat == AVAudioPCMFormatFloat32);
+							 mic_feed_buffer(stream.get(), wake.get(), buffer);
 						 }];
 		tapped = true;
 		[engine prepare];
@@ -2440,8 +2544,8 @@ MicOpen mic_open_source(int64_t session) {
 		}
 		g_mic_engine = engine;
 		g_mic_stream = stream;
-		g_mic_sample_rate = output.sampleRate;
-		g_mic_channels = (int)output.channelCount;
+		g_mic_sample_rate = bus.sampleRate;
+		g_mic_channels = (int)bus.channelCount;
 		g_mic_device_name = core_audio_device_name(device).UTF8String ?: "";
 		g_mic_config_observer = [[NSNotificationCenter defaultCenter]
 				addObserverForName:AVAudioEngineConfigurationChangeNotification
@@ -2455,11 +2559,16 @@ MicOpen mic_open_source(int64_t session) {
 						}];
 		result.ok = true;
 	} @catch (NSException *exception) {
+		// Each step on its own: one that throws does not skip the next.
 		if (tapped) {
 			@try {
 				[engine.inputNode removeTapOnBus:0];
 			} @catch (NSException *) {
 			}
+		}
+		@try {
+			[engine stop];
+		} @catch (NSException *) {
 		}
 		result.ok = false;
 		result.error = "start-failed";
@@ -2469,22 +2578,30 @@ MicOpen mic_open_source(int64_t session) {
 }
 
 // mic_queue: the engine stops (the device is released: the microphone
-// indicator goes off) and its stream takes no more blocks.
+// indicator goes off) and its stream takes no more blocks. `late_bad_buffer`
+// and `late_wake`: the test source's ways out (see mic_open_fake).
 void mic_close_source() {
 	if (g_mic_config_observer != nil) {
 		[[NSNotificationCenter defaultCenter] removeObserver:g_mic_config_observer];
 		g_mic_config_observer = nil;
 	}
 	if (g_mic_engine != nil) {
+		AVAudioEngine *engine = g_mic_engine;
+		g_mic_engine = nil;
+		// Each step on its own: a tap that cannot be removed (the device went
+		// away) must not keep the engine running.
 		@try {
-			[g_mic_engine.inputNode removeTapOnBus:0];
-			[g_mic_engine stop];
+			[engine.inputNode removeTapOnBus:0];
 		} @catch (NSException *) {
 		}
-		g_mic_engine = nil;
+		@try {
+			[engine stop];
+		} @catch (NSException *) {
+		}
 	}
 	if (g_mic_fake != nil) {
-		[(VGDMicFakeSource *)g_mic_fake stop];
+		[(VGDMicFakeSource *)g_mic_fake stopWithLateBadBuffer:g_mic_fake_mode == "lateformat"
+													 lateWake:g_mic_fake_mode == "latewake"];
 		g_mic_fake = nil;
 	}
 	if (g_mic_stream) {
@@ -2542,7 +2659,7 @@ void mic_end(int64_t session, const char *event, const std::string &error, int64
 	if (auto chain = mic_chain()) {
 		chain->add_event(info);
 	}
-	mic_wake(session);
+	mic_wake(g_mic_wake.get());
 }
 
 // mic_queue: the default input device or the engine's configuration changed.
@@ -2564,7 +2681,7 @@ void mic_schedule_restart(int64_t session) {
 			chain->add_event(mic_device_event("device-changed"));
 			chain->add_stream(g_mic_stream);
 		}
-		mic_wake(session);
+		mic_wake(g_mic_wake.get());
 	});
 }
 
@@ -2617,7 +2734,6 @@ Dictionary microphone_capture_start(const Dictionary &options) {
 		return result;
 	}
 	microphone_capture_stop(); // one capture at a time
-	g_mic_wake_pending = false; // a wake-up of the stopped session is not waited for
 	const double requested_ms = double(options.get("block_ms", 20.0));
 	const double block_ms = requested_ms < 5 ? 5 : (requested_ms > 200 ? 200 : requested_ms);
 	const double requested_queue = double(options.get("max_queue_ms", 1000.0));
@@ -2639,17 +2755,21 @@ Dictionary microphone_capture_start(const Dictionary &options) {
 		g_mic_fake_device = 0;
 		session = g_mic_next_session++;
 		auto chain = std::make_shared<vgd_macos::MicChain>();
+		g_mic_wake = std::make_shared<MicWake>(session);
 		{
 			std::lock_guard<std::mutex> lock(g_mic_chain_mutex);
 			g_mic_chain = chain;
+			g_mic_chain_wake = g_mic_wake;
 			g_mic_chain_session = session;
 		}
 		g_mic_session = session;
 		opened = mic_open_source(session);
 		if (!opened.ok) {
 			g_mic_session = 0;
+			g_mic_wake = nullptr;
 			std::lock_guard<std::mutex> lock(g_mic_chain_mutex);
 			g_mic_chain = nullptr;
+			g_mic_chain_wake = nullptr;
 			g_mic_chain_session = 0;
 			return;
 		}
@@ -2697,19 +2817,23 @@ bool microphone_capture_stop() {
 		g_mic_chain->clear(); // what was not read is dropped
 	}
 	g_mic_chain = nullptr;
+	g_mic_chain_wake = nullptr;
 	g_mic_chain_session = 0;
 	return running;
 }
 
 Dictionary microphone_capture_drain(int64_t session) {
-	// A block queued from now on wakes the app again.
-	g_mic_wake_pending = false;
 	std::shared_ptr<vgd_macos::MicChain> chain;
+	std::shared_ptr<MicWake> wake;
 	{
 		std::lock_guard<std::mutex> lock(g_mic_chain_mutex);
 		if (session != 0 && session == g_mic_chain_session) {
 			chain = g_mic_chain;
+			wake = g_mic_chain_wake;
 		}
+	}
+	if (wake) {
+		wake->pending = false; // a block queued from now on wakes the app again
 	}
 	Dictionary result = success();
 	Array items;

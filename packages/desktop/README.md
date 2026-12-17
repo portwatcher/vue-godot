@@ -708,11 +708,15 @@ capture.stop() // the device is released and the microphone indicator goes off
   `requestMicrophonePermission()` after a user action (an accessory app does
   not get the front back after the prompt, see "System prompts and accessory
   apps"), then start.
-- **Blocks:** the add-on asks AVAudioEngine's input tap for float samples
-  (one buffer per channel) at the device's rate. It mixes them to mono, cuts
-  blocks of `blockMs` and measures RMS and peak (on a fake source: 1.7 ms of
-  CPU per second of audio). Interleaved float buffers are read as such; any
-  other sample format ends the capture with `unsupported-format`.
+- **Blocks:** the input tap takes the bus's own format, so AVAudioEngine is
+  asked for no conversion and cannot refuse one (any channel count, also
+  more than two). The add-on reads float, 16-bit and 32-bit integer samples,
+  one buffer per channel or interleaved, converts integers itself in small
+  chunks (no allocation), mixes all channels to mono, cuts blocks of
+  `blockMs` and measures RMS and peak (on a fake source: 1.7 ms of CPU per
+  second of audio). Any other sample format ends the capture with
+  `unsupported-format`; a late unreadable buffer of a device that was already
+  replaced changes nothing.
   `block.frames` is a Godot `PackedVector2Array` with the mono sample in x
   and y, made once in the add-on: pass it on as it is (an SDK's
   `push_voice_audio(frames, mix_rate)` takes stereo frames).
@@ -722,7 +726,8 @@ capture.stop() // the device is released and the microphone indicator goes off
 - **Threads and queue:** the tap thread only puts each block into a ring of
   preallocated blocks (no allocation, no Godot call, only the ring's own
   short lock). One `microphone_capture_ready` signal wakes the app, which
-  then reads everything that is ready in one go. So the capture never has
+  then reads everything that is ready in one go. Each session has its own
+  wake-up, and a late one of an ended session is not sent. So the capture never has
   more than one entry in Godot's message queue, even while the main loop does
   not run (a tray menu is open). The ring keeps `maxQueueMs` of audio
   (default 1000, at least two blocks, at most 10 000). When it is full the
@@ -764,7 +769,10 @@ Checked without a device: the ring and its order across a device change
 (also under ThreadSanitizer), and in a headless Godot the whole native path
 with the add-on's test source (`smoke:native`, see Tests). Not checked with a
 real microphone (it needs the user's word): blocks from a real device, a
-real device change, the indicator going off at `stop()`, voice processing.
+real device change, the indicator going off at `stop()`, voice processing,
+and the parts the test source does not reach: AVAudioEngine's tap in the
+bus's format (channel counts above two, integer formats from a real
+driver) and the engine's teardown when its device goes away.
 
 ## Global hotkeys (macOS)
 
@@ -997,21 +1005,43 @@ start refuses without the permission and opens no device.
 twice, optimized and with `-fsanitize=thread`. It checks that the producer
 allocates nothing per block (a counting `operator new`; as a control, the
 old per-block copy counts 150 for 150 blocks), drop-oldest with its count,
-that a closed stream takes no block, the order around a device change,
-interleaved input, and 60 device changes while producers and a reader run.
+that a closed stream takes no block and reports no bad format, the order
+around a device change, interleaved, 16- and 32-bit integer and six-channel
+input (the integer path in chunks, without allocation), and 60 device
+changes while producers and a reader run: the reader must get all 59
+changes in order and end with an empty chain.
 `smoke:native` also runs the capture end to end in a headless Godot with
 `VUEGODOT_DESKTOP_TEST_MICROPHONE_FAKE=1` (tests only): the start option
 `test_fake` puts a generated source on its own thread in place of the
 device, through the same ring, wake-up and restart code; no device is
 opened.
 
-- `steady`: a 100 ms queue not read for 0.6 s keeps the newest 5 blocks,
-  reports the dropped ones on the first, and woke the app once.
-- `change`: 48 kHz interleaved stereo, then 16 kHz mono, then no device. The
-  smoke gets the blocks, `device-changed`, the blocks, `device-lost`, and
-  afterwards no listener and no App Nap activity is left.
+The script reads as an app does, on each `microphone_capture_ready`.
+`node scripts/smoke-native.mjs --capture-only` runs only this part.
+
+- `burst`: 600 ms of audio at once into a 100 ms queue that is not read:
+  exactly the newest 5 blocks, 25 dropped and reported on the first block,
+  one wake-up (exact counts: the source stops; a source at real-time pace
+  made the counts depend on the machine's speed).
+- `latewake`, then `steady`: a stopped session's late wake-up does not reach
+  the app, and the next session wakes it after every read.
+- `change`: 48 kHz float with 4 channels, then 16 kHz 16-bit interleaved
+  stereo, then no device. The smoke gets the blocks (level checked for both),
+  `device-changed`, the blocks, `device-lost`. Afterwards no listener and no
+  App Nap activity is left.
+- `restale`: a late change notification of the replaced device (same
+  session) does not restart the new one.
+- `lateformat`: an unreadable late buffer of the replaced device does not
+  end the new one.
+- `badformat`: unreadable buffers end the capture with
+  `unsupported-format`.
 - `stale`: a late change notification of a stopped session does not restart
   the next one.
+
+Each of these guards was removed once and the smoke then failed: the
+session check of the wake-up, the wake-up's reset at a read, the engine
+identity check of a change notification, and the stream identity check of a
+bad-format report.
 
 And it compiles
 `native/src/macos/capture_image.mm` (`scripts/check-capture-image.mjs`) on

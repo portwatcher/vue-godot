@@ -6,10 +6,15 @@
 // - a closed stream takes no block (a tap callback of a stopped engine);
 // - across a device change the reader gets the old blocks, the event, then
 //   the new blocks, never an old block after the event;
-// - interleaved and non-interleaved buffers give the same mono blocks;
+// - interleaved and non-interleaved buffers give the same mono blocks, for
+//   float, 16- and 32-bit integer samples and more than two channels, and the
+//   integer path allocates nothing either;
+// - a closed stream does not report a bad format;
 // - a producer per stream, a reader and a controller that changes the
-//   device 60 times run at once; scripts/check-mic-stream.mjs also runs this
-//   under ThreadSanitizer.
+//   device 60 times run at once: the reader gets every device change, in
+//   order, each stream's blocks only after its own change, and the chain is
+//   empty at the end; scripts/check-mic-stream.mjs also runs this under
+//   ThreadSanitizer.
 // Prints MIC_STREAM {json}; exits 1 on a failure.
 #import <Foundation/Foundation.h>
 
@@ -199,6 +204,61 @@ int main() {
 			MicBlock b;
 			check(planar.pop(a) && interleaved.pop(b), "both give a block");
 			check(std::fabs(a.samples[0] - 0.4f) < 1e-6 && a.samples == b.samples, "interleaved stereo mixes like planar stereo");
+
+			// 16-bit interleaved stereo, 32-bit planar 4 channels, float planar 6 channels.
+			MicStream int16_stream(1000, 10, 4, 2);
+			std::vector<int16_t> pcm16(20);
+			for (int f = 0; f < 10; f++) {
+				pcm16[(size_t)f * 2] = (int16_t)(0.6 * 32768);
+				pcm16[(size_t)f * 2 + 1] = (int16_t)(0.2 * 32768);
+			}
+			const void *pcm16_pointer = pcm16.data();
+			int16_stream.push(MicSamples::int16, &pcm16_pointer, 2, 10, true);
+			MicBlock c;
+			check(int16_stream.pop(c) && std::fabs(c.samples[0] - 0.4f) < 1e-3, "16-bit interleaved stereo: mono 0.4");
+			MicStream int32_stream(1000, 10, 4, 4);
+			std::vector<std::vector<int32_t>> planes32(4, std::vector<int32_t>(10, (int32_t)(0.5 * 2147483648.0)));
+			planes32[3].assign(10, (int32_t)(-0.5 * 2147483648.0));
+			std::vector<const void *> pointers32;
+			for (auto &plane : planes32) {
+				pointers32.push_back(plane.data());
+			}
+			int32_stream.push(MicSamples::int32, pointers32.data(), 4, 10, false);
+			MicBlock d;
+			check(int32_stream.pop(d) && std::fabs(d.samples[0] - 0.25f) < 1e-3, "32-bit planar 4 channels: mono 0.25");
+			check(!int32_stream.push(MicSamples::int32, pointers32.data(), 5, 10, false), "more integer channels than the device has: refused");
+			MicStream six(1000, 10, 4, 6);
+			Buffer six_buffer(6, 10, 0.1f, 0.1f); // 0.1 .. 0.6: mono 0.35
+			six.push(six_buffer.pointers.data(), 6, 10, false);
+			MicBlock e;
+			check(six.pop(e) && std::fabs(e.samples[0] - 0.35f) < 1e-6, "float planar 6 channels: mono 0.35");
+			check(!six.push(MicSamples::other, reinterpret_cast<const void *const *>(six_buffer.pointers.data()), 6, 10, false), "an unknown sample format queues nothing");
+
+			// The integer path in chunks: a 4096-frame buffer, no allocation.
+			MicStream big(48000, 20, 50, 2);
+			std::vector<int16_t> long_buffer(4096 * 2, 1000);
+			const void *long_pointer = long_buffer.data();
+			int64_t allocations = 0;
+			std::thread producer([&] {
+				g_count_allocations = true;
+				for (int i = 0; i < 20; i++) {
+					big.push(MicSamples::int16, &long_pointer, 2, 4096, true);
+				}
+				g_count_allocations = false;
+			});
+			producer.join();
+			allocations = g_allocations.exchange(0);
+			check(allocations == 0, "the integer path allocated " + std::to_string(allocations) + " times");
+			check(big.queued() == 50 && big.dropped() == 85 - 50, "4096-frame buffers: 85 blocks of 960, 50 kept");
+		}
+
+		// A closed stream reports no bad format; an open one does, once.
+		{
+			MicStream open_stream(1000, 10, 4);
+			check(open_stream.mark_bad_format() && !open_stream.mark_bad_format(), "an open stream reports a bad format once");
+			MicStream closed_stream(1000, 10, 4);
+			closed_stream.close();
+			check(!closed_stream.mark_bad_format(), "a closed stream reports no bad format");
 		}
 
 		// 6. Producers, a reader and device changes at once.
@@ -206,34 +266,46 @@ int main() {
 			const auto started = std::chrono::steady_clock::now();
 			MicChain chain;
 			std::atomic<bool> done{ false };
-			std::atomic<int64_t> read_blocks{ 0 };
-			std::atomic<int64_t> order_errors{ 0 };
-			std::thread reader([&] {
-				double rate = 0;
+			int64_t read_blocks = 0;
+			int64_t events = 0;
+			int64_t order_errors = 0;
+			double last_event_rate = 0;
+			// The first stream's rate until its first change; each change's rate after it.
+			double rate = 8000;
+			auto read_all = [&] {
 				MicChain::Item item;
-				while (!done.load()) {
-					while (chain.next(item)) {
-						if (item.is_event) {
-							rate = item.event.sample_rate;
-						} else {
-							read_blocks.fetch_add(1);
-							if (rate != 0 && item.block.sample_rate != rate) {
-								order_errors.fetch_add(1); // a block of another stream after the event
-							}
+				while (chain.next(item)) {
+					if (item.is_event) {
+						events += 1;
+						if (item.event.sample_rate <= last_event_rate) {
+							order_errors += 1; // the changes come in order
+						}
+						last_event_rate = item.event.sample_rate;
+						rate = item.event.sample_rate;
+					} else {
+						read_blocks += 1;
+						if (item.block.sample_rate != rate) {
+							order_errors += 1; // a block of another stream than the last change's
 						}
 					}
+				}
+			};
+			std::thread reader([&] {
+				while (!done.load()) {
+					read_all();
 					std::this_thread::yield();
 				}
 			});
 			std::vector<std::thread> producers;
 			std::vector<std::shared_ptr<std::atomic<bool>>> stops;
-			for (int k = 0; k < 60; k++) {
-				const double rate = 8000 + 100 * k;
-				auto stream = std::make_shared<MicStream>(rate, 5, 8);
+			const int changes = 60;
+			for (int k = 0; k < changes; k++) {
+				const double stream_rate = 8000 + 100 * k;
+				auto stream = std::make_shared<MicStream>(stream_rate, 5, 8);
 				auto stop = std::make_shared<std::atomic<bool>>(false);
 				// The new engine starts producing before it is chained.
-				producers.emplace_back([stream, stop, rate] {
-					const int frames = (int)(rate / 1000);
+				producers.emplace_back([stream, stop, stream_rate] {
+					const int frames = (int)(stream_rate / 1000);
 					Buffer buffer(2, frames, 0.1f, 0.0f);
 					while (!stop->load()) {
 						stream->push(buffer.pointers.data(), 2, frames, false);
@@ -248,7 +320,7 @@ int main() {
 					stops.back()->store(true);
 					MicEvent changed;
 					changed.event = "device-changed";
-					changed.sample_rate = rate;
+					changed.sample_rate = stream_rate;
 					chain.add_event(changed);
 				}
 				chain.add_stream(stream);
@@ -260,15 +332,19 @@ int main() {
 			for (std::thread &producer : producers) {
 				producer.join();
 			}
-			std::this_thread::sleep_for(std::chrono::milliseconds(20));
 			done = true;
 			reader.join();
-			check(order_errors.load() == 0, "a block of an older stream came after its device change (" + std::to_string(order_errors.load()) + ")");
-			check(read_blocks.load() > 0, "the reader got blocks");
+			read_all(); // what is left after the last stream closed
+			MicChain::Item rest;
+			check(order_errors == 0, "a block or change out of order (" + std::to_string(order_errors) + ")");
+			check(events == changes - 1, "the reader got " + std::to_string(events) + " of " + std::to_string(changes - 1) + " device changes");
+			check(rate == 8000 + 100 * (changes - 1), "the reader reached the last stream");
+			check(read_blocks > 0 && !chain.next(rest), "blocks read, and the chain is empty at the end");
 			report[@"stress"] = @{
-				@"blocksRead" : @(read_blocks.load()),
+				@"blocksRead" : @(read_blocks),
+				@"events" : @(events),
 				@"dropped" : @(chain.dropped()),
-				@"orderErrors" : @(order_errors.load()),
+				@"orderErrors" : @(order_errors),
 				@"ms" : @(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count()),
 			};
 		}

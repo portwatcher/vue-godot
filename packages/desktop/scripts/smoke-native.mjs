@@ -106,24 +106,42 @@ func finish() -> void:
 
 // The microphone capture end to end without a device: the add-on's test
 // source (VUEGODOT_DESKTOP_TEST_MICROPHONE_FAKE=1) feeds the same stream,
-// queue and restart code as AVAudioEngine's tap, on its own thread.
-// - steady: a queue of 100 ms that is not read for 0.6 s keeps the newest 5
-//   blocks, counts the dropped ones, and woke the app once;
-// - change: 48 kHz interleaved stereo, a device change to 16 kHz mono, then
-//   no device: blocks, device-changed, blocks, device-lost, in that order,
-//   and afterwards nothing is left running (listener, App Nap activity);
-// - stale: a late configuration change of a stopped session's source does
-//   not restart the next session.
+// queue, wake-up and restart code as AVAudioEngine's tap, on its own thread.
+// The script reads as an app does: on each microphone_capture_ready signal.
+// - burst: 600 ms of audio at once into a 100 ms queue that is not read:
+//   exactly the newest 5 blocks, 25 dropped and reported on the first, one
+//   wake-up;
+// - follow: a stopped session's late wake-up does not reach the app, and the
+//   next session wakes the app again after every read;
+// - change: 48 kHz float, 4 channels, then 16 kHz 16-bit interleaved stereo,
+//   then no device: blocks, device-changed, blocks, device-lost, and nothing
+//   left running afterwards;
+// - restale: a late change notification of the replaced device (same
+//   session) does not restart the new one;
+// - lateformat: an unreadable late buffer of the replaced device does not
+//   end the new one;
+// - badformat: unreadable buffers end the capture with unsupported-format;
+// - stale: a late change notification of an ended session does not restart
+//   the next one.
 const captureScript = `extends SceneTree
 
 var d: Object
 var report := {}
-var ready_signals := 0
+var ready_by_session := {}
+var follow_session := 0
+var followed := []
+var drains := 0
 
 func _init() -> void:
 	d = Engine.get_singleton("VueGodotDesktop")
-	d.microphone_capture_ready.connect(func(_session: int) -> void: ready_signals += 1)
+	d.microphone_capture_ready.connect(on_ready)
 	run.call_deferred()
+
+func on_ready(session: int) -> void:
+	ready_by_session[session] = int(ready_by_session.get(session, 0)) + 1
+	if follow_session != 0 and session == follow_session:
+		drains += 1
+		followed.append_array(d.microphone_capture_drain(session)["items"])
 
 func runs(items: Array) -> Array:
 	var out := []
@@ -135,17 +153,41 @@ func runs(items: Array) -> Array:
 			key = "%s %d %d" % [item["event"], int(item["sample_rate"]), int(item["block_frames"])]
 		if out.size() > 0 and out[-1]["key"] == key:
 			out[-1]["count"] += 1
+			out[-1]["rms"] += float(item.get("rms", 0))
 		else:
-			out.append({"key": key, "count": 1})
+			out.append({"key": key, "count": 1, "rms": float(item.get("rms", 0)), "error": item.get("error", "")})
+	for entry in out:
+		entry["rms"] = snappedf(entry["rms"] / entry["count"], 0.001)
 	return out
 
+func follow(session: int, seconds: float) -> Array:
+	follow_session = session
+	followed = []
+	drains = 0
+	var waited := 0.0
+	while waited < seconds:
+		await create_timer(0.05).timeout
+		waited += 0.05
+		if followed.size() > 0 and followed[-1]["kind"] == "event" and followed[-1]["event"] != "device-changed":
+			break
+	follow_session = 0
+	return followed
+
+func start(options: Dictionary) -> int:
+	return int(d.microphone_capture_start(options).get("session", 0))
+
 func run() -> void:
-	var steady: Dictionary = d.microphone_capture_start({"block_ms": 20, "max_queue_ms": 100, "test_fake": "steady"})
-	report["steady_start"] = steady
-	report["steady_running"] = d.microphone_capture_state()
-	await create_timer(0.6).timeout
-	report["steady_ready_signals"] = ready_signals
-	var drained: Dictionary = d.microphone_capture_drain(int(steady.get("session", 0)))
+	var burst: Dictionary = d.microphone_capture_start({"block_ms": 20, "max_queue_ms": 100, "test_fake": "burst"})
+	var burst_session := int(burst.get("session", 0))
+	report["burst_start"] = burst
+	report["burst_running"] = d.microphone_capture_state()
+	var waited := 0.0
+	while waited < 5.0 and int(d.microphone_capture_state().get("dropped", 0)) < 25:
+		await create_timer(0.05).timeout
+		waited += 0.05
+	await create_timer(0.2).timeout
+	report["burst_ready"] = int(ready_by_session.get(burst_session, 0))
+	var drained: Dictionary = d.microphone_capture_drain(burst_session)
 	var gaps := []
 	var levels := []
 	var sizes := []
@@ -153,29 +195,36 @@ func run() -> void:
 		gaps.append(int(item.get("dropped_before", -1)))
 		levels.append(snappedf(float(item.get("rms", 0)), 0.001))
 		sizes.append(item["frames"].size() if item.has("frames") else -1)
-	report["steady_drain"] = {"items": drained["items"].size(), "dropped": drained["dropped"], "gaps": gaps, "levels": levels, "sizes": sizes}
+	report["burst_drain"] = {"items": drained["items"].size(), "dropped": drained["dropped"], "gaps": gaps, "levels": levels, "sizes": sizes}
 	d.microphone_capture_stop()
-	report["steady_after_stop"] = d.microphone_capture_state()
+	report["burst_after_stop"] = d.microphone_capture_state()
 
-	var change: Dictionary = d.microphone_capture_start({"block_ms": 20, "max_queue_ms": 4000, "test_fake": "change"})
-	var session := int(change.get("session", 0))
-	var items := []
-	var waited := 0.0
-	while waited < 3.0:
-		await create_timer(0.05).timeout
-		waited += 0.05
-		items.append_array(d.microphone_capture_drain(session)["items"])
-		if items.size() > 0 and items[-1]["kind"] == "event" and items[-1]["event"] != "device-changed":
-			break
-	report["change_runs"] = runs(items)
+	var old := start({"block_ms": 20, "test_fake": "latewake"})
+	d.microphone_capture_stop()
+	var next := start({"block_ms": 20, "test_fake": "steady"})
+	ready_by_session.erase(old)
+	var items := await follow(next, 0.8)
+	report["follow"] = {"drains": drains, "blocks": items.size(), "late_ready_of_old": int(ready_by_session.get(old, 0))}
+	d.microphone_capture_stop()
+
+	var change := start({"block_ms": 20, "max_queue_ms": 4000, "test_fake": "change"})
+	report["change_runs"] = runs(await follow(change, 3.0))
 	report["change_after"] = d.microphone_capture_state()
 
-	var stale: Dictionary = d.microphone_capture_start({"block_ms": 20, "test_fake": "stale"})
+	for mode in ["restale", "lateformat"]:
+		var session := start({"block_ms": 20, "max_queue_ms": 4000, "test_fake": mode})
+		report[mode + "_runs"] = runs(await follow(session, 1.3))
+		d.microphone_capture_stop()
+
+	var bad := start({"block_ms": 20, "test_fake": "badformat"})
+	report["badformat_runs"] = runs(await follow(bad, 1.0))
+	report["badformat_after"] = d.microphone_capture_state()
+
+	var stale := start({"block_ms": 20, "test_fake": "stale"})
 	d.microphone_capture_stop()
-	var next: Dictionary = d.microphone_capture_start({"block_ms": 20, "test_fake": "steady"})
+	var after_stale := start({"block_ms": 20, "max_queue_ms": 4000, "test_fake": "steady"})
 	await create_timer(0.8).timeout
-	report["stale_runs"] = runs(d.microphone_capture_drain(int(next.get("session", 0)))["items"])
-	report["stale_sessions"] = [stale.get("session", 0), next.get("session", 0)]
+	report["stale_runs"] = runs(d.microphone_capture_drain(after_stale)["items"])
 	d.microphone_capture_stop()
 	print("VGD_CAPTURE " + JSON.stringify(report))
 	quit()
@@ -255,6 +304,10 @@ export function runNativeSmoke() {
       { encoding: 'utf-8', timeout: 180_000 },
     )
     if (importRun.status !== 0) throw new Error(`Import failed:\n${importRun.stdout}${importRun.stderr}`)
+    if (CAPTURE_ONLY) {
+      const capture = runCaptureSmoke(executable, project)
+      return { version, report: { capture: capture.report }, failures: capture.failures.map((failure) => `capture: ${failure}`) }
+    }
     const result = spawnSync(
       executable,
       godotCommandArguments(['--headless', '--path', project, '--script', 'res://smoke.gd']),
@@ -338,35 +391,63 @@ function runCaptureSmoke(executable, project) {
   if (!line) return { failures: [`no capture report:\n${output.slice(-3000)}`] }
   const report = JSON.parse(line.slice('VGD_CAPTURE '.length))
   const failures = []
-  const steady = report.steady_drain
-  if (report.steady_start?.ok !== true || report.steady_start?.queue_blocks !== 5) failures.push(`steady start: ${JSON.stringify(report.steady_start)}`)
-  if (report.steady_running?.app_nap_suppressed !== true || report.steady_running?.listening_default_device !== true) {
-    failures.push(`while running: ${JSON.stringify(report.steady_running)}`)
+  const keys = (runs) => JSON.stringify((runs ?? []).map((entry) => entry.key))
+  const near = (value, expected) => Math.abs(value - expected) < 0.01
+  const level = 0.177 // a sine of amplitude 0.25
+  // burst: deterministic counts (the source stops after 600 ms of audio).
+  const burst = report.burst_drain
+  if (report.burst_start?.ok !== true || report.burst_start?.queue_blocks !== 5) failures.push(`burst start: ${JSON.stringify(report.burst_start)}`)
+  if (report.burst_running?.app_nap_suppressed !== true || report.burst_running?.listening_default_device !== true) {
+    failures.push(`while running: ${JSON.stringify(report.burst_running)}`)
   }
-  // 0.6 s of 20 ms blocks into a queue of 5: the newest 5, the rest dropped, one wake-up.
-  if (steady?.items !== 5) failures.push(`steady: ${steady?.items} blocks kept, expected 5`)
-  if (!(steady?.dropped >= 15) || steady?.gaps?.[0] !== steady?.dropped || steady?.gaps?.slice(1).some((gap) => gap !== 0)) {
-    failures.push(`steady drops: ${JSON.stringify(steady)}`)
+  if (burst?.items !== 5 || burst?.dropped !== 25 || JSON.stringify(burst?.gaps) !== '[25,0,0,0,0]') failures.push(`burst: ${JSON.stringify(burst)}`)
+  if (report.burst_ready !== 1) failures.push(`${report.burst_ready} wake-ups while not read, expected 1`)
+  if (!burst?.sizes?.every((size) => size === 960) || !burst?.levels?.every((value) => near(value, level))) failures.push(`burst blocks: ${JSON.stringify(burst)}`)
+  // follow: woken after every read; no late wake-up of the stopped session.
+  const follow = report.follow
+  if (!(follow?.drains >= 3) || !(follow?.blocks >= 5)) failures.push(`reading on the wake-up stalled: ${JSON.stringify(follow)}`)
+  if (follow?.late_ready_of_old !== 0) failures.push(`a stopped session's late wake-up reached the app: ${JSON.stringify(follow)}`)
+  // change: order, both devices' levels (4-channel float, 16-bit interleaved stereo).
+  if (keys(report.change_runs) !== JSON.stringify(['block 48000 960', 'device-changed 16000 320', 'block 16000 320', 'device-lost 0 0'])) {
+    failures.push(`change order: ${JSON.stringify(report.change_runs)}`)
+  } else if (!near(report.change_runs[0].rms, level) || !near(report.change_runs[2].rms, level)) {
+    failures.push(`change levels: ${JSON.stringify(report.change_runs)}`)
   }
-  if (report.steady_ready_signals !== 1) failures.push(`${report.steady_ready_signals} wake-ups while not drained, expected 1`)
-  if (!steady?.sizes?.every((size) => size === 960)) failures.push(`steady block sizes ${JSON.stringify(steady?.sizes)}`)
-  if (!steady?.levels?.every((level) => Math.abs(level - 0.177) < 0.01)) failures.push(`steady levels ${JSON.stringify(steady?.levels)}`)
-  for (const [label, state] of [['after stop', report.steady_after_stop], ['after device-lost', report.change_after]]) {
+  const replaced = JSON.stringify(['block 48000 960', 'device-changed 16000 320', 'block 16000 320'])
+  if (keys(report.restale_runs) !== replaced) failures.push(`a late notification of the replaced device restarted the new one: ${JSON.stringify(report.restale_runs)}`)
+  if (keys(report.lateformat_runs) !== replaced) failures.push(`a late bad buffer of the replaced device ended the new one: ${JSON.stringify(report.lateformat_runs)}`)
+  if (keys(report.badformat_runs) !== JSON.stringify(['error 0 0']) || report.badformat_runs?.[0]?.error !== 'unsupported-format') {
+    failures.push(`unreadable buffers: ${JSON.stringify(report.badformat_runs)}`)
+  }
+  for (const [label, state] of [
+    ['after stop', report.burst_after_stop],
+    ['after device-lost', report.change_after],
+    ['after unsupported-format', report.badformat_after],
+  ]) {
     if (state?.running !== false || state?.listening_default_device !== false || state?.app_nap_suppressed !== false) {
       failures.push(`${label}: ${JSON.stringify(state)}`)
     }
   }
-  const keys = (report.change_runs ?? []).map((entry) => entry.key)
-  const expected = ['block 48000 960', 'device-changed 16000 320', 'block 16000 320', 'device-lost 0 0']
-  if (JSON.stringify(keys) !== JSON.stringify(expected)) failures.push(`change order: ${JSON.stringify(report.change_runs)}`)
-  const staleKeys = (report.stale_runs ?? []).map((entry) => entry.key)
-  if (JSON.stringify(staleKeys) !== JSON.stringify(['block 48000 960'])) failures.push(`stale notification changed the next session: ${JSON.stringify(report.stale_runs)}`)
+  if (keys(report.stale_runs) !== JSON.stringify(['block 48000 960'])) failures.push(`stale notification changed the next session: ${JSON.stringify(report.stale_runs)}`)
   return { report, failures }
 }
+
+// --capture-only: only the microphone capture end to end (a quick run while
+// working on the capture).
+const CAPTURE_ONLY = process.argv.includes('--capture-only')
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   try {
     const { version, report, failures } = runNativeSmoke()
+    if (CAPTURE_ONLY) {
+      console.log(JSON.stringify({ godot: version, ...report, failures }, null, 2))
+      if (failures.length > 0) {
+        console.error(`[smoke-native] failed: ${failures.join('; ')}`)
+        process.exit(1)
+      }
+      console.log('[smoke-native] capture ok')
+      process.exit(0)
+    }
     const packed = runPackedPackageSmoke(requireGodotExecutable().executable)
     if (!packed.singleton) failures.push('packed package: singleton missing')
     if (packed.doubleLoad) failures.push('packed package: Godot loaded the extension twice')

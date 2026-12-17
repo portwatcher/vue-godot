@@ -3,7 +3,9 @@
 // under ThreadSanitizer).
 //
 // MicStream: one input device's capture (one engine). Its only producer, the
-// tap thread, cuts the buffers into blocks (AudioBlocker) and queues each in
+// tap thread, hands it the buffers in the device's own format (float, 16- or
+// 32-bit integer; one buffer per channel or interleaved; any channel count),
+// cuts them into blocks (AudioBlocker) and queues each in
 // a ring of preallocated blocks. When the ring is full the oldest block is
 // dropped and counted; the next block that is read says how many were
 // dropped right before it. The producer allocates nothing, takes only the
@@ -48,18 +50,33 @@ struct MicEvent {
 	int64_t code = 0;
 };
 
+enum class MicSamples {
+	float32,
+	int16,
+	int32,
+	other, // a format the stream cannot read
+};
+
 class MicStream {
 public:
 	// `capacity`: blocks kept while the reader does not read (at least 1).
-	MicStream(double sample_rate, double block_ms, int capacity);
+	// `channels`: the device's channel count (integer samples are converted
+	// through a scratch buffer of that many channels).
+	MicStream(double sample_rate, double block_ms, int capacity, int channels = 2);
 	MicStream(const MicStream &) = delete;
 	MicStream &operator=(const MicStream &) = delete;
 
-	// Producer thread only. Returns true when a block was queued.
+	// Producer thread only. Returns true when a block was queued. Float
+	// samples go straight in; integer samples are converted in chunks
+	// through a preallocated scratch buffer. Allocates nothing.
 	bool push(const float *const *channels, int channel_count, int frames, bool interleaved);
-	// Producer thread: the buffers are not float samples. True only the first
-	// time (the caller reports it once).
+	bool push(MicSamples kind, const void *const *channels, int channel_count, int frames, bool interleaved);
+	// Producer thread: the buffers cannot be read. True only the first time,
+	// and never for a closed stream (the caller reports it once).
 	bool mark_bad_format();
+	// Unique among all streams of the process (a report from a stream that is
+	// no longer the current one is recognised by it).
+	uint64_t id() const { return id_; }
 
 	// Any thread: no block is taken after this returns.
 	void close();
@@ -76,12 +93,20 @@ public:
 
 private:
 	bool commit(const float *mono, float rms, float peak);
+	template <typename Sample>
+	bool push_integer(const void *const *channels, int channel_count, int frames, bool interleaved, float scale);
+
+	static constexpr int kChunkFrames = 256;
 
 	AudioBlocker blocker_; // the producer's only
+	const uint64_t id_;
 	const double sample_rate_;
 	const int capacity_;
+	const int channels_;
 	int block_frames_ = 0;
 	bool bad_format_ = false; // the producer's only
+	std::vector<float> scratch_; // the producer's only: channels_ * kChunkFrames
+	std::vector<const float *> scratch_planes_; // the producer's only
 
 	os_unfair_lock lock_ = OS_UNFAIR_LOCK_INIT;
 	// Under lock_:

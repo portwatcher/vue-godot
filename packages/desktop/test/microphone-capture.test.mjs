@@ -175,9 +175,11 @@ test('when connecting fails after the add-on opened the device, it is closed aga
   assert.equal(native.called('microphone_capture_start').length, 1)
   assert.equal(native.called('microphone_capture_stop').length, 1, 'the device was closed again')
   assert.equal(isHeldAwake(), false, 'no hold left')
-  // The next start is not stopped by a leftover capture.
-  micNative('granted')
+  // Nothing of the failed start is left as the running capture: the next
+  // start stops nothing before it opens the device.
+  const next = micNative('granted')
   const capture = await desktop.startMicrophoneCapture({ onBlock: () => undefined })
+  assert.equal(next.called('microphone_capture_stop').length, 0, 'no leftover capture was stopped')
   assert.equal(capture.running, true)
   capture.stop()
 })
