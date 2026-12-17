@@ -174,6 +174,9 @@ export class Window extends Viewport {
     this.visibility_changed = new FakeSignal()
     this.close_requested = new FakeSignal()
     this.window_input = new FakeSignal()
+    this.focus_entered = new FakeSignal()
+    this.focus_exited = new FakeSignal()
+    this.size_changed = new FakeSignal()
     this.focusGrabs = 0
   }
   get_window_id() { return this.visible ? this.windowId : -1 }

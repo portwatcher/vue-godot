@@ -4,6 +4,7 @@
 import { DisplayServer, Engine, OS, RenderingServer } from 'godot'
 import { nativeDesktop } from './native/bridge.js'
 import { scheduler } from './utils/scheduler.js'
+import { connectSignal } from './utils/signals.js'
 import { isHeldAwake, onWakeHoldChange } from './utils/wake.js'
 import type { DesktopWindow } from './window/controller.js'
 
@@ -55,6 +56,7 @@ export interface PowerPolicy {
 export function createPowerPolicy(options: PowerPolicyOptions): PowerPolicy {
   const windows = new Map<DesktopWindow, PowerPolicyWindowOptions>()
   const unsubscribers = new Map<DesktopWindow, () => void>()
+  const lastMinimized = new Map<DesktopWindow, boolean>()
   const listeners = new Set<(idle: boolean) => void>()
   const saved = {
     maxFps: Number(Engine.max_fps),
@@ -65,6 +67,61 @@ export function createPowerPolicy(options: PowerPolicyOptions): PowerPolicy {
   let appActive = true
   let disposed = false
   let cancelIdleTimer: (() => void) | null = null
+  let stopMinimizeWatch: (() => void) | null = null
+
+  const isHeadless = () => {
+    try {
+      return String(DisplayServer.get_name()) === 'headless'
+    } catch {
+      return false
+    }
+  }
+
+  const isWindowMinimized = (window: DesktopWindow): boolean => {
+    if (isHeadless()) return false
+    try {
+      const id = window.id
+      if (
+        id >= 0 &&
+        DisplayServer.WindowMode &&
+        DisplayServer.window_get_mode(id) === DisplayServer.WindowMode.WINDOW_MODE_MINIMIZED
+      ) {
+        return true
+      }
+    } catch {
+      // Ignore missing DisplayServer methods in mock/headless environments.
+    }
+    return false
+  }
+
+  const isWindowVisible = (window: DesktopWindow): boolean =>
+    window.visible && !isWindowMinimized(window)
+
+  const syncMinimizeWatch = () => {
+    let anyOpen = false
+    for (const window of windows.keys()) {
+      if (window.visible) {
+        anyOpen = true
+        break
+      }
+    }
+    if (!anyOpen || disposed || isHeadless()) {
+      stopMinimizeWatch?.()
+      stopMinimizeWatch = null
+      return
+    }
+    if (!stopMinimizeWatch) {
+      stopMinimizeWatch = scheduler().every(500, () => {
+        if (disposed) return
+        for (const window of windows.keys()) {
+          if (isWindowMinimized(window) !== (lastMinimized.get(window) ?? false)) {
+            evaluate()
+            return
+          }
+        }
+      })
+    }
+  }
 
   const appFocused = () => {
     if (nativeDesktop.hasFeature('activate-app')) return appActive
@@ -78,7 +135,7 @@ export function createPowerPolicy(options: PowerPolicyOptions): PowerPolicy {
   const resolvedActiveFps = () => {
     let best: number | null = null
     for (const [window, winOptions] of windows) {
-      if (!window.visible) {
+      if (!isWindowVisible(window)) {
         continue
       }
       const wanted = winOptions.activeFps ?? options.activeFps
@@ -114,7 +171,7 @@ export function createPowerPolicy(options: PowerPolicyOptions): PowerPolicy {
       return false
     }
     for (const window of windows.keys()) {
-      if (window.visible) {
+      if (isWindowVisible(window)) {
         return false
       }
     }
@@ -123,6 +180,10 @@ export function createPowerPolicy(options: PowerPolicyOptions): PowerPolicy {
 
   const evaluate = () => {
     if (disposed) return
+    for (const window of windows.keys()) {
+      lastMinimized.set(window, isWindowMinimized(window))
+    }
+    syncMinimizeWatch()
     const allHidden = allWindowsHidden()
     const unfocused = options.idleWhen === 'all-hidden-or-unfocused' && !appFocused()
     // A hold (tray menu about to change, say) keeps the app active.
@@ -163,11 +224,19 @@ export function createPowerPolicy(options: PowerPolicyOptions): PowerPolicy {
     addWindow(window, windowOptions = {}) {
       windows.set(window, { ...windowOptions })
       if (!unsubscribers.has(window)) {
-        unsubscribers.set(window, window.onVisibilityChange(() => evaluate()))
+        const cleanups: Array<() => void> = [window.onVisibilityChange(() => evaluate())]
+        const node = window.node
+        if (node.focus_entered) cleanups.push(connectSignal(node.focus_entered, () => evaluate()))
+        if (node.focus_exited) cleanups.push(connectSignal(node.focus_exited, () => evaluate()))
+        if (node.size_changed) cleanups.push(connectSignal(node.size_changed, () => evaluate()))
+        unsubscribers.set(window, () => {
+          for (const stop of cleanups.splice(0)) stop()
+        })
       }
       evaluate()
       return () => {
         windows.delete(window)
+        lastMinimized.delete(window)
         unsubscribers.get(window)?.()
         unsubscribers.delete(window)
         evaluate()
@@ -183,10 +252,13 @@ export function createPowerPolicy(options: PowerPolicyOptions): PowerPolicy {
       disposed = true
       stopActivation()
       stopWakeHolds()
+      stopMinimizeWatch?.()
+      stopMinimizeWatch = null
       cancelIdleTimer?.()
       cancelIdleTimer = null
       for (const unsubscribe of unsubscribers.values()) unsubscribe()
       unsubscribers.clear()
+      lastMinimized.clear()
       windows.clear()
       listeners.clear()
       if (nativeDesktop.hasFeature('app-nap')) nativeDesktop.setAppNapSuppressed(false)

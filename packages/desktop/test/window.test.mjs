@@ -353,6 +353,57 @@ test('power policy supports per-window activeFps (0 = display refresh rate when 
   policy.dispose()
 })
 
+test('power policy treats minimized OS windows as not visible (caps pet and allows idle)', () => {
+  resetAll()
+  desktop.resetMainDesktopWindow()
+  installNative()
+  const clock = installManualScheduler()
+  const main = desktop.getMainDesktopWindow()
+  const pet = desktop.openDesktopWindow({ size: { width: 200, height: 400 } })
+  const policy = desktop.createPowerPolicy({ activeFps: 30, idleFps: 2 })
+  policy.addWindow(main, { activeFps: 0 })
+  policy.addWindow(pet, { activeFps: 30 })
+  assert.equal(state().engine.max_fps, 0)
+  assert.equal(policy.idle, false)
+
+  // User minimizes the main window via OS minimize button / Cmd+M (main.visible stays true).
+  state().display.modes[main.id] = godot.DisplayServer.WindowMode.WINDOW_MODE_MINIMIZED
+  main.node.focus_exited.emit()
+  assert.equal(main.visible, true)
+  assert.equal(state().engine.max_fps, 30, 'minimized main window drops cap to pet activeFps (30)')
+  assert.equal(policy.idle, false)
+
+  // Hiding the pet while main stays minimized enters idle and stops rendering.
+  pet.hide()
+  assert.equal(state().rendering.render_loop_enabled, false)
+  clock.tick(1000)
+  assert.equal(policy.idle, true, 'minimized main + hidden pet enters idle')
+  assert.equal(state().engine.max_fps, 2)
+
+  // Un-minimizing main (even without focus_entered, detected by watch poll) restores display rate.
+  state().display.modes[main.id] = godot.DisplayServer.WindowMode.WINDOW_MODE_WINDOWED
+  clock.tick(500)
+  assert.equal(policy.idle, false)
+  assert.equal(state().engine.max_fps, 0, 'un-minimizing main restores uncapped display rate')
+  assert.equal(state().rendering.render_loop_enabled, true)
+
+  // Minimizing an unfocused main window is also detected by the watch poll.
+  state().display.modes[main.id] = godot.DisplayServer.WindowMode.WINDOW_MODE_MINIMIZED
+  clock.tick(500)
+  assert.equal(state().rendering.render_loop_enabled, false)
+  clock.tick(1000)
+  assert.equal(policy.idle, true)
+  assert.equal(state().engine.max_fps, 2)
+
+  // Headless DisplayServer reports WINDOW_MODE_MINIMIZED for window 0; power policy ignores it.
+  state().display.name = 'headless'
+  policy.refresh()
+  assert.equal(policy.idle, false)
+  assert.equal(state().engine.max_fps, 0, 'headless display server must not treat main window as minimized')
+
+  policy.dispose()
+})
+
 test('non-activating NSPanel covers the exact field screen rectangle for content scale 1 and 2 (points and pixels)', () => {
   // Case 1: Retina 2x display (maxScale=2), default contentScale='points' (content_scale_factor=2).
   // LineEdit global rect is already in viewport points (18, 440, 264, 34).
