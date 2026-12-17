@@ -34,6 +34,8 @@ export type SecureStorageOperation = 'read' | 'write' | 'delete'
  *   e.g. the screen is locked or there is no GUI session (errSecInteractionNotAllowed, -25308).
  * - `timeout`: no answer within `timeoutMs`; the Keychain call itself cannot be
  *   stopped and may still finish later (a write may still be stored).
+ * - `insecure-permissions` (file backend): the directory or the file is open to
+ *   other users and was not narrowed (policy `refuse`, or the change failed).
  * - `failed`: any other status; `status` and the message say which.
  */
 export type SecureStorageFailureReason =
@@ -42,6 +44,7 @@ export type SecureStorageFailureReason =
   | 'interaction-required'
   | 'interaction-not-allowed'
   | 'timeout'
+  | 'insecure-permissions'
   | 'failed'
 
 export class SecureStorageError extends Error {

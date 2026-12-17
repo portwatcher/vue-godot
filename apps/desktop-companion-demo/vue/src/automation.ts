@@ -5,6 +5,7 @@
 //   --commands=<path>    poll a JSON command file ({ "seq": n, "cmd": "...", "args": [...] })
 import {
   activateApp,
+  createFileSecureStorageAdapter,
   createPkceChallenge,
   getDesktopFeatureStatuses,
   getDeviceNameInfo,
@@ -20,6 +21,7 @@ import { base64UrlEncode } from '@vue-godot/browser'
 import { packedStringArrayToStrings } from '@vue-godot/device'
 import {
   Callable,
+  DirAccess,
   DisplayServer,
   Engine,
   FileAccess,
@@ -103,6 +105,45 @@ async function runSmoke(): Promise<void> {
     else expect('keychain', await actions.keychainRoundTrip(), demo.keychain)
     const deviceName = getDeviceNameInfo()
     expect('device-name', deviceName.name.length > 0 && deviceName.source === 'computer-name', { length: deviceName.name.length, source: deviceName.source })
+  }
+  // The file-backed secure storage on Godot's own FileAccess, in a throwaway
+  // directory of this app's user data: modes 0700/0600, a widened file
+  // narrowed again at the next read, no temporary file left, removal.
+  {
+    const directory = `${OS.get_user_data_dir()}/vgd-secure-storage-smoke`
+    const file = `${directory}/smoke.json`
+    const unixModes = !OS.has_feature('windows')
+    const modeOf = (target: string) => Number(FileAccess.get_unix_permissions(target)) & 0o777
+    const storage = createFileSecureStorageAdapter('smoke', { directory })
+    let detail: Record<string, unknown> = {}
+    let ok = false
+    try {
+      await storage.setItem('token', 'smoke-value')
+      const read = await storage.getItem('token')
+      const directoryMode = modeOf(directory)
+      const fileMode = modeOf(file)
+      if (unixModes) FileAccess.set_unix_permissions(file, 0o644 as FileAccess.UnixPermissionFlags)
+      const again = await storage.getItem('token')
+      const repairedMode = modeOf(file)
+      const temporaryLeft = FileAccess.file_exists(`${file}.tmp`)
+      await storage.removeItem('token')
+      const after = await storage.getItem('token')
+      detail = { directoryMode: directoryMode.toString(8), fileMode: fileMode.toString(8), repairedMode: repairedMode.toString(8), temporaryLeft, removed: after === null }
+      ok =
+        read === 'smoke-value' &&
+        again === 'smoke-value' &&
+        after === null &&
+        !temporaryLeft &&
+        !FileAccess.file_exists(file) &&
+        (!unixModes || (directoryMode === 0o700 && fileMode === 0o600 && repairedMode === 0o600))
+    } catch (error) {
+      detail = { error: String(error) }
+    } finally {
+      DirAccess.remove_absolute(`${file}.tmp`)
+      DirAccess.remove_absolute(file)
+      DirAccess.remove_absolute(directory)
+    }
+    expect('file-secure-storage', ok, detail)
   }
   const statuses = getDesktopFeatureStatuses()
   checks['statuses'] = Object.fromEntries(Object.entries(statuses).map(([name, status]) => [name, status.state]))

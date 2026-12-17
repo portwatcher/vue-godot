@@ -172,6 +172,16 @@ export type {
   ScreenWatchOptions,
 } from './platform/screen-capture.js'
 export {
+  DEFAULT_SECURE_STORAGE_DIRECTORY_NAME,
+  SECURE_DIRECTORY_MODE,
+  SECURE_FILE_MODE,
+  createFileSecureStorageAdapter,
+  createGodotSecureFileSystem,
+  parseSecureStorageFile,
+  secureStorageFileName,
+} from './platform/file-secure-storage.js'
+export type { FileSecureStorageOptions, SecureFileSystem, WidePermissionPolicy } from './platform/file-secure-storage.js'
+export {
   DEFAULT_KEYCHAIN_TIMEOUT_MS,
   DESKTOP_PLUGIN_NAME,
   SecureStorageError,

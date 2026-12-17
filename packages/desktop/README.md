@@ -108,7 +108,7 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 
 | API | Kind | Notes |
 | --- | --- | --- |
-| `installDesktop(options?)` | function | Registers every desktop feature with `@vue-godot/device` (`isSupported('tray')`…), the Keychain as the `secure-storage` adapter (`secureStorageService`, `secureStorageTimeoutMs`, `secureStorageAllowPrompt`) and the microphone permission adapter; ends a background launch. Idempotent. |
+| `installDesktop(options?)` | function | Registers every desktop feature with `@vue-godot/device` (`isSupported('tray')`…), the Keychain (or, with `secureStorageBackend: 'file'`, a file: `secureStorageFile`) as the `secure-storage` adapter (`secureStorageService`, `secureStorageTimeoutMs`, `secureStorageAllowPrompt`) and the microphone permission adapter; ends a background launch. Idempotent. |
 | `getDesktopFeatureStatus(feature)` / `getDesktopFeatureStatuses()` | function | `DeviceCapabilityStatus` per feature: `supported`, `unsupported-platform`, `missing-plugin`, `export-misconfiguration`. |
 | `openDesktopWindow(options)` / `getMainDesktopWindow(options)` / `attachDesktopWindow(node, options)` | function | `DesktopWindow` controller: `show({ activate })`, `hide()`, `getFrame()`/`setFrame()` in points, `resize(size, { anchor, keepOnScreen })` (see "Wheel and resize around an anchor"), `setFlags()`, `startDrag()`, `keyboard`, `onVisibilityChange()`, `onNativeWindow()` (each new OS window, with its handle), `handle`, `dispose()`. |
 | `<DesktopWindow>` | component | Props: `main`, `v-model:visible`, `title`, `size`, `position`, `margin`, `transparent`, `borderless`, `always-on-top`, `resizable`, `focus`, `all-spaces`, `content-scale`, `remember`, `pause-when-hidden`, `drag`, `drag-threshold`, `hit-shapes`, `hit-region-hz`, `when-empty`. Events: `close-request`, `click`, `wheel` (`DesktopWheelEvent`, inside the hit region), `keyboard-change`, `ready`. |
@@ -136,6 +136,8 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | `GlobalHotkeyError` / `isGlobalHotkeyError()` | class, guard | A refused hotkey: a `DeviceCapabilityError` (`unsupported-platform`, `global-hotkey`) with `reason` (`needs-cmd-or-ctrl`, `unknown-key`, `system-shortcut`, `in-use`, `failed`), `accelerator` and `status` (OSStatus). |
 | `getMicrophonePermission()`, `requestMicrophonePermission()` | function | `AVCaptureDevice` status and request; also through `navigator.permissions` / `queryPermission({ name: 'microphone' })`. |
 | `createKeychainSecureStorageAdapter(service, { timeoutMs, allowPrompt })` | function | The asynchronous `SecureStorageAdapter` that `installDesktop()` registers: the Keychain call runs off the main thread, so a Keychain prompt never blocks the app; `allowPrompt: false` fails a request that would prompt with `interaction-required` (see [Secure storage](#secure-storage-keychain)). |
+| `createFileSecureStorageAdapter(service, { directory, widePermissions, fileSystem })` | function | A `SecureStorageAdapter` on a file in the user data directory (modes 0700/0600, checked at every request; atomic replace; never calls the Keychain); not encrypted, readable by the user's other programs (see [Secure storage in a file](#secure-storage-in-a-file)). |
+| `createGodotSecureFileSystem()`, `secureStorageFileName(service)`, `parseSecureStorageFile(text)`, `SECURE_DIRECTORY_MODE`, `SECURE_FILE_MODE`, `DEFAULT_SECURE_STORAGE_DIRECTORY_NAME` | function / constant | The parts of the file backend: Godot's file operations, the file name of a service, the parser (a damaged file is `{}`), the modes and the directory name. |
 | `readKeychainWithoutPrompt(service, key)` | function | One read that never shows the Keychain prompt: `found` (with the value), `not-found` or `interaction-required`. macOS with add-on 0.0.4+ (feature `keychain-interaction-control`). |
 | `SecureStorageError`, `isSecureStorageError()`, `keychainFailureReason(status)`, `DEFAULT_KEYCHAIN_TIMEOUT_MS` | class, function, constant | A failed Keychain request: `reason` (`denied`, `cancelled`, `interaction-not-allowed`, `timeout`, `failed`), `operation` (`read`, `write`, `delete`) and the macOS `status`. |
 | `getDeviceName()` / `getDeviceNameInfo()` | function | Human-readable name of this computer (for example to label a sign-in session): macOS computer name (add-on), Windows `COMPUTERNAME`, Linux `/etc/hostname` or `HOSTNAME`; otherwise `DeviceCapabilityError` (`missing-plugin` / `unsupported-platform`). `getDesktopFeatureStatus('device-name')` reports it. |
@@ -518,6 +520,7 @@ A failed request rejects with `SecureStorageError`:
 | `reason` | When |
 |---|---|
 | `denied` | The user chose Deny in the prompt (`errSecAuthFailed`, -25293). |
+| `insecure-permissions` | File backend: the directory or the file is open to other users and was not narrowed (`widePermissions: 'refuse'`, or the change failed). Nothing was read or written. |
 | `interaction-required` | The request ran without a prompt (`allowPrompt: false`) and macOS would have had to ask the user (`errSecInteractionNotAllowed`, -25308). Nothing was shown, read or written. |
 | `cancelled` | The user cancelled a Keychain dialog, for example the unlock dialog (`errSecUserCanceled`, -128). |
 | `interaction-not-allowed` | macOS had to ask but could not show a prompt, for example while the screen is locked (`errSecInteractionNotAllowed`, -25308). |
@@ -527,6 +530,58 @@ A failed request rejects with `SecureStorageError`:
 A missing add-on or an editor process rejects with the usual
 `DeviceCapabilityError` for `secure-storage`. The status-to-reason mapping
 follows Apple's documented codes; the prompt itself was not clicked in a test.
+
+## Secure storage in a file
+
+An app that does not want the Keychain (no "allow access" prompt can ever
+come) keeps its items in a file instead. Keychain stays the library's
+default; the app chooses the file:
+
+```ts
+installDesktop({ secureStorageBackend: 'file' }) // the device API's getSecureItem() & co. use the file
+// or directly:
+const storage = createFileSecureStorageAdapter('com.example.app', { widePermissions: 'repair' })
+```
+
+**What protects the data, and what does not:**
+
+- The file is **not encrypted**. It is a JSON file in the app's user data
+  directory (`<user data dir>/vue-godot-secure-storage/<service>.json`, or
+  `directory`).
+- On macOS and Linux the directory has mode 0700 and the file 0600, so
+  **other users** of the machine cannot read it. **Every program that runs as
+  the same user can**, and so can anyone with the user's disk or backups
+  (Time Machine copies it like any file).
+- The modes are set when the directory and the file are made, and checked at
+  every read and write. If they are wider, `widePermissions: 'repair'` (the
+  default) narrows them again; `'refuse'` fails the request with reason
+  `insecure-permissions` and changes nothing. A mode that cannot be narrowed
+  fails the request too. The owner of the file is not checked.
+- On Windows Godot reports no Unix modes: the user profile's access list is
+  the protection (other users cannot read a profile's AppData by default).
+- The Keychain is never called, and old Keychain items are not read or moved
+  (reading one is exactly the prompt this avoids). An app that used the
+  Keychain before signs the user in again.
+
+So the file suits data that only matters to this user on this machine, where
+another program of the same user reading it is acceptable (for example a
+session token that the server can revoke). Use the Keychain for data that
+must stay out of reach of the user's other programs.
+
+**Behaviour:**
+
+- A write goes to `<file>.tmp` in the same directory, which gets mode 0600
+  before any data is written, and then replaces the file by a rename. On macOS
+  and Linux the rename is atomic: a crash leaves the old or the new file. On
+  Windows Godot's rename may remove the old file first.
+- Removing the last item removes the file.
+- A damaged file (not JSON, or another shape) reads as "not found" and never
+  throws; the next write replaces it.
+- Errors (`SecureStorageError`, reason `insecure-permissions` or `failed`)
+  name the operation and the path, never a value.
+- One process at a time: two instances of the app writing at once can lose
+  one's write.
+- `fileSystem` replaces Godot's FileAccess/DirAccess (tests, other runtimes).
 
 ## macOS add-on and signing notes
 
@@ -962,6 +1017,15 @@ npm run proof:macos --workspace=desktop-companion-demo -- --fullscreen-space --a
 npm run export:macos --workspace=desktop-companion-demo  # exported, thinned, signed app
 VGD_CAPTURE_MEASURE=1 node packages/desktop/scripts/measure-screen-capture.mjs  # reads the real screen: time, CPU, memory per picture
 ```
+
+The file-backed secure storage is unit-tested on a real temporary directory
+(Node's `fs` as its `fileSystem`): the modes at creation, a widened
+directory and file narrowed again or refused, a mode that cannot be
+narrowed, a failed replace that keeps the old file, removal, damaged files
+read as "not found", no Unix modes on Windows, and `installDesktop` with
+the file backend calling no Keychain method. The demo's headless smoke runs
+it on Godot's own FileAccess (`file-secure-storage`: modes 700/600, a file
+widened to 644 narrowed to 600 at the next read, no temporary file left).
 
 `measure-screen-capture.mjs` takes pictures of the real screen through the
 add-on (5 s and 15 s periods, then the unchanged path with format `none`) in
