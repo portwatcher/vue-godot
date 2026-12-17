@@ -36,6 +36,7 @@ const testScript = `extends SceneTree
 var d: Object
 var session := 0
 var stats := {}
+var answers := {}
 
 func now_ms() -> float:
 	return Time.get_unix_time_from_system() * 1000.0
@@ -46,6 +47,7 @@ func say(kind: String, data: Dictionary) -> void:
 func _init() -> void:
 	d = Engine.get_singleton("VueGodotDesktop")
 	d.microphone_capture_ready.connect(on_ready)
+	d.microphone_capture_started.connect(func(id: int, result: Dictionary) -> void: answers[id] = {"result": result, "ms": now_ms()})
 	run.call_deferred()
 
 func reset() -> void:
@@ -91,6 +93,17 @@ func capture(name: String, options: Dictionary, seconds: float, stall: bool) -> 
 		say("run", {"name": name, "started": started, "start_call_ms": start_returned_ms - start_ms})
 		return
 	session = int(started["session"])
+	# The device opens on the add-on's queue: wait for its answer.
+	var waited := 0.0
+	while not answers.has(session) and waited < 10.0:
+		await create_timer(0.005).timeout
+		waited += 0.005
+	var answer: Dictionary = answers.get(session, {"result": {"ok": false, "error": "no answer"}, "ms": now_ms()})
+	if not answer["result"].get("ok", false):
+		say("run", {"name": name, "started": answer["result"], "start_call_ms": start_returned_ms - start_ms})
+		session = 0
+		return
+	started.merge(answer["result"], true)
 	var running_state: Dictionary = d.microphone_capture_state()
 	var stall_info := {}
 	if stall:
@@ -114,7 +127,7 @@ func capture(name: String, options: Dictionary, seconds: float, stall: bool) -> 
 		"name": name,
 		"device": started.get("device", ""), "device_rate": started.get("sample_rate", 0), "device_channels": started.get("channels", 0),
 		"block_frames": started.get("block_frames", 0), "queue_blocks": started.get("queue_blocks", 0),
-		"start_call_ms": start_returned_ms - start_ms,
+		"start_call_ms": start_returned_ms - start_ms, "answer_ms": float(answer["ms"]) - start_ms,
 		"first_block_ms": stats["first_ms"] - start_ms if stats["first_ms"] > 0 else -1,
 		"blocks": stats["blocks"], "frame_count": stats["frame_count"], "rate": stats["rate"], "mono": stats["mono"],
 		"rms_min": stats["rms_min"], "rms_max": stats["rms_max"], "rms_mean": stats["rms_sum"] / max(1, stats["blocks"]),

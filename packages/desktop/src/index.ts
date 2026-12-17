@@ -136,6 +136,7 @@ export type {
 export { parseAccelerator } from './platform/accelerator.js'
 export {
   DEFAULT_MICROPHONE_QUEUE_MS,
+  DEFAULT_MICROPHONE_START_TIMEOUT_MS,
   MicrophoneCaptureError,
   isMicrophoneCaptureError,
   readMicrophoneBlock,

@@ -122,7 +122,12 @@ func finish() -> void:
 //   end the new one;
 // - badformat: unreadable buffers end the capture with unsupported-format;
 // - stale: a late change notification of an ended session does not restart
-//   the next one.
+//   the next one;
+// - async: the start returns at once while the device takes 400 ms to open;
+//   a stop during that open ends with the source closed and the answer
+//   "stopped"; a second start during a start gives one capture;
+// - after every stop the state reports the stopped capture at once (no
+//   device), and the listener and the App Nap activity go within 1 s.
 const captureScript = `extends SceneTree
 
 var d: Object
@@ -131,11 +136,35 @@ var ready_by_session := {}
 var follow_session := 0
 var followed := []
 var drains := 0
+var answers := {}
 
 func _init() -> void:
 	d = Engine.get_singleton("VueGodotDesktop")
 	d.microphone_capture_ready.connect(on_ready)
+	d.microphone_capture_started.connect(func(session: int, result: Dictionary) -> void:
+		if not answers.has(session):
+			answers[session] = []
+		answers[session].append(result))
 	run.call_deferred()
+
+func answered(session: int) -> Dictionary:
+	var waited := 0.0
+	while not answers.has(session) and waited < 5.0:
+		await create_timer(0.02).timeout
+		waited += 0.02
+	return answers[session][0] if answers.has(session) else {"ok": false, "error": "no answer"}
+
+# The state right after a stop, and once the add-on's queue has released all.
+func stopped() -> Dictionary:
+	d.microphone_capture_stop()
+	var at_once: Dictionary = d.microphone_capture_state()
+	var waited := 0.0
+	var later: Dictionary = d.microphone_capture_state()
+	while (later["listening_default_device"] or later["app_nap_suppressed"]) and waited < 1.0:
+		await create_timer(0.02).timeout
+		waited += 0.02
+		later = d.microphone_capture_state()
+	return {"at_once": at_once, "later": later}
 
 func on_ready(session: int) -> void:
 	ready_by_session[session] = int(ready_by_session.get(session, 0)) + 1
@@ -160,9 +189,11 @@ func runs(items: Array) -> Array:
 		entry["rms"] = snappedf(entry["rms"] / entry["count"], 0.001)
 	return out
 
+# Reads like an app: what came before (a wake-up stays pending until a read),
+# then on each wake-up.
 func follow(session: int, seconds: float) -> Array:
 	follow_session = session
-	followed = []
+	followed = d.microphone_capture_drain(session)["items"]
 	drains = 0
 	var waited := 0.0
 	while waited < seconds:
@@ -174,12 +205,15 @@ func follow(session: int, seconds: float) -> Array:
 	return followed
 
 func start(options: Dictionary) -> int:
-	return int(d.microphone_capture_start(options).get("session", 0))
+	var session := int(d.microphone_capture_start(options).get("session", 0))
+	await answered(session)
+	return session
 
 func run() -> void:
 	var burst: Dictionary = d.microphone_capture_start({"block_ms": 20, "max_queue_ms": 100, "test_fake": "burst"})
 	var burst_session := int(burst.get("session", 0))
 	report["burst_start"] = burst
+	report["burst_answer"] = await answered(burst_session)
 	report["burst_running"] = d.microphone_capture_state()
 	var waited := 0.0
 	while waited < 5.0 and int(d.microphone_capture_state().get("dropped", 0)) < 25:
@@ -196,35 +230,79 @@ func run() -> void:
 		levels.append(snappedf(float(item.get("rms", 0)), 0.001))
 		sizes.append(item["frames"].size() if item.has("frames") else -1)
 	report["burst_drain"] = {"items": drained["items"].size(), "dropped": drained["dropped"], "gaps": gaps, "levels": levels, "sizes": sizes}
-	d.microphone_capture_stop()
-	report["burst_after_stop"] = d.microphone_capture_state()
+	report["burst_after_stop"] = await stopped()
 
-	var old := start({"block_ms": 20, "test_fake": "latewake"})
+	var old := await start({"block_ms": 20, "test_fake": "latewake"})
 	d.microphone_capture_stop()
-	var next := start({"block_ms": 20, "test_fake": "steady"})
+	var next := await start({"block_ms": 20, "test_fake": "steady"})
 	ready_by_session.erase(old)
 	var items := await follow(next, 0.8)
 	report["follow"] = {"drains": drains, "blocks": items.size(), "late_ready_of_old": int(ready_by_session.get(old, 0))}
 	d.microphone_capture_stop()
 
-	var change := start({"block_ms": 20, "max_queue_ms": 4000, "test_fake": "change"})
+	var change := await start({"block_ms": 20, "max_queue_ms": 4000, "test_fake": "change"})
 	report["change_runs"] = runs(await follow(change, 3.0))
 	report["change_after"] = d.microphone_capture_state()
 
 	for mode in ["restale", "lateformat"]:
-		var session := start({"block_ms": 20, "max_queue_ms": 4000, "test_fake": mode})
+		var session := await start({"block_ms": 20, "max_queue_ms": 4000, "test_fake": mode})
 		report[mode + "_runs"] = runs(await follow(session, 1.3))
 		d.microphone_capture_stop()
 
-	var bad := start({"block_ms": 20, "test_fake": "badformat"})
+	var bad := await start({"block_ms": 20, "test_fake": "badformat"})
 	report["badformat_runs"] = runs(await follow(bad, 1.0))
 	report["badformat_after"] = d.microphone_capture_state()
 
-	var stale := start({"block_ms": 20, "test_fake": "stale"})
+	var stale := await start({"block_ms": 20, "test_fake": "stale"})
 	d.microphone_capture_stop()
-	var after_stale := start({"block_ms": 20, "max_queue_ms": 4000, "test_fake": "steady"})
+	var after_stale := await start({"block_ms": 20, "max_queue_ms": 4000, "test_fake": "steady"})
 	await create_timer(0.8).timeout
 	report["stale_runs"] = runs(d.microphone_capture_drain(after_stale)["items"])
+	d.microphone_capture_stop()
+
+	# async: the main thread does not wait for an open of 400 ms.
+	var before := Time.get_ticks_usec()
+	var slow := int(d.microphone_capture_start({"block_ms": 20, "test_fake": "steady", "test_open_delay_ms": 400}).get("session", 0))
+	var call_usec := Time.get_ticks_usec() - before
+	var state_while_opening: Dictionary = d.microphone_capture_state()
+	var stop_before := Time.get_ticks_usec()
+	var after_slow_stop := await stopped()
+	report["async_stop_during_start"] = {
+		"start_call_ms": call_usec / 1000.0, "stop_call_ms": (Time.get_ticks_usec() - stop_before) / 1000.0,
+		"starting": state_while_opening.get("starting", false), "answer": await answered(slow),
+		"answers": answers.get(slow, []).size(), "after": after_slow_stop,
+		"items": d.microphone_capture_drain(slow)["items"].size(),
+	}
+	await create_timer(0.6).timeout # the open finished meanwhile
+	report["async_stop_during_start"]["sources_later"] = d.microphone_capture_state().get("test_sources_running", -1)
+	report["async_stop_during_start"]["state_later"] = d.microphone_capture_state()
+
+	var first := int(d.microphone_capture_start({"block_ms": 20, "test_fake": "steady", "test_open_delay_ms": 400}).get("session", 0))
+	var second := int(d.microphone_capture_start({"block_ms": 20, "test_fake": "steady"}).get("session", 0))
+	var first_answer := await answered(first)
+	var second_answer := await answered(second)
+	await follow(second, 0.5)
+	var double_state: Dictionary = d.microphone_capture_state()
+	report["async_double_start"] = {
+		"first": first_answer, "second": second_answer, "answers": [answers.get(first, []).size(), answers.get(second, []).size()],
+		"sources": double_state.get("test_sources_running", -1), "session": double_state.get("session", 0), "second_session": second,
+		"blocks": followed.size(), "after": await stopped(),
+	}
+	report["async_double_start"]["sources_after_stop"] = d.microphone_capture_state().get("test_sources_running", -1)
+
+	# What the add-on adds to a start: from the call to the first block with
+	# a source that opens at once (a real engine's open comes on top).
+	var quick_begin := Time.get_ticks_usec()
+	var quick := int(d.microphone_capture_start({"block_ms": 20, "test_fake": "steady"}).get("session", 0))
+	var quick_ms := -1.0
+	var polled := 0
+	while quick_ms < 0 and polled < 200:
+		await create_timer(0.005).timeout
+		polled += 1
+		for item in d.microphone_capture_drain(quick)["items"]:
+			if item["kind"] == "block" and quick_ms < 0:
+				quick_ms = (Time.get_ticks_usec() - quick_begin) / 1000.0
+	report["first_block_without_engine_ms"] = quick_ms
 	d.microphone_capture_stop()
 	print("VGD_CAPTURE " + JSON.stringify(report))
 	quit()
@@ -396,7 +474,9 @@ function runCaptureSmoke(executable, project) {
   const level = 0.177 // a sine of amplitude 0.25
   // burst: deterministic counts (the source stops after 600 ms of audio).
   const burst = report.burst_drain
-  if (report.burst_start?.ok !== true || report.burst_start?.queue_blocks !== 5) failures.push(`burst start: ${JSON.stringify(report.burst_start)}`)
+  if (report.burst_start?.ok !== true || report.burst_start?.queue_blocks !== 5 || report.burst_answer?.ok !== true) {
+    failures.push(`burst start: ${JSON.stringify({ start: report.burst_start, answer: report.burst_answer })}`)
+  }
   if (report.burst_running?.app_nap_suppressed !== true || report.burst_running?.listening_default_device !== true) {
     failures.push(`while running: ${JSON.stringify(report.burst_running)}`)
   }
@@ -419,14 +499,40 @@ function runCaptureSmoke(executable, project) {
   if (keys(report.badformat_runs) !== JSON.stringify(['error 0 0']) || report.badformat_runs?.[0]?.error !== 'unsupported-format') {
     failures.push(`unreadable buffers: ${JSON.stringify(report.badformat_runs)}`)
   }
-  for (const [label, state] of [
+  // The stopped state at once (no device values), the resources within 1 s.
+  const stoppedAtOnce = (state) => state?.running === false && state?.device === '' && state?.sample_rate === 0 && state?.channels === 0 && state?.voice_processing === false
+  const released = (state) => state?.running === false && state?.listening_default_device === false && state?.app_nap_suppressed === false
+  for (const [label, after] of [
     ['after stop', report.burst_after_stop],
+    ['after a stop during a start', report.async_stop_during_start?.after],
+    ['after the double start', report.async_double_start?.after],
+  ]) {
+    if (!stoppedAtOnce(after?.at_once)) failures.push(`${label}, at once: ${JSON.stringify(after?.at_once)}`)
+    if (!released(after?.later)) failures.push(`${label}, later: ${JSON.stringify(after?.later)}`)
+  }
+  for (const [label, state] of [
     ['after device-lost', report.change_after],
     ['after unsupported-format', report.badformat_after],
   ]) {
-    if (state?.running !== false || state?.listening_default_device !== false || state?.app_nap_suppressed !== false) {
-      failures.push(`${label}: ${JSON.stringify(state)}`)
-    }
+    if (!stoppedAtOnce(state) || !released(state)) failures.push(`${label}: ${JSON.stringify(state)}`)
+  }
+  // The main thread does not wait for the engine; a stop during the open closes it.
+  const slow = report.async_stop_during_start
+  if (!(slow?.start_call_ms < 50) || !(slow?.stop_call_ms < 50)) failures.push(`the main thread waited for the engine: ${JSON.stringify(slow)}`)
+  if (slow?.starting !== true) failures.push(`no "starting" state while the device opens: ${JSON.stringify(slow)}`)
+  if (slow?.answer?.ok !== false || slow?.answer?.error !== 'stopped' || slow?.answers !== 1 || slow?.items !== 0) {
+    failures.push(`a stop during a start: ${JSON.stringify(slow)}`)
+  }
+  if (slow?.sources_later !== 0 || !released(slow?.state_later)) failures.push(`the device stayed open after a stop during its start: ${JSON.stringify(slow)}`)
+  const double = report.async_double_start
+  if (double?.first?.error !== 'stopped' || double?.second?.ok !== true || JSON.stringify(double?.answers) !== '[1,1]') {
+    failures.push(`a second start during a start: ${JSON.stringify(double)}`)
+  }
+  if (!(report.first_block_without_engine_ms > 0 && report.first_block_without_engine_ms < 200)) {
+    failures.push(`first block without an engine after ${report.first_block_without_engine_ms} ms`)
+  }
+  if (double?.sources !== 1 || double?.session !== double?.second_session || !(double?.blocks >= 5) || double?.sources_after_stop !== 0) {
+    failures.push(`not one capture after a second start during a start: ${JSON.stringify(double)}`)
   }
   if (keys(report.stale_runs) !== JSON.stringify(['block 48000 960'])) failures.push(`stale notification changed the next session: ${JSON.stringify(report.stale_runs)}`)
   return { report, failures }

@@ -111,8 +111,12 @@ godot::Dictionary microphone_request();
 // Microphone capture between an explicit start and stop (the app keeps
 // Godot's audio/driver/enable_input off, so no prompt comes at start). Start
 // refuses without the permission ("not-granted") and never opens the device
-// then. Options: block_ms (20), max_queue_ms (1000), voice_processing
-// (false). When something is ready the singleton emits
+// then. Start and stop return at once: the device opens and closes on the
+// add-on's own queue, and microphone_capture_started(session, result) gives
+// the start's answer (ok with the device, or the error; "stopped" when a stop
+// or a newer start came first, and the device is closed then). Options:
+// block_ms (20), max_queue_ms (1000), voice_processing (false). When
+// something is ready the singleton emits
 // microphone_capture_ready(session) once; microphone_capture_drain(session)
 // returns items in order: blocks (frames as a PackedVector2Array with the
 // mono sample in x and y, sample_rate, frame_count, rms, peak,

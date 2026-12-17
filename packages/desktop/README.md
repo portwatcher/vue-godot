@@ -126,7 +126,7 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | `getLaunchAtLoginStatus()`, `setLaunchAtLogin()`, `onLaunchAtLoginStatusChange()` | function | macOS `SMAppService` (exported, signed app; the status is cached, see below); Linux XDG autostart; Windows unsupported. |
 | `registerGlobalHotkey(accelerator, { onPress, onRelease })` / `useGlobalHotkey(accelerator, handlers, enabled?, { onError })` | function, composable | System-wide hotkey with press and release (push-to-talk), no extra macOS permission; needs Cmd or Ctrl. A combination macOS would not deliver throws `GlobalHotkeyError` with a `reason` (see "Global hotkeys"). |
 | `isDesktopInputReady()` / `whenDesktopInputReady()` | function | Mouse and wheel input reaches the app's windows (no background launch, or it has ended); wait for it before showing a window that takes input (see "Launch without taking the focus"). |
-| `startMicrophoneCapture(options)` | function | Microphone capture between start and `stop()`, in blocks of `blockMs` (20) as a PackedVector2Array with the sample rate and level; never shows a prompt and never opens the device without the permission (`not-determined`, `not-granted`); keeps at most `maxQueueMs` (1000) of blocks while the app does not read and counts the dropped ones (see "Microphone capture"). macOS with add-on 0.0.4+ (feature `microphone-capture`). |
+| `startMicrophoneCapture(options)` | function | Microphone capture between start and `stop()`, in blocks of `blockMs` (20) as a PackedVector2Array with the sample rate and level; never shows a prompt and never opens the device without the permission (`not-determined`, `not-granted`); keeps at most `maxQueueMs` (1000) of blocks while the app does not read and counts the dropped ones; the device opens off the main thread, the promise settles with the add-on's answer or `timeout` (`startTimeoutMs`, 10 000), a newer start supersedes one still opening (see "Microphone capture"). macOS with add-on 0.0.4+ (feature `microphone-capture`). |
 | `MicrophoneCaptureError` / `isMicrophoneCaptureError()` / `readMicrophoneBlock()` | class, guard, function | `reason`: `not-granted`, `no-device`, `device-lost`, `start-failed`, `unsupported`. |
 | `getScreenCapturePermission()` / `requestScreenCapturePermission()` | function | Screen Recording permission: read without a prompt; the system prompt only on request (see "Screen capture"). |
 | `captureScreen(options)` / `watchScreen(options)` / `releaseScreenCapture()` | function | A small picture (default JPEG in 640 x 360) of the display a window is on, without the app's own windows, with a brightness grid to skip unchanged screens; `watchScreen` takes one every `periodMs` until `stop()`. macOS 14+ with the add-on (feature `screen-capture`). |
@@ -805,11 +805,36 @@ capture.stop() // the device is released and the microphone indicator goes off
 - **Headless:** engine work and restarts run on the add-on's own queue, so
   device changes, the permission result and the wake-up also work without
   a display server.
-- One capture at a time: a new start stops the running one.
+- **Start and stop do not block:** the device opens and closes on the
+  add-on's own queue; the main thread never waits for AVAudioEngine. The
+  promise settles with the add-on's answer (`microphone_capture_started`),
+  or with `timeout` after `startTimeoutMs` (default 10 000). The device is
+  then closed if it ever opens. `stop()` returns at once and the device closes
+  right after. A stop during a start ends with the device closed.
+  `microphone_capture_state()` reports `starting` meanwhile, and a stopped
+  capture at once (no device values).
+- One capture at a time: a new start stops the running one; a start still
+  waiting for its answer rejects with `superseded` and its device is closed.
+
+**Start delay.** From the start to the first block took 1.09 s the first
+time in a process and 0.35–0.46 s after that on a MacBook Pro (see below).
+Almost all of it is AVAudioEngine opening the device: with a test source
+that opens at once, the add-on's own path from the call to the first
+20 ms block takes about 14 ms. A "prepared" state that would shorten this
+without an open device was not added, because it could not be shown to work
+without the microphone indicator. Creating the engine and its input node in
+advance, or calling `prepare`, may already touch the device. Whether that
+shows the indicator, and how much it saves, needs a real test. For
+push-to-talk in an app that has voice states (a host session), keep the
+capture running during those states instead (the indicator stays on while
+it runs).
 
 `voiceProcessing: true` turns on Apple's voice processing on the input
 (`setVoiceProcessingEnabled`: echo cancellation, noise suppression, automatic
-gain). Off by default, and not checked with sound:
+gain). **Experimental: its format is not verified, and it is off by
+default.** On a MacBook Pro the bus had 9 channels (see below); whether the
+add-on's mean of all channels is the right mono signal is not checked.
+Not checked with sound either:
 
 - macOS cancels the echo of what plays through the **same** voice-processing
   unit. Godot plays a pet's voice through its own CoreAudio output, so the
@@ -831,14 +856,14 @@ Microphone, `proof-microphone.mjs`):
 |---|---|
 | Format | 48 kHz, 1 channel; blocks of 960 frames, mono (x = y) |
 | Start to the first block | 1.09 s the first time in the process, 0.35–0.46 s after that |
-| `microphone_capture_start` on the main thread | 0.98 s the first time, 0.25–0.35 s after that (the engine opens synchronously) |
+| `microphone_capture_start` on the main thread | 0.98 s the first time, 0.25–0.35 s after that, before the start became asynchronous. Since then the call takes under 0.1 ms with an open of 400 ms (test source); not yet measured with the real device |
 | 30 s | 1490 blocks, 0 dropped; the audio clock against the wall clock within about 10 ms |
 | Levels (quiet room) | RMS mean 0.0045, peak at most 0.23; the first blocks after a start can be silent (RMS 0) |
 | A 2 s stall of the main thread, 1 s queue | 50 blocks dropped, reported on the next block (`droppedBefore` 50), then no further drops |
-| `stop()` to the device released | 6–142 ms until CoreAudio reports no input for the process; the call takes 40–260 ms on the main thread |
+| `stop()` to the device released | 6–142 ms until CoreAudio reports no input for the process. The call took 40–260 ms on the main thread before it became asynchronous |
 | Stop and start 5 times | all started, all released |
 | App Nap activity | held while running, gone after `stop()` |
-| `voiceProcessing: true` | starts; the bus is 48 kHz with **9 channels**, which the add-on mixes to mono (RMS mean 0.0016); 490 blocks in 10 s, 0 dropped |
+| `voiceProcessing: true` (experimental) | starts; the bus is 48 kHz with **9 channels**, which the add-on mixes to mono (RMS mean 0.0016); 490 blocks in 10 s, 0 dropped; the format is not verified |
 
 Not checked with a real microphone: a device change, a Bluetooth profile
 switch, the engine's teardown when its device goes away, integer formats
@@ -1128,6 +1153,16 @@ The script reads as an app does, on each `microphone_capture_ready`.
   `unsupported-format`.
 - `stale`: a late change notification of a stopped session does not restart
   the next one.
+- Asynchronous start (`test_open_delay_ms` 400: an engine slow to open).
+  The start and stop calls return in under 50 ms. A stop during the open
+  gives the answer `stopped`, no block, and no source left. A second start
+  during a start gives one capture (one source, the second session). After
+  every stop the state reports the stopped capture at once.
+
+These guards were each removed and the smoke then failed: a synchronous
+start; no check after the open; no check before or after the open together
+with no stop of the previous start (then two sources ran); a state that
+reports the device after a stop.
 
 Each of these guards was removed once and the smoke then failed: the
 session check of the wake-up, the wake-up's reset at a read, the engine

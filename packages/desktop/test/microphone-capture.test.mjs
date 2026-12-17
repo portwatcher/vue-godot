@@ -10,15 +10,23 @@ const FEATURES = [...ALL_NATIVE_FEATURES, 'microphone-capture']
 const packedPairs = (mono) => ({ toFloat32Array: () => Float32Array.from(mono.flatMap((sample) => [sample, sample])) })
 const block = (frames, extra = {}) => ({ kind: 'block', frames, sample_rate: 48000, frame_count: 3, rms: 0.32, peak: 0.5, dropped_before: 0, ...extra })
 
-// The add-on's queue: items wait until the app drains them after a wake-up.
-function micNative(status, extra = {}) {
+const DEVICE = { device: 'MacBook Pro Microphone', sample_rate: 48000, channels: 1, block_frames: 960 }
+
+// The add-on: the start returns at once and answers with
+// microphone_capture_started on a later turn (unless `answer` is false: the
+// test answers itself); items wait until the app drains them after a wake-up.
+function micNative(status, extra = {}, { answer = true } = {}) {
   let session = 0
   const queue = { items: [], dropped: 0 }
   const native = installNative(
     {
       microphone_status: () => status,
       microphone_request: () => ({ ok: true, status, pending: true }),
-      microphone_capture_start: () => ({ ok: true, session: ++session, device: 'MacBook Pro Microphone', sample_rate: 48000, channels: 1, block_frames: 960 }),
+      microphone_capture_start: () => {
+        const id = ++session
+        if (answer) queueMicrotask(() => native.emit('microphone_capture_started', id, { ok: true, ...DEVICE }))
+        return { ok: true, session: id, pending: true, queue_blocks: 50 }
+      },
       microphone_capture_stop: () => true,
       microphone_capture_drain: (id) => ({ ok: true, session: id, items: queue.items.splice(0), dropped: queue.dropped }),
       ...extra,
@@ -27,6 +35,13 @@ function micNative(status, extra = {}) {
   )
   native.micQueue = queue
   return native
+}
+
+// A promise's state without waiting for it.
+async function stateOf(promise) {
+  const pending = Symbol('pending')
+  const result = await Promise.race([promise.then(() => 'resolved', () => 'rejected'), new Promise((resolve) => setImmediate(() => resolve(pending)))])
+  return result === pending ? 'pending' : result
 }
 
 test('the capture never asks for the permission; undecided or refused, the device stays closed', async () => {
@@ -50,9 +65,70 @@ test('the capture never asks for the permission; undecided or refused, the devic
   await assert.rejects(desktop.startMicrophoneCapture({ onBlock: () => undefined }), (error) => error.reason === 'not-determined')
   installNative({}, ALL_NATIVE_FEATURES)
   await assert.rejects(desktop.startMicrophoneCapture({ onBlock: () => undefined }), (error) => error.reason === 'unsupported')
-  // An add-on with the feature but without the wake-up signal is too old.
+  // An add-on with the feature but without the wake-up or the start signal is too old.
   installNative({ microphone_status: () => 'granted', microphone_capture_ready: undefined }, FEATURES)
   await assert.rejects(desktop.startMicrophoneCapture({ onBlock: () => undefined }), (error) => error.reason === 'unsupported')
+  installNative({ microphone_status: () => 'granted', microphone_capture_started: undefined }, FEATURES)
+  await assert.rejects(desktop.startMicrophoneCapture({ onBlock: () => undefined }), (error) => error.reason === 'unsupported')
+})
+
+test('the start settles on the answer of the add-on; an error answer rejects with its reason', async () => {
+  resetAll()
+  installManualScheduler()
+  const native = micNative('granted', {}, { answer: false })
+  const starting = desktop.startMicrophoneCapture({ onBlock: () => undefined })
+  assert.equal(await stateOf(starting), 'pending', 'no answer yet: the device is still opening')
+  assert.equal(native.called('microphone_capture_start').length, 1)
+  native.emit('microphone_capture_started', 1, { ok: true, ...DEVICE })
+  const capture = await starting
+  assert.equal(capture.running, true)
+  assert.equal(capture.device.name, 'MacBook Pro Microphone')
+  capture.stop()
+  const failing = desktop.startMicrophoneCapture({ onBlock: () => undefined })
+  native.emit('microphone_capture_started', 2, { ok: false, error: 'no-device' })
+  await assert.rejects(failing, (error) => error.reason === 'no-device')
+  assert.equal(isHeldAwake(), false)
+  assert.equal(native.listeners('microphone_capture_started'), 0)
+  assert.equal(native.listeners('microphone_capture_ready'), 0)
+})
+
+test('a second start during a start gives one capture; the first rejects with superseded', async () => {
+  resetAll()
+  installManualScheduler()
+  const native = micNative('granted', {}, { answer: false })
+  const first = desktop.startMicrophoneCapture({ onBlock: () => undefined })
+  const second = desktop.startMicrophoneCapture({ onBlock: () => undefined })
+  assert.equal(await stateOf(first), 'rejected', 'the first start settles at once')
+  await assert.rejects(first, (error) => error.reason === 'superseded')
+  assert.equal(native.called('microphone_capture_stop').length, 1, 'the first one is closed, also while it opens')
+  // The add-on answers the first with "stopped", then opens the second.
+  native.emit('microphone_capture_started', 1, { ok: false, error: 'stopped' })
+  native.emit('microphone_capture_started', 2, { ok: true, ...DEVICE })
+  const capture = await second
+  assert.equal(capture.running, true)
+  assert.equal(native.listeners('microphone_capture_started'), 1, 'one start is listening: the second')
+  assert.equal(native.listeners('microphone_capture_ready'), 1, 'one capture reads blocks')
+  capture.stop()
+  assert.equal(native.listeners('microphone_capture_ready'), 0)
+  assert.equal(isHeldAwake(), false)
+})
+
+test('a start the add-on never answers rejects with timeout and closes the device', async () => {
+  resetAll()
+  const clock = installManualScheduler()
+  const native = micNative('granted', {}, { answer: false })
+  const starting = desktop.startMicrophoneCapture({ onBlock: () => undefined, startTimeoutMs: 3000 })
+  clock.tick(2999)
+  assert.equal(await stateOf(starting), 'pending')
+  clock.tick(1)
+  assert.equal(await stateOf(starting), 'rejected', 'the start settles at its timeout')
+  await assert.rejects(starting, (error) => error.reason === 'timeout')
+  assert.equal(native.called('microphone_capture_stop').length, 1, 'closed even if the device opens later')
+  assert.equal(isHeldAwake(), false)
+  // A late answer changes nothing.
+  native.emit('microphone_capture_started', 1, { ok: true, ...DEVICE })
+  assert.equal(native.listeners('microphone_capture_started'), 0)
+  assert.equal(native.listeners('microphone_capture_ready'), 0)
 })
 
 test('one wake-up reads blocks and events in order; drops are counted; stop releases', async () => {
@@ -125,8 +201,10 @@ test('device-lost ends the capture after the blocks before it; a new start repla
   native.micQueue.items.push({ kind: 'event', event: 'error', ok: false, error: 'unsupported-format' })
   native.emit('microphone_capture_ready', 3)
   assert.equal(errors[1].reason, 'unsupported-format')
-  const failing = micNative('granted', { microphone_capture_start: () => ({ ok: false, error: 'start-failed', code: 0, exception: 'com.apple.coreaudio.avfaudio' }) })
-  await assert.rejects(desktop.startMicrophoneCapture({ onBlock: () => undefined }), (error) => error.reason === 'start-failed' && /avfaudio/.test(error.message))
+  const failing = micNative('granted', {}, { answer: false })
+  const failed = desktop.startMicrophoneCapture({ onBlock: () => undefined })
+  failing.emit('microphone_capture_started', 1, { ok: false, error: 'start-failed', code: 0, exception: 'com.apple.coreaudio.avfaudio' })
+  await assert.rejects(failed, (error) => error.reason === 'start-failed' && /avfaudio/.test(error.message))
   assert.equal(failing.called('microphone_capture_start').length, 1)
   assert.equal(isHeldAwake(), false)
 })

@@ -78,6 +78,7 @@ export type NativeDesktopSignal =
   | 'screen_state_changed'
   | 'launch_finished'
   | 'microphone_capture_ready'
+  | 'microphone_capture_started'
 
 /** One Keychain request's outcome, from the keychain_result signal. */
 export interface NativeKeychainResult extends NativeResult {
@@ -207,6 +208,7 @@ interface VueGodotDesktopSingleton {
   /** Add-on 0.0.4+. */
   readonly launch_finished?: unknown
   readonly microphone_capture_ready?: unknown
+  readonly microphone_capture_started?: unknown
 }
 
 function isDesktopSingleton(value: unknown): value is VueGodotDesktopSingleton {
