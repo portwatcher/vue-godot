@@ -822,12 +822,27 @@ gain). Off by default, and not checked with sound:
 
 Checked without a device: the ring and its order across a device change
 (also under ThreadSanitizer), and in a headless Godot the whole native path
-with the add-on's test source (`smoke:native`, see Tests). Not checked with a
-real microphone (it needs the user's word): blocks from a real device, a
-real device change, the indicator going off at `stop()`, voice processing,
-and the parts the test source does not reach: AVAudioEngine's tap in the
-bus's format (channel counts above two, integer formats from a real
-driver) and the engine's teardown when its device goes away.
+with the add-on's test source (`smoke:native`, see Tests).
+
+Checked with a real microphone (2026-12-17, macOS 26, MacBook Pro
+Microphone, `proof-microphone.mjs`):
+
+| What | Measured |
+|---|---|
+| Format | 48 kHz, 1 channel; blocks of 960 frames, mono (x = y) |
+| Start to the first block | 1.09 s the first time in the process, 0.35–0.46 s after that |
+| `microphone_capture_start` on the main thread | 0.98 s the first time, 0.25–0.35 s after that (the engine opens synchronously) |
+| 30 s | 1490 blocks, 0 dropped; the audio clock against the wall clock within about 10 ms |
+| Levels (quiet room) | RMS mean 0.0045, peak at most 0.23; the first blocks after a start can be silent (RMS 0) |
+| A 2 s stall of the main thread, 1 s queue | 50 blocks dropped, reported on the next block (`droppedBefore` 50), then no further drops |
+| `stop()` to the device released | 6–142 ms until CoreAudio reports no input for the process; the call takes 40–260 ms on the main thread |
+| Stop and start 5 times | all started, all released |
+| App Nap activity | held while running, gone after `stop()` |
+| `voiceProcessing: true` | starts; the bus is 48 kHz with **9 channels**, which the add-on mixes to mono (RMS mean 0.0016); 490 blocks in 10 s, 0 dropped |
+
+Not checked with a real microphone: a device change, a Bluetooth profile
+switch, the engine's teardown when its device goes away, integer formats
+from a real driver, and echo cancellation with sound.
 
 ## Global hotkeys (macOS)
 
@@ -1016,7 +1031,19 @@ npm run proof:macos --workspace=desktop-companion-demo -- --fullscreen-space   #
 npm run proof:macos --workspace=desktop-companion-demo -- --fullscreen-space --app <Exported.app> --launch-services
 npm run export:macos --workspace=desktop-companion-demo  # exported, thinned, signed app
 VGD_CAPTURE_MEASURE=1 node packages/desktop/scripts/measure-screen-capture.mjs  # reads the real screen: time, CPU, memory per picture
+node packages/desktop/scripts/proof-microphone.mjs --slot  # opens the real microphone for about a minute
 ```
+
+`proof-microphone.mjs` launches a test Godot app through Launch Services
+(Godot.app asks, with its usage string and audio-input entitlement; the audio
+output is the Dummy driver, so nothing plays). If the permission is
+undecided it asks once and waits up to 2 minutes for the user's answer.
+Then it runs 30 s of capture, a 2 s main-thread stall, five stop/start cycles
+and 10 s with voice processing. The app reports only counts, times and
+levels; no sample is written anywhere. `scripts/proof/audio-watch.swift`
+reads from CoreAudio, without opening a device, whether the process runs
+input and whether the default input device runs for any process. That times
+each stop to the device's release and shows at the end that nothing records.
 
 The file-backed secure storage is unit-tested on a real temporary directory
 (Node's `fs` as its `fileSystem`): the modes at creation, a widened
