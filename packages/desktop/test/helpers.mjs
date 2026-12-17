@@ -74,6 +74,7 @@ export function installManualScheduler() {
       }
     },
     timerCount: () => timers.size,
+    pendingFrameCount: () => frames.filter((entry) => !entry.cancelled).length,
   }
 }
 

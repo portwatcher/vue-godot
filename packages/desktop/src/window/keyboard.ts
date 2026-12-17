@@ -378,7 +378,13 @@ export function createKeyboardFocusController(
   }
 
   const releaseControlFocus = (control: Control | null): void => {
-    if (!control || !is_instance_valid(control) || !control.has_focus()) {
+    if (
+      disposed ||
+      mode !== 'on-demand' ||
+      !control ||
+      !is_instance_valid(control) ||
+      !control.has_focus()
+    ) {
       return
     }
     // Defer release_focus() to process_frame so Godot finishes
@@ -727,7 +733,7 @@ export function createKeyboardFocusController(
       return sessionKind === 'fallback'
     },
     setMode(next) {
-      if (next === mode) {
+      if (disposed || next === mode) {
         return
       }
       if (sessionKind !== 'none') {
@@ -737,6 +743,9 @@ export function createKeyboardFocusController(
       for (const cleanup of modeCleanups.splice(0)) {
         cleanup()
       }
+      if (disposed) {
+        return
+      }
       mode = next
       host.node.unfocusable = next !== 'normal'
       if (next === 'on-demand') {
@@ -744,8 +753,8 @@ export function createKeyboardFocusController(
       }
     },
     begin() {
-      if (mode !== 'on-demand' || sessionKind !== 'none') {
-        return sessionKind !== 'none'
+      if (disposed || mode !== 'on-demand' || sessionKind !== 'none') {
+        return !disposed && sessionKind !== 'none'
       }
       const target = field
       if (!isHostVisible()) {

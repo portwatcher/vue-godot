@@ -275,10 +275,17 @@ moving focus between fields of the same kind (`LineEdit -> LineEdit` on the pane
 or `TextEdit -> TextEdit` on the fallback) stays in the active session, while moving
 focus from one kind to the other ends the active session completely through its
 normal end path, releases focus from the new field, and starts nothing (the user's
-next click on a field starts a new session by the normal begin path). Hidden or
-minimized `on-demand` windows refuse both panel and fallback keyboard input and
+next click on a field starts a new session by the normal begin path). Hidden or minimized `on-demand` windows refuse both panel and fallback keyboard input and
 release focus from the field.
 `win.keyboard.begin()` / `end({ restoreFocus })` do the same by hand.
+
+Known limit: focus release after a cross-kind move or a refused begin is deferred to the
+next `process_frame` so Godot finishes focus-enter before releasing the field. A second
+click on the same field in the same event batch before `process_frame` (for example a fast
+double-click during a low-FPS idle period) does not start a new session until focus is
+released on that frame and needs another click on a later frame; a manual
+`win.keyboard.begin()` in that same frame before `process_frame` likewise does not keep
+the queued field focused.
 
 ### Non-activating windows use a non-public AppKit call
 

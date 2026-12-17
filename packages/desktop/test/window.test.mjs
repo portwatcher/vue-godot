@@ -755,6 +755,61 @@ test('on-demand NSPanel emits text_changed (v-model), handles focus switches, se
   frames.flushFrames()
   assert.equal(disposeLine.has_focus(), true, 'dispose cancels pending deferred focus release')
 
+  // Round 6 Low #1: if onChange(false) disposes or leaves on-demand during end(),
+  // releaseControlFocus must NOT schedule a dead nextFrame callback; setMode/begin after dispose are no-ops.
+  const teardownNative = installNative({}, ['all-spaces', 'keyboard-input', 'nonactivating-input-panel', 'nonactivating-window'])
+  const winTeardownDispose = desktop.openDesktopWindow({ size: { width: 300, height: 520 }, focus: 'on-demand' })
+  const tdText = new godot.TextEdit()
+  tdText.window = winTeardownDispose.node
+  const tdLine = new godot.LineEdit()
+  tdLine.window = winTeardownDispose.node
+  winTeardownDispose.node.focus(tdText)
+  frames.flushFrames()
+  assert.equal(frames.pendingFrameCount(), 0)
+  let pendingRightAfterDispose = -1
+  winTeardownDispose.keyboard.onChange((isActive) => {
+    if (!isActive) {
+      winTeardownDispose.dispose()
+      pendingRightAfterDispose = frames.pendingFrameCount()
+    }
+  })
+  winTeardownDispose.node.focus(tdLine)
+  assert.equal(
+    frames.pendingFrameCount(),
+    pendingRightAfterDispose,
+    'releaseControlFocus must not schedule nextFrame after dispose',
+  )
+  winTeardownDispose.keyboard.setMode('normal')
+  winTeardownDispose.keyboard.setMode('on-demand')
+  assert.equal(winTeardownDispose.keyboard.begin(), false, 'begin() after dispose returns false')
+  assert.equal(frames.pendingFrameCount(), pendingRightAfterDispose, 'no nextFrame scheduled by begin() after dispose')
+  frames.flushFrames()
+  assert.equal(tdLine.has_focus(), true, 'disposed controller never releases focus')
+  assert.equal(teardownNative.called('begin_input_panel').length, 0)
+
+  const winTeardownMode = desktop.openDesktopWindow({ size: { width: 300, height: 520 }, focus: 'on-demand' })
+  const tmText = new godot.TextEdit()
+  tmText.window = winTeardownMode.node
+  const tmLine = new godot.LineEdit()
+  tmLine.window = winTeardownMode.node
+  winTeardownMode.node.focus(tmText)
+  frames.flushFrames()
+  let pendingRightAfterModeChange = -1
+  winTeardownMode.keyboard.onChange((isActive) => {
+    if (!isActive) {
+      winTeardownMode.keyboard.setMode('normal')
+      pendingRightAfterModeChange = frames.pendingFrameCount()
+    }
+  })
+  winTeardownMode.node.focus(tmLine)
+  assert.equal(
+    frames.pendingFrameCount(),
+    pendingRightAfterModeChange,
+    'releaseControlFocus must not schedule nextFrame after mode left on-demand',
+  )
+  frames.flushFrames()
+  assert.equal(tmLine.has_focus(), true)
+
   // Hidden / minimized on-demand window refuses both panel and fallback activation (Round 3 #2).
   // Case A: subwindow hidden via node.hide() / win.hide().
   const subHideNative = installNative({}, ['all-spaces', 'keyboard-input', 'nonactivating-input-panel', 'nonactivating-window'])
