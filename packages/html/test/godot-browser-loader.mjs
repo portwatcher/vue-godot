@@ -315,15 +315,50 @@ export function load(url, context, nextLoad) {
         }
 
         export class Image {
+          static Interpolation = {
+            INTERPOLATE_NEAREST: 0,
+            INTERPOLATE_BILINEAR: 1,
+            INTERPOLATE_CUBIC: 2,
+            INTERPOLATE_TRILINEAR: 3,
+            INTERPOLATE_LANCZOS: 4,
+          }
+
           _loaded = false
           _format = null
           _scale = 1
+          _width = 64
+          _height = 64
+          _mipmaps = false
+          _resized = false
 
           _loadBuffer(buffer, format, scale = 1) {
             this._loaded = true
             this._format = format
             this._scale = scale
             this._bufferByteLength = buffer.byteLength
+            const mockSize = globalThis.__htmlTestImageDimensions
+            this._width = mockSize?.width ?? 64
+            this._height = mockSize?.height ?? 64
+            return 0
+          }
+
+          get_width() {
+            return this._width
+          }
+
+          get_height() {
+            return this._height
+          }
+
+          resize(width, height, interpolation = 1) {
+            this._width = width
+            this._height = height
+            this._interpolation = interpolation
+            this._resized = true
+          }
+
+          generate_mipmaps() {
+            this._mipmaps = true
             return 0
           }
 
@@ -333,7 +368,13 @@ export function load(url, context, nextLoad) {
 
           // Decoded size; tests set __htmlTestImageDataSize to drive the cache's byte bound.
           get_data_size() {
-            return globalThis.__htmlTestImageDataSize ?? this._bufferByteLength ?? 0
+            if (globalThis.__htmlTestImageDataSize != null) {
+              return globalThis.__htmlTestImageDataSize
+            }
+            if (this._resized) {
+              return this._width * this._height * 4
+            }
+            return this._bufferByteLength ?? 0
           }
 
           load_jpg_from_buffer(buffer) {
@@ -370,15 +411,19 @@ export function load(url, context, nextLoad) {
             t._format = image._format
             t._scale = image._scale
             t._bufferByteLength = image._bufferByteLength
+            t._width = image._width
+            t._height = image._height
+            t._mipmaps = image._mipmaps
+            t._resized = image._resized
             return t
           }
 
           get_width() {
-            return (globalThis.__htmlTestTextureSize ?? { width: 64 }).width
+            return (globalThis.__htmlTestTextureSize ?? { width: this._width ?? 64 }).width
           }
 
           get_height() {
-            return (globalThis.__htmlTestTextureSize ?? { height: 64 }).height
+            return (globalThis.__htmlTestTextureSize ?? { height: this._height ?? 64 }).height
           }
         }
 

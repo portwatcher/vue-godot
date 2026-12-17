@@ -6,9 +6,13 @@ import { reactive } from '@vue/runtime-core'
 
 register(new URL('./godot-browser-loader.mjs', import.meta.url).href)
 
-const { fetchRemoteTexture, loadTexture } = await import(
-  '../dist/utils/textureLoader.js'
-)
+const {
+  computeBoundedDimensions,
+  configureRemoteTextureConcurrency,
+  DEFAULT_MAX_CONCURRENT_REMOTE_LOADS,
+  fetchRemoteTexture,
+  loadTexture,
+} = await import('../dist/utils/textureLoader.js')
 const cache = await import('../dist/utils/remoteTextureCache.js')
 const { Img } = await import('../dist/components/Img.js')
 
@@ -56,9 +60,11 @@ const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 function reset() {
   cache.clearRemoteTextureCache()
   cache.configureRemoteTextureCache(cache.DEFAULT_REMOTE_TEXTURE_CACHE_LIMITS)
+  configureRemoteTextureConcurrency(DEFAULT_MAX_CONCURRENT_REMOTE_LOADS)
   requests.length = 0
   throwFor = null
   delete globalThis.__htmlTestImageDataSize
+  delete globalThis.__htmlTestImageDimensions
 }
 
 // Render an <Img> and wait (up to 2 s, the requests are real) for its texture.
@@ -348,4 +354,79 @@ test('<Img> emits error for a missing local file and not for a loaded image', as
   await delay(20)
   assert.deepEqual(loaded.events, [])
   assert.equal(warn.mock.callCount(), 1)
+})
+
+test('remote textures resize proportionally to maxWidth/maxHeight and generate mipmaps', async () => {
+  reset()
+  assert.deepEqual(computeBoundedDimensions(768, 768, 400, 500), {
+    width: 400,
+    height: 400,
+  })
+  assert.deepEqual(computeBoundedDimensions(1000, 500, 400, 400), {
+    width: 400,
+    height: 200,
+  })
+  assert.equal(computeBoundedDimensions(200, 200, 400, 500), null)
+
+  globalThis.__htmlTestImageDimensions = { width: 768, height: 768 }
+  const resized = await fetchRemoteTexture(`${base}/large.png`, {
+    maxWidth: 400,
+    maxHeight: 500,
+    mipmaps: true,
+  })
+  assert.ok(resized)
+  assert.equal(resized._resized, true)
+  assert.equal(resized._width, 400)
+  assert.equal(resized._height, 400)
+  assert.equal(resized._mipmaps, true)
+  // Cache byte count reflects the downscaled image, not 768x768.
+  assert.equal(cache.getRemoteTextureCacheStats().bytes, 400 * 400 * 4)
+
+  // Different transform options on the same URL without cacheKey do not collide.
+  const full = await fetchRemoteTexture(`${base}/large.png`)
+  assert.ok(full)
+  assert.notEqual(full, resized)
+  assert.equal(full._width, 768)
+  assert.equal(full._mipmaps, false)
+
+  // <Img max-width max-height mipmaps> passes options through to loadTexture.
+  const vnode = await renderImg({
+    src: `${base}/card-portrait.png`,
+    cacheKey: 'portrait:card-1',
+    maxWidth: 400,
+    maxHeight: 500,
+    mipmaps: true,
+  })
+  assert.equal(vnode.props.texture._width, 400)
+  assert.equal(vnode.props.texture._mipmaps, true)
+})
+
+test('remote texture concurrency caps simultaneous in-flight fetches', async () => {
+  reset()
+  configureRemoteTextureConcurrency(2)
+  assert.throws(() => configureRemoteTextureConcurrency(0), RangeError)
+  let currentInFlight = 0
+  let peakInFlight = 0
+  const previous = globalThis.__htmlTestFetchHandler
+  globalThis.__htmlTestFetchHandler = async (url) => {
+    currentInFlight += 1
+    peakInFlight = Math.max(peakInFlight, currentInFlight)
+    try {
+      await delay(30)
+      return await fetch(url)
+    } finally {
+      currentInFlight -= 1
+    }
+  }
+  try {
+    const textures = await Promise.all(
+      Array.from({ length: 6 }, (_, i) =>
+        fetchRemoteTexture(`${base}/batch-${i}.png`),
+      ),
+    )
+    assert.equal(textures.filter(Boolean).length, 6)
+    assert.equal(peakInFlight, 2)
+  } finally {
+    globalThis.__htmlTestFetchHandler = previous
+  }
 })

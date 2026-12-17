@@ -72,6 +72,21 @@ export const Img = defineComponent({
       type: String,
       default: undefined,
     },
+    /** Remote images: maximum decoded texture width in pixels (aspect preserved). */
+    maxWidth: {
+      type: Number,
+      default: undefined,
+    },
+    /** Remote images: maximum decoded texture height in pixels (aspect preserved). */
+    maxHeight: {
+      type: Number,
+      default: undefined,
+    },
+    /** Remote images: generate mipmaps on the decoded texture. */
+    mipmaps: {
+      type: Boolean,
+      default: false,
+    },
     style: htmlStyleProp,
   },
   emits: {
@@ -99,8 +114,15 @@ export const Img = defineComponent({
     // A load that finishes after `src` changed again is dropped.
     let loadVersion = 0
     watch(
-      () => [props.src, props.cacheKey] as const,
-      async ([src, cacheKey]) => {
+      () =>
+        [
+          props.src,
+          props.cacheKey,
+          props.maxWidth,
+          props.maxHeight,
+          props.mipmaps,
+        ] as const,
+      async ([src, cacheKey, maxWidth, maxHeight, mipmaps]) => {
         const version = ++loadVersion
         if (!src) {
           texture.value = null
@@ -113,7 +135,10 @@ export const Img = defineComponent({
         let loaded: Texture2D | null = null
         let failure: unknown = null
         try {
-          loaded = await loadTexture(src, remote ? { cacheKey } : {})
+          loaded = await loadTexture(
+            src,
+            remote ? { cacheKey, maxWidth, maxHeight, mipmaps } : {},
+          )
         } catch (error) {
           failure = error
         } finally {

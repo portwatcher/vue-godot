@@ -492,9 +492,12 @@
   <!-- ===== Section: Img ===== -->
   <Span>--- Img ---</Span>
   <Img :src="demoSvgDataUri" :style="{ width: 64, height: 64 }"></Img>
-  <!-- Cover crop that keeps the top of the image (objectPosition). -->
+  <!-- Cover crop that keeps the top of the image (objectPosition), plus bounded remote size/mipmaps props. -->
   <Img
     :src="demoSvgDataUri"
+    :max-width="400"
+    :max-height="500"
+    :mipmaps="true"
     :style="{ width: 64, height: 32, objectFit: 'cover', objectPosition: 'center top' }"
   ></Img>
 

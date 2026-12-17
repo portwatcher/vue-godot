@@ -208,6 +208,108 @@ export interface RemoteTextureOptions {
    * while the image stays the same. An empty string means the URL.
    */
   cacheKey?: string
+  /** Downscale decoded image proportionally so its width does not exceed this (pixels). */
+  maxWidth?: number
+  /** Downscale decoded image proportionally so its height does not exceed this (pixels). */
+  maxHeight?: number
+  /** Generate mipmaps on the decoded image before uploading to the GPU. */
+  mipmaps?: boolean
+}
+
+export const DEFAULT_MAX_CONCURRENT_REMOTE_LOADS = 6
+
+let maxConcurrentRemoteLoads = DEFAULT_MAX_CONCURRENT_REMOTE_LOADS
+let activeRemoteLoads = 0
+const remoteLoadWaiters: Array<() => void> = []
+
+/** Limit simultaneous remote image fetches and decodes (default 6). */
+export const configureRemoteTextureConcurrency = function (max: number): void {
+  if (!Number.isInteger(max) || max < 1) {
+    throw new RangeError(
+      `[vue-godot/html] remote texture concurrency must be a positive integer, got ${max}`,
+    )
+  }
+  maxConcurrentRemoteLoads = max
+  drainRemoteLoadQueue()
+}
+
+const drainRemoteLoadQueue = function (): void {
+  while (
+    activeRemoteLoads < maxConcurrentRemoteLoads &&
+    remoteLoadWaiters.length > 0
+  ) {
+    const next = remoteLoadWaiters.shift()
+    if (next) {
+      activeRemoteLoads += 1
+      next()
+    }
+  }
+}
+
+const withRemoteLoadSlot = async function <T>(
+  task: () => Promise<T>,
+): Promise<T> {
+  if (activeRemoteLoads < maxConcurrentRemoteLoads) {
+    activeRemoteLoads += 1
+  } else {
+    await new Promise<void>((resolve) => {
+      remoteLoadWaiters.push(resolve)
+    })
+  }
+  try {
+    return await task()
+  } finally {
+    activeRemoteLoads -= 1
+    drainRemoteLoadQueue()
+  }
+}
+
+/** Aspect-preserving target dimensions bounded by maxWidth/maxHeight, never upscaling. */
+export const computeBoundedDimensions = function (
+  width: number,
+  height: number,
+  maxWidth?: number,
+  maxHeight?: number,
+): { width: number; height: number } | null {
+  if (width <= 0 || height <= 0) {
+    return null
+  }
+  const boundW =
+    typeof maxWidth === 'number' && Number.isFinite(maxWidth) && maxWidth > 0
+      ? Math.floor(maxWidth)
+      : Infinity
+  const boundH =
+    typeof maxHeight === 'number' && Number.isFinite(maxHeight) && maxHeight > 0
+      ? Math.floor(maxHeight)
+      : Infinity
+  if (width <= boundW && height <= boundH) {
+    return null
+  }
+  const scale = Math.min(boundW / width, boundH / height)
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  }
+}
+
+const resolveRemoteCacheKey = function (
+  url: string,
+  options: RemoteTextureOptions,
+): string {
+  if (options.cacheKey) {
+    return options.cacheKey
+  }
+  const hasTransform =
+    (options.maxWidth != null && options.maxWidth > 0) ||
+    (options.maxHeight != null && options.maxHeight > 0) ||
+    options.mipmaps === true
+  if (!hasTransform) {
+    return url
+  }
+  const w = options.maxWidth ? Math.floor(options.maxWidth) : 0
+  const h = options.maxHeight ? Math.floor(options.maxHeight) : 0
+  const m = options.mipmaps ? 1 : 0
+  return `${url}\0w=${w},h=${h},m=${m}`
 }
 
 /**
@@ -228,16 +330,19 @@ export function fetchRemoteTexture(
   url: string,
   options: RemoteTextureOptions = {},
 ): Promise<ImageTexture | null> {
-  return loadThroughRemoteTextureCache(options.cacheKey || url, () =>
-    downloadRemoteTexture(url),
+  return loadThroughRemoteTextureCache(resolveRemoteCacheKey(url, options), () =>
+    withRemoteLoadSlot(() => downloadRemoteTexture(url, options)),
   )
 }
 
 async function downloadRemoteTexture(
   url: string,
+  options: RemoteTextureOptions,
 ): Promise<DecodedRemoteTexture | null> {
   const res = await godotFetch(url)
-  if (!res.ok) return null
+  if (!res.ok) {
+    return null
+  }
 
   const contentType = res.headers.get('content-type') ?? undefined
   const buffer = await res.arrayBuffer()
@@ -253,11 +358,32 @@ async function downloadRemoteTexture(
     loaderForExtension(url) ??
     loaderFromMagicBytes(buffer)
 
-  if (!loaderMethod) return null
+  if (!loaderMethod) {
+    return null
+  }
 
   const image = new Image()
   const err = callImageLoader(image, loaderMethod, buffer)
-  if (err !== 0) return null
+  if (err !== 0) {
+    return null
+  }
+
+  const target = computeBoundedDimensions(
+    Number(image.get_width()),
+    Number(image.get_height()),
+    options.maxWidth,
+    options.maxHeight,
+  )
+  if (target) {
+    image.resize(
+      target.width,
+      target.height,
+      Image.Interpolation.INTERPOLATE_BILINEAR,
+    )
+  }
+  if (options.mipmaps === true) {
+    image.generate_mipmaps()
+  }
 
   return {
     texture: ImageTexture.create_from_image(image),
