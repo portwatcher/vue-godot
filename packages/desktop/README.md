@@ -872,6 +872,22 @@ app and macOS hands the front back to that app, where the user was.
 `vue_godot_desktop/macos/prompt_foreground_return=false`.
 `proof-prompt-return.mjs` checks it on a screen (see Tests).
 
+**Screen proof of this switch (2026-12-17, macOS 26, no input): it does not
+bring the front back yet.** macOS keeps the front record it wrote when the app
+became the front app (`SETFRONT … foreground=0` for an accessory app) and
+writes none for a later policy change. Neither `activateIgnoringOtherApps` nor
+`SetFrontProcess` writes one for an app that is already front, and neither
+does a deactivate followed by an activate. In 4 runs the app was regular when
+the stand-in prompt closed (4.5 s with the Dock icon, of which about 1.5 s came
+after the prompt closed). The browser got the front every time, on the same
+Space; the window stayed on the active Space. A run where the app became
+front while regular (`--regular`) got the front back. The
+not-active case passed: no switch, no Dock icon, no activation, and the front
+went back to the browser. So for an app that is already front, only becoming
+front again while regular would help, and that is a visible front change.
+Until a design passes on a screen, the switch only shows a Dock icon while the
+prompt is open.
+
 What stays with the app:
 
 - A prompt the app causes outside the add-on (Godot opening the microphone
@@ -905,19 +921,36 @@ npm run proof:macos --workspace=desktop-companion-demo -- --fullscreen-space   #
 npm run proof:macos --workspace=desktop-companion-demo -- --fullscreen-space --app <Exported.app> --launch-services
 npm run export:macos --workspace=desktop-companion-demo  # exported, thinned, signed app
 VGD_CAPTURE_MEASURE=1 node packages/desktop/scripts/measure-screen-capture.mjs  # reads the real screen: time, CPU, memory per picture
-node packages/desktop/scripts/proof-prompt-return.mjs --slot [--control]  # windows, no input: front after a prompt
+node packages/desktop/scripts/proof-prompt-return.mjs --slot [--control | --regular | --inactive]  # windows, no input: front after a prompt
 ```
 
 `proof-prompt-return.mjs` launches a Godot app with the add-on as an
-accessory app through Launch Services, holds one Keychain read for 4 s (the
-add-on's test delay; the item does not exist, so no real prompt) and opens an
-LSUIElement stand-in for SecurityAgent that takes the front and quits after
-1.5 s. An observer records app activations and Space changes. It passes when
-the Godot app is the front app again and the Space did not change; with
-`--control` (`prompt_foreground_return=false`) macOS should give the front to
-the most recent regular app instead. No input is sent; it puts the front app
-back at the end. The add-on's `get_prompt_return_state()` reports the
-guard's state and the activation policy macOS has.
+accessory app through Launch Services. Its window joins all Spaces. The app
+starts one Keychain read that the add-on treats as one that needs a prompt
+(`VUEGODOT_DESKTOP_TEST_KEYCHAIN_PROMPT=1`). The add-on holds the read for 4 s
+before each attempt (test delay; the item does not exist, so no real prompt).
+When the read asks for the prompt, an LSUIElement stand-in for SecurityAgent
+opens. It takes the front and quits after 2 s, before the add-on's hold ends,
+as a real prompt closes before the read returns.
+
+An observer records app activations, Space changes and the app's activation
+policy as the system sees it (each regular span is a Dock icon). The script
+records whether the window is on the active Space and each window placement.
+It passes when the Godot app is the front app again, the Space did not change
+and the app is back to accessory with its window on the active Space.
+
+- `--control` (`prompt_foreground_return=false`): macOS should give the front
+  to the most recent regular app instead.
+- `--regular`: the app is regular from the launch on.
+- `--inactive`: launches in the background (`launch_in_background`,
+  `open -g`). It passes when the app neither switches nor activates and the
+  front goes back to the app that had it. It also records the
+  `launch_finished` signal on a real window.
+
+No input is sent. The script reads the lock flag before each window, puts the
+front app back at the end and quits all it started.
+`get_prompt_return_state()` reports the switch state and the activation
+policy macOS has.
 
 `measure-screen-capture.mjs` takes pictures of the real screen through the
 add-on (5 s and 15 s periods, then the unchanged path with format `none`) in

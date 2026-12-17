@@ -2,8 +2,10 @@
 //
 //   prompt-return observe        prints the front app and every app activation
 //                                and active-Space change as JSON lines; reads
-//                                commands on stdin: "activate <pid>" (put the
-//                                user's front app back), "quit".
+//                                commands on stdin: "watch <pid>" (also print
+//                                that app's activation policy changes),
+//                                "activate <pid>" (put the user's front app
+//                                back), "quit".
 //   prompt-return stand-in <s>   inside an LSUIElement bundle: a small window
 //                                that takes the front like a system prompt
 //                                (SecurityAgent is an LSUIElement app too) and
@@ -31,6 +33,9 @@ func describe(_ app: NSRunningApplication?) -> [String: Any] {
     return ["pid": Int(app.processIdentifier), "bundle": app.bundleIdentifier ?? "", "policy": policy]
 }
 
+var policyWatches: [NSKeyValueObservation] = []
+var watchedApps: [NSRunningApplication] = []
+
 func observe() {
     let center = NSWorkspace.shared.notificationCenter
     emit(["event": "start", "front": describe(NSWorkspace.shared.frontmostApplication)])
@@ -48,7 +53,18 @@ func observe() {
         }
         for line in text.split(separator: "\n") {
             let parts = line.split(separator: " ")
-            if parts.first == "activate", parts.count == 2, let pid = Int32(parts[1]) {
+            if parts.first == "watch", parts.count == 2, let pid = Int32(parts[1]) {
+                // The app's activation policy as the system sees it (regular:
+                // a Dock icon), now and at each change.
+                DispatchQueue.main.async {
+                    guard let app = NSRunningApplication(processIdentifier: pid) else { return }
+                    emit(["event": "policy", "app": describe(app)])
+                    watchedApps.append(app) // the observation does not keep it
+                    policyWatches.append(app.observe(\.activationPolicy, options: [.new]) { app, _ in
+                        emit(["event": "policy", "app": describe(app)])
+                    })
+                }
+            } else if parts.first == "activate", parts.count == 2, let pid = Int32(parts[1]) {
                 DispatchQueue.main.async {
                     let app = NSRunningApplication(processIdentifier: pid)
                     let ok = app?.activate(options: []) ?? false

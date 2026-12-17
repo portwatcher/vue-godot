@@ -14,11 +14,18 @@
 // Space did not change. `--control` turns prompt_foreground_return off: then
 // macOS should give the front to the most recent regular app (with a browser
 // in full screen on its own Space, the Space changes: the defect).
+// `--inactive` launches in the background (launch_in_background, `open -g`):
+// the app is not active when the request starts, so it must not switch nor
+// activate, and the front goes back to the app that had it.
+// The app's window joins all Spaces; the run records its policy as the system
+// sees it (regular: a Dock icon), whether the window is on the active Space,
+// and each placement of the window after a policy change.
 //
-// It shows two windows, so it runs only in a slot: --slot is required. At the
-// end it puts the front app back and quits everything it started.
+// It shows two windows, so it runs only in a slot: --slot is required. Before
+// each window it reads the lock flag. At the end it puts the front app back
+// and quits everything it started.
 //
-//   node scripts/proof-prompt-return.mjs --slot [--control]
+//   node scripts/proof-prompt-return.mjs --slot [--control | --regular | --inactive]
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -32,40 +39,85 @@ const control = process.argv.includes('--control')
 // --regular: the app has the regular policy from the start (it is a foreground
 // app while it is front), instead of switching only when the prompt shows.
 const regular = process.argv.includes('--regular')
+// --inactive: the app is not active when the request starts.
+const inactive = process.argv.includes('--inactive')
+// --activate-after-switch (experiment): the script activates the app once it
+// took the regular policy (Godot's window_move_to_foreground, that is
+// activateIgnoringOtherApps), to see whether the front record then counts
+// the app as a foreground app.
+const activateAfterSwitch = process.argv.includes('--activate-after-switch')
+// A real prompt closes before the request returns (the add-on then keeps the
+// regular policy 0.5 s more): the stand-in quits well before the add-on's
+// test hold ends. It opens about 0.3 s after the switch and takes the front
+// about 0.6 s later, so it closes about 2.9 s after the switch, the hold ends
+// at 4 s.
+const keychainDelayMs = 4000
+const standInSeconds = 2.0
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const proofScript = `extends SceneTree
 
+const INACTIVE := ${inactive ? 'true' : 'false'}
+const ACTIVATE_AFTER_SWITCH := ${activateAfterSwitch ? 'true' : 'false'}
+
 var d
+var handle := 0
+var started := 0
+
+func _ms() -> int:
+	return Time.get_ticks_msec() - started
 
 func _init() -> void:
+	started = Time.get_ticks_msec()
 	d = Engine.get_singleton("VueGodotDesktop")
+	d.connect("launch_finished", func(_finished): print("VGD_PROOF launch-finished " + JSON.stringify({"ms": _ms(), "info": d.get_launch_info()})))
+	d.connect("window_space_placement", func(_handle, result): print("VGD_PROOF placement " + JSON.stringify({"ms": _ms(), "result": result})))
 	_run()
 
+func _snapshot() -> Dictionary:
+	var state: Dictionary = d.get_prompt_return_state()
+	state["on_active_space"] = d.is_window_on_active_space(handle)
+	state["placement"] = d.get_window_space_placement(handle).get("status", "")
+	return state
+
 func _run() -> void:
+	await process_frame
+	await process_frame
+	handle = DisplayServer.window_get_native_handle(DisplayServer.WINDOW_HANDLE, 0)
+	d.set_window_all_spaces(handle, true)
 	var waited := 0.0
-	while not d.is_app_active() and waited < 6.0:
-		await create_timer(0.1).timeout
-		waited += 0.1
-	var handle = DisplayServer.window_get_native_handle(DisplayServer.WINDOW_HANDLE, 0)
-	print("VGD_PROOF ready " + JSON.stringify({"pid": OS.get_process_id(), "state": d.get_prompt_return_state(), "on_active_space": d.is_window_on_active_space(handle)}))
-	if not d.is_app_active():
-		print("VGD_PROOF stop not-active")
+	if INACTIVE:
+		while not d.get_launch_info().get("finished", false) and waited < 8.0:
+			await create_timer(0.1).timeout
+			waited += 0.1
+		await create_timer(0.5).timeout
+	else:
+		while not d.is_app_active() and waited < 6.0:
+			await create_timer(0.1).timeout
+			waited += 0.1
+	print("VGD_PROOF ready " + JSON.stringify({"pid": OS.get_process_id(), "ms": _ms(), "state": _snapshot(), "launch": d.get_launch_info()}))
+	if d.is_app_active() == INACTIVE:
+		print("VGD_PROOF stop " + ("active" if INACTIVE else "not-active"))
 		quit(2)
 		return
 	d.keychain_get_async("org.vuegodot.proof.prompt-return", "absent")
-	print("VGD_PROOF keychain-started")
+	print("VGD_PROOF keychain-started " + JSON.stringify({"ms": _ms()}))
 	var last := ""
 	var t := 0.0
-	while t < 12.0:
-		var state = d.get_prompt_return_state()
+	var activated := false
+	while t < 14.0:
+		var state := _snapshot()
+		if ACTIVATE_AFTER_SWITCH and not activated and state.get("switched", false):
+			activated = true
+			DisplayServer.window_move_to_foreground(0)
+			print("VGD_PROOF activated-after-switch " + JSON.stringify({"ms": _ms()}))
 		var key := JSON.stringify(state)
 		if key != last:
-			print("VGD_PROOF state " + JSON.stringify({"t": snappedf(t, 0.1), "state": state}))
+			print("VGD_PROOF state " + JSON.stringify({"ms": _ms(), "state": state}))
 			last = key
-		await create_timer(0.1).timeout
-		t += 0.1
-	print("VGD_PROOF done " + JSON.stringify({"state": d.get_prompt_return_state(), "on_active_space": d.is_window_on_active_space(handle)}))
+		await create_timer(0.05).timeout
+		t += 0.05
+	print("VGD_PROOF done " + JSON.stringify({"ms": _ms(), "state": _snapshot()}))
 	quit(0)
 `
 
@@ -115,6 +167,7 @@ window/size/viewport_height=160
 [vue_godot_desktop]
 macos/activation_policy="${regular ? 'regular' : 'accessory'}"
 macos/prompt_foreground_return=${control ? 'false' : 'true'}
+macos/launch_in_background=${inactive ? 'true' : 'false'}
 `,
   )
   fs.writeFileSync(path.join(project, 'proof.gd'), proofScript)
@@ -176,6 +229,7 @@ async function main() {
     const log = path.join(dir, 'godot.log')
     fs.writeFileSync(log, '')
     run('open', [
+      ...(inactive ? ['-g'] : []),
       '-n',
       '-a',
       godotApp,
@@ -184,7 +238,7 @@ async function main() {
       '--stderr',
       log,
       '--env',
-      'VUEGODOT_DESKTOP_TEST_KEYCHAIN_DELAY_MS=4000',
+      `VUEGODOT_DESKTOP_TEST_KEYCHAIN_DELAY_MS=${keychainDelayMs}`,
       // Every Keychain request is treated as one that needs a prompt: the
       // add-on switches before it (the item does not exist; no real prompt).
       '--env',
@@ -196,6 +250,8 @@ async function main() {
       'res://proof.gd',
     ])
     const lines = []
+    let stoppedBy = null
+    const seenAt = new Map()
     let standInAt = 0
     let offset = 0
     let partial = ''
@@ -208,42 +264,102 @@ async function main() {
       partial = parts.pop() ?? '' // an incomplete last line waits for the next read
       for (const line of parts) {
         lines.push(line)
+        seenAt.set(line, Date.now() / 1000)
         if (!line.startsWith('VGD_PROOF ')) continue
         const [, kind, ...rest] = line.split(' ')
-        if (kind === 'ready') godotPid = JSON.parse(rest.join(' ')).pid
-        // The stand-in prompt opens once the app took the regular policy
-        // for the request (the add-on switches before a prompt can show).
-        const switched = kind === 'state' && JSON.parse(rest.join(' ')).state?.switched === true
-        const startStandIn = regular || control ? kind === 'keychain-started' : switched
+        if (kind === 'ready') {
+          godotPid = JSON.parse(rest.join(' ')).pid
+          observer.stdin.write(`watch ${godotPid}\n`)
+        }
+        // The stand-in prompt opens where the add-on would let the prompt
+        // show: once the request asked for it (pending; an active accessory
+        // app took the regular policy just before).
+        const state = kind === 'state' ? JSON.parse(rest.join(' ')).state : null
+        const startStandIn = regular || control ? kind === 'keychain-started' : (state?.pending ?? 0) > 0
         if (startStandIn && !standInAt) {
+          const lock = JSON.parse(run(binary, ['fullscreen']).trim())
+          if (lock.locked === true) {
+            stoppedBy = 'the screen locked before the stand-in: no stand-in window'
+            break
+          }
           standInAt = Date.now() / 1000
-          run('open', ['-n', bundle, '--args', 'stand-in', '1.5'])
+          run('open', ['-n', bundle, '--args', 'stand-in', String(standInSeconds)])
         }
       }
-      if (lines.some((line) => line.startsWith('VGD_PROOF done') || line.startsWith('VGD_PROOF stop'))) break
+      if (stoppedBy || lines.some((line) => line.startsWith('VGD_PROOF done') || line.startsWith('VGD_PROOF stop'))) break
       await wait(100)
     }
+    const t0 = events[0]?.t ?? 0
+    const at = (t) => Number((t - t0).toFixed(2))
     const proofLines = lines.filter((line) => line.startsWith('VGD_PROOF '))
+    const proof = proofLines.map((line) => {
+      const [, kind, ...rest] = line.split(' ')
+      const text = rest.join(' ')
+      return { kind, seen: at(seenAt.get(line) ?? 0), ...(text.startsWith('{') ? JSON.parse(text) : { text }) }
+    })
     const standIn = events.find((event) => event.event === 'activate' && event.app.bundle === 'org.vuegodot.proof.prompt-stand-in')
-    const after = standIn ? events.filter((event) => event.t > standIn.t) : []
-    const frontAfter = after.find((event) => event.event === 'activate')?.app ?? null
+    const standInGone = standIn
+      ? events.find((event) => event.t > standIn.t && event.event === 'activate' && event.app.bundle !== 'org.vuegodot.proof.prompt-stand-in')
+      : null
+    const frontAfter = standInGone?.app ?? null
     const spaceChanges = events.filter((event) => event.event === 'space' && standInAt && event.t >= standInAt).length
+    // The app's policy as the system saw it: each span with the regular
+    // policy is a Dock icon.
+    const policies = events.filter((event) => event.event === 'policy' && event.app.pid === godotPid)
+    const regularSpans = []
+    for (let i = 0; i < policies.length; i++) {
+      if (policies[i].app.policy !== 'regular' || policies[i - 1]?.app.policy === 'regular') continue
+      const end = policies.slice(i + 1).find((event) => event.app.policy !== 'regular')
+      regularSpans.push({ from: at(policies[i].t), to: end ? at(end.t) : null, seconds: end ? Number((end.t - policies[i].t).toFixed(2)) : null })
+    }
+    const godotActivations = events.filter((event) => event.event === 'activate' && event.app.pid === godotPid).map((event) => at(event.t))
+    // After the launch: from the request on.
+    const requestAt = proof.find((entry) => entry.kind === 'keychain-started')?.seen ?? Infinity
+    const activationsAfterRequest = godotActivations.filter((t) => t >= requestAt)
+    const states = proof.filter((entry) => entry.kind === 'state').map((entry) => entry.state)
+    const final = proof.find((entry) => entry.kind === 'done')?.state ?? null
     const report = {
-      control,
-      regular,
+      scenario: (control ? 'control' : regular ? 'regular' : inactive ? 'inactive' : 'active') + (activateAfterSwitch ? '+activate-after-switch' : ''),
+      stoppedBy,
       fullScreenBefore,
       fullScreenAfter: JSON.parse(run(binary, ['fullscreen']).trim()),
       frontBefore,
       godotPid,
+      standInOpenedAt: standInAt ? at(standInAt) : null,
       standInTookFront: Boolean(standIn),
+      standInGoneAt: standInGone ? at(standInGone.t) : null,
       frontAfterStandIn: frontAfter,
       spaceChanges,
-      events: events.map((event) => ({ t: Number((event.t - (events[0]?.t ?? 0)).toFixed(2)), event: event.event, app: event.app?.bundle ?? event.front?.bundle, fullscreen: event.fullscreen?.visible })),
-      proof: proofLines,
+      godotActivations,
+      activationsAfterRequest,
+      regularSpans,
+      switchedSeen: states.some((state) => state.switched === true),
+      offActiveSpaceSeen: states.some((state) => state.on_active_space === false),
+      final,
+      events: events.map((event) => ({ t: at(event.t), event: event.event, app: event.app?.bundle ?? event.front?.bundle, pid: event.app?.pid, policy: event.app?.policy, fullscreen: event.fullscreen?.visible })),
+      proof,
     }
     const backToGodot = frontAfter?.pid === godotPid
-    report.pass = control ? !backToGodot : Boolean(standIn) && backToGodot && spaceChanges === 0
     report.backToApp = backToGodot
+    if (inactive) {
+      // Not active: no switch, no Dock icon, no activation; the front goes
+      // back to the app that had it.
+      report.pass =
+        Boolean(standIn) &&
+        !report.switchedSeen &&
+        regularSpans.length === 0 &&
+        activationsAfterRequest.length === 0 &&
+        frontAfter?.pid === frontBefore?.pid &&
+        spaceChanges === 0
+    } else if (control) {
+      report.pass = !backToGodot
+    } else {
+      report.pass =
+        Boolean(standIn) &&
+        backToGodot &&
+        spaceChanges === 0 &&
+        (regular || (report.switchedSeen && final?.policy_now === 'accessory' && final?.on_active_space === true))
+    }
     console.log(JSON.stringify(report, null, 2))
     process.exitCode = report.pass ? 0 : 1
   } finally {
