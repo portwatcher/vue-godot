@@ -20,6 +20,11 @@ dependency.
   marks its wrappers raw, so they never become reactive proxies.
 - Disconnect Vue-owned signal callables across an entire rendered subtree
   before its Godot nodes are queued for deletion.
+- Hide empty Vue text nodes (`createText('')`, used by Vue 3 as Fragment
+  start/end anchors for slots, `v-if` templates, and `v-for`) so they do not add
+  layout separation or consume cells inside Godot containers (`HFlowContainer`,
+  `GridContainer`, `HBoxContainer`, `VBoxContainer`). Updating a text node to
+  non-empty text via `setText` makes it visible again.
 - Export the `commonJsBundleFormat()` Vite plugin (and the
   `commonJsBundleBanner` it writes) from `@vue-godot/runtime-tscn/bundle-format`
   for Vite/Rollup CommonJS bundles loaded by godot-js-runtime, without loading the
