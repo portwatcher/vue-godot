@@ -351,3 +351,74 @@ test('power policy supports per-window activeFps (0 = display refresh rate when 
   assert.equal(state().engine.max_fps, 0, 'main window shown again -> display rate')
   policy.dispose()
 })
+
+test('on-demand keyboard uses non-activating NSPanel without activating app or switching Spaces', () => {
+  resetAll()
+  const frames = installManualScheduler()
+  const native = installNative({}, ['all-spaces', 'keyboard-input', 'nonactivating-input-panel', 'nonactivating-window'])
+  const win = desktop.openDesktopWindow({ size: { width: 300, height: 520 }, focus: 'on-demand' })
+  const node = win.node
+  node.content_scale_factor = 2
+  const field = new godot.LineEdit()
+  field.window = node
+  field.globalOrigin = new godot.Vector2(36, 880)
+  field.size = new godot.Vector2(528, 68)
+  field.placeholder_text = 'Write a reply'
+  field.max_length = 200
+  const submitted = []
+  field.text_submitted.connect(new godot.Callable((text) => submitted.push(text)))
+
+  const changes = []
+  win.keyboard.onChange((active, detail) => changes.push([active, detail.restoredApp ?? null]))
+
+  // Focusing the LineEdit opens the non-activating NSPanel, keeping window unfocusable and never calling begin_keyboard_input.
+  node.focus(field)
+  frames.flushFrames()
+  assert.equal(win.keyboard.active, true)
+  assert.equal(node.unfocusable, true, 'GodotWindow stays unfocusable')
+  assert.equal(field.editCalls, 0, 'Godot LineEdit does not start its own editor while NSPanel handles text')
+  assert.equal(native.called('begin_keyboard_input').length, 0, 'app is never activated')
+  const beginCall = native.called('begin_input_panel').at(-1)
+  assert.equal(beginCall[1], 1001)
+  assert.equal(beginCall[2].x, 18)
+  assert.equal(beginCall[2].y, 440)
+  assert.equal(beginCall[2].width, 264)
+  assert.equal(beginCall[2].height, 34)
+  assert.equal(beginCall[2].placeholder, 'Write a reply')
+  assert.equal(beginCall[2].max_length, 200)
+  assert.equal(field.themeColors.get('font_color')?.a, 0, 'LineEdit glyphs hidden while NSPanel draws text')
+
+  // Typing in NSPanel syncs text back to LineEdit.
+  native.emit('input_panel_changed', 1, '你好')
+  assert.equal(field.text, '你好')
+
+  // Pressing Enter submits text to LineEdit, restores glyphs, closes panel without calling end_keyboard_input.
+  native.emit('input_panel_submitted', 1, '你好世界')
+  assert.equal(win.keyboard.active, false)
+  assert.equal(field.text, '你好世界')
+  assert.deepEqual(submitted, ['你好世界'])
+  assert.equal(field.has_theme_color_override('font_color'), false, 'LineEdit glyphs restored after submit')
+  assert.equal(native.called('end_keyboard_input').length, 0, 'no app focus hand-off or Space switch')
+
+  // Escape / resign closes panel cleanly.
+  node.focus(field)
+  assert.equal(win.keyboard.active, true)
+  native.emit('input_panel_ended', 2, 'escape')
+  assert.equal(win.keyboard.active, false)
+  assert.equal(field.has_theme_color_override('font_color'), false)
+
+  // Unmounting the LineEdit closes the active panel.
+  node.focus(field)
+  assert.equal(win.keyboard.active, true)
+  field.tree_exited.emit()
+  assert.equal(win.keyboard.active, false)
+  assert.deepEqual(native.called('end_input_panel').at(-1), ['end_input_panel', 3])
+  assert.deepEqual(changes, [
+    [true, null],
+    [false, null],
+    [true, null],
+    [false, null],
+    [true, null],
+    [false, null],
+  ])
+})

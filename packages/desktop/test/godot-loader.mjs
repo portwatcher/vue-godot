@@ -172,6 +172,9 @@ export class Window extends Viewport {
   hide() { if (this.visible) { this.visible = false; this.visibility_changed.emit() } }
   grab_focus() { this.focusGrabs++ }
 }
+export class Color {
+  constructor(r = 0, g = 0, b = 0, a = 1) { this.r = r; this.g = g; this.b = b; this.a = a }
+}
 export class Control extends Node {
   constructor() {
     super()
@@ -179,14 +182,23 @@ export class Control extends Node {
     this.globalOrigin = new Vector2(0, 0)
     this.visibleInTree = true
     this.focus_exited = new FakeSignal()
+    this.tree_exited = new FakeSignal()
+    this.resized = new FakeSignal()
+    this.themeColors = new Map()
     this.window = null
   }
   get_global_transform() { return new Transform2D(1, this.globalOrigin.x, this.globalOrigin.y) }
+  get_global_rect() { return { position: this.globalOrigin, size: this.size } }
   get_viewport() { return this.window }
   get_window() { return this.window }
   is_visible_in_tree() { return this.visibleInTree }
   has_focus() { return this.window?.focusOwner === this }
   release_focus() { if (this.has_focus()) this.window.gui_release_focus() }
+  has_theme_color_override(name) { return this.themeColors.has(name) }
+  get_theme_color(name) { return this.themeColors.get(name) ?? new Color(0.2, 0.2, 0.2, 1) }
+  add_theme_color_override(name, color) { this.themeColors.set(name, color) }
+  remove_theme_color_override(name) { this.themeColors.delete(name) }
+  get_theme_font_size() { return 14 }
 }
 export class BaseButton extends Control {}
 export class Range extends Control {}
@@ -195,7 +207,15 @@ export class Tree extends Control {}
 export class TabBar extends Control {}
 export class TextEdit extends Control {}
 export class LineEdit extends Control {
-  constructor() { super(); this.text_submitted = new FakeSignal(); this.editing = false; this.editCalls = 0 }
+  constructor() {
+    super()
+    this.text = ''
+    this.placeholder_text = ''
+    this.max_length = 0
+    this.text_submitted = new FakeSignal()
+    this.editing = false
+    this.editCalls = 0
+  }
   is_editing() { return this.editing }
   edit() { this.editing = true; this.editCalls++ }
 }

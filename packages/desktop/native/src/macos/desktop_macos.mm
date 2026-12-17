@@ -30,6 +30,7 @@
 #include "capture_image.h"
 #include "mic_stream.h"
 #include "godot_appkit.h"
+#include "input_panel.h"
 #include "space_placement.h"
 
 using namespace godot;
@@ -84,6 +85,7 @@ bool app_ready() {
 NSRunningApplication *g_launch_previous_app = nil;
 NSRunningApplication *g_last_other_app = nil;
 NSRunningApplication *g_keyboard_return_app = nil;
+bool g_keyboard_was_active = false;
 NSMutableArray *g_observers = nil;
 NSMapTable<NSWindow *, NSNumber *> *g_all_spaces_original = nil;
 NSMutableDictionary<NSNumber *, NSArray *> *g_window_observers = nil;
@@ -688,6 +690,7 @@ void shutdown() {
 	g_wheel_windows = nil;
 	capture_shutdown();
 	microphone_capture_shutdown();
+	vgd_macos::input_panel_shutdown();
 	// Timers still pending on the main queue (the launch's 5 s limit) do
 	// nothing from now on.
 	g_active = false;
@@ -717,6 +720,7 @@ PackedStringArray supported_features() {
 		features.push_back("activate-app");
 		features.push_back("launch-in-background");
 		features.push_back("keyboard-input");
+		features.push_back("nonactivating-input-panel");
 		features.push_back("global-hotkey");
 	}
 	features.push_back("secure-storage");
@@ -1187,8 +1191,9 @@ Dictionary begin_keyboard_input(int64_t handle) {
 	if (window == nil) {
 		return failure("invalid-window");
 	}
+	g_keyboard_was_active = (bool)NSApp.isActive;
 	NSRunningApplication *front = [[NSWorkspace sharedWorkspace] frontmostApplication];
-	g_keyboard_return_app = (front != nil && !is_self(front)) ? front : (NSApp.isActive ? g_keyboard_return_app : g_last_other_app);
+	g_keyboard_return_app = (!g_keyboard_was_active && front != nil && !is_self(front)) ? front : nil;
 	if (NSApp.activationPolicy == NSApplicationActivationPolicyProhibited) {
 		[NSApp setActivationPolicy:configured_policy()];
 	}
@@ -1207,18 +1212,114 @@ Dictionary end_keyboard_input(int64_t handle, bool restore_previous_app) {
 	if (!app_ready()) {
 		return failure("unsupported");
 	}
-	NSRunningApplication *target = g_keyboard_return_app != nil ? g_keyboard_return_app : g_last_other_app;
+	NSRunningApplication *target = g_keyboard_return_app;
+	const bool was_active = g_keyboard_was_active;
 	g_keyboard_return_app = nil;
+	g_keyboard_was_active = false;
 	Dictionary result = success();
 	bool restored = false;
-	// Only hand the focus back while this app still has it: when the user
-	// already clicked into another app, that app keeps the focus.
-	if (restore_previous_app && NSApp.isActive) {
+	// Only hand the focus back when this app was inactive before input started,
+	// still holds activation, and the target app owns a visible window on the
+	// active Space (activating an app on another Space switches Spaces).
+	if (restore_previous_app && NSApp.isActive && target != nil &&
+			vgd_macos::should_restore_app_on_space(
+					(int32_t)target.processIdentifier,
+					was_active,
+					vgd_macos::active_space_window_pids())) {
 		restored = give_activation_to(target);
 	}
 	result["restored"] = restored;
 	result["app"] = app_id(target);
 	return result;
+}
+
+static vgd_macos::InputPanelColor read_panel_color(const Dictionary &options, const char *key, vgd_macos::InputPanelColor fallback) {
+	String name(key);
+	if (!options.has(name)) {
+		return fallback;
+	}
+	Variant value = options[name];
+	if (value.get_type() == Variant::DICTIONARY) {
+		Dictionary map = value;
+		return {
+			map.has("r") ? (double)map["r"] : fallback.r,
+			map.has("g") ? (double)map["g"] : fallback.g,
+			map.has("b") ? (double)map["b"] : fallback.b,
+			map.has("a") ? (double)map["a"] : fallback.a,
+		};
+	}
+	return fallback;
+}
+
+static vgd_macos::InputPanelConfig read_input_panel_config(const Dictionary &options) {
+	vgd_macos::InputPanelConfig cfg;
+	if (options.has("x")) cfg.x = (double)options["x"];
+	if (options.has("y")) cfg.y = (double)options["y"];
+	if (options.has("width")) cfg.width = (double)options["width"];
+	if (options.has("height")) cfg.height = (double)options["height"];
+	if (options.has("padding_left")) cfg.padding_left = (double)options["padding_left"];
+	if (options.has("padding_right")) cfg.padding_right = (double)options["padding_right"];
+	if (options.has("padding_top")) cfg.padding_top = (double)options["padding_top"];
+	if (options.has("padding_bottom")) cfg.padding_bottom = (double)options["padding_bottom"];
+	if (options.has("font_size")) cfg.font_size = (double)options["font_size"];
+	if (options.has("max_length")) cfg.max_length = (int32_t)(int64_t)options["max_length"];
+	if (options.has("text")) {
+		CharString utf8 = String(options["text"]).utf8();
+		cfg.text = utf8.get_data() ? std::string(utf8.get_data()) : std::string();
+	}
+	if (options.has("placeholder")) {
+		CharString utf8 = String(options["placeholder"]).utf8();
+		cfg.placeholder = utf8.get_data() ? std::string(utf8.get_data()) : std::string();
+	}
+	cfg.text_color = read_panel_color(options, "text_color", cfg.text_color);
+	cfg.placeholder_color = read_panel_color(options, "placeholder_color", cfg.placeholder_color);
+	return cfg;
+}
+
+Dictionary begin_input_panel(int64_t handle, const Dictionary &options) {
+	if (!app_ready()) {
+		return failure("unsupported");
+	}
+	NSWindow *window = window_from_handle(handle);
+	if (window == nil) {
+		return failure("invalid-window");
+	}
+	vgd_macos::InputPanelConfig cfg = read_input_panel_config(options);
+	vgd_macos::InputPanelCallbacks cbs;
+	cbs.on_change = [](int64_t session, const std::string &text) {
+		emit_deferred2("input_panel_changed", session, String::utf8(text.c_str()));
+	};
+	cbs.on_submit = [](int64_t session, const std::string &text) {
+		emit_deferred2("input_panel_submitted", session, String::utf8(text.c_str()));
+	};
+	cbs.on_end = [](int64_t session, const std::string &reason) {
+		emit_deferred2("input_panel_ended", session, String::utf8(reason.c_str()));
+	};
+	const int64_t session = vgd_macos::input_panel_begin(window, cfg, std::move(cbs));
+	if (session <= 0) {
+		return failure("panel-failed");
+	}
+	Dictionary result = success();
+	result["session"] = session;
+	return result;
+}
+
+bool update_input_panel(int64_t session, int64_t handle, const Dictionary &options) {
+	if (!app_ready()) {
+		return false;
+	}
+	NSWindow *window = window_from_handle(handle);
+	const bool has_rect = options.has("x") || options.has("y") || options.has("width") || options.has("height");
+	const bool has_text = options.has("text");
+	vgd_macos::InputPanelConfig cfg = read_input_panel_config(options);
+	return vgd_macos::input_panel_update(session, window, cfg, has_rect, has_text);
+}
+
+bool end_input_panel(int64_t session) {
+	if (!app_ready()) {
+		return false;
+	}
+	return vgd_macos::input_panel_end(session);
 }
 
 Dictionary finish_launch() {

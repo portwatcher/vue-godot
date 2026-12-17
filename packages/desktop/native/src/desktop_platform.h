@@ -80,6 +80,14 @@ bool is_app_active();
 bool yield_focus();
 godot::Dictionary begin_keyboard_input(int64_t handle);
 godot::Dictionary end_keyboard_input(int64_t handle, bool restore_previous_app);
+// Non-activating NSPanel single-line text input positioned over a Godot
+// control (macOS, feature "nonactivating-input-panel"): becomes key without
+// activating NSApp so the frontmost app stays active and Spaces never switch.
+// Signals: input_panel_changed(session, text), input_panel_submitted(session, text),
+// input_panel_ended(session, reason).
+godot::Dictionary begin_input_panel(int64_t handle, const godot::Dictionary &options);
+bool update_input_panel(int64_t session, int64_t handle, const godot::Dictionary &options);
+bool end_input_panel(int64_t session);
 godot::Dictionary finish_launch();
 godot::Dictionary get_launch_info();
 

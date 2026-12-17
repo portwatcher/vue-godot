@@ -254,15 +254,18 @@ on the same monitor at another index, or clamped on the primary screen.
 `focus: 'on-demand'` gives the window `WINDOW_FLAG_NO_FOCUS` and makes it
 non-activating (the add-on calls `-[NSWindow _setPreventsActivation:]`, which
 is what `NSPanel`'s non-activating style does). A click on it does not
-activate the app, a drag does not either. When a `LineEdit`, `TextEdit` or a
-Control with the meta `vue_godot_keyboard_input = true` gets the GUI focus
-(the user clicked it), the window becomes key and the app active (input
-methods need an active app); the `LineEdit` enters editing. Return submits
-and releases the field, Escape or a click elsewhere in the window dismisses
-it; then the window gives up the keyboard and the app that was in front gets
-the focus back. If the user clicks into another app meanwhile, that app keeps
-the focus. `win.keyboard.begin()` / `end({ restoreFocus })` do the same by
-hand.
+activate the app, a drag does not either. When a `LineEdit` gets the GUI focus
+on macOS with the add-on (feature `nonactivating-input-panel`), the add-on opens
+a native non-activating `NSPanel` (`NSWindowStyleMaskNonactivatingPanel`, public
+AppKit API) positioned over the `LineEdit`. The panel becomes the key window and
+receives typing, CJK input methods, and clipboard shortcuts (`Cmd+C/V/X/A/Z`)
+without activating `NSApp`: the frontmost app stays active and macOS never
+switches Spaces on open, submit (Return), Escape, or close. For `TextEdit`,
+custom controls with meta `vue_godot_keyboard_input = true`, or platforms
+without `nonactivating-input-panel`, the fallback path activates the window
+while editing and restores focus only when this app was previously inactive and
+the previous app has a visible window on the active Space (avoiding Space
+switches). `win.keyboard.begin()` / `end({ restoreFocus })` do the same by hand.
 
 ### Non-activating windows use a non-public AppKit call
 
