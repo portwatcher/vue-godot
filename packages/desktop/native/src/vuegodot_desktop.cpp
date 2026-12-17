@@ -50,9 +50,9 @@ void VueGodotDesktop::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("hotkey_unregister", "id"), &VueGodotDesktop::hotkey_unregister);
 	ClassDB::bind_method(D_METHOD("hotkey_count"), &VueGodotDesktop::hotkey_count);
 
-	ClassDB::bind_method(D_METHOD("keychain_get_async", "service", "account"), &VueGodotDesktop::keychain_get_async);
-	ClassDB::bind_method(D_METHOD("keychain_set_async", "service", "account", "value"), &VueGodotDesktop::keychain_set_async);
-	ClassDB::bind_method(D_METHOD("keychain_delete_async", "service", "account"), &VueGodotDesktop::keychain_delete_async);
+	ClassDB::bind_method(D_METHOD("keychain_get_async", "service", "account", "allow_interaction"), &VueGodotDesktop::keychain_get_async, DEFVAL(true));
+	ClassDB::bind_method(D_METHOD("keychain_set_async", "service", "account", "value", "allow_interaction"), &VueGodotDesktop::keychain_set_async, DEFVAL(true));
+	ClassDB::bind_method(D_METHOD("keychain_delete_async", "service", "account", "allow_interaction"), &VueGodotDesktop::keychain_delete_async, DEFVAL(true));
 
 	ClassDB::bind_method(D_METHOD("microphone_status"), &VueGodotDesktop::microphone_status);
 	ClassDB::bind_method(D_METHOD("microphone_request"), &VueGodotDesktop::microphone_request);
@@ -61,7 +61,6 @@ void VueGodotDesktop::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("microphone_capture_stop"), &VueGodotDesktop::microphone_capture_stop);
 	ClassDB::bind_method(D_METHOD("microphone_capture_state"), &VueGodotDesktop::microphone_capture_state);
 	ClassDB::bind_method(D_METHOD("get_screen_state"), &VueGodotDesktop::get_screen_state);
-	ClassDB::bind_method(D_METHOD("get_prompt_return_state"), &VueGodotDesktop::get_prompt_return_state);
 	ClassDB::bind_method(D_METHOD("screen_capture_status"), &VueGodotDesktop::screen_capture_status);
 	ClassDB::bind_method(D_METHOD("screen_capture_request"), &VueGodotDesktop::screen_capture_request);
 	ClassDB::bind_method(D_METHOD("screen_capture_async", "options"), &VueGodotDesktop::screen_capture_async);
@@ -124,9 +123,9 @@ Dictionary VueGodotDesktop::hotkey_check(const String &key, int64_t modifiers) c
 bool VueGodotDesktop::hotkey_unregister(int64_t id) { return vgd::hotkey_unregister(id); }
 int64_t VueGodotDesktop::hotkey_count() const { return vgd::hotkey_count(); }
 
-int64_t VueGodotDesktop::keychain_get_async(const String &service, const String &account) { return vgd::keychain_get_async(service, account); }
-int64_t VueGodotDesktop::keychain_set_async(const String &service, const String &account, const String &value) { return vgd::keychain_set_async(service, account, value); }
-int64_t VueGodotDesktop::keychain_delete_async(const String &service, const String &account) { return vgd::keychain_delete_async(service, account); }
+int64_t VueGodotDesktop::keychain_get_async(const String &service, const String &account, bool allow_interaction) { return vgd::keychain_get_async(service, account, allow_interaction); }
+int64_t VueGodotDesktop::keychain_set_async(const String &service, const String &account, const String &value, bool allow_interaction) { return vgd::keychain_set_async(service, account, value, allow_interaction); }
+int64_t VueGodotDesktop::keychain_delete_async(const String &service, const String &account, bool allow_interaction) { return vgd::keychain_delete_async(service, account, allow_interaction); }
 
 String VueGodotDesktop::microphone_status() const { return vgd::microphone_status(); }
 Dictionary VueGodotDesktop::microphone_request() { return vgd::microphone_request(); }
@@ -134,7 +133,6 @@ Dictionary VueGodotDesktop::microphone_capture_start(const Dictionary &options) 
 bool VueGodotDesktop::microphone_capture_stop() { return vgd::microphone_capture_stop(); }
 Dictionary VueGodotDesktop::microphone_capture_state() const { return vgd::microphone_capture_state(); }
 Dictionary VueGodotDesktop::get_screen_state() const { return vgd::get_screen_state(); }
-Dictionary VueGodotDesktop::get_prompt_return_state() const { return vgd::get_prompt_return_state(); }
 Dictionary VueGodotDesktop::screen_capture_status() const { return vgd::screen_capture_status(); }
 Dictionary VueGodotDesktop::screen_capture_request() { return vgd::screen_capture_request(); }
 int64_t VueGodotDesktop::screen_capture_async(const Dictionary &options) { return vgd::screen_capture_async(options); }

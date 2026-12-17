@@ -29,7 +29,7 @@ export const DESKTOP_FEATURES = [
   'secure-storage',
   'microphone-permission',
   'device-name',
-  'prompt-foreground-return',
+  'keychain-interaction-control',
   'wheel-phases',
   'anchored-resize',
   'screen-capture',
@@ -44,6 +44,7 @@ const PASSTHROUGH_SERVERS = new Set(['macOS', 'Windows', 'X11', 'Wayland'])
 /** Features that need no window: they work in a headless run too. */
 const PROCESS_FEATURES = new Set<DesktopFeature>([
   'secure-storage',
+  'keychain-interaction-control',
   'microphone-permission',
   'launch-at-login',
   'device-name',

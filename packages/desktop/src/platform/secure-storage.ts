@@ -6,6 +6,13 @@
 // as long as the user leaves it, holds neither the main thread nor the
 // JavaScript job that asked. The answer arrives as the keychain_result signal
 // on a later main-loop iteration and settles the Promise.
+//
+// A Keychain prompt takes the front from the app, and when it closes macOS
+// gives the front to the most recent regular app, not to an accessory app
+// (see the README). So the app decides when a prompt may show: with
+// `allowPrompt: false` (or readKeychainWithoutPrompt) a request that would
+// need one fails with `interaction-required` instead, and the app asks again
+// after a user action.
 import type { DeviceCapabilityStatus, SecureStorageAdapter } from '@vue-godot/device'
 import { nativeDesktop, readKeychainResult } from '../native/bridge.js'
 import type { NativeKeychainResult } from '../native/bridge.js'
@@ -20,13 +27,22 @@ export type SecureStorageOperation = 'read' | 'write' | 'delete'
  * Why a Keychain request failed:
  * - `denied`: the user chose Deny in the "allow access" prompt (errSecAuthFailed, -25293).
  * - `cancelled`: the user cancelled a Keychain dialog (errSecUserCanceled, -128).
+ * - `interaction-required`: the request ran without a prompt (`allowPrompt: false`)
+ *   and macOS would have had to ask the user (errSecInteractionNotAllowed, -25308);
+ *   nothing was shown. Run it again with the prompt allowed after a user action.
  * - `interaction-not-allowed`: macOS needed to ask but could not show a prompt,
  *   e.g. the screen is locked or there is no GUI session (errSecInteractionNotAllowed, -25308).
  * - `timeout`: no answer within `timeoutMs`; the Keychain call itself cannot be
  *   stopped and may still finish later (a write may still be stored).
  * - `failed`: any other status; `status` and the message say which.
  */
-export type SecureStorageFailureReason = 'denied' | 'cancelled' | 'interaction-not-allowed' | 'timeout' | 'failed'
+export type SecureStorageFailureReason =
+  | 'denied'
+  | 'cancelled'
+  | 'interaction-required'
+  | 'interaction-not-allowed'
+  | 'timeout'
+  | 'failed'
 
 export class SecureStorageError extends Error {
   readonly reason: SecureStorageFailureReason
@@ -71,6 +87,13 @@ export interface KeychainSecureStorageOptions {
    * 0 waits for as long as macOS keeps the prompt open. Default 60 000.
    */
   timeoutMs?: number
+  /**
+   * false: a request that would need the Keychain "allow access" prompt fails
+   * with reason `interaction-required` and shows nothing (add-on 0.0.4+,
+   * feature `keychain-interaction-control`; with an older add-on such an
+   * adapter rejects every request). Default true: the prompt may show.
+   */
+  allowPrompt?: boolean
 }
 
 /**
@@ -80,9 +103,14 @@ export interface KeychainSecureStorageOptions {
  */
 function keychainRequest(
   operation: SecureStorageOperation,
-  start: () => number,
+  start: (allowInteraction: boolean) => number,
   timeoutMs: number,
+  allowPrompt: boolean,
 ): Promise<NativeKeychainResult> {
+  if (!allowPrompt && !nativeDesktop.hasFeature('keychain-interaction-control')) {
+    // An older add-on would show the prompt: refuse instead.
+    return Promise.reject(nativeFeatureError('keychain-interaction-control'))
+  }
   return new Promise((resolve, reject) => {
     let request = 0
     let settled = false
@@ -97,7 +125,7 @@ function keychainRequest(
         resolve(result)
         return
       }
-      const reason = keychainFailureReason(result.code)
+      const reason = result.interactionRequired ? 'interaction-required' : keychainFailureReason(result.code)
       reject(
         new SecureStorageError(
           reason,
@@ -112,7 +140,7 @@ function keychainRequest(
       if (request === 0) early.set(Number(id), value) // answered before start() returned
       else if (Number(id) === request) settle(value)
     })
-    request = start()
+    request = start(allowPrompt)
     if (request <= 0) {
       settled = true
       disconnect()
@@ -146,6 +174,7 @@ export function createKeychainSecureStorageAdapter(
   options: KeychainSecureStorageOptions = {},
 ): SecureStorageAdapter {
   const timeoutMs = Math.max(0, options.timeoutMs ?? DEFAULT_KEYCHAIN_TIMEOUT_MS)
+  const allowPrompt = options.allowPrompt !== false
   return {
     capability: 'secure-storage',
     pluginName: DESKTOP_PLUGIN_NAME,
@@ -157,14 +186,42 @@ export function createKeychainSecureStorageAdapter(
       return { capability: 'secure-storage', state: error.code, message: error.message }
     },
     async getItem(key) {
-      const result = await keychainRequest('read', () => nativeDesktop.keychainGetAsync(service, key), timeoutMs)
+      const result = await keychainRequest('read', (allow) => nativeDesktop.keychainGetAsync(service, key, allow), timeoutMs, allowPrompt)
       return result.found ? result.value : null
     },
     async setItem(key, value) {
-      await keychainRequest('write', () => nativeDesktop.keychainSetAsync(service, key, value), timeoutMs)
+      await keychainRequest('write', (allow) => nativeDesktop.keychainSetAsync(service, key, value, allow), timeoutMs, allowPrompt)
     },
     async removeItem(key) {
-      await keychainRequest('delete', () => nativeDesktop.keychainDeleteAsync(service, key), timeoutMs)
+      await keychainRequest('delete', (allow) => nativeDesktop.keychainDeleteAsync(service, key, allow), timeoutMs, allowPrompt)
     },
+  }
+}
+
+/** What a read without a prompt found. */
+export type KeychainReadWithoutPrompt =
+  | { state: 'found'; value: string }
+  | { state: 'not-found' }
+  /** macOS would have to ask the user (nothing was shown). */
+  | { state: 'interaction-required' }
+
+/**
+ * Read one item without ever showing the Keychain prompt (add-on 0.0.4+,
+ * feature `keychain-interaction-control`). `interaction-required` means a
+ * read with the prompt allowed would show it: do that after a user action.
+ * Other failures reject with SecureStorageError.
+ */
+export async function readKeychainWithoutPrompt(
+  service: string,
+  key: string,
+  options: Pick<KeychainSecureStorageOptions, 'timeoutMs'> = {},
+): Promise<KeychainReadWithoutPrompt> {
+  const timeoutMs = Math.max(0, options.timeoutMs ?? DEFAULT_KEYCHAIN_TIMEOUT_MS)
+  try {
+    const result = await keychainRequest('read', (allow) => nativeDesktop.keychainGetAsync(service, key, allow), timeoutMs, false)
+    return result.found && result.value !== null ? { state: 'found', value: result.value } : { state: 'not-found' }
+  } catch (error) {
+    if (isSecureStorageError(error) && error.reason === 'interaction-required') return { state: 'interaction-required' }
+    throw error
   }
 }

@@ -11,14 +11,18 @@ import { installAddon, packageRoot, requireGodotExecutable } from './lib/godot.m
 import { runGodotAppKitCheck } from './check-godot-appkit.mjs'
 import { runAudioBlocksCheck } from './check-audio-blocks.mjs'
 import { runCaptureImageCheck } from './check-capture-image.mjs'
-import { runPromptReturnCheck } from './check-prompt-return.mjs'
 import { runSpacePlacementCheck } from './check-space-placement.mjs'
 
 // The Keychain round trip runs through the asynchronous API: each call must
 // return its request id at once, and the main loop must keep iterating while
 // the request runs (VUEGODOT_DESKTOP_TEST_KEYCHAIN_DELAY_MS stands in for an
-// open "allow access" prompt).
+// open "allow access" prompt). A request without interaction on the test
+// service of VUEGODOT_DESKTOP_TEST_KEYCHAIN_INTERACTION is answered as one
+// that would need a prompt: it must report interaction_required, and with
+// interaction allowed it must run again.
 const smokeScript = `extends SceneTree
+
+const INTERACTION_SERVICE := "org.vuegodot.desktop.smoke.interaction"
 
 var report := {}
 var d: Object
@@ -90,6 +94,8 @@ func keychain_round_trip() -> void:
 	await request("keychain_get", d.keychain_get_async(service, "smoke"))
 	await request("keychain_delete", d.keychain_delete_async(service, "smoke"))
 	await request("keychain_after", d.keychain_get_async(service, "smoke"))
+	await request("keychain_no_interaction", d.keychain_get_async(INTERACTION_SERVICE, "smoke", false))
+	await request("keychain_interaction_allowed", d.keychain_get_async(INTERACTION_SERVICE, "smoke", true))
 	finish()
 
 func finish() -> void:
@@ -180,6 +186,7 @@ export function runNativeSmoke() {
           ...process.env,
           VUEGODOT_DESKTOP_TEST_KEYCHAIN_DELAY_MS: String(KEYCHAIN_TEST_DELAY_MS),
           VUEGODOT_DESKTOP_TEST_MICROPHONE_STATUS: 'denied',
+          VUEGODOT_DESKTOP_TEST_KEYCHAIN_INTERACTION: 'org.vuegodot.desktop.smoke.interaction',
         },
       },
     )
@@ -209,6 +216,12 @@ export function runNativeSmoke() {
       if (!(report.keychain_request_id > 0)) failures.push(`keychain request id ${report.keychain_request_id}`)
       // The call only queues the request; the test delay alone is 400 ms.
       if (!(report.keychain_call_usec < 50_000)) failures.push(`keychain_set_async took ${report.keychain_call_usec} us`)
+      // Without interaction: no prompt, the result says a prompt is needed.
+      const noInteraction = report.keychain_no_interaction
+      if (noInteraction?.ok !== false || noInteraction?.interaction_required !== true || noInteraction?.code !== -25308) {
+        failures.push(`keychain without interaction: ${JSON.stringify(noInteraction)}`)
+      }
+      if (!report.features?.includes('keychain-interaction-control')) failures.push('feature keychain-interaction-control missing')
     }
     // CI runners may have no unlocked login keychain: VGD_SMOKE_SKIP_KEYCHAIN=1 skips the item checks.
     if (process.platform === 'darwin' && process.env.VGD_SMOKE_SKIP_KEYCHAIN !== '1') {
@@ -216,6 +229,11 @@ export function runNativeSmoke() {
       if (report.keychain_get?.value !== 'value-1 ✓') failures.push(`keychain_get ${JSON.stringify(report.keychain_get)}`)
       if (!report.keychain_delete?.deleted) failures.push('keychain_delete did not delete')
       if (report.keychain_after?.found !== false) failures.push('keychain entry left behind')
+      // Interaction allowed: the request ran again (the item does not exist).
+      const allowed = report.keychain_interaction_allowed
+      if (allowed?.ok !== true || allowed?.found !== false || allowed?.interaction_required !== false) {
+        failures.push(`keychain with interaction allowed: ${JSON.stringify(allowed)}`)
+      }
       for (const label of ['keychain_set', 'keychain_get', 'keychain_delete', 'keychain_after']) {
         // The main loop kept running while the request waited on its queue.
         if (!(report[label]?.frames_while_pending >= 5)) failures.push(`${label}: ${report[label]?.frames_while_pending} frames while pending`)
@@ -247,9 +265,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     // Placement of all-Spaces windows on the active Space (fake windows, virtual clock).
     const spacePlacement = process.platform === 'darwin' ? runSpacePlacementCheck() : { ok: true, skipped: true }
     if (!spacePlacement.ok) failures.push(`space placement: ${spacePlacement.failures.join('; ')}`)
-    // An accessory app gets the front back after a system prompt (fake app and window server).
-    const promptReturn = process.platform === 'darwin' ? runPromptReturnCheck() : { ok: true, skipped: true }
-    if (!promptReturn.ok) failures.push(`prompt return: ${promptReturn.failures.join('; ')}`)
     // Capture image steps on synthetic pictures: size, brightness grid, change, encoding and their cost.
     const captureImage = process.platform === 'darwin' ? runCaptureImageCheck() : { ok: true, skipped: true }
     if (!captureImage.ok) failures.push(`capture image: ${captureImage.failures.join('; ')}`)
@@ -258,7 +273,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     if (!audioBlocks.ok) failures.push(`audio blocks: ${audioBlocks.failures.join('; ')}`)
     console.log(
       JSON.stringify(
-        { godot: version, ...report, packedPackageInsideProject: packed, godotAppKit, spacePlacement, promptReturn, captureImage, audioBlocks },
+        { godot: version, ...report, packedPackageInsideProject: packed, godotAppKit, spacePlacement, captureImage, audioBlocks },
         null,
         2,
       ),

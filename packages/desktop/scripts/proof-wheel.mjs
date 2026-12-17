@@ -99,7 +99,7 @@ func _run() -> void:
 	d.window_wheel.connect(func(h, info): if int(h) == int(handle): _log("pet-native", info))
 	d.set_window_wheel_events(handle, true)
 	await create_timer(1.5).timeout
-	_log("ready", {"pid": OS.get_process_id(), "active": d.is_app_active(), "scale": DisplayServer.screen_get_max_scale(), "policy": d.get_prompt_return_state().get("policy_now", "")})
+	_log("ready", {"pid": OS.get_process_id(), "active": d.is_app_active(), "scale": DisplayServer.screen_get_max_scale(), "policy": d.get_activation_policy()})
 	await create_timer(14.0).timeout
 	var before := {"pos": [pet.position.x, pet.position.y], "size": [pet.size.x, pet.size.y]}
 	var result = d.set_window_size_anchored(handle, 150.0, 225.0, 0.5, 1.0, true)
@@ -134,8 +134,8 @@ async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vgd-wheel-'))
   let pid = 0
   try {
-    const helper = path.join(dir, 'prompt-return')
-    run('swiftc', ['-O', path.join(here, 'proof/prompt-return.swift'), '-o', helper])
+    const helper = path.join(dir, 'screen-helper')
+    run('swiftc', ['-O', path.join(here, 'proof/screen-helper.swift'), '-o', helper])
     const before = lastJson(run(helper, ['fullscreen']))[0]
     if (before.locked) {
       console.log(JSON.stringify({ stopped: 'the screen is locked: nothing launched' }))

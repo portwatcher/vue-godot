@@ -157,3 +157,54 @@ test('installDesktop passes secureStorageTimeoutMs to the adapter', async () => 
     installation.uninstall()
   }
 })
+
+test('without the prompt a request that needs one fails with interaction-required; allowed, it runs', async () => {
+  const { native } = setup()
+  native.keychain.set('App/token', 'abc')
+  native.keychainControl.needsPrompt.add('App/token')
+  const quiet = desktop.createKeychainSecureStorageAdapter('App', { allowPrompt: false })
+  await assert.rejects(quiet.getItem('token'), (error) => {
+    assert.ok(desktop.isSecureStorageError(error))
+    assert.equal(error.reason, 'interaction-required')
+    assert.equal(error.status, -25308)
+    return true
+  })
+  await assert.rejects(quiet.setItem('token', 'new'), (error) => error.reason === 'interaction-required')
+  assert.equal(native.keychain.get('App/token'), 'abc', 'nothing was written')
+  assert.deepEqual(native.called('keychain_get_async').at(-1), ['keychain_get_async', 'App', 'token', false])
+  // The default adapter lets the prompt show (the add-on runs the request again).
+  assert.equal(await desktop.createKeychainSecureStorageAdapter('App').getItem('token'), 'abc')
+  assert.deepEqual(native.called('keychain_get_async').at(-1), ['keychain_get_async', 'App', 'token'])
+})
+
+test('readKeychainWithoutPrompt reports found, not-found or interaction-required', async () => {
+  const { native } = setup()
+  native.keychain.set('App/a', 'value-a')
+  native.keychain.set('App/b', 'value-b')
+  native.keychainControl.needsPrompt.add('App/b')
+  assert.deepEqual(await desktop.readKeychainWithoutPrompt('App', 'a'), { state: 'found', value: 'value-a' })
+  assert.deepEqual(await desktop.readKeychainWithoutPrompt('App', 'missing'), { state: 'not-found' })
+  assert.deepEqual(await desktop.readKeychainWithoutPrompt('App', 'b'), { state: 'interaction-required' })
+  native.keychainControl.respond = () => ({ ok: false, error: 'denied', code: -25293 })
+  await assert.rejects(desktop.readKeychainWithoutPrompt('App', 'a'), (error) => error.reason === 'denied')
+})
+
+test('an add-on without keychain-interaction-control refuses a no-prompt request instead of prompting', async () => {
+  resetAll()
+  installManualScheduler()
+  const native = installNative({}, ['secure-storage'])
+  await assert.rejects(desktop.readKeychainWithoutPrompt('App', 'a'), (error) => device.isDeviceCapabilityError(error))
+  await assert.rejects(desktop.createKeychainSecureStorageAdapter('App', { allowPrompt: false }).getItem('a'), (error) => device.isDeviceCapabilityError(error))
+  assert.equal(native.called('keychain_get_async').length, 0, 'no request was started')
+})
+
+test('installDesktop passes secureStorageAllowPrompt to the adapter', async () => {
+  const { native } = setup()
+  native.keychainControl.needsPrompt.add('App/token')
+  const installation = desktop.installDesktop({ secureStorageService: 'App', secureStorageAllowPrompt: false })
+  try {
+    await assert.rejects(device.getSecureItem('token'), (error) => error.reason === 'interaction-required')
+  } finally {
+    installation.uninstall()
+  }
+})

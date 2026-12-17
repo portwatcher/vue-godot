@@ -24,19 +24,21 @@ function micNative(status, extra = {}) {
   return native
 }
 
-test('the permission is asked only when undecided; a refusal never opens the device', async () => {
+test('the capture never asks for the permission; undecided or refused, the device stays closed', async () => {
   resetAll()
   installManualScheduler()
-  const native = micNative('prompt')
-  const starting = desktop.startMicrophoneCapture({ onBlock: () => undefined })
-  await Promise.resolve()
-  assert.equal(native.called('microphone_request').length, 1, 'asked at start, the moment it is needed')
-  native.emit('microphone_permission_result', 'denied')
-  await assert.rejects(starting, (error) => desktop.isMicrophoneCaptureError(error) && error.reason === 'not-granted' && error.code === 'permission-denied')
-  assert.equal(native.called('microphone_capture_start').length, 0, 'the device was never opened')
+  const undecided = micNative('prompt')
+  await assert.rejects(desktop.startMicrophoneCapture({ onBlock: () => undefined }), (error) => {
+    assert.ok(desktop.isMicrophoneCaptureError(error))
+    assert.equal(error.reason, 'not-determined')
+    assert.equal(error.code, 'permission-denied')
+    return true
+  })
+  assert.equal(undecided.called('microphone_request').length, 0, 'no prompt from the capture: the app asks after a user action')
+  assert.equal(undecided.called('microphone_capture_start').length, 0, 'the device was never opened')
   const denied = micNative('denied')
   await assert.rejects(desktop.startMicrophoneCapture({ onBlock: () => undefined }), (error) => error.reason === 'not-granted')
-  assert.equal(denied.called('microphone_request').length, 0, 'no prompt when already decided')
+  assert.equal(denied.called('microphone_request').length, 0)
   assert.equal(denied.called('microphone_capture_start').length, 0)
   installNative({}, ALL_NATIVE_FEATURES)
   await assert.rejects(desktop.startMicrophoneCapture({ onBlock: () => undefined }), (error) => error.reason === 'unsupported')

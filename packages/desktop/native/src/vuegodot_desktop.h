@@ -55,9 +55,9 @@ public:
 	bool hotkey_unregister(int64_t id);
 	int64_t hotkey_count() const;
 
-	int64_t keychain_get_async(const String &service, const String &account);
-	int64_t keychain_set_async(const String &service, const String &account, const String &value);
-	int64_t keychain_delete_async(const String &service, const String &account);
+	int64_t keychain_get_async(const String &service, const String &account, bool allow_interaction = true);
+	int64_t keychain_set_async(const String &service, const String &account, const String &value, bool allow_interaction = true);
+	int64_t keychain_delete_async(const String &service, const String &account, bool allow_interaction = true);
 
 	String microphone_status() const;
 	Dictionary microphone_request();
@@ -66,7 +66,6 @@ public:
 	bool microphone_capture_stop();
 	Dictionary microphone_capture_state() const;
 	Dictionary get_screen_state() const;
-	Dictionary get_prompt_return_state() const;
 	Dictionary screen_capture_status() const;
 	Dictionary screen_capture_request();
 	int64_t screen_capture_async(const Dictionary &options);

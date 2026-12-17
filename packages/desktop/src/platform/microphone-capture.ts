@@ -1,8 +1,9 @@
 // Microphone capture between an explicit start and stop (macOS, add-on 0.0.4+,
 // feature `microphone-capture`). An app that keeps Godot's
-// `audio/driver/enable_input` off gets no microphone prompt at engine start;
-// this asks at `startMicrophoneCapture()` (the moment the feature needs it)
-// and opens the device only with the permission.
+// `audio/driver/enable_input` off gets no microphone prompt at engine start.
+// The capture never asks for the permission itself: the app calls
+// `requestMicrophonePermission()` after a user action, and the capture opens
+// the device only with the permission.
 //
 // The add-on captures with AVAudioEngine off the main thread, mixes to mono,
 // cuts blocks of `blockMs` and measures their level; each block arrives as a
@@ -14,7 +15,7 @@ import { nativeDesktop } from '../native/bridge.js'
 import { flatComponents } from '../utils/packed.js'
 import { readBoolean, readField, readNumber, readString } from '../utils/variant.js'
 import { holdAwake } from '../utils/wake.js'
-import { getMicrophonePermission, requestMicrophonePermission } from './permissions.js'
+import { getMicrophonePermission } from './permissions.js'
 
 export interface MicrophoneLevel {
   /** Root mean square of the block, 0..1. */
@@ -42,20 +43,30 @@ export interface MicrophoneDevice {
 }
 
 /**
- * - `not-granted`: no microphone permission (the device was not opened).
+ * - `not-determined`: the permission was never asked; nothing was shown and the
+ *   device was not opened. Call `requestMicrophonePermission()` after a user action.
+ * - `not-granted`: the microphone permission was refused (the device was not opened).
  * - `no-device`: no input device.
  * - `device-lost`: the device went away and no default input is left (the capture stopped).
  * - `start-failed`: AVAudioEngine did not start (`status` has its error code).
  * - `unsupported`: not macOS with add-on 0.0.4+.
  */
-export type MicrophoneCaptureFailureReason = 'not-granted' | 'no-device' | 'device-lost' | 'start-failed' | 'unsupported'
+export type MicrophoneCaptureFailureReason =
+  | 'not-determined'
+  | 'not-granted'
+  | 'no-device'
+  | 'device-lost'
+  | 'start-failed'
+  | 'unsupported'
 
 export class MicrophoneCaptureError extends DeviceCapabilityError {
   readonly reason: MicrophoneCaptureFailureReason
   readonly status: number
 
   constructor(reason: MicrophoneCaptureFailureReason, status: number, message: string) {
-    super(reason === 'not-granted' ? 'permission-denied' : 'unsupported-platform', 'microphone-capture', { message })
+    super(reason === 'not-granted' || reason === 'not-determined' ? 'permission-denied' : 'unsupported-platform', 'microphone-capture', {
+      message,
+    })
     this.name = 'MicrophoneCaptureError'
     this.reason = reason
     this.status = status
@@ -91,6 +102,8 @@ export interface MicrophoneCapture {
 
 function failureMessage(reason: MicrophoneCaptureFailureReason, status: number): string {
   switch (reason) {
+    case 'not-determined':
+      return 'The microphone permission was never asked: call requestMicrophonePermission() after a user action. Nothing was shown and the device was not opened.'
     case 'not-granted':
       return 'Microphone capture needs the microphone permission; the device was not opened.'
     case 'no-device':
@@ -146,10 +159,10 @@ export function readMicrophoneBlock(value: unknown): MicrophoneBlock {
 let current: { stop: () => void } | null = null
 
 /**
- * Start capturing. Asks for the microphone permission first when it is
- * undecided (the system prompt comes now; an accessory app takes the regular
- * policy for it); rejects with `not-granted` without opening the device when
- * it is refused. One capture at a time: a new start stops the running one.
+ * Start capturing. Shows no prompt: rejects with `not-determined` when the
+ * permission was never asked and with `not-granted` when it was refused,
+ * without opening the device. One capture at a time: a new start stops the
+ * running one.
  * While the capture runs the app is held awake (blocks arrive at their pace
  * also when the power policy would idle).
  */
@@ -157,9 +170,11 @@ export async function startMicrophoneCapture(options: MicrophoneCaptureOptions):
   if (!nativeDesktop.hasFeature('microphone-capture')) {
     throw new MicrophoneCaptureError('unsupported', 0, failureMessage('unsupported', 0))
   }
-  let permission = getMicrophonePermission()
-  if (permission === 'prompt') permission = await requestMicrophonePermission()
-  if (permission !== 'granted') throw new MicrophoneCaptureError('not-granted', 0, failureMessage('not-granted', 0))
+  const permission = getMicrophonePermission()
+  if (permission !== 'granted') {
+    const reason = permission === 'prompt' ? 'not-determined' : 'not-granted'
+    throw new MicrophoneCaptureError(reason, 0, failureMessage(reason, 0))
+  }
   current?.stop()
   const started = nativeDesktop.microphoneCaptureStart({
     block_ms: Math.min(200, Math.max(5, options.blockMs ?? 20)),

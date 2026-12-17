@@ -177,8 +177,10 @@ export {
   createKeychainSecureStorageAdapter,
   isSecureStorageError,
   keychainFailureReason,
+  readKeychainWithoutPrompt,
 } from './platform/secure-storage.js'
 export type {
+  KeychainReadWithoutPrompt,
   KeychainSecureStorageOptions,
   SecureStorageFailureReason,
   SecureStorageOperation,

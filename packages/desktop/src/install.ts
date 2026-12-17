@@ -18,6 +18,11 @@ export interface InstallDesktopOptions {
   secureStorage?: boolean
   /** Fail a Keychain request with reason `timeout` after this many ms (0: no limit). Default 60 000. */
   secureStorageTimeoutMs?: number
+  /**
+   * false: a Keychain request that would need the "allow access" prompt fails
+   * with reason `interaction-required` and shows nothing. Default true.
+   */
+  secureStorageAllowPrompt?: boolean
   /** Register the microphone permission adapter. Default true where supported. */
   microphonePermission?: boolean
 }
@@ -59,6 +64,7 @@ export function installDesktop(options: InstallDesktopOptions = {}): DesktopInst
   if (options.secureStorage !== false && nativeDesktop.hasFeature('secure-storage')) {
     const adapter = createKeychainSecureStorageAdapter(options.secureStorageService ?? defaultService(), {
       timeoutMs: options.secureStorageTimeoutMs,
+      allowPrompt: options.secureStorageAllowPrompt,
     })
     cleanups.push(registerDeviceCapability(adapter))
   }

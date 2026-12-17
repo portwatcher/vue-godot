@@ -1,15 +1,13 @@
-// Two roles for scripts/proof-prompt-return.mjs (no input is sent in either):
+// Screen helper for scripts/proof-wheel.mjs (macOS; each mode prints JSON):
 //
-//   prompt-return observe        prints the front app and every app activation
-//                                and active-Space change as JSON lines; reads
-//                                commands on stdin: "watch <pid>" (also print
-//                                that app's activation policy changes),
-//                                "activate <pid>" (put the user's front app
-//                                back), "quit".
-//   prompt-return stand-in <s>   inside an LSUIElement bundle: a small window
-//                                that takes the front like a system prompt
-//                                (SecurityAgent is an LSUIElement app too) and
-//                                quits after <s> seconds.
+//   screen-helper fullscreen      the lock flag, the front app and whether
+//                                 another app's full-screen Space is visible
+//                                 (reads only)
+//   screen-helper windows <pid>   that app's on-screen windows (reads only)
+//   screen-helper wheel <pid> <x> <y> <ox> <oy>
+//                                 wheel and trackpad scrolls inside and
+//                                 outside a window, each group after the input
+//                                 guards (only in a slot)
 import AppKit
 import Foundation
 
@@ -31,79 +29,6 @@ func describe(_ app: NSRunningApplication?) -> [String: Any] {
     default: policy = "prohibited"
     }
     return ["pid": Int(app.processIdentifier), "bundle": app.bundleIdentifier ?? "", "policy": policy]
-}
-
-var policyWatches: [NSKeyValueObservation] = []
-var watchedApps: [NSRunningApplication] = []
-
-func observe() {
-    let center = NSWorkspace.shared.notificationCenter
-    emit(["event": "start", "front": describe(NSWorkspace.shared.frontmostApplication)])
-    center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { note in
-        let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-        emit(["event": "activate", "app": describe(app)])
-    }
-    center.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { _ in
-        emit(["event": "space", "front": describe(NSWorkspace.shared.frontmostApplication), "fullscreen": fullScreenState()])
-    }
-    FileHandle.standardInput.readabilityHandler = { handle in
-        let text = String(data: handle.availableData, encoding: .utf8) ?? ""
-        if text.isEmpty {
-            exit(0)
-        }
-        for line in text.split(separator: "\n") {
-            let parts = line.split(separator: " ")
-            if parts.first == "watch", parts.count == 2, let pid = Int32(parts[1]) {
-                // The app's activation policy as the system sees it (regular:
-                // a Dock icon), now and at each change.
-                DispatchQueue.main.async {
-                    guard let app = NSRunningApplication(processIdentifier: pid) else { return }
-                    emit(["event": "policy", "app": describe(app)])
-                    watchedApps.append(app) // the observation does not keep it
-                    policyWatches.append(app.observe(\.activationPolicy, options: [.new]) { app, _ in
-                        emit(["event": "policy", "app": describe(app)])
-                    })
-                }
-            } else if parts.first == "activate", parts.count == 2, let pid = Int32(parts[1]) {
-                DispatchQueue.main.async {
-                    let app = NSRunningApplication(processIdentifier: pid)
-                    let ok = app?.activate(options: []) ?? false
-                    emit(["event": "restored", "pid": Int(pid), "ok": ok])
-                }
-            } else if parts.first == "quit" {
-                exit(0)
-            }
-        }
-    }
-    RunLoop.main.run()
-}
-
-final class StandIn: NSObject, NSApplicationDelegate {
-    let seconds: Double
-    var window: NSWindow?
-
-    init(seconds: Double) {
-        self.seconds = seconds
-    }
-
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 320, height: 120),
-            styleMask: [.titled],
-            backing: .buffered,
-            defer: false
-        )
-        window.title = "Prompt stand-in (vue-godot proof)"
-        window.center()
-        window.level = .modalPanel
-        window.makeKeyAndOrderFront(nil)
-        self.window = window
-        NSApp.activate(ignoringOtherApps: true)
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
-            window.orderOut(nil)
-            NSApp.terminate(nil)
-        }
-    }
 }
 
 // The visible Space is another app's full screen: that app's layer-0 windows
@@ -233,16 +158,7 @@ if arguments.count >= 2 && arguments[1] == "wheel" {
     let locked = (session["CGSSessionScreenIsLocked"] as? Bool) ?? false
     emit(["event": "fullscreen", "state": fullScreenState(), "front": describe(NSWorkspace.shared.frontmostApplication), "locked": locked])
     exit(0)
-} else if arguments.count >= 2 && arguments[1] == "observe" {
-    observe()
-} else if arguments.count >= 2 && arguments[1] == "stand-in" {
-    let seconds = arguments.count >= 3 ? Double(arguments[2]) ?? 1.5 : 1.5
-    let app = NSApplication.shared
-    let delegate = StandIn(seconds: seconds)
-    app.delegate = delegate
-    app.setActivationPolicy(.accessory)
-    app.run()
 } else {
-    FileHandle.standardError.write("usage: prompt-return observe | stand-in <seconds>\n".data(using: .utf8)!)
+    FileHandle.standardError.write("usage: screen-helper fullscreen | windows <pid> | wheel <pid> <x> <y> <ox> <oy>\n".data(using: .utf8)!)
     exit(2)
 }

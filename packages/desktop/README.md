@@ -31,10 +31,10 @@ everything else works.
 | 0.0.1, 0.0.2 | `desktop-native-v0.0.1` |
 | 0.0.3 | `desktop-native-v0.0.2` (built from `@vue-godot/desktop` 0.0.3: `get_version()` and the framework's `Info.plist` say 0.0.3) |
 
-With an older add-on `@vue-godot/desktop` 0.0.3 reports the new features
-(`prompt-foreground-return`, `wheel-phases`, `anchored-resize`,
-`screen-capture`, `screen-state`, the hotkey check) as not available and keeps
-working without them.
+With an older add-on `@vue-godot/desktop` reports the features that add-on
+lacks (for example `keychain-interaction-control`, `microphone-capture`,
+`wheel-phases`, `anchored-resize`, `screen-capture`, `screen-state`, the
+hotkey check) as not available and keeps working without them.
 
 The npm package carries **no** `.gdextension` file: in a stand-alone app
 `node_modules/` sits inside the Godot project, and a second descriptor there
@@ -54,7 +54,6 @@ Project settings (`integrate --desktop` writes the first two):
 | `vue_godot_desktop/macos/activation_policy` | `"regular"` | `"accessory"`: no Dock icon from the start |
 | `vue_godot_desktop/macos/nonactivating_windows` | `true` | `false`: no non-public AppKit call; required for Mac App Store builds (see below) |
 | `vue_godot_desktop/macos/full_screen_accessory_switch` | `true` | `false`: a regular app does not switch to the accessory policy for a moment to place an all-Spaces window on another app's full-screen Space (see below) |
-| `vue_godot_desktop/macos/prompt_foreground_return` | `true` | `false`: an accessory app does not take the regular policy while a system prompt of the add-on is open (see "System prompts and accessory apps") |
 
 `vue-godot doctor` checks these, the Vite tags, the add-on, the Windows
 renderer for transparency and the macOS export keys.
@@ -109,7 +108,7 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 
 | API | Kind | Notes |
 | --- | --- | --- |
-| `installDesktop(options?)` | function | Registers every desktop feature with `@vue-godot/device` (`isSupported('tray')`…), the Keychain as the `secure-storage` adapter (`secureStorageService`, `secureStorageTimeoutMs`) and the microphone permission adapter; ends a background launch. Idempotent. |
+| `installDesktop(options?)` | function | Registers every desktop feature with `@vue-godot/device` (`isSupported('tray')`…), the Keychain as the `secure-storage` adapter (`secureStorageService`, `secureStorageTimeoutMs`, `secureStorageAllowPrompt`) and the microphone permission adapter; ends a background launch. Idempotent. |
 | `getDesktopFeatureStatus(feature)` / `getDesktopFeatureStatuses()` | function | `DeviceCapabilityStatus` per feature: `supported`, `unsupported-platform`, `missing-plugin`, `export-misconfiguration`. |
 | `openDesktopWindow(options)` / `getMainDesktopWindow(options)` / `attachDesktopWindow(node, options)` | function | `DesktopWindow` controller: `show({ activate })`, `hide()`, `getFrame()`/`setFrame()` in points, `resize(size, { anchor, keepOnScreen })` (see "Wheel and resize around an anchor"), `setFlags()`, `startDrag()`, `keyboard`, `onVisibilityChange()`, `onNativeWindow()` (each new OS window, with its handle), `handle`, `dispose()`. |
 | `<DesktopWindow>` | component | Props: `main`, `v-model:visible`, `title`, `size`, `position`, `margin`, `transparent`, `borderless`, `always-on-top`, `resizable`, `focus`, `all-spaces`, `content-scale`, `remember`, `pause-when-hidden`, `drag`, `drag-threshold`, `hit-shapes`, `hit-region-hz`, `when-empty`. Events: `close-request`, `click`, `wheel` (`DesktopWheelEvent`, inside the hit region), `keyboard-change`, `ready`. |
@@ -127,7 +126,7 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | `getLaunchAtLoginStatus()`, `setLaunchAtLogin()`, `onLaunchAtLoginStatusChange()` | function | macOS `SMAppService` (exported, signed app; the status is cached, see below); Linux XDG autostart; Windows unsupported. |
 | `registerGlobalHotkey(accelerator, { onPress, onRelease })` / `useGlobalHotkey(accelerator, handlers, enabled?, { onError })` | function, composable | System-wide hotkey with press and release (push-to-talk), no extra macOS permission; needs Cmd or Ctrl. A combination macOS would not deliver throws `GlobalHotkeyError` with a `reason` (see "Global hotkeys"). |
 | `isDesktopInputReady()` / `whenDesktopInputReady()` | function | Mouse and wheel input reaches the app's windows (no background launch, or it has ended); wait for it before showing a window that takes input (see "Launch without taking the focus"). |
-| `startMicrophoneCapture(options)` | function | Microphone capture between start and `stop()`, in blocks of `blockMs` (20) as a PackedVector2Array with the sample rate and level; asks for the permission only when undecided and never opens the device without it (see "Microphone capture"). macOS with add-on 0.0.4+ (feature `microphone-capture`). |
+| `startMicrophoneCapture(options)` | function | Microphone capture between start and `stop()`, in blocks of `blockMs` (20) as a PackedVector2Array with the sample rate and level; never shows a prompt and never opens the device without the permission (`not-determined`, `not-granted`; see "Microphone capture"). macOS with add-on 0.0.4+ (feature `microphone-capture`). |
 | `MicrophoneCaptureError` / `isMicrophoneCaptureError()` / `readMicrophoneBlock()` | class, guard, function | `reason`: `not-granted`, `no-device`, `device-lost`, `start-failed`, `unsupported`. |
 | `getScreenCapturePermission()` / `requestScreenCapturePermission()` | function | Screen Recording permission: read without a prompt; the system prompt only on request (see "Screen capture"). |
 | `captureScreen(options)` / `watchScreen(options)` / `releaseScreenCapture()` | function | A small picture (default JPEG in 640 x 360) of the display a window is on, without the app's own windows, with a brightness grid to skip unchanged screens; `watchScreen` takes one every `periodMs` until `stop()`. macOS 14+ with the add-on (feature `screen-capture`). |
@@ -136,7 +135,8 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | `checkGlobalHotkey(accelerator)` | function | `{ available: true }` or `{ available: false, reason, message }` without registering: the Cmd-or-Ctrl rule and the enabled macOS keyboard shortcuts. |
 | `GlobalHotkeyError` / `isGlobalHotkeyError()` | class, guard | A refused hotkey: a `DeviceCapabilityError` (`unsupported-platform`, `global-hotkey`) with `reason` (`needs-cmd-or-ctrl`, `unknown-key`, `system-shortcut`, `in-use`, `failed`), `accelerator` and `status` (OSStatus). |
 | `getMicrophonePermission()`, `requestMicrophonePermission()` | function | `AVCaptureDevice` status and request; also through `navigator.permissions` / `queryPermission({ name: 'microphone' })`. |
-| `createKeychainSecureStorageAdapter(service, { timeoutMs })` | function | The asynchronous `SecureStorageAdapter` that `installDesktop()` registers: the Keychain call runs off the main thread, so a Keychain prompt never blocks the app (see [Secure storage](#secure-storage-keychain)). |
+| `createKeychainSecureStorageAdapter(service, { timeoutMs, allowPrompt })` | function | The asynchronous `SecureStorageAdapter` that `installDesktop()` registers: the Keychain call runs off the main thread, so a Keychain prompt never blocks the app; `allowPrompt: false` fails a request that would prompt with `interaction-required` (see [Secure storage](#secure-storage-keychain)). |
+| `readKeychainWithoutPrompt(service, key)` | function | One read that never shows the Keychain prompt: `found` (with the value), `not-found` or `interaction-required`. macOS with add-on 0.0.4+ (feature `keychain-interaction-control`). |
 | `SecureStorageError`, `isSecureStorageError()`, `keychainFailureReason(status)`, `DEFAULT_KEYCHAIN_TIMEOUT_MS` | class, function, constant | A failed Keychain request: `reason` (`denied`, `cancelled`, `interaction-not-allowed`, `timeout`, `failed`), `operation` (`read`, `write`, `delete`) and the macOS `status`. |
 | `getDeviceName()` / `getDeviceNameInfo()` | function | Human-readable name of this computer (for example to label a sign-in session): macOS computer name (add-on), Windows `COMPUTERNAME`, Linux `/etc/hostname` or `HOSTNAME`; otherwise `DeviceCapabilityError` (`missing-plugin` / `unsupported-platform`). `getDesktopFeatureStatus('device-name')` reports it. |
 | `nativeDesktop` | object | Typed access to the add-on (used by everything above). It calls the direct members of the `VueGodotDesktop` singleton that godot-js-runtime 0.1.0+ exports from `godot`; with GodotJS 0.0.1 (the runtime's earlier name) the add-on counts as missing and one warning names the required version. |
@@ -487,11 +487,38 @@ try {
 }
 ```
 
+**When the prompt may show is the app's choice** (add-on 0.0.4+, feature
+`keychain-interaction-control`). Every request runs first without
+interaction. When macOS answers that it would have to ask the user
+(`errSecInteractionNotAllowed`), the add-on runs the request again with the
+prompt allowed, or, without a prompt, answers `interaction-required` and shows
+nothing. Read without a prompt at start, and ask again after a user action:
+
+```ts
+import { readKeychainWithoutPrompt, createKeychainSecureStorageAdapter } from '@vue-godot/desktop'
+
+const quiet = await readKeychainWithoutPrompt('com.example.app', 'session')
+if (quiet.state === 'found') useSession(quiet.value)
+else if (quiet.state === 'interaction-required') {
+  // show "Unlock saved sign-in"; on the user's click:
+  const value = await createKeychainSecureStorageAdapter('com.example.app').getItem('session')
+}
+```
+
+`createKeychainSecureStorageAdapter(service, { allowPrompt: false })` (or
+`installDesktop({ secureStorageAllowPrompt: false })` for the device API)
+rejects such a request with reason `interaction-required` instead; the
+default (`allowPrompt: true`) lets the prompt show. With an add-on that lacks
+`keychain-interaction-control` a no-prompt request is refused (a
+`DeviceCapabilityError`) and never prompts. An accessory app does not get the
+front back after the prompt (see "System prompts and accessory apps").
+
 A failed request rejects with `SecureStorageError`:
 
 | `reason` | When |
 |---|---|
 | `denied` | The user chose Deny in the prompt (`errSecAuthFailed`, -25293). |
+| `interaction-required` | The request ran without a prompt (`allowPrompt: false`) and macOS would have had to ask the user (`errSecInteractionNotAllowed`, -25308). Nothing was shown, read or written. |
 | `cancelled` | The user cancelled a Keychain dialog, for example the unlock dialog (`errSecUserCanceled`, -128). |
 | `interaction-not-allowed` | macOS had to ask but could not show a prompt, for example while the screen is locked (`errSecInteractionNotAllowed`, -25308). |
 | `timeout` | No answer within `timeoutMs` (`installDesktop({ secureStorageTimeoutMs })`, default 60 000; 0 waits without limit). The Keychain call itself cannot be stopped: it still finishes, and a write may still be stored. |
@@ -576,8 +603,9 @@ How it works (add-on, feature `screen-capture`):
   system prompt itself). Only `requestScreenCapturePermission()` shows the
   prompt (`CGRequestScreenCaptureAccess()`; macOS shows it once per app, after
   that the user turns it on in System Settings › Privacy & Security ›
-  Screen & System Audio Recording). An accessory app gets the front back after
-  that prompt (see "System prompts and accessory apps").
+  Screen & System Audio Recording). Call it after a user action: an
+  accessory app does not get the front back after the prompt (see "System
+  prompts and accessory apps").
   `restartMayBeNeeded` is true when this run asked and the permission is
   still not seen: macOS may apply a newly granted permission to a running app
   only after a restart.
@@ -673,12 +701,13 @@ const capture = await startMicrophoneCapture({
 capture.stop() // the device is released and the microphone indicator goes off
 ```
 
-- **Permission:** the start reads the state without a prompt; when it is
-  undecided it calls `requestMicrophonePermission()` (the prompt comes now,
-  and an active accessory app takes the regular policy for it, see "System
-  prompts and accessory apps"); when it is refused it rejects with
-  `not-granted` and the add-on never opens the device (it checks again
-  itself).
+- **Permission:** the start never shows a prompt. It reads the state
+  (`getMicrophonePermission()`) and rejects with `not-determined` when the
+  permission was never asked and with `not-granted` when it was refused; the
+  add-on never opens the device then (it checks again itself). Call
+  `requestMicrophonePermission()` after a user action (an accessory app does
+  not get the front back after the prompt, see "System prompts and accessory
+  apps"), then start.
 - **Blocks:** AVAudioEngine's input tap runs off the main thread; the add-on
   mixes the channels to mono, cuts blocks of `blockMs` and measures RMS and
   peak (on a fake source: 1.7 ms of CPU per second of audio). `block.frames`
@@ -829,71 +858,46 @@ What stays with the app (the add-on cannot set it):
 
 ### System prompts and accessory apps (macOS)
 
-When a system prompt closes (the Keychain "allow access" prompt, the
-microphone or Screen Recording permission prompt), macOS makes the most recent
-**regular** app the front app. An accessory app (no Dock icon) is skipped, even
-when it was the front app before the prompt. If that regular app is in full
-screen on its own Space, macOS switches to that Space: the user who added a pet
-from the app's window lands in the browser's full-screen Space.
+**An accessory app (no Dock icon) does not get the front back after a system
+prompt.** When a prompt closes (the Keychain "allow access" prompt, the
+microphone or Screen Recording permission prompt), macOS makes the most
+recent app that became front **as a regular app** the front app. If that app
+is in full screen on its own Space, macOS switches to that Space: the user who
+added a pet from the app's window lands in the browser's full-screen Space.
 
-The unified log of such a run (macOS 26) showed it in launchservicesd's
-`SETFRONT` lines: the accessory app is `foreground=0`, SecurityAgent took the
-front, and when it closed WindowServer's `BringNextToFront` chose the browser
-(`foreground=1`). Every agent window in that log (SecurityAgent,
-UserNotificationCenter, a menu bar app) handed the front to the most recent
-regular app.
+The unified log (macOS 26) shows it in launchservicesd's `SETFRONT` lines. An
+app that becomes front as an accessory app is recorded `foreground=0`;
+SecurityAgent took the front; when it closed, WindowServer made the most
+recent `foreground=1` app (the browser) the front app. A screen proof
+(2026-12-17, no input, an LSUIElement window standing in for SecurityAgent)
+found no way around it from inside the app:
 
-A screen proof (macOS 26, no input; an LSUIElement window stood in for
-SecurityAgent) showed the rule more exactly: macOS hands the front back to the
-most recent app that was front **as a regular app**. An accessory app that
-takes the regular policy only after the prompt appeared is still skipped (the
-browser got the front; add-on 0.0.3 did that and it did not work); an app that
-had the regular policy while it was front got the front back.
+- Taking the regular policy after the prompt appeared (add-on 0.0.3), or
+  before the prompt while the app was already front (4 runs), did not help:
+  macOS writes no new front record for a policy change.
+- Neither `activateIgnoringOtherApps`, `SetFrontProcess` nor a deactivate
+  followed by an activate writes one for an app that is already front.
+- An app that became front while it had the regular policy got the front back.
 
-So the add-on (0.0.4+, feature `prompt-foreground-return`) makes an active
-accessory app regular **before** an operation of its own that can show a
-system prompt, and only then:
+The add-on therefore does not switch the policy around prompts. The method
+is to **show a prompt only after a user action**, when the user expects it
+and looks at the app, never at start or from a background task:
 
-- a Keychain request runs first with securityd's prompts disallowed; only when
-  macOS answers "interaction not allowed" (a prompt would show) does the app
-  take the regular policy and the request run again with the prompt allowed.
-  A request that needs no prompt never shows a Dock icon;
-- `requestMicrophonePermission()` while the permission is undecided;
-- `requestScreenCapturePermission()` while it is not granted (until the app is
-  front again after the prompt, at most 60 s).
-
-The accessory policy comes back 0.5 s after the last such operation ended,
-when macOS has handed the front back; all-Spaces windows are placed again after
-each change. An app that is **not active** at that moment (a tray action while
-the user is in another app) is left as it is: the prompt opens over the other
-app and macOS hands the front back to that app, where the user was.
-`isAccessoryMode()` keeps reporting the accessory policy meanwhile;
-`setAccessoryMode(false)` meanwhile keeps the regular policy for good. Off with
-`vue_godot_desktop/macos/prompt_foreground_return=false`.
-`proof-prompt-return.mjs` checks it on a screen (see Tests).
-
-**Screen proof of this switch (2026-12-17, macOS 26, no input): it does not
-bring the front back yet.** macOS keeps the front record it wrote when the app
-became the front app (`SETFRONT … foreground=0` for an accessory app) and
-writes none for a later policy change. Neither `activateIgnoringOtherApps` nor
-`SetFrontProcess` writes one for an app that is already front, and neither
-does a deactivate followed by an activate. In 4 runs the app was regular when
-the stand-in prompt closed (4.5 s with the Dock icon, of which about 1.5 s came
-after the prompt closed). The browser got the front every time, on the same
-Space; the window stayed on the active Space. A run where the app became
-front while regular (`--regular`) got the front back. The
-not-active case passed: no switch, no Dock icon, no activation, and the front
-went back to the browser. So for an app that is already front, only becoming
-front again while regular would help, and that is a visible front change.
-Until a design passes on a screen, the switch only shows a Dock icon while the
-prompt is open.
+- Keychain: read without a prompt (`readKeychainWithoutPrompt()`, or
+  `allowPrompt: false`) and run the request with the prompt allowed after a
+  click (see "Secure storage").
+- Microphone: `getMicrophonePermission()` reads the state without a prompt;
+  only `requestMicrophonePermission()` shows one. `startMicrophoneCapture()`
+  never asks.
+- Screen Recording: `getScreenCapturePermission()` reads without a prompt;
+  only `requestScreenCapturePermission()` shows one. `captureScreen()` and
+  `watchScreen()` never ask.
 
 What stays with the app:
 
 - A prompt the app causes outside the add-on (Godot opening the microphone
   when `audio/driver/enable_input` is on, another library's Keychain call) is
-  not covered. Request the microphone with `requestMicrophonePermission()` at
-  the moment it is needed, before audio input starts.
+  not covered. Keep `enable_input` off and use `startMicrophoneCapture()`.
 - An app whose ordinary window is open should use the regular policy
   (`setAccessoryMode(false)`): macOS then hands it the front after any prompt,
   and the window is in the Dock and in Command-Tab like any app's.
@@ -921,36 +925,7 @@ npm run proof:macos --workspace=desktop-companion-demo -- --fullscreen-space   #
 npm run proof:macos --workspace=desktop-companion-demo -- --fullscreen-space --app <Exported.app> --launch-services
 npm run export:macos --workspace=desktop-companion-demo  # exported, thinned, signed app
 VGD_CAPTURE_MEASURE=1 node packages/desktop/scripts/measure-screen-capture.mjs  # reads the real screen: time, CPU, memory per picture
-node packages/desktop/scripts/proof-prompt-return.mjs --slot [--control | --regular | --inactive]  # windows, no input: front after a prompt
 ```
-
-`proof-prompt-return.mjs` launches a Godot app with the add-on as an
-accessory app through Launch Services. Its window joins all Spaces. The app
-starts one Keychain read that the add-on treats as one that needs a prompt
-(`VUEGODOT_DESKTOP_TEST_KEYCHAIN_PROMPT=1`). The add-on holds the read for 4 s
-before each attempt (test delay; the item does not exist, so no real prompt).
-When the read asks for the prompt, an LSUIElement stand-in for SecurityAgent
-opens. It takes the front and quits after 2 s, before the add-on's hold ends,
-as a real prompt closes before the read returns.
-
-An observer records app activations, Space changes and the app's activation
-policy as the system sees it (each regular span is a Dock icon). The script
-records whether the window is on the active Space and each window placement.
-It passes when the Godot app is the front app again, the Space did not change
-and the app is back to accessory with its window on the active Space.
-
-- `--control` (`prompt_foreground_return=false`): macOS should give the front
-  to the most recent regular app instead.
-- `--regular`: the app is regular from the launch on.
-- `--inactive`: launches in the background (`launch_in_background`,
-  `open -g`). It passes when the app neither switches nor activates and the
-  front goes back to the app that had it. It also records the
-  `launch_finished` signal on a real window.
-
-No input is sent. The script reads the lock flag before each window, puts the
-front app back at the end and quits all it started.
-`get_prompt_return_state()` reports the switch state and the activation
-policy macOS has.
 
 `measure-screen-capture.mjs` takes pictures of the real screen through the
 add-on (5 s and 15 s periods, then the unchanged path with format `none`) in
@@ -985,13 +960,7 @@ app setting its own policy or activating meanwhile (also an activation that
 macOS refuses: no second switch), the main window (no switch, failed at once,
 the 10 s limit left for the others), the status of a window hidden during a
 placement or placed after a "recreate", and a timer from before an uninstall.
-It also compiles `native/src/macos/prompt_return.mm` with a check program
-(`scripts/check-prompt-return.mjs`) on a fake app and a fake window server
-that hands the front to the most recent app that was front as a regular app
-when a prompt closes: the switch before the prompt brings the front back, the
-setting off reproduces the defect, no Dock icon for an operation that cannot
-prompt, an inactive app left alone, overlapping operations, no flicker
-between two prompts, the app's own policy kept, and an uninstall. It compiles
+It also compiles
 `native/src/macos/audio_blocks.mm` (`scripts/check-audio-blocks.mjs`) with a
 fake microphone: stereo buffers of uneven lengths become continuous mono
 blocks of 20 ms with their RMS and peak. The smoke checks that the capture
@@ -1028,7 +997,12 @@ with `VUEGODOT_DESKTOP_TEST_KEYCHAIN_DELAY_MS=400`: the add-on holds each
 request that long on its queue (standing in for an open prompt), and the
 smoke checks that the call returned at once and that the main loop kept
 running meanwhile. The variable is for tests only; it delays every Keychain
-request of the process that has it set.
+request of the process that has it set. With
+`VUEGODOT_DESKTOP_TEST_KEYCHAIN_INTERACTION=<service>` the add-on answers each
+request on that service without interaction as macOS does for an item whose
+access list does not name the app (`errSecInteractionNotAllowed`), without
+running it: the smoke checks that a request without a prompt reports
+`interaction_required` and that one with the prompt allowed runs again.
 
 ## License
 

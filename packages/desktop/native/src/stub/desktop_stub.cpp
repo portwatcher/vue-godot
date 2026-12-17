@@ -66,9 +66,9 @@ Dictionary hotkey_check(const String &, int64_t) { return unsupported(); }
 bool hotkey_unregister(int64_t) { return false; }
 int64_t hotkey_count() { return 0; }
 
-int64_t keychain_get_async(const String &, const String &) { return 0; }
-int64_t keychain_set_async(const String &, const String &, const String &) { return 0; }
-int64_t keychain_delete_async(const String &, const String &) { return 0; }
+int64_t keychain_get_async(const String &, const String &, bool) { return 0; }
+int64_t keychain_set_async(const String &, const String &, const String &, bool) { return 0; }
+int64_t keychain_delete_async(const String &, const String &, bool) { return 0; }
 
 String microphone_status() { return "unknown"; }
 Dictionary microphone_request() { return unsupported(); }
@@ -88,7 +88,6 @@ Dictionary get_screen_state() {
 	result["system_sleeping"] = false;
 	return result;
 }
-Dictionary get_prompt_return_state() { return unsupported(); }
 Dictionary screen_capture_status() {
 	Dictionary result = unsupported();
 	result["supported"] = false;
