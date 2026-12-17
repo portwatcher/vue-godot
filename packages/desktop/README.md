@@ -270,8 +270,13 @@ panel, and normal (`focus: 'normal'`) windows keep the standard Godot path. For
 platforms without `nonactivating-input-panel`, the fallback path activates the
 window while editing and restores focus only when this app was previously
 inactive and the previous app has a visible window on the active Space (avoiding
-Space switches). `win.keyboard.begin()` / `end({ restoreFocus })` do the same by
-hand.
+Space switches). Each active keyboard session has one kind (`panel` or `fallback`):
+moving between fields of the same kind keeps the session open, while moving between
+different kinds ends the old session completely (a `fallback -> panel` move calls
+`endKeyboardInput(handle, true)` before opening the non-activating panel, and a
+`panel -> fallback` move closes the panel before calling `beginKeyboardInput(handle)`).
+Hidden or minimized `on-demand` windows refuse both panel and fallback keyboard input.
+`win.keyboard.begin()` / `end({ restoreFocus })` do the same by hand.
 
 ### Non-activating windows use a non-public AppKit call
 

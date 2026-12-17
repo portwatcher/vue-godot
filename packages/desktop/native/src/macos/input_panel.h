@@ -95,6 +95,9 @@ bool should_restore_app_on_space(int32_t target_pid, bool app_was_already_active
 // PIDs of processes with a visible layer-0 window on the active Space.
 std::vector<int32_t> active_space_window_pids();
 
+// True when window is nil, hidden, miniaturized, or NSApp is hidden.
+bool is_window_hidden_or_minimized(NSWindow *window);
+
 // Open (or replace) the non-activating input panel over parent_window.
 // Returns a positive session id on success, or 0 on failure.
 int64_t input_panel_begin(NSWindow *parent_window, const InputPanelConfig &config, InputPanelCallbacks callbacks);
@@ -104,6 +107,9 @@ bool input_panel_update(int64_t session, NSWindow *parent_window, const InputPan
 
 // Close the active input panel session (0 closes any active session).
 bool input_panel_end(int64_t session);
+
+// Close the active input panel if it is attached to parent_window, emitting on_end(reason).
+bool input_panel_end_for_parent(NSWindow *parent_window, const char *reason);
 
 // Release the shared panel on extension shutdown.
 void input_panel_shutdown();

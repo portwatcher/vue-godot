@@ -58,6 +58,7 @@ interface KeyboardHost {
   readonly node: Window
   readonly id: number
   readonly handle: number
+  readonly visible?: boolean
   onNativeWindow?: (handler: (handle: number) => void) => () => void
 }
 
@@ -281,15 +282,16 @@ export function isTextInputControl(control: unknown): control is Control {
   }
 }
 
+type KeyboardSessionKind = 'none' | 'panel' | 'fallback'
+
 export function createKeyboardFocusController(
   host: KeyboardHost,
 ): KeyboardFocusController {
   let mode: KeyboardFocusMode = 'normal'
-  let active = false
+  let sessionKind: KeyboardSessionKind = 'none'
   let field: Control | null = null
   let panelSession = 0
   let panelField: LineEdit | null = null
-  let fallbackHeld = false
   let restorePanelGlyphs: (() => void) | null = null
   const listeners = new Set<
     (active: boolean, detail: { restoredApp?: string }) => void
@@ -304,6 +306,26 @@ export function createKeyboardFocusController(
     }
   }
 
+  const isHostVisible = (): boolean => {
+    if (host.visible === false || host.node.visible === false) {
+      return false
+    }
+    try {
+      const winId = host.id
+      if (
+        winId >= 0 &&
+        DisplayServer.WindowMode &&
+        DisplayServer.window_get_mode(winId) ===
+          DisplayServer.WindowMode.WINDOW_MODE_MINIMIZED
+      ) {
+        return false
+      }
+    } catch {
+      // Ignore missing DisplayServer mode in headless/mock environments.
+    }
+    return true
+  }
+
   const canUsePanel = (control: Control | null): control is LineEdit =>
     Boolean(
       host.handle &&
@@ -313,25 +335,26 @@ export function createKeyboardFocusController(
       nativeDesktop.hasFeature('nonactivating-input-panel'),
     )
 
-  const beginFallback = () => {
-    host.node.unfocusable = false
-    if (fallbackHeld) {
-      return
+  const startFallback = (): boolean => {
+    if (!isHostVisible()) {
+      return false
     }
     const handle = host.handle
     if (handle && nativeDesktop.hasFeature('keyboard-input')) {
-      nativeDesktop.beginKeyboardInput(handle)
-      fallbackHeld = true
+      const started = nativeDesktop.beginKeyboardInput(handle)
+      if (!started.ok) {
+        return false
+      }
     } else {
       DisplayServer.window_move_to_foreground(Math.max(0, host.id))
     }
+    host.node.unfocusable = false
+    sessionKind = 'fallback'
+    return true
   }
 
-  const endFallbackIfHeld = (restoreFocus: boolean): string | undefined => {
-    if (!fallbackHeld) {
-      return undefined
-    }
-    fallbackHeld = false
+  const endFallback = (restoreFocus: boolean): string | undefined => {
+    host.node.unfocusable = mode !== 'normal'
     const handle = host.handle
     if (handle && nativeDesktop.hasFeature('keyboard-input')) {
       const result = nativeDesktop.endKeyboardInput(handle, restoreFocus)
@@ -364,7 +387,7 @@ export function createKeyboardFocusController(
   }
 
   const endIfFocusLeftTextInput = () => {
-    if (!active) {
+    if (sessionKind === 'none') {
       return
     }
     const owner = host.node.gui_get_focus_owner()
@@ -384,7 +407,7 @@ export function createKeyboardFocusController(
     if (control.tree_exited) {
       fieldCleanups.push(
         connectSignal(control.tree_exited, () => {
-          if (active && field === control) {
+          if (sessionKind !== 'none' && field === control) {
             controller.end({ restoreFocus: false })
           }
         }),
@@ -396,7 +419,7 @@ export function createKeyboardFocusController(
         connectSignal(control.text_submitted, () =>
           scheduler().nextFrame(() => {
             if (
-              panelSession === 0 &&
+              sessionKind === 'fallback' &&
               field === control &&
               is_instance_valid(control) &&
               control.has_focus()
@@ -409,14 +432,22 @@ export function createKeyboardFocusController(
     }
   }
 
-  const beginPanel = (handle: number, target: LineEdit): boolean => {
+  const startPanel = (target: LineEdit): 'ok' | 'hidden' | 'failed' => {
+    if (!isHostVisible()) {
+      return 'hidden'
+    }
+    const handle = host.handle
+    if (!handle) {
+      return 'failed'
+    }
     const started = nativeDesktop.beginInputPanel(
       handle,
       readPanelOptions(host, target),
     )
     if (!started.ok || started.session <= 0) {
-      return false
+      return started.error === 'parent-hidden' ? 'hidden' : 'failed'
     }
+    sessionKind = 'panel'
     panelSession = started.session
     panelField = target
     const glyphs = hideLineEditGlyphs(target)
@@ -463,15 +494,14 @@ export function createKeyboardFocusController(
         }
         const submittedTarget = panelField
         const value = String(text ?? '')
-        active = false
+        sessionKind = 'none'
         cleanupPanelState(false)
         releaseField()
         host.node.unfocusable = mode !== 'normal'
-        const restoredApp = endFallbackIfHeld(true)
         if (submittedTarget && is_instance_valid(submittedTarget)) {
           syncLineEditText(submittedTarget, value)
         }
-        notify(false, restoredApp ? { restoredApp } : {})
+        notify(false, {})
         if (submittedTarget && is_instance_valid(submittedTarget)) {
           submittedTarget.text_submitted.emit(value)
           if (is_instance_valid(submittedTarget) && submittedTarget.has_focus()) {
@@ -486,15 +516,14 @@ export function createKeyboardFocusController(
           return
         }
         const endedTarget = panelField
-        active = false
+        sessionKind = 'none'
         cleanupPanelState(false)
         releaseField()
         host.node.unfocusable = mode !== 'normal'
-        const restoredApp = endFallbackIfHeld(true)
         if (endedTarget && is_instance_valid(endedTarget) && endedTarget.has_focus()) {
           endedTarget.release_focus()
         }
-        notify(false, restoredApp ? { restoredApp } : {})
+        notify(false, {})
       }),
     )
     const updateGeometry = () => {
@@ -526,48 +555,69 @@ export function createKeyboardFocusController(
         }),
       )
     }
-    return true
+    return 'ok'
   }
 
   const installOnDemand = () => {
     modeCleanups.push(
       connectSignal(host.node.gui_focus_changed, (control: Control) => {
-        if (!isTextInputControl(control)) {
+        if (!isTextInputControl(control) || !isHostVisible()) {
           return
         }
-        if (active && field !== control) {
-          // Transition in place without dropping `active`, emitting spurious
-          // onChange(false)/onChange(true), activating the app, or wiping
-          // fallback return-app state.
-          const wasPanel = panelSession > 0
-          const nextPanel = canUsePanel(control)
-          watchField(control)
-          if (wasPanel && nextPanel) {
+        if (sessionKind !== 'none' && field !== control) {
+          // One session has one kind (`panel` or `fallback`). Moving between
+          // different kinds ends the old session completely before starting the
+          // new one; moving within the same kind keeps `active` without flashes.
+          const wantPanel = canUsePanel(control)
+          if (sessionKind === 'panel' && wantPanel) {
+            watchField(control)
             cleanupPanelState(true)
-            if (!beginPanel(host.handle, control)) {
-              beginFallback()
+            const started = startPanel(control)
+            if (started === 'hidden' && host.id === -999) {
+              sessionKind = 'none'
+              releaseField()
+              notify(false, {})
+            } else if (started === 'failed' && !startFallback()) {
+              sessionKind = 'none'
+              releaseField()
+              notify(false, {})
             }
-          } else if (wasPanel && !nextPanel) {
+          } else if (sessionKind === 'panel' && !wantPanel) {
             cleanupPanelState(true)
-            beginFallback()
-          } else if (!wasPanel && nextPanel) {
-            if (beginPanel(host.handle, control)) {
-              host.node.unfocusable = mode !== 'normal'
+            sessionKind = 'none'
+            watchField(control)
+            if (!startFallback()) {
+              releaseField()
+              notify(false, {})
             }
+          } else if (sessionKind === 'fallback' && wantPanel) {
+            endFallback(true)
+            sessionKind = 'none'
+            watchField(control)
+            const started = startPanel(control)
+            if (started === 'hidden') {
+              releaseField()
+              notify(false, {})
+            } else if (started === 'failed' && !startFallback()) {
+              releaseField()
+              notify(false, {})
+            }
+          } else {
+            // Fallback -> Fallback: keep the active fallback session and return app.
+            watchField(control)
           }
-          // Fallback -> Fallback: watchField(control) above is sufficient.
         } else {
           watchField(control)
-          if (!active) {
+          if (sessionKind === 'none') {
             controller.begin()
           }
         }
         // Godot 4.3+ LineEdit: focused is not editing; Return would only start editing.
         // Skip when the native non-activating NSPanel handles text entry.
-        if (LineEdit.is_instance(control) && panelSession === 0) {
+        if (LineEdit.is_instance(control) && sessionKind === 'fallback') {
           scheduler().nextFrame(() => {
             if (
-              panelSession === 0 &&
+              sessionKind === 'fallback' &&
               field === control &&
               is_instance_valid(control) &&
               control.has_focus() &&
@@ -581,7 +631,7 @@ export function createKeyboardFocusController(
     )
     modeCleanups.push(
       connectSignal(host.node.window_input, (event: unknown) => {
-        if (!active) {
+        if (sessionKind === 'none') {
           return
         }
         if (
@@ -614,7 +664,7 @@ export function createKeyboardFocusController(
     modeCleanups.push(
       nativeDesktop.connect('app_activation_changed', (isActive) => {
         // The user clicked into another app (fallback activation path): that app keeps focus.
-        if (isActive !== true && active && panelSession === 0) {
+        if (isActive !== true && sessionKind === 'fallback') {
           controller.end({ restoreFocus: false })
           host.node.gui_release_focus()
         }
@@ -627,16 +677,16 @@ export function createKeyboardFocusController(
       return mode
     },
     get active() {
-      return active
+      return sessionKind !== 'none'
     },
     get holdsWindowFocus() {
-      return active && panelSession === 0
+      return sessionKind === 'fallback'
     },
     setMode(next) {
       if (next === mode) {
         return
       }
-      if (active) {
+      if (sessionKind !== 'none') {
         controller.end({ restoreFocus: false })
       }
       for (const cleanup of modeCleanups.splice(0)) {
@@ -649,27 +699,44 @@ export function createKeyboardFocusController(
       }
     },
     begin() {
-      if (mode !== 'on-demand' || active) {
-        return active
+      if (mode !== 'on-demand' || sessionKind !== 'none') {
+        return sessionKind !== 'none'
       }
-      active = true
-      if (canUsePanel(field) && beginPanel(host.handle, field)) {
+      if (!isHostVisible()) {
+        releaseField()
+        return false
+      }
+      if (canUsePanel(field)) {
+        const started = startPanel(field)
+        if (started === 'ok') {
+          notify(true)
+          return true
+        }
+        if (started === 'hidden') {
+          releaseField()
+          return false
+        }
+      }
+      if (startFallback()) {
         notify(true)
         return true
       }
-      beginFallback()
-      notify(true)
-      return true
+      releaseField()
+      return false
     },
     end(options = {}) {
-      if (!active) {
+      if (sessionKind === 'none') {
         return
       }
-      active = false
+      const prevKind = sessionKind
+      sessionKind = 'none'
       cleanupPanelState(true)
       releaseField()
       host.node.unfocusable = mode !== 'normal'
-      const restoredApp = endFallbackIfHeld(options.restoreFocus !== false)
+      const restoredApp =
+        prevKind === 'fallback'
+          ? endFallback(options.restoreFocus !== false)
+          : undefined
       notify(false, restoredApp ? { restoredApp } : {})
     },
     onChange(handler) {
@@ -677,7 +744,7 @@ export function createKeyboardFocusController(
       return () => listeners.delete(handler)
     },
     dispose() {
-      if (active) {
+      if (sessionKind !== 'none') {
         controller.end({ restoreFocus: false })
       }
       for (const cleanup of modeCleanups.splice(0)) {

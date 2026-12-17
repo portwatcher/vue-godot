@@ -803,6 +803,8 @@ bool order_out_window(int64_t handle) {
 	if (window == nil) {
 		return false;
 	}
+	// Close any active input panel attached to this parent before hiding it.
+	vgd_macos::input_panel_end_for_parent(window, "parent-hidden");
 	[window orderOut:nil];
 	return true;
 }
@@ -1195,6 +1197,9 @@ Dictionary begin_keyboard_input(int64_t handle) {
 	if (window == nil) {
 		return failure("invalid-window");
 	}
+	if (vgd_macos::is_window_hidden_or_minimized(window)) {
+		return failure("window-hidden");
+	}
 	// Capture return app only on the initial transition so a re-entrant call
 	// does not overwrite the original frontmost app with self.
 	NSRunningApplication *front = [[NSWorkspace sharedWorkspace] frontmostApplication];
@@ -1309,6 +1314,9 @@ Dictionary begin_input_panel(int64_t handle, const Dictionary &options) {
 		return failure("invalid-window");
 	}
 	vgd_macos::InputPanelConfig cfg = read_input_panel_config(options);
+	if (!cfg.no_order && vgd_macos::is_window_hidden_or_minimized(window)) {
+		return failure("parent-hidden");
+	}
 	vgd_macos::InputPanelCallbacks cbs;
 	cbs.on_change = [](int64_t session, const std::string &text) {
 		emit_deferred2("input_panel_changed", session, String::utf8(text.c_str()));

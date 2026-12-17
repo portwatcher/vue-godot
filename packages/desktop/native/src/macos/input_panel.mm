@@ -94,6 +94,7 @@
 	int32_t _maxLength;
 	BOOL _secret;
 	BOOL _suppressingDidChange;
+	std::string _lastCommittedText;
 	vgd_macos::InputPanelCallbacks _callbacks;
 }
 - (void)ensurePanel;
@@ -343,6 +344,7 @@ static void configure_text_field(NSTextField *field, id<NSTextFieldDelegate> del
 	const int64_t session = _activeSession;
 	vgd_macos::InputPanelCallbacks callbacks = _callbacks;
 	_activeSession = 0;
+	_lastCommittedText.clear();
 	_callbacks = {};
 	[self removeParentObservers];
 	[self endFieldEditing];
@@ -363,6 +365,7 @@ static void configure_text_field(NSTextField *field, id<NSTextFieldDelegate> del
 	const std::string text = vgd_macos::nsstring_to_utf8([self currentText:nil]);
 	vgd_macos::InputPanelCallbacks callbacks = _callbacks;
 	_activeSession = 0;
+	_lastCommittedText.clear();
 	_callbacks = {};
 	[self removeParentObservers];
 	[self endFieldEditing];
@@ -386,7 +389,11 @@ static void configure_text_field(NSTextField *field, id<NSTextFieldDelegate> del
 	}
 	[self enforceMaxLength:nil];
 	if (_callbacks.on_change) {
-		_callbacks.on_change(_activeSession, vgd_macos::nsstring_to_utf8([self currentText:nil]));
+		const std::string committed = vgd_macos::nsstring_to_utf8([self currentText:nil]);
+		_lastCommittedText = committed;
+		_callbacks.on_change(_activeSession, committed);
+	} else {
+		_lastCommittedText = vgd_macos::nsstring_to_utf8([self currentText:nil]);
 	}
 }
 
@@ -400,21 +407,40 @@ static void configure_text_field(NSTextField *field, id<NSTextFieldDelegate> del
 			const NSRange marked = textView.markedRange;
 			_suppressingDidChange = YES;
 			[textView unmarkText];
+			// Keep macOS TSM / NSTextInputContext in step with the committed text
+			// so the next IME composition starts cleanly without stale preedit.
+			NSTextInputContext *ctx = [textView inputContext];
+			[ctx discardMarkedText];
+			[ctx invalidateCharacterCoordinates];
 			const NSUInteger endLoc = marked.location != NSNotFound
 					? MIN(marked.location + marked.length, textView.string.length)
 					: textView.string.length;
 			textView.selectedRange = NSMakeRange(endLoc, 0);
 			[self enforceMaxLength:textView];
 			_suppressingDidChange = NO;
-			if (_activeSession > 0 && _callbacks.on_change) {
-				_callbacks.on_change(_activeSession, vgd_macos::nsstring_to_utf8([self currentText:textView]));
+			if (_activeSession > 0) {
+				const std::string committed = vgd_macos::nsstring_to_utf8([self currentText:textView]);
+				_lastCommittedText = committed;
+				if (_callbacks.on_change) {
+					_callbacks.on_change(_activeSession, committed);
+				}
 			}
 			return YES;
 		}
 		if (isEscape) {
 			_suppressingDidChange = YES;
 			[self discardMarkedTextInEditor:textView];
+			[self enforceMaxLength:textView];
 			_suppressingDidChange = NO;
+			if (_activeSession > 0) {
+				const std::string afterEscape = vgd_macos::nsstring_to_utf8([self currentText:textView]);
+				if (afterEscape != _lastCommittedText) {
+					_lastCommittedText = afterEscape;
+					if (_callbacks.on_change) {
+						_callbacks.on_change(_activeSession, afterEscape);
+					}
+				}
+			}
 			return YES;
 		}
 		return NO;
@@ -576,11 +602,15 @@ void mirror_parent_collection_behavior(NSPanel *panel, NSWindow *parent) {
 			NSWindowCollectionBehaviorIgnoresCycle;
 }
 
+bool is_window_hidden_or_minimized(NSWindow *window) {
+	return window == nil || !window.isVisible || window.isMiniaturized || NSApp.isHidden;
+}
+
 int64_t input_panel_begin(NSWindow *parent_window, const InputPanelConfig &config, InputPanelCallbacks callbacks) {
 	if (parent_window == nil) {
 		return 0;
 	}
-	if (!config.no_order && !parent_window.isVisible) {
+	if (!config.no_order && is_window_hidden_or_minimized(parent_window)) {
 		return 0;
 	}
 	VgdInputPanelController *ctrl = controller();
@@ -605,6 +635,7 @@ int64_t input_panel_begin(NSWindow *parent_window, const InputPanelConfig &confi
 	NSString *initial = [NSString stringWithUTF8String:config.text.c_str()] ?: @"";
 	ctrl->_field.stringValue = initial;
 	[ctrl enforceMaxLength:nil];
+	ctrl->_lastCommittedText = nsstring_to_utf8([ctrl currentText:nil]);
 
 	if (!config.no_order) {
 		[ctrl->_panel orderWindow:NSWindowAbove relativeTo:parent_window.windowNumber];
@@ -672,6 +703,7 @@ bool input_panel_update(int64_t session, NSWindow *parent_window, const InputPan
 			ctrl->_field.stringValue = value;
 		}
 		[ctrl enforceMaxLength:nil];
+		ctrl->_lastCommittedText = nsstring_to_utf8([ctrl currentText:nil]);
 	}
 	return true;
 }
@@ -685,6 +717,15 @@ bool input_panel_end(int64_t session) {
 		return false;
 	}
 	[ctrl closeActiveWithReason:"ended" notify:NO];
+	return true;
+}
+
+bool input_panel_end_for_parent(NSWindow *parent_window, const char *reason) {
+	VgdInputPanelController *ctrl = g_controller;
+	if (ctrl == nil || ctrl->_activeSession <= 0 || parent_window == nil || ctrl->_parentWindow != parent_window) {
+		return false;
+	}
+	[ctrl closeActiveWithReason:(reason != nullptr ? reason : "parent-hidden") notify:YES];
 	return true;
 }
 

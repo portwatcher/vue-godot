@@ -7,6 +7,40 @@
 
 #include "../src/macos/input_panel.h"
 
+// Spy NSTextInputContext & NSTextView subclass verifying TSM sync on Return commit (Round 3 #4).
+@interface ImeContextSpy : NSTextInputContext
+@property (nonatomic) int discardCalls;
+@property (nonatomic) int invalidateCoordsCalls;
+@end
+
+@implementation ImeContextSpy
+- (void)discardMarkedText {
+	self.discardCalls += 1;
+	[super discardMarkedText];
+}
+- (void)invalidateCharacterCoordinates {
+	self.invalidateCoordsCalls += 1;
+	[super invalidateCharacterCoordinates];
+}
+@end
+
+@interface ImeContextSpyTextView : NSTextView
+@property (nonatomic, strong) ImeContextSpy *spyContext;
+@end
+
+@implementation ImeContextSpyTextView
+- (instancetype)initWithFrame:(NSRect)frame {
+	self = [super initWithFrame:frame];
+	if (self) {
+		_spyContext = [[ImeContextSpy alloc] initWithClient:self];
+	}
+	return self;
+}
+- (NSTextInputContext *)inputContext {
+	return self.spyContext;
+}
+@end
+
 // Minimal responder spy for shortcut dispatch tests.
 @interface ShortcutSpyResponder : NSTextView
 @property (nonatomic, strong) NSMutableArray<NSString *> *performedActions;
@@ -93,7 +127,8 @@ int main() {
 		cbs.on_submit = [&](int64_t, const std::string &t) { submits.push_back(t); };
 		cbs.on_end = [&](int64_t, const std::string &r) { ends.push_back(r); };
 
-		// Hidden parent must be rejected when no_order is false (Round 2 #5).
+		// Hidden parent must be rejected when no_order is false (Round 2 #5, Round 3 #2).
+		check(vgd_macos::is_window_hidden_or_minimized(parentAllSpaces), @"hidden parent detected by is_window_hidden_or_minimized");
 		vgd_macos::InputPanelConfig visibleRequiredCfg;
 		visibleRequiredCfg.no_order = false;
 		check(vgd_macos::input_panel_begin(parentAllSpaces, visibleRequiredCfg, cbs) == 0, @"hidden parent rejected when no_order=false");
@@ -313,6 +348,69 @@ int main() {
 		check(vgd_macos::input_panel_end(sEnd), @"explicit end returns true");
 		check(!vgd_macos::input_panel_end(sEnd), @"second end returns false");
 		check(ends.size() == 6, @"explicit end emits no extra on_end");
+
+		// 9. order_out_window parent helper closes active panel for matching parent only (Round 3 #2).
+		const int64_t sOrderOut = vgd_macos::input_panel_begin(parentAllSpaces, cfg, cbs);
+		check(sOrderOut > sEnd, @"order-out session started");
+		check(!vgd_macos::input_panel_end_for_parent(parentSpaceBound, "parent-hidden"), @"unrelated parent does not close active panel");
+		check(vgd_macos::input_panel_active_session_for_test() == sOrderOut, @"active panel stays open for unrelated parent");
+		check(vgd_macos::input_panel_end_for_parent(parentAllSpaces, "parent-hidden"), @"matching parent closes active panel");
+		check(ends.size() == 7 && ends[6] == "parent-hidden", @"parent order-out emits end(parent-hidden)");
+		check(vgd_macos::input_panel_parent_observer_count_for_test() == 0, @"observers removed on parent order-out");
+
+		// 10. IME Return commit syncs NSTextInputContext (max_length=0) and starts next composition cleanly (Round 3 #4).
+		vgd_macos::InputPanelConfig unlimitedCfg = cfg;
+		unlimitedCfg.max_length = 0;
+		unlimitedCfg.text = "";
+		const size_t changesBeforeR3Ime = changes.size();
+		const int64_t sR3Ime = vgd_macos::input_panel_begin(parentAllSpaces, unlimitedCfg, cbs);
+		check(sR3Ime > sOrderOut && vgd_macos::input_panel_activate_editor_for_test(), @"Round 3 IME session editor activated");
+		NSTextView *r3Editor = (NSTextView *)[vgd_macos::input_panel_field_for_test() currentEditor];
+
+		// Verify with ImeContextSpyTextView that Return commit calls discardMarkedText & invalidateCharacterCoordinates.
+		ImeContextSpyTextView *ctxSpyView = [[ImeContextSpyTextView alloc] initWithFrame:NSMakeRect(0, 0, 200, 30)];
+		[ctxSpyView setMarkedText:@"にほんご" selectedRange:NSMakeRange(4, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+		check([ctxSpyView hasMarkedText], @"spy view has marked text");
+		ctxSpyView.spyContext.discardCalls = 0;
+		ctxSpyView.spyContext.invalidateCoordsCalls = 0;
+		check(vgd_macos::input_panel_simulate_command_for_test(@selector(insertNewline:), ctxSpyView), @"Return commit on spy view handled");
+		check(![ctxSpyView hasMarkedText] && [ctxSpyView.string isEqualToString:@"にほんご"], @"Return commit preserves committed text on spy view");
+		check(ctxSpyView.spyContext.discardCalls == 1, @"Return commit calls inputContext discardMarkedText");
+		check(ctxSpyView.spyContext.invalidateCoordsCalls >= 1, @"Return commit calls inputContext invalidateCharacterCoordinates");
+
+		// Verify on the real NSTextView field editor (max_length=0): Return commits, then a NEXT composition commits cleanly.
+		changes.resize(changesBeforeR3Ime);
+		r3Editor.string = @"";
+		r3Editor.selectedRange = NSMakeRange(0, 0);
+		[r3Editor setMarkedText:@"にほんご" selectedRange:NSMakeRange(4, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+		check(vgd_macos::input_panel_simulate_command_for_test(@selector(insertNewline:), r3Editor), @"Return commit on real editor (max_length=0)");
+		check(![r3Editor hasMarkedText] && [r3Editor.string isEqualToString:@"にほんご"], @"real editor keeps committed text after Return+discardMarkedText");
+		check(r3Editor.selectedRange.location == 4 && r3Editor.selectedRange.length == 0, @"real editor caret at end after Return commit");
+		check(changes.size() == changesBeforeR3Ime + 1 && changes.back() == "にほんご", @"Return commit emits on_change");
+
+		// Next composition on the same real field editor starts clean and appends cleanly.
+		[r3Editor setMarkedText:@"せかい" selectedRange:NSMakeRange(3, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+		check([r3Editor hasMarkedText] && changes.size() == changesBeforeR3Ime + 1, @"next composition suppresses on_change while marked");
+		[r3Editor insertText:@"世界" replacementRange:NSMakeRange(NSNotFound, 0)];
+		check(![r3Editor hasMarkedText] && [r3Editor.string isEqualToString:@"にほんご世界"], @"next composition commits cleanly after Return commit");
+		check(changes.size() == changesBeforeR3Ime + 2 && changes.back() == "にほんご世界", @"next composition emits combined text");
+
+		// 11. Escape during marked text replacing selected committed text syncs Godot field via on_change (Round 3 #5).
+		vgd_macos::InputPanelConfig escCfg = unlimitedCfg;
+		escCfg.text = "hello";
+		const int64_t sEscSync = vgd_macos::input_panel_begin(parentAllSpaces, escCfg, cbs);
+		check(sEscSync > sR3Ime && vgd_macos::input_panel_activate_editor_for_test(), @"Escape-sync session started");
+		NSTextView *escEditor = (NSTextView *)[vgd_macos::input_panel_field_for_test() currentEditor];
+		const size_t changesBeforeSelEsc = changes.size();
+		// Select all ("hello"), start composition replacing selection, then press Escape.
+		escEditor.selectedRange = NSMakeRange(0, escEditor.string.length);
+		[escEditor setMarkedText:@"nihao" selectedRange:NSMakeRange(5, 0) replacementRange:NSMakeRange(0, escEditor.string.length)];
+		check([escEditor hasMarkedText] && [escEditor.string isEqualToString:@"nihao"], @"composition replaced selection");
+		check(changes.size() == changesBeforeSelEsc, @"no on_change while marked");
+		check(vgd_macos::input_panel_simulate_command_for_test(@selector(cancelOperation:), escEditor), @"Escape handled while marked");
+		check(![escEditor hasMarkedText] && [escEditor.string isEqualToString:@""], @"Escape cleared marked text in panel");
+		check(changes.size() == changesBeforeSelEsc + 1 && changes.back() == "", @"Escape emits on_change(\"\") so Godot field matches panel");
+		check(vgd_macos::input_panel_end(sEscSync), @"Escape-sync session ended");
 
 		bool anyVisible = false;
 		for (NSWindow *w in NSApp.windows) {
