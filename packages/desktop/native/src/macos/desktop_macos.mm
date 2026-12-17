@@ -85,8 +85,7 @@ bool app_ready() {
 NSRunningApplication *g_launch_previous_app = nil;
 NSRunningApplication *g_last_other_app = nil;
 NSRunningApplication *g_keyboard_return_app = nil;
-bool g_keyboard_was_active = false;
-bool g_keyboard_session_open = false;
+vgd_macos::FallbackKeyboardSession g_keyboard_session;
 NSMutableArray *g_observers = nil;
 NSMapTable<NSWindow *, NSNumber *> *g_all_spaces_original = nil;
 NSMutableDictionary<NSNumber *, NSArray *> *g_window_observers = nil;
@@ -456,9 +455,8 @@ void install_app_observers() {
 											   object:nil
 												queue:[NSOperationQueue mainQueue]
 										   usingBlock:^(NSNotification *note) {
-											   g_keyboard_session_open = false;
+											   g_keyboard_session.reset();
 											   g_keyboard_return_app = nil;
-											   g_keyboard_was_active = false;
 											   emit_deferred("app_activation_changed", false);
 										   }]];
 }
@@ -695,9 +693,8 @@ void shutdown() {
 	capture_shutdown();
 	microphone_capture_shutdown();
 	vgd_macos::input_panel_shutdown();
-	g_keyboard_session_open = false;
+	g_keyboard_session.reset();
 	g_keyboard_return_app = nil;
-	g_keyboard_was_active = false;
 	// Timers still pending on the main queue (the launch's 5 s limit) do
 	// nothing from now on.
 	g_active = false;
@@ -1200,11 +1197,10 @@ Dictionary begin_keyboard_input(int64_t handle) {
 	}
 	// Capture return app only on the initial transition so a re-entrant call
 	// does not overwrite the original frontmost app with self.
-	if (!g_keyboard_session_open) {
-		g_keyboard_session_open = true;
-		g_keyboard_was_active = (bool)NSApp.isActive;
-		NSRunningApplication *front = [[NSWorkspace sharedWorkspace] frontmostApplication];
-		g_keyboard_return_app = (!g_keyboard_was_active && front != nil && !is_self(front)) ? front : nil;
+	NSRunningApplication *front = [[NSWorkspace sharedWorkspace] frontmostApplication];
+	const int32_t front_pid = (front != nil && !is_self(front)) ? (int32_t)front.processIdentifier : 0;
+	if (g_keyboard_session.begin((bool)NSApp.isActive, front_pid)) {
+		g_keyboard_return_app = g_keyboard_session.return_pid > 0 ? front : nil;
 	}
 	if (NSApp.activationPolicy == NSApplicationActivationPolicyProhibited) {
 		[NSApp setActivationPolicy:configured_policy()];
@@ -1225,10 +1221,9 @@ Dictionary end_keyboard_input(int64_t handle, bool restore_previous_app) {
 		return failure("unsupported");
 	}
 	NSRunningApplication *target = g_keyboard_return_app;
-	const bool was_active = g_keyboard_was_active;
-	g_keyboard_session_open = false;
+	const bool was_active = g_keyboard_session.was_active;
+	g_keyboard_session.reset();
 	g_keyboard_return_app = nil;
-	g_keyboard_was_active = false;
 	Dictionary result = success();
 	bool restored = false;
 	// Only hand the focus back when this app was inactive before input started,
@@ -1270,11 +1265,26 @@ static vgd_macos::InputPanelConfig read_input_panel_config(const Dictionary &opt
 	if (options.has("y")) cfg.y = (double)options["y"];
 	if (options.has("width")) cfg.width = (double)options["width"];
 	if (options.has("height")) cfg.height = (double)options["height"];
-	if (options.has("padding_left")) cfg.padding_left = (double)options["padding_left"];
-	if (options.has("padding_right")) cfg.padding_right = (double)options["padding_right"];
-	if (options.has("padding_top")) cfg.padding_top = (double)options["padding_top"];
-	if (options.has("padding_bottom")) cfg.padding_bottom = (double)options["padding_bottom"];
-	if (options.has("font_size")) cfg.font_size = (double)options["font_size"];
+	if (options.has("padding_left")) {
+		cfg.padding_left = (double)options["padding_left"];
+		cfg.has_padding_left = true;
+	}
+	if (options.has("padding_right")) {
+		cfg.padding_right = (double)options["padding_right"];
+		cfg.has_padding_right = true;
+	}
+	if (options.has("padding_top")) {
+		cfg.padding_top = (double)options["padding_top"];
+		cfg.has_padding_top = true;
+	}
+	if (options.has("padding_bottom")) {
+		cfg.padding_bottom = (double)options["padding_bottom"];
+		cfg.has_padding_bottom = true;
+	}
+	if (options.has("font_size")) {
+		cfg.font_size = (double)options["font_size"];
+		cfg.has_font_size = true;
+	}
 	if (options.has("max_length")) cfg.max_length = (int32_t)(int64_t)options["max_length"];
 	if (options.has("secret")) cfg.secret = (bool)options["secret"];
 	if (options.has("text")) {

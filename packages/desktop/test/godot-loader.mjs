@@ -189,6 +189,7 @@ export class Control extends Node {
     this.resized = new FakeSignal()
     this.item_rect_changed = new FakeSignal()
     this.draw = new FakeSignal()
+    this.theme_changed = new FakeSignal()
     this.themeColors = new Map()
     this.themeFontSize = 14
     this.themePadding = { left: 10, right: 10, top: 4, bottom: 4 }
@@ -199,12 +200,18 @@ export class Control extends Node {
   get_viewport() { return this.window }
   get_window() { return this.window }
   is_visible_in_tree() { return this.visibleInTree }
-  has_focus() { return this.window?.focusOwner === this }
-  release_focus() { if (this.has_focus()) this.window.gui_release_focus() }
+  has_focus() {
+    if (this.freed) throw new Error('Attempted to call has_focus on freed instance')
+    return this.window?.focusOwner === this
+  }
+  release_focus() {
+    if (this.freed) throw new Error('Attempted to call release_focus on freed instance')
+    if (this.has_focus()) this.window.gui_release_focus()
+  }
   has_theme_color_override(name) { return this.themeColors.has(name) }
   get_theme_color(name) { return this.themeColors.get(name) ?? new Color(0.2, 0.2, 0.2, 1) }
-  add_theme_color_override(name, color) { this.themeColors.set(name, color) }
-  remove_theme_color_override(name) { this.themeColors.delete(name) }
+  add_theme_color_override(name, color) { this.themeColors.set(name, color); this.theme_changed.emit() }
+  remove_theme_color_override(name) { this.themeColors.delete(name); this.theme_changed.emit() }
   get_theme_font_size() { return this.themeFontSize }
   get_theme_stylebox() {
     return {
@@ -336,7 +343,7 @@ export class DisplayServer {
   static screen_get_usable_rect(i) { const u = screen(i).usable; return new Rect2i(u[0], u[1], u[2], u[3]) }
   static screen_get_scale(i) { return screen(i).scale }
   static screen_get_dpi(i) { return screen(i).dpi }
-  static window_get_native_handle(type, id) { return 1000 + id }
+  static window_get_native_handle(type, id) { return state.display.nativeHandles?.[id] ?? (1000 + id) }
   static window_start_drag(id) { state.display.drags.push(id) }
   static window_get_mode(id) { return state.display.modes[id] ?? 0 }
   static window_set_mode(mode, id = 0) { state.display.modes[id] = mode }

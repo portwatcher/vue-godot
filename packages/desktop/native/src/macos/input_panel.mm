@@ -93,6 +93,7 @@
 	int64_t _nextSession;
 	int32_t _maxLength;
 	BOOL _secret;
+	BOOL _suppressingDidChange;
 	vgd_macos::InputPanelCallbacks _callbacks;
 }
 - (void)ensurePanel;
@@ -126,6 +127,10 @@ static void configure_text_field(NSTextField *field, id<NSTextFieldDelegate> del
 	field.delegate = delegate;
 }
 
+- (void)dealloc {
+	[self removeParentObservers];
+}
+
 - (void)ensurePanel {
 	if (_panel != nil) {
 		return;
@@ -142,9 +147,7 @@ static void configure_text_field(NSTextField *field, id<NSTextFieldDelegate> del
 	_panel.backgroundColor = NSColor.clearColor;
 	_panel.hasShadow = NO;
 	_panel.level = NSFloatingWindowLevel;
-	_panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
-			NSWindowCollectionBehaviorFullScreenAuxiliary |
-			NSWindowCollectionBehaviorTransient |
+	_panel.collectionBehavior = NSWindowCollectionBehaviorTransient |
 			NSWindowCollectionBehaviorIgnoresCycle;
 	_panel.delegate = self;
 
@@ -213,7 +216,11 @@ static void configure_text_field(NSTextField *field, id<NSTextFieldDelegate> del
 	_parentWindow = parent;
 	NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
 	__weak VgdInputPanelController *weakSelf = self;
-	for (NSNotificationName name in @[ NSWindowDidMoveNotification, NSWindowDidResizeNotification ]) {
+	for (NSNotificationName name in @[
+			 NSWindowDidMoveNotification,
+			 NSWindowDidResizeNotification,
+			 NSWindowDidChangeScreenNotification,
+		 ]) {
 		[_parentObservers addObject:[center addObserverForName:name
 														object:parent
 														 queue:[NSOperationQueue mainQueue]
@@ -224,6 +231,24 @@ static void configure_text_field(NSTextField *field, id<NSTextFieldDelegate> del
 														}
 													}]];
 	}
+	[_parentObservers addObject:[center addObserverForName:NSWindowWillMiniaturizeNotification
+													object:parent
+													 queue:[NSOperationQueue mainQueue]
+												usingBlock:^(NSNotification *) {
+													VgdInputPanelController *strongSelf = weakSelf;
+													if (strongSelf != nil && strongSelf->_activeSession > 0) {
+														[strongSelf closeActiveWithReason:"parent-hidden" notify:YES];
+													}
+												}]];
+	[_parentObservers addObject:[center addObserverForName:NSApplicationWillHideNotification
+													object:NSApp
+													 queue:[NSOperationQueue mainQueue]
+												usingBlock:^(NSNotification *) {
+													VgdInputPanelController *strongSelf = weakSelf;
+													if (strongSelf != nil && strongSelf->_activeSession > 0) {
+														[strongSelf closeActiveWithReason:"parent-hidden" notify:YES];
+													}
+												}]];
 	[_parentObservers addObject:[center addObserverForName:NSWindowWillCloseNotification
 													object:parent
 													 queue:[NSOperationQueue mainQueue]
@@ -235,6 +260,14 @@ static void configure_text_field(NSTextField *field, id<NSTextFieldDelegate> del
 												}]];
 }
 
+- (NSString *)currentText:(NSTextView *)editorOverride {
+	NSText *editor = editorOverride != nil ? (NSText *)editorOverride : (_field != nil ? [_field currentEditor] : nil);
+	if (editor != nil) {
+		return editor.string ?: @"";
+	}
+	return _field != nil ? (_field.stringValue ?: @"") : @"";
+}
+
 - (BOOL)hasActiveMarkedText:(NSTextView *)editorOverride {
 	NSText *editor = editorOverride != nil ? (NSText *)editorOverride : [_field currentEditor];
 	if (editor != nil && [editor isKindOfClass:[NSTextView class]]) {
@@ -243,21 +276,41 @@ static void configure_text_field(NSTextField *field, id<NSTextFieldDelegate> del
 	return NO;
 }
 
+- (void)discardMarkedTextInEditor:(NSTextView *)tv {
+	if (tv == nil) {
+		return;
+	}
+	NSTextInputContext *ctx = [tv inputContext];
+	[ctx discardMarkedText];
+	if ([tv hasMarkedText]) {
+		const NSRange marked = tv.markedRange;
+		if (marked.location != NSNotFound && marked.length > 0 && NSMaxRange(marked) <= tv.string.length) {
+			[tv replaceCharactersInRange:marked withString:@""];
+			tv.selectedRange = NSMakeRange(marked.location, 0);
+		}
+		[tv unmarkText];
+	}
+}
+
 - (void)endFieldEditing {
 	if (_field != nil) {
 		NSText *editor = [_field currentEditor];
 		if (editor != nil && [editor isKindOfClass:[NSTextView class]]) {
 			NSTextView *tv = (NSTextView *)editor;
-			if ([tv hasMarkedText]) {
-				[tv unmarkText];
-			}
+			[self discardMarkedTextInEditor:tv];
 			NSTextInputContext *ctx = [tv inputContext];
-			[ctx discardMarkedText];
 			[ctx deactivate];
 		}
 	}
 	if (_panel != nil) {
 		[_panel makeFirstResponder:nil];
+	}
+	// Always wipe both native fields on session end so secrets never linger.
+	if (_plainField != nil) {
+		_plainField.stringValue = @"";
+	}
+	if (_secureField != nil) {
+		_secureField.stringValue = @"";
 	}
 }
 
@@ -269,17 +322,19 @@ static void configure_text_field(NSTextField *field, id<NSTextFieldDelegate> del
 	if ([self hasActiveMarkedText:editorOverride]) {
 		return;
 	}
-	NSString *value = _field.stringValue ?: @"";
+	NSText *editor = editorOverride != nil ? (NSText *)editorOverride : [_field currentEditor];
+	NSString *value = [self currentText:editorOverride];
 	NSString *truncated = vgd_macos::truncate_code_points(value, _maxLength);
 	if (![truncated isEqualToString:value]) {
-		NSText *editor = editorOverride != nil ? (NSText *)editorOverride : [_field currentEditor];
 		const NSRange previous = editor != nil ? editor.selectedRange : NSMakeRange(truncated.length, 0);
-		_field.stringValue = truncated;
 		if (editor != nil) {
+			editor.string = truncated;
 			const NSUInteger maxLen = truncated.length;
 			const NSUInteger loc = MIN(previous.location, maxLen);
 			const NSUInteger len = MIN(previous.length, maxLen - loc);
 			editor.selectedRange = NSMakeRange(loc, len);
+		} else {
+			_field.stringValue = truncated;
 		}
 	}
 }
@@ -305,7 +360,7 @@ static void configure_text_field(NSTextField *field, id<NSTextFieldDelegate> del
 		return;
 	}
 	[self enforceMaxLength:nil];
-	const std::string text = vgd_macos::nsstring_to_utf8(_field.stringValue);
+	const std::string text = vgd_macos::nsstring_to_utf8([self currentText:nil]);
 	vgd_macos::InputPanelCallbacks callbacks = _callbacks;
 	_activeSession = 0;
 	_callbacks = {};
@@ -321,27 +376,54 @@ static void configure_text_field(NSTextField *field, id<NSTextFieldDelegate> del
 
 - (void)controlTextDidChange:(NSNotification *)notification {
 	(void)notification;
-	if (_activeSession <= 0) {
+	if (_activeSession <= 0 || _suppressingDidChange) {
+		return;
+	}
+	// Emit only committed text (matching Godot LineEdit and preventing uncommitted
+	// or over-length preedit from leaking into v-model).
+	if ([self hasActiveMarkedText:nil]) {
 		return;
 	}
 	[self enforceMaxLength:nil];
 	if (_callbacks.on_change) {
-		_callbacks.on_change(_activeSession, vgd_macos::nsstring_to_utf8(_field.stringValue));
+		_callbacks.on_change(_activeSession, vgd_macos::nsstring_to_utf8([self currentText:nil]));
 	}
 }
 
 - (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)commandSelector {
 	(void)control;
-	// Let active IME composition handle Return/Escape before submitting or closing.
+	const BOOL isReturn = commandSelector == @selector(insertNewline:) ||
+			commandSelector == @selector(insertNewlineIgnoringFieldEditor:);
+	const BOOL isEscape = commandSelector == @selector(cancelOperation:);
 	if ([self hasActiveMarkedText:textView]) {
+		if (isReturn) {
+			const NSRange marked = textView.markedRange;
+			_suppressingDidChange = YES;
+			[textView unmarkText];
+			const NSUInteger endLoc = marked.location != NSNotFound
+					? MIN(marked.location + marked.length, textView.string.length)
+					: textView.string.length;
+			textView.selectedRange = NSMakeRange(endLoc, 0);
+			[self enforceMaxLength:textView];
+			_suppressingDidChange = NO;
+			if (_activeSession > 0 && _callbacks.on_change) {
+				_callbacks.on_change(_activeSession, vgd_macos::nsstring_to_utf8([self currentText:textView]));
+			}
+			return YES;
+		}
+		if (isEscape) {
+			_suppressingDidChange = YES;
+			[self discardMarkedTextInEditor:textView];
+			_suppressingDidChange = NO;
+			return YES;
+		}
 		return NO;
 	}
-	if (commandSelector == @selector(insertNewline:) ||
-			commandSelector == @selector(insertNewlineIgnoringFieldEditor:)) {
+	if (isReturn) {
 		[self submitActive];
 		return YES;
 	}
-	if (commandSelector == @selector(cancelOperation:)) {
+	if (isEscape) {
 		[self closeActiveWithReason:"escape" notify:YES];
 		return YES;
 	}
@@ -468,8 +550,37 @@ std::vector<int32_t> active_space_window_pids() {
 	return pids;
 }
 
+void update_field_font(VgdInputPanelController *ctrl, double font_size) {
+	if (ctrl == nil || ctrl->_field == nil || font_size <= 0.0) {
+		return;
+	}
+	NSFont *font = [NSFont systemFontOfSize:(CGFloat)font_size];
+	ctrl->_field.font = font;
+	NSAttributedString *existingPlaceholder = ctrl->_field.placeholderAttributedString;
+	if (existingPlaceholder != nil) {
+		NSMutableAttributedString *updated = [[NSMutableAttributedString alloc] initWithAttributedString:existingPlaceholder];
+		if (updated.length > 0) {
+			[updated addAttribute:NSFontAttributeName value:font range:NSMakeRange(0, updated.length)];
+		}
+		ctrl->_field.placeholderAttributedString = updated;
+	}
+}
+
+void mirror_parent_collection_behavior(NSPanel *panel, NSWindow *parent) {
+	const NSWindowCollectionBehavior spaceMask =
+			NSWindowCollectionBehaviorCanJoinAllSpaces |
+			NSWindowCollectionBehaviorFullScreenAuxiliary;
+	const NSWindowCollectionBehavior parentSpace = parent != nil ? (parent.collectionBehavior & spaceMask) : 0;
+	panel.collectionBehavior = parentSpace |
+			NSWindowCollectionBehaviorTransient |
+			NSWindowCollectionBehaviorIgnoresCycle;
+}
+
 int64_t input_panel_begin(NSWindow *parent_window, const InputPanelConfig &config, InputPanelCallbacks callbacks) {
 	if (parent_window == nil) {
+		return 0;
+	}
+	if (!config.no_order && !parent_window.isVisible) {
 		return 0;
 	}
 	VgdInputPanelController *ctrl = controller();
@@ -486,6 +597,7 @@ int64_t input_panel_begin(NSWindow *parent_window, const InputPanelConfig &confi
 	ctrl->_contentY = config.y;
 	ctrl->_contentW = config.width;
 	ctrl->_contentH = config.height;
+	mirror_parent_collection_behavior(ctrl->_panel, parent_window);
 	[ctrl installParentObservers:parent_window];
 	[ctrl repositionFromParent];
 	ctrl->_panel.level = MAX(parent_window.level, (NSWindowLevel)NSFloatingWindowLevel);
@@ -515,23 +627,50 @@ bool input_panel_update(int64_t session, NSWindow *parent_window, const InputPan
 	if (ctrl == nil || session <= 0 || ctrl->_activeSession != session) {
 		return false;
 	}
+	bool needsLayout = false;
+	if (config.has_padding_left) {
+		ctrl->_padLeft = config.padding_left;
+		needsLayout = true;
+	}
+	if (config.has_padding_right) {
+		ctrl->_padRight = config.padding_right;
+		needsLayout = true;
+	}
+	if (config.has_padding_top) {
+		ctrl->_padTop = config.padding_top;
+		needsLayout = true;
+	}
+	if (config.has_padding_bottom) {
+		ctrl->_padBottom = config.padding_bottom;
+		needsLayout = true;
+	}
+	if (config.has_font_size && config.font_size > 0.0) {
+		update_field_font(ctrl, config.font_size);
+		needsLayout = true;
+	}
 	if (update_rect) {
 		ctrl->_contentX = config.x;
 		ctrl->_contentY = config.y;
 		ctrl->_contentW = config.width;
 		ctrl->_contentH = config.height;
-		ctrl->_padLeft = config.padding_left;
-		ctrl->_padRight = config.padding_right;
-		ctrl->_padTop = config.padding_top;
-		ctrl->_padBottom = config.padding_bottom;
 		if (parent_window != nil && parent_window != ctrl->_parentWindow) {
+			mirror_parent_collection_behavior(ctrl->_panel, parent_window);
 			[ctrl installParentObservers:parent_window];
 		}
 		[ctrl repositionFromParent];
+		needsLayout = false;
+	}
+	if (needsLayout) {
+		[ctrl layoutField];
 	}
 	if (update_text && ![ctrl hasActiveMarkedText:nil]) {
 		NSString *value = [NSString stringWithUTF8String:config.text.c_str()] ?: @"";
-		ctrl->_field.stringValue = value;
+		NSText *editor = [ctrl->_field currentEditor];
+		if (editor != nil) {
+			editor.string = value;
+		} else {
+			ctrl->_field.stringValue = value;
+		}
 		[ctrl enforceMaxLength:nil];
 	}
 	return true;
@@ -568,8 +707,28 @@ NSTextField *input_panel_field_for_test() {
 	return g_controller != nil ? g_controller->_field : nil;
 }
 
+NSTextField *input_panel_plain_field_for_test() {
+	return g_controller != nil ? g_controller->_plainField : nil;
+}
+
+NSSecureTextField *input_panel_secure_field_for_test() {
+	return g_controller != nil ? g_controller->_secureField : nil;
+}
+
 int64_t input_panel_active_session_for_test() {
 	return g_controller != nil ? g_controller->_activeSession : 0;
+}
+
+size_t input_panel_parent_observer_count_for_test() {
+	return g_controller != nil && g_controller->_parentObservers != nil ? (size_t)g_controller->_parentObservers.count : 0;
+}
+
+bool input_panel_activate_editor_for_test() {
+	if (g_controller == nil || g_controller->_panel == nil || g_controller->_field == nil) {
+		return false;
+	}
+	[g_controller->_panel makeFirstResponder:g_controller->_field];
+	return [g_controller->_field currentEditor] != nil;
 }
 
 void input_panel_simulate_change_for_test(const std::string &text) {
@@ -580,11 +739,29 @@ void input_panel_simulate_change_for_test(const std::string &text) {
 	[g_controller controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification object:g_controller->_field]];
 }
 
+void input_panel_notify_change_for_test() {
+	if (g_controller == nil || g_controller->_field == nil) {
+		return;
+	}
+	[g_controller controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification object:g_controller->_field]];
+}
+
+void input_panel_enforce_max_length_for_test() {
+	if (g_controller != nil) {
+		[g_controller enforceMaxLength:nil];
+	}
+}
+
 bool input_panel_simulate_command_for_test(SEL selector, NSTextView *editor_override) {
 	if (g_controller == nil || g_controller->_field == nil) {
 		return false;
 	}
-	NSTextView *tv = editor_override != nil ? editor_override : (NSTextView *)[g_controller->_panel fieldEditor:YES forObject:g_controller->_field];
+	NSText *activeEditor = [g_controller->_field currentEditor];
+	NSTextView *tv = editor_override != nil
+			? editor_override
+			: (activeEditor != nil && [activeEditor isKindOfClass:[NSTextView class]]
+							  ? (NSTextView *)activeEditor
+							  : (NSTextView *)[g_controller->_panel fieldEditor:YES forObject:g_controller->_field]);
 	return [g_controller control:g_controller->_field textView:tv doCommandBySelector:selector];
 }
 
@@ -598,6 +775,22 @@ void input_panel_simulate_parent_move_for_test(NSWindow *parent_window) {
 	if (parent_window != nil) {
 		[[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidMoveNotification object:parent_window];
 	}
+}
+
+void input_panel_simulate_parent_screen_change_for_test(NSWindow *parent_window) {
+	if (parent_window != nil) {
+		[[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidChangeScreenNotification object:parent_window];
+	}
+}
+
+void input_panel_simulate_parent_miniaturize_for_test(NSWindow *parent_window) {
+	if (parent_window != nil) {
+		[[NSNotificationCenter defaultCenter] postNotificationName:NSWindowWillMiniaturizeNotification object:parent_window];
+	}
+}
+
+void input_panel_simulate_app_hide_for_test() {
+	[[NSNotificationCenter defaultCenter] postNotificationName:NSApplicationWillHideNotification object:NSApp];
 }
 
 void input_panel_simulate_parent_close_for_test(NSWindow *parent_window) {

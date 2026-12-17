@@ -31,6 +31,11 @@ struct InputPanelConfig {
 	double padding_top = 4.0;
 	double padding_bottom = 4.0;
 	double font_size = 14.0;
+	bool has_padding_left = false;
+	bool has_padding_right = false;
+	bool has_padding_top = false;
+	bool has_padding_bottom = false;
+	bool has_font_size = false;
 	int32_t max_length = 0;
 	bool secret = false;
 	std::string text;
@@ -39,6 +44,30 @@ struct InputPanelConfig {
 	InputPanelColor placeholder_color{ 0.45, 0.45, 0.50, 0.7 };
 	// Test-only: configure the panel without ordering it on screen.
 	bool no_order = false;
+};
+
+struct FallbackKeyboardSession {
+	bool open = false;
+	bool was_active = false;
+	int32_t return_pid = 0;
+
+	// Capture app activation and return target only on the initial transition so
+	// a re-entrant begin_keyboard_input does not overwrite the original return app.
+	bool begin(bool app_is_active, int32_t front_pid) {
+		if (open) {
+			return false;
+		}
+		open = true;
+		was_active = app_is_active;
+		return_pid = (!app_is_active && front_pid > 0) ? front_pid : 0;
+		return true;
+	}
+
+	void reset() {
+		open = false;
+		was_active = false;
+		return_pid = 0;
+	}
 };
 
 struct InputPanelCallbacks {
@@ -82,11 +111,20 @@ void input_panel_shutdown();
 // Inspection helpers for native unit checks (no windows ordered on screen).
 NSPanel *input_panel_instance_for_test();
 NSTextField *input_panel_field_for_test();
+NSTextField *input_panel_plain_field_for_test();
+NSSecureTextField *input_panel_secure_field_for_test();
 int64_t input_panel_active_session_for_test();
+size_t input_panel_parent_observer_count_for_test();
+bool input_panel_activate_editor_for_test();
 void input_panel_simulate_change_for_test(const std::string &text);
+void input_panel_notify_change_for_test();
+void input_panel_enforce_max_length_for_test();
 bool input_panel_simulate_command_for_test(SEL selector, NSTextView *editor_override);
 void input_panel_simulate_resign_for_test();
 void input_panel_simulate_parent_move_for_test(NSWindow *parent_window);
+void input_panel_simulate_parent_screen_change_for_test(NSWindow *parent_window);
+void input_panel_simulate_parent_miniaturize_for_test(NSWindow *parent_window);
+void input_panel_simulate_app_hide_for_test();
 void input_panel_simulate_parent_close_for_test(NSWindow *parent_window);
 bool input_panel_simulate_key_equivalent_for_test(NSString *chars, NSEventModifierFlags modifiers);
 

@@ -477,11 +477,16 @@ test('on-demand NSPanel emits text_changed (v-model), handles focus switches, se
   assert.equal(native.called('begin_keyboard_input').length, 0)
   assert.equal(fieldA.themeColors.get('font_color')?.a, 0)
 
-  // Focus re-render overwriting font_color (as <Input> does): draw re-hides glyphs and preserves new color for restore.
+  // Focus re-render overwriting font_color (as <Input> does): theme_changed re-hides glyphs IMMEDIATELY
+  // BEFORE draw fires (no 1-frame double-glyph flash) and preserves new color for restore.
   const focusedColor = new godot.Color(0.9, 0.1, 0.2, 1)
   fieldA.add_theme_color_override('font_color', focusedColor)
-  fieldA.draw.emit()
-  assert.equal(fieldA.themeColors.get('font_color')?.a, 0, 'glyphs stay hidden after reactive color patch')
+  assert.equal(fieldA.themeColors.get('font_color')?.a, 0, 'theme_changed re-hides glyphs before draw')
+
+  // Removing a color override while panel is open keeps glyphs hidden WITHOUT pinning the inherited theme color.
+  fieldA.add_theme_color_override('caret_color', new godot.Color(0.3, 0.4, 0.5, 1))
+  fieldA.remove_theme_color_override('caret_color')
+  assert.equal(fieldA.themeColors.get('caret_color')?.a, 0, 'removed override still re-hidden')
 
   // setFlags while NSPanel is active must keep node.unfocusable = true.
   win.setFlags({ alwaysOnTop: true })
@@ -507,10 +512,12 @@ test('on-demand NSPanel emits text_changed (v-model), handles focus switches, se
   assert.deepEqual(changedA, ['你好', '你好世界'])
   assert.deepEqual(submittedA, ['你好世界'])
   assert.equal(fieldA.themeColors.get('font_color'), focusedColor, 'latest reactive color restored')
+  assert.equal(fieldA.has_theme_color_override('caret_color'), false, 'removed override is not pinned to inherited color')
   assert.ok(order.indexOf('active:false') < order.indexOf('submitted:你好世界'), 'notify(false) precedes text_submitted')
   assert.equal(native.called('end_keyboard_input').length, 0)
 
-  // Secret password field passes secret: true, and switching directly from secret LineEdit B -> LineEdit C -> TextEdit D works cleanly.
+  // Secret password field passes secret: true, and focus transitions keep active uninterrupted:
+  // Panel -> Panel, Panel -> Fallback, Fallback -> Fallback, Fallback -> Panel -> end.
   const secretField = new godot.LineEdit()
   secretField.window = node
   secretField.secret = true
@@ -518,24 +525,97 @@ test('on-demand NSPanel emits text_changed (v-model), handles focus switches, se
   fieldC.window = node
   const textD = new godot.TextEdit()
   textD.window = node
+  const textE = new godot.TextEdit()
+  textE.window = node
+
+  const transitionEvents = []
+  const stopTransitions = win.keyboard.onChange((isActive, detail) => {
+    transitionEvents.push({ active: isActive, restoredApp: detail.restoredApp })
+  })
+  // Track every write to node.unfocusable during Panel -> Panel to prove zero focusable frames.
+  let unfocusableValue = node.unfocusable
+  const unfocusableHistory = []
+  Object.defineProperty(node, 'unfocusable', {
+    configurable: true,
+    get() { return unfocusableValue },
+    set(v) { unfocusableValue = v; unfocusableHistory.push(v) },
+  })
 
   node.focus(secretField)
   assert.equal(native.called('begin_input_panel').at(-1)[2].secret, true, 'secret LineEdit passes secret: true')
   assert.equal(secretField.themeColors.get('font_color')?.a, 0)
+  assert.deepEqual(transitionEvents, [{ active: true, restoredApp: undefined }])
 
-  // Direct switch from secretField (session 2) to fieldC (session 3) tears down session 2 and restores secretField glyphs.
+  // Panel -> Panel (secretField session 2 -> fieldC session 3):
+  // Zero spurious onChange(false), zero begin_keyboard_input, node.unfocusable never becomes false.
+  unfocusableHistory.length = 0
   node.focus(fieldC)
   assert.equal(native.called('end_input_panel').at(-1)[1], 2)
   assert.equal(secretField.has_theme_color_override('font_color'), false, 'previous field glyphs restored on focus switch')
   assert.equal(native.called('begin_input_panel').at(-1)[2].secret, false)
   assert.equal(fieldC.themeColors.get('font_color')?.a, 0)
+  assert.equal(native.called('begin_keyboard_input').length, 0, 'Panel -> Panel never activates app')
+  assert.equal(unfocusableHistory.includes(false), false, 'Panel -> Panel never makes Godot window focusable')
+  assert.deepEqual(transitionEvents, [{ active: true, restoredApp: undefined }], 'Panel -> Panel emits no spurious onChange')
 
-  // Direct switch from fieldC (panel session 3) to TextEdit D closes panel and opens fallback keyboard input.
+  // Panel -> Fallback (fieldC session 3 -> TextEdit D): closes panel, starts fallback once, no spurious onChange.
   node.focus(textD)
   assert.equal(native.called('end_input_panel').at(-1)[1], 3)
   assert.equal(fieldC.has_theme_color_override('font_color'), false)
   assert.equal(native.called('begin_keyboard_input').length, 1)
+  assert.equal(native.called('end_keyboard_input').length, 0)
   assert.equal(node.unfocusable, false)
-  win.keyboard.end({ restoreFocus: false })
+  assert.deepEqual(transitionEvents, [{ active: true, restoredApp: undefined }], 'Panel -> Fallback emits no spurious onChange')
+
+  // Fallback -> Fallback (TextEdit D -> TextEdit E): keeps fallback session open without calling end/begin again.
+  node.focus(textE)
+  assert.equal(native.called('begin_keyboard_input').length, 1, 'Fallback -> Fallback preserves return app (no re-begin)')
+  assert.equal(native.called('end_keyboard_input').length, 0, 'Fallback -> Fallback does not wipe return app')
+  assert.equal(node.unfocusable, false)
+  assert.deepEqual(transitionEvents, [{ active: true, restoredApp: undefined }], 'Fallback -> Fallback emits no spurious onChange')
+
+  // Fallback -> Panel (TextEdit E -> fieldC session 4): keeps return app until panel ends, then restores it!
+  node.focus(fieldC)
+  assert.equal(native.called('begin_input_panel').at(-1)[2].secret, false)
+  assert.equal(native.called('end_keyboard_input').length, 0, 'Fallback -> Panel does not discard return app')
+  assert.equal(node.unfocusable, true)
+  native.emit('input_panel_ended', 4, 'escape')
   assert.equal(win.keyboard.active, false)
+  assert.equal(native.called('end_keyboard_input').length, 1, 'ending Fallback -> Panel restores previous app')
+  assert.equal(native.called('end_keyboard_input')[0][2], true, 'restoreFocus is true on panel end after fallback')
+  stopTransitions()
+
+  // Hiding the window directly via node.hide() (afterVisibilityChange(false)) ends an active panel (Round 2 #5).
+  node.focus(fieldC)
+  assert.equal(win.keyboard.active, true)
+  const sessionBeforeDirectHide = native.called('begin_input_panel').length
+  node.hide()
+  assert.equal(win.keyboard.active, false, 'direct node.hide() ends active panel via afterVisibilityChange')
+  assert.equal(native.called('end_input_panel').at(-1)[1], sessionBeforeDirectHide)
+
+  // Hiding via win.hide() also ends an active panel.
+  win.show()
+  node.focus(fieldC)
+  assert.equal(win.keyboard.active, true)
+  const sessionBeforeHide = native.called('begin_input_panel').length
+  win.hide()
+  assert.equal(win.keyboard.active, false, 'hiding window ends active panel session')
+  assert.equal(native.called('end_input_panel').at(-1)[1], sessionBeforeHide)
+
+  // Native window replacement (host.onNativeWindow) ends an active panel (Round 2 #7).
+  win.show()
+  node.focus(fieldC)
+  assert.equal(win.keyboard.active, true)
+  const sessionBeforeReplace = native.called('begin_input_panel').length
+  const oldHandle = win.handle
+  const winId = win.id
+  const origHide = node.hide.bind(node)
+  node.hide = () => {
+    origHide()
+    state().display.nativeHandles = { [winId]: 99999 }
+  }
+  native.emit('window_space_placement', oldHandle, { status: 'recreate', attempts: 1 })
+  node.hide = origHide
+  assert.equal(win.keyboard.active, false, 'replacing native window ends active panel session')
+  assert.equal(native.called('end_input_panel').at(-1)[1], sessionBeforeReplace)
 })

@@ -203,20 +203,32 @@ const hideLineEditGlyphs = function (control: LineEdit): {
       // Mock or headless control without theme color APIs.
     }
   }
+  let applying = false
   const keepHidden = function (): void {
-    if (!is_instance_valid(control)) {
+    if (applying || !is_instance_valid(control)) {
       return
     }
-    for (const key of PANEL_HIDDEN_COLORS) {
-      try {
-        const current = control.get_theme_color?.(key)
-        if (current && Number(current.a) > 0) {
-          saved.set(key, { hadOverride: true, previous: current })
-          control.add_theme_color_override?.(key, transparent)
+    applying = true
+    try {
+      for (const key of PANEL_HIDDEN_COLORS) {
+        try {
+          const hadOverride = control.has_theme_color_override?.(key) === true
+          const current = control.get_theme_color?.(key)
+          if (!hadOverride) {
+            // An override was removed while the panel was open: keep glyphs hidden
+            // without pinning the inherited theme color on restore.
+            saved.set(key, { hadOverride: false, previous: null })
+            control.add_theme_color_override?.(key, transparent)
+          } else if (current && Number(current.a) > 0) {
+            saved.set(key, { hadOverride: true, previous: current })
+            control.add_theme_color_override?.(key, transparent)
+          }
+        } catch {
+          // Ignore missing theme methods.
         }
-      } catch {
-        // Ignore missing theme methods.
       }
+    } finally {
+      applying = false
     }
   }
   const restore = function (): void {
@@ -277,6 +289,7 @@ export function createKeyboardFocusController(
   let field: Control | null = null
   let panelSession = 0
   let panelField: LineEdit | null = null
+  let fallbackHeld = false
   let restorePanelGlyphs: (() => void) | null = null
   const listeners = new Set<
     (active: boolean, detail: { restoredApp?: string }) => void
@@ -289,6 +302,44 @@ export function createKeyboardFocusController(
     for (const listener of [...listeners]) {
       listener(value, detail)
     }
+  }
+
+  const canUsePanel = (control: Control | null): control is LineEdit =>
+    Boolean(
+      host.handle &&
+      control &&
+      LineEdit.is_instance(control) &&
+      control.editable !== false &&
+      nativeDesktop.hasFeature('nonactivating-input-panel'),
+    )
+
+  const beginFallback = () => {
+    host.node.unfocusable = false
+    if (fallbackHeld) {
+      return
+    }
+    const handle = host.handle
+    if (handle && nativeDesktop.hasFeature('keyboard-input')) {
+      nativeDesktop.beginKeyboardInput(handle)
+      fallbackHeld = true
+    } else {
+      DisplayServer.window_move_to_foreground(Math.max(0, host.id))
+    }
+  }
+
+  const endFallbackIfHeld = (restoreFocus: boolean): string | undefined => {
+    if (!fallbackHeld) {
+      return undefined
+    }
+    fallbackHeld = false
+    const handle = host.handle
+    if (handle && nativeDesktop.hasFeature('keyboard-input')) {
+      const result = nativeDesktop.endKeyboardInput(handle, restoreFocus)
+      if (result.restored) {
+        return result.app
+      }
+    }
+    return undefined
   }
 
   const releaseField = () => {
@@ -373,7 +424,17 @@ export function createKeyboardFocusController(
     const session = panelSession
     const openedHandle = handle
 
-    // Keep glyphs hidden if focus triggers a Vue re-render (e.g. <Input :style>).
+    // Re-hide immediately on theme_changed (before NOTIFICATION_DRAW) to avoid
+    // a 1-frame double-glyph flash when <Input :style> patches font_color.
+    if (target.theme_changed) {
+      panelCleanups.push(
+        connectSignal(target.theme_changed, () => {
+          if (panelSession === session) {
+            glyphs.keepHidden()
+          }
+        }),
+      )
+    }
     panelCleanups.push(scheduler().nextFrame(() => {
       if (panelSession === session) {
         glyphs.keepHidden()
@@ -405,10 +466,12 @@ export function createKeyboardFocusController(
         active = false
         cleanupPanelState(false)
         releaseField()
+        host.node.unfocusable = mode !== 'normal'
+        const restoredApp = endFallbackIfHeld(true)
         if (submittedTarget && is_instance_valid(submittedTarget)) {
           syncLineEditText(submittedTarget, value)
         }
-        notify(false, {})
+        notify(false, restoredApp ? { restoredApp } : {})
         if (submittedTarget && is_instance_valid(submittedTarget)) {
           submittedTarget.text_submitted.emit(value)
           if (is_instance_valid(submittedTarget) && submittedTarget.has_focus()) {
@@ -426,10 +489,12 @@ export function createKeyboardFocusController(
         active = false
         cleanupPanelState(false)
         releaseField()
+        host.node.unfocusable = mode !== 'normal'
+        const restoredApp = endFallbackIfHeld(true)
         if (endedTarget && is_instance_valid(endedTarget) && endedTarget.has_focus()) {
           endedTarget.release_focus()
         }
-        notify(false, {})
+        notify(false, restoredApp ? { restoredApp } : {})
       }),
     )
     const updateGeometry = () => {
@@ -471,11 +536,31 @@ export function createKeyboardFocusController(
           return
         }
         if (active && field !== control) {
-          controller.end({ restoreFocus: false })
-        }
-        watchField(control)
-        if (!active) {
-          controller.begin()
+          // Transition in place without dropping `active`, emitting spurious
+          // onChange(false)/onChange(true), activating the app, or wiping
+          // fallback return-app state.
+          const wasPanel = panelSession > 0
+          const nextPanel = canUsePanel(control)
+          watchField(control)
+          if (wasPanel && nextPanel) {
+            cleanupPanelState(true)
+            if (!beginPanel(host.handle, control)) {
+              beginFallback()
+            }
+          } else if (wasPanel && !nextPanel) {
+            cleanupPanelState(true)
+            beginFallback()
+          } else if (!wasPanel && nextPanel) {
+            if (beginPanel(host.handle, control)) {
+              host.node.unfocusable = mode !== 'normal'
+            }
+          }
+          // Fallback -> Fallback: watchField(control) above is sufficient.
+        } else {
+          watchField(control)
+          if (!active) {
+            controller.begin()
+          }
         }
         // Godot 4.3+ LineEdit: focused is not editing; Return would only start editing.
         // Skip when the native non-activating NSPanel handles text entry.
@@ -568,24 +653,11 @@ export function createKeyboardFocusController(
         return active
       }
       active = true
-      const handle = host.handle
-      if (
-        handle &&
-        field &&
-        LineEdit.is_instance(field) &&
-        field.editable !== false &&
-        nativeDesktop.hasFeature('nonactivating-input-panel') &&
-        beginPanel(handle, field)
-      ) {
+      if (canUsePanel(field) && beginPanel(host.handle, field)) {
         notify(true)
         return true
       }
-      host.node.unfocusable = false
-      if (handle && nativeDesktop.hasFeature('keyboard-input')) {
-        nativeDesktop.beginKeyboardInput(handle)
-      } else {
-        DisplayServer.window_move_to_foreground(Math.max(0, host.id))
-      }
+      beginFallback()
       notify(true)
       return true
     },
@@ -594,21 +666,10 @@ export function createKeyboardFocusController(
         return
       }
       active = false
-      const hadPanel = panelSession > 0
       cleanupPanelState(true)
       releaseField()
       host.node.unfocusable = mode !== 'normal'
-      let restoredApp: string | undefined
-      const handle = host.handle
-      if (!hadPanel && handle && nativeDesktop.hasFeature('keyboard-input')) {
-        const result = nativeDesktop.endKeyboardInput(
-          handle,
-          options.restoreFocus !== false,
-        )
-        if (result.restored) {
-          restoredApp = result.app
-        }
-      }
+      const restoredApp = endFallbackIfHeld(options.restoreFocus !== false)
       notify(false, restoredApp ? { restoredApp } : {})
     },
     onChange(handler) {

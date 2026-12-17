@@ -429,6 +429,7 @@ class DesktopWindowController implements DesktopWindow {
 
   private afterVisibilityChange(visible: boolean): void {
     if (visible) this.applyNativeWindowStyle()
+    if (!visible) this.keyboard.end({ restoreFocus: false })
     if (this.options.pauseWhenHidden) this.setPaused(!visible)
     if (!visible) this.saveFrameIfMoved()
     for (const listener of [...this.listeners]) listener(visible)
