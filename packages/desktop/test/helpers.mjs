@@ -74,6 +74,7 @@ export function installManualScheduler() {
       }
     },
     timerCount: () => timers.size,
+    pendingFrameCount: () => frames.filter((entry) => !entry.cancelled).length,
   }
 }
 
@@ -129,6 +130,7 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
   }
   let policy = 'regular'
   let hotkeyId = 0
+  let inputPanelSession = 0
   const defaults = {
     get_version: () => '0.0.1',
     get_platform: () => 'macos',
@@ -161,6 +163,9 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     yield_focus: () => true,
     begin_keyboard_input: () => ({ ok: true, return_app: 'com.example.editor' }),
     end_keyboard_input: (_handle, restore) => ({ ok: true, restored: restore, app: 'com.example.editor' }),
+    begin_input_panel: () => ({ ok: true, session: ++inputPanelSession }),
+    update_input_panel: () => true,
+    end_input_panel: () => true,
     finish_launch: () => ({ ok: true, finished: true }),
     get_launch_info: () => ({ ok: true }),
     login_item_status: () => ({ ok: false, error: 'not-exported', status: 'unsupported' }),
@@ -194,6 +199,9 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     launch_finished: new godot.FakeSignal(),
     microphone_capture_ready: new godot.FakeSignal(),
     microphone_capture_started: new godot.FakeSignal(),
+    input_panel_changed: new godot.FakeSignal(),
+    input_panel_submitted: new godot.FakeSignal(),
+    input_panel_ended: new godot.FakeSignal(),
   }
   for (const method of new Set([...Object.keys(defaults), ...Object.keys(impl)])) {
     // `{ method: undefined }`: an older add-on without that method.

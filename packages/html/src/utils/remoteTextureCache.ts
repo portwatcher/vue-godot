@@ -127,11 +127,20 @@ export function clearRemoteTextureCache(key?: string): void {
     inFlight.clear()
     return
   }
-  remove(key)
-  const load = inFlight.get(key)
-  if (load) {
-    load.store = false
-    inFlight.delete(key)
+  const variantPrefix = `${key}\0`
+  const matches = function (candidate: string): boolean {
+    return candidate === key || candidate.startsWith(variantPrefix)
+  }
+  for (const existing of [...entries.keys()]) {
+    if (matches(existing)) {
+      remove(existing)
+    }
+  }
+  for (const [runningKey, load] of [...inFlight.entries()]) {
+    if (matches(runningKey)) {
+      load.store = false
+      inFlight.delete(runningKey)
+    }
   }
 }
 

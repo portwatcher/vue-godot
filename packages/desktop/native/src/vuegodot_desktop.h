@@ -44,6 +44,9 @@ public:
 	bool yield_focus();
 	Dictionary begin_keyboard_input(int64_t handle);
 	Dictionary end_keyboard_input(int64_t handle, bool restore_previous_app);
+	Dictionary begin_input_panel(int64_t handle, const Dictionary &options);
+	bool update_input_panel(int64_t session, int64_t handle, const Dictionary &options);
+	bool end_input_panel(int64_t session);
 	Dictionary finish_launch();
 	Dictionary get_launch_info() const;
 

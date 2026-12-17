@@ -20,6 +20,7 @@ export type NativeDesktopFeature =
   | 'activate-app'
   | 'launch-in-background'
   | 'keyboard-input'
+  | 'nonactivating-input-panel'
   | 'nonactivating-window'
   | 'app-nap'
   | 'global-hotkey'
@@ -79,6 +80,9 @@ export type NativeDesktopSignal =
   | 'launch_finished'
   | 'microphone_capture_ready'
   | 'microphone_capture_started'
+  | 'input_panel_changed'
+  | 'input_panel_submitted'
+  | 'input_panel_ended'
 
 /** One Keychain request's outcome, from the keychain_result signal. */
 export interface NativeKeychainResult extends NativeResult {
@@ -170,6 +174,10 @@ interface VueGodotDesktopSingleton {
   yield_focus(): boolean
   begin_keyboard_input(handle: number): unknown
   end_keyboard_input(handle: number, restorePreviousApp: boolean): unknown
+  /** Add-on 0.0.5+ (feature nonactivating-input-panel). */
+  begin_input_panel?(handle: number, options: Record<string, unknown>): unknown
+  update_input_panel?(session: number, handle: number, options: Record<string, unknown>): boolean
+  end_input_panel?(session: number): boolean
   finish_launch(): unknown
   get_launch_info(): unknown
   login_item_status(): unknown
@@ -209,6 +217,9 @@ interface VueGodotDesktopSingleton {
   readonly launch_finished?: unknown
   readonly microphone_capture_ready?: unknown
   readonly microphone_capture_started?: unknown
+  readonly input_panel_changed?: unknown
+  readonly input_panel_submitted?: unknown
+  readonly input_panel_ended?: unknown
 }
 
 function isDesktopSingleton(value: unknown): value is VueGodotDesktopSingleton {
@@ -411,6 +422,16 @@ export const nativeDesktop = {
   endKeyboardInput(handle: number, restorePreviousApp: boolean): NativeResult & { restored: boolean; app: string } {
     const value = withNative((desktop) => desktop.end_keyboard_input(handle, restorePreviousApp))
     return { ...result(value), restored: readBoolean(value, 'restored'), app: readString(value, 'app') }
+  },
+  beginInputPanel(handle: number, options: Record<string, unknown>): NativeResult & { session: number } {
+    const value = withNative((desktop) => desktop.begin_input_panel?.(handle, options))
+    return { ...result(value), session: readNumber(value, 'session') }
+  },
+  updateInputPanel(session: number, handle: number, options: Record<string, unknown>): boolean {
+    return withNative((desktop) => desktop.update_input_panel?.(session, handle, options)) === true
+  },
+  endInputPanel(session: number): boolean {
+    return withNative((desktop) => desktop.end_input_panel?.(session)) === true
   },
   finishLaunch(): NativeLaunchInfo {
     return launchInfo(withNative((desktop) => desktop.finish_launch()))

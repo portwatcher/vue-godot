@@ -55,6 +55,9 @@ bool is_app_active() { return false; }
 bool yield_focus() { return false; }
 Dictionary begin_keyboard_input(int64_t) { return unsupported(); }
 Dictionary end_keyboard_input(int64_t, bool) { return unsupported(); }
+Dictionary begin_input_panel(int64_t, const Dictionary &) { return unsupported(); }
+bool update_input_panel(int64_t, int64_t, const Dictionary &) { return false; }
+bool end_input_panel(int64_t) { return false; }
 Dictionary finish_launch() { return unsupported(); }
 Dictionary get_launch_info() { return unsupported(); }
 

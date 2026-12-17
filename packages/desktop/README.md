@@ -118,7 +118,7 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | `enableWindowDrag(window, options)` | function | Press and drag on non-interactive areas; a still press is a click. The drag starts past `thresholdPt` (3 pt); the distance moved until then is applied too, so the pressed point stays under the mouse, also when one motion event carries the whole move. |
 | `createHitRegion(window, options)` / `useHitRegion()` / `v-hit-area` | function, composable, directive | Click passthrough outside the union of hit shapes. |
 | `createTrayIcon(options)` / `useTrayIcon()` / `<TrayIcon>` + `<TrayMenuItem>`, `<TrayMenuCheckbox>`, `<TrayMenuSeparator>`, `<TraySubmenu>` | function, composable, components | Status-bar icon with a native menu (items, check items, submenus, separators, accelerators); rebuilt only when the menu changed, never while it is open. |
-| `createPowerPolicy(options)` / `usePowerPolicy()` | function, composable | Frame cap while visible, idle frame rate and no rendering while every window is hidden, App Nap opt-out while active (macOS). Goes idle `idleDelayMs` (default 1000) after the last window hides; leaves idle at once. |
+| `createPowerPolicy(options)` / `usePowerPolicy()` | function, composable | Frame cap while visible (supports per-window `addWindow(win, { activeFps })` where `0` = display refresh rate and the highest visible rate wins), idle frame rate and no rendering while every window is hidden, App Nap opt-out while active (macOS). Goes idle `idleDelayMs` (default 1000) after the last window hides; leaves idle at once. |
 | `holdAwake()` | function | Keeps every power policy out of idle until the returned release function is called (the tray uses it while its menu is open and while a menu change is pending). |
 | `startLoopbackRedirectReceiver(options)` | function | RFC 8252 loopback receiver on `127.0.0.1` with a system-chosen port. |
 | `runLoopbackAuthorization(options)` | function | PKCE + state + receiver + system browser + state check + app to the front. |
@@ -254,15 +254,38 @@ on the same monitor at another index, or clamped on the primary screen.
 `focus: 'on-demand'` gives the window `WINDOW_FLAG_NO_FOCUS` and makes it
 non-activating (the add-on calls `-[NSWindow _setPreventsActivation:]`, which
 is what `NSPanel`'s non-activating style does). A click on it does not
-activate the app, a drag does not either. When a `LineEdit`, `TextEdit` or a
-Control with the meta `vue_godot_keyboard_input = true` gets the GUI focus
-(the user clicked it), the window becomes key and the app active (input
-methods need an active app); the `LineEdit` enters editing. Return submits
-and releases the field, Escape or a click elsewhere in the window dismisses
-it; then the window gives up the keyboard and the app that was in front gets
-the focus back. If the user clicks into another app meanwhile, that app keeps
-the focus. `win.keyboard.begin()` / `end({ restoreFocus })` do the same by
-hand.
+activate the app, a drag does not either. When an editable `LineEdit` gets the
+GUI focus in a `focus: 'on-demand'` window on macOS with the add-on (feature
+`nonactivating-input-panel`), the add-on opens a native non-activating `NSPanel`
+(`NSWindowStyleMaskNonactivatingPanel`, public AppKit API; `NSSecureTextField`
+when `LineEdit.secret` is `true`, blocking copy/cut) positioned over the field.
+The panel becomes the key window and receives typing, CJK input methods (with
+marked text preserved across Return/Escape and `max_length`), and clipboard
+shortcuts (`Cmd+C/V/X/A/Z`) without activating `NSApp`: the frontmost app stays
+active and macOS never switches Spaces on open, submit (Return), Escape, or
+close. Edits emit `text_changed` (so `v-model` stays in sync) and Return emits
+`text_submitted`. Non-editable fields (`editable = false`) do not open the
+panel, and normal (`focus: 'normal'`) windows keep the standard Godot path. For
+`TextEdit`, custom controls with meta `vue_godot_keyboard_input = true`, or
+platforms without `nonactivating-input-panel`, the fallback path activates the
+window while editing and restores focus only when this app was previously
+inactive and the previous app has a visible window on the active Space (avoiding
+Space switches). Each active keyboard session has one kind (`panel` or `fallback`):
+moving focus between fields of the same kind (`LineEdit -> LineEdit` on the panel,
+or `TextEdit -> TextEdit` on the fallback) stays in the active session, while moving
+focus from one kind to the other ends the active session completely through its
+normal end path, releases focus from the new field, and starts nothing (the user's
+next click on a field starts a new session by the normal begin path). Hidden or minimized `on-demand` windows refuse both panel and fallback keyboard input and
+release focus from the field.
+`win.keyboard.begin()` / `end({ restoreFocus })` do the same by hand.
+
+Known limit: focus release after a cross-kind move or a refused begin is deferred to the
+next `process_frame` so Godot finishes focus-enter before releasing the field. A second
+click on the same field in the same event batch before `process_frame` (for example a fast
+double-click during a low-FPS idle period) does not start a new session until focus is
+released on that frame and needs another click on a later frame; a manual
+`win.keyboard.begin()` in that same frame before `process_frame` likewise does not keep
+the queued field focused.
 
 ### Non-activating windows use a non-public AppKit call
 

@@ -22,6 +22,7 @@ export const DESKTOP_FEATURES = [
   'real-hide',
   'launch-in-background',
   'keyboard-input',
+  'nonactivating-input-panel',
   'nonactivating-window',
   'activate-app',
   'launch-at-login',

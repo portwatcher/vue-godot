@@ -9,8 +9,27 @@ import {
 
 let didWarnUnsupportedStaticMarkup = false
 
-function hasTextProperty(node: Node): node is Node & { text: string } {
+const textNodes = new WeakSet<Node>()
+
+const hasTextProperty = function (node: Node): node is Node & { text: string } {
   return 'text' in (node as object)
+}
+
+const hasVisibleProperty = function (
+  node: Node,
+): node is Node & { visible: boolean } {
+  return 'visible' in (node as object)
+}
+
+const createHostTextNode = function (text: string): Node {
+  const label = new Label()
+  label.text = text
+  // Vue 3 creates empty text nodes as Fragment start/end anchors (`<slot>`,
+  // `v-if` templates, `v-for`). Hiding empty text nodes prevents them from
+  // adding separation or occupying grid cells in Godot containers.
+  label.visible = text.length > 0
+  textNodes.add(label)
+  return label
 }
 
 function setHostNodeText(
@@ -78,11 +97,7 @@ export const nodeOps: Omit<RendererOptions<Node, Node>, 'patchProp'> = {
     return createFallbackNodeForUnsupportedTag(tag)
   },
 
-  createText: (text): Node => {
-    const label = new Label()
-    label.text = text
-    return label
-  },
+  createText: (text): Node => createHostTextNode(text),
 
   createComment: (text): Node => {
     const node = new Node()
@@ -92,6 +107,9 @@ export const nodeOps: Omit<RendererOptions<Node, Node>, 'patchProp'> = {
 
   setText: (node, text) => {
     setHostNodeText(node, text, 'setText')
+    if (textNodes.has(node) && hasVisibleProperty(node)) {
+      node.visible = text.length > 0
+    }
   },
 
   setElementText: (node, text) => {
@@ -130,9 +148,7 @@ export const nodeOps: Omit<RendererOptions<Node, Node>, 'patchProp'> = {
 
     return insertStaticContentNode(content, parent, anchor ?? null, {
       createTextNode(text) {
-        const label = new Label()
-        label.text = text
-        return label
+        return createHostTextNode(text)
       },
       createPlaceholderNode(staticContent) {
         const node = new Node()

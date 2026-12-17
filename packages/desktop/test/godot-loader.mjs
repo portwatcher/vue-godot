@@ -140,17 +140,26 @@ export class Viewport extends Node {
     this.hovered = null
     this.finalScale = 1
   }
-  get_final_transform() { return new Transform2D(this.finalScale) }
+  get_final_transform() {
+    const scale = this.finalScale !== 1 ? this.finalScale : (this.content_scale_factor || 1)
+    return new Transform2D(scale)
+  }
   gui_get_focus_owner() { return this.focusOwner }
   gui_get_hovered_control() { return this.hovered }
   gui_release_focus() {
     const owner = this.focusOwner
     this.focusOwner = null
-    owner?.focus_exited.emit()
+    owner?._onFocusExit()
   }
   focus(control) {
+    if (control === this.focusOwner) return
+    const prev = this.focusOwner
     this.focusOwner = control
+    prev?._onFocusExit()
     this.gui_focus_changed.emit(control)
+    // Mirror Godot Viewport::_gui_control_grab_focus: NOTIFICATION_FOCUS_ENTER
+    // runs unconditionally after gui_focus_changed.
+    control?._onFocusEnter()
   }
 }
 export class SubViewport extends Viewport {}
@@ -169,8 +178,11 @@ export class Window extends Viewport {
   }
   get_window_id() { return this.visible ? this.windowId : -1 }
   show() { if (!this.visible) { this.visible = true; this.visibility_changed.emit() } }
-  hide() { if (this.visible) { this.visible = false; this.visibility_changed.emit() } }
+  hide() { if (this.visible) { this.visible = false; this.gui_release_focus(); this.visibility_changed.emit() } }
   grab_focus() { this.focusGrabs++ }
+}
+export class Color {
+  constructor(r = 0, g = 0, b = 0, a = 1) { this.r = r; this.g = g; this.b = b; this.a = a }
 }
 export class Control extends Node {
   constructor() {
@@ -178,26 +190,100 @@ export class Control extends Node {
     this.size = new Vector2(100, 40)
     this.globalOrigin = new Vector2(0, 0)
     this.visibleInTree = true
+    this.focus_entered = new FakeSignal()
     this.focus_exited = new FakeSignal()
+    this.tree_exited = new FakeSignal()
+    this.resized = new FakeSignal()
+    this.item_rect_changed = new FakeSignal()
+    this.draw = new FakeSignal()
+    this.theme_changed = new FakeSignal()
+    this.themeColors = new Map()
+    this.themeFontSize = 14
+    this.themePadding = { left: 10, right: 10, top: 4, bottom: 4 }
     this.window = null
   }
   get_global_transform() { return new Transform2D(1, this.globalOrigin.x, this.globalOrigin.y) }
+  get_global_rect() { return { position: this.globalOrigin, size: this.size } }
   get_viewport() { return this.window }
   get_window() { return this.window }
   is_visible_in_tree() { return this.visibleInTree }
-  has_focus() { return this.window?.focusOwner === this }
-  release_focus() { if (this.has_focus()) this.window.gui_release_focus() }
+  has_focus() {
+    if (this.freed) throw new Error('Attempted to call has_focus on freed instance')
+    return this.window?.focusOwner === this
+  }
+  grab_focus() {
+    if (this.freed) throw new Error('Attempted to call grab_focus on freed instance')
+    this.window?.focus(this)
+  }
+  release_focus() {
+    if (this.freed) throw new Error('Attempted to call release_focus on freed instance')
+    if (this.has_focus()) this.window.gui_release_focus()
+  }
+  _onFocusEnter() {
+    this.focus_entered.emit()
+  }
+  _onFocusExit() {
+    this.focus_exited.emit()
+  }
+  has_theme_color_override(name) { return this.themeColors.has(name) }
+  get_theme_color(name) { return this.themeColors.get(name) ?? new Color(0.2, 0.2, 0.2, 1) }
+  add_theme_color_override(name, color) { this.themeColors.set(name, color); this.theme_changed.emit() }
+  remove_theme_color_override(name) { this.themeColors.delete(name); this.theme_changed.emit() }
+  get_theme_font_size() { return this.themeFontSize }
+  get_theme_stylebox() {
+    return {
+      content_margin_left: this.themePadding.left,
+      content_margin_right: this.themePadding.right,
+      content_margin_top: this.themePadding.top,
+      content_margin_bottom: this.themePadding.bottom,
+    }
+  }
 }
 export class BaseButton extends Control {}
 export class Range extends Control {}
 export class ItemList extends Control {}
 export class Tree extends Control {}
 export class TabBar extends Control {}
-export class TextEdit extends Control {}
+export class TextEdit extends Control {
+  constructor() {
+    super()
+    this.editable = true
+  }
+}
 export class LineEdit extends Control {
-  constructor() { super(); this.text_submitted = new FakeSignal(); this.editing = false; this.editCalls = 0 }
+  constructor() {
+    super()
+    this.text = ''
+    this.placeholder_text = ''
+    this.max_length = 0
+    this.editable = true
+    this.secret = false
+    this.text_changed = new FakeSignal()
+    this.text_submitted = new FakeSignal()
+    this.editing = false
+    this.editCalls = 0
+  }
   is_editing() { return this.editing }
-  edit() { this.editing = true; this.editCalls++ }
+  _onFocusEnter() {
+    super._onFocusEnter()
+    // Mirror Godot LineEdit NOTIFICATION_FOCUS_ENTER -> _edit(): if focus was
+    // released synchronously during gui_focus_changed, LineEdit re-grabs focus.
+    if (!this.has_focus()) {
+      this.grab_focus()
+    }
+  }
+  _onFocusExit() {
+    this.editing = false
+    super._onFocusExit()
+  }
+  edit() {
+    if (!this.has_focus()) {
+      this.grab_focus()
+      return
+    }
+    this.editing = true
+    this.editCalls++
+  }
 }
 export class SubViewportContainer extends Control {}
 export class Camera3D extends Node {}
@@ -293,7 +379,7 @@ export class DisplayServer {
   static screen_get_usable_rect(i) { const u = screen(i).usable; return new Rect2i(u[0], u[1], u[2], u[3]) }
   static screen_get_scale(i) { return screen(i).scale }
   static screen_get_dpi(i) { return screen(i).dpi }
-  static window_get_native_handle(type, id) { return 1000 + id }
+  static window_get_native_handle(type, id) { return state.display.nativeHandles?.[id] ?? (1000 + id) }
   static window_start_drag(id) { state.display.drags.push(id) }
   static window_get_mode(id) { return state.display.modes[id] ?? 0 }
   static window_set_mode(mode, id = 0) { state.display.modes[id] = mode }

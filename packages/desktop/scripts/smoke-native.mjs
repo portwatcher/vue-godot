@@ -9,6 +9,7 @@ import { godotCommandArguments } from '../../godot-js-runtime/scripts/godot-comm
 import { staleFrameworks } from './lib/frameworks.mjs'
 import { installAddon, packageRoot, requireGodotExecutable } from './lib/godot.mjs'
 import { runGodotAppKitCheck } from './check-godot-appkit.mjs'
+import { runInputPanelCheck } from './check-input-panel.mjs'
 import { runAudioBlocksCheck } from './check-audio-blocks.mjs'
 import { runCaptureImageCheck } from './check-capture-image.mjs'
 import { runMicStreamCheck } from './check-mic-stream.mjs'
@@ -561,6 +562,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     // Non-activating windows and the launch guard on real AppKit (no window is shown).
     const godotAppKit = process.platform === 'darwin' ? runGodotAppKitCheck() : { ok: true, skipped: true }
     if (!godotAppKit.ok) failures.push(`godot appkit: ${godotAppKit.failures.join('; ')}`)
+    // Non-activating NSPanel input and Space-safe focus restore on real AppKit (no window is shown).
+    const inputPanel = process.platform === 'darwin' ? runInputPanelCheck() : { ok: true, skipped: true }
+    if (!inputPanel.ok) failures.push(`input panel: ${inputPanel.failures.join('; ')}`)
     // The framework plist carries the package version (an incremental build rewrites it).
     if (process.platform === 'darwin') {
       const version = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf-8')).version
@@ -582,7 +586,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     if (!micStream.ok) failures.push(`mic stream: ${micStream.failures.join('; ')}`)
     console.log(
       JSON.stringify(
-        { godot: version, ...report, packedPackageInsideProject: packed, godotAppKit, spacePlacement, captureImage, audioBlocks, micStream },
+        { godot: version, ...report, packedPackageInsideProject: packed, godotAppKit, inputPanel, spacePlacement, captureImage, audioBlocks, micStream },
         null,
         2,
       ),

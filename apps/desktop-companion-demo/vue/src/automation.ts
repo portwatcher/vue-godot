@@ -37,6 +37,7 @@ import {
 import { convexHull, createHitRegion, createPerspectiveProjector } from '@vue-godot/desktop'
 import type { HitShape } from '@vue-godot/desktop'
 import { createBoneChain } from './character'
+import { runKeyboardFocusSmoke } from './keyboard-smoke'
 import { actions, demo, handles, log } from './store'
 
 function argument(name: string): string | null {
@@ -163,6 +164,12 @@ async function runSmoke(): Promise<void> {
   const withMaterial = meshes.filter((mesh) => mesh.material_override instanceof StandardMaterial3D).length
   expect('material-override', meshes.length > 0 && withMaterial === meshes.length, { meshes: meshes.length, withMaterial })
   checks['launchAtLogin'] = getLaunchAtLoginStatus()
+  const tree: unknown = Engine.get_main_loop()
+  const keyboardSmoke =
+    tree instanceof SceneTree
+      ? await runKeyboardFocusSmoke(tree)
+      : { ok: false, failures: ['no-scene-tree'], details: {} }
+  expect('keyboard-focus-godot', keyboardSmoke.ok, keyboardSmoke)
   const report = { ok: failures.length === 0, failures, checks }
   console.log(`VGD_DEMO_SMOKE ${JSON.stringify(report)}`)
   if (report.ok) console.log('[desktop-demo] smoke passed')

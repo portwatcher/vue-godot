@@ -125,7 +125,10 @@ export type {
   ResolveHtmlComponentStyleOptions,
 } from './utils/styleResolver.js'
 export {
+  computeBoundedDimensions,
+  configureRemoteTextureConcurrency,
   createTextureFromBuffer,
+  DEFAULT_MAX_CONCURRENT_REMOTE_LOADS,
   fetchRemoteTexture,
   loadTexture,
   loadTextureFromBinary,

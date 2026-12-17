@@ -39,6 +39,9 @@ void VueGodotDesktop::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("yield_focus"), &VueGodotDesktop::yield_focus);
 	ClassDB::bind_method(D_METHOD("begin_keyboard_input", "handle"), &VueGodotDesktop::begin_keyboard_input);
 	ClassDB::bind_method(D_METHOD("end_keyboard_input", "handle", "restore_previous_app"), &VueGodotDesktop::end_keyboard_input);
+	ClassDB::bind_method(D_METHOD("begin_input_panel", "handle", "options"), &VueGodotDesktop::begin_input_panel);
+	ClassDB::bind_method(D_METHOD("update_input_panel", "session", "handle", "options"), &VueGodotDesktop::update_input_panel);
+	ClassDB::bind_method(D_METHOD("end_input_panel", "session"), &VueGodotDesktop::end_input_panel);
 	ClassDB::bind_method(D_METHOD("finish_launch"), &VueGodotDesktop::finish_launch);
 	ClassDB::bind_method(D_METHOD("get_launch_info"), &VueGodotDesktop::get_launch_info);
 
@@ -79,6 +82,9 @@ void VueGodotDesktop::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("screen_capture_result", PropertyInfo(Variant::INT, "request_id"), PropertyInfo(Variant::DICTIONARY, "result")));
 	ADD_SIGNAL(MethodInfo("login_item_status_changed", PropertyInfo(Variant::STRING, "status")));
 	ADD_SIGNAL(MethodInfo("keychain_result", PropertyInfo(Variant::INT, "request_id"), PropertyInfo(Variant::DICTIONARY, "result")));
+	ADD_SIGNAL(MethodInfo("input_panel_changed", PropertyInfo(Variant::INT, "session"), PropertyInfo(Variant::STRING, "text")));
+	ADD_SIGNAL(MethodInfo("input_panel_submitted", PropertyInfo(Variant::INT, "session"), PropertyInfo(Variant::STRING, "text")));
+	ADD_SIGNAL(MethodInfo("input_panel_ended", PropertyInfo(Variant::INT, "session"), PropertyInfo(Variant::STRING, "reason")));
 }
 
 String VueGodotDesktop::get_version() const { return VUEGODOT_DESKTOP_VERSION; }
@@ -113,6 +119,9 @@ bool VueGodotDesktop::is_app_active() const { return vgd::is_app_active(); }
 bool VueGodotDesktop::yield_focus() { return vgd::yield_focus(); }
 Dictionary VueGodotDesktop::begin_keyboard_input(int64_t handle) { return vgd::begin_keyboard_input(handle); }
 Dictionary VueGodotDesktop::end_keyboard_input(int64_t handle, bool restore_previous_app) { return vgd::end_keyboard_input(handle, restore_previous_app); }
+Dictionary VueGodotDesktop::begin_input_panel(int64_t handle, const Dictionary &options) { return vgd::begin_input_panel(handle, options); }
+bool VueGodotDesktop::update_input_panel(int64_t session, int64_t handle, const Dictionary &options) { return vgd::update_input_panel(session, handle, options); }
+bool VueGodotDesktop::end_input_panel(int64_t session) { return vgd::end_input_panel(session); }
 Dictionary VueGodotDesktop::finish_launch() { return vgd::finish_launch(); }
 Dictionary VueGodotDesktop::get_launch_info() const { return vgd::get_launch_info(); }
 

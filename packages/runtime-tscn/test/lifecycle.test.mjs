@@ -6,7 +6,7 @@ register(new URL('./godot-loader.mjs', import.meta.url).href)
 
 const [
   { createApp },
-  { h, nextTick, onMounted, onUnmounted },
+  { Fragment, h, nextTick, onMounted, onUnmounted, ref },
   { ClassDB, Node },
 ] = await Promise.all([
   import('../dist/index.js'),
@@ -151,4 +151,48 @@ test('failed mounts leave the root reusable for a later successful app', async (
   recoveredApp.unmount()
   await nextTick()
   assert.deepEqual(root.children, [])
+})
+
+test('empty text nodes (Vue Fragment anchors) are hidden and show when text becomes non-empty', async () => {
+  const root = new Node('root')
+  const dynamicText = ref('')
+  const app = createApp({
+    setup() {
+      return () =>
+        h('GridContainer', null, [
+          h(Fragment, null, [h('PanelContainer'), h('PanelContainer')]),
+          dynamicText.value,
+          h('Label', { text: '' }),
+        ])
+    },
+  })
+
+  app.mount(root)
+  await nextTick()
+
+  const grid = root.children[0]
+  const visibleChildren = grid.children.filter((child) => child.visible)
+  // Two PanelContainers + one explicit <Label text=""> element stay visible;
+  // Fragment empty start/end anchors and the empty dynamic text node are hidden.
+  assert.equal(visibleChildren.length, 3)
+  assert.equal(visibleChildren[0].name, 'PanelContainer')
+  assert.equal(visibleChildren[1].name, 'PanelContainer')
+  assert.equal(visibleChildren[2].name, 'Label')
+
+  const hiddenAnchors = grid.children.filter((child) => !child.visible)
+  assert.ok(hiddenAnchors.length >= 3)
+  assert.ok(hiddenAnchors.every((child) => child.text === ''))
+
+  dynamicText.value = 'hello'
+  await nextTick()
+  const shownText = grid.children.find((child) => child.text === 'hello')
+  assert.ok(shownText)
+  assert.equal(shownText.visible, true)
+
+  dynamicText.value = ''
+  await nextTick()
+  assert.equal(shownText.visible, false)
+
+  app.unmount()
+  await nextTick()
 })
