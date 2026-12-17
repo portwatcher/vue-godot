@@ -621,6 +621,39 @@ export function load(url, context, nextLoad) {
           this._bufferByteLength = buffer.byteLength
           return 0
         }
+
+        get_width() {
+          return this._width ?? 64
+        }
+
+        get_height() {
+          return this._height ?? 64
+        }
+
+        resize(width, height) {
+          this._width = width
+          this._height = height
+        }
+
+        get_region(rect) {
+          const cropped = new Image()
+          cropped._bufferByteLength = this._bufferByteLength
+          cropped._scale = this._scale
+          cropped._width = rect.size.x
+          cropped._height = rect.size.y
+          return cropped
+        }
+
+        generate_mipmaps() {
+          return 0
+        }
+      }
+
+      export class Rect2i {
+        constructor(x = 0, y = 0, width = 0, height = 0) {
+          this.position = { x, y }
+          this.size = { x: width, y: height }
+        }
       }
 
       export class ImageTexture {
