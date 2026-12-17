@@ -15,6 +15,9 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
+#include <memory>
+#include <string>
 #include <cstdlib>
 #include <map>
 #include <mutex>
@@ -25,6 +28,7 @@
 #include "desktop_platform.h"
 #include "audio_blocks.h"
 #include "capture_image.h"
+#include "mic_stream.h"
 #include "godot_appkit.h"
 #include "space_placement.h"
 
@@ -145,10 +149,18 @@ void emit_deferred2(const StringName &signal, const Variant &arg1, const Variant
 // From any thread: call_deferred queues the emit on Godot's main message
 // queue (thread-safe), which the main loop flushes every iteration, with or
 // without a display server.
-void emit_deferred2_from_any_thread(const char *signal, const Variant &arg1, const Variant &arg2) {
+void emit_deferred_from_any_thread(const char *signal, const Variant &arg) {
 	std::lock_guard<std::mutex> lock(g_singleton_mutex);
 	if (g_singleton != nullptr) {
-		g_singleton->call_deferred("emit_signal", StringName(signal), arg1, arg2);
+		g_singleton->call_deferred("emit_signal", StringName(signal), arg);
+	}
+}
+
+// From any thread: `build` makes the value only while the singleton exists.
+void emit_built_from_any_thread(const char *signal, Variant (^build)(void)) {
+	std::lock_guard<std::mutex> lock(g_singleton_mutex);
+	if (g_singleton != nullptr) {
+		g_singleton->call_deferred("emit_signal", StringName(signal), build());
 	}
 }
 
@@ -628,7 +640,9 @@ void core_init(const LaunchSettings &settings) {
 				[]() { return g_launch_phase; },
 				[]() { g_unbundled_activation_skipped = true; });
 		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-			vgd::finish_launch();
+			if (g_active) { // not after shutdown(): nothing of Godot is made then
+				vgd::finish_launch();
+			}
 		});
 	} else if (settings.accessory_policy) {
 		[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
@@ -672,6 +686,9 @@ void shutdown() {
 	g_wheel_windows = nil;
 	capture_shutdown();
 	vgd::microphone_capture_stop();
+	// Timers still pending on the main queue (the launch's 5 s limit) do
+	// nothing from now on.
+	g_active = false;
 	std::lock_guard<std::mutex> lock(g_singleton_mutex);
 	g_singleton = nullptr; // Keychain requests still running emit nothing
 }
@@ -1688,9 +1705,11 @@ Dictionary microphone_request() {
 	}
 	[AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio
 							 completionHandler:^(BOOL granted) {
-								 // The handler runs on an arbitrary queue: emit from the main thread.
-								 dispatch_async(dispatch_get_main_queue(), ^{
-									 emit_deferred("microphone_permission_result", granted ? String("granted") : String("denied"));
+								 // An arbitrary queue: queued for the main loop from here (the
+								 // main dispatch queue does not run in a headless run), and
+								 // nothing is built after shutdown.
+								 emit_built_from_any_thread("microphone_permission_result", ^Variant {
+									 return granted ? String("granted") : String("denied");
 								 });
 							 }];
 	Dictionary result = success();
@@ -2073,23 +2092,66 @@ Dictionary get_screen_state() {
 } // namespace vgd
 
 // ---- Microphone capture (AVAudioEngine), between an explicit start and stop ----
+//
+// Threads. Every engine operation (open, close, restart after a device
+// change) runs on mic_queue(), a private serial queue; it works the same in
+// a headless run, where nothing drains the main dispatch queue. The tap
+// thread only feeds its engine's MicStream (mic_stream.h): no allocation, no
+// Godot call, only the stream's own short lock. When it queued a block and
+// no wake-up is pending, one microphone_capture_ready(session) signal is
+// queued for the main loop, and the app reads everything that is ready with
+// microphone_capture_drain(session). So Godot's message queue holds at most
+// one entry of the capture however long the main loop does not run (a tray
+// menu is open), and each stream keeps at most max_queue_ms of blocks: the
+// oldest are dropped and counted.
 
 namespace {
 
-AVAudioEngine *g_mic_engine = nil;
-// The running session (0: none); the tap compares it before every block.
-std::atomic<int64_t> g_mic_session{ 0 };
+dispatch_queue_t mic_queue() {
+	static dispatch_queue_t queue = nullptr;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		queue = dispatch_queue_create("org.vuegodot.desktop.microphone", DISPATCH_QUEUE_SERIAL);
+	});
+	return queue;
+}
+
+struct MicOpen {
+	bool ok = false;
+	std::string error;
+	int64_t code = 0;
+	std::string exception;
+};
+
+// Any thread:
+std::atomic<int64_t> g_mic_session{ 0 }; // the running session, 0: none
+std::atomic<bool> g_mic_wake_pending{ false };
+std::mutex g_mic_chain_mutex;
+std::shared_ptr<vgd_macos::MicChain> g_mic_chain; // under g_mic_chain_mutex
+int64_t g_mic_chain_session = 0; // under g_mic_chain_mutex
+
+// On mic_queue only:
 int64_t g_mic_next_session = 1;
-double g_mic_block_ms = 20;
-bool g_mic_voice_processing = false;
-// Fed on the tap's thread only (one engine at a time).
-vgd_macos::AudioBlocker g_mic_blocker;
+AVAudioEngine *g_mic_engine = nil;
+id g_mic_fake = nil; // the test source (VUEGODOT_DESKTOP_TEST_MICROPHONE_FAKE)
+std::shared_ptr<vgd_macos::MicStream> g_mic_stream;
 id g_mic_config_observer = nil;
 AudioObjectPropertyListenerBlock g_mic_default_listener = nil;
 uint64_t g_mic_restart_generation = 0;
-NSString *g_mic_device_name = @"";
+double g_mic_block_ms = 20;
+int g_mic_queue_blocks = 50;
+bool g_mic_voice_processing = false;
+id<NSObject> g_mic_activity = nil;
+std::string g_mic_device_name;
 double g_mic_sample_rate = 0;
-int64_t g_mic_channels = 0;
+int g_mic_channels = 0;
+std::string g_mic_fake_mode; // empty: the real device
+int g_mic_fake_device = 0;
+
+std::shared_ptr<vgd_macos::MicChain> mic_chain() {
+	std::lock_guard<std::mutex> lock(g_mic_chain_mutex);
+	return g_mic_chain;
+}
 
 // Tests only: VUEGODOT_DESKTOP_TEST_MICROPHONE_STATUS replaces the permission
 // state that the start checks (the smoke checks the refusal without a device).
@@ -2098,152 +2160,444 @@ String microphone_status_for_capture() {
 	return (test != nullptr && test[0] != '\0') ? String(test) : vgd::microphone_status();
 }
 
-NSString *default_input_device_name() {
-	AudioObjectPropertyAddress address = { kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal,
-		kAudioObjectPropertyElementMain };
-	AudioDeviceID device = kAudioObjectUnknown;
-	UInt32 size = sizeof(device);
-	if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, 0, nullptr, &size, &device) != noErr ||
-			device == kAudioObjectUnknown) {
-		return @"";
+// Tests only: VUEGODOT_DESKTOP_TEST_MICROPHONE_FAKE=1 lets the start option
+// test_fake ("steady", "change", "stale") replace the device by a generated
+// source on its own thread, through the same stream, queue and restart code;
+// no device is opened (scripts/smoke-native.mjs).
+bool microphone_fake_allowed() {
+	const char *text = getenv("VUEGODOT_DESKTOP_TEST_MICROPHONE_FAKE");
+	return text != nullptr && text[0] == '1';
+}
+
+void mic_wake_fn(void *context) {
+	emit_deferred_from_any_thread("microphone_capture_ready", (int64_t)(intptr_t)context);
+}
+
+// Any thread (the tap thread too): one wake-up until the app drains.
+void mic_wake(int64_t session) {
+	if (!g_mic_wake_pending.exchange(true)) {
+		dispatch_async_f(mic_queue(), (void *)(intptr_t)session, mic_wake_fn);
 	}
+}
+
+void mic_end(int64_t session, const char *event, const std::string &error, int64_t code);
+
+void mic_bad_format_fn(void *context) {
+	const int64_t session = (int64_t)(intptr_t)context;
+	if (session == g_mic_session.load()) {
+		mic_end(session, "error", "unsupported-format", 0);
+	}
+}
+
+// The tap thread: float samples into the stream; anything else ends the
+// capture with an error once (never silently).
+void mic_feed(vgd_macos::MicStream *stream, int64_t session, const float *const *channels, int channel_count, int frames,
+		bool interleaved, bool is_float) {
+	if (!is_float || channels == nullptr) {
+		if (stream->mark_bad_format()) {
+			dispatch_async_f(mic_queue(), (void *)(intptr_t)session, mic_bad_format_fn);
+		}
+		return;
+	}
+	if (stream->push(channels, channel_count, frames, interleaved)) {
+		mic_wake(session);
+	}
+}
+
+NSString *core_audio_device_name(AudioDeviceID device) {
 	AudioObjectPropertyAddress name_address = { kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal,
 		kAudioObjectPropertyElementMain };
 	CFStringRef name = nullptr;
-	size = sizeof(name);
+	UInt32 size = sizeof(name);
 	if (AudioObjectGetPropertyData(device, &name_address, 0, nullptr, &size, &name) != noErr || name == nullptr) {
 		return @"";
 	}
 	return (__bridge_transfer NSString *)name;
 }
 
-Dictionary mic_device_info() {
-	Dictionary info;
-	info["device"] = to_godot(g_mic_device_name);
-	info["sample_rate"] = g_mic_sample_rate;
-	info["channels"] = g_mic_channels;
-	info["block_frames"] = (int64_t)g_mic_blocker.block_frames();
-	return info;
+AudioDeviceID default_input_device() {
+	AudioObjectPropertyAddress address = { kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal,
+		kAudioObjectPropertyElementMain };
+	AudioDeviceID device = kAudioObjectUnknown;
+	UInt32 size = sizeof(device);
+	if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, 0, nullptr, &size, &device) != noErr) {
+		return kAudioObjectUnknown;
+	}
+	return device;
 }
 
-void mic_close_engine() {
+void mic_schedule_restart(int64_t session);
+
+// mic_queue: a configuration change of `source`; a notification of an engine
+// that is no longer the current one (an older session, or before a restart)
+// changes nothing.
+void mic_source_changed(id source, int64_t session) {
+	if (session == 0 || session != g_mic_session.load() || source == nil ||
+			(source != g_mic_engine && source != g_mic_fake)) {
+		return;
+	}
+	mic_schedule_restart(session);
+}
+
+} // namespace
+
+// The test source: buffers of 10 ms of a sine on its own serial queue, at
+// real-time pace, into the stream as a tap would.
+@interface VGDMicFakeSource : NSObject
+- (instancetype)initWithRate:(double)rate
+					channels:(int)channels
+				 interleaved:(BOOL)interleaved
+					  stream:(std::shared_ptr<vgd_macos::MicStream>)stream
+					 session:(int64_t)session;
+- (void)start;
+- (void)stop;
+@end
+
+@implementation VGDMicFakeSource {
+	std::shared_ptr<vgd_macos::MicStream> _stream;
+	int64_t _session;
+	double _rate;
+	int _channels;
+	BOOL _interleaved;
+	dispatch_queue_t _queue;
+	dispatch_source_t _timer;
+	std::vector<std::vector<float>> _planes;
+	std::vector<const float *> _pointers;
+	std::vector<float> _packed;
+	const float *_packedPointer;
+	int _frames;
+	int64_t _phase;
+}
+
+- (instancetype)initWithRate:(double)rate
+					channels:(int)channels
+				 interleaved:(BOOL)interleaved
+					  stream:(std::shared_ptr<vgd_macos::MicStream>)stream
+					 session:(int64_t)session {
+	if ((self = [super init])) {
+		_stream = stream;
+		_session = session;
+		_rate = rate;
+		_channels = channels;
+		_interleaved = interleaved;
+		_frames = (int)(rate / 100);
+		_planes.assign((size_t)channels, std::vector<float>((size_t)_frames, 0.0f));
+		for (auto &plane : _planes) {
+			_pointers.push_back(plane.data());
+		}
+		_packed.assign((size_t)channels * (size_t)_frames, 0.0f);
+		_packedPointer = _packed.data();
+		_phase = 0;
+	}
+	return self;
+}
+
+- (void)start {
+	_queue = dispatch_queue_create("org.vuegodot.desktop.microphone.fake", DISPATCH_QUEUE_SERIAL);
+	_timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _queue);
+	dispatch_source_set_timer(_timer, dispatch_time(DISPATCH_TIME_NOW, 0), 10 * NSEC_PER_MSEC, NSEC_PER_MSEC);
+	__unsafe_unretained VGDMicFakeSource *source = self; // the timer is cancelled in stop, before the source goes
+	dispatch_source_set_event_handler(_timer, ^{
+		[source produce];
+	});
+	dispatch_resume(_timer);
+}
+
+- (void)produce {
+	for (int f = 0; f < _frames; f++) {
+		const float sample = 0.25f * (float)std::sin(2 * M_PI * 440.0 * (double)(_phase + f) / _rate);
+		for (int c = 0; c < _channels; c++) {
+			_planes[(size_t)c][(size_t)f] = sample;
+			_packed[(size_t)f * _channels + c] = sample;
+		}
+	}
+	_phase += _frames;
+	mic_feed(_stream.get(), _session, _interleaved ? &_packedPointer : _pointers.data(), _channels, _frames, _interleaved, true);
+}
+
+- (void)stop {
+	if (_timer != nil) {
+		dispatch_source_cancel(_timer);
+		// Wait for a running tick: after stop the source feeds nothing.
+		dispatch_sync(_queue, ^{
+		});
+		_timer = nil;
+	}
+}
+@end
+
+namespace {
+
+struct FakeDevice {
+	double rate;
+	int channels;
+	bool interleaved;
+};
+
+// mic_queue: the test source's next "device".
+MicOpen mic_open_fake(int64_t session) {
+	MicOpen result;
+	static const FakeDevice change_devices[] = { { 48000, 2, true }, { 16000, 1, false } };
+	static const FakeDevice steady_device = { 48000, 2, false };
+	const bool change = g_mic_fake_mode == "change";
+	const int count = change ? 2 : 1;
+	if (g_mic_fake_device >= count) {
+		result.error = "no-device";
+		return result;
+	}
+	const FakeDevice device = change ? change_devices[g_mic_fake_device] : steady_device;
+	g_mic_fake_device += 1;
+	auto stream = std::make_shared<vgd_macos::MicStream>(device.rate, g_mic_block_ms, g_mic_queue_blocks);
+	VGDMicFakeSource *source = [[VGDMicFakeSource alloc] initWithRate:device.rate
+															 channels:device.channels
+														  interleaved:device.interleaved
+															   stream:stream
+															  session:session];
+	g_mic_fake = source;
+	g_mic_stream = stream;
+	g_mic_sample_rate = device.rate;
+	g_mic_channels = device.channels;
+	g_mic_device_name = "Test input " + std::to_string(g_mic_fake_device);
+	[source start];
+	if (change) {
+		// The default input changes 300 ms after each open; after the last
+		// device none is left (device-lost).
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), mic_queue(), ^{
+			mic_source_changed(source, session);
+		});
+	} else if (g_mic_fake_mode == "stale") {
+		// A configuration change of this source that arrives late, when the
+		// app has stopped this session and started another: it must change
+		// nothing.
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 450 * NSEC_PER_MSEC), mic_queue(), ^{
+			mic_source_changed(source, session);
+		});
+	}
+	result.ok = true;
+	return result;
+}
+
+// mic_queue: an engine on the default input device, feeding a new stream.
+MicOpen mic_open_source(int64_t session) {
+	if (!g_mic_fake_mode.empty()) {
+		return mic_open_fake(session);
+	}
+	MicOpen result;
+	const AudioDeviceID device = default_input_device();
+	if (device == kAudioObjectUnknown) {
+		result.error = "no-device"; // before voice processing, which would fail first
+		return result;
+	}
+	AVAudioEngine *engine = [[AVAudioEngine alloc] init];
+	bool tapped = false;
+	// installTapOnBus:, prepare and the voice-processing switch raise an
+	// NSException (not an NSError) when the device goes away or its format
+	// changes meanwhile: a failed start, never an abort.
+	@try {
+		AVAudioInputNode *input = engine.inputNode;
+		AVAudioFormat *hardware = [input inputFormatForBus:0];
+		if (hardware == nil || hardware.sampleRate <= 0 || hardware.channelCount == 0) {
+			result.error = "no-device";
+			return result;
+		}
+		if (g_mic_voice_processing) {
+			NSError *error = nil;
+			if (![input setVoiceProcessingEnabled:YES error:&error]) {
+				result.error = "start-failed";
+				result.code = error != nil ? (int64_t)error.code : 0;
+				return result;
+			}
+		}
+		AVAudioFormat *output = [input outputFormatForBus:0];
+		if (output == nil || output.sampleRate <= 0 || output.channelCount == 0) {
+			result.error = "no-device";
+			return result;
+		}
+		// Float samples, one buffer per channel, at the device's rate: what
+		// MicStream reads (the tap still checks each buffer).
+		AVAudioFormat *tap_format = [[AVAudioFormat alloc] initWithCommonFormat:AVAudioPCMFormatFloat32
+																	 sampleRate:output.sampleRate
+																	   channels:output.channelCount
+																	interleaved:NO];
+		auto stream = std::make_shared<vgd_macos::MicStream>(output.sampleRate, g_mic_block_ms, g_mic_queue_blocks);
+		[input installTapOnBus:0
+					bufferSize:(AVAudioFrameCount)stream->block_frames()
+						format:tap_format
+						 block:^(AVAudioPCMBuffer *buffer, AVAudioTime *when) {
+							 AVAudioFormat *format = buffer.format;
+							 mic_feed(stream.get(), session, buffer.floatChannelData, (int)format.channelCount,
+									 (int)buffer.frameLength, format.isInterleaved,
+									 format.commonFormat == AVAudioPCMFormatFloat32);
+						 }];
+		tapped = true;
+		[engine prepare];
+		NSError *error = nil;
+		if (![engine startAndReturnError:&error]) {
+			[input removeTapOnBus:0];
+			result.error = "start-failed";
+			result.code = error != nil ? (int64_t)error.code : 0;
+			return result;
+		}
+		g_mic_engine = engine;
+		g_mic_stream = stream;
+		g_mic_sample_rate = output.sampleRate;
+		g_mic_channels = (int)output.channelCount;
+		g_mic_device_name = core_audio_device_name(device).UTF8String ?: "";
+		g_mic_config_observer = [[NSNotificationCenter defaultCenter]
+				addObserverForName:AVAudioEngineConfigurationChangeNotification
+							object:engine
+							 queue:nil
+						usingBlock:^(NSNotification *note) {
+							id source = note.object;
+							dispatch_async(mic_queue(), ^{
+								mic_source_changed(source, session);
+							});
+						}];
+		result.ok = true;
+	} @catch (NSException *exception) {
+		if (tapped) {
+			@try {
+				[engine.inputNode removeTapOnBus:0];
+			} @catch (NSException *) {
+			}
+		}
+		result.ok = false;
+		result.error = "start-failed";
+		result.exception = exception.name.UTF8String ?: "NSException";
+	}
+	return result;
+}
+
+// mic_queue: the engine stops (the device is released: the microphone
+// indicator goes off) and its stream takes no more blocks.
+void mic_close_source() {
 	if (g_mic_config_observer != nil) {
 		[[NSNotificationCenter defaultCenter] removeObserver:g_mic_config_observer];
 		g_mic_config_observer = nil;
 	}
 	if (g_mic_engine != nil) {
-		[g_mic_engine.inputNode removeTapOnBus:0];
-		[g_mic_engine stop];
-		g_mic_engine = nil; // the device is released: the microphone indicator goes off
+		@try {
+			[g_mic_engine.inputNode removeTapOnBus:0];
+			[g_mic_engine stop];
+		} @catch (NSException *) {
+		}
+		g_mic_engine = nil;
+	}
+	if (g_mic_fake != nil) {
+		[(VGDMicFakeSource *)g_mic_fake stop];
+		g_mic_fake = nil;
+	}
+	if (g_mic_stream) {
+		g_mic_stream->close();
+		g_mic_stream = nullptr;
 	}
 }
 
-void mic_schedule_restart();
-
-// Main thread: an engine on the default input device for `session`.
-Dictionary mic_open_engine(int64_t session) {
-	AVAudioEngine *engine = [[AVAudioEngine alloc] init];
-	AVAudioInputNode *input = engine.inputNode;
-	if (g_mic_voice_processing) {
-		NSError *error = nil;
-		if (![input setVoiceProcessingEnabled:YES error:&error]) {
-			Dictionary result = failure("start-failed");
-			result["code"] = error != nil ? (int64_t)error.code : (int64_t)0;
-			return result;
-		}
-	}
-	AVAudioFormat *format = [input outputFormatForBus:0];
-	if (format == nil || format.sampleRate <= 0 || format.channelCount == 0) {
-		return failure("no-device");
-	}
-	g_mic_blocker.configure(format.sampleRate, g_mic_block_ms);
-	g_mic_sample_rate = format.sampleRate;
-	g_mic_channels = (int64_t)format.channelCount;
-	g_mic_device_name = default_input_device_name();
-	const double rate = format.sampleRate;
-	// The tap runs on an AVAudioEngine thread, not the main thread.
-	[input installTapOnBus:0
-				bufferSize:(AVAudioFrameCount)g_mic_blocker.block_frames()
-					format:format
-					 block:^(AVAudioPCMBuffer *buffer, AVAudioTime *when) {
-						 if (g_mic_session.load() != session || buffer.floatChannelData == nullptr) {
-							 return;
-						 }
-						 g_mic_blocker.push(buffer.floatChannelData, (int)buffer.format.channelCount, (int)buffer.frameLength,
-								 [&](const float *mono, int frames, float rms, float peak) {
-									 const std::vector<float> samples(mono, mono + frames);
-									 emit_result_from_any_thread("microphone_block", session, ^Dictionary {
-										 PackedVector2Array packed;
-										 packed.resize((int64_t)samples.size());
-										 Vector2 *write = packed.ptrw();
-										 for (size_t i = 0; i < samples.size(); i++) {
-											 write[i] = Vector2(samples[i], samples[i]);
-										 }
-										 Dictionary block;
-										 block["frames"] = packed;
-										 block["sample_rate"] = rate;
-										 block["frame_count"] = (int64_t)samples.size();
-										 block["rms"] = (double)rms;
-										 block["peak"] = (double)peak;
-										 return block;
-									 });
-								 });
-					 }];
-	[engine prepare];
-	NSError *error = nil;
-	if (![engine startAndReturnError:&error]) {
-		[input removeTapOnBus:0];
-		Dictionary result = failure("start-failed");
-		result["code"] = error != nil ? (int64_t)error.code : (int64_t)0;
-		return result;
-	}
-	g_mic_engine = engine;
-	g_mic_config_observer = [[NSNotificationCenter defaultCenter] addObserverForName:AVAudioEngineConfigurationChangeNotification
-																			 object:engine
-																			  queue:[NSOperationQueue mainQueue]
-																		 usingBlock:^(NSNotification *note) {
-																			 mic_schedule_restart();
-																		 }];
-	Dictionary result = mic_device_info();
-	result["ok"] = true;
-	result["session"] = session;
-	return result;
-}
-
-// Main thread: the default input device or the engine's configuration
-// changed. Coalesced; the capture goes on with the new default device.
-void mic_schedule_restart() {
-	const uint64_t generation = ++g_mic_restart_generation;
-	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(150 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
-		const int64_t session = g_mic_session.load();
-		if (generation != g_mic_restart_generation || session == 0) {
-			return;
-		}
-		mic_close_engine();
-		Dictionary opened = mic_open_engine(session);
-		Dictionary info = opened;
-		if (bool(opened["ok"])) {
-			info["event"] = "device-changed";
-		} else {
-			info["event"] = String(opened["error"]) == "no-device" ? "device-lost" : "error";
-			g_mic_session = 0;
-		}
-		emit_deferred2("microphone_capture_event", session, info);
-	});
-}
-
-void mic_listen_default_device(bool listen) {
+void mic_listen_default_device(bool listen, int64_t session) {
 	AudioObjectPropertyAddress address = { kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal,
 		kAudioObjectPropertyElementMain };
 	if (listen && g_mic_default_listener == nil) {
 		g_mic_default_listener = ^(UInt32 count, const AudioObjectPropertyAddress *addresses) {
-			mic_schedule_restart();
+			if (session == g_mic_session.load()) {
+				mic_schedule_restart(session); // on mic_queue
+			}
 		};
-		AudioObjectAddPropertyListenerBlock(kAudioObjectSystemObject, &address, dispatch_get_main_queue(), g_mic_default_listener);
+		AudioObjectAddPropertyListenerBlock(kAudioObjectSystemObject, &address, mic_queue(), g_mic_default_listener);
 	} else if (!listen && g_mic_default_listener != nil) {
-		AudioObjectRemovePropertyListenerBlock(kAudioObjectSystemObject, &address, dispatch_get_main_queue(), g_mic_default_listener);
+		AudioObjectRemovePropertyListenerBlock(kAudioObjectSystemObject, &address, mic_queue(), g_mic_default_listener);
 		g_mic_default_listener = nil;
 	}
+}
+
+void mic_end_activity() {
+	if (g_mic_activity != nil) {
+		[[NSProcessInfo processInfo] endActivity:g_mic_activity];
+		g_mic_activity = nil;
+	}
+}
+
+vgd_macos::MicEvent mic_device_event(const char *event) {
+	vgd_macos::MicEvent info;
+	info.event = event;
+	info.device = g_mic_device_name;
+	info.sample_rate = g_mic_sample_rate;
+	info.channels = g_mic_channels;
+	info.block_frames = g_mic_stream ? g_mic_stream->block_frames() : 0;
+	return info;
+}
+
+// mic_queue: the session ends by itself (device lost, a failed restart, a
+// format the capture cannot read): everything is released, the listeners
+// too, and the reader gets the end event after the last blocks.
+void mic_end(int64_t session, const char *event, const std::string &error, int64_t code) {
+	g_mic_session = 0;
+	g_mic_restart_generation++;
+	mic_listen_default_device(false, 0);
+	mic_close_source();
+	mic_end_activity();
+	vgd_macos::MicEvent info;
+	info.event = event;
+	info.error = error;
+	info.code = code;
+	if (auto chain = mic_chain()) {
+		chain->add_event(info);
+	}
+	mic_wake(session);
+}
+
+// mic_queue: the default input device or the engine's configuration changed.
+// Coalesced; the capture goes on with the new default device, or ends.
+void mic_schedule_restart(int64_t session) {
+	const uint64_t generation = ++g_mic_restart_generation;
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(150 * NSEC_PER_MSEC)), mic_queue(), ^{
+		if (generation != g_mic_restart_generation || session != g_mic_session.load()) {
+			return;
+		}
+		mic_close_source();
+		const MicOpen opened = mic_open_source(session);
+		if (!opened.ok) {
+			mic_end(session, opened.error == "no-device" ? "device-lost" : "error", opened.error, opened.code);
+			return;
+		}
+		if (auto chain = mic_chain()) {
+			// The old stream's blocks, then this event, then the new stream's.
+			chain->add_event(mic_device_event("device-changed"));
+			chain->add_stream(g_mic_stream);
+		}
+		mic_wake(session);
+	});
+}
+
+Dictionary mic_event_dictionary(const vgd_macos::MicEvent &event) {
+	Dictionary result;
+	result["kind"] = "event";
+	result["event"] = String(event.event.c_str());
+	result["device"] = String::utf8(event.device.c_str());
+	result["sample_rate"] = event.sample_rate;
+	result["channels"] = (int64_t)event.channels;
+	result["block_frames"] = (int64_t)event.block_frames;
+	result["ok"] = event.event == "device-changed";
+	result["error"] = String(event.error.c_str());
+	result["code"] = event.code;
+	return result;
+}
+
+Dictionary mic_block_dictionary(const vgd_macos::MicBlock &block) {
+	PackedVector2Array packed;
+	packed.resize((int64_t)block.samples.size());
+	Vector2 *write = packed.ptrw();
+	for (size_t i = 0; i < block.samples.size(); i++) {
+		write[i] = Vector2(block.samples[i], block.samples[i]);
+	}
+	Dictionary result;
+	result["kind"] = "block";
+	result["frames"] = packed;
+	result["sample_rate"] = block.sample_rate;
+	result["frame_count"] = (int64_t)block.samples.size();
+	result["rms"] = (double)block.rms;
+	result["peak"] = (double)block.peak;
+	result["dropped_before"] = (int64_t)block.dropped_before;
+	return result;
 }
 
 } // namespace
@@ -2255,7 +2609,7 @@ Dictionary microphone_capture_start(const Dictionary &options) {
 		return failure("unsupported");
 	}
 	// Never opens the device without the permission: the request (and its
-	// prompt) is requestMicrophonePermission()'s job, at the moment it is needed.
+	// prompt) is requestMicrophonePermission()'s job, after a user action.
 	const String status = microphone_status_for_capture();
 	if (status != "granted") {
 		Dictionary result = failure("not-granted");
@@ -2263,37 +2617,148 @@ Dictionary microphone_capture_start(const Dictionary &options) {
 		return result;
 	}
 	microphone_capture_stop(); // one capture at a time
-	const double block_ms = double(options.get("block_ms", 20.0));
-	g_mic_block_ms = block_ms < 5 ? 5 : (block_ms > 200 ? 200 : block_ms);
-	g_mic_voice_processing = bool(options.get("voice_processing", false));
-	const int64_t session = g_mic_next_session++;
-	g_mic_session = session;
-	Dictionary opened = mic_open_engine(session);
-	if (!bool(opened["ok"])) {
-		g_mic_session = 0;
-		return opened;
+	g_mic_wake_pending = false; // a wake-up of the stopped session is not waited for
+	const double requested_ms = double(options.get("block_ms", 20.0));
+	const double block_ms = requested_ms < 5 ? 5 : (requested_ms > 200 ? 200 : requested_ms);
+	const double requested_queue = double(options.get("max_queue_ms", 1000.0));
+	const double queue_ms = requested_queue < 2 * block_ms ? 2 * block_ms : (requested_queue > 10000 ? 10000 : requested_queue);
+	const int capacity = (int)std::ceil(queue_ms / block_ms);
+	const bool voice_processing = bool(options.get("voice_processing", false));
+	const std::string fake = microphone_fake_allowed() ? std::string(String(options.get("test_fake", "")).utf8().get_data()) : std::string();
+	__block MicOpen opened;
+	__block int64_t session = 0;
+	__block std::string device_name;
+	__block double sample_rate = 0;
+	__block int channels = 0;
+	__block int block_frames = 0;
+	dispatch_sync(mic_queue(), ^{
+		g_mic_block_ms = block_ms;
+		g_mic_queue_blocks = capacity;
+		g_mic_voice_processing = voice_processing;
+		g_mic_fake_mode = fake;
+		g_mic_fake_device = 0;
+		session = g_mic_next_session++;
+		auto chain = std::make_shared<vgd_macos::MicChain>();
+		{
+			std::lock_guard<std::mutex> lock(g_mic_chain_mutex);
+			g_mic_chain = chain;
+			g_mic_chain_session = session;
+		}
+		g_mic_session = session;
+		opened = mic_open_source(session);
+		if (!opened.ok) {
+			g_mic_session = 0;
+			std::lock_guard<std::mutex> lock(g_mic_chain_mutex);
+			g_mic_chain = nullptr;
+			g_mic_chain_session = 0;
+			return;
+		}
+		chain->add_stream(g_mic_stream);
+		mic_listen_default_device(true, session);
+		// Blocks keep their pace in the background: no App Nap while the
+		// capture runs (the system may still sleep when idle).
+		g_mic_activity = [[NSProcessInfo processInfo] beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep
+																		reason:@"Microphone capture"];
+		device_name = g_mic_device_name;
+		sample_rate = g_mic_sample_rate;
+		channels = g_mic_channels;
+		block_frames = g_mic_stream->block_frames();
+	});
+	if (!opened.ok) {
+		Dictionary result = failure(opened.error.c_str());
+		result["code"] = opened.code;
+		if (!opened.exception.empty()) {
+			result["exception"] = String(opened.exception.c_str());
+		}
+		return result;
 	}
-	mic_listen_default_device(true);
-	return opened;
+	Dictionary result = success();
+	result["session"] = session;
+	result["device"] = String::utf8(device_name.c_str());
+	result["sample_rate"] = sample_rate;
+	result["channels"] = (int64_t)channels;
+	result["block_frames"] = (int64_t)block_frames;
+	result["queue_blocks"] = (int64_t)capacity;
+	return result;
 }
 
 bool microphone_capture_stop() {
-	const bool running = g_mic_session.load() != 0 || g_mic_engine != nil;
-	g_mic_session = 0;
-	g_mic_restart_generation++;
-	mic_listen_default_device(false);
-	mic_close_engine();
+	__block bool running = false;
+	dispatch_sync(mic_queue(), ^{
+		running = g_mic_session.load() != 0 || g_mic_engine != nil || g_mic_fake != nil;
+		g_mic_session = 0;
+		g_mic_restart_generation++; // a scheduled restart opens nothing
+		mic_listen_default_device(false, 0);
+		mic_close_source();
+		mic_end_activity();
+	});
+	std::lock_guard<std::mutex> lock(g_mic_chain_mutex);
+	if (g_mic_chain) {
+		g_mic_chain->clear(); // what was not read is dropped
+	}
+	g_mic_chain = nullptr;
+	g_mic_chain_session = 0;
 	return running;
 }
 
+Dictionary microphone_capture_drain(int64_t session) {
+	// A block queued from now on wakes the app again.
+	g_mic_wake_pending = false;
+	std::shared_ptr<vgd_macos::MicChain> chain;
+	{
+		std::lock_guard<std::mutex> lock(g_mic_chain_mutex);
+		if (session != 0 && session == g_mic_chain_session) {
+			chain = g_mic_chain;
+		}
+	}
+	Dictionary result = success();
+	Array items;
+	if (chain) {
+		vgd_macos::MicChain::Item item;
+		while (chain->next(item)) {
+			items.push_back(item.is_event ? mic_event_dictionary(item.event) : mic_block_dictionary(item.block));
+		}
+	}
+	result["items"] = items;
+	result["dropped"] = chain ? (int64_t)chain->dropped() : (int64_t)0;
+	result["session"] = session;
+	result["running"] = session != 0 && g_mic_session.load() == session;
+	return result;
+}
+
 Dictionary microphone_capture_state() {
-	Dictionary result = mic_device_info();
+	__block std::string device_name;
+	__block double sample_rate = 0;
+	__block int channels = 0;
+	__block int block_frames = 0;
+	__block bool listening = false;
+	__block bool app_nap_suppressed = false;
+	__block bool voice_processing = false;
+	if (g_active) {
+		dispatch_sync(mic_queue(), ^{
+			device_name = g_mic_device_name;
+			sample_rate = g_mic_sample_rate;
+			channels = g_mic_channels;
+			block_frames = g_mic_stream ? g_mic_stream->block_frames() : 0;
+			listening = g_mic_default_listener != nil;
+			app_nap_suppressed = g_mic_activity != nil;
+			voice_processing = g_mic_voice_processing;
+		});
+	}
+	auto chain = mic_chain();
+	Dictionary result;
 	result["ok"] = g_active;
 	result["running"] = g_mic_session.load() != 0;
 	result["session"] = g_mic_session.load();
-	result["voice_processing"] = g_mic_voice_processing;
+	result["device"] = String::utf8(device_name.c_str());
+	result["sample_rate"] = sample_rate;
+	result["channels"] = (int64_t)channels;
+	result["block_frames"] = (int64_t)block_frames;
+	result["voice_processing"] = voice_processing;
+	result["listening_default_device"] = listening;
+	result["app_nap_suppressed"] = app_nap_suppressed;
+	result["dropped"] = chain ? (int64_t)chain->dropped() : (int64_t)0;
 	return result;
 }
 
 } // namespace vgd
-

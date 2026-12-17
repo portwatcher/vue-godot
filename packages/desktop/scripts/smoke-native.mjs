@@ -11,6 +11,7 @@ import { installAddon, packageRoot, requireGodotExecutable } from './lib/godot.m
 import { runGodotAppKitCheck } from './check-godot-appkit.mjs'
 import { runAudioBlocksCheck } from './check-audio-blocks.mjs'
 import { runCaptureImageCheck } from './check-capture-image.mjs'
+import { runMicStreamCheck } from './check-mic-stream.mjs'
 import { runSpacePlacementCheck } from './check-space-placement.mjs'
 
 // The Keychain round trip runs through the asynchronous API: each call must
@@ -103,6 +104,83 @@ func finish() -> void:
 	quit()
 `
 
+// The microphone capture end to end without a device: the add-on's test
+// source (VUEGODOT_DESKTOP_TEST_MICROPHONE_FAKE=1) feeds the same stream,
+// queue and restart code as AVAudioEngine's tap, on its own thread.
+// - steady: a queue of 100 ms that is not read for 0.6 s keeps the newest 5
+//   blocks, counts the dropped ones, and woke the app once;
+// - change: 48 kHz interleaved stereo, a device change to 16 kHz mono, then
+//   no device: blocks, device-changed, blocks, device-lost, in that order,
+//   and afterwards nothing is left running (listener, App Nap activity);
+// - stale: a late configuration change of a stopped session's source does
+//   not restart the next session.
+const captureScript = `extends SceneTree
+
+var d: Object
+var report := {}
+var ready_signals := 0
+
+func _init() -> void:
+	d = Engine.get_singleton("VueGodotDesktop")
+	d.microphone_capture_ready.connect(func(_session: int) -> void: ready_signals += 1)
+	run.call_deferred()
+
+func runs(items: Array) -> Array:
+	var out := []
+	for item in items:
+		var key := ""
+		if item["kind"] == "block":
+			key = "block %d %d" % [int(item["sample_rate"]), int(item["frame_count"])]
+		else:
+			key = "%s %d %d" % [item["event"], int(item["sample_rate"]), int(item["block_frames"])]
+		if out.size() > 0 and out[-1]["key"] == key:
+			out[-1]["count"] += 1
+		else:
+			out.append({"key": key, "count": 1})
+	return out
+
+func run() -> void:
+	var steady: Dictionary = d.microphone_capture_start({"block_ms": 20, "max_queue_ms": 100, "test_fake": "steady"})
+	report["steady_start"] = steady
+	report["steady_running"] = d.microphone_capture_state()
+	await create_timer(0.6).timeout
+	report["steady_ready_signals"] = ready_signals
+	var drained: Dictionary = d.microphone_capture_drain(int(steady.get("session", 0)))
+	var gaps := []
+	var levels := []
+	var sizes := []
+	for item in drained["items"]:
+		gaps.append(int(item.get("dropped_before", -1)))
+		levels.append(snappedf(float(item.get("rms", 0)), 0.001))
+		sizes.append(item["frames"].size() if item.has("frames") else -1)
+	report["steady_drain"] = {"items": drained["items"].size(), "dropped": drained["dropped"], "gaps": gaps, "levels": levels, "sizes": sizes}
+	d.microphone_capture_stop()
+	report["steady_after_stop"] = d.microphone_capture_state()
+
+	var change: Dictionary = d.microphone_capture_start({"block_ms": 20, "max_queue_ms": 4000, "test_fake": "change"})
+	var session := int(change.get("session", 0))
+	var items := []
+	var waited := 0.0
+	while waited < 3.0:
+		await create_timer(0.05).timeout
+		waited += 0.05
+		items.append_array(d.microphone_capture_drain(session)["items"])
+		if items.size() > 0 and items[-1]["kind"] == "event" and items[-1]["event"] != "device-changed":
+			break
+	report["change_runs"] = runs(items)
+	report["change_after"] = d.microphone_capture_state()
+
+	var stale: Dictionary = d.microphone_capture_start({"block_ms": 20, "test_fake": "stale"})
+	d.microphone_capture_stop()
+	var next: Dictionary = d.microphone_capture_start({"block_ms": 20, "test_fake": "steady"})
+	await create_timer(0.8).timeout
+	report["stale_runs"] = runs(d.microphone_capture_drain(int(next.get("session", 0)))["items"])
+	report["stale_sessions"] = [stale.get("session", 0), next.get("session", 0)]
+	d.microphone_capture_stop()
+	print("VGD_CAPTURE " + JSON.stringify(report))
+	quit()
+`
+
 const DOUBLE_LOAD = /already registered/i
 const KEYCHAIN_TEST_DELAY_MS = 400
 
@@ -165,6 +243,7 @@ export function runNativeSmoke() {
       'config_version=5\n\n[application]\nconfig/name="VueGodotDesktopSmoke"\n',
     )
     fs.writeFileSync(path.join(project, 'smoke.gd'), smokeScript)
+    fs.writeFileSync(path.join(project, 'capture.gd'), captureScript)
     installAddon(project)
     // Listing the extension before the first import avoids a Godot 4.8 crash
     // when the editor quits after discovering a new GDExtension.
@@ -190,6 +269,7 @@ export function runNativeSmoke() {
         },
       },
     )
+    const capture = process.platform === 'darwin' ? runCaptureSmoke(executable, project) : { skipped: true, failures: [] }
     const output = `${result.stdout ?? ''}${result.stderr ?? ''}`
     const line = output.split('\n').find((entry) => entry.startsWith('VGD_SMOKE '))
     if (!line) throw new Error(`No smoke report:\n${output}`)
@@ -239,10 +319,49 @@ export function runNativeSmoke() {
         if (!(report[label]?.frames_while_pending >= 5)) failures.push(`${label}: ${report[label]?.frames_while_pending} frames while pending`)
       }
     }
+    failures.push(...capture.failures.map((failure) => `capture: ${failure}`))
+    report.capture = capture.report
     return { version, report, failures }
   } finally {
     fs.rmSync(project, { recursive: true, force: true })
   }
+}
+
+function runCaptureSmoke(executable, project) {
+  const run = spawnSync(executable, godotCommandArguments(['--headless', '--path', project, '--script', 'res://capture.gd']), {
+    encoding: 'utf-8',
+    timeout: 120_000,
+    env: { ...process.env, VUEGODOT_DESKTOP_TEST_MICROPHONE_FAKE: '1', VUEGODOT_DESKTOP_TEST_MICROPHONE_STATUS: 'granted' },
+  })
+  const output = `${run.stdout ?? ''}${run.stderr ?? ''}`
+  const line = output.split('\n').find((entry) => entry.startsWith('VGD_CAPTURE '))
+  if (!line) return { failures: [`no capture report:\n${output.slice(-3000)}`] }
+  const report = JSON.parse(line.slice('VGD_CAPTURE '.length))
+  const failures = []
+  const steady = report.steady_drain
+  if (report.steady_start?.ok !== true || report.steady_start?.queue_blocks !== 5) failures.push(`steady start: ${JSON.stringify(report.steady_start)}`)
+  if (report.steady_running?.app_nap_suppressed !== true || report.steady_running?.listening_default_device !== true) {
+    failures.push(`while running: ${JSON.stringify(report.steady_running)}`)
+  }
+  // 0.6 s of 20 ms blocks into a queue of 5: the newest 5, the rest dropped, one wake-up.
+  if (steady?.items !== 5) failures.push(`steady: ${steady?.items} blocks kept, expected 5`)
+  if (!(steady?.dropped >= 15) || steady?.gaps?.[0] !== steady?.dropped || steady?.gaps?.slice(1).some((gap) => gap !== 0)) {
+    failures.push(`steady drops: ${JSON.stringify(steady)}`)
+  }
+  if (report.steady_ready_signals !== 1) failures.push(`${report.steady_ready_signals} wake-ups while not drained, expected 1`)
+  if (!steady?.sizes?.every((size) => size === 960)) failures.push(`steady block sizes ${JSON.stringify(steady?.sizes)}`)
+  if (!steady?.levels?.every((level) => Math.abs(level - 0.177) < 0.01)) failures.push(`steady levels ${JSON.stringify(steady?.levels)}`)
+  for (const [label, state] of [['after stop', report.steady_after_stop], ['after device-lost', report.change_after]]) {
+    if (state?.running !== false || state?.listening_default_device !== false || state?.app_nap_suppressed !== false) {
+      failures.push(`${label}: ${JSON.stringify(state)}`)
+    }
+  }
+  const keys = (report.change_runs ?? []).map((entry) => entry.key)
+  const expected = ['block 48000 960', 'device-changed 16000 320', 'block 16000 320', 'device-lost 0 0']
+  if (JSON.stringify(keys) !== JSON.stringify(expected)) failures.push(`change order: ${JSON.stringify(report.change_runs)}`)
+  const staleKeys = (report.stale_runs ?? []).map((entry) => entry.key)
+  if (JSON.stringify(staleKeys) !== JSON.stringify(['block 48000 960'])) failures.push(`stale notification changed the next session: ${JSON.stringify(report.stale_runs)}`)
+  return { report, failures }
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
@@ -271,9 +390,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     // Microphone blocks and levels from a fake source.
     const audioBlocks = process.platform === 'darwin' ? runAudioBlocksCheck() : { ok: true, skipped: true }
     if (!audioBlocks.ok) failures.push(`audio blocks: ${audioBlocks.failures.join('; ')}`)
+    // The capture's queue between the tap thread and the main thread, also under ThreadSanitizer.
+    const micStream = process.platform === 'darwin' ? runMicStreamCheck() : { ok: true, skipped: true }
+    if (!micStream.ok) failures.push(`mic stream: ${micStream.failures.join('; ')}`)
     console.log(
       JSON.stringify(
-        { godot: version, ...report, packedPackageInsideProject: packed, godotAppKit, spacePlacement, captureImage, audioBlocks },
+        { godot: version, ...report, packedPackageInsideProject: packed, godotAppKit, spacePlacement, captureImage, audioBlocks, micStream },
         null,
         2,
       ),

@@ -126,7 +126,7 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | `getLaunchAtLoginStatus()`, `setLaunchAtLogin()`, `onLaunchAtLoginStatusChange()` | function | macOS `SMAppService` (exported, signed app; the status is cached, see below); Linux XDG autostart; Windows unsupported. |
 | `registerGlobalHotkey(accelerator, { onPress, onRelease })` / `useGlobalHotkey(accelerator, handlers, enabled?, { onError })` | function, composable | System-wide hotkey with press and release (push-to-talk), no extra macOS permission; needs Cmd or Ctrl. A combination macOS would not deliver throws `GlobalHotkeyError` with a `reason` (see "Global hotkeys"). |
 | `isDesktopInputReady()` / `whenDesktopInputReady()` | function | Mouse and wheel input reaches the app's windows (no background launch, or it has ended); wait for it before showing a window that takes input (see "Launch without taking the focus"). |
-| `startMicrophoneCapture(options)` | function | Microphone capture between start and `stop()`, in blocks of `blockMs` (20) as a PackedVector2Array with the sample rate and level; never shows a prompt and never opens the device without the permission (`not-determined`, `not-granted`; see "Microphone capture"). macOS with add-on 0.0.4+ (feature `microphone-capture`). |
+| `startMicrophoneCapture(options)` | function | Microphone capture between start and `stop()`, in blocks of `blockMs` (20) as a PackedVector2Array with the sample rate and level; never shows a prompt and never opens the device without the permission (`not-determined`, `not-granted`); keeps at most `maxQueueMs` (1000) of blocks while the app does not read and counts the dropped ones (see "Microphone capture"). macOS with add-on 0.0.4+ (feature `microphone-capture`). |
 | `MicrophoneCaptureError` / `isMicrophoneCaptureError()` / `readMicrophoneBlock()` | class, guard, function | `reason`: `not-granted`, `no-device`, `device-lost`, `start-failed`, `unsupported`. |
 | `getScreenCapturePermission()` / `requestScreenCapturePermission()` | function | Screen Recording permission: read without a prompt; the system prompt only on request (see "Screen capture"). |
 | `captureScreen(options)` / `watchScreen(options)` / `releaseScreenCapture()` | function | A small picture (default JPEG in 640 x 360) of the display a window is on, without the app's own windows, with a brightness grid to skip unchanged screens; `watchScreen` takes one every `periodMs` until `stop()`. macOS 14+ with the add-on (feature `screen-capture`). |
@@ -708,20 +708,43 @@ capture.stop() // the device is released and the microphone indicator goes off
   `requestMicrophonePermission()` after a user action (an accessory app does
   not get the front back after the prompt, see "System prompts and accessory
   apps"), then start.
-- **Blocks:** AVAudioEngine's input tap runs off the main thread; the add-on
-  mixes the channels to mono, cuts blocks of `blockMs` and measures RMS and
-  peak (on a fake source: 1.7 ms of CPU per second of audio). `block.frames`
-  is a Godot `PackedVector2Array` with the mono sample in x and y, made once
-  in the add-on: pass it on as it is (an SDK's `push_voice_audio(frames,
-  mix_rate)` takes stereo frames). `block.samples()` copies the mono samples
-  into a `Float32Array` when you need them. No resampling: `sampleRate` is the
-  device's.
+- **Blocks:** the add-on asks AVAudioEngine's input tap for float samples
+  (one buffer per channel) at the device's rate. It mixes them to mono, cuts
+  blocks of `blockMs` and measures RMS and peak (on a fake source: 1.7 ms of
+  CPU per second of audio). Interleaved float buffers are read as such; any
+  other sample format ends the capture with `unsupported-format`.
+  `block.frames` is a Godot `PackedVector2Array` with the mono sample in x
+  and y, made once in the add-on: pass it on as it is (an SDK's
+  `push_voice_audio(frames, mix_rate)` takes stereo frames).
+  `block.samples()` copies the mono samples into a `Float32Array` when you
+  need them (point by point where the runtime has no one-copy read). No
+  resampling: `sampleRate` is the device's.
+- **Threads and queue:** the tap thread only puts each block into a ring of
+  preallocated blocks (no allocation, no Godot call, only the ring's own
+  short lock). One `microphone_capture_ready` signal wakes the app, which
+  then reads everything that is ready in one go. So the capture never has
+  more than one entry in Godot's message queue, even while the main loop does
+  not run (a tray menu is open). The ring keeps `maxQueueMs` of audio
+  (default 1000, at least two blocks, at most 10 000). When it is full the
+  oldest block is dropped: `block.droppedBefore` says how many blocks were
+  dropped right before a block, `capture.droppedBlocks` gives the total.
 - **Device:** the default input device at start; when the default changes
   (or AVAudioEngine reports a configuration change) the capture goes on with
-  the new one and `onDeviceChange` says so; when none is left it stops with
-  `device-lost`.
-- **Power:** the app is held awake while the capture runs (`holdAwake`), so
-  blocks keep their pace when the power policy would idle.
+  the new one and `onDeviceChange` says so. Each device has its own ring, and
+  the change comes between them: no block of the old device after
+  `onDeviceChange`, none of the new one before it. A change notification of an
+  engine that is no longer current (an earlier session) changes nothing.
+  When no device is left the capture stops with `device-lost` and the add-on
+  releases everything, its device listener too. An NSException from
+  AVAudioEngine while it sets up (a device that goes away meanwhile) is a
+  `start-failed`, never an abort.
+- **Power:** while the capture runs the add-on holds an App Nap activity
+  (`NSActivityUserInitiatedAllowingIdleSystemSleep`; the system may still
+  sleep when idle), and the power policy stays out of idle (`holdAwake`), so
+  blocks keep their pace in the background.
+- **Headless:** engine work and restarts run on the add-on's own queue, so
+  device changes, the permission result and the wake-up also work without
+  a display server.
 - One capture at a time: a new start stops the running one.
 
 `voiceProcessing: true` turns on Apple's voice processing on the input
@@ -737,8 +760,11 @@ gain). Off by default, and not checked with sound:
   fixed rate; processing adds about 10–20 ms; a Bluetooth headset may switch
   to its call profile, and every playback then sounds worse.
 
-Not checked with a real microphone (it needs the user's word): blocks from a
-real device, the device change, the indicator going off at `stop()`.
+Checked without a device: the ring and its order across a device change
+(also under ThreadSanitizer), and in a headless Godot the whole native path
+with the add-on's test source (`smoke:native`, see Tests). Not checked with a
+real microphone (it needs the user's word): blocks from a real device, a
+real device change, the indicator going off at `stop()`, voice processing.
 
 ## Global hotkeys (macOS)
 
@@ -807,7 +833,9 @@ showPet()
 
 `isDesktopInputReady()` answers synchronously. With add-on 0.0.4+ the wait
 ends on the add-on's `launch_finished` signal; with an older one by a check
-every 250 ms (at most 6 s).
+every 250 ms (at most 6 s, on the SceneTree or, without one, `setTimeout`).
+With an older add-on and no timer at all it resolves at once instead of
+never.
 
 An app that activates moves the user to the Space of its ordinary windows:
 from another app's full-screen Space, to a desktop Space. With
@@ -964,7 +992,28 @@ It also compiles
 `native/src/macos/audio_blocks.mm` (`scripts/check-audio-blocks.mjs`) with a
 fake microphone: stereo buffers of uneven lengths become continuous mono
 blocks of 20 ms with their RMS and peak. The smoke checks that the capture
-start refuses without the permission and opens no device. And it compiles
+start refuses without the permission and opens no device.
+`scripts/check-mic-stream.mjs` compiles `native/src/macos/mic_stream.mm`
+twice, optimized and with `-fsanitize=thread`. It checks that the producer
+allocates nothing per block (a counting `operator new`; as a control, the
+old per-block copy counts 150 for 150 blocks), drop-oldest with its count,
+that a closed stream takes no block, the order around a device change,
+interleaved input, and 60 device changes while producers and a reader run.
+`smoke:native` also runs the capture end to end in a headless Godot with
+`VUEGODOT_DESKTOP_TEST_MICROPHONE_FAKE=1` (tests only): the start option
+`test_fake` puts a generated source on its own thread in place of the
+device, through the same ring, wake-up and restart code; no device is
+opened.
+
+- `steady`: a 100 ms queue not read for 0.6 s keeps the newest 5 blocks,
+  reports the dropped ones on the first, and woke the app once.
+- `change`: 48 kHz interleaved stereo, then 16 kHz mono, then no device. The
+  smoke gets the blocks, `device-changed`, the blocks, `device-lost`, and
+  afterwards no listener and no App Nap activity is left.
+- `stale`: a late change notification of a stopped session does not restart
+  the next one.
+
+And it compiles
 `native/src/macos/capture_image.mm` (`scripts/check-capture-image.mjs`) on
 synthetic pictures: the output size, the brightness grid, the change measure
 (0 for the same picture, a clear change for a moved window), JPEG and PNG

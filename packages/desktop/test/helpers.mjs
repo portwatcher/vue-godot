@@ -48,6 +48,7 @@ export function installManualScheduler() {
         entry.cancelled = true
       }
     },
+    canSchedule: () => true,
   }
   scheduler.setScheduler(manual)
   return {
@@ -191,12 +192,16 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     screen_capture_result: new godot.FakeSignal(),
     screen_state_changed: new godot.FakeSignal(),
     launch_finished: new godot.FakeSignal(),
-    microphone_block: new godot.FakeSignal(),
-    microphone_capture_event: new godot.FakeSignal(),
+    microphone_capture_ready: new godot.FakeSignal(),
   }
   for (const method of new Set([...Object.keys(defaults), ...Object.keys(impl)])) {
     // `{ method: undefined }`: an older add-on without that method.
     if (Object.hasOwn(impl, method) && impl[method] === undefined) continue
+    // A signal object in `impl` replaces that signal.
+    if (impl[method] instanceof godot.FakeSignal) {
+      object[method] = impl[method]
+      continue
+    }
     object[method] = (...args) => {
       calls.push([method, ...args])
       return (impl[method] ?? defaults[method])(...args)

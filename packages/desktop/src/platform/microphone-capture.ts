@@ -6,13 +6,19 @@
 // the device only with the permission.
 //
 // The add-on captures with AVAudioEngine off the main thread, mixes to mono,
-// cuts blocks of `blockMs` and measures their level; each block arrives as a
-// Godot PackedVector2Array (the mono sample in x and y), made once in the
+// cuts blocks of `blockMs` and measures their level. The tap thread only
+// queues blocks (at most `maxQueueMs` of them; when the app does not read in
+// time, for example while a tray menu is open and the main loop does not run,
+// the oldest are dropped and counted). One `microphone_capture_ready` signal
+// wakes this module, which reads everything ready in order: blocks, each as a
+// Godot PackedVector2Array (the mono sample in x and y) made once in the
 // add-on, ready for a consumer that takes stereo frames (for example an SDK's
-// `push_voice_audio(frames, mix_rate)`) without a copy in JavaScript.
+// `push_voice_audio(frames, mix_rate)`) without a copy in JavaScript, and
+// device events between them.
 import { DeviceCapabilityError } from '@vue-godot/device'
 import { nativeDesktop } from '../native/bridge.js'
-import { flatComponents } from '../utils/packed.js'
+import { toList } from '../utils/collections.js'
+import { vector2Components } from '../utils/packed.js'
 import { readBoolean, readField, readNumber, readString } from '../utils/variant.js'
 import { holdAwake } from '../utils/wake.js'
 import { getMicrophonePermission } from './permissions.js'
@@ -31,6 +37,8 @@ export interface MicrophoneBlock {
   sampleRate: number
   frameCount: number
   level: MicrophoneLevel
+  /** Blocks dropped right before this one: the app did not read in time and the queue was full. */
+  droppedBefore: number
   /** The mono samples as a Float32Array (a copy, made on demand). */
   samples(): Float32Array
 }
@@ -48,6 +56,7 @@ export interface MicrophoneDevice {
  * - `not-granted`: the microphone permission was refused (the device was not opened).
  * - `no-device`: no input device.
  * - `device-lost`: the device went away and no default input is left (the capture stopped).
+ * - `unsupported-format`: the device delivers samples the capture cannot read (the capture stopped).
  * - `start-failed`: AVAudioEngine did not start (`status` has its error code).
  * - `unsupported`: not macOS with add-on 0.0.4+.
  */
@@ -56,6 +65,7 @@ export type MicrophoneCaptureFailureReason =
   | 'not-granted'
   | 'no-device'
   | 'device-lost'
+  | 'unsupported-format'
   | 'start-failed'
   | 'unsupported'
 
@@ -78,16 +88,26 @@ export function isMicrophoneCaptureError(value: unknown): value is MicrophoneCap
   return value instanceof MicrophoneCaptureError
 }
 
+/** Blocks kept while the app does not read, by default (1 s). */
+export const DEFAULT_MICROPHONE_QUEUE_MS = 1000
+
 export interface MicrophoneCaptureOptions {
   /** Block length in milliseconds (5–200). Default 20. */
   blockMs?: number
+  /**
+   * How much audio the add-on keeps while the app does not read (the main
+   * loop does not run, for example while a tray menu is open). Older blocks
+   * are dropped and counted (`droppedBefore`, `droppedBlocks`). At least two
+   * blocks, at most 10 000 ms. Default 1000.
+   */
+  maxQueueMs?: number
   /**
    * Apple's voice processing (echo cancellation, noise suppression, automatic
    * gain). Default false; see the README before turning it on.
    */
   voiceProcessing?: boolean
   onBlock: (block: MicrophoneBlock) => void
-  /** The capture stopped by itself (`device-lost`) or a restart failed. */
+  /** The capture stopped by itself (`device-lost`, `unsupported-format`) or a restart failed. */
   onError?: (error: MicrophoneCaptureError) => void
   /** The default input device changed; the capture goes on with the new one. */
   onDeviceChange?: (device: MicrophoneDevice) => void
@@ -96,11 +116,13 @@ export interface MicrophoneCaptureOptions {
 export interface MicrophoneCapture {
   readonly running: boolean
   readonly device: MicrophoneDevice
+  /** Blocks dropped so far because the app did not read in time. */
+  readonly droppedBlocks: number
   /** Stop and release the device (the microphone indicator goes off). */
   stop(): void
 }
 
-function failureMessage(reason: MicrophoneCaptureFailureReason, status: number): string {
+function failureMessage(reason: MicrophoneCaptureFailureReason, status: number, detail = ''): string {
   switch (reason) {
     case 'not-determined':
       return 'The microphone permission was never asked: call requestMicrophonePermission() after a user action. Nothing was shown and the device was not opened.'
@@ -110,18 +132,24 @@ function failureMessage(reason: MicrophoneCaptureFailureReason, status: number):
       return 'There is no microphone input device.'
     case 'device-lost':
       return 'The microphone went away and no default input device is left.'
+    case 'unsupported-format':
+      return 'The microphone delivers samples the capture cannot read; the capture stopped.'
     case 'unsupported':
       return 'Microphone capture needs macOS and the vuegodot_desktop add-on 0.0.4 or newer.'
     default:
-      return `The microphone capture did not start${status ? ` (${status})` : ''}.`
+      return `The microphone capture did not start${status ? ` (${status})` : ''}${detail ? ` (${detail})` : ''}.`
   }
 }
 
-function reasonOf(error: string): MicrophoneCaptureFailureReason {
+// `status`: the permission state the add-on saw when it refused.
+function reasonOf(error: string, status = ''): MicrophoneCaptureFailureReason {
   switch (error) {
     case 'not-granted':
+      // The permission was reset between the check here and the add-on's own.
+      return status === 'prompt' ? 'not-determined' : 'not-granted'
     case 'no-device':
     case 'device-lost':
+    case 'unsupported-format':
     case 'unsupported':
       return error
     default:
@@ -138,7 +166,7 @@ function deviceOf(value: unknown): MicrophoneDevice {
   }
 }
 
-/** One block from the add-on's microphone_block Dictionary. */
+/** One block from the add-on's drained block Dictionary. */
 export function readMicrophoneBlock(value: unknown): MicrophoneBlock {
   const frames = readField(value, 'frames')
   const frameCount = readNumber(value, 'frame_count')
@@ -147,12 +175,22 @@ export function readMicrophoneBlock(value: unknown): MicrophoneBlock {
     sampleRate: readNumber(value, 'sample_rate'),
     frameCount,
     level: { rms: readNumber(value, 'rms'), peak: readNumber(value, 'peak') },
+    droppedBefore: readNumber(value, 'dropped_before'),
     samples() {
-      const pairs = flatComponents(frames)
+      const pairs = vector2Components(frames)
       const mono = new Float32Array(frameCount)
-      if (pairs) for (let i = 0; i < frameCount && i * 2 < pairs.length; i++) mono[i] = pairs[i * 2]
+      for (let i = 0; i < frameCount && i * 2 < pairs.length; i++) mono[i] = pairs[i * 2]
       return mono
     },
+  }
+}
+
+// An app callback that throws must not stop the reading of the other blocks.
+function callSafely(callback: () => void): void {
+  try {
+    callback()
+  } catch (error) {
+    console.error('[vue-godot/desktop] microphone capture callback:', error)
   }
 }
 
@@ -162,12 +200,11 @@ let current: { stop: () => void } | null = null
  * Start capturing. Shows no prompt: rejects with `not-determined` when the
  * permission was never asked and with `not-granted` when it was refused,
  * without opening the device. One capture at a time: a new start stops the
- * running one.
- * While the capture runs the app is held awake (blocks arrive at their pace
- * also when the power policy would idle).
+ * running one. While the capture runs the add-on keeps the app out of App
+ * Nap and the power policy out of idle, so blocks keep their pace.
  */
 export async function startMicrophoneCapture(options: MicrophoneCaptureOptions): Promise<MicrophoneCapture> {
-  if (!nativeDesktop.hasFeature('microphone-capture')) {
+  if (!nativeDesktop.hasFeature('microphone-capture') || !nativeDesktop.hasSignal('microphone_capture_ready')) {
     throw new MicrophoneCaptureError('unsupported', 0, failureMessage('unsupported', 0))
   }
   const permission = getMicrophonePermission()
@@ -176,46 +213,28 @@ export async function startMicrophoneCapture(options: MicrophoneCaptureOptions):
     throw new MicrophoneCaptureError(reason, 0, failureMessage(reason, 0))
   }
   current?.stop()
+  const blockMs = Math.min(200, Math.max(5, options.blockMs ?? 20))
   const started = nativeDesktop.microphoneCaptureStart({
-    block_ms: Math.min(200, Math.max(5, options.blockMs ?? 20)),
+    block_ms: blockMs,
+    max_queue_ms: Math.min(10_000, Math.max(2 * blockMs, options.maxQueueMs ?? DEFAULT_MICROPHONE_QUEUE_MS)),
     voice_processing: options.voiceProcessing === true,
   })
   if (!readBoolean(started, 'ok')) {
     const status = readNumber(started, 'code')
-    const reason = reasonOf(readString(started, 'error'))
-    throw new MicrophoneCaptureError(reason, status, failureMessage(reason, status))
+    const reason = reasonOf(readString(started, 'error'), readString(started, 'status'))
+    throw new MicrophoneCaptureError(reason, status, failureMessage(reason, status, readString(started, 'exception')))
   }
   const session = readNumber(started, 'session')
   let device = deviceOf(started)
   let running = true
-  const release = holdAwake()
-  const cleanups: Array<() => void> = [release]
+  let dropped = 0
+  const cleanups: Array<() => void> = []
   const end = () => {
     if (!running) return
     running = false
     for (const cleanup of cleanups.splice(0)) cleanup()
     if (current === capture) current = null
   }
-  cleanups.push(
-    nativeDesktop.connect('microphone_block', (id: unknown, value: unknown) => {
-      if (running && Number(id) === session) options.onBlock(readMicrophoneBlock(value))
-    }),
-  )
-  cleanups.push(
-    nativeDesktop.connect('microphone_capture_event', (id: unknown, value: unknown) => {
-      if (!running || Number(id) !== session) return
-      const event = readString(value, 'event')
-      if (event === 'device-changed') {
-        device = deviceOf(value)
-        options.onDeviceChange?.(device)
-        return
-      }
-      const reason: MicrophoneCaptureFailureReason = event === 'device-lost' ? 'device-lost' : reasonOf(readString(value, 'error'))
-      const status = readNumber(value, 'code')
-      end() // the add-on ended the session
-      options.onError?.(new MicrophoneCaptureError(reason, status, failureMessage(reason, status)))
-    }),
-  )
   const capture: MicrophoneCapture & { stop: () => void } = {
     get running() {
       return running
@@ -223,11 +242,51 @@ export async function startMicrophoneCapture(options: MicrophoneCaptureOptions):
     get device() {
       return device
     },
+    get droppedBlocks() {
+      return dropped
+    },
     stop() {
       if (!running) return
       end()
       nativeDesktop.microphoneCaptureStop()
     },
+  }
+  // Everything ready, in order: blocks, a device change between them, the end.
+  const drain = () => {
+    const result = nativeDesktop.microphoneCaptureDrain(session)
+    dropped = Math.max(dropped, readNumber(result, 'dropped'))
+    for (const item of toList(readField(result, 'items'))) {
+      if (!running) return
+      if (readString(item, 'kind') === 'block') {
+        const block = readMicrophoneBlock(item)
+        callSafely(() => options.onBlock(block))
+        continue
+      }
+      const event = readString(item, 'event')
+      if (event === 'device-changed') {
+        device = deviceOf(item)
+        callSafely(() => options.onDeviceChange?.(device))
+        continue
+      }
+      const reason: MicrophoneCaptureFailureReason = event === 'device-lost' ? 'device-lost' : reasonOf(readString(item, 'error'))
+      const status = readNumber(item, 'code')
+      end() // the add-on ended the session and released everything
+      callSafely(() => options.onError?.(new MicrophoneCaptureError(reason, status, failureMessage(reason, status))))
+      return
+    }
+  }
+  try {
+    cleanups.push(holdAwake())
+    cleanups.push(
+      nativeDesktop.connect('microphone_capture_ready', () => {
+        if (running) drain()
+      }),
+    )
+  } catch (error) {
+    // The device is open: close it, and drop the hold and any connection.
+    end()
+    nativeDesktop.microphoneCaptureStop()
+    throw error
   }
   current = capture
   return capture

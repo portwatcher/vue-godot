@@ -111,12 +111,15 @@ godot::Dictionary microphone_request();
 // Microphone capture between an explicit start and stop (the app keeps
 // Godot's audio/driver/enable_input off, so no prompt comes at start). Start
 // refuses without the permission ("not-granted") and never opens the device
-// then. Options: block_ms (20), voice_processing (false). The singleton emits
-// microphone_block(session, block) with frames (PackedVector2Array, the mono
-// sample in x and y), sample_rate, frame_count, rms, peak, and
-// microphone_capture_event(session, info) on a device change or loss.
+// then. Options: block_ms (20), max_queue_ms (1000), voice_processing
+// (false). When something is ready the singleton emits
+// microphone_capture_ready(session) once; microphone_capture_drain(session)
+// returns items in order: blocks (frames as a PackedVector2Array with the
+// mono sample in x and y, sample_rate, frame_count, rms, peak,
+// dropped_before) and events (device-changed, device-lost, error).
 godot::Dictionary microphone_capture_start(const godot::Dictionary &options);
 bool microphone_capture_stop();
+godot::Dictionary microphone_capture_drain(int64_t session);
 godot::Dictionary microphone_capture_state();
 
 // What the screen shows the user now, without polling: ok, locked,

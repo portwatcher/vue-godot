@@ -59,6 +59,7 @@ void VueGodotDesktop::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("microphone_capture_start", "options"), &VueGodotDesktop::microphone_capture_start);
 	ClassDB::bind_method(D_METHOD("microphone_capture_stop"), &VueGodotDesktop::microphone_capture_stop);
+	ClassDB::bind_method(D_METHOD("microphone_capture_drain", "session"), &VueGodotDesktop::microphone_capture_drain);
 	ClassDB::bind_method(D_METHOD("microphone_capture_state"), &VueGodotDesktop::microphone_capture_state);
 	ClassDB::bind_method(D_METHOD("get_screen_state"), &VueGodotDesktop::get_screen_state);
 	ClassDB::bind_method(D_METHOD("screen_capture_status"), &VueGodotDesktop::screen_capture_status);
@@ -73,8 +74,7 @@ void VueGodotDesktop::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("window_wheel", PropertyInfo(Variant::INT, "handle"), PropertyInfo(Variant::DICTIONARY, "info")));
 	ADD_SIGNAL(MethodInfo("screen_state_changed", PropertyInfo(Variant::DICTIONARY, "state")));
 	ADD_SIGNAL(MethodInfo("launch_finished", PropertyInfo(Variant::BOOL, "finished")));
-	ADD_SIGNAL(MethodInfo("microphone_block", PropertyInfo(Variant::INT, "session"), PropertyInfo(Variant::DICTIONARY, "block")));
-	ADD_SIGNAL(MethodInfo("microphone_capture_event", PropertyInfo(Variant::INT, "session"), PropertyInfo(Variant::DICTIONARY, "info")));
+	ADD_SIGNAL(MethodInfo("microphone_capture_ready", PropertyInfo(Variant::INT, "session")));
 	ADD_SIGNAL(MethodInfo("screen_capture_result", PropertyInfo(Variant::INT, "request_id"), PropertyInfo(Variant::DICTIONARY, "result")));
 	ADD_SIGNAL(MethodInfo("login_item_status_changed", PropertyInfo(Variant::STRING, "status")));
 	ADD_SIGNAL(MethodInfo("keychain_result", PropertyInfo(Variant::INT, "request_id"), PropertyInfo(Variant::DICTIONARY, "result")));
@@ -131,6 +131,7 @@ String VueGodotDesktop::microphone_status() const { return vgd::microphone_statu
 Dictionary VueGodotDesktop::microphone_request() { return vgd::microphone_request(); }
 Dictionary VueGodotDesktop::microphone_capture_start(const Dictionary &options) { return vgd::microphone_capture_start(options); }
 bool VueGodotDesktop::microphone_capture_stop() { return vgd::microphone_capture_stop(); }
+Dictionary VueGodotDesktop::microphone_capture_drain(int64_t session) { return vgd::microphone_capture_drain(session); }
 Dictionary VueGodotDesktop::microphone_capture_state() const { return vgd::microphone_capture_state(); }
 Dictionary VueGodotDesktop::get_screen_state() const { return vgd::get_screen_state(); }
 Dictionary VueGodotDesktop::screen_capture_status() const { return vgd::screen_capture_status(); }

@@ -74,6 +74,7 @@ String microphone_status() { return "unknown"; }
 Dictionary microphone_request() { return unsupported(); }
 Dictionary microphone_capture_start(const Dictionary &) { return unsupported(); }
 bool microphone_capture_stop() { return false; }
+Dictionary microphone_capture_drain(int64_t) { return unsupported(); }
 Dictionary microphone_capture_state() {
 	Dictionary result = unsupported();
 	result["running"] = false;

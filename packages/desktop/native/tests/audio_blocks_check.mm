@@ -47,7 +47,7 @@ int main() {
 		while (offset < total) {
 			const int frames = std::min(sizes[turn++ % 5], total - offset);
 			const float *channels[2] = { left.data() + offset, right.data() + offset };
-			blocker.push(channels, 2, frames, [&](const float *samples, int count, float rms, float peak) {
+			blocker.push(channels, 2, frames, false, [&](const float *samples, int count, float rms, float peak) {
 				check(count == 960, "every block has 960 frames");
 				mono.insert(mono.end(), samples, samples + count);
 				blocks++;
@@ -72,13 +72,13 @@ int main() {
 		std::vector<float> a(160, 0.25f), b(160, -0.25f);
 		const float *pair[2] = { a.data(), b.data() };
 		float cancelled_peak = 1;
-		cancel.push(pair, 2, 160, [&](const float *, int, float, float peak) { cancelled_peak = peak; });
+		cancel.push(pair, 2, 160, false, [&](const float *, int, float, float peak) { cancelled_peak = peak; });
 		check(cancelled_peak == 0, "opposite channels: silence");
 		// A partial block waits; reset drops it.
 		int later = 0;
-		cancel.push(pair, 2, 100, [&](const float *, int, float, float) { later++; });
+		cancel.push(pair, 2, 100, false, [&](const float *, int, float, float) { later++; });
 		cancel.reset();
-		cancel.push(pair, 2, 100, [&](const float *, int, float, float) { later++; });
+		cancel.push(pair, 2, 100, false, [&](const float *, int, float, float) { later++; });
 		check(later == 0, "reset drops a partial block");
 		NSMutableArray *fails = [NSMutableArray array];
 		for (const std::string &failure : failures) {

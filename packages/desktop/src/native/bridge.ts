@@ -77,8 +77,7 @@ export type NativeDesktopSignal =
   | 'screen_capture_result'
   | 'screen_state_changed'
   | 'launch_finished'
-  | 'microphone_block'
-  | 'microphone_capture_event'
+  | 'microphone_capture_ready'
 
 /** One Keychain request's outcome, from the keychain_result signal. */
 export interface NativeKeychainResult extends NativeResult {
@@ -187,6 +186,7 @@ interface VueGodotDesktopSingleton {
   /** Add-on 0.0.4+ (feature microphone-capture). */
   microphone_capture_start?(options: Record<string, unknown>): unknown
   microphone_capture_stop?(): boolean
+  microphone_capture_drain?(session: number): unknown
   microphone_capture_state?(): unknown
   /** Add-on 0.0.3+ (feature screen-state). */
   get_screen_state?(): unknown
@@ -206,8 +206,7 @@ interface VueGodotDesktopSingleton {
   readonly screen_state_changed?: unknown
   /** Add-on 0.0.4+. */
   readonly launch_finished?: unknown
-  readonly microphone_block?: unknown
-  readonly microphone_capture_event?: unknown
+  readonly microphone_capture_ready?: unknown
 }
 
 function isDesktopSingleton(value: unknown): value is VueGodotDesktopSingleton {
@@ -494,6 +493,10 @@ export const nativeDesktop = {
   },
   microphoneCaptureStop(): boolean {
     return withNative((desktop) => desktop.microphone_capture_stop?.()) === true
+  },
+  // Everything ready for `session`, in order: blocks and events.
+  microphoneCaptureDrain(session: number): unknown {
+    return withNative((desktop) => desktop.microphone_capture_drain?.(session))
   },
   microphoneCaptureState(): unknown {
     return withNative((desktop) => desktop.microphone_capture_state?.())

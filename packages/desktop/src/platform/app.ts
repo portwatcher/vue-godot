@@ -90,10 +90,14 @@ export function isDesktopInputReady(): boolean {
 /**
  * Resolves once isDesktopInputReady(): at once when it already is; then on the
  * add-on's launch_finished signal (0.0.4+), with an older add-on by a check
- * every 250 ms (at most 6 s, the add-on ends a launch after 5 s).
+ * every 250 ms (at most 6 s, the add-on ends a launch after 5 s). With an
+ * older add-on and no way to wait (no SceneTree and no setTimeout) it
+ * resolves at once rather than never.
  */
 export function whenDesktopInputReady(): Promise<void> {
   if (isDesktopInputReady()) return Promise.resolve()
+  const signal = nativeDesktop.hasSignal('launch_finished')
+  if (!signal && !scheduler().canSchedule()) return Promise.resolve()
   return new Promise((resolve) => {
     let done = false
     const cleanups: Array<() => void> = []
@@ -103,7 +107,7 @@ export function whenDesktopInputReady(): Promise<void> {
       for (const cleanup of cleanups.splice(0)) cleanup()
       resolve()
     }
-    if (nativeDesktop.hasSignal('launch_finished')) cleanups.push(nativeDesktop.connect('launch_finished', finish))
+    if (signal) cleanups.push(nativeDesktop.connect('launch_finished', finish))
     let waited = 0
     const check = () => {
       if (done) return

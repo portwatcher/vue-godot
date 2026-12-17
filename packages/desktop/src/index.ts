@@ -135,6 +135,7 @@ export type {
 } from './platform/hotkey.js'
 export { parseAccelerator } from './platform/accelerator.js'
 export {
+  DEFAULT_MICROPHONE_QUEUE_MS,
   MicrophoneCaptureError,
   isMicrophoneCaptureError,
   readMicrophoneBlock,

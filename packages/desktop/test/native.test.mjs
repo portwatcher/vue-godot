@@ -325,3 +325,17 @@ test('input is ready after a background launch ends: the signal, or a check with
   installNative({ get_launch_info: () => ({ ok: true, launch_in_background: false }) })
   assert.equal(desktop.isDesktopInputReady(), true)
 })
+
+test('whenDesktopInputReady settles without the signal and without any timer', async () => {
+  resetAll()
+  const { setScheduler } = await import('../dist/utils/scheduler.js')
+  // No SceneTree and no setTimeout: the check every 250 ms cannot run.
+  setScheduler({ every: () => () => undefined, after: () => () => undefined, nextFrame: () => () => undefined, canSchedule: () => false })
+  installNative({ get_launch_info: () => ({ ok: true, launch_in_background: true, finished: false }), launch_finished: undefined }, [
+    ...ALL_NATIVE_FEATURES,
+    'launch-in-background',
+  ])
+  const settled = await Promise.race([desktop.whenDesktopInputReady().then(() => 'settled'), new Promise((resolve) => setTimeout(() => resolve('pending'), 50))])
+  assert.equal(settled, 'settled')
+  setScheduler(null)
+})
