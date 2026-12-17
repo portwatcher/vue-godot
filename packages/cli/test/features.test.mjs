@@ -47,14 +47,14 @@ test('newPackageJson keeps the backward-compatible html boolean option', () => {
   const pkg = newPackageJson('html-app', true)
   assert.equal(pkg.dependencies['@vue-godot/browser'], '^0.0.3')
   assert.equal(pkg.dependencies['@vue-godot/device'], '^0.0.2')
-  assert.equal(pkg.dependencies['@vue-godot/html'], '^0.0.3')
+  assert.equal(pkg.dependencies['@vue-godot/html'], '^0.0.4')
 })
 
 test('newPackageJson adds router starter dependencies', () => {
   const pkg = newPackageJson('router-app', { router: true })
   assert.equal(pkg.dependencies['@vue-godot/browser'], '^0.0.3')
   assert.equal(pkg.dependencies['@vue-godot/device'], '^0.0.2')
-  assert.equal(pkg.dependencies['@vue-godot/html'], '^0.0.3')
+  assert.equal(pkg.dependencies['@vue-godot/html'], '^0.0.4')
   assert.equal(pkg.dependencies['vue-router'], '~4.5.1')
 })
 
