@@ -389,7 +389,7 @@ test('remote textures resize proportionally to maxWidth/maxHeight and generate m
   assert.equal(full._width, 768)
   assert.equal(full._mipmaps, false)
 
-  // <Img max-width max-height mipmaps> passes options through to loadTexture.
+  // <Img max-width max-height mipmaps> passes options through to loadTexture and sets mipmap texture_filter.
   const vnode = await renderImg({
     src: `${base}/card-portrait.png`,
     cacheKey: 'portrait:card-1',
@@ -399,6 +399,55 @@ test('remote textures resize proportionally to maxWidth/maxHeight and generate m
   })
   assert.equal(vnode.props.texture._width, 400)
   assert.equal(vnode.props.texture._mipmaps, true)
+  assert.equal(vnode.props.texture_filter, 4)
+
+  const noMipVnode = await renderImg({
+    src: `${base}/card-plain.png`,
+    maxWidth: 400,
+  })
+  assert.equal(noMipVnode.props.texture_filter, undefined)
+})
+
+test('cacheKey encodes transform variants, clearRemoteTextureCache clears them by base key, and sub-1 bounds are ignored', async () => {
+  reset()
+  globalThis.__htmlTestImageDimensions = { width: 768, height: 768 }
+  // Sub-1, zero, negative, and non-finite bounds must not shrink image to 1x1 or pollute key.
+  assert.equal(computeBoundedDimensions(768, 768, 0.5, 0.5), null)
+  assert.equal(computeBoundedDimensions(768, 768, -10, Infinity), null)
+
+  const thumb = await fetchRemoteTexture(`${base}/var.png?sig=1`, {
+    cacheKey: 'portrait:var',
+    maxWidth: 200,
+    mipmaps: true,
+  })
+  const full = await fetchRemoteTexture(`${base}/var.png?sig=2`, {
+    cacheKey: 'portrait:var',
+  })
+  assert.ok(thumb && full)
+  assert.notEqual(thumb, full, 'different transforms on one cacheKey must not collide')
+  assert.equal(thumb._width, 200)
+  assert.equal(full._width, 768)
+
+  // Clearing by base cacheKey drops every transformed variant under it.
+  cache.clearRemoteTextureCache('portrait:var')
+  assert.equal(cache.getRemoteTextureCacheStats().entries, 0)
+
+  // Clearing by plain URL also drops transformed entries and cancels in-flight transformed loads.
+  const url = `${base}/transformed-clear.png`
+  const t1 = await fetchRemoteTexture(url, { maxWidth: 300, mipmaps: true })
+  assert.ok(t1)
+  assert.equal(cache.getRemoteTextureCacheStats().entries, 1)
+  cache.clearRemoteTextureCache(url)
+  assert.equal(cache.getRemoteTextureCacheStats().entries, 0)
+
+  const slowUrl = `${base}/slow.png`
+  const pending = fetchRemoteTexture(slowUrl, { maxWidth: 300 })
+  await delay(10)
+  cache.clearRemoteTextureCache(slowUrl)
+  const fresh = fetchRemoteTexture(slowUrl, { maxWidth: 300 })
+  const [oldTex, newTex] = await Promise.all([pending, fresh])
+  assert.ok(oldTex && newTex)
+  assert.notEqual(oldTex, newTex)
 })
 
 test('remote texture concurrency caps simultaneous in-flight fetches', async () => {

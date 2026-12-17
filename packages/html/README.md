@@ -80,7 +80,7 @@ Remote `src` values (`http://`, `https://`) of `<Img>` and remote
   query changes while the image stays the same, give your own key:
   `<Img :src="signedUrl" :cache-key="'portrait:' + id"></Img>` or
   `loadTexture(url, { cacheKey })`.
-- **Optional downscaling and mipmaps**: pass `maxWidth` / `maxHeight` (pixels, aspect ratio preserved, never upscales) and `mipmaps: true` on `<Img>` or `loadTexture(url, options)` to downscale large remote images before GPU upload and generate mipmaps.
+- **Optional downscaling and mipmaps**: pass `maxWidth` / `maxHeight` (pixels `>= 1`, aspect ratio preserved, never upscales) and `mipmaps: true` on `<Img>` or `loadTexture(url, options)` to downscale large remote images before GPU upload, generate mipmaps, and enable `TEXTURE_FILTER_LINEAR_WITH_MIPMAPS` (`4`) on the `TextureRect`. Different transform options under the same URL or `cacheKey` are cached separately, and `clearRemoteTextureCache(key)` clears all variants for that base key.
 - **Bounded concurrency**: at most `DEFAULT_MAX_CONCURRENT_REMOTE_LOADS` (`6`) remote fetches run at once (`configureRemoteTextureConcurrency(max)`) to prevent socket and decode bursts when mounting long lists.
 - **Eviction and clearing drop only the cache's reference.** A texture that a
   node still shows stays valid and keeps drawing (Godot keeps a `Texture2D`

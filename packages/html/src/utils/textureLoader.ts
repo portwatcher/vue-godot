@@ -264,6 +264,14 @@ const withRemoteLoadSlot = async function <T>(
   }
 }
 
+/** Normalize an optional positive pixel bound (>= 1); invalid/sub-1 values become null. */
+const normalizeMaxDimension = function (value?: number): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 1) {
+    return null
+  }
+  return Math.floor(value)
+}
+
 /** Aspect-preserving target dimensions bounded by maxWidth/maxHeight, never upscaling. */
 export const computeBoundedDimensions = function (
   width: number,
@@ -274,14 +282,8 @@ export const computeBoundedDimensions = function (
   if (width <= 0 || height <= 0) {
     return null
   }
-  const boundW =
-    typeof maxWidth === 'number' && Number.isFinite(maxWidth) && maxWidth > 0
-      ? Math.floor(maxWidth)
-      : Infinity
-  const boundH =
-    typeof maxHeight === 'number' && Number.isFinite(maxHeight) && maxHeight > 0
-      ? Math.floor(maxHeight)
-      : Infinity
+  const boundW = normalizeMaxDimension(maxWidth) ?? Infinity
+  const boundH = normalizeMaxDimension(maxHeight) ?? Infinity
   if (width <= boundW && height <= boundH) {
     return null
   }
@@ -296,20 +298,14 @@ const resolveRemoteCacheKey = function (
   url: string,
   options: RemoteTextureOptions,
 ): string {
-  if (options.cacheKey) {
-    return options.cacheKey
+  const base = options.cacheKey || url
+  const w = normalizeMaxDimension(options.maxWidth) ?? 0
+  const h = normalizeMaxDimension(options.maxHeight) ?? 0
+  const m = options.mipmaps === true ? 1 : 0
+  if (w === 0 && h === 0 && m === 0) {
+    return base
   }
-  const hasTransform =
-    (options.maxWidth != null && options.maxWidth > 0) ||
-    (options.maxHeight != null && options.maxHeight > 0) ||
-    options.mipmaps === true
-  if (!hasTransform) {
-    return url
-  }
-  const w = options.maxWidth ? Math.floor(options.maxWidth) : 0
-  const h = options.maxHeight ? Math.floor(options.maxHeight) : 0
-  const m = options.mipmaps ? 1 : 0
-  return `${url}\0w=${w},h=${h},m=${m}`
+  return `${base}\0w=${w},h=${h},m=${m}`
 }
 
 /**

@@ -213,6 +213,11 @@ export const Img = defineComponent({
         nodeProps['texture'] = shown ?? texture.value
       }
 
+      if (props.mipmaps === true) {
+        // CanvasItem.TextureFilter.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS = 4.
+        nodeProps['texture_filter'] = 4
+      }
+
       // Flip — not supported; use CSS transform: scaleX(-1)/scaleY(-1)
       // in a future style update if needed.
 
