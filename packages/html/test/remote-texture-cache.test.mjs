@@ -411,9 +411,20 @@ test('remote textures resize proportionally to maxWidth/maxHeight and generate m
 test('cacheKey encodes transform variants, clearRemoteTextureCache clears them by base key, and sub-1 bounds are ignored', async () => {
   reset()
   globalThis.__htmlTestImageDimensions = { width: 768, height: 768 }
-  // Sub-1, zero, negative, and non-finite bounds must not shrink image to 1x1 or pollute key.
+  // Sub-1, zero, negative, and non-finite bounds must not shrink image to 1x1 or pollute cache key.
   assert.equal(computeBoundedDimensions(768, 768, 0.5, 0.5), null)
   assert.equal(computeBoundedDimensions(768, 768, -10, Infinity), null)
+  const plainUrl = `${base}/bounds-norm.png`
+  const baseTex = await fetchRemoteTexture(plainUrl)
+  const invalidBoundsTex = await fetchRemoteTexture(plainUrl, {
+    maxWidth: -10,
+    maxHeight: Infinity,
+  })
+  const subOneTex = await fetchRemoteTexture(plainUrl, { maxWidth: 0.5 })
+  assert.equal(invalidBoundsTex, baseTex, 'invalid bounds hit the same cache entry as unbounded URL')
+  assert.equal(subOneTex, baseTex, 'sub-1 bounds hit the same cache entry as unbounded URL')
+  assert.equal(cache.getRemoteTextureCacheStats().entries, 1)
+  cache.clearRemoteTextureCache()
 
   const thumb = await fetchRemoteTexture(`${base}/var.png?sig=1`, {
     cacheKey: 'portrait:var',
