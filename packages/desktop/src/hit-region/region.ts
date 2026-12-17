@@ -3,6 +3,7 @@
 // pushed to the OS only when it changed.
 import { Geometry2D, PackedVector2Array, Time, Vector2 } from 'godot'
 import { toList } from '../utils/collections.js'
+import { vector2Components } from '../utils/packed.js'
 import { scheduler } from '../utils/scheduler.js'
 import type { DesktopWindow } from '../window/controller.js'
 import { screenByIndex } from '../window/geometry.js'
@@ -62,30 +63,12 @@ export interface HitRegion {
   dispose(): void
 }
 
-// godot-js-runtime 0.2.0+ converts packed arrays from and to typed arrays in
-// one copy (fromTypedArray / toFloat32Array). Older runtimes lack them: the
-// region then takes the paths below them, with the same result.
-type PackedReadBack = {
-  toFloat32Array?: () => Float32Array
-  to_byte_array?: () => { to_array_buffer?: () => ArrayBuffer }
-}
-
-function flatComponents(value: unknown): Float32Array | null {
-  const packed = value as PackedReadBack | null
-  if (typeof packed?.toFloat32Array === 'function') return packed.toFloat32Array()
-  // One copy through a byte buffer instead of one engine call per point.
-  const buffer = typeof packed?.to_byte_array === 'function' ? packed.to_byte_array().to_array_buffer?.() : undefined
-  return buffer && buffer.byteLength % 8 === 0 ? new Float32Array(buffer) : null
-}
 
 function readPacked(value: unknown): Polygon {
-  const floats = flatComponents(value)
-  if (floats) {
-    const points: Polygon = []
-    for (let i = 0; i + 1 < floats.length; i += 2) points.push({ x: floats[i], y: floats[i + 1] })
-    return points
-  }
-  return toList<Vector2>(value).map((point) => ({ x: Number(point.x), y: Number(point.y) }))
+  const floats = vector2Components(value)
+  const points: Polygon = []
+  for (let i = 0; i + 1 < floats.length; i += 2) points.push({ x: floats[i], y: floats[i + 1] })
+  return points
 }
 
 function toPacked(polygon: readonly Vec2[]): PackedVector2Array {

@@ -18,7 +18,6 @@ struct LaunchSettings {
 	bool accessory_policy = false; // vue_godot_desktop/macos/activation_policy == "accessory"
 	bool nonactivating_windows = true; // vue_godot_desktop/macos/nonactivating_windows
 	bool full_screen_accessory_switch = true; // vue_godot_desktop/macos/full_screen_accessory_switch
-	bool prompt_foreground_return = true; // vue_godot_desktop/macos/prompt_foreground_return
 };
 
 // Called at MODULE_INITIALIZATION_LEVEL_CORE, before the main window exists.
@@ -99,23 +98,39 @@ int64_t hotkey_count();
 // Keychain (generic passwords): each call returns a request id at once (0 when
 // unavailable) and runs off the main thread; the singleton emits
 // keychain_result(request_id, result) on the main thread when it is done.
-int64_t keychain_get_async(const godot::String &service, const godot::String &account);
-int64_t keychain_set_async(const godot::String &service, const godot::String &account, const godot::String &value);
-int64_t keychain_delete_async(const godot::String &service, const godot::String &account);
+// allow_interaction false: a request that would need a Keychain prompt fails
+// with interaction_required instead of showing it.
+int64_t keychain_get_async(const godot::String &service, const godot::String &account, bool allow_interaction);
+int64_t keychain_set_async(const godot::String &service, const godot::String &account, const godot::String &value, bool allow_interaction);
+int64_t keychain_delete_async(const godot::String &service, const godot::String &account, bool allow_interaction);
 
 // "granted" | "denied" | "prompt" | "unknown"
 godot::String microphone_status();
 godot::Dictionary microphone_request();
+
+// Microphone capture between an explicit start and stop (the app keeps
+// Godot's audio/driver/enable_input off, so no prompt comes at start). Start
+// refuses without the permission ("not-granted") and never opens the device
+// then. Start and stop return at once: the device opens and closes on the
+// add-on's own queue, and microphone_capture_started(session, result) gives
+// the start's answer (ok with the device, or the error; "stopped" when a stop
+// or a newer start came first, and the device is closed then). Options:
+// block_ms (20), max_queue_ms (1000), voice_processing (false). When
+// something is ready the singleton emits
+// microphone_capture_ready(session) once; microphone_capture_drain(session)
+// returns items in order: blocks (frames as a PackedVector2Array with the
+// mono sample in x and y, sample_rate, frame_count, rms, peak,
+// dropped_before) and events (device-changed, device-lost, error).
+godot::Dictionary microphone_capture_start(const godot::Dictionary &options);
+bool microphone_capture_stop();
+godot::Dictionary microphone_capture_drain(int64_t session);
+godot::Dictionary microphone_capture_state();
 
 // What the screen shows the user now, without polling: ok, locked,
 // screensaver, displays_asleep, session_active (this user's session is on
 // the console), system_sleeping. The singleton emits
 // screen_state_changed(state) when one of them changes.
 godot::Dictionary get_screen_state();
-
-// Diagnostics of prompt_return.h: pending, switched, switches, and the
-// activation policy macOS has now (get_activation_policy reports the configured one).
-godot::Dictionary get_prompt_return_state();
 
 // Screen capture (macOS 14+, ScreenCaptureKit). Status without a prompt:
 // ok, supported, granted, requested (this run asked).

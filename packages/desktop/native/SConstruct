@@ -26,6 +26,7 @@ if env["platform"] == "macos":
             "-framework", "SystemConfiguration",
             "-weak_framework", "ServiceManagement",
             "-framework", "ImageIO",
+            "-framework", "CoreAudio",
             "-weak_framework", "ScreenCaptureKit",
         ],
     )

@@ -8,16 +8,31 @@ import { nativeDesktop } from './native/bridge.js'
 import { finishBackgroundLaunch } from './platform/app.js'
 import { unregisterAllGlobalHotkeys } from './platform/hotkey.js'
 import { createMicrophonePermissionAdapter } from './platform/permissions.js'
+import { createFileSecureStorageAdapter } from './platform/file-secure-storage.js'
+import type { FileSecureStorageOptions } from './platform/file-secure-storage.js'
 import { DESKTOP_PLUGIN_NAME, createKeychainSecureStorageAdapter } from './platform/secure-storage.js'
 import { scheduler } from './utils/scheduler.js'
 
 export interface InstallDesktopOptions {
-  /** Keychain service for the secure-storage adapter. Default: the project name. */
+  /** Keychain service (or file name) for the secure-storage adapter. Default: the project name. */
   secureStorageService?: string
-  /** Register the Keychain as the device secure-storage adapter. Default true where supported. */
+  /** Register a device secure-storage adapter. Default true where supported. */
   secureStorage?: boolean
+  /**
+   * `keychain` (default): the macOS Keychain, where the add-on has it.
+   * `file`: a file in the user data directory, modes 0700/0600, on every
+   * platform; it never calls the Keychain (see "Secure storage in a file").
+   */
+  secureStorageBackend?: 'keychain' | 'file'
+  /** Options of the file backend (directory, wide-mode policy). */
+  secureStorageFile?: FileSecureStorageOptions
   /** Fail a Keychain request with reason `timeout` after this many ms (0: no limit). Default 60 000. */
   secureStorageTimeoutMs?: number
+  /**
+   * false: a Keychain request that would need the "allow access" prompt fails
+   * with reason `interaction-required` and shows nothing. Default true.
+   */
+  secureStorageAllowPrompt?: boolean
   /** Register the microphone permission adapter. Default true where supported. */
   microphonePermission?: boolean
 }
@@ -56,9 +71,13 @@ export function installDesktop(options: InstallDesktopOptions = {}): DesktopInst
       }),
     )
   }
-  if (options.secureStorage !== false && nativeDesktop.hasFeature('secure-storage')) {
+  if (options.secureStorage !== false && options.secureStorageBackend === 'file') {
+    const adapter = createFileSecureStorageAdapter(options.secureStorageService ?? defaultService(), options.secureStorageFile)
+    cleanups.push(registerDeviceCapability(adapter))
+  } else if (options.secureStorage !== false && nativeDesktop.hasFeature('secure-storage')) {
     const adapter = createKeychainSecureStorageAdapter(options.secureStorageService ?? defaultService(), {
       timeoutMs: options.secureStorageTimeoutMs,
+      allowPrompt: options.secureStorageAllowPrompt,
     })
     cleanups.push(registerDeviceCapability(adapter))
   }

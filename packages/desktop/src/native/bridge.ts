@@ -26,11 +26,12 @@ export type NativeDesktopFeature =
   | 'secure-storage'
   | 'microphone-permission'
   | 'launch-at-login'
-  | 'prompt-foreground-return'
+  | 'keychain-interaction-control'
   | 'wheel-phases'
   | 'anchored-resize'
   | 'screen-capture'
   | 'screen-state'
+  | 'microphone-capture'
 
 export type NativeActivationPolicy = 'regular' | 'accessory' | 'prohibited'
 
@@ -75,6 +76,9 @@ export type NativeDesktopSignal =
   | 'window_wheel'
   | 'screen_capture_result'
   | 'screen_state_changed'
+  | 'launch_finished'
+  | 'microphone_capture_ready'
+  | 'microphone_capture_started'
 
 /** One Keychain request's outcome, from the keychain_result signal. */
 export interface NativeKeychainResult extends NativeResult {
@@ -82,6 +86,11 @@ export interface NativeKeychainResult extends NativeResult {
   found: boolean
   value: string | null
   deleted: boolean
+  /**
+   * The request ran without interaction and macOS would have had to ask the
+   * user (errSecInteractionNotAllowed); no prompt was shown.
+   */
+  interactionRequired: boolean
 }
 
 /** What makes a native window see-through, read without a screen capture. */
@@ -170,11 +179,16 @@ interface VueGodotDesktopSingleton {
   hotkey_check?(key: string, modifiers: number): unknown
   hotkey_unregister(id: number): boolean
   hotkey_count(): number
-  keychain_get_async(service: string, account: string): number
-  keychain_set_async(service: string, account: string, secret: string): number
-  keychain_delete_async(service: string, account: string): number
+  keychain_get_async(service: string, account: string, allowInteraction?: boolean): number
+  keychain_set_async(service: string, account: string, secret: string, allowInteraction?: boolean): number
+  keychain_delete_async(service: string, account: string, allowInteraction?: boolean): number
   microphone_status(): string
   microphone_request(): unknown
+  /** Add-on 0.0.4+ (feature microphone-capture). */
+  microphone_capture_start?(options: Record<string, unknown>): unknown
+  microphone_capture_stop?(): boolean
+  microphone_capture_drain?(session: number): unknown
+  microphone_capture_state?(): unknown
   /** Add-on 0.0.3+ (feature screen-state). */
   get_screen_state?(): unknown
   /** Add-on 0.0.3+ (feature screen-capture). */
@@ -191,6 +205,10 @@ interface VueGodotDesktopSingleton {
   readonly window_wheel?: unknown
   readonly screen_capture_result?: unknown
   readonly screen_state_changed?: unknown
+  /** Add-on 0.0.4+. */
+  readonly launch_finished?: unknown
+  readonly microphone_capture_ready?: unknown
+  readonly microphone_capture_started?: unknown
 }
 
 function isDesktopSingleton(value: unknown): value is VueGodotDesktopSingleton {
@@ -428,14 +446,29 @@ export const nativeDesktop = {
 
   // Keychain calls return a request id at once (0: not available) and answer
   // with keychain_result(id, result) on a later main-loop iteration.
-  keychainGetAsync(service: string, account: string): number {
-    return Number(withNative((desktop) => desktop.keychain_get_async(service, account)) ?? 0)
+  // allowInteraction false (add-on 0.0.4+, keychain-interaction-control): a
+  // request that would need a prompt answers interaction_required instead.
+  // An older add-on takes no third argument; callers check the feature.
+  keychainGetAsync(service: string, account: string, allowInteraction = true): number {
+    return Number(
+      withNative((desktop) =>
+        allowInteraction ? desktop.keychain_get_async(service, account) : desktop.keychain_get_async(service, account, false),
+      ) ?? 0,
+    )
   },
-  keychainSetAsync(service: string, account: string, secret: string): number {
-    return Number(withNative((desktop) => desktop.keychain_set_async(service, account, secret)) ?? 0)
+  keychainSetAsync(service: string, account: string, secret: string, allowInteraction = true): number {
+    return Number(
+      withNative((desktop) =>
+        allowInteraction ? desktop.keychain_set_async(service, account, secret) : desktop.keychain_set_async(service, account, secret, false),
+      ) ?? 0,
+    )
   },
-  keychainDeleteAsync(service: string, account: string): number {
-    return Number(withNative((desktop) => desktop.keychain_delete_async(service, account)) ?? 0)
+  keychainDeleteAsync(service: string, account: string, allowInteraction = true): number {
+    return Number(
+      withNative((desktop) =>
+        allowInteraction ? desktop.keychain_delete_async(service, account) : desktop.keychain_delete_async(service, account, false),
+      ) ?? 0,
+    )
   },
 
   microphoneStatus(): NativePermissionState {
@@ -457,11 +490,30 @@ export const nativeDesktop = {
   screenCaptureAsync(options: Record<string, unknown>): number {
     return Number(withNative((desktop) => desktop.screen_capture_async?.(options)) ?? 0)
   },
+  microphoneCaptureStart(options: Record<string, unknown>): unknown {
+    return withNative((desktop) => desktop.microphone_capture_start?.(options))
+  },
+  microphoneCaptureStop(): boolean {
+    return withNative((desktop) => desktop.microphone_capture_stop?.()) === true
+  },
+  // Everything ready for `session`, in order: blocks and events.
+  microphoneCaptureDrain(session: number): unknown {
+    return withNative((desktop) => desktop.microphone_capture_drain?.(session))
+  },
+  microphoneCaptureState(): unknown {
+    return withNative((desktop) => desktop.microphone_capture_state?.())
+  },
   screenState(): unknown {
     return withNative((desktop) => desktop.get_screen_state?.())
   },
   screenCaptureRelease(): void {
     withNative((desktop) => desktop.screen_capture_release?.())
+  },
+
+  /** The add-on has this signal (newer add-ons add signals). */
+  hasSignal(signal: NativeDesktopSignal): boolean {
+    const target = singleton()
+    return target ? (target as unknown as Record<string, unknown>)[signal] !== undefined : false
   },
 
   /** Connect to a native signal; returns a disconnect function. */
@@ -480,6 +532,7 @@ export function readKeychainResult(value: unknown): NativeKeychainResult {
     found,
     value: found ? readString(value, 'value') : null,
     deleted: readBoolean(value, 'deleted'),
+    interactionRequired: readBoolean(value, 'interaction_required'),
   }
 }
 

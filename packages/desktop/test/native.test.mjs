@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { installManualScheduler, installNative, resetAll, state } from './helpers.mjs'
+import { ALL_NATIVE_FEATURES, installManualScheduler, installNative, resetAll, state } from './helpers.mjs'
 
 const desktop = await import('../dist/index.js')
 const device = await import('@vue-godot/device')
@@ -289,4 +289,53 @@ test('launch-at-login changes reach onLaunchAtLoginStatusChange (macOS) and neve
   const none = desktop.onLaunchAtLoginStatusChange(() => seen.push('x'))
   none()
   assert.equal(native.listeners('login_item_status_changed'), 0)
+})
+
+test('input is ready after a background launch ends: the signal, or a check with an older add-on', async () => {
+  resetAll()
+  const clock = installManualScheduler()
+  let finished = false
+  const native = installNative({ get_launch_info: () => ({ ok: true, launch_in_background: true, finished }) }, [
+    ...ALL_NATIVE_FEATURES,
+  ])
+  assert.equal(desktop.isDesktopInputReady(), false)
+  let ready = false
+  const waiting = desktop.whenDesktopInputReady().then(() => (ready = true))
+  clock.tick(1000)
+  await Promise.resolve()
+  assert.equal(ready, false, 'still in the launch')
+  finished = true
+  native.emit('launch_finished', true)
+  await waiting
+  assert.equal(ready, true)
+  assert.equal(desktop.isDesktopInputReady(), true)
+  // An add-on without the signal: the check every 250 ms finds the end.
+  finished = false
+  installNative({ get_launch_info: () => ({ ok: true, launch_in_background: true, finished }), launch_finished: undefined })
+  let late = false
+  const polled = desktop.whenDesktopInputReady().then(() => (late = true))
+  clock.tick(500)
+  await Promise.resolve()
+  assert.equal(late, false)
+  finished = true
+  clock.tick(250)
+  await polled
+  assert.equal(late, true)
+  // No background launch: ready at once.
+  installNative({ get_launch_info: () => ({ ok: true, launch_in_background: false }) })
+  assert.equal(desktop.isDesktopInputReady(), true)
+})
+
+test('whenDesktopInputReady settles without the signal and without any timer', async () => {
+  resetAll()
+  const { setScheduler } = await import('../dist/utils/scheduler.js')
+  // No SceneTree and no setTimeout: the check every 250 ms cannot run.
+  setScheduler({ every: () => () => undefined, after: () => () => undefined, nextFrame: () => () => undefined, canSchedule: () => false })
+  installNative({ get_launch_info: () => ({ ok: true, launch_in_background: true, finished: false }), launch_finished: undefined }, [
+    ...ALL_NATIVE_FEATURES,
+    'launch-in-background',
+  ])
+  const settled = await Promise.race([desktop.whenDesktopInputReady().then(() => 'settled'), new Promise((resolve) => setTimeout(() => resolve('pending'), 50))])
+  assert.equal(settled, 'settled')
+  setScheduler(null)
 })

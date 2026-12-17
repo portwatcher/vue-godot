@@ -31,10 +31,10 @@ everything else works.
 | 0.0.1, 0.0.2 | `desktop-native-v0.0.1` |
 | 0.0.3 | `desktop-native-v0.0.2` (built from `@vue-godot/desktop` 0.0.3: `get_version()` and the framework's `Info.plist` say 0.0.3) |
 
-With an older add-on `@vue-godot/desktop` 0.0.3 reports the new features
-(`prompt-foreground-return`, `wheel-phases`, `anchored-resize`,
-`screen-capture`, `screen-state`, the hotkey check) as not available and keeps
-working without them.
+With an older add-on `@vue-godot/desktop` reports the features that add-on
+lacks (for example `keychain-interaction-control`, `microphone-capture`,
+`wheel-phases`, `anchored-resize`, `screen-capture`, `screen-state`, the
+hotkey check) as not available and keeps working without them.
 
 The npm package carries **no** `.gdextension` file: in a stand-alone app
 `node_modules/` sits inside the Godot project, and a second descriptor there
@@ -54,7 +54,6 @@ Project settings (`integrate --desktop` writes the first two):
 | `vue_godot_desktop/macos/activation_policy` | `"regular"` | `"accessory"`: no Dock icon from the start |
 | `vue_godot_desktop/macos/nonactivating_windows` | `true` | `false`: no non-public AppKit call; required for Mac App Store builds (see below) |
 | `vue_godot_desktop/macos/full_screen_accessory_switch` | `true` | `false`: a regular app does not switch to the accessory policy for a moment to place an all-Spaces window on another app's full-screen Space (see below) |
-| `vue_godot_desktop/macos/prompt_foreground_return` | `true` | `false`: an accessory app does not take the regular policy while a system prompt of the add-on is open (see "System prompts and accessory apps") |
 
 `vue-godot doctor` checks these, the Vite tags, the add-on, the Windows
 renderer for transparency and the macOS export keys.
@@ -109,7 +108,7 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 
 | API | Kind | Notes |
 | --- | --- | --- |
-| `installDesktop(options?)` | function | Registers every desktop feature with `@vue-godot/device` (`isSupported('tray')`…), the Keychain as the `secure-storage` adapter (`secureStorageService`, `secureStorageTimeoutMs`) and the microphone permission adapter; ends a background launch. Idempotent. |
+| `installDesktop(options?)` | function | Registers every desktop feature with `@vue-godot/device` (`isSupported('tray')`…), the Keychain (or, with `secureStorageBackend: 'file'`, a file: `secureStorageFile`) as the `secure-storage` adapter (`secureStorageService`, `secureStorageTimeoutMs`, `secureStorageAllowPrompt`) and the microphone permission adapter; ends a background launch. Idempotent. |
 | `getDesktopFeatureStatus(feature)` / `getDesktopFeatureStatuses()` | function | `DeviceCapabilityStatus` per feature: `supported`, `unsupported-platform`, `missing-plugin`, `export-misconfiguration`. |
 | `openDesktopWindow(options)` / `getMainDesktopWindow(options)` / `attachDesktopWindow(node, options)` | function | `DesktopWindow` controller: `show({ activate })`, `hide()`, `getFrame()`/`setFrame()` in points, `resize(size, { anchor, keepOnScreen })` (see "Wheel and resize around an anchor"), `setFlags()`, `startDrag()`, `keyboard`, `onVisibilityChange()`, `onNativeWindow()` (each new OS window, with its handle), `handle`, `dispose()`. |
 | `<DesktopWindow>` | component | Props: `main`, `v-model:visible`, `title`, `size`, `position`, `margin`, `transparent`, `borderless`, `always-on-top`, `resizable`, `focus`, `all-spaces`, `content-scale`, `remember`, `pause-when-hidden`, `drag`, `drag-threshold`, `hit-shapes`, `hit-region-hz`, `when-empty`. Events: `close-request`, `click`, `wheel` (`DesktopWheelEvent`, inside the hit region), `keyboard-change`, `ready`. |
@@ -126,6 +125,9 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | `setAccessoryMode()`, `isAccessoryMode()`, `activateApp()`, `yieldAppFocus()`, `onAppActivationChange()` | function | App-level focus and Dock icon (macOS add-on). |
 | `getLaunchAtLoginStatus()`, `setLaunchAtLogin()`, `onLaunchAtLoginStatusChange()` | function | macOS `SMAppService` (exported, signed app; the status is cached, see below); Linux XDG autostart; Windows unsupported. |
 | `registerGlobalHotkey(accelerator, { onPress, onRelease })` / `useGlobalHotkey(accelerator, handlers, enabled?, { onError })` | function, composable | System-wide hotkey with press and release (push-to-talk), no extra macOS permission; needs Cmd or Ctrl. A combination macOS would not deliver throws `GlobalHotkeyError` with a `reason` (see "Global hotkeys"). |
+| `isDesktopInputReady()` / `whenDesktopInputReady()` | function | Mouse and wheel input reaches the app's windows (no background launch, or it has ended); wait for it before showing a window that takes input (see "Launch without taking the focus"). |
+| `startMicrophoneCapture(options)` | function | Microphone capture between start and `stop()`, in blocks of `blockMs` (20) as a PackedVector2Array with the sample rate and level; never shows a prompt and never opens the device without the permission (`not-determined`, `not-granted`); keeps at most `maxQueueMs` (1000) of blocks while the app does not read and counts the dropped ones; the device opens off the main thread, the promise settles with the add-on's answer or `timeout` (`startTimeoutMs`, 10 000), a newer start supersedes one still opening (see "Microphone capture"). macOS with add-on 0.0.4+ (feature `microphone-capture`). |
+| `MicrophoneCaptureError` / `isMicrophoneCaptureError()` / `readMicrophoneBlock()` | class, guard, function | `reason`: `not-granted`, `no-device`, `device-lost`, `start-failed`, `unsupported`. |
 | `getScreenCapturePermission()` / `requestScreenCapturePermission()` | function | Screen Recording permission: read without a prompt; the system prompt only on request (see "Screen capture"). |
 | `captureScreen(options)` / `watchScreen(options)` / `releaseScreenCapture()` | function | A small picture (default JPEG in 640 x 360) of the display a window is on, without the app's own windows, with a brightness grid to skip unchanged screens; `watchScreen` takes one every `periodMs` until `stop()`. macOS 14+ with the add-on (feature `screen-capture`). |
 | `ScreenCaptureError` / `isScreenCaptureError()` | class, guard | `reason`: `not-granted`, `screen-unavailable`, `unsupported`, `no-display`, `capture-failed`, `timeout`. |
@@ -133,7 +135,10 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | `checkGlobalHotkey(accelerator)` | function | `{ available: true }` or `{ available: false, reason, message }` without registering: the Cmd-or-Ctrl rule and the enabled macOS keyboard shortcuts. |
 | `GlobalHotkeyError` / `isGlobalHotkeyError()` | class, guard | A refused hotkey: a `DeviceCapabilityError` (`unsupported-platform`, `global-hotkey`) with `reason` (`needs-cmd-or-ctrl`, `unknown-key`, `system-shortcut`, `in-use`, `failed`), `accelerator` and `status` (OSStatus). |
 | `getMicrophonePermission()`, `requestMicrophonePermission()` | function | `AVCaptureDevice` status and request; also through `navigator.permissions` / `queryPermission({ name: 'microphone' })`. |
-| `createKeychainSecureStorageAdapter(service, { timeoutMs })` | function | The asynchronous `SecureStorageAdapter` that `installDesktop()` registers: the Keychain call runs off the main thread, so a Keychain prompt never blocks the app (see [Secure storage](#secure-storage-keychain)). |
+| `createKeychainSecureStorageAdapter(service, { timeoutMs, allowPrompt })` | function | The asynchronous `SecureStorageAdapter` that `installDesktop()` registers: the Keychain call runs off the main thread, so a Keychain prompt never blocks the app; `allowPrompt: false` fails a request that would prompt with `interaction-required` (see [Secure storage](#secure-storage-keychain)). |
+| `createFileSecureStorageAdapter(service, { directory, widePermissions, fileSystem })` | function | A `SecureStorageAdapter` on a file in the user data directory (modes 0700/0600, checked at every request; atomic replace; never calls the Keychain); not encrypted, readable by the user's other programs (see [Secure storage in a file](#secure-storage-in-a-file)). |
+| `createGodotSecureFileSystem()`, `secureStorageFileName(service)`, `parseSecureStorageFile(text)`, `SECURE_DIRECTORY_MODE`, `SECURE_FILE_MODE`, `DEFAULT_SECURE_STORAGE_DIRECTORY_NAME` | function / constant | The parts of the file backend: Godot's file operations, the file name of a service, the parser (a damaged file is `{}`), the modes and the directory name. |
+| `readKeychainWithoutPrompt(service, key)` | function | One read that never shows the Keychain prompt: `found` (with the value), `not-found` or `interaction-required`. macOS with add-on 0.0.4+ (feature `keychain-interaction-control`). |
 | `SecureStorageError`, `isSecureStorageError()`, `keychainFailureReason(status)`, `DEFAULT_KEYCHAIN_TIMEOUT_MS` | class, function, constant | A failed Keychain request: `reason` (`denied`, `cancelled`, `interaction-not-allowed`, `timeout`, `failed`), `operation` (`read`, `write`, `delete`) and the macOS `status`. |
 | `getDeviceName()` / `getDeviceNameInfo()` | function | Human-readable name of this computer (for example to label a sign-in session): macOS computer name (add-on), Windows `COMPUTERNAME`, Linux `/etc/hostname` or `HOSTNAME`; otherwise `DeviceCapabilityError` (`missing-plugin` / `unsupported-platform`). `getDesktopFeatureStatus('device-name')` reports it. |
 | `nativeDesktop` | object | Typed access to the add-on (used by everything above). It calls the direct members of the `VueGodotDesktop` singleton that godot-js-runtime 0.1.0+ exports from `godot`; with GodotJS 0.0.1 (the runtime's earlier name) the add-on counts as missing and one warning names the required version. |
@@ -383,9 +388,15 @@ fractions of the window from its top-left) and moves the result into the
 screen's usable area unless `keepOnScreen: false`. With the add-on (feature
 `anchored-resize`, macOS) size and position change in one `NSWindow` frame
 change and Godot's window delegate updates the Window node at once; elsewhere
-the size changes first, then the position. Not checked on a screen yet:
-whether the transparent content shows one stretched frame between the frame
-change and Godot's next render.
+the size changes first, then the position. A screen proof (`proof-wheel.mjs`)
+showed one call keeping the bottom and the centre in place, and Godot's node
+with the new size one frame later; whether the transparent content shows one
+stretched frame in between cannot be seen without a picture.
+
+A screen proof with real wheel input (`proof-wheel.mjs`, app not active):
+wheel lines and a phased pixel gesture inside a pet window's hit region reach
+the pet (Godot's events and the add-on's, with began / changed / ended), and
+lines outside it reach the window below.
 
 ## Tray menus
 
@@ -478,11 +489,39 @@ try {
 }
 ```
 
+**When the prompt may show is the app's choice** (add-on 0.0.4+, feature
+`keychain-interaction-control`). Every request runs first without
+interaction. When macOS answers that it would have to ask the user
+(`errSecInteractionNotAllowed`), the add-on runs the request again with the
+prompt allowed, or, without a prompt, answers `interaction-required` and shows
+nothing. Read without a prompt at start, and ask again after a user action:
+
+```ts
+import { readKeychainWithoutPrompt, createKeychainSecureStorageAdapter } from '@vue-godot/desktop'
+
+const quiet = await readKeychainWithoutPrompt('com.example.app', 'session')
+if (quiet.state === 'found') useSession(quiet.value)
+else if (quiet.state === 'interaction-required') {
+  // show "Unlock saved sign-in"; on the user's click:
+  const value = await createKeychainSecureStorageAdapter('com.example.app').getItem('session')
+}
+```
+
+`createKeychainSecureStorageAdapter(service, { allowPrompt: false })` (or
+`installDesktop({ secureStorageAllowPrompt: false })` for the device API)
+rejects such a request with reason `interaction-required` instead; the
+default (`allowPrompt: true`) lets the prompt show. With an add-on that lacks
+`keychain-interaction-control` a no-prompt request is refused (a
+`DeviceCapabilityError`) and never prompts. An accessory app does not get the
+front back after the prompt (see "System prompts and accessory apps").
+
 A failed request rejects with `SecureStorageError`:
 
 | `reason` | When |
 |---|---|
 | `denied` | The user chose Deny in the prompt (`errSecAuthFailed`, -25293). |
+| `insecure-permissions` | File backend: the directory or the file is open to other users and was not narrowed (`widePermissions: 'refuse'`, or the change failed). Nothing was read or written. |
+| `interaction-required` | The request ran without a prompt (`allowPrompt: false`) and macOS would have had to ask the user (`errSecInteractionNotAllowed`, -25308). Nothing was shown, read or written. |
 | `cancelled` | The user cancelled a Keychain dialog, for example the unlock dialog (`errSecUserCanceled`, -128). |
 | `interaction-not-allowed` | macOS had to ask but could not show a prompt, for example while the screen is locked (`errSecInteractionNotAllowed`, -25308). |
 | `timeout` | No answer within `timeoutMs` (`installDesktop({ secureStorageTimeoutMs })`, default 60 000; 0 waits without limit). The Keychain call itself cannot be stopped: it still finishes, and a write may still be stored. |
@@ -491,6 +530,58 @@ A failed request rejects with `SecureStorageError`:
 A missing add-on or an editor process rejects with the usual
 `DeviceCapabilityError` for `secure-storage`. The status-to-reason mapping
 follows Apple's documented codes; the prompt itself was not clicked in a test.
+
+## Secure storage in a file
+
+An app that does not want the Keychain (no "allow access" prompt can ever
+come) keeps its items in a file instead. Keychain stays the library's
+default; the app chooses the file:
+
+```ts
+installDesktop({ secureStorageBackend: 'file' }) // the device API's getSecureItem() & co. use the file
+// or directly:
+const storage = createFileSecureStorageAdapter('com.example.app', { widePermissions: 'repair' })
+```
+
+**What protects the data, and what does not:**
+
+- The file is **not encrypted**. It is a JSON file in the app's user data
+  directory (`<user data dir>/vue-godot-secure-storage/<service>.json`, or
+  `directory`).
+- On macOS and Linux the directory has mode 0700 and the file 0600, so
+  **other users** of the machine cannot read it. **Every program that runs as
+  the same user can**, and so can anyone with the user's disk or backups
+  (Time Machine copies it like any file).
+- The modes are set when the directory and the file are made, and checked at
+  every read and write. If they are wider, `widePermissions: 'repair'` (the
+  default) narrows them again; `'refuse'` fails the request with reason
+  `insecure-permissions` and changes nothing. A mode that cannot be narrowed
+  fails the request too. The owner of the file is not checked.
+- On Windows Godot reports no Unix modes: the user profile's access list is
+  the protection (other users cannot read a profile's AppData by default).
+- The Keychain is never called, and old Keychain items are not read or moved
+  (reading one is exactly the prompt this avoids). An app that used the
+  Keychain before signs the user in again.
+
+So the file suits data that only matters to this user on this machine, where
+another program of the same user reading it is acceptable (for example a
+session token that the server can revoke). Use the Keychain for data that
+must stay out of reach of the user's other programs.
+
+**Behaviour:**
+
+- A write goes to `<file>.tmp` in the same directory, which gets mode 0600
+  before any data is written, and then replaces the file by a rename. On macOS
+  and Linux the rename is atomic: a crash leaves the old or the new file. On
+  Windows Godot's rename may remove the old file first.
+- Removing the last item removes the file.
+- A damaged file (not JSON, or another shape) reads as "not found" and never
+  throws; the next write replaces it.
+- Errors (`SecureStorageError`, reason `insecure-permissions` or `failed`)
+  name the operation and the path, never a value.
+- One process at a time: two instances of the app writing at once can lose
+  one's write.
+- `fileSystem` replaces Godot's FileAccess/DirAccess (tests, other runtimes).
 
 ## macOS add-on and signing notes
 
@@ -567,8 +658,9 @@ How it works (add-on, feature `screen-capture`):
   system prompt itself). Only `requestScreenCapturePermission()` shows the
   prompt (`CGRequestScreenCaptureAccess()`; macOS shows it once per app, after
   that the user turns it on in System Settings › Privacy & Security ›
-  Screen & System Audio Recording). An accessory app gets the front back after
-  that prompt (see "System prompts and accessory apps").
+  Screen & System Audio Recording). Call it after a user action: an
+  accessory app does not get the front back after the prompt (see "System
+  prompts and accessory apps").
   `restartMayBeNeeded` is true when this run asked and the permission is
   still not seen: macOS may apply a newly granted permission to a running app
   only after a restart.
@@ -598,15 +690,32 @@ How it works (add-on, feature `screen-capture`):
   timer, and takes the next picture when the screen is back.
 - Between two pictures nothing records: the add-on runs no `SCStream` and
   keeps no capture session, only the list of displays and apps
-  (`SCShareableContent`, released by `stop()`). macOS shows its
-  screen-recording indicator in the menu bar while ScreenCaptureKit takes a
-  picture; how long it stays visible after one single picture, and what
-  Control Center lists, is checked on a screen (see below).
+  (`SCShareableContent`, released by `stop()`).
 
-Not yet measured on a screen (needs the permission and reads the real
-screen): the time, CPU and GPU cost of one picture at 5 s and 15 s periods,
-memory, the cost when nothing changed, what the menu bar's recording
-indicator shows for single pictures, and whether macOS 26 applies a new
+Measured on an M3 Pro, macOS 26, 1728 x 1117 display, 2026-12-17
+(`measure-screen-capture.mjs --windowed`, the app's own window at 5 fps):
+
+| | Per picture | Our process CPU | WindowServer CPU |
+| --- | --- | --- | --- |
+| No pictures | — | 0.36 % | 3.2 % |
+| One every 5 s | capture 61–81 ms, processing 1–3 ms, JPEG 15.7 KB (557 x 360) | 0.20 % | 11.5 % |
+| One every 15 s | same | 0.13 % | 5.6 % |
+| 64 x 36 pictures, every 5 s | capture 76 ms, 1.1 KB | 0.20 % | 12.8 % |
+
+- The cost is in WindowServer: about 0.35–0.5 s of CPU per picture, whatever
+  its size. Skipping an unchanged picture saves only the encoding (about
+  1 ms), and a small picture is no cheaper probe. At one picture every 20 s
+  that is about 2 % of one core. A continuous `SCStream` was not used: it
+  would keep the recording indicator on.
+- Memory stays flat between pictures. Without a window of its own the app is
+  missing from the shareable content and the add-on fetches it before every
+  picture (+300 ms).
+- The recording indicator: Control Center's log shows the screen recording as
+  *active* for about 10–50 ms per picture and then as *recent* for about 20 s.
+  With a period of 20 s or less the recent state never ends between pictures.
+  Its attribution is the app that is responsible for the process.
+
+Not checked on a screen yet: whether macOS 26 applies a newly granted
 permission without a restart. Windows and Linux: `unsupported`.
 
 ### Screen state
@@ -626,6 +735,139 @@ running screensaver engine) and then follows system notifications:
 screens did sleep / wake, session did resign / become active, will sleep /
 did wake. Nothing polls, so the state never keeps an idle app awake. Without
 the add-on `supported` is false and `visible` true.
+
+## Microphone capture (macOS)
+
+With `audio/driver/enable_input=true` Godot 4.8 builds its CoreAudio input at
+engine start and macOS shows the microphone prompt then (seen 22 s after a
+launch, before sign-in). Godot reads that setting only at start. So keep it
+off and capture through the add-on between an explicit start and stop:
+
+```ts
+import { startMicrophoneCapture } from '@vue-godot/desktop'
+
+const capture = await startMicrophoneCapture({
+  blockMs: 20, // 960 frames at 48 kHz
+  onBlock: (block) => sdk.push_voice_audio(block.frames, block.sampleRate),
+  onError: (error) => console.warn(error.reason),
+  onDeviceChange: (device) => console.log(device.name),
+})
+// later
+capture.stop() // the device is released and the microphone indicator goes off
+```
+
+- **Permission:** the start never shows a prompt. It reads the state
+  (`getMicrophonePermission()`) and rejects with `not-determined` when the
+  permission was never asked and with `not-granted` when it was refused; the
+  add-on never opens the device then (it checks again itself). Call
+  `requestMicrophonePermission()` after a user action (an accessory app does
+  not get the front back after the prompt, see "System prompts and accessory
+  apps"), then start.
+- **Blocks:** the input tap takes the bus's own format, so AVAudioEngine is
+  asked for no conversion and cannot refuse one (any channel count, also
+  more than two). The add-on reads float, 16-bit and 32-bit integer samples,
+  one buffer per channel or interleaved, converts integers itself in small
+  chunks (no allocation), mixes all channels to mono, cuts blocks of
+  `blockMs` and measures RMS and peak (on a fake source: 1.7 ms of CPU per
+  second of audio). Any other sample format ends the capture with
+  `unsupported-format`; a late unreadable buffer of a device that was already
+  replaced changes nothing.
+  `block.frames` is a Godot `PackedVector2Array` with the mono sample in x
+  and y, made once in the add-on: pass it on as it is (an SDK's
+  `push_voice_audio(frames, mix_rate)` takes stereo frames).
+  `block.samples()` copies the mono samples into a `Float32Array` when you
+  need them (point by point where the runtime has no one-copy read). No
+  resampling: `sampleRate` is the device's.
+- **Threads and queue:** the tap thread only puts each block into a ring of
+  preallocated blocks (no allocation, no Godot call, only the ring's own
+  short lock). One `microphone_capture_ready` signal wakes the app, which
+  then reads everything that is ready in one go. Each session has its own
+  wake-up, and a late one of an ended session is not sent. So the capture never has
+  more than one entry in Godot's message queue, even while the main loop does
+  not run (a tray menu is open). The ring keeps `maxQueueMs` of audio
+  (default 1000, at least two blocks, at most 10 000). When it is full the
+  oldest block is dropped: `block.droppedBefore` says how many blocks were
+  dropped right before a block, `capture.droppedBlocks` gives the total.
+- **Device:** the default input device at start; when the default changes
+  (or AVAudioEngine reports a configuration change) the capture goes on with
+  the new one and `onDeviceChange` says so. Each device has its own ring, and
+  the change comes between them: no block of the old device after
+  `onDeviceChange`, none of the new one before it. A change notification of an
+  engine that is no longer current (an earlier session) changes nothing.
+  When no device is left the capture stops with `device-lost` and the add-on
+  releases everything, its device listener too. An NSException from
+  AVAudioEngine while it sets up (a device that goes away meanwhile) is a
+  `start-failed`, never an abort.
+- **Power:** while the capture runs the add-on holds an App Nap activity
+  (`NSActivityUserInitiatedAllowingIdleSystemSleep`; the system may still
+  sleep when idle), and the power policy stays out of idle (`holdAwake`), so
+  blocks keep their pace in the background.
+- **Headless:** engine work and restarts run on the add-on's own queue, so
+  device changes, the permission result and the wake-up also work without
+  a display server.
+- **Start and stop do not block:** the device opens and closes on the
+  add-on's own queue; the main thread never waits for AVAudioEngine. The
+  promise settles with the add-on's answer (`microphone_capture_started`),
+  or with `timeout` after `startTimeoutMs` (default 10 000). The device is
+  then closed if it ever opens. `stop()` returns at once and the device closes
+  right after. A stop during a start ends with the device closed.
+  `microphone_capture_state()` reports `starting` meanwhile, and a stopped
+  capture at once (no device values).
+- One capture at a time: a new start stops the running one; a start still
+  waiting for its answer rejects with `superseded` and its device is closed.
+
+**Start delay.** From the start to the first block took 1.09 s the first
+time in a process and 0.35–0.46 s after that on a MacBook Pro (see below).
+Almost all of it is AVAudioEngine opening the device: with a test source
+that opens at once, the add-on's own path from the call to the first
+20 ms block takes about 14 ms. A "prepared" state that would shorten this
+without an open device was not added, because it could not be shown to work
+without the microphone indicator. Creating the engine and its input node in
+advance, or calling `prepare`, may already touch the device. Whether that
+shows the indicator, and how much it saves, needs a real test. For
+push-to-talk in an app that has voice states (a host session), keep the
+capture running during those states instead (the indicator stays on while
+it runs).
+
+`voiceProcessing: true` turns on Apple's voice processing on the input
+(`setVoiceProcessingEnabled`: echo cancellation, noise suppression, automatic
+gain). **Experimental: its format is not verified, and it is off by
+default.** On a MacBook Pro the bus had 9 channels (see below); whether the
+add-on's mean of all channels is the right mono signal is not checked.
+Not checked with sound either:
+
+- macOS cancels the echo of what plays through the **same** voice-processing
+  unit. Godot plays a pet's voice through its own CoreAudio output, so the
+  pet's own voice is most likely not cancelled; that would need the playback
+  to go through the add-on's engine.
+- macOS lowers ("ducks") other audio while voice processing runs, the pet's
+  voice included (macOS 14+ can lower it less); the input becomes mono at a
+  fixed rate; processing adds about 10–20 ms; a Bluetooth headset may switch
+  to its call profile, and every playback then sounds worse.
+
+Checked without a device: the ring and its order across a device change
+(also under ThreadSanitizer), and in a headless Godot the whole native path
+with the add-on's test source (`smoke:native`, see Tests).
+
+Checked with a real microphone (2026-12-17, macOS 26, MacBook Pro
+Microphone, `proof-microphone.mjs`):
+
+| What | Measured |
+|---|---|
+| Format | 48 kHz, 1 channel; blocks of 960 frames, mono (x = y) |
+| Start to the first block | 1.09 s the first time in the process, 0.35–0.46 s after that |
+| `microphone_capture_start` on the main thread | 0.98 s the first time, 0.25–0.35 s after that, before the start became asynchronous. Since then the call takes under 0.1 ms with an open of 400 ms (test source); not yet measured with the real device |
+| 30 s | 1490 blocks, 0 dropped; the audio clock against the wall clock within about 10 ms |
+| Levels (quiet room) | RMS mean 0.0045, peak at most 0.23; the first blocks after a start can be silent (RMS 0) |
+| A 2 s stall of the main thread, 1 s queue | 50 blocks dropped, reported on the next block (`droppedBefore` 50), then no further drops |
+| `stop()` to the device released | 6–142 ms until CoreAudio reports no input for the process. The call took 40–260 ms on the main thread before it became asynchronous |
+| Stop and start 5 times | all started, all released |
+| App Nap activity | held while running, gone after `stop()` |
+| `voiceProcessing: true` (experimental) | starts; the bus is 48 kHz with **9 channels**, which the add-on mixes to mono (RMS mean 0.0016); 490 blocks in 10 s, 0 dropped; the format is not verified |
+
+Not checked with a real microphone: a device change, a Bluetooth profile
+switch, the engine's teardown when its device goes away, integer formats
+from a real driver, and echo cancellation with sound.
 
 ## Global hotkeys (macOS)
 
@@ -677,6 +919,27 @@ Cmd-or-Ctrl rule.
 
 ## Launch without taking the focus (macOS)
 
+During a background launch the app has the prohibited policy (an app that
+may not be activated and is not meant to have windows). Do not rely on mouse
+or wheel input before the launch has ended: a screen proof that sent wheel
+input in that phase recorded no delivery (its records were incomplete), and
+after `finish_launch()` every event arrived. `installDesktop()` ends the launch
+after the first frames; before you show a window that takes input (a pet),
+wait for it:
+
+```ts
+import { whenDesktopInputReady } from '@vue-godot/desktop'
+
+await whenDesktopInputReady() // at once without a background launch
+showPet()
+```
+
+`isDesktopInputReady()` answers synchronously. With add-on 0.0.4+ the wait
+ends on the add-on's `launch_finished` signal; with an older one by a check
+every 250 ms (at most 6 s, on the SceneTree or, without one, `setTimeout`).
+With an older add-on and no timer at all it resolves at once instead of
+never.
+
 An app that activates moves the user to the Space of its ordinary windows:
 from another app's full-screen Space, to a desktop Space. With
 `vue_godot_desktop/macos/launch_in_background=true`:
@@ -726,42 +989,46 @@ What stays with the app (the add-on cannot set it):
 
 ### System prompts and accessory apps (macOS)
 
-When a system prompt closes (the Keychain "allow access" prompt, the
-microphone or Screen Recording permission prompt), macOS makes the most recent
-**regular** app the front app. An accessory app (no Dock icon) is skipped, even
-when it was the front app before the prompt. If that regular app is in full
-screen on its own Space, macOS switches to that Space: the user who added a pet
-from the app's window lands in the browser's full-screen Space.
+**An accessory app (no Dock icon) does not get the front back after a system
+prompt.** When a prompt closes (the Keychain "allow access" prompt, the
+microphone or Screen Recording permission prompt), macOS makes the most
+recent app that became front **as a regular app** the front app. If that app
+is in full screen on its own Space, macOS switches to that Space: the user who
+added a pet from the app's window lands in the browser's full-screen Space.
 
-The unified log of such a run (macOS 26) showed it in launchservicesd's
-`SETFRONT` lines: the accessory app is `foreground=0`, SecurityAgent took the
-front, and when it closed WindowServer's `BringNextToFront` chose the browser
-(`foreground=1`). Every agent window in that log (SecurityAgent,
-UserNotificationCenter, a menu bar app) handed the front to the most recent
-regular app.
+The unified log (macOS 26) shows it in launchservicesd's `SETFRONT` lines. An
+app that becomes front as an accessory app is recorded `foreground=0`;
+SecurityAgent took the front; when it closed, WindowServer made the most
+recent `foreground=1` app (the browser) the front app. A screen proof
+(2026-12-17, no input, an LSUIElement window standing in for SecurityAgent)
+found no way around it from inside the app:
 
-The add-on handles the prompts it causes itself (feature
-`prompt-foreground-return`): while a Keychain request or a microphone or
-screen-capture permission request runs and an accessory app loses the front to
-a system prompt process (SecurityAgent, UserNotificationCenter,
-CoreServicesUIAgent, the accessibility prompt; not Spotlight, Notification
-Center or a menu bar extra), the app takes the regular policy (a Dock icon
-appears) so that macOS hands the front back to it when the prompt closes. The
-accessory policy comes back when the app is active again, 1.5 s after another
-regular app took the front (the user chose "Open System Settings" or clicked
-elsewhere), or 1.5 s after the last such request ended. The screen-capture
-request is covered for 20 s (its prompt stays after the call returns).
-`proof-prompt-return.mjs` shows it on a screen (see Tests).
-`isAccessoryMode()` keeps reporting the accessory policy;
-`setAccessoryMode(false)` meanwhile keeps the regular policy for good. Off with
-`vue_godot_desktop/macos/prompt_foreground_return=false`.
+- Taking the regular policy after the prompt appeared (add-on 0.0.3), or
+  before the prompt while the app was already front (4 runs), did not help:
+  macOS writes no new front record for a policy change.
+- Neither `activateIgnoringOtherApps`, `SetFrontProcess` nor a deactivate
+  followed by an activate writes one for an app that is already front.
+- An app that became front while it had the regular policy got the front back.
+
+The add-on therefore does not switch the policy around prompts. The method
+is to **show a prompt only after a user action**, when the user expects it
+and looks at the app, never at start or from a background task:
+
+- Keychain: read without a prompt (`readKeychainWithoutPrompt()`, or
+  `allowPrompt: false`) and run the request with the prompt allowed after a
+  click (see "Secure storage").
+- Microphone: `getMicrophonePermission()` reads the state without a prompt;
+  only `requestMicrophonePermission()` shows one. `startMicrophoneCapture()`
+  never asks.
+- Screen Recording: `getScreenCapturePermission()` reads without a prompt;
+  only `requestScreenCapturePermission()` shows one. `captureScreen()` and
+  `watchScreen()` never ask.
 
 What stays with the app:
 
 - A prompt the app causes outside the add-on (Godot opening the microphone
   when `audio/driver/enable_input` is on, another library's Keychain call) is
-  not covered. Request the microphone with `requestMicrophonePermission()` at
-  the moment it is needed, before audio input starts.
+  not covered. Keep `enable_input` off and use `startMicrophoneCapture()`.
 - An app whose ordinary window is open should use the regular policy
   (`setAccessoryMode(false)`): macOS then hands it the front after any prompt,
   and the window is in the Dock and in Command-Tab like any app's.
@@ -789,19 +1056,28 @@ npm run proof:macos --workspace=desktop-companion-demo -- --fullscreen-space   #
 npm run proof:macos --workspace=desktop-companion-demo -- --fullscreen-space --app <Exported.app> --launch-services
 npm run export:macos --workspace=desktop-companion-demo  # exported, thinned, signed app
 VGD_CAPTURE_MEASURE=1 node packages/desktop/scripts/measure-screen-capture.mjs  # reads the real screen: time, CPU, memory per picture
-node packages/desktop/scripts/proof-prompt-return.mjs --slot [--control]  # windows, no input: front after a prompt
+node packages/desktop/scripts/proof-microphone.mjs --slot  # opens the real microphone for about a minute
 ```
 
-`proof-prompt-return.mjs` launches a Godot app with the add-on as an
-accessory app through Launch Services, holds one Keychain read for 4 s (the
-add-on's test delay; the item does not exist, so no real prompt) and opens an
-LSUIElement stand-in for SecurityAgent that takes the front and quits after
-1.5 s. An observer records app activations and Space changes. It passes when
-the Godot app is the front app again and the Space did not change; with
-`--control` (`prompt_foreground_return=false`) macOS should give the front to
-the most recent regular app instead. No input is sent; it puts the front app
-back at the end. The add-on's `get_prompt_return_state()` reports the
-guard's state and the activation policy macOS has.
+`proof-microphone.mjs` launches a test Godot app through Launch Services
+(Godot.app asks, with its usage string and audio-input entitlement; the audio
+output is the Dummy driver, so nothing plays). If the permission is
+undecided it asks once and waits up to 2 minutes for the user's answer.
+Then it runs 30 s of capture, a 2 s main-thread stall, five stop/start cycles
+and 10 s with voice processing. The app reports only counts, times and
+levels; no sample is written anywhere. `scripts/proof/audio-watch.swift`
+reads from CoreAudio, without opening a device, whether the process runs
+input and whether the default input device runs for any process. That times
+each stop to the device's release and shows at the end that nothing records.
+
+The file-backed secure storage is unit-tested on a real temporary directory
+(Node's `fs` as its `fileSystem`): the modes at creation, a widened
+directory and file narrowed again or refused, a mode that cannot be
+narrowed, a failed replace that keeps the old file, removal, damaged files
+read as "not found", no Unix modes on Windows, and `installDesktop` with
+the file backend calling no Keychain method. The demo's headless smoke runs
+it on Godot's own FileAccess (`file-secure-storage`: modes 700/600, a file
+widened to 644 narrowed to 600 at the next read, no temporary file left).
 
 `measure-screen-capture.mjs` takes pictures of the real screen through the
 add-on (5 s and 15 s periods, then the unchanged path with format `none`) in
@@ -836,13 +1112,64 @@ app setting its own policy or activating meanwhile (also an activation that
 macOS refuses: no second switch), the main window (no switch, failed at once,
 the 10 s limit left for the others), the status of a window hidden during a
 placement or placed after a "recreate", and a timer from before an uninstall.
-It also compiles `native/src/macos/prompt_return.mm` with a check program
-(`scripts/check-prompt-return.mjs`) on a fake app and a fake window server
-that hands the front to the most recent regular app when a prompt closes: the
-front comes back after a prompt, the setting off reproduces the defect, no
-switch when a regular app took the front or the app was not front, the switch
-back after the grace period, two prompts in one request, a regular app left
-alone, the app's own policy kept, and an uninstall. And it compiles
+It also compiles
+`native/src/macos/audio_blocks.mm` (`scripts/check-audio-blocks.mjs`) with a
+fake microphone: stereo buffers of uneven lengths become continuous mono
+blocks of 20 ms with their RMS and peak. The smoke checks that the capture
+start refuses without the permission and opens no device.
+`scripts/check-mic-stream.mjs` compiles `native/src/macos/mic_stream.mm`
+twice, optimized and with `-fsanitize=thread`. It checks that the producer
+allocates nothing per block (a counting `operator new`; as a control, the
+old per-block copy counts 150 for 150 blocks), drop-oldest with its count,
+that a closed stream takes no block and reports no bad format, the order
+around a device change, interleaved, 16- and 32-bit integer and six-channel
+input (the integer path in chunks, without allocation), and 60 device
+changes while producers and a reader run: the reader must get all 59
+changes in order and end with an empty chain.
+`smoke:native` also runs the capture end to end in a headless Godot with
+`VUEGODOT_DESKTOP_TEST_MICROPHONE_FAKE=1` (tests only): the start option
+`test_fake` puts a generated source on its own thread in place of the
+device, through the same ring, wake-up and restart code; no device is
+opened.
+
+The script reads as an app does, on each `microphone_capture_ready`.
+`node scripts/smoke-native.mjs --capture-only` runs only this part.
+
+- `burst`: 600 ms of audio at once into a 100 ms queue that is not read:
+  exactly the newest 5 blocks, 25 dropped and reported on the first block,
+  one wake-up (exact counts: the source stops; a source at real-time pace
+  made the counts depend on the machine's speed).
+- `latewake`, then `steady`: a stopped session's late wake-up does not reach
+  the app, and the next session wakes it after every read.
+- `change`: 48 kHz float with 4 channels, then 16 kHz 16-bit interleaved
+  stereo, then no device. The smoke gets the blocks (level checked for both),
+  `device-changed`, the blocks, `device-lost`. Afterwards no listener and no
+  App Nap activity is left.
+- `restale`: a late change notification of the replaced device (same
+  session) does not restart the new one.
+- `lateformat`: an unreadable late buffer of the replaced device does not
+  end the new one.
+- `badformat`: unreadable buffers end the capture with
+  `unsupported-format`.
+- `stale`: a late change notification of a stopped session does not restart
+  the next one.
+- Asynchronous start (`test_open_delay_ms` 400: an engine slow to open).
+  The start and stop calls return in under 50 ms. A stop during the open
+  gives the answer `stopped`, no block, and no source left. A second start
+  during a start gives one capture (one source, the second session). After
+  every stop the state reports the stopped capture at once.
+
+These guards were each removed and the smoke then failed: a synchronous
+start; no check after the open; no check before or after the open together
+with no stop of the previous start (then two sources ran); a state that
+reports the device after a stop.
+
+Each of these guards was removed once and the smoke then failed: the
+session check of the wake-up, the wake-up's reset at a read, the engine
+identity check of a change notification, and the stream identity check of a
+bad-format report.
+
+And it compiles
 `native/src/macos/capture_image.mm` (`scripts/check-capture-image.mjs`) on
 synthetic pictures: the output size, the brightness grid, the change measure
 (0 for the same picture, a clear change for a moved window), JPEG and PNG
@@ -875,7 +1202,12 @@ with `VUEGODOT_DESKTOP_TEST_KEYCHAIN_DELAY_MS=400`: the add-on holds each
 request that long on its queue (standing in for an open prompt), and the
 smoke checks that the call returned at once and that the main loop kept
 running meanwhile. The variable is for tests only; it delays every Keychain
-request of the process that has it set.
+request of the process that has it set. With
+`VUEGODOT_DESKTOP_TEST_KEYCHAIN_INTERACTION=<service>` the add-on answers each
+request on that service without interaction as macOS does for an item whose
+access list does not name the app (`errSecInteractionNotAllowed`), without
+running it: the smoke checks that a request without a prompt reports
+`interaction_required` and that one with the prompt allowed runs again.
 
 ## License
 

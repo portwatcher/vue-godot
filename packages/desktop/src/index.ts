@@ -103,6 +103,8 @@ export {
   activateApp,
   finishBackgroundLaunch,
   getLaunchInfo,
+  isDesktopInputReady,
+  whenDesktopInputReady,
   isAccessoryMode,
   isAppActive,
   onAppActivationChange,
@@ -132,6 +134,22 @@ export type {
   GlobalHotkeyHandlers,
 } from './platform/hotkey.js'
 export { parseAccelerator } from './platform/accelerator.js'
+export {
+  DEFAULT_MICROPHONE_QUEUE_MS,
+  DEFAULT_MICROPHONE_START_TIMEOUT_MS,
+  MicrophoneCaptureError,
+  isMicrophoneCaptureError,
+  readMicrophoneBlock,
+  startMicrophoneCapture,
+} from './platform/microphone-capture.js'
+export type {
+  MicrophoneBlock,
+  MicrophoneCapture,
+  MicrophoneCaptureFailureReason,
+  MicrophoneCaptureOptions,
+  MicrophoneDevice,
+  MicrophoneLevel,
+} from './platform/microphone-capture.js'
 export { getScreenState, onScreenStateChange } from './platform/screen-state.js'
 export type { ScreenState } from './platform/screen-state.js'
 export {
@@ -155,14 +173,26 @@ export type {
   ScreenWatchOptions,
 } from './platform/screen-capture.js'
 export {
+  DEFAULT_SECURE_STORAGE_DIRECTORY_NAME,
+  SECURE_DIRECTORY_MODE,
+  SECURE_FILE_MODE,
+  createFileSecureStorageAdapter,
+  createGodotSecureFileSystem,
+  parseSecureStorageFile,
+  secureStorageFileName,
+} from './platform/file-secure-storage.js'
+export type { FileSecureStorageOptions, SecureFileSystem, WidePermissionPolicy } from './platform/file-secure-storage.js'
+export {
   DEFAULT_KEYCHAIN_TIMEOUT_MS,
   DESKTOP_PLUGIN_NAME,
   SecureStorageError,
   createKeychainSecureStorageAdapter,
   isSecureStorageError,
   keychainFailureReason,
+  readKeychainWithoutPrompt,
 } from './platform/secure-storage.js'
 export type {
+  KeychainReadWithoutPrompt,
   KeychainSecureStorageOptions,
   SecureStorageFailureReason,
   SecureStorageOperation,

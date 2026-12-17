@@ -27,6 +27,13 @@ const periods = String(option('--periods', '5,15'))
   .split(',')
   .map((value) => Math.max(1, Number(value)))
 const baselineSeconds = 10
+// --windowed: the app has a small window (accessory, launched in the
+// background so it does not take the front), as the client does: the add-on
+// then finds the app in the shareable content and keeps it cached. Headless,
+// the app has no window and the content is fetched before every picture.
+const windowed = process.argv.includes('--windowed')
+// --max WxH: the size box of the pictures (default 640x360).
+const [maxWidth, maxHeight] = String(option('--max', '640x360')).split('x').map(Number)
 
 const script = `extends SceneTree
 
@@ -55,7 +62,7 @@ func _wait(seconds: float) -> void:
 
 func _shot(format: String) -> Dictionary:
 	var before := results.size()
-	var id = d.screen_capture_async({"format": format, "previous": previous, "skip_below": 2.0})
+	var id = d.screen_capture_async({"format": format, "previous": previous, "skip_below": 2.0, "max_width": ${maxWidth}, "max_height": ${maxHeight}})
 	while results.size() == before:
 		await process_frame
 	var result: Dictionary = results[results.size() - 1]
@@ -85,10 +92,15 @@ func _run() -> void:
 	quit(0)
 `
 
+// Cumulative CPU time ([[hh:]mm:]ss.cc) in seconds.
+function cpuSeconds(text) {
+  return text.split(':').reduce((total, part) => total * 60 + Number(part), 0)
+}
+
 function sample(pid) {
-  const run = spawnSync('ps', ['-o', '%cpu=,rss=', '-p', String(pid)], { encoding: 'utf-8' })
-  const [cpu, rss] = (run.stdout ?? '').trim().split(/\s+/).map(Number)
-  return Number.isFinite(cpu) ? { cpu, rssKb: rss } : null
+  const run = spawnSync('ps', ['-o', 'rss=,time=', '-p', String(pid)], { encoding: 'utf-8' })
+  const [rss, time] = (run.stdout ?? '').trim().split(/\s+/)
+  return time ? { rssKb: Number(rss), cpuSeconds: cpuSeconds(time), at: Date.now() / 1000 } : null
 }
 
 function windowServerPid() {
@@ -112,14 +124,23 @@ async function main() {
   const { executable } = requireGodotExecutable()
   const project = fs.mkdtempSync(path.join(os.tmpdir(), 'vgd-capture-measure-'))
   try {
-    fs.writeFileSync(path.join(project, 'project.godot'), 'config_version=5\n\n[application]\nconfig/name="VueGodotCaptureMeasure"\n')
+    fs.writeFileSync(
+      path.join(project, 'project.godot'),
+      'config_version=5\n\n[application]\nconfig/name="VueGodotCaptureMeasure"\n' +
+        (windowed
+          ? // Rendering at 5 fps in low-processor mode (as an idle app): its own CPU stays low.
+            '\n[application]\nrun/low_processor_mode=true\nrun/max_fps=5\n' +
+            '\n[display]\nwindow/size/viewport_width=160\nwindow/size/viewport_height=90\n' +
+            '\n[vue_godot_desktop]\nmacos/launch_in_background=true\nmacos/activation_policy="accessory"\n'
+          : ''),
+    )
     fs.writeFileSync(path.join(project, 'measure.gd'), script)
     installAddon(project)
     fs.mkdirSync(path.join(project, '.godot'), { recursive: true })
     fs.writeFileSync(path.join(project, '.godot/extension_list.cfg'), 'res://addons/vuegodot_desktop/vuegodot_desktop.gdextension\n')
     spawnSync(executable, godotCommandArguments(['--headless', '--path', project, '--import']), { timeout: 180_000 })
 
-    const child = spawn(executable, godotCommandArguments(['--headless', '--path', project, '--script', 'res://measure.gd']), {
+    const child = spawn(executable, godotCommandArguments([...(windowed ? [] : ['--headless']), '--path', project, '--script', 'res://measure.gd']), {
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     const windowServer = windowServerPid()
@@ -148,21 +169,23 @@ async function main() {
     const code = await new Promise((resolve) => child.on('exit', resolve))
     clearInterval(timer)
 
+    // CPU per phase from the cumulative CPU time: (last - first) / wall time.
     const byPhase = {}
-    for (const entry of samples) {
-      const bucket = (byPhase[entry.phase] ??= { godotCpu: [], rssKb: [], windowServerCpu: [] })
-      bucket.godotCpu.push(entry.godot.cpu)
-      bucket.rssKb.push(entry.godot.rssKb)
-      if (entry.server) bucket.windowServerCpu.push(entry.server.cpu)
+    for (const entry of samples) (byPhase[entry.phase] ??= []).push(entry)
+    const percent = (list, key) => {
+      const first = list[0]?.[key]
+      const last = list.at(-1)?.[key]
+      if (!first || !last || last.at <= first.at) return null
+      return Number((((last.cpuSeconds - first.cpuSeconds) / (last.at - first.at)) * 100).toFixed(2))
     }
     const phases = Object.fromEntries(
-      Object.entries(byPhase).map(([name, bucket]) => [
+      Object.entries(byPhase).map(([name, list]) => [
         name,
         {
-          seconds: bucket.godotCpu.length,
-          godotCpuPercent: Number(mean(bucket.godotCpu).toFixed(2)),
-          godotRssMb: Number((Math.max(...bucket.rssKb) / 1024).toFixed(1)),
-          windowServerCpuPercent: Number(mean(bucket.windowServerCpu).toFixed(2)),
+          seconds: list.length,
+          godotCpuPercent: percent(list, 'godot'),
+          godotRssMb: Number((Math.max(...list.map((entry) => entry.godot.rssKb)) / 1024).toFixed(1)),
+          windowServerCpuPercent: percent(list, 'server'),
         },
       ]),
     )
@@ -176,6 +199,7 @@ async function main() {
       failures: list.filter((shot) => !shot.ok).map((shot) => shot.error),
     })
     const report = {
+      windowed,
       exitCode: code,
       size: shotsOut.find((shot) => shot.ok) ? `${shotsOut.find((shot) => shot.ok).width}x${shotsOut.find((shot) => shot.ok).height}` : null,
       periods: Object.fromEntries(periods.map((period) => [`${period}s`, summary(shotsOut.filter((shot) => shot.period === period))])),

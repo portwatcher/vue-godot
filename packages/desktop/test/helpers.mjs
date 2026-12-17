@@ -48,6 +48,7 @@ export function installManualScheduler() {
         entry.cancelled = true
       }
     },
+    canSchedule: () => true,
   }
   scheduler.setScheduler(manual)
   return {
@@ -85,6 +86,7 @@ export const ALL_NATIVE_FEATURES = [
   'keyboard-input',
   'global-hotkey',
   'secure-storage',
+  'keychain-interaction-control',
   'microphone-permission',
   'launch-at-login',
   'app-nap',
@@ -98,7 +100,10 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
   // The add-on answers Keychain requests on a later main-loop iteration; the
   // fake answers after `delayMs` of real time. `respond(operation, service,
   // account, value)` may return a result in place of the in-memory store.
-  const keychainControl = { delayMs: 0, respond: null }
+  // Items in `needsPrompt` ("service/account") answer a request without
+  // interaction as macOS does for an item whose access list does not name
+  // the app; with interaction allowed they run as usual (the prompt passed).
+  const keychainControl = { delayMs: 0, respond: null, needsPrompt: new Set() }
   let keychainRequest = 0
   const keychainStore = {
     read: (service, account) => {
@@ -111,10 +116,13 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     },
     delete: (service, account) => ({ ok: true, deleted: keychain.delete(`${service}/${account}`) }),
   }
-  const keychainAsync = (operation, ...args) => {
+  const keychainAsync = (operation, allowInteraction, ...args) => {
     const id = ++keychainRequest
     setTimeout(() => {
-      const result = keychainControl.respond?.(operation, ...args) ?? keychainStore[operation](...args)
+      const interaction = allowInteraction === false && keychainControl.needsPrompt.has(`${args[0]}/${args[1]}`)
+      const result = interaction
+        ? { ok: false, error: 'User interaction is not allowed.', code: -25308, interaction_required: true }
+        : (keychainControl.respond?.(operation, ...args) ?? keychainStore[operation](...args))
       object.keychain_result.emit(id, { ...result, operation })
     }, keychainControl.delayMs)
     return id
@@ -161,9 +169,9 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     hotkey_check: () => ({ ok: true }),
     hotkey_unregister: () => true,
     hotkey_count: () => 0,
-    keychain_get_async: (service, account) => keychainAsync('read', service, account),
-    keychain_set_async: (service, account, value) => keychainAsync('write', service, account, value),
-    keychain_delete_async: (service, account) => keychainAsync('delete', service, account),
+    keychain_get_async: (service, account, allow) => keychainAsync('read', allow, service, account),
+    keychain_set_async: (service, account, value, allow) => keychainAsync('write', allow, service, account, value),
+    keychain_delete_async: (service, account, allow) => keychainAsync('delete', allow, service, account),
     microphone_status: () => 'prompt',
     microphone_request: () => ({ ok: true, status: 'prompt', pending: true }),
     screen_capture_status: () => ({ ok: true, supported: true, granted: false, requested: false }),
@@ -183,15 +191,25 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     window_wheel: new godot.FakeSignal(),
     screen_capture_result: new godot.FakeSignal(),
     screen_state_changed: new godot.FakeSignal(),
+    launch_finished: new godot.FakeSignal(),
+    microphone_capture_ready: new godot.FakeSignal(),
+    microphone_capture_started: new godot.FakeSignal(),
   }
   for (const method of new Set([...Object.keys(defaults), ...Object.keys(impl)])) {
     // `{ method: undefined }`: an older add-on without that method.
     if (Object.hasOwn(impl, method) && impl[method] === undefined) continue
+    // A signal object in `impl` replaces that signal.
+    if (impl[method] instanceof godot.FakeSignal) {
+      object[method] = impl[method]
+      continue
+    }
     object[method] = (...args) => {
       calls.push([method, ...args])
       return (impl[method] ?? defaults[method])(...args)
     }
   }
+  // `{ signal: undefined }`: an older add-on without that signal.
+  for (const [key, value] of Object.entries(impl)) if (value === undefined) delete object[key]
   godot.setExtensionSingleton('VueGodotDesktop', object)
   state().singletons.VueGodotDesktop = object
   bridge.resetNativeDesktopCache()

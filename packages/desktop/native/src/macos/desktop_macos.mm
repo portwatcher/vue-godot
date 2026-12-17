@@ -15,6 +15,9 @@
 
 #include <atomic>
 #include <chrono>
+#include <cmath>
+#include <memory>
+#include <string>
 #include <cstdlib>
 #include <map>
 #include <mutex>
@@ -23,9 +26,10 @@
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include "desktop_platform.h"
+#include "audio_blocks.h"
 #include "capture_image.h"
+#include "mic_stream.h"
 #include "godot_appkit.h"
-#include "prompt_return.h"
 #include "space_placement.h"
 
 using namespace godot;
@@ -145,10 +149,18 @@ void emit_deferred2(const StringName &signal, const Variant &arg1, const Variant
 // From any thread: call_deferred queues the emit on Godot's main message
 // queue (thread-safe), which the main loop flushes every iteration, with or
 // without a display server.
-void emit_deferred2_from_any_thread(const char *signal, const Variant &arg1, const Variant &arg2) {
+void emit_deferred_from_any_thread(const char *signal, const Variant &arg) {
 	std::lock_guard<std::mutex> lock(g_singleton_mutex);
 	if (g_singleton != nullptr) {
-		g_singleton->call_deferred("emit_signal", StringName(signal), arg1, arg2);
+		g_singleton->call_deferred("emit_signal", StringName(signal), arg);
+	}
+}
+
+// From any thread: `build` makes the value only while the singleton exists.
+void emit_built_from_any_thread(const char *signal, Variant (^build)(void)) {
+	std::lock_guard<std::mutex> lock(g_singleton_mutex);
+	if (g_singleton != nullptr) {
+		g_singleton->call_deferred("emit_signal", StringName(signal), build());
 	}
 }
 
@@ -418,8 +430,6 @@ void install_app_observers() {
 														 if (app != nil && !is_self(app)) {
 															 g_last_other_app = app;
 														 }
-														 // The user went to another app during a prompt switch.
-														 vgd_macos::prompt_return_front_changed();
 													 }]];
 	NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
 	[g_observers addObject:[center addObserverForName:NSApplicationDidBecomeActiveNotification
@@ -435,9 +445,6 @@ void install_app_observers() {
 											   // Active with the accessory policy of a placement (the user
 											   // clicked a window, keyboard input): back to regular now.
 											   vgd_macos::space_placement_app_activated();
-											   // Front again after a system prompt: the configured
-											   // accessory policy again (prompt_return.h).
-											   vgd_macos::prompt_return_app_activated();
 											   emit_deferred("app_activation_changed", true);
 											   // The user may have changed it in System Settings meanwhile.
 											   login_status_refresh_async();
@@ -446,8 +453,6 @@ void install_app_observers() {
 											   object:nil
 												queue:[NSOperationQueue mainQueue]
 										   usingBlock:^(NSNotification *note) {
-											   // A system prompt of the add-on may have taken the front.
-											   vgd_macos::prompt_return_app_resigned();
 											   emit_deferred("app_activation_changed", false);
 										   }]];
 }
@@ -514,14 +519,10 @@ void install_space_placement() {
 	};
 	// Only while the app is not active: an active app (the user is in its
 	// main window) never switches, so it cannot lose the activation here.
-	// Not while a system prompt of the add-on has the front either: an
-	// accessory app would not get the front back when it closes
-	// (prompt_return.h).
 	hooks.may_switch_to_accessory = ^BOOL {
 		return g_settings.full_screen_accessory_switch && !g_settings.accessory_policy &&
 				!(g_launch_phase && !g_launch_finished) &&
-				NSApp.activationPolicy == NSApplicationActivationPolicyRegular && !NSApp.isActive &&
-				vgd_macos::prompt_return_pending() == 0;
+				NSApp.activationPolicy == NSApplicationActivationPolicyRegular && !NSApp.isActive;
 	};
 	hooks.accessory_now = ^BOOL {
 		return NSApp.activationPolicy != NSApplicationActivationPolicyRegular;
@@ -546,87 +547,6 @@ void install_space_placement() {
 		emit_deferred2("window_space_placement", (int64_t)(intptr_t)(__bridge void *)window, placement_dictionary(state));
 	};
 	vgd_macos::space_placement_install(hooks);
-}
-
-// The processes that show system prompts: securityd's Keychain and
-// authorization dialogs (SecurityAgent), TCC's permission alerts
-// (UserNotificationCenter: the microphone prompt of a real run), Launch
-// Services' alerts (CoreServicesUIAgent) and the accessibility prompt. Not
-// Spotlight, Notification Center or menu bar extras. Tests add a stand-in with
-// VUEGODOT_DESKTOP_TEST_PROMPT_AGENT=<bundle id>.
-bool is_system_prompt_app(NSRunningApplication *app) {
-	NSString *bundle = app.bundleIdentifier;
-	if (bundle == nil || is_self(app)) {
-		return false;
-	}
-	static NSSet<NSString *> *agents = nil;
-	static dispatch_once_t once;
-	dispatch_once(&once, ^{
-		NSMutableSet *set = [NSMutableSet setWithArray:@[
-			@"com.apple.SecurityAgent", @"com.apple.UserNotificationCenter", @"com.apple.coreservices.uiagent",
-			@"com.apple.accessibility.universalAccessAuthWarn"
-		]];
-		const char *test = getenv("VUEGODOT_DESKTOP_TEST_PROMPT_AGENT");
-		if (test != nullptr && test[0] != '\0') {
-			[set addObject:@(test)];
-		}
-		agents = set;
-	});
-	return [agents containsObject:bundle];
-}
-
-// An accessory app takes the regular policy while a system prompt of the
-// add-on (Keychain, microphone, screen capture) has the front, so that macOS
-// hands the front back to it (prompt_return.h). Main thread.
-void install_prompt_return() {
-	vgd_macos::PromptReturnHooks hooks;
-	hooks.app_active = ^BOOL {
-		return NSApp.isActive;
-	};
-	hooks.front_is_prompt = ^BOOL {
-		return is_system_prompt_app([[NSWorkspace sharedWorkspace] frontmostApplication]);
-	};
-	hooks.front_is_other_regular_app = ^BOOL {
-		NSRunningApplication *front = [[NSWorkspace sharedWorkspace] frontmostApplication];
-		return front != nil && !is_self(front) && front.activationPolicy == NSApplicationActivationPolicyRegular;
-	};
-	hooks.may_switch = ^BOOL {
-		return g_settings.prompt_foreground_return && g_settings.accessory_policy &&
-				!(g_launch_phase && !g_launch_finished) &&
-				NSApp.activationPolicy == NSApplicationActivationPolicyAccessory;
-	};
-	hooks.set_regular = ^(BOOL regular) {
-		BOOL changed = NO;
-		if (regular) {
-			changed = [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
-		} else if (g_settings.accessory_policy && NSApp.activationPolicy == NSApplicationActivationPolicyRegular) {
-			changed = [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
-		}
-		if (changed) {
-			// As after any policy change: all-Spaces windows that stayed on
-			// another Space are placed again (space_placement.h).
-			vgd_macos::space_placement_request();
-		}
-	};
-	hooks.after = ^(double seconds, void (^block)(void)) {
-		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), block);
-	};
-	vgd_macos::prompt_return_install(hooks);
-}
-
-// Main thread: an add-on operation that can show a system prompt starts. The
-// returned block ends it; call it once, from any thread.
-void (^begin_prompt_operation(void))(void) {
-	if (NSApp == nil) {
-		return ^{
-		};
-	}
-	vgd_macos::prompt_return_begin();
-	return ^{
-		dispatch_async(dispatch_get_main_queue(), ^{
-			vgd_macos::prompt_return_end();
-		});
-	};
 }
 
 void reapply_all_spaces(NSWindow *window) {
@@ -700,7 +620,6 @@ void core_init(const LaunchSettings &settings) {
 		return; // headless: Keychain, microphone and login-item calls still work
 	}
 	install_space_placement();
-	install_prompt_return();
 	NSRunningApplication *front = [[NSWorkspace sharedWorkspace] frontmostApplication];
 	if (front != nil && !is_self(front)) {
 		g_launch_previous_app = front;
@@ -721,7 +640,9 @@ void core_init(const LaunchSettings &settings) {
 				[]() { return g_launch_phase; },
 				[]() { g_unbundled_activation_skipped = true; });
 		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-			vgd::finish_launch();
+			if (g_active) { // not after shutdown(): nothing of Godot is made then
+				vgd::finish_launch();
+			}
 		});
 	} else if (settings.accessory_policy) {
 		[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
@@ -735,6 +656,8 @@ void scene_init(Object *singleton) {
 	}
 	login_status_refresh_async(); // warm the cache before the app asks
 }
+
+void microphone_capture_shutdown(); // below, with the capture
 
 void shutdown() {
 	vgd::set_app_nap_suppressed(false);
@@ -758,13 +681,16 @@ void shutdown() {
 	}
 	g_observers = nil;
 	vgd_macos::space_placement_uninstall();
-	vgd_macos::prompt_return_uninstall();
 	if (g_wheel_monitor != nil) {
 		[NSEvent removeMonitor:g_wheel_monitor];
 		g_wheel_monitor = nil;
 	}
 	g_wheel_windows = nil;
 	capture_shutdown();
+	microphone_capture_shutdown();
+	// Timers still pending on the main queue (the launch's 5 s limit) do
+	// nothing from now on.
+	g_active = false;
 	std::lock_guard<std::mutex> lock(g_singleton_mutex);
 	g_singleton = nullptr; // Keychain requests still running emit nothing
 }
@@ -800,9 +726,7 @@ PackedStringArray supported_features() {
 		features.push_back("nonactivating-window");
 	}
 	features.push_back("microphone-permission");
-	if (NSApp != nil && g_settings.prompt_foreground_return) {
-		features.push_back("prompt-foreground-return");
-	}
+	features.push_back("keychain-interaction-control");
 	if (NSApp != nil) {
 		features.push_back("wheel-phases");
 		features.push_back("anchored-resize");
@@ -810,6 +734,7 @@ PackedStringArray supported_features() {
 	if (NSApp != nil) {
 		features.push_back("screen-state");
 	}
+	features.push_back("microphone-capture");
 	if (@available(macOS 14.0, *)) {
 		features.push_back("screen-capture");
 	}
@@ -1152,12 +1077,6 @@ bool set_activation_policy(const String &policy) {
 		}
 		vgd_macos::space_placement_drop_switch(); // the app's own policy from now on
 	}
-	if (vgd_macos::prompt_return_switch_active()) {
-		if (value == NSApplicationActivationPolicyAccessory) {
-			return true; // the prompt return switches back to accessory
-		}
-		vgd_macos::prompt_return_drop_switch(); // the app's own policy from now on
-	}
 	if (NSApp.activationPolicy == value) {
 		return true; // macOS answers NO for a switch to the current policy
 	}
@@ -1179,9 +1098,6 @@ String get_activation_policy() {
 	}
 	if (vgd_macos::space_placement_switch_active()) {
 		return "regular"; // accessory only for the time of a window placement
-	}
-	if (vgd_macos::prompt_return_switch_active()) {
-		return "accessory"; // regular only while a system prompt has the front
 	}
 	switch (NSApp.activationPolicy) {
 		case NSApplicationActivationPolicyRegular:
@@ -1322,6 +1238,9 @@ Dictionary finish_launch() {
 		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
 			g_launch_phase = false;
 		});
+		// The prohibited policy of the launch is gone: from now on macOS
+		// delivers mouse and wheel events to the app's windows.
+		emit_deferred("launch_finished", true);
 	}
 	return get_launch_info();
 }
@@ -1656,23 +1575,64 @@ NSDictionary *keychain_remove(NSString *service, NSString *account) {
 	return keychain_failure(status);
 }
 
+// Tests only: VUEGODOT_DESKTOP_TEST_KEYCHAIN_INTERACTION=<service> answers
+// every attempt without interaction on that service with
+// errSecInteractionNotAllowed (as for an item whose access list does not name
+// this app), without running it, so the "interaction required" path runs
+// headless (scripts/smoke-native.mjs).
+bool keychain_test_interaction(NSString *service) {
+	static NSString *test_service = nil;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		const char *text = getenv("VUEGODOT_DESKTOP_TEST_KEYCHAIN_INTERACTION");
+		test_service = text != nullptr && text[0] != 0 ? [NSString stringWithUTF8String:text] : nil;
+	});
+	return test_service != nil && [test_service isEqualToString:service];
+}
+
+// On keychain_queue only: the SecItem calls of `work` with securityd's
+// prompts allowed or not (SecKeychainSetUserInteractionAllowed, process-wide;
+// the queue runs one request at a time).
+NSDictionary *keychain_attempt(NSString *service, NSDictionary *(^work)(void), bool allow_ui) {
+	if (allow_ui) {
+		return work();
+	}
+	if (keychain_test_interaction(service)) {
+		return keychain_failure(errSecInteractionNotAllowed);
+	}
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+	Boolean previous = true;
+	SecKeychainGetUserInteractionAllowed(&previous);
+	SecKeychainSetUserInteractionAllowed(false);
+	NSDictionary *values = work();
+	SecKeychainSetUserInteractionAllowed(previous);
+#pragma clang diagnostic pop
+	return values;
+}
+
 // Main thread: returns the request id at once (0 when Keychain access is not
-// available in this process); `work` runs on keychain_queue.
-int64_t keychain_submit(const char *operation, NSDictionary *(^work)(void)) {
+// available in this process); `work` runs on keychain_queue. The request runs
+// first without interaction: most need no prompt. When macOS answers that it
+// would have to ask the user (errSecInteractionNotAllowed), the request runs
+// again with the prompt allowed only if `allow_interaction`; otherwise the
+// result says `interaction_required` and no prompt shows, so the app can ask
+// again after a user action.
+int64_t keychain_submit(const char *operation, NSString *service, bool allow_interaction, NSDictionary *(^work)(void)) {
 	if (!g_active) {
 		return 0;
 	}
 	const int64_t request = g_keychain_next_request.fetch_add(1);
-	// A SecItem call may show securityd's "allow access" prompt.
-	void (^end_prompt)(void) = begin_prompt_operation();
 	dispatch_async(keychain_queue(), ^{
 		@autoreleasepool {
 			const int64_t delay = keychain_test_delay_ms();
 			if (delay > 0) {
 				usleep((useconds_t)(delay * 1000));
 			}
-			NSMutableDictionary *values = [work() mutableCopy];
-			end_prompt();
+			NSDictionary *first = keychain_attempt(service, work, false);
+			const bool needs_interaction = [first[@"code"] intValue] == errSecInteractionNotAllowed;
+			NSMutableDictionary *values = [(needs_interaction && allow_interaction ? keychain_attempt(service, work, true) : first) mutableCopy];
+			values[@"interaction_required"] = @(needs_interaction && !allow_interaction);
 			values[@"operation"] = @(operation);
 			emit_result_from_any_thread("keychain_result", request, ^Dictionary {
 				return dictionary_of(values);
@@ -1684,27 +1644,27 @@ int64_t keychain_submit(const char *operation, NSDictionary *(^work)(void)) {
 
 } // namespace
 
-int64_t keychain_get_async(const String &service, const String &account) {
+int64_t keychain_get_async(const String &service, const String &account, bool allow_interaction) {
 	NSString *service_ns = to_ns(service);
 	NSString *account_ns = to_ns(account);
-	return keychain_submit("read", ^NSDictionary * {
+	return keychain_submit("read", service_ns, allow_interaction, ^NSDictionary * {
 		return keychain_read(service_ns, account_ns);
 	});
 }
 
-int64_t keychain_set_async(const String &service, const String &account, const String &value) {
+int64_t keychain_set_async(const String &service, const String &account, const String &value, bool allow_interaction) {
 	NSString *service_ns = to_ns(service);
 	NSString *account_ns = to_ns(account);
 	NSData *bytes = [to_ns(value) dataUsingEncoding:NSUTF8StringEncoding];
-	return keychain_submit("write", ^NSDictionary * {
+	return keychain_submit("write", service_ns, allow_interaction, ^NSDictionary * {
 		return keychain_write(service_ns, account_ns, bytes);
 	});
 }
 
-int64_t keychain_delete_async(const String &service, const String &account) {
+int64_t keychain_delete_async(const String &service, const String &account, bool allow_interaction) {
 	NSString *service_ns = to_ns(service);
 	NSString *account_ns = to_ns(account);
-	return keychain_submit("delete", ^NSDictionary * {
+	return keychain_submit("delete", service_ns, allow_interaction, ^NSDictionary * {
 		return keychain_remove(service_ns, account_ns);
 	});
 }
@@ -1745,13 +1705,13 @@ Dictionary microphone_request() {
 		emit_deferred("microphone_permission_result", current);
 		return result;
 	}
-	void (^end_prompt)(void) = begin_prompt_operation();
 	[AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio
 							 completionHandler:^(BOOL granted) {
-								 end_prompt();
-								 // The handler runs on an arbitrary queue: emit from the main thread.
-								 dispatch_async(dispatch_get_main_queue(), ^{
-									 emit_deferred("microphone_permission_result", granted ? String("granted") : String("denied"));
+								 // An arbitrary queue: queued for the main loop from here (the
+								 // main dispatch queue does not run in a headless run), and
+								 // nothing is built after shutdown.
+								 emit_built_from_any_thread("microphone_permission_result", ^Variant {
+									 return granted ? String("granted") : String("denied");
 								 });
 							 }];
 	Dictionary result = success();
@@ -2050,14 +2010,8 @@ Dictionary screen_capture_request() {
 	}
 	g_capture_requested = true;
 	// macOS shows the prompt only the first time; the call returns at once
-	// and the prompt stays. The front-return guard covers it for 20 s; it
-	// acts only if a system prompt process takes the front, and it ends early
-	// when the user goes to System Settings (prompt_return.h).
-	void (^end_prompt)(void) = begin_prompt_operation();
+	// and the prompt stays.
 	const bool granted = CGRequestScreenCaptureAccess();
-	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-		end_prompt();
-	});
 	status["granted"] = granted;
 	status["requested"] = true;
 	return status;
@@ -2139,27 +2093,925 @@ Dictionary get_screen_state() {
 
 } // namespace vgd
 
+// ---- Microphone capture (AVAudioEngine), between an explicit start and stop ----
+//
+// Threads. Every engine operation (open, close, restart after a device
+// change) runs on mic_queue(), a private serial queue; it works the same in
+// a headless run, where nothing drains the main dispatch queue. The tap
+// thread only feeds its engine's MicStream (mic_stream.h): no allocation, no
+// Godot call, only the stream's own short lock. When it queued a block and
+// the session's wake-up is not pending, one microphone_capture_ready(session)
+// signal is queued for the main loop, and the app reads everything that is
+// ready with microphone_capture_drain(session). So Godot's message queue
+// holds at most one entry of the capture however long the main loop does not
+// run (a tray menu is open), and each stream keeps at most max_queue_ms of
+// blocks: the oldest are dropped and counted.
+//
+// The tap takes the input bus's own format (no conversion is asked of
+// AVAudioEngine, so no format can be refused): the stream mixes any channel
+// count and converts 16- and 32-bit integer samples itself; any other format
+// ends the capture with unsupported-format.
+
+namespace {
+
+dispatch_queue_t mic_queue() {
+	static dispatch_queue_t queue = nullptr;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		queue = dispatch_queue_create("org.vuegodot.desktop.microphone", DISPATCH_QUEUE_SERIAL);
+	});
+	return queue;
+}
+
+struct MicOpen {
+	bool ok = false;
+	std::string error;
+	int64_t code = 0;
+	std::string exception;
+};
+
+// One session's wake-up: pending from a queued block until the app drains.
+// Each session has its own, so a late wake-up of an ended session can never
+// hold back the next one's.
+struct MicWake {
+	explicit MicWake(int64_t id) : session(id) {}
+	const int64_t session;
+	std::atomic<bool> pending{ false };
+};
+
+// Any thread:
+std::atomic<int64_t> g_mic_session{ 0 }; // the running session, 0: none
+std::mutex g_mic_chain_mutex;
+// Under g_mic_chain_mutex: what the app drains, for g_mic_chain_session.
+std::shared_ptr<vgd_macos::MicChain> g_mic_chain;
+std::shared_ptr<MicWake> g_mic_chain_wake;
+int64_t g_mic_chain_session = 0;
+
+// What microphone_capture_state() reports without waiting for mic_queue:
+// written on mic_queue after each open and close.
+struct MicSnapshot {
+	int64_t session = 0; // the session whose source is open, 0: none
+	std::string device;
+	double sample_rate = 0;
+	int channels = 0;
+	int block_frames = 0;
+	bool voice_processing = false;
+	bool listening = false; // the default-device listener
+	bool app_nap = false; // the App Nap activity
+};
+std::mutex g_mic_snapshot_mutex;
+MicSnapshot g_mic_snapshot; // under g_mic_snapshot_mutex
+
+// Main thread only:
+int64_t g_mic_next_session = 1;
+
+// Tests only: generated sources that run now (see mic_open_fake).
+std::atomic<int> g_mic_fake_running{ 0 };
+
+// On mic_queue only:
+int64_t g_mic_open_session = 0; // the session whose source is open
+int g_mic_fake_open_delay_ms = 0; // tests only: an open that takes this long
+AVAudioEngine *g_mic_engine = nil;
+id g_mic_fake = nil; // the test source (VUEGODOT_DESKTOP_TEST_MICROPHONE_FAKE)
+std::shared_ptr<vgd_macos::MicStream> g_mic_stream;
+std::shared_ptr<MicWake> g_mic_wake;
+id g_mic_config_observer = nil;
+AudioObjectPropertyListenerBlock g_mic_default_listener = nil;
+uint64_t g_mic_restart_generation = 0;
+double g_mic_block_ms = 20;
+int g_mic_queue_blocks = 50;
+bool g_mic_voice_processing = false;
+id<NSObject> g_mic_activity = nil;
+std::string g_mic_device_name;
+double g_mic_sample_rate = 0;
+int g_mic_channels = 0;
+std::string g_mic_fake_mode; // empty: the real device
+int g_mic_fake_device = 0;
+
+std::shared_ptr<vgd_macos::MicChain> mic_chain() {
+	std::lock_guard<std::mutex> lock(g_mic_chain_mutex);
+	return g_mic_chain;
+}
+
+// The chain and wake-up of `session`, if the app still reads that session.
+std::shared_ptr<vgd_macos::MicChain> mic_chain_for(int64_t session, std::shared_ptr<MicWake> *wake = nullptr) {
+	std::lock_guard<std::mutex> lock(g_mic_chain_mutex);
+	if (session == 0 || session != g_mic_chain_session) {
+		return nullptr;
+	}
+	if (wake != nullptr) {
+		*wake = g_mic_chain_wake;
+	}
+	return g_mic_chain;
+}
+
+// Tests only: VUEGODOT_DESKTOP_TEST_MICROPHONE_STATUS replaces the permission
+// state that the start checks (the smoke checks the refusal without a device).
+String microphone_status_for_capture() {
+	const char *test = getenv("VUEGODOT_DESKTOP_TEST_MICROPHONE_STATUS");
+	return (test != nullptr && test[0] != '\0') ? String(test) : vgd::microphone_status();
+}
+
+// Tests only: VUEGODOT_DESKTOP_TEST_MICROPHONE_FAKE=1 lets the start option
+// test_fake replace the device by a generated source on its own thread,
+// through the same stream, queue and restart code; no device is opened
+// (scripts/smoke-native.mjs; mic_open_fake lists the modes).
+bool microphone_fake_allowed() {
+	const char *text = getenv("VUEGODOT_DESKTOP_TEST_MICROPHONE_FAKE");
+	return text != nullptr && text[0] == '1';
+}
+
+// mic_queue: the signal only for the session the app reads now; the value
+// is made under the singleton lock (nothing after shutdown).
+void mic_wake_fn(void *context) {
+	const int64_t session = (int64_t)(intptr_t)context;
+	{
+		std::lock_guard<std::mutex> lock(g_mic_chain_mutex);
+		if (session != g_mic_chain_session) {
+			return; // an ended session's late wake-up
+		}
+	}
+	emit_built_from_any_thread("microphone_capture_ready", ^Variant {
+		return session;
+	});
+}
+
+// Any thread (the tap thread too): one wake-up until the app drains.
+void mic_wake(MicWake *wake) {
+	if (wake != nullptr && !wake->pending.exchange(true)) {
+		dispatch_async_f(mic_queue(), (void *)(intptr_t)wake->session, mic_wake_fn);
+	}
+}
+
+void mic_end(int64_t session, const char *event, const std::string &error, int64_t code);
+
+// mic_queue: a stream could not read its buffers. Only the current stream
+// ends the session: a late report of a device that was already replaced
+// changes nothing.
+void mic_bad_format_fn(void *context) {
+	const uint64_t stream = (uint64_t)(uintptr_t)context;
+	if (g_mic_stream && g_mic_stream->id() == stream && g_mic_open_session != 0) {
+		mic_end(g_mic_open_session, "error", "unsupported-format", 0);
+	}
+}
+
+// The tap thread: samples into the stream; a format it cannot read ends the
+// capture once (never silently).
+void mic_feed(vgd_macos::MicStream *stream, MicWake *wake, vgd_macos::MicSamples kind, const void *const *channels,
+		int channel_count, int frames, bool interleaved) {
+	if (kind == vgd_macos::MicSamples::other || channels == nullptr) {
+		if (stream->mark_bad_format()) {
+			dispatch_async_f(mic_queue(), (void *)(uintptr_t)stream->id(), mic_bad_format_fn);
+		}
+		return;
+	}
+	if (stream->push(kind, channels, channel_count, frames, interleaved)) {
+		mic_wake(wake);
+	}
+}
+
+// The tap thread: an AVAudioPCMBuffer in its own format.
+void mic_feed_buffer(vgd_macos::MicStream *stream, MicWake *wake, AVAudioPCMBuffer *buffer) {
+	AVAudioFormat *format = buffer.format;
+	const int channels = (int)format.channelCount;
+	const int frames = (int)buffer.frameLength;
+	switch (format.commonFormat) {
+		case AVAudioPCMFormatFloat32:
+			mic_feed(stream, wake, vgd_macos::MicSamples::float32, (const void *const *)buffer.floatChannelData, channels, frames,
+					format.isInterleaved);
+			return;
+		case AVAudioPCMFormatInt16:
+			mic_feed(stream, wake, vgd_macos::MicSamples::int16, (const void *const *)buffer.int16ChannelData, channels, frames,
+					format.isInterleaved);
+			return;
+		case AVAudioPCMFormatInt32:
+			mic_feed(stream, wake, vgd_macos::MicSamples::int32, (const void *const *)buffer.int32ChannelData, channels, frames,
+					format.isInterleaved);
+			return;
+		default:
+			mic_feed(stream, wake, vgd_macos::MicSamples::other, nullptr, channels, frames, false);
+	}
+}
+
+NSString *core_audio_device_name(AudioDeviceID device) {
+	AudioObjectPropertyAddress name_address = { kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal,
+		kAudioObjectPropertyElementMain };
+	CFStringRef name = nullptr;
+	UInt32 size = sizeof(name);
+	if (AudioObjectGetPropertyData(device, &name_address, 0, nullptr, &size, &name) != noErr || name == nullptr) {
+		return @"";
+	}
+	return (__bridge_transfer NSString *)name;
+}
+
+AudioDeviceID default_input_device() {
+	AudioObjectPropertyAddress address = { kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal,
+		kAudioObjectPropertyElementMain };
+	AudioDeviceID device = kAudioObjectUnknown;
+	UInt32 size = sizeof(device);
+	if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, 0, nullptr, &size, &device) != noErr) {
+		return kAudioObjectUnknown;
+	}
+	return device;
+}
+
+void mic_schedule_restart(int64_t session);
+
+// mic_queue: a configuration change of `source`; a notification of an engine
+// that is no longer the current one (an older session, or the device before a
+// restart) changes nothing.
+void mic_source_changed(id source, int64_t session) {
+	if (session == 0 || session != g_mic_session.load() || source == nil ||
+			(source != g_mic_engine && source != g_mic_fake)) {
+		return;
+	}
+	mic_schedule_restart(session);
+}
+
+} // namespace
+
+// The test source: buffers of 10 ms of a 440 Hz sine (amplitude 0.25) on its
+// own serial queue, into the stream as a tap would.
+@interface VGDMicFakeSource : NSObject
+- (instancetype)initWithRate:(double)rate
+					channels:(int)channels
+						kind:(vgd_macos::MicSamples)kind
+				 interleaved:(BOOL)interleaved
+					  stream:(std::shared_ptr<vgd_macos::MicStream>)stream
+						wake:(std::shared_ptr<MicWake>)wake;
+// At real-time pace, or `burst_ms` of audio at once and then nothing.
+- (void)startWithBurstMs:(int)burst_ms;
+// `late_bad_buffer`: one buffer it cannot read on its way out (the stream is
+// still open: a tap callback of a device that is being replaced).
+- (void)stopWithLateBadBuffer:(BOOL)late_bad_buffer lateWake:(BOOL)late_wake;
+@end
+
+@implementation VGDMicFakeSource {
+	std::shared_ptr<vgd_macos::MicStream> _stream;
+	std::shared_ptr<MicWake> _wake;
+	double _rate;
+	int _channels;
+	vgd_macos::MicSamples _kind;
+	BOOL _interleaved;
+	dispatch_queue_t _queue;
+	dispatch_source_t _timer;
+	std::vector<std::vector<float>> _planes;
+	std::vector<float> _packed;
+	std::vector<int16_t> _packed16;
+	std::vector<const void *> _pointers;
+	const void *_packedPointer;
+	int _frames;
+	int64_t _phase;
+	BOOL _counted;
+}
+
+- (instancetype)initWithRate:(double)rate
+					channels:(int)channels
+						kind:(vgd_macos::MicSamples)kind
+				 interleaved:(BOOL)interleaved
+					  stream:(std::shared_ptr<vgd_macos::MicStream>)stream
+						wake:(std::shared_ptr<MicWake>)wake {
+	if ((self = [super init])) {
+		_stream = stream;
+		_wake = wake;
+		_rate = rate;
+		_channels = channels;
+		_kind = kind;
+		_interleaved = interleaved;
+		_frames = (int)(rate / 100);
+		_planes.assign((size_t)channels, std::vector<float>((size_t)_frames, 0.0f));
+		for (auto &plane : _planes) {
+			_pointers.push_back(plane.data());
+		}
+		_packed.assign((size_t)channels * (size_t)_frames, 0.0f);
+		_packed16.assign((size_t)channels * (size_t)_frames, 0);
+		_packedPointer = kind == vgd_macos::MicSamples::int16 ? (const void *)_packed16.data() : (const void *)_packed.data();
+		_phase = 0;
+		_queue = dispatch_queue_create("org.vuegodot.desktop.microphone.fake", DISPATCH_QUEUE_SERIAL);
+	}
+	return self;
+}
+
+- (void)startWithBurstMs:(int)burst_ms {
+	g_mic_fake_running++;
+	_counted = YES;
+	__unsafe_unretained VGDMicFakeSource *source = self; // stop waits for the queue before the source goes
+	if (burst_ms > 0) {
+		dispatch_async(_queue, ^{
+			for (int i = 0; i < burst_ms / 10; i++) {
+				[source produce];
+			}
+		});
+		return;
+	}
+	_timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, _queue);
+	dispatch_source_set_timer(_timer, dispatch_time(DISPATCH_TIME_NOW, 0), 10 * NSEC_PER_MSEC, NSEC_PER_MSEC);
+	dispatch_source_set_event_handler(_timer, ^{
+		[source produce];
+	});
+	dispatch_resume(_timer);
+}
+
+- (void)produce {
+	for (int f = 0; f < _frames; f++) {
+		const float sample = 0.25f * (float)std::sin(2 * M_PI * 440.0 * (double)(_phase + f) / _rate);
+		for (int c = 0; c < _channels; c++) {
+			_planes[(size_t)c][(size_t)f] = sample;
+			_packed[(size_t)f * _channels + c] = sample;
+			_packed16[(size_t)f * _channels + c] = (int16_t)std::lround(sample * 32767.0f);
+		}
+	}
+	_phase += _frames;
+	const void *const *channels = _interleaved ? &_packedPointer : _pointers.data();
+	mic_feed(_stream.get(), _wake.get(), _kind, _kind == vgd_macos::MicSamples::other ? nullptr : channels, _channels, _frames,
+			_interleaved);
+}
+
+- (void)stopWithLateBadBuffer:(BOOL)late_bad_buffer lateWake:(BOOL)late_wake {
+	if (_timer != nil) {
+		dispatch_source_cancel(_timer);
+		_timer = nil;
+	}
+	// Wait for a running tick or burst: after this the source feeds nothing.
+	dispatch_sync(_queue, ^{
+	});
+	if (_counted) {
+		_counted = NO;
+		g_mic_fake_running--;
+	}
+	if (late_bad_buffer) {
+		mic_feed(_stream.get(), _wake.get(), vgd_macos::MicSamples::other, nullptr, _channels, _frames, false);
+	}
+	if (late_wake) {
+		// A wake-up of this session that comes after the next one started.
+		std::shared_ptr<MicWake> wake = _wake;
+		wake->pending = false;
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+			mic_wake(wake.get());
+		});
+	}
+}
+@end
+
+namespace {
+
+struct FakeDevice {
+	double rate;
+	int channels;
+	vgd_macos::MicSamples kind;
+	bool interleaved;
+};
+
+// mic_queue: the test source's next "device". Modes:
+// - steady: 48 kHz float stereo (one buffer per channel), at real-time pace;
+// - burst: the same, 600 ms of audio at once, then nothing;
+// - change: 48 kHz float, 4 channels; a change after 300 ms to 16 kHz 16-bit
+//   interleaved stereo; a change after 300 ms more, and no device is left;
+// - restale: like change but one change only, and 700 ms after the start a
+//   late change notification of the first device (same session) must
+//   change nothing;
+// - lateformat: like change but one change only, and the first device
+//   delivers a buffer it cannot read while it is being replaced: the new
+//   device must go on;
+// - badformat: every buffer cannot be read (unsupported-format);
+// - stale: steady; 450 ms after the start a change notification of this
+//   source, which by then belongs to an ended session;
+// - latewake: steady; its stop sends one more wake-up 100 ms later.
+// The start option test_open_delay_ms makes every open take that long.
+MicOpen mic_open_fake(int64_t session) {
+	MicOpen result;
+	if (g_mic_fake_open_delay_ms > 0) {
+		usleep((useconds_t)g_mic_fake_open_delay_ms * 1000); // an engine that is slow to open
+	}
+	static const FakeDevice change_devices[] = {
+		{ 48000, 4, vgd_macos::MicSamples::float32, false },
+		{ 16000, 2, vgd_macos::MicSamples::int16, true },
+	};
+	static const FakeDevice steady_device = { 48000, 2, vgd_macos::MicSamples::float32, false };
+	static const FakeDevice bad_device = { 48000, 2, vgd_macos::MicSamples::other, false };
+	const bool change = g_mic_fake_mode == "change" || g_mic_fake_mode == "restale" || g_mic_fake_mode == "lateformat";
+	const int count = change ? 2 : 1;
+	if (g_mic_fake_device >= count) {
+		result.error = "no-device";
+		return result;
+	}
+	const FakeDevice device = change ? change_devices[g_mic_fake_device]
+									 : (g_mic_fake_mode == "badformat" ? bad_device : steady_device);
+	const int index = g_mic_fake_device;
+	g_mic_fake_device += 1;
+	auto stream = std::make_shared<vgd_macos::MicStream>(device.rate, g_mic_block_ms, g_mic_queue_blocks, device.channels);
+	VGDMicFakeSource *source = [[VGDMicFakeSource alloc] initWithRate:device.rate
+															 channels:device.channels
+																 kind:device.kind
+														  interleaved:device.interleaved
+															   stream:stream
+																 wake:g_mic_wake];
+	g_mic_fake = source;
+	g_mic_stream = stream;
+	g_mic_sample_rate = device.rate;
+	g_mic_channels = device.channels;
+	g_mic_device_name = "Test input " + std::to_string(g_mic_fake_device);
+	[source startWithBurstMs:g_mic_fake_mode == "burst" ? 600 : 0];
+	auto notify_after = ^(int ms) {
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)ms * NSEC_PER_MSEC), mic_queue(), ^{
+			mic_source_changed(source, session);
+		});
+	};
+	if (g_mic_fake_mode == "change") {
+		notify_after(300);
+	} else if (change && index == 0) {
+		// restale, lateformat: one change only, so that a wrong restart
+		// shows (no later restart of the second device hides it).
+		notify_after(300);
+		if (g_mic_fake_mode == "restale") {
+			notify_after(700); // by then this source was replaced
+		}
+	} else if (g_mic_fake_mode == "stale") {
+		notify_after(450);
+	}
+	result.ok = true;
+	return result;
+}
+
+// mic_queue: an engine on the default input device, feeding a new stream.
+MicOpen mic_open_source(int64_t session) {
+	if (!g_mic_fake_mode.empty()) {
+		return mic_open_fake(session);
+	}
+	MicOpen result;
+	const AudioDeviceID device = default_input_device();
+	if (device == kAudioObjectUnknown) {
+		result.error = "no-device"; // before voice processing, which would fail first
+		return result;
+	}
+	AVAudioEngine *engine = [[AVAudioEngine alloc] init];
+	bool tapped = false;
+	// installTapOnBus:, prepare and the voice-processing switch raise an
+	// NSException (not an NSError) when the device goes away or its format
+	// changes meanwhile: a failed start, never an abort.
+	@try {
+		AVAudioInputNode *input = engine.inputNode;
+		AVAudioFormat *hardware = [input inputFormatForBus:0];
+		if (hardware == nil || hardware.sampleRate <= 0 || hardware.channelCount == 0) {
+			result.error = "no-device";
+			return result;
+		}
+		if (g_mic_voice_processing) {
+			NSError *error = nil;
+			if (![input setVoiceProcessingEnabled:YES error:&error]) {
+				result.error = "start-failed";
+				result.code = error != nil ? (int64_t)error.code : 0;
+				return result;
+			}
+		}
+		// The bus's own format: AVAudioEngine converts nothing, so it can
+		// refuse nothing (any channel count, also above 2); the stream reads
+		// float and integer samples itself.
+		AVAudioFormat *bus = [input outputFormatForBus:0];
+		if (bus == nil || bus.sampleRate <= 0 || bus.channelCount == 0) {
+			result.error = "no-device";
+			return result;
+		}
+		auto stream = std::make_shared<vgd_macos::MicStream>(bus.sampleRate, g_mic_block_ms, g_mic_queue_blocks, (int)bus.channelCount);
+		std::shared_ptr<MicWake> wake = g_mic_wake;
+		[input installTapOnBus:0
+					bufferSize:(AVAudioFrameCount)stream->block_frames()
+						format:bus
+						 block:^(AVAudioPCMBuffer *buffer, AVAudioTime *when) {
+							 mic_feed_buffer(stream.get(), wake.get(), buffer);
+						 }];
+		tapped = true;
+		[engine prepare];
+		NSError *error = nil;
+		if (![engine startAndReturnError:&error]) {
+			[input removeTapOnBus:0];
+			result.error = "start-failed";
+			result.code = error != nil ? (int64_t)error.code : 0;
+			return result;
+		}
+		g_mic_engine = engine;
+		g_mic_stream = stream;
+		g_mic_sample_rate = bus.sampleRate;
+		g_mic_channels = (int)bus.channelCount;
+		g_mic_device_name = core_audio_device_name(device).UTF8String ?: "";
+		g_mic_config_observer = [[NSNotificationCenter defaultCenter]
+				addObserverForName:AVAudioEngineConfigurationChangeNotification
+							object:engine
+							 queue:nil
+						usingBlock:^(NSNotification *note) {
+							id source = note.object;
+							dispatch_async(mic_queue(), ^{
+								mic_source_changed(source, session);
+							});
+						}];
+		result.ok = true;
+	} @catch (NSException *exception) {
+		// Each step on its own: one that throws does not skip the next.
+		if (tapped) {
+			@try {
+				[engine.inputNode removeTapOnBus:0];
+			} @catch (NSException *) {
+			}
+		}
+		@try {
+			[engine stop];
+		} @catch (NSException *) {
+		}
+		result.ok = false;
+		result.error = "start-failed";
+		result.exception = exception.name.UTF8String ?: "NSException";
+	}
+	return result;
+}
+
+// mic_queue: the engine stops (the device is released: the microphone
+// indicator goes off) and its stream takes no more blocks. `late_bad_buffer`
+// and `late_wake`: the test source's ways out (see mic_open_fake).
+void mic_close_source() {
+	g_mic_open_session = 0;
+	if (g_mic_config_observer != nil) {
+		[[NSNotificationCenter defaultCenter] removeObserver:g_mic_config_observer];
+		g_mic_config_observer = nil;
+	}
+	if (g_mic_engine != nil) {
+		AVAudioEngine *engine = g_mic_engine;
+		g_mic_engine = nil;
+		// Each step on its own: a tap that cannot be removed (the device went
+		// away) must not keep the engine running.
+		@try {
+			[engine.inputNode removeTapOnBus:0];
+		} @catch (NSException *) {
+		}
+		@try {
+			[engine stop];
+		} @catch (NSException *) {
+		}
+	}
+	if (g_mic_fake != nil) {
+		[(VGDMicFakeSource *)g_mic_fake stopWithLateBadBuffer:g_mic_fake_mode == "lateformat"
+													 lateWake:g_mic_fake_mode == "latewake"];
+		g_mic_fake = nil;
+	}
+	if (g_mic_stream) {
+		g_mic_stream->close();
+		g_mic_stream = nullptr;
+	}
+}
+
+void mic_listen_default_device(bool listen, int64_t session) {
+	AudioObjectPropertyAddress address = { kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal,
+		kAudioObjectPropertyElementMain };
+	if (listen && g_mic_default_listener == nil) {
+		g_mic_default_listener = ^(UInt32 count, const AudioObjectPropertyAddress *addresses) {
+			if (session == g_mic_session.load()) {
+				mic_schedule_restart(session); // on mic_queue
+			}
+		};
+		AudioObjectAddPropertyListenerBlock(kAudioObjectSystemObject, &address, mic_queue(), g_mic_default_listener);
+	} else if (!listen && g_mic_default_listener != nil) {
+		AudioObjectRemovePropertyListenerBlock(kAudioObjectSystemObject, &address, mic_queue(), g_mic_default_listener);
+		g_mic_default_listener = nil;
+	}
+}
+
+void mic_end_activity() {
+	if (g_mic_activity != nil) {
+		[[NSProcessInfo processInfo] endActivity:g_mic_activity];
+		g_mic_activity = nil;
+	}
+}
+
+vgd_macos::MicEvent mic_device_event(const char *event) {
+	vgd_macos::MicEvent info;
+	info.event = event;
+	info.device = g_mic_device_name;
+	info.sample_rate = g_mic_sample_rate;
+	info.channels = g_mic_channels;
+	info.block_frames = g_mic_stream ? g_mic_stream->block_frames() : 0;
+	return info;
+}
+
+// mic_queue: what microphone_capture_state() reports from now on.
+void mic_publish_snapshot() {
+	MicSnapshot next;
+	if (g_mic_open_session != 0 && (g_mic_engine != nil || g_mic_fake != nil)) {
+		next.session = g_mic_open_session;
+		next.device = g_mic_device_name;
+		next.sample_rate = g_mic_sample_rate;
+		next.channels = g_mic_channels;
+		next.block_frames = g_mic_stream ? g_mic_stream->block_frames() : 0;
+		next.voice_processing = g_mic_voice_processing;
+	}
+	next.listening = g_mic_default_listener != nil;
+	next.app_nap = g_mic_activity != nil;
+	std::lock_guard<std::mutex> lock(g_mic_snapshot_mutex);
+	g_mic_snapshot = next;
+}
+
+// mic_queue: everything of the capture is released.
+void mic_release_all() {
+	g_mic_restart_generation++; // a scheduled restart opens nothing
+	mic_listen_default_device(false, 0);
+	mic_close_source();
+	mic_end_activity();
+	mic_publish_snapshot();
+}
+
+// mic_queue: the session ends by itself (device lost, a failed restart, a
+// format the capture cannot read): everything is released, the listeners
+// too, and the reader gets the end event after the last blocks. A session
+// the app started meanwhile is not touched.
+void mic_end(int64_t session, const char *event, const std::string &error, int64_t code) {
+	int64_t expected = session;
+	g_mic_session.compare_exchange_strong(expected, 0);
+	mic_release_all();
+	vgd_macos::MicEvent info;
+	info.event = event;
+	info.error = error;
+	info.code = code;
+	std::shared_ptr<MicWake> wake;
+	if (auto chain = mic_chain_for(session, &wake)) {
+		chain->add_event(info);
+		mic_wake(wake.get());
+	}
+}
+
+// mic_queue: the default input device or the engine's configuration changed.
+// Coalesced; the capture goes on with the new default device, or ends.
+void mic_schedule_restart(int64_t session) {
+	const uint64_t generation = ++g_mic_restart_generation;
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(150 * NSEC_PER_MSEC)), mic_queue(), ^{
+		if (generation != g_mic_restart_generation || session != g_mic_session.load()) {
+			return;
+		}
+		mic_close_source();
+		const MicOpen opened = mic_open_source(session);
+		if (!opened.ok) {
+			mic_end(session, opened.error == "no-device" ? "device-lost" : "error", opened.error, opened.code);
+			return;
+		}
+		g_mic_open_session = session;
+		mic_publish_snapshot();
+		std::shared_ptr<MicWake> wake;
+		if (auto chain = mic_chain_for(session, &wake)) {
+			// The old stream's blocks, then this event, then the new stream's.
+			chain->add_event(mic_device_event("device-changed"));
+			chain->add_stream(g_mic_stream);
+			mic_wake(wake.get());
+		}
+	});
+}
+
+Dictionary mic_event_dictionary(const vgd_macos::MicEvent &event) {
+	Dictionary result;
+	result["kind"] = "event";
+	result["event"] = String(event.event.c_str());
+	result["device"] = String::utf8(event.device.c_str());
+	result["sample_rate"] = event.sample_rate;
+	result["channels"] = (int64_t)event.channels;
+	result["block_frames"] = (int64_t)event.block_frames;
+	result["ok"] = event.event == "device-changed";
+	result["error"] = String(event.error.c_str());
+	result["code"] = event.code;
+	return result;
+}
+
+Dictionary mic_block_dictionary(const vgd_macos::MicBlock &block) {
+	PackedVector2Array packed;
+	packed.resize((int64_t)block.samples.size());
+	Vector2 *write = packed.ptrw();
+	for (size_t i = 0; i < block.samples.size(); i++) {
+		write[i] = Vector2(block.samples[i], block.samples[i]);
+	}
+	Dictionary result;
+	result["kind"] = "block";
+	result["frames"] = packed;
+	result["sample_rate"] = block.sample_rate;
+	result["frame_count"] = (int64_t)block.samples.size();
+	result["rms"] = (double)block.rms;
+	result["peak"] = (double)block.peak;
+	result["dropped_before"] = (int64_t)block.dropped_before;
+	return result;
+}
+
+struct MicStartParams {
+	double block_ms = 20;
+	int capacity = 50;
+	bool voice_processing = false;
+	std::string fake;
+	int fake_open_delay_ms = 0;
+};
+
+// mic_queue: the start's answer, microphone_capture_started(session, result).
+void mic_emit_started(int64_t session, const MicOpen &opened, bool stopped) {
+	const bool ok = opened.ok && !stopped;
+	const std::string error = stopped ? std::string("stopped") : opened.error;
+	const int64_t code = opened.code;
+	const std::string exception = opened.exception;
+	const std::string device = g_mic_device_name;
+	const double sample_rate = g_mic_sample_rate;
+	const int channels = g_mic_channels;
+	const int block_frames = g_mic_stream ? g_mic_stream->block_frames() : 0;
+	emit_result_from_any_thread("microphone_capture_started", session, ^Dictionary {
+		Dictionary result = ok ? success() : failure(String(error.c_str()));
+		if (ok) {
+			result["device"] = String::utf8(device.c_str());
+			result["sample_rate"] = sample_rate;
+			result["channels"] = (int64_t)channels;
+			result["block_frames"] = (int64_t)block_frames;
+		} else {
+			result["code"] = code;
+			if (!exception.empty()) {
+				result["exception"] = String(exception.c_str());
+			}
+		}
+		return result;
+	});
+}
+
+// mic_queue: open the device for `session`, unless the app stopped or
+// replaced the session before or while it opened (then it is closed again).
+void mic_start_on_queue(int64_t session, const MicStartParams &params, const std::shared_ptr<MicWake> &wake) {
+	if (session != g_mic_session.load()) {
+		mic_emit_started(session, MicOpen(), true); // stopped or replaced before it ran
+		return;
+	}
+	g_mic_block_ms = params.block_ms;
+	g_mic_queue_blocks = params.capacity;
+	g_mic_voice_processing = params.voice_processing;
+	g_mic_fake_mode = params.fake;
+	g_mic_fake_device = 0;
+	g_mic_fake_open_delay_ms = params.fake_open_delay_ms;
+	g_mic_wake = wake;
+	const MicOpen opened = mic_open_source(session);
+	if (!opened.ok) {
+		int64_t expected = session;
+		g_mic_session.compare_exchange_strong(expected, 0);
+		{
+			std::lock_guard<std::mutex> lock(g_mic_chain_mutex);
+			if (g_mic_chain_session == session) {
+				g_mic_chain = nullptr;
+				g_mic_chain_wake = nullptr;
+				g_mic_chain_session = 0;
+			}
+		}
+		mic_publish_snapshot();
+		mic_emit_started(session, opened, false);
+		return;
+	}
+	auto chain = mic_chain_for(session);
+	if (session != g_mic_session.load() || !chain) {
+		// Stopped while the device opened: closed again at once.
+		mic_close_source();
+		mic_publish_snapshot();
+		mic_emit_started(session, opened, true);
+		return;
+	}
+	g_mic_open_session = session;
+	chain->add_stream(g_mic_stream);
+	mic_listen_default_device(true, session);
+	// Blocks keep their pace in the background: no App Nap while the
+	// capture runs (the system may still sleep when idle).
+	g_mic_activity = [[NSProcessInfo processInfo] beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep
+																	reason:@"Microphone capture"];
+	mic_publish_snapshot();
+	mic_emit_started(session, opened, false);
+}
+
+} // namespace
+
 namespace vgd {
 
-Dictionary get_prompt_return_state() {
-	if (!app_ready()) {
+Dictionary microphone_capture_start(const Dictionary &options) {
+	if (!g_active) {
 		return failure("unsupported");
 	}
-	Dictionary result = success();
-	result["pending"] = vgd_macos::prompt_return_pending();
-	result["switched"] = vgd_macos::prompt_return_switch_active();
-	result["switches"] = vgd_macos::prompt_return_switch_count();
-	switch (NSApp.activationPolicy) {
-		case NSApplicationActivationPolicyRegular:
-			result["policy_now"] = "regular";
-			break;
-		case NSApplicationActivationPolicyAccessory:
-			result["policy_now"] = "accessory";
-			break;
-		default:
-			result["policy_now"] = "prohibited";
+	// Never opens the device without the permission: the request (and its
+	// prompt) is requestMicrophonePermission()'s job, after a user action.
+	const String status = microphone_status_for_capture();
+	if (status != "granted") {
+		Dictionary result = failure("not-granted");
+		result["status"] = status;
+		return result;
 	}
-	result["active"] = (bool)NSApp.isActive;
+	if (g_mic_session.load() != 0) {
+		microphone_capture_stop(); // one capture at a time: the running or starting one is closed first
+	}
+	MicStartParams params;
+	const double requested_ms = double(options.get("block_ms", 20.0));
+	params.block_ms = requested_ms < 5 ? 5 : (requested_ms > 200 ? 200 : requested_ms);
+	const double requested_queue = double(options.get("max_queue_ms", 1000.0));
+	const double queue_ms = requested_queue < 2 * params.block_ms ? 2 * params.block_ms : (requested_queue > 10000 ? 10000 : requested_queue);
+	params.capacity = (int)std::ceil(queue_ms / params.block_ms);
+	params.voice_processing = bool(options.get("voice_processing", false));
+	if (microphone_fake_allowed()) {
+		params.fake = std::string(String(options.get("test_fake", "")).utf8().get_data());
+		params.fake_open_delay_ms = (int)int64_t(options.get("test_open_delay_ms", 0));
+	}
+	const int64_t session = g_mic_next_session++;
+	auto wake = std::make_shared<MicWake>(session);
+	{
+		std::lock_guard<std::mutex> lock(g_mic_chain_mutex);
+		g_mic_chain = std::make_shared<vgd_macos::MicChain>();
+		g_mic_chain_wake = wake;
+		g_mic_chain_session = session;
+	}
+	g_mic_session = session;
+	// The engine opens on mic_queue; the main thread does not wait for it.
+	dispatch_async(mic_queue(), ^{
+		mic_start_on_queue(session, params, wake);
+	});
+	Dictionary result = success();
+	result["session"] = session;
+	result["pending"] = true;
+	result["queue_blocks"] = (int64_t)params.capacity;
+	return result;
+}
+
+bool microphone_capture_stop() {
+	const int64_t previous = g_mic_session.exchange(0);
+	{
+		std::lock_guard<std::mutex> lock(g_mic_chain_mutex);
+		if (g_mic_chain) {
+			g_mic_chain->clear(); // what was not read is dropped
+		}
+		g_mic_chain = nullptr;
+		g_mic_chain_wake = nullptr;
+		g_mic_chain_session = 0;
+	}
+	if (g_active) {
+		// After any open that is still running (mic_queue is serial): a stop
+		// during a start ends with the device closed.
+		dispatch_async(mic_queue(), ^{
+			mic_release_all();
+		});
+	}
+	return previous != 0;
+}
+
+void microphone_capture_shutdown() {
+	microphone_capture_stop();
+	if (g_active) {
+		dispatch_sync(mic_queue(), ^{
+		}); // at exit: the device is closed before the add-on goes
+	}
+}
+
+Dictionary microphone_capture_drain(int64_t session) {
+	std::shared_ptr<vgd_macos::MicChain> chain;
+	std::shared_ptr<MicWake> wake;
+	{
+		std::lock_guard<std::mutex> lock(g_mic_chain_mutex);
+		if (session != 0 && session == g_mic_chain_session) {
+			chain = g_mic_chain;
+			wake = g_mic_chain_wake;
+		}
+	}
+	if (wake) {
+		wake->pending = false; // a block queued from now on wakes the app again
+	}
+	Dictionary result = success();
+	Array items;
+	if (chain) {
+		vgd_macos::MicChain::Item item;
+		while (chain->next(item)) {
+			items.push_back(item.is_event ? mic_event_dictionary(item.event) : mic_block_dictionary(item.block));
+		}
+	}
+	result["items"] = items;
+	result["dropped"] = chain ? (int64_t)chain->dropped() : (int64_t)0;
+	result["session"] = session;
+	result["running"] = session != 0 && g_mic_session.load() == session;
+	return result;
+}
+
+Dictionary microphone_capture_state() {
+	MicSnapshot snapshot;
+	{
+		std::lock_guard<std::mutex> lock(g_mic_snapshot_mutex);
+		snapshot = g_mic_snapshot;
+	}
+	const int64_t session = g_mic_session.load();
+	// The device's values only while it is open for the session the app
+	// wants: a stopped capture reports none.
+	const bool open = session != 0 && snapshot.session == session;
+	auto chain = mic_chain();
+	Dictionary result;
+	result["ok"] = g_active;
+	result["running"] = session != 0;
+	result["starting"] = session != 0 && !open;
+	result["session"] = session;
+	result["device"] = open ? String::utf8(snapshot.device.c_str()) : String();
+	result["sample_rate"] = open ? snapshot.sample_rate : 0.0;
+	result["channels"] = open ? (int64_t)snapshot.channels : (int64_t)0;
+	result["block_frames"] = open ? (int64_t)snapshot.block_frames : (int64_t)0;
+	result["voice_processing"] = open && snapshot.voice_processing;
+	result["listening_default_device"] = snapshot.listening;
+	result["app_nap_suppressed"] = snapshot.app_nap;
+	result["dropped"] = chain ? (int64_t)chain->dropped() : (int64_t)0;
+	if (microphone_fake_allowed()) {
+		result["test_sources_running"] = (int64_t)g_mic_fake_running.load();
+	}
 	return result;
 }
 
