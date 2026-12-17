@@ -19,8 +19,8 @@ npx vue-godot integrate --desktop   # Vite tags, main.ts, project settings
 ```
 
 The macOS features need the native add-on in `addons/vuegodot_desktop/`.
-Download `vuegodot-desktop-v0.0.3.zip` from the
-[`desktop-native-v0.0.3`](https://github.com/portwatcher/vue-godot/releases/tag/desktop-native-v0.0.3)
+Download `vuegodot-desktop-v0.0.4.zip` from the
+[`desktop-native-v0.0.4`](https://github.com/portwatcher/vue-godot/releases/tag/desktop-native-v0.0.4)
 GitHub release (check it against the release's `SHA256SUMS`) and unpack it
 into `addons/`, or build it with `npm run build:native --workspace=packages/desktop`
 in this repository. Without it these features report `missing-plugin`;
@@ -31,6 +31,7 @@ everything else works.
 | 0.0.1, 0.0.2 | `desktop-native-v0.0.1` |
 | 0.0.3 | `desktop-native-v0.0.2` (built from `@vue-godot/desktop` 0.0.3: `get_version()` and the framework's `Info.plist` say 0.0.3) |
 | 0.0.4 | `desktop-native-v0.0.3` (built from `@vue-godot/desktop` 0.0.4) |
+| 0.0.5 | `desktop-native-v0.0.4` (built from `@vue-godot/desktop` 0.0.5) |
 
 With an older add-on `@vue-godot/desktop` reports the features that add-on
 lacks (for example `keychain-interaction-control`, `microphone-capture`,

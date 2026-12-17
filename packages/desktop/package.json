@@ -1,6 +1,6 @@
 {
   "name": "@vue-godot/desktop",
-  "version": "0.0.4",
+  "version": "0.0.5",
   "description": "Desktop windows, click passthrough, tray menus, loopback sign-in and native desktop integration for Vue Godot",
   "type": "module",
   "repository": {
