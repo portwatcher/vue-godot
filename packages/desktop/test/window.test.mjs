@@ -331,3 +331,23 @@ test('settings rules: transparency, separate windows, Windows renderer', () => {
     [],
   )
 })
+
+test('power policy supports per-window activeFps (0 = display refresh rate when main window is open)', () => {
+  resetAll()
+  installNative()
+  const clock = installManualScheduler()
+  const main = desktop.getMainDesktopWindow()
+  const pet = desktop.openDesktopWindow({ size: { width: 200, height: 400 } })
+  const policy = desktop.createPowerPolicy({ activeFps: 30, idleFps: 2 })
+  policy.addWindow(main, { activeFps: 0 })
+  policy.addWindow(pet, { activeFps: 30 })
+  assert.equal(state().engine.max_fps, 0, 'main window visible -> uncapped display rate')
+  main.hide()
+  assert.equal(state().engine.max_fps, 30, 'only pet visible -> 30 fps cap')
+  pet.hide()
+  clock.tick(1000)
+  assert.equal(state().engine.max_fps, 2, 'all hidden -> idle fps')
+  main.show()
+  assert.equal(state().engine.max_fps, 0, 'main window shown again -> display rate')
+  policy.dispose()
+})

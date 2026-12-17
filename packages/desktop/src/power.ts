@@ -34,9 +34,18 @@ export interface PowerPolicyOptions {
   preventAppNapWhileActive?: boolean
 }
 
+export interface PowerPolicyWindowOptions {
+  /**
+   * Frame cap while this window is visible (`0` = uncapped / display refresh
+   * rate). When several windows are visible, the highest rate wins (`0` wins
+   * over any positive cap). Default: the policy's `activeFps`.
+   */
+  activeFps?: number
+}
+
 export interface PowerPolicy {
   readonly idle: boolean
-  addWindow(window: DesktopWindow): () => void
+  addWindow(window: DesktopWindow, windowOptions?: PowerPolicyWindowOptions): () => void
   onChange(handler: (idle: boolean) => void): () => void
   /** Re-evaluate now (for example after an app-specific state change). */
   refresh(): void
@@ -44,7 +53,7 @@ export interface PowerPolicy {
 }
 
 export function createPowerPolicy(options: PowerPolicyOptions): PowerPolicy {
-  const windows = new Set<DesktopWindow>()
+  const windows = new Map<DesktopWindow, PowerPolicyWindowOptions>()
   const unsubscribers = new Map<DesktopWindow, () => void>()
   const listeners = new Set<(idle: boolean) => void>()
   const saved = {
@@ -66,11 +75,28 @@ export function createPowerPolicy(options: PowerPolicyOptions): PowerPolicy {
     }
   }
 
+  const resolvedActiveFps = () => {
+    let best: number | null = null
+    for (const [window, winOptions] of windows) {
+      if (!window.visible) {
+        continue
+      }
+      const wanted = winOptions.activeFps ?? options.activeFps
+      if (wanted === 0) {
+        return 0
+      }
+      if (best === null || wanted > best) {
+        best = wanted
+      }
+    }
+    return best ?? options.activeFps
+  }
+
   const apply = (nextIdle: boolean, allHidden: boolean) => {
     if (options.preventAppNapWhileActive !== false && nativeDesktop.hasFeature('app-nap')) {
       nativeDesktop.setAppNapSuppressed(!nextIdle)
     }
-    Engine.max_fps = nextIdle ? options.idleFps : options.activeFps
+    Engine.max_fps = nextIdle ? options.idleFps : resolvedActiveFps()
     OS.low_processor_usage_mode = nextIdle && options.lowProcessorModeWhenIdle !== false ? true : saved.lowProcessor
     RenderingServer.render_loop_enabled = !(allHidden && options.stopRenderingWhenHidden !== false)
   }
@@ -83,9 +109,21 @@ export function createPowerPolicy(options: PowerPolicyOptions): PowerPolicy {
     }
   }
 
+  const allWindowsHidden = () => {
+    if (windows.size === 0) {
+      return false
+    }
+    for (const window of windows.keys()) {
+      if (window.visible) {
+        return false
+      }
+    }
+    return true
+  }
+
   const evaluate = () => {
     if (disposed) return
-    const allHidden = windows.size > 0 && [...windows].every((window) => !window.visible)
+    const allHidden = allWindowsHidden()
     const unfocused = options.idleWhen === 'all-hidden-or-unfocused' && !appFocused()
     // A hold (tray menu about to change, say) keeps the app active.
     const wantIdle = (allHidden || unfocused) && !isHeldAwake()
@@ -105,7 +143,7 @@ export function createPowerPolicy(options: PowerPolicyOptions): PowerPolicy {
     cancelIdleTimer ??= scheduler().after(delay, () => {
       cancelIdleTimer = null
       if (disposed) return
-      const hidden = windows.size > 0 && [...windows].every((window) => !window.visible)
+      const hidden = allWindowsHidden()
       const unfocusedNow = options.idleWhen === 'all-hidden-or-unfocused' && !appFocused()
       if ((hidden || unfocusedNow) && !isHeldAwake()) setIdle(true, hidden)
     })
@@ -122,9 +160,11 @@ export function createPowerPolicy(options: PowerPolicyOptions): PowerPolicy {
     get idle() {
       return idle
     },
-    addWindow(window) {
-      windows.add(window)
-      unsubscribers.set(window, window.onVisibilityChange(() => evaluate()))
+    addWindow(window, windowOptions = {}) {
+      windows.set(window, { ...windowOptions })
+      if (!unsubscribers.has(window)) {
+        unsubscribers.set(window, window.onVisibilityChange(() => evaluate()))
+      }
       evaluate()
       return () => {
         windows.delete(window)
