@@ -157,9 +157,20 @@ export function createTrayIcon(options: TrayIconOptions): TrayIcon {
     } catch {
       displayScale = undefined
     }
-    // Tag this status item synchronously with a unique sentinel tooltip so native
-    // lookup finds this exact NSStatusBarButton even when multiple tray icons exist
-    // before menu-bar layout or share the same tooltip, then restore in finally.
+    // Try the current non-empty tooltip first so frequent setIcon() updates on an
+    // unambiguous tray icon never churn AppKit's tooltip tracking rects. Fall back
+    // to a synchronous unique sentinel tooltip when the tooltip is empty or native
+    // lookup reports ambiguous/not-found, and restore in finally if still alive.
+    if (currentTooltip !== '') {
+      const direct = nativeDesktop.setStatusIndicatorTemplate({
+        template,
+        tooltip: currentTooltip,
+        rect,
+        displayScale,
+      })
+      if (direct.ok || (direct.error !== 'ambiguous' && direct.error !== 'not-found')) return
+    }
+    if (disposed) return
     const sentinel = `__vgd_tray_${id}_${++templateLookupSeq}__`
     DisplayServer.status_indicator_set_tooltip(id, sentinel)
     try {
@@ -170,7 +181,7 @@ export function createTrayIcon(options: TrayIconOptions): TrayIcon {
         displayScale,
       })
     } finally {
-      DisplayServer.status_indicator_set_tooltip(id, currentTooltip)
+      if (!disposed) DisplayServer.status_indicator_set_tooltip(id, currentTooltip)
     }
   }
   if (template) applyTemplate()
