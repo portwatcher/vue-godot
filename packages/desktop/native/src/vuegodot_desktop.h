@@ -47,6 +47,7 @@ public:
 	Dictionary begin_input_panel(int64_t handle, const Dictionary &options);
 	bool update_input_panel(int64_t session, int64_t handle, const Dictionary &options);
 	bool end_input_panel(int64_t session);
+	Dictionary set_status_indicator_template(const Dictionary &options);
 	Dictionary finish_launch();
 	Dictionary get_launch_info() const;
 

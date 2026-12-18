@@ -32,6 +32,11 @@ const VERTICAL: Readonly<Record<string, number>> = {
   bottom: 1,
 }
 
+const hasHorizontal = (key: string): boolean =>
+  Object.prototype.hasOwnProperty.call(HORIZONTAL, key)
+const hasVertical = (key: string): boolean =>
+  Object.prototype.hasOwnProperty.call(VERTICAL, key)
+
 function percentage(token: string): number | null {
   const match = /^(-?\d+(?:\.\d+)?)%$/.exec(token)
   if (!match) return null
@@ -50,10 +55,10 @@ export function parseObjectPosition(value: string): ObjectPosition | null {
 
   if (tokens.length === 1) {
     const [token] = tokens
-    if (token in VERTICAL && !(token in HORIZONTAL)) {
+    if (hasVertical(token) && !hasHorizontal(token)) {
       return { x: 0.5, y: VERTICAL[token] }
     }
-    if (token in HORIZONTAL) return { x: HORIZONTAL[token], y: 0.5 }
+    if (hasHorizontal(token)) return { x: HORIZONTAL[token], y: 0.5 }
     const x = percentage(token)
     return x == null ? null : { x, y: 0.5 }
   }
@@ -66,8 +71,8 @@ export function parseObjectPosition(value: string): ObjectPosition | null {
   ) {
     ;[first, second] = [second, first]
   }
-  const x = first in HORIZONTAL ? HORIZONTAL[first] : percentage(first)
-  const y = second in VERTICAL ? VERTICAL[second] : percentage(second)
+  const x = hasHorizontal(first) ? HORIZONTAL[first] : percentage(first)
+  const y = hasVertical(second) ? VERTICAL[second] : percentage(second)
   return x == null || y == null ? null : { x, y }
 }
 

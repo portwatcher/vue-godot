@@ -147,7 +147,7 @@ export const Img = defineComponent({
           props.maxHeight,
           props.decodeFit,
           props.decodeFit === 'cover'
-            ? (props.cropPosition ?? resolveStyle(props.style).style?.objectPosition)
+            ? (props.cropPosition || resolveStyle(props.style).style?.objectPosition)
             : undefined,
           props.mipmaps,
         ] as const,
@@ -207,12 +207,19 @@ export const Img = defineComponent({
       if (!position || (position.x === 0.5 && position.y === 0.5) || !box) {
         return null
       }
-      const region = coverRegion(
-        { width: source.get_width(), height: source.get_height() },
-        box,
-        position,
-      )
+      const texW = Number(source.get_width())
+      const texH = Number(source.get_height())
+      const region = coverRegion({ width: texW, height: texH }, box, position)
       if (!region) return null
+      // Skip AtlasTexture when the source already matches the target box aspect (e.g. decodeFit="cover").
+      if (
+        region.x <= 0.5 &&
+        region.y <= 0.5 &&
+        texW - region.width <= 1 &&
+        texH - region.height <= 1
+      ) {
+        return null
+      }
       atlas ??= new AtlasTexture()
       if (atlas.atlas !== source) atlas.atlas = source
       atlas.region = new Rect2(region.x, region.y, region.width, region.height)
@@ -242,18 +249,24 @@ export const Img = defineComponent({
         let shown: Texture2D | null = null
         if (style?.objectFit === 'cover' && style.objectPosition) {
           // The box: both sizes in pixels from the style, else the laid-out size.
-          const box =
+          const explicitBox =
             resolvedSize.widthPixels != null && resolvedSize.heightPixels != null
               ? {
                   width: resolvedSize.widthPixels,
                   height: resolvedSize.heightPixels,
                 }
-              : measured.value
-          shown = positionedCover(texture.value, style.objectPosition, box)
-          nodeProps['ref'] = (element: unknown) => {
-            node = (element as Control | null) ?? null
+              : null
+          shown = positionedCover(
+            texture.value,
+            style.objectPosition,
+            explicitBox ?? measured.value,
+          )
+          if (!explicitBox) {
+            nodeProps['ref'] = (element: unknown) => {
+              node = (element as Control | null) ?? null
+            }
+            nodeProps['onResized'] = measure
           }
-          nodeProps['onResized'] = measure
         }
         if (shown) applyPositionedCoverProps(nodeProps)
         nodeProps['texture'] = shown ?? texture.value

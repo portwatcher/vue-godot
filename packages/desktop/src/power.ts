@@ -7,6 +7,7 @@ import { scheduler } from './utils/scheduler.js'
 import { connectSignal } from './utils/signals.js'
 import { isHeldAwake, onWakeHoldChange } from './utils/wake.js'
 import type { DesktopWindow } from './window/controller.js'
+import { displayServerName } from './window/screens.js'
 
 export interface PowerPolicyOptions {
   /** Frame cap while a window is visible. */
@@ -69,23 +70,20 @@ export function createPowerPolicy(options: PowerPolicyOptions): PowerPolicy {
   let cancelIdleTimer: (() => void) | null = null
   let stopMinimizeWatch: (() => void) | null = null
 
-  const isHeadless = () => {
-    try {
-      return String(DisplayServer.get_name()) === 'headless'
-    } catch {
-      return false
-    }
+  const canQueryMinimize = (): boolean => {
+    const server = displayServerName()
+    return server !== '' && server !== 'headless' && server !== 'Wayland'
   }
 
+  const hasNativeMinimizeEvents = (): boolean =>
+    nativeDesktop.hasFeature('window-minimize-events') && nativeDesktop.hasSignal('window_minimized_changed')
+
   const isWindowMinimized = (window: DesktopWindow): boolean => {
-    if (isHeadless()) return false
+    if (!canQueryMinimize()) return false
     try {
       const id = window.id
-      if (
-        id >= 0 &&
-        DisplayServer.WindowMode &&
-        DisplayServer.window_get_mode(id) === DisplayServer.WindowMode.WINDOW_MODE_MINIMIZED
-      ) {
+      const minimized = DisplayServer.WindowMode?.WINDOW_MODE_MINIMIZED
+      if (id >= 0 && typeof minimized === 'number' && DisplayServer.window_get_mode(id) === minimized) {
         return true
       }
     } catch {
@@ -105,7 +103,9 @@ export function createPowerPolicy(options: PowerPolicyOptions): PowerPolicy {
         break
       }
     }
-    if (!anyOpen || disposed || isHeadless()) {
+    // On macOS with the native add-on, NSWindowDidMiniaturize/DidDeminiaturize
+    // notifications drive evaluate() directly; polling runs only as a fallback.
+    if (!anyOpen || disposed || !canQueryMinimize() || hasNativeMinimizeEvents()) {
       stopMinimizeWatch?.()
       stopMinimizeWatch = null
       return
@@ -207,6 +207,7 @@ export function createPowerPolicy(options: PowerPolicyOptions): PowerPolicy {
       const hidden = allWindowsHidden()
       const unfocusedNow = options.idleWhen === 'all-hidden-or-unfocused' && !appFocused()
       if ((hidden || unfocusedNow) && !isHeldAwake()) setIdle(true, hidden)
+      else evaluate()
     })
   }
 
@@ -216,6 +217,10 @@ export function createPowerPolicy(options: PowerPolicyOptions): PowerPolicy {
     appActive = active === true
     evaluate()
   })
+
+  const stopMinimizeEvents = nativeDesktop.hasSignal('window_minimized_changed')
+    ? nativeDesktop.connect('window_minimized_changed', () => evaluate())
+    : () => undefined
 
   const policy: PowerPolicy = {
     get idle() {
@@ -251,6 +256,7 @@ export function createPowerPolicy(options: PowerPolicyOptions): PowerPolicy {
       if (disposed) return
       disposed = true
       stopActivation()
+      stopMinimizeEvents()
       stopWakeHolds()
       stopMinimizeWatch?.()
       stopMinimizeWatch = null

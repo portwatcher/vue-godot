@@ -398,6 +398,7 @@ export class DisplayServer {
   static status_indicator_set_menu(id, rid) { state.display.indicators[id].menu = rid }
   static status_indicator_set_icon(id, icon) { state.display.indicators[id].icon = icon }
   static status_indicator_set_tooltip(id, tooltip) { state.display.indicators[id].tooltip = tooltip }
+  static status_indicator_get_rect(id) { return state.display.indicators[id]?.rect ?? new Rect2(1800, 0, 44, 44) }
   static delete_status_indicator(id) { delete state.display.indicators[id] }
 }
 

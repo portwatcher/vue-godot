@@ -63,6 +63,8 @@ export const TrayIcon = defineComponent({
   props: {
     icon: { type: [String, Object] as PropType<string | Texture2D>, required: true },
     tooltip: { type: String, default: '' },
+    /** Mark the icon as a macOS template image (feature `tray-template-icon`); ignored elsewhere. */
+    template: { type: Boolean, default: false },
     /** Data-driven menu; when set, child menu components are ignored. */
     menu: { type: Array as PropType<readonly TrayMenuItemData[]>, default: undefined },
   },
@@ -110,7 +112,12 @@ export const TrayIcon = defineComponent({
     onMounted(() => {
       try {
         tray.value = markRaw(
-          createTrayIcon({ icon: props.icon, tooltip: props.tooltip, onClick: (event) => emit('click', event) }),
+          createTrayIcon({
+            icon: props.icon,
+            tooltip: props.tooltip,
+            template: props.template,
+            onClick: (event) => emit('click', event),
+          }),
         )
       } catch (error) {
         // A template must not fail where the platform has no tray (Linux, headless).
@@ -126,6 +133,10 @@ export const TrayIcon = defineComponent({
     watch(
       () => props.icon,
       (icon) => tray.value?.setIcon(icon),
+    )
+    watch(
+      () => props.template,
+      (template) => tray.value?.setTemplate(template),
     )
     watch(
       () => props.tooltip,

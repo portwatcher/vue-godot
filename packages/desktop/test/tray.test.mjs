@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { godot, installManualScheduler, installNative, resetAll, state } from './helpers.mjs'
+import { ALL_NATIVE_FEATURES, godot, installManualScheduler, installNative, resetAll, state } from './helpers.mjs'
 
 const { createTrayIcon, isTraySupported } = await import('../dist/tray/tray.js')
 const { menuSignature, findItem } = await import('../dist/tray/model.js')
@@ -229,4 +229,43 @@ test('the tray click callback reports button and position', () => {
   const tray = createTrayIcon({ icon: 'res://icon.svg', onClick: (event) => clicks.push(event) })
   state().display.indicators[tray.id].callback(1, new godot.Vector2i(10, 20))
   assert.deepEqual(clicks, [{ button: 1, position: { x: 10, y: 20 } }])
+})
+
+test('tray template option calls native macOS template helper, re-applies on setIcon, and is a no-op elsewhere', () => {
+  resetAll()
+  installManualScheduler()
+  const native = installNative({}, [...ALL_NATIVE_FEATURES, 'tray-template-icon'])
+  const tray = createTrayIcon({ icon: 'res://tray.svg', tooltip: 'Npcify', template: true })
+  assert.equal(native.called('set_status_indicator_template').length, 1)
+  assert.deepEqual(native.called('set_status_indicator_template')[0][1], {
+    template: true,
+    tooltip: 'Npcify',
+    x: 1800,
+    y: 0,
+    width: 44,
+    height: 44,
+  })
+  // Updating the icon re-applies template mode on the newly created NSImage.
+  tray.setIcon('res://tray-alt.svg')
+  assert.equal(native.called('set_status_indicator_template').length, 2)
+  assert.equal(native.called('set_status_indicator_template')[1][1].template, true)
+  // Toggling template off and back on calls the native helper with the new flag.
+  tray.setTemplate(false)
+  assert.equal(native.called('set_status_indicator_template')[2][1].template, false)
+  tray.setIcon('res://tray.svg')
+  assert.equal(native.called('set_status_indicator_template').length, 3, 'non-template icon update does not re-call template helper')
+  tray.setTemplate(true)
+  assert.equal(native.called('set_status_indicator_template').length, 4)
+  assert.equal(native.called('set_status_indicator_template')[3][1].template, true)
+  tray.dispose()
+
+  // On Windows (non-macOS), template option does nothing and throws no error.
+  resetAll()
+  installManualScheduler()
+  state().features = new Set(['windows', 'pc'])
+  const winNative = installNative({}, [...ALL_NATIVE_FEATURES, 'tray-template-icon'])
+  const winTray = createTrayIcon({ icon: 'res://tray.svg', tooltip: 'Npcify', template: true })
+  winTray.setTemplate(true)
+  assert.equal(winNative.called('set_status_indicator_template').length, 0)
+  winTray.dispose()
 })

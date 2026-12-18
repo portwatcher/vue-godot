@@ -337,6 +337,9 @@ export function load(url, context, nextLoad) {
           _height = 64
           _mipmaps = false
           _resized = false
+          _compressed = false
+          _decompressed = false
+          _empty = false
 
           _loadBuffer(buffer, format, scale = 1) {
             this._loaded = true
@@ -344,9 +347,29 @@ export function load(url, context, nextLoad) {
             this._scale = scale
             this._bufferByteLength = buffer.byteLength
             const mockSize = globalThis.__htmlTestImageDimensions
-            this._width = mockSize?.width ?? 64
-            this._height = mockSize?.height ?? 64
+            const baseW = mockSize?.width ?? 64
+            const baseH = mockSize?.height ?? 64
+            this._width = format === 'svg' ? Math.max(1, Math.round(baseW * scale)) : baseW
+            this._height = format === 'svg' ? Math.max(1, Math.round(baseH * scale)) : baseH
+            this._compressed =
+              format === 'ktx' && globalThis.__htmlTestImageCompressed === true
             return 0
+          }
+
+          is_compressed() {
+            return this._compressed
+          }
+
+          decompress() {
+            if (!this._compressed) return 0
+            if (globalThis.__htmlTestDecompressFails === true) return 1
+            this._compressed = false
+            this._decompressed = true
+            return 0
+          }
+
+          is_empty() {
+            return this._empty || this._width <= 0 || this._height <= 0
           }
 
           get_width() {
@@ -358,6 +381,9 @@ export function load(url, context, nextLoad) {
           }
 
           resize(width, height, interpolation = 1) {
+            if (this._compressed) {
+              throw new Error('Cannot resize compressed Image')
+            }
             this._width = width
             this._height = height
             this._interpolation = interpolation
@@ -365,6 +391,13 @@ export function load(url, context, nextLoad) {
           }
 
           get_region(rect) {
+            if (this._compressed || globalThis.__htmlTestGetRegionEmpty === true) {
+              const empty = new Image()
+              empty._width = 0
+              empty._height = 0
+              empty._empty = true
+              return empty
+            }
             const cropped = new Image()
             cropped._loaded = this._loaded
             cropped._format = this._format
@@ -372,6 +405,7 @@ export function load(url, context, nextLoad) {
             cropped._bufferByteLength = this._bufferByteLength
             cropped._width = rect.size.x
             cropped._height = rect.size.y
+            cropped._decompressed = this._decompressed
             cropped._cropRect = {
               x: rect.position.x,
               y: rect.position.y,
@@ -382,6 +416,9 @@ export function load(url, context, nextLoad) {
           }
 
           generate_mipmaps() {
+            if (this._compressed) {
+              throw new Error('Cannot generate mipmaps on compressed Image')
+            }
             this._mipmaps = true
             return 0
           }
@@ -395,7 +432,7 @@ export function load(url, context, nextLoad) {
             if (globalThis.__htmlTestImageDataSize != null) {
               return globalThis.__htmlTestImageDataSize
             }
-            if (this._resized) {
+            if (this._resized || this._cropRect != null) {
               return this._width * this._height * 4
             }
             return this._bufferByteLength ?? 0
@@ -439,6 +476,8 @@ export function load(url, context, nextLoad) {
             t._height = image._height
             t._mipmaps = image._mipmaps
             t._resized = image._resized
+            t._compressed = image._compressed
+            t._decompressed = image._decompressed
             t._cropRect = image._cropRect ?? null
             return t
           }

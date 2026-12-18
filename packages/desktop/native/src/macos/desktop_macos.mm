@@ -32,6 +32,7 @@
 #include "godot_appkit.h"
 #include "input_panel.h"
 #include "space_placement.h"
+#include "tray_icon.h"
 
 using namespace godot;
 
@@ -459,6 +460,24 @@ void install_app_observers() {
 											   g_keyboard_return_app = nil;
 											   emit_deferred("app_activation_changed", false);
 										   }]];
+	[g_observers addObject:[center addObserverForName:NSWindowDidMiniaturizeNotification
+											   object:nil
+												queue:[NSOperationQueue mainQueue]
+										   usingBlock:^(NSNotification *note) {
+											   NSWindow *win = (NSWindow *)note.object;
+											   if ([win isKindOfClass:[NSWindow class]]) {
+												   emit_deferred2("window_minimized_changed", (int64_t)(intptr_t)(__bridge void *)win, true);
+											   }
+										   }]];
+	[g_observers addObject:[center addObserverForName:NSWindowDidDeminiaturizeNotification
+											   object:nil
+												queue:[NSOperationQueue mainQueue]
+										   usingBlock:^(NSNotification *note) {
+											   NSWindow *win = (NSWindow *)note.object;
+											   if ([win isKindOfClass:[NSWindow class]]) {
+												   emit_deferred2("window_minimized_changed", (int64_t)(intptr_t)(__bridge void *)win, false);
+											   }
+										   }]];
 }
 
 void remove_window_observers(NSNumber *key) {
@@ -738,6 +757,8 @@ PackedStringArray supported_features() {
 	if (NSApp != nil) {
 		features.push_back("wheel-phases");
 		features.push_back("anchored-resize");
+		features.push_back("window-minimize-events");
+		features.push_back("tray-template-icon");
 	}
 	if (NSApp != nil) {
 		features.push_back("screen-state");
@@ -1352,6 +1373,69 @@ bool end_input_panel(int64_t session) {
 		return false;
 	}
 	return vgd_macos::input_panel_end(session);
+}
+
+Dictionary set_status_indicator_template(const Dictionary &options) {
+	if (!app_ready()) {
+		return failure("unsupported");
+	}
+	const bool is_template = options.has("template") ? bool(options["template"]) : true;
+	const double scale_hint = options.has("scale") ? double(options["scale"]) : 2.0;
+
+	vgd_macos::StatusButtonQuery query;
+	if (options.has("tooltip")) {
+		String tip = options["tooltip"];
+		CharString utf8 = tip.utf8();
+		query.has_tooltip = true;
+		query.tooltip = std::string(utf8.get_data());
+	}
+	if (options.has("x") && options.has("y") && options.has("width") && options.has("height")) {
+		const double rx = double(options["x"]);
+		const double ry = double(options["y"]);
+		const double rw = double(options["width"]);
+		const double rh = double(options["height"]);
+		if (rw > 0.0 && rh > 0.0) {
+			double max_scale = 1.0;
+			double min_x = 0.0;
+			double max_y = 0.0;
+			bool first = true;
+			for (NSScreen *screen in [NSScreen screens]) {
+				max_scale = std::max(max_scale, (double)screen.backingScaleFactor);
+				const NSRect f = screen.frame;
+				if (first) {
+					min_x = f.origin.x;
+					max_y = f.origin.y + f.size.height;
+					first = false;
+				} else {
+					min_x = std::min(min_x, (double)f.origin.x);
+					max_y = std::max(max_y, (double)(f.origin.y + f.size.height));
+				}
+			}
+			const double origin_x = min_x * max_scale;
+			const double origin_y = max_y * max_scale;
+			query.has_cocoa_rect = true;
+			query.cocoa_rect = NSMakeRect(
+					(rx + origin_x) / max_scale,
+					(origin_y - ry - rh) / max_scale,
+					rw / max_scale,
+					rh / max_scale);
+		}
+	}
+
+	NSButton *button = vgd_macos::find_status_bar_button([NSApp windows], query);
+	if (button == nil) {
+		return failure("not-found");
+	}
+	const double bar_thickness = [[NSStatusBar systemStatusBar] thickness];
+	vgd_macos::TrayIconPointSize applied;
+	if (!vgd_macos::apply_status_button_template(button, is_template, bar_thickness, scale_hint, &applied)) {
+		return failure("no-image");
+	}
+	Dictionary result = success();
+	result["template"] = is_template;
+	result["width_pt"] = applied.width;
+	result["height_pt"] = applied.height;
+	return result;
 }
 
 Dictionary finish_launch() {

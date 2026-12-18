@@ -368,14 +368,19 @@ class DesktopWindowController implements DesktopWindow {
   show(options: { activate?: boolean } = {}): void {
     if (this.isMain) {
       const handle = this.handle
+      const minimizedMode = DisplayServer.WindowMode?.WINDOW_MODE_MINIMIZED
+      const wasMinimized =
+        this.id >= 0 &&
+        typeof minimizedMode === 'number' &&
+        DisplayServer.window_get_mode(this.id) === minimizedMode
       if (this.hiddenNatively && handle && nativeDesktop.hasFeature('real-hide')) {
         nativeDesktop.orderFrontWindow(handle, options.activate === true && this.flags.focus !== 'never')
       } else if (!this.node.visible) {
         this.node.show()
-      } else if (DisplayServer.window_get_mode(this.id) === DisplayServer.WindowMode.WINDOW_MODE_MINIMIZED) {
+      } else if (wasMinimized) {
         DisplayServer.window_set_mode(DisplayServer.WindowMode.WINDOW_MODE_WINDOWED, this.id)
       }
-      const changed = this.hiddenNatively
+      const changed = this.hiddenNatively || wasMinimized
       this.hiddenNatively = false
       if (changed) this.afterVisibilityChange(true)
     } else if (!this.node.visible) {

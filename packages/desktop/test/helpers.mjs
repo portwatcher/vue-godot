@@ -166,6 +166,7 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     begin_input_panel: () => ({ ok: true, session: ++inputPanelSession }),
     update_input_panel: () => true,
     end_input_panel: () => true,
+    set_status_indicator_template: (options) => ({ ok: true, template: options?.template === true, width_pt: 22, height_pt: 22 }),
     finish_launch: () => ({ ok: true, finished: true }),
     get_launch_info: () => ({ ok: true }),
     login_item_status: () => ({ ok: false, error: 'not-exported', status: 'unsupported' }),
@@ -202,6 +203,7 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     input_panel_changed: new godot.FakeSignal(),
     input_panel_submitted: new godot.FakeSignal(),
     input_panel_ended: new godot.FakeSignal(),
+    window_minimized_changed: new godot.FakeSignal(),
   }
   for (const method of new Set([...Object.keys(defaults), ...Object.keys(impl)])) {
     // `{ method: undefined }`: an older add-on without that method.

@@ -210,6 +210,25 @@ test('TrayIcon builds its menu from child components in template order', async (
   assert.equal(Object.keys(state().display.indicators).length, 0)
 })
 
+test('<TrayIcon :template> forwards template mode on mount and reacts to updates', async () => {
+  const tree = resetAll()
+  const clock = installManualScheduler()
+  const native = installNative({}, [...ALL_NATIVE_FEATURES, 'tray-template-icon'])
+  const isTemplate = vue.ref(true)
+  const app = createTestApp({
+    render: () => vue.h(desktopVue.TrayIcon, { icon: 'res://tray.svg', tooltip: 'Npcify', template: isTemplate.value }),
+  })
+  app.mount(tree.root)
+  await flush(clock)
+  assert.equal(native.called('set_status_indicator_template').length, 1)
+  assert.equal(native.called('set_status_indicator_template')[0][1].template, true)
+  isTemplate.value = false
+  await flush(clock)
+  assert.equal(native.called('set_status_indicator_template').length, 2)
+  assert.equal(native.called('set_status_indicator_template')[1][1].template, false)
+  app.unmount()
+})
+
 test('desktopPlugin registers components and the directive; tags list is lower case', () => {
   const components = []
   const directives = []

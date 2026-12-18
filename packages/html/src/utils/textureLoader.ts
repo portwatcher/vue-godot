@@ -301,7 +301,7 @@ export const computeBoundedDimensions = function (
   maxWidth?: number,
   maxHeight?: number,
 ): { width: number; height: number } | null {
-  if (width <= 0 || height <= 0) {
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
     return null
   }
   const boundW = normalizeMaxDimension(maxWidth) ?? Infinity
@@ -327,6 +327,9 @@ const resolveCropPosition = function (
   )
 }
 
+/** Godot's Image::MAX_WIDTH / Image::MAX_HEIGHT pixel limit. */
+const MAX_IMAGE_DIMENSION = 16384
+
 /** Compute decode-time cover crop rectangle and optional downscale target, never upscaling. */
 export const computeCoverCropPlan = function (
   width: number,
@@ -335,24 +338,26 @@ export const computeCoverCropPlan = function (
   maxHeight?: number,
   cropPosition?: string,
 ): CoverCropPlan | null {
+  const srcW = normalizeMaxDimension(width)
+  const srcH = normalizeMaxDimension(height)
   const boundW = normalizeMaxDimension(maxWidth)
   const boundH = normalizeMaxDimension(maxHeight)
-  if (width <= 0 || height <= 0 || boundW === null || boundH === null) {
+  if (srcW === null || srcH === null || boundW === null || boundH === null) {
     return null
   }
   const pos = resolveCropPosition(cropPosition)
   const region = coverRegion(
-    { width, height },
+    { width: srcW, height: srcH },
     { width: boundW, height: boundH },
     pos,
   )
   if (!region) {
     return null
   }
-  const cropX = Math.max(0, Math.min(width - 1, Math.round(region.x)))
-  const cropY = Math.max(0, Math.min(height - 1, Math.round(region.y)))
-  const cropW = Math.max(1, Math.min(width - cropX, Math.round(region.width)))
-  const cropH = Math.max(1, Math.min(height - cropY, Math.round(region.height)))
+  const cropW = Math.max(1, Math.min(srcW, Math.round(region.width)))
+  const cropH = Math.max(1, Math.min(srcH, Math.round(region.height)))
+  const cropX = Math.max(0, Math.min(srcW - cropW, Math.round(region.x)))
+  const cropY = Math.max(0, Math.min(srcH - cropH, Math.round(region.y)))
   let resize: { width: number; height: number } | null = null
   if (cropW > boundW || cropH > boundH) {
     const scale = Math.min(boundW / cropW, boundH / cropH)
@@ -442,6 +447,29 @@ async function downloadRemoteTexture(
     return null
   }
 
+  // Small remote SVGs requested with cover bounds re-rasterize at cover scale
+  // (clamped to Image::MAX_WIDTH / MAX_HEIGHT) so they are not cropped blurry at 1x.
+  if (loaderMethod === 'load_svg_from_buffer' && options.fit === 'cover') {
+    const baseW = Number(image.get_width())
+    const baseH = Number(image.get_height())
+    const boundW = normalizeMaxDimension(options.maxWidth)
+    const boundH = normalizeMaxDimension(options.maxHeight)
+    if (baseW > 0 && baseH > 0 && boundW !== null && boundH !== null) {
+      const neededScale = Math.max(boundW / baseW, boundH / baseH)
+      const maxScale = Math.min(
+        MAX_IMAGE_DIMENSION / baseW,
+        MAX_IMAGE_DIMENSION / baseH,
+      )
+      const rasterScale = Math.min(neededScale, maxScale)
+      if (rasterScale > 1.01) {
+        const scaled = new Image()
+        if (scaled.load_svg_from_buffer(buffer, rasterScale) === 0) {
+          image = scaled
+        }
+      }
+    }
+  }
+
   const srcWidth = Number(image.get_width())
   const srcHeight = Number(image.get_height())
   const coverPlan =
@@ -454,7 +482,26 @@ async function downloadRemoteTexture(
           options.cropPosition,
         )
       : null
-  if (coverPlan) {
+  const containTarget = coverPlan
+    ? null
+    : computeBoundedDimensions(
+        srcWidth,
+        srcHeight,
+        options.maxWidth,
+        options.maxHeight,
+      )
+
+  const needsTransform =
+    coverPlan !== null || containTarget !== null || options.mipmaps === true
+  let canTransform = true
+  if (needsTransform && image.is_compressed?.()) {
+    const decompErr = image.decompress?.()
+    if (decompErr !== 0 || image.is_compressed?.()) {
+      canTransform = false
+    }
+  }
+
+  if (canTransform && coverPlan) {
     const { crop, resize } = coverPlan
     if (
       crop.x !== 0 ||
@@ -462,9 +509,12 @@ async function downloadRemoteTexture(
       crop.width !== srcWidth ||
       crop.height !== srcHeight
     ) {
-      image = image.get_region(
+      const cropped = image.get_region(
         new Rect2i(crop.x, crop.y, crop.width, crop.height),
       )
+      if (cropped && !cropped.is_empty?.()) {
+        image = cropped
+      }
     }
     if (resize) {
       image.resize(
@@ -473,22 +523,14 @@ async function downloadRemoteTexture(
         Image.Interpolation.INTERPOLATE_BILINEAR,
       )
     }
-  } else {
-    const target = computeBoundedDimensions(
-      srcWidth,
-      srcHeight,
-      options.maxWidth,
-      options.maxHeight,
+  } else if (canTransform && containTarget) {
+    image.resize(
+      containTarget.width,
+      containTarget.height,
+      Image.Interpolation.INTERPOLATE_BILINEAR,
     )
-    if (target) {
-      image.resize(
-        target.width,
-        target.height,
-        Image.Interpolation.INTERPOLATE_BILINEAR,
-      )
-    }
   }
-  if (options.mipmaps === true) {
+  if (canTransform && options.mipmaps === true) {
     image.generate_mipmaps()
   }
 

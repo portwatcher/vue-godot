@@ -118,8 +118,8 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | `anchorFraction(anchor)` / `anchoredFrame(frame, size, anchor)` | function | The geometry of `resize()`: an anchor (`bottom`, `top-left`… or `{ x, y }` fractions) and the frame that keeps it in place. |
 | `enableWindowDrag(window, options)` | function | Press and drag on non-interactive areas; a still press is a click. The drag starts past `thresholdPt` (3 pt); the distance moved until then is applied too, so the pressed point stays under the mouse, also when one motion event carries the whole move. |
 | `createHitRegion(window, options)` / `useHitRegion()` / `v-hit-area` | function, composable, directive | Click passthrough outside the union of hit shapes. |
-| `createTrayIcon(options)` / `useTrayIcon()` / `<TrayIcon>` + `<TrayMenuItem>`, `<TrayMenuCheckbox>`, `<TrayMenuSeparator>`, `<TraySubmenu>` | function, composable, components | Status-bar icon with a native menu (items, check items, submenus, separators, accelerators); rebuilt only when the menu changed, never while it is open. |
-| `createPowerPolicy(options)` / `usePowerPolicy()` | function, composable | Frame cap while visible (supports per-window `addWindow(win, { activeFps })` where `0` = display refresh rate and the highest visible rate wins; minimized OS windows count as not visible), idle frame rate and no rendering while every window is hidden or minimized, App Nap opt-out while active (macOS). Goes idle `idleDelayMs` (default 1000) after the last window hides or minimizes; leaves idle at once. |
+| `createTrayIcon(options)` / `useTrayIcon()` / `<TrayIcon>` + `<TrayMenuItem>`, `<TrayMenuCheckbox>`, `<TrayMenuSeparator>`, `<TraySubmenu>` | function, composable, components | Status-bar icon with a native menu (items, check items, submenus, separators, accelerators); rebuilt only when the menu changed, never while it is open. Supports `template?: boolean` / `:template` / `setTemplate()` for macOS template images (feature `tray-template-icon`). |
+| `createPowerPolicy(options)` / `usePowerPolicy()` | function, composable | Frame cap while visible (supports per-window `addWindow(win, { activeFps })` where `0` = display refresh rate and the highest visible rate wins; minimized OS windows count as not visible on macOS, Windows, and X11 — Linux Wayland `xdg-shell` does not report OS minimization), idle frame rate and no rendering while every window is hidden or minimized, App Nap opt-out while active (macOS). Event-driven on macOS via `window-minimize-events`; polling fallback elsewhere. Goes idle `idleDelayMs` (default 1000) after the last window hides or minimizes; leaves idle at once. |
 | `holdAwake()` | function | Keeps every power policy out of idle until the returned release function is called (the tray uses it while its menu is open and while a menu change is pending). |
 | `startLoopbackRedirectReceiver(options)` | function | RFC 8252 loopback receiver on `127.0.0.1` with a system-chosen port. |
 | `runLoopbackAuthorization(options)` | function | PKCE + state + receiver + system browser + state check + app to the front. |
@@ -429,6 +429,7 @@ lines outside it reach the window below.
 const tray = createTrayIcon({
   icon: 'res://tray.svg',
   tooltip: 'My app',
+  template: true, // macOS tints the alpha channel for light and dark menu bars (feature `tray-template-icon`)
   menu: [
     { label: 'Show', onSelect: show },
     { type: 'checkbox', label: 'On all Spaces', checked: true, onChange: setAllSpaces },
@@ -439,6 +440,8 @@ const tray = createTrayIcon({
 })
 tray.setMenu(nextMenu) // rebuilt only if the structure changed; after the menu closes if it is open
 ```
+
+On macOS (`template: true`, feature `tray-template-icon`), the native add-on marks the status item's `NSImage` as a template image so AppKit tints its alpha channel for light and dark menu bars, and assigns the logical point size for 2x Retina bitmaps (e.g. `36×36 px → 18×18 pt`, `44×44 px → 22×22 pt`). Calling `setIcon()` preserves the current `template` flag, and `setTemplate(enabled)` toggles it at runtime. On Windows and Linux `template` is ignored; apps that want a contrast-safe icon on non-macOS taskbars can pass a platform-specific icon through the reactive `:icon` prop or `setIcon()` when `!nativeDesktop.hasFeature('tray-template-icon')`.
 
 On macOS a click on the icon opens the menu (`onClick` is not called when a
 menu is set); on Windows the right button opens it and the other buttons call

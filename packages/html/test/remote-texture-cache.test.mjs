@@ -31,6 +31,12 @@ const server = http.createServer((req, res) => {
       } else if (path === '/not-an-image') {
         res.writeHead(200, { 'content-type': 'text/plain' })
         res.end('hello')
+      } else if (path.endsWith('.ktx')) {
+        res.writeHead(200, { 'content-type': 'image/ktx' })
+        res.end(Buffer.from('KTX-MOCK'))
+      } else if (path.endsWith('.svg')) {
+        res.writeHead(200, { 'content-type': 'image/svg+xml' })
+        res.end('<svg viewBox="0 0 32 16"></svg>')
       } else {
         res.writeHead(200, { 'content-type': 'image/png' })
         res.end(PNG)
@@ -66,6 +72,9 @@ function reset() {
   throwFor = null
   delete globalThis.__htmlTestImageDataSize
   delete globalThis.__htmlTestImageDimensions
+  delete globalThis.__htmlTestImageCompressed
+  delete globalThis.__htmlTestDecompressFails
+  delete globalThis.__htmlTestGetRegionEmpty
 }
 
 // Render an <Img> and wait (up to 2 s, the requests are real) for its texture.
@@ -543,13 +552,38 @@ test('computeCoverCropPlan crops to target aspect and never upscales', () => {
       resize: null,
     },
   )
-  // Missing or invalid bounds fall back to null.
+  // Rounding edge cases with .5 dimensions at right/bottom anchor shift origin rather than shrinking crop.
+  assert.deepEqual(
+    computeCoverCropPlan(50, 99, 100, 200, 'right bottom'),
+    {
+      crop: { x: 0, y: 0, width: 50, height: 99 },
+      resize: null,
+    },
+  )
+  assert.deepEqual(
+    computeCoverCropPlan(1, 2, 2, 3, 'right bottom'),
+    {
+      crop: { x: 0, y: 0, width: 1, height: 2 },
+      resize: null,
+    },
+  )
+  // Prototype keys fall back to centered crop instead of returning NaN.
+  assert.deepEqual(
+    computeCoverCropPlan(1000, 2000, 400, 500, 'top constructor'),
+    {
+      crop: { x: 0, y: 375, width: 1000, height: 1250 },
+      resize: { width: 400, height: 500 },
+    },
+  )
+  // Missing, non-finite, or sub-1 bounds/dimensions fall back to null.
   assert.equal(computeCoverCropPlan(1000, 2000, 400, undefined), null)
   assert.equal(computeCoverCropPlan(1000, 2000, undefined, 500), null)
   assert.equal(computeCoverCropPlan(0, 2000, 400, 500), null)
+  assert.equal(computeCoverCropPlan(Infinity, 2000, 400, 500), null)
+  assert.equal(computeCoverCropPlan(0.5, 2000, 400, 500), null)
 })
 
-test('fetchRemoteTexture decode-time cover crop isolates cache variants and crops before resize', async () => {
+test('fetchRemoteTexture decode-time cover crop isolates cache variants, shares equivalent crops, and accounts crop-only bytes', async () => {
   reset()
   globalThis.__htmlTestImageDimensions = { width: 1920, height: 1080 }
 
@@ -571,6 +605,31 @@ test('fetchRemoteTexture decode-time cover crop isolates cache variants and crop
   assert.equal(coverCenter._width, 400)
   assert.equal(coverCenter._height, 500)
   assert.equal(coverCenter._mipmaps, true)
+
+  // Equivalent cropPosition forms share the exact cached texture with one HTTP fetch.
+  const coverTopAlias = await fetchRemoteTexture(`${base}/wide.png?sig=1a`, {
+    cacheKey: 'portrait:wide',
+    maxWidth: 400,
+    maxHeight: 500,
+    fit: 'cover',
+    cropPosition: 'top',
+    mipmaps: true,
+  })
+  const coverPercentAlias = await fetchRemoteTexture(`${base}/wide.png?sig=1b`, {
+    cacheKey: 'portrait:wide',
+    maxWidth: 400,
+    maxHeight: 500,
+    fit: 'cover',
+    cropPosition: '50% 0%',
+    mipmaps: true,
+  })
+  assert.equal(coverTopAlias, coverCenter)
+  assert.equal(coverPercentAlias, coverCenter)
+  assert.equal(
+    requests.filter((r) => r.startsWith('/wide.png')).length,
+    1,
+    'equivalent crop positions share one HTTP fetch',
+  )
 
   const coverLeft = await fetchRemoteTexture(`${base}/wide.png?sig=2`, {
     cacheKey: 'portrait:wide',
@@ -608,6 +667,20 @@ test('fetchRemoteTexture decode-time cover crop isolates cache variants and crop
   cache.clearRemoteTextureCache('portrait:wide')
   assert.equal(cache.getRemoteTextureCacheStats().entries, 0)
 
+  // Crop-only (no resize): 200x400 cropped to 200x250 updates cache bytes accurately.
+  globalThis.__htmlTestImageDimensions = { width: 200, height: 400 }
+  const cropOnly = await fetchRemoteTexture(`${base}/small-tall.png`, {
+    maxWidth: 400,
+    maxHeight: 500,
+    fit: 'cover',
+    cropPosition: 'center top',
+  })
+  assert.ok(cropOnly)
+  assert.equal(cropOnly._resized, false)
+  assert.equal(cropOnly._width, 200)
+  assert.equal(cropOnly._height, 250)
+  assert.equal(cache.getRemoteTextureCacheStats().bytes, 200 * 250 * 4)
+
   // Tall 1:2 image with top anchor crops from y=0 and scales to 400x500.
   globalThis.__htmlTestImageDimensions = { width: 1000, height: 2000 }
   const tallCover = await fetchRemoteTexture(`${base}/tall.png`, {
@@ -627,14 +700,82 @@ test('fetchRemoteTexture decode-time cover crop isolates cache variants and crop
   assert.equal(tallCover._height, 500)
 })
 
-test('<Img decodeFit="cover"> forwards style.objectPosition and decode bounds', async () => {
+test('compressed KTX images decompress before transforms, skip safely on failure, and guard empty get_region', async () => {
   reset()
   globalThis.__htmlTestImageDimensions = { width: 1000, height: 2000 }
-  const props = reactive({
+  globalThis.__htmlTestImageCompressed = true
+
+  const decompressed = await fetchRemoteTexture(`${base}/tex-ok.ktx`, {
+    maxWidth: 400,
+    maxHeight: 500,
+    fit: 'cover',
+    cropPosition: 'center top',
+    mipmaps: true,
+  })
+  assert.ok(decompressed)
+  assert.equal(decompressed._decompressed, true)
+  assert.equal(decompressed._width, 400)
+  assert.equal(decompressed._height, 500)
+  assert.equal(decompressed._mipmaps, true)
+
+  // Failed decompression skips crop/resize/mipmaps instead of throwing or returning empty texture.
+  globalThis.__htmlTestDecompressFails = true
+  const undecompressed = await fetchRemoteTexture(`${base}/tex-fail.ktx`, {
+    maxWidth: 400,
+    maxHeight: 500,
+    fit: 'cover',
+    mipmaps: true,
+  })
+  assert.ok(undecompressed)
+  assert.equal(undecompressed._compressed, true)
+  assert.equal(undecompressed._width, 1000)
+  assert.equal(undecompressed._height, 2000)
+  assert.equal(undecompressed._mipmaps, false)
+
+  // Empty get_region() does not clobber the decoded image.
+  globalThis.__htmlTestImageCompressed = false
+  globalThis.__htmlTestDecompressFails = false
+  globalThis.__htmlTestGetRegionEmpty = true
+  const guarded = await fetchRemoteTexture(`${base}/empty-region.png`, {
+    maxWidth: 400,
+    maxHeight: 500,
+    fit: 'cover',
+  })
+  assert.ok(guarded)
+  assert.equal(guarded._width, 400)
+  assert.equal(guarded._height, 500)
+})
+
+test('remote SVG with fit="cover" re-rasterizes at cover scale before cropping', async () => {
+  reset()
+  globalThis.__htmlTestImageDimensions = { width: 32, height: 16 }
+  const svgCover = await fetchRemoteTexture(`${base}/icon.svg`, {
+    maxWidth: 400,
+    maxHeight: 500,
+    fit: 'cover',
+    cropPosition: 'center top',
+  })
+  assert.ok(svgCover)
+  assert.equal(svgCover._scale, 31.25)
+  assert.equal(svgCover._width, 400)
+  assert.equal(svgCover._height, 500)
+  assert.deepEqual(svgCover._cropRect, {
+    x: 300,
+    y: 0,
+    width: 400,
+    height: 500,
+  })
+})
+
+test('<Img decodeFit="cover"> binds exact-ratio textures directly, falls back on empty cropPosition, and honors explicit cropPosition', async () => {
+  reset()
+  globalThis.__htmlTestImageDimensions = { width: 1000, height: 2000 }
+  const vnode = await renderImg({
     src: `${base}/img-cover.png`,
     maxWidth: 400,
     maxHeight: 500,
     decodeFit: 'cover',
+    cropPosition: '',
     mipmaps: true,
     style: {
       width: '200px',
@@ -643,20 +784,41 @@ test('<Img decodeFit="cover"> forwards style.objectPosition and decode bounds', 
       objectPosition: 'center top',
     },
   })
-  const render = Img.setup(props, { emit: () => {} })
-  await delay(60)
-  const vnode = render()
   const shown = vnode.props.texture
   assert.ok(shown)
-  // Img wraps in AtlasTexture for non-center objectPosition, or directly shows the ImageTexture.
-  const underlying = shown.__kind === 'atlas' ? shown.atlas : shown
-  assert.deepEqual(underlying._cropRect, {
+  // Exact 4:5 decoded texture binds directly without wrapping in an extra AtlasTexture.
+  assert.equal(shown.__kind, 'buffer')
+  assert.equal(vnode.props.onResized, undefined)
+  assert.deepEqual(shown._cropRect, {
     x: 0,
     y: 0,
     width: 1000,
     height: 1250,
   })
-  assert.equal(underlying._width, 400)
-  assert.equal(underlying._height, 500)
-  assert.equal(underlying._mipmaps, true)
+  assert.equal(shown._width, 400)
+  assert.equal(shown._height, 500)
+  assert.equal(shown._mipmaps, true)
+
+  // Explicit cropPosition prop overrides style.objectPosition.
+  globalThis.__htmlTestImageDimensions = { width: 1920, height: 1080 }
+  const overrideVnode = await renderImg({
+    src: `${base}/img-override.png`,
+    maxWidth: 400,
+    maxHeight: 500,
+    decodeFit: 'cover',
+    cropPosition: 'left top',
+    style: {
+      width: '200px',
+      height: '250px',
+      objectFit: 'cover',
+      objectPosition: 'right bottom',
+    },
+  })
+  assert.equal(overrideVnode.props.texture.__kind, 'buffer')
+  assert.deepEqual(overrideVnode.props.texture._cropRect, {
+    x: 0,
+    y: 0,
+    width: 864,
+    height: 1080,
+  })
 })
