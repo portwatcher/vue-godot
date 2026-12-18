@@ -131,12 +131,12 @@ export const TrayIcon = defineComponent({
     onUpdated(schedule)
     watch(() => props.menu, schedule, { deep: true })
     watch(
-      () => props.icon,
-      (icon) => tray.value?.setIcon(icon),
-    )
-    watch(
-      () => props.template,
-      (template) => tray.value?.setTemplate(template),
+      () => [props.icon, props.template] as const,
+      ([icon, template], [prevIcon, prevTemplate]) => {
+        if (!tray.value) return
+        if (icon !== prevIcon) tray.value.setIcon(icon, { template })
+        else if (template !== prevTemplate) tray.value.setTemplate(template)
+      },
     )
     watch(
       () => props.tooltip,

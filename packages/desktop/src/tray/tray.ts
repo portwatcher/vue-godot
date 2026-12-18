@@ -70,6 +70,7 @@ function loadIcon(icon: Texture2D | string): Texture2D {
 
 /** How long a tray click or menu action keeps the app out of idle (ms). */
 const INTERACTION_HOLD_MS = 1000
+let templateLookupSeq = 0
 
 export function createTrayIcon(options: TrayIconOptions): TrayIcon {
   if (!isTraySupported()) {
@@ -134,7 +135,7 @@ export function createTrayIcon(options: TrayIconOptions): TrayIcon {
   )
 
   const applyTemplate = () => {
-    if (!isMac || !nativeDesktop.hasFeature('tray-template-icon')) return
+    if (disposed || !isMac || !nativeDesktop.hasFeature('tray-template-icon')) return
     let rect: { x: number; y: number; width: number; height: number } | undefined
     try {
       const indicatorRect = DisplayServer.status_indicator_get_rect(id)
@@ -149,11 +150,28 @@ export function createTrayIcon(options: TrayIconOptions): TrayIcon {
     } catch {
       rect = undefined
     }
-    nativeDesktop.setStatusIndicatorTemplate({
-      template,
-      tooltip: currentTooltip,
-      rect,
-    })
+    let displayScale: number | undefined
+    try {
+      const scale = Number(DisplayServer.screen_get_max_scale())
+      if (Number.isFinite(scale) && scale > 0) displayScale = scale
+    } catch {
+      displayScale = undefined
+    }
+    // Tag this status item synchronously with a unique sentinel tooltip so native
+    // lookup finds this exact NSStatusBarButton even when multiple tray icons exist
+    // before menu-bar layout or share the same tooltip, then restore in finally.
+    const sentinel = `__vgd_tray_${id}_${++templateLookupSeq}__`
+    DisplayServer.status_indicator_set_tooltip(id, sentinel)
+    try {
+      nativeDesktop.setStatusIndicatorTemplate({
+        template,
+        tooltip: sentinel,
+        rect,
+        displayScale,
+      })
+    } finally {
+      DisplayServer.status_indicator_set_tooltip(id, currentTooltip)
+    }
   }
   if (template) applyTemplate()
 
@@ -254,6 +272,7 @@ export function createTrayIcon(options: TrayIconOptions): TrayIcon {
       return items
     },
     setMenu(menu) {
+      if (disposed) return
       items = menu
       const next = menuSignature(menu)
       if (next === signature) return
@@ -267,19 +286,25 @@ export function createTrayIcon(options: TrayIconOptions): TrayIcon {
       rebuild()
     },
     setIcon(icon, iconOptions) {
+      if (disposed) return
+      const texture = loadIcon(icon)
+      const hadTemplate = template
       if (iconOptions?.template !== undefined) template = iconOptions.template === true
-      DisplayServer.status_indicator_set_icon(id, loadIcon(icon))
-      if (template) applyTemplate()
+      DisplayServer.status_indicator_set_icon(id, texture)
+      if (template || hadTemplate) applyTemplate()
     },
     setTemplate(enabled) {
+      if (disposed) return
       template = enabled === true
       applyTemplate()
     },
     setTooltip(tooltip) {
+      if (disposed) return
       currentTooltip = tooltip
       DisplayServer.status_indicator_set_tooltip(id, tooltip)
     },
     activate(path) {
+      if (disposed) return
       run(path)
     },
     dispose() {

@@ -444,10 +444,12 @@ export const nativeDesktop = {
     tooltip?: string
     rect?: { x: number; y: number; width: number; height: number }
     scale?: number
+    displayScale?: number
   }): NativeResult & { widthPt: number; heightPt: number } {
     const payload: Record<string, unknown> = { template: options.template }
     if (options.tooltip !== undefined) payload['tooltip'] = options.tooltip
     if (options.scale !== undefined) payload['scale'] = options.scale
+    if (options.displayScale !== undefined) payload['display_scale'] = options.displayScale
     if (options.rect) {
       payload['x'] = options.rect.x
       payload['y'] = options.rect.y

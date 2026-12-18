@@ -492,6 +492,69 @@ test('power policy disables minimize queries and polling on Wayland, empty displ
   }
 })
 
+test('show() ignores headless minimized mode and un-minimizes minimized non-main DesktopWindows', () => {
+  resetAll()
+  desktop.resetMainDesktopWindow()
+  installNative({}, [...ALL_NATIVE_FEATURES, 'window-minimize-events'])
+  const clock = installManualScheduler()
+
+  // 1. In headless mode DisplayServer.window_get_mode(0) reports WINDOW_MODE_MINIMIZED;
+  // main.show() when already visible must NOT call window_set_mode or emit onVisibilityChange(true).
+  state().display.name = 'headless'
+  const main = desktop.getMainDesktopWindow()
+  state().display.modes[main.id] = godot.DisplayServer.WindowMode.WINDOW_MODE_MINIMIZED
+  const mainVis = []
+  main.onVisibilityChange((visible) => mainVis.push(visible))
+  const modeCalls = []
+  const origSetMode = godot.DisplayServer.window_set_mode
+  godot.DisplayServer.window_set_mode = (mode, id) => {
+    modeCalls.push([mode, id])
+    return origSetMode(mode, id)
+  }
+  try {
+    main.show()
+    assert.deepEqual(modeCalls, [], 'headless main.show() must not call window_set_mode')
+    assert.deepEqual(mainVis, [], 'headless main.show() must not emit spurious visibility event')
+
+    // Throwing DisplayServer.window_get_mode is safely caught by show().
+    state().display.name = 'macOS'
+    const origGetMode = godot.DisplayServer.window_get_mode
+    godot.DisplayServer.window_get_mode = () => {
+      throw new Error('mode unavailable')
+    }
+    try {
+      assert.doesNotThrow(() => main.show())
+      assert.deepEqual(modeCalls, [])
+      assert.deepEqual(mainVis, [])
+    } finally {
+      godot.DisplayServer.window_get_mode = origGetMode
+    }
+
+    // 2. Minimized non-main DesktopWindow: show() un-minimizes it, emits visibility, and wakes PowerPolicy immediately.
+    state().display.name = 'macOS'
+    const sub = desktop.openDesktopWindow({ size: { width: 200, height: 200 } })
+    const subVis = []
+    sub.onVisibilityChange((visible) => subVis.push(visible))
+    const policy = desktop.createPowerPolicy({ activeFps: 30, idleFps: 2, windows: [sub] })
+    state().display.modes[sub.id] = godot.DisplayServer.WindowMode.WINDOW_MODE_MINIMIZED
+    policy.refresh()
+    clock.tick(1000)
+    assert.equal(policy.idle, true)
+    assert.equal(state().rendering.render_loop_enabled, false)
+
+    sub.show()
+    assert.equal(state().display.modes[sub.id], godot.DisplayServer.WindowMode.WINDOW_MODE_WINDOWED)
+    assert.deepEqual(subVis, [true], 'un-minimizing non-main window emits onVisibilityChange(true)')
+    assert.equal(policy.idle, false, 'PowerPolicy wakes immediately when minimized non-main window calls show()')
+    assert.equal(state().rendering.render_loop_enabled, true)
+
+    policy.dispose()
+    sub.dispose()
+  } finally {
+    godot.DisplayServer.window_set_mode = origSetMode
+  }
+})
+
 test('non-activating NSPanel covers the exact field screen rectangle for content scale 1 and 2 (points and pixels)', () => {
   // Case 1: Retina 2x display (maxScale=2), default contentScale='points' (content_scale_factor=2).
   // LineEdit global rect is already in viewport points (18, 440, 264, 34).

@@ -1380,7 +1380,7 @@ Dictionary set_status_indicator_template(const Dictionary &options) {
 		return failure("unsupported");
 	}
 	const bool is_template = options.has("template") ? bool(options["template"]) : true;
-	const double scale_hint = options.has("scale") ? double(options["scale"]) : 2.0;
+	const double scale_hint = options.has("scale") ? double(options["scale"]) : 0.0;
 
 	vgd_macos::StatusButtonQuery query;
 	if (options.has("tooltip")) {
@@ -1411,20 +1411,20 @@ Dictionary set_status_indicator_template(const Dictionary &options) {
 					max_y = std::max(max_y, (double)(f.origin.y + f.size.height));
 				}
 			}
-			const double origin_x = min_x * max_scale;
-			const double origin_y = max_y * max_scale;
+			// Prefer Godot's DisplayServer.screen_get_max_scale() (1.0 when allow_hidpi is false).
+			const double display_scale = (options.has("display_scale") && double(options["display_scale"]) > 0.0)
+					? double(options["display_scale"])
+					: max_scale;
 			query.has_cocoa_rect = true;
-			query.cocoa_rect = NSMakeRect(
-					(rx + origin_x) / max_scale,
-					(origin_y - ry - rh) / max_scale,
-					rw / max_scale,
-					rh / max_scale);
+			query.cocoa_rect = vgd_macos::godot_rect_to_cocoa_rect(
+					rx, ry, rw, rh, min_x, max_y, display_scale);
 		}
 	}
 
-	NSButton *button = vgd_macos::find_status_bar_button([NSApp windows], query);
+	vgd_macos::StatusButtonLookupStatus lookup_status = vgd_macos::StatusButtonLookupStatus::NotFound;
+	NSButton *button = vgd_macos::find_status_bar_button([NSApp windows], query, &lookup_status);
 	if (button == nil) {
-		return failure("not-found");
+		return failure(lookup_status == vgd_macos::StatusButtonLookupStatus::Ambiguous ? "ambiguous" : "not-found");
 	}
 	const double bar_thickness = [[NSStatusBar systemStatusBar] thickness];
 	vgd_macos::TrayIconPointSize applied;

@@ -11,6 +11,21 @@ export function displayServerName(): string {
   }
 }
 
+export function canQueryWindowMinimized(): boolean {
+  const server = displayServerName()
+  return server !== '' && server !== 'headless' && server !== 'Wayland'
+}
+
+export function isDisplayWindowMinimized(id: number): boolean {
+  if (id < 0 || !canQueryWindowMinimized()) return false
+  try {
+    const minimized = DisplayServer.WindowMode?.WINDOW_MODE_MINIMIZED
+    return typeof minimized === 'number' && DisplayServer.window_get_mode(id) === minimized
+  } catch {
+    return false
+  }
+}
+
 export function coordinateModel(): CoordinateModel {
   return coordinateModelFor(displayServerName())
 }

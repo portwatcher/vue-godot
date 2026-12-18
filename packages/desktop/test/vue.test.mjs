@@ -210,22 +210,36 @@ test('TrayIcon builds its menu from child components in template order', async (
   assert.equal(Object.keys(state().display.indicators).length, 0)
 })
 
-test('<TrayIcon :template> forwards template mode on mount and reacts to updates', async () => {
+test('<TrayIcon :template> forwards template mode on mount, reacts to updates, and updates icon+template atomically in one tick', async () => {
   const tree = resetAll()
   const clock = installManualScheduler()
   const native = installNative({}, [...ALL_NATIVE_FEATURES, 'tray-template-icon'])
+  const icon = vue.ref('res://tray.svg')
   const isTemplate = vue.ref(true)
   const app = createTestApp({
-    render: () => vue.h(desktopVue.TrayIcon, { icon: 'res://tray.svg', tooltip: 'Npcify', template: isTemplate.value }),
+    render: () => vue.h(desktopVue.TrayIcon, { icon: icon.value, tooltip: 'Npcify', template: isTemplate.value }),
   })
   app.mount(tree.root)
   await flush(clock)
   assert.equal(native.called('set_status_indicator_template').length, 1)
   assert.equal(native.called('set_status_indicator_template')[0][1].template, true)
+
+  // Updating both :icon and :template (true -> false) in the same reactive tick applies
+  // the new template=false once without first applying stale template=true to the new icon.
+  icon.value = 'res://tray-color.svg'
   isTemplate.value = false
   await flush(clock)
-  assert.equal(native.called('set_status_indicator_template').length, 2)
-  assert.equal(native.called('set_status_indicator_template')[1][1].template, false)
+  const calls = native.called('set_status_indicator_template')
+  assert.equal(calls.length, 2, 'one combined native call when icon and template change together')
+  assert.equal(calls[1][1].template, false)
+  const indicator = Object.values(state().display.indicators)[0]
+  assert.equal(indicator.icon.path, 'res://tray-color.svg')
+
+  // Updating template alone toggles cleanly.
+  isTemplate.value = true
+  await flush(clock)
+  assert.equal(native.called('set_status_indicator_template').length, 3)
+  assert.equal(native.called('set_status_indicator_template')[2][1].template, true)
   app.unmount()
 })
 

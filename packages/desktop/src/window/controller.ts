@@ -20,7 +20,7 @@ import {
 import type { DesktopWindowFrame, DesktopWindowPosition, Size, WindowAnchor } from './geometry.js'
 import { createKeyboardFocusController } from './keyboard.js'
 import type { KeyboardFocusController, KeyboardFocusMode } from './keyboard.js'
-import { displayServerName, listScreens } from './screens.js'
+import { displayServerName, isDisplayWindowMinimized, listScreens } from './screens.js'
 import { warnDesktopSettings } from './settings.js'
 import { getDefaultWindowStateStore } from './state-store.js'
 import type { WindowStateStore } from './state-store.js'
@@ -366,19 +366,15 @@ class DesktopWindowController implements DesktopWindow {
   }
 
   show(options: { activate?: boolean } = {}): void {
+    const wasMinimized = isDisplayWindowMinimized(this.id)
     if (this.isMain) {
       const handle = this.handle
-      const minimizedMode = DisplayServer.WindowMode?.WINDOW_MODE_MINIMIZED
-      const wasMinimized =
-        this.id >= 0 &&
-        typeof minimizedMode === 'number' &&
-        DisplayServer.window_get_mode(this.id) === minimizedMode
       if (this.hiddenNatively && handle && nativeDesktop.hasFeature('real-hide')) {
         nativeDesktop.orderFrontWindow(handle, options.activate === true && this.flags.focus !== 'never')
       } else if (!this.node.visible) {
         this.node.show()
-      } else if (wasMinimized) {
-        DisplayServer.window_set_mode(DisplayServer.WindowMode.WINDOW_MODE_WINDOWED, this.id)
+      } else if (this.hiddenNatively || wasMinimized) {
+        DisplayServer.window_set_mode(DisplayServer.WindowMode.WINDOW_MODE_WINDOWED, Math.max(0, this.id))
       }
       const changed = this.hiddenNatively || wasMinimized
       this.hiddenNatively = false
@@ -386,6 +382,9 @@ class DesktopWindowController implements DesktopWindow {
     } else if (!this.node.visible) {
       // Godot makes a new native window here (it destroyed the old one on hide).
       this.makeNativeWindow()
+    } else if (wasMinimized) {
+      DisplayServer.window_set_mode(DisplayServer.WindowMode.WINDOW_MODE_WINDOWED, this.id)
+      this.afterVisibilityChange(true)
     }
     this.applyNativeWindowStyle()
     if (options.activate) {

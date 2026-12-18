@@ -503,6 +503,7 @@ async function downloadRemoteTexture(
 
   if (canTransform && coverPlan) {
     const { crop, resize } = coverPlan
+    let cropSucceeded = true
     if (
       crop.x !== 0 ||
       crop.y !== 0 ||
@@ -514,12 +515,22 @@ async function downloadRemoteTexture(
       )
       if (cropped && !cropped.is_empty?.()) {
         image = cropped
+      } else {
+        cropSucceeded = false
       }
     }
-    if (resize) {
+    const targetResize = cropSucceeded
+      ? resize
+      : computeBoundedDimensions(
+          srcWidth,
+          srcHeight,
+          options.maxWidth,
+          options.maxHeight,
+        )
+    if (targetResize) {
       image.resize(
-        resize.width,
-        resize.height,
+        targetResize.width,
+        targetResize.height,
         Image.Interpolation.INTERPOLATE_BILINEAR,
       )
     }

@@ -732,7 +732,8 @@ test('compressed KTX images decompress before transforms, skip safely on failure
   assert.equal(undecompressed._height, 2000)
   assert.equal(undecompressed._mipmaps, false)
 
-  // Empty get_region() does not clobber the decoded image.
+  // Empty get_region() falls back to aspect-preserving contain bounds (250x500 for 1000x2000),
+  // rather than stretching the uncropped image to coverPlan.resize (400x500).
   globalThis.__htmlTestImageCompressed = false
   globalThis.__htmlTestDecompressFails = false
   globalThis.__htmlTestGetRegionEmpty = true
@@ -742,7 +743,7 @@ test('compressed KTX images decompress before transforms, skip safely on failure
     fit: 'cover',
   })
   assert.ok(guarded)
-  assert.equal(guarded._width, 400)
+  assert.equal(guarded._width, 250)
   assert.equal(guarded._height, 500)
 })
 

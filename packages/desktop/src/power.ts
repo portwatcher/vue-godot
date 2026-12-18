@@ -7,7 +7,7 @@ import { scheduler } from './utils/scheduler.js'
 import { connectSignal } from './utils/signals.js'
 import { isHeldAwake, onWakeHoldChange } from './utils/wake.js'
 import type { DesktopWindow } from './window/controller.js'
-import { displayServerName } from './window/screens.js'
+import { canQueryWindowMinimized, isDisplayWindowMinimized } from './window/screens.js'
 
 export interface PowerPolicyOptions {
   /** Frame cap while a window is visible. */
@@ -70,27 +70,10 @@ export function createPowerPolicy(options: PowerPolicyOptions): PowerPolicy {
   let cancelIdleTimer: (() => void) | null = null
   let stopMinimizeWatch: (() => void) | null = null
 
-  const canQueryMinimize = (): boolean => {
-    const server = displayServerName()
-    return server !== '' && server !== 'headless' && server !== 'Wayland'
-  }
-
   const hasNativeMinimizeEvents = (): boolean =>
     nativeDesktop.hasFeature('window-minimize-events') && nativeDesktop.hasSignal('window_minimized_changed')
 
-  const isWindowMinimized = (window: DesktopWindow): boolean => {
-    if (!canQueryMinimize()) return false
-    try {
-      const id = window.id
-      const minimized = DisplayServer.WindowMode?.WINDOW_MODE_MINIMIZED
-      if (id >= 0 && typeof minimized === 'number' && DisplayServer.window_get_mode(id) === minimized) {
-        return true
-      }
-    } catch {
-      // Ignore missing DisplayServer methods in mock/headless environments.
-    }
-    return false
-  }
+  const isWindowMinimized = (window: DesktopWindow): boolean => isDisplayWindowMinimized(window.id)
 
   const isWindowVisible = (window: DesktopWindow): boolean =>
     window.visible && !isWindowMinimized(window)
@@ -105,7 +88,7 @@ export function createPowerPolicy(options: PowerPolicyOptions): PowerPolicy {
     }
     // On macOS with the native add-on, NSWindowDidMiniaturize/DidDeminiaturize
     // notifications drive evaluate() directly; polling runs only as a fallback.
-    if (!anyOpen || disposed || !canQueryMinimize() || hasNativeMinimizeEvents()) {
+    if (!anyOpen || disposed || !canQueryWindowMinimized() || hasNativeMinimizeEvents()) {
       stopMinimizeWatch?.()
       stopMinimizeWatch = null
       return
