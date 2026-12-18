@@ -10,6 +10,7 @@ import { staleFrameworks } from './lib/frameworks.mjs'
 import { installAddon, packageRoot, requireGodotExecutable } from './lib/godot.mjs'
 import { runGodotAppKitCheck } from './check-godot-appkit.mjs'
 import { runInputPanelCheck } from './check-input-panel.mjs'
+import { runTrayIconCheck } from './check-tray-icon.mjs'
 import { runAudioBlocksCheck } from './check-audio-blocks.mjs'
 import { runCaptureImageCheck } from './check-capture-image.mjs'
 import { runMicStreamCheck } from './check-mic-stream.mjs'
@@ -63,6 +64,8 @@ func _init() -> void:
 	report["invalid_window_nonactivating"] = d.is_window_nonactivating(12345)
 	report["invalid_window_appearance"] = d.get_window_appearance(12345)
 	report["invalid_window_placement"] = d.get_window_space_placement(12345)
+	report["tray_template_headless"] = d.set_status_indicator_template({"template": true})
+	report["has_window_minimized_signal"] = d.has_signal("window_minimized_changed")
 	d.keychain_result.connect(func(id: int, result: Dictionary) -> void: results[id] = result)
 	keychain_round_trip.call_deferred()
 
@@ -416,6 +419,12 @@ export function runNativeSmoke() {
     if (report.invalid_window_nonactivating !== false) failures.push('invalid handle reported non-activating')
     if (report.invalid_window_appearance?.found !== false) failures.push('appearance of an invalid handle')
     if (report.invalid_window_placement?.found !== false) failures.push('Space placement of an invalid handle')
+    if (report.tray_template_headless?.ok !== false || report.tray_template_headless?.error !== 'unsupported') {
+      failures.push(`tray_template_headless: ${JSON.stringify(report.tray_template_headless)}`)
+    }
+    if (report.has_window_minimized_signal !== true) {
+      failures.push('window_minimized_changed signal missing on VueGodotDesktop')
+    }
     if (process.platform === 'darwin') {
       if (typeof report.screen_capture_status?.supported !== 'boolean') failures.push(`screen_capture_status: ${JSON.stringify(report.screen_capture_status)}`)
       if (typeof report.screen_state?.locked !== 'boolean' || typeof report.screen_state?.displays_asleep !== 'boolean') failures.push(`screen state: ${JSON.stringify(report.screen_state)}`)
@@ -565,6 +574,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     // Non-activating NSPanel input and Space-safe focus restore on real AppKit (no window is shown).
     const inputPanel = process.platform === 'darwin' ? runInputPanelCheck() : { ok: true, skipped: true }
     if (!inputPanel.ok) failures.push(`input panel: ${inputPanel.failures.join('; ')}`)
+    // Status-bar template image sizing and toggle on real AppKit (no window or status item is shown).
+    const trayIcon = process.platform === 'darwin' ? runTrayIconCheck() : { ok: true, skipped: true }
+    if (!trayIcon.ok) failures.push(`tray icon: ${trayIcon.failures.join('; ')}`)
     // The framework plist carries the package version (an incremental build rewrites it).
     if (process.platform === 'darwin') {
       const version = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf-8')).version
@@ -586,7 +598,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     if (!micStream.ok) failures.push(`mic stream: ${micStream.failures.join('; ')}`)
     console.log(
       JSON.stringify(
-        { godot: version, ...report, packedPackageInsideProject: packed, godotAppKit, inputPanel, spacePlacement, captureImage, audioBlocks, micStream },
+        { godot: version, ...report, packedPackageInsideProject: packed, godotAppKit, inputPanel, trayIcon, spacePlacement, captureImage, audioBlocks, micStream },
         null,
         2,
       ),

@@ -2,6 +2,7 @@
 // NativeMenu). macOS and Windows; Linux has no status indicator in Godot.
 import { DisplayServer, Image, ImageTexture, NativeMenu, RID, ResourceLoader, Texture2D } from 'godot'
 import { createDeviceCapabilityError } from '@vue-godot/device'
+import { nativeDesktop } from '../native/bridge.js'
 import { godotKeyForAccelerator, parseAccelerator } from '../platform/accelerator.js'
 import { currentDesktopPlatform } from '../platform/os.js'
 import { scheduler } from '../utils/scheduler.js'
@@ -19,6 +20,13 @@ export interface TrayIconOptions {
   /** A Texture2D, a res:// resource path, or an image file path. */
   icon: Texture2D | string
   tooltip?: string
+  /**
+   * Mark the tray icon as a macOS template image so the system tints its alpha
+   * channel for light and dark menu bars (requires native feature
+   * `tray-template-icon`); 2x bitmaps (e.g. 36x36 or 44x44 px) receive their
+   * logical point size. Ignored on other platforms.
+   */
+  template?: boolean
   menu?: readonly TrayMenuItem[]
   /**
    * Called on a click on the icon. On macOS a click opens the menu when one
@@ -31,7 +39,8 @@ export interface TrayIconOptions {
 export interface TrayIcon {
   readonly id: number
   setMenu(menu: readonly TrayMenuItem[]): void
-  setIcon(icon: Texture2D | string): void
+  setIcon(icon: Texture2D | string, options?: { template?: boolean }): void
+  setTemplate(template: boolean): void
   setTooltip(tooltip: string): void
   /** The menu items as last set (for tests and dev tools). */
   readonly menu: readonly TrayMenuItem[]
@@ -61,6 +70,7 @@ function loadIcon(icon: Texture2D | string): Texture2D {
 
 /** How long a tray click or menu action keeps the app out of idle (ms). */
 const INTERACTION_HOLD_MS = 1000
+let templateLookupSeq = 0
 
 export function createTrayIcon(options: TrayIconOptions): TrayIcon {
   if (!isTraySupported()) {
@@ -113,14 +123,68 @@ export function createTrayIcon(options: TrayIconOptions): TrayIcon {
     scheduler().after(INTERACTION_HOLD_MS, release)
   }
   let onClick = options.onClick
+  let currentTooltip = options.tooltip ?? ''
+  let template = options.template === true
 
   const id = Number(
-    DisplayServer.create_status_indicator(loadIcon(options.icon), options.tooltip ?? '', (...args: unknown[]) => {
+    DisplayServer.create_status_indicator(loadIcon(options.icon), currentTooltip, (...args: unknown[]) => {
       holdAfterInteraction()
       const position = (args[1] ?? {}) as { x?: unknown; y?: unknown }
       onClick?.({ button: Number(args[0]), position: { x: Number(position.x ?? 0), y: Number(position.y ?? 0) } })
     }),
   )
+
+  const applyTemplate = () => {
+    if (disposed || !isMac || !nativeDesktop.hasFeature('tray-template-icon')) return
+    let rect: { x: number; y: number; width: number; height: number } | undefined
+    try {
+      const indicatorRect = DisplayServer.status_indicator_get_rect(id)
+      if (indicatorRect) {
+        rect = {
+          x: Number(indicatorRect.position.x),
+          y: Number(indicatorRect.position.y),
+          width: Number(indicatorRect.size.x),
+          height: Number(indicatorRect.size.y),
+        }
+      }
+    } catch {
+      rect = undefined
+    }
+    let displayScale: number | undefined
+    try {
+      const scale = Number(DisplayServer.screen_get_max_scale())
+      if (Number.isFinite(scale) && scale > 0) displayScale = scale
+    } catch {
+      displayScale = undefined
+    }
+    // Try the current non-empty tooltip first so frequent setIcon() updates on an
+    // unambiguous tray icon never churn AppKit's tooltip tracking rects. Fall back
+    // to a synchronous unique sentinel tooltip when the tooltip is empty or native
+    // lookup reports ambiguous/not-found, and restore in finally if still alive.
+    if (currentTooltip !== '') {
+      const direct = nativeDesktop.setStatusIndicatorTemplate({
+        template,
+        tooltip: currentTooltip,
+        rect,
+        displayScale,
+      })
+      if (direct.ok || (direct.error !== 'ambiguous' && direct.error !== 'not-found')) return
+    }
+    if (disposed) return
+    const sentinel = `__vgd_tray_${id}_${++templateLookupSeq}__`
+    DisplayServer.status_indicator_set_tooltip(id, sentinel)
+    try {
+      nativeDesktop.setStatusIndicatorTemplate({
+        template,
+        tooltip: sentinel,
+        rect,
+        displayScale,
+      })
+    } finally {
+      if (!disposed) DisplayServer.status_indicator_set_tooltip(id, currentTooltip)
+    }
+  }
+  if (template) applyTemplate()
 
   const run = (path: string) => {
     const item = findItem(items, path)
@@ -219,6 +283,7 @@ export function createTrayIcon(options: TrayIconOptions): TrayIcon {
       return items
     },
     setMenu(menu) {
+      if (disposed) return
       items = menu
       const next = menuSignature(menu)
       if (next === signature) return
@@ -231,13 +296,26 @@ export function createTrayIcon(options: TrayIconOptions): TrayIcon {
       }
       rebuild()
     },
-    setIcon(icon) {
-      DisplayServer.status_indicator_set_icon(id, loadIcon(icon))
+    setIcon(icon, iconOptions) {
+      if (disposed) return
+      const texture = loadIcon(icon)
+      const hadTemplate = template
+      if (iconOptions?.template !== undefined) template = iconOptions.template === true
+      DisplayServer.status_indicator_set_icon(id, texture)
+      if (template || hadTemplate) applyTemplate()
+    },
+    setTemplate(enabled) {
+      if (disposed) return
+      template = enabled === true
+      applyTemplate()
     },
     setTooltip(tooltip) {
+      if (disposed) return
+      currentTooltip = tooltip
       DisplayServer.status_indicator_set_tooltip(id, tooltip)
     },
     activate(path) {
+      if (disposed) return
       run(path)
     },
     dispose() {

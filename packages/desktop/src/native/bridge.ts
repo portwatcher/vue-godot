@@ -30,6 +30,8 @@ export type NativeDesktopFeature =
   | 'keychain-interaction-control'
   | 'wheel-phases'
   | 'anchored-resize'
+  | 'window-minimize-events'
+  | 'tray-template-icon'
   | 'screen-capture'
   | 'screen-state'
   | 'microphone-capture'
@@ -83,6 +85,7 @@ export type NativeDesktopSignal =
   | 'input_panel_changed'
   | 'input_panel_submitted'
   | 'input_panel_ended'
+  | 'window_minimized_changed'
 
 /** One Keychain request's outcome, from the keychain_result signal. */
 export interface NativeKeychainResult extends NativeResult {
@@ -178,6 +181,8 @@ interface VueGodotDesktopSingleton {
   begin_input_panel?(handle: number, options: Record<string, unknown>): unknown
   update_input_panel?(session: number, handle: number, options: Record<string, unknown>): boolean
   end_input_panel?(session: number): boolean
+  /** Add-on 0.0.6+ (feature tray-template-icon). */
+  set_status_indicator_template?(options: Record<string, unknown>): unknown
   finish_launch(): unknown
   get_launch_info(): unknown
   login_item_status(): unknown
@@ -220,6 +225,7 @@ interface VueGodotDesktopSingleton {
   readonly input_panel_changed?: unknown
   readonly input_panel_submitted?: unknown
   readonly input_panel_ended?: unknown
+  readonly window_minimized_changed?: unknown
 }
 
 function isDesktopSingleton(value: unknown): value is VueGodotDesktopSingleton {
@@ -432,6 +438,30 @@ export const nativeDesktop = {
   },
   endInputPanel(session: number): boolean {
     return withNative((desktop) => desktop.end_input_panel?.(session)) === true
+  },
+  setStatusIndicatorTemplate(options: {
+    template: boolean
+    tooltip?: string
+    rect?: { x: number; y: number; width: number; height: number }
+    scale?: number
+    displayScale?: number
+  }): NativeResult & { widthPt: number; heightPt: number } {
+    const payload: Record<string, unknown> = { template: options.template }
+    if (options.tooltip !== undefined) payload['tooltip'] = options.tooltip
+    if (options.scale !== undefined) payload['scale'] = options.scale
+    if (options.displayScale !== undefined) payload['display_scale'] = options.displayScale
+    if (options.rect) {
+      payload['x'] = options.rect.x
+      payload['y'] = options.rect.y
+      payload['width'] = options.rect.width
+      payload['height'] = options.rect.height
+    }
+    const value = withNative((desktop) => desktop.set_status_indicator_template?.(payload))
+    return {
+      ...result(value),
+      widthPt: readNumber(value, 'width_pt'),
+      heightPt: readNumber(value, 'height_pt'),
+    }
   },
   finishLaunch(): NativeLaunchInfo {
     return launchInfo(withNative((desktop) => desktop.finish_launch()))

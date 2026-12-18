@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { godot, installManualScheduler, installNative, resetAll, state } from './helpers.mjs'
+import { ALL_NATIVE_FEATURES, godot, installManualScheduler, installNative, resetAll, state } from './helpers.mjs'
 
 const { createTrayIcon, isTraySupported } = await import('../dist/tray/tray.js')
 const { menuSignature, findItem } = await import('../dist/tray/model.js')
@@ -229,4 +229,177 @@ test('the tray click callback reports button and position', () => {
   const tray = createTrayIcon({ icon: 'res://icon.svg', onClick: (event) => clicks.push(event) })
   state().display.indicators[tray.id].callback(1, new godot.Vector2i(10, 20))
   assert.deepEqual(clicks, [{ button: 1, position: { x: 10, y: 20 } }])
+})
+
+test('tray template option prefers exact tooltip without churn, falls back to sentinel with guarded finally, re-applies on setIcon, and is a no-op elsewhere', () => {
+  resetAll()
+  installManualScheduler()
+  // Simulate native exact-tooltip lookup against live indicators at the moment of the call.
+  const matchExactTooltip = (opts) => {
+    const matches = Object.entries(state().display.indicators).filter(([, ind]) => ind.tooltip === opts.tooltip)
+    if (matches.length !== 1) return { ok: false, error: matches.length > 1 ? 'ambiguous' : 'not-found', width_pt: 0, height_pt: 0 }
+    matches[0][1].template = opts.template
+    matches[0][1].lastDisplayScale = opts.display_scale
+    return { ok: true, template: opts.template === true, width_pt: 22, height_pt: 22 }
+  }
+  let tooltipSetCalls = 0
+  const origSetTooltip = godot.DisplayServer.status_indicator_set_tooltip
+  godot.DisplayServer.status_indicator_set_tooltip = (id, tip) => {
+    tooltipSetCalls++
+    return origSetTooltip(id, tip)
+  }
+  try {
+    const native = installNative({ set_status_indicator_template: matchExactTooltip }, [...ALL_NATIVE_FEATURES, 'tray-template-icon'])
+    const tray = createTrayIcon({ icon: 'res://tray.svg', tooltip: 'Npcify', template: true })
+    assert.equal(native.called('set_status_indicator_template').length, 1)
+    assert.equal(tooltipSetCalls, 0, 'unambiguous non-empty tooltip avoids churning status_indicator_set_tooltip')
+    const firstCall = native.called('set_status_indicator_template')[0][1]
+    assert.equal(firstCall.template, true)
+    assert.equal(firstCall.tooltip, 'Npcify')
+    assert.equal(firstCall.display_scale, 2)
+    assert.deepEqual({ x: firstCall.x, y: firstCall.y, width: firstCall.width, height: firstCall.height }, { x: 1800, y: 0, width: 44, height: 44 })
+    assert.equal(state().display.indicators[tray.id].tooltip, 'Npcify')
+    assert.equal(state().display.indicators[tray.id].template, true)
+
+    // Updating the icon re-applies template mode on the newly created NSImage without tooltip churn.
+    tray.setIcon('res://tray-alt.svg')
+    assert.equal(native.called('set_status_indicator_template').length, 2)
+    assert.equal(native.called('set_status_indicator_template')[1][1].template, true)
+    assert.equal(tooltipSetCalls, 0)
+
+    // setIcon(..., { template: false }) after template: true calls native template=false to restore scaling.
+    tray.setIcon('res://tray-color.svg', { template: false })
+    assert.equal(native.called('set_status_indicator_template').length, 3)
+    assert.equal(native.called('set_status_indicator_template')[2][1].template, false)
+    assert.equal(state().display.indicators[tray.id].template, false)
+    assert.equal(state().display.indicators[tray.id].tooltip, 'Npcify')
+
+    // Non-template icon update does not re-call template helper.
+    tray.setIcon('res://tray.svg')
+    assert.equal(native.called('set_status_indicator_template').length, 3)
+
+    // Failed loadIcon in setIcon does not mutate template flag.
+    assert.throws(() => tray.setIcon('', { template: true }), /Cannot load tray icon/)
+    tray.setIcon('res://tray.svg')
+    assert.equal(native.called('set_status_indicator_template').length, 3, 'failed setIcon leaves template unchanged')
+
+    // Toggling template on works, and sentinel fallback restores tooltip in finally even if native throws.
+    tray.setTemplate(true)
+    assert.equal(native.called('set_status_indicator_template').length, 4)
+    assert.equal(native.called('set_status_indicator_template')[3][1].template, true)
+    const throwingNative = installNative(
+      {
+        set_status_indicator_template(opts) {
+          if (!opts.tooltip.startsWith('__vgd_tray_')) return { ok: false, error: 'ambiguous' }
+          throw new Error('boom')
+        },
+      },
+      [...ALL_NATIVE_FEATURES, 'tray-template-icon'],
+    )
+    assert.throws(() => tray.setTemplate(false), /boom/)
+    assert.equal(throwingNative.called('set_status_indicator_template').length, 2)
+    assert.equal(state().display.indicators[tray.id].tooltip, 'Npcify', 'finally restores tooltip when sentinel call throws')
+
+    // Re-entrant dispose() during sentinel lookup must NOT touch status_indicator_set_tooltip in finally.
+    let reentrantDisposed = false
+    installNative(
+      {
+        set_status_indicator_template(opts) {
+          if (!opts.tooltip.startsWith('__vgd_tray_')) return { ok: false, error: 'ambiguous' }
+          if (!reentrantDisposed) {
+            reentrantDisposed = true
+            tray.dispose()
+          }
+          return { ok: true, template: opts.template === true, width_pt: 22, height_pt: 22 }
+        },
+      },
+      [...ALL_NATIVE_FEATURES, 'tray-template-icon'],
+    )
+    const tooltipCallsBeforeReentrant = tooltipSetCalls
+    assert.doesNotThrow(() => tray.setTemplate(true))
+    assert.equal(tooltipSetCalls, tooltipCallsBeforeReentrant + 1, 'finally skips set_tooltip when disposed re-entrantly')
+    assert.equal(state().display.indicators[tray.id], undefined)
+
+    // Disposing turns setMenu/setIcon/setTemplate/setTooltip/activate into safe no-ops.
+    const callsAfterDispose = throwingNative.called('set_status_indicator_template').length
+    tray.setMenu([{ label: 'After' }])
+    tray.setIcon('res://tray.svg', { template: true })
+    tray.setTemplate(true)
+    tray.setTooltip('After')
+    tray.activate('0')
+    assert.equal(throwingNative.called('set_status_indicator_template').length, callsAfterDispose)
+    assert.equal(state().display.indicators[tray.id], undefined)
+  } finally {
+    godot.DisplayServer.status_indicator_set_tooltip = origSetTooltip
+  }
+
+  // On Windows (non-macOS), template option does nothing and throws no error.
+  resetAll()
+  installManualScheduler()
+  state().features = new Set(['windows', 'pc'])
+  const winNative = installNative({}, [...ALL_NATIVE_FEATURES, 'tray-template-icon'])
+  const winTray = createTrayIcon({ icon: 'res://tray.svg', tooltip: 'Npcify', template: true })
+  winTray.setTemplate(true)
+  assert.equal(winNative.called('set_status_indicator_template').length, 0)
+  winTray.dispose()
+})
+
+test('sentinel tooltip disambiguates two tray icons in the same tick, duplicate tooltips, and allow_hidpi=false', () => {
+  resetAll()
+  installManualScheduler()
+  const native = installNative(
+    {
+      set_status_indicator_template(opts) {
+        const matches = Object.entries(state().display.indicators).filter(([, ind]) => ind.tooltip === opts.tooltip)
+        if (matches.length !== 1) return { ok: false, error: matches.length > 1 ? 'ambiguous' : 'not-found', width_pt: 0, height_pt: 0 }
+        matches[0][1].template = opts.template
+        matches[0][1].lastDisplayScale = opts.display_scale
+        return { ok: true, template: opts.template === true, width_pt: 22, height_pt: 22 }
+      },
+    },
+    [...ALL_NATIVE_FEATURES, 'tray-template-icon'],
+  )
+
+  // 1. Two tray icons created in the same tick sharing identical pre-layout rect (0, 0, 22, 22).
+  const origGetRect = godot.DisplayServer.status_indicator_get_rect
+  godot.DisplayServer.status_indicator_get_rect = () => new godot.Rect2(0, 0, 22, 22)
+  try {
+    const first = createTrayIcon({ icon: 'res://a.svg', tooltip: 'First', template: false })
+    const second = createTrayIcon({ icon: 'res://b.svg', tooltip: 'Second', template: true })
+    assert.equal(state().display.indicators[first.id].template, undefined, 'first tray icon must never be mutated')
+    assert.equal(state().display.indicators[second.id].template, true, 'second tray icon receives template=true')
+    assert.equal(state().display.indicators[first.id].tooltip, 'First')
+    assert.equal(state().display.indicators[second.id].tooltip, 'Second')
+
+    // 2. Two tray icons with the SAME tooltip fall back from ambiguous direct lookup to unique sentinel.
+    first.setTooltip('Shared')
+    second.setTooltip('Shared')
+    first.setTemplate(true)
+    assert.equal(state().display.indicators[first.id].template, true)
+    assert.equal(state().display.indicators[first.id].tooltip, 'Shared')
+    assert.equal(state().display.indicators[second.id].tooltip, 'Shared')
+    assert.match(native.called('set_status_indicator_template').at(-1)[1].tooltip, /^__vgd_tray_\d+_\d+__$/)
+
+    // Empty tooltips go straight to sentinel lookup and restore empty tooltip.
+    first.setTooltip('')
+    second.setTooltip('')
+    second.setTemplate(false)
+    assert.equal(state().display.indicators[first.id].template, true, 'first stays templated when second toggles off')
+    assert.equal(state().display.indicators[second.id].template, false)
+    assert.equal(state().display.indicators[first.id].tooltip, '')
+    assert.equal(state().display.indicators[second.id].tooltip, '')
+    assert.match(native.called('set_status_indicator_template').at(-1)[1].tooltip, /^__vgd_tray_\d+_\d+__$/)
+
+    // 3. allow_hidpi=false (screen_get_max_scale() = 1.0) forwards display_scale=1 and still matches uniquely.
+    state().display.maxScale = 1
+    first.setTemplate(false)
+    assert.equal(state().display.indicators[first.id].lastDisplayScale, 1)
+    assert.equal(native.called('set_status_indicator_template').at(-1)[1].display_scale, 1)
+    assert.equal(state().display.indicators[first.id].template, false)
+
+    first.dispose()
+    second.dispose()
+  } finally {
+    godot.DisplayServer.status_indicator_get_rect = origGetRect
+  }
 })

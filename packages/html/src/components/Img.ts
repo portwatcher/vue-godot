@@ -1,4 +1,11 @@
-import { defineComponent, h, ref, shallowRef, watch } from '@vue/runtime-core'
+import {
+  defineComponent,
+  h,
+  ref,
+  shallowRef,
+  watch,
+  type PropType,
+} from '@vue/runtime-core'
 import { AtlasTexture, Rect2, type Control, type Texture2D } from 'godot'
 import {
   applyControlSizeProps,
@@ -17,7 +24,11 @@ import {
   applyPositionedCoverProps,
   applyTextureRectObjectFitProps,
 } from '../utils/textureRectFit.js'
-import { classifySource, loadTexture } from '../utils/textureLoader.js'
+import {
+  classifySource,
+  loadTexture,
+  type RemoteTextureFit,
+} from '../utils/textureLoader.js'
 
 /** Payload of `<Img>`'s `error` event. */
 export interface HtmlImageErrorEvent {
@@ -72,14 +83,28 @@ export const Img = defineComponent({
       type: String,
       default: undefined,
     },
-    /** Remote images: maximum decoded texture width in pixels (aspect preserved). */
+    /** Remote images: maximum decoded texture width in pixels. */
     maxWidth: {
       type: Number,
       default: undefined,
     },
-    /** Remote images: maximum decoded texture height in pixels (aspect preserved). */
+    /** Remote images: maximum decoded texture height in pixels. */
     maxHeight: {
       type: Number,
+      default: undefined,
+    },
+    /**
+     * Remote images: fit mode for `maxWidth`/`maxHeight` decoding
+     * (`'contain'` preserves aspect ratio; `'cover'` crops to the target aspect
+     * ratio before resizing using `cropPosition` or `style.objectPosition`).
+     */
+    decodeFit: {
+      type: String as PropType<RemoteTextureFit>,
+      default: 'contain',
+    },
+    /** Remote images: CSS `object-position` anchor for `decodeFit="cover"`. */
+    cropPosition: {
+      type: String,
       default: undefined,
     },
     /** Remote images: generate mipmaps on the decoded texture. */
@@ -120,9 +145,21 @@ export const Img = defineComponent({
           props.cacheKey,
           props.maxWidth,
           props.maxHeight,
+          props.decodeFit,
+          props.decodeFit === 'cover'
+            ? (props.cropPosition || resolveStyle(props.style).style?.objectPosition)
+            : undefined,
           props.mipmaps,
         ] as const,
-      async ([src, cacheKey, maxWidth, maxHeight, mipmaps]) => {
+      async ([
+        src,
+        cacheKey,
+        maxWidth,
+        maxHeight,
+        decodeFit,
+        cropPosition,
+        mipmaps,
+      ]) => {
         const version = ++loadVersion
         if (!src) {
           texture.value = null
@@ -137,7 +174,16 @@ export const Img = defineComponent({
         try {
           loaded = await loadTexture(
             src,
-            remote ? { cacheKey, maxWidth, maxHeight, mipmaps } : {},
+            remote
+              ? {
+                  cacheKey,
+                  maxWidth,
+                  maxHeight,
+                  fit: decodeFit,
+                  cropPosition,
+                  mipmaps,
+                }
+              : {},
           )
         } catch (error) {
           failure = error
@@ -161,12 +207,19 @@ export const Img = defineComponent({
       if (!position || (position.x === 0.5 && position.y === 0.5) || !box) {
         return null
       }
-      const region = coverRegion(
-        { width: source.get_width(), height: source.get_height() },
-        box,
-        position,
-      )
+      const texW = Number(source.get_width())
+      const texH = Number(source.get_height())
+      const region = coverRegion({ width: texW, height: texH }, box, position)
       if (!region) return null
+      // Skip AtlasTexture when the source already matches the target box aspect (e.g. decodeFit="cover").
+      if (
+        region.x <= 0.5 &&
+        region.y <= 0.5 &&
+        texW - region.width <= 1 &&
+        texH - region.height <= 1
+      ) {
+        return null
+      }
       atlas ??= new AtlasTexture()
       if (atlas.atlas !== source) atlas.atlas = source
       atlas.region = new Rect2(region.x, region.y, region.width, region.height)
@@ -196,18 +249,24 @@ export const Img = defineComponent({
         let shown: Texture2D | null = null
         if (style?.objectFit === 'cover' && style.objectPosition) {
           // The box: both sizes in pixels from the style, else the laid-out size.
-          const box =
+          const explicitBox =
             resolvedSize.widthPixels != null && resolvedSize.heightPixels != null
               ? {
                   width: resolvedSize.widthPixels,
                   height: resolvedSize.heightPixels,
                 }
-              : measured.value
-          shown = positionedCover(texture.value, style.objectPosition, box)
-          nodeProps['ref'] = (element: unknown) => {
-            node = (element as Control | null) ?? null
+              : null
+          shown = positionedCover(
+            texture.value,
+            style.objectPosition,
+            explicitBox ?? measured.value,
+          )
+          if (!explicitBox) {
+            nodeProps['ref'] = (element: unknown) => {
+              node = (element as Control | null) ?? null
+            }
+            nodeProps['onResized'] = measure
           }
-          nodeProps['onResized'] = measure
         }
         if (shown) applyPositionedCoverProps(nodeProps)
         nodeProps['texture'] = shown ?? texture.value

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { godot, installManualScheduler, installNative, resetAll, state } from './helpers.mjs'
+import { ALL_NATIVE_FEATURES, godot, installManualScheduler, installNative, resetAll, state } from './helpers.mjs'
 
 const desktop = await import('../dist/index.js')
 
@@ -351,6 +351,208 @@ test('power policy supports per-window activeFps (0 = display refresh rate when 
   main.show()
   assert.equal(state().engine.max_fps, 0, 'main window shown again -> display rate')
   policy.dispose()
+})
+
+test('power policy treats minimized OS windows as not visible (caps pet and allows idle)', () => {
+  resetAll()
+  desktop.resetMainDesktopWindow()
+  installNative()
+  const clock = installManualScheduler()
+  const main = desktop.getMainDesktopWindow()
+  const pet = desktop.openDesktopWindow({ size: { width: 200, height: 400 } })
+  const policy = desktop.createPowerPolicy({ activeFps: 30, idleFps: 2 })
+  policy.addWindow(main, { activeFps: 0 })
+  policy.addWindow(pet, { activeFps: 30 })
+  assert.equal(state().engine.max_fps, 0)
+  assert.equal(policy.idle, false)
+
+  // User minimizes the main window via OS minimize button / Cmd+M (main.visible stays true).
+  state().display.modes[main.id] = godot.DisplayServer.WindowMode.WINDOW_MODE_MINIMIZED
+  main.node.focus_exited.emit()
+  assert.equal(main.visible, true)
+  assert.equal(state().engine.max_fps, 30, 'minimized main window drops cap to pet activeFps (30)')
+  assert.equal(policy.idle, false)
+
+  // Hiding the pet while main stays minimized enters idle and stops rendering.
+  pet.hide()
+  assert.equal(state().rendering.render_loop_enabled, false)
+  clock.tick(1000)
+  assert.equal(policy.idle, true, 'minimized main + hidden pet enters idle')
+  assert.equal(state().engine.max_fps, 2)
+
+  // Un-minimizing main (even without focus_entered, detected by watch poll) restores display rate.
+  state().display.modes[main.id] = godot.DisplayServer.WindowMode.WINDOW_MODE_WINDOWED
+  clock.tick(500)
+  assert.equal(policy.idle, false)
+  assert.equal(state().engine.max_fps, 0, 'un-minimizing main restores uncapped display rate')
+  assert.equal(state().rendering.render_loop_enabled, true)
+
+  // Minimizing an unfocused main window is also detected by the watch poll.
+  state().display.modes[main.id] = godot.DisplayServer.WindowMode.WINDOW_MODE_MINIMIZED
+  clock.tick(500)
+  assert.equal(state().rendering.render_loop_enabled, false)
+  clock.tick(1000)
+  assert.equal(policy.idle, true)
+  assert.equal(state().engine.max_fps, 2)
+
+  // Headless DisplayServer reports WINDOW_MODE_MINIMIZED for window 0; power policy ignores it.
+  state().display.name = 'headless'
+  policy.refresh()
+  assert.equal(policy.idle, false)
+  assert.equal(state().engine.max_fps, 0, 'headless display server must not treat main window as minimized')
+
+  policy.dispose()
+})
+
+test('power policy restores immediately on main.show() without activate, native minimize events, and idle grace recovery', () => {
+  resetAll()
+  desktop.resetMainDesktopWindow()
+  const native = installNative({}, [...ALL_NATIVE_FEATURES, 'window-minimize-events'])
+  const clock = installManualScheduler()
+  const main = desktop.getMainDesktopWindow()
+  const policy = desktop.createPowerPolicy({ activeFps: 30, idleFps: 2 })
+  policy.addWindow(main, { activeFps: 0 })
+
+  // Native minimize events eliminate the 500 ms poll timer completely.
+  assert.equal(clock.timerCount(), 0, 'no polling timer when native window-minimize-events is available')
+
+  // Native miniaturize event immediately drops render loop and starts idle timer.
+  state().display.modes[main.id] = godot.DisplayServer.WindowMode.WINDOW_MODE_MINIMIZED
+  native.emit('window_minimized_changed', main.handle, true)
+  assert.equal(state().rendering.render_loop_enabled, false)
+  clock.tick(1000)
+  assert.equal(policy.idle, true)
+  assert.equal(state().engine.max_fps, 2)
+
+  // Calling main.show() without { activate: true } immediately restores rendering & active FPS (0 ms, no timer tick).
+  main.show()
+  assert.equal(state().display.modes[main.id], godot.DisplayServer.WindowMode.WINDOW_MODE_WINDOWED)
+  assert.equal(policy.idle, false, 'main.show() un-minimizes and leaves idle immediately')
+  assert.equal(state().rendering.render_loop_enabled, true)
+  assert.equal(state().engine.max_fps, 0)
+
+  // Native deminiaturize event restores immediately from idle.
+  state().display.modes[main.id] = godot.DisplayServer.WindowMode.WINDOW_MODE_MINIMIZED
+  native.emit('window_minimized_changed', main.handle, true)
+  clock.tick(1000)
+  assert.equal(policy.idle, true)
+  state().display.modes[main.id] = godot.DisplayServer.WindowMode.WINDOW_MODE_WINDOWED
+  native.emit('window_minimized_changed', main.handle, false)
+  assert.equal(policy.idle, false)
+  assert.equal(state().rendering.render_loop_enabled, true)
+  assert.equal(state().engine.max_fps, 0)
+
+  // Un-minimizing silently during the idleDelayMs grace period restores render_loop_enabled and activeFps when the timer fires.
+  state().display.modes[main.id] = godot.DisplayServer.WindowMode.WINDOW_MODE_MINIMIZED
+  native.emit('window_minimized_changed', main.handle, true)
+  assert.equal(state().rendering.render_loop_enabled, false)
+  assert.equal(state().engine.max_fps, 30)
+  state().display.modes[main.id] = godot.DisplayServer.WindowMode.WINDOW_MODE_WINDOWED
+  clock.tick(1000)
+  assert.equal(policy.idle, false)
+  assert.equal(state().rendering.render_loop_enabled, true, 'idle timer recovery re-enables rendering')
+  assert.equal(state().engine.max_fps, 0, 'idle timer recovery restores uncapped main FPS')
+
+  policy.dispose()
+})
+
+test('power policy disables minimize queries and polling on Wayland, empty display server, and stub WindowMode', () => {
+  resetAll()
+  desktop.resetMainDesktopWindow()
+  installNative()
+  const clock = installManualScheduler()
+  const main = desktop.getMainDesktopWindow()
+  state().display.modes[main.id] = godot.DisplayServer.WindowMode.WINDOW_MODE_MINIMIZED
+
+  for (const server of ['Wayland', '']) {
+    state().display.name = server
+    const policy = desktop.createPowerPolicy({ activeFps: 30, idleFps: 2 })
+    policy.addWindow(main, { activeFps: 0 })
+    assert.equal(clock.timerCount(), 0, `no minimize poll timer on display server "${server}"`)
+    assert.equal(policy.idle, false)
+    assert.equal(state().engine.max_fps, 0)
+    policy.dispose()
+  }
+
+  // Stub DisplayServer.WindowMode missing WINDOW_MODE_MINIMIZED must never match undefined === undefined.
+  state().display.name = 'X11'
+  const savedWindowMode = godot.DisplayServer.WindowMode
+  const savedModeVal = state().display.modes[main.id]
+  try {
+    godot.DisplayServer.WindowMode = {}
+    state().display.modes[main.id] = undefined
+    const policy = desktop.createPowerPolicy({ activeFps: 30, idleFps: 2 })
+    policy.addWindow(main, { activeFps: 0 })
+    assert.equal(policy.idle, false)
+    assert.equal(state().engine.max_fps, 0)
+    policy.dispose()
+  } finally {
+    godot.DisplayServer.WindowMode = savedWindowMode
+    state().display.modes[main.id] = savedModeVal
+  }
+})
+
+test('show() ignores headless minimized mode and un-minimizes minimized non-main DesktopWindows', () => {
+  resetAll()
+  desktop.resetMainDesktopWindow()
+  installNative({}, [...ALL_NATIVE_FEATURES, 'window-minimize-events'])
+  const clock = installManualScheduler()
+
+  // 1. In headless mode DisplayServer.window_get_mode(0) reports WINDOW_MODE_MINIMIZED;
+  // main.show() when already visible must NOT call window_set_mode or emit onVisibilityChange(true).
+  state().display.name = 'headless'
+  const main = desktop.getMainDesktopWindow()
+  state().display.modes[main.id] = godot.DisplayServer.WindowMode.WINDOW_MODE_MINIMIZED
+  const mainVis = []
+  main.onVisibilityChange((visible) => mainVis.push(visible))
+  const modeCalls = []
+  const origSetMode = godot.DisplayServer.window_set_mode
+  godot.DisplayServer.window_set_mode = (mode, id) => {
+    modeCalls.push([mode, id])
+    return origSetMode(mode, id)
+  }
+  try {
+    main.show()
+    assert.deepEqual(modeCalls, [], 'headless main.show() must not call window_set_mode')
+    assert.deepEqual(mainVis, [], 'headless main.show() must not emit spurious visibility event')
+
+    // Throwing DisplayServer.window_get_mode is safely caught by show().
+    state().display.name = 'macOS'
+    const origGetMode = godot.DisplayServer.window_get_mode
+    godot.DisplayServer.window_get_mode = () => {
+      throw new Error('mode unavailable')
+    }
+    try {
+      assert.doesNotThrow(() => main.show())
+      assert.deepEqual(modeCalls, [])
+      assert.deepEqual(mainVis, [])
+    } finally {
+      godot.DisplayServer.window_get_mode = origGetMode
+    }
+
+    // 2. Minimized non-main DesktopWindow: show() un-minimizes it, emits visibility, and wakes PowerPolicy immediately.
+    state().display.name = 'macOS'
+    const sub = desktop.openDesktopWindow({ size: { width: 200, height: 200 } })
+    const subVis = []
+    sub.onVisibilityChange((visible) => subVis.push(visible))
+    const policy = desktop.createPowerPolicy({ activeFps: 30, idleFps: 2, windows: [sub] })
+    state().display.modes[sub.id] = godot.DisplayServer.WindowMode.WINDOW_MODE_MINIMIZED
+    policy.refresh()
+    clock.tick(1000)
+    assert.equal(policy.idle, true)
+    assert.equal(state().rendering.render_loop_enabled, false)
+
+    sub.show()
+    assert.equal(state().display.modes[sub.id], godot.DisplayServer.WindowMode.WINDOW_MODE_WINDOWED)
+    assert.deepEqual(subVis, [true], 'un-minimizing non-main window emits onVisibilityChange(true)')
+    assert.equal(policy.idle, false, 'PowerPolicy wakes immediately when minimized non-main window calls show()')
+    assert.equal(state().rendering.render_loop_enabled, true)
+
+    policy.dispose()
+    sub.dispose()
+  } finally {
+    godot.DisplayServer.window_set_mode = origSetMode
+  }
 })
 
 test('non-activating NSPanel covers the exact field screen rectangle for content scale 1 and 2 (points and pixels)', () => {

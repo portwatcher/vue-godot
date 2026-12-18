@@ -48,7 +48,19 @@ test('parseObjectPosition reads keywords in either order and percentages', () =>
   for (const [value, expected] of cases) {
     assert.deepEqual(parseObjectPosition(value), expected, value)
   }
-  for (const value of ['', '10px', 'top top', 'left right', 'center top left', 'right 10% top 5%']) {
+  for (const value of [
+    '',
+    '10px',
+    'top top',
+    'left right',
+    'center top left',
+    'right 10% top 5%',
+    'constructor',
+    '__proto__',
+    'toString',
+    'top constructor',
+    '__proto__ bottom',
+  ]) {
     assert.equal(parseObjectPosition(value), null, value)
   }
 })

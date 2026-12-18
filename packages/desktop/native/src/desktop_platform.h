@@ -88,6 +88,11 @@ godot::Dictionary end_keyboard_input(int64_t handle, bool restore_previous_app);
 godot::Dictionary begin_input_panel(int64_t handle, const godot::Dictionary &options);
 bool update_input_panel(int64_t session, int64_t handle, const godot::Dictionary &options);
 bool end_input_panel(int64_t session);
+// macOS status-bar template image (feature "tray-template-icon"): marks the
+// NSStatusItem button's NSImage as a template image and adjusts its point size
+// for 2x Retina bitmaps. Options: template (bool), tooltip (String),
+// x/y/width/height (Godot status_indicator_get_rect pixels), scale (double).
+godot::Dictionary set_status_indicator_template(const godot::Dictionary &options);
 godot::Dictionary finish_launch();
 godot::Dictionary get_launch_info();
 

@@ -118,6 +118,10 @@ test('feature statuses follow the platform and project settings', () => {
   resetAll()
   installNative()
   assert.equal(desktop.getDesktopFeatureStatus('all-spaces').state, 'supported')
+  assert.equal(desktop.getDesktopFeatureStatus('tray-template-icon').state, 'unsupported-platform')
+  installNative({}, [...ALL_NATIVE_FEATURES, 'tray-template-icon', 'window-minimize-events'])
+  assert.equal(desktop.getDesktopFeatureStatus('tray-template-icon').state, 'supported')
+  assert.equal(desktop.getDesktopFeatureStatus('window-minimize-events').state, 'supported')
   assert.equal(desktop.getDesktopFeatureStatus('transparent-window').state, 'export-misconfiguration')
   state().project['display/window/per_pixel_transparency/allowed'] = true
   assert.equal(desktop.getDesktopFeatureStatus('transparent-window').state, 'supported')

@@ -42,6 +42,7 @@ void VueGodotDesktop::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("begin_input_panel", "handle", "options"), &VueGodotDesktop::begin_input_panel);
 	ClassDB::bind_method(D_METHOD("update_input_panel", "session", "handle", "options"), &VueGodotDesktop::update_input_panel);
 	ClassDB::bind_method(D_METHOD("end_input_panel", "session"), &VueGodotDesktop::end_input_panel);
+	ClassDB::bind_method(D_METHOD("set_status_indicator_template", "options"), &VueGodotDesktop::set_status_indicator_template);
 	ClassDB::bind_method(D_METHOD("finish_launch"), &VueGodotDesktop::finish_launch);
 	ClassDB::bind_method(D_METHOD("get_launch_info"), &VueGodotDesktop::get_launch_info);
 
@@ -85,6 +86,7 @@ void VueGodotDesktop::_bind_methods() {
 	ADD_SIGNAL(MethodInfo("input_panel_changed", PropertyInfo(Variant::INT, "session"), PropertyInfo(Variant::STRING, "text")));
 	ADD_SIGNAL(MethodInfo("input_panel_submitted", PropertyInfo(Variant::INT, "session"), PropertyInfo(Variant::STRING, "text")));
 	ADD_SIGNAL(MethodInfo("input_panel_ended", PropertyInfo(Variant::INT, "session"), PropertyInfo(Variant::STRING, "reason")));
+	ADD_SIGNAL(MethodInfo("window_minimized_changed", PropertyInfo(Variant::INT, "handle"), PropertyInfo(Variant::BOOL, "minimized")));
 }
 
 String VueGodotDesktop::get_version() const { return VUEGODOT_DESKTOP_VERSION; }
@@ -122,6 +124,7 @@ Dictionary VueGodotDesktop::end_keyboard_input(int64_t handle, bool restore_prev
 Dictionary VueGodotDesktop::begin_input_panel(int64_t handle, const Dictionary &options) { return vgd::begin_input_panel(handle, options); }
 bool VueGodotDesktop::update_input_panel(int64_t session, int64_t handle, const Dictionary &options) { return vgd::update_input_panel(session, handle, options); }
 bool VueGodotDesktop::end_input_panel(int64_t session) { return vgd::end_input_panel(session); }
+Dictionary VueGodotDesktop::set_status_indicator_template(const Dictionary &options) { return vgd::set_status_indicator_template(options); }
 Dictionary VueGodotDesktop::finish_launch() { return vgd::finish_launch(); }
 Dictionary VueGodotDesktop::get_launch_info() const { return vgd::get_launch_info(); }
 

@@ -33,6 +33,8 @@ export const DESKTOP_FEATURES = [
   'keychain-interaction-control',
   'wheel-phases',
   'anchored-resize',
+  'window-minimize-events',
+  'tray-template-icon',
   'screen-capture',
   'screen-state',
   'microphone-capture',
