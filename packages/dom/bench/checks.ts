@@ -120,6 +120,13 @@ export async function runChecks({ document, host, input, frames, viewport, addre
 
   equal('pictures: the cache removes its old file, not a file of the app', [FileAccess.file_exists(ownFile), FileAccess.file_exists(oldPicture)], [true, false])
 
+  const missing = `src="${address}/pageGone.png" alt="gone"`
+  const [text, plain, fixed, block, empty] = (await show(`<span>gone</span><br><img ${missing}><br><img ${missing} width="100" height="50"><img ${missing} style="display:block"><img src="${address}/pageGone.png">`)).filter((entry) => entry.localName !== 'br') as HTMLImageElement[]
+  await until(() => [plain, fixed, block, empty].every((entry) => entry.complete))
+  await frames(2)
+  const size = (entry: HTMLElement): number[] => [entry.offsetWidth, entry.offsetHeight]
+  equal('img: the alt text of a missing picture', [size(plain)[0] === size(text)[0] && size(plain)[1] > 0, size(fixed), size(block)[0] === block.parentElement!.offsetWidth, size(empty)], [true, [100, 50], true, [0, 0]])
+
   // ------------------------------------------------------- 50 page changes
   const loader = createImageLoader({ directory: folder, maxBytes: 1 << 20 })
   document.platform = { loadImage: loader }
@@ -169,6 +176,24 @@ export async function runChecks({ document, host, input, frames, viewport, addre
   document.handleBack()
   await frames(3)
   equal('focus: the opener is gone', document.activeElement.localName, 'body')
+
+  // The rule of Chrome, for each scroller: a hidden field goes to the middle, one that is cut moves as little as it can.
+  const wide = '<input style="display:block;height:40px;width:200px;box-sizing:border-box">'
+  const gap = (height: number): string => `<div style="height:${height}px"></div>`
+  const scroller = (height: number, content: string): string => `<div style="height:${height}px;overflow:auto">${content}${gap(3000)}</div>`
+  const scrolled: number[][] = []
+  for (const [content, from] of [
+    [gap(2000) + wide, 0], [gap(2000) + wide, 2500], [gap(380) + wide, 0], [gap(360) + wide, 0], [gap(2000) + wide, 2020],
+    [gap(1500) + scroller(300, gap(800) + wide), 0], [gap(50) + scroller(300, gap(800) + wide), 0], [gap(1500) + scroller(300, gap(100) + wide), 0],
+  ] as const) {
+    const [outer] = await show(scroller(400, content))
+    document.documentElement.scrollTop = 0
+    outer.scrollTop = from
+    ;(outer.querySelector('input') as HTMLElement).focus()
+    await frames(2)
+    scrolled.push([outer.scrollTop, ...(outer.querySelectorAll('div') as HTMLElement[]).filter((entry) => entry.scrollTop).map((entry) => entry.scrollTop)].map(Math.round))
+  }
+  equal('focus: where a scroller stops', scrolled, [[1820], [1820], [20], [0], [2000], [1450, 670], [0, 670], [1420]])
 
   // Chrome with the same page and a view of the same height: it scrolls as little as it can.
   const [longForm] = await show('<form><div style="height:2000px"></div><input required style="display:block;height:40px"><div style="height:3000px"></div></form>')

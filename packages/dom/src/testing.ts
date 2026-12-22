@@ -22,6 +22,8 @@ interface FakeNode {
   attributes: Map<string, string>
   state: number
   natural?: [width: number, height: number]
+  /** Shown in place of a picture that failed. */
+  fallback?: string | null
   parent: FakeNode | null
   children: FakeNode[]
   id: NodeId
@@ -106,6 +108,11 @@ class MirrorBatch extends ChangeBatch {
     super.setNaturalSize(id, width, height)
     const node = this.find(id, 'setNaturalSize')
     if (node) node.natural = [width, height]
+  }
+  override setFallbackText(id: NodeId, text: string | null): void {
+    super.setFallbackText(id, text)
+    const node = this.find(id, 'setFallbackText')
+    if (node) node.fallback = text || null
   }
   override setRoot(id: NodeId): void {
     super.setRoot(id)

@@ -145,6 +145,7 @@ gives a picture that is at most twice as large in each direction. `loading="lazy
 
 An element holds its picture only while it is in the document. One that comes back asks the cache again, without a second `load` event.
 `new Image()` therefore fills the cache, but does not keep the picture for ever. After an error the same `src` can be set again.
+A picture that failed, or has no `src`, shows its `alt` text. Chrome also draws an icon of 16 pixels, the engine does not.
 
 `createImageLoader()` of `@vue-godot/dom/godot` downloads with `fetch`, decodes and shrinks on a worker thread, keeps decoded
 pictures in memory (64 MiB that nobody shows) and files on the disk as long as `Cache-Control: max-age` allows. A PNG of 1536 x 2048
@@ -169,7 +170,7 @@ sanitizer in the runtime, and no switch for "trusted" HTML.
 
 ## Tests
 
-- `npm test`: 69 tests on `FakeHost`. One makes 6,000 random changes, one 60 random orders of a keyed list. The tree in
+- `npm test`: 70 tests on `FakeHost`. One makes 6,000 random changes, one 60 random orders of a keyed list. The tree in
   the engine must equal the document, every operation must name a known node, and no id may stay behind. `test/pages.test.mjs` changes the page 50 times and
   asks the garbage collector for the old elements; it also has teleported dialogs, removal during an event and composition.
 - `npm run test:vue`: the unit tests of `@vue/runtime-dom` 3.5.29. All of them pass on jsdom (219 of 219).
