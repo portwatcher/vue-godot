@@ -249,6 +249,8 @@ const PackedByteArray &Fonts::contents(const String &path) {
 }
 
 void Fonts::warm(const PackedStringArray &languages) {
+	// Also makes Godot load its line break rules.
+	check_line_breaks();
 	OS *os = OS::get_singleton();
 	for (int64_t i = 0; i < languages.size(); i++) {
 		const String language = languages[i].strip_edges();
@@ -328,18 +330,23 @@ RID Fonts::open_named(const String &family, const Font &font) {
 
 /// Exported games break lines only at spaces unless they carry the line-breaking data of Godot.
 void Fonts::check_line_breaks() {
-	if (checked_breaks || fonts.empty() || fonts[0].members.empty()) {
+	if (checked_breaks || faces.empty()) {
 		return;
 	}
 	checked_breaks = true;
+	// A font of its own: one of the page would make Godot read a system font of up to 80 MB for these letters.
+	const RID font = ts->create_font();
+	ts->font_set_data(font, faces[0].data);
+	ts->font_set_allow_system_fallback(font, false);
 	const RID probe = ts->create_shaped_text();
 	TypedArray<RID> chain;
-	chain.push_back(fonts[0].members[0].rid);
+	chain.push_back(font);
 	ts->shaped_text_add_string(probe, String::utf8("字字"), chain, 16);
 	if (ts->shaped_text_get_line_breaks(probe, 0.01, 0, TextServer::BREAK_MANDATORY | TextServer::BREAK_WORD_BOUND).size() < 4) {
 		WARN_PRINT("CssSurface: Chinese, Japanese and other text without spaces cannot wrap. Turn on the project setting internationalization/locale/include_text_server_data.");
 	}
 	ts->free_rid(probe);
+	ts->free_rid(font);
 }
 
 /// Adds the first system font of the family list that has the letter, or else the one for the language.
