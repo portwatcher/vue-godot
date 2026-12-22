@@ -1,0 +1,431 @@
+//! Random changes and input with a fixed seed. Nothing may panic, run without an end, give a box without a place, or stay
+//! in memory.
+//!
+//! The run takes a few seconds. `VGCSS_RANDOM_SECONDS=300 cargo test --release --test random -- --nocapture` goes on for
+//! five minutes; `VGCSS_RANDOM_SEED=…` starts at another document. A failure prints the seed and the last steps.
+
+mod common;
+
+use common::Page;
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
+use vuegodot_css_core::dom::NONE;
+use vuegodot_css_core::engine::{flag, hosted, Env};
+use vuegodot_css_core::input::{Align, Modifiers, PointerInput, PointerKind, TopKind, EVENTS};
+use vuegodot_css_core::keys::Key;
+use vuegodot_css_core::style::Prop;
+
+/// One document with all its steps has to end in this time.
+const LIMIT: Duration = Duration::from_secs(30);
+const STEPS: usize = 300;
+
+const TAGS: [&str; 18] = [
+    "div", "div", "div", "span", "span", "input", "textarea", "select", "option", "optgroup", "button", "svg", "path", "img", "fieldset", "legend",
+    "br", "label",
+];
+const TEXTS: [&str; 8] = ["", " ", "a", "hello big world", "US$5.00，通过、好", "e\u{301}👨‍👩‍👧 x", "a\n\nb", "한국어 テキスト"];
+const CASCADE: [&str; 24] = [
+    "w-20", "themed", "card", "grow", "mark", "late", "scope", "on", "sign", "tick", "flex", "off", "narrow", "top", "deep", "wide", "badge",
+    "after", "panel", "wrap", "icon", "label", "error", "press",
+];
+const TOKENS: [&str; 88] = [
+    "0", "1", "-1", "2", "0.5", "1e9", "-1e9", "1e39", "0px", "1px", "-3px", "20px", "1e7px", "50%", "-20%", "100%", "3e5%", "1fr", "0fr", "auto",
+    "none", "inherit", "initial", "unset", "normal", "red", "currentcolor", "#12", "#1234", "rgb(1 2 3)", "rgb(1,2)", "rgb(1% 2% 3% 4% 5%)",
+    "hsl(1 2% 3%)", "oklch(1 2 3)", "color-mix(in srgb, red, blue)", "calc(1px + 2%)", "calc(1px * -1)", "calc(infinity * 1px)", "calc(1px / 0)",
+    "calc(0 * infinity)", "round(1px, 0px)", "min(1px, 2%)", "clamp(1px, 2%, 3px)", "var(--x)", "var(--x, 3px)", "var(--x,)", "flex", "grid",
+    "block", "inline", "inline-block", "contents", "absolute", "fixed", "sticky", "relative", "hidden", "scroll", "visible", "clip", "min-content",
+    "max-content", "fit-content", "repeat(3, 1fr)", "repeat(auto-fill, minmax(10px, 1fr))", "minmax(1px, 2fr)", "span 3", "a / b", "/", ",",
+    "linear-gradient(red, blue)", "radial-gradient(red, blue)", "0 0 / 16px 16px", "1s", "-1s", "infinite", "fade", "grow", "inline-size", "size",
+    "\"a b\"", "'x y' 'x z'", "polygon(0 0, 1px 1px, 50% 3%)", "url(x)", "10cqw", "2em", "1rem", "100vh",
+];
+const ATTRIBUTES: [&str; 18] = [
+    "type", "value", "rows", "size", "viewBox", "disabled", "checked", "tabindex", "placeholder", "open", "width", "height", "id", "lang", "d", "fill",
+    "selected", "readonly",
+];
+const VALUES: [&str; 16] = [
+    "0", "-1", "3", "checkbox", "radio", "password", "range", "file", "number", "abc", "open", "0 0 24 24", "0 0 0 0", "", "red", "1e9",
+];
+const KEYS: [u32; 14] = [
+    0x400002, 0x400004, 0x400005, 0x400008, 0x40000d, 0x40000e, 0x40000f, 0x400010, 0x400011, 0x400012, 0x400013, 0x400001, 65, 32,
+];
+
+struct Random(u64);
+
+impl Random {
+    fn new(seed: u64) -> Random {
+        Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+    }
+    fn below(&mut self, limit: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 11) as usize % limit
+    }
+    fn one_in(&mut self, count: usize) -> bool {
+        self.below(count) == 0
+    }
+    fn pick<'a>(&mut self, list: &[&'a str]) -> &'a str {
+        list[self.below(list.len())]
+    }
+}
+
+struct Run {
+    page: Page,
+    random: Random,
+    classes: Vec<&'static str>,
+    live: Vec<u32>,
+    next: u32,
+    now: f64,
+    log: Arc<Mutex<Vec<String>>>,
+}
+
+impl Run {
+    fn new(seed: u64, log: Arc<Mutex<Vec<String>>>) -> Run {
+        let mut page = Page::new(&[(1, 0, "div", "", "")]);
+        let app = seed % 2 == 0;
+        if app {
+            page.engine.load(include_bytes!("ua.vgcss"), true).unwrap();
+            page.engine.load(include_bytes!("app.vgcss"), false).unwrap();
+        }
+        for event in EVENTS.iter().filter(|e| !e.is_empty()) {
+            page.engine.listen(1, event, true);
+        }
+        let classes = if app { include_str!("app.classes.txt").lines().collect() } else { CASCADE.to_vec() };
+        Run { page, random: Random::new(seed), classes, live: vec![1], next: 2, now: 0.0, log }
+    }
+
+    fn say(&self, step: String) {
+        self.log.lock().unwrap().push(step);
+    }
+
+    fn node(&mut self) -> u32 {
+        self.live[self.random.below(self.live.len())]
+    }
+
+    fn class_list(&mut self) -> String {
+        let count = self.random.below(5);
+        (0..count).map(|_| self.classes[self.random.below(self.classes.len())]).collect::<Vec<_>>().join(" ")
+    }
+
+    fn style_text(&mut self) -> String {
+        let mut out = String::new();
+        for _ in 0..1 + self.random.below(4) {
+            out += if self.random.one_in(12) { "--x" } else { self.random.pick(Prop::NAMES) };
+            out += ":";
+            for _ in 0..1 + self.random.below(3) {
+                out += " ";
+                out += self.random.pick(&TOKENS);
+            }
+            out += ";";
+        }
+        out
+    }
+
+    fn insert_new(&mut self, id: u32) {
+        let (parent, before) = (self.node(), self.node());
+        self.page.engine.insert(id, parent, before);
+        self.live.push(id);
+        self.next += 1;
+    }
+
+    fn keep_a_root(&mut self, id: u32) {
+        if self.page.engine.root == NONE {
+            self.say(format!("root {id}"));
+            self.page.engine.set_root(id);
+        }
+    }
+
+    /// Changes the document. `styles` also allows every property with any value.
+    fn change(&mut self, styles: bool) {
+        let (id, other) = (self.node(), self.node());
+        let kind = self.random.below(if styles { 20 } else { 15 });
+        match kind {
+            0..=4 => {
+                let (tag, class, id) = (self.random.pick(&TAGS), self.class_list(), self.next);
+                self.say(format!("create {id} <{tag} class=\"{class}\">"));
+                self.page.engine.create_element(id, tag);
+                self.page.engine.set_attribute(id, "class", Some(&class));
+                self.insert_new(id);
+            }
+            5 => {
+                let (text, id) = (self.random.pick(&TEXTS), self.next);
+                self.say(format!("text {id} {text:?}"));
+                self.page.engine.create_text(id, text);
+                self.insert_new(id);
+            }
+            6 if self.live.len() > 12 => {
+                self.say(format!("remove {id}"));
+                self.page.engine.remove(id);
+                let ids = &self.page.engine;
+                self.live.retain(|i| ids.node_of(*i) != NONE);
+                if self.live.is_empty() {
+                    self.page.engine.create_element(self.next, "div");
+                    self.live.push(self.next);
+                    self.next += 1;
+                }
+                self.keep_a_root(self.live[0]);
+            }
+            7 => {
+                self.say(format!("move {id} into {other}"));
+                self.page.engine.insert(id, other, 0);
+                self.keep_a_root(other);
+            }
+            8 if self.random.one_in(2) => {
+                self.say(format!("take out {id}"));
+                self.page.engine.take_out(id);
+                self.keep_a_root(id);
+            }
+            9..=11 => {
+                let class = self.class_list();
+                self.say(format!("class {id} \"{class}\""));
+                self.page.engine.set_attribute(id, "class", Some(&class));
+            }
+            12 => {
+                let (name, value) = (self.random.pick(&ATTRIBUTES), self.random.pick(&VALUES));
+                let value = (!self.random.one_in(3)).then_some(value);
+                self.say(format!("attribute {id} {name} {value:?}"));
+                self.page.engine.set_attribute(id, name, value);
+            }
+            13 => {
+                let text = self.random.pick(&TEXTS);
+                self.say(format!("set text {id} {text:?}"));
+                if self.page.engine.element_of(self.page.engine.node_of(id)) != self.page.engine.node_of(id) {
+                    self.page.engine.set_text(id, text);
+                }
+            }
+            14 => {
+                let (bits, on) = (1 << self.random.below(12), self.random.one_in(2));
+                self.say(format!("state {id} {bits} {on}"));
+                self.page.engine.set_state(id, bits, on);
+            }
+            _ if styles => {
+                let style = self.style_text();
+                self.say(format!("style {id} {style}"));
+                self.page.engine.set_attribute(id, "style", Some(&style));
+            }
+            _ => {}
+        }
+    }
+
+    /// Everything that a user or a script does without changing the document.
+    fn act(&mut self) {
+        let id = self.node();
+        let node = self.page.engine.node_of(id);
+        let at = [self.random.below(420) as f32, self.random.below(820) as f32];
+        let modifiers =
+            Modifiers { alt: self.random.one_in(6), ctrl: self.random.one_in(6), meta: self.random.one_in(6), shift: self.random.one_in(4) };
+        let engine = &mut self.page.engine;
+        match self.random.below(16) {
+            0..=4 => {
+                let (phase, finger) = (self.random.below(8), self.random.one_in(2));
+                self.log.lock().unwrap().push(format!("pointer {phase} {at:?} finger {finger}"));
+                let kind = if finger { PointerKind::Touch } else { PointerKind::Mouse };
+                let input = PointerInput { id: i32::from(finger), kind, at, button: 0, buttons: u32::from(phase < 5), modifiers };
+                match phase {
+                    0 | 1 => engine.pointer_down(input),
+                    2..=4 => engine.pointer_move(input),
+                    5 | 6 => engine.pointer_up(input),
+                    _ => engine.cancel_pointers(),
+                }
+            }
+            5 | 6 => {
+                let key = KEYS[self.random.below(KEYS.len())];
+                self.log.lock().unwrap().push(format!("key {key:x} {modifiers:?}"));
+                engine.key(Key::new(key, key, if key < 100 { key + 32 } else { 0 }, false, modifiers), true);
+            }
+            7 => {
+                let (text, caret) = (self.random.pick(&TEXTS), self.random.below(9));
+                self.log.lock().unwrap().push(format!("compose {text:?} {caret}"));
+                engine.compose(text.into(), caret);
+            }
+            8 => {
+                self.log.lock().unwrap().push(format!("focus {id}"));
+                engine.focus_by_script(node, None, false);
+            }
+            9 => {
+                let (text, from, to) = (self.random.pick(&TEXTS), self.random.below(20) as u32, self.random.below(20) as u32);
+                self.log.lock().unwrap().push(format!("value {id} {text:?} {from} {to}"));
+                engine.set_text_state(node, Some(text), Some((from, to)));
+                engine.text_state(node);
+            }
+            10 => {
+                self.log.lock().unwrap().push(format!("wheel {at:?}"));
+                engine.wheel(at, [3.0, 90.0 - at[1] / 4.0], modifiers);
+            }
+            11 => {
+                self.log.lock().unwrap().push(format!("scroll {id} {at:?}"));
+                engine.update();
+                engine.scroll_toward(node, at, at[0] > 200.0, self.now);
+                engine.fling(node, [at[1], -at[0]], self.now);
+            }
+            12 => {
+                self.log.lock().unwrap().push(format!("show {id}"));
+                engine.scroll_into_view(node, [Align::Nearest; 2], true);
+            }
+            13 | 14 => {
+                let kind = self.random.below(5);
+                self.log.lock().unwrap().push(format!("top layer {kind} {id}"));
+                match kind {
+                    0 => engine.show_top_layer(id, TopKind::Modal),
+                    1 | 2 => engine.show_top_layer(id, TopKind::Auto),
+                    3 => engine.hide_top_layer(id),
+                    _ => {
+                        engine.dismiss("escape");
+                    }
+                }
+            }
+            _ => {
+                let width = [0.0, 1.0, 320.0, 400.0, 3000.0][self.random.below(5)];
+                self.log.lock().unwrap().push(format!("resize {width}, picture {id}"));
+                engine.set_env(Env { width, height: 800.0, dark: at[0] > 200.0, reduced_motion: at[1] > 700.0, hover: true });
+                engine.set_picture(id, Some([at[0], at[1]]));
+                engine.set_hosted(id, hosted::CONTROL, at[0] > 100.0);
+            }
+        }
+    }
+
+    fn frame(&mut self) {
+        self.now += self.random.below(300) as f64;
+        self.say(format!("frame {}", self.now));
+        self.page.engine.frame(self.now);
+        self.page.flush();
+        self.page.engine.observe();
+        while self.page.engine.next_event().is_some() {
+            let prevented = self.random.one_in(3);
+            self.page.engine.answer(prevented);
+        }
+        self.page.flush();
+    }
+
+    fn rects(&self) -> Vec<(u32, Option<[f32; 4]>)> {
+        let engine = &self.page.engine;
+        self.live.iter().map(|id| (*id, engine.rect(engine.node_of(*id)))).collect()
+    }
+
+    /// The tree with its boxes, for a message.
+    fn describe(&self) -> Vec<String> {
+        let engine = &self.page.engine;
+        let mut out = Vec::new();
+        let mut open = vec![(engine.root, 0)];
+        while let Some((node, depth)) = open.pop() {
+            let slot = &engine.nodes[node as usize];
+            let words = slot.element.as_deref().map(|e| {
+                let classes: Vec<&str> = e.classes.iter().map(|c| &**engine.atoms.name(*c)).collect();
+                format!("<{} \"{}\" {:x}>", engine.atoms.name(e.tag), classes.join(" "), e.state)
+            });
+            let (style, rect) = (&slot.style, engine.rect(node));
+            let (words, text) = (words.unwrap_or_default(), slot.text.as_deref().unwrap_or(""));
+            let pad = " ".repeat(depth);
+            out.push(format!("{pad}{} {words}{text:?} {:?}/{:?} {rect:?}", slot.public, style.outer, style.layout.display));
+            open.extend(slot.children.iter().rev().map(|n| (*n, depth + 1)));
+        }
+        out
+    }
+
+    fn check_places(&self) {
+        for (id, rect) in self.rects() {
+            assert!(rect.unwrap_or_default().iter().all(|v| v.is_finite()), "the box of {id} is {rect:?}");
+            let (_, metrics) = self.page.engine.metrics(self.page.engine.node_of(id));
+            assert!(metrics.iter().all(|v| v.is_finite()), "the metrics of {id} are {metrics:?}");
+        }
+    }
+
+    /// What the changes left has to look like the same document styled from the start.
+    fn check_styles(&mut self) {
+        self.page.engine.input.now = self.now;
+        self.page.flush();
+        let before = self.rects();
+        let tree = self.describe();
+        let env = Env { width: self.page.engine.env.width, height: 800.0, dark: false, reduced_motion: true, hover: true };
+        self.page.engine.set_env(env);
+        let root = self.page.engine.root;
+        self.page.engine.mark(root, flag::SUBTREE);
+        self.page.flush();
+        for ((id, before), (_, after)) in before.into_iter().zip(self.rects()) {
+            let near = match (before, after) {
+                (Some(a), Some(b)) => (0..4).all(|i| (a[i] - b[i]).abs() < 0.1),
+                (a, b) => a == b,
+            };
+            if !near {
+                for (old, new) in tree.iter().zip(self.describe()) {
+                    println!("{}{new}{}", if *old == new { "  " } else { "! " }, if *old == new { "".into() } else { format!("\n    was {old}") });
+                }
+                panic!("{id} has {before:?} and should have {after:?}");
+            }
+        }
+    }
+
+    fn close(mut self) {
+        for id in std::mem::take(&mut self.live) {
+            self.page.engine.remove(id);
+        }
+        self.page.flush();
+        let engine = &self.page.engine;
+        assert!(engine.nodes.iter().all(|n| n.flags & flag::LIVE == 0), "nodes stay");
+        assert!(engine.moving.is_empty() && engine.containers.is_empty() && engine.controls.is_empty(), "lists stay");
+        let log = self.page.log.borrow();
+        assert_eq!((log.live_items, log.live_paragraphs), (0, 0), "items and paragraphs stay");
+    }
+}
+
+fn any(seed: u64, log: Arc<Mutex<Vec<String>>>) {
+    let mut run = Run::new(seed, log);
+    for _ in 0..STEPS {
+        if run.random.one_in(3) { run.act() } else { run.change(true) }
+        if run.random.one_in(4) {
+            run.frame();
+            run.check_places();
+        }
+    }
+    run.close();
+}
+
+fn styles(seed: u64, log: Arc<Mutex<Vec<String>>>) {
+    let mut run = Run::new(seed, log);
+    let env = Env { width: 400.0, height: 800.0, dark: false, reduced_motion: true, hover: true };
+    run.page.engine.set_env(env);
+    for _ in 0..STEPS / 3 {
+        for _ in 0..1 + run.random.below(4) {
+            run.change(false);
+        }
+        run.check_styles();
+    }
+    run.close();
+}
+
+/// Runs documents until the time is over, each in its own thread, so that one without an end is found.
+fn repeat(name: &str, seconds: u64, one: fn(u64, Arc<Mutex<Vec<String>>>)) {
+    let number = |key: &str| std::env::var(key).ok().and_then(|v| v.parse::<u64>().ok());
+    let time = Duration::from_secs(number("VGCSS_RANDOM_SECONDS").unwrap_or(seconds));
+    let (start, first) = (Instant::now(), number("VGCSS_RANDOM_SEED").unwrap_or(1));
+    let mut seed = first;
+    while seed == first || start.elapsed() < time {
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let (done, wait) = mpsc::channel();
+        let steps = log.clone();
+        let thread = std::thread::Builder::new().stack_size(4 << 20).spawn(move || {
+            one(seed, steps);
+            let _ = done.send(());
+        });
+        let answer = wait.recv_timeout(LIMIT);
+        if answer.is_err() {
+            let steps = log.lock().unwrap_or_else(|e| e.into_inner());
+            let last = steps[steps.len().saturating_sub(number("VGCSS_RANDOM_LINES").unwrap_or(12) as usize)..].join("\n  ");
+            let reason = if answer == Err(mpsc::RecvTimeoutError::Timeout) { "has no end" } else { "panics" };
+            panic!("{name}: seed {seed} {reason} after {} steps:\n  {last}", steps.len());
+        }
+        thread.unwrap().join().unwrap();
+        seed += 1;
+    }
+    println!("{name}: {} documents in {:?}", seed - first, start.elapsed());
+}
+
+#[test]
+fn random_changes_and_input_do_no_harm() {
+    repeat("any", 10, any);
+}
+
+#[test]
+fn random_changes_give_the_style_of_a_new_document() {
+    repeat("styles", 10, styles);
+}

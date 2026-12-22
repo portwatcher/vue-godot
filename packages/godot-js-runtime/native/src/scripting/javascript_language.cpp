@@ -105,6 +105,12 @@ void JavaScriptLanguage::_bind_methods() {
 			godot::D_METHOD("get_language_name"),
 			&JavaScriptLanguage::_get_name);
 	godot::ClassDB::bind_method(
+			godot::D_METHOD("_before_draw"),
+			&JavaScriptLanguage::before_draw);
+	godot::ClassDB::bind_method(
+			godot::D_METHOD("_run_scheduled_jobs"),
+			&JavaScriptLanguage::run_scheduled_jobs);
+	godot::ClassDB::bind_method(
 			godot::D_METHOD(
 					"validate_source",
 					"source",
@@ -589,6 +595,35 @@ void JavaScriptLanguage::_frame() {
 			project->poll_file_changes();
 		}
 		project->pump_jobs();
+		project->collect_idle_garbage(screen_changed);
+		screen_changed = false;
+		watch_screen();
+	}
+}
+
+// Godot forgets during a draw that something on the screen changed, so the
+// question has to come just before it.
+void JavaScriptLanguage::watch_screen() {
+	if (watches_screen) {
+		return;
+	}
+	godot::Object *server = godot::Engine::get_singleton()->get_singleton("RenderingServer");
+	if (server != nullptr) {
+		watches_screen = true;
+		server->connect("frame_pre_draw", godot::Callable(this, "_before_draw"));
+	}
+}
+
+void JavaScriptLanguage::before_draw() {
+	godot::Object *server = godot::Engine::get_singleton()->get_singleton("RenderingServer");
+	if (server != nullptr && static_cast<bool>(server->call("has_changed"))) {
+		screen_changed = true;
+	}
+}
+
+void JavaScriptLanguage::run_scheduled_jobs() {
+	if (JavaScriptProjectRuntime *project = project_runtime()) {
+		project->run_scheduled_jobs();
 	}
 }
 

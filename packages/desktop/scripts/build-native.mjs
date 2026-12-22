@@ -53,7 +53,8 @@ export function resolveDesktopNativePlan(options = {}) {
   return { platform, arch, targets }
 }
 
-async function ensureGodotCpp() {
+/** Fetches the pinned godot-cpp into `directory`. Other native add-ons use it too. */
+export async function ensureGodotCpp(directory = thirdPartyDir) {
   const plan = resolveBootstrapPlan()
   const byName = Object.fromEntries(plan.dependencies.map((d) => [d.name, d]))
   const godotCpp = byName['godot-cpp']
@@ -62,15 +63,15 @@ async function ensureGodotCpp() {
     throw new Error('The godot-js-runtime dependency lock has no godot-cpp or SCons entry')
   }
   const sconsWheel = await downloadArchive(scons, plan.cacheDir)
-  const destination = path.join(thirdPartyDir, 'godot-cpp')
+  const destination = path.join(directory, 'godot-cpp')
   const marker = path.join(destination, '.vuegodot-desktop-commit')
   if (fs.existsSync(marker) && fs.readFileSync(marker, 'utf-8').trim() === godotCpp.commit) {
     return { sconsWheel, godotCppDir: destination }
   }
   const archive = await downloadArchive(godotCpp, plan.cacheDir)
   // On the same drive as the destination: a rename cannot change the drive.
-  fs.mkdirSync(thirdPartyDir, { recursive: true })
-  const staging = fs.mkdtempSync(path.join(thirdPartyDir, 'staging-'))
+  fs.mkdirSync(directory, { recursive: true })
+  const staging = fs.mkdtempSync(path.join(directory, 'staging-'))
   try {
     // Windows: its own tar; the one of Git Bash reads C: as a host name.
     run(process.platform === 'win32' ? 'C:\\Windows\\System32\\tar.exe' : 'tar', ['-xzf', archive, '-C', staging])

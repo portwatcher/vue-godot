@@ -1,0 +1,25 @@
+{
+  "enabled_classes": [
+    "Control",
+    "DisplayServer",
+    "Engine",
+    "FileAccess",
+    "Image",
+    "InputEvent",
+    "InputEventKey",
+    "InputEventMouseButton",
+    "InputEventMouseMotion",
+    "InputEventPanGesture",
+    "InputEventScreenDrag",
+    "InputEventScreenTouch",
+    "InputEventWithModifiers",
+    "OS",
+    "RenderingServer",
+    "StyleBox",
+    "TextServer",
+    "TextServerExtension",
+    "TextServerManager",
+    "Texture2D",
+    "Window"
+  ]
+}

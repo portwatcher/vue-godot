@@ -1,0 +1,251 @@
+// Shared steps of the fixture build, the benchmark and the parity tool.
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { crc32, deflateSync } from 'node:zlib'
+import { compile } from '@tailwindcss/node'
+import { compileCss } from '../dist/compiler/index.js'
+import { ChangeBatch } from '../dist/index.js'
+
+export const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+export const artifacts = path.join(packageRoot, '.artifacts')
+const require = createRequire(import.meta.url)
+
+export const FONT = {
+  family: 'Inter Variable',
+  file: require.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'),
+}
+
+/** The public pages, which every tool uses by default. */
+export const FIXTURES = ['login-card', 'layout-mix', 'controls', 'list', 'pictures', 'wrapping', 'languages', 'icons', 'gradients']
+/** Tailwind only writes classes that it sees; these are the ones the benchmark adds. */
+export const BENCH_CLASSES = ['opacity-60', 'btn-active', 'w-full', 'bg-red-500', 'transition-none']
+
+export function fixtureHtml(name) {
+  if (name === 'list') return listHtml()
+  if (name === 'pictures') return picturesHtml()
+  return fs.readFileSync(path.join(packageRoot, 'fixtures', `${name}.html`), 'utf8')
+}
+
+/** 143 rows of 7 elements: 1,004 elements with the page and the list. */
+function listHtml() {
+  const rows = Array.from({ length: 143 }, (_, i) => `
+  <li class="list-row flex items-center gap-3 border-b border-base-300 px-4 py-3">
+    <div class="size-10 shrink-0 rounded-box bg-primary/20"></div>
+    <div class="min-w-0 flex-1"><p class="truncate text-sm font-semibold">Conversation number ${i + 1}</p><p class="truncate text-xs text-base-content/60">The latest message of this entry, long enough to be cut</p></div>
+    <span class="badge badge-sm ${i % 3 ? 'badge-ghost' : 'badge-primary'}">${i % 60} min</span>
+    <button class="btn btn-ghost btn-xs">Open</button>
+  </li>`)
+  return `<ul class="list bg-base-100">${rows.join('')}</ul>`
+}
+
+/** A PNG of 96 x 64 pixels: soft colours, and a dark edge that shows what is cut off. */
+function testPicture() {
+  const [width, height] = [96, 64]
+  const rows = Buffer.alloc((width * 3 + 1) * height)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const edge = x < 4 || y < 4 || x >= width - 4 || y >= height - 4
+      rows.set(edge ? [20, 30, 60] : [90 + x, 220 - y * 2, 140 + y], y * (width * 3 + 1) + 1 + x * 3)
+    }
+  }
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data])
+    const out = Buffer.alloc(body.length + 8)
+    out.writeUInt32BE(data.length, 0)
+    body.copy(out, 4)
+    out.writeUInt32BE(crc32(body), body.length + 4)
+    return out
+  }
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(width, 0)
+  header.writeUInt32BE(height, 4)
+  header.set([8, 2], 8)
+  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  return Buffer.concat([signature, chunk('IHDR', header), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))])
+}
+
+const PNG_URL = 'data:image/png;base64,'
+
+/** Pictures with every `object-fit`, sizes from the ratio, a place for a Godot control, and things that move. */
+function picturesHtml() {
+  const image = (classes, more = '') => `<img class="${classes}" src="${PNG_URL}${testPicture().toString('base64')}" ${more}>`
+  const fits = ['object-fill', 'object-contain', 'object-cover', 'object-none', 'object-scale-down', 'object-cover object-left']
+  return `<main class="flex flex-col gap-4 p-4">
+  <div class="flex flex-wrap gap-3">${fits.map((fit) => image(`size-24 bg-base-300 ${fit}`)).join('')}</div>
+  <div class="flex items-start gap-3">${image('size-20 rounded-full object-cover')}${image('h-16 w-40 rounded-2xl object-cover')}${image('w-12 rounded')}</div>
+  <div class="flex items-start gap-3">${image('w-32')}${image('h-10')}${image('', 'width="60"')}</div>
+  <div class="w-60">${image('w-full rounded-box border border-base-300')}</div>
+  <div id="host" class="h-16 w-40 border border-base-300"></div>
+  <div id="fade" class="h-8 w-20 bg-primary transition-opacity duration-300">Fade</div>
+  <div id="grow" class="h-8 w-20 bg-secondary transition-all duration-200"></div>
+</main>`
+}
+
+/** Runs Tailwind over the class names of `html`. */
+export async function tailwind(html, extraClasses = []) {
+  const cssFile = path.join(packageRoot, 'fixtures/app.css')
+  const compiler = await compile(fs.readFileSync(cssFile, 'utf8'), {
+    base: path.dirname(cssFile),
+    onDependency() {},
+  })
+  const classes = [...html.matchAll(/class="([^"]*)"/g)].flatMap((m) => m[1].split(/\s+/))
+  return compiler.build([...new Set([...classes, ...extraClasses])])
+}
+
+export function pageDocument(html, css, fonts = [FONT]) {
+  const face = ({ family, file }) =>
+    `@font-face{font-family:'${family}';font-weight:100 900;src:url(data:font/woff2;base64,${fs.readFileSync(file).toString('base64')}) format('woff2-variations')}`
+  return `<!doctype html><html data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<style>${fonts.map(face).join('')}</style>
+<style>${css}</style></head><body>${html}</body></html>`
+}
+
+/** Opens the page in headless Chrome and returns its source tree and its boxes. */
+export async function readInChrome(documentHtml, { width = 412, height = 915, ratio = 1 } = {}) {
+  const { chromium } = await import('playwright-core')
+  const browser = await chromium.launch({ channel: 'chrome', headless: true, args: [`--force-device-scale-factor=${ratio}`] })
+  try {
+    const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: ratio, isMobile: true, hasTouch: true })
+    const page = await context.newPage()
+    // 0 is the ratio of the browser itself. An emulated one only enlarges the picture; a phone puts boxes on its pixels.
+    const devtools = await context.newCDPSession(page)
+    await devtools.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 0, mobile: true })
+    await page.setContent(documentHtml)
+    await page.evaluate(() => document.fonts.ready)
+    const nodes = await page.evaluate(() => {
+      const out = []
+      const isSeen = (node) => node.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+      const isShape = (node) => node instanceof SVGElement && node.ownerSVGElement !== null
+      const visit = (node, parent) => {
+        const id = out.length + 1
+        if (node.nodeType === Node.TEXT_NODE) {
+          const range = document.createRange()
+          range.selectNodeContents(node)
+          const r = range.getBoundingClientRect()
+          const host = node.parentElement
+          out.push({ id, parent, seen: isSeen(host), shape: isShape(host) || host instanceof SVGElement, text: node.data, rect: [r.x + scrollX, r.y + scrollY, r.width, r.height], lines: range.getClientRects().length })
+          return
+        }
+        if (node.nodeType !== Node.ELEMENT_NODE || node.tagName === 'HEAD') return
+        const r = node.getBoundingClientRect()
+        out.push({
+          id,
+          parent,
+          tag: node.localName,
+          attributes: Object.fromEntries([...node.attributes].map((a) => [a.name, a.value])),
+          rect: [r.x + scrollX, r.y + scrollY, r.width, r.height],
+          seen: isSeen(node),
+          shape: isShape(node),
+          hidden: getComputedStyle(node).display === 'none',
+        })
+        node.childNodes.forEach((child) => visit(child, id))
+      }
+      visit(document.documentElement, 0)
+      return out
+    })
+    // macOS makes text bolder; phones do not.
+    await page.addStyleTag({ content: '* { -webkit-font-smoothing: antialiased }' })
+    const { data } = await devtools.send('Page.captureScreenshot', { format: 'png' })
+    return { nodes, screenshot: Buffer.from(data, 'base64'), version: browser.version() }
+  } finally {
+    await browser.close()
+  }
+}
+
+/** A batch as one file: the length of the numbers, the numbers, the texts. */
+export function packBatch({ numbers, texts }) {
+  const length = Buffer.alloc(4)
+  length.writeUInt32LE(numbers.length)
+  return Buffer.concat([length, numbers, Buffer.from(texts)])
+}
+
+/** The change batch that a renderer would send for a first mount of `nodes`. */
+export function mountBatch(nodes) {
+  const batch = new ChangeBatch()
+  for (const node of nodes) {
+    if (node.text !== undefined) batch.createText(node.id, node.text)
+    else {
+      batch.createElement(node.id, node.tag)
+      for (const [name, value] of Object.entries(node.attributes)) batch.setAttribute(node.id, name, value)
+    }
+    if (node.parent) batch.insert(node.id, node.parent)
+  }
+  batch.setRoot(1)
+  return packBatch(batch.take())
+}
+
+/** A Godot project that loads the built add-on. */
+export function godotProject() {
+  const project = path.join(artifacts, 'project')
+  const library = path.join(packageRoot, 'addon/vuegodot_css/bin/libvuegodot_css.macos.template_release.dylib')
+  if (!fs.existsSync(library)) throw new Error('Run `npm run build:native --workspace=packages/css` first')
+  fs.mkdirSync(path.join(project, '.godot'), { recursive: true })
+  fs.writeFileSync(path.join(project, 'project.godot'), 'config_version=5\n[application]\nconfig/name="css harness"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n')
+  fs.writeFileSync(
+    path.join(project, 'css.gdextension'),
+    `[configuration]\nentry_symbol = "vuegodot_css_library_init"\ncompatibility_minimum = "4.8"\n[libraries]\nmacos = "${library}"\n`,
+  )
+  fs.writeFileSync(path.join(project, '.godot/extension_list.cfg'), 'res://css.gdextension\n')
+  fs.copyFileSync(path.join(packageRoot, 'scripts/harness.gd'), path.join(project, 'harness.gd'))
+  return project
+}
+
+/** Runs the harness and returns its JSON answer. `window` opens a real window to draw. */
+export function runGodot(job, { window = false } = {}) {
+  const godot = process.env.GODOT_BIN
+  if (!godot) throw new Error('Set GODOT_BIN to a Godot 4.8 or later binary')
+  const project = godotProject()
+  const base = path.join(artifacts, `${job.name}.${job.mode}`)
+  const jobFile = `${base}.job.json`
+  const outFile = `${base}.out.json`
+  fs.rmSync(outFile, { force: true })
+  fs.writeFileSync(jobFile, JSON.stringify({ ...job, out: outFile }))
+  const args = ['--path', project, '--audio-driver', 'Dummy', ...(window ? ['--resolution', job.viewport.join('x'), '--disable-vsync'] : ['--headless']), '--script', 'res://harness.gd', '--', jobFile]
+  const result = spawnSync(godot, args, { encoding: 'utf8', timeout: 90_000 })
+  if (!fs.existsSync(outFile)) {
+    throw new Error(`Godot gave no answer (${result.status ?? result.signal})\n${result.stdout}\n${result.stderr}`)
+  }
+  const noise = `${result.stdout}\n${result.stderr}`.split('\n').filter((l) => /ERROR|WARNING|SCRIPT/.test(l))
+  const answer = JSON.parse(fs.readFileSync(outFile, 'utf8'))
+  if (!Object.keys(answer).length) throw new Error(`The harness failed\n${noise.slice(0, 10).join('\n')}`)
+  return { ...answer, log: noise }
+}
+
+/** Compiles one page and writes everything the harness needs. */
+export async function preparePage(name, { css, html, extraClasses, viewport = [412, 915], ratio = 1, fonts = [] } = {}) {
+  fs.mkdirSync(artifacts, { recursive: true })
+  const source = html ?? fixtureHtml(name)
+  const sheet = css ?? (await tailwind(source, extraClasses))
+  const compiled = compileCss(sheet)
+  const ua = compileCss(fs.readFileSync(path.join(packageRoot, 'src/ua.css'), 'utf8'))
+  const chrome = await readInChrome(pageDocument(source, sheet, [FONT, ...fonts]), { width: viewport[0], height: viewport[1], ratio })
+  const file = (suffix, data) => {
+    const target = path.join(artifacts, `${name}.${suffix}`)
+    fs.writeFileSync(target, data)
+    return target
+  }
+  file('chrome.png', chrome.screenshot)
+  const pictures = chrome.nodes
+    .filter((node) => node.tag === 'img' && node.attributes.src?.startsWith(PNG_URL))
+    .map((node) => ({ id: node.id, file: file(`${node.id}.png`, Buffer.from(node.attributes.src.slice(PNG_URL.length), 'base64')) }))
+  return {
+    chrome,
+    compiled,
+    cssBytes: sheet.length,
+    css: sheet,
+    job: {
+      name,
+      viewport,
+      ratio,
+      fonts: [FONT, ...fonts],
+      ua: file('ua.vgcss', ua.table),
+      table: file('app.vgcss', compiled.table),
+      batch: file('mount.bin', mountBatch(chrome.nodes)),
+      pictures,
+      ids: chrome.nodes.length,
+    },
+  }
+}

@@ -1,0 +1,19 @@
+[package]
+name = "vuegodot_css_core"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+taffy = { version = "=0.17.0", default-features = false, features = ["std", "flexbox", "grid", "block_layout", "calc", "content_size"] }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"

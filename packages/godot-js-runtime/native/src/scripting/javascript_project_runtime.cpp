@@ -301,6 +301,7 @@ struct JavaScriptProjectRuntime::Impl {
 	std::uint64_t first_module_evaluation_time_microseconds = 0;
 	bool first_module_evaluation_recorded = false;
 	bool stopping = false;
+	bool jobs_scheduled = false;
 
 	bool on_owner_thread() const {
 		return std::this_thread::get_id() == owner_thread;
@@ -340,6 +341,26 @@ struct JavaScriptProjectRuntime::Impl {
 			report("<project>", "runtime startup", detail);
 			return false;
 		}
+		host->set_promise_job_hooks({
+				[this] {
+					// Jobs of a context that a reload is about to replace never
+					// run.
+					return !stopping && !pending_reload_keep_state.has_value();
+				},
+				[this] {
+					// Godot runs deferred calls after its current work and
+					// before it draws. It finds this one by object and name,
+					// so nothing in its queue points into the add-on.
+					JavaScriptLanguage *language = JavaScriptLanguage::get_singleton();
+					if (!jobs_scheduled && language != nullptr) {
+						jobs_scheduled = true;
+						language->call_deferred("_run_scheduled_jobs");
+					}
+				},
+				[this](const EvaluationResult &result) {
+					report("<project>", "Promise job drain", evaluation_error(result));
+				},
+		});
 		godot::UtilityFunctions::print(
 				"[godot-js-runtime] PROJECT_RUNTIME_STARTED live=",
 				static_cast<int64_t>(RuntimeHost::live_runtime_count()));
@@ -927,6 +948,7 @@ struct JavaScriptProjectRuntime::Impl {
 			return false;
 		}
 		const std::string method_name = standard_string(method);
+		const JavaScriptCallScope call_scope(host->call_boundary(), CallMoment::ENGINE_WORK);
 		std::string conversion_error;
 		const EvaluationResult operation = host->run_javascript_operation(
 				standard_string(instance.script()->source_path()),
@@ -1343,11 +1365,33 @@ void JavaScriptProjectRuntime::pump_jobs() {
 	if (impl->host == nullptr) {
 		return;
 	}
-	const EvaluationResult result = impl->host->pump_jobs();
+	const EvaluationResult result = impl->host->pump_frame_jobs();
 	if (!result.ok) {
 		impl->report("<project>", "Promise job drain", evaluation_error(result));
 	}
 	impl->apply_pending_reload();
+}
+
+void JavaScriptProjectRuntime::collect_idle_garbage(bool screen_changed) {
+	if (impl != nullptr && !impl->stopping && impl->host != nullptr) {
+		impl->host->collect_idle_garbage(screen_changed, std::chrono::steady_clock::now());
+	}
+}
+
+GarbageCollectionInfo JavaScriptProjectRuntime::garbage_collection_info() const {
+	return impl == nullptr || impl->host == nullptr
+			? GarbageCollectionInfo{}
+			: impl->host->garbage_collection_info();
+}
+
+void JavaScriptProjectRuntime::run_scheduled_jobs() {
+	if (impl == nullptr) {
+		return;
+	}
+	impl->jobs_scheduled = false;
+	if (impl->host != nullptr) {
+		impl->host->run_waiting_jobs();
+	}
 }
 
 void JavaScriptProjectRuntime::shutdown() noexcept {
@@ -1372,6 +1416,12 @@ std::size_t JavaScriptProjectRuntime::memory_usage_bytes() const {
 	return impl == nullptr || impl->host == nullptr
 			? 0
 			: impl->host->memory_usage_bytes();
+}
+
+std::size_t JavaScriptProjectRuntime::bytecode_module_count() const {
+	return impl == nullptr || impl->host == nullptr
+			? 0
+			: impl->host->bytecode_module_count();
 }
 
 std::uint64_t JavaScriptProjectRuntime::initialization_time_microseconds() const {
