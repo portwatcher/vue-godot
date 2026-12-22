@@ -1,13 +1,13 @@
 name: Desktop Native Add-on Release
 
 # Builds the vuegodot_desktop add-on archive. It publishes a GitHub release
-# only for a `desktop-native-v*` tag; a manual run uploads the archive as a
+# only for a `vuegodot_desktop-v*` tag; a manual run uploads the archive as a
 # workflow artifact.
 
 on:
   push:
     tags:
-      - 'desktop-native-v*'
+      - 'vuegodot_desktop-v*'
   workflow_dispatch:
 
 permissions:
@@ -81,10 +81,10 @@ jobs:
       - name: Sign ad hoc and package
         run: |
           package_version="$(node -p "require('./packages/desktop/package.json').version")"
-          # The add-on has its own version, the tag's (desktop-native-v0.0.2 is
+          # The add-on has its own version, the tag's (desktop-native-v0.0.2 was
           # built from @vue-godot/desktop 0.0.3); a manual run uses the package's.
-          if [[ "$GITHUB_REF" == refs/tags/desktop-native-v* ]]; then
-            version="${GITHUB_REF_NAME#desktop-native-v}"
+          if [[ "$GITHUB_REF" == refs/tags/vuegodot_desktop-v* ]]; then
+            version="${GITHUB_REF_NAME#vuegodot_desktop-v}"
           else
             version="$package_version"
           fi
@@ -114,7 +114,7 @@ jobs:
           path: .artifacts/desktop-native/
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/desktop-native-v')
+    if: startsWith(github.ref, 'refs/tags/vuegodot_desktop-v')
     needs: build
     runs-on: ubuntu-22.04
     permissions:
@@ -133,6 +133,6 @@ jobs:
         run: >-
           gh release create "$GITHUB_REF_NAME"
           --repo "$GITHUB_REPOSITORY"
-          --title "vuegodot_desktop ${GITHUB_REF_NAME#desktop-native-v}"
+          --title "vuegodot_desktop ${GITHUB_REF_NAME#vuegodot_desktop-v}"
           --notes "Native desktop add-on for @vue-godot/desktop (macOS universal, Windows x64). Verify with SHA256SUMS."
           release/*
