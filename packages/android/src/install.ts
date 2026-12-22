@@ -1,5 +1,6 @@
 import { registerDeviceCapability } from '@vue-godot/device'
 import type { DeviceCapabilityStatus } from '@vue-godot/device'
+import { createMicrophoneMediaDevicesAdapter } from '@vue-godot/device/microphone-stream'
 import { readString } from '@vue-godot/device/native'
 import { ANDROID_PLUGIN_NAME, nativeAndroid } from './native/bridge.js'
 import { createNativeEventSource } from './native/events.js'
@@ -65,6 +66,7 @@ export function installAndroid(options: InstallAndroidOptions = {}): AndroidInst
       createAndroidPermissions(),
       ...createAndroidFiles(),
       createAndroidMicrophone(),
+      { adapter: createMicrophoneMediaDevicesAdapter(ANDROID_PLUGIN_NAME, () => androidStatus('media-devices')) },
       createAndroidAudioSession(),
       createAndroidSystem(),
       createAndroidNetwork(),

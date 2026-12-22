@@ -173,8 +173,16 @@ export async function asyncDelay(ms: number): Promise<void> {
   const tree = getSceneTree()
 
   if (tree) {
-    const timer = tree.create_timer(delay / 1000, true, false, true)
-    await timer.timeout.as_promise()
+    // Godot takes the whole time of the current frame off a new timer, so it
+    // can fire up to one frame early. Wait for the rest; as in browsers, less
+    // than a millisecond does not count.
+    const end = nowMilliseconds() + delay
+    let rest = delay
+    do {
+      const timer = tree.create_timer(rest / 1000, true, false, true)
+      await timer.timeout.as_promise()
+      rest = end - nowMilliseconds()
+    } while (rest >= 1)
     return
   }
 

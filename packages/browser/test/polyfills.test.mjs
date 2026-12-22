@@ -65,6 +65,7 @@ const {
   resolveObjectURL,
   revokeObjectURL,
   navigator: godotNavigator,
+  followNetwork,
   setNavigatorOnline,
   setInterval: godotSetInterval,
   setTimeout: godotSetTimeout,
@@ -333,6 +334,41 @@ test('navigator.onLine changes dispatch online and offline events', () => {
 
   assert.ok(godotNavigator instanceof GodotNavigator)
   assert.equal(godotNavigator.onLine, true)
+  assert.deepEqual(events, ['offline', 'online'])
+})
+
+test('navigator.onLine follows the network adapter, also one that comes later', () => {
+  followNetwork()
+  const target = getGlobalEventTarget()
+  const events = []
+  const note = (event) => events.push(event.type)
+  target.addEventListener('online', note)
+  target.addEventListener('offline', note)
+  let online = false
+  let handler = null
+  const adapter = {
+    capability: 'network',
+    pluginName: 'mock-network',
+    readNetwork: () => ({ online, validated: online, type: 'wifi', metered: false }),
+    subscribeNetwork(next) {
+      handler = next
+      return { disconnect: () => (handler = null) }
+    },
+  }
+  const unregister = registerDeviceCapability(adapter)
+  assert.equal(godotNavigator.onLine, false)
+  online = true
+  handler(adapter.readNetwork())
+  handler(adapter.readNetwork())
+  assert.equal(godotNavigator.onLine, true)
+  unregister()
+  assert.equal(handler, null)
+  // A service that the project leaves off changes nothing.
+  registerDeviceCapability({ ...adapter, readNetwork: () => { throw new Error('off') } })
+  assert.equal(godotNavigator.onLine, true)
+  deviceCapabilities.clear()
+  target.removeEventListener('online', note)
+  target.removeEventListener('offline', note)
   assert.deepEqual(events, ['offline', 'online'])
 })
 
@@ -773,6 +809,68 @@ test('navigator.mediaDevices.getUserMedia wraps adapter streams and tracks', asy
   } finally {
     unregister()
     deviceCapabilities.clear()
+  }
+})
+
+test('a media track can be muted, gives its sound to a receiver, and fires ended', async () => {
+  const calls = []
+  let end = null
+  const unregister = registerDeviceCapability({
+    capability: 'media-devices',
+    pluginName: 'mock-media',
+    getUserMedia: async () => ({
+      id: 's',
+      getTracks: () => [
+        {
+          id: 'a',
+          kind: 'audio',
+          stop: () => calls.push('stop'),
+          setEnabled: (enabled) => calls.push(enabled),
+          subscribeEnded(handler) {
+            end = handler
+            return { disconnect() {} }
+          },
+          getSettings: () => ({ sampleRate: 16000 }),
+          connectAudio(output) {
+            calls.push(output)
+            return { disconnect: () => calls.push('disconnected') }
+          },
+        },
+      ],
+    }),
+  })
+  try {
+    const stream = await godotMediaDevices.getUserMedia({ audio: true })
+    const [track] = stream.getAudioTracks()
+    const output = { onLevel() {} }
+    track.enabled = false
+    track.connectAudio(output).disconnect()
+    assert.deepEqual(calls, [false, output, 'disconnected'])
+    assert.deepEqual([track.enabled, track.getSettings()], [false, { sampleRate: 16000 }])
+    const events = []
+    track.onended = () => events.push('onended')
+    track.addEventListener('ended', () => events.push(track.readyState))
+    end()
+    end()
+    track.stop()
+    assert.deepEqual([events, stream.active, calls.length], [['onended', 'ended'], false, 3])
+  } finally {
+    unregister()
+  }
+})
+
+test('a microphone that does not start is a NotReadableError', async () => {
+  const unregister = registerDeviceCapability({
+    capability: 'media-devices',
+    pluginName: 'mock-media',
+    getUserMedia: async () => {
+      throw new Error('in use')
+    },
+  })
+  try {
+    await assert.rejects(godotMediaDevices.getUserMedia({ audio: true }), { name: 'NotReadableError', message: 'in use' })
+  } finally {
+    unregister()
   }
 })
 

@@ -7,8 +7,10 @@ import {
   deviceCapabilities,
   packedStringArrayToStrings,
   type DevicePermissionState,
+  type DeviceSubscription,
   type PermissionAdapter,
 } from '@vue-godot/device'
+import { getNetworkState, onNetworkChange } from '@vue-godot/device/network'
 import { GodotAbortController } from './abort.js'
 import {
   clipboard,
@@ -300,9 +302,9 @@ function readUserAgent(): string {
 /**
  * Minimal `Navigator` implementation.
  *
- * The `onLine` value starts optimistically as `true`, matching browsers. It is
- * updated by explicit reachability checks or by tests/adapters using
- * `setNavigatorOnline()`.
+ * The `onLine` value starts optimistically as `true`, matching browsers. It
+ * follows a registered `NetworkAdapter` (see `followNetwork()`), and explicit
+ * reachability checks and `setNavigatorOnline()` update it.
  */
 export class GodotNavigator {
   private _online = true
@@ -370,6 +372,36 @@ export function configureNetworkReachability(
 
 export function getNetworkReachabilityOptions(): Required<GodotNetworkReachabilityOptions> {
   return { ...reachabilityOptions }
+}
+
+let networkSubscription: DeviceSubscription | null = null
+let following = false
+
+function connectNetwork(): void {
+  networkSubscription?.disconnect()
+  networkSubscription = null
+  try {
+    const state = getNetworkState()
+    if (!state) return
+    navigator._setOnline(state.online)
+    networkSubscription = onNetworkChange(({ online }) => navigator._setOnline(online))
+  } catch {
+    // The project leaves the network service off: `onLine` stays as it is.
+  }
+}
+
+/**
+ * Let `navigator.onLine` and the `online` and `offline` events follow the
+ * registered `NetworkAdapter`, now and when one comes later.
+ * `installBrowserAPIs()` calls it. Idempotent.
+ */
+export function followNetwork(): void {
+  if (following) return
+  following = true
+  deviceCapabilities.onAdapterChange((capability) => {
+    if (capability === 'network') connectNetwork()
+  })
+  connectNetwork()
 }
 
 export function setNavigatorOnline(online: boolean): void {

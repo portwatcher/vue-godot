@@ -21,6 +21,7 @@ import type {
   InsetEdges,
   MotionSensorKind,
   MotionSensorValue,
+  NativeCallable,
   NetworkState,
   NotificationChannel,
   PickedFile,
@@ -34,8 +35,8 @@ const SINGLETON = 'VueGodotAndroid'
 
 interface AndroidSingleton {
   call(method: string, ...args: ReadonlyArray<string | number | boolean>): unknown
-  connect(signal: string, callable: Callable): unknown
-  disconnect(signal: string, callable: Callable): unknown
+  connect(signal: string, callable: NativeCallable): unknown
+  disconnect(signal: string, callable: NativeCallable): unknown
 }
 
 /** One thing that happened on the Android side; `data` is a Dictionary. */
@@ -88,6 +89,17 @@ const NETWORKS: ReadonlyArray<NetworkState['type']> = ['wifi', 'cellular', 'ethe
 const FOCUS_STATES: readonly AudioFocusState[] = ['gained', 'duck', 'paused', 'lost']
 const APP_STATES: readonly AppState[] = ['active', 'inactive', 'background']
 const PERMISSION_STATES: readonly DevicePermissionState[] = ['granted', 'denied', 'prompt', 'unknown']
+
+/** What the capture thread does with a block. */
+export interface NativeMicrophoneOutputs {
+  /** Keep it for takeMicrophoneBlocks(). */
+  blocks: boolean
+  /** Emit the signal `microphone_block`. */
+  signal: boolean
+  /** Send a `microphone-level` event. */
+  levels: boolean
+  muted: boolean
+}
 
 export interface NativeMicrophoneBlock {
   pcm16: Uint8Array
@@ -202,8 +214,21 @@ export const nativeAndroid = {
   openAppSettings(): void {
     call('openAppSettings')
   },
-  startMicrophone(id: number, options: { sampleRate: number; blockMs: number; maxQueueMs: number; voiceProcessing: boolean; keepWhileInactive: boolean }): void {
-    call('startMicrophone', id, JSON.stringify(options))
+  startMicrophone(
+    id: number,
+    options: { sampleRate: number; blockMs: number; maxQueueMs: number; voiceProcessing: boolean; keepWhileInactive: boolean },
+    outputs: NativeMicrophoneOutputs,
+  ): void {
+    call('startMicrophone', id, JSON.stringify({ ...options, outputs }))
+  },
+  setMicrophoneOutputs(id: number, outputs: NativeMicrophoneOutputs): void {
+    call('setMicrophoneOutputs', id, JSON.stringify(outputs))
+  },
+  /** Godot hands each block to `target`; JavaScript does not see it. */
+  connectMicrophone(target: NativeCallable): () => void {
+    const plugin = singleton()
+    plugin?.connect('microphone_block', target)
+    return () => plugin?.disconnect('microphone_block', target)
   },
   stopMicrophone(id: number): void {
     call('stopMicrophone', id)

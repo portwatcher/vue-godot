@@ -52,7 +52,11 @@ class VueGodotAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
 
     override fun getPluginName() = "VueGodotAndroid"
 
-    override fun getPluginSignals() = setOf(SignalInfo(EVENTS_PENDING))
+    override fun getPluginSignals() = setOf(
+        SignalInfo(EVENTS_PENDING),
+        // The sound for native and GDScript objects, without JavaScript.
+        SignalInfo(MICROPHONE_BLOCK, ByteArray::class.java, Int::class.javaObjectType),
+    )
 
     override fun onMainCreate(activity: Activity?): View? {
         val owner = activity as? ComponentActivity ?: return null
@@ -168,7 +172,10 @@ class VueGodotAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
         val capture = MicrophoneCapture(
             id, wanted.getInt("sampleRate"), wanted.getInt("blockMs"), wanted.getInt("maxQueueMs"), wanted.getBoolean("voiceProcessing"),
             wanted.getBoolean("keepWhileInactive"),
+            MicrophoneOutputs(wanted.getJSONObject("outputs")),
             { events.add("microphone-blocks", latestOnly = true) },
+            { pcm, sampleRate -> emitSignal(MICROPHONE_BLOCK, pcm, sampleRate) },
+            { events.add("microphone-level", it, latestOnly = true) },
             { events.addReply("microphone", it) },
         )
         microphone = capture
@@ -183,6 +190,11 @@ class VueGodotAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
     @UsedByGodot
     fun stopMicrophone(id: Int) {
         microphone?.takeIf { it.id == id }?.stop("stopped")
+    }
+
+    @UsedByGodot
+    fun setMicrophoneOutputs(id: Int, outputs: String) {
+        microphone?.takeIf { it.id == id }?.outputs = MicrophoneOutputs(JSONObject(outputs))
     }
 
     /** The waiting blocks of the last capture that was started. */
@@ -265,6 +277,7 @@ class VueGodotAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
 
     private companion object {
         const val EVENTS_PENDING = "events_pending"
+        const val MICROPHONE_BLOCK = "microphone_block"
         const val RESUME_WAIT_MS = 1000L
     }
 }
