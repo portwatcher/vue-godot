@@ -187,3 +187,20 @@ fn a_box_of_a_pseudo_element_can_move() {
         assert!(page.engine.moving.is_empty());
     }
 }
+
+#[test]
+fn the_tick_of_a_checkbox_can_move() {
+    for display in ["inline-block", "inline-grid", "block"] {
+        let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "input", "tick", &format!("display: {display}"))]);
+        page.engine.set_attribute(2, "type", Some("checkbox"));
+        page.flush();
+        page.frame(0.0);
+        page.engine.set_attribute(2, "class", Some("tick off"));
+        page.flush();
+        page.frame(16.0);
+        page.frame(50.0);
+        page.frame(101.0);
+        assert_eq!(page.engine.computed(2, "opacity", 1), "0.5", "{display}");
+        assert!(page.engine.moving.is_empty(), "{display}");
+    }
+}
