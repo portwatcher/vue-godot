@@ -290,6 +290,8 @@ Rules for text controls:
 - Running composition text is shown, but it is not part of the value. `compositionend` has no data and comes *before*
   the last `input`, because Godot delivers the final characters as typed text. Browsers differ here.
 - There are no selection handles for touch and no `::selection` colours yet.
+- On Android a keyboard sends Backspace once for each UTF-16 unit of the letter that it deletes. The engine deletes the letter
+  with the first key and ignores the rest of them for 30 ms.
 - When the screen keyboard opens, the caller gives the engine the smaller viewport. The engine does not move the page itself.
 
 Rules for the controls with parts:
@@ -305,7 +307,8 @@ Rules for the controls with parts:
   always `#rrggbb`. `prevented` on the `click` keeps it closed.
 - `file`: the engine draws the button and the text. Opening the picker of the system on `click` is the job of the caller. Then
   `setTextValue` with the name shows the file.
-- `progress` without `value` matches `:indeterminate`.
+- `progress` without `value` matches `:indeterminate`. It has the look of Chrome on a Mac until the page sets a background or a
+  border (also `border: 0`, as Tailwind does) or `appearance: none`. After that only the parts draw something.
 
 ### Inline SVG
 
