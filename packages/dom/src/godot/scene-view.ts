@@ -42,6 +42,8 @@ export class SceneView {
     const { viewport, control } = this
     viewport.transparent_bg = options.transparent !== false
     viewport.own_world_3d = true
+    // Off in a `SubViewport`: without it an `AudioStreamPlayer3D` of the scene is silent.
+    viewport.audio_listener_enable_3d = true
     viewport.render_target_update_mode = SubViewport.UpdateMode.UPDATE_DISABLED
     viewport.add_child(scene)
     control.add_child(viewport)

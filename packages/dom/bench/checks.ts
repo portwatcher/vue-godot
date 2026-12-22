@@ -1,5 +1,5 @@
 // What only the engine has, or what a headless Chrome cannot show: lists, Back, the picture loader, transitions, 3D.
-import { BoxMesh, Camera3D, Color, DirAccess, FileAccess, MeshInstance3D, Node3D, PackedByteArray, Performance, StandardMaterial3D, SubViewport, type Texture2D, Time, Vector3, type Viewport } from 'godot'
+import { AudioServer, AudioStreamPlayer3D, AudioStreamWAV, BoxMesh, Camera3D, Color, DirAccess, FileAccess, MeshInstance3D, Node3D, PackedByteArray, Performance, StandardMaterial3D, SubViewport, Time, type Texture2D, type Viewport, Vector3 } from 'godot'
 import { createApp, h, ref, Teleport, Transition, type VNode } from 'vue'
 import type { Document } from '../src/document'
 import type { GodotViewElement, HTMLAudioElement, HTMLDialogElement, HTMLFormElement, HTMLElement, HTMLImageElement, HTMLInputElement, HTMLSelectElement } from '../src/index'
@@ -254,6 +254,16 @@ export async function runChecks({ document, host, input, frames, viewport, addre
   camera.position = new Vector3(0, 0, 3)
   scene.add_child(cube)
   scene.add_child(camera)
+  const humming = new AudioStreamWAV()
+  humming.data = PackedByteArray.fromTypedArray(Uint8Array.from({ length: 8000 }, (_, at) => (at % 40 < 20 ? 60 : 196)))
+  humming.mix_rate = 8000
+  humming.loop_mode = AudioStreamWAV.LoopMode.LOOP_FORWARD
+  humming.loop_end = 8000
+  const player = new AudioStreamPlayer3D()
+  player.stream = humming
+  player.autoplay = true
+  scene.add_child(player)
+  const loudness = (): number => AudioServer.get_bus_peak_volume_left_db(0, 0)
   const controls = host.control.get_child_count()
   const scenes = new SceneView(scene, { transparent: false })
   await show('<godot-view style="display: block; width: 200px; height: 100px"></godot-view><div style="height: 3000px"></div>')
@@ -273,10 +283,14 @@ export async function runChecks({ document, host, input, frames, viewport, addre
   equal('godot-view: the scene is on the screen', [pixel.r > 0.9, pixel.g < 0.1], [true, true])
   await tap(view)
   equal('godot-view: a tap arrives at the element', taps, 1)
+  await until(() => loudness() > -60)
+  equal('godot-view: a sound in the scene is heard', loudness() > -60, true)
   equal('godot-view: renders while it is visible', updates(), true)
   document.documentElement.scrollTop = 1500
   await until(() => !updates())
   equal('godot-view: stops outside the screen', updates(), false)
+  await until(() => loudness() < -60)
+  equal('godot-view: its sound stops there too', loudness() < -60, true)
   document.documentElement.scrollTop = 0
   await until(updates)
   equal('godot-view: starts again', updates(), true)
