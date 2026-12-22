@@ -174,7 +174,8 @@ impl Engine {
         let value = if self.is_select(node) {
             let options = self.options(node);
             let chosen = options.iter().rev().find(|n| self.attribute(**n, "selected").is_some()).or(options.first());
-            chosen.map(|n| self.option_label(*n)).unwrap_or_default()
+            // Without options the select shows its own text.
+            self.option_label(chosen.copied().unwrap_or(node))
         } else if self.is_multiline(node) {
             let children = &self.nodes[node as usize].children;
             let text: String = children.iter().filter_map(|n| self.nodes[*n as usize].text.as_deref()).collect();
@@ -209,7 +210,11 @@ impl Engine {
     }
 
     pub fn widest_option(&mut self, select: NodeId, style: &Rc<Style>) -> f32 {
-        let labels: Vec<String> = self.options(select).into_iter().map(|n| self.option_label(n)).filter(|l| !l.is_empty()).collect();
+        let mut shown = self.options(select);
+        if shown.is_empty() {
+            shown.push(select);
+        }
+        let labels: Vec<String> = shown.into_iter().map(|n| self.option_label(n)).filter(|l| !l.is_empty()).collect();
         let font = self.font_of(style);
         labels.iter().fold(0.0, |widest, label| {
             let (paragraph, width) = self.host.shape(&[run_of(label, font, style)]);

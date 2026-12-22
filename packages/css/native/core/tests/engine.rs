@@ -140,6 +140,16 @@ fn a_tall_button_centres_its_text_and_a_select_is_as_wide_as_its_options() {
     let text = page.rect(6);
     assert_eq!(text[1] + text[3] / 2.0, 45.0);
     assert_eq!((page.rect(3)[2], page.rect(3)[3]), (40.0, 30.0));
+    assert_eq!(page.engine.text_state(page.engine.node_of(3)).unwrap().0, "a");
+    page.engine.set_attribute(5, "selected", Some(""));
+    assert_eq!(page.engine.text_state(page.engine.node_of(3)).unwrap().0, "aaaa");
+    // A caller can also send only the text of the chosen option.
+    page.engine.remove(4);
+    page.engine.remove(5);
+    page.engine.create_text(9, "bb");
+    page.engine.insert(9, 3, 0);
+    assert_eq!(page.engine.text_state(page.engine.node_of(3)).unwrap().0, "bb");
+    assert_eq!(page.rect(3)[2], 20.0);
 }
 
 #[test]
