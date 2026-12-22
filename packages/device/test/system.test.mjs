@@ -15,7 +15,12 @@ const {
 } = await import('../dist/index.js')
 
 const {
+  getColorScheme,
   getDisplayServerName,
+  getPreferredLocales,
+  onAppStateChange,
+  onColorSchemeChange,
+  setKeepScreenOn,
   getOSName,
   hasOSFeature,
   isWindowLifecycleSupported,
@@ -283,4 +288,34 @@ test('native notification helper delegates to registered notification adapters',
     unregister()
     deviceCapabilities.clear()
   }
+})
+
+test('languages, color scheme, screen and app state work without an adapter', () => {
+  deviceCapabilities.clear()
+  resetOS()
+  resetDisplayServer()
+  const display = globalThis.__vueGodotDeviceMockDisplayServer
+  assert.deepEqual(getPreferredLocales(), ['en-US'])
+
+  const schemes = []
+  const subscription = onColorSchemeChange((scheme) => schemes.push(scheme))
+  assert.equal(getColorScheme(), 'light')
+  display.dark = true
+  display.themeCallback.handler()
+  display.themeCallback.handler()
+  subscription.disconnect()
+  display.dark = false
+  display.themeCallback.handler()
+  assert.deepEqual(schemes, ['dark'])
+
+  setKeepScreenOn(true)
+  assert.equal(display.keepOn, true)
+
+  const states = []
+  const appState = onAppStateChange(({ state }) => states.push(state))
+  const callback = [...display.windowCallbacks.values()][0]
+  callback.handler(3)
+  callback.handler(2)
+  appState.disconnect()
+  assert.deepEqual(states, ['inactive', 'active'])
 })

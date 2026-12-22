@@ -228,6 +228,14 @@ export function load(url, context, nextLoad) {
           return globalThis[key]
         }
 
+        export class SceneTree {}
+
+        export class Engine {
+          static get_main_loop() {
+            return null
+          }
+        }
+
         export class DisplayServer {
           static get_display_safe_area() {
             return mockDisplayServerState().safeArea

@@ -197,6 +197,7 @@ builds, exports, and platform constraints.
 | [`@vue-godot/intl`](./packages/intl/README.md)                 | Format numbers, dates, and lists with `Intl`                |
 | [`@vue-godot/device`](./packages/device/README.md)             | Register typed native capability adapters                   |
 | [`@vue-godot/desktop`](./packages/desktop/README.md)           | Desktop windows, click passthrough, tray, browser sign-in   |
+| [`@vue-godot/android`](./packages/android/README.md)           | Android sign-in pages, links, secure storage, insets, back  |
 | [`@vue-godot/cli`](./packages/cli/README.md)                   | Create projects, integrate Vue, and generate types          |
 | [`vue-godot`](./packages/vue-godot/README.md)                  | Run the CLI with `npx vue-godot`                            |
 

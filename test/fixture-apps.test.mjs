@@ -28,6 +28,26 @@ const fixtureApps = [
     },
   },
   {
+    id: 'android-demo',
+    entryComponent: 'App.vue',
+    requiredDependencies: [
+      '@vue-godot/android',
+      '@vue-godot/browser',
+      '@vue-godot/device',
+      '@vue-godot/html',
+      '@vue-godot/runtime-tscn',
+    ],
+    usesHtmlPlugin: true,
+    sources: {
+      'vue/src/main.ts': ['installBrowserAPIs()', 'installAndroid()', 'app.use(htmlPlugin'],
+      'vue/src/App.vue': ['<SafeAreaView', '<KeyboardAvoidingView', 'readInitialOpenUrl', 'onOpenUrl', 'onBack'],
+      'vue/src/sign-in.ts': ['openBrowserSession', 'setSecureItem'],
+      'vue/src/screens/StorageScreen.vue': ['getSecureItem', 'removeSecureItem'],
+      'vue/src/screens/InsetsScreen.vue': ['onInsetsChange', 'setSystemBars'],
+      'vue/src/screens/BackScreen.vue': ['onProgress', 'leaveApp'],
+    },
+  },
+  {
     id: 'desktop-companion-demo',
     entryComponent: 'App.vue',
     requiredDependencies: [

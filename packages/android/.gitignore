@@ -1,0 +1,6 @@
+native/build/
+native/.gradle/
+native/.kotlin/
+native/local.properties
+# Built by `npm run build:native`; shipped in the add-on release ZIP.
+addon/vuegodot_android/bin/

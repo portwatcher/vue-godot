@@ -87,6 +87,11 @@ export const releasePackageConfigs = [
     expectedFiles: ['dist/index.js', 'dist/index.d.ts'],
   },
   {
+    name: '@vue-godot/android',
+    dir: 'packages/android',
+    expectedFiles: ['dist/index.js', 'dist/index.d.ts'],
+  },
+  {
     name: '@vue-godot/desktop',
     dir: 'packages/desktop',
     expectedFiles: [
@@ -109,6 +114,7 @@ const publishOrder = [
   '@vue-godot/runtime-tscn',
   '@vue-godot/device',
   '@vue-godot/browser',
+  '@vue-godot/android',
   '@vue-godot/intl',
   '@vue-godot/desktop',
   '@vue-godot/html',

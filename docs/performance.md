@@ -68,6 +68,32 @@ For code that runs before browser APIs install, use `Date.now()` or Godot
 timing helpers and convert to the same log format. Always include the target
 platform, export mode, and hardware class with recorded numbers.
 
+## Android Baseline
+
+`test/fixtures/android-baseline` is a small app that measures an EXPORTED APK:
+start, first mount, frame times in lists, QuickJS loops and memory. It writes one
+`[baseline] {json}` line for each result. Build it and compare a debug and a
+release APK on the one connected device or emulator:
+
+```bash
+cd test/fixtures/android-baseline
+unzip -o <godot-js-runtime release>.zip
+npx vite build
+"$GODOT_BIN" --headless --path . --import
+"$GODOT_BIN" --headless --path . --export-debug Android build/baseline-debug.apk
+"$GODOT_BIN" --headless --path . --export-release Android build/baseline-release.apk
+cd ../../..
+node scripts/bench-android.mjs \
+  debug=test/fixtures/android-baseline/build/baseline-debug.apk \
+  release=test/fixtures/android-baseline/build/baseline-release.apk
+```
+
+Run `npm run build` once before, export one APK at a time (two exports at the same
+time use the same temporary file), and give Godot a release keystore through the
+`GODOT_ANDROID_KEYSTORE_RELEASE_*` variables. Numbers from an emulator are not phone
+numbers: use them only to compare two builds on the same machine. The fixture also
+runs with a desktop Godot, which gives the same loops on the host.
+
 ## Large Lists
 
 Use `<VirtualList>` when a screen can render more rows than are visible.
