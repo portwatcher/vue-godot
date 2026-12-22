@@ -648,19 +648,10 @@ function checkSeriousExampleApps() {
   }
 }
 
-// Production dependencies ship to users: a moderate finding stops a
-// publish. Dev dependencies stop it from high on: the three moderate
-// findings in vue-tsc 2 (@vue/language-core, minimatch) need the vue-tsc 3
-// major upgrade (https://github.com/portwatcher/vue-godot/issues/38). Audit
-// everything at moderate again after that upgrade.
+// A moderate finding in any dependency, also a dev dependency, stops a publish.
 function checkDependencyAudit() {
   logStep('checking dependency audit')
-  runRequired(
-    npmCommand,
-    ['audit', '--omit=dev', '--audit-level=moderate'],
-    { stdio: 'inherit' },
-  )
-  runRequired(npmCommand, ['audit', '--audit-level=high'], {
+  runRequired(npmCommand, ['audit', '--audit-level=moderate'], {
     stdio: 'inherit',
   })
 }

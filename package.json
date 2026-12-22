@@ -48,7 +48,7 @@
     "turbo": "^2.4.4",
     "typescript": "5.8.2",
     "vue": "^3.5.29",
-    "vue-tsc": "2.2.12"
+    "vue-tsc": "3.4.4"
   },
   "engines": {
     "node": ">=20"
