@@ -154,7 +154,8 @@ export class FakeHost implements ElementHost {
   flush(): void {
     if (!this.batch.count) return
     this.flushes++
-    this.bytes += this.batch.take().length
+    const { numbers, texts } = this.batch.take()
+    this.bytes += numbers.length + texts.length
     if (this.focused && !this.batch.nodes.has(this.focused)) this.focused = 0
     for (const { id } of [...this.topLayer]) if (!this.batch.connected(id)) this.hideTopLayer(id)
     for (const map of [this.texts, this.textures, this.controls]) for (const id of [...map.keys()]) if (!this.batch.nodes.has(id)) map.delete(id)

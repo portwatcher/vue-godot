@@ -23,13 +23,13 @@ So the own renderer saves about 2 % of a mount and nothing that matters in the o
 `v-show`, modifiers, `Transition`, `TransitionGroup`, scoped styles and every library that imports `vue` work without an alias
 or a copy. The updates are almost only Vue's own comparison of the 143 rows.
 
-On the engine (`fe8d41b`), the same mount is 10.2 ms JavaScript, 0.5 ms native call, 7.6 ms layout and 5.4 ms paint. The mount
-sends 4,157 operations in 60 KB. An unmount takes 0.9 ms in JavaScript and 4.6 ms in the native call.
+On the engine (`e264511`, runtime 0.3.0), the same mount is 5.6 ms JavaScript, 1.1 ms native call, 7.2 ms layout and 1.9 ms paint
+(medians). The mount sends 73 KB. An unmount takes 0.7 ms in JavaScript and 1.8 ms in the native call.
 A click through capture and bubble takes 30 µs, a `pointermove` 9 µs.
 
 ### Where the time of a mount goes
 
-Bytecode instructions of QuickJS for the same mount, counted in a patched build of the same QuickJS version, outside Godot and with a host that
+Before the present format of `ChangeBatch`: bytecode instructions of QuickJS for the same mount, counted in a patched build of the same QuickJS version, outside Godot and with a host that
 only encodes. A sampling profile hides most of the encoder, because QuickJS can only be sampled at calls and loops.
 
 | Part | Mount | A frame of a virtual list that replaces rows |
@@ -38,10 +38,10 @@ only encodes. A sampling profile hides most of the encoder, because QuickJS can 
 | Vue | 33 % | 73 % |
 | This DOM | 23 % | 12 % |
 
-Writing the texts byte by byte is 19 % of the mount alone. A prototype that collects numbers in an array and texts in one string needs 88 % fewer
-instructions for the encoding and makes the mount 18 % faster, before the cost of the native side. It needs a new format in the engine.
+Writing the texts byte by byte was 19 % of the mount alone. The engine now takes numbers from an array and all texts in one string. With
+runtime 0.3.0 that brought the mount in the phone test from 7.9 to 5.7 ms of JavaScript, and the native call from 0.5 to 1.0 ms.
 
-`npm run test:phone` measures mount, scrolling, typing, the way of a key to Vue and a dialog in one app. In a frame of the scroll test the script takes 0.9 ms on a MacBook.
+`npm run test:phone` measures mount, scrolling, typing, the way of a key to Vue and a dialog in one app. In a frame of the scroll test the script takes 0.5 ms on a MacBook.
 `godot-js-runtime` 0.3.0 runs promise jobs once for each frame, after drawing. So Vue answers an event of the engine one frame late.
 The test `delay` shows it: it sends keys through the input queue of Godot and counts the pictures drawn between the event and the update of Vue.
 With 0.3.0 on a MacBook that is 1 for each key; 0 would be an update in the same frame.
@@ -104,7 +104,7 @@ or because no test on the engine uses them.
 | Text | `textContent`, `innerText`, `innerHTML`, `outerHTML` (read) | | Repair of broken HTML, `document.write` |
 | Attributes | `get`/`set`/`has`/`remove`/`toggleAttribute`, `…NS`, `id`, `className`, `classList`, `dataset`, `style`, `hidden`, `title`, `lang`, `dir`, `tabIndex` | `inert`, `contentEditable` | Code in `on…` attributes, `Attr` nodes |
 | Queries | `querySelector(All)`, `matches`, `closest`, `getElementById`, `getElementsBy…`, `elementFromPoint` (contract); all combinators, attributes, `:not`, `:is`, `:where`, `:has`, `:nth-child`, form states | `:nth-of-type`, `:has(> x)` | Pseudo elements |
-| Measure | `getBoundingClientRect`, `scrollTop`; `getClientRects`, `offset…`, `client…` (contract); `getComputedStyle` (empty until the engine has `getComputedValue`) | Rects of an inline text range | |
+| Measure | `getBoundingClientRect`, `scrollTop`; `getClientRects`, `offset…`, `client…` (contract); `getComputedStyle` | Rects of an inline text range | |
 | Scroll | `scrollIntoView`, `scrollTop =`, `scrollTo`, `scrollBy`, `window.scrollTo` | | |
 | Events | All event classes of the contract, capture, `once`, `passive`, `signal`, `on…` properties, `CustomEvent`, `click()` | `ClipboardEvent`, `DragEvent` and `DataTransfer`, touch events | `document.createEvent` |
 | Pointer | Pointer and mouse events, enter and leave, capture | More than one primary pointer | |
@@ -126,10 +126,7 @@ The DOM side is done and tested, but the screen does not show it yet:
 
 | Part | Missing in the engine |
 |---|---|
-| Picture of `<img>`, control of `<godot-view>` | `setTexture`, `setControl`. The checks use a stand-in |
-| `getComputedStyle`, and with it the automatic end of a `<Transition>` | `getComputedValue`. Until then a `<Transition>` without `:duration` ends at once |
 | Thumb of `range`, color of `color`, text of `file`, bar of `<progress>` | A box or a drawing in these elements |
-| `<img>` with only one given size | The other size does not follow the ratio of the picture |
 
 ### Back
 
@@ -193,8 +190,8 @@ sanitizer in the runtime, and no switch for "trusted" HTML.
 | Events | Equal in all, but for the differences below. In 22 snapshots without any difference |
 | Requests for pictures (`srcset`, `lazy`) | The same ones |
 
-  Then the engine runs 25 checks alone (`bench/checks.ts`): select list, Back, dragged slider, palette, place of the validation message,
-  decoded size and caches of pictures, a sound from start to end, and a 3D scene in `<godot-view>` that stops outside the screen.
+  Then the engine runs 30 checks alone (`bench/checks.ts`): select list, Back, dragged slider, palette, place of the validation message,
+  decoded size and caches of pictures, computed values, a transition and a `<Transition>` that waits for it, a sound from start to end, and a 3D scene in `<godot-view>` that stops outside the screen.
 
 ### Known differences to Chrome
 

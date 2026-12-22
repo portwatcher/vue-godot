@@ -52,7 +52,7 @@ function loaded(event: Event): void {
       <button class="btn btn-sm" data-step="width" @click="state.width += 40">Width</button>
       <button class="btn btn-sm" data-step="scroll" @click="late?.scrollIntoView({ block: 'center' })">Scroll</button>
     </div>
-    <Transition name="fade" :duration="30"><p v-if="state.hint" class="alert text-sm">A hint</p></Transition>
+    <Transition enter-active-class="transition-opacity duration-100" leave-active-class="transition-opacity duration-100" enter-from-class="opacity-0" leave-to-class="opacity-0"><p v-if="state.hint" class="alert text-sm">A hint</p></Transition>
     <Transition name="fade" mode="out-in" :duration="{ enter: 20, leave: 30 }"><p :key="state.tab" class="text-sm">Tab {{ state.tab }}</p></Transition>
     <KeepAlive><Tab :key="state.tab" :name="state.tab"></Tab></KeepAlive>
     <TransitionGroup tag="ul" name="list" class="flex flex-col gap-1" :duration="30"><li v-for="item in state.items" :key="item" class="bg-base-200 p-1 text-sm">{{ item }}</li></TransitionGroup>

@@ -30,7 +30,7 @@ for (const step of ['mount js', 'mount flush', 'one class js', '50 texts js', 'r
 console.log(`| us for each element, mount | ${Object.values(plain).map((r) => ms((r.median['mount js'] * 1000) / elements)).join(' | ')} |`)
 console.log(`| heap bytes for each element | ${Object.values(plain).map((r) => Math.round(r.memory.mounted / elements)).join(' | ')} |`)
 const { memory } = plain['runtime-dom']
-console.log(`\nbatch of the mount: ${memory.operations} operations, ${memory.batchBytes} bytes`)
+console.log(`\nbatch of the mount: ${memory.batchBytes} bytes`)
 console.log(`one event: pointermove ${ms(plain['runtime-dom'].median['event pointermove us'])} us, click ${ms(plain['runtime-dom'].median['event click us'])} us`)
 console.log('\nruntime-dom on the engine, ms (first / median)\n\n| step | js | native call | layout | paint |\n|---|---|---|---|---|')
 for (const step of ['mount', 'one class', '50 texts', 'reverse', 'unmount']) {

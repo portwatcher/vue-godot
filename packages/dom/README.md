@@ -105,8 +105,6 @@ onBeforeUnmount(() => view.dispose())
 Set `isCustomElement: (tag) => tag === 'godot-view'` in the options of the Vue compiler. Pointer events arrive at the element.
 The scene and its `_process` stop while the element is outside the screen or the app is in the background.
 
-> The engine does not draw pictures and controls yet (`setTexture`, `setControl`). See the design document.
-
 ### HTML text
 
 `innerHTML`, `v-html` and hoisted static content go through a small parser. No script ever runs: `<script>`,

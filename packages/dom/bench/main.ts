@@ -86,12 +86,11 @@ export default class Bench extends Control {
       } else {
         const app = this.app(job.variant, state)
         const before = round === 1 ? this.heap() : 0
-        const { bytes, operations } = host as NullHost
+        const { bytes } = host as NullHost
         await step('mount', () => void app.mount((job.variant === 'null' ? { parent: null } : target) as never))
         if (round === 1) {
           memory.mounted = this.heap() - before
           memory.batchBytes = (host as NullHost).bytes - bytes
-          memory.operations = (host as NullHost).operations - operations
         }
         await step('one class', () => (state.chosen = 70))
         await step('50 texts', () => (state.rows = state.rows.map((row) => (row.id < 50 ? { ...row, title: `Changed ${row.id}` } : row))))

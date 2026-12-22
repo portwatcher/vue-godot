@@ -99,8 +99,12 @@ test('several style writes become one operation', async () => {
   box.style.setProperty('--x', '2')
   box.style.height = '3px'
   assert.equal(host.batch.count, 0)
+  const writes = []
+  const { setAttribute } = host.batch
+  host.batch.setAttribute = (...change) => (writes.push(change), setAttribute.apply(host.batch, change))
   await Promise.resolve()
-  assert.equal(host.batch.count, 1)
+  delete host.batch.setAttribute
+  assert.deepEqual(writes, [[box._id, 'style', 'width: 1px; --x: 2; height: 3px;']])
   assert.equal(box.getAttribute('style'), 'width: 1px; --x: 2; height: 3px;')
   await inStep(assert)
   box.remove()

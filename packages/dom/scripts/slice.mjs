@@ -11,7 +11,7 @@ import { pageDocument } from '../../css/scripts/lib.mjs'
 import { artifacts, bundle, createProject, root, runProject, surfaceJob, VIEWPORT } from './lib.mjs'
 
 const pages = ['slice', 'controls', 'tab'].map((name) => fs.readFileSync(path.join(root, `bench/${name}.vue`), 'utf8'))
-const { sheet, job } = await surfaceJob([...pages, fs.readFileSync(path.join(root, 'bench/checks.ts'), 'utf8')].join('\n'), ['badge-primary'])
+const { sheet, job } = await surfaceJob([...pages, fs.readFileSync(path.join(root, 'bench/checks.ts'), 'utf8')].join('\n'), ['badge-primary', 'transition-opacity', 'duration-200', 'ease-linear'])
 const script = path.join(artifacts, 'slice-browser.js')
 
 /** Pictures of any size: `/name-60x40.png`. Counts the requests. */

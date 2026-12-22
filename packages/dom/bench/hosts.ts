@@ -10,13 +10,12 @@ export class NullHost implements ElementHost {
     return 0
   }
   onEvent: ((event: HostEvent) => EventAnswer) | null = null
-  operations = 0
   bytes = 0
 
   flush(): void {
     if (!this.batch.count) return
-    this.operations += this.batch.count
-    this.bytes += this.batch.take().length
+    const { numbers, texts } = this.batch.take()
+    this.bytes += numbers.length + texts.length
   }
   loadTable(): void {}
   addFont(): void {}

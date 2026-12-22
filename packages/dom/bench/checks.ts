@@ -1,5 +1,6 @@
-// What only the engine has, or what a headless Chrome cannot show: lists, Back, the picture loader, 3D.
+// What only the engine has, or what a headless Chrome cannot show: lists, Back, the picture loader, transitions, 3D.
 import { BoxMesh, Camera3D, Color, DirAccess, FileAccess, MeshInstance3D, Node3D, PackedByteArray, StandardMaterial3D, SubViewport, type Texture2D, Time, Vector3, type Viewport } from 'godot'
+import { createApp, h, ref, Transition } from 'vue'
 import type { Document } from '../src/document'
 import type { GodotViewElement, HTMLAudioElement, HTMLElement, HTMLImageElement, HTMLInputElement, HTMLSelectElement } from '../src/index'
 import { createAudioLoader, createImageLoader, SceneView } from '../src/godot'
@@ -97,6 +98,10 @@ export async function runChecks({ document, host, input, frames, viewport, addre
   })
   const time = (last - start) / 1000
   const texture = host.textures.get(big._id) as Texture2D | undefined
+  await frames(2)
+  const place = big.getBoundingClientRect()
+  const middle = viewport.get_texture().get_image().get_pixel(Math.round(place.x + 48), Math.round(place.y + 64))
+  checks.push({ name: 'img: the picture is on the screen', passed: middle.r < 0.8, found: `${middle.r.toFixed(2)} ${middle.g.toFixed(2)} ${middle.b.toFixed(2)}` })
   equal('img: decoded for its place, natural size kept', [texture?.get_width(), texture?.get_height(), big.naturalWidth, big.naturalHeight], [96, 128, 1536, 2048])
   less('img: longest frame while a 1536x2048 PNG loads, ms', longest / 1000, 30)
   checks.push({ name: 'img: from src to load, ms', passed: true, found: time.toFixed(0) })
@@ -108,6 +113,36 @@ export async function runChecks({ document, host, input, frames, viewport, addre
   const [disk] = (await show(`<img class="h-64 w-48" src="${address}/big-1536x2048.png">`)) as [HTMLImageElement]
   await until(() => disk.complete)
   equal('img: from the disk, in another size', (host.textures.get(disk._id) as Texture2D | undefined)?.get_width(), 192)
+
+  // ---------------------------------------------- computed values, transitions
+  const [styled] = await show('<div class="w-1/2 p-4 text-sm" style="--gap: 3px; color: rgb(1 2 3)">x</div>')
+  const style = document._window.getComputedStyle(styled)
+  equal('getComputedStyle', ['width', 'padding-left', 'color', '--gap'].map((name) => style.getPropertyValue(name)), [`${styled.offsetWidth}px`, '16px', 'rgb(1, 2, 3)', '3px'])
+  const events: string[] = []
+  for (const type of ['transitionrun', 'transitionstart', 'transitionend']) styled.addEventListener(type, (event) => events.push(`${type} ${(event as unknown as { propertyName: string }).propertyName}`))
+  styled.className += ' transition-opacity duration-200 ease-linear'
+  await frames(2)
+  styled.style.setProperty('opacity', '0')
+  const seen: number[] = []
+  await until(() => {
+    seen.push(Number(document._window.getComputedStyle(styled).getPropertyValue('opacity')))
+    return events.includes('transitionend opacity')
+  })
+  equal('transition: events in order', events, ['transitionrun opacity', 'transitionstart opacity', 'transitionend opacity'])
+  equal('transition: values in between', [seen.some((value) => value > 0.1 && value < 0.9), document._window.getComputedStyle(styled).getPropertyValue('opacity')], [true, '0'])
+
+  const shown = ref(true)
+  const target = document.createElement('div')
+  page.replaceChildren(target)
+  const app = createApp(() => h(Transition, { enterActiveClass: 'transition-opacity duration-200', leaveActiveClass: 'transition-opacity duration-200', enterFromClass: 'opacity-0', leaveToClass: 'opacity-0' }, () => (shown.value ? h('p', 'Text') : null)))
+  app.mount(target as never)
+  await frames(3)
+  const left = Number(Time.get_ticks_usec())
+  shown.value = false
+  await until(() => !target.querySelector('p'))
+  const leaving = (Number(Time.get_ticks_usec()) - left) / 1000
+  checks.push({ name: '<Transition> without :duration waits for the engine, ms', passed: leaving > 180 && leaving < 400, found: leaving.toFixed(0) })
+  app.unmount()
 
   // ---------------------------------------------------------------- sound
   const tone = 'user://check tone é.wav'
@@ -149,6 +184,7 @@ export async function runChecks({ document, host, input, frames, viewport, addre
   camera.position = new Vector3(0, 0, 3)
   scene.add_child(cube)
   scene.add_child(camera)
+  const controls = host.control.get_child_count()
   const scenes = new SceneView(scene, { transparent: false })
   await show('<godot-view style="display: block; width: 200px; height: 100px"></godot-view><div style="height: 3000px"></div>')
   const view = page.firstElementChild as GodotViewElement
@@ -176,7 +212,7 @@ export async function runChecks({ document, host, input, frames, viewport, addre
   equal('godot-view: starts again', updates(), true)
   scenes.dispose()
   await frames(2)
-  equal('godot-view: nothing is left', host.controls.size, 0)
+  equal('godot-view: nothing is left', host.control.get_child_count(), controls)
   page.remove()
   return checks
 }

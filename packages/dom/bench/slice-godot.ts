@@ -12,30 +12,13 @@ const KEYS: Record<string, Key> = {
   Backspace: Key.KEY_BACKSPACE, Tab: Key.KEY_TAB, Escape: Key.KEY_ESCAPE, Enter: Key.KEY_ENTER, ArrowRight: Key.KEY_RIGHT, ArrowUp: Key.KEY_UP, ArrowDown: Key.KEY_DOWN,
 }
 
-/** The engine has no `setTexture` and `setControl` yet. This one remembers them and puts a control on its box. */
+/** Remembers the textures, because the checks ask for their sizes. */
 export class TestHost extends SurfaceHost {
   readonly textures = new Map<NodeId, object>()
-  readonly controls = new Map<NodeId, Control>()
-  override setTexture(id?: NodeId, texture?: object | null): void {
-    if (texture) this.textures.set(id!, texture)
-    else this.textures.delete(id!)
-  }
-  override setControl(id?: NodeId, control?: object | null): void {
-    const old = this.controls.get(id!)
-    if (old) this.control.remove_child(old)
-    this.controls.delete(id!)
-    if (!control) return
-    this.controls.set(id!, control as Control)
-    this.control.add_child(control as Control)
-  }
-  place(): void {
-    for (const [id, control] of this.controls) {
-      const box = this.getRect(id)
-      control.visible = box !== null
-      if (!box) continue
-      control.position = new Vector2(box.x, box.y)
-      control.size = new Vector2(box.width, box.height)
-    }
+  override setTexture(id: NodeId, texture: object | null): void {
+    super.setTexture(id, texture)
+    if (texture) this.textures.set(id, texture)
+    else this.textures.delete(id)
   }
 }
 
@@ -50,7 +33,6 @@ export default class SliceProof extends Control {
     })
   }
   _process(): void {
-    this.host?.place()
     const { waiting } = this
     this.waiting = waiting.filter((entry) => --entry.frames > 0)
     for (const { frames, done } of waiting) if (frames <= 0) done()
