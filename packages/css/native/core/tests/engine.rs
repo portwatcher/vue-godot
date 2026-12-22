@@ -536,3 +536,16 @@ fn a_keyword_can_limit_the_root() {
     let mut page = Page::new(&[(1, 0, "html", "", "min-width: fit-content; max-width: max-content; min-height: min-content"), (2, 1, "div", "", "width: 30px; height: 5px")]);
     assert_eq!(page.rect(2), [0.0, 0.0, 30.0, 5.0]);
 }
+
+#[test]
+fn a_grid_that_overflows_keeps_the_rows_of_clipped_items() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "display: flex; flex-direction: column; height: 500px"),
+        (2, 1, "div", "", "display: grid"),
+        (3, 2, "div", "", "height: 600px"),
+        (4, 2, "div", "", "overflow: hidden"),
+        (5, 4, "div", "", "height: 18px"),
+    ]);
+    assert_eq!(page.rect(2)[3], 618.0);
+    assert_eq!(page.rect(4)[3], 18.0);
+}

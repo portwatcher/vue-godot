@@ -945,7 +945,12 @@ impl taffy::LayoutPartialTree for Engine {
         self.state_mut(node).layout = *layout;
     }
 
-    fn compute_child_layout(&mut self, node: TId, inputs: LayoutInput) -> LayoutOutput {
+    fn compute_child_layout(&mut self, node: TId, mut inputs: LayoutInput) -> LayoutOutput {
+        // CSS has one content height, not a smallest and a largest one. For the smallest one Taffy gives no height
+        // to the rows of clipped grid items.
+        if inputs.available_space.height == AvailableSpace::MinContent {
+            inputs.available_space.height = AvailableSpace::MaxContent;
+        }
         if inputs.run_mode == RunMode::PerformHiddenLayout {
             return compute_hidden_layout(self, node);
         }
