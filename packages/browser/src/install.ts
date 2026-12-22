@@ -32,7 +32,9 @@ import {
   startDeviceSensorEvents,
   stopDeviceSensorEvents,
 } from './device-sensors.js'
+import { GodotDOMException } from './dom-exception.js'
 import { GodotTextDecoder, GodotTextEncoder } from './encoding.js'
+import { GodotEvent, GodotEventTarget } from './event-target.js'
 import { GodotFile } from './file.js'
 import { GodotFileReader } from './file-reader.js'
 import { fetch } from './fetch.js'
@@ -101,6 +103,16 @@ import {
   localStorage as godotLocalStorage,
   sessionStorage as godotSessionStorage,
 } from './storage.js'
+import {
+  ByteLengthQueuingStrategy,
+  CountQueuingStrategy,
+  GodotTextDecoderStream,
+  GodotTextEncoderStream,
+  ReadableStream,
+  TransformStream,
+  WritableStream,
+} from './streams.js'
+import { structuredClone } from './structured-clone.js'
 import { createObjectURL, GodotURL, revokeObjectURL } from './url.js'
 import { GodotURLSearchParams } from './url-search-params.js'
 import { isVibrationSupported, vibrate } from './vibration.js'
@@ -111,6 +123,29 @@ function polyfill(name: string, impl: unknown): void {
   if (typeof g[name] === 'undefined') {
     g[name] = impl
   }
+}
+
+/** Standard constructors and functions that need no setup. */
+const CORE_GLOBALS: Record<string, unknown> = {
+  DOMException: GodotDOMException,
+  Event: GodotEvent,
+  EventTarget: GodotEventTarget,
+  ReadableStream,
+  WritableStream,
+  TransformStream,
+  ByteLengthQueuingStrategy,
+  CountQueuingStrategy,
+  TextDecoderStream: GodotTextDecoderStream,
+  TextEncoderStream: GodotTextEncoderStream,
+  structuredClone,
+}
+
+/** The URL of a `location` that the app made, when it is a valid one. */
+function readLocationUrl(location: unknown): string | undefined {
+  if (typeof location !== 'object' || location === null) return undefined
+  const { href } = location as { href?: unknown }
+  const url = typeof href === 'string' ? href : String(location)
+  return GodotURL.canParse(url) ? url : undefined
 }
 
 function hasPerformanceTimeline(value: unknown): boolean {
@@ -136,6 +171,9 @@ function hasPerformanceTimeline(value: unknown): boolean {
  *   installBrowserAPIs()
  */
 export function installBrowserAPIs(): void {
+  polyfill('window', globalThis)
+  polyfill('self', globalThis)
+  for (const [name, impl] of Object.entries(CORE_GLOBALS)) polyfill(name, impl)
   polyfill('TextEncoder', GodotTextEncoder)
   polyfill('TextDecoder', GodotTextDecoder)
   polyfill('Blob', GodotBlob)
@@ -199,11 +237,7 @@ export function installBrowserAPIs(): void {
     typeof g['history'] === 'undefined' ||
     typeof g['location'] === 'undefined'
   ) {
-    const pair = createHistoryAndLocation(
-      typeof g['location'] === 'object' && g['location'] !== null
-        ? String(g['location'])
-        : undefined,
-    )
+    const pair = createHistoryAndLocation(readLocationUrl(g['location']))
     polyfill('history', pair.history)
     polyfill('location', pair.location)
   }
@@ -225,6 +259,9 @@ export function installBrowserAPIs(): void {
  */
 export function installPolyfill(...names: string[]): void {
   const registry: Record<string, unknown> = {
+    ...CORE_GLOBALS,
+    window: globalThis,
+    self: globalThis,
     fetch,
     Headers: GodotHeaders,
     Request: GodotRequest,

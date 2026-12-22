@@ -1,86 +1,94 @@
 // ---------------------------------------------------------------------------
-// Minimal Response implementation for the Godot JavaScript Runtime
+// Response implementation for the Godot JavaScript Runtime
 // ---------------------------------------------------------------------------
 
-import { GodotBlob } from './blob.js'
-import { cloneArrayBuffer, decodeBodyBuffer } from './body.js'
-import { GodotHeaders } from './headers.js'
+import { type GodotBodyInit, GodotBody } from './body.js'
+import { GodotHeaders, type GodotHeadersInit } from './headers.js'
+import { GodotURL } from './url.js'
 
-/**
- * Simplified `Response` compatible with the Fetch API surface.
- */
-export class GodotResponse {
-  readonly headers: GodotHeaders
+export interface GodotResponseInit {
+  status?: number
+  statusText?: string
+  headers?: GodotHeadersInit
+  /** Set by `fetch()`; not part of the web constructor. */
+  url?: string
+  redirected?: boolean
+}
+
+export type GodotResponseType = 'default' | 'basic' | 'error'
+
+const NULL_BODY_STATUSES = [101, 103, 204, 205, 304]
+const REDIRECT_STATUSES = [301, 302, 303, 307, 308]
+
+export function isNullBodyStatus(status: number): boolean {
+  return NULL_BODY_STATUSES.includes(status)
+}
+
+export function isRedirectStatus(status: number): boolean {
+  return REDIRECT_STATUSES.includes(status)
+}
+
+/** Fetch API `Response` with a streaming `body`. */
+export class GodotResponse extends GodotBody {
   readonly ok: boolean
   readonly status: number
   readonly statusText: string
   readonly url: string
   readonly redirected: boolean
+  readonly type: GodotResponseType = 'default'
 
-  private _body: ArrayBuffer
-  private _bodyUsed = false
-
-  constructor(
-    body: ArrayBuffer,
-    init: {
-      status: number
-      statusText?: string
-      headers: GodotHeaders
-      url?: string
-      redirected?: boolean
-    },
-  ) {
-    this._body = body
-    this.status = init.status
+  constructor(body?: GodotBodyInit | null, init: GodotResponseInit = {}) {
+    const status = init.status ?? 200
+    if (body !== null && body !== undefined && isNullBodyStatus(status)) {
+      throw new TypeError(`Response with status ${status} cannot have a body.`)
+    }
+    super(new GodotHeaders(init.headers), body)
+    this.status = status
     this.statusText = init.statusText ?? ''
-    this.headers = init.headers
     this.url = init.url ?? ''
     this.redirected = init.redirected ?? false
-    this.ok = init.status >= 200 && init.status < 300
+    this.ok = status >= 200 && status < 300
   }
 
-  get bodyUsed(): boolean {
-    return this._bodyUsed
+  static json(data: unknown, init: GodotResponseInit = {}): GodotResponse {
+    const text = JSON.stringify(data)
+    if (text === undefined) {
+      throw new TypeError('The data is not JSON serializable.')
+    }
+    const headers = new GodotHeaders(init.headers)
+    if (!headers.has('content-type')) {
+      headers.set('content-type', 'application/json')
+    }
+    return new GodotResponse(text, { ...init, headers })
   }
 
-  async arrayBuffer(): Promise<ArrayBuffer> {
-    this._checkBodyUsed()
-    this._bodyUsed = true
-    return cloneArrayBuffer(this._body)
-  }
-
-  async text(): Promise<string> {
-    this._checkBodyUsed()
-    this._bodyUsed = true
-    return decodeBodyBuffer(this._body)
-  }
-
-  async json(): Promise<unknown> {
-    const text = await this.text()
-    return JSON.parse(text)
-  }
-
-  async blob(): Promise<GodotBlob> {
-    this._checkBodyUsed()
-    this._bodyUsed = true
-    const type = this.headers.get('content-type') ?? ''
-    return new GodotBlob([this._body], { type })
-  }
-
-  clone(): GodotResponse {
-    this._checkBodyUsed()
-    return new GodotResponse(cloneArrayBuffer(this._body), {
-      status: this.status,
-      statusText: this.statusText,
-      headers: new GodotHeaders(this.headers),
-      url: this.url,
-      redirected: this.redirected,
+  static redirect(url: string | GodotURL, status = 302): GodotResponse {
+    if (!isRedirectStatus(status)) {
+      throw new RangeError(`Invalid redirect status ${status}.`)
+    }
+    return new GodotResponse(null, {
+      status,
+      headers: { location: new GodotURL(url).href },
     })
   }
 
-  private _checkBodyUsed(): void {
-    if (this._bodyUsed) {
-      throw new TypeError('Body has already been consumed.')
-    }
+  static error(): GodotResponse {
+    return new GodotResponse(null, { status: 0 })._withType('error')
+  }
+
+  clone(): GodotResponse {
+    return new GodotResponse(this._teeBody(), {
+      status: this.status,
+      statusText: this.statusText,
+      headers: this.headers,
+      url: this.url,
+      redirected: this.redirected,
+    })._withType(this.type)
+  }
+
+  /** @internal */
+  _withType(type: GodotResponseType): this {
+    ;(this as { type: GodotResponseType }).type = type
+    return this
   }
 }

@@ -5,6 +5,9 @@ configuration. Browser-like APIs expose predictable JavaScript behavior, but
 platform permission prompts and native plugin setup remain owned by Godot, the
 standalone JavaScript runtime, or an explicit `@vue-godot/device` adapter.
 
+`@vue-godot/android` adds no Android permission: Custom Tabs, links, Keystore storage,
+insets and the back gesture need none.
+
 ## Rules
 
 - `navigator.permissions.query()` is query-only. It never calls
@@ -98,8 +101,14 @@ Common Android permissions used by Vue Godot APIs:
 | `navigator.vibrate()`                                                       | `android.permission.VIBRATE`                                                           |
 | `Notification`                                                              | `android.permission.POST_NOTIFICATIONS` on Android 13+                                 |
 
+With [`@vue-godot/android`](../packages/android/README.md) the settings
+`vue_godot_android/services/microphone`, `/notifications` and `/network_state` add the
+permissions `RECORD_AUDIO`, `POST_NOTIFICATIONS` and `ACCESS_NETWORK_STATE`. Leave the
+ones in the export preset off, and ask with `requestDevicePermission()`. Files, sharing
+and `hapticFeedback()` need no permission.
+
 Runtime requests such as `OS.request_permission()` are not called by the browser
-package. Request permissions from your app or native plugin, then expose the
+package; only `Notification.requestPermission()` asks, through a `PermissionAdapter`. Request permissions from your app or native plugin, then expose the
 result through a `PermissionAdapter` or capability-specific adapter. Apps that
 want to call Godot directly can import:
 

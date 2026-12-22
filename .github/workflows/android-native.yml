@@ -1,0 +1,48 @@
+name: Android Native Add-on
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/android-native.yml'
+      - 'packages/android/**'
+  push:
+    branches:
+      - develop
+      - main
+    paths:
+      - '.github/workflows/android-native.yml'
+      - 'packages/android/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Kotlin unit tests, debug and release AAR
+        run: node packages/android/scripts/build-native.mjs
+
+      - name: Hand out the add-on
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-android
+          path: packages/android/addon
+          if-no-files-found: error

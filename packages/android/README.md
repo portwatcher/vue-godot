@@ -1,0 +1,219 @@
+# @vue-godot/android
+
+Android services for Vue Godot apps: sign-in and payment pages in a Custom Tab,
+links that open the app, secrets under an Android Keystore key, window insets
+with the moving keyboard, the back gesture, files and sharing, the microphone and the
+audio focus, notifications, network state, motion sensors and haptics.
+
+The package is the Android side only. Apps use the interfaces of
+[`@vue-godot/device`](../device/README.md), so screens hold no Android code.
+
+## Installation
+
+```bash
+npx vue-godot integrate --android
+npm install
+```
+
+This adds the package, calls `installAndroid()` in `vue/src/main.ts`, enables the
+add-on in `project.godot` and writes the export options. Then:
+
+1. Copy the native add-on to `addons/vuegodot_android/`. In this repository
+   `npm run build:native --workspace=packages/android` builds it into
+   `packages/android/addon/vuegodot_android/` (JDK 17, Android SDK platform 36).
+2. In the Godot editor choose **Project > Install Android Build Template**. Android
+   plugins need a Gradle build.
+3. Run `npx vue-godot doctor`. It checks the add-on, the template, the export
+   options and the link settings.
+
+## Quick Start
+
+```ts
+import { installAndroid } from '@vue-godot/android'
+
+installAndroid() // once, before the app is mounted
+```
+
+```ts
+import { openBrowserSession } from '@vue-godot/device/browser-session'
+import { onOpenUrl, readInitialOpenUrl } from '@vue-godot/device/system'
+
+const result = await openBrowserSession({
+  url: 'https://example.com/login?state=…',
+  redirectPrefix: ['https://example.com/auth/done', 'myapp://auth/done'],
+})
+if (result.type === 'redirect') await finishSignIn(result.url)
+```
+
+## Provided APIs
+
+| API | Description |
+| --- | --- |
+| `installAndroid(options?)` | Registers the services with `@vue-godot/device`. Registers nothing on other platforms. Returns `{ nativeVersion, statuses(), uninstall() }`. Calling it again returns the same installation. |
+| `options.secureStorageName` | Keeps the items of several stores in one app apart. Default `"default"`. A changed name does not find the old items. |
+| `ANDROID_FEATURES`, `AndroidFeature` | The names of the services in `statuses()`. |
+| `readDeepLinkSettings()`, `isDeepLinkConfigured(prefix, settings)` | The exported link settings, and whether they cover an address. |
+| `ANDROID_PLUGIN_NAME` | `"vuegodot_android"`. |
+
+| Service | Import | Android implementation |
+| --- | --- | --- |
+| `openBrowserSession()`, `openInAppBrowser()` | `@vue-godot/device/browser-session` | Custom Tab; the browser app when no browser supports Custom Tabs |
+| `readInitialOpenUrl()`, `onOpenUrl()` | `@vue-godot/device/system` | Start intent and new intents |
+| `getSecureItem()`, `setSecureItem()`, `removeSecureItem()` | `@vue-godot/device/secure-storage` | AES-256-GCM files, key in the Android Keystore |
+| `readInsets()`, `onInsetsChange()`, `setSystemBars()` | `@vue-godot/device/insets` | `WindowInsets`, `WindowInsetsController` |
+| `onBack()`, `leaveApp()` | `@vue-godot/device/back` | `OnBackPressedCallback` with progress |
+| `pickFiles()`, `saveFile()`, `readFileBytes()` | `@vue-godot/device/files` | Photo picker, document picker, `MediaStore` Downloads, create-document dialog |
+| `share()` | `@vue-godot/device/system` | Share sheet, files through a `FileProvider` |
+| `queryDevicePermission()`, `requestDevicePermission()`, `openAppSettings()` | `@vue-godot/device/permissions` | Runtime permissions `microphone` and `notifications` |
+| `startMicrophoneCapture()` | `@vue-godot/device/microphone-capture` | `AudioRecord` with echo cancellation and noise suppression |
+| `requestAudioFocus()`, `getAudioRoute()`, `onAudioRouteChange()` | `@vue-godot/device/audio-session` | `AudioManager` |
+| `getPreferredLocales()`, `onAppStateChange()` | `@vue-godot/device/system` | Languages of the app or the phone, activity states |
+| `getNetworkState()`, `onNetworkChange()` | `@vue-godot/device/network` | `ConnectivityManager` |
+| `hapticFeedback()` | `@vue-godot/device/haptics` | `performHapticFeedback()`; no `VIBRATE` permission |
+| `startSensor()` | `@vue-godot/device/sensors` | Gyroscope and game rotation vector |
+| `showNativeNotification()`, `cancelNativeNotification()`, `setNotificationChannel()` | `@vue-godot/device/system` | `NotificationManager`; no remote push |
+
+Without the add-on in the APK each service reports `missing-plugin`.
+
+## Project Settings
+
+| Setting | Meaning |
+| --- | --- |
+| `vue_godot_android/deep_links/schemes` | Custom schemes that open the app, e.g. `myapp` |
+| `vue_godot_android/deep_links/hosts` | Hosts of https App Links with an optional path prefix, e.g. `example.com/auth` |
+| `vue_godot_android/services/microphone` | Adds `RECORD_AUDIO`. Default off |
+| `vue_godot_android/services/notifications` | Adds `POST_NOTIFICATIONS`. Default off |
+| `vue_godot_android/services/network_state` | Adds `ACCESS_NETWORK_STATE`. Default off |
+| `vue_godot_android/notifications/icon` | A white PNG with transparency for the status bar. Default: a bell |
+
+The export plugin writes one intent filter for each entry and stops the export with
+an error when an entry is not valid. With the three services off the add-on adds **no
+Android permission**. A service that is off reports `export-misconfiguration` and names
+its setting. Permissions are asked for only when the app calls
+`requestDevicePermission()`.
+
+## Browser Sessions And Links
+
+- The page ends with the first link that matches a `redirectPrefix`, or with
+  `{ type: 'dismissed' }` when the user comes back without one. A prefix ends at a
+  boundary: `https://example.com/auth` matches `/auth/done`, not `/authority`.
+- A link that ends a session goes only to the session. Every other link goes to
+  `onOpenUrl()`, also when it arrives before the first handler. Call `onOpenUrl()` after
+  `await readInitialOpenUrl()` to get the links in order.
+- **Android may end the app while the page is open.** The promise is then gone, and
+  the link starts the app again. Store what is needed to finish (PKCE verifier,
+  `state`) before the page opens, and handle the return address from
+  `openBrowserSession()`, `readInitialOpenUrl()` and `onOpenUrl()` in one function.
+  `apps/android-demo/vue/src/sign-in.ts` shows it.
+- Any app can register the same custom scheme. Use an https App Link first, a custom
+  scheme as its fallback, and always PKCE and `state`. An App Link needs
+  `https://<host>/.well-known/assetlinks.json` with the package name and the
+  fingerprint of the signing certificate.
+- The whole link arrives as the browser sent it, with the part after `#`. The add-on
+  writes no link to the log, also not in its error messages and diagnostic log.
+  Android 16 can write a whole https link into its own system log (the window manager's
+  `capturedLink`), which other apps cannot read. Codes in links should work once and need
+  PKCE.
+- The page opens in a `CustomTabsSession`, so the page can return to the app from a
+  script, without a tap of the user.
+- JavaScript does not run while the page covers the app. An `AbortSignal` rejects the
+  promise; it cannot close the page.
+
+## Secure Storage
+
+- Each item is one encrypted file in the app's no-backup folder. Android leaves this
+  folder out of backups and of transfers to a new phone. The key cannot leave the
+  Keystore. Names and values are not readable in the files.
+- `SecureStorageError.reason === 'key-lost'`: the file is there and its key is not
+  (the Keystore was cleared, or a tool copied the files to another phone). The value
+  cannot be recovered: treat it as absent. Storing or removing the item works.
+- It protects the values at rest. Code that runs inside the app can read them.
+
+## Insets, Keyboard And Back
+
+- Values are in Control units, so they fit any stretch mode. `keyboard.height` follows
+  the keyboard in every frame; `keyboard.targetHeight` is where it will stop.
+- `<SafeAreaView>` and `<KeyboardAvoidingView>` of `@vue-godot/html` follow the
+  insets when `installAndroid()` ran before they are created.
+- The export preset needs `screen/edge_to_edge=true` and `screen/immersive_mode=false`.
+  In immersive mode a system message takes the focus and the back action.
+- `onBack()` asks the handler registered last first. When none returns `true`, the app
+  goes to the background. While no handler is registered Godot gets the back action;
+  set `application/config/quit_on_go_back=false`.
+- On Android 14 and 15, gesture progress also needs
+  `android:enableOnBackInvokedCallback="true"` in the manifest of the build template;
+  Android 16 has it on.
+
+## Files And Sharing
+
+- No permission is needed: the user chooses in screens of the system.
+- Picked files are copied to the app's cache, and `path` is the copy. It is gone after
+  the next start of the app. The bytes never pass through the script unless it calls
+  `readFileBytes()`.
+- A closed picker gives `[]`. A file over `maxBytes` or of another type rejects with
+  `FileExchangeError.reason` `too-large` or `wrong-type`.
+- `saveFile()` writes to Downloads; `ask: true`, and Android 9 and older, show the
+  dialog of the system.
+- `share()` can share files of `user://` and of the cache. It resolves when the share
+  sheet closes; Android does not say whether the user sent something.
+- When Android ends the app behind a system screen, the answer is lost.
+
+## Microphone And Audio Focus
+
+- Blocks are 16-bit mono PCM. Android records on its own thread; when the script is
+  late, up to `maxQueueMs` of sound waits, then the oldest blocks are lost and counted
+  in `droppedBefore`.
+- The capture ends with `onEnd({ reason })` when the app is not in front any more
+  (`inactive`) or another app takes the microphone (`interrupted`). It does not start
+  again on its own.
+- `keepWhileInactive: true` goes on while the app is visible behind something else, such
+  as a dialog of the system, and ends with `background`. Android can report the
+  background 2 to 3 seconds after the user left, and it records until then.
+- `echoCancellation` and `noiseSuppression` of the handle say what the device turned on.
+- Take the audio focus before the app plays speech, and stop at `paused` and `lost`.
+
+## Notifications, Network And App State
+
+- The notification permission is asked for with
+  `requestDevicePermission('notifications')`. `prompt` means that Android can still ask;
+  after `denied` only `openAppSettings()` helps. After a visit there the state is
+  `prompt` until the next request, because Android does not say what the user chose.
+- A tap opens the app with `openUrl`. The link comes like any other one, with
+  `source: 'notification'` when the app was running. Other apps cannot fake that source.
+- `online` says that a network offers the internet, `validated` that Android's own test
+  reached it. That test can fail where the internet works, so do not block the app on it.
+- The script does not run in the background. `background` and `active` can arrive
+  together when the user is back; `at` holds the real times.
+
+## Finding Faults
+
+```bash
+adb shell setprop log.tag.VueGodotAndroid DEBUG
+```
+
+The add-on then logs its back and page events. The messages hold no links or values.
+
+## Native Events
+
+Android delivers events before the script runs and while Godot is paused. The add-on
+keeps up to 64 of them, in order; when it is full the oldest is dropped and a warning
+tells how many. Insets and gesture progress keep only the latest value. Answers to a
+request are never dropped.
+
+## Tests
+
+| Command | Checks |
+| --- | --- |
+| `npm test --workspace=packages/android` | TypeScript, against a fake add-on |
+| `npm run build:native --workspace=packages/android` | Kotlin unit tests (event queue, encrypted files, accept lists, audio blocks, permission states), then both AARs |
+| `npm run proof:android --workspace=android-demo -- <apk>` | Every service in an exported APK on an emulator |
+
+## Requirements
+
+- Godot 4.8 with its Android build template (Gradle), Android 7.0 (API 24) or newer
+- godot-js-runtime 0.2.0 or newer
+- `@vue-godot/device`
+
+## License
+
+MIT

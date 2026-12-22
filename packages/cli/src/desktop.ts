@@ -1,5 +1,14 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import {
+  parseExportPresets,
+  parseGodotProjectSettings,
+  setGodotProjectSetting,
+  settingIs,
+} from './godotConfig.js'
+import type { PlatformDoctorCheck } from './godotConfig.js'
+
+export { parseExportPresets, parseGodotProjectSettings, setGodotProjectSetting }
 
 /**
  * Component tags registered by `@vue-godot/desktop/vue`.
@@ -24,60 +33,6 @@ export const DESKTOP_PROJECT_SETTINGS: ReadonlyArray<readonly [string, string, s
   ['vue_godot_desktop', 'macos/launch_in_background', 'false'],
   ['vue_godot_desktop', 'macos/activation_policy', '"regular"'],
 ]
-
-/* ------------------------------------------------------------------ */
-/*  project.godot                                                     */
-/* ------------------------------------------------------------------ */
-
-/** Read project.godot into "section/key" → raw value. */
-export function parseGodotProjectSettings(text: string): Map<string, string> {
-  const settings = new Map<string, string>()
-  let section = ''
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim()
-    if (!line || line.startsWith(';')) continue
-    const header = /^\[([^\]]+)\]$/.exec(line)
-    if (header) {
-      section = header[1]
-      continue
-    }
-    const equals = line.indexOf('=')
-    if (equals <= 0) continue
-    const key = line.slice(0, equals).trim()
-    settings.set(section ? `${section}/${key}` : key, line.slice(equals + 1).trim())
-  }
-  return settings
-}
-
-/** Set `key=value` in `[section]`, adding the section or key when missing. */
-export function setGodotProjectSetting(text: string, section: string, key: string, value: string): string {
-  const lines = text.split(/\r?\n/)
-  let current = ''
-  let sectionEnd = -1
-  for (let index = 0; index < lines.length; index++) {
-    const line = lines[index].trim()
-    const header = /^\[([^\]]+)\]$/.exec(line)
-    if (header) {
-      if (current === section) break
-      current = header[1]
-      continue
-    }
-    if (current !== section) continue
-    if (line) sectionEnd = index
-    const equals = line.indexOf('=')
-    if (equals > 0 && line.slice(0, equals).trim() === key) {
-      lines[index] = `${key}=${value}`
-      return lines.join('\n')
-    }
-  }
-  if (sectionEnd >= 0 || current === section) {
-    const at = sectionEnd >= 0 ? sectionEnd + 1 : lines.findIndex((line) => line.trim() === `[${section}]`) + 2
-    lines.splice(at, 0, `${key}=${value}`)
-    return lines.join('\n')
-  }
-  const trimmed = text.replace(/\s*$/, '')
-  return `${trimmed}\n\n[${section}]\n\n${key}=${value}\n`
-}
 
 /* ------------------------------------------------------------------ */
 /*  integrate --desktop                                               */
@@ -146,48 +101,7 @@ export function applyDesktopIntegration(projectDir: string, vueDir: string, cwd:
 /*  doctor                                                            */
 /* ------------------------------------------------------------------ */
 
-export interface DesktopDoctorCheck {
-  status: 'ok' | 'warning' | 'error'
-  label: string
-  details: string[]
-}
-
-function settingIs(settings: Map<string, string>, key: string, expected: string): boolean {
-  return (settings.get(key) ?? '').replace(/^"|"$/g, '') === expected
-}
-
-interface ExportPreset {
-  platform: string
-  options: Map<string, string>
-}
-
-export function parseExportPresets(text: string): ExportPreset[] {
-  const presets: ExportPreset[] = []
-  let current: ExportPreset | null = null
-  let inOptions = false
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim()
-    const header = /^\[preset\.(\d+)(\.options)?\]$/.exec(line)
-    if (header) {
-      if (!header[2]) {
-        current = { platform: '', options: new Map() }
-        presets.push(current)
-        inOptions = false
-      } else {
-        inOptions = true
-      }
-      continue
-    }
-    if (!current) continue
-    const equals = line.indexOf('=')
-    if (equals <= 0) continue
-    const key = line.slice(0, equals).trim()
-    const value = line.slice(equals + 1).trim().replace(/^"|"$/g, '')
-    if (!inOptions && key === 'platform') current.platform = value
-    else if (inOptions) current.options.set(key, value)
-  }
-  return presets
-}
+export type DesktopDoctorCheck = PlatformDoctorCheck
 
 /**
  * Desktop checks: project settings for transparent and separate windows, the

@@ -39,6 +39,15 @@ import { installPolyfill } from '@vue-godot/browser'
 installPolyfill('fetch', 'URL', 'atob', 'btoa')
 ```
 
+ES module imports run before the code of the file that imports them. When a
+library reads a global such as `fetch` or `Headers` while it loads, import the
+side-effect entry first:
+
+```ts
+import '@vue-godot/browser/register' // calls installBrowserAPIs()
+import { ofetch } from 'ofetch'
+```
+
 You can also import individual implementations directly without patching globals:
 
 ```ts
@@ -61,53 +70,58 @@ globals and can conflict with TypeScript's `lib.dom.d.ts`.
 
 ## Provided APIs
 
-| API                                              | Implementation         | Notes                                                                                                                                                                                                                         |
-| ------------------------------------------------ | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fetch()`                                        | Godot `HTTPClient`     | Supports GET/POST/PUT/DELETE, `Request` input, redirects (up to 20), TLS, `AbortSignal`, string/ArrayBuffer/Uint8Array/Blob/File/FormData bodies                                                                              |
-| `Request`                                        | `GodotRequest`         | Fetch-compatible request metadata/body wrapper; `.text()`, `.json()`, `.arrayBuffer()`, `.blob()`, `.clone()`                                                                                                                 |
-| `Headers`                                        | `GodotHeaders`         | Map-backed with `toGodotArray()` / `fromGodotArray()` interop                                                                                                                                                                 |
-| `Response`                                       | `GodotResponse`        | ArrayBuffer-backed; `.json()`, `.text()`, `.arrayBuffer()`, `.blob()`, `.clone()`                                                                                                                                             |
-| `Blob`                                           | `GodotBlob`            | ArrayBuffer-backed; `.slice()`, `.text()`, `.arrayBuffer()`, `.size`, `.type`                                                                                                                                                 |
-| `File`                                           | `GodotFile`            | Blob-backed file metadata; `.name`, `.lastModified`, `.webkitRelativePath`                                                                                                                                                    |
-| `FormData`                                       | `GodotFormData`        | Ordered duplicate keys, string/file values, multipart serialization for `fetch()` bodies                                                                                                                                      |
-| `FileReader`                                     | `GodotFileReader`      | Async `readAsText()`, `readAsArrayBuffer()`, `readAsDataURL()`, `readAsBinaryString()` for Blob/File values                                                                                                                   |
-| `WebSocket`                                      | `GodotWebSocket`       | Browser WebSocket subset backed by `WebSocketPeer`; supports open/message/error/close, text/binary send, `binaryType`, protocols, and close codes                                                                             |
-| `Storage`                                        | `GodotStorage`         | Web Storage API shape; `.length`, `.key()`, `.getItem()`, `.setItem()`, `.removeItem()`, `.clear()`                                                                                                                           |
-| `localStorage`                                   | `GodotStorage`         | Persistent JSON-backed storage at `user://vue-godot-browser-local-storage.json`; keeps values in the current instance if file access fails                                                                                     |
-| `sessionStorage`                                 | `GodotStorage`         | Process-memory storage; cleared when the JavaScript runtime exits or reloads                                                                                                                                                  |
-| `navigator`                                      | `GodotNavigator`       | Provides `navigator.onLine`, `navigator.permissions`, adapter-backed `navigator.geolocation`, adapter-backed `navigator.mediaDevices`, `navigator.clipboard`, and `navigator.vibrate()`; reachability changes dispatch events |
-| `navigator.permissions.query()`                  | `GodotPermissions`     | Query-only Permissions API subset that asks a registered `PermissionAdapter` first, then falls back to mapped Godot/Android permissions and local capabilities                                                                |
-| `navigator.geolocation`                          | `GodotGeolocation`     | Browser Geolocation API callback subset exposed only when a `@vue-godot/device` `GeolocationAdapter` is registered                                                                                                            |
-| `navigator.mediaDevices.getUserMedia()`          | `GodotMediaDevices`    | Browser media capture subset exposed only when a `@vue-godot/device` `MediaDevicesAdapter` is registered                                                                                                                      |
-| `MediaStream` / `MediaStreamTrack`               | `GodotMediaStream`     | Small stream/track wrapper for adapter-provided audio/video tracks, including `getTracks()`, `getAudioTracks()`, `getVideoTracks()`, and `stop()`                                                                             |
-| `Notification`                                   | `GodotNotification`    | Native notification subset exposed by `installBrowserAPIs()` only when a `@vue-godot/device` `NotificationAdapter` is registered                                                                                              |
-| `navigator.clipboard.readText()` / `writeText()` | `GodotClipboard`       | Async text clipboard subset backed by `DisplayServer.clipboard_get()` / `clipboard_set()` when the display server supports clipboard access                                                                                   |
-| `isClipboardSupported()`                         | DisplayServer helper   | Returns whether the current display server reports text clipboard support                                                                                                                                                     |
-| `navigator.vibrate()`                            | Godot handheld haptics | Browser Vibration API subset backed by `Input.vibrate_handheld()`                                                                                                                                                             |
-| `isVibrationSupported()`                         | Input helper           | Returns whether Godot's handheld vibration method is exposed                                                                                                                                                                  |
-| `DeviceMotionEvent` / `DeviceOrientationEvent`   | Godot sensor events    | Event classes plus opt-in polling helpers backed by `Input` accelerometer, gyroscope, magnetometer, and gravity sensors                                                                                                       |
-| `readDeviceMotion()` / `readDeviceOrientation()` | Godot sensor reads     | Snapshot helpers for motion/orientation data without starting an event loop                                                                                                                                                   |
-| `checkNetworkReachability()`                     | Fetch probe            | Configurable HTTP probe using `fetch()` and `AbortController`                                                                                                                                                                 |
-| `URL`                                            | `GodotURL`             | WHATWG subset — `protocol`, `hostname`, `port`, `pathname`, `search`, `searchParams`, `hash`, `href`, `toString()`                                                                                                            |
-| `URLSearchParams`                                | `GodotURLSearchParams` | Query string helper with duplicate-key support, iteration, `.append()`, `.set()`, `.getAll()`, `.sort()`                                                                                                                      |
-| `atob` / `btoa`                                  | Pure JS                | RFC 4648 base64 encode/decode                                                                                                                                                                                                 |
-| `base64UrlEncode()` / `base64UrlDecode()`        | Pure JS                | RFC 4648 §5 URL-safe base64; no padding by default (`{ padding: true }` adds it); decode accepts optional padding                                                                                                             |
-| `crypto.getRandomValues()` / `randomUUID()`      | Godot `Crypto`         | CSPRNG bytes from `Crypto.generate_random_bytes()` (mbedTLS CTR-DRBG); integer typed arrays up to 65536 bytes; version 4 UUIDs                                                                                                |
-| `crypto.subtle.digest()`                         | Godot `HashingContext` | `SHA-1` and `SHA-256`; other algorithms and other `SubtleCrypto` methods reject with `NotSupportedError`                                                                                                                      |
-| `TextEncoder`                                    | `GodotTextEncoder`     | UTF-8 `.encode()` with an existing native-global fast path when available                                                                                                                                                     |
-| `TextDecoder`                                    | `GodotTextDecoder`     | UTF-8 `.decode()` with an existing native-global fast path when available                                                                                                                                                     |
-| `AbortController`                                | `GodotAbortController` | Signal-based; `.abort()`, `.signal`                                                                                                                                                                                           |
-| `AbortSignal`                                    | `GodotAbortSignal`     | `.aborted`, `.reason` typed as `unknown`, `addEventListener('abort', …)`                                                                                                                                                      |
-| `setTimeout` / `clearTimeout`                    | Godot timing           | Uses `SceneTree.create_timer()` where available; falls back to host timers in tests                                                                                                                                           |
-| `setInterval` / `clearInterval`                  | Godot timing           | Repeating timer built on the same scheduler as `setTimeout`                                                                                                                                                                   |
-| `queueMicrotask`                                 | Promise microtask      | Schedules callbacks through the JS microtask queue                                                                                                                                                                            |
-| `requestAnimationFrame` / `cancelAnimationFrame` | Godot frame timing     | Uses `SceneTree.process_frame` where available; falls back to a 16 ms timer before the scene tree exists                                                                                                                      |
-| `performance`                                    | `GodotPerformance`     | `Time.get_ticks_usec()`-backed `.now()` plus basic marks, measures, and entry lookup                                                                                                                                          |
-| `history`                                        | `GodotHistory`         | In-memory session history; `pushState()`, `replaceState()`, `go()`, `back()`, `forward()`, `.state`                                                                                                                           |
-| `location`                                       | `GodotLocation`        | Reflects the current URL; `.href`, `.pathname`, `.search`, `.hash`, `assign()`, `replace()`                                                                                                                                   |
-| `PopStateEvent`                                  | `PopStateEvent`        | Fired on traversal (`go` / `back` / `forward`); carries `.state`                                                                                                                                                              |
-| `addEventListener` (global)                      | `GodotEventTarget`     | Enables `addEventListener('popstate', …)` on `globalThis`                                                                                                                                                                     |
-| `EventTarget`                                    | `GodotEventTarget`     | Standalone or subclassable; `addEventListener`, `removeEventListener`, `dispatchEvent`                                                                                                                                        |
+| API                                                     | Implementation                                      | Notes                                                                                                                                                                                                                                                     |
+| ------------------------------------------------------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fetch()`                                               | Godot `HTTPClient`                                  | Streams the response body, `Request` input, redirects (up to 20), TLS, `AbortSignal` in every phase, string/bytes/Blob/File/FormData/URLSearchParams/`ReadableStream` bodies, `blob:` and `data:` URLs; failures reject with `TypeError: Failed to fetch` |
+| `Request`                                               | `GodotRequest`                                      | Fetch-compatible request; `.body`, `.text()`, `.json()`, `.arrayBuffer()`, `.bytes()`, `.blob()`, `.clone()`; a relative URL resolves against `location`                                                                                                  |
+| `Headers`                                               | `GodotHeaders`                                      | Validated, sorted iteration, `getSetCookie()`; `toGodotArray()` / `fromGodotArray()` interop                                                                                                                                                              |
+| `Response`                                              | `GodotResponse`                                     | `.body` as a `ReadableStream`, `.json()`, `.text()`, `.arrayBuffer()`, `.bytes()`, `.blob()`, `.clone()`; static `json()`, `redirect()`, `error()`                                                                                                        |
+| `ReadableStream` / `WritableStream` / `TransformStream` | `web-streams-polyfill`                              | The maintained WHATWG reference implementation, with the queuing strategies                                                                                                                                                                               |
+| `TextDecoderStream` / `TextEncoderStream`               | `GodotTextDecoderStream` / `GodotTextEncoderStream` | UTF-8 text streams for `pipeThrough()`                                                                                                                                                                                                                    |
+| `structuredClone()`                                     | Pure JS                                             | Cycles, `Map`, `Set`, `Date`, `RegExp`, typed arrays, errors, `transfer` of `ArrayBuffer`                                                                                                                                                                 |
+| `window` / `self`                                       | `globalThis`                                        | Aliases only; there is no `document` in this package                                                                                                                                                                                                      |
+| `DOMException`                                          | `GodotDOMException`                                 | Used only when the host has no `DOMException`                                                                                                                                                                                                             |
+| `Blob`                                                  | `GodotBlob`                                         | ArrayBuffer-backed; `.slice()`, `.text()`, `.arrayBuffer()`, `.bytes()`, `.stream()`, `.size`, `.type`                                                                                                                                                    |
+| `File`                                                  | `GodotFile`                                         | Blob-backed file metadata; `.name`, `.lastModified`, `.webkitRelativePath`                                                                                                                                                                                |
+| `FormData`                                              | `GodotFormData`                                     | Ordered duplicate keys, string/file values, multipart serialization for `fetch()` bodies                                                                                                                                                                  |
+| `FileReader`                                            | `GodotFileReader`                                   | Async `readAsText()`, `readAsArrayBuffer()`, `readAsDataURL()`, `readAsBinaryString()` for Blob/File values                                                                                                                                               |
+| `WebSocket`                                             | `GodotWebSocket`                                    | Browser WebSocket subset backed by `WebSocketPeer`; supports open/message/error/close, text/binary send, `binaryType`, protocols, and close codes; checked with `socket.io-client` 4 over TLS                                                             |
+| `Storage`                                               | `GodotStorage`                                      | Web Storage API shape; `.length`, `.key()`, `.getItem()`, `.setItem()`, `.removeItem()`, `.clear()`                                                                                                                                                       |
+| `localStorage`                                          | `GodotStorage`                                      | Persistent JSON-backed storage at `user://vue-godot-browser-local-storage.json`; keeps values in the current instance if file access fails                                                                                                                |
+| `sessionStorage`                                        | `GodotStorage`                                      | Process-memory storage; cleared when the JavaScript runtime exits or reloads                                                                                                                                                                              |
+| `navigator`                                             | `GodotNavigator`                                    | `onLine`, `language`, `languages`, `userAgent`, `permissions`, adapter-backed `geolocation` and `mediaDevices`, `clipboard`, and `vibrate()`; reachability changes dispatch events                                                                        |
+| `navigator.permissions.query()`                         | `GodotPermissions`                                  | Query-only Permissions API subset that asks a registered `PermissionAdapter` first, then falls back to mapped Godot/Android permissions and local capabilities                                                                                            |
+| `navigator.geolocation`                                 | `GodotGeolocation`                                  | Browser Geolocation API callback subset exposed only when a `@vue-godot/device` `GeolocationAdapter` is registered                                                                                                                                        |
+| `navigator.mediaDevices.getUserMedia()`                 | `GodotMediaDevices`                                 | Browser media capture subset exposed only when a `@vue-godot/device` `MediaDevicesAdapter` is registered                                                                                                                                                  |
+| `MediaStream` / `MediaStreamTrack`                      | `GodotMediaStream`                                  | Small stream/track wrapper for adapter-provided audio/video tracks, including `getTracks()`, `getAudioTracks()`, `getVideoTracks()`, and `stop()`                                                                                                         |
+| `Notification`                                          | `GodotNotification`                                 | Native notification subset exposed by `installBrowserAPIs()` only when a `@vue-godot/device` `NotificationAdapter` is registered                                                                                                                          |
+| `navigator.clipboard.readText()` / `writeText()`        | `GodotClipboard`                                    | Async text clipboard subset backed by `DisplayServer.clipboard_get()` / `clipboard_set()` when the display server supports clipboard access                                                                                                               |
+| `isClipboardSupported()`                                | DisplayServer helper                                | Returns whether the current display server reports text clipboard support                                                                                                                                                                                 |
+| `navigator.vibrate()`                                   | Godot handheld haptics                              | Browser Vibration API subset backed by `Input.vibrate_handheld()`                                                                                                                                                                                         |
+| `isVibrationSupported()`                                | Input helper                                        | Returns whether Godot's handheld vibration method is exposed                                                                                                                                                                                              |
+| `DeviceMotionEvent` / `DeviceOrientationEvent`          | Godot sensor events                                 | Event classes plus opt-in polling helpers backed by `Input` accelerometer, gyroscope, magnetometer, and gravity sensors                                                                                                                                   |
+| `readDeviceMotion()` / `readDeviceOrientation()`        | Godot sensor reads                                  | Snapshot helpers for motion/orientation data without starting an event loop                                                                                                                                                                               |
+| `checkNetworkReachability()`                            | Fetch probe                                         | Configurable HTTP probe using `fetch()` and `AbortController`                                                                                                                                                                                             |
+| `URL`                                                   | `GodotURL`                                          | WHATWG parser and setters, relative references, `URL` objects as input, live `searchParams`, `canParse()`, `parse()`; invalid input throws `TypeError`                                                                                                    |
+| `URLSearchParams`                                       | `GodotURLSearchParams`                              | Query string helper with duplicate-key support, iteration, `.append()`, `.set()`, `.getAll()`, `.sort()`                                                                                                                                                  |
+| `atob` / `btoa`                                         | Pure JS                                             | RFC 4648 base64 encode/decode                                                                                                                                                                                                                             |
+| `base64UrlEncode()` / `base64UrlDecode()`               | Pure JS                                             | RFC 4648 §5 URL-safe base64; no padding by default (`{ padding: true }` adds it); decode accepts optional padding                                                                                                                                         |
+| `crypto.getRandomValues()` / `randomUUID()`             | Godot `Crypto`                                      | CSPRNG bytes from `Crypto.generate_random_bytes()` (mbedTLS CTR-DRBG); integer typed arrays up to 65536 bytes; version 4 UUIDs                                                                                                                            |
+| `crypto.subtle.digest()`                                | Godot `HashingContext`                              | `SHA-1` and `SHA-256`; other algorithms and other `SubtleCrypto` methods reject with `NotSupportedError`                                                                                                                                                  |
+| `TextEncoder`                                           | `GodotTextEncoder`                                  | UTF-8 `.encode()` and `.encodeInto()`                                                                                                                                                                                                                     |
+| `TextDecoder`                                           | `GodotTextDecoder`                                  | UTF-8 `.decode()` with `stream`, `fatal`, and `ignoreBOM`; another encoding throws `RangeError`                                                                                                                                                           |
+| `AbortController`                                       | `GodotAbortController`                              | Signal-based; `.abort()`, `.signal`                                                                                                                                                                                                                       |
+| `AbortSignal`                                           | `GodotAbortSignal`                                  | `.aborted`, `.reason`, `.onabort`, `throwIfAborted()`; static `abort()`, `timeout()`, `any()`                                                                                                                                                             |
+| `setTimeout` / `clearTimeout`                           | Godot timing                                        | Uses `SceneTree.create_timer()` where available; falls back to host timers in tests                                                                                                                                                                       |
+| `setInterval` / `clearInterval`                         | Godot timing                                        | Repeating timer built on the same scheduler as `setTimeout`                                                                                                                                                                                               |
+| `queueMicrotask`                                        | Promise microtask                                   | Schedules callbacks through the JS microtask queue                                                                                                                                                                                                        |
+| `requestAnimationFrame` / `cancelAnimationFrame`        | Godot frame timing                                  | Uses `SceneTree.process_frame` where available; falls back to a 16 ms timer before the scene tree exists                                                                                                                                                  |
+| `performance`                                           | `GodotPerformance`                                  | `Time.get_ticks_usec()`-backed `.now()` plus basic marks, measures, and entry lookup                                                                                                                                                                      |
+| `history`                                               | `GodotHistory`                                      | In-memory session history; `pushState()`, `replaceState()`, `go()`, `back()`, `forward()`, `.state`                                                                                                                                                       |
+| `location`                                              | `GodotLocation`                                     | Reflects the current URL; `.href`, `.pathname`, `.search`, `.hash`, `assign()`, `replace()`                                                                                                                                                               |
+| `PopStateEvent`                                         | `PopStateEvent`                                     | Fired on traversal (`go` / `back` / `forward`); carries `.state`                                                                                                                                                                                          |
+| `addEventListener` (global)                             | `GodotEventTarget`                                  | Enables `addEventListener('popstate', …)` on `globalThis`                                                                                                                                                                                                 |
+| `EventTarget` / `Event`                                 | `GodotEventTarget`                                  | Standalone or subclassable; function and `handleEvent` listeners, `once` and `signal` options                                                                                                                                                             |
 
 ## Crypto
 
@@ -126,10 +140,10 @@ const challenge = base64UrlEncode(
 const id = crypto.randomUUID()
 ```
 
-| Call | Behaviour |
-| --- | --- |
-| `getRandomValues(view)` | Integer typed arrays only (`TypeMismatchError` otherwise); more than 65536 bytes throws `QuotaExceededError`. Bytes come from Godot `Crypto.generate_random_bytes()`. |
-| `randomUUID()` | RFC 9562 version 4, lower case. |
+| Call                             | Behaviour                                                                                                                                                                                                              |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `getRandomValues(view)`          | Integer typed arrays only (`TypeMismatchError` otherwise); more than 65536 bytes throws `QuotaExceededError`. Bytes come from Godot `Crypto.generate_random_bytes()`.                                                  |
+| `randomUUID()`                   | RFC 9562 version 4, lower case.                                                                                                                                                                                        |
 | `subtle.digest(algorithm, data)` | `SHA-1` and `SHA-256` (name case-insensitive, string or `{ name }`), `ArrayBuffer` or any `ArrayBufferView`. Inputs are hashed in 1 MiB chunks. `SHA-384`/`SHA-512` and other methods reject with `NotSupportedError`. |
 
 Errors are `GodotCryptoError` instances whose `name` is the DOMException name
@@ -227,15 +241,60 @@ console.log(url.href) // "https://example.com/items?page=2&tag=godot"
 
 ## How `fetch()` works
 
-Under the hood, `fetch()` drives Godot's `HTTPClient` through its state machine using a non-blocking poll loop:
+Each request opens its own Godot `HTTPClient` and polls it between frames, so
+network I/O does not block the game loop. The returned promise resolves when the
+response headers arrive. `response.body` then reads from the connection only
+when somebody reads from the stream:
 
-1. **Connect** — `HTTPClient.connect_to_host()` with optional TLS
-2. **Poll** — Advances the connection by calling `HTTPClient.poll()` in a loop, yielding via `SceneTree.create_timer().timeout.as_promise()` between iterations (no busy-waiting)
-3. **Request** — Sends the HTTP request with headers and body
-4. **Read** — Streams the response body in chunks, concatenating `PackedByteArray` buffers
-5. **Return** — Wraps the result in a `GodotResponse`
+```ts
+const response = await fetch('https://example.com/events')
+for await (const text of response.body!.pipeThrough(new TextDecoderStream())) {
+  console.log(text)
+}
+```
 
-Redirects (301, 302, 303, 307, 308) are followed automatically up to 20 hops.
+- **Errors.** A network failure rejects with `TypeError: Failed to fetch`, like
+  Chrome, because retry logic in web libraries matches that text. The specific
+  reason (DNS, refused connection, TLS, truncated body) is in `error.cause`.
+- **Abort.** An `AbortSignal` rejects the promise at once and closes the
+  connection while it connects, sends, waits, or reads the body.
+- **Uploads.** Bodies above 16 KB go to the connection in parts with a time
+  budget for each frame. A `ReadableStream` body uses chunked transfer encoding.
+  An early answer, such as 413, stops the upload.
+- **Unread bodies.** A response keeps its connection until its body is read. Call
+  `response.body?.cancel()` when you do not need the body.
+- **Redirects.** A redirect to another origin drops `Authorization` and
+  `Cookie`. A `ReadableStream` body cannot follow a 307 or 308 redirect. A
+  redirect to a `data:` or `blob:` URL is an error.
+- **`keepalive`** is accepted and has no extra effect: a request here does not
+  depend on a page.
+
+Not provided: cookies, HTTP cache, CORS, `Response.formData()`, content decoding
+(the client does not ask for a compressed response), and connection reuse.
+
+## URL
+
+`GodotURL` implements the [WHATWG URL Standard](https://url.spec.whatwg.org/).
+The tests run the web-platform-tests data for parsing, setters, and domain
+names in Node and in the Godot runtime.
+
+International domain names use the engine's Unicode normalization and a small
+set of rules instead of the full UTS #46 mapping table, which would add more
+than 100 KB. The test data passes; some unassigned or rare characters that the
+table rejects can be accepted.
+
+## Language
+
+`navigator.languages` starts with the system language from `OS.get_locale()` as
+a BCP 47 tag (`zh_CN_#Hans` becomes `zh-Hans-CN`). An app with its own language
+setting can override it; this dispatches `languagechange`:
+
+```ts
+import { setNavigatorLanguages } from '@vue-godot/browser'
+
+setNavigatorLanguages(['ko-KR', 'en'])
+setNavigatorLanguages(null) // back to the system language
+```
 
 ## WebSocket
 
@@ -257,11 +316,31 @@ socket.onclose = (event) => {
 }
 ```
 
-Text messages are delivered as strings. Binary messages are delivered as `Blob` by default or `ArrayBuffer` when `socket.binaryType = 'arraybuffer'`. Godot's WebSocket implementation still needs the app to keep running its main loop; this wrapper polls automatically while the socket is connecting or open.
+Text messages are delivered as strings. Binary messages are delivered as `Blob` by default or `ArrayBuffer` when `socket.binaryType = 'arraybuffer'`. The app must keep its main loop running; the wrapper polls once per frame or so.
+
+- Wrong arguments throw the same `DOMException` names as a browser. A connection that fails gives `error` and then `close` with code 1006.
+- An exception in a handler goes to `console.error` and does not close the socket.
+- Messages can have up to 16 MiB in each direction.
+- `close()` first sends the messages that are still in the queue, and gives up when nothing moves for 30 seconds. Then it waits up to 3 seconds for the server. If the server does not answer, or still sends messages at that moment, the event has code 1006.
+- As in a browser, a link that dies without a TCP close gives no event. Use a heartbeat, as `socket.io` does. After the device slept, `socket.io-client` finds the missed ping and connects again.
+- `wss:` trusts the certificates that Godot trusts. For a private certificate authority, set the project setting `network/tls/certificate_bundle_override`.
+
+### socket.io
+
+`socket.io-client` reads the globals when it loads, so import the polyfills first:
+
+```ts
+import '@vue-godot/browser/register'
+import { io } from 'socket.io-client'
+
+const socket = io('https://example.com', { transports: ['websocket'] })
+```
+
+There is no `XMLHttpRequest`. To start with HTTP polling, pass the `Fetch` transport of `engine.io-client`: `transports: [Fetch, WebSocket]`.
 
 ## Request API
 
-`GodotRequest` mirrors the fetch `Request` shape used by common libraries: it stores `url`, normalized uppercase `method`, `headers`, `signal`, `redirect`, `bodyUsed`, and exposes `.text()`, `.json()`, `.arrayBuffer()`, `.blob()`, and `.clone()`.
+`GodotRequest` mirrors the fetch `Request` shape used by common libraries: it stores `url`, `method` (the common names in upper case, `patch` as written), `headers`, `signal`, `redirect`, `bodyUsed`, and exposes `.text()`, `.json()`, `.arrayBuffer()`, `.blob()`, and `.clone()`.
 
 ```ts
 import { GodotRequest, fetch } from '@vue-godot/browser'
@@ -275,7 +354,7 @@ const req = new GodotRequest('https://example.com/api', {
 const res = await fetch(req)
 ```
 
-As in browsers, `GET` and `HEAD` requests cannot have bodies, and body helper methods can only consume a request once.
+As in browsers, `GET` and `HEAD` requests cannot have bodies, and body helper methods can only consume a request once. `new Request(request)` takes over a stream body, so the first request is then used; `clone()` keeps both usable.
 
 ## File, FormData, And FileReader
 
@@ -301,6 +380,8 @@ reader.onload = () => {
 }
 reader.readAsText(new Blob(['hello']))
 ```
+
+`readAsText()` always reads UTF-8 and ignores its encoding argument. A `Blob` type with characters outside printable ASCII becomes an empty string.
 
 ## Web Storage
 
@@ -482,8 +563,10 @@ await GodotNotification.show('Build finished', {
 })
 ```
 
-`Notification.requestPermission()` reports the registered adapter status; native
-plugins still own permission prompts and platform setup. Delivery failures map
+`Notification.requestPermission()` asks the user through a registered
+`PermissionAdapter` with `requestPermission()`; without one it reports the status of the
+notification adapter. A `tag` replaces the older notification with the same tag, and
+`close()` removes it where the adapter can. Delivery failures map
 to browser-style error names: `NotAllowedError` for denied permission,
 `NotFoundError` for missing or unsupported adapters, and `NotReadableError` for
 export or platform configuration problems.
@@ -546,6 +629,17 @@ stopDeviceSensorEvents()
 ```
 
 Godot returns zero vectors for unsupported platforms or missing sensors. The orientation values are best-effort: `alpha` comes from magnetometer heading when available, and `beta` / `gamma` are derived from gravity tilt. Gyroscope rotation rates are converted from radians per second to degrees per second for browser compatibility.
+
+## Tests
+
+```bash
+npm test -w @vue-godot/browser   # Node, with a mocked engine
+GODOT_BIN=/path/to/Godot npm run smoke:browser-runtime
+```
+
+The second command runs `test/runtime/*.suite.ts` in a headless stock Godot
+with the real JavaScript runtime and local servers. It uses the runtime add-on
+built in this repository, or the directory in `GODOT_JS_RUNTIME_ADDON`.
 
 ## Requirements
 

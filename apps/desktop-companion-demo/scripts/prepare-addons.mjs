@@ -6,13 +6,12 @@
 //   gh release download godot-js-runtime-v<RUNTIME_RELEASE>-godot-4.8 \
 //     -p 'godot-js-runtime-v<RUNTIME_RELEASE>.zip' -p SHA256SUMS
 // and checked against its SHA256SUMS.
-import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { universalReleaseArchiveName } from '../../../packages/godot-js-runtime/scripts/platform-matrix.mjs'
 import { installBuiltRuntime } from '../../../scripts/smoke-utils.mjs'
-import { extractZip } from '../../../scripts/utils/zip.mjs'
+import { installRuntimeRelease } from '../../../scripts/utils/runtime-release.mjs'
 import { installAddon } from '../../../packages/desktop/scripts/lib/godot.mjs'
 
 /** The godot-js-runtime release the demo uses without an in-tree build. */
@@ -26,22 +25,6 @@ const inTreeRuntimeBin = path.join(repoRoot, 'packages/godot-js-runtime/addon/go
 // add-on, and godot-js-runtime does not start while this one is installed.
 const legacyRuntimeAddonDir = path.join(projectDir, 'addons/godotjs')
 
-function sha256(file) {
-  return createHash('sha256').update(fs.readFileSync(file)).digest('hex')
-}
-
-function verifiedZip(zipPath) {
-  const sums = path.join(path.dirname(zipPath), 'SHA256SUMS')
-  if (!fs.existsSync(sums)) throw new Error(`Missing ${sums} next to ${zipPath}`)
-  const expected = fs
-    .readFileSync(sums, 'utf-8')
-    .split('\n')
-    .map((line) => line.trim().split(/\s+/))
-    .find(([, name]) => name === path.basename(zipPath))?.[0]
-  if (!expected || expected !== sha256(zipPath)) throw new Error(`SHA-256 mismatch for ${zipPath}`)
-  return zipPath
-}
-
 function installRuntime(zipOption) {
   fs.rmSync(legacyRuntimeAddonDir, { recursive: true, force: true })
   const builtFrameworks =
@@ -53,14 +36,7 @@ function installRuntime(zipOption) {
     return 'in-tree build'
   }
   const defaultZip = path.join(repoRoot, '.cache/godot-js-runtime-release/godot-4.8', universalReleaseArchiveName(RUNTIME_RELEASE))
-  const zipPath = verifiedZip(path.resolve(zipOption ?? defaultZip))
-  const marker = path.join(runtimeAddonDir, '.release-sha256')
-  const hash = sha256(zipPath)
-  if (fs.existsSync(marker) && fs.readFileSync(marker, 'utf-8').trim() === hash) return `release ${path.basename(zipPath)} (cached)`
-  fs.rmSync(runtimeAddonDir, { recursive: true, force: true })
-  extractZip(zipPath, projectDir, 'godot-js-runtime release extraction')
-  fs.writeFileSync(marker, `${hash}\n`)
-  return `release ${path.basename(zipPath)}`
+  return installRuntimeRelease(projectDir, path.resolve(zipOption ?? defaultZip))
 }
 
 function descriptorOf(addonDir) {

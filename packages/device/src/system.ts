@@ -3,11 +3,15 @@ import {
   isDeepLinkAdapter,
   isNotificationAdapter,
   isShareAdapter,
+  isSystemAdapter,
 } from './adapterGuards.js'
 import type {
+  AppStateEvent,
+  DeviceSubscription,
   NativeNotificationOptions,
   NativeOpenUrlEvent,
   NativeShareData,
+  NotificationChannel,
 } from './adapters.js'
 import { createDeviceCapabilityError } from './errors.js'
 import { deviceCapabilities, requireCapability } from './registry.js'
@@ -16,6 +20,9 @@ import {
   getDisplayServerName,
   hasDisplayServerFeature,
 } from './utils/displayServer.js'
+import { registeredAdapter } from './utils/adapterAccess.js'
+
+export type { AppState, AppStateEvent, NotificationChannel } from './adapters.js'
 
 const GODOT_OK = 0
 
@@ -456,4 +463,86 @@ export async function showNativeNotification(
 
   await requireCapability('notifications')
   await adapter.notify(String(title), options)
+}
+
+/** Remove a notification that was shown with this id. */
+export async function cancelNativeNotification(id: string): Promise<void> {
+  await getRegisteredNotificationAdapter()?.cancel?.(String(id))
+}
+
+/**
+ * Create a notification channel, or change its name and description. Does
+ * nothing on a platform without channels.
+ */
+export async function setNotificationChannel(
+  channel: NotificationChannel,
+): Promise<void> {
+  const adapter = getRegisteredNotificationAdapter()
+  await adapter?.setChannel?.(channel)
+}
+
+/** The user's languages as BCP 47 tags, best first. */
+export function getPreferredLocales(): string[] {
+  const locales = registeredAdapter('system', isSystemAdapter)?.readLocales() ?? []
+  if (locales.length > 0) return locales
+  const locale = getLocale().replace(/_/g, '-')
+  return locale ? [locale] : []
+}
+
+export type ColorScheme = 'light' | 'dark'
+
+export function getColorScheme(): ColorScheme {
+  return safeBoolean(() => DisplayServer.is_dark_mode()) ? 'dark' : 'light'
+}
+
+const colorSchemeHandlers = new Set<(scheme: ColorScheme) => void>()
+let lastColorScheme: ColorScheme | null = null
+
+function dispatchColorScheme(): void {
+  const scheme = getColorScheme()
+  if (scheme === lastColorScheme) return
+  lastColorScheme = scheme
+  for (const handler of [...colorSchemeHandlers]) handler(scheme)
+}
+
+/** Called when the user switches between light and dark. */
+export function onColorSchemeChange(
+  handler: (scheme: ColorScheme) => void,
+): DeviceSubscription {
+  if (lastColorScheme === null) {
+    try {
+      // Godot keeps one callback, so it stays installed.
+      DisplayServer.set_system_theme_change_callback(
+        new Callable(Callable.create(dispatchColorScheme)),
+      )
+    } catch {
+      // No display server with a theme.
+    }
+    lastColorScheme = getColorScheme()
+  }
+  const entry = (scheme: ColorScheme) => handler(scheme)
+  colorSchemeHandlers.add(entry)
+  return { disconnect: () => void colorSchemeHandlers.delete(entry) }
+}
+
+/** Keep the screen on while the app is in front. */
+export function setKeepScreenOn(on: boolean): void {
+  DisplayServer.screen_set_keep_on(on)
+}
+
+/**
+ * Called when the app leaves the front and when it is back. The app does not
+ * run in the background, so `background` can come together with `active` when
+ * the user is back; `at` says when it happened. Without a platform package it
+ * follows the focus of the window.
+ */
+export function onAppStateChange(
+  handler: (event: AppStateEvent) => void,
+): DeviceSubscription | null {
+  const adapter = registeredAdapter('system', isSystemAdapter)
+  if (adapter) return adapter.subscribeAppState(handler)
+  return onAppLifecycleEvent(({ type, timestamp }) => {
+    if (type === 'focus') handler({ state: 'active', at: timestamp })
+    if (type === 'blur') handler({ state: 'inactive', at: timestamp })
+  })
 }

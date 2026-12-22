@@ -117,20 +117,20 @@
         backgroundColor: n % 2 === 0 ? '#1f2937' : '#111827',
       }"
     >
-      <Span>{{ `Scrollable row ${n}` }}</Span>
+      <Span :style="{ color: '#d1d5db' }">{{ `Scrollable row ${n}` }}</Span>
     </Div>
   </ScrollView>
 
   <!-- ===== Section: VirtualList ===== -->
   <Span>--- VirtualList ---</Span>
   <Div :style="{ flexDirection: 'row', gap: 8 }">
-    <Button @click="scrollVirtualList(-84)">Virtual Up</Button>
-    <Button @click="scrollVirtualList(84)">Virtual Down</Button>
+    <Button @click="scrollVirtualList(-3)">Virtual Up</Button>
+    <Button @click="scrollVirtualList(3)">Virtual Down</Button>
   </Div>
   <VirtualList
     :items="virtualRows"
     key-field="id"
-    :item-height="28"
+    :item-height="virtualRowHeight"
     :height="140"
     :scroll-offset="virtualScrollOffset"
     :overscan="1"
@@ -145,7 +145,7 @@
   <Span>
     {{
       `VirtualList offset=${virtualScrollOffset} rendered around row ${
-        Math.floor(virtualScrollOffset / 28) + 1
+        Math.floor(virtualScrollOffset / virtualRowHeight) + 1
       }`
     }}
   </Span>
@@ -498,7 +498,12 @@
     :max-width="400"
     :max-height="500"
     :mipmaps="true"
-    :style="{ width: 64, height: 32, objectFit: 'cover', objectPosition: 'center top' }"
+    :style="{
+      width: 64,
+      height: 32,
+      objectFit: 'cover',
+      objectPosition: 'center top',
+    }"
   ></Img>
 
   <!-- ===== Section: CameraView ===== -->
@@ -636,6 +641,7 @@ const justify = ref<'flex-start' | 'center' | 'flex-end'>('flex-start')
 const align = ref<'flex-start' | 'center' | 'flex-end' | 'stretch'>('stretch')
 const keyboardSample = ref('')
 const cssThemeSample = ref('class styled')
+const virtualRowHeight = 32
 const virtualRows = Array.from({ length: 200 }, (_, index) => ({
   id: `row-${index}`,
   title: `Virtual row ${index + 1}`,
@@ -666,11 +672,11 @@ function cycleAlign() {
           ? 'flex-end'
           : 'stretch'
 }
-function scrollVirtualList(delta: number) {
-  const maxOffset = Math.max(0, virtualRows.length * 28 - 140)
+function scrollVirtualList(rows: number) {
+  const maxOffset = Math.max(0, virtualRows.length * virtualRowHeight - 140)
   virtualScrollOffset.value = Math.min(
     maxOffset,
-    Math.max(0, virtualScrollOffset.value + delta),
+    Math.max(0, virtualScrollOffset.value + rows * virtualRowHeight),
   )
 }
 

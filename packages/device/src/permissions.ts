@@ -1,6 +1,14 @@
 import { Callable, Engine, OS } from 'godot'
 import type { Signal } from 'godot'
+import { isPermissionAdapter } from './adapterGuards.js'
+import type { DevicePermissionState } from './adapters.js'
+import { registeredAdapter } from './utils/adapterAccess.js'
 import { packedStringArrayToStrings } from './utils/packedStringArray.js'
+
+export type { DevicePermissionState } from './adapters.js'
+
+/** Permissions that a platform package can query and ask for. */
+export type DevicePermissionName = 'microphone' | 'notifications' | (string & {})
 
 export const AndroidPermissions = {
   Camera: 'android.permission.CAMERA',
@@ -88,4 +96,38 @@ export function onPermissionResult(
       source.on_request_permissions_result.disconnect(callable)
     },
   }
+}
+
+/**
+ * The state of a permission, without a question to the user.
+ * - `prompt`: the user can still be asked, also after a first refusal.
+ * - `denied`: the system will not ask again; offer openAppSettings().
+ * - `unknown`: no platform package knows this permission.
+ */
+export async function queryDevicePermission(
+  name: DevicePermissionName,
+): Promise<DevicePermissionState> {
+  const adapter = registeredAdapter('permissions', isPermissionAdapter)
+  return adapter ? adapter.queryPermission({ name }) : 'unknown'
+}
+
+/**
+ * Ask the user, and return the new state. Call it when the user starts what
+ * needs the permission, not at the start of the app.
+ */
+export async function requestDevicePermission(
+  name: DevicePermissionName,
+): Promise<DevicePermissionState> {
+  const adapter = registeredAdapter('permissions', isPermissionAdapter)
+  return adapter?.requestPermission
+    ? adapter.requestPermission({ name })
+    : queryDevicePermission(name)
+}
+
+/** Open the system's settings of this app. Returns false where that is not possible. */
+export function openAppSettings(): boolean {
+  const adapter = registeredAdapter('permissions', isPermissionAdapter)
+  if (!adapter?.openSettings) return false
+  adapter.openSettings()
+  return true
 }

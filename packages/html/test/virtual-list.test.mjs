@@ -6,9 +6,7 @@ import { h } from '@vue/runtime-core'
 register(new URL('./godot-browser-loader.mjs', import.meta.url).href)
 
 const { Div, VirtualList } = await import('../dist/index.js')
-const {
-  resolveVirtualListRange,
-} = await import('../dist/utils/virtualList.js')
+const { resolveVirtualListRange } = await import('../dist/utils/virtualList.js')
 
 function defaultSlotChildren(vnode) {
   return typeof vnode.children?.default === 'function'
@@ -108,7 +106,7 @@ test('VirtualList renders only the visible window plus spacers', () => {
         padding: 2,
       },
       contentStyle: {
-        gap: 0,
+        gap: 6,
       },
     },
     [],
@@ -141,7 +139,7 @@ test('VirtualList renders only the visible window plus spacers', () => {
   assert.equal(firstRow.key, 'row-7')
   assert.deepEqual(firstRow.props.style, {
     padding: 2,
-    height: 20,
+    height: 16,
   })
   assert.equal(defaultSlotChildren(firstRow)[0].props.text, '7:row-7')
 
@@ -151,6 +149,22 @@ test('VirtualList renders only the visible window plus spacers', () => {
   )
   assert.equal(slotCalls[0].item, items[7])
   assert.equal(slotCalls[0].range.startIndex, 7)
+})
+
+test('VirtualList keeps padding, border and margin inside itemHeight', () => {
+  const vnode = renderVirtualList({
+    itemCount: 4,
+    itemHeight: 40,
+    height: 80,
+    itemStyle: {
+      paddingTop: 3,
+      borderWidth: 1,
+      marginBottom: 5,
+    },
+  })
+
+  const row = defaultSlotChildren(vnode.children[0])[0]
+  assert.equal(row.props.style.height, 30)
 })
 
 test('VirtualList can render by itemCount and keyExtractor', () => {

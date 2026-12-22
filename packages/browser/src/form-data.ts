@@ -5,6 +5,7 @@
 import { GodotBlob } from './blob.js'
 import { GodotTextEncoder } from './encoding.js'
 import { GodotFile } from './file.js'
+import { concatBytes } from './utf8.js'
 
 export type GodotFormDataEntryValue = string | GodotFile
 
@@ -18,19 +19,6 @@ function createBoundary(): string {
 
 function escapeMultipartValue(value: string): string {
   return value.replace(/\r/g, '%0D').replace(/\n/g, '%0A').replace(/"/g, '%22')
-}
-
-function mergeUint8Arrays(chunks: readonly Uint8Array[]): ArrayBuffer {
-  const totalLength = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0)
-  const merged = new Uint8Array(totalLength)
-  let offset = 0
-
-  for (const chunk of chunks) {
-    merged.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-
-  return merged.buffer as ArrayBuffer
 }
 
 async function fileToBytes(file: GodotFile): Promise<Uint8Array> {
@@ -140,6 +128,10 @@ export class GodotFormData implements Iterable<FormDataEntry> {
       [Symbol.iterator]()
   }
 
+  get [Symbol.toStringTag](): string {
+    return 'FormData'
+  }
+
   clone(): GodotFormData {
     const clone = new GodotFormData()
     clone._entries = this._entries.map(([key, value]) => [key, value])
@@ -190,7 +182,7 @@ export class GodotFormData implements Iterable<FormDataEntry> {
     }
 
     chunks.push(encoder.encode(`--${boundary}--\r\n`))
-    return mergeUint8Arrays(chunks)
+    return concatBytes(chunks)
   }
 
   private _getBoundary(): string {
@@ -204,9 +196,8 @@ export class GodotFormData implements Iterable<FormDataEntry> {
     value: string | GodotBlob,
     filename: string | undefined,
   ): GodotFormDataEntryValue {
-    if (typeof value === 'string') {
-      return String(value)
-    }
-    return toFormDataFile(value, filename)
+    return value instanceof GodotBlob
+      ? toFormDataFile(value, filename)
+      : String(value)
   }
 }

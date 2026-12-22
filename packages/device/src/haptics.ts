@@ -1,4 +1,9 @@
 import { Input } from 'godot'
+import { isHapticsAdapter } from './adapterGuards.js'
+import type { HapticKind } from './adapters.js'
+import { registeredAdapter } from './utils/adapterAccess.js'
+
+export type { HapticKind } from './adapters.js'
 
 export interface JoypadVibrationOptions {
   device?: number
@@ -131,4 +136,12 @@ export function readJoypadVibration(device = 0): JoypadVibrationState {
       durationSeconds: 0,
     }
   }
+}
+
+/**
+ * A short touch signal in the style of the device. Returns false when the
+ * device cannot give one, or when no platform package is installed.
+ */
+export function hapticFeedback(kind: HapticKind): boolean {
+  return registeredAdapter('haptics', isHapticsAdapter)?.feedback(kind) ?? false
 }

@@ -6,6 +6,9 @@ import {
   htmlPlugin,
   Label as HtmlLabel,
 } from '@vue-godot/html'
+import { installIntl } from '@vue-godot/intl'
+import de from '@vue-godot/intl/locales/de'
+import en from '@vue-godot/intl/locales/en'
 import { createApp } from '@vue-godot/runtime-tscn'
 import { defineComponent, h, type Component } from '@vue/runtime-core'
 import {
@@ -35,6 +38,7 @@ import {
 import './vite-global.css'
 
 installBrowserAPIs()
+installIntl({ locales: [en, de], defaultLocale: 'en' })
 
 const htmlDemoStyleSheet = createHtmlStyleSheet(
   `

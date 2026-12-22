@@ -6,17 +6,19 @@
 // alphabet of RFC 4648 §5 (base64url, used by PKCE, JWT and OAuth `state`).
 // ---------------------------------------------------------------------------
 
+import { createDOMException } from './dom-exception.js'
+import { toUint8Array } from './encoding.js'
+
 const BASE64_CHARS =
   'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 const BASE64URL_CHARS =
   'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 
-// Minimal DOM-compat shim (atob/btoa spec says it throws DOMException)
-class DOMException extends Error {
-  override name = 'DOMException'
-}
-
-function encodeBytes(bytes: Uint8Array, alphabet: string, pad: boolean): string {
+function encodeBytes(
+  bytes: Uint8Array,
+  alphabet: string,
+  pad: boolean,
+): string {
   let result = ''
   let i = 0
   while (i < bytes.length) {
@@ -59,10 +61,17 @@ function decodeToBytes(
   return out
 }
 
-function toBytes(input: Uint8Array | ArrayBuffer | ArrayBufferView): Uint8Array {
-  if (input instanceof Uint8Array) return input
-  if (input instanceof ArrayBuffer) return new Uint8Array(input)
-  return new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+function invalidCharacter(message: string): never {
+  throw createDOMException(message, 'InvalidCharacterError')
+}
+
+/** Decode standard base64 (padding optional) into bytes. */
+export function base64ToBytes(encoded: string): Uint8Array {
+  return decodeToBytes(encoded.replace(/[\s=]/g, ''), BASE64_CHARS, () =>
+    invalidCharacter(
+      `Failed to execute 'atob': The string contains characters outside of the valid base64 range.`,
+    ),
+  )
 }
 
 /**
@@ -70,15 +79,7 @@ function toBytes(input: Uint8Array | ArrayBuffer | ArrayBufferView): Uint8Array 
  * (each char's code-point is one byte, matching the browser `atob` spec).
  */
 export function atob(encoded: string): string {
-  const bytes = decodeToBytes(
-    String(encoded).replace(/[\s=]/g, ''),
-    BASE64_CHARS,
-    () => {
-      throw new DOMException(
-        `Failed to execute 'atob': The string contains characters outside of the valid base64 range.`,
-      )
-    },
-  )
+  const bytes = base64ToBytes(String(encoded))
   let result = ''
   for (let i = 0; i < bytes.length; i++) result += String.fromCharCode(bytes[i])
   return result
@@ -93,7 +94,7 @@ export function btoa(input: string): string {
   for (let i = 0; i < text.length; i++) {
     const code = text.charCodeAt(i)
     if (code > 255) {
-      throw new DOMException(
+      invalidCharacter(
         `Failed to execute 'btoa': The string to be encoded contains characters outside of the Latin1 range.`,
       )
     }
@@ -115,7 +116,11 @@ export function base64UrlEncode(
   input: Uint8Array | ArrayBuffer | ArrayBufferView,
   options: Base64UrlEncodeOptions = {},
 ): string {
-  return encodeBytes(toBytes(input), BASE64URL_CHARS, options.padding === true)
+  return encodeBytes(
+    toUint8Array(input),
+    BASE64URL_CHARS,
+    options.padding === true,
+  )
 }
 
 /**

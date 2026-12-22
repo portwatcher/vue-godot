@@ -354,6 +354,18 @@ export function load(url, context, nextLoad) {
         }
 
         export class OS {
+          static get_locale() {
+            return globalThis.__vueGodotBrowserMockLocale ?? 'en_US'
+          }
+
+          static get_name() {
+            return 'TestOS'
+          }
+
+          static get_version() {
+            return '1.2'
+          }
+
           static get_granted_permissions() {
             return new MockStringArray([...mockOSState().grantedPermissions])
           }
@@ -393,6 +405,9 @@ export function load(url, context, nextLoad) {
           poll() {
             if (this.state === 0 && mockWebSocketState().openOnPoll) {
               this.state = 1
+            }
+            if (this.state === 2 && !mockWebSocketState().ignoreClose) {
+              this.state = 3
             }
           }
 
@@ -460,7 +475,7 @@ export function load(url, context, nextLoad) {
           close(code = 1000, reason = '') {
             this.closeCode = code
             this.closeReason = String(reason)
-            this.state = 3
+            this.state = code === -1 ? 3 : 2
           }
 
           get_close_code() {
@@ -483,6 +498,9 @@ export function load(url, context, nextLoad) {
         export const Engine = {
           get_main_loop() {
             return null
+          },
+          get_version_info() {
+            return new Map([['string', '4.8-stable (official)']])
           },
         }
 
