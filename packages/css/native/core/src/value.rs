@@ -547,8 +547,9 @@ impl Rgba {
     pub const BLACK: Rgba = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 };
     pub const WHITE: Rgba = Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
     pub fn clamped(self) -> Rgba {
-        let c = |v: f32| v.clamp(0.0, 1.0);
-        Rgba { r: c(self.r), g: c(self.g), b: c(self.b), a: c(self.a) }
+        // Whole steps of 8 bits, so that the renderer does not round a second time.
+        let c = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() / 255.0;
+        Rgba { r: c(self.r), g: c(self.g), b: c(self.b), a: self.a.clamp(0.0, 1.0) }
     }
 }
 

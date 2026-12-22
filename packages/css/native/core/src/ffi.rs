@@ -1,8 +1,10 @@
 //! C ABI for the GDExtension shell. See `native/src/core.h`.
 
 use crate::dom::{Kind, NONE};
+use crate::input::{Align, Modifiers, PointerInput, PointerKind, TopKind};
+use crate::keys::Key;
 use crate::engine::{Engine, Env, Stats};
-use crate::host::{BoxPaint, Host, ItemState, Run, Seg};
+use crate::host::{BoxPaint, Host, ItemState, Run, Seg, TextInput};
 use crate::value::Rgba;
 use std::ffi::c_void;
 
@@ -32,6 +34,40 @@ pub struct Vtable {
     clear_item: extern "C" fn(*mut c_void, u32),
     draw_box: extern "C" fn(*mut c_void, u32, *const BoxPaint),
     draw_text: extern "C" fn(*mut c_void, u32, u32, f32, f32, *const Rgba),
+    draw_rect: extern "C" fn(*mut c_void, u32, *const f32, *const Rgba),
+    draw_polygon: extern "C" fn(*mut c_void, u32, *const [f32; 2], usize, *const Rgba),
+    caret_x: extern "C" fn(*mut c_void, u32, u32) -> f32,
+    hit_char: extern "C" fn(*mut c_void, u32, f32) -> u32,
+    /// Fills at most `capacity` positions and returns how many there are.
+    breaks: extern "C" fn(*mut c_void, *const u8, usize, bool, *mut u32, usize) -> usize,
+    /// Fills at most `capacity` bytes and returns the length of the text.
+    clipboard_get: extern "C" fn(*mut c_void, *mut u8, usize) -> usize,
+    clipboard_set: extern "C" fn(*mut c_void, *const u8, usize),
+    text_input: extern "C" fn(*mut c_void, *const CTextInput),
+}
+
+#[repr(C)]
+pub struct CTextInput {
+    active: bool,
+    restart: bool,
+    kind: u32,
+    text: *const u8,
+    length: usize,
+    selection: [u32; 2],
+    caret: [f32; 4],
+}
+
+/// Calls `fill` again with a larger buffer until everything fits.
+fn collect<T: Clone + Default>(mut fill: impl FnMut(*mut T, usize) -> usize) -> Vec<T> {
+    let mut out = vec![T::default(); 256];
+    loop {
+        let count = fill(out.as_mut_ptr(), out.len());
+        let fits = count <= out.len();
+        out.resize(count, T::default());
+        if fits {
+            return out;
+        }
+    }
 }
 
 struct ForeignHost {
@@ -100,6 +136,40 @@ impl Host for ForeignHost {
     }
     fn draw_text(&mut self, item: u32, seg: u32, x: f32, baseline: f32, color: Rgba) {
         (self.table.draw_text)(self.table.user, item, seg, x, baseline, &color);
+    }
+    fn draw_rect(&mut self, item: u32, rect: [f32; 4], color: Rgba) {
+        (self.table.draw_rect)(self.table.user, item, rect.as_ptr(), &color);
+    }
+    fn draw_polygon(&mut self, item: u32, corners: &[[f32; 2]], color: Rgba) {
+        (self.table.draw_polygon)(self.table.user, item, corners.as_ptr(), corners.len(), &color);
+    }
+    fn caret_x(&mut self, seg: u32, character: u32) -> f32 {
+        (self.table.caret_x)(self.table.user, seg, character)
+    }
+    fn hit_char(&mut self, seg: u32, x: f32) -> u32 {
+        (self.table.hit_char)(self.table.user, seg, x)
+    }
+    fn breaks(&mut self, text: &str, words: bool) -> Vec<u32> {
+        collect(|out, capacity| (self.table.breaks)(self.table.user, text.as_ptr(), text.len(), words, out, capacity))
+    }
+    fn clipboard_get(&mut self) -> String {
+        let bytes = collect(|out, capacity| (self.table.clipboard_get)(self.table.user, out, capacity));
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+    fn clipboard_set(&mut self, text: &str) {
+        (self.table.clipboard_set)(self.table.user, text.as_ptr(), text.len());
+    }
+    fn text_input(&mut self, input: &TextInput) {
+        let state = CTextInput {
+            active: input.active,
+            restart: input.restart,
+            kind: input.kind,
+            text: input.text.as_ptr(),
+            length: input.text.len(),
+            selection: input.selection,
+            caret: input.caret,
+        };
+        (self.table.text_input)(self.table.user, &state);
     }
 }
 
@@ -270,6 +340,308 @@ pub unsafe extern "C" fn vgcss_stats(engine: *mut Engine) -> Stats {
     let stats = Stats { nodes: live as u32, ..engine.stats };
     engine.stats = Stats::default();
     stats
+}
+
+fn modifiers_of(bits: u32) -> Modifiers {
+    Modifiers { alt: bits & 1 != 0, ctrl: bits & 2 != 0, meta: bits & 4 != 0, shift: bits & 8 != 0 }
+}
+
+/// Milliseconds of a clock that never goes back. Set it before every input.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_time(engine: *mut Engine, now: f64) {
+    let engine = &mut *engine;
+    engine.input.now = now;
+}
+
+/// `phase` is 0 down, 1 move, 2 up, 3 cancel; `kind` is 0 mouse, 1 touch, 2 pen; `modifiers` is alt 1, ctrl 2, meta 4, shift 8.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_pointer(engine: *mut Engine, phase: u32, id: i32, kind: u32, x: f32, y: f32, button: i32, buttons: u32, modifiers: u32) {
+    let engine = &mut *engine;
+    let kind = match kind {
+        0 => PointerKind::Mouse,
+        1 => PointerKind::Touch,
+        _ => PointerKind::Pen,
+    };
+    let input = PointerInput { id, kind, at: [x, y], button, buttons, modifiers: modifiers_of(modifiers) };
+    match phase {
+        0 => engine.pointer_down(input),
+        1 => engine.pointer_move(input),
+        2 => engine.pointer_up(input),
+        _ => engine.pointer_cancel(id),
+    }
+}
+
+/// Scrolls by pixels.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_wheel(engine: *mut Engine, x: f32, y: f32, dx: f32, dy: f32, modifiers: u32) {
+    let engine = &mut *engine;
+    engine.wheel([x, y], [dx, dy], modifiers_of(modifiers));
+}
+
+/// Codes as Godot gives them.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_key(engine: *mut Engine, down: bool, keycode: u32, physical: u32, unicode: u32, repeat: bool, modifiers: u32) {
+    let engine = &mut *engine;
+    engine.key(Key::new(keycode, physical, unicode, repeat, modifiers_of(modifiers)), down);
+}
+
+/// Text that the IME composes, empty at the end.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_compose(engine: *mut Engine, data: *const u8, length: usize, caret: u32) {
+    let engine = &mut *engine;
+    engine.compose(String::from_utf8_lossy(bytes(data, length)).into_owned(), caret as usize);
+}
+
+/// Runs motions and collects the events of a frame.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_frame(engine: *mut Engine, now: f64) {
+    let engine = &mut *engine;
+    engine.frame(now);
+}
+
+/// Collects `resize` events after a layout.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_observe(engine: *mut Engine) {
+    let engine = &mut *engine;
+    engine.observe();
+}
+
+/// The next event as JSON; false when there is none. Answer it with `vgcss_answer`.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_next_event(engine: *mut Engine, data: *mut *const u8, length: *mut usize) -> bool {
+    let engine = &mut *engine;
+    let Some(json) = engine.next_event() else { return false };
+    engine.answer = json;
+    *data = engine.answer.as_ptr();
+    *length = engine.answer.len();
+    true
+}
+
+/// Whether the listener prevented the reaction of the engine.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_answer(engine: *mut Engine, prevented: bool) {
+    let engine = &mut *engine;
+    engine.answer(prevented);
+}
+
+/// Opens a queue for the events of one call, so that a listener gets them before the call returns.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_begin_events(engine: *mut Engine) {
+    let engine = &mut *engine;
+    engine.begin_events();
+}
+
+/// Closes the queue of `vgcss_begin_events`.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_end_events(engine: *mut Engine) {
+    let engine = &mut *engine;
+    engine.end_events();
+}
+
+/// Turns one event type for one node on or off.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_listen(engine: *mut Engine, id: u32, kind: *const u8, length: usize, on: bool) {
+    let engine = &mut *engine;
+    if let Ok(kind) = std::str::from_utf8(bytes(kind, length)) {
+        engine.listen(id, kind, on);
+    }
+}
+
+/// Sends all events of a pointer to one node.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_capture(engine: *mut Engine, id: u32, pointer: i32, on: bool) {
+    let engine = &mut *engine;
+    engine.capture(id, pointer, on);
+}
+
+/// `visible` is 0 or 1, or -1 when the last input device decides.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_focus(engine: *mut Engine, id: u32, visible: i32, prevent_scroll: bool) -> bool {
+    let engine = &mut *engine;
+    let node = engine.node_of(id);
+    engine.focus_by_script(node, (visible >= 0).then_some(visible > 0), prevent_scroll)
+}
+
+/// Takes the focus away.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_blur(engine: *mut Engine) {
+    let engine = &mut *engine;
+    engine.blur();
+}
+
+/// The focused element, or 0.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_focused(engine: *mut Engine) -> u32 {
+    let engine = &mut *engine;
+    engine.public(engine.input.focused)
+}
+
+/// The topmost element at a position, or 0.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_hit_test(engine: *mut Engine, x: f32, y: f32) -> u32 {
+    let engine = &mut *engine;
+    engine.update();
+    engine.public(engine.hit_test([x, y]))
+}
+
+/// Whether the document takes a press at a position.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_covers(engine: *mut Engine, x: f32, y: f32) -> bool {
+    let engine = &mut *engine;
+    engine.update();
+    engine.covers([x, y])
+}
+
+/// Scrolls a box. NaN keeps an axis; `behavior` is 0 as in CSS, 1 instant, 2 smooth.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_scroll_to(engine: *mut Engine, id: u32, x: f32, y: f32, behavior: u32) {
+    let engine = &mut *engine;
+    let node = engine.node_of(id);
+    if node == NONE {
+        return;
+    }
+    engine.update();
+    let old = engine.scroll_goal(node);
+    let to = [if x.is_nan() { old[0] } else { x }, if y.is_nan() { old[1] } else { y }];
+    let smooth = behavior == 2 || behavior == 0 && engine.nodes[node as usize].style.smooth_scroll;
+    engine.scroll_toward(node, to, smooth, engine.input.now);
+}
+
+/// `block` and `inline` are 0 start, 1 center, 2 end, 3 nearest.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_scroll_into_view(engine: *mut Engine, id: u32, block: u32, inline: u32, smooth: bool) {
+    let engine = &mut *engine;
+    let node = engine.node_of(id);
+    let align = |v: u32| match v {
+        0 => Align::Start,
+        1 => Align::Center,
+        2 => Align::End,
+        _ => Align::Nearest,
+    };
+    if node != NONE {
+        engine.scroll_into_view(node, [align(inline), align(block)], smooth);
+    }
+}
+
+/// Writes 12 floats and returns the id of `offsetParent`.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_metrics(engine: *mut Engine, id: u32, out: *mut f32) -> u32 {
+    let engine = &mut *engine;
+    engine.update();
+    let node = engine.node_of(id);
+    if node == NONE {
+        return 0;
+    }
+    let (parent, numbers) = engine.metrics(node);
+    std::ptr::copy_nonoverlapping(numbers.as_ptr(), out, numbers.len());
+    parent
+}
+
+/// `kind` is 0 modal, 1 auto, 2 manual.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_show_top_layer(engine: *mut Engine, id: u32, kind: u32) {
+    let engine = &mut *engine;
+    let kind = match kind {
+        0 => TopKind::Modal,
+        1 => TopKind::Auto,
+        _ => TopKind::Manual,
+    };
+    engine.show_top_layer(id, kind);
+}
+
+/// Takes an element out of the top layer.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_hide_top_layer(engine: *mut Engine, id: u32) {
+    let engine = &mut *engine;
+    engine.hide_top_layer(id);
+}
+
+/// The back button: returns whether an entry of the top layer takes it.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_go_back(engine: *mut Engine) -> bool {
+    let engine = &mut *engine;
+    engine.dismiss("back")
+}
+
+/// Value and selection (UTF-16 units) of a text control. False for other nodes.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_text_state(engine: *mut Engine, id: u32, data: *mut *const u8, length: *mut usize, selection: *mut u32) -> bool {
+    let engine = &mut *engine;
+    let node = engine.node_of(id);
+    if node == NONE {
+        return false;
+    }
+    let Some((value, start, end)) = engine.text_state(node) else { return false };
+    engine.answer = value;
+    *data = engine.answer.as_ptr();
+    *length = engine.answer.len();
+    *selection = start;
+    *selection.add(1) = end;
+    true
+}
+
+/// Sets the value unless `data` is null, and the selection unless `start` is negative.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_set_text_state(engine: *mut Engine, id: u32, data: *const u8, length: usize, start: i32, end: i32) {
+    let engine = &mut *engine;
+    let node = engine.node_of(id);
+    if node == NONE {
+        return;
+    }
+    let value = if data.is_null() { None } else { std::str::from_utf8(bytes(data, length)).ok() };
+    engine.set_text_state(node, value, (start >= 0).then_some((start as u32, end.max(start) as u32)));
 }
 
 #[no_mangle]

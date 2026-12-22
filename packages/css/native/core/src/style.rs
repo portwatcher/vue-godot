@@ -87,6 +87,9 @@ props! {
     Color = "color", Font = "font", FontSize = "font-size", FontFamily = "font-family", FontWeight = "font-weight",
     FontStyle = "font-style", LineHeight = "line-height", LetterSpacing = "letter-spacing",
     TextAlign = "text-align", TextTransform = "text-transform", WhiteSpace = "white-space", TextWrap = "text-wrap",
+    OverscrollBehavior = "overscroll-behavior", OverscrollBehaviorX = "overscroll-behavior-x" | "overscroll-behavior-inline",
+    OverscrollBehaviorY = "overscroll-behavior-y" | "overscroll-behavior-block",
+    ClipPath = "clip-path", TouchAction = "touch-action", ScrollBehavior = "scroll-behavior", CaretColor = "caret-color",
     TextOverflow = "text-overflow", OverflowWrap = "overflow-wrap" | "word-wrap", WordBreak = "word-break",
     LineClamp = "-webkit-line-clamp" | "line-clamp", TextDecoration = "text-decoration",
     TextDecorationLine = "text-decoration-line", VerticalAlign = "vertical-align", Content = "content",
@@ -132,6 +135,8 @@ pub struct Text {
     pub break_anywhere: bool,
     pub visible: bool,
     pub pointer_events: bool,
+    /// `None` is `auto`: the text colour.
+    pub caret: Option<Rgba>,
 }
 
 impl Text {
@@ -190,6 +195,13 @@ pub struct Style {
     pub vertical_align: VAlign,
     pub content: Option<Rc<str>>,
     pub clips: bool,
+    /// Corners of `clip-path: polygon()`. It cuts the background only.
+    pub polygon: Option<Rc<[(Lp, Lp)]>>,
+    /// Axes where a scroll does not go on to the parent.
+    pub contain_scroll: [bool; 2],
+    /// Axes that a finger may scroll.
+    pub pan: [bool; 2],
+    pub smooth_scroll: bool,
     pub vars: Option<Rc<Vars>>,
 }
 
@@ -244,6 +256,7 @@ pub fn initial_text() -> Text {
         break_anywhere: false,
         visible: true,
         pointer_events: true,
+        caret: None,
     }
 }
 
@@ -280,6 +293,10 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
         vertical_align: VAlign::Baseline,
         content: None,
         clips: false,
+        polygon: None,
+        contain_scroll: [false; 2],
+        pan: [true; 2],
+        smooth_scroll: false,
         vars,
     }
 }
@@ -793,6 +810,7 @@ fn copy(s: &mut Style, from: &Style, prop: Prop) {
         Prop::BoxShadow => fields!(shadows),
         Prop::Outline => fields!(outline_width, outline_on, outline_color),
         Prop::PointerEvents => fields!(text.pointer_events),
+        Prop::CaretColor => fields!(text.caret),
         Prop::Transform => fields!(transform),
         Prop::AlignItems => fields!(layout.align_items),
         Prop::JustifyContent => fields!(layout.justify_content),
@@ -806,7 +824,7 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
     if let (1, Tok::Ident(w)) = (toks.len(), first) {
         let inherited = matches!(prop, Prop::Color | Prop::Font | Prop::FontSize | Prop::FontFamily | Prop::FontWeight
             | Prop::FontStyle | Prop::LineHeight | Prop::LetterSpacing | Prop::TextAlign | Prop::TextTransform
-            | Prop::WhiteSpace | Prop::Visibility | Prop::PointerEvents);
+            | Prop::WhiteSpace | Prop::Visibility | Prop::PointerEvents | Prop::CaretColor);
         match &**w {
             "inherit" => {
                 copy(s, cx.parent, prop);
@@ -1222,6 +1240,33 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
             }
         }
         Prop::Rotate => s.rotate = if word(Some(first)) == "none" { 0.0 } else { angle(first, &u)? },
+        Prop::OverscrollBehavior | Prop::OverscrollBehaviorX | Prop::OverscrollBehaviorY => {
+            let (x, y) = pair(toks, |t| Some(matches!(word(Some(t)), "contain" | "none")))?;
+            if prop != Prop::OverscrollBehaviorY {
+                s.contain_scroll[0] = x;
+            }
+            if prop != Prop::OverscrollBehaviorX {
+                s.contain_scroll[1] = y;
+            }
+        }
+        Prop::TouchAction => {
+            let has = |names: &[&str]| toks.iter().any(|t| names.contains(&word(Some(t))));
+            let all = has(&["auto", "manipulation"]);
+            s.pan = [all || has(&["pan-x", "pan-left", "pan-right"]), all || has(&["pan-y", "pan-up", "pan-down"])];
+        }
+        Prop::ClipPath => {
+            s.polygon = match first {
+                Tok::Func(name, args) if &**name == "polygon" => {
+                    let corner = |toks: &[Tok]| Some((small(toks.first()?, &u)?, small(toks.get(1)?, &u)?));
+                    let rule = |toks: &&[Tok]| !matches!(toks, [Tok::Ident(_)]);
+                    Some(crate::value::split_commas(args).filter(rule).map(corner).collect::<Option<Vec<_>>>()?.into())
+                }
+                Tok::Ident(_) => None,
+                _ => return None,
+            }
+        }
+        Prop::ScrollBehavior => s.smooth_scroll = word(Some(first)) == "smooth",
+        Prop::CaretColor => s.text.caret = if word(Some(first)) == "auto" { None } else { Some(paint(first)?) },
         Prop::PointerEvents => s.text.pointer_events = word(Some(first)) != "none",
     }
     Some(())

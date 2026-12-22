@@ -2,11 +2,13 @@
 //
 //   GODOT_BIN=… node scripts/parity.mjs [fixture …] [--html file --css file] [--viewport 412x915] [--picture] [--limit 40]
 //
+// `--picture` also compares the two pictures and lists the elements that look different.
 // `--css` takes final CSS. Without it, Tailwind and daisyUI build the CSS of the fixture.
 import fs from 'node:fs'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { artifacts, preparePage, runGodot } from './lib.mjs'
+import { comparePictures } from './pixels.mjs'
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -18,7 +20,7 @@ const { values, positionals } = parseArgs({
     limit: { type: 'string', default: '40' },
   },
 })
-const names = positionals.length ? positionals : values.html ? ['page'] : ['login-card', 'layout-mix', 'list']
+const names = positionals.length ? positionals : values.html ? ['page'] : ['login-card', 'layout-mix', 'controls', 'list']
 const percent = (part, whole) => (whole ? ((100 * part) / whole).toFixed(1) : '0.0')
 const describe = (node, nodes) => {
   if (node.text !== undefined) return `"${node.text.trim().slice(0, 28)}"`
@@ -64,6 +66,17 @@ for (const name of names) {
     for (const { node, mine, delta } of off.slice(0, Number(values.limit))) {
       const engine = mine[2] < 0 ? 'no box' : show(mine)
       console.log(`| ${node.id} | ${describe(node, page.chrome.nodes)} | ${show(node.rect)} | ${engine} | ${mine[2] < 0 ? '' : show(delta)} |`)
+    }
+  }
+  if (values.picture) {
+    const pixels = comparePictures(path.join(artifacts, `${name}.chrome.png`), picture, page.chrome.nodes)
+    console.log(`\npixels that differ: ${pixels.different}/${pixels.pixels} (${((100 * pixels.different) / pixels.pixels).toFixed(2)} %), mean channel difference ${pixels.mean.toFixed(2)}`)
+    if (pixels.regions.length) {
+      console.log('\n| id | node | pixels that differ | part of its area |\n|---|---|---|---|')
+      for (const region of pixels.regions.slice(0, Number(values.limit))) {
+        const node = page.chrome.nodes[region.id - 1]
+        console.log(`| ${region.id} | ${node ? describe(node, page.chrome.nodes) : 'outside'} | ${region.different} | ${percent(region.different, region.pixels)} % |`)
+      }
     }
   }
   if (answer.log.length) console.log(`\nGodot log: ${[...new Set(answer.log)].slice(0, 5).join('\n')}`)

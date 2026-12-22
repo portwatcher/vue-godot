@@ -1,12 +1,22 @@
 {
   "enabled_classes": [
     "Control",
+    "DisplayServer",
     "Engine",
+    "InputEvent",
+    "InputEventKey",
+    "InputEventMouseButton",
+    "InputEventMouseMotion",
+    "InputEventPanGesture",
+    "InputEventScreenDrag",
+    "InputEventScreenTouch",
+    "InputEventWithModifiers",
     "OS",
     "RenderingServer",
     "StyleBoxFlat",
     "TextServer",
     "TextServerExtension",
-    "TextServerManager"
+    "TextServerManager",
+    "Window"
   ]
 }

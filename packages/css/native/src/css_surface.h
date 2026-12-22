@@ -3,6 +3,8 @@
 #include "core.h"
 
 #include <godot_cpp/classes/control.hpp>
+#include <godot_cpp/classes/input_event.hpp>
+#include <godot_cpp/classes/input_event_with_modifiers.hpp>
 #include <godot_cpp/classes/style_box_flat.hpp>
 #include <godot_cpp/classes/text_server.hpp>
 #include <godot_cpp/templates/hash_map.hpp>
@@ -52,7 +54,6 @@ class CssSurface : public Control {
 		RID rid;
 		/// Clipped child item that holds text and children when the box clips.
 		RID content;
-		Vector2 scroll;
 	};
 
 	VgcssEngine *engine = nullptr;
@@ -66,6 +67,20 @@ class CssSurface : public Control {
 	std::vector<Item> items;
 	std::vector<uint32_t> free_items;
 	std::unordered_map<std::string, Ref<StyleBoxFlat>> boxes;
+	/// Takes an event as JSON and returns whether its default is prevented.
+	Callable listener;
+	/// Pressed mouse buttons, as `MouseEvent.buttons`.
+	uint32_t buttons = 0;
+	bool render_queued = false;
+
+	void pump();
+	void render();
+	void queue_render();
+	void send_pointer(uint32_t phase, int32_t id, uint32_t kind, Vector2 at, int32_t button, uint32_t held, uint32_t modifiers);
+	void touch_clock();
+	void text_input(const VgcssTextInput &input);
+	template <typename F>
+	void nested(F &&call);
 
 	VgcssHost make_host();
 	uint32_t add_segment(const Segment &segment);
@@ -79,12 +94,15 @@ class CssSurface : public Control {
 	uint32_t shape(const VgcssRun *runs, size_t count, float *width);
 	size_t wrap(uint32_t id, float width, uint32_t flags, VgcssSeg *out, size_t capacity);
 	void free_paragraph(uint32_t id);
+	float caret_x(uint32_t segment_id, uint32_t character) const;
+	uint32_t hit_char(uint32_t segment_id, float x) const;
 	void update_item(uint32_t id, const VgcssItemState &state);
 	void draw_box(uint32_t id, const VgcssBox &box);
 	void draw_text(uint32_t id, uint32_t segment, Vector2 position, Color color);
 
 protected:
 	static void _bind_methods();
+	void _notification(int what);
 
 public:
 	CssSurface();
@@ -101,6 +119,31 @@ public:
 	void paint();
 	Rect2 get_element_rect(int64_t id) const;
 	Dictionary take_stats();
+
+	void _gui_input(const Ref<InputEvent> &event) override;
+	bool _has_point(const Vector2 &point) const override;
+
+	void set_event_listener(const Callable &callable);
+	void listen(int64_t id, const String &type, bool on);
+	void set_pointer_capture(int64_t id, int64_t pointer, bool on);
+	/// `focus_visible` is 0 or 1, or -1 when the last input device decides.
+	bool focus_element(int64_t id, int64_t focus_visible, bool prevent_scroll);
+	void blur_element();
+	int64_t get_focused_element() const;
+	int64_t hit_test(Vector2 at) const;
+	/// NaN keeps an axis. `behavior` is 0 as in CSS, 1 instant, 2 smooth.
+	void scroll_element_to(int64_t id, Vector2 to, int64_t behavior);
+	void scroll_element_into_view(int64_t id, int64_t block, int64_t inline_axis, bool smooth);
+	/// `offsetParent`, then the 12 numbers of `BoxMetrics` in their order.
+	PackedFloat32Array get_metrics(int64_t id);
+	void show_top_layer(int64_t id, int64_t kind);
+	void hide_top_layer(int64_t id);
+	/// The back button or gesture. Returns false when the application should handle it.
+	bool go_back();
+	/// Value, selection start and selection end; empty for other elements.
+	Array get_text_state(int64_t id);
+	void set_text_value(int64_t id, const String &value);
+	void set_text_selection(int64_t id, int64_t start, int64_t end);
 	int64_t get_heap_bytes() const;
 };
 

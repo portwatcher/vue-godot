@@ -22,6 +22,9 @@ pub struct Seg {
     pub width: f32,
     /// Host handle for `draw_text`; 0 while only measuring.
     pub handle: u32,
+    /// Characters of the run in this part.
+    pub start: u32,
+    pub end: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -48,9 +51,11 @@ pub struct ItemState {
     /// 2D matrix, column major: x axis, y axis, origin.
     pub matrix: [f32; 6],
     pub opacity: f32,
-    /// Clips children to `size`.
+    /// Clips the content to `clip_rect`, given in the coordinates of the box.
     pub clip: u32,
-    pub size: [f32; 2],
+    pub clip_rect: [f32; 4],
+    /// The content moves by the negative of this.
+    pub scroll: [f32; 2],
 }
 
 pub mod wrap {
@@ -58,6 +63,22 @@ pub mod wrap {
     pub const ANYWHERE: u32 = 1;
     /// Return handles that `draw_text` can use. They stay valid until the next committed wrap or `free_paragraph`.
     pub const COMMIT: u32 = 2;
+    /// White space at the edges of a line stays, for editable text.
+    pub const KEEP_SPACES: u32 = 4;
+}
+
+/// The text control that has the focus, for the IME and the screen keyboard.
+pub struct TextInput<'a> {
+    pub active: bool,
+    /// The text changed behind the back of the keyboard: start it again.
+    pub restart: bool,
+    /// Numbers of Godot's `VirtualKeyboardType`.
+    pub kind: u32,
+    pub text: &'a str,
+    /// Selection in characters.
+    pub selection: [u32; 2],
+    /// The caret in the viewport.
+    pub caret: [f32; 4],
 }
 
 pub trait Host {
@@ -68,11 +89,24 @@ pub trait Host {
     fn shape(&mut self, runs: &[Run]) -> (u32, f32);
     fn wrap(&mut self, paragraph: u32, width: f32, flags: u32, out: &mut Vec<Seg>);
     fn free_paragraph(&mut self, paragraph: u32);
+    /// Position of the caret before a character of a committed part.
+    fn caret_x(&mut self, seg: u32, character: u32) -> f32;
+    /// The caret position nearest to `x`, in characters.
+    fn hit_char(&mut self, seg: u32, x: f32) -> u32;
+    /// Ends of the characters as the user sees them, or pairs of start and end of the words.
+    fn breaks(&mut self, text: &str, words: bool) -> Vec<u32>;
+    fn clipboard_get(&mut self) -> String;
+    fn clipboard_set(&mut self, text: &str);
+    fn text_input(&mut self, input: &TextInput);
 
     fn new_item(&mut self) -> u32;
     fn free_item(&mut self, item: u32);
     fn update_item(&mut self, item: u32, state: &ItemState);
     fn clear_item(&mut self, item: u32);
     fn draw_box(&mut self, item: u32, paint: &BoxPaint);
+    /// A filled shape with straight edges: x and y of each corner.
+    fn draw_polygon(&mut self, item: u32, corners: &[[f32; 2]], color: Rgba);
+    /// A plain rectangle in the content, over what was drawn before.
+    fn draw_rect(&mut self, item: u32, rect: [f32; 4], color: Rgba);
     fn draw_text(&mut self, item: u32, seg: u32, x: f32, baseline: f32, color: Rgba);
 }

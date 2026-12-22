@@ -27,14 +27,11 @@ pub struct BoxState {
     pub ifc: Option<Box<Ifc>>,
     pub scroll: [f32; 2],
     pub item: u32,
-    pub scroll_item: u32,
-    /// Position in the document, for hit tests and measuring.
-    /// Matrix from the box to the document, set by paint.
-    pub absolute: [f32; 6],
+    /// The containing block that paints this out-of-flow box.
+    pub hoisted_by: NodeId,
     pub painted: Option<Box<crate::paint::Painted>>,
     /// Grows when the inline content is placed again.
     pub version: u32,
-    pub natural: Option<Size<f32>>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -205,7 +202,7 @@ impl Engine {
     }
 
     /// Ascent and descent of a line that holds only text of this style.
-    fn text_extent(&mut self, style: &Style) -> (f32, f32, f32, f32) {
+    pub fn text_extent(&mut self, style: &Style) -> (f32, f32, f32, f32) {
         let font = self.font_of(style);
         let (ascent, descent) = self.host.font_metrics(font, style.text.size);
         let (ascent, descent) = (ascent.round(), descent.round());
@@ -536,19 +533,24 @@ impl Engine {
     // ------------------------------------------------------- replaced boxes
 
     fn natural_size(&mut self, node: NodeId) -> Size<f32> {
-        if let Some(size) = self.nodes[node as usize].layout.as_ref().and_then(|l| l.natural) {
+        if let Some(size) = self.nodes[node as usize].natural {
             return size;
         }
         let style = self.nodes[node as usize].style.clone();
         let tag = self.nodes[node as usize].element.as_ref().map_or(0, |e| e.tag);
+        let count = |name: &str, default: f32| {
+            self.attribute(node, name).and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| *v >= 1.0).unwrap_or(default)
+        };
+        let (rows, columns) = (count("rows", 2.0), count("cols", 20.0));
+        let letters = count("size", 20.0);
         match &**self.atoms.name(tag) {
             "input" => {
                 let (above, below, ..) = self.text_extent(&style);
-                Size { width: (style.text.size * 0.5 * 20.0).round(), height: above + below }
+                Size { width: (style.text.size * 0.5 * letters).round(), height: above + below }
             }
             "textarea" => {
                 let (above, below, ..) = self.text_extent(&style);
-                Size { width: (style.text.size * 0.6 * 20.0).round(), height: (above + below) * 2.0 }
+                Size { width: (style.text.size * 0.6 * columns).round(), height: (above + below) * rows }
             }
             "img" => Size::ZERO,
             _ => Size { width: 300.0, height: 150.0 },
@@ -560,9 +562,7 @@ impl Engine {
         if node == NONE {
             return;
         }
-        if let Some(state) = self.nodes[node as usize].layout.as_mut() {
-            state.natural = Some(Size { width, height });
-        }
+        self.nodes[node as usize].natural = Some(Size { width, height });
         self.dirty_layout(node);
     }
 
@@ -575,6 +575,7 @@ impl Engine {
         }
         self.restyle();
         if !self.layout_dirty {
+            self.layout_controls();
             return;
         }
         self.layout_dirty = false;
@@ -583,6 +584,8 @@ impl Engine {
         self.build_boxes(self.root);
         let space = Size { width: AvailableSpace::Definite(self.env.width), height: AvailableSpace::Definite(self.env.height) };
         compute_root_layout(self, TId::from(self.root as usize), space);
+        self.clamp_scrolls();
+        self.layout_controls();
     }
 
     fn state(&self, node: TId) -> &BoxState {
@@ -723,6 +726,9 @@ impl taffy::LayoutContainingBlock for Engine {
     }
     fn add_hoisted_children(&mut self, node: TId, hoisted: &[TId]) {
         self.state_mut(node).hoisted.extend_from_slice(hoisted);
+        for &child in hoisted {
+            self.state_mut(child).hoisted_by = usize::from(node) as NodeId;
+        }
     }
 }
 

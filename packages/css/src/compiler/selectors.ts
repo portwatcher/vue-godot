@@ -38,6 +38,8 @@ export const STATE_BITS = {
   invalid: 1 << 10,
   required: 1 << 11,
   'read-only': 1 << 12,
+  modal: 1 << 13,
+  'popover-open': 1 << 14,
 } as const
 
 /** States that are the absence of another state. */
@@ -50,11 +52,11 @@ const NEGATED_STATES: Record<string, keyof typeof STATE_BITS> = {
 
 /** Pseudo classes that are valid but can never match in this host. */
 const NEVER_PSEUDOS = new Set([
-  'target', 'visited', 'autofill', 'default', 'fullscreen', 'popover-open', 'modal',
+  'target', 'visited', 'autofill', 'default', 'fullscreen',
   'user-valid', 'user-invalid', 'in-range', 'out-of-range', 'defined', 'host',
 ])
 
-export const PSEUDO_ELEMENTS = { none: 0, before: 1, after: 2, placeholder: 3 } as const
+export const PSEUDO_ELEMENTS = { none: 0, before: 1, after: 2, placeholder: 3, backdrop: 4 } as const
 const ATTRIBUTE_OPERATORS = ['', '=', '~=', '|=', '^=', '$=', '*=']
 const COMBINATORS: Record<string, number> = { ' ': 1, '>': 2, '+': 3, '~': 4 }
 
