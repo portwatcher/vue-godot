@@ -1,0 +1,479 @@
+//! Coordinates, scroll positions and scroll motion. Nothing here needs JavaScript.
+
+use crate::dom::{Kind, NodeId, NONE};
+use crate::engine::{Engine, PAGE_VISIBLE};
+use crate::paint::{borders, matrix, multiply};
+use taffy::geometry::Point;
+use taffy::style::{LengthPercentageAuto, Overflow, Position};
+
+#[derive(Default)]
+pub struct Scrolling {
+    /// `sticky` boxes, and `fixed` ones that stay in the viewport.
+    pub pinned: Vec<NodeId>,
+    pub motions: Vec<Motion>,
+    /// Boxes that moved since the last frame.
+    pub moved: Vec<NodeId>,
+    /// Boxes that moved and wait for `scrollend`.
+    pub ending: Vec<NodeId>,
+    /// A finger holds the content: `scrollend` has to wait.
+    pub held: bool,
+}
+
+pub struct Motion {
+    pub node: NodeId,
+    from: [f32; 2],
+    start: f64,
+    kind: MotionKind,
+}
+
+enum MotionKind {
+    /// The curve of Android's `OverScroller`: distance and duration for each axis.
+    Fling { distance: [f32; 2], duration: f64 },
+    Smooth { to: [f32; 2] },
+}
+
+const SMOOTH_MS: f64 = 260.0;
+const INFLECTION: f64 = 0.35;
+const FRICTION: f64 = 0.015;
+/// Gravity in inches, 160 px for each inch, and a factor that Android chose for its look.
+const PHYSICAL: f64 = 9.80665 * 39.37 * 160.0 * 0.84;
+
+/// `ln(0.78) / ln(0.9)`.
+fn deceleration() -> f64 {
+    0.78f64.ln() / 0.9f64.ln()
+}
+
+/// Distance in pixels and duration in milliseconds of a fling that starts with `velocity` pixels each second.
+fn fling_length(velocity: f64) -> (f64, f64) {
+    if velocity == 0.0 {
+        return (0.0, 0.0);
+    }
+    let rate = deceleration();
+    let l = (INFLECTION * velocity.abs() / (FRICTION * PHYSICAL)).ln();
+    let distance = FRICTION * PHYSICAL * (rate / (rate - 1.0) * l).exp();
+    (distance * velocity.signum(), 1000.0 * (l / (rate - 1.0)).exp())
+}
+
+/// Part of the distance that a fling has done at the part `t` of its time.
+fn fling_curve(t: f64) -> f64 {
+    const START: f64 = 0.5;
+    const END: f64 = 1.0;
+    let p1 = START * INFLECTION;
+    let p2 = 1.0 - END * (1.0 - INFLECTION);
+    let (mut low, mut high) = (0.0f64, 1.0f64);
+    let mut x = t;
+    for _ in 0..24 {
+        x = (low + high) / 2.0;
+        let coef = 3.0 * x * (1.0 - x);
+        let at = coef * ((1.0 - x) * p1 + x * p2) + x * x * x;
+        if at < t { low = x } else { high = x }
+    }
+    let coef = 3.0 * x * (1.0 - x);
+    coef * ((1.0 - x) * START + x) + x * x * x
+}
+
+fn ease(t: f64) -> f64 {
+    if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 }
+}
+
+/// The nearest position in a range. Never panics, whatever a script or a style gives.
+fn within(at: [f32; 2], range: [f32; 2]) -> [f32; 2] {
+    std::array::from_fn(|i| at[i].max(0.0).min(range[i].max(0.0)))
+}
+
+impl Engine {
+    // --------------------------------------------------------- coordinates
+
+    pub fn paint_parent(&self, node: NodeId) -> NodeId {
+        let slot = &self.nodes[node as usize];
+        match slot.layout.as_deref() {
+            Some(state) if slot.style.layout.position.is_out_of_flow() => state.hoisted_by,
+            _ => slot.box_parent,
+        }
+    }
+
+    pub fn is_fixed_to_page(&self, node: NodeId) -> bool {
+        self.nodes[node as usize].style.layout.position == Position::Fixed
+            && self.nodes[node as usize].layout.as_deref().is_some_and(|l| l.hoisted_by == self.root)
+    }
+
+    /// The scroll position that a fixed or sticky box follows.
+    pub fn followed_scroll(&self, node: NodeId) -> [f32; 2] {
+        if self.is_fixed_to_page(node) {
+            return self.scroll_of(self.root);
+        }
+        if self.nodes[node as usize].style.layout.position != Position::Sticky {
+            return [0.0; 2];
+        }
+        let mut up = self.paint_parent(node);
+        while up != NONE && !self.is_scroller(up) {
+            up = self.paint_parent(up);
+        }
+        if up == NONE { [0.0; 2] } else { self.scroll_of(up) }
+    }
+
+    /// Matrix from the box to the content of its paint parent.
+    pub fn local_matrix(&self, node: NodeId) -> [f32; 6] {
+        let slot = &self.nodes[node as usize];
+        let Some(state) = slot.layout.as_deref() else { return crate::paint::IDENTITY };
+        let shift = if self.is_fixed_to_page(node) {
+            self.scroll_of(self.root)
+        } else if slot.style.layout.position == Position::Sticky {
+            self.sticky_shift(node)
+        } else {
+            [0.0; 2]
+        };
+        let at = state.layout.location;
+        matrix(&slot.style, at.x + shift[0], at.y + shift[1], [state.layout.size.width, state.layout.size.height])
+    }
+
+    /// Matrix from the box to the viewport.
+    pub fn to_viewport(&self, node: NodeId) -> [f32; 6] {
+        let mut out = self.local_matrix(node);
+        let mut up = self.paint_parent(node);
+        while up != NONE {
+            let scroll = self.scroll_of(up);
+            out[4] -= scroll[0];
+            out[5] -= scroll[1];
+            out = multiply(&self.local_matrix(up), &out);
+            up = self.paint_parent(up);
+        }
+        out
+    }
+
+    pub fn scroll_of(&self, node: NodeId) -> [f32; 2] {
+        self.nodes[node as usize].layout.as_deref().map_or([0.0; 2], |l| l.scroll)
+    }
+
+    /// Place in the document without transforms and scroll positions.
+    pub fn place_of(&self, node: NodeId) -> [f32; 2] {
+        let mut out = [0.0; 2];
+        let mut up = node;
+        while up != NONE {
+            if let Some(state) = self.nodes[up as usize].layout.as_deref() {
+                out[0] += state.layout.location.x;
+                out[1] += state.layout.location.y;
+            }
+            up = self.paint_parent(up);
+        }
+        out
+    }
+
+    /// `offsetParent`, then offset, client, scroll position and scroll size: see `BoxMetrics`.
+    pub fn metrics(&self, node: NodeId) -> (u32, [f32; 12]) {
+        let mut out = [0.0f32; 12];
+        let slot = &self.nodes[node as usize];
+        let Some(state) = slot.layout.as_deref() else {
+            // Inline elements have only their rectangle.
+            if let Some(r) = self.rect(node) {
+                let scroll = self.scroll_of(self.root);
+                out[..4].copy_from_slice(&[r[0] + scroll[0], r[1] + scroll[1], r[2], r[3]]);
+            }
+            return (self.public(self.root), out);
+        };
+        let mut parent = slot.parent;
+        while parent != NONE && parent != self.root && !self.nodes[parent as usize].style.layout.position.is_positioned() {
+            parent = self.nodes[parent as usize].parent;
+        }
+        let at = self.place_of(node);
+        let (from, edge) = match parent {
+            NONE => ([0.0; 2], [0.0; 4]),
+            p => (self.place_of(p), borders(&self.nodes[p as usize].style)),
+        };
+        let [top, _, _, left] = borders(&slot.style);
+        let (port, scroll, extent) = (self.port(node), self.scroll_of(node), self.content_extent(node));
+        let size = state.layout.size;
+        out = [
+            at[0] - from[0] - edge[3], at[1] - from[1] - edge[0], size.width, size.height,
+            left, top, port[0], port[1],
+            scroll[0], scroll[1], extent[0], extent[1],
+        ];
+        (self.public(parent), out)
+    }
+
+    // ----------------------------------------------------------- extents
+
+    fn overflow(&self, node: NodeId) -> Point<Overflow> {
+        if node != self.root {
+            let own = self.nodes[node as usize].style.layout.overflow;
+            // A one-line input follows its caret, whatever its style says.
+            let one_line = self.nodes[node as usize].control.is_some() && !matches!(own.y, Overflow::Scroll);
+            return if one_line { Point { x: Overflow::Hidden, y: Overflow::Hidden } } else { own };
+        }
+        let page = if self.page_overflow[0] != PAGE_VISIBLE { self.page_overflow[0] } else { self.page_overflow[1] };
+        // The page scrolls unless it is told not to.
+        let one = |v: Overflow| if v == Overflow::Visible { Overflow::Scroll } else { v };
+        Point { x: one(page.x), y: one(page.y) }
+    }
+
+    pub fn is_scroller(&self, node: NodeId) -> bool {
+        let o = self.overflow(node);
+        node == self.root || [o.x, o.y].iter().any(|v| matches!(v, Overflow::Hidden | Overflow::Scroll))
+    }
+
+    /// Width and height of the scroll port: the padding box, or the viewport.
+    pub fn port(&self, node: NodeId) -> [f32; 2] {
+        if node == self.root {
+            return [self.env.width, self.env.height];
+        }
+        let slot = &self.nodes[node as usize];
+        let [top, right, bottom, left] = borders(&slot.style);
+        let size = slot.layout.as_deref().map_or(taffy::geometry::Size::ZERO, |l| l.layout.size);
+        [(size.width - left - right).max(0.0), (size.height - top - bottom).max(0.0)]
+    }
+
+    /// `scrollWidth` and `scrollHeight`.
+    pub fn content_extent(&self, node: NodeId) -> [f32; 2] {
+        let port = self.port(node);
+        if let Some(more) = self.control_overflow(node) {
+            return [port[0] + more[0], port[1] + more[1]];
+        }
+        let Some(state) = self.nodes[node as usize].layout.as_deref() else { return port };
+        let overflow = &state.layout.scrollable_overflow_rect;
+        let mut size = [overflow.right(), overflow.bottom()];
+        if node == self.root {
+            size[0] = size[0].max(state.layout.size.width);
+            size[1] = size[1].max(state.layout.size.height);
+        }
+        [size[0].max(port[0]), size[1].max(port[1])]
+    }
+
+    /// Largest scroll position of each axis.
+    pub fn scroll_range(&self, node: NodeId) -> [f32; 2] {
+        let (extent, port, o) = (self.content_extent(node), self.port(node), self.overflow(node));
+        let one = |v: Overflow, extent: f32, port: f32| {
+            // Less than half a pixel is a rounding rest, not content.
+            if !matches!(v, Overflow::Visible | Overflow::Clip) && extent - port >= 0.5 { extent - port } else { 0.0 }
+        };
+        [one(o.x, extent[0], port[0]), one(o.y, extent[1], port[1])]
+    }
+
+    /// After a layout, content can be shorter than the scroll position.
+    pub fn clamp_scrolls(&mut self) {
+        for node in 0..self.nodes.len() as NodeId {
+            if self.scroll_of(node) != [0.0; 2] {
+                let at = self.scroll_of(node);
+                self.scroll_to(node, at);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ sticky
+
+    /// Nearest ancestor that scrolls.
+    pub fn scroller_of(&self, node: NodeId) -> NodeId {
+        let mut up = self.paint_parent(node);
+        while up != NONE && !self.is_scroller(up) {
+            up = self.paint_parent(up);
+        }
+        up
+    }
+
+    fn sticky_shift(&self, node: NodeId) -> [f32; 2] {
+        let slot = &self.nodes[node as usize];
+        let Some(own) = slot.layout.as_deref() else { return [0.0; 2] };
+        let block = self.paint_parent(node);
+        let mut origin = [0.0f32; 2];
+        let mut up = block;
+        while up != NONE && !self.is_scroller(up) {
+            if let Some(state) = self.nodes[up as usize].layout.as_deref() {
+                origin[0] += state.layout.location.x;
+                origin[1] += state.layout.location.y;
+            }
+            up = self.paint_parent(up);
+        }
+        if up == NONE || block == NONE {
+            return [0.0; 2];
+        }
+        let port = self.port(up);
+        let scroll = self.scroll_of(up);
+        let [top, _, _, left] = if up == self.root { [0.0; 4] } else { borders(&self.nodes[up as usize].style) };
+        // The box stays inside the content box of its containing block.
+        let parent = &self.nodes[block as usize];
+        let Some(parent_box) = parent.layout.as_deref() else { return [0.0; 2] };
+        let calcs = self.calcs.borrow();
+        let length = |v: LengthPercentageAuto, basis: f32| v.resolve_to_option(basis, |h, b| calcs.resolve(h, b));
+        let inset = &slot.style.layout.inset;
+        let axis = |at: f32, size: f32, start: Option<f32>, end: Option<f32>, i: usize, inner: [f32; 2], margin: [f32; 2]| {
+            let edge = scroll[i] + [left, top][i];
+            let here = origin[i] + at;
+            let mut shift = 0.0f32;
+            if let Some(end) = end {
+                let wanted = edge + port[i] - end - size - here;
+                shift = wanted.min(0.0).max((origin[i] + inner[0] + margin[0] - here).min(0.0));
+            }
+            if let Some(start) = start {
+                let wanted = edge + start - here;
+                if wanted > shift {
+                    shift = wanted.max(0.0).min((origin[i] + inner[1] - margin[1] - size - here).max(0.0));
+                }
+            }
+            shift
+        };
+        let [bt, br, bb, bl] = borders(&parent.style);
+        let pad = &parent.style.layout.padding;
+        let p = |v: taffy::style::LengthPercentage| length(v.into(), parent_box.layout.size.width).unwrap_or(0.0);
+        let is_port = block == up;
+        let extent = self.content_extent(up);
+        let inner_x = if is_port { [0.0, extent[0]] } else { [bl + p(pad.left), parent_box.layout.size.width - br - p(pad.right)] };
+        let inner_y = if is_port { [0.0, extent[1]] } else { [bt + p(pad.top), parent_box.layout.size.height - bb - p(pad.bottom)] };
+        let m = &slot.style.layout.margin;
+        let margin = |v: LengthPercentageAuto| length(v, port[0]).unwrap_or(0.0);
+        let (at, size) = (own.layout.location, own.layout.size);
+        [
+            axis(at.x, size.width, length(inset.left, port[0]), length(inset.right, port[0]), 0, inner_x, [margin(m.left), margin(m.right)]),
+            axis(at.y, size.height, length(inset.top, port[1]), length(inset.bottom, port[1]), 1, inner_y, [margin(m.top), margin(m.bottom)]),
+        ]
+    }
+
+    // ------------------------------------------------------------- moving
+
+    /// Sets a scroll position inside the valid range. Returns whether it changed.
+    pub fn scroll_to(&mut self, node: NodeId, to: [f32; 2]) -> bool {
+        let range = self.scroll_range(node);
+        let next = within(to, range);
+        let Some(state) = self.nodes[node as usize].layout.as_deref_mut() else { return false };
+        if state.scroll == next {
+            return false;
+        }
+        state.scroll = next;
+        self.refresh_item(node);
+        for index in 0..self.scroll.pinned.len() {
+            let pinned = self.scroll.pinned[index];
+            if self.nodes[pinned as usize].layout.is_some() {
+                self.refresh_item(pinned);
+            }
+        }
+        if !self.scroll.moved.contains(&node) {
+            self.scroll.moved.push(node);
+        }
+        true
+    }
+
+    /// Scrolls by script or keyboard.
+    pub fn scroll_toward(&mut self, node: NodeId, to: [f32; 2], smooth: bool, now: f64) {
+        self.stop_motion(node);
+        if !smooth || self.env.reduced_motion {
+            self.scroll_to(node, to);
+            return;
+        }
+        let range = self.scroll_range(node);
+        let to = within(to, range);
+        let from = self.scroll_of(node);
+        if to != from {
+            self.scroll.motions.push(Motion { node, from, start: now, kind: MotionKind::Smooth { to } });
+        }
+    }
+
+    /// Where a smooth scroll is going, or where the box is.
+    pub fn scroll_goal(&self, node: NodeId) -> [f32; 2] {
+        self.scroll
+            .motions
+            .iter()
+            .find_map(|m| match m.kind {
+                MotionKind::Smooth { to } if m.node == node => Some(to),
+                _ => None,
+            })
+            .unwrap_or_else(|| self.scroll_of(node))
+    }
+
+    /// The node goes away: nothing here may hold its number.
+    pub fn forget_scroll(&mut self, node: NodeId) {
+        self.scroll.motions.retain(|m| m.node != node);
+        for list in [&mut self.scroll.pinned, &mut self.scroll.moved, &mut self.scroll.ending] {
+            list.retain(|n| *n != node);
+        }
+    }
+
+    pub fn stop_motion(&mut self, node: NodeId) -> bool {
+        let before = self.scroll.motions.len();
+        self.scroll.motions.retain(|m| m.node != node);
+        before != self.scroll.motions.len()
+    }
+
+    /// Lets the content run on with a velocity in pixels each second.
+    pub fn fling(&mut self, node: NodeId, velocity: [f32; 2], now: f64) {
+        let speed = f64::from(velocity[0]).hypot(f64::from(velocity[1])).min(8000.0);
+        if speed < 50.0 {
+            return;
+        }
+        let (length, duration) = fling_length(speed);
+        let part = |v: f32| (length * f64::from(v) / f64::from(velocity[0]).hypot(f64::from(velocity[1]))) as f32;
+        self.stop_motion(node);
+        self.scroll.motions.push(Motion {
+            node,
+            from: self.scroll_of(node),
+            start: now,
+            kind: MotionKind::Fling { distance: [part(velocity[0]), part(velocity[1])], duration },
+        });
+    }
+
+    /// One frame of all running motions.
+    pub fn advance_scrolls(&mut self, now: f64) {
+        let motions = std::mem::take(&mut self.scroll.motions);
+        for motion in motions {
+            if self.nodes[motion.node as usize].layout.is_none() {
+                continue;
+            }
+            let passed = (now - motion.start).max(0.0);
+            let (to, done) = match motion.kind {
+                MotionKind::Fling { distance, duration } => {
+                    let t = (passed / duration).min(1.0);
+                    let part = fling_curve(t) as f32;
+                    ([motion.from[0] + distance[0] * part, motion.from[1] + distance[1] * part], t >= 1.0)
+                }
+                MotionKind::Smooth { to } => {
+                    let t = (passed / SMOOTH_MS).min(1.0);
+                    let part = ease(t) as f32;
+                    (std::array::from_fn(|i| if t >= 1.0 { to[i] } else { motion.from[i] + (to[i] - motion.from[i]) * part }), t >= 1.0)
+                }
+            };
+            self.scroll_to(motion.node, to);
+            // A fling ends at the edge of the content.
+            let range = self.scroll_range(motion.node);
+            let outside = (0..2).all(|i| to[i] <= 0.0 || to[i] >= range[i]) && passed > 0.0;
+            let stuck = matches!(motion.kind, MotionKind::Fling { .. }) && outside;
+            if !done && !stuck {
+                self.scroll.motions.push(motion);
+            }
+        }
+    }
+
+    /// Whether the user can scroll this box in the direction of `delta` on one axis.
+    pub fn can_scroll(&self, node: NodeId, axis: usize, delta: f32) -> bool {
+        let o = self.overflow(node);
+        if [o.x, o.y][axis] != Overflow::Scroll {
+            return false;
+        }
+        let (at, range) = (self.scroll_of(node)[axis], self.scroll_range(node)[axis]);
+        if delta < 0.0 { at > 0.0 } else { at < range }
+    }
+
+    /// The box that takes a user scroll that starts at `node`, going up the tree.
+    pub fn find_scroller(&self, node: NodeId, axis: usize, delta: f32) -> NodeId {
+        let mut up = node;
+        while up != NONE {
+            if self.nodes[up as usize].layout.is_some() && self.is_scroller(up) {
+                if self.can_scroll(up, axis, delta) {
+                    return up;
+                }
+                if self.nodes[up as usize].style.contain_scroll[axis] && self.scroll_range(up)[axis] > 0.0 {
+                    return NONE;
+                }
+            }
+            up = if up == self.root { NONE } else { self.up(up) };
+        }
+        NONE
+    }
+
+    /// Next node on the way up: the paint parent of a box, else the parent element.
+    fn up(&self, node: NodeId) -> NodeId {
+        let slot = &self.nodes[node as usize];
+        if slot.kind == Kind::Anonymous {
+            return slot.box_parent;
+        }
+        // Hidden elements can remember a box that is no longer around them. Only the way up the document has an end.
+        let up = self.paint_parent(node);
+        if up != NONE && self.is_inside(slot.parent, up) { up } else { slot.parent }
+    }
+}

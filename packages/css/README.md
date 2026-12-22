@@ -1,0 +1,133 @@
+# @vue-godot/css
+
+A CSS engine for Vue Godot. CSS is compiled at build time to a rule table. A native
+Godot add-on does the cascade, the layout and the paint.
+
+> **Prototype.** The package is private and not published. The [design document](../../docs/css-engine.md)
+> has the architecture, the element interface and the known gaps.
+
+## Installation
+
+The package is not on npm. In this repository:
+
+```bash
+npm install
+npm run build --workspace=packages/css
+npm run build:native --workspace=packages/css
+```
+
+The native build needs Rust and Python 3. On a Mac with the Xcode command line tools it builds for macOS and Android, on Linux
+for Android only.
+
+For Android, install the NDK of `packages/godot-js-runtime/native/deps.lock.json` in the Android SDK (or set `ANDROID_NDK_ROOT`;
+a local build also accepts 27.1.12297006) and the Rust targets, then build each architecture:
+
+```bash
+rustup target add --toolchain 1.94.0 aarch64-linux-android x86_64-linux-android
+npm run build:native --workspace=packages/css -- --platform android --arch arm64
+npm run build:native --workspace=packages/css -- --platform android --arch x86_64
+```
+
+An app that you export in debug mode also needs the libraries of `--target template_debug`.
+
+Turn on the project setting `internationalization/locale/include_text_server_data`. Without it, exported apps cannot wrap Chinese,
+Japanese and other text without spaces.
+
+## Quick start
+
+At build time, compile the final CSS, after Tailwind and Vue's scoped styles:
+
+```ts
+import { compileCss } from '@vue-godot/css/compiler'
+
+const { table, warnings } = compileCss(css, { filename: 'app.css' })
+```
+
+At run time, make a `SurfaceHost`, add its control to the scene and write the tree into its batch:
+
+```ts
+import { SurfaceHost } from '@vue-godot/css/host'
+
+const host = new SurfaceHost()
+host.addFont('Inter', fontBytes)
+parent.add_child(host.control)
+host.loadTable(userAgentTable, 'user-agent')
+host.loadTable(appTable)
+host.setEnvironment({
+  width: 412, height: 915, pixelRatio: 2.625, dark: false, reducedMotion: false, hover: false,
+  safeArea: [24, 0, 16, 0],
+})
+host.onEvent = (event) => ({ prevented: false })
+
+host.batch.createElement(1, 'button')
+host.batch.setAttribute(1, 'class', 'btn btn-primary')
+host.batch.createText(2, 'Save')
+host.batch.insert(2, 1)
+host.batch.setRoot(1)
+host.listen(1, 'click', true)
+```
+
+The engine gets the batch at the next read, or in a microtask. The user-agent table is `src/ua.css`, compiled like any other file.
+
+## Provided APIs
+
+| Entry | Export | Description |
+|---|---|---|
+| `@vue-godot/css` | `ChangeBatch` | Collects tree changes. `take()` returns their `numbers` and `texts`. One for each document |
+| | `STATE_BITS` | Bits for `ChangeBatch.setState`, such as `hover` and `disabled` |
+| | `ElementHost` and related types | The element interface for renderers. The design document says which parts work |
+| `@vue-godot/css/host` | `SurfaceHost` | `ElementHost` over `CssSurface`, with `control` (the Godot node) and `goBack()` (Android). Runs only in Godot |
+| `@vue-godot/css/compiler` | `compileCss(source, options?)` | Compiles final CSS. Returns `table` (bytes), `stats` and `warnings`. Runs only in Node.js |
+
+### `CssSurface`
+
+The Godot class of the add-on, a `Control`.
+
+| Method | Description |
+|---|---|
+| `add_font(family, data, unicode_range)` | Adds a font file. A variable font covers every weight. `unicode_range` is the CSS descriptor and can be empty; the files of one family then share the text |
+| `load_table(table, user_agent)` | Loads a compiled table: one user-agent table and one for the app |
+| `set_environment(viewport, dark, reduced_motion, hover)` | Values for media queries and viewport units |
+| `set_screen(pixel_ratio, safe_area)` | Physical pixels for each CSS pixel, and `env(safe-area-inset-*)`: top, right, bottom, left |
+| `apply(numbers, texts)` | Applies a change batch: the two parts of `ChangeBatch.take()`. Returns the number of operations, or -1 |
+| `restyle()`, `update_layout()`, `paint()` | The steps of a frame. `update_layout()` includes `restyle()` |
+| `get_element_rect(id)` | The border box in the viewport. The size is -1 when there is no box |
+| `get_line_rects(id)` | x, y, width and height of each line of inline content |
+| `get_metrics(id)` | Client, scroll and offset sizes, and the scroll position |
+| `hit_test(position)` | The element at a point |
+| `get_computed_value(id, property, pseudo)` | The resolved value as text. `pseudo` is 0 for the element, 1 for `::before`, 2 for `::after` |
+| `set_texture(id, texture)` | Shows a `Texture2D` in the content box, with `object-fit` and rounded corners. `null` takes it away |
+| `set_control(id, control)` | Keeps a `Control` on the content box. `null`, removing the element or freeing the surface only takes it out of the tree: the caller frees it |
+| `set_event_listener(callable)` | Gets each event as JSON. Returns whether the default action is prevented |
+| `listen(id, type, on)`, `set_pointer_capture(id, pointer, on)` | Which events the caller wants |
+| `focus_element(id, focus_visible, prevent_scroll)`, `blur_element()`, `get_focused_element()` | Focus |
+| `scroll_element_to(id, position, behavior)`, `scroll_element_into_view(id, block, inline_axis, smooth)` | Scrolling by script |
+| `show_top_layer(id, kind)`, `hide_top_layer(id)`, `go_back()` | Modal dialogs and popovers. `go_back()` is the Back button |
+| `get_text_state(id)`, `set_text_value(id, value)`, `set_text_selection(id, start, end)` | Value and selection of a text control |
+| `take_stats()`, `get_heap_bytes()` | Counters for the benchmark |
+
+## Tests and tools
+
+| Command | Description |
+|---|---|
+| `npm test` | Compiler and batch tests |
+| `npm run test:core` | Rust tests of the core, without Godot. `random.rs` changes documents at random: nothing may panic or go on for ever, every box has a place, and the result is that of a new document. `VGCSS_RANDOM_SECONDS=300` makes it longer, `VGCSS_RANDOM_SEED` starts at another document |
+| `npm run build:fixtures` | Compiles the tables that the Rust tests load: a small one, and one with Tailwind and daisyUI |
+| `npm run parity` | Compares every box with headless Chrome. `--picture` also compares the pixels. `--viewport 1000x700`, `--ratio 2.625`, `--html` with `--css`, `--font family=file` |
+| `npm run smoke` | Sends real input events to a page and checks events, focus, text and scrolling |
+| `npm run bench` | Compile, first mount, single changes, memory. Opens a window |
+| `npm run bench:android` | The same in one exported release APK with all pages. `--export-only` writes it. `--device <serial>` runs it, `--installed` without a new install, `--show 5` only shows a page. The app reads its options from `/sdcard/Android/data/org.vuegodot.cssbench/files/options.json`: `pages`, `rounds`, `show`, and `dir` for pages outside the package |
+| `npm run coverage -- <final.css>` | Counts selectors, properties and functions with their status |
+
+`parity`, `smoke` and `bench` need `GODOT_BIN`, an installed Google Chrome and the native build. `bench:android` also needs the
+Android build, the Android export templates of Godot and a keystore in the `GODOT_ANDROID_KEYSTORE_RELEASE_*` variables.
+
+## Requirements
+
+- Node.js 20 or later
+- Godot 4.8 or later
+- For the native build: Rust and the tools of godot-cpp
+
+## License
+
+MIT

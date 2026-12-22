@@ -19,6 +19,9 @@ public:
 			const std::string &path,
 			std::string &contents,
 			std::string &error) const noexcept override;
+	bool read_bytecode(
+			const std::string &path,
+			std::string &contents) const noexcept override;
 
 private:
 	std::unordered_map<std::string, std::string> text_overrides;

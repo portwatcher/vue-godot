@@ -159,6 +159,65 @@ assertBinding(
   compatibleCallable.call() === 42,
   'limited godot-jsb Callable compatibility',
 )
+const namedNode = new Node()
+const namedCallable = new Callable(namedNode, 'set_name')
+assertBinding(
+  namedCallable.is_standard() &&
+    namedCallable.is_valid() &&
+    namedCallable.get_object() === namedNode &&
+    String(namedCallable.get_method()) === 'set_name',
+  'Callable from an object and a method name',
+)
+namedCallable.call('FromCallable')
+namedCallable.bind('Bound').call()
+assertBinding(
+  String(namedNode.name) === 'Bound',
+  'Callable from an object and a method name calls the method',
+)
+assertBinding(
+  !new Callable(namedNode, new StringName('no_such_method')).is_valid(),
+  'Callable of a missing method is not valid, as in Godot',
+)
+namedNode.renamed.connect(new Callable(namedNode, 'queue_free'))
+assertBinding(
+  namedNode.renamed.is_connected(new Callable(namedNode, 'queue_free')),
+  'Callables of the same object and method are equal',
+)
+namedNode.renamed.disconnect(new Callable(namedNode, 'queue_free'))
+assertBinding(
+  !namedNode.renamed.is_connected(new Callable(namedNode, 'queue_free')),
+  'Signal disconnects an equal Callable',
+)
+const freedNode = new Node()
+freedNode.free()
+for (const [arguments_, expected] of [
+  [[null, 'hide'], "argument 0 ('object') expected a Godot object"],
+  [[undefined, 'hide'], "argument 0 ('object') expected a Godot object"],
+  [[{}, 'hide'], "argument 0 ('object') expected a Godot object"],
+  [[new Dictionary(), 'hide'], "argument 0 ('object') expected a Godot object"],
+  [[freedNode, 'hide'], 'already been freed'],
+  [[namedNode, ''], "argument 1 ('method') must not be empty"],
+  [[namedNode, new StringName()], "argument 1 ('method') must not be empty"],
+  [[namedNode, undefined], "argument 1 ('method') expected a method name"],
+  [[namedNode, () => {}], 'use Callable.create(target, function)'],
+  [[namedNode, 'hide', 1], 'no overload accepting 3 argument(s)'],
+]) {
+  let message = ''
+  try {
+    new Callable(...arguments_)
+  } catch (error) {
+    message = String(error)
+  }
+  assertBinding(
+    message.startsWith('TypeError') && message.includes(expected),
+    `Callable constructor error: ${expected}; received ${message}`,
+  )
+}
+namedNode.free()
+assertBinding(
+  new Dictionary(new Dictionary({ answer: 42 })).get('answer') === 42,
+  'Dictionary from a Dictionary',
+)
 const timer = new Timer()
 timer.timeout.connect(callable)
 assertBinding(timer.timeout.is_connected(callable), 'Signal retains Callable')

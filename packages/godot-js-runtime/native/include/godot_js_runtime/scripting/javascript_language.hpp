@@ -123,6 +123,9 @@ public:
 	void _profiling_stop() override;
 	void _profiling_set_save_native_calls(bool enable) override;
 	void _frame() override;
+	void run_scheduled_jobs();
+	void watch_screen();
+	void before_draw();
 	bool _handles_global_class_type(const godot::String &type) const override;
 	godot::Dictionary _get_global_class_name(const godot::String &path) const override;
 
@@ -140,6 +143,8 @@ private:
 	std::unique_ptr<JavaScriptProjectRuntime> runtime;
 	godot::String debug_error;
 	std::vector<DebugFrame> debug_frames;
+	bool watches_screen = false;
+	bool screen_changed = false;
 	bool finished = false;
 };
 

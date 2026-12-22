@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "godot_js_runtime/runtime/bytecode_package.hpp"
 #include "godot_js_runtime/runtime/execution_budget.hpp"
 #include "godot_js_runtime/runtime/module_resolver.hpp"
 #include "godot_js_runtime/runtime/module_format.hpp"
@@ -24,6 +25,9 @@ using godot_js_runtime::ConsoleMessage;
 using godot_js_runtime::ConsoleSink;
 using godot_js_runtime::EvaluationResult;
 using godot_js_runtime::ExecutionBudget;
+using godot_js_runtime::CallMoment;
+using godot_js_runtime::JavaScriptCallBoundary;
+using godot_js_runtime::JavaScriptCallScope;
 using godot_js_runtime::JavaScriptReentryScope;
 using godot_js_runtime::NativeCallScope;
 using godot_js_runtime::ModuleKind;
@@ -54,6 +58,13 @@ public:
 		}
 		contents = iterator->second;
 		return true;
+	}
+
+	bool read_bytecode(
+			const std::string &path,
+			std::string &contents) const noexcept override {
+		std::string error;
+		return read_text(path, contents, error);
 	}
 };
 
@@ -756,6 +767,280 @@ void test_nested_pump_keeps_the_outer_execution() {
 			"a nested pump changed the label of the call: " + renewed.exception->message);
 }
 
+std::string evaluated(RuntimeHost &runtime, const std::string &source) {
+	const EvaluationResult result = runtime.evaluate_script(source);
+	expect_ok(result, source);
+	return result.value;
+}
+
+void test_promise_jobs_run_when_the_outermost_call_ends() {
+	MemoryResources resources;
+	RecordingConsole console;
+	RuntimeOptions options = leak_checked_options();
+	options.max_jobs_per_pump = 50;
+	RuntimeHost runtime(resources, console, options);
+	JavaScriptCallBoundary *boundary = runtime.call_boundary();
+	bool may_run = true;
+	int scheduled = 0;
+	std::vector<EvaluationResult> failures;
+	runtime.set_promise_job_hooks({
+			[&may_run] { return may_run; },
+			[&scheduled] { ++scheduled; },
+			[&failures](const EvaluationResult &result) { failures.push_back(result); },
+	});
+
+	// Two timers of one frame: the jobs of the first run before the second.
+	evaluated(runtime,
+			"globalThis.log = [];"
+			"globalThis.timer = (name) => { log.push(name);"
+			"  Promise.resolve().then(() => log.push(name + '1')).then(() => log.push(name + '2')) }");
+	for (const char *name : { "a", "b" }) {
+		const JavaScriptCallScope call(boundary, CallMoment::SETTLED);
+		evaluated(runtime, std::string("timer('") + name + "')");
+	}
+	expect(evaluated(runtime, "log.join()") == "a,a1,a2,b,b1,b2", "Promise jobs did not run between two calls");
+
+	{
+		const JavaScriptCallScope outer(boundary, CallMoment::SETTLED);
+		expect(runtime.is_executing(), "a call from Godot is not reported as execution");
+		{
+			const JavaScriptCallScope inner(boundary, CallMoment::SETTLED);
+			evaluated(runtime, "log = []; timer('n')");
+		}
+		expect(evaluated(runtime, "log.join()") == "n", "Promise jobs ran inside the outer call");
+	}
+	expect(evaluated(runtime, "log.join()") == "n,n1,n2", "Promise jobs did not run after the outer call");
+	expect(!runtime.is_executing(), "the call boundary stayed open");
+
+	// Many calls during one piece of the engine's work: one drain after it.
+	evaluated(runtime, "log = []");
+	for (const char *name : { "a", "b" }) {
+		const JavaScriptCallScope call(boundary, CallMoment::ENGINE_WORK);
+		evaluated(runtime, std::string("timer('") + name + "')");
+	}
+	expect(evaluated(runtime, "log.join()") == "a,b" && scheduled == 2,
+			"Promise jobs ran during the work of the engine");
+	{
+		const JavaScriptCallScope call(boundary, CallMoment::ENGINE_WORK);
+		runtime.run_waiting_jobs();
+		expect(evaluated(runtime, "log.join()") == "a,b", "scheduled jobs ran inside a call");
+	}
+	runtime.run_waiting_jobs();
+	expect(evaluated(runtime, "log.join()") == "a,b,a1,b1,a2,b2", "the scheduled jobs did not run");
+
+	may_run = false;
+	{
+		const JavaScriptCallScope call(boundary, CallMoment::SETTLED);
+		evaluated(runtime, "log = []; timer('w')");
+	}
+	expect(evaluated(runtime, "log.join()") == "w", "Promise jobs ran while the embedder refused them");
+	may_run = true;
+	expect_ok(runtime.pump_frame_jobs(), "the jobs that waited for the frame");
+	expect(evaluated(runtime, "log.join()") == "w,w1,w2", "the frame did not run the jobs that waited");
+
+	// An endless chain gets one allowance per frame, not one per call.
+	evaluated(runtime,
+			"globalThis.turns = 0; globalThis.stop = false;"
+			"(async () => { while (!stop) { turns++; await null } })()");
+	for (int call_index = 0; call_index < 5; ++call_index) {
+		const JavaScriptCallScope call(boundary, CallMoment::SETTLED);
+		evaluated(runtime, "0");
+	}
+	const int after_calls = std::stoi(evaluated(runtime, "turns"));
+	expect(after_calls > 10 && after_calls <= 51, "an endless job chain ran " + std::to_string(after_calls) + " turns");
+	expect(failures.empty(), "a call reported the job allowance as an error");
+	expect_failure(runtime.pump_frame_jobs(), "the frame pump of an endless job chain");
+	{
+		const JavaScriptCallScope call(boundary, CallMoment::SETTLED);
+		evaluated(runtime, "0");
+	}
+	const int after_frame = std::stoi(evaluated(runtime, "turns"));
+	expect(after_frame <= after_calls + 50, "a call ran jobs after the frame used the allowance");
+	evaluated(runtime, "stop = true");
+	expect_ok(runtime.pump_frame_jobs(), "the end of the job chain");
+}
+
+void test_promise_job_limit_after_a_call() {
+	MemoryResources resources;
+	RecordingConsole console;
+	RuntimeOptions options = leak_checked_options();
+	options.execution_timeout_milliseconds = 100;
+	RuntimeHost runtime(resources, console, options);
+	std::vector<EvaluationResult> failures;
+	runtime.set_promise_job_hooks({
+			{},
+			{},
+			[&failures](const EvaluationResult &result) { failures.push_back(result); },
+	});
+	{
+		const JavaScriptCallScope call(runtime.call_boundary(), CallMoment::SETTLED);
+		evaluated(runtime, "Promise.resolve().then(() => { while (true) {} })");
+	}
+	expect(failures.size() == 1 && failures[0].exception.has_value() &&
+					failures[0].exception->message.find("An interrupted Promise job") != std::string::npos,
+			"a looping job after a call was not stopped and reported");
+}
+
+void test_garbage_collection_waits_for_idle_time() {
+	constexpr std::size_t MB = 1024 * 1024;
+	MemoryResources resources;
+	RecordingConsole console;
+	RuntimeOptions options = leak_checked_options();
+	options.memory_limit_bytes = 64 * MB;
+	options.garbage_growth_bytes = 8 * MB;
+	options.execution_timeout_milliseconds = 0;
+	RuntimeHost runtime(resources, console, options);
+	JavaScriptCallBoundary *boundary = runtime.call_boundary();
+	// Cycles: reference counts alone never free them.
+	const auto make_garbage = [&](int count) {
+		const JavaScriptCallScope call(boundary, CallMoment::SETTLED);
+		expect_ok(
+				runtime.evaluate_script(
+						"for (let i = 0; i < " + std::to_string(count) +
+								"; i++) { const a = {}; a.a = a }",
+						"res://tests/garbage.js"),
+				"garbage");
+	};
+	auto now = std::chrono::steady_clock::time_point{} + std::chrono::hours(1);
+	const auto frames = [&](int count, bool screen_changes, bool javascript_runs) {
+		for (int index = 0; index < count; ++index) {
+			now += std::chrono::milliseconds(16);
+			if (javascript_runs) {
+				make_garbage(1);
+			}
+			runtime.collect_idle_garbage(screen_changes, now);
+		}
+	};
+	frames(1, true, true);
+	const std::size_t start = runtime.garbage_collection_info().heap_bytes;
+
+	make_garbage(30000);
+	expect(runtime.garbage_collection_info().heap_bytes > start + 2 * MB, "the garbage is too small");
+	frames(60, true, true);
+	expect(runtime.garbage_collection_info().idle_collections == 0, "collected while the screen moves");
+	frames(10, false, true);
+	expect(runtime.garbage_collection_info().idle_collections == 0, "collected too early");
+	frames(20, false, true);
+	expect(runtime.garbage_collection_info().idle_collections == 1, "no collection on a still screen");
+	expect(runtime.garbage_collection_info().heap_bytes < start + MB, "the garbage is still there");
+	frames(60, false, true);
+	expect(runtime.garbage_collection_info().idle_collections == 1, "collected without garbage");
+
+	// A screen that never stops: only much garbage counts, without JavaScript.
+	make_garbage(30000);
+	frames(60, true, false);
+	expect(runtime.garbage_collection_info().idle_collections == 1, "collected little garbage on a moving screen");
+	make_garbage(30000);
+	frames(60, true, true);
+	expect(runtime.garbage_collection_info().idle_collections == 1, "collected while JavaScript runs");
+	frames(60, true, false);
+	expect(runtime.garbage_collection_info().idle_collections == 2, "no collection while JavaScript is quiet");
+	expect(runtime.garbage_collection_info().forced_collections == 0, "a collection interrupted JavaScript");
+
+	// Without idle time the heap stays below its limit.
+	for (int index = 0; index < 20; ++index) {
+		make_garbage(30000);
+		frames(1, true, true);
+		const auto info = runtime.garbage_collection_info();
+		expect(info.heap_bytes <= info.threshold_bytes, "the heap is over its threshold");
+		expect(info.threshold_bytes <= start + 20 * MB, "the threshold grows");
+	}
+	expect(runtime.garbage_collection_info().forced_collections > 0, "no collection at the threshold");
+
+	// A growth over the memory limit still collects before the limit.
+	RuntimeOptions tight = leak_checked_options();
+	tight.memory_limit_bytes = 8 * MB;
+	tight.garbage_growth_bytes = 1024 * MB;
+	tight.execution_timeout_milliseconds = 0;
+	RuntimeHost limited(resources, console, tight);
+	expect_ok(
+			limited.evaluate_script(
+					"for (let i = 0; i < 500000; i++) { const a = {}; a.a = a }",
+					"res://tests/garbage-limit.js"),
+			"garbage below the memory limit");
+}
+
+void test_commonjs_bytecode_and_fallback() {
+	const std::string path = "res://dist/app.js";
+	const std::string bytecode_path = path + std::string(godot_js_runtime::BYTECODE_SUFFIX);
+	const std::string source =
+			"const { half } = require('./chunk.js');\n"
+			"exports.answer = half(84) + ' ' + __filename;\n"
+			"exports.fail = () => {\n  throw new Error('from bytecode')\n};";
+	std::string package;
+	{
+		MemoryResources none;
+		RecordingConsole console;
+		RuntimeHost compiler(none, console, leak_checked_options());
+		expect_ok(compiler.compile_bytecode(source, path, package), "bytecode of a bundle whose chunks are elsewhere");
+		std::string unused;
+		expect_failure(compiler.compile_bytecode("exports.a = (", path, unused), "bytecode of a syntax error");
+		expect_failure(compiler.compile_bytecode(source, "/tmp/app.js", unused), "bytecode for a path outside the package");
+	}
+
+	const auto run = [&](const std::string &app, const std::string &bytecode, std::size_t from_bytecode, const std::string &warning) {
+		MemoryResources resources;
+		resources.files = {
+			{ path, app },
+			{ bytecode_path, bytecode },
+			{ "res://dist/chunk.js", "exports.half = (value) => value / 2;" },
+		};
+		RecordingConsole console;
+		RuntimeHost runtime(resources, console, leak_checked_options());
+		expect_ok(runtime.evaluate_commonjs(path), "bundle: " + warning);
+		expect(runtime.bytecode_module_count() == from_bytecode, "wrong number of bytecode modules: " + warning);
+		expect(console.messages.size() == (warning.empty() ? 0U : 1U), "unexpected console messages: " + warning);
+		if (!warning.empty()) {
+			expect(console.messages[0].level == ConsoleLevel::WARNING &&
+							console.messages[0].text.find(warning) != std::string::npos,
+					"wrong warning: " + console.messages[0].text);
+		}
+	};
+	run(source, package, 1, "");
+	run(source + " ", package, 0, "the source has changed");
+	run(source, "", 0, "not a bytecode file");
+	std::string other_engine = package;
+	other_engine.replace(other_engine.find("quickjs-ng "), 12, "quickjs-ng 9");
+	run(source, other_engine, 0, "another JavaScript engine version");
+	// The engine must not see damaged bytecode: its checksum skips the last
+	// four bytes of some lengths, and 0xFFFFFFFF switches it off.
+	const std::size_t payload_start = package.find("\n\n") + 2;
+	for (const std::size_t length : { package.size() - 1, package.size() - 20, payload_start, payload_start - 1, payload_start - 9 }) {
+		run(source, package.substr(0, length), 0, "incomplete or damaged");
+	}
+	run(source, package + '\0', 0, "incomplete or damaged");
+	for (std::size_t offset = payload_start; offset < package.size(); offset += 7) {
+		std::string damaged = package;
+		damaged[offset] = static_cast<char>(damaged[offset] ^ 0x41);
+		run(source, damaged, 0, "incomplete or damaged");
+	}
+	std::string unchecked = package;
+	unchecked.replace(payload_start + 1, 4, 4, '\xff');
+	unchecked.back() = static_cast<char>(unchecked.back() ^ 1);
+	run(source, unchecked, 0, "incomplete or damaged");
+
+	// Same results and same error locations as from the source.
+	for (const bool with_bytecode : { true, false }) {
+		MemoryResources resources;
+		resources.files = {
+			{ path, source },
+			{ "res://dist/chunk.js", "exports.half = (value) => value / 2;" },
+			{ "res://entry.cjs",
+					"const app = require('./dist/app.js');\n"
+					"let stack = ''; try { app.fail() } catch (error) { stack = error.stack }\n"
+					"module.exports = function () {}; globalThis.report = app.answer + ' ' + /app\\.js:4:\\d+/.test(stack);" },
+		};
+		if (with_bytecode) {
+			resources.files.emplace(bytecode_path, package);
+		}
+		RecordingConsole console;
+		RuntimeHost runtime(resources, console, leak_checked_options());
+		expect_ok(runtime.evaluate_commonjs("res://entry.cjs"), "entry of the bundle");
+		expect(evaluated(runtime, "report") == "42 res://dist/app.js true",
+				"the bundle gave another result: " + evaluated(runtime, "report"));
+	}
+}
+
 } // namespace
 
 int main() {
@@ -764,9 +1049,13 @@ int main() {
 		{ "Promises, interrupt, memory, job limits", test_promises_interrupt_memory_and_job_limits },
 		{ "execution limit counts JavaScript only", test_execution_limit_counts_javascript_only },
 		{ "nested pump keeps the outer execution", test_nested_pump_keeps_the_outer_execution },
+		{ "Promise jobs run after the outermost call", test_promise_jobs_run_when_the_outermost_call_ends },
+		{ "Promise job limit after a call", test_promise_job_limit_after_a_call },
+		{ "garbage collection waits for idle time", test_garbage_collection_waits_for_idle_time },
 		{ "module resolution", test_module_resolution },
 		{ "ESM, JSON, cycles, cache, bad paths", test_esm_json_cycles_cache_and_bad_paths },
 		{ "CommonJS, JSON, cycles, cache, Vite chunks", test_commonjs_json_cycles_cache_and_vite_chunks },
+		{ "CommonJS bytecode and fallback", test_commonjs_bytecode_and_fallback },
 		{ "source maps and fallback", test_source_maps_and_fallback },
 		{ "deterministic teardown", test_deterministic_teardown },
 	};

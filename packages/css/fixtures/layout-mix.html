@@ -1,0 +1,33 @@
+<div class="mx-auto max-w-md space-y-4 p-4 text-base-content">
+  <header class="sticky top-0 z-10 flex items-baseline justify-between border-b border-base-300 pb-2">
+    <h2 class="text-2xl font-semibold">Overview</h2>
+    <span class="text-xs uppercase tracking-wide">updated <b>5 min</b> ago</span>
+  </header>
+  <section class="grid grid-cols-3 gap-3">
+    <div class="rounded-box border border-base-300 p-3"><div class="text-xs opacity-60">Users</div><div class="text-lg font-bold">1,204</div></div>
+    <div class="rounded-box border border-base-300 p-3"><div class="text-xs opacity-60">Sessions this month</div><div class="text-lg font-bold">88</div></div>
+    <div class="rounded-box border border-base-300 p-3"><div class="text-xs opacity-60">Errors</div><div class="text-lg font-bold">0</div></div>
+  </section>
+  <section class="grid grid-cols-[auto_minmax(0,1fr)_max-content] items-center gap-x-4 gap-y-2">
+    <span class="font-mono">A</span><span class="truncate">A long description that does not fit in the space of this column</span><span>12 MB</span>
+    <span>Longer</span><span>Short</span><span>1.5 GB</span>
+    <span class="col-span-2">Spans two columns</span><span class="text-end">end</span>
+  </section>
+  <div class="relative h-32 overflow-hidden rounded-box bg-neutral text-neutral-content">
+    <div class="absolute inset-x-4 bottom-3 flex justify-between"><span>left</span><span>right</span></div>
+    <span class="badge badge-sm absolute end-2 top-2">Live</span>
+    <div class="absolute left-1/2 top-1/2 size-8 -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent"></div>
+  </div>
+  <ul class="divide-y divide-base-300">
+    <li class="py-2">First entry with <em>inline</em> <strong>mixed</strong> <code class="text-sm">styles</code> that wraps on a narrow phone screen</li>
+    <li class="flex gap-2 py-2"><span class="w-1/3 shrink-0">One third</span><span class="grow">Takes the remaining space and wraps when the text is long enough</span></li>
+    <li class="py-2 ps-6 text-end">Aligned to the end</li>
+  </ul>
+  <div class="flex flex-wrap items-start gap-2">
+    <button class="btn btn-xs">Tiny</button><button class="btn btn-sm">Small</button><button class="btn">Normal</button>
+    <button class="btn btn-lg btn-secondary">Large</button><button class="btn btn-square btn-sm"><svg width="16" height="16"></svg></button>
+  </div>
+  <div class="aspect-video w-full rounded-field bg-base-200 p-[clamp(0.5rem,4vw,2rem)]"><p class="line-clamp-2 text-sm">Two lines at most: this paragraph is long on purpose, so that the clamp has to cut it after the second line of text and nothing below moves.</p></div>
+  <div class="flex h-24 flex-col"><div class="min-h-0 flex-1 overflow-y-auto"><p>Scrolls</p><p>inside</p><p>a flex</p><p>column</p><p>panel</p></div><div class="mt-auto h-[calc(100%/4)] bg-base-300">footer</div></div>
+  <p>Plain text then <span class="badge badge-info">inline badge</span> then more text and an <button class="btn btn-xs btn-ghost align-middle">inline button</button> at the end.</p>
+</div>

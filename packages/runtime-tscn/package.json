@@ -21,6 +21,11 @@
       "types": "./dist/bundle-format.d.ts",
       "import": "./dist/bundle-format.js",
       "default": "./dist/bundle-format.js"
+    },
+    "./bytecode": {
+      "types": "./dist/bytecode.d.ts",
+      "import": "./dist/bytecode.js",
+      "default": "./dist/bytecode.js"
     }
   },
   "files": [

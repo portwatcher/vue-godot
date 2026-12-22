@@ -52,6 +52,7 @@
 #include "godot_js_runtime/generated/binding_metadata.gen.hpp"
 #include "godot_js_runtime/generated/utility_dispatch.gen.hpp"
 #include "godot_js_runtime/modules/class_reflection.hpp"
+#include "godot_js_runtime/runtime/call_boundary.hpp"
 #include "godot_js_runtime/runtime/execution_budget.hpp"
 #include "godot_js_runtime/runtime/native_dispatch.hpp"
 #include "godot_js_runtime/runtime/scoped_js_value.hpp"
@@ -481,6 +482,7 @@ struct GodotBinding::Impl {
 				const godot::CallableCustom *left,
 				const godot::CallableCustom *right);
 
+		friend struct Impl;
 		std::shared_ptr<CallbackRoot> root;
 	};
 
@@ -492,6 +494,15 @@ struct GodotBinding::Impl {
 		std::uint64_t target_object_id = 0;
 		int argument_count = 0;
 		bool active = true;
+		// Which signals it is connected to. Timers call between two pieces
+		// of the engine's work, so the jobs of one run before the next.
+		bool on_timer = false;
+		bool on_other_signal = false;
+
+		CallMoment call_moment() const {
+			return on_timer && !on_other_signal ? CallMoment::SETTLED
+												: CallMoment::ENGINE_WORK;
+		}
 
 		void release(JSContext *release_context) {
 			if (!active) {
@@ -559,7 +570,9 @@ struct GodotBinding::Impl {
 	// The host's accounting of time in native calls (not counted by the
 	// execution limit); null when the host gives none.
 	ExecutionBudget *execution_budget = nullptr;
+	JavaScriptCallBoundary *call_boundary = nullptr;
 	godot::StringName class_call_static_name;
+	godot::StringName timeout_signal_name{ "timeout" };
 	std::vector<std::string> export_names;
 	// Value types of generated properties whose dump type is an editor hint
 	// ("BaseMaterial3D,ShaderMaterial" -> "Material"), by that hint.
@@ -577,6 +590,8 @@ struct GodotBinding::Impl {
 	std::vector<DeferredObjectEntry> deferred_object_entries;
 	std::vector<std::weak_ptr<CallbackRoot>> callback_roots;
 	std::vector<std::shared_ptr<CallbackRoot>> deferred_callback_releases;
+	std::size_t container_wrappers_prune_size = 64U;
+	std::size_t callback_roots_prune_size = 64U;
 	std::vector<SignalConnection> signal_connections;
 	std::size_t signal_connections_prune_size = 64U;
 	JSValue weak_reference_constructor = JS_UNDEFINED;
@@ -2910,11 +2925,7 @@ struct GodotBinding::Impl {
 			if (std::strcmp(method.name, "connect") == 0 &&
 					result.get_type() == godot::Variant::INT &&
 					static_cast<std::int64_t>(result) == godot::OK) {
-				signal_connections.push_back({
-					signal,
-					callable,
-					static_cast<std::uint64_t>(signal.get_object_id()),
-				});
+				track_signal_connection(signal, callable);
 			} else if (std::strcmp(method.name, "disconnect") == 0) {
 				const auto connection = std::find_if(
 						signal_connections.begin(),
@@ -2930,6 +2941,28 @@ struct GodotBinding::Impl {
 		maybe_prune_signal_connections(
 				payload != nullptr && payload->value.get_type() == godot::Variant::SIGNAL);
 		return from_variant(std::move(result));
+	}
+
+	void track_signal_connection(
+			const godot::Signal &signal,
+			const godot::Callable &callable) {
+		// An object and a method name hold no JavaScript value: as in Godot,
+		// such a connection lasts as long as its objects do, also when the
+		// scripts are loaded again.
+		if (callable.is_standard()) {
+			return;
+		}
+		signal_connections.push_back({
+			signal,
+			callable,
+			static_cast<std::uint64_t>(signal.get_object_id()),
+		});
+		const auto *custom =
+				dynamic_cast<const JavaScriptCallable *>(callable.get_custom());
+		if (custom != nullptr && custom->root != nullptr) {
+			(signal.get_name() == timeout_signal_name ? custom->root->on_timer
+													  : custom->root->on_other_signal) = true;
+		}
 	}
 
 	// Pruning asks Godot about every tracked connection, so it runs after
@@ -3309,6 +3342,37 @@ struct GodotBinding::Impl {
 		return context != nullptr && class_index_for_prototype(value).has_value();
 	}
 
+	// Why `new Callable(object, method)` cannot work; empty when it can. As in
+	// Godot, the object does not need to have the method yet.
+	std::string callable_method_error(
+			JSContext *call_context,
+			JSValueConst object,
+			JSValueConst method) {
+		godot::Variant converted;
+		std::string error;
+		// to_variant takes both for a null object.
+		if (JS_IsNull(object) || JS_IsUndefined(object) ||
+				!to_variant(call_context, object, "Object", converted, error)) {
+			clear_exception(call_context);
+			return "Callable constructor argument 0 ('object') expected a Godot object; received " +
+					describe_value(call_context, object) +
+					(error.empty() ? "" : ": " + error);
+		}
+		if (JS_IsFunction(call_context, method)) {
+			return "Callable constructor argument 1 ('method') expected a method name; "
+				   "use Callable.create(target, function) for a function";
+		}
+		if (!to_variant(call_context, method, "StringName", converted, error)) {
+			clear_exception(call_context);
+			return "Callable constructor argument 1 ('method') expected a method name; received " +
+					describe_value(call_context, method) + ": " + error;
+		}
+		if (static_cast<godot::StringName>(converted).is_empty()) {
+			return "Callable constructor argument 1 ('method') must not be empty";
+		}
+		return {};
+	}
+
 	static JSValue js_builtin_constructor(
 			JSContext *call_context,
 			JSValueConst,
@@ -3361,7 +3425,8 @@ struct GodotBinding::Impl {
 			return binding->from_variant(godot::Variant(converted));
 		}
 		if (std::strcmp(builtin.name, "Dictionary") == 0 && argument_count == 1 &&
-				JS_IsObject(arguments[0]) && !JS_IsArray(arguments[0])) {
+				JS_IsObject(arguments[0]) && !JS_IsArray(arguments[0]) &&
+				binding->wrapper_payload(arguments[0]) == nullptr) {
 			godot::Dictionary converted;
 			std::string error;
 			if (!binding->convert_javascript_dictionary(
@@ -3379,26 +3444,30 @@ struct GodotBinding::Impl {
 			return binding->from_variant(godot::Variant(converted));
 		}
 
-		if (std::strcmp(builtin.name, "Callable") == 0 && argument_count >= 1) {
-			if (argument_count == 1) {
-				godot::Variant callable;
-				std::string error;
-				if (!binding->javascript_callable(
-							call_context,
-							arguments[0],
-							callable,
-							error)) {
-					binding->clear_exception(call_context);
-					return JS_ThrowTypeError(
-							call_context,
-							"Callable constructor expected a Callable or function: %s",
-							error.c_str());
-				}
-				return binding->from_variant(callable);
+		if (std::strcmp(builtin.name, "Callable") == 0 && argument_count == 1) {
+			godot::Variant callable;
+			std::string error;
+			if (!binding->javascript_callable(
+						call_context,
+						arguments[0],
+						callable,
+						error)) {
+				binding->clear_exception(call_context);
+				return JS_ThrowTypeError(
+						call_context,
+						"Callable constructor expected a Callable or function: %s",
+						error.c_str());
 			}
-			return JS_ThrowTypeError(
-					call_context,
-					"Callable constructor expects 0 or 1 argument; use Callable.create(target?, function)");
+			return binding->from_variant(callable);
+		}
+		if (std::strcmp(builtin.name, "Callable") == 0 && argument_count == 2) {
+			// Godot only logs these mistakes and makes a Callable that never
+			// works.
+			const std::string error =
+					binding->callable_method_error(call_context, arguments[0], arguments[1]);
+			if (!error.empty()) {
+				return JS_ThrowTypeError(call_context, "%s", error.c_str());
+			}
 		}
 
 		const generated::BindingConstructor *matched = nullptr;
@@ -4281,11 +4350,7 @@ struct GodotBinding::Impl {
 					"Signal.as_promise could not create a one-shot connection (error %lld)",
 					static_cast<long long>(result));
 		}
-		binding->signal_connections.push_back({
-			signal,
-			callable,
-			static_cast<std::uint64_t>(signal.get_object_id()),
-		});
+		binding->track_signal_connection(signal, callable);
 		binding->maybe_prune_signal_connections(false);
 		return promise.release();
 	}
@@ -6223,20 +6288,35 @@ struct GodotBinding::Impl {
 		root->release(context);
 	}
 
-	void after_garbage_collection() noexcept {
+	// Finalizers must not touch other values, so they leave the wrapper
+	// entries and callbacks of the freed values here. A callback keeps
+	// everything that its function refers to alive.
+	void release_finalized() noexcept {
 		if (context == nullptr) {
 			return;
 		}
-		for (const DeferredObjectEntry &entry : deferred_object_entries) {
-			const auto iterator = object_wrappers.find(entry.object_id);
-			if (iterator != object_wrappers.end() &&
-					iterator->second.serial == entry.serial) {
-				JS_FreeValue(context, iterator->second.weak_reference);
-				object_wrappers.erase(iterator);
+		while (!deferred_object_entries.empty() || !deferred_callback_releases.empty()) {
+			// Freeing runs more finalizers, which add to the lists.
+			const std::vector<DeferredObjectEntry> entries = std::move(deferred_object_entries);
+			deferred_object_entries.clear();
+			for (const DeferredObjectEntry &entry : entries) {
+				const auto iterator = object_wrappers.find(entry.object_id);
+				if (iterator != object_wrappers.end() &&
+						iterator->second.serial == entry.serial) {
+					JS_FreeValue(context, iterator->second.weak_reference);
+					object_wrappers.erase(iterator);
+				}
+			}
+			const std::vector<std::shared_ptr<CallbackRoot>> roots =
+					std::move(deferred_callback_releases);
+			deferred_callback_releases.clear();
+			for (const std::shared_ptr<CallbackRoot> &root : roots) {
+				root->release(context);
 			}
 		}
-		deferred_object_entries.clear();
-		prune_signal_connections();
+	}
+
+	void prune_container_wrappers() {
 		for (auto iterator = container_wrappers.begin();
 				iterator != container_wrappers.end();) {
 			ScopedJSValue existing(
@@ -6254,10 +6334,11 @@ struct GodotBinding::Impl {
 				++iterator;
 			}
 		}
-		for (const std::shared_ptr<CallbackRoot> &root : deferred_callback_releases) {
-			root->release(context);
-		}
-		deferred_callback_releases.clear();
+		container_wrappers_prune_size =
+				std::max<std::size_t>(64U, container_wrappers.size() * 2U);
+	}
+
+	void prune_callback_roots() {
 		callback_roots.erase(
 				std::remove_if(
 						callback_roots.begin(),
@@ -6267,6 +6348,33 @@ struct GodotBinding::Impl {
 							return locked == nullptr || !locked->active;
 						}),
 				callback_roots.end());
+		callback_roots_prune_size =
+				std::max<std::size_t>(64U, callback_roots.size() * 2U);
+	}
+
+	// The tables are walked only once they have doubled.
+	void after_frame() noexcept {
+		if (context == nullptr) {
+			return;
+		}
+		release_finalized();
+		if (container_wrappers.size() >= container_wrappers_prune_size) {
+			prune_container_wrappers();
+		}
+		if (callback_roots.size() >= callback_roots_prune_size) {
+			prune_callback_roots();
+		}
+	}
+
+	void after_garbage_collection() noexcept {
+		if (context == nullptr) {
+			return;
+		}
+		release_finalized();
+		prune_signal_connections();
+		prune_container_wrappers();
+		prune_callback_roots();
+		release_finalized();
 	}
 
 	void shutdown(JSContext *shutdown_context) noexcept {
@@ -6402,6 +6510,8 @@ void GodotBinding::Impl::JavaScriptCallable::call(
 		call_error.error = GDEXTENSION_CALL_ERROR_INVALID_METHOD;
 		return;
 	}
+	// Ends last: the Promise jobs run after the result is converted.
+	const JavaScriptCallScope call_scope(binding->call_boundary, root->call_moment());
 	std::vector<JSValue> javascript_arguments;
 	javascript_arguments.reserve(static_cast<std::size_t>(argument_count));
 	for (int index = 0; index < argument_count; ++index) {
@@ -6526,8 +6636,16 @@ void GodotBinding::after_garbage_collection(JSContext *) noexcept {
 	impl->after_garbage_collection();
 }
 
+void GodotBinding::after_frame() noexcept {
+	impl->after_frame();
+}
+
 void GodotBinding::attach_execution_budget(ExecutionBudget *budget) noexcept {
 	impl->execution_budget = budget;
+}
+
+void GodotBinding::attach_call_boundary(JavaScriptCallBoundary *boundary) noexcept {
+	impl->call_boundary = boundary;
 }
 
 void GodotBinding::shutdown(JSContext *context) noexcept {

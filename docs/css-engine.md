@@ -1,0 +1,418 @@
+# CSS Engine
+
+Status: **prototype**, package `@vue-godot/css` (private, not published). It gives
+Vue Godot apps the CSS that web apps already have: Tailwind, daisyUI, `<style scoped>`,
+custom properties, flex, grid, block and inline layout. CSS is compiled at build
+time. Cascade, layout and paint are native.
+
+## Architecture
+
+```text
+build   Vue SFC styles + Tailwind output (final CSS)
+          -> Lightning CSS (flattens nesting) -> css-tree -> rule table (binary)
+
+run     Vue renderer / DOM subset (JavaScript)
+          | ChangeBatch: numbers and texts, once for each flush
+        CssSurface : Control            GDExtension shell, C++ and godot-cpp
+          | C ABI                         shapes with TextServer, draws with RenderingServer
+        vuegodot_css_core               Rust, no Godot types, unit tests run without Godot
+          selector match -> cascade -> var() -> style sharing
+          -> box tree -> Taffy + inline layout -> paint list for each box
+```
+
+The path of one element: `createElement` adds an operation to the batch. The flush
+sends the buffer in one native call. The core matches the element against an index of
+the rules by id, class, tag and attribute, and shares the computed style with equal siblings. It then
+builds a box, and Taffy lays it out. The box gets one canvas item in Godot. A class change marks only the
+elements that a rule with this class can reach, and only changed items are recorded
+again. A clipped box has a second canvas item for its content. Scrolling will be a
+transform on that item, without JavaScript, cascade or layout.
+
+### Package layout
+
+| Path | Content |
+|---|---|
+| `packages/css/src/compiler` | CSS to rule table. Build time only |
+| `packages/css/src/ops.ts` | `ChangeBatch`, the write protocol |
+| `packages/css/src/contract.ts` | `ElementHost`, the whole element interface as types |
+| `packages/css/src/ua.css` | Default styles of the HTML elements |
+| `packages/css/native/core` | Rust core and its tests |
+| `packages/css/native/src` | `CssSurface`, the Godot shell. `shapes.cpp` draws rounded boxes and shadows |
+| `packages/css/addon/vuegodot_css` | The add-on that an app installs |
+| `packages/css/src/host.ts` | `SurfaceHost`: the element interface over the native control |
+| `packages/css/scripts` | Native build, benchmark, parity, coverage |
+
+### Fonts and lines
+
+- A family can have several files, each with its `unicode-range`. The engine splits a text into parts by file.
+- Text that no added font covers comes from the system. For Chinese, Japanese and Korean the order is: a system family that
+  `font-family` names, the font of the language (`lang` of the nearest ancestor), then the choice of the system, sans-serif first.
+- An exported app needs the project setting `internationalization/locale/include_text_server_data`. Without it Godot has no line-breaking
+  data, and Chinese, Japanese and Korean break only at spaces. It adds about 3 MB to an APK. `CssSurface` prints a warning when the data
+  is missing. The editor always has it.
+- `CssSurface` breaks lines itself. Godot gives the places where a line can break; `word-break`, `overflow-wrap`, `text-wrap` and
+  the spaces at the end of a line follow CSS. `overflow-wrap: anywhere` makes the minimum width of the box smaller, `break-word`
+  does not.
+
+### Containers, limits and legends
+
+- Styles below a `container-type` depend on the layout. The engine lays out with the last known size of each container and
+  starts again below those that got another one, at most six rounds. The first mount below a container therefore needs two.
+- Taffy takes only lengths and percentages as minimum and maximum width. The engine measures a box with `min-content`,
+  `max-content` or `fit-content` there first. As a minimum or maximum height these keywords are no limit.
+- The first `<legend>` of a `<fieldset>` stands above the padding and is no flex or grid item. It does not lie over the border. A
+  legend with `float` or an absolute position is a plain child, as in browsers. Boxes do not float yet.
+
+### Rounded boxes and pixels of the screen
+
+`StyleBoxFlat` uploads GPU buffers for each box. So a rounded box, a ring or a shadow is a nine-patch from a shared texture of white
+masks, tinted with the colour. `shapes.cpp` makes a mask on the CPU once for each combination of radii, widths and blur, with exact
+edges and a Gaussian blur, at the resolution of the screen. Boxes with square corners are plain rectangles.
+
+`set_screen` tells the engine the number of physical pixels for each CSS pixel. As in Chrome on a phone:
+
+- Border and outline widths, ascents and descents are whole physical pixels, also in the layout. At a ratio of 2.625, `1px` is
+  2 physical pixels, so 0.762 CSS pixels.
+- Boxes, baselines and scroll positions are drawn on whole physical pixels. Rectangles that the engine reports are not rounded.
+- Glyphs are rendered at the physical size.
+
+## Choice of the layout library: Taffy
+
+| | Taffy 0.17.0 | Yoga 3.2.1 (last release) |
+|---|---|---|
+| Released | 2026-12-16 | 2024-12-13 |
+| Licence, language | MIT, Rust | MIT, C++ |
+| Flex | yes | yes |
+| Grid | yes: areas, named lines, `repeat()`, `minmax()` | not released, only on the main branch |
+| Block layout, margin collapse | yes | no |
+| `calc()` | yes, through handles | no unit for it |
+| `position: fixed`, `sticky` | both known, containing blocks resolved | neither |
+| `min-content`, `max-content`, `fit-content` | yes | not released |
+| Style storage | borrows our own style type | own node objects |
+| Inline layout | no | no |
+
+Tailwind pages need grid, block and `calc()` everywhere, so Yoga would leave us to write
+these three. Neither library has inline layout: the engine has its own, on top of
+Godot's TextServer. The costs of Taffy are a Rust toolchain in the native build and a
+young API (0.x), so the version is pinned.
+
+## The element interface
+
+`packages/css/src/contract.ts` holds the types. This section holds the rules. They
+apply to every caller: the Vue renderer and the DOM subset.
+
+Prototype status: **works** means built and tested, **planned** means that only the contract exists.
+
+### Identity
+
+- A node is a positive integer (`NodeId`). The caller allocates it. 0 means "no node".
+- Ids should stay dense: the engine keeps an array as long as the largest id.
+- After `remove`, the ids of the whole subtree are free and may be used again.
+- An operation on an unknown id does nothing.
+
+### Writes: `ChangeBatch` (works)
+
+Operations run in the order of the calls. Nothing happens before `flush()`. If nobody calls it, `SurfaceHost`
+does it in a microtask, and after each event that a listener handled.
+
+A batch sends tags, attribute names, class lists and short values once, and then only their number. The engine keeps these
+strings. So a document has one `ChangeBatch`, and every result of `take()` must arrive, in order.
+
+| Call | Exact behaviour |
+|---|---|
+| `createElement(id, tag)` | A detached element. The tag is lower case and picks the default style. An unknown tag is an inline element, as in a browser |
+| `createText(id, text)` | A detached text node. White space collapses by the rules of CSS |
+| `createComment(id)` | A node without a box, for the anchors of Vue. `:empty` and `:nth-child` ignore it |
+| `insert(child, parent, before = 0)` | Puts `child` before `before`, or at the end if `before` is 0 or not a child of `parent`. A child that has a parent moves, and keeps its state. `parent` can be detached. An insert into its own subtree does nothing |
+| `detach(id)` | Takes the subtree out and keeps nodes, attributes and states. DOM `removeChild` uses this |
+| `remove(id)` | Takes the subtree out and destroys it. The `remove` of the Vue renderer uses this |
+| `setText(id, text)` | New content of a text node. Does nothing on an element |
+| `setAttribute(id, name, value)` | `null` removes the attribute, an empty string keeps it. Names are lower case |
+| `setState(id, bits, on)` | Sets or clears `STATE_BITS`, for states that script decides |
+| `setRoot(id)` | The element that fills the surface: `html` |
+| `setNaturalSize(id, width, height)` | Intrinsic size of a replaced element, in CSS pixels |
+
+Special attributes:
+
+- `class`: a list of words. Only the words that changed cause work.
+- `style`: CSS text. It wins over rules without `!important`. Vue's object syntax must
+  be written as text by the caller, and custom properties are allowed.
+- `id`: at most one for each element.
+- `disabled`, `checked`, `open`, `required`, `readonly`: also set the state of the same name.
+- `width` and `height` on replaced elements: size hints with the lowest priority.
+- Event listeners and DOM properties (`value`, `innerHTML`, …) are not attributes. They
+  belong to the caller.
+
+### Reads (work)
+
+- **Every** call of the interface applies the batch first, not only the reads: also `listen`, `focus`, `showTopLayer`,
+  `scrollTo`, `setTextState` and the others. A caller never needs `flush()` before a call.
+- Every read first applies the batch and brings style and layout up to date. A read
+  after a write is therefore exact, and costs a layout if the write changed one.
+- `getRect` is the border box after transforms, as `getBoundingClientRect()`. For an
+  inline element or a text it is the union of its lines. It is `null` with
+  `display: none`, in a detached tree, and for comments. All values are fractional
+  CSS pixels. They are not rounded.
+- Positions are relative to the viewport, so they change when the page scrolls.
+- `getMetrics` has the numbers for `offsetWidth`, `clientWidth`, `scrollHeight` and
+  their relatives. The DOM subset rounds them, the engine does not.
+- `getComputedValue` gives the resolved value as text, for example `rgb(…)` and `12px`.
+  It also answers the lists of `transition-*` and `animation-*`, which Vue's `<Transition>` reads, and custom properties
+  (the spaces can differ from the source). Sizes, margins and padding are the used pixels. A property that the
+  engine does not know gives an empty text.
+
+### Transitions and animations (work)
+
+- `transition` runs for the properties of the list in `core/src/motion.rs`: opacity, transforms, colours, shadows, sizes, insets,
+  margins, padding, borders, radii, gaps, flex factors, grid tracks of the same number, font size, line height, letter spacing
+  and `visibility`. `auto` and other keywords change at once, and other properties do not animate.
+- `@keyframes` run with every `animation-*` property except `animation-composition` and `animation-timeline`.
+- The events are `transitionrun`, `transitionstart`, `transitionend`, `transitioncancel`, `animationstart`,
+  `animationiteration`, `animationend` and `animationcancel`. The property name is the long form, such as `border-top-color`.
+- A change back in the middle takes only the time that has passed, as in a browser.
+- Opacity and transforms change the canvas item only: no layout, and nothing is drawn again. Every other property computes the
+  style of the element for each frame, and its layout when the property moves boxes.
+- Colours mix in Oklab. Chrome mixes older colour forms in sRGB, so the colours in the middle can differ a little.
+- An animation of a `transform` with several functions mixes the sum of the functions, not each function.
+
+### Scroll (works)
+
+- An element scrolls when `overflow-x` or `overflow-y` is `auto` or `scroll`. `hidden`
+  scrolls only by script. The root scrolls the page.
+- Touch, wheel and inertia run in the native frame step. JavaScript is not needed for a frame.
+- `scroll` arrives at most once for each frame and only if somebody listens. `scrollend` arrives once.
+- `scrollTo` clamps to the valid range. `sticky` follows natively.
+- A step of a scroll changes one transform and one clip rectangle. It lays out and paints nothing.
+
+### Events (work, except `load` and `resize`)
+
+- The engine finds the target and sends one `HostEvent`. **The caller** runs capture, target and
+  bubble through its own tree, then returns the answer. The engine does not know listeners, only
+  which types are wanted.
+- `listen(id, type, on)` says that `id` or something below it wants a type. Types nobody
+  listens to cost no JavaScript call.
+- Hit testing follows paint order, clips, radii, transforms and `pointer-events`.
+- `:hover`, `:active`, `:focus`, `:focus-visible` and `:focus-within` are set natively,
+  before the event is sent.
+- `pointerout` and then `pointerover` arrive when the pointer moves to another node, with the
+  other node in `related`. The caller makes `pointerenter`, `pointerleave` and the mouse and touch
+  events from them. On touch, `pointerover` comes before `pointerdown` and `pointerout` after `pointerup`.
+- Enter and Space on a focused button or link make a `click` with `pointerId` -1 and `detail` 0.
+- Order of a tap: `pointerdown`, `pointerup`, `click`. When the engine starts to scroll, it sends
+  `pointercancel` and no `click`. `touch-action` decides who gets the gesture.
+- `prevented` on `pointerdown` stops the focus change, on `wheel` the scroll, on
+  `keydown` the text input and Tab navigation, on `beforeinput` the insertion.
+- A listener may change the tree. The changes apply after the event has returned.
+- On touch, the focus changes when the finger goes up. `prevented` on `pointerup`, or on the `pointerout` that follows it,
+  stops that too. So a caller can send `mousedown` there, as browsers do.
+- `resize` (for `ResizeObserver`) arrives after layout and before paint. The first one arrives after `listen`, with the size at that time. If a listener
+  changes the size again, there is one more layout in the same frame, never a loop.
+
+### Focus (works)
+
+- Focusable: enabled `button`, `input`, `select`, `textarea`, `a[href]`, `summary` and
+  every element with `tabindex`. Tab order follows the tree; positive `tabindex` values are ignored.
+- `focus()` sends `focusout` to the old element, then `focusin` to the new one, and
+  scrolls it into view unless `preventScroll` is set.
+- A destroyed or detached element loses the focus without `focusout`, as in browsers.
+
+### Top layer (works)
+
+- `showTopLayer(id, kind)` moves the boxes of the element above the document. The node stays where it is in the
+  tree, so it still inherits and matches selectors there. Its containing block is the viewport, and no ancestor clips it.
+- Entries paint in the order of the calls. A second call for the same element does nothing.
+- `::backdrop` covers the viewport directly below its element.
+- `modal` sets `:modal`. Everything outside the element is inert: no pointer events, no focus, no Tab stop. Presses
+  on the backdrop have the dialog as target. The engine focuses the first element with `autofocus`, else the first
+  focusable one, else the dialog.
+- `auto` and `manual` set `:popover-open`.
+- `dismiss` asks the caller to close the topmost entry: Escape or Back for `modal` and `auto`, and a press outside for
+  `auto`. The engine never closes one itself. A press outside also reaches its own target.
+- `hideTopLayer` returns the focus to the element that had it before. `remove` and `detach` hide the element too.
+- The `open` attribute stays the job of the caller. `display: none` applies in the top layer as well.
+
+### Replaced elements (text controls, textures and controls work)
+
+| Element | Content |
+|---|---|
+| `img`, `video`, `canvas` | A texture through `setTexture`. The caller loads it and calls `setNaturalSize`; without that call the size of the texture counts. The caller also sends `load` and `error` |
+| `input`, `textarea` | A native text control that the engine makes itself: caret, selection, IME and screen keyboard come from Godot, the look comes from CSS |
+| `select` | Draws the option with the `selected` attribute, else the first one. Without `option` elements it draws its own text: a caller that keeps the options to itself gives it one text node with the chosen label. The caller opens the list |
+| `svg` | Drawn by the engine from its own subtree, see below |
+| Every other Godot control, such as a 3D view | `setControl`: the engine keeps it on the content box, with the clip and visibility of the element |
+
+A replaced element has no child boxes. With one given size, the other follows from the ratio of the natural size.
+
+Rules for `setControl`:
+
+- The caller owns the control. `setControl(id, null)`, `remove` of the element and `dispose()` take it out of the tree and never free it.
+- The control gets the input only where its element is on top. It is clipped to the content box, without rounded corners.
+- Its drawing follows the scroll position, the transform and the opacity of the element.
+
+Rules for text controls:
+
+- Offsets are UTF-16 units, as in the DOM. The value follows the `value` attribute or the text of the `textarea` until
+  the user or `setTextValue` changes it.
+- Enter in an `input` sends `change`. Submitting the form, toggling a check box and the click on a `label` are the job of the caller.
+- Running composition text is shown, but it is not part of the value. `compositionend` has no data and comes *before*
+  the last `input`, because Godot delivers the final characters as typed text. Browsers differ here.
+- There are no selection handles for touch and no `::selection` colours yet.
+- When the screen keyboard opens, the caller gives the engine the smaller viewport. The engine does not move the page itself.
+
+### Inline SVG
+
+- The caller creates the SVG elements like all others: `createElement(id, 'path')`, `setAttribute(id, 'd', …)`. It never
+  makes a texture. SVG tags and attributes keep their case, such as `viewBox` and `linearGradient`.
+- The engine writes the subtree with its computed paint as one document. Godot's own SVG reader (ThorVG) makes the picture.
+- Elements: `svg`, `g`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `defs`, `symbol`, `use` with a
+  local `href`, `linearGradient`, `radialGradient`, `stop`, `clipPath`. There is no SVG text, picture, filter or script.
+- `fill`, `stroke`, `stroke-width`, `opacity`, `color` and `display` take the computed style of each shape. An attribute of
+  the same name counts only where no rule does. The other paint attributes count as written; CSS cannot change them yet.
+  `currentColor` is the computed `color`. `fill` and `stroke` on an ancestor of the `svg` do not reach it.
+- The size comes from CSS, then from the `width` and `height` attributes, then from `viewBox`, else 300 x 150.
+  `preserveAspectRatio` applies.
+- The document is the key of a cache. A drawing with one colour is a white mask in the shared texture of the boxes: the same
+  icon is drawn once for the whole surface, and a colour change on hover or with the theme draws no new picture.
+- The target of an event is the `svg` element, not a shape in it.
+
+### Accessibility (planned, built last)
+
+There are no extra calls. The engine reads the attributes and maps them to Godot's accessibility properties:
+
+| Source | Godot |
+|---|---|
+| Tag, or `role` if it is set | Role of the accessibility element |
+| `aria-label`, `aria-labelledby`, `<label>`, `alt`, `title`, then the text of the subtree | Name |
+| `aria-describedby`, `aria-description` | Description |
+| `aria-hidden="true"`, `display: none`, `visibility: hidden`, inert content | Not in the accessibility tree |
+| `aria-checked`, `aria-selected`, `aria-expanded`, `aria-pressed`, `aria-disabled`, `aria-current` and the native states | State |
+| `aria-valuenow`, `aria-valuemin`, `aria-valuemax`, `aria-valuetext`, the value of an input | Value |
+| `aria-live`, `role="status"`, `role="alert"` | Live region |
+
+An activation from an assistive tool arrives as `click` with `pointerId` -1. A focus request arrives as `focusin`.
+
+### Changes after the freeze
+
+The interface is frozen since 2026-12-22. A later change needs the agreement of its users and a line here.
+
+- 2026-12-22: `prevented` on a touch `pointerup` or `pointerout` keeps the focus (asked by the DOM layer). `SurfaceHost` has `goBack()`
+  and `dispose()` in addition to `ElementHost`.
+- 2026-12-22: `ChangeBatch.take()` returns `{ numbers, texts }`, and `count` is only 0 or more, not the number of operations
+  (asked by the DOM layer). `ElementHost` is the same.
+- 2026-12-22: the DOM layer sends `load` and `error` of pictures itself. The engine does not send them.
+- 2026-12-23: `addFont` has an optional third argument, the `unicode-range` of the file. Calls with two arguments work as before.
+
+### Errors
+
+A table of another format version is refused before anything changes, so build the app again. A malformed batch is refused
+at the broken operation: the operations before it are applied, and an error is printed. An
+operation that makes no sense, such as an unknown id, does nothing. That includes a picture or a control for an element
+that is gone, a child for a text, and the root or an element outside the document in the top layer.
+
+The core is built with `panic = "abort"`, so no style and no document may make it fail. Results of `calc()` stay finite, and
+values that CSS does not allow count as missing. A document can be 256 elements deep: what is deeper has no box. The
+layout also stops where it has used 640 KB of stack, because the drawing thread of Android has 1 MB.
+
+The root has nothing above it. When the caller takes it out, removes it or puts it into another element, the document
+has no root until the next `setRoot`.
+
+When the surface is hidden or leaves the tree, every pointer ends with `pointercancel`, because Godot sends no release.
+
+## Parity with Chrome
+
+```bash
+npm run parity --workspace=packages/css
+```
+
+The tool lays out the same page in headless Chrome and in Godot and lists every box
+that differs by more than 1 px. The fixtures are public pages: a login card, a mix of
+layouts, form controls, and a list of 1,004 elements. `--ratio 2.625` compares at the pixel ratio of a phone; Chrome then really runs
+at this ratio, because the emulated ratio of the developer tools does not put boxes on physical pixels. Results of 2026-12-22
+(Chrome 159, Godot 4.8, macOS), equal at 412x915 and 1000x700, and at the ratios 1 and 2.625:
+
+| Page | Elements within 1 px | Texts within 1 px | Worst text advance error |
+|---|---|---|---|
+| Login card | 33 of 33 | 18 of 18 | 0.105 % |
+| Layout mix | 61 of 61 | 46 of 47 | 0.067 % |
+| Controls | 28 of 28 | 9 of 9 | 0.057 % |
+| List | 1,004 of 1,004 | 572 of 572 | 0.055 % |
+| Pictures | 23 of 23 | 1 of 1 | 0.000 % |
+| Line breaking | 25 of 25 | 16 of 16 | 0.022 % |
+| Chinese, Japanese and Korean | 21 of 21 | 12 of 13 | 0.937 % |
+| SVG icons and select arrows | 14 of 14 | 1 of 1 | 0.114 % |
+| Gradients | 12 of 12 | no text | |
+
+In the layout mix, the one text is a line clamp: Chrome also reports the hidden lines. The one Japanese text is 1.1 px narrower than
+in Chrome.
+
+`--picture` also compares screenshots. A pixel differs when its colour has no match within one pixel in the other
+picture, so text antialiasing counts little. Each pixel belongs to the last node in document order that covers it, and the table lists the
+nodes with the most differences. This finds what box positions cannot show, such as a missing check mark:
+
+| Page | 412x915 | 412x915, ratio 2.625 | 1000x700 | 1000x700, ratio 2.625 |
+|---|---|---|---|---|
+| Login card | 0.17 % | 0.28 % | 0.09 % | 0.16 % |
+| Layout mix | 0.78 % | 0.65 % | 0.31 % | 0.36 % |
+| Controls | 0.05 % | 0.18 % | 0.03 % | 0.10 % |
+| List | 0.50 % | 1.12 % | 0.14 % | 0.46 % |
+| Pictures | 0.01 % | 0.01 % | 0.00 % | 0.00 % |
+| Line breaking | 0.24 % | 0.47 % | 0.12 % | 0.22 % |
+| Chinese, Japanese and Korean | 0.35 % | 0.47 % | 0.19 % | 0.25 % |
+| SVG icons and select arrows | 0.01 % | 0.03 % | 0.01 % | 0.01 % |
+| Gradients | 0.00 % | 0.00 % | 0.00 % | 0.00 % |
+
+`npm run smoke` sends real Godot input events to the controls page and checks events, focus, text and scroll position. On the
+pictures page it checks a hosted control, a transition and an animation.
+
+## Speed
+
+`npm run bench --workspace=packages/css`, Apple M3 Pro, release build of the add-on in the
+Godot 4.8 editor binary, 412x915 window. First run after start, middle of three starts:
+
+| Step | Login card (33 elements) | List (1,004 elements) |
+|---|---|---|
+| Compile the CSS (build time) | 7.3 ms | 5.0 ms |
+| Load the table | 0.5 ms | 0.4 ms |
+| Cascade | 0.2 ms | 1.5 ms |
+| Boxes, text shaping, layout | 5.6 ms | 10.2 ms |
+| Paint | 5.8 ms | 7.7 ms |
+| Mount without load | 11.6 ms | 19.7 ms |
+| Mount again (median of 15) | 8.7 ms | 16.0 ms |
+| One colour class (median) | 0.01 ms | 0.10 ms |
+| One size class (median) | 0.02 ms | 0.14 ms |
+
+Most of the paint time is the first rendering of the glyphs. The bench loads its fonts again for each mount; in an app the second
+mount of the list paints in 1.9 ms.
+
+Memory for each element of the list: 2.6 KB in the core and 6.9 KB in Godot.
+A scroll step of the list takes about 0.3 µs on the main thread, and a frame takes the same 0.5 ms (CPU and GPU) while it scrolls
+as while it stands still.
+
+### Android emulator
+
+`npm run bench:android --workspace=packages/css`: an exported release APK (arm64, Compatibility renderer) in the Android 16
+emulator on the same Mac, screen 1080x2400. First run after start, middle of five starts. **An emulator is not a phone**: it runs on
+the CPU cores of the Mac and translates every OpenGL call. There are no numbers from a phone yet.
+
+| Step | Login card (33 elements) | List (1,004 elements) |
+|---|---|---|
+| Cascade | 0.6 ms | 2.3 ms |
+| Boxes, text shaping, layout | 10.5 ms | 15.3 ms |
+| Paint | 26.7 ms | 14.5 ms |
+| Mount without load | 37.9 ms (33 to 49) | 33.6 ms (28 to 49) |
+| Mount again (median of 15) | 22.9 ms | 23.3 ms |
+| One colour class (median) | 0.01 ms | 0.12 ms |
+| Theme on the root (median) | 0.37 ms | 3.3 ms |
+
+## Known gaps of the prototype
+
+- **Paint**: background pictures by address, ellipsis, underline, dashed borders, rounded clips, group opacity, inset
+  blur, `filter`, `backdrop-filter`, `clip-path` other than `polygon()`, masks and backgrounds of inline elements.
+  `background-clip: text` leaves the background out. Radial and conic gradients are sampled at small triangles, so
+  their hard stops are not sharp. The middle hint of a gradient (a length without a colour) counts as the default.
+- **Behaviour**: touch selection handles, the list of a `select`, cursor shapes.
+- **Cascade**: `@container` knows sizes only, not `style()` or `scroll-state()`. `@starting-style` and `@font-face` are not
+  read, and vendor pseudo elements do not match. `z-index` sorts inside the parent only.
+- **Text**: no bidirectional layout. `text-wrap: pretty` breaks like normal text, and `balance` works up to six lines.
+
+`node scripts/coverage.mjs <final.css>` counts what a stylesheet uses and gives the status of each item.

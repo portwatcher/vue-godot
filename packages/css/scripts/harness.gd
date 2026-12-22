@@ -1,0 +1,376 @@
+# Loads one page in the CSS engine. Modes: "rects" (boxes, optional picture), "bench" and "input".
+# An exported app has the job inside and prints the answer to the log.
+class_name CssHarness
+extends SceneTree
+
+var job: Dictionary
+## Folder of the job's files, or empty when the paths are absolute.
+var base := ""
+## The control of the "control" step, and how often it was pressed.
+var control: Control
+var presses := 0
+## The picture of the "late" step, and how often the listener of the "close" step ran.
+var late: Texture2D
+var closed := 0
+
+
+func _initialize() -> void:
+	var args := OS.get_cmdline_user_args()
+	if args.is_empty():
+		await installed()
+		quit()
+		return
+	job = JSON.parse_string(FileAccess.get_file_as_string(args[0]))
+	root.size = Vector2i(int(job.viewport[0]), int(job.viewport[1]))
+	var answer: Dictionary
+	match job.mode:
+		"bench": answer = await bench()
+		"input": answer = await input()
+		_: answer = await rects()
+	var file := FileAccess.open(job.out, FileAccess.WRITE)
+	file.store_string(JSON.stringify(answer))
+	file.close()
+	quit()
+
+
+## The app of `bench-android.mjs`. It reads its options from a file, so a new measurement needs no new package:
+## `pages` (all by default), `dir` (pages outside the package), `rounds`, `run` (comes back in the results), and `show`
+## (seconds; shows the first page and measures nothing).
+func installed() -> void:
+	var config: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://bench/app.json"))
+	var options := {}
+	if FileAccess.file_exists(config.options):
+		var read: Variant = JSON.parse_string(FileAccess.get_file_as_string(config.options))
+		if read is Dictionary:
+			options = read
+	var folder: String = options.get("dir", "res://bench")
+	var ready := await settled()
+	var device := {"settled": ready, "window": str(DisplayServer.window_get_size()), "gpu": RenderingServer.get_video_adapter_name(), "debug": OS.is_debug_build(), "cpu": OS.get_processor_name()}
+	for name: String in options.get("pages", config.pages):
+		base = "%s/%s/" % [folder, name]
+		job = JSON.parse_string(FileAccess.get_file_as_string(base + "job.json"))
+		job.rounds = options.get("rounds", job.rounds)
+		device.ratio = ratio()
+		var about := {"page": name, "run": options.get("run", ""), "device": device, "elements": job.elements}
+		if options.has("show"):
+			root.add_child(ColorRect.new())
+			root.get_child(-1).size = root.get_visible_rect().size
+			var page := open_page(root)
+			page.paint()
+			await create_timer(options.show).timeout
+			break
+		var answer := await bench()
+		# A log line has a limit, so each part is a line.
+		for key: String in answer:
+			print("[css-bench] ", JSON.stringify({key: answer[key]}))
+		print("[css-bench] ", JSON.stringify({"about": about}))
+	print("[css-bench] end")
+
+
+## Waits until the window has the size of the screen and the page is stretched to it. A phone sends the size some frames
+## after the start, and a mount before that would draw its text for a wrong pixel ratio.
+func settled() -> bool:
+	var page := Vector2(root.content_scale_size)
+	var steady := 0
+	for i in 300:
+		await process_frame
+		var window := Vector2(DisplayServer.window_get_size())
+		var scale := minf(window.x / page.x, window.y / page.y)
+		var done := window.y > window.x and absf(root.get_visible_rect().size.x * scale - window.x) < 2.0
+		steady = steady + 1 if done else 0
+		if steady == 20:
+			return true
+	return false
+
+
+## A file of the job. Paths of an installed page are relative to its folder.
+func read_file(path: String) -> PackedByteArray:
+	return FileAccess.get_file_as_bytes(base + path)
+
+
+func bytes(key: String) -> PackedByteArray:
+	return read_file(job[key])
+
+
+## Numbers and texts of a batch file.
+func unpack(data: PackedByteArray) -> Array:
+	var end := 4 + data.decode_u32(0)
+	return [data.slice(4, end), data.slice(end).get_string_from_utf8()]
+
+
+func apply(page: Control, batch: Array) -> void:
+	page.apply(batch[0], batch[1])
+
+
+func surface() -> Control:
+	var out: Control = ClassDB.instantiate("CssSurface")
+	for font: Dictionary in job.fonts:
+		out.add_font(font.family, read_file(font.file))
+	out.size = Vector2(job.viewport[0], job.viewport[1])
+	return out
+
+
+## Physical pixels for each CSS pixel.
+func ratio() -> float:
+	# An installed app stretches the page over the screen.
+	return job.ratio if job.has("ratio") else float(DisplayServer.window_get_size().x) / root.get_visible_rect().size.x
+
+
+func open_page(parent: Node = root) -> Control:
+	var page := surface()
+	parent.add_child(page)
+	page.load_table(bytes("ua"), true)
+	page.load_table(bytes("table"), false)
+	page.set_environment(Vector2(job.viewport[0], job.viewport[1]), false, false, false)
+	page.set_screen(ratio(), Vector4())
+	apply(page, unpack(bytes("batch")))
+	for picture: Dictionary in job.get("pictures", []):
+		var image := Image.new()
+		image.load_png_from_buffer(read_file(picture.file))
+		page.set_texture(int(picture.id), ImageTexture.create_from_image(image))
+	return page
+
+
+func rects() -> Dictionary:
+	# A window has the pixels of the screen, a viewport has exactly the size of the page.
+	var screen := SubViewport.new()
+	screen.size = Vector2i((Vector2(job.viewport[0], job.viewport[1]) * ratio()).round())
+	screen.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(screen)
+	var white := ColorRect.new()
+	white.size = screen.size
+	screen.add_child(white)
+	var page := open_page(screen)
+	page.scale = Vector2.ONE * ratio()
+	page.update_layout()
+	page.paint()
+	var out := []
+	for id in range(1, int(job.ids) + 1):
+		var r: Rect2 = page.get_element_rect(id)
+		out.append([r.position.x, r.position.y, r.size.x, r.size.y])
+	if job.has("picture"):
+		for i in 4:
+			await process_frame
+		screen.get_texture().get_image().save_png(job.picture)
+	var answer := {"rects": out, "stats": page.take_stats()}
+	page.free()
+	return answer
+
+
+func timed(what: Callable) -> float:
+	var start := Time.get_ticks_usec()
+	what.call()
+	return (Time.get_ticks_usec() - start) / 1000.0
+
+
+func median(values: Array) -> float:
+	values.sort()
+	return values[values.size() / 2]
+
+
+## Median render time of a frame while the page scrolls by `step` pixels a frame.
+func frame_time(page: Control, step: float) -> float:
+	var viewport := root.get_viewport_rid()
+	RenderingServer.viewport_set_measure_render_time(viewport, true)
+	var samples := []
+	for i in 90:
+		page.scroll_element_to(1, Vector2(NAN, i * step), 1)
+		await process_frame
+		if i >= 10:
+			samples.append(RenderingServer.viewport_get_measured_render_time_cpu(viewport) + RenderingServer.viewport_get_measured_render_time_gpu(viewport))
+	return median(samples)
+
+
+func bench() -> Dictionary:
+	var ua := bytes("ua")
+	var table := bytes("table")
+	var batch := unpack(bytes("batch"))
+	var samples := {"load": [], "apply": [], "cascade": [], "layout": [], "paint": []}
+	var first := {}
+	var memory := {}
+	var page: Control
+	for round_index in int(job.rounds):
+		if page:
+			page.free()
+		page = surface()
+		root.add_child(page)
+		var step := {}
+		var start := Time.get_ticks_usec()
+		step.load = timed(func() -> void:
+			page.load_table(ua, true)
+			page.load_table(table, false)
+			page.set_environment(Vector2(job.viewport[0], job.viewport[1]), false, false, false)
+			page.set_screen(ratio(), Vector4()))
+		var heap: int = page.get_heap_bytes()
+		var godot := int(Performance.get_monitor(Performance.MEMORY_STATIC))
+		step.apply = timed(func() -> void: apply(page, batch))
+		step.cascade = timed(func() -> void: page.restyle())
+		step.layout = timed(func() -> void: page.update_layout())
+		step.paint = timed(func() -> void: page.paint())
+		memory = {"core": page.get_heap_bytes() - heap, "godot": int(Performance.get_monitor(Performance.MEMORY_STATIC)) - godot, "sheet": heap}
+		if round_index == 0:
+			first = step.duplicate()
+			# Includes the wait for the display.
+			await RenderingServer.frame_post_draw
+			first.shown = (Time.get_ticks_usec() - start) / 1000.0
+		for key: String in step:
+			samples[key].append(step[key])
+	var mount := {}
+	for key: String in samples:
+		mount[key] = median(samples[key])
+	var mount_stats: Dictionary = page.take_stats()
+	var changes := {}
+	for change: Dictionary in job.changes:
+		var on := unpack(read_file(change.on))
+		var off := unpack(read_file(change.off))
+		var parts := {"apply": [], "cascade": [], "layout": [], "paint": [], "total": []}
+		var stats := {}
+		for i in 41:
+			var data := on if i % 2 == 0 else off
+			var a := timed(func() -> void: apply(page, data))
+			var b := timed(func() -> void: page.restyle())
+			var c := timed(func() -> void: page.update_layout())
+			var d := timed(func() -> void: page.paint())
+			stats = page.take_stats()
+			parts.apply.append(a)
+			parts.cascade.append(b)
+			parts.layout.append(c)
+			parts.paint.append(d)
+			parts.total.append(a + b + c + d)
+		var row := {"stats": stats, "worst": parts.total.max()}
+		for key: String in parts:
+			row[key] = median(parts[key])
+		changes[change.name] = row
+	var frames := {"still": await frame_time(page, 0.0), "scroll": await frame_time(page, 7.0)}
+	# One step is too short for the clock, so time many.
+	page.scroll_element_to(1, Vector2(NAN, 0.0), 1)
+	page.paint()
+	frames.scroll_step = timed(func() -> void:
+		for i in 1000:
+			page.scroll_element_to(1, Vector2(NAN, i + 1.0), 1)
+			page.paint()) / 1000.0
+	frames.scrolled = page.get_metrics(1)[10]
+	page.free()
+	return {"first": first, "mount": mount, "memory": memory, "stats": mount_stats, "changes": changes, "frames": frames}
+
+
+## Performs `job.steps` with real input events and returns the events and states after each step.
+func input() -> Dictionary:
+	var page := open_page()
+	var seen := []
+	page.set_event_listener(func(json: String) -> bool:
+		var event: Dictionary = JSON.parse_string(json)
+		seen.append("%s:%d" % [event.type, event.target])
+		return event.type in job.prevent)
+	for type: String in job.listen:
+		page.listen(1, type, true)
+	await process_frame
+	var out := []
+	for step: Dictionary in job.steps:
+		seen.clear()
+		await perform(page, step)
+		var states := {}
+		for id: float in job.texts:
+			states[str(int(id))] = page.get_text_state(int(id))
+		var values := {}
+		for value: Array in job.get("values", []):
+			values["%d %s" % [value[0], value[1]]] = page.get_computed_value(int(value[0]), value[1])
+		var held := {}
+		if is_instance_valid(control) and control.is_inside_tree():
+			var at := control.get_global_rect()
+			held = {"rect": [at.position.x, at.position.y, at.size.x, at.size.y], "visible": control.is_visible_in_tree(), "pressed": presses}
+		out.append({"holders": late.get_reference_count() if late else 0, "closed": closed, "values": values, "control": held, "alive": is_instance_valid(control), "events": seen.duplicate(), "focused": page.get_focused_element(), "texts": states, "scroll": page.get_metrics(int(job.scroller))[10]})
+	page.free()
+	if control:
+		# The surface must leave the control to its owner.
+		out.append({"alive": is_instance_valid(control)})
+		if is_instance_valid(control):
+			control.free()
+	return {"steps": out}
+
+
+func send(event: InputEvent, at: Array = []) -> void:
+	if at:
+		event.position = Vector2(at[0], at[1])
+	root.push_input(event)
+
+
+func perform(page: Control, step: Dictionary) -> void:
+	match step.do:
+		"wait":
+			await create_timer(step.seconds).timeout
+		"apply":
+			apply(page, unpack(Marshalls.base64_to_raw(step.data)))
+		"control":
+			# Not a Button: that wants a hovering mouse, which does not exist without a window.
+			control = Control.new()
+			control.gui_input.connect(func(event: InputEvent) -> void: presses += int(event is InputEventMouseButton and event.pressed))
+			page.set_control(int(step.id), control)
+		"click":
+			for pressed: bool in [true, false]:
+				var event := InputEventMouseButton.new()
+				event.button_index = MOUSE_BUTTON_LEFT
+				event.button_mask = MOUSE_BUTTON_MASK_LEFT if pressed else 0
+				event.pressed = pressed
+				send(event, step.at)
+		"tap":
+			for pressed: bool in [true, false]:
+				var event := InputEventScreenTouch.new()
+				event.pressed = pressed
+				send(event, step.at)
+		"drag":
+			var from := Vector2(step.at[0], step.at[1])
+			var touch := InputEventScreenTouch.new()
+			touch.pressed = true
+			send(touch, step.at)
+			for i in range(1, 7):
+				await process_frame
+				var event := InputEventScreenDrag.new()
+				var at := from + Vector2(step.by[0], step.by[1]) * i / 6.0
+				send(event, [at.x, at.y])
+			var up := InputEventScreenTouch.new()
+			send(up, [from.x + step.by[0], from.y + step.by[1]])
+			await create_timer(step.wait).timeout
+		"hide":
+			# The surface goes while a finger is on it, so Godot sends no release.
+			var event := InputEventScreenTouch.new()
+			event.pressed = true
+			send(event, step.at)
+			page.hide()
+			await process_frame
+			page.show()
+		"late":
+			# A picture that arrives after its element went.
+			late = ImageTexture.create_from_image(Image.create_empty(4, 4, false, Image.FORMAT_RGBA8))
+			page.set_texture(int(step.id), late)
+		"close":
+			# An app that closes its document inside an event.
+			page.set_event_listener(func(_json: String) -> bool:
+				closed += 1
+				page.set_event_listener(Callable())
+				return false)
+			await perform(page, {"do": "tap", "at": step.at})
+		"wheel":
+			var event := InputEventMouseButton.new()
+			event.button_index = MOUSE_BUTTON_WHEEL_DOWN
+			event.pressed = true
+			send(event, step.at)
+		"key":
+			for pressed: bool in [true, false]:
+				var event := InputEventKey.new()
+				event.keycode = OS.find_keycode_from_string(step.key) as Key
+				event.physical_keycode = event.keycode
+				event.shift_pressed = step.get("shift", false)
+				event.pressed = pressed
+				send(event)
+		"type":
+			for character: String in step.text:
+				var event := InputEventKey.new()
+				event.keycode = character.to_upper().unicode_at(0) as Key
+				event.unicode = character.unicode_at(0)
+				event.pressed = true
+				send(event)
+		"value":
+			page.set_text_value(int(step.id), step.text)
+	await process_frame
+	await process_frame

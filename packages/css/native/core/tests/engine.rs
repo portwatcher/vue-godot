@@ -1,0 +1,847 @@
+mod common;
+
+use common::Page;
+use vuegodot_css_core::engine::{flag, Env};
+use vuegodot_css_core::table::{media_matches, MediaEnv};
+
+#[test]
+fn a_later_layer_wins_over_specificity_and_order() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "w-20", "")]);
+    assert_eq!(page.rect(2)[2], 20.0);
+}
+
+#[test]
+fn important_wins_and_inline_style_wins_over_rules() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "late w-20", "width: 33px; height: 50px")]);
+    assert_eq!(page.rect(2)[2..], [33.0, 7.0]);
+}
+
+#[test]
+fn custom_properties_inherit_and_registered_ones_have_an_initial_value() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "scope", ""),
+        (2, 1, "div", "themed", ""),
+        (3, 1, "div", "card", ""),
+        (4, 3, "div", "w-20", ""),
+        (5, 3, "div", "grow", ""),
+    ]);
+    assert_eq!(page.rect(2)[2], 42.0);
+    assert_eq!(page.rect(5)[0], 23.0);
+    assert_eq!(page.rect(5)[2], 177.0);
+}
+
+#[test]
+fn has_and_state_changes_restyle() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "card", ""), (3, 2, "div", "on", "")]);
+    assert_eq!(page.rect(3)[0], 0.0);
+    page.engine.set_attribute(3, "class", Some("on mark"));
+    assert_eq!(page.rect(3)[0], 10.0);
+    page.engine.set_state(3, 1, true);
+    assert_eq!(page.rect(3)[2], 77.0);
+}
+
+#[test]
+fn media_queries_follow_the_viewport() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "wide", "")]);
+    assert_eq!(page.rect(2)[2], 400.0);
+    page.engine.set_env(Env { width: 600.0, height: 800.0, dark: false, reduced_motion: false, hover: true });
+    assert_eq!(page.rect(2)[2], 500.0);
+}
+
+#[test]
+fn media_conditions() {
+    let env = MediaEnv { width: 700.0, height: 800.0, dark: true, reduced_motion: false, hover: false };
+    let yes = [
+        "", "screen", "(width>=40rem)", "(40rem<=width<60rem)", "(min-width:700px) and (hover:none)", "(width<3px) or (width>3px)",
+        "print,(prefers-color-scheme:dark)", "not all and (width<3px)", "not (width<3px)", "(width>=1px) and (not (hover:hover))",
+        "print,(width>1px)&&(height>1px)", "not (forced-colors:active)",
+    ];
+    let no = [
+        "print", "(width>=60rem)", "(40rem<=width<43rem)", "not all", "(width>1px) and (hover:hover)", "print,(width>1px)&&(height<1px)",
+        "(forced-colors:active)", "((width<1px) or (height<1px))",
+    ];
+    for query in yes {
+        assert!(media_matches(query, &env), "{query}");
+    }
+    for query in no {
+        assert!(!media_matches(query, &env), "{query}");
+    }
+}
+
+#[test]
+fn text_wraps_and_a_text_change_moves_what_follows() {
+    let mut page = Page::new(&[(1, 0, "div", "", "font-size: 20px; line-height: 30px"), (2, 1, "div", "", "width: 50px"), (3, 1, "div", "", "height: 5px")]);
+    page.engine.create_text(4, "aaa");
+    page.engine.insert(4, 2, 0);
+    assert_eq!(page.rect(3)[1], 30.0);
+    page.engine.set_text(4, "aaa bbb ccc");
+    assert_eq!(page.rect(3)[1], 90.0);
+}
+
+#[test]
+fn grid_absolute_and_transform() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", "display: grid; grid-template-columns: 1fr 2fr; width: 300px; position: relative; height: 40px"),
+        (3, 2, "div", "", ""),
+        (4, 2, "div", "", ""),
+        (5, 2, "div", "", "position: absolute; left: 50%; width: 20px; height: 20px; transform: translate(-50%, 0) scale(2)"),
+    ]);
+    assert_eq!(page.rect(4), [100.0, 0.0, 200.0, 40.0]);
+    assert_eq!(page.rect(5), [130.0, -10.0, 40.0, 40.0]);
+}
+
+#[test]
+fn a_transformed_box_holds_fixed_and_absolute_descendants() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", "height: 30px"),
+        (3, 1, "div", "", "translate: 0 100%; height: 40px"),
+        (4, 3, "div", "", "position: fixed; left: 5px; top: 5px; width: 10px; height: 10px"),
+        (5, 3, "div", "", "position: absolute; width: 10px; height: 10px"),
+    ]);
+    assert_eq!(page.rect(4), [5.0, 75.0, 10.0, 10.0]);
+    assert_eq!(page.rect(5), [0.0, 70.0, 10.0, 10.0]);
+}
+
+#[test]
+fn a_nested_flex_row_fits_into_the_space_it_has() {
+    let column = "width: 100px; display: flex; flex-direction: column; align-items: flex-start";
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "font-size: 20px; line-height: 30px"),
+        (2, 1, "div", "", column),
+        (3, 2, "div", "", "display: flex"),
+        (4, 3, "div", "", ""),
+        (6, 1, "div", "", column),
+        (7, 6, "div", "", "display: flex"),
+        (8, 7, "div", "", ""),
+    ]);
+    for (text, parent, content) in [(5, 4, "aaaa bbbb cccc"), (9, 8, "aaa")] {
+        page.engine.create_text(text, content);
+        page.engine.insert(text, parent, 0);
+    }
+    assert_eq!(page.rect(3), [0.0, 0.0, 100.0, 60.0]);
+    assert_eq!(page.rect(7)[2], 30.0);
+}
+
+#[test]
+fn a_tall_button_centres_its_text_and_a_select_is_as_wide_as_its_options() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "font-size: 20px; line-height: 30px"),
+        (2, 1, "button", "", "height: 90px; display: block; line-height: 30px"),
+        (3, 1, "select", "", "font-size: 20px; line-height: 30px"),
+        (4, 3, "option", "", ""),
+        (5, 3, "option", "", ""),
+    ]);
+    for (text, parent, content) in [(6, 2, "a"), (7, 4, "a"), (8, 5, "aaaa")] {
+        page.engine.create_text(text, content);
+        page.engine.insert(text, parent, 0);
+    }
+    let text = page.rect(6);
+    assert_eq!(text[1] + text[3] / 2.0, 45.0);
+    assert_eq!((page.rect(3)[2], page.rect(3)[3]), (40.0, 30.0));
+    assert_eq!(page.engine.text_state(page.engine.node_of(3)).unwrap().0, "a");
+    page.engine.set_attribute(5, "selected", Some(""));
+    assert_eq!(page.engine.text_state(page.engine.node_of(3)).unwrap().0, "aaaa");
+    // A caller can also send only the text of the chosen option.
+    page.engine.remove(4);
+    page.engine.remove(5);
+    page.engine.create_text(9, "bb");
+    page.engine.insert(9, 3, 0);
+    assert_eq!(page.engine.text_state(page.engine.node_of(3)).unwrap().0, "bb");
+    assert_eq!(page.rect(3)[2], 20.0);
+}
+
+#[test]
+fn insert_moves_a_node_and_remove_frees_everything() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", "height: 10px"),
+        (3, 1, "div", "", "height: 20px"),
+        (4, 3, "div", "", "height: 5px"),
+    ]);
+    page.engine.create_text(5, "text");
+    page.engine.insert(5, 4, 0);
+    page.flush();
+    page.engine.insert(3, 1, 2);
+    assert_eq!(page.rect(2)[1], 20.0);
+    page.engine.remove(3);
+    assert_eq!(page.rect(2)[1], 0.0);
+    assert_eq!(page.log.borrow().live_items, 2);
+    assert_eq!(page.log.borrow().live_paragraphs, 0);
+}
+
+#[test]
+fn an_insert_into_its_own_subtree_does_nothing() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", ""), (3, 2, "div", "", "height: 4px")]);
+    page.engine.insert(2, 3, 0);
+    page.engine.insert(2, 2, 0);
+    page.engine.insert(77, 1, 0);
+    assert_eq!(page.rect(2)[3], 4.0);
+}
+
+#[test]
+fn detach_keeps_a_subtree_and_remove_forgets_its_ids() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", "height: 10px"), (3, 2, "div", "", "height: 4px")]);
+    page.flush();
+    page.engine.take_out(2);
+    page.flush();
+    assert_eq!(page.log.borrow().live_items, 1);
+    page.engine.insert(2, 1, 0);
+    assert_eq!(page.rect(3)[3], 4.0);
+    page.engine.remove(2);
+    page.engine.create_element(9, "div");
+    page.engine.insert(9, 1, 0);
+    page.engine.set_attribute(3, "style", Some("height: 50px"));
+    assert_eq!(page.rect(9)[3], 0.0);
+}
+
+/// Random changes must give the same boxes as a fresh page with the final tree.
+#[test]
+fn incremental_updates_equal_a_fresh_build() {
+    const STYLES: [&str; 9] = [
+        "", "display: flex; gap: 3px", "display: inline-block; padding: 2px", "display: none", "position: absolute; width: 9px; height: 8px",
+        "display: inline", "height: 12px; margin: 5px", "display: grid; grid-template-columns: 1fr 1fr", "position: relative; font-size: 12px",
+    ];
+    const CLASSES: [&str; 5] = ["", "card", "mark", "grow", "scope"];
+    let mut seed = 7u32;
+    let mut random = |n: usize| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 16) as usize % n
+    };
+    for round in 0..4000 {
+        // `tree[id]` is the parent, the children in order and the content. Even ids are elements.
+        let mut children: Vec<Vec<u32>> = vec![Vec::new(); 2];
+        let mut looks: Vec<(usize, usize)> = vec![(0, 0); 2];
+        let mut page = Page::new(&[(1, 0, "div", "", "")]);
+        for step in 0..60 {
+            let mut live = vec![1u32];
+            let mut at = 0;
+            while at < live.len() {
+                live.extend(&children[live[at] as usize]);
+                at += 1;
+            }
+            let elements: Vec<u32> = live.iter().copied().filter(|id| *id == 1 || id % 2 == 0).collect();
+            let picked = live[random(live.len())];
+            match random(6) {
+                0..=2 => {
+                    let id = children.len() as u32;
+                    children.push(Vec::new());
+                    looks.push((random(STYLES.len()), random(CLASSES.len())));
+                    if id % 2 == 0 {
+                        page.engine.create_element(id, "div");
+                        page.engine.set_attribute(id, "style", Some(STYLES[looks[id as usize].0]));
+                        page.engine.set_attribute(id, "class", Some(CLASSES[looks[id as usize].1]));
+                    } else {
+                        page.engine.create_text(id, &"word ".repeat(looks[id as usize].0));
+                    }
+                    let parent = elements[random(elements.len())];
+                    let siblings = &mut children[parent as usize];
+                    let place = random(siblings.len() + 1);
+                    page.engine.insert(id, parent, siblings.get(place).copied().unwrap_or(0));
+                    siblings.insert(place, id);
+                }
+                3 if picked != 1 => {
+                    for list in &mut children {
+                        list.retain(|id| *id != picked);
+                    }
+                    if random(2) == 0 {
+                        page.engine.remove(picked);
+                    } else {
+                        page.engine.take_out(picked);
+                    }
+                }
+                _ if picked != 1 && picked % 2 == 0 => {
+                    looks[picked as usize] = (random(STYLES.len()), random(CLASSES.len()));
+                    page.engine.set_attribute(picked, "style", Some(STYLES[looks[picked as usize].0]));
+                    page.engine.set_attribute(picked, "class", Some(CLASSES[looks[picked as usize].1]));
+                }
+                _ => {}
+            }
+            if random(3) == 0 {
+                page.flush();
+            }
+            let _ = step;
+        }
+        page.flush();
+        let mut fresh = Page::new(&[(1, 0, "div", "", "")]);
+        let mut order = vec![1u32];
+        let mut at = 0;
+        while at < order.len() {
+            let parent = order[at];
+            for &id in &children[parent as usize] {
+                let (style, class) = looks[id as usize];
+                if id % 2 == 0 {
+                    fresh.engine.create_element(id, "div");
+                    fresh.engine.set_attribute(id, "style", Some(STYLES[style]));
+                    fresh.engine.set_attribute(id, "class", Some(CLASSES[class]));
+                } else {
+                    fresh.engine.create_text(id, &"word ".repeat(style));
+                }
+                fresh.engine.insert(id, parent, 0);
+                order.push(id);
+            }
+            at += 1;
+        }
+        fresh.flush();
+        for id in order {
+            let boxes = [&page, &fresh].map(|p| p.engine.rect(p.engine.node_of(id)));
+            assert_eq!(boxes[0], boxes[1], "round {round}, node {id}");
+        }
+        let count = |p: &Page| (p.log.borrow().live_items, p.log.borrow().live_paragraphs);
+        assert_eq!(count(&page), count(&fresh), "round {round}: boxes or paragraphs leak");
+    }
+}
+
+#[test]
+fn a_colour_change_repaints_one_box_and_does_not_lay_out() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", "background: red; height: 9px"), (3, 1, "div", "", "background: red; height: 9px")]);
+    page.flush();
+    page.log.borrow_mut().boxes = 0;
+    page.engine.stats = Default::default();
+    page.engine.set_attribute(2, "style", Some("background: blue; height: 9px"));
+    page.flush();
+    assert_eq!(page.log.borrow().boxes, 1);
+    assert_eq!((page.engine.stats.painted, page.engine.stats.measured, page.engine.stats.boxes_built), (1, 0, 0));
+}
+
+#[test]
+fn a_change_after_the_first_paint_leaves_other_texts_alone() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", ""), (3, 1, "div", "", "")]);
+    for (id, parent) in [(4, 2), (5, 3)] {
+        page.engine.create_text(id, "some text");
+        page.engine.insert(id, parent, 0);
+    }
+    page.flush();
+    page.engine.stats = Default::default();
+    page.engine.set_attribute(2, "style", Some("background: blue"));
+    page.flush();
+    assert_eq!(page.engine.stats.painted, 1);
+}
+
+#[test]
+fn a_move_draws_nothing_again() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", "background: red; height: 9px"), (3, 1, "div", "", "background: blue; height: 9px")]);
+    page.flush();
+    page.log.borrow_mut().boxes = 0;
+    page.engine.insert(3, 1, 2);
+    page.flush();
+    assert_eq!(page.log.borrow().boxes, 0);
+    assert_eq!(page.engine.rect(page.engine.node_of(3)).map(|r| r[1]), Some(0.0));
+    assert_eq!(page.engine.rect(page.engine.node_of(2)).map(|r| r[1]), Some(9.0));
+}
+
+#[test]
+fn borders_have_whole_pixels_of_the_screen() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", "border: 1px solid red; height: 10px; box-sizing: content-box")]);
+    page.engine.set_screen(2.5, [0.0; 4]);
+    page.flush();
+    assert_eq!(page.engine.rect(page.engine.node_of(2)).map(|r| r[3]), Some(10.0 + 2.0 * 0.8));
+}
+
+#[test]
+fn a_broken_table_is_refused() {
+    let mut page = Page::new(&[(1, 0, "div", "", "")]);
+    assert!(page.engine.load(b"nope", false).is_err());
+    let table = include_bytes!("cascade.vgcss");
+    assert!(page.engine.load(&table[..table.len() / 2], false).is_err());
+}
+
+#[test]
+fn a_batch_uses_the_string_table() {
+    let mut page = Page::new(&[(1, 0, "div", "", "")]);
+    let mut numbers: Vec<u8> = Vec::new();
+    let mut texts = String::new();
+    let mut op = |list: &[u32], text: Option<&str>| {
+        numbers.extend(list.iter().flat_map(|n| n.to_le_bytes()));
+        if let Some(text) = text {
+            numbers.extend((text.encode_utf16().count() as u32).to_le_bytes());
+            texts.push_str(text);
+        }
+    };
+    op(&[1, 0], Some("div"));
+    op(&[1, 1], Some("title"));
+    op(&[1, 2], Some("style"));
+    op(&[13, 2, 0], None);
+    // More bytes than UTF-16 units.
+    op(&[14, 2, 1], Some("Zoë 😀"));
+    op(&[14, 2, 2], Some("width: 40px; height: env(safe-area-inset-bottom)"));
+    op(&[4, 2, 1, 0], None);
+    page.engine.set_screen(2.0, [1.0, 2.0, 34.0, 4.0]);
+    assert_eq!(vuegodot_css_core::ffi::apply(&mut page.engine, &numbers, &texts), Some(4));
+    page.engine.update();
+    let node = page.engine.node_of(2);
+    assert_eq!(page.engine.rect(node).map(|r| [r[2], r[3]]), Some([40.0, 34.0]));
+    // A string that nobody defined, a text that is too short, half a character, and half a number.
+    let list = |list: &[u32]| list.iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<u8>>();
+    assert_eq!(vuegodot_css_core::ffi::apply(&mut page.engine, &list(&[13, 3, 9]), ""), None);
+    assert_eq!(vuegodot_css_core::ffi::apply(&mut page.engine, &list(&[2, 3, 4]), "abc"), None);
+    assert_eq!(vuegodot_css_core::ffi::apply(&mut page.engine, &list(&[2, 3, 1]), "😀"), None);
+    assert_eq!(vuegodot_css_core::ffi::apply(&mut page.engine, &[13, 0, 0], ""), None);
+}
+
+#[test]
+fn inline_content_has_a_rectangle_for_each_line() {
+    let mut page = Page::new(&[(1, 0, "div", "", "width: 60px; font-size: 10px"), (2, 1, "span", "", "")]);
+    page.engine.create_text(3, "aaaa bbbb cccc dddd");
+    page.engine.insert(3, 2, 0);
+    page.engine.update();
+    let lines = page.engine.line_rects(page.engine.node_of(2));
+    assert_eq!(lines.len(), 2);
+    assert!(lines[1][1] > lines[0][1]);
+}
+
+#[test]
+fn a_picture_follows_its_ratio_and_object_fit() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "img", "", "display: block; width: 100px"),
+        (3, 1, "img", "", "display: block; max-width: 100%; height: auto"),
+        (4, 1, "img", "", "display: block; width: 100px; height: 100px; object-fit: cover"),
+    ]);
+    page.engine.set_natural_size(2, 200.0, 300.0);
+    page.engine.set_picture(3, Some([800.0, 200.0]));
+    assert_eq!(page.rect(2)[2..], [100.0, 150.0]);
+    assert_eq!(page.rect(3)[2..], [400.0, 100.0]);
+    page.engine.set_picture(4, Some([200.0, 100.0]));
+    page.flush();
+    assert_eq!(page.log.borrow_mut().picture.take(), Some(([0.0, 0.0, 100.0, 100.0], [0.25, 0.0, 0.5, 1.0])));
+    page.engine.set_attribute(4, "style", Some("display: block; width: 100px; height: 100px; object-fit: contain; object-position: right bottom"));
+    page.flush();
+    assert_eq!(page.log.borrow_mut().picture.take(), Some(([0.0, 50.0, 100.0, 50.0], [0.0, 0.0, 1.0, 1.0])));
+    page.engine.remove(4);
+    assert_eq!(page.log.borrow().let_go, [4]);
+}
+
+#[test]
+fn width_and_height_attributes_reserve_the_ratio() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "img", "", "display: block; width: 100%; height: auto")]);
+    page.engine.set_attribute(2, "width", Some("400"));
+    page.engine.set_attribute(2, "height", Some("100"));
+    assert_eq!(page.rect(2)[2..], [400.0, 100.0]);
+    page.engine.set_natural_size(2, 100.0, 50.0);
+    assert_eq!(page.rect(2)[2..], [400.0, 200.0]);
+}
+
+#[test]
+fn a_hosted_control_follows_the_content_box() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "godot-view", "", "display: block; padding: 10px; height: 50px; margin-top: 5px")]);
+    page.engine.set_hosted(2, vuegodot_css_core::engine::hosted::CONTROL, true);
+    page.flush();
+    let (_, rect, matrix) = page.engine.slot(2).unwrap();
+    assert_eq!(rect[..2], [10.0, 10.0]);
+    assert_eq!(rect[3], 50.0);
+    assert_eq!(matrix[4..], [0.0, 5.0]);
+    page.engine.set_attribute(2, "style", Some("display: none"));
+    page.flush();
+    assert!(page.engine.slot(2).is_none());
+}
+
+#[test]
+fn the_language_reaches_selectors_and_fonts() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "sign", ""), (3, 2, "span", "", "font-family: serif")]);
+    page.engine.create_text(4, "text");
+    page.engine.insert(4, 3, 0);
+    let width = page.rect(2)[2];
+    assert_ne!(width, 88.0);
+    page.engine.set_attribute(1, "lang", Some("zh-Hans"));
+    assert_eq!(page.rect(2)[2], 88.0);
+    assert!(page.log.borrow().fonts.iter().any(|f| f == "serif|zh-Hans"));
+    page.engine.set_attribute(2, "lang", Some("zhx"));
+    assert_eq!(page.rect(2)[2], width);
+}
+
+#[test]
+fn a_drawing_of_one_colour_is_white_with_a_tone() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "svg", "", "display: block; width: 48px; height: 24px; color: rgb(255 0 0 / 50%)"),
+        (3, 2, "path", "", ""),
+    ]);
+    for (id, name, value) in [(2, "viewBox", "0 0 24 24"), (2, "fill", "none"), (2, "stroke", "currentColor"), (2, "width", "24"), (3, "d", "M1 1h9")] {
+        page.engine.set_attribute(id, name, Some(value));
+    }
+    page.flush();
+    let (markup, rect, tone) = page.log.borrow_mut().vectors.pop().unwrap();
+    assert_eq!(rect, [12.0, 0.0, 24.0, 24.0]);
+    assert!((tone.unwrap().a - 0.5).abs() < 0.01 && tone.unwrap().r == 1.0);
+    assert!(markup.contains(r##"fill="none" stroke="#ffffff""##) && markup.contains(r##"<path d="M1 1h9">"##), "{markup}");
+    page.engine.set_attribute(3, "style", Some("fill: blue; stroke-width: 3"));
+    page.flush();
+    let (markup, _, tone) = page.log.borrow_mut().vectors.pop().unwrap();
+    assert!(tone.is_none() && markup.contains(r##"fill="#0000ff" stroke-width="3""##), "{markup}");
+    page.engine.set_attribute(2, "aria-hidden", Some("true"));
+    page.engine.remove(3);
+    page.flush();
+    assert!(page.log.borrow().vectors.is_empty());
+}
+
+#[test]
+fn the_view_box_gives_the_ratio_of_a_drawing() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "svg", "", "display: block; width: 50px"), (3, 1, "svg", "", "display: block")]);
+    page.engine.set_attribute(2, "viewBox", Some("0 0 10 20"));
+    page.engine.set_attribute(3, "viewBox", Some("0,0,10,20"));
+    assert_eq!(page.rect(2)[2..], [50.0, 100.0]);
+    assert_eq!(page.rect(3)[2..], [300.0, 600.0]);
+}
+
+#[test]
+fn gradients_are_drawn_as_triangles() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", "height: 50px; background-image: linear-gradient(red, blue); background-size: 10px 10px; background-repeat: no-repeat")]);
+    page.flush();
+    assert_eq!(std::mem::take(&mut page.log.borrow_mut().triangles), 2);
+    page.engine.set_attribute(2, "style", Some("height: 50px; background: linear-gradient(red, blue); background-image: none"));
+    page.flush();
+    assert_eq!(page.log.borrow().triangles, 0);
+}
+
+#[test]
+fn content_keywords_limit_the_width() {
+    let text = |style: &str, around: &str| {
+        let mut page = Page::new(&[(1, 0, "div", "", around), (2, 1, "div", "", style)]);
+        page.engine.create_text(3, "abc de");
+        page.engine.insert(3, 2, 0);
+        page
+    };
+    let natural = |keyword: &str| text(&format!("width: {keyword}"), "").rect(2)[2];
+    let (least, most) = (natural("min-content"), natural("max-content"));
+    assert!(least > 0.0 && least < most);
+    for (style, around, width) in [
+        ("width: 1px; min-width: min-content", "", least),
+        ("width: 1px; min-width: max-content", "", most),
+        ("width: 1px; min-width: fit-content", "", most),
+        ("width: 1px; min-width: fit-content", "width: 5px", least),
+        ("max-width: fit-content", "", most),
+        ("max-width: max-content; padding: 0 3px; box-sizing: border-box", "", most + 6.0),
+        ("max-width: max-content; padding: 0 3px; box-sizing: content-box", "", most + 6.0),
+        ("max-width: min-content", "display: flex", least),
+        ("display: flex; min-width: fit-content", "", 400.0),
+        ("display: flex; min-width: fit-content; flex: 0 1 0", "display: flex; width: 400px", most),
+        ("position: absolute; min-width: max-content; width: 0", "", most),
+        ("display: inline-block; width: 1px; min-width: max-content", "", most),
+        ("min-height: min-content; max-height: fit-content; min-width: stretch", "", 400.0),
+    ] {
+        let mut page = text(style, around);
+        assert!((page.rect(2)[2] - width).abs() < 0.05, "{style} in {around}: {} instead of {width}", page.rect(2)[2]);
+    }
+    // The limit follows the content.
+    let mut page = text("width: 1px; min-width: max-content", "");
+    page.rect(2);
+    page.engine.set_text(3, "a");
+    assert!(page.rect(2)[2] < least);
+}
+
+#[test]
+fn a_keyword_can_limit_the_root() {
+    let mut page = Page::new(&[(1, 0, "html", "", "min-width: fit-content; max-width: max-content; min-height: min-content"), (2, 1, "div", "", "width: 30px; height: 5px")]);
+    assert_eq!(page.rect(2), [0.0, 0.0, 30.0, 5.0]);
+}
+
+#[test]
+fn a_grid_that_overflows_keeps_the_rows_of_clipped_items() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "display: flex; flex-direction: column; height: 500px"),
+        (2, 1, "div", "", "display: grid"),
+        (3, 2, "div", "", "height: 600px"),
+        (4, 2, "div", "", "overflow: hidden"),
+        (5, 4, "div", "", "height: 18px"),
+    ]);
+    assert_eq!(page.rect(2)[3], 618.0);
+    assert_eq!(page.rect(4)[3], 18.0);
+}
+
+#[test]
+fn styles_follow_the_size_of_their_container() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", "width: 200px; padding: 0 9px; container-type: inline-size"),
+        (3, 2, "div", "narrow", "width: 50cqw"),
+        (4, 2, "div", "", "position: relative; height: 40px"),
+        (5, 4, "div", "", "position: absolute; width: min(208px, 100cqw - 8px); height: 10cqh"),
+    ]);
+    let content = page.rect(3)[2] * 2.0;
+    assert!(content == 200.0 || content == 182.0);
+    assert_eq!(page.rect(5)[2..].iter().map(|v| v.round()).collect::<Vec<_>>(), [content - 8.0, 80.0]);
+    assert_eq!(page.rect(3)[3], 11.0);
+    page.engine.set_attribute(2, "style", Some("width: 300px; container-type: inline-size"));
+    assert_eq!(page.rect(3)[2..], [150.0, 12.0]);
+    page.engine.set_attribute(2, "style", Some("width: 100px; container: other side / inline-size"));
+    assert_eq!(page.rect(3)[2..], [50.0, 13.0]);
+    page.engine.set_attribute(2, "style", Some("width: 100px"));
+    assert_eq!(page.rect(3)[2], 200.0);
+}
+
+#[test]
+fn the_content_of_a_container_does_not_make_it_wider() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", "display: flex; width: 300px"),
+        (3, 2, "div", "", "container-type: inline-size; padding: 0 5px; box-sizing: border-box"),
+        (4, 3, "div", "", "width: 80px; height: 3px"),
+        (5, 2, "div", "", "container-type: inline-size; flex: 1"),
+        (6, 5, "div", "", "width: 100cqw; height: 3px"),
+        (7, 1, "div", "", "container-type: inline-size"),
+    ]);
+    assert_eq!(page.rect(3)[2], 10.0);
+    assert_eq!(page.rect(6)[2], 290.0);
+    assert_eq!(page.rect(7)[2], 400.0);
+}
+
+#[test]
+fn a_change_far_above_reaches_a_rule_below_equal_styles() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", ""), (3, 2, "div", "", ""), (4, 3, "div", "", ""), (5, 4, "div", "wide deep", "")]);
+    assert_eq!(page.rect(5)[2], 400.0);
+    page.engine.set_attribute(1, "class", Some("top"));
+    assert_eq!(page.rect(5)[3], 21.0);
+    let env = &page.engine.env;
+    let next = vuegodot_css_core::engine::Env { width: 700.0, height: env.height, dark: env.dark, reduced_motion: env.reduced_motion, hover: env.hover };
+    page.engine.set_env(next);
+    assert_eq!(page.rect(5)[2], 500.0);
+}
+
+#[test]
+fn a_legend_is_no_item_of_its_fieldset() {
+    for (around, height) in [("display: flex; flex-direction: column; gap: 12px", 92.0), ("display: grid; gap: 12px; padding: 3px 4px", 98.0), ("display: block", 80.0)] {
+        let mut page = Page::new(&[
+            (1, 0, "div", "", ""),
+            (2, 1, "fieldset", "", around),
+            (3, 2, "legend", "", "display: block; height: 20px"),
+            (4, 3, "div", "", "width: 33px"),
+            (5, 2, "div", "", "height: 30px"),
+            (6, 2, "div", "", "height: 30px"),
+        ]);
+        let edge = if height == 98.0 { [4.0, 3.0] } else { [0.0; 2] };
+        assert_eq!(page.rect(2)[3], height, "{around}");
+        assert_eq!(page.rect(3), [edge[0], 0.0, 33.0, 20.0], "{around}");
+        assert_eq!(page.rect(5)[1], 20.0 + edge[1], "{around}");
+        page.engine.set_attribute(3, "style", Some("display: block; height: 25px"));
+        assert_eq!(page.rect(5)[1], 25.0 + edge[1], "{around}");
+        page.engine.remove(3);
+        assert_eq!(page.rect(5)[1], edge[1], "{around}");
+    }
+}
+
+#[test]
+fn a_floating_legend_is_an_item() {
+    for around in ["display: grid; gap: 6px", "display: flex; flex-direction: column; gap: 6px"] {
+        let mut page = Page::new(&[
+            (1, 0, "div", "", ""),
+            (2, 1, "fieldset", "", around),
+            (3, 2, "legend", "", "display: block; float: inline-start; height: 20px"),
+            (4, 2, "div", "", "height: 30px"),
+            (5, 2, "div", "", "height: 30px"),
+        ]);
+        assert_eq!((page.rect(2)[3], page.rect(3)[2]), (92.0, 400.0), "{around}");
+        page.engine.set_attribute(3, "style", Some("display: block; height: 20px"));
+        assert_eq!((page.rect(2)[3], page.rect(3)[2]), (86.0, 0.0), "{around}");
+        page.engine.set_attribute(3, "style", Some("display: block; float: left; height: 20px"));
+        assert_eq!((page.rect(2)[3], page.rect(3)[2]), (92.0, 400.0), "{around}");
+    }
+}
+
+#[test]
+fn a_text_that_becomes_empty_changes_the_style() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "badge", ""), (3, 1, "div", "after", "")]);
+    page.engine.create_text(4, "");
+    page.engine.insert(4, 2, 0);
+    assert_eq!((page.rect(2)[2], page.rect(3)[2]), (7.0, 9.0));
+    page.engine.set_text(4, "3");
+    assert_eq!((page.rect(2)[2], page.rect(3)[2]), (40.0, 400.0));
+    page.engine.set_text(4, "");
+    assert_eq!((page.rect(2)[2], page.rect(3)[2]), (7.0, 9.0));
+}
+
+#[test]
+fn an_id_reaches_siblings_and_ancestors() {
+    let mut page = Page::new(&[(1, 0, "div", "wrap", ""), (2, 1, "div", "", ""), (3, 1, "div", "panel", "")]);
+    assert_eq!((page.rect(3)[2], page.rect(1)[3]), (400.0, 0.0));
+    page.engine.set_attribute(2, "id", Some("open"));
+    assert_eq!((page.rect(3)[2], page.rect(1)[3]), (11.0, 99.0));
+    page.engine.set_attribute(2, "id", None);
+    assert_eq!((page.rect(3)[2], page.rect(1)[3]), (400.0, 0.0));
+}
+
+#[test]
+fn has_looks_at_later_siblings() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "label", ""), (3, 1, "div", "", ""), (4, 1, "div", "", "")]);
+    assert_eq!(page.rect(2)[2], 400.0);
+    page.engine.set_attribute(3, "class", Some("error"));
+    assert_eq!(page.rect(2)[2], 13.0);
+    page.engine.set_attribute(3, "class", None);
+    page.engine.set_attribute(4, "class", Some("gone"));
+    assert_eq!(page.rect(2)[2], 17.0);
+    page.engine.remove(4);
+    assert_eq!(page.rect(2)[2], 400.0);
+    page.engine.create_element(5, "div");
+    page.engine.set_attribute(5, "class", Some("error"));
+    page.engine.insert(5, 1, 3);
+    assert_eq!(page.rect(2)[2], 13.0);
+}
+
+#[test]
+fn has_reaches_what_is_below_when_a_child_comes_or_goes() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "wrap", ""), (7, 2, "div", "", ""), (3, 7, "div", "", ""), (6, 2, "div", "", ""), (4, 6, "div", "icon", "")]);
+    assert_eq!(page.rect(4)[2], 400.0);
+    page.engine.create_element(5, "div");
+    page.engine.set_attribute(5, "class", Some("mark"));
+    page.engine.insert(5, 3, 0);
+    assert_eq!(page.rect(4)[2], 29.0);
+    page.engine.remove(5);
+    assert_eq!(page.rect(4)[2], 400.0);
+}
+
+#[test]
+fn odd_values_give_no_panic_and_finite_boxes() {
+    let styles = [
+        "aspect-ratio: 0", "aspect-ratio: -1", "aspect-ratio: 1 / 0", "aspect-ratio: 0 / 0", "aspect-ratio: calc(infinity)",
+        "width: calc(infinity * 1px)", "padding: calc(infinity * 1px)", "margin: calc(1px / 0)", "padding: round(1px, 0px)",
+        "width: mod(3px, 0px)", "height: calc(50% * infinity)", "width: calc(infinity * 1% - infinity * 1%)", "gap: calc(1px / 0)",
+        "rotate: calc(infinity * 1deg)", "scale: calc(1 / 0)", "transform: scale(calc(0 * infinity))", "flex-grow: calc(infinity)",
+        "color: rgb(10% 20% 30% 40% 50%)", "color: rgb(1 2 3 / 4 5%)", "background: oklch(1 2 3 4% 5% 6%)",
+        "width: min(calc(infinity * 1%), 3px)", "animation: grow 1s -1", "animation: grow 1s; animation-iteration-count: calc(-1 * infinity)",
+        "animation: grow calc(infinity * 1s) calc(0 * infinity)", "animation: grow 1s calc(-1s * infinity) 0", "font-size: 1e39px",
+        "grid-template-columns: 1e39fr 1fr; display: grid",
+    ];
+    for tag in ["div", "input", "img"] {
+        for style in styles {
+            let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, tag, "", style), (3, 2, "div", "", "width: 50%"), (4, 1, "div", "", "")]);
+            for time in [0.0, 16.0, 5000.0] {
+                page.engine.frame(time);
+                for id in 1..=4 {
+                    page.flush();
+                    let rect = page.engine.rect(page.engine.node_of(id)).unwrap_or_default();
+                    assert!(rect.iter().all(|v| v.is_finite()), "{tag} {style}: {id} is {rect:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn brackets_and_variables_without_an_end_stay_small() {
+    let deep = format!("width: {}1px{}", "calc(".repeat(100_000), ")".repeat(100_000));
+    let mut doubles = String::from("--v0: 1px 1px;");
+    for i in 1..60 {
+        doubles += &format!("--v{i}: var(--v{0}) var(--v{0});", i - 1);
+    }
+    doubles += "margin: var(--v59); height: 5px";
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", &deep), (3, 1, "div", "", &doubles)]);
+    assert_eq!(page.rect(3)[3], 5.0);
+}
+
+#[test]
+fn a_document_that_is_too_deep_for_the_stack_is_cut_off() {
+    // What the drawing thread of Android has. A build for tests uses more for each call.
+    let (stack, seen) = if cfg!(debug_assertions) { (2 << 20, 20) } else { (1 << 20, 90) };
+    let run = move || {
+        for style in ["", "display: flex", "display: flex; flex-direction: column", "display: grid", "display: inline-block", "position: absolute"] {
+            let depth = 2000;
+            let nodes: Vec<(u32, u32, &str, &str, &str)> = (1..=depth).map(|id| (id, id - 1, "div", "", style)).collect();
+            let mut page = Page::new(&nodes);
+            page.engine.create_text(depth + 1, "text");
+            page.engine.insert(depth + 1, seen, 0);
+            assert!(page.rect(seen)[3] > 0.0, "{style}");
+            page.engine.hit_test([5.0, 5.0]);
+            page.engine.set_attribute(2, "class", Some("wrap"));
+            page.flush();
+            page.engine.remove(1);
+            page.flush();
+            assert_eq!((page.log.borrow().live_items, page.log.borrow().live_paragraphs), (0, 0), "{style}");
+        }
+    };
+    std::thread::Builder::new().stack_size(stack).spawn(run).unwrap().join().unwrap();
+}
+
+#[test]
+fn nothing_holds_the_number_of_a_node_that_is_gone() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", "height: 100px; overflow: scroll"), (3, 2, "div", "", "height: 900px; position: sticky; top: 0"), (4, 1, "div", "", "container-type: inline-size")]);
+    page.flush();
+    let list = page.engine.node_of(2);
+    page.engine.fling(list, [0.0, 3000.0], 0.0);
+    page.engine.frame(16.0);
+    page.flush();
+    for id in 2..=4 {
+        page.engine.remove(id);
+    }
+    assert!(page.engine.scroll.motions.is_empty() && page.engine.scroll.moved.is_empty() && page.engine.scroll.pinned.is_empty());
+    assert!(page.engine.containers.is_empty());
+    for id in 5..=8 {
+        page.engine.create_element(id, "div");
+        page.engine.set_attribute(id, "style", Some("height: 100px; overflow: scroll"));
+        page.engine.insert(id, 1, 0);
+    }
+    page.engine.create_element(9, "div");
+    page.engine.set_attribute(9, "style", Some("height: 900px"));
+    page.engine.insert(9, 5, 0);
+    page.flush();
+    page.engine.frame(100.0);
+    assert!((5..=8).all(|id| page.engine.scroll_of(page.engine.node_of(id)) == [0.0; 2]));
+
+    page.engine.remove(1);
+    assert_eq!(page.engine.root, vuegodot_css_core::dom::NONE);
+    page.engine.create_element(20, "div");
+    page.flush();
+    assert!(page.engine.rect(page.engine.node_of(20)).is_none(), "a new node is not the document");
+    assert_eq!(page.log.borrow().live_items, 0);
+}
+
+#[test]
+fn calc_values_and_shared_styles_do_not_pile_up() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", ""), (3, 1, "div", "", "width: min(50%, 100% - 20px); margin-left: calc(1% + 1px)")]);
+    let expected = page.rect(3);
+    for step in 0..5000 {
+        page.engine.set_attribute(2, "style", Some(&format!("width: calc(50% - {}px); padding: min(1%, {}px)", step as f32 * 0.01, step)));
+        page.flush();
+    }
+    assert!(page.engine.calcs.borrow().len() < 600, "{}", page.engine.calcs.borrow().len());
+    assert!((page.rect(2)[2] - 158.01).abs() < 0.001);
+    page.engine.set_attribute(1, "class", Some("on"));
+    let same = page.rect(3);
+    assert_eq!((same[0], same[2]), (expected[0], expected[2]));
+}
+
+#[test]
+fn a_picture_for_a_node_that_is_gone_is_refused() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "img", "", "")]);
+    assert!(page.engine.set_picture(2, Some([10.0, 10.0])));
+    page.engine.remove(2);
+    assert_eq!(page.log.borrow().let_go, [2]);
+    assert!(!page.engine.set_picture(2, Some([10.0, 10.0])));
+    assert!(!page.engine.set_hosted(2, vuegodot_css_core::engine::hosted::CONTROL, true));
+}
+
+#[test]
+fn a_new_last_child_changes_the_element_before_a_text() {
+    let mut page = Page::new(&[(1, 0, "div", "", "")]);
+    page.engine.load(include_bytes!("ua.vgcss"), true).unwrap();
+    page.engine.load(include_bytes!("app.vgcss"), false).unwrap();
+    // `space-y-4` gives a margin to every child but the last one.
+    page.engine.set_attribute(1, "class", Some("space-y-4"));
+    for (id, tag) in [(2, "div"), (4, "div")] {
+        page.engine.create_element(id, tag);
+        page.engine.set_attribute(id, "style", Some("height: 10px"));
+    }
+    page.engine.create_text(3, "text");
+    page.engine.insert(2, 1, 0);
+    page.engine.insert(3, 1, 0);
+    let before = page.rect(3)[1];
+    page.engine.insert(4, 1, 0);
+    assert!(page.rect(3)[1] > before);
+}
+
+#[test]
+fn the_font_size_of_the_root_in_rem_counts_from_the_initial_one() {
+    let mut page = Page::new(&[(1, 0, "div", "", "font-size: 2rem"), (2, 1, "div", "", "width: 1rem")]);
+    for _ in 0..3 {
+        assert_eq!(page.rect(2)[2], 32.0);
+        page.engine.mark(page.engine.root, flag::SUBTREE);
+    }
+}
+
+#[test]
+fn negative_paddings_are_refused_or_become_zero() {
+    let style = "padding-left: 5px; padding-left: -9px; padding-top: calc(1px - 9px); padding-right: calc(1% - 9px); gap: calc(1% - 9px); height: -5px";
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", style), (3, 2, "div", "", "height: 4px")]);
+    assert_eq!(page.rect(3), [5.0, 0.0, 395.0, 4.0]);
+    assert_eq!(page.rect(2)[3], 4.0);
+}

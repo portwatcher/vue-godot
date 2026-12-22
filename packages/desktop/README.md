@@ -477,9 +477,10 @@ menu is set); on Windows the right button opens it and the other buttons call
 
 A menu change can wait for a frame: `setMenu()` on an open menu rebuilds it
 on the next frame after it closes, and `<TrayIcon>` applies changes on the
-next tick (godot-js-runtime runs Promise jobs once per frame). So that a
-label changed by a menu action ("Hide" → "Show") is current when the menu
-opens again, the tray keeps the power policy out of idle (`holdAwake()`):
+next tick (godot-js-runtime runs Promise jobs soon after each call from
+Godot, or at the end of the frame). So that a label changed by a menu action
+("Hide" → "Show") is current when the menu opens again, the tray keeps the
+power policy out of idle (`holdAwake()`):
 
 - from the moment the menu opens until one second after it closes. The hold
   starts in the native menu's open callback, so it acts however the menu

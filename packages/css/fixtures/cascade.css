@@ -1,0 +1,46 @@
+/* Input of native/core/tests/engine.rs. Run `npm run build:fixtures` after a change. */
+@layer base, components, utilities;
+@property --gap { syntax: '<length>'; inherits: false; initial-value: 3px; }
+@layer utilities {
+  .w-20 { width: 20px; }
+  .themed { width: var(--size, 1px); }
+}
+@layer components {
+  .card {
+    display: flex;
+    width: 200px;
+    gap: var(--gap);
+    & > .grow { flex: 1; }
+    &:has(.mark) { padding: 10px; }
+  }
+}
+@layer base { div { display: block; } .w-20 { width: 999px; } }
+.late { height: 7px !important; }
+.late.late.late { height: 90px; }
+.scope { --size: calc(2 * 21px); }
+.on:hover { width: 77px; }
+.sign:lang(zh, ja) { width: 88px; }
+.tick::before { display: block; width: 16px; height: 16px; content: ""; transition: opacity 100ms linear, rotate 100ms linear; }
+.tick.flex::before { display: flex; content: "x"; }
+.tick.off::before { opacity: 0.5; rotate: 45deg; }
+@container (width >= 150px) { .narrow { height: 11px; } }
+@container (width >= 250px) { .narrow { height: 12px; } }
+@container side (inline-size < 150px) { .narrow { height: 13px; } }
+.top .deep { height: 21px; }
+@media (width >= 500px) { .wide { width: 500px; } }
+
+@keyframes fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.badge { width: 40px; height: 10px; }
+.badge:empty { width: 7px; }
+.badge:empty + .after { width: 9px; }
+#open ~ .panel { width: 11px; }
+.wrap:has(#open) { height: 99px; }
+.wrap:has(.mark) .icon { width: 29px; }
+.label:has(+ .error) { width: 13px; }
+.label:has(~ .gone) { width: 17px; }
+.press:active { width: 31px; }
+.press:hover { height: 32px; }
+@keyframes grow { to { width: 50px; } }

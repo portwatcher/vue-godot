@@ -1,10 +1,15 @@
 #include "godot_js_runtime/runtime/runtime_info.hpp"
 
+#include <cstring>
+
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/classes/script.hpp>
+#include <godot_cpp/variant/utility_functions.hpp>
 
 #include "godot_js_runtime/modules/godot_binding.hpp"
+#include "godot_js_runtime/runtime/godot_environment.hpp"
 #include "godot_js_runtime/runtime/runtime_host.hpp"
+#include "godot_js_runtime/runtime/string_conversion.hpp"
 #include "godot_js_runtime/scripting/javascript_language.hpp"
 #include "godot_js_runtime/scripting/javascript_project_runtime.hpp"
 #include "godot_js_runtime/version.hpp"
@@ -42,6 +47,15 @@ void GodotJavaScriptRuntimeInfo::_bind_methods() {
 	godot::ClassDB::bind_method(
 			godot::D_METHOD("get_first_module_evaluation_time_usec"),
 			&GodotJavaScriptRuntimeInfo::get_first_module_evaluation_time_usec);
+	godot::ClassDB::bind_method(
+			godot::D_METHOD("get_bytecode_module_count"),
+			&GodotJavaScriptRuntimeInfo::get_bytecode_module_count);
+	godot::ClassDB::bind_method(
+			godot::D_METHOD("compile_bytecode", "source", "path"),
+			&GodotJavaScriptRuntimeInfo::compile_bytecode);
+	godot::ClassDB::bind_method(
+			godot::D_METHOD("get_garbage_collection_info"),
+			&GodotJavaScriptRuntimeInfo::get_garbage_collection_info);
 	godot::ClassDB::bind_method(
 			godot::D_METHOD("collect_garbage"),
 			&GodotJavaScriptRuntimeInfo::collect_garbage);
@@ -111,6 +125,61 @@ int64_t GodotJavaScriptRuntimeInfo::get_first_module_evaluation_time_usec() cons
 			? 0
 			: static_cast<int64_t>(
 					runtime->first_module_evaluation_time_microseconds());
+}
+
+int64_t GodotJavaScriptRuntimeInfo::get_bytecode_module_count() const {
+	JavaScriptLanguage *language = JavaScriptLanguage::get_singleton();
+	JavaScriptProjectRuntime *runtime = language == nullptr
+			? nullptr
+			: language->project_runtime();
+	return runtime == nullptr
+			? 0
+			: static_cast<int64_t>(runtime->bytecode_module_count());
+}
+
+godot::PackedByteArray GodotJavaScriptRuntimeInfo::compile_bytecode(
+		const godot::String &source,
+		const godot::String &path) const {
+	GodotResourceProvider resources;
+	GodotConsoleSink console;
+	RuntimeOptions options;
+	options.memory_limit_bytes = 1024U * 1024U * 1024U;
+	options.execution_timeout_milliseconds = 0;
+	RuntimeHost host(resources, console, options);
+	std::string package;
+	const EvaluationResult result = host.compile_bytecode(
+			standard_string(source),
+			standard_string(path),
+			package);
+	godot::PackedByteArray bytes;
+	if (!result.ok) {
+		godot::UtilityFunctions::push_error(
+				"Could not compile ",
+				path,
+				" to bytecode: ",
+				godot_string(result.exception.has_value()
+								? format_exception(*result.exception)
+								: std::string("unknown error")));
+		return bytes;
+	}
+	bytes.resize(static_cast<int64_t>(package.size()));
+	std::memcpy(bytes.ptrw(), package.data(), package.size());
+	return bytes;
+}
+
+godot::Dictionary GodotJavaScriptRuntimeInfo::get_garbage_collection_info() const {
+	JavaScriptLanguage *language = JavaScriptLanguage::get_singleton();
+	JavaScriptProjectRuntime *runtime =
+			language == nullptr ? nullptr : language->project_runtime();
+	const GarbageCollectionInfo info =
+			runtime == nullptr ? GarbageCollectionInfo{} : runtime->garbage_collection_info();
+	godot::Dictionary result;
+	result["heap_bytes"] = static_cast<std::int64_t>(info.heap_bytes);
+	result["threshold_bytes"] = static_cast<std::int64_t>(info.threshold_bytes);
+	result["idle_collections"] = static_cast<std::int64_t>(info.idle_collections);
+	result["longest_idle_usec"] = static_cast<std::int64_t>(info.longest_idle_microseconds);
+	result["forced_collections"] = static_cast<std::int64_t>(info.forced_collections);
+	return result;
 }
 
 void GodotJavaScriptRuntimeInfo::collect_garbage() const {

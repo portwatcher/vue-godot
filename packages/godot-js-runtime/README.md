@@ -158,6 +158,24 @@ holds itself throws a `RangeError` at the nesting limit (64). The other way,
 plain arrays and objects become `Array` and `Dictionary` in `new Array(...)`,
 `new Dictionary(...)` and wherever a Godot API takes a Variant.
 
+### Callables
+
+| Constructor                           | Calls                                             |
+| ------------------------------------- | ------------------------------------------------- |
+| `Callable.create(function)`           | a JavaScript function                             |
+| `Callable.create(target, function)`   | a JavaScript function with `target` as its `this` |
+| `new Callable(object, 'method_name')` | a method of a Godot object or its script, by name |
+
+`new Callable(object, 'method_name')` works as `Callable(object, "method_name")`
+in GDScript: two of them with the same object and name are equal, so
+`signal.disconnect(new Callable(node, 'hide'))` removes the connection that
+another one made. The object does not need to have the method yet; `is_valid()`
+tells. The Callable does not keep the object alive. A value that is not a Godot
+object, a freed object or an empty name throws a `TypeError`.
+
+A connection to such a Callable stays when the scripts are loaded again. A
+connection to a JavaScript function ends then.
+
 ### Batch conversions for packed arrays
 
 Building a `PackedVector2Array` from points with one `new Vector2(...)` per
@@ -186,6 +204,54 @@ not a multiple of the component count a `RangeError`. A view (`subarray`) is
 read from its offset. `toTypedArray()` keeps its behaviour: typed arrays for
 the scalar packed arrays, arrays of wrappers for the vector and color arrays.
 
+## Precompiled bytecode
+
+When `res://dist/app.js` is a CommonJS bundle and `res://dist/app.js.qbc`
+exists, the runtime starts the bundle from that bytecode and does not parse
+the source. The build step is in `@vue-godot/runtime-tscn/bytecode`; it calls
+`GodotJavaScriptRuntimeInfo.compile_bytecode(source, path)`.
+
+The bytecode file names the QuickJS-ng version and commit, the resource path,
+and the size and hash of the source. When one of them differs, the runtime
+prints a warning and compiles the source. So the `.js` file must stay in the
+package, and a runtime update needs a new build only for the speed.
+
+QuickJS-ng does not check that bytecode is safe to run. The runtime therefore
+reads it only from `res://`. Do not mount resource packs from people that you
+do not trust: their scripts already run in your app, and bytecode in them can
+also corrupt memory.
+
+Stack traces and source maps work as before. `Function.prototype.toString()`
+returns no source text for functions from bytecode. ES modules have no
+bytecode. `GodotJavaScriptRuntimeInfo.get_bytecode_module_count()` says how
+many modules used it.
+
+## Promise jobs
+
+Promise jobs (`await`, `.then()`, `queueMicrotask`) run soon after the
+JavaScript that made them, and before the frame is drawn:
+
+- **After a timer** (the `timeout` signal of a `Timer` or `SceneTreeTimer`)
+  they run at once, as in a browser. The jobs of one timer run before the
+  callback of the next timer.
+- **After any other signal, `Callable` or script method** they run as a
+  deferred call, when Godot has finished what it was doing. Godot may be in
+  the middle of a layout, a redraw or a change of the scene tree, where it
+  refuses `add_child()` and ignores `queue_sort()` and `queue_redraw()`. It
+  also emits many signals in a row there, for example `resized` for each row
+  of a list, and one Vue update is enough for all of them.
+
+So a Vue update after a `pressed` signal is visible in the same frame. Jobs
+that a constructor or a property accessor of a script made run after the next
+call, or at the latest at the end of the frame. Loading a script module runs
+all waiting jobs.
+
+`godot_js_runtime/runtime/maximum_promise_jobs_per_frame` (default 10000)
+limits the jobs of all calls in one frame together. The rest waits for the end
+of the frame, which gets a new allowance and reports a chain that does not
+end. A loop such as `for (;;) await null` slows the frames down but does not
+stop them.
+
 ## Execution limit
 
 `godot_js_runtime/runtime/execution_timeout_milliseconds` (default 5000; 0
@@ -196,11 +262,11 @@ The limit counts JavaScript execution only:
   functions, `new` of Godot classes) is not counted. JavaScript that Godot
   runs during such a call (a signal callback, a script method) counts again.
 - Each run gets the whole limit: a script method that Godot calls (such as
-  `_ready` or `_process`), and one drain of the Promise job queue (once per
-  frame, and after a script module loads). All the Promise jobs that one
-  drain runs share that one limit, so an `async` loop that awaits between
-  short steps (`for (;;) { work(); await null }`) cannot hold the frame longer
-  than a single call can. JavaScript that runs inside another run, such as
+  `_ready` or `_process`), and one drain of the Promise job queue (see
+  "Promise jobs"). All the Promise jobs that one drain runs share that one
+  limit, so an `async` loop that awaits between short steps
+  (`for (;;) { work(); await null }`) cannot hold the frame longer than a
+  single call can. JavaScript that runs inside another run, such as
   the jobs drained while a script loads during a call, counts toward that
   call. A `Callable` or signal handler that Godot calls outside such a run has
   no limit.
@@ -218,6 +284,36 @@ A loop that spends almost all of its time blocked in native calls (for
 example `while (!done) OS.delay_msec(100)`) is therefore not stopped by the
 limit; it freezes the frame like any long native call. Keep waits
 asynchronous (signals, `await`, timers).
+
+## Garbage collection
+
+JavaScript frees most values at once, when the last reference to them goes
+away. Values that refer to each other in a circle, which Vue makes for each
+component, wait for a garbage collection. A collection stops everything while
+it walks the whole heap, so its time grows with the heap and not with the
+garbage, and it cannot be split. The runtime therefore chooses its moment:
+
+- **On a still screen**: nothing on the screen changed for 250 ms and the heap
+  grew by 1 MB or more since the last collection.
+- **On a screen that never stops moving** (a 3D character, a video): no
+  JavaScript ran for 250 ms, and the heap grew by half of the limit below.
+- **At the limit**: when the heap has grown by
+  `godot_js_runtime/runtime/garbage_growth_mb` (default 32 MB), or by half of
+  its size when that is more, a collection interrupts JavaScript at once.
+
+So the heap is never larger than its size after the last collection plus that
+growth: an app that keeps 12 MB alive uses at most 44 MB, one that keeps 80 MB
+at most 112 MB (with a higher memory limit up to 120 MB). A collection also comes before the heap reaches 7/8 of
+`godot_js_runtime/runtime/memory_limit_mb` (default 128 MB), because an
+allocation over the memory limit fails without one. A smaller growth limit
+saves memory and makes collections during an animation more likely.
+
+`collectGarbage()` from `godot-js` collects at once: call it where a pause does
+not matter, for example behind a loading screen.
+`GodotJavaScriptRuntimeInfo.get_garbage_collection_info()` returns a
+Dictionary with `heap_bytes`, `threshold_bytes` (where the next collection
+interrupts JavaScript), `idle_collections`, `longest_idle_usec` and
+`forced_collections`.
 
 ## GDExtension classes and newer engine API
 
