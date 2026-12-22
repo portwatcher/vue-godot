@@ -4,7 +4,8 @@ import { createRequire } from 'node:module'
 import test from 'node:test'
 import { document, host, inStep, task } from './setup.mjs'
 
-const { createApp, nextTick, reactive } = createRequire(import.meta.url)('vue')
+const { createApp, nextTick, reactive, ref } = createRequire(import.meta.url)('vue')
+const { createMemoryHistory, createRouter, RouterLink } = createRequire(import.meta.url)('vue-router')
 const { body } = document
 
 async function mounted(template, state = {}, extra = {}) {
@@ -145,5 +146,47 @@ test('hoisted static content and v-html', async () => {
   assert.equal(root.lastElementChild.innerHTML, '<b>1</b>')
   data.html = '<i>2</i>'
   await nextTick()
+  await inStep(assert)
+})
+
+test('a deep ref keeps the element itself, not a proxy', () => {
+  const element = document.createElement('dialog')
+  assert.equal(ref(element).value, element)
+  assert.equal(reactive({ event: new Event('x') }).event instanceof Event, true)
+  assert.deepEqual([element, new Event('x'), element.style, element.classList].map((value) => Object.prototype.toString.call(value)), [
+    '[object HTMLDialogElement]', '[object Event]', '[object CSSStyleDeclaration]', '[object DOMTokenList]',
+  ])
+  const target = [new Event('x'), document, new globalThis.ResizeObserver(() => {})]
+  target.forEach((value) => assert.equal(ref(value).value, value))
+})
+
+test('RouterLink takes its own links, and leaves the others to onNavigate', async () => {
+  // `@vue-godot/browser` provides it in an app.
+  globalThis.history ??= { state: null }
+  const page = (text) => ({ template: `<h1>${text}</h1>` })
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/', component: page('Home') }, { path: '/next', component: page('Next') }] })
+  const seen = []
+  document.onNavigate = ({ href }) => seen.push(href)
+  body.replaceChildren()
+  const root = document.createElement('div')
+  body.append(root)
+  const app = createApp({
+    components: { RouterLink },
+    template: `<RouterLink to="/next"><b>Next</b></RouterLink><RouterLink to="/" target="_blank">New</RouterLink><a href="https://example.test/">Out</a><RouterView></RouterView>`,
+  })
+  app.use(router)
+  await router.push('/')
+  app.mount(root)
+  await task()
+  const [next, blank, outside] = root.querySelectorAll('a')
+  host.tap(next.firstChild._id)
+  await task()
+  assert.deepEqual([router.currentRoute.value.path, root.querySelector('h1').textContent, next.className], ['/next', 'Next', 'router-link-active router-link-exact-active'])
+  host.tap(blank._id)
+  host.tap(outside._id)
+  await task()
+  assert.equal(router.currentRoute.value.path, '/next')
+  assert.deepEqual(seen, ['/', 'https://example.test/'])
+  app.unmount()
   await inStep(assert)
 })

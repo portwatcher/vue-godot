@@ -7,6 +7,10 @@ export interface EventInit {
 }
 
 export class Event {
+  /** Vue makes a proxy of each `[object Object]` in a `ref`. `installDom` gives the classes their own names. */
+  get [Symbol.toStringTag](): string {
+    return 'Event'
+  }
   static readonly NONE = 0
   static readonly CAPTURING_PHASE = 1
   static readonly AT_TARGET = 2
@@ -334,6 +338,9 @@ interface Registration {
 }
 
 export class EventTarget {
+  get [Symbol.toStringTag](): string {
+    return 'EventTarget'
+  }
   /** Lives on the prototype until the first listener, so an element without listeners pays nothing. */
   declare _listeners: Registration[] | null
 

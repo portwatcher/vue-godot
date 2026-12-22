@@ -163,6 +163,13 @@ test('ResizeObserver: an element that is inserted later, and again', async () =>
   body.append(element)
   await wait()
   assert.equal(listens(), true)
+  // The engine repeats the size for a second observer. The first one has it already.
+  const second = []
+  const other = new globalThis.ResizeObserver(([entry]) => second.push(entry.contentRect.width))
+  other.observe(element)
+  resize(10)
+  assert.deepEqual([seen, second], [[10], [10]])
+  other.disconnect()
   observer.disconnect()
   assert.equal(listens(), false)
   resize(20)

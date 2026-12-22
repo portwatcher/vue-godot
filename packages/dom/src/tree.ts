@@ -651,7 +651,7 @@ export class Element extends ParentNode {
     // `<html>` has no parent in the engine.
     if (parent) batch.insert(id, parent, before)
     if (this._hasState) this._writeState(bridge)
-    if (this._observed) bridge.defer(this)
+    if (this._observed) bridge.watchSize(this)
     this._materializeChildren(bridge)
   }
   /** @internal */

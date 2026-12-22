@@ -11,22 +11,21 @@ Godot 4.8, release build of `godot-js-runtime` 0.2.0 (QuickJS), Vue 3.5 in produ
 
 | Step, ms | Vue without a host | DOM without Vue | Own renderer | `@vue/runtime-dom` |
 |---|---|---|---|---|
-| Mount | 3.49 | 8.28 | 11.97 | 12.31 |
-| Mount, for each element | 3.5 µs | 8.3 µs | 12.0 µs | 12.3 µs |
-| One class changes | 2.75 | – | 2.95 | 2.90 |
-| 50 texts change | 2.75 | – | 2.99 | 2.93 |
-| Reverse the keyed list | 2.88 | – | 3.13 | 3.09 |
-| Unmount | 0.44 | 0.27 | 0.68 | 0.68 |
+| Mount | 4.14 | 6.00 | 9.76 | 10.00 |
+| Mount, for each element | 4.1 µs | 6.0 µs | 9.8 µs | 10.0 µs |
+| One class changes | 3.17 | – | 3.04 | 3.06 |
+| 50 texts change | 3.18 | – | 3.09 | 3.04 |
+| Reverse the keyed list | 3.30 | – | 3.24 | 3.18 |
+| Unmount | 0.48 | 0.29 | 0.72 | 0.73 |
 | Heap for each element | 867 B | 590 B | 1,371 B | 1,362 B |
 
-Two more runs of 15 rounds gave 12.5 and 12.9 ms for the mount with `@vue/runtime-dom`, and 12.4 and 12.5 ms with the own
-renderer. So the own renderer saves less than 4 % of a mount and nothing that matters in the other steps. We use `@vue/runtime-dom`: `v-model`,
+So the own renderer saves about 2 % of a mount and nothing that matters in the other steps. We use `@vue/runtime-dom`: `v-model`,
 `v-show`, modifiers, `Transition`, `TransitionGroup`, scoped styles and every library that imports `vue` work without an alias
 or a copy. The updates are almost only Vue's own comparison of the 143 rows.
 
-On the engine (`e4e1b8b`), the same mount is 12.8 ms JavaScript, 0.6 ms native call, 7.2 ms layout and 5.6 ms paint. The mount
-sends 4,157 operations in 102 KB. 5 ms of the 12.3 ms encode this buffer: without any encoding, the mount takes 6.9 ms.
-A click through capture and bubble takes 30 µs, a `pointermove` 15 µs.
+On the engine (`fe8d41b`), the same mount is 10.2 ms JavaScript, 0.5 ms native call, 7.6 ms layout and 5.4 ms paint. The mount
+sends 4,157 operations in 60 KB. An unmount takes 0.9 ms in JavaScript and 4.6 ms in the native call.
+A click through capture and bubble takes 30 µs, a `pointermove` 9 µs.
 
 No number comes from a phone yet.
 
@@ -49,6 +48,12 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
   and bubble, then the default action, and returns `prevented`. `mouse…`, `…enter`, `…leave`, `dblclick`, `focus`, `blur`,
   `submit`, `invalid`, `cancel`, `close`, `toggle` and `lostpointercapture` are made here.
 - **`<select>`** has one text in the engine, the label of the chosen option. The options stay in JavaScript.
+- **What the page does not see** — the list of a `<select>`, the palette of a color field, a validation message — is a small
+  tree outside the document. The engine gets it as a part of `<html>` in the top layer. Queries and `activeElement` do not show it.
+- **The DOM has no Godot code.** What needs the platform comes through `document.platform`: pictures, file, date and
+  color pickers. `@vue-godot/dom/godot` has the picture loader and the 3D view.
+- **Classes have their names** (`[object HTMLDivElement]`). Vue decides by this text: without it, `ref()` would keep a
+  proxy of the element and not the element.
 - `window` is `globalThis`. Events that `@vue-godot/browser` sends to `window` (`popstate`, `storage`, `online`) are passed on.
 
 ### Files
@@ -57,13 +62,17 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 |---|---|
 | `src/tree.ts` | `Node`, `Text`, `Comment`, `DocumentFragment`, `Element`, `HTMLElement`, `SVGElement` |
 | `src/elements.ts` | Elements with behaviour: form controls, `<dialog>`, `<details>`, `<label>`, `<a>`, `<template>` |
+| `src/overlay.ts`, `src/pickers.ts`, `src/validation.ts` | The sheets outside the document: select list, palette, validation message |
+| `src/image.ts`, `src/view.ts` | `<img>` and `<godot-view>` |
+| `src/observers.ts`, `src/mutations.ts` | `ResizeObserver`, `IntersectionObserver`, `MutationObserver` |
+| `src/platform.ts`, `src/godot` | What the platform provides, and its Godot part: picture loader, `SceneView` |
 | `src/events.ts` | Event classes and the dispatch |
 | `src/bridge.ts` | The only file that talks to `ElementHost` |
 | `src/document.ts`, `src/window.ts`, `src/media.ts` | `document`, `matchMedia`, `getComputedStyle`, environment |
 | `src/style.ts`, `src/lists.ts`, `src/selectors.ts`, `src/html.ts` | `style`, `classList` and `dataset`, selectors, HTML text |
 | `src/globals.ts`, `src/install.ts` | `installDom` |
 | `src/testing.ts` | `FakeHost` |
-| `bench` | The compared renderers and the slice page |
+| `bench` | The compared renderers, the two slice pages and the checks on the engine |
 
 ## DOM members
 
@@ -76,19 +85,48 @@ or because no test on the engine uses them.
 | Text | `textContent`, `innerText`, `innerHTML`, `outerHTML` (read) | | Repair of broken HTML, `document.write` |
 | Attributes | `get`/`set`/`has`/`remove`/`toggleAttribute`, `…NS`, `id`, `className`, `classList`, `dataset`, `style`, `hidden`, `title`, `lang`, `dir`, `tabIndex` | `inert`, `contentEditable` | Code in `on…` attributes, `Attr` nodes |
 | Queries | `querySelector(All)`, `matches`, `closest`, `getElementById`, `getElementsBy…`, `elementFromPoint` (contract); all combinators, attributes, `:not`, `:is`, `:where`, `:has`, `:nth-child`, form states | `:nth-of-type`, `:has(> x)` | Pseudo elements |
-| Measure | `getBoundingClientRect`, `scrollTop`; `getClientRects`, `offset…`, `client…`, `getComputedStyle` (contract) | Rects of an inline text range | |
+| Measure | `getBoundingClientRect`, `scrollTop`; `getClientRects`, `offset…`, `client…` (contract); `getComputedStyle` (empty until the engine has `getComputedValue`) | Rects of an inline text range | |
 | Scroll | `scrollIntoView`, `scrollTop =`, `scrollTo`, `scrollBy`, `window.scrollTo` | | |
 | Events | All event classes of the contract, capture, `once`, `passive`, `signal`, `on…` properties, `CustomEvent`, `click()` | `ClipboardEvent`, `DragEvent` and `DataTransfer`, touch events | `document.createEvent` |
-| Pointer | Pointer and mouse events, enter and leave; capture (contract) | More than one primary pointer | |
+| Pointer | Pointer and mouse events, enter and leave, capture | More than one primary pointer | |
 | Focus | `focus`, `blur`, `activeElement`, focus events | `autofocus` outside a dialog | |
-| `<dialog>` | `showModal`, `show`, `close`, `requestClose`, `returnValue`, `cancel`, `close`, Back, `method="dialog"` | Popover attributes | |
-| Forms | `<form>`: `submit`, `requestSubmit`, `reset`, `elements`, Enter; `<label for>`; `<button type>`; validation with `validity`, `invalid`, `setCustomValidity` | Validation message on the screen, `:user-invalid` and `:invalid` in the engine, `FormData(form)` | Submit to a server by the page |
-| Controls | `value`, `checked`, `indeterminate`, `selectionStart`, `setSelectionRange`, `select()`; checkbox, radio, select and options | The list of `<select>`, `range`, `color`, date and file pickers | |
-| `<img>` | Attributes | Loading, `srcset`, `lazy`, decoded size, cache, `load`, `error` | |
+| `<dialog>` | `showModal`, `show`, `close`, `requestClose`, `returnValue`, `cancel`, `close`, dialogs in dialogs, a press on the backdrop, Back, `method="dialog"` | Popover attributes | |
+| Forms | `<form>`: `submit`, `requestSubmit`, `reset`, `elements`, Enter; `<label for>`; `<button type>`; validation with `validity`, `invalid`, `setCustomValidity`, `validationMessage`, the message on the screen and `:invalid` | `:user-invalid` in the engine, `FormData(form)` | Submit to a server by the page |
+| Controls | `value`, `checked`, `indeterminate`, `selectionStart`, `setSelectionRange`, `select()`; checkbox, radio, number, range (drag and keys), color, select with its list; file and date through `document.platform` | A date picker of our own | |
+| `<img>` | `src`, `srcset`, `sizes`, `loading`, `currentSrc`, `complete`, `naturalWidth`, `decode()`, `load`, `error`, `new Image()` | | `<picture>`, animated pictures |
+| `<a>` | `href` and its parts, `target`, `download`, `#fragment`; everything else goes to `document.onNavigate`, `window.open` too | | |
 | `<video>`, `<audio>`, `Audio` | | `play`, `pause`, `currentTime`, events | Media Source |
-| 3D | | A host element for a Godot scene (`setControl`) | `<canvas>` contexts |
-| Observers | `ResizeObserver` (contract), `MutationObserver` | `IntersectionObserver`; a `ResizeObserver` on an element that is inserted later | |
+| 3D | `<godot-view>` with `control` | | `<canvas>` contexts |
+| Observers | `ResizeObserver`, `IntersectionObserver`, `MutationObserver` | | |
 | Document | `title`, `cookie` (memory), `visibilityState`, `hidden`, `head`, `body`, `defaultView`, `matchMedia`, `innerWidth`, `devicePixelRatio` | `execCommand('copy')` | Frames, `document.open` |
+
+### What waits for the engine
+
+The DOM side is done and tested, but the screen does not show it yet:
+
+| Part | Missing in the engine |
+|---|---|
+| Picture of `<img>`, control of `<godot-view>` | `setTexture`, `setControl`. The checks use a stand-in |
+| `getComputedStyle`, and with it the automatic end of a `<Transition>` | `getComputedValue`. Until then a `<Transition>` without `:duration` ends at once |
+| Thumb of `range`, color of `color`, text of `file`, bar of `<progress>` | A box or a drawing in these elements |
+| `<img>` with only one given size | The other size does not follow the ratio of the picture |
+
+### Back
+
+`document.handleBack()` closes the topmost entry: a list of ours, or a modal dialog, which gets `cancel` and then `close`. It returns
+false when there is nothing to close. Then the app goes back in its router or leaves. `document.canHandleBack` tells it before the
+gesture ends, for the preview of Android. A `cancel` with `preventDefault()` keeps the dialog open, and the answer is still true.
+
+### Pictures
+
+`<img>` asks for its picture once for all attributes that change together. The loader learns the size of the element on the screen, and
+gives a picture that is at most twice as large in each direction. `loading="lazy"` waits until the element is 800 pixels from the screen.
+`naturalWidth` and the layout always have the size of the original.
+
+`createImageLoader()` of `@vue-godot/dom/godot` downloads with `fetch`, decodes and shrinks on a worker thread, keeps decoded
+pictures in memory (64 MiB that nobody shows) and files on the disk as long as `Cache-Control: max-age` allows. A PNG of 1536 x 2048
+takes 85 ms on a MacBook from `src` to `load`, and the longest frame meanwhile is 2.5 ms. `@vue-godot/html` has its own
+loader; that one decodes on the main thread and does not know the size on the screen.
 
 ### `v-html`
 
@@ -98,7 +136,7 @@ sanitizer in the runtime, and no switch for "trusted" HTML.
 
 ## Tests
 
-- `npm test`: 29 tests on `FakeHost`. One makes 6,000 random changes, one 60 random orders of a keyed list. The tree in
+- `npm test`: 52 tests on `FakeHost`. One makes 6,000 random changes, one 60 random orders of a keyed list. The tree in
   the engine must equal the document, every operation must name a known node, and no id may stay behind.
 - `npm run test:vue`: the unit tests of `@vue/runtime-dom` 3.5.29. All of them pass on jsdom (219 of 219).
 
@@ -114,17 +152,29 @@ sanitizer in the runtime, and no switch for "trusted" HTML.
 | `0` becomes `0px`, `border` fills `border-bottom` | `style` keeps what was written. The engine reads it by the rules of CSS |
 | `display` is `block` by default | Needs the cascade, so the engine, not `FakeHost` |
 
-- `npm run test:slice`: one page with `v-if`, `v-show`, `v-model`, a keyed `<TransitionGroup>`, `Teleport`, refs, a form, a
-  modal dialog and modifiers goes through the same 17 steps in Chrome and on the engine. Both get real input: taps, typed text,
-  Backspace, Enter and Escape. After each step the HTML, the focus, the page scroll and the text selection are equal, and all 711 of
-  711 boxes are within 1 px. The events are the same but for the first three differences below. In 4 of 18 snapshots the
-  order is exactly the same too.
+- `npm run test:slice`: two pages go through the same steps in Chrome and on the engine. Both get real input: taps, a drag, typed text,
+  Tab, Enter, Escape and arrow keys, and another window size. The first page has `v-if`, `v-show`, `v-model`, a keyed `<TransitionGroup>`,
+  `Teleport`, refs, a form and a modal dialog. The second one has `Transition`, `KeepAlive`, dialogs in dialogs, range, number, radio and
+  validation, pointer capture, both observers, `matchMedia` and pictures from a local server.
+
+| 52 snapshots | Result |
+|---|---|
+| HTML; focus, page scroll, values, text selection | Equal in all |
+| Boxes within 1 px | 2,376 of 2,376 |
+| Events | Equal in all, but for the differences below. In 22 snapshots without any difference |
+| Requests for pictures (`srcset`, `lazy`) | The same ones |
+
+  Then the engine runs 20 checks alone (`bench/checks.ts`): select list, Back, dragged slider, palette, place of the validation message,
+  decoded size and caches of pictures, and a 3D scene in `<godot-view>` that stops outside the screen.
 
 ### Known differences to Chrome
 
 | Difference | Reason |
 |---|---|
-| After a tap, Chrome sends `mouseover`, `mousedown` and `mouseup` between `pointerout` and `focusin`. Here each one comes with its pointer event, so a finger that starts to scroll also makes a `mousedown` | Only the answer to `pointerdown` can keep the focus in the engine. With the order of Chrome, `@mousedown.prevent` would stop working |
+| Chrome moves the focus between `mousedown` and `mouseup`, here it moves after `mouseup` | The engine learns the answer to `mousedown` with the end of the tap |
+| A tap on plain content of a dialog gives the dialog the focus in Chrome | The engine does not focus a dialog |
+| A tap on a range slider makes no mouse events and no focus in Chrome | Here a range is like the other controls |
+| `IntersectionObserver` compares with its root only | A scroll container in between does not clip |
 | Chrome sends `focusout` when the focused element is removed | The contract of the engine leaves it out |
 | Chrome sends `beforeinput` for Enter in a field with one line | Left out by the engine |
 | `close` of a dialog and `toggle` need `setTimeout` | `@vue-godot/browser` has to be installed before the DOM |

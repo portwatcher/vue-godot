@@ -2,7 +2,7 @@ import type { NodeId, PointerHostEvent } from '@vue-godot/css'
 import type { Bridge } from './bridge.js'
 import type { Document } from './document.js'
 import { type ParsedUrl, queueTask, resolveUrl, warn } from './env.js'
-import { Event, SubmitEvent } from './events.js'
+import { Event, InputEvent, SubmitEvent } from './events.js'
 import { HTMLImageElement } from './image.js'
 import type { Overlay } from './overlay.js'
 import { openColors, openOptions, tellChange } from './pickers.js'
@@ -181,24 +181,26 @@ abstract class TextControl extends FormControl {
     return true
   }
 
-  private selection(): { selectionStart: number; selectionEnd: number } {
+  /** Null when the control has no text cursor, for example a checkbox or a number field. */
+  private selection(): { selectionStart: number | null; selectionEnd: number | null } {
+    if (!(this.localName === 'textarea' || /^(text|search|tel|url|password)$/.test(this.type))) return { selectionStart: null, selectionEnd: null }
     const end = this.value.length
-    return this.native ? (this.ownerDocument._bridge.read()?.getTextState(this._id) ?? { selectionStart: end, selectionEnd: end }) : { selectionStart: end, selectionEnd: end }
+    return (this.native ? this.ownerDocument._bridge.read()?.getTextState(this._id) : null) ?? { selectionStart: end, selectionEnd: end }
   }
-  get selectionStart(): number {
+  get selectionStart(): number | null {
     return this.selection().selectionStart
   }
-  set selectionStart(start: number) {
-    this.setSelectionRange(start, Math.max(start, this.selectionEnd))
+  set selectionStart(start: number | null) {
+    this.setSelectionRange(start, Math.max(start ?? 0, this.selectionEnd ?? 0))
   }
-  get selectionEnd(): number {
+  get selectionEnd(): number | null {
     return this.selection().selectionEnd
   }
-  set selectionEnd(end: number) {
-    this.setSelectionRange(Math.min(end, this.selectionStart), end)
+  set selectionEnd(end: number | null) {
+    this.setSelectionRange(Math.min(end ?? 0, this.selectionStart ?? 0), end)
   }
-  setSelectionRange(selectionStart: number, selectionEnd: number): void {
-    if (this.native) this.ownerDocument._bridge.read()?.setTextState(this._id, { selectionStart, selectionEnd })
+  setSelectionRange(start: number | null, end: number | null): void {
+    if (this.native) this.ownerDocument._bridge.read()?.setTextState(this._id, { selectionStart: start ?? 0, selectionEnd: end ?? 0 })
   }
   select(): void {
     this.focus()
@@ -520,6 +522,7 @@ export class HTMLInputElement extends TextControl {
     if (type === 'range') return this.slideKey(key)
     if (key === ' ' && (type === 'color' || type === 'file')) return this.showPicker()
     if (type === 'number' && (key === 'ArrowUp' || key === 'ArrowDown') && this.stepSize !== null && !this.hasAttribute('readonly')) {
+      if (!this.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true }))) return
       const { value } = this
       this.stepUp(key === 'ArrowUp' ? 1 : -1)
       if (this.value !== value) tellChange(this)

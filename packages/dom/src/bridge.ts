@@ -31,13 +31,10 @@ import { Element, Node } from './tree.js'
 const SOURCES = new Map<string, readonly HostEventType[]>(Object.entries({
   pointerenter: ['pointerover', 'pointerout'],
   pointerleave: ['pointerover', 'pointerout'],
-  mouseenter: ['pointerover', 'pointerout'],
-  mouseleave: ['pointerover', 'pointerout'],
-  mouseover: ['pointerover'],
-  mouseout: ['pointerout'],
-  mousedown: ['pointerdown'],
-  mousemove: ['pointermove'],
-  mouseup: ['pointerup'],
+  // A finger makes the mouse events at the end of a tap.
+  ...Object.fromEntries(['mouseenter', 'mouseleave', 'mouseover', 'mouseout', 'mousedown', 'mousemove', 'mouseup'].map((type) => [
+    type, ['pointerover', 'pointerout', 'pointerdown', 'pointermove', 'pointerup', 'pointercancel'],
+  ])),
   gotpointercapture: [],
   lostpointercapture: ['pointerup', 'pointercancel'],
   dblclick: ['click'],
@@ -51,6 +48,8 @@ const HOST_TYPES = new Set<string>([
   'transitionstart', 'transitionend', 'transitioncancel', 'animationstart', 'animationiteration', 'animationend',
   'animationcancel',
 ] satisfies HostEventType[])
+/** A finger that moves this far does not tap. The value of the engine. */
+const TAP_SLOP = 8
 /** Wanted without any listener: default actions, `activeElement` and dialogs need them. */
 const ALWAYS: readonly HostEventType[] = ['click', 'keydown', 'focusin', 'focusout', 'input', 'change', 'dismiss']
 
@@ -86,6 +85,11 @@ export class Bridge {
   private readonly free: NodeId[] = []
   private readonly wanted = new Set<HostEventType>(ALWAYS)
   private readonly deferred = new Set<Element>()
+  private readonly unwatched = new Set<Element>()
+  /** The element that the mouse events of a finger touched last. */
+  private hovered: Element | null = null
+  /** The finger that can still make a tap. */
+  private tap: { x: number; y: number; up: Element | null } | null = null
 
   constructor(private readonly document: Document) {}
 
@@ -154,6 +158,7 @@ export class Bridge {
       node._id = 0
       if (node instanceof Element) {
         if (this.active === node) this.active = null
+        if (this.hovered === node) this.hovered = null
         if (this.layers.length) this.leaveTopLayer(node)
         node._released()
       }
@@ -197,6 +202,11 @@ export class Bridge {
     if (this.deferred.size === 0) void Promise.resolve().then(() => this.settle())
     this.deferred.add(element)
   }
+  /** Asks for `resize`, after the batch, because the element can still be in it. */
+  watchSize(element: Element): void {
+    this.unwatched.add(element)
+    this.defer(element)
+  }
   settle(): void {
     if (!this.deferred.size) return
     const list = [...this.deferred]
@@ -205,7 +215,7 @@ export class Bridge {
       if (!element._id) continue
       element._writeStyle()
       element._settle(this)
-      if (element._observed) this.host?.listen(element._id, 'resize', true)
+      if (this.unwatched.delete(element) && element._observed) this.host?.listen(element._id, 'resize', true)
     }
   }
 
@@ -368,24 +378,59 @@ export class Bridge {
     }
     const open = this.send(target, new PointerEvent(type, init))
     if (open) target._pointerDefault(event)
+    const touch = event.pointerType === 'touch'
     const twin = MOUSE_TWIN[type]
     // `preventDefault()` on `pointerdown` stops the mouse events, but only `mousedown` can stop the focus change.
-    const twinOpen = twin && (open || type !== 'pointerdown') ? this.send(target, new MouseEvent(twin, init)) : true
-    if (type === 'pointerover') this.crossing('pointerenter', 'mouseenter', target, relatedTarget, init)
-    else if (type === 'pointerout') this.crossing('pointerleave', 'mouseleave', target, relatedTarget, init)
+    const twinOpen = twin && !touch && (open || type !== 'pointerdown') ? this.send(target, new MouseEvent(twin, init)) : true
+    if (type === 'pointerover') this.crossing('pointerenter', touch ? null : 'mouseenter', target, relatedTarget, init)
+    else if (type === 'pointerout') this.crossing('pointerleave', touch ? null : 'mouseleave', target, relatedTarget, init)
     else if (type === 'pointerup' || type === 'pointercancel') this.endCapture(event.pointerId)
+    if (touch) return this.touch(event, target, init, open)
     return type === 'pointerdown' ? !twinOpen : !open || !twinOpen
   }
 
+  /**
+   * A finger makes mouse events only with a tap, all of them after `pointerout`, as in browsers.
+   * Returns true when `mousedown` was prevented, so that the engine leaves the focus alone.
+   */
+  private touch({ type, x, y }: PointerHostEvent, target: Element, init: PointerEventInit, open: boolean): boolean {
+    const { tap } = this
+    if (type === 'pointerdown') this.tap = open ? { x, y, up: null } : null
+    else if (type === 'pointercancel') this.tap = null
+    else if (type === 'pointermove') {
+      if (tap && Math.hypot(x - tap.x, y - tap.y) >= TAP_SLOP) this.tap = null
+    } else if (type === 'pointerup' && tap) tap.up = target
+    else if (type === 'pointerout' && tap?.up) {
+      this.tap = null
+      const { hovered } = this
+      const mouse = (name: string, buttons = 0): boolean => this.send(target, new MouseEvent(name, { ...init, relatedTarget: null, button: 0, buttons, detail: 1 }))
+      if (hovered !== target) {
+        const from = hovered?._id ? hovered : null
+        if (from) {
+          this.send(from, new MouseEvent('mouseout', { ...init, relatedTarget: target }))
+          this.crossing(null, 'mouseleave', from, target, init)
+        }
+        this.send(target, new MouseEvent('mouseover', { ...init, relatedTarget: from }))
+        this.crossing(null, 'mouseenter', target, from, init)
+        this.hovered = target
+      }
+      mouse('mousemove')
+      const free = mouse('mousedown', 1)
+      mouse('mouseup')
+      return !free
+    }
+    return false
+  }
+
   /** `enter` and `leave` go to every element that the pointer entered or left, and do not bubble. */
-  private crossing(pointer: string, mouse: string, target: Element, related: Element | null, init: MouseEventInit): void {
+  private crossing(pointer: string | null, mouse: string | null, target: Element, related: Element | null, init: MouseEventInit): void {
     const crossed: Element[] = []
     for (let up: Element | null = target; up && !up.contains(related); up = up.parentElement) crossed.push(up)
-    if (pointer === 'pointerenter') crossed.reverse()
+    if (pointer === 'pointerenter' || mouse === 'mouseenter') crossed.reverse()
     const own = { ...init, bubbles: false, cancelable: false }
     for (const element of crossed) {
-      this.send(element, new PointerEvent(pointer, own))
-      this.send(element, new MouseEvent(mouse, own))
+      if (pointer) this.send(element, new PointerEvent(pointer, own))
+      if (mouse) this.send(element, new MouseEvent(mouse, own))
     }
   }
 

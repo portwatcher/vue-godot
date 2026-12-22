@@ -1,13 +1,47 @@
 import './browser'
 import { document } from '../src/install'
-import { Control, FileAccess, type InputEvent, InputEventKey, InputEventScreenTouch, Key, OS, Vector2 } from 'godot'
-import { createSurface, type SurfaceJob, SurfaceHost } from './hosts'
-import { type Input, runScenario } from './scenario'
+import { SurfaceHost } from '@vue-godot/css/host'
+import { Control, FileAccess, type InputEvent, InputEventKey, InputEventScreenDrag, InputEventScreenTouch, Key, OS, Vector2 } from 'godot'
+import type { NodeId } from '../../css/dist'
+import { createImageLoader } from '../src/godot'
+import { runChecks } from './checks'
+import { createHost, type SurfaceJob } from './hosts'
+import { type Input, PAGES, type PageName, runScenario, type Snapshot } from './scenario'
 
-const KEYS = { Backspace: Key.KEY_BACKSPACE, Tab: Key.KEY_TAB, Escape: Key.KEY_ESCAPE, Enter: Key.KEY_ENTER }
+const KEYS: Record<string, Key> = {
+  Backspace: Key.KEY_BACKSPACE, Tab: Key.KEY_TAB, Escape: Key.KEY_ESCAPE, Enter: Key.KEY_ENTER, ArrowRight: Key.KEY_RIGHT, ArrowUp: Key.KEY_UP, ArrowDown: Key.KEY_DOWN,
+}
+
+/** The engine has no `setTexture` and `setControl` yet. This one remembers them and puts a control on its box. */
+export class TestHost extends SurfaceHost {
+  readonly textures = new Map<NodeId, object>()
+  readonly controls = new Map<NodeId, Control>()
+  override setTexture(id?: NodeId, texture?: object | null): void {
+    if (texture) this.textures.set(id!, texture)
+    else this.textures.delete(id!)
+  }
+  override setControl(id?: NodeId, control?: object | null): void {
+    const old = this.controls.get(id!)
+    if (old) this.control.remove_child(old)
+    this.controls.delete(id!)
+    if (!control) return
+    this.controls.set(id!, control as Control)
+    this.control.add_child(control as Control)
+  }
+  place(): void {
+    for (const [id, control] of this.controls) {
+      const box = this.getRect(id)
+      control.visible = box !== null
+      if (!box) continue
+      control.position = new Vector2(box.x, box.y)
+      control.size = new Vector2(box.width, box.height)
+    }
+  }
+}
 
 export default class SliceProof extends Control {
-  private waiting: { frames: number; done: () => void } | null = null
+  private waiting: { frames: number; done: () => void }[] = []
+  private host: TestHost | null = null
 
   _ready(): void {
     this.run().catch((error: Error) => {
@@ -16,27 +50,45 @@ export default class SliceProof extends Control {
     })
   }
   _process(): void {
+    this.host?.place()
     const { waiting } = this
-    if (!waiting || --waiting.frames > 0) return
-    this.waiting = null
-    waiting.done()
+    this.waiting = waiting.filter((entry) => --entry.frames > 0)
+    for (const { frames, done } of waiting) if (frames <= 0) done()
   }
-  private frames(frames: number): Promise<void> {
-    return new Promise((done) => (this.waiting = { frames, done }))
-  }
+  private readonly frames = (frames: number): Promise<void> => new Promise((done) => this.waiting.push({ frames, done }))
 
   /** Input goes in where Godot itself puts the input of the window. */
   private async send(...events: InputEvent[]): Promise<void> {
     for (const event of events) this.get_viewport().push_input(event, true)
     await this.frames(3)
   }
+  private touch(x: number, y: number, pressed: boolean): InputEvent {
+    const event = new InputEventScreenTouch()
+    event.position = new Vector2(x, y)
+    event.pressed = pressed
+    return event
+  }
+  private environment(width: number, height: number): void {
+    const environment = { width, height, pixelRatio: 1, dark: false, reducedMotion: false, hover: false, safeArea: [0, 0, 0, 0] as [number, number, number, number] }
+    if (document._bridge.host) document.setEnvironment(environment)
+    else document.attach(this.host!, environment)
+  }
   private readonly input: Input = {
-    tap: (x, y) => this.send(...[true, false].map((pressed) => {
-      const event = new InputEventScreenTouch()
-      event.position = new Vector2(x, y)
-      event.pressed = pressed
-      return event
-    })),
+    tap: (x, y) => this.send(this.touch(x, y, true), this.touch(x, y, false)),
+    drag: async (fromX, fromY, toX, toY) => {
+      await this.send(this.touch(fromX, fromY, true))
+      for (let step = 1; step <= 4; step++) {
+        const event = new InputEventScreenDrag()
+        event.position = new Vector2(fromX + ((toX - fromX) * step) / 4, fromY + ((toY - fromY) * step) / 4)
+        event.relative = new Vector2((toX - fromX) / 4, (toY - fromY) / 4)
+        await this.send(event)
+      }
+      await this.send(this.touch(toX, toY, false))
+    },
+    resize: async (width, height) => {
+      this.environment(width, height)
+      await this.frames(3)
+    },
     type: async (text) => {
       for (const character of text) {
         const event = new InputEventKey()
@@ -55,20 +107,21 @@ export default class SliceProof extends Control {
   }
 
   private async run(): Promise<void> {
-    const job = JSON.parse(FileAccess.get_file_as_string(OS.get_cmdline_user_args().get(0))) as SurfaceJob & { out: string; picture: string }
-    const host = new SurfaceHost(createSurface(this, job))
+    const job = JSON.parse(FileAccess.get_file_as_string(OS.get_cmdline_user_args().get(0))) as SurfaceJob & { out: string; picture: string; address: string }
+    this.host = createHost(new TestHost(), this, job)
+    document.platform = { loadImage: createImageLoader({ directory: 'user://slice-images' }) }
     document.documentElement.setAttribute('data-theme', 'light')
-    document.attach(host, {
-      width: job.viewport[0], height: job.viewport[1], pixelRatio: 1, dark: false, reducedMotion: false, hover: false, safeArea: [0, 0, 0, 0],
-    })
+    this.environment(...job.viewport)
     await this.frames(2)
-    const snapshots = await runScenario(document as unknown as Document, this.input)
+    const snapshots: Partial<Record<PageName, Snapshot[]>> = {}
+    for (const page of Object.keys(PAGES) as PageName[]) {
+      document.documentElement.scrollTop = 0
+      snapshots[page] = await runScenario(document as unknown as Document, this.input, page, { address: job.address })
+    }
+    const checks = await runChecks({ document, host: this.host, input: this.input, frames: this.frames, viewport: this.get_viewport(), address: job.address, picture: job.picture })
     const file = FileAccess.open(job.out, FileAccess.ModeFlags.WRITE)
-    file.store_string(JSON.stringify(snapshots))
+    file.store_string(JSON.stringify({ snapshots, checks }))
     file.close()
-    document.documentElement.scrollTop = 0
-    await this.frames(4)
-    this.get_viewport().get_texture().get_image().save_png(job.picture)
     this.get_tree().quit(0)
   }
 }

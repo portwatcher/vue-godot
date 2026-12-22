@@ -1,5 +1,5 @@
 // Shared steps of the benchmark and the slice proof: bundle, Godot project, run.
-import { spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -33,8 +33,7 @@ export function bundle(entry, outfile, format = 'cjs') {
     format,
     target: 'es2022',
     external: ['godot'],
-    // The package entry of @vue-godot/css also loads the compiler, which needs Node.
-    alias: { '@vue-godot/css': path.join(css, 'dist/ops.js'), vue: 'vue/dist/vue.runtime.esm-bundler.js' },
+    alias: { vue: 'vue/dist/vue.runtime.esm-bundler.js' },
     define: {
       'process.env.NODE_ENV': '"production"',
       __VUE_OPTIONS_API__: 'true',
@@ -75,7 +74,7 @@ function write(name, data) {
   return path.join(artifacts, name)
 }
 
-/** Compiles the CSS for the class names in `source` and returns the job fields for `createSurface`. */
+/** Compiles the CSS for the class names in `source` and returns the job fields for `createHost`. */
 export async function surfaceJob(source, extraClasses = []) {
   const sheet = await tailwind(source, extraClasses)
   return {
@@ -89,14 +88,19 @@ export async function surfaceJob(source, extraClasses = []) {
   }
 }
 
-export function runProject(name, job, { window = false } = {}) {
+export async function runProject(name, job, { window = false } = {}) {
   const out = path.join(artifacts, `${name}.out.json`)
   fs.rmSync(out, { force: true })
   const jobFile = write(`${name}.job.json`, JSON.stringify({ ...job, out }))
   // The scripts quit by themselves; the frame limit ends a run whose script failed.
-  const args = ['--path', project, '--audio-driver', 'Dummy', '--quit-after', '2000', ...(window ? ['--resolution', VIEWPORT.join('x'), '--disable-vsync'] : ['--headless']), '--', jobFile]
-  const result = spawnSync(process.env.GODOT_BIN, args, { encoding: 'utf8', timeout: 60_000 })
-  if (!fs.existsSync(out)) throw new Error(`No answer from ${name} (${result.status ?? result.signal})\n${result.stdout}\n${result.stderr}`)
-  const log = `${result.stdout}\n${result.stderr}`.split('\n').filter((line) => /ERROR|WARNING/.test(line))
+  const args = ['--path', project, '--audio-driver', 'Dummy', '--quit-after', '20000', ...(window ? ['--resolution', VIEWPORT.join('x'), '--disable-vsync'] : ['--headless']), '--', jobFile]
+  let output = ''
+  const status = await new Promise((done, fail) => {
+    const child = spawn(process.env.GODOT_BIN, args, { timeout: 60_000 })
+    for (const stream of [child.stdout, child.stderr]) stream.on('data', (data) => (output += data))
+    child.on('error', fail).on('close', (code, signal) => done(code ?? signal))
+  })
+  if (!fs.existsSync(out)) throw new Error(`No answer from ${name} (${status})\n${output}`)
+  const log = output.split('\n').filter((line) => /ERROR|WARNING/.test(line))
   return { answer: JSON.parse(fs.readFileSync(out, 'utf8')), log }
 }

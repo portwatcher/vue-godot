@@ -36,7 +36,32 @@ test('the engine learns what somebody listens to, and what was prevented', () =>
   assert.deepEqual(host.send(wheel), { prevented: true })
   assert.deepEqual(host.pointer('pointerdown', box._id), { prevented: false })
   box.addEventListener('mousedown', (event) => event.preventDefault())
-  assert.deepEqual(host.pointer('pointerdown', box._id), { prevented: true })
+  assert.deepEqual(host.pointer('pointerdown', box._id, { pointerType: 'mouse' }), { prevented: true })
+})
+
+test('a finger makes the mouse events after its tap, and none after a move', () => {
+  const box = mount('<div><i></i><b></b></div>')
+  const [first, second] = box.children
+  const log = []
+  for (const type of ['pointerdown', 'pointerup', 'pointerout', 'mouseover', 'mouseout', 'mousemove', 'mousedown', 'mouseup']) box.addEventListener(type, (event) => log.push(`${type} ${event.target.localName}`))
+  for (const element of box.children) for (const type of ['mouseenter', 'mouseleave']) element.addEventListener(type, () => log.push(`${type} ${element.localName}`))
+  const touch = (id, end = {}) => {
+    host.pointer('pointerdown', id)
+    host.pointer('pointermove', id, end)
+    host.pointer('pointerup', id, end)
+    return host.pointer('pointerout', id, end).prevented
+  }
+  const pointer = (name) => [`pointerdown ${name}`, `pointerup ${name}`, `pointerout ${name}`]
+  assert.equal(touch(first._id), false)
+  assert.deepEqual(log.splice(0), [...pointer('i'), 'mouseover i', 'mouseenter i', 'mousemove i', 'mousedown i', 'mouseup i'])
+  // The finger stays where the mouse would be.
+  touch(first._id)
+  assert.deepEqual(log.splice(0), [...pointer('i'), 'mousemove i', 'mousedown i', 'mouseup i'])
+  box.addEventListener('mousedown', (event) => event.preventDefault(), { once: true })
+  assert.equal(touch(second._id), true)
+  assert.deepEqual(log.splice(0), [...pointer('b'), 'mouseout i', 'mouseleave i', 'mouseover b', 'mouseenter b', 'mousemove b', 'mousedown b', 'mouseup b'])
+  touch(second._id, { x: 50 })
+  assert.deepEqual(log.splice(0), pointer('b'))
 })
 
 test('enter and leave cross only the elements that change', () => {

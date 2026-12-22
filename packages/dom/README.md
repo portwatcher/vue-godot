@@ -12,6 +12,8 @@ The package is not on npm. In this repository:
 
 ```bash
 npm install
+npm run build --workspace=packages/device
+npm run build --workspace=packages/browser
 npm run build --workspace=packages/css
 npm run build --workspace=packages/dom
 ```
@@ -36,7 +38,7 @@ import { createApp } from 'vue'
 import App from './App.vue'
 
 createApp(App).mount(document.body)
-document.attach(host, environment) // an `ElementHost` of @vue-godot/css
+document.attach(host, environment) // a `SurfaceHost` of @vue-godot/css/host
 ```
 
 The DOM uses the `setTimeout` of `@vue-godot/browser`, for example for the `close` event of a dialog.
@@ -54,9 +56,54 @@ elements, and `isNativeTag` and `isCustomElement` keep their defaults.
 | `document.detach()` | Destroys the nodes in the engine. The document stays usable |
 | `document.setEnvironment(environment)` | Size, theme, motion, pointer: updates the engine, `matchMedia` and `resize` |
 | `document.setVisibility(state)` | `visibilityState` and `visibilitychange` |
-| `document.onNavigate` | Receives a press on `<a href>` that no listener prevented |
+| `document.onNavigate` | Receives a press on `<a href>` that no listener prevented, and `window.open`: `{ href, target, download }` |
+| `document.handleBack()`, `document.canHandleBack` | The Back button of Android: closes the topmost dialog or list. False when nothing is open |
+| `document.platform` | What the platform provides: `loadImage`, `pickFiles`, `pickDate`, `pickColor` |
+| `document.validationMessage` | `(reason, control) => string \| null`: own or translated texts for form validation |
 | `Element`, `HTMLDialogElement`, `PointerEvent`, … | The classes that `installDom` makes global |
+| `<godot-view>` | An element that shows its `control`, a Godot `Control` |
+| `createImageLoader(options?)` from `@vue-godot/dom/godot` | `platform.loadImage`: worker decoding, sizes, memory and disk cache |
+| `SceneView` from `@vue-godot/dom/godot` | A 3D scene for a `<godot-view>`. It renders only while it is on the screen |
 | `FakeHost` from `@vue-godot/dom/testing` | An `ElementHost` without an engine for unit tests: tree, focus, text, top layer, events |
+
+### Pictures, files and Back
+
+```ts
+import { createImageLoader } from '@vue-godot/dom/godot'
+
+document.platform = {
+  loadImage: createImageLoader({ resolve: (url) => (url.startsWith('/') ? `res://public${url}` : url) }),
+  pickFiles: async (input) => openPicker(input.accept, input.multiple), // your function: `File` objects, or null
+}
+document.onNavigate = ({ href }) => openInBrowser(href)
+```
+
+Without `loadImage` pictures stay empty, without `pickFiles` a file field does nothing. Without `pickColor` the DOM shows a palette.
+
+In the handler of the Back button, ask the document first:
+
+```ts
+if (!document.handleBack()) router.back()
+```
+
+### A 3D scene
+
+```ts
+import { SceneView } from '@vue-godot/dom/godot'
+
+const view = new SceneView(scene) // a Node3D with a camera
+onMounted(() => view.attach(element.value))
+onBeforeUnmount(() => view.dispose())
+```
+
+```vue
+<godot-view ref="element" class="h-64 w-full"></godot-view>
+```
+
+Set `isCustomElement: (tag) => tag === 'godot-view'` in the options of the Vue compiler. Pointer events arrive at the element.
+The scene and its `_process` stop while the element is outside the screen or the app is in the background.
+
+> The engine does not draw pictures and controls yet (`setTexture`, `setControl`). See the design document.
 
 ### HTML text
 
@@ -70,12 +117,11 @@ is every `on…` attribute. The parser does not repair broken markup, and it is 
 |---|---|
 | `npm test` | Unit tests on `FakeHost`. After each step the tree of the engine must equal the document |
 | `npm run test:vue -- <vuejs/core checkout>` | The unit tests of `@vue/runtime-dom` on this DOM. `--jsdom` runs them on jsdom, `--verbose` shows the reasons |
-| `npm run test:slice` | One Vue page in Chrome and on the engine with real taps and keys: HTML, every box, events and focus after each step |
+| `npm run test:slice` | Two Vue pages in Chrome and on the engine with real taps, drags and keys: HTML, every box, events and focus after each step. Then checks on the engine alone |
 | `npm run bench` | Cost of the renderers in `godot-js-runtime` |
 
 `test:slice` and `bench` need `GODOT_BIN`, `GODOT_JS_RUNTIME` (an unpacked `addons/godot_js_runtime` of a release) and
-the native build of `packages/css`. `test:slice` also needs Google Chrome and the builds of `packages/device` and
-`packages/browser`. They run on macOS only for now.
+the native build of `packages/css`. `test:slice` also needs Google Chrome. The package needs the build of `packages/browser`, and that one of `packages/device`. They run on macOS only for now.
 
 ## Requirements
 

@@ -2,11 +2,14 @@ import { Document } from './document.js'
 import * as elements from './elements.js'
 import { resolveUrl } from './env.js'
 import * as events from './events.js'
+import { DOMTokenList } from './lists.js'
 import { MutationObserver } from './mutations.js'
 import { IntersectionObserver, ResizeObserver } from './observers.js'
 import { DOMRect } from './rect.js'
 import { escapeCss } from './selectors.js'
+import { CSSStyleDeclaration } from './style.js'
 import * as tree from './tree.js'
+import { MediaQueryList } from './window.js'
 
 type Globals = Record<string, unknown>
 type AddListener = (type: string, listener: (event: events.Event) => void) => void
@@ -42,14 +45,20 @@ export function installDom(target: object = globalThis): Document {
   const { HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, HTMLOptionElement, HTMLButtonElement } = elements
   const { HTMLFormElement, HTMLLabelElement, HTMLDialogElement, HTMLDetailsElement, HTMLAnchorElement } = elements
   const { HTMLImageElement, HTMLProgressElement, HTMLTemplateElement } = elements
-  Object.assign(globals, {
+  const classes = {
     Event, EventTarget, CustomEvent, UIEvent, MouseEvent, PointerEvent, WheelEvent, KeyboardEvent, FocusEvent,
     InputEvent, CompositionEvent, TransitionEvent, AnimationEvent, SubmitEvent, MediaQueryListEvent,
     Node, CharacterData, Text, Comment, DocumentFragment, Document, Element, HTMLElement, SVGElement, DOMException,
     HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, HTMLOptionElement, HTMLButtonElement,
     HTMLFormElement, HTMLLabelElement, HTMLDialogElement, HTMLDetailsElement, HTMLAnchorElement,
     HTMLImageElement, HTMLProgressElement, HTMLTemplateElement,
-    DOMRect, MutationObserver, ResizeObserver, IntersectionObserver,
+    DOMRect, DOMTokenList, CSSStyleDeclaration, MediaQueryList, MutationObserver, ResizeObserver, IntersectionObserver,
+  }
+  // As in browsers. Bundlers can shorten the names of the classes, so these are text.
+  for (const [value, { prototype }] of Object.entries(classes)) {
+    Object.defineProperty(prototype, Symbol.toStringTag, { configurable: true, value })
+  }
+  Object.assign(globals, classes, {
     Image: function Image(width?: number, height?: number) {
       const image = document.createElement('img') as elements.HTMLImageElement
       if (width !== undefined) image.width = width

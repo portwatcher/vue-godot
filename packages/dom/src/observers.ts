@@ -11,23 +11,23 @@ export interface ResizeObserverEntry {
   contentBoxSize: { inlineSize: number; blockSize: number }[]
 }
 
-const observers = new Map<Element, Set<ResizeObserver>>()
+const observers = new WeakMap<Element, Set<ResizeObserver>>()
 
 /** The engine reports a size after layout and before paint. */
 export class ResizeObserver {
-  private readonly targets = new Set<Element>()
+  /** With the last size that the callback got. */
+  private readonly targets = new Map<Element, string>()
   constructor(private readonly callback: (entries: ResizeObserverEntry[], observer: ResizeObserver) => void) {}
 
   observe(target: Element): void {
     if (this.targets.has(target)) return
-    this.targets.add(target)
+    this.targets.set(target, '')
     const set = observers.get(target) ?? new Set()
     observers.set(target, set.add(this))
     const bridge = target.ownerDocument._bridge
     bridge.onResize ??= deliver
     target._observed = true
-    // After the batch, because the element can still be in it.
-    if (target._id) bridge.defer(target)
+    if (target._id) bridge.watchSize(target)
   }
   unobserve(target: Element): void {
     if (!this.targets.delete(target)) return
@@ -39,10 +39,15 @@ export class ResizeObserver {
     if (target._id) target.ownerDocument._bridge.read()?.listen(target._id, 'resize', false)
   }
   disconnect(): void {
-    for (const target of [...this.targets]) this.unobserve(target)
+    for (const target of [...this.targets.keys()]) this.unobserve(target)
   }
   /** @internal */
   _notify(entry: ResizeObserverEntry): void {
+    // The engine sends the size again when a second observer starts, or when only the border changed.
+    const { width, height } = entry.contentRect
+    const size = `${width} ${height}`
+    if (this.targets.get(entry.target) === size) return
+    this.targets.set(entry.target, size)
     this.callback([entry], this)
   }
 }

@@ -2,7 +2,8 @@ import { document } from '../src/install'
 import { ClassDB, Control, FileAccess, OS, Time, type Object as GodotObject } from 'godot'
 import { createApp, nextTick, shallowReactive, type App, type Component } from 'vue'
 import { createDirectRenderer, createNullRenderer } from './direct-renderer'
-import { type BatchKind, createSurface, NullHost, type SurfaceJob, SurfaceHost } from './hosts'
+import { type CssSurface, SurfaceHost } from '@vue-godot/css/host'
+import { createHost, NullHost, type SurfaceJob } from './hosts'
 import Page from './page.vue'
 import { createRows, ELEMENTS, type PageState } from './state'
 
@@ -10,7 +11,6 @@ type Variant = 'null' | 'dom' | 'direct' | 'runtime-dom'
 interface Job extends SurfaceJob {
   variant: Variant
   engine: boolean
-  batch: BatchKind
   rounds: number
   out: string
 }
@@ -40,8 +40,10 @@ export default class Bench extends Control {
     // The runtime runs the first microtask after `_ready` has returned. Without this, the first step counts that wait.
     await Promise.resolve()
     const job = JSON.parse(FileAccess.get_file_as_string(OS.get_cmdline_user_args().get(0))) as Job
-    const surface = job.engine ? createSurface(this, job) : null
-    const host = surface ? new SurfaceHost(surface) : new NullHost(job.batch)
+    const host = job.engine ? createHost(new SurfaceHost(), this, job) : new NullHost()
+    const surface = host instanceof SurfaceHost ? (host.control as CssSurface) : null
+    // Each step calls `flush()` itself, to measure it alone.
+    host.batch.onFirst = null
     document.documentElement.setAttribute('data-theme', 'light')
     document.attach(host, {
       width: job.viewport[0], height: job.viewport[1], pixelRatio: 1, dark: false, reducedMotion: false, hover: false, safeArea: [0, 0, 0, 0],
@@ -84,12 +86,12 @@ export default class Bench extends Control {
       } else {
         const app = this.app(job.variant, state)
         const before = round === 1 ? this.heap() : 0
-        const { bytes, operations } = host
+        const { bytes, operations } = host as NullHost
         await step('mount', () => void app.mount((job.variant === 'null' ? { parent: null } : target) as never))
         if (round === 1) {
           memory.mounted = this.heap() - before
-          memory.batchBytes = host.bytes - bytes
-          memory.operations = host.operations - operations
+          memory.batchBytes = (host as NullHost).bytes - bytes
+          memory.operations = (host as NullHost).operations - operations
         }
         await step('one class', () => (state.chosen = 70))
         await step('50 texts', () => (state.rows = state.rows.map((row) => (row.id < 50 ? { ...row, title: `Changed ${row.id}` } : row))))
