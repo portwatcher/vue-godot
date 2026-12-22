@@ -33,18 +33,25 @@ const headlessChecks = `
 	check("hotkey released", d.hotkey_unregister(key.id) and d.hotkey_count() == 0)
 `
 
-const windowChecks = `
+// Each group runs in its own program, so a failure or a crash at the exit has
+// one possible cause.
+const openWindow = `
 	root.borderless = true
 	root.position = Vector2i(100, 100)
 	root.size = Vector2i(400, 300)
 	await create_timer(1.0).timeout
 	var handle := DisplayServer.window_get_native_handle(DisplayServer.WINDOW_HANDLE)
+	check("window has a handle", handle != 0)
+`
+const showChecks = `${openWindow}
 	check("window shows", d.is_window_on_screen(handle))
 	check("window hides", d.order_out_window(handle) and not d.is_window_on_screen(handle))
 	await create_timer(0.3).timeout
 	check("window shows again", d.order_front_window(handle, true) and d.is_window_on_screen(handle))
 	await create_timer(0.3).timeout
 	check("window keeps its size", root.size == Vector2i(400, 300))
+`
+const inputChecks = `${openWindow}
 	var events := []
 	d.global_hotkey.connect(func(id, pressed): events.append([id, pressed]))
 	var held: int = d.hotkey_register("F9", 6).id
@@ -61,7 +68,7 @@ const windowChecks = `
 	check("click region off", d.set_window_click_region(handle, false, PackedVector2Array()))
 `
 
-const script = (checks) => `extends SceneTree
+const script = (checks, addon) => `extends SceneTree
 
 var d: Object
 var capture := []
@@ -82,8 +89,8 @@ func _initialize() -> void:
 
 func run() -> void:
 	d = Engine.get_singleton("VueGodotDesktop") if Engine.has_singleton("VueGodotDesktop") else null
-	check("singleton", d != null)
-	if d:
+	check("add-on: " + str(d != null), (d != null) == ${addon})
+	if not failures:
 		await checks()
 	print("VGD_WINDOWS " + JSON.stringify({ "failures": failures }))
 	quit(1 if failures else 0)
@@ -93,14 +100,19 @@ func checks() -> void:${checks}`
 const windowed = process.argv.includes('--window')
 if (process.platform !== 'win32') throw new Error('smoke:windows runs on Windows x64')
 const { executable } = requireGodotExecutable()
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vgd-windows-'))
-try {
-  fs.writeFileSync(path.join(dir, 'project.godot'), 'config_version=5\n\n[application]\n\nconfig/name="vgd-windows-smoke"\n')
-  installAddon(dir)
-  fs.mkdirSync(path.join(dir, '.godot'))
-  fs.writeFileSync(path.join(dir, '.godot/extension_list.cfg'), 'res://addons/vuegodot_desktop/vuegodot_desktop.gdextension\n')
-  const run = (checks, args) => {
-    fs.writeFileSync(path.join(dir, 'smoke.gd'), script(checks))
+const WINDOW_ARGS = ['--audio-driver', 'Dummy', '--rendering-method', 'gl_compatibility', '--rendering-driver', 'opengl3_angle']
+
+/** Run the checks in a new project; the exit code, or an error text. */
+const run = (name, checks, args, addon = true) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vgd-windows-'))
+  try {
+    fs.writeFileSync(path.join(dir, 'project.godot'), 'config_version=5\n\n[application]\n\nconfig/name="vgd-windows-smoke"\n')
+    fs.mkdirSync(path.join(dir, '.godot'))
+    if (addon) {
+      installAddon(dir)
+      fs.writeFileSync(path.join(dir, '.godot/extension_list.cfg'), 'res://addons/vuegodot_desktop/vuegodot_desktop.gdextension\n')
+    }
+    fs.writeFileSync(path.join(dir, 'smoke.gd'), script(checks, addon))
     const result = spawnSync(executable, [...args, '--path', dir, '--script', 'smoke.gd'], {
       encoding: 'utf-8',
       timeout: 120_000,
@@ -111,13 +123,26 @@ try {
       },
     })
     const output = `${result.stdout ?? ''}${result.stderr ?? ''}`
-    console.log(output)
-    if (result.status !== 0 || !output.includes('VGD_WINDOWS {"failures":[]}')) {
-      throw new Error(`Windows smoke failed (exit ${result.status}${result.signal ? `, ${result.signal}` : ''})`)
-    }
+    const passed = output.includes('VGD_WINDOWS {"failures":[]}')
+    const exit = result.signal ?? `0x${(result.status >>> 0).toString(16)}`
+    console.log(`== ${name}\n${output}\n== ${name}: checks ${passed ? 'pass' : 'FAIL'}, exit ${exit}\n`)
+    return { name, passed, exit }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
   }
-  run(headlessChecks, ['--headless'])
-  if (windowed) run(windowChecks, ['--audio-driver', 'Dummy', '--rendering-method', 'gl_compatibility', '--rendering-driver', 'opengl3_angle'])
-} finally {
-  fs.rmSync(dir, { recursive: true, force: true })
 }
+
+const results = [run('headless', headlessChecks, ['--headless'])]
+if (windowed) {
+  results.push(
+    run('engine without the add-on', openWindow, WINDOW_ARGS, false),
+    run('window', openWindow, WINDOW_ARGS),
+    run('show and hide', showChecks, WINDOW_ARGS),
+    run('hotkey and click region', inputChecks, WINDOW_ARGS),
+  )
+}
+const bad = results.filter((result) => !result.passed || result.exit !== '0x0')
+if (bad.length > 0) {
+  throw new Error(`Windows smoke failed: ${bad.map(({ name, passed, exit }) => `${name} (checks ${passed ? 'pass' : 'fail'}, exit ${exit})`).join('; ')}`)
+}
+console.log('[smoke-windows] ok')
