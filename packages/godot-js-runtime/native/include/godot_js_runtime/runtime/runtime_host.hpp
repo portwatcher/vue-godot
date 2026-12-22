@@ -1,6 +1,7 @@
 #ifndef GODOT_JS_RUNTIME_RUNTIME_HOST_HPP
 #define GODOT_JS_RUNTIME_RUNTIME_HOST_HPP
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -23,7 +24,22 @@ struct RuntimeOptions {
 	std::uint64_t interrupt_interval_milliseconds = 1;
 	std::uint64_t execution_timeout_milliseconds = 1000;
 	std::size_t max_jobs_per_pump = 10000;
+	// How much the heap may grow before a collection interrupts JavaScript;
+	// half of the heap when that is more.
+	std::size_t garbage_growth_bytes = 32 * 1024 * 1024;
 	bool abort_on_leaks = false;
+};
+
+struct GarbageCollectionInfo {
+	std::size_t heap_bytes = 0;
+	// The heap size at which a collection interrupts JavaScript.
+	std::size_t threshold_bytes = 0;
+	// Collections in idle time, and the longest of them.
+	std::uint64_t idle_collections = 0;
+	std::uint64_t longest_idle_microseconds = 0;
+	// Collections that interrupted JavaScript. Several inside one call count
+	// as one.
+	std::uint64_t forced_collections = 0;
 };
 
 struct JavaScriptException {
@@ -111,6 +127,14 @@ public:
 
 	void request_interrupt();
 	void collect_garbage();
+	// Call at the end of each frame. A collection stops everything for a time
+	// that grows with the heap, so it runs where nobody sees it: when the
+	// screen has not changed for a while, or, on a screen that never stops
+	// moving, when no JavaScript ran for a while and much garbage waits.
+	void collect_idle_garbage(
+			bool screen_changed,
+			std::chrono::steady_clock::time_point now);
+	GarbageCollectionInfo garbage_collection_info() const;
 	std::size_t memory_usage_bytes() const;
 	// Modules that started from bytecode and not from their source.
 	std::size_t bytecode_module_count() const;

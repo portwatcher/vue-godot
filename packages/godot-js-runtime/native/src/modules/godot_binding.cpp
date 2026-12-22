@@ -590,6 +590,8 @@ struct GodotBinding::Impl {
 	std::vector<DeferredObjectEntry> deferred_object_entries;
 	std::vector<std::weak_ptr<CallbackRoot>> callback_roots;
 	std::vector<std::shared_ptr<CallbackRoot>> deferred_callback_releases;
+	std::size_t container_wrappers_prune_size = 64U;
+	std::size_t callback_roots_prune_size = 64U;
 	std::vector<SignalConnection> signal_connections;
 	std::size_t signal_connections_prune_size = 64U;
 	JSValue weak_reference_constructor = JS_UNDEFINED;
@@ -6244,20 +6246,35 @@ struct GodotBinding::Impl {
 		root->release(context);
 	}
 
-	void after_garbage_collection() noexcept {
+	// Finalizers must not touch other values, so they leave the wrapper
+	// entries and callbacks of the freed values here. A callback keeps
+	// everything that its function refers to alive.
+	void release_finalized() noexcept {
 		if (context == nullptr) {
 			return;
 		}
-		for (const DeferredObjectEntry &entry : deferred_object_entries) {
-			const auto iterator = object_wrappers.find(entry.object_id);
-			if (iterator != object_wrappers.end() &&
-					iterator->second.serial == entry.serial) {
-				JS_FreeValue(context, iterator->second.weak_reference);
-				object_wrappers.erase(iterator);
+		while (!deferred_object_entries.empty() || !deferred_callback_releases.empty()) {
+			// Freeing runs more finalizers, which add to the lists.
+			const std::vector<DeferredObjectEntry> entries = std::move(deferred_object_entries);
+			deferred_object_entries.clear();
+			for (const DeferredObjectEntry &entry : entries) {
+				const auto iterator = object_wrappers.find(entry.object_id);
+				if (iterator != object_wrappers.end() &&
+						iterator->second.serial == entry.serial) {
+					JS_FreeValue(context, iterator->second.weak_reference);
+					object_wrappers.erase(iterator);
+				}
+			}
+			const std::vector<std::shared_ptr<CallbackRoot>> roots =
+					std::move(deferred_callback_releases);
+			deferred_callback_releases.clear();
+			for (const std::shared_ptr<CallbackRoot> &root : roots) {
+				root->release(context);
 			}
 		}
-		deferred_object_entries.clear();
-		prune_signal_connections();
+	}
+
+	void prune_container_wrappers() {
 		for (auto iterator = container_wrappers.begin();
 				iterator != container_wrappers.end();) {
 			ScopedJSValue existing(
@@ -6275,10 +6292,11 @@ struct GodotBinding::Impl {
 				++iterator;
 			}
 		}
-		for (const std::shared_ptr<CallbackRoot> &root : deferred_callback_releases) {
-			root->release(context);
-		}
-		deferred_callback_releases.clear();
+		container_wrappers_prune_size =
+				std::max<std::size_t>(64U, container_wrappers.size() * 2U);
+	}
+
+	void prune_callback_roots() {
 		callback_roots.erase(
 				std::remove_if(
 						callback_roots.begin(),
@@ -6288,6 +6306,33 @@ struct GodotBinding::Impl {
 							return locked == nullptr || !locked->active;
 						}),
 				callback_roots.end());
+		callback_roots_prune_size =
+				std::max<std::size_t>(64U, callback_roots.size() * 2U);
+	}
+
+	// The tables are walked only once they have doubled.
+	void after_frame() noexcept {
+		if (context == nullptr) {
+			return;
+		}
+		release_finalized();
+		if (container_wrappers.size() >= container_wrappers_prune_size) {
+			prune_container_wrappers();
+		}
+		if (callback_roots.size() >= callback_roots_prune_size) {
+			prune_callback_roots();
+		}
+	}
+
+	void after_garbage_collection() noexcept {
+		if (context == nullptr) {
+			return;
+		}
+		release_finalized();
+		prune_signal_connections();
+		prune_container_wrappers();
+		prune_callback_roots();
+		release_finalized();
 	}
 
 	void shutdown(JSContext *shutdown_context) noexcept {
@@ -6547,6 +6592,10 @@ JSValue GodotBinding::load_commonjs_module(
 
 void GodotBinding::after_garbage_collection(JSContext *) noexcept {
 	impl->after_garbage_collection();
+}
+
+void GodotBinding::after_frame() noexcept {
+	impl->after_frame();
 }
 
 void GodotBinding::attach_execution_budget(ExecutionBudget *budget) noexcept {

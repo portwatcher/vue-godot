@@ -17,6 +17,8 @@ inline constexpr char EXECUTION_TIMEOUT_MILLISECONDS[] =
 		"godot_js_runtime/runtime/execution_timeout_milliseconds";
 inline constexpr char MAXIMUM_PROMISE_JOBS_PER_FRAME[] =
 		"godot_js_runtime/runtime/maximum_promise_jobs_per_frame";
+inline constexpr char GARBAGE_GROWTH_MB[] =
+		"godot_js_runtime/runtime/garbage_growth_mb";
 
 } // namespace runtime_project_setting
 

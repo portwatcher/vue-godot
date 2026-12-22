@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include <godot_cpp/classes/ref_counted.hpp>
+#include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/string.hpp>
 
@@ -38,6 +39,9 @@ public:
 	godot::PackedByteArray compile_bytecode(
 			const godot::String &source,
 			const godot::String &path) const;
+	// heap_bytes, threshold_bytes, idle_collections, longest_idle_usec and
+	// forced_collections; see "Garbage collection" in the README.
+	godot::Dictionary get_garbage_collection_info() const;
 	void collect_garbage() const;
 	bool is_initialized() const;
 };
