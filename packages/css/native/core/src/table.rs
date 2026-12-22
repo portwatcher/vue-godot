@@ -58,6 +58,8 @@ pub struct Rule {
     /// 0 for the user-agent sheet, layer order + 1 for author rules.
     pub layer: u32,
     pub media: u16,
+    /// Index into `Sheet::containers`. 0 is no condition.
+    pub container: u16,
     pub decls: Rc<[Decl]>,
     pub has_important: bool,
 }
@@ -100,6 +102,8 @@ pub struct Sheet {
     pub buckets: [Buckets; 5],
     pub media: Vec<Rc<str>>,
     pub media_on: Vec<bool>,
+    /// `@container` conditions.
+    pub containers: Vec<String>,
     pub registered: HashMap<Atom, Registered>,
     pub keyframes: HashMap<Atom, Vec<Keyframe>>,
     pub font_faces: Vec<Rc<[Decl]>>,
@@ -302,7 +306,7 @@ impl Sheet {
         for _ in 0..r.u32()? {
             let layer = r.u16()?;
             let media = r.str()?;
-            let _container = r.str()?;
+            let container = r.str()?.replace("inline-size", "width").replace("block-size", "height");
             let selectors = r.selectors(atoms)?;
             let decls = r.decls(atoms, &mut tokens, &mut unknown)?;
             if decls.is_empty() {
@@ -316,10 +320,18 @@ impl Sheet {
                     self.media.len() - 1
                 }
             } as u16;
+            if self.containers.is_empty() {
+                self.containers.push(String::new());
+            }
+            let container = self.containers.iter().position(|c| *c == container).unwrap_or_else(|| {
+                self.containers.push(container);
+                self.containers.len() - 1
+            }) as u16;
             let rule = self.rules.len() as u32;
             self.rules.push(Rule {
                 layer: if ua { 0 } else { u32::from(layer) + 1 },
                 media,
+                container,
                 has_important: decls.iter().any(|d| d.important),
                 decls,
             });

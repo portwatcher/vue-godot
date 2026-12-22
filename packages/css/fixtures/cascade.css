@@ -19,6 +19,13 @@
 .late.late.late { height: 90px; }
 .scope { --size: calc(2 * 21px); }
 .on:hover { width: 77px; }
+.tick::before { display: block; width: 16px; height: 16px; content: ""; transition: opacity 100ms linear, rotate 100ms linear; }
+.tick.flex::before { display: flex; content: "x"; }
+.tick.off::before { opacity: 0.5; rotate: 45deg; }
+@container (width >= 150px) { .narrow { height: 11px; } }
+@container (width >= 250px) { .narrow { height: 12px; } }
+@container side (inline-size < 150px) { .narrow { height: 13px; } }
+.top .deep { height: 21px; }
 @media (width >= 500px) { .wide { width: 500px; } }
 
 @keyframes fade {

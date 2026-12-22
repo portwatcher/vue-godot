@@ -1,5 +1,6 @@
 //! Taffy integration and inline layout.
 
+use crate::container::Containment;
 use crate::dom::{Tree, Kind, NodeId, NONE};
 use crate::engine::{flag, hosted, Engine};
 use crate::host::{wrap, Run, Seg};
@@ -28,6 +29,8 @@ pub struct BoxState {
     pub cache: Cache,
     /// The layout style with numbers in place of keywords such as `min-width: fit-content`. Only boxes that have one need it.
     pub limits: Option<Box<TStyle<Ident>>>,
+    /// The `<legend>` of a `<fieldset>`: the last one of `boxes`. It stands above the padding and is no flex or grid item.
+    pub legend: NodeId,
     pub layout: Layout,
     pub ifc: Option<Box<Ifc>>,
     pub scroll: [f32; 2],
@@ -284,10 +287,17 @@ impl Engine {
         let style = self.nodes[child].style.clone();
         let (min, max) = (style.layout.min_size.width, style.layout.max_size.width);
         let is_keyword = |v: LengthPercentageAuto| v.into_raw().is_sizing_keyword();
-        if !(is_keyword(min) || is_keyword(max)) || self.state(TId::from(child)).limits.is_some() {
+        let legend = self.state(TId::from(child)).legend;
+        let has_keyword = is_keyword(min) || is_keyword(max);
+        if !has_keyword && legend == NONE || self.state(TId::from(child)).limits.is_some() {
             return;
         }
-        let mut free = style.layout.clone();
+        let layout = if legend == NONE { style.layout.clone() } else { self.style_with_legend(child, legend) };
+        if !has_keyword {
+            self.set_limits(child, layout);
+            return;
+        }
+        let mut free = layout.clone();
         free.size.width = Dimension::auto();
         (free.min_size.width, free.max_size.width) = (LengthPercentageAuto::auto(), LengthPercentageAuto::auto());
         self.set_limits(child, free);
@@ -306,7 +316,6 @@ impl Engine {
         };
         let (least, most) = (width(AvailableSpace::MinContent), width(AvailableSpace::MaxContent));
         let margins = self.margins(child as NodeId, 0.0);
-        let layout = &style.layout;
         let edges = {
             let calcs = self.calcs.borrow();
             let part = |v: LengthPercentage| LengthPercentageAuto::from(v).resolve_to_option(0.0, |h, b| calcs.resolve(h, b)).unwrap_or(0.0);
@@ -332,9 +341,55 @@ impl Engine {
                 }
             }
         };
-        let mut limited = layout.clone();
+        let mut limited = layout;
         (limited.min_size.width, limited.max_size.width) = (number(min), number(max));
         self.set_limits(child, limited);
+    }
+
+    /// The content of a size container does not count for its width: gives it the width that it has when empty.
+    fn contain_width(&self, node: usize, inputs: &mut LayoutInput) {
+        if self.nodes[node].style.container == Containment::Normal || inputs.known_dimensions.width.is_some() {
+            return;
+        }
+        let style = self.box_style(node);
+        if inputs.sizing_mode == SizingMode::InherentSize && !style.size.width.is_auto() {
+            return;
+        }
+        let (basis, calcs) = (inputs.parent_size.width, self.calcs.borrow());
+        let calc = |handle: CalcHandle, basis: f32| calcs.resolve(handle, basis);
+        let edges = (style.padding.resolve_or_zero(basis, calc) + style.border.resolve_or_zero(basis, calc)).horizontal_axis_sum();
+        let adjust = if style.box_sizing == BoxSizing::ContentBox { edges } else { 0.0 };
+        let least = style.min_size.width.maybe_resolve(basis, calc).map_or(0.0, |v| v + adjust);
+        inputs.known_dimensions.width = Some(edges.max(least));
+        inputs.known_dimensions_are_definite.width = true;
+    }
+
+    /// The layout style of a box, with room for its legend above the padding.
+    fn style_with_legend(&mut self, node: usize, legend: NodeId) -> TStyle<Ident> {
+        let mut style = self.nodes[node].style.layout.clone();
+        self.resolve_limit(legend as usize);
+        let height = self.atom_size(legend).height;
+        let padding = LengthPercentageAuto::from(style.padding.top).resolve_to_option(0.0, |h, b| self.calcs.borrow().resolve(h, b));
+        style.padding.top = LengthPercentage::length(padding.unwrap_or(0.0) + height);
+        style
+    }
+
+    fn place_legend(&mut self, node: usize, legend: NodeId, output: &mut LayoutOutput) {
+        let style = self.nodes[node].style.clone();
+        let edge = |v: LengthPercentage| LengthPercentageAuto::from(v).resolve_to_option(0.0, |h, b| self.calcs.borrow().resolve(h, b)).unwrap_or(0.0);
+        let (padding, border) = (&style.layout.padding, &style.layout.border);
+        let (left, top) = (edge(padding.left) + edge(border.left), edge(border.top));
+        let space = output.size.width - left - edge(padding.right) - edge(border.right);
+        let mut size = self.atom_size(legend);
+        let own = &self.nodes[legend as usize].style.layout.size.width;
+        if own.into_raw().is_length_percentage_or_calc() {
+            let margins = self.margins(legend, space);
+            let calcs = self.calcs.borrow();
+            size.width = own.maybe_resolve(space, |h, b| calcs.resolve(h, b)).map_or(size.width, |w| w + margins.left + margins.right);
+        }
+        size.width = size.width.min(space.max(0.0));
+        let mut inner = self.place_atom(legend, size, left, top, 0);
+        output.oof_candidates.append(&mut inner);
     }
 
     fn set_limits(&mut self, child: usize, style: TStyle<Ident>) {
@@ -571,12 +626,13 @@ impl Engine {
             self.shape(node, ifc);
         }
         let basis = parent_width.unwrap_or(0.0);
+        let limited = self.box_style(node as usize).clone();
         let (left, mut top, right, bottom) = {
             let calcs = self.calcs.borrow();
             let side = |v: LengthPercentage| {
                 LengthPercentageAuto::from(v).resolve_to_option(basis, |h, b| calcs.resolve(h, b)).unwrap_or(0.0)
             };
-            let (p, b) = (&style.layout.padding, &style.layout.border);
+            let (p, b) = (&limited.padding, &limited.border);
             (side(p.left) + side(b.left), side(p.top) + side(b.top), side(p.right) + side(b.right), side(p.bottom) + side(b.bottom))
         };
         let content = (output.size.width - left - right).max(0.0);
@@ -758,11 +814,24 @@ impl Engine {
         if self.root == NONE {
             return;
         }
-        self.restyle();
-        if !self.layout_dirty {
-            self.layout_controls();
-            return;
+        /// Containers in containers: each round fixes one more level.
+        const ROUNDS: usize = 6;
+        for _ in 0..ROUNDS {
+            self.restyle();
+            if !self.layout_dirty {
+                break;
+            }
+            self.lay_out();
+            if !self.follow_containers() {
+                break;
+            }
+            self.settling = true;
         }
+        self.settling = false;
+        self.layout_controls();
+    }
+
+    fn lay_out(&mut self) {
         self.layout_dirty = false;
         self.paint_dirty = true;
         self.ensure_box(self.root, NONE);
@@ -771,7 +840,12 @@ impl Engine {
         self.resolve_limit(self.root as usize);
         compute_root_layout(self, TId::from(self.root as usize), space);
         self.clamp_scrolls();
-        self.layout_controls();
+    }
+
+    /// The boxes that Taffy lays out.
+    fn items(&self, node: TId) -> &[NodeId] {
+        let state = self.state(node);
+        &state.boxes[..state.boxes.len() - usize::from(state.legend != NONE)]
     }
 
     fn state(&self, node: TId) -> &BoxState {
@@ -894,10 +968,10 @@ impl taffy::CoreStyle for Container<'_> {
 impl taffy::TraversePartialTree for Engine {
     type ChildIter<'a> = Children<'a>;
     fn child_ids(&self, node: TId) -> Children<'_> {
-        Children(self.state(node).boxes.iter())
+        Children(self.items(node).iter())
     }
     fn child_count(&self, node: TId) -> usize {
-        self.state(node).boxes.len()
+        self.items(node).len()
     }
     fn get_child_id(&self, node: TId, index: usize) -> TId {
         TId::from(self.state(node).boxes[index] as usize)
@@ -922,10 +996,16 @@ impl taffy::LayoutPartialTree for Engine {
         self.state_mut(node).layout = *layout;
     }
 
-    fn compute_child_layout(&mut self, node: TId, inputs: LayoutInput) -> LayoutOutput {
+    fn compute_child_layout(&mut self, node: TId, mut inputs: LayoutInput) -> LayoutOutput {
+        // CSS has one content height, not a smallest and a largest one. For the smallest one Taffy gives no height
+        // to the rows of clipped grid items.
+        if inputs.available_space.height == AvailableSpace::MinContent {
+            inputs.available_space.height = AvailableSpace::MaxContent;
+        }
         if inputs.run_mode == RunMode::PerformHiddenLayout {
             return compute_hidden_layout(self, node);
         }
+        self.contain_width(usize::from(node), &mut inputs);
         compute_cached_layout(self, node, inputs, |tree, node, inputs| {
             tree.resolve_limits(node);
             let slot = &tree.nodes[usize::from(node)];
@@ -955,6 +1035,10 @@ impl taffy::LayoutPartialTree for Engine {
                     _ => compute_block_layout(tree, node, inputs, None),
                 }
             };
+            let legend = tree.state(node).legend;
+            if inputs.run_mode == RunMode::PerformLayout && legend != NONE {
+                tree.place_legend(usize::from(node), legend, &mut output);
+            }
             if inputs.run_mode == RunMode::PerformLayout {
                 compute_oof_layout(tree, node, &mut output);
             }

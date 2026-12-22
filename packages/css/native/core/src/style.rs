@@ -1,6 +1,7 @@
 //! Computed style and how declarations change it.
 
 use crate::atoms::{Atom, Atoms};
+use crate::container::Containment;
 use crate::motion::Motion;
 use crate::value::*;
 use std::rc::Rc;
@@ -95,6 +96,7 @@ props! {
     LineClamp = "-webkit-line-clamp" | "line-clamp", TextDecoration = "text-decoration",
     TextDecorationLine = "text-decoration-line", VerticalAlign = "vertical-align", Content = "content",
     Background = "background", BackgroundColor = "background-color", BackgroundImage = "background-image",
+    ContainerProp = "container", ContainerType = "container-type", ContainerName = "container-name",
     BoxShadow = "box-shadow", Outline = "outline", OutlineWidth = "outline-width", OutlineStyle = "outline-style",
     OutlineColor = "outline-color", OutlineOffset = "outline-offset",
     Transform = "transform", Translate = "translate", Scale = "scale", Rotate = "rotate",
@@ -194,6 +196,9 @@ pub struct Style {
     pub z_index: Option<i32>,
     pub opacity: f32,
     pub background: Rgba,
+    pub container: Containment,
+    /// Names, separated by spaces.
+    pub container_name: Option<Rc<str>>,
     pub border_color: [Rgba; 4],
     pub border_width: [f32; 4],
     pub border_on: [bool; 4],
@@ -239,6 +244,7 @@ impl Style {
             && (self.transforms != 0) == (other.transforms != 0)
             && self.order == other.order
             && self.text.same_layout(&other.text)
+            && self.container == other.container
             && self.ellipsis == other.ellipsis
             && self.line_clamp == other.line_clamp
             && self.vertical_align == other.vertical_align
@@ -337,6 +343,8 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
         content: None,
         clips: false,
         polygon: None,
+        container: Containment::Normal,
+        container_name: None,
         contain_scroll: [false; 2],
         pan: [true; 2],
         smooth_scroll: false,
@@ -832,6 +840,20 @@ pub fn font_size(tok: &Tok, parent: f32, u: &Units) -> Option<f32> {
     Some(keyword)
 }
 
+fn containment(tok: &Tok) -> Option<Containment> {
+    Some(match word(Some(tok)) {
+        "normal" => Containment::Normal,
+        "inline-size" => Containment::InlineSize,
+        "size" => Containment::Size,
+        _ => return None,
+    })
+}
+
+fn container_name(toks: &[Tok]) -> Option<Rc<str>> {
+    let names: Vec<&str> = toks.iter().map(|t| word(Some(t))).filter(|w| !matches!(*w, "" | "none")).collect();
+    (!names.is_empty()).then(|| names.join(" ").into())
+}
+
 fn set_white_space(text: &mut Text, value: &str) -> Option<()> {
     (text.nowrap, text.preserve) = match value {
         "normal" => (false, false),
@@ -1308,6 +1330,13 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         Prop::BackgroundColor => s.background = color(first, current, &u)?,
         // Prototype: gradients and pictures are parsed later (STOP B).
         Prop::BackgroundImage => {}
+        Prop::ContainerType => s.container = containment(first)?,
+        Prop::ContainerName => s.container_name = container_name(toks),
+        Prop::ContainerProp => {
+            let mut parts = toks.split(|t| *t == Tok::Slash);
+            s.container_name = container_name(parts.next()?);
+            s.container = parts.next().map_or(Some(Containment::Normal), |t| containment(t.first()?))?;
+        }
         Prop::BoxShadow => s.shadows = shadows(toks, current, &u)?,
         Prop::Outline => {
             for tok in toks {

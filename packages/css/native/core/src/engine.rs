@@ -10,7 +10,7 @@ use crate::motion::Effects;
 use crate::style::{self, CalcPool, Cx, Outer, Prop, Style, Vars};
 use crate::table::{media_matches, parse_inline, reach, Decl, MediaEnv, Sheet};
 use crate::scroll::Scrolling;
-use crate::value::{self, Rgba, Tok, Toks, Unit, Units};
+use crate::value::{self, Rgba, Tok, Toks, Unit};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -24,6 +24,8 @@ pub struct Node {
     pub natural: Option<taffy::geometry::Size<f32>>,
     /// Bits of `hosted`.
     pub hosted: u8,
+    /// Content size of a container, as the styles below it know it.
+    pub measured: Option<[f32; 2]>,
     pub control: Option<Box<Control>>,
     pub kind: Kind,
     pub parent: NodeId,
@@ -67,6 +69,8 @@ pub mod hosted {
 struct ShareKey {
     parent: usize,
     rules: Vec<u32>,
+    /// Bits of the size of the container, for the `cq*` units.
+    container: [u32; 2],
     /// Tag kind and size hints that change the result without a rule.
     extra: u64,
 }
@@ -116,6 +120,10 @@ pub struct Engine {
     pub motion_now: f64,
     /// Every `<input>`, `<textarea>` and `<select>`.
     pub controls: Vec<NodeId>,
+    /// Elements with a `container-type`.
+    pub containers: Vec<NodeId>,
+    /// The styles follow a layout that nobody has seen.
+    pub settling: bool,
     pub layout_dirty: bool,
     pub paint_dirty: bool,
     blank: Rc<Style>,
@@ -147,6 +155,8 @@ pub struct Names {
     textarea: Atom,
     pub button: Atom,
     pub select: Atom,
+    pub fieldset: Atom,
+    pub legend: Atom,
     pub option: Atom,
     pub optgroup: Atom,
     class: Atom,
@@ -201,6 +211,8 @@ impl Engine {
             textarea: a("textarea"),
             button: a("button"),
             select: a("select"),
+            fieldset: a("fieldset"),
+            legend: a("legend"),
             option: a("option"),
             optgroup: a("optgroup"),
             state_attrs: vec![
@@ -235,6 +247,8 @@ impl Engine {
             moving: Vec::new(),
             motion_now: 0.0,
             controls: Vec::new(),
+            containers: Vec::new(),
+            settling: false,
             layout_dirty: true,
             paint_dirty: true,
             blank: Rc::new(style::initial(style::initial_text(), None)),
@@ -315,6 +329,7 @@ impl Engine {
             listens: 0,
             natural: None,
             hosted: 0,
+            measured: None,
             control: None,
             kind,
             parent: NONE,
@@ -663,7 +678,8 @@ impl Engine {
             self.nodes[node as usize].style = parent_style.clone();
             return;
         }
-        let mut below = flags & flag::SUBTREE != 0;
+        let deep = flags & flag::SUBTREE != 0;
+        let mut below = deep;
         if force || flags & (flag::STYLE | flag::SUBTREE) != 0 {
             let old = self.nodes[node as usize].style.clone();
             let next = self.compute(node, parent_style, 0).unwrap_or_else(|| self.blank.clone());
@@ -681,6 +697,7 @@ impl Engine {
                 }
             }
             self.nodes[node as usize].style = next;
+            self.note_container(node);
             if node == self.root {
                 let rem = self.nodes[node as usize].style.text.size;
                 if rem != self.rem {
@@ -697,6 +714,9 @@ impl Engine {
         let style = self.nodes[node as usize].style.clone();
         for index in 0..self.nodes[node as usize].children.len() {
             let child = self.nodes[node as usize].children[index];
+            if deep {
+                self.nodes[child as usize].flags |= flag::SUBTREE;
+            }
             self.restyle_node(child, &style, below);
         }
     }
@@ -889,7 +909,9 @@ impl Engine {
         let replaced = self.nodes[node as usize].flags & flag::REPLACED != 0;
         let uses_attr = pseudo != 0;
         let hints = if replaced { self.size_hints(node) } else { [None; 3] };
+        let container = self.container_size(node, pseudo);
         let key = ShareKey {
+            container: container.map(f32::to_bits),
             parent: Rc::as_ptr(parent) as usize,
             rules: matched,
             extra: u64::from(replaced)
@@ -905,7 +927,7 @@ impl Engine {
         }
         let decls: Vec<(Rc<[Decl]>, bool)> =
             key.rules.iter().map(|r| &self.sheet.rules[*r as usize]).map(|r| (r.decls.clone(), r.has_important)).collect();
-        let style = Rc::new(self.cascade(node, parent, &key.rules, &decls, inline.as_deref(), pseudo, replaced, hints));
+        let style = Rc::new(self.cascade(node, parent, &key.rules, &decls, inline.as_deref(), pseudo, replaced, hints, container));
         if sharable {
             self.share.insert(key, (parent.clone(), style.clone()));
         }
@@ -938,7 +960,10 @@ impl Engine {
         let mut check = |list: &[crate::table::IndexedSelector]| {
             for entry in list {
                 let rule = &self.sheet.rules[entry.rule as usize];
-                if self.sheet.media_on[rule.media as usize] && matches(self, &entry.selector, node, None) {
+                if self.sheet.media_on[rule.media as usize]
+                    && matches(self, &entry.selector, node, None)
+                    && (rule.container == 0 || self.container_holds(rule.container, node, pseudo))
+                {
                     found.push((rule.layer, entry.selector.specificity, entry.rule));
                 }
             }
@@ -973,6 +998,7 @@ impl Engine {
         pseudo: u8,
         replaced: bool,
         hints: [Option<f32>; 3],
+        container: [f32; 2],
     ) -> Style {
         // Normal declarations rise through the layers; important ones fall.
         let mut order: Vec<&Decl> = Vec::with_capacity(64);
@@ -997,13 +1023,7 @@ impl Engine {
         let vars = self.custom_properties(node, parent, &order);
         let mut style = style::initial(parent.text.clone(), vars.0.clone());
         style.layout.direction = parent.layout.direction;
-        let mut units = Units {
-            em: parent.text.size,
-            rem: self.rem,
-            lh: parent.text.size * 1.2,
-            vw: self.env.width,
-            vh: self.env.height,
-        };
+        let mut units = self.units(parent.text.size, container);
         for (hint, size) in hints.iter().zip([true, false]) {
             if let Some(v) = hint {
                 let value = taffy::style::Dimension::length(*v);
@@ -1190,7 +1210,7 @@ impl Engine {
         let slot = &mut self.nodes[node as usize];
         slot.box_parent = parent;
         if slot.layout.is_none() {
-            slot.layout = Some(Box::new(BoxState { hoisted_by: NONE, ..BoxState::default() }));
+            slot.layout = Some(Box::new(BoxState { hoisted_by: NONE, legend: NONE, ..BoxState::default() }));
             slot.flags |= flag::BOXES;
         }
     }
@@ -1240,6 +1260,7 @@ impl Engine {
         let mut boxes = Vec::new();
         let mut used = Vec::new();
         let mut ifc: Option<Ifc> = None;
+        let mut legend = NONE;
         if self.nodes[node as usize].flags & flag::REPLACED == 0 {
             let mut flat = Vec::new();
             match kind {
@@ -1247,6 +1268,14 @@ impl Engine {
                 Kind::Anonymous => flat = self.nodes[node as usize].children.clone(),
                 Kind::Pseudo => {}
                 _ => self.flat_children(node, &mut flat),
+            }
+            // The first block `<legend>` of a `<fieldset>` is no part of its content.
+            if self.element(node).is_some_and(|e| e.tag == self.names.fieldset) {
+                let at = flat.iter().position(|n| {
+                    let style = &self.nodes[*n as usize].style;
+                    self.element(*n).is_some_and(|e| e.tag == self.names.legend) && style.outer == Outer::Block && !style.layout.position.is_out_of_flow()
+                });
+                legend = at.map_or(NONE, |at| flat.remove(at));
             }
             let style = self.nodes[node as usize].style.clone();
             let items = matches!(style.layout.display, Display::Flex | Display::Grid) && kind != Kind::Anonymous;
@@ -1309,6 +1338,10 @@ impl Engine {
                 }
             }
         }
+        if legend != NONE {
+            self.ensure_box(legend, node);
+            boxes.push(legend);
+        }
         for gone in before {
             let slot = &self.nodes[gone as usize];
             if !boxes.contains(&gone) && slot.kind != Kind::Anonymous && slot.layout.is_some() && slot.box_parent == node {
@@ -1326,6 +1359,7 @@ impl Engine {
         }
         if let Some(state) = self.nodes[node as usize].layout.as_mut() {
             state.boxes = boxes;
+            state.legend = legend;
             state.anonymous = used;
             state.ifc = ifc.map(Box::new);
             state.forget();
