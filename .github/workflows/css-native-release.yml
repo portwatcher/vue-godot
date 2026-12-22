@@ -7,6 +7,10 @@ on:
   push:
     tags:
       - 'vuegodot_css-v*'
+  pull_request:
+    paths:
+      - '.github/workflows/css-native-release.yml'
+      - 'scripts/package-addon.mjs'
   workflow_dispatch:
 
 permissions:
