@@ -14,6 +14,7 @@ const OP = {
   detach: 12,
   createElement: 13,
   setLongAttribute: 14,
+  fallbackText: 15,
 } as const
 
 /** A string that is longer than this, and not a class list, is probably used once. */
@@ -149,6 +150,17 @@ export class ChangeBatch {
   /** Intrinsic size of a replaced element: a picture, a video or a hosted Godot control. */
   setNaturalSize(id: NodeId, width: number, height: number): void {
     this.numbers.push(OP.naturalSize, id, bitsOf(width), bitsOf(height))
+    if (this.isEmpty) this.first()
+  }
+
+  /**
+   * Shows a text, the `alt`, in place of a picture that failed to load. `null`
+   * or an empty text makes the element a picture again.
+   */
+  setFallbackText(id: NodeId, text: string | null): void {
+    const shown = text ?? ''
+    this.numbers.push(OP.fallbackText, id, shown.length)
+    this.texts.push(shown)
     if (this.isEmpty) this.first()
   }
 

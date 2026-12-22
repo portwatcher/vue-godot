@@ -761,3 +761,30 @@ fn a_z_index_sorts_in_its_stacking_context() {
     page.flush();
     assert_eq!(at(&page, 20.0, 10.0), 5);
 }
+
+#[test]
+fn the_focus_scrolls_as_in_a_browser() {
+    // Top and height of the field, the scroll position before, and the one that Chrome gives. The port is 916 high.
+    let cases = [
+        (2000, 40, 0.0, 1562.0),
+        (2000, 40, 2500.0, 1562.0),
+        (900, 40, 0.0, 24.0),
+        (2000, 40, 2020.0, 2000.0),
+        (876, 40, 0.0, 0.0),
+        (2000, 1200, 0.0, 2142.0),
+        (2000, 1200, 1500.0, 2000.0),
+        (2000, 1200, 2100.0, 2100.0),
+        (2000, 1200, 2800.0, 2284.0),
+    ];
+    for (top, height, from, to) in cases {
+        let field = format!("position: absolute; top: {top}px; height: {height}px; width: 50px");
+        let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", "position: relative; height: 5000px"), (3, 2, "button", "", &field)]);
+        page.engine.set_env(vuegodot_css_core::engine::Env { width: 400.0, height: 916.0, dark: false, reduced_motion: false, hover: true });
+        page.flush();
+        let root = page.engine.node_of(1);
+        page.engine.scroll_to(root, [0.0, from]);
+        let node = page.engine.node_of(3);
+        page.engine.focus_by_script(node, None, false);
+        assert_eq!(page.engine.scroll_of(root)[1], to, "{top} {height} {from}");
+    }
+}

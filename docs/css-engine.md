@@ -157,6 +157,7 @@ strings. So a document has one `ChangeBatch`, and every result of `take()` must 
 | `setState(id, bits, on)` | Sets or clears `STATE_BITS`, for states that script decides |
 | `setRoot(id)` | The element that fills the surface: `html` |
 | `setNaturalSize(id, width, height)` | Intrinsic size of a replaced element, in CSS pixels |
+| `setFallbackText(id, text)` | Shows the `alt` of an `img` that failed. `null` or an empty text makes it a picture again |
 
 Special attributes:
 
@@ -271,6 +272,10 @@ Special attributes:
 
 A replaced element has no child boxes. With one given size, the other follows from the ratio of the natural size.
 
+An `img` with a fallback text is an inline box with that text, in its own font and colour. It keeps the sizes that CSS or the
+`width` and `height` attributes give, and cuts off what does not fit. The text is no node: events have the `img` as target.
+Unlike browsers, the engine draws no icon of a broken picture, so without a given size the box is 16 px narrower than in Chrome.
+
 Rules for `setControl`:
 
 - The caller owns the control. `setControl(id, null)`, `remove` of the element and `dispose()` take it out of the tree and never free it.
@@ -346,6 +351,8 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
 - 2026-12-23: `addFont` has an optional third argument, the `unicode-range` of the file. Calls with two arguments work as before.
 - 2026-12-23: `range`, `color`, `file` and `progress` are drawn by the engine. `textValue` of a `range` or `color` field gives the
   corrected value. No call has changed.
+- 2026-12-23: `ChangeBatch.setFallbackText`, asked by the DOM layer. `focus()` and Tab put an element that was out of sight in the
+  middle of each scroll container, as Chrome does; one that shows in part moves by the shortest way.
 
 ### Errors
 
@@ -457,7 +464,7 @@ the CPU cores of the Mac and translates every OpenGL call. There are no numbers 
   knows only the plain sum and `intersect` of layers that need no real cut, and an SVG background has no rounded corners.
   `background-clip: text` leaves the background out. Radial and conic gradients are sampled at small triangles, so
   their hard stops are not sharp. The middle hint of a gradient (a length without a colour) counts as the default.
-- **Behaviour**: touch selection handles, the list of a `select`, cursor shapes.
+- **Behaviour**: `scroll-margin` and `scroll-padding` do nothing. Touch selection handles, the list of a `select`, cursor shapes.
 - **Cascade**: `@container` knows sizes only, not `style()` or `scroll-state()`. `@starting-style` and `@font-face` are not
   read, and of the vendor pseudo elements only the parts of controls match. `z-index` sorts in the stacking context, but a
   box that clips or scrolls keeps the boxes inside, and `z-index: auto` and `0` sort in the parent.

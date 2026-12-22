@@ -1086,3 +1086,44 @@ fn dashed_borders_are_drawn_in_parts() {
     assert!(boxes(&mut page, "width: 100px; height: 40px; border: 4px dotted red; border-radius: 9px") > 20);
     assert_eq!(page.engine.computed(2, "border-top-style", 0), "dotted");
 }
+
+#[test]
+fn a_failed_picture_shows_its_text() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "width: 200px; font-size: 20px; line-height: 24px"),
+        (2, 1, "img", "", ""),
+        (3, 1, "div", "", "display: flex"),
+        (4, 3, "img", "", ""),
+        (5, 1, "img", "", "display: block; max-width: 100%; height: auto"),
+        (6, 1, "img", "", "width: 100px; height: 50px"),
+    ]);
+    let sizes = |page: &mut Page| [2, 4, 5, 6].map(|id| (page.rect(id)[2], page.rect(id)[3]));
+    let before = sizes(&mut page);
+    assert_eq!(before[..2], [(0.0, 0.0); 2]);
+    for id in [2, 4, 5, 6] {
+        page.engine.set_natural_size(id, 30.0, 10.0);
+        page.engine.set_natural_size(id, 0.0, 0.0);
+        page.engine.set_fallback_text(id, Some("gone"));
+    }
+    page.flush();
+    assert_eq!(sizes(&mut page), [(40.0, 24.0), (40.0, 24.0), (200.0, 24.0), (100.0, 50.0)]);
+    page.log.borrow_mut().texts = 0;
+    page.engine.paint();
+    assert_eq!(page.log.borrow().texts, 4);
+    // A long text wraps in itself, and the pointer finds the picture.
+    page.engine.set_fallback_text(2, Some("gone words that need lines"));
+    page.flush();
+    assert_eq!(page.rect(2)[3], 48.0);
+    let [x, y, ..] = page.rect(2);
+    let hit = page.engine.hit_test([x + 5.0, y + 5.0]);
+    assert_eq!(page.engine.public(hit), 2);
+    // Texts are for pictures only, and no text brings the picture back.
+    page.engine.set_fallback_text(1, Some("no"));
+    page.engine.set_text(2, "no");
+    for id in [2, 4, 5, 6] {
+        page.engine.set_fallback_text(id, None);
+    }
+    page.engine.set_natural_size(2, 30.0, 10.0);
+    page.flush();
+    assert_eq!((sizes(&mut page)[0], sizes(&mut page)[3]), ((30.0, 10.0), before[3]));
+}

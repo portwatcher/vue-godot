@@ -1074,7 +1074,7 @@ impl Engine {
         self.push_event("focusin", id, &format!("\"related\":{old}"), Act::None);
         self.start_editing(node);
         if !keep_scroll {
-            self.scroll_into_view(node, [Align::Nearest; 2], false);
+            self.scroll_into_view(node, [Align::CenterIfHidden; 2], false);
         }
         true
     }
@@ -1290,13 +1290,16 @@ impl Engine {
             let to: [f32; 2] = std::array::from_fn(|i| {
                 let start = rect[i] - origin[i] + shown[i];
                 let end = start + rect[i + 2];
+                let (first, last) = (at[i], at[i] + port[i]);
                 match align[i] {
                     Align::Start => start,
                     Align::End => end - port[i],
                     Align::Center => (start + end - port[i]) / 2.0,
-                    Align::Nearest if start >= at[i] && end <= at[i] + port[i] => at[i],
-                    Align::Nearest if (start < at[i]) == (rect[i + 2] <= port[i]) => start,
-                    Align::Nearest => end - port[i],
+                    // All of it shows already, or it fills the whole port.
+                    _ if start >= first && end <= last || start <= first && end >= last => first,
+                    Align::CenterIfHidden if end <= first || start >= last => (start + end - port[i]) / 2.0,
+                    _ if (start < first) == (rect[i + 2] <= port[i]) => start,
+                    _ => end - port[i],
                 }
             });
             self.scroll_toward(scroller, to, smooth, self.input.now);
@@ -1317,4 +1320,6 @@ pub enum Align {
     Center,
     End,
     Nearest,
+    /// In the middle when nothing of it shows, else the nearest place: what browsers do for the focus.
+    CenterIfHidden,
 }

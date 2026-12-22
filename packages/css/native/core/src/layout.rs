@@ -172,8 +172,9 @@ impl Engine {
             if !text.is_empty() {
                 push(ifc, Item::Text(node), text, 0.0);
             }
-            // A pseudo element is its own text. Its box can be the owner here, which must not become its own parent.
-            if self.nodes[node as usize].kind != Kind::Pseudo {
+            // A pseudo element or a picture that failed is its own text. Its box can be the owner here, which must not
+            // become its own parent.
+            if self.nodes[node as usize].kind == Kind::Text {
                 self.nodes[node as usize].box_parent = owner;
             }
             return;
@@ -190,6 +191,7 @@ impl Engine {
             return;
         }
         let is_atom = slot.flags & flag::REPLACED != 0
+            || self.shows_alt(node)
             || !matches!(style.layout.display, Display::Block)
             || style.outer == crate::style::Outer::Block;
         if is_atom {
@@ -577,7 +579,7 @@ impl Engine {
     /// Baseline shift of the inline element around a text node (`sub`, `super`).
     fn inline_shift(&self, text: NodeId) -> f32 {
         let parent = self.nodes[text as usize].parent;
-        if parent == NONE || self.nodes[parent as usize].layout.is_some() {
+        if parent == NONE || self.shows_alt(text) || self.nodes[parent as usize].layout.is_some() {
             return 0.0;
         }
         match self.nodes[parent as usize].style.vertical_align {
@@ -609,7 +611,7 @@ impl Engine {
         if slot.flags & flag::REPLACED != 0 || slot.style.clips && slot.style.layout.display == Display::FlowRoot {
             return size.height;
         }
-        let last = slot.style.layout.display == Display::FlowRoot;
+        let last = slot.style.layout.display == Display::FlowRoot || self.shows_alt(atom);
         let margin = self.margins(atom, line);
         let output = self.perform(atom, Size { width: size.width - margin.left - margin.right, height: size.height - margin.top - margin.bottom }, line);
         let baseline = if last { output.baselines.last.or(output.baselines.first) } else { output.baselines.first };
@@ -949,6 +951,30 @@ impl Engine {
         self.mark(node, flag::STYLE);
         self.dirty_layout(node);
         self.redraw(node);
+    }
+
+    /// Shows a text in place of a picture that failed, or takes it away. The element is then no replaced element, but a box
+    /// with this text.
+    pub fn set_fallback_text(&mut self, id: u32, text: Option<&str>) {
+        let node = self.node_of(id);
+        if node == NONE || self.element(node).is_none_or(|e| e.tag != self.names.img) {
+            return;
+        }
+        let text: Option<Rc<str>> = text.filter(|t| !t.is_empty()).map(Into::into);
+        let slot = &mut self.nodes[node as usize];
+        if slot.text == text {
+            return;
+        }
+        slot.flags = if text.is_some() { slot.flags & !flag::REPLACED } else { slot.flags | flag::REPLACED };
+        slot.text = text;
+        self.mark(node, flag::STYLE);
+        self.dirty_boxes(node);
+        self.redraw(node);
+    }
+
+    pub fn shows_alt(&self, node: NodeId) -> bool {
+        let slot = &self.nodes[node as usize];
+        slot.kind == Kind::Element && slot.text.is_some()
     }
 
     /// Shows a picture of the host in the content box, or takes it away. `size` is the natural size if nobody set one.

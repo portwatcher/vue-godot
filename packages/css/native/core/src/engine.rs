@@ -188,6 +188,7 @@ pub struct Names {
     state_attrs: Vec<(Atom, u32)>,
     replaced: Vec<Atom>,
     pub br: Atom,
+    pub img: Atom,
 }
 
 impl Tree for Engine {
@@ -256,6 +257,7 @@ impl Engine {
                 (a("required"), state::REQUIRED),
                 (a("readonly"), state::READ_ONLY),
             ],
+            img: a("img"),
             replaced: ["img", "svg", "canvas", "video", "input", "textarea", "select", "progress", "godot-view"].iter().map(|s| a(s)).collect(),
         };
         Engine {
@@ -663,7 +665,7 @@ impl Engine {
 
     pub fn set_text(&mut self, id: u32, text: &str) {
         let node = self.node_of(id);
-        if node == NONE {
+        if node == NONE || self.nodes[node as usize].element.is_some() {
             return;
         }
         let old = self.nodes[node as usize].text.replace(text.into());
@@ -1101,7 +1103,8 @@ impl Engine {
             return None;
         }
         let inline = if pseudo == 0 { self.nodes[node as usize].inline.clone() } else { None };
-        let replaced = pseudo == 0 && self.nodes[node as usize].flags & flag::REPLACED != 0;
+        let alt = pseudo == 0 && self.shows_alt(node);
+        let replaced = pseudo == 0 && (alt || self.nodes[node as usize].flags & flag::REPLACED != 0);
         let uses_attr = pseudo != 0;
         let hints = if replaced { self.size_hints(node) } else { [None; 3] };
         let container = self.container_size(node, pseudo);
@@ -1115,7 +1118,7 @@ impl Engine {
         };
         let own_language = pseudo == 0 && self.nodes[node as usize].element.as_ref().is_some_and(|e| e.attrs.iter().any(|(name, _)| *name == self.names.lang));
         // The root is a block without a word in the style sheet, unlike its children with the same style.
-        let sharable = inline.is_none() && !uses_attr && !own_language && node != self.root;
+        let sharable = inline.is_none() && !uses_attr && !alt && !own_language && node != self.root;
         if sharable {
             if let Some((_, style)) = self.share.get(&key) {
                 self.stats.shared += 1;
@@ -1124,7 +1127,10 @@ impl Engine {
         }
         let decls: Vec<(Rc<[Decl]>, bool)> =
             key.rules.iter().map(|r| &self.sheet.rules[*r as usize]).map(|r| (r.decls.clone(), r.has_important)).collect();
-        let style = Rc::new(self.cascade(node, parent, &key.rules, &decls, inline.as_deref(), pseudo, replaced, hints, container));
+        let mut style = self.cascade(node, parent, &key.rules, &decls, inline.as_deref(), pseudo, replaced && !alt, hints, container);
+        // What does not fit into a picture is cut off, also when it is a text.
+        style.clips |= alt;
+        let style = Rc::new(style);
         self.uses_counters |= style.counters.is_some();
         if sharable {
             self.share.insert(key, (parent.clone(), style.clone()));
@@ -1142,7 +1148,7 @@ impl Engine {
         let ratio = |w: f32, h: f32| (w > 0.0 && h > 0.0).then(|| w / h);
         let ratio = match (self.nodes[node as usize].natural, width, height) {
             // The size of a text control does not come from a picture.
-            _ if self.nodes[node as usize].control.is_some() => None,
+            _ if self.nodes[node as usize].control.is_some() || self.shows_alt(node) => None,
             (Some(natural), ..) => ratio(natural.width, natural.height),
             // The view box of a drawing says more than its attributes.
             _ if self.is_drawing(node) && self.view_box(node).is_some() => self.view_box(node).and_then(|b| ratio(b[2], b[3])),
@@ -1477,6 +1483,7 @@ impl Engine {
                 // The run list of an anonymous box is set by its owner.
                 Kind::Anonymous => flat = self.nodes[node as usize].children.clone(),
                 Kind::Pseudo => {}
+                Kind::Element if self.shows_alt(node) => {}
                 _ => self.flat_children(node, &mut flat),
             }
             // The first block `<legend>` of a `<fieldset>` is no part of its content.
@@ -1489,7 +1496,7 @@ impl Engine {
             }
             let style = self.nodes[node as usize].style.clone();
             let items = matches!(style.layout.display, Display::Flex | Display::Grid) && kind != Kind::Anonymous;
-            if kind == Kind::Pseudo {
+            if kind == Kind::Pseudo || self.shows_alt(node) {
                 ifc = Some(self.gather(node, &[node], &mut boxes));
             } else {
                 let blocky = |e: &Engine, n: NodeId| {

@@ -219,6 +219,7 @@ mod op {
     pub const SET_ROOT: u32 = 9;
     pub const SET_STATE: u32 = 10;
     pub const NATURAL_SIZE: u32 = 11;
+    pub const FALLBACK_TEXT: u32 = 15;
     pub const DETACH: u32 = 12;
     pub const CREATE_ELEMENT: u32 = 13;
     /// An attribute whose value is not in the string table.
@@ -305,6 +306,10 @@ pub fn apply(engine: &mut Engine, numbers: &[u8], texts: &str) -> Option<u32> {
             op::NATURAL_SIZE => {
                 let (width, height) = (f32::from_bits(batch.u32()?), f32::from_bits(batch.u32()?));
                 engine.set_natural_size(id, width, height);
+            }
+            op::FALLBACK_TEXT => {
+                let text = batch.str()?;
+                engine.set_fallback_text(id, Some(text));
             }
             _ => return None,
         }

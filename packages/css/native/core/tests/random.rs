@@ -193,6 +193,9 @@ impl Run {
                 self.say(format!("set text {id} {text:?}"));
                 if self.page.engine.element_of(self.page.engine.node_of(id)) != self.page.engine.node_of(id) {
                     self.page.engine.set_text(id, text);
+                } else {
+                    // Only a picture takes it. An empty text ends it.
+                    self.page.engine.set_fallback_text(id, Some(text));
                 }
             }
             14 => {
