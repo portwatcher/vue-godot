@@ -16,7 +16,17 @@ npm run build --workspace=packages/css
 npm run build:native --workspace=packages/css
 ```
 
-The native build needs Rust, Python 3 and the Xcode command line tools. It builds for macOS only for now.
+The native build runs on macOS and needs Rust, Python 3 and the Xcode command line tools. It builds for macOS and Android.
+
+For Android, install NDK 27.1.12297006 in the Android SDK (or set `ANDROID_NDK_ROOT`) and the Rust targets, then build each architecture:
+
+```bash
+rustup target add --toolchain 1.94.0 aarch64-linux-android x86_64-linux-android
+npm run build:native --workspace=packages/css -- --platform android --arch arm64
+npm run build:native --workspace=packages/css -- --platform android --arch x86_64
+```
+
+An app that you export in debug mode also needs the libraries of `--target template_debug`.
 
 ## Quick start
 
@@ -49,7 +59,7 @@ const bytes = batch.take()
 | `compileCss(source, options?)` | Compiles final CSS. Returns `table` (bytes), `stats` and `warnings` |
 | `ChangeBatch` | Collects tree changes in one buffer |
 | `STATE_BITS` | Bits for `ChangeBatch.setState`, such as `hover` and `disabled` |
-| `ElementHost` and related types | The element interface for renderers. Mostly planned, see the design document |
+| `ElementHost` and related types | The element interface for renderers. The design document says which parts work |
 
 ### `CssSurface`
 
@@ -62,7 +72,15 @@ The Godot class of the add-on, a `Control`.
 | `set_environment(viewport, dark, reduced_motion, hover)` | Values for media queries and viewport units |
 | `apply(batch)` | Applies a change batch. Returns the number of operations, or -1 |
 | `restyle()`, `update_layout()`, `paint()` | The steps of a frame. `update_layout()` includes `restyle()` |
-| `get_element_rect(id)` | The border box in the document. The size is -1 when there is no box |
+| `get_element_rect(id)` | The border box in the viewport. The size is -1 when there is no box |
+| `get_metrics(id)` | Client, scroll and offset sizes, and the scroll position |
+| `hit_test(position)` | The element at a point |
+| `set_event_listener(callable)` | Gets each event as JSON. Returns whether the default action is prevented |
+| `listen(id, type, on)`, `set_pointer_capture(id, pointer, on)` | Which events the caller wants |
+| `focus_element(id, focus_visible, prevent_scroll)`, `blur_element()`, `get_focused_element()` | Focus |
+| `scroll_element_to(id, position, behavior)`, `scroll_element_into_view(id, block, inline_axis, smooth)` | Scrolling by script |
+| `show_top_layer(id, kind)`, `hide_top_layer(id)`, `go_back()` | Modal dialogs and popovers. `go_back()` is the Back button |
+| `get_text_state(id)`, `set_text_value(id, value)`, `set_text_selection(id, start, end)` | Value and selection of a text control |
 | `take_stats()`, `get_heap_bytes()` | Counters for the benchmark |
 
 ## Tests and tools
@@ -72,11 +90,14 @@ The Godot class of the add-on, a `Control`.
 | `npm test` | Compiler and batch tests |
 | `npm run test:core` | Rust tests of the core, without Godot. One compares random incremental updates with a fresh build |
 | `npm run build:fixtures` | Compiles the table that the Rust tests load |
-| `npm run parity` | Compares every box with headless Chrome. `--viewport 1000x700`, `--picture`, `--html` with `--css` |
+| `npm run parity` | Compares every box with headless Chrome. `--picture` also compares the pixels. `--viewport 1000x700`, `--html` with `--css`, `--font family=file` |
+| `npm run smoke` | Sends real input events to a page and checks events, focus, text and scrolling |
 | `npm run bench` | Compile, first mount, single changes, memory. Opens a window |
+| `npm run bench:android` | The same in an exported release APK on the one connected device or emulator |
 | `npm run coverage -- <final.css>` | Counts selectors, properties and functions with their status |
 
-`parity` and `bench` need `GODOT_BIN`, an installed Google Chrome and the native build.
+`parity`, `smoke` and `bench` need `GODOT_BIN`, an installed Google Chrome and the native build. `bench:android` also needs the
+Android build, the Android export templates of Godot and a keystore in the `GODOT_ANDROID_KEYSTORE_RELEASE_*` variables.
 
 ## Requirements
 

@@ -92,6 +92,67 @@ fn grid_absolute_and_transform() {
 }
 
 #[test]
+fn a_transformed_box_holds_fixed_and_absolute_descendants() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", "height: 30px"),
+        (3, 1, "div", "", "translate: 0 100%; height: 40px"),
+        (4, 3, "div", "", "position: fixed; left: 5px; top: 5px; width: 10px; height: 10px"),
+        (5, 3, "div", "", "position: absolute; width: 10px; height: 10px"),
+    ]);
+    assert_eq!(page.rect(4), [5.0, 75.0, 10.0, 10.0]);
+    assert_eq!(page.rect(5), [0.0, 70.0, 10.0, 10.0]);
+}
+
+#[test]
+fn a_nested_flex_row_fits_into_the_space_it_has() {
+    let column = "width: 100px; display: flex; flex-direction: column; align-items: flex-start";
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "font-size: 20px; line-height: 30px"),
+        (2, 1, "div", "", column),
+        (3, 2, "div", "", "display: flex"),
+        (4, 3, "div", "", ""),
+        (6, 1, "div", "", column),
+        (7, 6, "div", "", "display: flex"),
+        (8, 7, "div", "", ""),
+    ]);
+    for (text, parent, content) in [(5, 4, "aaaa bbbb cccc"), (9, 8, "aaa")] {
+        page.engine.create_text(text, content);
+        page.engine.insert(text, parent, 0);
+    }
+    assert_eq!(page.rect(3), [0.0, 0.0, 100.0, 60.0]);
+    assert_eq!(page.rect(7)[2], 30.0);
+}
+
+#[test]
+fn a_tall_button_centres_its_text_and_a_select_is_as_wide_as_its_options() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "font-size: 20px; line-height: 30px"),
+        (2, 1, "button", "", "height: 90px; display: block; line-height: 30px"),
+        (3, 1, "select", "", "font-size: 20px; line-height: 30px"),
+        (4, 3, "option", "", ""),
+        (5, 3, "option", "", ""),
+    ]);
+    for (text, parent, content) in [(6, 2, "a"), (7, 4, "a"), (8, 5, "aaaa")] {
+        page.engine.create_text(text, content);
+        page.engine.insert(text, parent, 0);
+    }
+    let text = page.rect(6);
+    assert_eq!(text[1] + text[3] / 2.0, 45.0);
+    assert_eq!((page.rect(3)[2], page.rect(3)[3]), (40.0, 30.0));
+    assert_eq!(page.engine.text_state(page.engine.node_of(3)).unwrap().0, "a");
+    page.engine.set_attribute(5, "selected", Some(""));
+    assert_eq!(page.engine.text_state(page.engine.node_of(3)).unwrap().0, "aaaa");
+    // A caller can also send only the text of the chosen option.
+    page.engine.remove(4);
+    page.engine.remove(5);
+    page.engine.create_text(9, "bb");
+    page.engine.insert(9, 3, 0);
+    assert_eq!(page.engine.text_state(page.engine.node_of(3)).unwrap().0, "bb");
+    assert_eq!(page.rect(3)[2], 20.0);
+}
+
+#[test]
 fn insert_moves_a_node_and_remove_frees_everything() {
     let mut page = Page::new(&[
         (1, 0, "div", "", ""),

@@ -31,10 +31,9 @@ const DEGRADED = {
   'background-image': 'read, not drawn',
   'box-shadow': 'blur is a linear fade; an inset blur is ignored',
   opacity: 'multiplies into each child, not as a group',
-  position: 'sticky lays out as relative',
-  overflow: 'clips to a rectangle, ignores the radius; no scroll yet',
-  'overflow-x': 'clips to a rectangle, ignores the radius; no scroll yet',
-  'overflow-y': 'clips to a rectangle, ignores the radius; no scroll yet',
+  overflow: 'clips to a rectangle, ignores the radius',
+  'overflow-x': 'clips to a rectangle, ignores the radius',
+  'overflow-y': 'clips to a rectangle, ignores the radius',
   'border-style': 'every style draws solid',
   'border-color': 'one colour for all four sides',
   'text-overflow': 'cuts without the ellipsis character',
@@ -43,7 +42,8 @@ const DEGRADED = {
   'text-decoration': 'read, not drawn',
   'text-decoration-line': 'read, not drawn',
   'z-index': 'sorts inside the parent, not in the stacking context',
-  'pointer-events': 'read; hit testing is not built',
+  'clip-path': 'polygon() cuts the own background only; other shapes are ignored',
+  'text-wrap': 'nowrap only; balance and pretty break like wrap',
   transform: '2D only, origin always at the centre',
   content: 'strings only; no counter() or url()',
   'font-style': 'italic is a slanted cut',
@@ -111,10 +111,9 @@ const status = {
   'At-rules': (name) => AT_RULES[name] ?? ['missing', ''],
   Selectors: (name) => {
     if (/^::?-(moz|ms)-/.test(name)) return ['not needed', 'for another browser; Chrome drops it too']
-    if (/^:(target|visited|autofill|default|fullscreen|popover-open|modal|user-valid|user-invalid|in-range|out-of-range|defined|host|lang)\b/.test(name)) {
+    if (/^:(target|visited|autofill|default|fullscreen|user-valid|user-invalid|in-range|out-of-range|defined|host|lang)\b/.test(name)) {
       return ['degraded', 'valid, never matches']
     }
-    if (name === '::placeholder') return ['degraded', 'styled, not drawn']
     return selectorStatus(samples.get(name))
   },
   Properties: (name) => {

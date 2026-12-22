@@ -9,6 +9,20 @@ pub struct Run<'a> {
     pub size: f32,
     pub letter_spacing: f32,
     pub width: f32,
+    /// Bits of `features`.
+    pub features: u32,
+}
+
+/// OpenType features of `font-variant-numeric`.
+pub mod features {
+    pub const TABULAR: u32 = 1;
+    pub const PROPORTIONAL: u32 = 2;
+    pub const LINING: u32 = 4;
+    pub const OLDSTYLE: u32 = 8;
+    pub const SLASHED_ZERO: u32 = 16;
+    pub const FRACTIONS: u32 = 32;
+    pub const STACKED_FRACTIONS: u32 = 64;
+    pub const ORDINAL: u32 = 128;
 }
 
 /// A part of one line that belongs to one run.

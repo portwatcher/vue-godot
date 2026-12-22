@@ -17,6 +17,7 @@ struct VgcssRun {
 	float size;
 	float letter_spacing;
 	float width;
+	uint32_t features;
 };
 
 struct VgcssSeg {

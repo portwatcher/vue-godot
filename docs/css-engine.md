@@ -105,7 +105,7 @@ Special attributes:
 - Event listeners and DOM properties (`value`, `innerHTML`, …) are not attributes. They
   belong to the caller.
 
-### Reads (`getRect` works, the rest is planned)
+### Reads (work, except `getComputedValue` and `getLineRects`)
 
 - Every read first applies the batch and brings style and layout up to date. A read
   after a write is therefore exact, and costs a layout if the write changed one.
@@ -113,22 +113,23 @@ Special attributes:
   inline element or a text it is the union of its lines. It is `null` with
   `display: none`, in a detached tree, and for comments. All values are fractional
   CSS pixels. They are not rounded.
-- The prototype returns positions in the document, because it does not scroll yet.
+- Positions are relative to the viewport, so they change when the page scrolls.
 - `getMetrics` has the numbers for `offsetWidth`, `clientWidth`, `scrollHeight` and
   their relatives. The DOM subset rounds them, the engine does not.
 - `getComputedValue` gives the resolved value as text, for example `rgb(…)` and `12px`.
   It also answers `transition-duration` and `animation-duration`, which Vue's
   `<Transition>` reads.
 
-### Scroll (planned)
+### Scroll (works)
 
 - An element scrolls when `overflow-x` or `overflow-y` is `auto` or `scroll`. `hidden`
   scrolls only by script. The root scrolls the page.
 - Touch, wheel and inertia run in the native frame step. JavaScript is not needed for a frame.
 - `scroll` arrives at most once for each frame and only if somebody listens. `scrollend` arrives once.
 - `scrollTo` clamps to the valid range. `sticky` follows natively.
+- A step of a scroll changes one transform and one clip rectangle. It lays out and paints nothing.
 
-### Events (planned)
+### Events (work, except `load` and `resize`)
 
 - The engine finds the target and sends one `HostEvent`. **The caller** runs capture, target and
   bubble through its own tree, then returns the answer. The engine does not know listeners, only
@@ -150,7 +151,7 @@ Special attributes:
 - `resize` (for `ResizeObserver`) arrives after layout and before paint. If a listener
   changes the size again, there is one more layout in the same frame, never a loop.
 
-### Focus (planned)
+### Focus (works)
 
 - Focusable: enabled `button`, `input`, `select`, `textarea`, `a[href]`, `summary` and
   every element with `tabindex`. Tab order follows the tree; positive `tabindex` values are ignored.
@@ -158,7 +159,7 @@ Special attributes:
   scrolls it into view unless `preventScroll` is set.
 - A destroyed or detached element loses the focus without `focusout`, as in browsers.
 
-### Top layer (planned)
+### Top layer (works)
 
 - `showTopLayer(id, kind)` moves the boxes of the element above the document. The node stays where it is in the
   tree, so it still inherits and matches selectors there. Its containing block is the viewport, and no ancestor clips it.
@@ -173,16 +174,27 @@ Special attributes:
 - `hideTopLayer` returns the focus to the element that had it before. `remove` and `detach` hide the element too.
 - The `open` attribute stays the job of the caller. `display: none` applies in the top layer as well.
 
-### Replaced elements (size works, the rest is planned)
+### Replaced elements (text controls work, textures and controls are planned)
 
 | Element | Content |
 |---|---|
 | `img`, `video`, `canvas` | A texture through `setTexture`. The caller loads it and calls `setNaturalSize`. Then the engine sends `load` |
 | `input`, `textarea` | A native text control that the engine makes itself: caret, selection, IME and screen keyboard come from Godot, the look comes from CSS |
+| `select` | Draws the option with the `selected` attribute, else the first one. Without `option` elements it draws its own text. The caller opens the list |
 | `svg` | Drawn by the engine from its own subtree, see below |
 | Every other Godot control, such as a 3D view | `setControl`: the engine keeps it on the content box, with the clip and visibility of the element |
 
 A replaced element has no child boxes.
+
+Rules for text controls:
+
+- Offsets are UTF-16 units, as in the DOM. The value follows the `value` attribute or the text of the `textarea` until
+  the user or `setTextValue` changes it.
+- Enter in an `input` sends `change`. Submitting the form, toggling a check box and the click on a `label` are the job of the caller.
+- Running composition text is shown, but it is not part of the value. `compositionend` has no data and comes *before*
+  the last `input`, because Godot delivers the final characters as typed text. Browsers differ here.
+- There are no selection handles for touch and no `::selection` colours yet.
+- When the screen keyboard opens, the caller gives the engine the smaller viewport. The engine does not move the page itself.
 
 ### Inline SVG (planned)
 
@@ -234,44 +246,81 @@ npm run parity --workspace=packages/css
 
 The tool lays out the same page in headless Chrome and in Godot and lists every box
 that differs by more than 1 px. The fixtures are public pages: a login card, a mix of
-layouts, and a list of 1,004 elements. Results of 2026-12-22 (Chrome 159, Godot 4.8,
+layouts, form controls, and a list of 1,004 elements. Results of 2026-12-22 (Chrome 159, Godot 4.8,
 macOS), equal at 412x915 and 1000x700:
 
 | Page | Elements within 1 px | Texts within 1 px | Worst text advance error |
 |---|---|---|---|
 | Login card | 33 of 33 | 18 of 18 | 0.105 % |
 | Layout mix | 61 of 61 | 46 of 47 | 0.067 % |
+| Controls | 28 of 28 | 9 of 9 | 0.057 % |
 | List | 1,004 of 1,004 | 572 of 572 | 0.055 % |
 
-The one text is a line clamp: Chrome also reports the hidden lines. The tool compares boxes, not pixels.
+The one text is a line clamp: Chrome also reports the hidden lines.
+
+`--picture` also compares screenshots. A pixel differs when its colour has no match within one pixel in the other
+picture, so text antialiasing counts little. Each pixel belongs to the last node in document order that covers it, and the table lists the
+nodes with the most differences. This finds what box positions cannot show, such as a missing check mark:
+
+| Page | 412x915 | 1000x700 |
+|---|---|---|
+| Login card | 0.24 % | 0.56 % |
+| Layout mix | 0.88 % | 0.30 % |
+| Controls | 0.10 % | 0.05 % |
+| List | 0.66 % | 0.21 % |
+
+`npm run smoke` sends real Godot input events to the controls page and checks events, focus, text and scroll position.
 
 ## Speed
 
 `npm run bench --workspace=packages/css`, Apple M3 Pro, release build of the add-on in the
-Godot 4.8 editor binary, 412x915 window. First run after start:
+Godot 4.8 editor binary, 412x915 window. First run after start, middle of three starts:
 
 | Step | Login card (33 elements) | List (1,004 elements) |
 |---|---|---|
-| Compile the CSS (build time) | 6.7 ms | 5.0 ms |
-| Load the table | 0.4 ms | 0.3 ms |
-| Cascade | 0.1 ms | 1.3 ms |
-| Boxes, text shaping, layout | 4.5 ms | 8.1 ms |
-| Paint | 4.4 ms | 9.4 ms |
-| Mount without load | 9.1 ms | 19.2 ms |
-| One colour class (median) | 0.01 ms | 0.07 ms |
-| One size class (median) | 0.02 ms | 0.10 ms |
+| Compile the CSS (build time) | 7.3 ms | 5.0 ms |
+| Load the table | 0.5 ms | 0.4 ms |
+| Cascade | 0.2 ms | 1.5 ms |
+| Boxes, text shaping, layout | 5.8 ms | 9.7 ms |
+| Paint | 5.4 ms | 11.3 ms |
+| Mount without load | 11.1 ms | 23.0 ms |
+| Mount again (median of 15) | 8.0 ms | 18.8 ms |
+| One colour class (median) | 0.02 ms | 0.09 ms |
+| One size class (median) | 0.02 ms | 0.13 ms |
 
-Memory for each element of the list: 2.6 KB in the core and 4.6 KB in Godot. There are no numbers from a phone yet.
+Memory for each element of the list: 2.6 KB in the core and 4.6 KB in Godot.
+A scroll step of the list takes about 0.3 µs on the main thread, and a frame takes the same 0.5 ms (CPU and GPU) while it scrolls
+as while it stands still.
+
+### Android emulator
+
+`npm run bench:android --workspace=packages/css`: an exported release APK (arm64, Compatibility renderer) in the Android 16
+emulator on the same Mac, screen 1080x2400. First run after start, middle of five starts. **An emulator is not a phone**: it runs on
+the CPU cores of the Mac and translates every OpenGL call. There are no numbers from a phone yet.
+
+| Step | Login card (33 elements) | List (1,004 elements) |
+|---|---|---|
+| Cascade | 0.2 ms | 1.5 ms |
+| Boxes, text shaping, layout | 4.1 ms | 9.8 ms |
+| Paint | 8.4 ms | 74.2 ms |
+| Mount without load | 12.7 ms | 86.3 ms (84 to 110) |
+| One colour class (median) | 0.13 ms | 0.23 ms |
+| Theme on the root (median) | 2.8 ms | 68.8 ms |
+
+Almost all of the paint time is `StyleBoxFlat`: it uploads GPU buffers for each box, and these calls are slow in the emulator.
+Boxes with square corners are therefore plain rectangles, which took the first mount of the list from 109 ms to 86 ms. With every
+box as a plain rectangle, which is wrong for rounded corners, it was 16 ms.
 
 ## Known gaps of the prototype
 
-- **Paint**: gradients and background images, ellipsis, underline, placeholder, dashed
-  borders, a different colour for each border side, rounded clips, group opacity, inset
-  blur, `filter`, `backdrop-filter`, `clip-path`, masks, backgrounds of inline
+- **Paint**: gradients and background images, ellipsis, underline, dashed
+  borders, a different colour for each border side of a rounded box, rounded clips, group opacity, inset
+  blur, `filter`, `backdrop-filter`, `clip-path` other than `polygon()`, masks, backgrounds of inline
   elements, SVG and pictures. Shadows use a linear fade.
-- **Behaviour**: transitions and animations, scroll, `sticky`, hit testing, events, focus.
+- **Dense screens**: text is drawn at one pixel for each CSS pixel and then scaled, so it is soft on a phone screen.
+- **Behaviour**: transitions and animations, touch selection handles, the list of a `select`, cursor shapes.
 - **Cascade**: `@container` conditions are ignored, `@starting-style` and `@font-face` are not
   read, and vendor pseudo elements do not match. `z-index` sorts inside the parent only.
-- **Text**: no bidirectional layout, `:lang()` never matches.
+- **Text**: no bidirectional layout, `:lang()` never matches, `text-wrap: balance` and `pretty` break like normal text.
 
 `node scripts/coverage.mjs <final.css>` counts what a stylesheet uses and gives the status of each item.

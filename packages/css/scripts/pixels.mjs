@@ -69,7 +69,7 @@ export function comparePictures(chromeFile, engineFile, nodes, tolerance = 40) {
   }
   const owner = new Uint32Array(a.width * a.height)
   for (const node of nodes) {
-    if (node.hidden) continue
+    if (!node.seen || node.shape) continue
     const [x, y, w, h] = node.rect
     const right = Math.min(a.width, Math.round(x + w))
     const bottom = Math.min(a.height, Math.round(y + h))

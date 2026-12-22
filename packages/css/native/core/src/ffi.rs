@@ -16,6 +16,7 @@ pub struct CRun {
     size: f32,
     letter_spacing: f32,
     width: f32,
+    features: u32,
 }
 
 #[repr(C)]
@@ -94,6 +95,7 @@ impl Host for ForeignHost {
                 size: r.size,
                 letter_spacing: r.letter_spacing,
                 width: r.width,
+                features: r.features,
             })
             .collect();
         let mut width = 0.0;

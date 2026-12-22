@@ -16,6 +16,9 @@ export const FONT = {
   file: require.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'),
 }
 
+/** Tailwind only writes classes that it sees; these are the ones the benchmark adds. */
+export const BENCH_CLASSES = ['opacity-60', 'btn-active', 'w-full', 'bg-red-500']
+
 export function fixtureHtml(name) {
   if (name === 'list') return listHtml()
   return fs.readFileSync(path.join(packageRoot, 'fixtures', `${name}.html`), 'utf8')
@@ -44,10 +47,11 @@ export async function tailwind(html, extraClasses = []) {
   return compiler.build([...new Set([...classes, ...extraClasses])])
 }
 
-export function pageDocument(html, css) {
-  const font = fs.readFileSync(FONT.file).toString('base64')
+export function pageDocument(html, css, fonts = [FONT]) {
+  const face = ({ family, file }) =>
+    `@font-face{font-family:'${family}';font-weight:100 900;src:url(data:font/woff2;base64,${fs.readFileSync(file).toString('base64')}) format('woff2-variations')}`
   return `<!doctype html><html data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<style>@font-face{font-family:'${FONT.family}';font-weight:100 900;src:url(data:font/woff2;base64,${font}) format('woff2-variations')}</style>
+<style>${fonts.map(face).join('')}</style>
 <style>${css}</style></head><body>${html}</body></html>`
 }
 
@@ -62,13 +66,16 @@ export async function readInChrome(documentHtml, { width = 412, height = 915 } =
     await page.evaluate(() => document.fonts.ready)
     const nodes = await page.evaluate(() => {
       const out = []
+      const isSeen = (node) => node.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+      const isShape = (node) => node instanceof SVGElement && node.ownerSVGElement !== null
       const visit = (node, parent) => {
         const id = out.length + 1
         if (node.nodeType === Node.TEXT_NODE) {
           const range = document.createRange()
           range.selectNodeContents(node)
           const r = range.getBoundingClientRect()
-          out.push({ id, parent, text: node.data, rect: [r.x + scrollX, r.y + scrollY, r.width, r.height], lines: range.getClientRects().length })
+          const host = node.parentElement
+          out.push({ id, parent, seen: isSeen(host), shape: isShape(host) || host instanceof SVGElement, text: node.data, rect: [r.x + scrollX, r.y + scrollY, r.width, r.height], lines: range.getClientRects().length })
           return
         }
         if (node.nodeType !== Node.ELEMENT_NODE || node.tagName === 'HEAD') return
@@ -79,6 +86,8 @@ export async function readInChrome(documentHtml, { width = 412, height = 915 } =
           tag: node.tagName.toLowerCase(),
           attributes: Object.fromEntries([...node.attributes].map((a) => [a.name, a.value])),
           rect: [r.x + scrollX, r.y + scrollY, r.width, r.height],
+          seen: isSeen(node),
+          shape: isShape(node),
           hidden: getComputedStyle(node).display === 'none',
         })
         node.childNodes.forEach((child) => visit(child, id))
@@ -143,13 +152,13 @@ export function runGodot(job, { window = false } = {}) {
 }
 
 /** Compiles one page and writes everything the harness needs. */
-export async function preparePage(name, { css, html, extraClasses, viewport = [412, 915] } = {}) {
+export async function preparePage(name, { css, html, extraClasses, viewport = [412, 915], fonts = [] } = {}) {
   fs.mkdirSync(artifacts, { recursive: true })
   const source = html ?? fixtureHtml(name)
   const sheet = css ?? (await tailwind(source, extraClasses))
   const compiled = compileCss(sheet)
   const ua = compileCss(fs.readFileSync(path.join(packageRoot, 'src/ua.css'), 'utf8'))
-  const chrome = await readInChrome(pageDocument(source, sheet), { width: viewport[0], height: viewport[1] })
+  const chrome = await readInChrome(pageDocument(source, sheet, [FONT, ...fonts]), { width: viewport[0], height: viewport[1] })
   const file = (suffix, data) => {
     const target = path.join(artifacts, `${name}.${suffix}`)
     fs.writeFileSync(target, data)
@@ -164,7 +173,7 @@ export async function preparePage(name, { css, html, extraClasses, viewport = [4
     job: {
       name,
       viewport,
-      fonts: [{ family: FONT.family, file: FONT.file }],
+      fonts: [FONT, ...fonts],
       ua: file('ua.vgcss', ua.table),
       table: file('app.vgcss', compiled.table),
       batch: file('mount.bin', mountBatch(chrome.nodes)),
