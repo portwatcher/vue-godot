@@ -23,7 +23,7 @@ So the own renderer saves about 2 % of a mount and nothing that matters in the o
 `v-show`, modifiers, `Transition`, `TransitionGroup`, scoped styles and every library that imports `vue` work without an alias
 or a copy. The updates are almost only Vue's own comparison of the 143 rows.
 
-On the engine (`e264511`, runtime 0.3.0), the same mount is 5.6 ms JavaScript, 1.1 ms native call, 7.2 ms layout and 1.9 ms paint
+On the engine (runtime 0.3.0), the same mount is 5.6 ms JavaScript, 1.1 ms native call, 7.2 ms layout and 1.9 ms paint
 (medians). The mount sends 73 KB. An unmount takes 0.7 ms in JavaScript and 1.8 ms in the native call.
 A click through capture and bubble takes 30 µs, a `pointermove` 9 µs.
 
