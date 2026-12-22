@@ -61,17 +61,21 @@ export interface Modifiers {
 }
 
 export interface PointerHostEvent extends Modifiers {
-  type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel' | 'click' | 'contextmenu'
+  type: 'pointerover' | 'pointerout' | 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel' | 'click' | 'contextmenu'
   target: NodeId
+  /** For `pointerover` the node that the pointer left, for `pointerout` the node it enters. Otherwise 0. */
+  related: NodeId
+  /** -1 when the keyboard or an assistive tool made a `click`. */
   pointerId: number
-  pointerType: 'mouse' | 'touch' | 'pen'
+  /** Empty when `pointerId` is -1. */
+  pointerType: 'mouse' | 'touch' | 'pen' | ''
   /** Viewport position. */
   x: number
   y: number
   /** The button that changed, -1 for none. `buttons` holds the pressed ones. */
   button: number
   buttons: number
-  /** Number of quick clicks, for `click`. */
+  /** Number of quick clicks, for `click`. 0 when no pointer made it. */
   detail: number
 }
 
@@ -123,7 +127,15 @@ export interface TransitionHostEvent {
   pseudoElement: '' | '::before' | '::after'
 }
 
-/** Sizes of all observed elements that changed in this frame. */
+/** The user asks to close the topmost entry of the top layer. The caller closes it with `hideTopLayer`. */
+export interface DismissHostEvent {
+  type: 'dismiss'
+  target: NodeId
+  /** `back` is the back button or gesture of Android. */
+  reason: 'escape' | 'back' | 'outside'
+}
+
+/** One observed element that changed its size in this frame. */
 export interface ResizeHostEvent {
   type: 'resize'
   target: NodeId
@@ -141,6 +153,7 @@ export type HostEvent =
   | NodeHostEvent
   | TransitionHostEvent
   | ResizeHostEvent
+  | DismissHostEvent
 
 export type HostEventType = HostEvent['type']
 
@@ -149,6 +162,13 @@ export interface EventAnswer {
   /** `preventDefault()`: the engine skips its own reaction. */
   prevented: boolean
 }
+
+/**
+ * `modal`: a dialog opened with `showModal()`, everything else is inert.
+ * `auto`: a popover that closes when the user presses outside.
+ * `manual`: a popover that only script closes.
+ */
+export type TopLayerKind = 'modal' | 'auto' | 'manual'
 
 export interface TextControlState {
   value: string
@@ -206,8 +226,11 @@ export interface ElementHost {
   focus(id: NodeId, options?: { preventScroll?: boolean; focusVisible?: boolean }): boolean
   blur(): void
   readonly focused: NodeId
-  /** Keeps Tab navigation and pointer events inside a subtree; 0 ends it. */
-  setModalRoot(id: NodeId): void
+
+  // ------------------------------------------------------------- top layer
+  /** Paints the element and its `::backdrop` above the whole document, in the order of the calls. */
+  showTopLayer(id: NodeId, kind: TopLayerKind): void
+  hideTopLayer(id: NodeId): void
 
   // ----------------------------------------------------- replaced elements
   /** Shows a Godot texture in the content box; `object-fit` applies. */

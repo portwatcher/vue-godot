@@ -138,6 +138,10 @@ Special attributes:
 - Hit testing follows paint order, clips, radii, transforms and `pointer-events`.
 - `:hover`, `:active`, `:focus`, `:focus-visible` and `:focus-within` are set natively,
   before the event is sent.
+- `pointerout` and then `pointerover` arrive when the pointer moves to another node, with the
+  other node in `related`. The caller makes `pointerenter`, `pointerleave` and the mouse and touch
+  events from them. On touch, `pointerover` comes before `pointerdown` and `pointerout` after `pointerup`.
+- Enter and Space on a focused button or link make a `click` with `pointerId` -1 and `detail` 0.
 - Order of a tap: `pointerdown`, `pointerup`, `click`. When the engine starts to scroll, it sends
   `pointercancel` and no `click`. `touch-action` decides who gets the gesture.
 - `prevented` on `pointerdown` stops the focus change, on `wheel` the scroll, on
@@ -153,7 +157,21 @@ Special attributes:
 - `focus()` sends `focusout` to the old element, then `focusin` to the new one, and
   scrolls it into view unless `preventScroll` is set.
 - A destroyed or detached element loses the focus without `focusout`, as in browsers.
-- `setModalRoot(id)` is the base for `<dialog>`: focus and pointers stay inside it.
+
+### Top layer (planned)
+
+- `showTopLayer(id, kind)` moves the boxes of the element above the document. The node stays where it is in the
+  tree, so it still inherits and matches selectors there. Its containing block is the viewport, and no ancestor clips it.
+- Entries paint in the order of the calls. A second call for the same element does nothing.
+- `::backdrop` covers the viewport directly below its element.
+- `modal` sets `:modal`. Everything outside the element is inert: no pointer events, no focus, no Tab stop. Presses
+  on the backdrop have the dialog as target. The engine focuses the first element with `autofocus`, else the first
+  focusable one, else the dialog.
+- `auto` and `manual` set `:popover-open`.
+- `dismiss` asks the caller to close the topmost entry: Escape or Back for `modal` and `auto`, and a press outside for
+  `auto`. The engine never closes one itself. A press outside also reaches its own target.
+- `hideTopLayer` returns the focus to the element that had it before. `remove` and `detach` hide the element too.
+- The `open` attribute stays the job of the caller. `display: none` applies in the top layer as well.
 
 ### Replaced elements (size works, the rest is planned)
 
@@ -161,10 +179,46 @@ Special attributes:
 |---|---|
 | `img`, `video`, `canvas` | A texture through `setTexture`. The caller loads it and calls `setNaturalSize`. Then the engine sends `load` |
 | `input`, `textarea` | A native text control that the engine makes itself: caret, selection, IME and screen keyboard come from Godot, the look comes from CSS |
-| `svg` | The caller rasterises or tessellates it into a texture. `currentColor` is known at paint time |
+| `svg` | Drawn by the engine from its own subtree, see below |
 | Every other Godot control, such as a 3D view | `setControl`: the engine keeps it on the content box, with the clip and visibility of the element |
 
 A replaced element has no child boxes.
+
+### Inline SVG (planned)
+
+- The caller creates the SVG elements like all others: `createElement(id, 'path')`, `setAttribute(id, 'd', …)`. It never
+  makes a texture. SVG tags and attributes keep their case, such as `viewBox` and `linearGradient`.
+- Elements: `svg`, `g`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `defs`, `symbol`, `use` with a
+  local `href`, `linearGradient`, `radialGradient`, `stop`, `clipPath`. Others are ignored with a warning in
+  development builds. There is no SVG text, filter or script.
+- `fill`, `stroke`, `stroke-width`, `stroke-linecap`, `stroke-linejoin`, `stroke-dasharray`, `stroke-dashoffset`,
+  `opacity`, `fill-opacity`, `stroke-opacity`, `fill-rule`, `transform` and `color` take the computed style. An
+  attribute of the same name is a hint with a lower priority than every rule. `currentColor` is the computed `color`.
+- The size comes from CSS, then from the `width` and `height` attributes, then from `viewBox`, else 300 x 150.
+  `preserveAspectRatio` applies.
+- The engine keeps drawn icons in a cache with the key content, size in physical pixels and resolved paint. The same
+  icon in the same colour is drawn once for the whole surface, and a colour change on hover or with the theme needs no layout.
+- The target of an event is the `svg` element, not a shape in it.
+
+### Accessibility (planned, built last)
+
+There are no extra calls. The engine reads the attributes and maps them to Godot's accessibility properties:
+
+| Source | Godot |
+|---|---|
+| Tag, or `role` if it is set | Role of the accessibility element |
+| `aria-label`, `aria-labelledby`, `<label>`, `alt`, `title`, then the text of the subtree | Name |
+| `aria-describedby`, `aria-description` | Description |
+| `aria-hidden="true"`, `display: none`, `visibility: hidden`, inert content | Not in the accessibility tree |
+| `aria-checked`, `aria-selected`, `aria-expanded`, `aria-pressed`, `aria-disabled`, `aria-current` and the native states | State |
+| `aria-valuenow`, `aria-valuemin`, `aria-valuemax`, `aria-valuetext`, the value of an input | Value |
+| `aria-live`, `role="status"`, `role="alert"` | Live region |
+
+An activation from an assistive tool arrives as `click` with `pointerId` -1. A focus request arrives as `focusin`.
+
+### Changes after the freeze
+
+The interface is frozen since 2026-12-22. A later change needs the agreement of its users and a line here.
 
 ### Errors
 
