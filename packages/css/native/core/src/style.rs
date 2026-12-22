@@ -100,7 +100,7 @@ props! {
     Background = "background", BackgroundColor = "background-color", BackgroundImage = "background-image",
     BackgroundPosition = "background-position", BackgroundSize = "background-size", BackgroundRepeat = "background-repeat",
     BackgroundClip = "background-clip" | "-webkit-background-clip",
-    ContainerProp = "container", ContainerType = "container-type", ContainerName = "container-name",
+    Float = "float", ContainerProp = "container", ContainerType = "container-type", ContainerName = "container-name",
     Fill = "fill", Stroke = "stroke", StrokeWidth = "stroke-width",
     BoxShadow = "box-shadow", Outline = "outline", OutlineWidth = "outline-width", OutlineStyle = "outline-style",
     OutlineColor = "outline-color", OutlineOffset = "outline-offset",
@@ -230,6 +230,8 @@ pub struct Style {
     pub layers: Option<Rc<Layers>>,
     /// `fill` and `stroke` from CSS, for `<svg>` and its shapes.
     pub ink: Option<Rc<Ink>>,
+    /// Boxes do not float yet, but a floating `<legend>` is a plain child of its `<fieldset>`.
+    pub floats: bool,
     pub container: Containment,
     /// Names, separated by spaces.
     pub container_name: Option<Rc<str>>,
@@ -278,6 +280,7 @@ impl Style {
             && (self.transforms != 0) == (other.transforms != 0)
             && self.order == other.order
             && self.text.same_layout(&other.text)
+            && self.floats == other.floats
             && self.container == other.container
             && self.ellipsis == other.ellipsis
             && self.line_clamp == other.line_clamp
@@ -382,6 +385,7 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
         polygon: None,
         layers: None,
         ink: None,
+        floats: false,
         container: Containment::Normal,
         container_name: None,
         contain_scroll: [false; 2],
@@ -1420,6 +1424,7 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
             let list = background::repeats(toks)?;
             background::change(&mut s.layers, |l| l.repeats = list);
         }
+        Prop::Float => s.floats = word(Some(first)) != "none",
         Prop::ContainerType => s.container = containment(first)?,
         Prop::ContainerName => s.container_name = container_name(toks),
         Prop::ContainerProp => {

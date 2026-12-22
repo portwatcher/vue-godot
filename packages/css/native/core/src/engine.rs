@@ -846,6 +846,7 @@ impl Engine {
 
     pub fn changed(&mut self, node: NodeId, old: &Style, next: &Style) {
         let change = if old.outer != next.outer
+            || old.floats != next.floats
             || old.layout.display != next.layout.display
             || old.layout.position.is_out_of_flow() != next.layout.position.is_out_of_flow()
             || old.content != next.content
@@ -1305,7 +1306,7 @@ impl Engine {
             if self.element(node).is_some_and(|e| e.tag == self.names.fieldset) {
                 let at = flat.iter().position(|n| {
                     let style = &self.nodes[*n as usize].style;
-                    self.element(*n).is_some_and(|e| e.tag == self.names.legend) && style.outer == Outer::Block && !style.layout.position.is_out_of_flow()
+                    self.element(*n).is_some_and(|e| e.tag == self.names.legend) && style.outer == Outer::Block && !style.floats && !style.layout.position.is_out_of_flow()
                 });
                 legend = at.map_or(NONE, |at| flat.remove(at));
             }

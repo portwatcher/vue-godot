@@ -57,7 +57,8 @@ transform on that item, without JavaScript, cascade or layout.
   starts again below those that got another one, at most six rounds. The first mount below a container therefore needs two.
 - Taffy takes only lengths and percentages as minimum and maximum width. The engine measures a box with `min-content`,
   `max-content` or `fit-content` there first. As a minimum or maximum height these keywords are no limit.
-- The first `<legend>` of a `<fieldset>` stands above the padding and is no flex or grid item. It does not lie over the border.
+- The first `<legend>` of a `<fieldset>` stands above the padding and is no flex or grid item. It does not lie over the border. A
+  legend with `float` or an absolute position is a plain child, as in browsers. Boxes do not float yet.
 
 ### Rounded boxes and pixels of the screen
 

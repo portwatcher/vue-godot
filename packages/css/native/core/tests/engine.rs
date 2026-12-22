@@ -620,3 +620,21 @@ fn a_legend_is_no_item_of_its_fieldset() {
         assert_eq!(page.rect(5)[1], edge[1], "{around}");
     }
 }
+
+#[test]
+fn a_floating_legend_is_an_item() {
+    for around in ["display: grid; gap: 6px", "display: flex; flex-direction: column; gap: 6px"] {
+        let mut page = Page::new(&[
+            (1, 0, "div", "", ""),
+            (2, 1, "fieldset", "", around),
+            (3, 2, "legend", "", "display: block; float: inline-start; height: 20px"),
+            (4, 2, "div", "", "height: 30px"),
+            (5, 2, "div", "", "height: 30px"),
+        ]);
+        assert_eq!((page.rect(2)[3], page.rect(3)[2]), (92.0, 400.0), "{around}");
+        page.engine.set_attribute(3, "style", Some("display: block; height: 20px"));
+        assert_eq!((page.rect(2)[3], page.rect(3)[2]), (86.0, 0.0), "{around}");
+        page.engine.set_attribute(3, "style", Some("display: block; float: left; height: 20px"));
+        assert_eq!((page.rect(2)[3], page.rect(3)[2]), (92.0, 400.0), "{around}");
+    }
+}

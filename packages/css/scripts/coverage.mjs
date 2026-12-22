@@ -41,6 +41,7 @@ const DEGRADED = {
   'line-clamp': 'cuts without the ellipsis character',
   'text-decoration': 'read, not drawn',
   'text-decoration-line': 'read, not drawn',
+  float: 'boxes do not float; it only makes a legend a plain child',
   'z-index': 'sorts inside the parent, not in the stacking context',
   'clip-path': 'polygon() cuts the own background only; other shapes are ignored',
   'text-wrap': 'nowrap only; balance and pretty break like wrap',
