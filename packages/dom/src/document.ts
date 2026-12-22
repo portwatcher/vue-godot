@@ -1,0 +1,151 @@
+import type { ElementHost, Environment } from '@vue-godot/css'
+import { Bridge } from './bridge.js'
+import { createHtmlElement } from './elements.js'
+import { Event, type EventTarget, pageOffset } from './events.js'
+import { Comment, DocumentFragment, Element, HTML_NS, HTMLElement, Node, ParentNode, SVG_NS, SVGElement, Text } from './tree.js'
+import { WindowTarget } from './window.js'
+
+export interface Navigation {
+  href: string
+  target: string
+  /** The `download` attribute, or null without one. */
+  download: string | null
+}
+
+export class Document extends ParentNode {
+  /** @internal */ readonly _bridge = new Bridge(this)
+  /** @internal Listeners of `window`. */ readonly _window: WindowTarget
+  readonly documentElement: HTMLElement
+  readonly head: HTMLElement
+  readonly body: HTMLElement
+  readonly readyState = 'complete'
+  readonly referrer = ''
+  readonly compatMode = 'CSS1Compat'
+  visibilityState: 'visible' | 'hidden' = 'visible'
+  /** The user pressed a link and no listener prevented it. */
+  onNavigate: ((navigation: Navigation) => void) | null = null
+  private readonly cookies = new Map<string, string>()
+
+  constructor() {
+    // A document has no owner; its nodes get this object.
+    super(null as unknown as Document)
+    this._window = new WindowTarget(this)
+    this.documentElement = this.createElement('html')
+    this.head = this.createElement('head')
+    this.body = this.createElement('body')
+    this.documentElement.append(this.head, this.body)
+    this.insertBefore(this.documentElement, null)
+    pageOffset.read = () => ({ x: this.documentElement.scrollLeft, y: this.documentElement.scrollTop })
+  }
+
+  get nodeType(): number {
+    return Node.DOCUMENT_NODE
+  }
+  get nodeName(): string {
+    return '#document'
+  }
+  get defaultView(): unknown {
+    return globalThis
+  }
+  override get textContent(): null {
+    return null
+  }
+  override _eventParent(event: Event): EventTarget | null {
+    return event.type === 'load' ? null : this._window
+  }
+  override _listenerAdded(type: string): void {
+    this._bridge.want(type)
+  }
+
+  // -------------------------------------------------------------- engine
+  /** Shows the document in an engine surface. Everything in the tree is written at once. */
+  attach(host: ElementHost, environment?: Environment): void {
+    if (environment) this._window.setEnvironment(environment, host)
+    this._bridge.attach(host)
+  }
+  detach(): void {
+    this._bridge.detach()
+  }
+  /** Size, theme, safe area: call it when the surface or a system setting changes. */
+  setEnvironment(environment: Environment): void {
+    this._window.setEnvironment(environment, this._bridge.host)
+  }
+  /** Call it when the app goes to the background and comes back. */
+  setVisibility(state: 'visible' | 'hidden'): void {
+    if (state === this.visibilityState) return
+    this.visibilityState = state
+    this.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+  }
+
+  // ------------------------------------------------------------ creation
+  createElement(tag: string): HTMLElement {
+    return createHtmlElement(this, tag.toLowerCase())
+  }
+  createElementNS(namespace: string | null, name: string): Element {
+    if (namespace === null || namespace === HTML_NS) return createHtmlElement(this, name)
+    if (namespace === SVG_NS) return new SVGElement(this, name)
+    const element = new Element(this, name)
+    element.namespaceURI = namespace
+    return element
+  }
+  createTextNode(data: string): Text {
+    return new Text(this, String(data))
+  }
+  createComment(data: string): Comment {
+    return new Comment(this, String(data))
+  }
+  createDocumentFragment(): DocumentFragment {
+    return new DocumentFragment(this)
+  }
+  importNode<T extends Node>(node: T, deep = false): T {
+    return node.cloneNode(deep) as T
+  }
+  cloneNode(): never {
+    throw new Error('A document cannot be cloned')
+  }
+  _materialize(): void {}
+
+  // ------------------------------------------------------------- queries
+  getElementById(id: string): HTMLElement | null {
+    return this._walk((element) => element.id === id) as HTMLElement | null
+  }
+  elementFromPoint(x: number, y: number): Element | null {
+    let node = this._bridge.node(this._bridge.read()?.hitTest(x, y) ?? 0)
+    while (node && !(node instanceof Element)) node = node.parentNode
+    return node
+  }
+  get activeElement(): Element {
+    return this._bridge.active ?? this.body
+  }
+  hasFocus(): boolean {
+    return this.visibilityState === 'visible'
+  }
+  get hidden(): boolean {
+    return this.visibilityState === 'hidden'
+  }
+  get scrollingElement(): HTMLElement {
+    return this.documentElement
+  }
+  get title(): string {
+    return this.head.querySelector('title')?.textContent ?? ''
+  }
+  set title(value: string) {
+    const title = this.head.querySelector('title') ?? this.head.appendChild(this.createElement('title'))
+    title.textContent = value
+  }
+  /** Names and values only, in memory. There is no page that a server could read them from. */
+  get cookie(): string {
+    return [...this.cookies].map(([name, value]) => `${name}=${value}`).join('; ')
+  }
+  set cookie(text: string) {
+    const [pair, ...attributes] = text.split(';')
+    const at = pair.indexOf('=')
+    const name = pair.slice(0, at).trim()
+    const gone = attributes.some((entry) => {
+      const [key, value = ''] = entry.trim().split('=')
+      return /^max-age$/i.test(key) ? Number(value) <= 0 : /^expires$/i.test(key) && Date.parse(value) <= Date.now()
+    })
+    if (gone) this.cookies.delete(name)
+    else if (at > 0) this.cookies.set(name, pair.slice(at + 1).trim())
+  }
+}

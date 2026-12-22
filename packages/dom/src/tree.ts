@@ -1,0 +1,828 @@
+import type { BoxMetrics } from '@vue-godot/css'
+import type { Bridge } from './bridge.js'
+import type { Document } from './document.js'
+import { defineHandlers, type Event, EventTarget, PointerEvent } from './events.js'
+import { parseHtml, serializeChildren, serializeNode } from './html.js'
+import { createDataset, DOMTokenList } from './lists.js'
+import { mutations } from './mutations.js'
+import { DOMRect } from './rect.js'
+import { matchesAny, parseSelectors } from './selectors.js'
+import { CSSStyleDeclaration } from './style.js'
+
+export const HTML_NS = 'http://www.w3.org/1999/xhtml'
+export const SVG_NS = 'http://www.w3.org/2000/svg'
+export const XLINK_NS = 'http://www.w3.org/1999/xlink'
+
+export class DOMException extends Error {
+  constructor(message = '', name = 'Error') {
+    super(message)
+    this.name = name
+  }
+}
+
+export type Child = Node | string
+
+export abstract class Node extends EventTarget {
+  static readonly ELEMENT_NODE = 1
+  static readonly TEXT_NODE = 3
+  static readonly COMMENT_NODE = 8
+  static readonly DOCUMENT_NODE = 9
+  static readonly DOCUMENT_FRAGMENT_NODE = 11
+
+  abstract readonly nodeType: number
+  abstract readonly nodeName: string
+
+  readonly ownerDocument: Document
+  parentNode: ParentNode | null = null
+  previousSibling: Node | null = null
+  nextSibling: Node | null = null
+  /** @internal Id in the engine. 0 while the engine does not know the node. */
+  _id = 0
+
+  // Only nodes with children own these two.
+  declare firstChild: Node | null
+  declare lastChild: Node | null
+
+  constructor(ownerDocument: Document) {
+    super()
+    this.ownerDocument = ownerDocument
+  }
+
+  get nodeValue(): string | null {
+    return null
+  }
+  set nodeValue(_value: string | null) {}
+  get textContent(): string | null {
+    return null
+  }
+  set textContent(_value: string | null) {}
+
+  get parentElement(): Element | null {
+    const parent = this.parentNode
+    return parent instanceof Element ? parent : null
+  }
+  /** A snapshot, not a live list. */
+  get childNodes(): Node[] {
+    const out: Node[] = []
+    for (let child = this.firstChild; child; child = child.nextSibling) out.push(child)
+    return out
+  }
+  get isConnected(): boolean {
+    return this.getRootNode() === this.ownerDocument
+  }
+  getRootNode(): Node {
+    let node: Node = this
+    while (node.parentNode) node = node.parentNode
+    return node
+  }
+  hasChildNodes(): boolean {
+    return this.firstChild !== null
+  }
+  contains(other: Node | null): boolean {
+    for (let node = other; node; node = node.parentNode) if (node === this) return true
+    return false
+  }
+  /** 0 same, 1 disconnected, 2 before, 4 after, 8 contains, 16 contained by. */
+  compareDocumentPosition(other: Node): number {
+    if (other === this) return 0
+    const chain = (node: Node): Node[] => {
+      const out: Node[] = []
+      for (let up: Node | null = node; up; up = up.parentNode) out.unshift(up)
+      return out
+    }
+    const [mine, theirs] = [chain(this), chain(other)]
+    if (mine[0] !== theirs[0]) return 1
+    let at = 0
+    while (mine[at] && mine[at] === theirs[at]) at++
+    if (!mine[at]) return 16 | 4
+    if (!theirs[at]) return 8 | 2
+    for (let node: Node | null = mine[at]; node; node = node.nextSibling) if (node === theirs[at]) return 4
+    return 2
+  }
+
+  // Leaf nodes refuse children; `ParentNode` replaces these.
+  insertBefore<T extends Node>(_child: T, _before: Node | null): T {
+    throw new DOMException('This node cannot have children', 'HierarchyRequestError')
+  }
+  appendChild<T extends Node>(child: T): T {
+    return this.insertBefore(child, null)
+  }
+  removeChild<T extends Node>(_child: T): T {
+    throw new DOMException('The node is not a child of this node', 'NotFoundError')
+  }
+  replaceChild<T extends Node>(child: Node, old: T): T {
+    if (child === old) return old
+    this.insertBefore(child, old)
+    this.removeChild(old)
+    return old
+  }
+
+  remove(): void {
+    this.parentNode?.removeChild(this)
+  }
+  before(...nodes: Child[]): void {
+    for (const node of nodes) this.parentNode?.insertBefore(toNode(this.ownerDocument, node), this)
+  }
+  after(...nodes: Child[]): void {
+    const next = this.nextSibling
+    for (const node of nodes) this.parentNode?.insertBefore(toNode(this.ownerDocument, node), next)
+  }
+  replaceWith(...nodes: Child[]): void {
+    this.before(...nodes)
+    this.remove()
+  }
+
+  abstract cloneNode(deep?: boolean): Node
+
+  override _eventParent(_event: Event): EventTarget | null {
+    return this.parentNode
+  }
+  override _listenerAdded(type: string): void {
+    this.ownerDocument._bridge.want(type)
+  }
+  /** @internal Writes the node and everything below it to the engine. */
+  abstract _materialize(bridge: Bridge, parent: number, before: number): void
+}
+Node.prototype.firstChild = null
+Node.prototype.lastChild = null
+
+function toNode(document: Document, child: Child): Node {
+  return typeof child === 'string' ? new Text(document, child) : child
+}
+
+export abstract class CharacterData extends Node {
+  /** @internal */ _data: string
+  constructor(ownerDocument: Document, data: string) {
+    super(ownerDocument)
+    this._data = data
+  }
+  get data(): string {
+    return this._data
+  }
+  set data(value: string) {
+    const text = value === null || value === undefined ? '' : String(value)
+    const old = this._data
+    if (text === old) return
+    this._data = text
+    if (this._id && this.nodeType === Node.TEXT_NODE) this.ownerDocument._bridge.batch.setText(this._id, text)
+    else if (!this._id) this.parentNode?._childrenChanged()
+    if (mutations.active) mutations.record({ type: 'characterData', target: this, oldValue: old })
+  }
+  get length(): number {
+    return this._data.length
+  }
+  override get nodeValue(): string {
+    return this._data
+  }
+  override set nodeValue(value: string | null) {
+    this.data = value ?? ''
+  }
+  override get textContent(): string {
+    return this._data
+  }
+  override set textContent(value: string | null) {
+    this.data = value ?? ''
+  }
+}
+
+export class Text extends CharacterData {
+  get nodeType(): number {
+    return Node.TEXT_NODE
+  }
+  get nodeName(): string {
+    return '#text'
+  }
+  cloneNode(): Text {
+    return new Text(this.ownerDocument, this._data)
+  }
+  _materialize(bridge: Bridge, parent: number, before: number): void {
+    const id = bridge.allocate(this)
+    bridge.batch.createText(id, this._data)
+    bridge.batch.insert(id, parent, before)
+  }
+}
+
+export class Comment extends CharacterData {
+  get nodeType(): number {
+    return Node.COMMENT_NODE
+  }
+  get nodeName(): string {
+    return '#comment'
+  }
+  cloneNode(): Comment {
+    return new Comment(this.ownerDocument, this._data)
+  }
+  _materialize(bridge: Bridge, parent: number, before: number): void {
+    const id = bridge.allocate(this)
+    bridge.batch.createComment(id)
+    bridge.batch.insert(id, parent, before)
+  }
+}
+
+export abstract class ParentNode extends Node {
+  /** @internal The children never go to the engine: `<select>`, `<textarea>`, `<template>`. */
+  declare _leaf: boolean
+  constructor(ownerDocument: Document) {
+    super(ownerDocument)
+    this.firstChild = null
+    this.lastChild = null
+  }
+
+  override insertBefore<T extends Node>(child: T, before: Node | null): T {
+    if (before && before.parentNode !== this) {
+      throw new DOMException('The reference node is not a child of this node', 'NotFoundError')
+    }
+    if (child.nodeType === Node.DOCUMENT_FRAGMENT_NODE) {
+      for (let next = child.firstChild; next; next = child.firstChild) this.insertBefore(next, before)
+      return child
+    }
+    if (child.firstChild && child.contains(this)) {
+      throw new DOMException('The new child contains the parent', 'HierarchyRequestError')
+    }
+    // Inserting a node before itself leaves it where it is.
+    const next = before === (child as Node) ? child.nextSibling : before
+    const old = child.parentNode
+    if (old) unlink(old, child)
+
+    const previous = next ? next.previousSibling : this.lastChild
+    child.parentNode = this
+    child.previousSibling = previous
+    child.nextSibling = next
+    if (previous) previous.nextSibling = child
+    else this.firstChild = child
+    if (next) next.previousSibling = child
+    else this.lastChild = child
+
+    if (this._id && !this._leaf) {
+      let following = next
+      // The engine does not know every node, for example `<template>`.
+      while (following && !following._id) following = following.nextSibling
+      const bridge = this.ownerDocument._bridge
+      if (child._id) bridge.batch.insert(child._id, this._id, following ? following._id : 0)
+      else child._materialize(bridge, this._id, following ? following._id : 0)
+    } else if (child._id) {
+      // Moved out of the document but kept, as `<KeepAlive>` does.
+      if (this._leaf) this.ownerDocument._bridge.destroy(child)
+      else this.ownerDocument._bridge.batch.detach(child._id)
+    }
+    if (mutations.active) {
+      if (old) mutations.record({ type: 'childList', target: old, removedNodes: [child] })
+      mutations.record({ type: 'childList', target: this, addedNodes: [child] })
+    }
+    this._childrenChanged()
+    return child
+  }
+
+  override removeChild<T extends Node>(child: T): T {
+    if (child.parentNode !== this) throw new DOMException('The node is not a child of this node', 'NotFoundError')
+    unlink(this, child)
+    if (child._id) this.ownerDocument._bridge.destroy(child)
+    if (mutations.active) mutations.record({ type: 'childList', target: this, removedNodes: [child] })
+    this._childrenChanged()
+    return child
+  }
+
+  /** @internal For elements whose state depends on their children. */
+  _childrenChanged(): void {}
+
+  get children(): Element[] {
+    const out: Element[] = []
+    for (let child = this.firstElementChild; child; child = child.nextElementSibling) out.push(child)
+    return out
+  }
+  get childElementCount(): number {
+    return this.children.length
+  }
+  get firstElementChild(): Element | null {
+    let child = this.firstChild
+    while (child && !(child instanceof Element)) child = child.nextSibling
+    return child
+  }
+  get lastElementChild(): Element | null {
+    let child = this.lastChild
+    while (child && !(child instanceof Element)) child = child.previousSibling
+    return child
+  }
+  append(...nodes: Child[]): void {
+    for (const node of nodes) this.insertBefore(toNode(this.ownerDocument, node), null)
+  }
+  prepend(...nodes: Child[]): void {
+    const first = this.firstChild
+    for (const node of nodes) this.insertBefore(toNode(this.ownerDocument, node), first)
+  }
+  replaceChildren(...nodes: Child[]): void {
+    while (this.lastChild) this.removeChild(this.lastChild)
+    this.append(...nodes)
+  }
+
+  override get textContent(): string | null {
+    let text = ''
+    for (let node = this.firstChild; node; node = node.nextSibling) {
+      if (node.nodeType !== Node.COMMENT_NODE) text += node.textContent ?? ''
+    }
+    return text
+  }
+  override set textContent(value: string | null) {
+    const text = value === null || value === undefined ? '' : String(value)
+    const only = this.firstChild
+    // The usual update of Vue: one text node that changes.
+    if (text && only && only === this.lastChild && only instanceof Text) {
+      only.data = text
+      return
+    }
+    while (this.lastChild) this.removeChild(this.lastChild)
+    if (text) this.insertBefore(new Text(this.ownerDocument, text), null)
+  }
+
+  /** @internal Depth first. The visitor returns true to stop. */
+  _walk(visit: (element: Element) => boolean): Element | null {
+    for (let child = this.firstElementChild; child; child = child.nextElementSibling) {
+      if (visit(child)) return child
+      const below = child._walk(visit)
+      if (below) return below
+    }
+    return null
+  }
+  querySelector(selectors: string): Element | null {
+    const list = parseSelectors(selectors)
+    const scope = this instanceof Element ? this : null
+    return this._walk((element) => matchesAny(list, element, scope))
+  }
+  querySelectorAll(selectors: string): Element[] {
+    const list = parseSelectors(selectors)
+    const scope = this instanceof Element ? this : null
+    const out: Element[] = []
+    this._walk((element) => {
+      if (matchesAny(list, element, scope)) out.push(element)
+      return false
+    })
+    return out
+  }
+  getElementsByTagName(name: string): Element[] {
+    return this.querySelectorAll(name)
+  }
+  getElementsByClassName(names: string): Element[] {
+    return this.querySelectorAll(names.trim().split(/\s+/).map((name) => `.${name}`).join(''))
+  }
+
+  /** @internal */
+  _materializeChildren(bridge: Bridge): void {
+    for (let child = this.firstChild; child; child = child.nextSibling) {
+      if (child._id) bridge.batch.insert(child._id, this._id)
+      else child._materialize(bridge, this._id, 0)
+    }
+  }
+  protected cloneChildren(into: ParentNode): void {
+    for (let child = this.firstChild; child; child = child.nextSibling) into.insertBefore(child.cloneNode(true), null)
+  }
+}
+
+ParentNode.prototype._leaf = false
+
+function unlink(parent: ParentNode, child: Node): void {
+  const { previousSibling, nextSibling } = child
+  if (previousSibling) previousSibling.nextSibling = nextSibling
+  else parent.firstChild = nextSibling
+  if (nextSibling) nextSibling.previousSibling = previousSibling
+  else parent.lastChild = previousSibling
+  child.parentNode = child.previousSibling = child.nextSibling = null
+}
+
+export class DocumentFragment extends ParentNode {
+  get nodeType(): number {
+    return Node.DOCUMENT_FRAGMENT_NODE
+  }
+  get nodeName(): string {
+    return '#document-fragment'
+  }
+  cloneNode(deep = false): DocumentFragment {
+    const clone = new DocumentFragment(this.ownerDocument)
+    if (deep) this.cloneChildren(clone)
+    return clone
+  }
+  _materialize(): void {}
+}
+
+const NO_METRICS: BoxMetrics = {
+  offsetParent: 0,
+  offset: { x: 0, y: 0, width: 0, height: 0 },
+  client: { x: 0, y: 0, width: 0, height: 0 },
+  scrollLeft: 0,
+  scrollTop: 0,
+  scrollWidth: 0,
+  scrollHeight: 0,
+}
+
+export interface ScrollOptions {
+  left?: number
+  top?: number
+  behavior?: 'auto' | 'instant' | 'smooth'
+}
+
+export class Element extends ParentNode {
+  readonly localName: string
+  /** @internal Name, value, name, value … in the order in which they were set. */
+  _attributes: string[] = []
+  // Rare members live on the prototype until something writes them.
+  declare namespaceURI: string
+  /** @internal */ declare _style: CSSStyleDeclaration | null
+  /** @internal The `style` attribute has to be written from `_style`. */
+  declare _styleDirty: boolean
+  /** @internal The engine never gets the element: `<option>`, `<template>`, `<script>`. */
+  declare readonly _hidden: boolean
+  /** @internal The element reacts to a click. */
+  declare readonly _activates: boolean
+  /** @internal The subclass has state for the engine that is not an attribute. */
+  declare readonly _hasState: boolean
+
+  constructor(ownerDocument: Document, localName: string) {
+    super(ownerDocument)
+    this.localName = localName
+  }
+
+  get nodeType(): number {
+    return Node.ELEMENT_NODE
+  }
+  get tagName(): string {
+    return this.namespaceURI === HTML_NS ? this.localName.toUpperCase() : this.localName
+  }
+  get nodeName(): string {
+    return this.tagName
+  }
+  get prefix(): string | null {
+    return null
+  }
+
+  // ---------------------------------------------------------- attributes
+  private attributeIndex(name: string): number {
+    const list = this._attributes
+    for (let index = 0; index < list.length; index += 2) if (list[index] === name) return index
+    return -1
+  }
+  private attributeName(name: string): string {
+    return this.namespaceURI === HTML_NS ? name.toLowerCase() : name
+  }
+  getAttribute(name: string): string | null {
+    if (this._styleDirty) this._writeStyle()
+    let at = this.attributeIndex(name)
+    if (at < 0 && name !== (name = this.attributeName(name))) at = this.attributeIndex(name)
+    return at < 0 ? null : this._attributes[at + 1]
+  }
+  setAttribute(name: string, value: unknown): void {
+    const key = this.attributeName(name)
+    const text = String(value)
+    if (key === 'style') {
+      this._style?._reset(text)
+      this._styleDirty = false
+    }
+    this._setAttribute(key, text)
+  }
+  /** @internal */
+  _setAttribute(name: string, value: string): void {
+    const at = this.attributeIndex(name)
+    const old = at < 0 ? null : this._attributes[at + 1]
+    if (at < 0) this._attributes.push(name, value)
+    else this._attributes[at + 1] = value
+    if (old !== value && this._id) this.ownerDocument._bridge.batch.setAttribute(this._id, name, value)
+    this._attributeChanged(name, old, value)
+    if (mutations.active) mutations.record({ type: 'attributes', target: this, attributeName: name, oldValue: old })
+  }
+  removeAttribute(name: string): void {
+    const key = this.attributeName(name)
+    if (key === 'style') {
+      this._styleDirty = false
+      this._style?._reset('')
+    }
+    const at = this.attributeIndex(key)
+    if (at < 0) return
+    const [, old] = this._attributes.splice(at, 2)
+    if (this._id) this.ownerDocument._bridge.batch.setAttribute(this._id, key, null)
+    this._attributeChanged(key, old, null)
+    if (mutations.active) mutations.record({ type: 'attributes', target: this, attributeName: key, oldValue: old })
+  }
+  hasAttribute(name: string): boolean {
+    return this.getAttribute(name) !== null
+  }
+  toggleAttribute(name: string, force?: boolean): boolean {
+    const wanted = force ?? !this.hasAttribute(name)
+    if (!wanted) this.removeAttribute(name)
+    else if (!this.hasAttribute(name)) this.setAttribute(name, '')
+    return wanted
+  }
+  getAttributeNames(): string[] {
+    if (this._styleDirty) this._writeStyle()
+    return this._attributes.filter((_, index) => index % 2 === 0)
+  }
+  get attributes(): { name: string; value: string }[] {
+    return this.getAttributeNames().map((name) => ({ name, value: this.getAttribute(name) ?? '' }))
+  }
+  hasAttributes(): boolean {
+    return this._attributes.length > 0
+  }
+  // Attributes with a namespace keep their qualified name.
+  setAttributeNS(_namespace: string | null, name: string, value: unknown): void {
+    this._setAttribute(name, String(value))
+  }
+  getAttributeNS(namespace: string | null, name: string): string | null {
+    const at = this.attributeIndex(namespace === XLINK_NS ? `xlink:${name}` : name)
+    return at < 0 ? null : this._attributes[at + 1]
+  }
+  removeAttributeNS(namespace: string | null, name: string): void {
+    const at = this.attributeIndex(namespace === XLINK_NS ? `xlink:${name}` : name)
+    if (at >= 0) this.removeAttribute(this._attributes[at])
+  }
+  /** @internal For elements that react to their attributes. */
+  _attributeChanged(_name: string, _old: string | null, _value: string | null): void {}
+
+  get id(): string {
+    return this.getAttribute('id') ?? ''
+  }
+  set id(value: string) {
+    this.setAttribute('id', value)
+  }
+  get className(): string {
+    return this.getAttribute('class') ?? ''
+  }
+  set className(value: string) {
+    this._setAttribute('class', String(value))
+  }
+  get classList(): DOMTokenList {
+    return new DOMTokenList(this)
+  }
+
+  // --------------------------------------------------------------- style
+  get style(): CSSStyleDeclaration {
+    return (this._style ??= new CSSStyleDeclaration(this, this.getAttribute('style') ?? ''))
+  }
+  set style(text: string | CSSStyleDeclaration) {
+    this.style.cssText = String(text)
+  }
+  /** @internal */
+  _styleChanged(): void {
+    this._styleDirty = true
+    // Keeps the place of the attribute in `outerHTML`.
+    if (!this._id && this.attributeIndex('style') < 0) this._attributes.push('style', '')
+    if (this._id) this.ownerDocument._bridge.defer(this)
+  }
+  /** @internal Several `style.x = …` in a row become one attribute. */
+  _writeStyle(): void {
+    if (!this._styleDirty) return
+    this._styleDirty = false
+    if (this._style) this._setAttribute('style', this._style._write())
+  }
+
+  // ---------------------------------------------------------- tree parts
+  get innerHTML(): string {
+    return serializeChildren(this)
+  }
+  set innerHTML(html: string) {
+    this._contentRoot().replaceChildren(parseHtml(this.ownerDocument, String(html ?? ''), this))
+  }
+  get outerHTML(): string {
+    return serializeNode(this)
+  }
+  insertAdjacentElement(where: 'beforebegin' | 'afterbegin' | 'beforeend' | 'afterend', element: Element): Element {
+    if (where === 'beforebegin') this.before(element)
+    else if (where === 'afterend') this.after(element)
+    else this.insertBefore(element, where === 'afterbegin' ? this.firstChild : null)
+    return element
+  }
+  insertAdjacentHTML(where: 'beforebegin' | 'afterbegin' | 'beforeend' | 'afterend', html: string): void {
+    const content = parseHtml(this.ownerDocument, html, this)
+    if (where === 'beforebegin') this.before(content)
+    else if (where === 'afterend') this.after(content)
+    else this.insertBefore(content, where === 'afterbegin' ? this.firstChild : null)
+  }
+  get nextElementSibling(): Element | null {
+    let node = this.nextSibling
+    while (node && !(node instanceof Element)) node = node.nextSibling
+    return node
+  }
+  get previousElementSibling(): Element | null {
+    let node = this.previousSibling
+    while (node && !(node instanceof Element)) node = node.previousSibling
+    return node
+  }
+  matches(selectors: string): boolean {
+    return matchesAny(parseSelectors(selectors), this, this)
+  }
+  closest(selectors: string): Element | null {
+    const list = parseSelectors(selectors)
+    for (let element: Element | null = this; element; element = element.parentElement) {
+      if (matchesAny(list, element, this)) return element
+    }
+    return null
+  }
+  /** @internal `:checked`, `:disabled` and other states for selectors in script. */
+  _matchesState(name: string): boolean {
+    const active = this.ownerDocument.activeElement
+    if (name === 'focus') return active === this
+    if (name === 'focus-within') return this.contains(active)
+    if (name === 'open') return this.hasAttribute('open')
+    return false
+  }
+
+  cloneNode(deep = false): Element {
+    if (this._styleDirty) this._writeStyle()
+    const clone = this.ownerDocument.createElementNS(this.namespaceURI, this.localName)
+    clone._attributes = this._attributes.slice()
+    this._cloneInto(clone)
+    if (deep) this.cloneChildren(clone)
+    return clone
+  }
+  /** @internal Where HTML text puts the children; `<template>` has its own fragment. */
+  _contentRoot(): ParentNode {
+    return this
+  }
+  /** @internal */
+  _cloneInto(_clone: Element): void {}
+
+  // -------------------------------------------------------------- engine
+  _materialize(bridge: Bridge, parent: number, before: number): void {
+    if (this._hidden) return
+    if (this._styleDirty) this._writeStyle()
+    const id = bridge.allocate(this)
+    const { batch } = bridge
+    batch.createElement(id, this.localName)
+    const list = this._attributes
+    for (let index = 0; index < list.length; index += 2) batch.setAttribute(id, list[index], list[index + 1])
+    // `<html>` has no parent in the engine.
+    if (parent) batch.insert(id, parent, before)
+    if (this._hasState) this._writeState(bridge)
+    this._materializeChildren(bridge)
+  }
+  /** @internal */
+  _writeState(_bridge: Bridge): void {}
+  /** @internal The engine dropped the element. */
+  _released(): void {}
+  /** @internal Direct calls that need the id in the engine; runs after the batch. */
+  _settle(_bridge: Bridge): void {}
+  /** @internal Checkboxes change before their listeners run. Returns the way back. */
+  _beforeActivate(): (() => void) | undefined {
+    return undefined
+  }
+  /** @internal The user changed the text of a native control. */
+  _typed(): void {}
+  /** @internal Default action of a key that no listener prevented. */
+  _keyDefault(_key: string): void {}
+  /** @internal Default action of a click, after all listeners. */
+  _activate(_event: Event): void {}
+  /** @internal The user wants to close this entry of the top layer. */
+  _dismiss(_reason: 'escape' | 'back' | 'outside'): void {}
+
+  // ------------------------------------------------------------- measure
+  private metrics(): BoxMetrics {
+    const host = this._id ? this.ownerDocument._bridge.read() : null
+    return host?.getMetrics(this._id) ?? NO_METRICS
+  }
+  getBoundingClientRect(): DOMRect {
+    const rect = this._id ? this.ownerDocument._bridge.read()?.getRect(this._id) : null
+    return rect ? new DOMRect(rect.x, rect.y, rect.width, rect.height) : new DOMRect()
+  }
+  getClientRects(): DOMRect[] {
+    const host = this._id ? this.ownerDocument._bridge.read() : null
+    return host?.getLineRects(this._id).map((r) => new DOMRect(r.x, r.y, r.width, r.height)) ?? []
+  }
+  get offsetWidth(): number {
+    return Math.round(this.metrics().offset.width)
+  }
+  get offsetHeight(): number {
+    return Math.round(this.metrics().offset.height)
+  }
+  get offsetLeft(): number {
+    return Math.round(this.metrics().offset.x)
+  }
+  get offsetTop(): number {
+    return Math.round(this.metrics().offset.y)
+  }
+  get offsetParent(): Element | null {
+    const node = this.ownerDocument._bridge.node(this.metrics().offsetParent)
+    return node instanceof Element ? node : null
+  }
+  get clientWidth(): number {
+    return Math.round(this.metrics().client.width)
+  }
+  get clientHeight(): number {
+    return Math.round(this.metrics().client.height)
+  }
+  get clientLeft(): number {
+    return Math.round(this.metrics().client.x)
+  }
+  get clientTop(): number {
+    return Math.round(this.metrics().client.y)
+  }
+  get scrollWidth(): number {
+    return Math.round(this.metrics().scrollWidth)
+  }
+  get scrollHeight(): number {
+    return Math.round(this.metrics().scrollHeight)
+  }
+  get scrollLeft(): number {
+    return this.metrics().scrollLeft
+  }
+  set scrollLeft(left: number) {
+    this.scrollTo({ left })
+  }
+  get scrollTop(): number {
+    return this.metrics().scrollTop
+  }
+  set scrollTop(top: number) {
+    this.scrollTo({ top })
+  }
+  scrollTo(target: ScrollOptions | number, top?: number): void {
+    if (!this._id) return
+    const options = typeof target === 'number' ? { left: target, top } : target
+    this.ownerDocument._bridge.read()?.scrollTo(this._id, {
+      left: options.left,
+      top: options.top,
+      behavior: options.behavior === 'smooth' ? 'smooth' : 'instant',
+    })
+  }
+  scrollBy(target: ScrollOptions | number, top?: number): void {
+    const options = typeof target === 'number' ? { left: target, top } : target
+    const now = this.metrics()
+    this.scrollTo({ ...options, left: now.scrollLeft + (options.left ?? 0), top: now.scrollTop + (options.top ?? 0) })
+  }
+  scrollIntoView(options?: boolean | { block?: 'start' | 'center' | 'end' | 'nearest'; inline?: 'start' | 'center' | 'end' | 'nearest'; behavior?: string }): void {
+    if (!this._id) return
+    const own = typeof options === 'object' ? options : { block: options === false ? ('end' as const) : ('start' as const) }
+    this.ownerDocument._bridge.read()?.scrollIntoView(this._id, {
+      block: own.block ?? 'start',
+      inline: own.inline ?? 'nearest',
+      behavior: own.behavior === 'smooth' ? 'smooth' : 'instant',
+    })
+  }
+
+  // ------------------------------------------------------------- pointer
+  setPointerCapture(pointerId: number): void {
+    this.ownerDocument._bridge.capture(this, pointerId)
+  }
+  releasePointerCapture(pointerId: number): void {
+    this.ownerDocument._bridge.release(this, pointerId)
+  }
+  hasPointerCapture(pointerId: number): boolean {
+    return this.ownerDocument._bridge.captures.get(pointerId) === this
+  }
+}
+Object.assign(Element.prototype, {
+  namespaceURI: HTML_NS,
+  _style: null,
+  _styleDirty: false,
+  _hidden: false,
+  _activates: false,
+  _hasState: false,
+})
+
+defineHandlers(
+  Element.prototype,
+  'abort beforeinput blur cancel change click close contextmenu dblclick error focus input invalid keydown keyup load ' +
+    'pointercancel pointerdown pointerenter pointerleave pointermove pointerup reset scroll submit toggle transitionend wheel',
+)
+
+export class SVGElement extends Element {
+  get dataset(): Record<string, string | undefined> {
+    return createDataset(this)
+  }
+  /** The nearest `<svg>` ancestor. */
+  get ownerSVGElement(): Element | null {
+    return this.parentElement?.closest('svg') ?? null
+  }
+}
+SVGElement.prototype.namespaceURI = SVG_NS
+
+export class HTMLElement extends Element {
+  get dataset(): Record<string, string | undefined> {
+    return createDataset(this)
+  }
+  get innerText(): string {
+    return this.textContent ?? ''
+  }
+  set innerText(value: string) {
+    this.textContent = value
+  }
+  focus(options: { preventScroll?: boolean; focusVisible?: boolean } = {}): void {
+    if (this._id) this.ownerDocument._bridge.read()?.focus(this._id, options)
+  }
+  blur(): void {
+    if (this.ownerDocument.activeElement === this) this.ownerDocument._bridge.read()?.blur()
+  }
+  click(): void {
+    if (this.hasAttribute('disabled')) return
+    this.ownerDocument._bridge.click(
+      this,
+      new PointerEvent('click', { bubbles: true, cancelable: true, composed: true, pointerId: -1 }),
+    )
+  }
+  get tabIndex(): number {
+    const text = this.getAttribute('tabindex')
+    return text === null || Number.isNaN(Number(text)) ? (this._focusable() ? 0 : -1) : Number(text)
+  }
+  set tabIndex(value: number) {
+    this.setAttribute('tabindex', value)
+  }
+  /** @internal */
+  _focusable(): boolean {
+    return false
+  }
+}
+

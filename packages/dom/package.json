@@ -1,0 +1,47 @@
+{
+  "name": "@vue-godot/dom",
+  "version": "0.0.0",
+  "private": true,
+  "description": "DOM subset for Vue Godot: runs Vue's runtime-dom on the native CSS engine",
+  "type": "module",
+  "license": "MIT",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./install": {
+      "types": "./dist/install.d.ts",
+      "import": "./dist/install.js",
+      "default": "./dist/install.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "import": "./dist/testing.js",
+      "default": "./dist/testing.js"
+    }
+  },
+  "sideEffects": [
+    "./dist/install.js"
+  ],
+  "scripts": {
+    "build": "npx tsc -p .",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "test:vue": "node scripts/vue-tests.mjs",
+    "bench": "node scripts/bench.mjs",
+    "test:slice": "node scripts/slice.mjs"
+  },
+  "dependencies": {
+    "@vue-godot/css": "*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "esbuild": "^0.25.0",
+    "playwright-core": "^1.60.0",
+    "typescript": "^5.8.2",
+    "vue": "^3.5.29"
+  }
+}
