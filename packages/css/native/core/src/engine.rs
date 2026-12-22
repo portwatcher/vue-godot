@@ -115,6 +115,8 @@ pub struct Engine {
     safe_area: [f32; 4],
     pub calcs: Rc<RefCell<CalcPool>>,
     share: HashMap<ShareKey, (Rc<Style>, Rc<Style>)>,
+    /// Elements with a change in them since the last restyle, for `:has()`.
+    changed_in: Vec<NodeId>,
     pub fonts: HashMap<(Rc<str>, u16, bool, Rc<str>), u32>,
     pub host: Box<dyn Host>,
     pub rem: f32,
@@ -262,6 +264,7 @@ impl Engine {
             safe_area: [0.0; 4],
             calcs: Rc::default(),
             share: HashMap::new(),
+            changed_in: Vec::new(),
             fonts: HashMap::new(),
             host,
             rem: 16.0,
@@ -497,21 +500,32 @@ impl Engine {
             }
         }
         if reached & reach::ANCESTORS != 0 {
-            self.mark_subjects(parent);
+            self.note_change(parent);
         }
     }
 
-    /// Something in `from` came, went or changed: marks every element whose `:has()` can have another answer now.
-    fn mark_subjects(&mut self, from: NodeId) {
+    /// Something in `parent` came, went or changed, so a `:has()` above can have another answer.
+    fn note_change(&mut self, parent: NodeId) {
+        if parent != NONE && self.changed_in.last() != Some(&parent) {
+            self.changed_in.push(parent);
+        }
+    }
+
+    /// Marks every element whose `:has()` can have another answer after the changes since the last call. A page comes in
+    /// thousands of steps, so this looks at each element once and not at each step.
+    fn mark_subjects(&mut self) {
         let subjects = std::mem::take(&mut self.sheet.has_subjects);
         let earlier = subjects.iter().any(|s| s.earlier);
-        let mut up = from;
-        while up != NONE {
-            self.mark_subject(up, &subjects, false);
-            for index in 0..if earlier { self.nodes[up as usize].children.len() } else { 0 } {
-                self.mark_subject(self.nodes[up as usize].children[index], &subjects, true);
+        let mut seen = HashSet::new();
+        for from in std::mem::take(&mut self.changed_in) {
+            let mut up = from;
+            while up != NONE && seen.insert(up) {
+                self.mark_subject(up, &subjects, false);
+                for index in 0..if earlier { self.nodes[up as usize].children.len() } else { 0 } {
+                    self.mark_subject(self.nodes[up as usize].children[index], &subjects, true);
+                }
+                up = self.nodes[up as usize].parent;
             }
-            up = self.nodes[up as usize].parent;
         }
         self.sheet.has_subjects = subjects;
     }
@@ -756,7 +770,7 @@ impl Engine {
             }
         }
         if reached & reach::ANCESTORS != 0 {
-            self.mark_subjects(self.nodes[node as usize].parent);
+            self.note_change(self.nodes[node as usize].parent);
         }
     }
 
@@ -773,10 +787,13 @@ impl Engine {
 
     pub fn restyle(&mut self) {
         if self.root == NONE {
+            // The next root gets every style anew.
+            self.changed_in.clear();
             return;
         }
+        self.mark_subjects();
         // Most of the shared styles belong to a page that is gone.
-        if self.share.len() > 1024.max(2 * (self.nodes.len() - self.free.len())) {
+        if self.share.len() > 4096.max(2 * (self.nodes.len() - self.free.len())) {
             self.share.clear();
         }
         self.sweep_calcs();
