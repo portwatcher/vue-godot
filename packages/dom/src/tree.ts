@@ -20,6 +20,12 @@ export class DOMException extends Error {
   }
 }
 
+const [ELEMENT, TEXT, COMMENT, FRAGMENT] = [1, 3, 8, 11]
+/** A value and not a getter, because every insert reads it. */
+export function setNodeType(owner: { prototype: Node }, value: number): void {
+  Object.defineProperty(owner.prototype, 'nodeType', { value })
+}
+
 export type Child = Node | string
 
 export abstract class Node extends EventTarget {
@@ -164,8 +170,8 @@ export abstract class CharacterData extends Node {
     const old = this._data
     if (text === old) return
     this._data = text
-    if (this._id && this.nodeType === Node.TEXT_NODE) this.ownerDocument._bridge.batch.setText(this._id, text)
-    else if (!this._id) this.parentNode?._childrenChanged()
+    if (this._id && this.nodeType === TEXT) this.ownerDocument._bridge.batch.setText(this._id, text)
+    else if (!this._id) this.parentNode?._childrenChanged?.()
     if (mutations.active) mutations.record({ type: 'characterData', target: this, oldValue: old })
   }
   get length(): number {
@@ -186,9 +192,7 @@ export abstract class CharacterData extends Node {
 }
 
 export class Text extends CharacterData {
-  get nodeType(): number {
-    return Node.TEXT_NODE
-  }
+  declare readonly nodeType: number
   get nodeName(): string {
     return '#text'
   }
@@ -197,15 +201,14 @@ export class Text extends CharacterData {
   }
   _materialize(bridge: Bridge, parent: number, before: number): void {
     const id = bridge.allocate(this)
-    bridge.batch.createText(id, this._data)
-    bridge.batch.insert(id, parent, before)
+    const { batch } = bridge
+    batch.createText(id, this._data)
+    batch.insert(id, parent, before)
   }
 }
 
 export class Comment extends CharacterData {
-  get nodeType(): number {
-    return Node.COMMENT_NODE
-  }
+  declare readonly nodeType: number
   get nodeName(): string {
     return '#comment'
   }
@@ -232,11 +235,12 @@ export abstract class ParentNode extends Node {
     if (before && before.parentNode !== this) {
       throw new DOMException('The reference node is not a child of this node', 'NotFoundError')
     }
-    if (child.nodeType === Node.DOCUMENT_FRAGMENT_NODE) {
+    if (child.nodeType === FRAGMENT) {
       for (let next = child.firstChild; next; next = child.firstChild) this.insertBefore(next, before)
       return child
     }
-    if (child.firstChild && child.contains(this)) {
+    // A parent without a parent is in no other tree, which is every insert of a mount.
+    if ((child as Node) === this || (this.parentNode && child.firstChild && child.contains(this))) {
       throw new DOMException('The new child contains the parent', 'HierarchyRequestError')
     }
     // Inserting a node before itself leaves it where it is.
@@ -269,7 +273,7 @@ export abstract class ParentNode extends Node {
       if (old) mutations.record({ type: 'childList', target: old, removedNodes: [child] })
       mutations.record({ type: 'childList', target: this, addedNodes: [child] })
     }
-    this._childrenChanged()
+    this._childrenChanged?.()
     return child
   }
 
@@ -278,12 +282,12 @@ export abstract class ParentNode extends Node {
     unlink(this, child)
     if (child._id) this.ownerDocument._bridge.destroy(child)
     if (mutations.active) mutations.record({ type: 'childList', target: this, removedNodes: [child] })
-    this._childrenChanged()
+    this._childrenChanged?.()
     return child
   }
 
   /** @internal For elements whose state depends on their children. */
-  _childrenChanged(): void {}
+  _childrenChanged?(): void
 
   get children(): Element[] {
     const out: Element[] = []
@@ -318,7 +322,7 @@ export abstract class ParentNode extends Node {
   override get textContent(): string | null {
     let text = ''
     for (let node = this.firstChild; node; node = node.nextSibling) {
-      if (node.nodeType !== Node.COMMENT_NODE) text += node.textContent ?? ''
+      if (node.nodeType !== COMMENT) text += node.textContent ?? ''
     }
     return text
   }
@@ -331,7 +335,15 @@ export abstract class ParentNode extends Node {
       return
     }
     while (this.lastChild) this.removeChild(this.lastChild)
-    if (text) this.insertBefore(new Text(this.ownerDocument, text), null)
+    if (!text) return
+    const child = new Text(this.ownerDocument, text)
+    if (mutations.active || this._id) this.insertBefore(child, null)
+    else {
+      // The first text of a detached element, which every mount writes: no move, no reference node.
+      child.parentNode = this
+      this.firstChild = this.lastChild = child
+      this._childrenChanged?.()
+    }
   }
 
   /** @internal Depth first. The visitor returns true to stop. */
@@ -378,6 +390,8 @@ export abstract class ParentNode extends Node {
 }
 
 ParentNode.prototype._leaf = false
+setNodeType(Text, TEXT)
+setNodeType(Comment, COMMENT)
 
 function unlink(parent: ParentNode, child: Node): void {
   const { previousSibling, nextSibling } = child
@@ -389,9 +403,7 @@ function unlink(parent: ParentNode, child: Node): void {
 }
 
 export class DocumentFragment extends ParentNode {
-  get nodeType(): number {
-    return Node.DOCUMENT_FRAGMENT_NODE
-  }
+  declare readonly nodeType: number
   get nodeName(): string {
     return '#document-fragment'
   }
@@ -402,6 +414,8 @@ export class DocumentFragment extends ParentNode {
   }
   _materialize(): void {}
 }
+
+setNodeType(DocumentFragment, FRAGMENT)
 
 const NO_METRICS: BoxMetrics = {
   offsetParent: 0,
@@ -419,10 +433,13 @@ export interface ScrollOptions {
   behavior?: 'auto' | 'instant' | 'smooth'
 }
 
+/** The attributes of an element without any. Nobody writes into it. */
+const NONE: string[] = []
+
 export class Element extends ParentNode {
   readonly localName: string
   /** @internal Name, value, name, value … in the order in which they were set. */
-  _attributes: string[] = []
+  _attributes: string[]
   // Rare members live on the prototype until something writes them.
   declare namespaceURI: string
   /** @internal */ declare _style: CSSStyleDeclaration | null
@@ -440,11 +457,10 @@ export class Element extends ParentNode {
   constructor(ownerDocument: Document, localName: string) {
     super(ownerDocument)
     this.localName = localName
+    this._attributes = NONE
   }
 
-  get nodeType(): number {
-    return Node.ELEMENT_NODE
-  }
+  declare readonly nodeType: number
   get tagName(): string {
     return this.namespaceURI === HTML_NS ? this.localName.toUpperCase() : this.localName
   }
@@ -481,12 +497,18 @@ export class Element extends ParentNode {
   }
   /** @internal */
   _setAttribute(name: string, value: string): void {
-    const at = this.attributeIndex(name)
-    const old = at < 0 ? null : this._attributes[at + 1]
-    if (at < 0) this._attributes.push(name, value)
-    else this._attributes[at + 1] = value
-    if (old !== value && this._id) this.ownerDocument._bridge.batch.setAttribute(this._id, name, value)
-    this._attributeChanged(name, old, value)
+    let old: string | null = null
+    if (this._attributes === NONE) this._attributes = [name, value]
+    else {
+      const at = this.attributeIndex(name)
+      if (at < 0) this._attributes.push(name, value)
+      else {
+        old = this._attributes[at + 1]
+        this._attributes[at + 1] = value
+      }
+    }
+    if (this._id && old !== value) this.ownerDocument._bridge.batch.setAttribute(this._id, name, value)
+    this._attributeChanged?.(name, old, value)
     if (mutations.active) mutations.record({ type: 'attributes', target: this, attributeName: name, oldValue: old })
   }
   removeAttribute(name: string): void {
@@ -499,7 +521,7 @@ export class Element extends ParentNode {
     if (at < 0) return
     const [, old] = this._attributes.splice(at, 2)
     if (this._id) this.ownerDocument._bridge.batch.setAttribute(this._id, key, null)
-    this._attributeChanged(key, old, null)
+    this._attributeChanged?.(key, old, null)
     if (mutations.active) mutations.record({ type: 'attributes', target: this, attributeName: key, oldValue: old })
   }
   hasAttribute(name: string): boolean {
@@ -534,7 +556,7 @@ export class Element extends ParentNode {
     if (at >= 0) this.removeAttribute(this._attributes[at])
   }
   /** @internal For elements that react to their attributes. */
-  _attributeChanged(_name: string, _old: string | null, _value: string | null): void {}
+  _attributeChanged?(name: string, old: string | null, value: string | null): void
 
   get id(): string {
     return this.getAttribute('id') ?? ''
@@ -563,7 +585,7 @@ export class Element extends ParentNode {
   _styleChanged(): void {
     this._styleDirty = true
     // Keeps the place of the attribute in `outerHTML`.
-    if (!this._id && this.attributeIndex('style') < 0) this._attributes.push('style', '')
+    if (!this._id && this.attributeIndex('style') < 0) this._attributes = [...this._attributes, 'style', '']
     if (this._id) this.ownerDocument._bridge.defer(this)
   }
   /** @internal Several `style.x = …` in a row become one attribute. */
@@ -652,7 +674,7 @@ export class Element extends ParentNode {
     if (parent) batch.insert(id, parent, before)
     if (this._hasState) this._writeState(bridge)
     if (this._observed) bridge.watchSize(this)
-    this._materializeChildren(bridge)
+    if (this.firstChild) this._materializeChildren(bridge)
   }
   /** @internal */
   _writeState(_bridge: Bridge): void {}
@@ -773,6 +795,7 @@ export class Element extends ParentNode {
     return this.ownerDocument._bridge.captures.get(pointerId) === this
   }
 }
+setNodeType(Element, ELEMENT)
 Object.assign(Element.prototype, {
   namespaceURI: HTML_NS,
   _style: null,

@@ -84,6 +84,8 @@ export class Bridge {
   private readonly nodes: (Node | null)[] = [null]
   private readonly free: NodeId[] = []
   private readonly wanted = new Set<HostEventType>(ALWAYS)
+  /** DOM event types that `want()` has seen. Every listener of a page asks. */
+  private readonly asked = new Set<string>()
   private readonly deferred = new Set<Element>()
   private readonly unwatched = new Set<Element>()
   /** The element that the mouse events of a finger touched last. */
@@ -228,6 +230,8 @@ export class Bridge {
   // -------------------------------------------------------------- events
   /** Somebody listens to a DOM event type. The engine is asked once for each type, at the root. */
   want(type: string): void {
+    if (this.asked.has(type)) return
+    this.asked.add(type)
     const sources = SOURCES.get(type) ?? (HOST_TYPES.has(type) ? [type as HostEventType] : [])
     for (const source of sources) {
       if (this.wanted.has(source)) continue

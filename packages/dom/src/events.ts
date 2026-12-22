@@ -346,6 +346,11 @@ export class EventTarget {
 
   addEventListener(type: string, listener: Listener | null, options?: boolean | ListenerOptions): void {
     if (!listener) return
+    if (options === undefined && !this._listeners) {
+      // Vue adds nearly every listener like this: the first one of an element, without options.
+      this._listeners = [{ type, listener, capture: false, once: false, passive: false, removed: false }]
+      return this._listenerAdded(type)
+    }
     const own = typeof options === 'object' && options !== null ? options : null
     const capture = own ? own.capture === true : options === true
     if (own?.signal?.aborted) return

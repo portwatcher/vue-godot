@@ -11,7 +11,7 @@ import { FONT, tailwind } from '../../css/scripts/lib.mjs'
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const artifacts = path.join(root, '.artifacts')
 const css = path.resolve(root, '../css')
-const project = path.join(artifacts, 'project')
+export const project = path.join(artifacts, 'project')
 export const VIEWPORT = [412, 915]
 
 const vueFiles = {
@@ -46,24 +46,34 @@ export function bundle(entry, outfile, format = 'cjs') {
   })
 }
 
-/** A Godot project with the runtime, the engine and one script. Returns the size of the script. */
-export async function createProject(entry) {
+const libraries = (platform) => new RegExp(`\\.${platform}\\.|^(?!lib)`)
+
+/**
+ * A Godot project with the runtime, the engine and one script. Returns the size of the script.
+ * Only the release libraries go in, also for a debug export: they are what the numbers are about.
+ */
+export async function createProject(entry, { platform = 'macos', arch = 'arm64', settings = '' } = {}) {
   const { GODOT_BIN, GODOT_JS_RUNTIME: runtime } = process.env
   if (!GODOT_BIN || !runtime) throw new Error('Set GODOT_BIN and GODOT_JS_RUNTIME')
-  const library = path.join(css, 'addon/vuegodot_css/bin/libvuegodot_css.macos.template_release.dylib')
-  if (!fs.existsSync(library)) throw new Error('Run `npm run build:native --workspace=packages/css` first')
+  const engine = path.join(css, 'addon/vuegodot_css')
+  const library = `libvuegodot_css.${platform}.template_release.${platform === 'macos' ? 'dylib' : `${arch}.so`}`
+  if (!fs.existsSync(path.join(engine, 'bin', library))) {
+    throw new Error(`Run \`npm run build:native --workspace=packages/css -- --platform ${platform} --arch ${arch}\` first`)
+  }
   fs.rmSync(project, { recursive: true, force: true })
   fs.mkdirSync(path.join(project, 'dist'), { recursive: true })
   fs.mkdirSync(path.join(project, '.godot'), { recursive: true })
   await bundle(entry, path.join(project, 'dist/main.js'))
-  const addon = path.join(project, 'addons/godot_js_runtime')
-  fs.cpSync(runtime, addon, { recursive: true, filter: (file) => !/android|ios|linux|web|windows/.test(path.basename(file)) })
-  const descriptor = path.join(addon, 'godot_js_runtime.gdextension')
-  // The editor binary asks for the debug payload; the benchmark wants the release one.
-  fs.writeFileSync(descriptor, fs.readFileSync(descriptor, 'utf8').replace(/^macos\.debug.*$/gm, (line) => line.replace(/template_debug/g, 'template_release')))
-  fs.writeFileSync(path.join(project, 'css.gdextension'), `[configuration]\nentry_symbol = "vuegodot_css_library_init"\ncompatibility_minimum = "4.4"\n[libraries]\nmacos = "${library}"\n`)
-  fs.writeFileSync(path.join(project, '.godot/extension_list.cfg'), 'res://css.gdextension\nres://addons/godot_js_runtime/godot_js_runtime.gdextension\n')
-  fs.writeFileSync(path.join(project, 'project.godot'), 'config_version=5\n[application]\nconfig/name="dom bench"\nrun/main_scene="res://main.tscn"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\nenvironment/defaults/default_clear_color=Color(1, 1, 1, 1)\n')
+  for (const [folder, name] of [[runtime, 'godot_js_runtime'], [engine, 'vuegodot_css']]) {
+    const addon = path.join(project, 'addons', name)
+    // An Android export starts the editor of this computer, which loads the add-ons too.
+    const keep = [libraries('macos'), libraries(platform)]
+    fs.cpSync(folder, addon, { recursive: true, filter: (file) => !file.includes(`${path.sep}bin${path.sep}`) || file.includes('.framework') || keep.some((rule) => rule.test(path.basename(file))) })
+    const descriptor = path.join(addon, `${name}.gdextension`)
+    fs.writeFileSync(descriptor, fs.readFileSync(descriptor, 'utf8').replace(/^(macos|android)\.debug.*$/gm, (line) => line.replace(/template_debug/g, 'template_release')))
+  }
+  fs.writeFileSync(path.join(project, '.godot/extension_list.cfg'), 'res://addons/vuegodot_css/vuegodot_css.gdextension\nres://addons/godot_js_runtime/godot_js_runtime.gdextension\n')
+  fs.writeFileSync(path.join(project, 'project.godot'), `config_version=5\n[application]\nconfig/name="dom bench"\nrun/main_scene="res://main.tscn"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\nrenderer/rendering_method.mobile="gl_compatibility"\ntextures/vram_compression/import_etc2_astc=true\nenvironment/defaults/default_clear_color=Color(1, 1, 1, 1)\n${settings}`)
   fs.writeFileSync(path.join(project, 'main.tscn'), '[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://dist/main.js" id="1"]\n[node name="Main" type="Control"]\nscript = ExtResource("1")\n')
   return fs.statSync(path.join(project, 'dist/main.js')).size
 }
@@ -88,12 +98,12 @@ export async function surfaceJob(source, extraClasses = []) {
   }
 }
 
-export async function runProject(name, job, { window = false } = {}) {
+export async function runProject(name, job, { window = false, vsync = false } = {}) {
   const out = path.join(artifacts, `${name}.out.json`)
   fs.rmSync(out, { force: true })
   const jobFile = write(`${name}.job.json`, JSON.stringify({ ...job, out }))
   // The scripts quit by themselves; the frame limit ends a run whose script failed.
-  const args = ['--path', project, '--audio-driver', 'Dummy', '--quit-after', '20000', ...(window ? ['--resolution', VIEWPORT.join('x'), '--disable-vsync'] : ['--headless']), '--', jobFile]
+  const args = ['--path', project, '--audio-driver', 'Dummy', '--quit-after', '20000', ...(window ? ['--resolution', VIEWPORT.join('x'), ...(vsync ? [] : ['--disable-vsync'])] : ['--headless']), '--', jobFile]
   let output = ''
   const status = await new Promise((done, fail) => {
     const child = spawn(process.env.GODOT_BIN, args, { timeout: 60_000 })

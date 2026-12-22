@@ -4,7 +4,7 @@ import { warn } from './env.js'
 import { createHtmlElement, type FormControl } from './elements.js'
 import { Event, type EventTarget, pageOffset } from './events.js'
 import type { HTMLImageElement } from './image.js'
-import { Comment, DocumentFragment, Element, HTML_NS, HTMLElement, Node, ParentNode, SVG_NS, SVGElement, Text } from './tree.js'
+import { Comment, DocumentFragment, Element, HTML_NS, HTMLElement, Node, ParentNode, setNodeType, SVG_NS, SVGElement, Text } from './tree.js'
 import type { Platform } from './platform.js'
 import type { ValidityReason } from './validation.js'
 import { WindowTarget } from './window.js'
@@ -47,9 +47,7 @@ export class Document extends ParentNode {
     pageOffset.read = () => ({ x: this.documentElement.scrollLeft, y: this.documentElement.scrollTop })
   }
 
-  get nodeType(): number {
-    return Node.DOCUMENT_NODE
-  }
+  declare readonly nodeType: number
   get nodeName(): string {
     return '#document'
   }
@@ -190,3 +188,4 @@ export class Document extends ParentNode {
     else if (at > 0) this.cookies.set(name, pair.slice(at + 1).trim())
   }
 }
+setNodeType(Document, Node.DOCUMENT_NODE)
