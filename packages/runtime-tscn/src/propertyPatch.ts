@@ -2,6 +2,8 @@ export type GodotPropertyTarget = {
   has_method(method: string): boolean
   set?: (key: string, value: unknown) => void
   get?: (key: string) => unknown
+  set_indexed?: (path: string, value: unknown) => void
+  get_indexed?: (path: string) => unknown
 }
 
 type GodotPropertyGetter = GodotPropertyTarget & {
@@ -31,6 +33,32 @@ function hasGodotSetter(el: GodotPropertyTarget): el is GodotPropertySetter {
   return el.has_method('set') && typeof el.set === 'function'
 }
 
+/**
+ * `custom_minimum_size:y` names a part of a property. `Object.set()` ignores
+ * such a path without an error; only the indexed methods accept it.
+ */
+function isSubPath(key: string): boolean {
+  return key.includes(':')
+}
+
+function readProperty(el: GodotPropertyGetter, key: string): unknown {
+  return isSubPath(key) && el.get_indexed
+    ? el.get_indexed(key)
+    : el.get(key)
+}
+
+function writeProperty(
+  el: GodotPropertySetter,
+  key: string,
+  value: unknown,
+): void {
+  if (isSubPath(key) && el.set_indexed) {
+    el.set_indexed(key, value)
+  } else {
+    el.set(key, value)
+  }
+}
+
 function formatError(error: unknown): string {
   if (error instanceof Error && error.message) {
     return error.message
@@ -44,7 +72,7 @@ function tryReadGodotProperty(
   warn: (message: string) => void,
 ): { ok: true; value: unknown } | { ok: false } {
   try {
-    return { ok: true, value: el.get(key) }
+    return { ok: true, value: readProperty(el, key) }
   } catch (error) {
     warn(
       `[vue-godot] Unable to read current value for prop "${key}" before update; reset on removal will be unavailable: ${formatError(error)}`,
@@ -60,7 +88,7 @@ function trySetGodotProperty(
   warn: (message: string) => void,
 ): boolean {
   try {
-    el.set(key, value)
+    writeProperty(el, key, value)
     return true
   } catch (error) {
     warn(
