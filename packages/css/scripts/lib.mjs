@@ -134,7 +134,7 @@ export async function readInChrome(documentHtml, { width = 412, height = 915, ra
         out.push({
           id,
           parent,
-          tag: node.tagName.toLowerCase(),
+          tag: node.localName,
           attributes: Object.fromEntries([...node.attributes].map((a) => [a.name, a.value])),
           rect: [r.x + scrollX, r.y + scrollY, r.width, r.height],
           seen: isSeen(node),
