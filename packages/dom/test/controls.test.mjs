@@ -134,7 +134,8 @@ test('color: palette, own value and the platform', async () => {
   const input = mount('<input type="color" value="#FF0000">')
   assert.equal(input.value, '#ff0000')
   const log = record(input, 'input', 'change')
-  host.tap(input._id)
+  // The engine opens its own color window unless the click is taken.
+  assert.equal(host.tap(input._id).prevented, true)
   const chosen = inside('button').find((node) => node.attributes.get('aria-label') !== input.value)
   host.tap(chosen.id)
   assert.equal(input.value, chosen.attributes.get('aria-label'))

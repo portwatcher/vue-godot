@@ -120,12 +120,13 @@ export async function runChecks({ document, host, input, frames, viewport, addre
 
   equal('pictures: the cache removes its old file, not a file of the app', [FileAccess.file_exists(ownFile), FileAccess.file_exists(oldPicture)], [true, false])
 
+  // The sizes of Chrome with the reset of Tailwind, where a picture is a block. The engine draws no icon.
   const missing = `src="${address}/pageGone.png" alt="gone"`
-  const [text, plain, fixed, block, empty] = (await show(`<span>gone</span><br><img ${missing}><br><img ${missing} width="100" height="50"><img ${missing} style="display:block"><img src="${address}/pageGone.png">`)).filter((entry) => entry.localName !== 'br') as HTMLImageElement[]
-  await until(() => [plain, fixed, block, empty].every((entry) => entry.complete))
+  const [row] = await show(`<div><span>gone</span>${['', 'width="100" height="50"', 'style="display:inline"', 'style="display:inline-block;width:100px;height:50px"'].map((more) => `<img ${missing} ${more}>`).join('')}</div>`)
+  const [span, ...gone] = row.children as HTMLElement[]
+  await until(() => (gone as HTMLImageElement[]).every((entry) => entry.complete))
   await frames(2)
-  const size = (entry: HTMLElement): number[] => [entry.offsetWidth, entry.offsetHeight]
-  equal('img: the alt text of a missing picture', [size(plain)[0] === size(text)[0] && size(plain)[1] > 0, size(fixed), size(block)[0] === block.parentElement!.offsetWidth, size(empty)], [true, [100, 50], true, [0, 0]])
+  equal('img: the alt text of a missing picture', gone.map((entry) => [entry.offsetWidth, entry.offsetHeight]), [[380, 24], [100, 50], [span.offsetWidth, 24], [100, 50]])
 
   // ------------------------------------------------------- 50 page changes
   const loader = createImageLoader({ directory: folder, maxBytes: 1 << 20 })
