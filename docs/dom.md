@@ -59,13 +59,16 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 - **The engine only knows nodes that are in the document.** Vue builds a tree detached. When it is inserted, one walk writes
   it to the batch. A template, a clone or a tree that nobody inserts costs no native call.
 - **`removeChild` destroys the nodes in the engine**, and a later insert writes them again. So nothing leaks, and no finalizer
-  is needed. As in a browser, scroll position and running transitions are lost. A move keeps the node, and a move into a
+  is needed. A number of a destroyed node comes back only in a microtask, because the engine can still have events for it in its queue. As in a browser, scroll position and running transitions are lost. A move keeps the node, and a move into a
   detached parent keeps it too (`detach`): `<KeepAlive>` does that.
 - **Several writes to `style` become one operation**, in a microtask or before the next read.
 - **A read applies all writes before it.** `getBoundingClientRect()` after a change is exact, and costs a layout.
 - **Events**: the engine is asked for a type once, at the root, when the first listener is added. The DOM runs capture, target
   and bubble, then the default action, and returns `prevented`. `mouse…`, `…enter`, `…leave`, `dblclick`, `focus`, `blur`,
   `submit`, `invalid`, `cancel`, `close`, `toggle` and `lostpointercapture` are made here.
+- **Composition** (Pinyin, Kana): `isComposing` is true on keys and `input` meanwhile, and Enter has no default action. The engine
+  sends the result as typed text after `compositionend`, whose `data` is therefore empty. When script writes the value or the page
+  leaves, the DOM sends the `compositionend` that `v-model` waits for.
 - **`<select>`** has one text in the engine, the label of the chosen option. The options stay in JavaScript.
 - **What the page does not see** — the list of a `<select>`, the palette of a color field, a validation message — is a small
   tree outside the document. The engine gets it as a part of `<html>` in the top layer. Queries and `activeElement` do not show it.
@@ -118,7 +121,7 @@ or because no test on the engine uses them.
 | `<video>` | | The same members | Media Source |
 | 3D | `<godot-view>` with `control` | | `<canvas>` contexts |
 | Observers | `ResizeObserver`, `IntersectionObserver`, `MutationObserver` | | |
-| Document | `title`, `cookie` (memory), `visibilityState`, `hidden`, `head`, `body`, `defaultView`, `matchMedia`, `innerWidth`, `devicePixelRatio` | `execCommand('copy')` | Frames, `document.open` |
+| Document | `title`, `URL`, `baseURI`, `location`, `cookie` (memory), `visibilityState`, `hidden`, `head`, `body`, `defaultView`, `matchMedia`, `innerWidth`, `devicePixelRatio` | `execCommand('copy')` | Frames, `document.open` |
 
 ### What waits for the engine
 
@@ -140,6 +143,9 @@ gesture ends, for the preview of Android. A `cancel` with `preventDefault()` kee
 gives a picture that is at most twice as large in each direction. `loading="lazy"` waits until the element is 800 pixels from the screen.
 `naturalWidth` and the layout always have the size of the original.
 
+An element holds its picture only while it is in the document. One that comes back asks the cache again, without a second `load` event.
+`new Image()` therefore fills the cache, but does not keep the picture for ever. After an error the same `src` can be set again.
+
 `createImageLoader()` of `@vue-godot/dom/godot` downloads with `fetch`, decodes and shrinks on a worker thread, keeps decoded
 pictures in memory (64 MiB that nobody shows) and files on the disk as long as `Cache-Control: max-age` allows. A PNG of 1536 x 2048
 takes 85 ms on a MacBook from `src` to `load`, and the longest frame meanwhile is 2.5 ms. `@vue-godot/html` has its own
@@ -151,6 +157,7 @@ loader; that one decodes on the main thread and does not know the size on the sc
 `play()` rejects as in browsers: `AbortError` after `pause()` or another source, `NotSupportedError` when there is nothing to play. There is
 no rule that a sound needs a tap first. An element that played in the page stops when it leaves the page; `new Audio()` plays on.
 
+Only a sound that runs has an `AudioStreamPlayer` in the scene, so a page can forget its `Audio` without a call.
 `createAudioLoader(parent)` of `@vue-godot/dom/godot` plays MP3, Ogg Vorbis and WAV, told by the first bytes and not by the name.
 Godot has no decoder for AAC and Opus. `playbackRate` changes the pitch too. `loop` starts again with a small gap.
 
@@ -162,8 +169,9 @@ sanitizer in the runtime, and no switch for "trusted" HTML.
 
 ## Tests
 
-- `npm test`: 57 tests on `FakeHost`. One makes 6,000 random changes, one 60 random orders of a keyed list. The tree in
-  the engine must equal the document, every operation must name a known node, and no id may stay behind.
+- `npm test`: 68 tests on `FakeHost`. One makes 6,000 random changes, one 60 random orders of a keyed list. The tree in
+  the engine must equal the document, every operation must name a known node, and no id may stay behind. `test/pages.test.mjs` changes the page 50 times and
+  asks the garbage collector for the old elements; it also has teleported dialogs, removal during an event and composition.
 - `npm run test:vue`: the unit tests of `@vue/runtime-dom` 3.5.29. All of them pass on jsdom (219 of 219).
 
 | Tests | This DOM |
@@ -190,8 +198,12 @@ sanitizer in the runtime, and no switch for "trusted" HTML.
 | Events | Equal in all, but for the differences below. In 22 snapshots without any difference |
 | Requests for pictures (`srcset`, `lazy`) | The same ones |
 
-  Then the engine runs 30 checks alone (`bench/checks.ts`): select list, Back, dragged slider, palette, place of the validation message,
-  decoded size and caches of pictures, computed values, a transition and a `<Transition>` that waits for it, a sound from start to end, and a 3D scene in `<godot-view>` that stops outside the screen.
+  Then the engine runs 36 checks alone (`bench/checks.ts`): select list, Back, dragged slider, palette, place of the validation message,
+  decoded size and caches of pictures, computed values, a transition and a `<Transition>` that waits for it, 50 page changes with pictures and dialogs, the focus after a dialog, a sound from start to end, and a 3D scene in `<godot-view>` that stops outside the screen.
+
+- `npm run test:nuxt -- <folder with nuxt>`: the client bundle of a small Nuxt app (`bench/nuxt`) runs unchanged on `FakeHost`.
+  `<NuxtLink>` with a query and a fragment, a route object, `replace`, `custom` with `navigate()`, an outside link, `target="_blank"`,
+  the active class and Back give the values of Chrome with the same build (Nuxt 4.7.1).
 
 ### Known differences to Chrome
 

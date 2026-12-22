@@ -117,6 +117,7 @@ is every `on…` attribute. The parser does not repair broken markup, and it is 
 |---|---|
 | `npm test` | Unit tests on `FakeHost`. After each step the tree of the engine must equal the document |
 | `npm run test:vue -- <vuejs/core checkout>` | The unit tests of `@vue/runtime-dom` on this DOM. `--jsdom` runs them on jsdom, `--verbose` shows the reasons |
+| `npm run test:nuxt -- <folder with nuxt>` | A small Nuxt app with `<NuxtLink>` on this DOM, with the client bundle that `nuxt build` makes |
 | `npm run test:slice` | Two Vue pages in Chrome and on the engine with real taps, drags and keys: HTML, every box, events and focus after each step. Then checks on the engine alone |
 | `npm run bench` | Cost of the renderers in `godot-js-runtime` |
 | `npm run test:phone` | One app that mounts 1,002 elements, scrolls a virtual list, types, counts the frames from a key to the update of Vue and opens a dialog, with the time of each part. `-- --export` makes the APK, `-- --run` runs it on the device in `ANDROID_SERIAL` |
