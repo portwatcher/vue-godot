@@ -5,7 +5,7 @@ import { document } from '../src/install'
 import { type CssSurface, SurfaceHost } from '@vue-godot/css/host'
 import type { BoxMetrics, ScrollTarget } from '@vue-godot/css'
 import { Control, DisplayServer, Engine, FileAccess, Input, InputEventKey, type Key, OS, Performance, Time, Vector2 } from 'godot'
-import { type App, type Component, createApp, nextTick, shallowReactive } from 'vue'
+import { type App, type Component, createApp, h, nextTick, ref, shallowReactive, vModelText, withDirectives } from 'vue'
 import type { HTMLAudioElement, HTMLElement } from '../src/index'
 import { createNullRenderer } from './direct-renderer'
 import { createHost, type SurfaceJob } from './hosts'
@@ -200,6 +200,7 @@ export default class DomProof extends Control {
     for (const test of job.tests) {
       if (test === 'mount') await this.mount()
       else if (test === 'audio') await this.audio()
+      else if (test === 'ime') await this.ime()
       else await this.interact(test)
       await this.frames(5)
     }
@@ -240,6 +241,41 @@ export default class DomProof extends Control {
       await this.frame()
     }
     this.say('mount', { elements: ELEMENTS, ...Object.fromEntries(Object.entries(times).map(([name, values]) => [name, summary(values)])) })
+  }
+
+  /**
+   * For a person or `adb`: two fields with `v-model`. Every event of the keyboard goes to the log, and so does the model.
+   * Enter in the first field sends its text, except while text is being composed. Ends when `/end` is sent.
+   */
+  private async ime(): Promise<void> {
+    const { batch } = this.host
+    batch.onFirst = () => void Promise.resolve().then(() => this.host.flush())
+    const line = ref('')
+    const area = ref('')
+    const sent = ref<string[]>([])
+    const log = (event: Event): void => {
+      const { type, target, data, key, isComposing } = event as InputEvent & KeyboardEvent
+      console.log(`[dom-proof] ${JSON.stringify({ ime: { type, data, key, isComposing, value: (target as unknown as HTMLInputElement).value, line: line.value, area: area.value } })}`)
+    }
+    const types = ['compositionstart', 'compositionupdate', 'compositionend', 'beforeinput', 'input', 'change', 'keydown', 'focusin', 'focusout']
+    const field = 'width:100%;height:56px;font-size:24px;border:1px solid #888'
+    const target = document.createElement('div')
+    document.body.append(target)
+    const app = createApp(() => h('div', { style: 'padding:24px;font-size:24px' }, [
+      withDirectives(h('input', { style: field, 'onUpdate:modelValue': (value: string) => (line.value = value), onKeydown: (event: KeyboardEvent) => {
+        if (event.key === 'Enter' && !event.isComposing) sent.value = [...sent.value, line.value]
+      } }), [[vModelText, line.value]]),
+      withDirectives(h('textarea', { style: field, 'onUpdate:modelValue': (value: string) => (area.value = value) }), [[vModelText, area.value]]),
+      h('p', `line: ${line.value}`), h('p', `area: ${area.value}`), h('p', `sent: ${sent.value.join(' / ')}`),
+    ]))
+    app.mount(target as never)
+    for (const type of types) document.addEventListener(type, log as never)
+    while (!sent.value.includes('/end')) await this.frames(10)
+    for (const type of types) document.removeEventListener(type, log as never)
+    app.unmount()
+    target.remove()
+    this.host.flush()
+    batch.onFirst = null
   }
 
   /** Whole sounds from the start to `ended`, by each kind of address. */

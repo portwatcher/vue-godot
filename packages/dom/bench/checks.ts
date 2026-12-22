@@ -2,7 +2,7 @@
 import { BoxMesh, Camera3D, Color, DirAccess, FileAccess, MeshInstance3D, Node3D, PackedByteArray, Performance, StandardMaterial3D, SubViewport, type Texture2D, Time, Vector3, type Viewport } from 'godot'
 import { createApp, h, ref, Teleport, Transition, type VNode } from 'vue'
 import type { Document } from '../src/document'
-import type { GodotViewElement, HTMLAudioElement, HTMLDialogElement, HTMLElement, HTMLImageElement, HTMLInputElement, HTMLSelectElement } from '../src/index'
+import type { GodotViewElement, HTMLAudioElement, HTMLDialogElement, HTMLFormElement, HTMLElement, HTMLImageElement, HTMLInputElement, HTMLSelectElement } from '../src/index'
 import { createAudioLoader, createImageLoader, SceneView } from '../src/godot'
 import { silentWave } from './sounds'
 import type { Input } from './scenario'
@@ -169,6 +169,13 @@ export async function runChecks({ document, host, input, frames, viewport, addre
   document.handleBack()
   await frames(3)
   equal('focus: the opener is gone', document.activeElement.localName, 'body')
+
+  // Chrome with the same page and a view of the same height: it scrolls as little as it can.
+  const [longForm] = await show('<form><div style="height:2000px"></div><input required style="display:block;height:40px"><div style="height:3000px"></div></form>')
+  const top = longForm.getBoundingClientRect().y + document.documentElement.scrollTop
+  ;(longForm as HTMLFormElement).requestSubmit()
+  await frames(2)
+  equal('focus: an invalid field comes to the edge of the view', [document.activeElement.localName, Math.round(document.documentElement.scrollTop - top)], ['input', 2040 - innerHeight])
 
   // ---------------------------------------------- computed values, transitions
   const [styled] = await show('<div class="w-1/2 p-4 text-sm" style="--gap: 3px; color: rgb(1 2 3)">x</div>')

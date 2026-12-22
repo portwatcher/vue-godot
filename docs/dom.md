@@ -201,7 +201,8 @@ sanitizer in the runtime, and no switch for "trusted" HTML.
   Then the engine runs 37 checks alone (`bench/checks.ts`): select list, Back, dragged slider, palette, place of the validation message,
   decoded size and caches of pictures, computed values, a transition and a `<Transition>` that waits for it, 50 page changes with pictures and dialogs, the focus after a dialog, a sound from start to end, and a 3D scene in `<godot-view>` that stops outside the screen.
 
-- `npm run test:nuxt -- <folder with nuxt>`: the client bundle of a small Nuxt app (`bench/nuxt`) runs unchanged on `FakeHost`.
+- `npm run test:nuxt -- <folder with nuxt>`: the client bundle of a small Nuxt app (`bench/nuxt`) runs unchanged on `FakeHost`,
+  and with `--godot` on the engine with real taps. A CommonJS bundle has to define `import.meta.url`, because Vite resolves its chunks against it.
   `<NuxtLink>` with a query and a fragment, a route object, `replace`, `custom` with `navigate()`, an outside link, `target="_blank"`,
   the active class and Back give the values of Chrome with the same build (Nuxt 4.7.1).
 

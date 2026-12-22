@@ -96,7 +96,9 @@ export abstract class FormControl extends HTMLElement {
   }
   /** @internal Shows the user what is wrong. */
   _complain(): void {
-    this.focus()
+    // Chrome scrolls no further than it has to here, and `focus()` alone puts a hidden field in the middle.
+    this.focus({ preventScroll: true })
+    this.scrollIntoView({ block: 'nearest' })
     showMessage(this)
   }
   override _released(): void {
