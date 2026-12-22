@@ -1,0 +1,506 @@
+import type {
+  ChangeBatch,
+  ElementHost,
+  EventAnswer,
+  HostEvent,
+  HostEventType,
+  NodeId,
+  PointerHostEvent,
+} from '@vue-godot/css'
+import type { Document } from './document.js'
+import {
+  AnimationEvent,
+  CompositionEvent,
+  dispatch,
+  Event,
+  FocusEvent,
+  InputEvent,
+  KeyboardEvent,
+  MouseEvent,
+  type MouseEventInit,
+  PointerEvent,
+  type PointerEventInit,
+  TransitionEvent,
+  WheelEvent,
+} from './events.js'
+import { checkIntersections } from './observers.js'
+import type { Overlay } from './overlay.js'
+import { Element, Node } from './tree.js'
+
+/** DOM event types that need another event type of the engine. */
+const SOURCES = new Map<string, readonly HostEventType[]>(Object.entries({
+  pointerenter: ['pointerover', 'pointerout'],
+  pointerleave: ['pointerover', 'pointerout'],
+  // A finger makes the mouse events at the end of a tap.
+  ...Object.fromEntries(['mouseenter', 'mouseleave', 'mouseover', 'mouseout', 'mousedown', 'mousemove', 'mouseup'].map((type) => [
+    type, ['pointerover', 'pointerout', 'pointerdown', 'pointermove', 'pointerup', 'pointercancel'],
+  ])),
+  gotpointercapture: [],
+  lostpointercapture: ['pointerup', 'pointercancel'],
+  dblclick: ['click'],
+  focus: ['focusin'],
+  blur: ['focusout'],
+}))
+const HOST_TYPES = new Set<string>([
+  'pointerover', 'pointerout', 'pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'click', 'contextmenu',
+  'wheel', 'keydown', 'keyup', 'focusin', 'focusout', 'beforeinput', 'input', 'change', 'compositionstart',
+  'compositionupdate', 'compositionend', 'selectionchange', 'scroll', 'scrollend', 'transitionrun',
+  'transitionstart', 'transitionend', 'transitioncancel', 'animationstart', 'animationiteration', 'animationend',
+  'animationcancel',
+] satisfies HostEventType[])
+/** A finger that moves this far does not tap. The value of the engine. */
+const TAP_SLOP = 8
+/** Wanted without any listener: default actions, `activeElement` and dialogs need them. */
+const ALWAYS: readonly HostEventType[] = ['click', 'keydown', 'focusin', 'focusout', 'input', 'change', 'dismiss']
+
+const MOUSE_TWIN: Partial<Record<HostEventType, string>> = {
+  pointerover: 'mouseover',
+  pointerout: 'mouseout',
+  pointerdown: 'mousedown',
+  pointermove: 'mousemove',
+  pointerup: 'mouseup',
+}
+
+/**
+ * Connects one document with one engine surface.
+ *
+ * The engine only knows nodes that are in the document. A tree that Vue builds
+ * detached is written in one walk when it is inserted, and `removeChild`
+ * destroys the nodes in the engine. So nothing leaks and no finalizer is needed.
+ */
+export class Bridge {
+  host: ElementHost | null = null
+  readonly captures = new Map<number, Element>()
+  /** The element with the focus, or null for the body. */
+  active: Element | null = null
+  /** What Escape and Back close, topmost last: modal dialogs and the sheets of the DOM itself. */
+  readonly layers: Element[] = []
+  readonly overlays = new Set<Overlay>()
+  /** Called once after something was written, until it is set again. */
+  onWrite: (() => void) | null = null
+  /** Called for every observed element with a new size. */
+  onResize: ((event: Extract<HostEvent, { type: 'resize' }>, target: Element) => void) | null = null
+
+  private readonly nodes: (Node | null)[] = [null]
+  private readonly free: NodeId[] = []
+  /** Ids of this turn. The engine can still have an event for them in its queue, which must not reach a new node. */
+  private freed: NodeId[] = []
+  private readonly wanted = new Set<HostEventType>(ALWAYS)
+  /** DOM event types that `want()` has seen. Every listener of a page asks. */
+  private readonly asked = new Set<string>()
+  private readonly deferred = new Set<Element>()
+  private readonly unwatched = new Set<Element>()
+  /** The text control in which the system composes text, for example Pinyin. */
+  private composing: Element | null = null
+  /** The element that the mouse events of a finger touched last. */
+  private hovered: Element | null = null
+  /** The finger that can still make a tap. */
+  private tap: { x: number; y: number; up: Element | null } | null = null
+
+  constructor(private readonly document: Document) {}
+
+  // -------------------------------------------------------------- writes
+  get batch(): ChangeBatch {
+    if (!this.host) throw new Error('The document has no host')
+    if (this.onWrite) this.written()
+    return this.host.batch
+  }
+
+  private written(): void {
+    const { onWrite } = this
+    this.onWrite = null
+    onWrite?.()
+  }
+
+  attach(host: ElementHost): void {
+    if (this.host) throw new Error('The document already has a host')
+    this.host = host
+    host.onEvent = (event) => this.receive(event)
+    const root = this.document.documentElement
+    root._materialize(this, 0, 0)
+    host.batch.setRoot(root._id)
+    host.flush()
+    for (const type of this.wanted) host.listen(root._id, type, true)
+    this.settle()
+  }
+
+  detach(): void {
+    const { host } = this
+    if (!host) return
+    for (const overlay of [...this.overlays]) overlay.close()
+    this.destroy(this.document.documentElement)
+    host.flush()
+    host.onEvent = null
+    this.host = null
+    this.captures.clear()
+  }
+
+  allocate(node: Node): NodeId {
+    const id = this.free.pop() ?? this.nodes.length
+    this.nodes[id] = node
+    node._id = id
+    return id
+  }
+
+  /** An extra node that only the engine has. Its events go to `owner`. */
+  allocateInner(owner: Node): NodeId {
+    const id = this.free.pop() ?? this.nodes.length
+    this.nodes[id] = owner
+    return id
+  }
+  releaseInner(id: NodeId): void {
+    this.nodes[id] = null
+    this.recycle(id)
+  }
+  private recycle(id: NodeId): void {
+    if (this.freed.push(id) > 1) return
+    void Promise.resolve().then(() => {
+      for (const old of this.freed) this.free.push(old)
+      this.freed = []
+    })
+  }
+
+  destroy(node: Node): void {
+    this.batch.remove(node._id)
+    this.forget(node)
+  }
+  private forget(node: Node): void {
+    if (node._id) {
+      this.nodes[node._id] = null
+      this.recycle(node._id)
+      node._id = 0
+      if (node instanceof Element) {
+        if (this.active === node) this.active = null
+        if (this.hovered === node) this.hovered = null
+        if (this.composing === node) this.composing = null
+        if (this.layers.length) this.leaveTopLayer(node)
+        node._released()
+      }
+    }
+    for (let child = node.firstChild; child; child = child.nextSibling) this.forget(child)
+  }
+
+  // ----------------------------------------------------------- top layer
+  leaveTopLayer(element: Element): void {
+    const at = this.layers.indexOf(element)
+    if (at >= 0) this.layers.splice(at, 1)
+  }
+  /** A subtree leaves the document but stays in the engine, which hides its dialogs. */
+  detachNode(node: Node): void {
+    this.batch.detach(node._id)
+    // The engine drops both without an event.
+    if (this.active && node.contains(this.active)) this.active = null
+    const { composing } = this
+    if (composing && node.contains(composing)) void Promise.resolve().then(() => this.endComposition(composing))
+    for (const layer of [...this.layers]) {
+      if (!node.contains(layer)) continue
+      this.leaveTopLayer(layer)
+      layer._released()
+    }
+  }
+  /** Asks the topmost entry to close, as Escape does. False when there is none. */
+  back(): boolean {
+    const top = this.layers[this.layers.length - 1]
+    top?._dismiss('back')
+    return top !== undefined
+  }
+  private inOverlay(element: Element | null): boolean {
+    return element !== null && element.getRootNode() !== this.document
+  }
+
+  node(id: NodeId): Node | null {
+    return this.nodes[id] ?? null
+  }
+  get size(): number {
+    return this.nodes.length - 1 - this.free.length - this.freed.length
+  }
+
+  /** Runs `element._settle()` before the next read or in a microtask. */
+  defer(element: Element): void {
+    if (this.deferred.size === 0) void Promise.resolve().then(() => this.settle())
+    this.deferred.add(element)
+  }
+  /** Asks for `resize`, after the batch, because the element can still be in it. */
+  watchSize(element: Element): void {
+    this.unwatched.add(element)
+    this.defer(element)
+  }
+  settle(): void {
+    if (!this.deferred.size) return
+    const list = [...this.deferred]
+    this.deferred.clear()
+    for (const element of list) {
+      const unwatched = this.unwatched.delete(element)
+      if (!element._id) continue
+      element._writeStyle()
+      element._settle(this)
+      if (unwatched && element._observed) this.host?.listen(element._id, 'resize', true)
+    }
+  }
+
+  /** The host, after all pending writes of this side. */
+  read(): ElementHost | null {
+    this.settle()
+    return this.host
+  }
+
+  // -------------------------------------------------------------- events
+  /** Somebody listens to a DOM event type. The engine is asked once for each type, at the root. */
+  want(type: string): void {
+    if (this.asked.has(type)) return
+    this.asked.add(type)
+    const sources = SOURCES.get(type) ?? (HOST_TYPES.has(type) ? [type as HostEventType] : [])
+    for (const source of sources) {
+      if (this.wanted.has(source)) continue
+      this.wanted.add(source)
+      const root = this.document.documentElement
+      if (this.host && root._id) this.host.listen(root._id, source, true)
+    }
+  }
+
+  private receive(event: HostEvent): EventAnswer {
+    let node = this.node(event.target)
+    while (node && !(node instanceof Element)) node = node.parentNode
+    if (!(node instanceof Element)) return { prevented: false }
+    return { prevented: this.deliver(event, node) }
+  }
+
+  private send(target: Element, event: Event): boolean {
+    event.isTrusted = true
+    return dispatch(target, event)
+  }
+
+  private element(id: NodeId): Element | null {
+    let node = this.node(id)
+    while (node && !(node instanceof Element)) node = node.parentNode
+    return node instanceof Element ? node : null
+  }
+
+  /** Returns true when the engine has to skip its own reaction. */
+  private deliver(event: HostEvent, target: Element): boolean {
+    switch (event.type) {
+      case 'pointerover':
+      case 'pointerout':
+      case 'pointerdown':
+      case 'pointermove':
+      case 'pointerup':
+      case 'pointercancel':
+      case 'click':
+      case 'contextmenu':
+        return this.pointer(event, target)
+      case 'wheel':
+        return !this.send(target, new WheelEvent('wheel', {
+          bubbles: true, cancelable: true, composed: true, clientX: event.x, clientY: event.y,
+          deltaX: event.deltaX, deltaY: event.deltaY, ...modifiers(event),
+        }))
+      case 'keydown':
+      case 'keyup': {
+        const { key, code, repeat } = event
+        const isComposing = this.composing === target
+        const open = this.send(target, new KeyboardEvent(event.type, {
+          bubbles: true, cancelable: true, composed: true, key, code, repeat, isComposing, ...modifiers(event),
+        }))
+        if (open && event.type === 'keydown' && !isComposing && target._id) target._keyDefault(key)
+        return !open
+      }
+      case 'focusin':
+      case 'focusout': {
+        const gained = event.type === 'focusin'
+        const relatedTarget = this.element(event.related)
+        // For the page, the focus stays on the `<select>` while its list is open.
+        if (this.overlays.size && (this.inOverlay(target) || this.inOverlay(relatedTarget))) return false
+        if (gained && this.active === target) return false
+        this.active = gained ? target : null
+        this.send(target, new FocusEvent(gained ? 'focus' : 'blur', { composed: true, relatedTarget }))
+        this.send(target, new FocusEvent(event.type, { bubbles: true, composed: true, relatedTarget }))
+        return false
+      }
+      case 'beforeinput':
+      case 'input':
+        if (event.type === 'input') target._typed()
+        return !this.send(target, new InputEvent(event.type, {
+          bubbles: true, cancelable: event.type === 'beforeinput', composed: true, data: event.data, inputType: event.inputType,
+          isComposing: this.composing === target,
+        }))
+      case 'compositionstart':
+      case 'compositionupdate':
+      case 'compositionend':
+        this.composing = event.type === 'compositionend' ? null : target
+        target._typed()
+        this.send(target, new CompositionEvent(event.type, { bubbles: true, composed: true, data: event.data ?? '' }))
+        return false
+      case 'change':
+        if (target._commit()) this.send(target, new Event('change', { bubbles: true }))
+        return false
+      case 'selectionchange':
+        this.send(target, new Event('selectionchange', { bubbles: true }))
+        return false
+      case 'scroll':
+      case 'scrollend':
+        checkIntersections(this)
+        // Only the scroll of the page bubbles.
+        this.send(target, new Event(event.type, { bubbles: target === this.document.documentElement }))
+        return false
+      case 'load':
+      case 'error':
+        // `<img>` sends these itself, because it also loads outside the document.
+        return false
+      case 'transitionrun':
+      case 'transitionstart':
+      case 'transitionend':
+      case 'transitioncancel':
+        this.send(target, new TransitionEvent(event.type, {
+          bubbles: true, cancelable: event.type === 'transitionend', propertyName: event.name,
+          elapsedTime: event.elapsed, pseudoElement: event.pseudoElement,
+        }))
+        return false
+      case 'animationstart':
+      case 'animationiteration':
+      case 'animationend':
+      case 'animationcancel':
+        this.send(target, new AnimationEvent(event.type, {
+          bubbles: true, animationName: event.name, elapsedTime: event.elapsed, pseudoElement: event.pseudoElement,
+        }))
+        return false
+      case 'resize':
+        this.onResize?.(event, target)
+        return false
+      case 'dismiss':
+        target._dismiss(event.reason)
+        return false
+    }
+  }
+
+  /** For a composition that the engine drops without a word. `v-model` waits for this event. */
+  endComposition(target: Element): void {
+    if (this.composing !== target) return
+    this.composing = null
+    this.send(target, new CompositionEvent('compositionend', { bubbles: true, composed: true }))
+  }
+
+  private pointer(event: PointerHostEvent, target: Element): boolean {
+    const { type } = event
+    const relatedTarget = this.element(event.related)
+    const init: PointerEventInit = {
+      bubbles: true,
+      cancelable: type !== 'pointercancel',
+      composed: true,
+      clientX: event.x,
+      clientY: event.y,
+      button: event.button,
+      buttons: event.buttons,
+      detail: event.detail,
+      pointerId: event.pointerId,
+      pointerType: event.pointerType,
+      isPrimary: true,
+      relatedTarget,
+      ...modifiers(event),
+    }
+    // A press on a disabled control reaches nobody, as in Chrome.
+    if ((type === 'click' || type === 'pointerdown') && target.closest('button:disabled,input:disabled,select:disabled,textarea:disabled')) {
+      return false
+    }
+    if (type === 'click') {
+      const click = new PointerEvent('click', init)
+      click.isTrusted = true
+      const open = this.click(target, click)
+      if (event.detail === 2) this.send(target, new MouseEvent('dblclick', init))
+      return !open
+    }
+    const open = this.send(target, new PointerEvent(type, init))
+    if (open && target._id) target._pointerDefault(event)
+    const touch = event.pointerType === 'touch'
+    const twin = MOUSE_TWIN[type]
+    // `preventDefault()` on `pointerdown` stops the mouse events, but only `mousedown` can stop the focus change.
+    const twinOpen = twin && !touch && (open || type !== 'pointerdown') ? this.send(target, new MouseEvent(twin, init)) : true
+    if (type === 'pointerover') this.crossing('pointerenter', touch ? null : 'mouseenter', target, relatedTarget, init)
+    else if (type === 'pointerout') this.crossing('pointerleave', touch ? null : 'mouseleave', target, relatedTarget, init)
+    else if (type === 'pointerup' || type === 'pointercancel') this.endCapture(event.pointerId)
+    if (touch) return this.touch(event, target, init, open)
+    return type === 'pointerdown' ? !twinOpen : !open || !twinOpen
+  }
+
+  /**
+   * A finger makes mouse events only with a tap, all of them after `pointerout`, as in browsers.
+   * Returns true when `mousedown` was prevented, so that the engine leaves the focus alone.
+   */
+  private touch({ type, x, y }: PointerHostEvent, target: Element, init: PointerEventInit, open: boolean): boolean {
+    const { tap } = this
+    if (type === 'pointerdown') this.tap = open ? { x, y, up: null } : null
+    else if (type === 'pointercancel') this.tap = null
+    else if (type === 'pointermove') {
+      if (tap && Math.hypot(x - tap.x, y - tap.y) >= TAP_SLOP) this.tap = null
+    } else if (type === 'pointerup' && tap) tap.up = target
+    else if (type === 'pointerout' && tap?.up) {
+      this.tap = null
+      const { hovered } = this
+      const mouse = (name: string, buttons = 0): boolean => this.send(target, new MouseEvent(name, { ...init, relatedTarget: null, button: 0, buttons, detail: 1 }))
+      if (hovered !== target) {
+        const from = hovered?._id ? hovered : null
+        if (from) {
+          this.send(from, new MouseEvent('mouseout', { ...init, relatedTarget: target }))
+          this.crossing(null, 'mouseleave', from, target, init)
+        }
+        this.send(target, new MouseEvent('mouseover', { ...init, relatedTarget: from }))
+        this.crossing(null, 'mouseenter', target, from, init)
+        this.hovered = target
+      }
+      mouse('mousemove')
+      const free = mouse('mousedown', 1)
+      mouse('mouseup')
+      return !free
+    }
+    return false
+  }
+
+  /** `enter` and `leave` go to every element that the pointer entered or left, and do not bubble. */
+  private crossing(pointer: string | null, mouse: string | null, target: Element, related: Element | null, init: MouseEventInit): void {
+    const crossed: Element[] = []
+    for (let up: Element | null = target; up && !up.contains(related); up = up.parentElement) crossed.push(up)
+    if (pointer === 'pointerenter' || mouse === 'mouseenter') crossed.reverse()
+    const own = { ...init, bubbles: false, cancelable: false }
+    for (const element of crossed) {
+      if (pointer) this.send(element, new PointerEvent(pointer, own))
+      if (mouse) this.send(element, new MouseEvent(mouse, own))
+    }
+  }
+
+  /** Dispatches a click and runs the default action of the nearest element that has one. */
+  click(target: Element, event: PointerEvent): boolean {
+    let actor: Element | null = target
+    while (actor && !actor._activates) actor = actor.parentElement
+    const undo = actor?._beforeActivate()
+    const open = dispatch(target, event)
+    if (open) actor?._activate(event)
+    else undo?.()
+    return open
+  }
+
+  // ------------------------------------------------------------- capture
+  capture(element: Element, pointerId: number): void {
+    if (!element._id) return
+    this.captures.set(pointerId, element)
+    this.read()?.setPointerCapture(element._id, pointerId)
+    this.send(element, new PointerEvent('gotpointercapture', { bubbles: true, composed: true, pointerId }))
+  }
+  release(element: Element, pointerId: number): void {
+    if (this.captures.get(pointerId) !== element) return
+    if (element._id) this.read()?.releasePointerCapture(element._id, pointerId)
+    this.endCapture(pointerId)
+  }
+  private endCapture(pointerId: number): void {
+    const element = this.captures.get(pointerId)
+    if (!element) return
+    this.captures.delete(pointerId)
+    this.send(element, new PointerEvent('lostpointercapture', { bubbles: true, composed: true, pointerId }))
+  }
+}
+
+function modifiers(event: { alt: boolean; ctrl: boolean; meta: boolean; shift: boolean }): {
+  altKey: boolean
+  ctrlKey: boolean
+  metaKey: boolean
+  shiftKey: boolean
+} {
+  return { altKey: event.alt, ctrlKey: event.ctrl, metaKey: event.meta, shiftKey: event.shift }
+}
