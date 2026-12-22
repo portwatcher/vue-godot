@@ -85,6 +85,7 @@ The Godot class of the add-on, a `Control`.
 
 | Method | Description |
 |---|---|
+| `warm_fonts(languages)` | Reads the system fonts for East Asian languages ahead, in other threads: `"zh-Hans,ja"`. They have up to 80 MB and stay in memory |
 | `add_font(family, data, unicode_range)` | Adds a font file. A variable font covers every weight. `unicode_range` is the CSS descriptor and can be empty; the files of one family then share the text |
 | `load_table(table, user_agent)` | Loads a compiled table: one user-agent table and one for the app |
 | `set_environment(viewport, dark, reduced_motion, hover)` | Values for media queries and viewport units |

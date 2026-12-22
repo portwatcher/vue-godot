@@ -81,6 +81,23 @@ bool is_generic(const String &family) {
 	return family == "sans-serif" || family == "serif" || family == "monospace" || family == "cursive" || family == "fantasy" || family.begins_with("ui-") || family == "system-ui" || family == "math" || family == "emoji";
 }
 
+bool is_serif(const String &path) {
+	return path.get_file().to_lower().contains("serif");
+}
+
+/// The files that the system names for a letter, best first.
+PackedStringArray system_fonts(const String &kind, char32_t sample, const String &language, const Script &script, int weight, bool italic) {
+	OS *os = OS::get_singleton();
+	PackedStringArray found = os->get_system_font_path_for_text(kind, String::chr(sample), language, script.code, weight, 100, italic);
+	// Android names a script only for Chinese, so it does not find the sans-serif file for Japanese and Korean. That file
+	// holds all of these languages.
+	found.append_array(os->get_system_font_path_for_text(kind, String::chr(sample), "zh_Hans", "Hans", weight, 100, italic));
+	for (int64_t i = 0; i < found.size(); i++) {
+		found.set(i, found[i].get_slice("::", 0));
+	}
+	return found;
+}
+
 /// `U+0-FF, U+4??`
 std::vector<std::pair<char32_t, char32_t>> parse_ranges(const String &text) {
 	std::vector<std::pair<char32_t, char32_t>> out;
@@ -100,6 +117,9 @@ std::vector<std::pair<char32_t, char32_t>> parse_ranges(const String &text) {
 } // namespace
 
 Fonts::~Fonts() {
+	for (const std::unique_ptr<Reading> &reading : readings) {
+		reading->thread.join();
+	}
 	for (const Font &font : fonts) {
 		for (const Member &member : font.members) {
 			ts->free_rid(member.rid);
@@ -179,17 +199,80 @@ void Fonts::set_pixel_ratio(float ratio) {
 	}
 }
 
+/// The files have up to 80 MB, and to read one takes longer than all the rest of a first layout.
+void Fonts::read_ahead(const String &path) {
+	const bool known = files.has(path) || std::any_of(readings.begin(), readings.end(), [&](const auto &reading) { return reading->path == path; });
+	FILE *file = known || path.is_empty() ? nullptr : std::fopen(path.utf8().get_data(), "rb");
+	if (file == nullptr) {
+		return;
+	}
+	std::fseek(file, 0, SEEK_END);
+	const long size = std::ftell(file);
+	std::rewind(file);
+	if (size <= 0) {
+		std::fclose(file);
+		return;
+	}
+	readings.push_back(std::make_unique<Reading>());
+	Reading *reading = readings.back().get();
+	reading->path = path;
+	reading->file = file;
+	reading->data.resize(size);
+	// The thread sees only this memory and the file, and nothing of Godot.
+	uint8_t *into = reading->data.ptrw();
+	reading->thread = std::thread([reading, into, size] {
+		reading->whole = std::fread(into, 1, size_t(size), reading->file) == size_t(size);
+		std::fclose(reading->file);
+	});
+}
+
+const PackedByteArray &Fonts::contents(const String &path) {
+	for (size_t i = 0; i < readings.size(); i++) {
+		if (readings[i]->path == path) {
+			readings[i]->thread.join();
+			if (readings[i]->whole) {
+				files[path] = readings[i]->data;
+			}
+			readings.erase(readings.begin() + int64_t(i));
+			break;
+		}
+	}
+	if (!files.has(path)) {
+		files[path] = FileAccess::get_file_as_bytes(path);
+	}
+	return files[path];
+}
+
+void Fonts::warm(const PackedStringArray &languages) {
+	OS *os = OS::get_singleton();
+	for (int64_t i = 0; i < languages.size(); i++) {
+		const String language = languages[i].strip_edges();
+		const Script script = script_of(language, 0);
+		const String code = script.code;
+		const char32_t sample = code == "Jpan" ? U'あ' : (code == "Kore" ? U'한' : U'永');
+		for (const int weight : { 400, 700 }) {
+			if (os->get_name() == "macOS") {
+				read_ahead(os->get_system_font_path(script.mac, weight));
+				continue;
+			}
+			const PackedStringArray found = system_fonts("sans-serif", sample, language, script, weight, false);
+			for (int64_t f = 0; f < found.size(); f++) {
+				if (!is_serif(found[f])) {
+					read_ahead(found[f]);
+					break;
+				}
+			}
+		}
+	}
+}
+
 /// Opens the face of a font file that fits best. `name` ends in the wanted language, or is the whole name of the font.
 RID Fonts::open_system(const String &path, const String &name, const Font &font, char32_t sample) {
-	const PackedByteArray *known = files.getptr(path);
-	if (known == nullptr) {
-		files[path] = FileAccess::get_file_as_bytes(path);
-		known = files.getptr(path);
-	}
-	if (known->is_empty()) {
+	const PackedByteArray &data = contents(path);
+	if (data.is_empty()) {
 		return RID();
 	}
-	const RID rid = cut(*known, font.weight, font.italic);
+	const RID rid = cut(data, font.weight, font.italic);
 	int64_t best = -1;
 	int64_t best_cost = LLONG_MAX;
 	for (int64_t i = 0; i < ts->font_get_face_count(rid); i++) {
@@ -278,15 +361,11 @@ void Fonts::add_system(Font &font, char32_t sample) {
 	}
 	const bool serif = font.families.has("serif") || font.families.has("ui-serif");
 	const char *kind = serif ? "serif" : "sans-serif";
-	PackedStringArray found = os->get_system_font_path_for_text(kind, String::chr(sample), font.language, script.code, font.weight, 100, font.italic);
-	// Android names a script only for Chinese, so it does not find the sans-serif file for Japanese and Korean. That file
-	// holds all of these languages.
-	found.append_array(os->get_system_font_path_for_text(kind, String::chr(sample), "zh_Hans", "Hans", font.weight, 100, font.italic));
+	const PackedStringArray found = system_fonts(kind, sample, font.language, script, font.weight, font.italic);
 	// The style that was asked for first. A serif font is better than an empty box.
 	for (const bool wanted : { true, false }) {
 		for (int64_t i = 0; i < found.size(); i++) {
-			const String path = found[i].get_slice("::", 0);
-			if (path.get_file().to_lower().contains("serif") == (serif == wanted) && add(path, script.suffix)) {
+			if (is_serif(found[i]) == (serif == wanted) && add(found[i], script.suffix)) {
 				return;
 			}
 		}

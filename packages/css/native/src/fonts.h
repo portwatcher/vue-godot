@@ -3,6 +3,9 @@
 #include <godot_cpp/classes/text_server.hpp>
 #include <godot_cpp/templates/hash_map.hpp>
 
+#include <cstdio>
+#include <memory>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -31,6 +34,8 @@ public:
 	void add_face(const String &family, const PackedByteArray &data, const String &ranges);
 	/// A family list at one weight, slant and language.
 	uint32_t open(const String &families, int weight, bool italic, const String &language);
+	/// Starts to read the system fonts for these languages in other threads. The first text then finds them in memory.
+	void warm(const PackedStringArray &languages);
 	void set_pixel_ratio(float ratio);
 	/// Ascent and descent of a font of 1 px.
 	Vector2 metrics(uint32_t font) const { return Vector2(fonts[font].ascent, fonts[font].descent); }
@@ -71,8 +76,19 @@ private:
 	std::vector<Font> fonts;
 	/// Contents of the system fonts by path. They are large, and every weight uses the same bytes.
 	HashMap<String, PackedByteArray> files;
+	/// A file that another thread reads into `data`.
+	struct Reading {
+		String path;
+		PackedByteArray data;
+		FILE *file = nullptr;
+		bool whole = false;
+		std::thread thread;
+	};
+	std::vector<std::unique_ptr<Reading>> readings;
 	float pixel_ratio = 1.0f;
 
+	void read_ahead(const String &path);
+	const PackedByteArray &contents(const String &path);
 	RID cut(const PackedByteArray &data, int weight, bool italic, float optical_size = 0.0f) const;
 	Member member_of(const Face &face, int weight, bool italic) const;
 	RID at_size(Member &member, const Font &font, float size);

@@ -193,6 +193,12 @@ export interface ElementHost {
    * `unicode-range` descriptor, for a family in several files.
    */
   addFont(family: string, data: Uint8Array, unicodeRange?: string): void
+  /**
+   * Starts to read the system fonts for Chinese, Japanese or Korean in other
+   * threads, for instance `['zh-Hans', 'ja']`. Without it the first text in
+   * such a language waits for its file. Call it as early as possible.
+   */
+  warmFonts(languages: readonly string[]): void
   setEnvironment(environment: Environment): void
 
   // ------------------------------------------------------------------ tree
