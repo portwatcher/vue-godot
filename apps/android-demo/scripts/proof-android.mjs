@@ -166,7 +166,7 @@ async function openPage(action = 'browser/sign-in') {
   await sleep(2500)
 }
 
-/** The answers of Android other than "approved"; see tapHttps(). */
+/** The answers of Android other than "verified"; see tapHttps(). */
 const lostApprovals = []
 /**
  * Some seconds after the installation Android's own check of the host ends. It
@@ -175,7 +175,7 @@ const lostApprovals = []
  */
 const tapHttps = () => {
   const state = /app\.vuegodot\.test: (\S+)/.exec(shell(`pm get-app-links ${APP}`))?.[1]
-  if (state !== 'approved') lostApprovals.push(state)
+  if (state !== 'verified') lostApprovals.push(state)
   approveHttpsLinks()
   shell(`input tap ${width / 2} ${Math.round(height * 0.3)}`)
 }
@@ -487,6 +487,15 @@ const checks = {
     await closePage()
     equal((await report('saved')).saved, false, 'saved after closing')
     return `${location}, ${second.location}`
+  },
+  'files: a second file keeps the extension, no unregistered type': async () => {
+    const names = ['vuegodot-demo-model.vrm', 'vuegodot-demo-model (1).vrm']
+    await restart()
+    run('files/save-model')
+    equal((await report('saved-twice')).locations, names.map((name) => `Download/${name}`), 'locations')
+    run('files/pick-model')
+    await tapElement(/^vuegodot-demo-model\.vrm$/)
+    equal((await report('picked')).files.map(({ name, type }) => [name, type]), [[names[0], '']], 'picked file')
   },
   'share: a text and a file': async () => {
     await restart()
@@ -846,7 +855,7 @@ try {
   adb('uninstall', APP)
   adb('reverse', '--remove', `tcp:${PORT}`)
   shell(`am clear-debug-app; rm -f ${CHROME_FLAGS}`)
-  shell(`rm -f /sdcard/Download/${PICK} /sdcard/Download/vuegodot-demo*.txt /sdcard/Pictures/${PHOTO} /sdcard/vuegodot-proof.xml`)
+  shell(`rm -f /sdcard/Download/${PICK} /sdcard/Download/vuegodot-demo* /sdcard/Pictures/${PHOTO} /sdcard/vuegodot-proof.xml`)
 }
 if (lostApprovals.length > 0) console.log(`\nAndroid took the approval of the host back: state ${lostApprovals.join(', ')}`)
 console.log(`\n${failures} failed`)
