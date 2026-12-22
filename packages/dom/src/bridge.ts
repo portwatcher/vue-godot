@@ -409,7 +409,6 @@ export class Bridge {
       return true
     }
     const open = this.send(target, new PointerEvent(type, init))
-    if (open && target._id) target._pointerDefault(event)
     const touch = event.pointerType === 'touch'
     const twin = MOUSE_TWIN[type]
     // `preventDefault()` on `pointerdown` stops the mouse events, but only `mousedown` can stop the focus change.

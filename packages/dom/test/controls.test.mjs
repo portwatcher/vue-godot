@@ -92,23 +92,19 @@ test('a multiple select stays open', () => {
   assert.equal(host.topLayer.length, 0)
 })
 
-test('range: drag, keys, steps and limits', () => {
+test('range: the engine moves the thumb; steps and limits', async () => {
   const range = mount('<input type="range" min="0" max="1" step="0.1" value="0.5">')
   const log = record(range, 'input', 'change')
-  host.rects.set(range._id, { x: 10, y: 0, width: 200, height: 20 })
-  host.pointer('pointerdown', range._id, { x: 72 })
+  host.type(range._id, '0.3')
   assert.equal(range.value, '0.3')
-  assert.equal(host.captured.get(1), range._id)
-  host.pointer('pointermove', range._id, { x: 73 })
-  host.pointer('pointermove', range._id, { x: 900 })
-  host.pointer('pointerup', range._id, { x: 900 })
-  assert.equal(range.value, '1')
-  assert.deepEqual(log, ['input', 'input', 'change'])
-  host.pointer('pointermove', range._id, { x: 20 })
-  host.key(range._id, 'ArrowLeft')
+  host.type(range._id, '0.9')
+  host.send({ type: 'change', target: range._id })
   assert.equal(range.value, '0.9')
-  host.key(range._id, 'Home')
-  assert.equal(range.value, '0')
+  assert.deepEqual(log, ['input', 'input', 'change'])
+  range.value = '0.44'
+  await task()
+  host.flush()
+  assert.equal(host.getTextState(range._id).value, '0.4')
   range.value = '7'
   assert.equal(range.value, '1')
   const uneven = mount('<input type="range" min="1" max="10" step="4">')

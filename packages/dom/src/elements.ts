@@ -1,4 +1,4 @@
-import type { NodeId, PointerHostEvent } from '@vue-godot/css'
+import type { NodeId } from '@vue-godot/css'
 import { HTMLAudioElement } from './audio.js'
 import type { Bridge } from './bridge.js'
 import type { Document } from './document.js'
@@ -243,7 +243,6 @@ function compiled(pattern: string): RegExp | null {
 
 /** Types with a picker of the platform. */
 const PICKED = new Set(['date', 'time', 'datetime-local', 'month', 'week'])
-const DRAG = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']
 
 /** Without the noise of binary fractions: as many places as the step and its base have. */
 function round(value: number, ...like: number[]): string {
@@ -272,7 +271,6 @@ export class HTMLInputElement extends TextControl {
   /** `null` while the `checked` attribute decides. */
   private ownChecked: boolean | null = null
   private ownIndeterminate = false
-  declare private drag: { pointerId: number; from: string } | null
   declare private palette: Overlay | null
   declare min: string
   declare max: string
@@ -288,7 +286,9 @@ export class HTMLInputElement extends TextControl {
     this.setAttribute('type', value)
   }
   protected override get native(): boolean {
-    return this._id !== 0 && !NOT_TEXT.has(this.type)
+    const { type } = this
+    // The engine moves the thumb of a slider and draws the chosen color.
+    return this._id !== 0 && (!NOT_TEXT.has(type) || type === 'range' || type === 'color')
   }
   private get checkable(): boolean {
     const { type } = this
@@ -399,39 +399,6 @@ export class HTMLInputElement extends TextControl {
     }
   }
 
-  // The user moves the thumb of a slider.
-  override _pointerDefault({ type, x, pointerId }: PointerHostEvent): void {
-    if (this.type !== 'range') return
-    const bridge = this.ownerDocument._bridge
-    if (type === 'pointerdown') {
-      this.drag = { pointerId, from: this.value }
-      bridge.host?.setPointerCapture(this._id, pointerId)
-    }
-    if (this.drag?.pointerId !== pointerId) return
-    const { from } = this.drag
-    if (type === 'pointerdown' || type === 'pointermove') {
-      const box = this.getBoundingClientRect()
-      if (box.width > 0) this.slide(this.limit('min', 0) + ((x - box.left) / box.width) * (this.limit('max', 100) - this.limit('min', 0)))
-    } else if (type === 'pointerup' || type === 'pointercancel') {
-      this.drag = null
-      if (this.value !== from) this.dispatchEvent(new Event('change', { bubbles: true }))
-    }
-  }
-  private slide(value: number): boolean {
-    const next = this.snap(value)
-    if (next === this.value) return false
-    this.value = next
-    this.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
-    return true
-  }
-  private slideKey(key: string): void {
-    const [low, high] = [this.limit('min', 0), this.limit('max', 100)]
-    const step = this.stepSize ?? (high - low) / 100
-    const page = Math.max(step, (high - low) / 10)
-    const by = { ArrowRight: step, ArrowUp: step, ArrowLeft: -step, ArrowDown: -step, PageUp: page, PageDown: -page, Home: -Infinity, End: Infinity }[key]
-    if (by !== undefined && this.slide(Math.max(low, Math.min(high, Number(this.value) + by)))) this.dispatchEvent(new Event('change', { bubbles: true }))
-  }
-
   get valueAsNumber(): number {
     return this.value === '' ? NaN : Number(this.value)
   }
@@ -484,7 +451,6 @@ export class HTMLInputElement extends TextControl {
   }
   override _writeState(bridge: Bridge): void {
     super._writeState(bridge)
-    if (this.type === 'range') for (const type of DRAG) bridge.want(type)
     if (this.checkable && (this.ownChecked !== null || this.ownIndeterminate)) this.writeChecked()
   }
   override _cloneInto(clone: Element): void {
@@ -538,13 +504,11 @@ export class HTMLInputElement extends TextControl {
   }
   override _released(): void {
     super._released()
-    this.drag = null
     this.palette?.close()
   }
   /** Enter in a text field submits the form. */
   override _keyDefault(key: string): void {
     const { form, type } = this
-    if (type === 'range') return this.slideKey(key)
     if (key === ' ' && (type === 'color' || type === 'file')) return this.showPicker()
     if (type === 'number' && (key === 'ArrowUp' || key === 'ArrowDown') && this.stepSize !== null && !this.hasAttribute('readonly')) {
       if (!this.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true }))) return
