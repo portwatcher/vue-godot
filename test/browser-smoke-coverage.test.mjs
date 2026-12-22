@@ -31,6 +31,7 @@ const expectedSmokeNames = [
   'AbortController',
   'navigator.onLine',
   'navigator online events',
+  'navigator follows the network',
   'network reachability helpers',
   'navigator.permissions.query',
   'navigator.geolocation',

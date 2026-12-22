@@ -152,6 +152,7 @@ export {
   navigator,
   permissions,
   setNavigatorLanguages,
+  followNetwork,
   setNavigatorOnline,
 } from './navigator.js'
 export type {

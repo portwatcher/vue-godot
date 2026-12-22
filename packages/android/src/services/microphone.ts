@@ -1,4 +1,4 @@
-import type { MicrophoneBlock, MicrophoneCaptureAdapter, MicrophoneCaptureEnd, MicrophoneCaptureHandle, MicrophoneCaptureRequest } from '@vue-godot/device'
+import type { DeviceSubscription, MicrophoneBlock, MicrophoneCaptureAdapter, MicrophoneCaptureEnd, MicrophoneCaptureHandle, MicrophoneCaptureRequest, MicrophoneOutput } from '@vue-godot/device'
 import { readBoolean, readNumber, readString } from '@vue-godot/device/native'
 import { ANDROID_PLUGIN_NAME, nativeAndroid } from '../native/bridge.js'
 import type { NativeMicrophoneBlock } from '../native/bridge.js'
@@ -25,6 +25,7 @@ function toBlock({ pcm16, rms, peak, droppedBefore }: NativeMicrophoneBlock, sam
 interface Capture {
   id: number
   deliver(): void
+  level(data: unknown): void
   started(data: unknown): void
   end(end: MicrophoneCaptureEnd): void
 }
@@ -38,14 +39,55 @@ export function createAndroidMicrophone(): AndroidServicePart {
     return new Promise((resolve, reject) => {
       const id = nextId++
       let running = false
+      let muted = false
+      const outputs = new Map<MicrophoneOutput, () => void>()
+      const natively = () => {
+        const wanted = [...outputs.keys()]
+        return {
+          blocks: wanted.some(({ onBlock }) => onBlock),
+          signal: wanted.some(({ target }) => target),
+          levels: wanted.some(({ onLevel }) => onLevel),
+          muted,
+        }
+      }
+      const add = ({ target, onBlock, onLevel }: MicrophoneOutput): MicrophoneOutput => {
+        // A copy, so that one output can be connected twice.
+        const output = { target, onBlock, onLevel }
+        outputs.set(output, target ? nativeAndroid.connectMicrophone(target) : () => undefined)
+        return output
+      }
+      const close = () => {
+        running = false
+        for (const disconnect of outputs.values()) disconnect()
+        outputs.clear()
+      }
+      const connect = (wanted: MicrophoneOutput): DeviceSubscription => {
+        if (current !== capture) return { disconnect: () => undefined }
+        const output = add(wanted)
+        nativeAndroid.setMicrophoneOutputs(id, natively())
+        return {
+          disconnect() {
+            outputs.get(output)?.()
+            if (outputs.delete(output)) nativeAndroid.setMicrophoneOutputs(id, natively())
+          },
+        }
+      }
       const capture: Capture = {
         id,
         deliver() {
-          for (const block of nativeAndroid.takeMicrophoneBlocks(id)) {
-            // stop() in a handler: the app does not want the rest.
-            if (current !== capture) return
-            request.onBlock(toBlock(block, request.sampleRate))
+          if (!natively().blocks) return
+          for (const native of nativeAndroid.takeMicrophoneBlocks(id)) {
+            const block = toBlock(native, request.sampleRate)
+            for (const { onBlock } of [...outputs.keys()]) {
+              // stop() in a handler: the app does not want the rest.
+              if (current !== capture) return
+              onBlock?.(block)
+            }
           }
+        },
+        level(data) {
+          const level = { rms: readNumber(data, 'rms'), peak: readNumber(data, 'peak') }
+          for (const { onLevel } of [...outputs.keys()]) onLevel?.(level)
         },
         started(data) {
           running = true
@@ -55,18 +97,26 @@ export function createAndroidMicrophone(): AndroidServicePart {
             },
             echoCancellation: readBoolean(data, 'echoCancellation'),
             noiseSuppression: readBoolean(data, 'noiseSuppression'),
+            sampleRate: request.sampleRate,
+            connect,
+            setMuted(next) {
+              if (current !== capture) return
+              muted = next
+              nativeAndroid.setMicrophoneOutputs(id, natively())
+            },
             stop() {
               if (current !== capture) return
               current = null
-              running = false
+              close()
               nativeAndroid.stopMicrophone(id)
             },
           })
         },
         end(end) {
           current = null
-          if (running) {
-            running = false
+          const started = running
+          close()
+          if (started) {
             request.onEnd?.(end)
           } else {
             reject(new Error(`The microphone did not start (${end.reason})${end.message ? `: ${end.message}` : '.'}`))
@@ -75,7 +125,8 @@ export function createAndroidMicrophone(): AndroidServicePart {
       }
       current = capture
       const { sampleRate, blockMs, maxQueueMs, voiceProcessing, keepWhileInactive } = request
-      nativeAndroid.startMicrophone(id, { sampleRate, blockMs, maxQueueMs, voiceProcessing, keepWhileInactive })
+      add(request)
+      nativeAndroid.startMicrophone(id, { sampleRate, blockMs, maxQueueMs, voiceProcessing, keepWhileInactive }, natively())
     })
   }
 
@@ -89,6 +140,9 @@ export function createAndroidMicrophone(): AndroidServicePart {
     adapter,
     events: {
       'microphone-blocks': () => current?.deliver(),
+      'microphone-level'(data) {
+        if (current && readNumber(data, 'id') === current.id) current.level(data)
+      },
       microphone(data) {
         if (!current || readNumber(data, 'id') !== current.id) return
         if (readString(data, 'state') === 'started') {

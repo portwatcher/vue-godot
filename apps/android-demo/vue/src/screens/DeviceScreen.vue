@@ -27,6 +27,14 @@ onBeforeUnmount(() => {
   for (const subscription of subscriptions) subscription?.disconnect()
 })
 
+const onLine = (event: Event) => report('browser-network', { type: event.type, onLine: navigator.onLine })
+addEventListener('online', onLine)
+addEventListener('offline', onLine)
+onBeforeUnmount(() => {
+  removeEventListener('online', onLine)
+  removeEventListener('offline', onLine)
+})
+
 const run = useActions(props, {
   system: () => report('system', { locales: getPreferredLocales(), scheme: getColorScheme() }),
   network: () => report('network', { ...getNetworkState() }),

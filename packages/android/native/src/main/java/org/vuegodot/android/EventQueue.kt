@@ -9,7 +9,9 @@ package org.vuegodot.android
  * bounded: when it is full, the oldest event is dropped and counted. Replies
  * to a request of JavaScript are never dropped; there is one per request.
  *
- * [notifyReader] runs once when the queue goes from read to unread.
+ * [notifyReader] runs once when the queue goes from read to unread. It does not
+ * run before the first [take]: a link can come before Godot knows the signals of
+ * the plugin, and to emit one then ends the app. The reader takes when it starts.
  */
 class EventQueue(
     private val capacity: Int = DEFAULT_CAPACITY,
@@ -22,7 +24,7 @@ class EventQueue(
     private val entries = ArrayDeque<Entry>()
     private var droppable = 0
     private var dropped = 0
-    private var notified = false
+    private var notified = true
 
     /** Add an event. With [latestOnly] it replaces a waiting event of the same type. */
     fun add(type: String, data: Map<String, Any> = emptyMap(), latestOnly: Boolean = false) {

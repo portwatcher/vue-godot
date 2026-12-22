@@ -79,6 +79,7 @@ import {
   getRegisteredPermissionAdapter,
   navigator as godotNavigator,
   permissions as godotPermissions,
+  followNetwork,
   setNavigatorOnline,
 } from './navigator.js'
 import {
@@ -171,6 +172,7 @@ function hasPerformanceTimeline(value: unknown): boolean {
  *   installBrowserAPIs()
  */
 export function installBrowserAPIs(): void {
+  followNetwork()
   polyfill('window', globalThis)
   polyfill('self', globalThis)
   for (const [name, impl] of Object.entries(CORE_GLOBALS)) polyfill(name, impl)
@@ -309,6 +311,7 @@ export function installPolyfill(...names: string[]): void {
     checkNetworkReachability,
     configureNetworkReachability,
     getNetworkReachabilityOptions,
+    followNetwork,
     setNavigatorOnline,
     Notification: GodotNotification,
     NotificationError: GodotNotificationError,
