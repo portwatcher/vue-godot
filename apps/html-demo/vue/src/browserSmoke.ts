@@ -56,6 +56,7 @@ export const requiredBrowserSmokeNames = [
   'AbortSignal',
   'navigator.languages',
   'window',
+  'Intl',
   'Blob',
   'File',
   'FormData',
@@ -855,6 +856,26 @@ export async function runBrowserSmokeTests(
     )
   } catch (error) {
     results.push(failFromError('sessionStorage', error))
+  }
+
+  try {
+    const price = (1234.5).toLocaleString('de', {
+      style: 'currency',
+      currency: 'EUR',
+    })
+    const date = new Intl.DateTimeFormat('en', {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+      timeZone: 'America/New_York',
+    }).format(Date.UTC(2026, 6, 4, 16, 45))
+    const detail = `${price}; ${date}`
+    results.push(
+      detail === '1.234,50\u00a0€; Jul 4, 2026, 12:45 PM'
+        ? pass('Intl', detail)
+        : fail('Intl', detail),
+    )
+  } catch (error) {
+    results.push(failFromError('Intl', error))
   }
 
   try {

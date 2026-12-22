@@ -73,7 +73,7 @@ async function runSuite(godot, suite, servers) {
         lib: { entry: suite, formats: ['cjs'], fileName: () => 'app.js' },
         outDir: path.join(projectDir, 'dist'),
         emptyOutDir: true,
-        minify: false,
+        minify: process.env.MINIFY === '1',
         target: 'es2020',
         rollupOptions: { external: ['godot'], output: { exports: 'named' } },
       },

@@ -18,6 +18,7 @@ const expectedSmokeNames = [
   'AbortSignal',
   'navigator.languages',
   'window',
+  'Intl',
   'Blob',
   'File',
   'FormData',

@@ -23,6 +23,7 @@ export {
 
 export const packageDirs = {
   '@vue-godot/browser': 'packages/browser',
+  '@vue-godot/intl': 'packages/intl',
   '@vue-godot/cli': 'packages/cli',
   '@vue-godot/device': 'packages/device',
   '@vue-godot/html': 'packages/html',

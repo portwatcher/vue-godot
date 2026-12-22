@@ -15,6 +15,7 @@ on:
       - 'packages/desktop/**'
       - 'packages/godot-js-runtime/**'
       - 'packages/browser/**'
+      - 'packages/intl/**'
       - 'packages/device/**'
       - 'packages/runtime-tscn/**'
   push:
@@ -28,6 +29,7 @@ on:
       - 'packages/desktop/**'
       - 'packages/godot-js-runtime/**'
       - 'packages/browser/**'
+      - 'packages/intl/**'
       - 'packages/device/**'
       - 'packages/runtime-tscn/**'
   workflow_dispatch:
@@ -78,7 +80,9 @@ jobs:
           VGD_SMOKE_SKIP_KEYCHAIN: '1'
         run: npm run smoke --workspace=desktop-companion-demo
 
-      # The web API suites of @vue-godot/browser, in the same runtime and
-      # against local HTTP servers.
+      # The web API suites of @vue-godot/browser and @vue-godot/intl, in the same
+      # runtime and against local servers.
       - name: Browser API runtime suites
-        run: npm run smoke:browser-runtime
+        run: |
+          npx turbo run build --filter=@vue-godot/browser --filter=@vue-godot/intl
+          npm run smoke:browser-runtime
