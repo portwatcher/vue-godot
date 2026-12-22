@@ -1,0 +1,235 @@
+import type { Bridge } from './bridge.js'
+import type { Document } from './document.js'
+import { reportError, resolveUrl, warn } from './env.js'
+import { Event } from './events.js'
+import { matchesMedia, pixels } from './media.js'
+import { IntersectionObserver } from './observers.js'
+import type { LoadedImage, Size } from './platform.js'
+import { reflect } from './reflect.js'
+import { DOMException, HTMLElement } from './tree.js'
+
+interface Choice {
+  url: string
+  /** Picture pixels for each CSS pixel of the natural size. */
+  density: number
+}
+
+/** The candidates of `srcset`. URLs may contain commas, but do not end with one. */
+function parseSrcset(text: string): { url: string; width: number | null; density: number }[] {
+  return [...text.matchAll(/\s*,*\s*(\S*[^\s,])(?:\s+([\d.]+)([wx]))?\s*(?:,|$)/g)].map(([, url, number, unit]) => ({
+    url,
+    width: unit === 'w' ? Number(number) : null,
+    density: unit === 'x' ? Number(number) : 1,
+  }))
+}
+
+/** `sizes`: the first entry whose condition holds. The default is the whole viewport. */
+function slotWidth(sizes: string, document: Document): number {
+  const { environment } = document._window
+  for (const entry of sizes.split(/,(?![^(]*\))/)) {
+    const [, media, length] = /^\s*(?:(.*\))\s+)?(\S.*?)\s*$/.exec(entry) ?? []
+    if (!length || (media && !matchesMedia(media, environment))) continue
+    const width = pixels(length, environment)
+    if (!Number.isNaN(width)) return width
+    warn(`\`sizes\` has a length that is not supported: ${length}`)
+  }
+  return environment.width
+}
+
+const LAZY_MARGIN = '800px'
+const lazy = new WeakMap<Document, IntersectionObserver>()
+function whenNear(image: HTMLImageElement): void {
+  const document = image.ownerDocument
+  let observer = lazy.get(document)
+  if (!observer) {
+    observer = new IntersectionObserver(
+      (entries, self) => {
+        for (const { target, isIntersecting } of entries) {
+          if (!isIntersecting) continue
+          self.unobserve(target)
+          ;(target as HTMLImageElement)._near()
+        }
+      },
+      { rootMargin: LAZY_MARGIN },
+    )
+    lazy.set(document, observer)
+  }
+  observer.observe(image)
+}
+
+export class HTMLImageElement extends HTMLElement {
+  declare srcset: string
+  declare sizes: string
+  declare alt: string
+  declare loading: string
+  declare decoding: string
+  /** The address of the picture that loads or is shown. */
+  currentSrc = ''
+  private picture: LoadedImage | null = null
+  private density = 1
+  /** Grows with each request, so a late answer is known as such. */
+  private request = 0
+  private queued = false
+  private near = false
+  private busy = false
+  /** The page asked for this size, in physical pixels. Null for the full size. */
+  private fitted: Size | null = null
+  private waiting: { resolve(): void; reject(error: unknown): void }[] = []
+
+  get src(): string {
+    const src = this.getAttribute('src')
+    return src === null ? '' : (resolveUrl(src)?.href ?? src)
+  }
+  set src(value: string) {
+    this.setAttribute('src', value)
+  }
+  get naturalWidth(): number {
+    return this.picture ? Math.round(this.picture.width / this.density) : 0
+  }
+  get naturalHeight(): number {
+    return this.picture ? Math.round(this.picture.height / this.density) : 0
+  }
+  get width(): number {
+    return this._id ? this.offsetWidth : Number(this.getAttribute('width')) || this.naturalWidth
+  }
+  set width(value: number) {
+    this.setAttribute('width', value)
+  }
+  get height(): number {
+    return this._id ? this.offsetHeight : Number(this.getAttribute('height')) || this.naturalHeight
+  }
+  set height(value: number) {
+    this.setAttribute('height', value)
+  }
+  get complete(): boolean {
+    return !this.queued && !this.busy
+  }
+  decode(): Promise<void> {
+    if (this.complete) return this.picture ? Promise.resolve() : Promise.reject(broken())
+    return new Promise((resolve, reject) => this.waiting.push({ resolve, reject }))
+  }
+
+  override _attributeChanged(name: string): void {
+    if (name === 'src' || name === 'srcset' || name === 'sizes' || name === 'loading') this.update()
+  }
+  /** Several attributes in a row cause one request. */
+  private update(): void {
+    if (this.queued) return
+    this.queued = true
+    void Promise.resolve().then(() => {
+      this.queued = false
+      this.load(this.choose())
+    })
+  }
+  private choose(): Choice | null {
+    const src = this.getAttribute('src')
+    const list = parseSrcset(this.getAttribute('srcset') ?? '')
+    const { pixelRatio } = this.ownerDocument._window.environment
+    const slot = list.some((entry) => entry.width) ? slotWidth(this.getAttribute('sizes') ?? '', this.ownerDocument) : 0
+    const choices = list.map(({ url, width, density }): Choice => ({ url, density: width && slot ? width / slot : density }))
+    if (src && !list.some((entry) => entry.width || entry.density === 1)) choices.push({ url: src, density: 1 })
+    choices.sort((a, b) => a.density - b.density)
+    return choices.find((entry) => entry.density >= pixelRatio) ?? choices[choices.length - 1] ?? null
+  }
+
+  private load(choice: Choice | null, again = false): void {
+    if (!choice) {
+      this.request++
+      this.busy = false
+      this.currentSrc = ''
+      this.show(null, 1)
+      return
+    }
+    const url = resolveUrl(choice.url)?.href ?? choice.url
+    if (url === this.currentSrc && !again) return
+    if (this.getAttribute('loading')?.toLowerCase() === 'lazy' && !this.near) {
+      // A lazy picture outside the document waits until it is inserted.
+      if (this._id) whenNear(this)
+      return
+    }
+    const { platform } = this.ownerDocument
+    if (!platform.loadImage) return warn('`document.platform.loadImage` is not set, so pictures stay empty')
+    const request = ++this.request
+    this.busy = true
+    this.currentSrc = url
+    platform.loadImage(url, (source) => (request === this.request ? this.fit(source, choice.density) : null)).then(
+      (picture) => {
+        if (request !== this.request) return picture.release()
+        this.busy = false
+        this.show(picture, choice.density)
+        for (const { resolve } of this.waiting.splice(0)) resolve()
+        this.dispatchEvent(new Event('load'))
+      },
+      (error: unknown) => {
+        if (request !== this.request) return
+        this.busy = false
+        this.show(null, 1)
+        for (const { reject } of this.waiting.splice(0)) reject(broken())
+        if (!this.dispatchEvent(new Event('error', { cancelable: true }))) return
+        reportError(error)
+      },
+    )
+  }
+
+  /** How many physical pixels the page shows. Transforms do not count, because an animation can start at 0. */
+  private fit(source: Size, density: number): Size | null {
+    this.fitted = null
+    if (!this._id) return null
+    const { _bridge: bridge, _window: view } = this.ownerDocument
+    bridge.batch.setNaturalSize(this._id, source.width / density, source.height / density)
+    const box = bridge.read()?.getMetrics(this._id).offset
+    if (!box?.width || !box.height) return null
+    const scale = Math.max(box.width / source.width, box.height / source.height) * view.environment.pixelRatio
+    return (this.fitted = { width: source.width * scale, height: source.height * scale })
+  }
+
+  private show(picture: LoadedImage | null, density: number): void {
+    const old = this.picture
+    this.picture = picture
+    this.density = density
+    if (this._id) this.write(this.ownerDocument._bridge)
+    old?.release()
+  }
+  private write(bridge: Bridge): void {
+    bridge.batch.setNaturalSize(this._id, this.naturalWidth, this.naturalHeight)
+    bridge.defer(this)
+  }
+  override _settle(bridge: Bridge): void {
+    bridge.host?.setTexture(this._id, this.picture?.texture ?? null)
+  }
+  override _writeState(bridge: Bridge): void {
+    this.ownerDocument._images.add(this)
+    if (this.picture) this.write(bridge)
+    else if (!this.busy) this.update()
+  }
+  override _released(): void {
+    this.ownerDocument._images.delete(this)
+    lazy.get(this.ownerDocument)?.unobserve(this)
+  }
+  override _cloneInto(clone: HTMLElement): void {
+    ;(clone as HTMLImageElement).update()
+  }
+
+  /** @internal The lazy picture came close to the screen. */
+  _near(): void {
+    this.near = true
+    this.update()
+  }
+  /** @internal The window has another size or density. */
+  _environmentChanged(): void {
+    const choice = this.choose()
+    if (!choice || (!this.picture && !this.busy)) return
+    if ((resolveUrl(choice.url)?.href ?? choice.url) !== this.currentSrc) return this.load(choice)
+    const { picture, fitted } = this
+    if (!picture || !fitted) return
+    const wanted = this.fit(picture, choice.density)
+    if (wanted && wanted.width > fitted.width * 1.1) this.load(choice, true)
+    else this.fitted = fitted
+  }
+}
+reflect('string', [HTMLImageElement], 'srcset sizes alt loading decoding crossOrigin fetchPriority referrerPolicy')
+Object.defineProperty(HTMLImageElement.prototype, '_hasState', { value: true })
+
+function broken(): DOMException {
+  return new DOMException('The picture cannot be loaded or decoded', 'EncodingError')
+}

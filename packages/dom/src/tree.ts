@@ -1,4 +1,4 @@
-import type { BoxMetrics } from '@vue-godot/css'
+import type { BoxMetrics, PointerHostEvent } from '@vue-godot/css'
 import type { Bridge } from './bridge.js'
 import type { Document } from './document.js'
 import { defineHandlers, type Event, EventTarget, PointerEvent } from './events.js'
@@ -263,7 +263,7 @@ export abstract class ParentNode extends Node {
     } else if (child._id) {
       // Moved out of the document but kept, as `<KeepAlive>` does.
       if (this._leaf) this.ownerDocument._bridge.destroy(child)
-      else this.ownerDocument._bridge.batch.detach(child._id)
+      else this.ownerDocument._bridge.detachNode(child)
     }
     if (mutations.active) {
       if (old) mutations.record({ type: 'childList', target: old, removedNodes: [child] })
@@ -432,6 +432,8 @@ export class Element extends ParentNode {
   declare readonly _hidden: boolean
   /** @internal The element reacts to a click. */
   declare readonly _activates: boolean
+  /** @internal A `ResizeObserver` watches the element. */
+  declare _observed: boolean
   /** @internal The subclass has state for the engine that is not an attribute. */
   declare readonly _hasState: boolean
 
@@ -649,6 +651,7 @@ export class Element extends ParentNode {
     // `<html>` has no parent in the engine.
     if (parent) batch.insert(id, parent, before)
     if (this._hasState) this._writeState(bridge)
+    if (this._observed) bridge.defer(this)
     this._materializeChildren(bridge)
   }
   /** @internal */
@@ -669,6 +672,8 @@ export class Element extends ParentNode {
   }
   /** @internal Default action of a key that no listener prevented. */
   _keyDefault(_key: string): void {}
+  /** @internal Default action of a pointer event other than `click`. */
+  _pointerDefault(_event: PointerHostEvent): void {}
   /** @internal Default action of a click, after all listeners. */
   _activate(_event: Event): void {}
   /** @internal The user wants to close this entry of the top layer. */
@@ -774,6 +779,7 @@ Object.assign(Element.prototype, {
   _styleDirty: false,
   _hidden: false,
   _activates: false,
+  _observed: false,
   _hasState: false,
 })
 

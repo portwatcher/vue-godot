@@ -23,6 +23,8 @@ import {
   TransitionEvent,
   WheelEvent,
 } from './events.js'
+import { checkIntersections } from './observers.js'
+import type { Overlay } from './overlay.js'
 import { Element, Node } from './tree.js'
 
 /** DOM event types that need another event type of the engine. */
@@ -45,9 +47,9 @@ const SOURCES = new Map<string, readonly HostEventType[]>(Object.entries({
 const HOST_TYPES = new Set<string>([
   'pointerover', 'pointerout', 'pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'click', 'contextmenu',
   'wheel', 'keydown', 'keyup', 'focusin', 'focusout', 'beforeinput', 'input', 'change', 'compositionstart',
-  'compositionupdate', 'compositionend', 'selectionchange', 'scroll', 'scrollend', 'load', 'error', 'transitionrun',
+  'compositionupdate', 'compositionend', 'selectionchange', 'scroll', 'scrollend', 'transitionrun',
   'transitionstart', 'transitionend', 'transitioncancel', 'animationstart', 'animationiteration', 'animationend',
-  'animationcancel', 'dismiss',
+  'animationcancel',
 ] satisfies HostEventType[])
 /** Wanted without any listener: default actions, `activeElement` and dialogs need them. */
 const ALWAYS: readonly HostEventType[] = ['click', 'keydown', 'focusin', 'focusout', 'input', 'change', 'dismiss']
@@ -72,6 +74,11 @@ export class Bridge {
   readonly captures = new Map<number, Element>()
   /** The element with the focus, or null for the body. */
   active: Element | null = null
+  /** What Escape and Back close, topmost last: modal dialogs and the sheets of the DOM itself. */
+  readonly layers: Element[] = []
+  readonly overlays = new Set<Overlay>()
+  /** Called once after something was written, until it is set again. */
+  onWrite: (() => void) | null = null
   /** Called for every observed element with a new size. */
   onResize: ((event: Extract<HostEvent, { type: 'resize' }>, target: Element) => void) | null = null
 
@@ -85,7 +92,14 @@ export class Bridge {
   // -------------------------------------------------------------- writes
   get batch(): ChangeBatch {
     if (!this.host) throw new Error('The document has no host')
+    if (this.onWrite) this.written()
     return this.host.batch
+  }
+
+  private written(): void {
+    const { onWrite } = this
+    this.onWrite = null
+    onWrite?.()
   }
 
   attach(host: ElementHost): void {
@@ -103,6 +117,7 @@ export class Bridge {
   detach(): void {
     const { host } = this
     if (!host) return
+    for (const overlay of [...this.overlays]) overlay.close()
     this.destroy(this.document.documentElement)
     host.flush()
     host.onEvent = null
@@ -139,10 +154,35 @@ export class Bridge {
       node._id = 0
       if (node instanceof Element) {
         if (this.active === node) this.active = null
+        if (this.layers.length) this.leaveTopLayer(node)
         node._released()
       }
     }
     for (let child = node.firstChild; child; child = child.nextSibling) this.forget(child)
+  }
+
+  // ----------------------------------------------------------- top layer
+  leaveTopLayer(element: Element): void {
+    const at = this.layers.indexOf(element)
+    if (at >= 0) this.layers.splice(at, 1)
+  }
+  /** A subtree leaves the document but stays in the engine, which hides its dialogs. */
+  detachNode(node: Node): void {
+    this.batch.detach(node._id)
+    for (const layer of [...this.layers]) {
+      if (!node.contains(layer)) continue
+      this.leaveTopLayer(layer)
+      layer._released()
+    }
+  }
+  /** Asks the topmost entry to close, as Escape does. False when there is none. */
+  back(): boolean {
+    const top = this.layers[this.layers.length - 1]
+    top?._dismiss('back')
+    return top !== undefined
+  }
+  private inOverlay(element: Element | null): boolean {
+    return element !== null && element.getRootNode() !== this.document
   }
 
   node(id: NodeId): Node | null {
@@ -165,6 +205,7 @@ export class Bridge {
       if (!element._id) continue
       element._writeStyle()
       element._settle(this)
+      if (element._observed) this.host?.listen(element._id, 'resize', true)
     }
   }
 
@@ -233,8 +274,11 @@ export class Bridge {
       case 'focusin':
       case 'focusout': {
         const gained = event.type === 'focusin'
-        this.active = gained ? target : null
         const relatedTarget = this.element(event.related)
+        // For the page, the focus stays on the `<select>` while its list is open.
+        if (this.overlays.size && (this.inOverlay(target) || this.inOverlay(relatedTarget))) return false
+        if (gained && this.active === target) return false
+        this.active = gained ? target : null
         this.send(target, new FocusEvent(gained ? 'focus' : 'blur', { composed: true, relatedTarget }))
         this.send(target, new FocusEvent(event.type, { bubbles: true, composed: true, relatedTarget }))
         return false
@@ -259,12 +303,13 @@ export class Bridge {
         return false
       case 'scroll':
       case 'scrollend':
+        checkIntersections(this)
         // Only the scroll of the page bubbles.
         this.send(target, new Event(event.type, { bubbles: target === this.document.documentElement }))
         return false
       case 'load':
       case 'error':
-        this.send(target, new Event(event.type))
+        // `<img>` sends these itself, because it also loads outside the document.
         return false
       case 'transitionrun':
       case 'transitionstart':
@@ -322,6 +367,7 @@ export class Bridge {
       return !open
     }
     const open = this.send(target, new PointerEvent(type, init))
+    if (open) target._pointerDefault(event)
     const twin = MOUSE_TWIN[type]
     // `preventDefault()` on `pointerdown` stops the mouse events, but only `mousedown` can stop the focus change.
     const twinOpen = twin && (open || type !== 'pointerdown') ? this.send(target, new MouseEvent(twin, init)) : true

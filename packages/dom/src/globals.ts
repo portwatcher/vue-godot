@@ -1,8 +1,9 @@
 import { Document } from './document.js'
 import * as elements from './elements.js'
+import { resolveUrl } from './env.js'
 import * as events from './events.js'
 import { MutationObserver } from './mutations.js'
-import { ResizeObserver } from './observers.js'
+import { IntersectionObserver, ResizeObserver } from './observers.js'
 import { DOMRect } from './rect.js'
 import { escapeCss } from './selectors.js'
 import * as tree from './tree.js'
@@ -48,7 +49,17 @@ export function installDom(target: object = globalThis): Document {
     HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, HTMLOptionElement, HTMLButtonElement,
     HTMLFormElement, HTMLLabelElement, HTMLDialogElement, HTMLDetailsElement, HTMLAnchorElement,
     HTMLImageElement, HTMLProgressElement, HTMLTemplateElement,
-    DOMRect, MutationObserver, ResizeObserver,
+    DOMRect, MutationObserver, ResizeObserver, IntersectionObserver,
+    Image: function Image(width?: number, height?: number) {
+      const image = document.createElement('img') as elements.HTMLImageElement
+      if (width !== undefined) image.width = width
+      if (height !== undefined) image.height = height
+      return image
+    },
+    open: (url = '', name = '_blank') => {
+      document._navigate({ href: resolveUrl(String(url))?.href ?? String(url), target: String(name), download: null })
+      return null
+    },
     window: target,
     self: target,
     document,

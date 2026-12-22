@@ -21,6 +21,7 @@ interface FakeNode {
   text: string
   attributes: Map<string, string>
   state: number
+  natural?: [width: number, height: number]
   parent: FakeNode | null
   children: FakeNode[]
   id: NodeId
@@ -33,6 +34,12 @@ class MirrorBatch extends ChangeBatch {
   /** Operations that name an unknown node. The engine ignores them, so they hide mistakes. */
   readonly unknown: string[] = []
 
+  /** False after `remove` and `detach` of the node or of one above it. */
+  connected(id: NodeId): boolean {
+    let node = this.nodes.get(id) ?? null
+    while (node && node.id !== this.root) node = node.parent
+    return node !== null
+  }
   private make(id: NodeId, tag: string, text = ''): void {
     if (this.nodes.has(id)) this.unknown.push(`create ${id} twice`)
     this.nodes.set(id, { tag, text, attributes: new Map(), state: 0, parent: null, children: [], id })
@@ -95,6 +102,11 @@ class MirrorBatch extends ChangeBatch {
     if (value === null) node?.attributes.delete(name)
     else node?.attributes.set(name, value)
   }
+  override setNaturalSize(id: NodeId, width: number, height: number): void {
+    super.setNaturalSize(id, width, height)
+    const node = this.find(id, 'setNaturalSize')
+    if (node) node.natural = [width, height]
+  }
   override setRoot(id: NodeId): void {
     super.setRoot(id)
     this.root = id
@@ -125,6 +137,8 @@ export class FakeHost implements ElementHost {
   /** `id property` to value. Without an entry the inline style answers. */
   readonly computed = new Map<string, string>()
   readonly texts = new Map<NodeId, TextControlState>()
+  readonly textures = new Map<NodeId, object>()
+  readonly controls = new Map<NodeId, object>()
   readonly topLayer: { id: NodeId; kind: TopLayerKind }[] = []
   readonly listened = new Set<string>()
   readonly scrolls: { id: NodeId; target: ScrollTarget }[] = []
@@ -142,8 +156,8 @@ export class FakeHost implements ElementHost {
     this.flushes++
     this.bytes += this.batch.take().length
     if (this.focused && !this.batch.nodes.has(this.focused)) this.focused = 0
-    for (const entry of [...this.topLayer]) if (!this.batch.nodes.has(entry.id)) this.hideTopLayer(entry.id)
-    for (const id of [...this.texts.keys()]) if (!this.batch.nodes.has(id)) this.texts.delete(id)
+    for (const { id } of [...this.topLayer]) if (!this.batch.connected(id)) this.hideTopLayer(id)
+    for (const map of [this.texts, this.textures, this.controls]) for (const id of [...map.keys()]) if (!this.batch.nodes.has(id)) map.delete(id)
   }
   getRect(id: NodeId): Rect | null {
     this.flush()
@@ -213,8 +227,18 @@ export class FakeHost implements ElementHost {
     const at = this.topLayer.findIndex((entry) => entry.id === id)
     if (at >= 0) this.topLayer.splice(at, 1)
   }
-  setTexture(): void {}
-  setControl(): void {}
+  setTexture(id: NodeId, texture: object | null): void {
+    this.put(this.textures, id, texture)
+  }
+  setControl(id: NodeId, control: object | null): void {
+    this.put(this.controls, id, control)
+  }
+  private put(into: Map<NodeId, object>, id: NodeId, value: object | null): void {
+    this.flush()
+    if (!this.batch.nodes.has(id)) this.batch.unknown.push(`show in ${id}`)
+    if (value) into.set(id, value)
+    else into.delete(id)
+  }
   getTextState(id: NodeId): TextControlState {
     this.flush()
     return this.texts.get(id) ?? { value: '', selectionStart: 0, selectionEnd: 0 }

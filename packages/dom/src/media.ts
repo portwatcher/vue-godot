@@ -14,10 +14,16 @@ export function matchesMedia(query: string, environment: Environment): boolean {
   })
 }
 
-const UNIT: Record<string, number> = { '': 1, px: 1, em: 16, rem: 16 }
-function pixels(text: string): number {
-  const match = /^([\d.]+)(px|em|rem)?$/.exec(text.trim())
-  return match ? Number(match[1]) * UNIT[match[2] ?? ''] : NaN
+/** A CSS length in pixels: numbers with a unit and `calc()` of sums. NaN for everything else. */
+export function pixels(text: string, environment?: Environment): number {
+  const units: Record<string, number> = {
+    '': 1, px: 1, em: 16, rem: 16, vw: (environment?.width ?? NaN) / 100, vh: (environment?.height ?? NaN) / 100,
+  }
+  const inner = /^calc\((.*)\)$/.exec(text.trim())?.[1] ?? text.trim()
+  return inner.split(/\s+(?=[+-]\s)/).reduce((sum, term) => {
+    const match = /^([+-]?)\s*([\d.]+)([a-z]*)$/.exec(term.trim())
+    return match && match[3] in units ? sum + (match[1] === '-' ? -1 : 1) * Number(match[2]) * units[match[3]] : NaN
+  }, 0)
 }
 
 function feature(text: string, env: Environment): boolean {

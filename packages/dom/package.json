@@ -13,6 +13,11 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./godot": {
+      "types": "./dist/godot/index.d.ts",
+      "import": "./dist/godot/index.js",
+      "default": "./dist/godot/index.js"
+    },
     "./install": {
       "types": "./dist/install.d.ts",
       "import": "./dist/install.js",
@@ -36,6 +41,7 @@
     "test:slice": "node scripts/slice.mjs"
   },
   "dependencies": {
+    "@vue-godot/browser": "*",
     "@vue-godot/css": "*"
   },
   "devDependencies": {

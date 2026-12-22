@@ -1,8 +1,12 @@
 import type { ElementHost, Environment } from '@vue-godot/css'
 import { Bridge } from './bridge.js'
-import { createHtmlElement } from './elements.js'
+import { warn } from './env.js'
+import { createHtmlElement, type FormControl } from './elements.js'
 import { Event, type EventTarget, pageOffset } from './events.js'
+import type { HTMLImageElement } from './image.js'
 import { Comment, DocumentFragment, Element, HTML_NS, HTMLElement, Node, ParentNode, SVG_NS, SVGElement, Text } from './tree.js'
+import type { Platform } from './platform.js'
+import type { ValidityReason } from './validation.js'
 import { WindowTarget } from './window.js'
 
 export interface Navigation {
@@ -14,6 +18,7 @@ export interface Navigation {
 
 export class Document extends ParentNode {
   /** @internal */ readonly _bridge = new Bridge(this)
+  /** @internal Pictures in the engine. */ readonly _images = new Set<HTMLImageElement>()
   /** @internal Listeners of `window`. */ readonly _window: WindowTarget
   readonly documentElement: HTMLElement
   readonly head: HTMLElement
@@ -24,6 +29,10 @@ export class Document extends ParentNode {
   visibilityState: 'visible' | 'hidden' = 'visible'
   /** The user pressed a link and no listener prevented it. */
   onNavigate: ((navigation: Navigation) => void) | null = null
+  /** Pictures, files and other things that the DOM cannot do alone. */
+  platform: Platform = {}
+  /** Text for a control that is not valid. Null gives the English default. */
+  validationMessage: ((reason: ValidityReason, control: FormControl) => string | null) | null = null
   private readonly cookies = new Map<string, string>()
 
   constructor() {
@@ -75,6 +84,38 @@ export class Document extends ParentNode {
     if (state === this.visibilityState) return
     this.visibilityState = state
     this.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
+  }
+
+  // ---------------------------------------------------------------- back
+  /**
+   * The back button or gesture of the platform: closes the topmost modal dialog or open list, as Escape does.
+   * False when there was none, so the app can leave the page. A dialog that keeps itself open with
+   * `preventDefault()` on `cancel` has used the press too.
+   */
+  handleBack(): boolean {
+    return this._bridge.back()
+  }
+  /** `handleBack()` would close something. For a preview of the back gesture. */
+  get canHandleBack(): boolean {
+    return this._bridge.layers.length > 0
+  }
+
+  // --------------------------------------------------------------- links
+  /** @internal */
+  _navigate(navigation: Navigation): void {
+    if (this.onNavigate) this.onNavigate(navigation)
+    else warn(`\`document.onNavigate\` is not set, so nothing opens ${navigation.href}`)
+  }
+  /** @internal */
+  _scrollToFragment(name: string): void {
+    if (name === '' || name === 'top') return this.documentElement.scrollTo({ top: 0 })
+    let id = name
+    try {
+      id = decodeURIComponent(name)
+    } catch {
+      // A broken escape is taken as it is.
+    }
+    this.getElementById(id)?.scrollIntoView()
   }
 
   // ------------------------------------------------------------ creation

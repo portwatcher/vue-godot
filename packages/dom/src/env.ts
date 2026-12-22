@@ -1,7 +1,22 @@
-/** Timers and logging of the runtime, read late because a polyfill can install them after this module. */
+/** Members of the runtime, read late because a polyfill can install them after this module. */
 interface Runtime {
   setTimeout(callback: () => void, delay?: number): unknown
+  clearTimeout(timer: unknown): void
+  requestAnimationFrame?(callback: (time: number) => void): unknown
   console: { error(...data: unknown[]): void; warn(...data: unknown[]): void }
+  URL?: new (url: string, base?: string) => ParsedUrl
+  location?: { href?: string }
+}
+export interface ParsedUrl {
+  href: string
+  origin: string
+  protocol: string
+  host: string
+  hostname: string
+  port: string
+  pathname: string
+  search: string
+  hash: string
 }
 
 const runtime = globalThis as unknown as Runtime
@@ -9,6 +24,26 @@ const runtime = globalThis as unknown as Runtime
 /** Runs `callback` as an own task, like the element task queue of a browser. */
 export function queueTask(callback: () => void): void {
   runtime.setTimeout(callback, 0)
+}
+/** Runs `callback` later. Returns a function that cancels it. */
+export function delay(callback: () => void, milliseconds: number): () => void {
+  const timer = runtime.setTimeout(callback, milliseconds)
+  return () => runtime.clearTimeout(timer)
+}
+export function nextFrame(callback: () => void): void {
+  if (runtime.requestAnimationFrame) runtime.requestAnimationFrame(callback)
+  else runtime.setTimeout(callback, 16)
+}
+
+/** Resolves against the address of the app. Null when the text is no URL. */
+export function resolveUrl(url: string): ParsedUrl | null {
+  const { URL, location } = runtime
+  if (!URL) return null
+  try {
+    return new URL(url, location?.href)
+  } catch {
+    return null
+  }
 }
 
 export function reportError(error: unknown): void {

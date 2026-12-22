@@ -1,58 +1,27 @@
-import type { NodeId } from '@vue-godot/css'
+import type { NodeId, PointerHostEvent } from '@vue-godot/css'
 import type { Bridge } from './bridge.js'
-import { queueTask } from './env.js'
-import { Event, SubmitEvent } from './events.js'
 import type { Document } from './document.js'
+import { type ParsedUrl, queueTask, resolveUrl, warn } from './env.js'
+import { Event, SubmitEvent } from './events.js'
+import { HTMLImageElement } from './image.js'
+import type { Overlay } from './overlay.js'
+import { openColors, openOptions, tellChange } from './pickers.js'
+import { reflect, type Prototype } from './reflect.js'
 import { DocumentFragment, DOMException, Element, HTMLElement, type ParentNode } from './tree.js'
+import { defaultMessage, EMAIL, firstReason, hideMessage, noProblems, showMessage, URL_TEXT, type ValidityState } from './validation.js'
+import { GodotViewElement } from './view.js'
 
 /** The bits of `STATE_BITS` in `@vue-godot/css` that script decides. A test compares them. */
-export const STATE = { checked: 1 << 6, indeterminate: 1 << 7 } as const
-
-type Prototype = { prototype: Element }
-
-/** Properties that mirror an attribute. Vue asks `key in element` and `typeof element[key]`. */
-function reflect(kind: 'string' | 'boolean' | 'number', targets: Prototype[], names: string): void {
-  for (const entry of names.split(' ')) {
-    const [property, attribute = property.toLowerCase()] = entry.split(':')
-    const accessor: PropertyDescriptor & ThisType<Element> = {
-      configurable: true,
-      enumerable: true,
-      get() {
-        const value = this.getAttribute(attribute)
-        if (kind === 'boolean') return value !== null
-        if (kind === 'string') return value ?? ''
-        return value === null || Number.isNaN(Number(value)) ? 0 : Number(value)
-      },
-      set(value: unknown) {
-        if (kind !== 'boolean') this.setAttribute(attribute, value)
-        else if (value) this.setAttribute(attribute, '')
-        else this.removeAttribute(attribute)
-      },
-    }
-    for (const target of targets) Object.defineProperty(target.prototype, property, accessor)
-  }
-}
+export const STATE = { checked: 1 << 6, indeterminate: 1 << 7, invalid: 1 << 10 } as const
 
 const isDisabled = (element: Element): boolean =>
   element.hasAttribute('disabled') || element.closest('fieldset[disabled]') !== null
 
 // ------------------------------------------------------------ validation
 
-export interface ValidityState {
-  valid: boolean
-  valueMissing: boolean
-  typeMismatch: boolean
-  patternMismatch: boolean
-  tooLong: boolean
-  tooShort: boolean
-  rangeUnderflow: boolean
-  rangeOverflow: boolean
-  stepMismatch: boolean
-  badInput: boolean
-  customError: boolean
-}
-const EMAIL = /^[\w.!#$%&'*+/=?^`{|}~-]+@[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?(?:\.[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?)*$/i
-const URL_TEXT = /^[a-z][a-z\d+.-]*:\S+$/i
+/** Attributes and types that can make a control invalid. */
+const LIMITS = ['required', 'pattern', 'min', 'max', 'step', 'minlength', 'maxlength']
+const LIMITED = { email: true, url: true, number: true }
 
 /** `<input>`, `<textarea>`, `<select>` and `<button>`. */
 export abstract class FormControl extends HTMLElement {
@@ -60,6 +29,7 @@ export abstract class FormControl extends HTMLElement {
   declare name: string
   declare required: boolean
   declare private customMessage: string | undefined
+  declare private shownInvalid: boolean
 
   abstract value: string
   get type(): string {
@@ -78,27 +48,35 @@ export abstract class FormControl extends HTMLElement {
     return !isDisabled(this) && !this.hasAttribute('readonly')
   }
   get validationMessage(): string {
-    return this.customMessage ?? ''
+    const reason = this.willValidate ? firstReason(this.validity) : null
+    if (!reason) return ''
+    return this.customMessage ?? this.ownerDocument.validationMessage?.(reason, this) ?? defaultMessage(reason, this)
   }
   setCustomValidity(message: string): void {
     this.customMessage = message || undefined
+    this._check()
+  }
+  /** Tells the engine about `:invalid`, for the controls that can be invalid. */
+  _check(): void {
+    if (!this._id) return
+    const invalid = this.willValidate && (this.customMessage !== undefined || this.type in LIMITED || LIMITS.some((name) => this.hasAttribute(name))) && !this.validity.valid
+    if (invalid === this.shownInvalid) return
+    this.shownInvalid = invalid
+    this.ownerDocument._bridge.batch.setState(this._id, STATE.invalid, invalid)
+  }
+  override _writeState(_bridge: Bridge): void {
+    this.shownInvalid = false
+    this._check()
+  }
+  override _attributeChanged(name: string, _old: string | null, _value: string | null): void {
+    if (this._id && (name === 'disabled' || name === 'readonly' || name === 'type' || LIMITS.includes(name))) this._check()
   }
   get validity(): ValidityState {
-    const state: ValidityState = {
-      valid: true,
-      valueMissing: this.hasAttribute('required') && this.missing(),
-      typeMismatch: false,
-      patternMismatch: false,
-      tooLong: false,
-      tooShort: false,
-      rangeUnderflow: false,
-      rangeOverflow: false,
-      stepMismatch: false,
-      badInput: false,
-      customError: this.customMessage !== undefined,
-    }
+    const state = noProblems()
+    state.valueMissing = this.hasAttribute('required') && this.missing()
+    state.customError = this.customMessage !== undefined
     this.constrain(state)
-    state.valid = !Object.entries(state).some(([key, broken]) => key !== 'valid' && broken)
+    state.valid = firstReason(state) === null
     return state
   }
   protected missing(): boolean {
@@ -112,8 +90,16 @@ export abstract class FormControl extends HTMLElement {
   }
   reportValidity(): boolean {
     const valid = this.checkValidity()
-    if (!valid) this.focus()
+    if (!valid) this._complain()
     return valid
+  }
+  /** @internal Shows the user what is wrong. */
+  _complain(): void {
+    this.focus()
+    showMessage(this)
+  }
+  override _released(): void {
+    hideMessage(this)
   }
   override _focusable(): boolean {
     return true
@@ -146,6 +132,10 @@ abstract class TextControl extends FormControl {
   protected own: string | null = null
   /** The value that the last `change` event told, or that script set. `null` means the value of the markup. */
   private committed: string | null = null
+  /** The length limits only count for text that the user typed. */
+  private typed = false
+  /** The user typed something that is no value, such as `1e` in a number field. */
+  private unreadable = false
   abstract defaultValue: string
   /** The engine has a native text control for this element. */
   protected get native(): boolean {
@@ -160,7 +150,9 @@ abstract class TextControl extends FormControl {
   }
   set value(value: string) {
     this.own = this.committed = this.clean(value === null || value === undefined ? '' : String(value))
+    this.typed = this.unreadable = false
     if (this.native) this.ownerDocument._bridge.defer(this)
+    this._check()
   }
   override _settle(bridge: Bridge): void {
     if (!this.native || this.own === null) return
@@ -168,11 +160,18 @@ abstract class TextControl extends FormControl {
     if (bridge.host?.getTextState(this._id).value !== this.own) bridge.host?.setTextState(this._id, { value: this.own })
   }
   override _writeState(bridge: Bridge): void {
+    super._writeState(bridge)
     if (this.own === null && this.native) this.own = this.clean(this.defaultValue)
     if (this.own) bridge.defer(this)
   }
   override _typed(): void {
-    if (this.native) this.own = this.ownerDocument._bridge.host?.getTextState(this._id).value ?? this.own
+    if (!this.native) return
+    const text = this.ownerDocument._bridge.host?.getTextState(this._id).value ?? this.own ?? ''
+    this.own = this.clean(text)
+    this.typed = true
+    this.unreadable = text !== '' && this.own === ''
+    hideMessage(this)
+    this._check()
   }
 
   override _commit(): boolean {
@@ -209,7 +208,8 @@ abstract class TextControl extends FormControl {
   protected override constrain(state: ValidityState): void {
     const { value } = this
     const [min, max] = [this.getAttribute('minlength'), this.getAttribute('maxlength')]
-    if (!value) return
+    state.badInput = this.unreadable
+    if (!value || !this.typed) return
     state.tooShort = min !== null && value.length < Number(min)
     state.tooLong = max !== null && value.length > Number(max)
   }
@@ -224,6 +224,16 @@ abstract class TextControl extends FormControl {
 const NOT_TEXT = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'file', 'hidden', 'range', 'color'])
 const TYPES = new Set([...NOT_TEXT, 'text', 'password', 'email', 'url', 'tel', 'search', 'number', 'date', 'time', 'datetime-local', 'month', 'week'])
 
+/** Types with a picker of the platform. */
+const PICKED = new Set(['date', 'time', 'datetime-local', 'month', 'week'])
+const DRAG = ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']
+
+/** Without the noise of binary fractions: as many places as the step and its base have. */
+function round(value: number, ...like: number[]): string {
+  const places = Math.max(...like.map((number) => /e-(\d+)$/.exec(String(number))?.[1] ?? String(number).split('.')[1]?.length ?? 0).map(Number))
+  return String(Number(value.toFixed(Math.min(places, 100))))
+}
+
 export class HTMLInputElement extends TextControl {
   get size(): number {
     return Number(this.getAttribute('size') ?? 20)
@@ -235,6 +245,8 @@ export class HTMLInputElement extends TextControl {
   /** `null` while the `checked` attribute decides. */
   private ownChecked: boolean | null = null
   private ownIndeterminate = false
+  declare private drag: { pointerId: number; from: string } | null
+  declare private palette: Overlay | null
   declare min: string
   declare max: string
   declare step: string
@@ -289,17 +301,110 @@ export class HTMLInputElement extends TextControl {
     switch (this.type) {
       case 'number':
         return text.trim() === '' || Number.isNaN(Number(text)) ? '' : text
-      case 'range': {
-        const [low, high] = [Number(this.getAttribute('min') ?? 0), Number(this.getAttribute('max') ?? 100)]
-        const number = text.trim() === '' || Number.isNaN(Number(text)) ? low + Math.max(0, high - low) / 2 : Number(text)
-        return String(Math.max(low, Math.min(high, number)))
-      }
+      case 'range':
+        return this.snap(text.trim() === '' || Number.isNaN(Number(text)) ? NaN : Number(text))
+      case 'color':
+        return /^#[\da-f]{6}$/i.test(text) ? text.toLowerCase() : '#000000'
       case 'textarea':
         return text
       default:
         return text.replace(/[\r\n]/g, '')
     }
   }
+  private limit(name: 'min' | 'max', otherwise: number): number {
+    const text = this.getAttribute(name)
+    return text === null || text === '' || Number.isNaN(Number(text)) ? otherwise : Number(text)
+  }
+  /** `any` has no steps. */
+  private get stepSize(): number | null {
+    const text = this.getAttribute('step')
+    return text === 'any' ? null : Number(text) > 0 ? Number(text) : 1
+  }
+  /** The nearest value on the scale of a slider. */
+  private snap(value: number): string {
+    const low = this.limit('min', 0)
+    const high = Math.max(low, this.limit('max', 100))
+    const step = this.stepSize
+    const inside = Math.max(low, Math.min(high, Number.isNaN(value) ? (low + high) / 2 : value))
+    if (step === null) return String(inside)
+    const steps = Math.min(Math.round((inside - low) / step), Math.floor((high - low) / step + 1e-9))
+    return round(low + steps * step, step, low)
+  }
+  stepUp(count = 1): void {
+    const step = this.stepSize
+    if (step === null || (this.type !== 'number' && this.type !== 'range')) throw new DOMException('This control has no steps', 'InvalidStateError')
+    const base = this.limit('min', 0)
+    const now = Number(this.value || 0)
+    // From a value between two steps, the first step goes to the next one.
+    const steps = (now - base) / step
+    const whole = Math.abs(steps - Math.round(steps)) < 1e-7 ? Math.round(steps) : count > 0 ? Math.floor(steps) : Math.ceil(steps)
+    const next = Math.max(this.limit('min', -Infinity), Math.min(this.limit('max', Infinity), base + (whole + count) * step))
+    if (count > 0 ? next > now : next < now) this.value = round(next, step, base)
+  }
+  stepDown(count = 1): void {
+    this.stepUp(-count)
+  }
+  /** Opens the list, palette or dialog of this type, where there is one. */
+  showPicker(): void {
+    if (isDisabled(this)) throw new DOMException('The control is disabled', 'InvalidStateError')
+    const { platform } = this.ownerDocument
+    const { type } = this
+    if (type === 'file') {
+      if (!platform.pickFiles) return warn('`document.platform.pickFiles` is not set')
+      void platform.pickFiles(this).then((files) => {
+        if (!files?.length) return void this.dispatchEvent(new Event('cancel', { bubbles: true }))
+        this.files = [...files]
+        this._check()
+        tellChange(this)
+      })
+      return
+    }
+    const pick = type === 'color' ? platform.pickColor : PICKED.has(type) ? platform.pickDate : undefined
+    if (pick) {
+      void pick.call(platform, this).then((value) => {
+        if (value === null || value === this.value) return
+        this.value = value
+        tellChange(this)
+      })
+    } else if (type === 'color' && !this.palette) {
+      this.palette = openColors(this, () => (this.palette = null))
+      this.palette.show()
+    }
+  }
+
+  // The user moves the thumb of a slider.
+  override _pointerDefault({ type, x, pointerId }: PointerHostEvent): void {
+    if (this.type !== 'range') return
+    const bridge = this.ownerDocument._bridge
+    if (type === 'pointerdown') {
+      this.drag = { pointerId, from: this.value }
+      bridge.host?.setPointerCapture(this._id, pointerId)
+    }
+    if (this.drag?.pointerId !== pointerId) return
+    const { from } = this.drag
+    if (type === 'pointerdown' || type === 'pointermove') {
+      const box = this.getBoundingClientRect()
+      if (box.width > 0) this.slide(this.limit('min', 0) + ((x - box.left) / box.width) * (this.limit('max', 100) - this.limit('min', 0)))
+    } else if (type === 'pointerup' || type === 'pointercancel') {
+      this.drag = null
+      if (this.value !== from) this.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+  }
+  private slide(value: number): boolean {
+    const next = this.snap(value)
+    if (next === this.value) return false
+    this.value = next
+    this.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
+    return true
+  }
+  private slideKey(key: string): void {
+    const [low, high] = [this.limit('min', 0), this.limit('max', 100)]
+    const step = this.stepSize ?? (high - low) / 100
+    const page = Math.max(step, (high - low) / 10)
+    const by = { ArrowRight: step, ArrowUp: step, ArrowLeft: -step, ArrowDown: -step, PageUp: page, PageDown: -page, Home: -Infinity, End: Infinity }[key]
+    if (by !== undefined && this.slide(Math.max(low, Math.min(high, Number(this.value) + by)))) this.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+
   get valueAsNumber(): number {
     return this.value === '' ? NaN : Number(this.value)
   }
@@ -327,6 +432,7 @@ export class HTMLInputElement extends TextControl {
   }
   private writeChecked(): void {
     if (!this._id) return
+    this._check()
     const { batch } = this.ownerDocument._bridge
     batch.setState(this._id, STATE.checked, this.checked)
     batch.setState(this._id, STATE.indeterminate, this.ownIndeterminate)
@@ -344,12 +450,14 @@ export class HTMLInputElement extends TextControl {
     for (const other of this.group()) if (other.checked) other.checked = false
   }
 
-  override _attributeChanged(name: string): void {
+  override _attributeChanged(name: string, old: string | null, value: string | null): void {
+    super._attributeChanged(name, old, value)
     // The engine takes the state from the attribute; the property wins.
     if (name === 'checked' && this._id) this.writeChecked()
   }
   override _writeState(bridge: Bridge): void {
     super._writeState(bridge)
+    if (this.type === 'range') for (const type of DRAG) bridge.want(type)
     if (this.checkable && (this.ownChecked !== null || this.ownIndeterminate)) this.writeChecked()
   }
   override _cloneInto(clone: Element): void {
@@ -396,17 +504,35 @@ export class HTMLInputElement extends TextControl {
         return
       case 'reset':
         this.form?.reset()
+        return
+      default:
+        if (this.type === 'file' || this.type === 'color' || PICKED.has(this.type)) this.showPicker()
     }
+  }
+  override _released(): void {
+    super._released()
+    this.drag = null
+    this.palette?.close()
   }
   /** Enter in a text field submits the form. */
   override _keyDefault(key: string): void {
-    const { form } = this
+    const { form, type } = this
+    if (type === 'range') return this.slideKey(key)
+    if (key === ' ' && (type === 'color' || type === 'file')) return this.showPicker()
+    if (type === 'number' && (key === 'ArrowUp' || key === 'ArrowDown') && this.stepSize !== null && !this.hasAttribute('readonly')) {
+      const { value } = this
+      this.stepUp(key === 'ArrowUp' ? 1 : -1)
+      if (this.value !== value) tellChange(this)
+      return
+    }
     if (key !== 'Enter' || !form || (NOT_TEXT.has(this.type) && !this.checkable)) return
     // `v-model.lazy` needs the `change` before the `submit`. The engine sends its own one too late.
     if (!this.checkable && this._commit()) this.dispatchEvent(new Event('change', { bubbles: true }))
-    const button = form.elements.find((control) => control.type === 'submit')
+    const { elements } = form
+    const button = elements.find((control) => control.type === 'submit' || control.type === 'image')
     if (button) button.click()
-    else form.requestSubmit()
+    // Without a button, only a form with a single text field submits.
+    else if (elements.filter((control) => control instanceof HTMLInputElement && !NOT_TEXT.has(control.type)).length < 2) form.requestSubmit()
   }
   override _matchesState(name: string): boolean {
     return name === 'checked' ? this.checkable && this.checked : super._matchesState(name)
@@ -414,6 +540,7 @@ export class HTMLInputElement extends TextControl {
 
   protected override missing(): boolean {
     if (this.type === 'radio') return !this.checked && !this.group().some((other) => other.checked)
+    if (this.type === 'file') return !this.files?.length
     return this.type === 'checkbox' ? !this.checked : super.missing()
   }
   protected override constrain(state: ValidityState): void {
@@ -424,6 +551,12 @@ export class HTMLInputElement extends TextControl {
     if (type === 'url') state.typeMismatch = !URL_TEXT.test(value)
     const pattern = this.getAttribute('pattern')
     if (pattern !== null) state.patternMismatch = !new RegExp(`^(?:${pattern})$`, 'u').test(value)
+    // The formats of dates and times sort as text.
+    if (PICKED.has(type)) {
+      const [first, last] = [this.getAttribute('min'), this.getAttribute('max')]
+      if (first) state.rangeUnderflow = value < first
+      if (last) state.rangeOverflow = value > last
+    }
     if (type !== 'number' && type !== 'range') return
     const [min, max] = [this.getAttribute('min'), this.getAttribute('max')]
     const step = this.getAttribute('step') ?? '1'
@@ -502,6 +635,7 @@ export class HTMLSelectElement extends FormControl {
   declare multiple: boolean
   private line: NodeId = 0
   private shown = ''
+  private list: Overlay | null = null
 
   override get type(): string {
     return this.multiple ? 'select-multiple' : 'select-one'
@@ -532,6 +666,27 @@ export class HTMLSelectElement extends FormControl {
   }
   set value(value: string) {
     this.selectedIndex = this.options.findIndex((option) => option.value === String(value))
+  }
+  /** Opens the list of the options. */
+  showPicker(): void {
+    if (isDisabled(this)) throw new DOMException('The control is disabled', 'InvalidStateError')
+    if (this.list) return
+    this.list = openOptions(this, () => (this.list = null))
+    this.list.show()
+  }
+  override _activate(): void {
+    if (this.isConnected) this.showPicker()
+  }
+  override _keyDefault(key: string): void {
+    if (key === ' ') return this.showPicker()
+    const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[key]
+    if (!by || this.multiple) return
+    const { options } = this
+    let index = this.selectedIndex + by
+    while (options[index]?.disabled) index += by
+    if (!options[index]) return
+    this.selectedIndex = index
+    tellChange(this)
   }
   /** @internal One option of a single select is always chosen, except after `selectedIndex = -1`. */
   _selectionChanged(chosen: HTMLOptionElement | null): void {
@@ -565,10 +720,13 @@ export class HTMLSelectElement extends FormControl {
   }
   private writeLine(): void {
     if (!this.line) return
+    this._check()
     const text = this.text()
     if (text !== this.shown) this.ownerDocument._bridge.batch.setText(this.line, (this.shown = text))
   }
   override _released(): void {
+    super._released()
+    this.list?.close()
     if (this.line) this.ownerDocument._bridge.releaseInner(this.line)
     this.line = 0
   }
@@ -611,7 +769,7 @@ export class HTMLFormElement extends HTMLElement {
   }
   reportValidity(): boolean {
     const broken = this.elements.filter((control) => !control.checkValidity())
-    broken[0]?.focus()
+    broken[0]?._complain()
     return broken.length === 0
   }
   requestSubmit(submitter: FormControl | null = null): void {
@@ -639,7 +797,10 @@ export class HTMLLabelElement extends HTMLElement {
   override _activate(event: Event): void {
     const { control } = this
     // A click on the control itself has already done its work.
-    if (!control || isDisabled(control) || (event.target instanceof Element && control.contains(event.target))) return
+    if (!control || isDisabled(control)) return
+    // The same holds for a link or another control in the label.
+    const inner = event.target instanceof Element ? event.target.closest('a[href],button,input,select,textarea,summary,label') : null
+    if (inner && inner !== this) return
     control.focus()
     control.click()
   }
@@ -666,16 +827,36 @@ export class HTMLDialogElement extends HTMLElement {
     if (!this.isConnected) throw new DOMException('The dialog is not in the document', 'InvalidStateError')
     this.open = true
     this.layer = 'modal'
-    if (this._id) this.ownerDocument._bridge.read()?.showTopLayer(this._id, 'modal')
+    this.enter()
+  }
+  private enter(): void {
+    const bridge = this.ownerDocument._bridge
+    if (!this._id) return
+    bridge.layers.push(this)
+    bridge.read()?.showTopLayer(this._id, 'modal')
+  }
+  private leave(): void {
+    if (!this.layer) return
+    this.layer = null
+    const bridge = this.ownerDocument._bridge
+    bridge.leaveTopLayer(this)
+    if (this._id) bridge.read()?.hideTopLayer(this._id)
+  }
+  /** `showModal()` can run before the engine is attached. */
+  override _writeState(bridge: Bridge): void {
+    if (this.layer) bridge.defer(this)
+  }
+  override _settle(): void {
+    if (this.layer && !this.ownerDocument._bridge.layers.includes(this)) this.enter()
+  }
+  /** Somebody took the attribute away instead of calling `close()`. */
+  override _attributeChanged(name: string, _old: string | null, value: string | null): void {
+    if (name === 'open' && value === null) this.leave()
   }
   close(returnValue?: string): void {
     if (!this.open) return
     this.open = false
     if (returnValue !== undefined) this.returnValue = String(returnValue)
-    if (this.layer) {
-      this.layer = null
-      if (this._id) this.ownerDocument._bridge.read()?.hideTopLayer(this._id)
-    }
     queueTask(() => this.dispatchEvent(new Event('close')))
   }
   requestClose(returnValue?: string): void {
@@ -716,20 +897,58 @@ class HTMLSummaryElement extends HTMLElement {
 }
 
 export class HTMLAnchorElement extends HTMLElement {
-  declare href: string
   declare target: string
   declare download: string
+  private get url(): ParsedUrl | null {
+    const href = this.getAttribute('href')
+    return href === null ? null : resolveUrl(href)
+  }
+  /** Resolved, as in a browser. `getAttribute('href')` has what the page wrote. */
+  get href(): string {
+    return this.url?.href ?? this.getAttribute('href') ?? ''
+  }
+  set href(value: string) {
+    this.setAttribute('href', value)
+  }
+  get origin(): string {
+    return this.url?.origin ?? ''
+  }
+  get protocol(): string {
+    return this.url?.protocol ?? ':'
+  }
+  get host(): string {
+    return this.url?.host ?? ''
+  }
+  get hostname(): string {
+    return this.url?.hostname ?? ''
+  }
+  get port(): string {
+    return this.url?.port ?? ''
+  }
+  get pathname(): string {
+    return this.url?.pathname ?? ''
+  }
+  get search(): string {
+    return this.url?.search ?? ''
+  }
+  get hash(): string {
+    return this.url?.hash ?? ''
+  }
+  get text(): string {
+    return this.textContent ?? ''
+  }
+  toString(): string {
+    return this.href
+  }
   override _activate(): void {
-    if (this.hasAttribute('href')) this.ownerDocument.onNavigate?.({ href: this.href, target: this.target, download: this.getAttribute('download') })
+    const href = this.getAttribute('href')
+    if (href === null) return
+    if (href.startsWith('#') && !this.target) return this.ownerDocument._scrollToFragment(href.slice(1))
+    this.ownerDocument._navigate({ href: this.href, target: this.target, download: this.getAttribute('download') })
   }
   override _focusable(): boolean {
     return this.hasAttribute('href')
   }
-}
-
-export class HTMLImageElement extends HTMLElement {
-  declare src: string
-  declare alt: string
 }
 
 export class HTMLProgressElement extends HTMLElement {
@@ -775,6 +994,7 @@ const CLASSES = new Map<string, HTMLElementClass>([
   ['dialog', HTMLDialogElement],
   ['fieldset', HTMLFieldSetElement],
   ['form', HTMLFormElement],
+  ['godot-view', GodotViewElement],
   ['head', HiddenElement],
   ['img', HTMLImageElement],
   ['input', HTMLInputElement],
@@ -799,8 +1019,11 @@ const mark = (key: '_hidden' | '_leaf' | '_activates' | '_hasState', ...classes:
 }
 mark('_hidden', HiddenElement, HTMLTemplateElement, HTMLOptionElement, HTMLOptGroupElement)
 mark('_leaf', HiddenElement, HTMLTemplateElement, HTMLOptionElement, HTMLOptGroupElement, HTMLSelectElement, HTMLTextAreaElement)
-mark('_activates', HTMLAnchorElement, HTMLButtonElement, HTMLInputElement, HTMLLabelElement, HTMLSummaryElement)
-mark('_hasState', HTMLInputElement, HTMLTextAreaElement)
+mark('_activates', HTMLAnchorElement, HTMLButtonElement, HTMLInputElement, HTMLLabelElement, HTMLSelectElement, HTMLSummaryElement)
+mark('_hasState', HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, HTMLDialogElement)
+
+Object.assign(FormControl.prototype, { shownInvalid: false })
+Object.assign(HTMLInputElement.prototype, { drag: null, palette: null })
 
 reflect('string', [HTMLElement], 'title lang dir')
 reflect('boolean', [HTMLElement], 'hidden autofocus')
@@ -810,11 +1033,12 @@ reflect('boolean', [HTMLInputElement, HTMLTextAreaElement], 'readOnly')
 reflect('boolean', [HTMLInputElement, HTMLSelectElement], 'multiple')
 reflect('boolean', [HTMLFormElement], 'noValidate')
 reflect('string', [HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, HTMLButtonElement, HTMLFormElement, HTMLFieldSetElement], 'name')
-reflect('string', [HTMLInputElement, HTMLTextAreaElement], 'placeholder autocomplete')
+reflect('string', [HTMLInputElement, HTMLTextAreaElement], 'placeholder autocomplete inputMode')
 reflect('string', [HTMLInputElement], 'min max step accept pattern')
 reflect('number', [HTMLTextAreaElement], 'rows cols')
 reflect('string', [HTMLLabelElement], 'htmlFor:for')
-reflect('string', [HTMLAnchorElement], 'href target download rel')
-reflect('string', [HTMLImageElement], 'src srcset sizes alt loading decoding')
+reflect('string', [HTMLAnchorElement], 'target download rel')
 reflect('string', [HTMLFormElement], 'action method')
 
+
+export { GodotViewElement, HTMLImageElement }

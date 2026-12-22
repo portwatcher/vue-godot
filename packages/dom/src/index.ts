@@ -5,10 +5,12 @@ export * from './events.js'
 export { installDom } from './globals.js'
 export { MutationObserver } from './mutations.js'
 export type { MutationObserverInit, MutationRecord } from './mutations.js'
-export { ResizeObserver } from './observers.js'
-export type { ResizeObserverEntry } from './observers.js'
+export { IntersectionObserver, ResizeObserver } from './observers.js'
+export type { IntersectionObserverEntry, IntersectionObserverInit, ResizeObserverEntry } from './observers.js'
+export type { LoadedImage, Platform, Size } from './platform.js'
 export { DOMRect } from './rect.js'
 export { CSSStyleDeclaration } from './style.js'
+export type { ValidityReason, ValidityState } from './validation.js'
 export {
   CharacterData,
   Comment,
