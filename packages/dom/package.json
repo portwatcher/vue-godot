@@ -38,7 +38,8 @@
     "test": "npm run build && node --test test/*.test.mjs",
     "test:vue": "node scripts/vue-tests.mjs",
     "bench": "node scripts/bench.mjs",
-    "test:slice": "node scripts/slice.mjs"
+    "test:slice": "node scripts/slice.mjs",
+    "test:phone": "node scripts/phone.mjs"
   },
   "dependencies": {
     "@vue-godot/browser": "*",

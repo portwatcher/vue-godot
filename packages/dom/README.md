@@ -58,27 +58,29 @@ elements, and `isNativeTag` and `isCustomElement` keep their defaults.
 | `document.setVisibility(state)` | `visibilityState` and `visibilitychange` |
 | `document.onNavigate` | Receives a press on `<a href>` that no listener prevented, and `window.open`: `{ href, target, download }` |
 | `document.handleBack()`, `document.canHandleBack` | The Back button of Android: closes the topmost dialog or list. False when nothing is open |
-| `document.platform` | What the platform provides: `loadImage`, `pickFiles`, `pickDate`, `pickColor` |
+| `document.platform` | What the platform provides: `loadImage`, `loadAudio`, `pickFiles`, `pickDate`, `pickColor` |
 | `document.validationMessage` | `(reason, control) => string \| null`: own or translated texts for form validation |
 | `Element`, `HTMLDialogElement`, `PointerEvent`, … | The classes that `installDom` makes global |
 | `<godot-view>` | An element that shows its `control`, a Godot `Control` |
 | `createImageLoader(options?)` from `@vue-godot/dom/godot` | `platform.loadImage`: worker decoding, sizes, memory and disk cache |
+| `createAudioLoader(parent, options?)` from `@vue-godot/dom/godot` | `platform.loadAudio`: MP3, Ogg Vorbis and WAV for `Audio` and `<audio>` |
 | `SceneView` from `@vue-godot/dom/godot` | A 3D scene for a `<godot-view>`. It renders only while it is on the screen |
 | `FakeHost` from `@vue-godot/dom/testing` | An `ElementHost` without an engine for unit tests: tree, focus, text, top layer, events |
 
-### Pictures, files and Back
+### Pictures, sounds, files and Back
 
 ```ts
-import { createImageLoader } from '@vue-godot/dom/godot'
+import { createAudioLoader, createImageLoader } from '@vue-godot/dom/godot'
 
 document.platform = {
   loadImage: createImageLoader({ resolve: (url) => (url.startsWith('/') ? `res://public${url}` : url) }),
+  loadAudio: createAudioLoader(node), // the players become children of this node
   pickFiles: async (input) => openPicker(input.accept, input.multiple), // your function: `File` objects, or null
 }
 document.onNavigate = ({ href }) => openInBrowser(href)
 ```
 
-Without `loadImage` pictures stay empty, without `pickFiles` a file field does nothing. Without `pickColor` the DOM shows a palette.
+Without `loadImage` pictures stay empty, without `loadAudio` `play()` rejects, without `pickFiles` a file field does nothing. Without `pickColor` the DOM shows a palette.
 
 In the handler of the Back button, ask the document first:
 
@@ -119,9 +121,12 @@ is every `on…` attribute. The parser does not repair broken markup, and it is 
 | `npm run test:vue -- <vuejs/core checkout>` | The unit tests of `@vue/runtime-dom` on this DOM. `--jsdom` runs them on jsdom, `--verbose` shows the reasons |
 | `npm run test:slice` | Two Vue pages in Chrome and on the engine with real taps, drags and keys: HTML, every box, events and focus after each step. Then checks on the engine alone |
 | `npm run bench` | Cost of the renderers in `godot-js-runtime` |
+| `npm run test:phone` | One app that mounts 1,002 elements, scrolls a virtual list, types and opens a dialog, with the time of each part. `-- --export` makes the APK, `-- --run` runs it on the device in `ANDROID_SERIAL` |
 
 `test:slice` and `bench` need `GODOT_BIN`, `GODOT_JS_RUNTIME` (an unpacked `addons/godot_js_runtime` of a release) and
 the native build of `packages/css`. `test:slice` also needs Google Chrome. The package needs the build of `packages/browser`, and that one of `packages/device`. They run on macOS only for now.
+The APK also needs the Android build of `packages/css`, the Android export templates of Godot and a debug keystore. Its options come from a file that `--run` writes
+(`--tests`, `--rounds`, `--frames`), so a second run needs no other package.
 
 ## Requirements
 

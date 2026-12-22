@@ -63,9 +63,9 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 | `src/tree.ts` | `Node`, `Text`, `Comment`, `DocumentFragment`, `Element`, `HTMLElement`, `SVGElement` |
 | `src/elements.ts` | Elements with behaviour: form controls, `<dialog>`, `<details>`, `<label>`, `<a>`, `<template>` |
 | `src/overlay.ts`, `src/pickers.ts`, `src/validation.ts` | The sheets outside the document: select list, palette, validation message |
-| `src/image.ts`, `src/view.ts` | `<img>` and `<godot-view>` |
+| `src/image.ts`, `src/audio.ts`, `src/view.ts` | `<img>`, `<audio>` and `<godot-view>` |
 | `src/observers.ts`, `src/mutations.ts` | `ResizeObserver`, `IntersectionObserver`, `MutationObserver` |
-| `src/platform.ts`, `src/godot` | What the platform provides, and its Godot part: picture loader, `SceneView` |
+| `src/platform.ts`, `src/godot` | What the platform provides, and its Godot part: loaders for pictures and sounds, `SceneView` |
 | `src/events.ts` | Event classes and the dispatch |
 | `src/bridge.ts` | The only file that talks to `ElementHost` |
 | `src/document.ts`, `src/window.ts`, `src/media.ts` | `document`, `matchMedia`, `getComputedStyle`, environment |
@@ -95,7 +95,8 @@ or because no test on the engine uses them.
 | Controls | `value`, `checked`, `indeterminate`, `selectionStart`, `setSelectionRange`, `select()`; checkbox, radio, number, range (drag and keys), color, select with its list; file and date through `document.platform` | A date picker of our own | |
 | `<img>` | `src`, `srcset`, `sizes`, `loading`, `currentSrc`, `complete`, `naturalWidth`, `decode()`, `load`, `error`, `new Image()` | | `<picture>`, animated pictures |
 | `<a>` | `href` and its parts, `target`, `download`, `#fragment`; everything else goes to `document.onNavigate`, `window.open` too | | |
-| `<video>`, `<audio>`, `Audio` | | `play`, `pause`, `currentTime`, events | Media Source |
+| `<audio>`, `Audio` | `play`, `pause`, `load`, `currentTime`, `duration`, `ended`, `volume`, `muted`, `playbackRate`, `loop`, `autoplay`, `preload`, `<source>`, `canPlayType`, `error`, events | | Built-in controls, `buffered`, Media Source, Web Audio |
+| `<video>` | | The same members | Media Source |
 | 3D | `<godot-view>` with `control` | | `<canvas>` contexts |
 | Observers | `ResizeObserver`, `IntersectionObserver`, `MutationObserver` | | |
 | Document | `title`, `cookie` (memory), `visibilityState`, `hidden`, `head`, `body`, `defaultView`, `matchMedia`, `innerWidth`, `devicePixelRatio` | `execCommand('copy')` | Frames, `document.open` |
@@ -128,6 +129,15 @@ pictures in memory (64 MiB that nobody shows) and files on the disk as long as `
 takes 85 ms on a MacBook from `src` to `load`, and the longest frame meanwhile is 2.5 ms. `@vue-godot/html` has its own
 loader; that one decodes on the main thread and does not know the size on the screen.
 
+### Sounds
+
+`<audio>` never appears on the page. A sound is loaded as a whole, so `readyState` goes from 0 to 4 at once and `duration` is exact.
+`play()` rejects as in browsers: `AbortError` after `pause()` or another source, `NotSupportedError` when there is nothing to play. There is
+no rule that a sound needs a tap first. An element that played in the page stops when it leaves the page; `new Audio()` plays on.
+
+`createAudioLoader(parent)` of `@vue-godot/dom/godot` plays MP3, Ogg Vorbis and WAV, told by the first bytes and not by the name.
+Godot has no decoder for AAC and Opus. `playbackRate` changes the pitch too. `loop` starts again with a small gap.
+
 ### `v-html`
 
 `innerHTML` leaves out every element that loads or runs something, and every `on…` attribute. There is no code path that turns text
@@ -136,7 +146,7 @@ sanitizer in the runtime, and no switch for "trusted" HTML.
 
 ## Tests
 
-- `npm test`: 52 tests on `FakeHost`. One makes 6,000 random changes, one 60 random orders of a keyed list. The tree in
+- `npm test`: 57 tests on `FakeHost`. One makes 6,000 random changes, one 60 random orders of a keyed list. The tree in
   the engine must equal the document, every operation must name a known node, and no id may stay behind.
 - `npm run test:vue`: the unit tests of `@vue/runtime-dom` 3.5.29. All of them pass on jsdom (219 of 219).
 
@@ -164,8 +174,8 @@ sanitizer in the runtime, and no switch for "trusted" HTML.
 | Events | Equal in all, but for the differences below. In 22 snapshots without any difference |
 | Requests for pictures (`srcset`, `lazy`) | The same ones |
 
-  Then the engine runs 20 checks alone (`bench/checks.ts`): select list, Back, dragged slider, palette, place of the validation message,
-  decoded size and caches of pictures, and a 3D scene in `<godot-view>` that stops outside the screen.
+  Then the engine runs 25 checks alone (`bench/checks.ts`): select list, Back, dragged slider, palette, place of the validation message,
+  decoded size and caches of pictures, a sound from start to end, and a 3D scene in `<godot-view>` that stops outside the screen.
 
 ### Known differences to Chrome
 
