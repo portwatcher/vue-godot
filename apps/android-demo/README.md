@@ -10,5 +10,8 @@ for each service. How to build, export and check it is in the
   `vgdemo://run/insets/keyboard`.
 - `project.godot` turns every service on. `export:android -- plain` builds the same app
   with the services off; the proof compares the permissions of both.
-- `scripts/proof-android.mjs` serves the sign-in page, drives the exported APK and
-  prints a table; `--only <text>` and `--repeat <n>` choose checks. It uninstalls the demo app at the end.
+- **Test on a phone** (`vue/src/phone-test`): one APK that checks every service with a
+  person. It says what to do, goes on after a restart and keeps the results in the app.
+- `scripts/proof-android.mjs` serves the sign-in page, drives the exported APK on an
+  emulator and prints a table; `--serial <id>` chooses the emulator, `--only <text>` and
+  `--repeat <n>` choose checks. It uninstalls the demo app at the end.

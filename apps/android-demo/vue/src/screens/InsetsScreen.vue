@@ -28,7 +28,7 @@ const run = useActions(props, {
 </script>
 
 <template>
-  <Div :style="{ gap: 12 }">
+  <Div :style="{ flexDirection: 'column', gap: 12 }">
     <Label :text="`Status bar ${insets.statusBar.toFixed(1)}, navigation bar ${insets.navigationBar.toFixed(1)}`"></Label>
     <Label :text="`Keyboard ${insets.keyboard.height.toFixed(1)}`"></Label>
     <Input placeholder="Tap to open the keyboard"></Input>

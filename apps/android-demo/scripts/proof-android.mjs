@@ -1,18 +1,20 @@
-// Checks every service in an EXPORTED APK on the one connected device or
-// emulator and prints a table. A check that did not run is "not run".
-//   node scripts/proof-android.mjs <apk> [--only <text>] [--repeat <n>]
+// Checks every service in an EXPORTED APK on an emulator and prints a table. A
+// check that did not run is "not run".
+//   node scripts/proof-android.mjs <apk> [--serial <id>] [--only <text>] [--repeat <n>]
 //
 // The app does what a `vgdemo://run/<screen>/<action>` link says and writes
 // `[android-demo] {json}` lines to the log. The sign-in page is served by this
 // script through `adb reverse`. The checks that read or replace the app's
-// private files need a debug APK. With several devices set ANDROID_SERIAL. The
-// script changes settings of the device and uninstalls the demo app.
+// private files need a debug APK. Without --serial it uses ANDROID_SERIAL or the
+// only device that is connected. It refuses a real device, because it changes
+// settings, reads the whole log and uninstalls the demo app: use the screen
+// "Test on a phone" of the app there.
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
-import { aapt2, adb, adbBytes } from '../../../scripts/utils/adb.mjs'
+import { aapt2, adb, adbBytes, isEmulator, selectDevice } from '../../../scripts/utils/adb.mjs'
 
 const APP = 'org.vuegodot.androiddemo'
 const PORT = 8099
@@ -21,11 +23,13 @@ const PHOTO = 'vuegodot-photo.png'
 const SECRETS = 'no_backup/vuegodot_secure'
 /** Start of the code after `#`; the app must get it and nobody may log it. */
 const SECRET = 'demo-secret-'
-const { positionals: [apk], values: { only, repeat } } = parseArgs({
+const { positionals: [apk], values: { only, repeat, serial } } = parseArgs({
   allowPositionals: true,
-  options: { only: { type: 'string', default: '' }, repeat: { type: 'string', default: '1' } },
+  options: { only: { type: 'string', default: '' }, repeat: { type: 'string', default: '1' }, serial: { type: 'string' } },
 })
-if (!apk) throw new Error('Usage: proof-android.mjs <apk> [--only <text>] [--repeat <n>]')
+if (!apk) throw new Error('Usage: proof-android.mjs <apk> [--serial <id>] [--only <text>] [--repeat <n>]')
+selectDevice(serial)
+if (!isEmulator()) throw new Error('This script is only for an emulator; on a phone open "Test on a phone" in the app')
 
 /* ---------------------------------------------------------------- helpers */
 
@@ -618,6 +622,51 @@ const checks = {
       details.push(`${kill ? 'cold' : 'warm'}: ${opened.via}, ${opened.source}`)
     }
     return details.join('; ')
+  },
+  'phone test: the guided steps that an emulator can do': async () => {
+    allow('RECORD_AUDIO')
+    allow('POST_NOTIFICATIONS')
+    const home = async () => {
+      shell('input keyevent 3')
+      await waitFor('another app in front', () => front() !== APP)
+      await sleep(2500)
+      link('vgdemo://back')
+    }
+    const actions = {
+      device: null,
+      storage: null,
+      save: null,
+      pick: () => tapElement(/^vuegodot-demo( \(\d+\))?\.txt$/),
+      'save-as': () => tapElement(/^SAVE$/i),
+      'microphone-background': home,
+      notification: async () => {
+        shell('cmd statusbar expand-notifications')
+        await tapElement(/^Demo message$/)
+      },
+      scheme: async () => {
+        shell('cmd uimode night yes')
+        await sleep(2000)
+        shell('cmd uimode night no')
+      },
+      'app-state': home,
+      back,
+      bars: null,
+    }
+    shell('cmd uimode night no')
+    await restart()
+    run('phone/again')
+    for (const [step, act] of Object.entries(actions)) {
+      run(`phone/step-${step}`)
+      await sleep(1500)
+      await act?.()
+      if (step === 'bars') {
+        await sleep(12000)
+        link('vgdemo://run/phone/yes')
+      }
+      const { verdict, data } = await report('phone-test', (entry) => entry.step === step)
+      if (verdict !== 'pass') throw new Error(`${step}: ${verdict} ${JSON.stringify(data)}`)
+    }
+    return `${Object.keys(actions).length} steps`
   },
 }
 

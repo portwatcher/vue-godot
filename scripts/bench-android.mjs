@@ -1,12 +1,14 @@
-// Installs exported APKs of test/fixtures/android-baseline on the one connected
-// device or emulator and prints a Markdown table of startup, frame, loop and
-// memory numbers. Usage:
-//   node scripts/bench-android.mjs [--runs 5] [--json out.json] <name=apk>...
+// Installs exported APKs of test/fixtures/android-baseline on a device or
+// emulator and prints a Markdown table of startup, frame, loop and memory
+// numbers. Usage:
+//   node scripts/bench-android.mjs [--serial <id>] [--runs 5] [--json out.json] <name=apk>...
+// Without --serial it uses ANDROID_SERIAL or the only device that is connected.
+// It reads only the lines of Godot from the log and does not clear the log.
 // ANDROID_HOME gives adb; the default is the usual SDK folder.
 import fs from 'node:fs'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { adb } from './utils/adb.mjs'
+import { adb, selectDevice } from './utils/adb.mjs'
 
 const PACKAGE = 'org.vuegodot.baseline'
 
@@ -26,14 +28,20 @@ export function parseBaselineLog(text) {
 
 async function launch(activity, untilEvent) {
   adb('shell', 'am', 'force-stop', PACKAGE)
-  adb('logcat', '-c')
   await sleep(1500)
-  const startedAt = Number(adb('shell', 'date', '+%s.%N')) * 1000
+  const since = adb('shell', 'date', '+%s.%N').trim()
+  const startedAt = Number(since) * 1000
   const output = adb('shell', 'am', 'start', '-W', '-n', activity)
   const displayedMs = Number(/TotalTime: (\d+)/.exec(output)?.[1])
   for (let attempt = 0; attempt < 120; attempt++) {
     const events = parseBaselineLog(
-      adb('logcat', '-d', '-v', 'epoch', '-s', 'godot:V'),
+      // `-T` wants three decimals.
+      adb(
+        'logcat',
+        '-d',
+        ...['-T', since.replace(/(\.\d{3})\d*$/, '$1')],
+        ...['-v', 'epoch', '-s', 'godot:V'],
+      ),
     )
     const failed = events.find((event) => event.event === 'failed')
     if (failed) throw new Error(failed.message)
@@ -134,8 +142,10 @@ async function main() {
   }
   const runs = Number(option('--runs') ?? 5)
   const jsonPath = option('--json')
+  const serial = option('--serial')
   if (args.length === 0)
     throw new Error('Give one or more name=path.apk arguments')
+  selectDevice(serial)
   const results = {}
   for (const argument of args) {
     const [name, apk] = argument.split('=')

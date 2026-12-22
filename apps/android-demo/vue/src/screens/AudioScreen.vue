@@ -62,7 +62,7 @@ const run = useActions(props, {
 </script>
 
 <template>
-  <Div :style="{ gap: 12 }">
+  <Div :style="{ flexDirection: 'column', gap: 12 }">
     <Label :text="`Level ${level.toFixed(3)}`"></Label>
     <Button @click="run('permission')">Ask for the microphone</Button>
     <Button @click="run('record-on')">Record</Button>

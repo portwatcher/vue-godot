@@ -41,7 +41,7 @@ const run = useActions(props, {
 </script>
 
 <template>
-  <Div :style="{ gap: 12 }">
+  <Div :style="{ flexDirection: 'column', gap: 12 }">
     <Label :text="dialog ? 'A dialog is open: back closes it' : 'Back returns to the list'"></Label>
     <Progress :value="progress" :max="1"></Progress>
     <Button @click="run('dialog')">Open a dialog</Button>

@@ -53,7 +53,8 @@ Set a project up with `vue-godot integrate --android`, then check it with
 3. Turn on `gradle_build/compress_native_libraries` for an APK you give to users.
 4. Export one APK at a time. Two exports use the same temporary file. Godot also ends the
    `adb` server after an export; set `ANDROID_ADB_SERVER_PORT` to another port for the
-   export when something else uses a device at the same time.
+   export when something else uses a device at the same time. `export:android` of the demo
+   does it.
 5. List your links in `vue_godot_android/deep_links/schemes` and
    `vue_godot_android/deep_links/hosts`.
 6. Turn on the services you use: `vue_godot_android/services/microphone`,
@@ -63,7 +64,7 @@ Set a project up with `vue-godot integrate --android`, then check it with
    stay at 30 fps. `integrate --android` writes it and `doctor` checks it.
 
 `apps/android-demo` has a screen for each service. Its proof script drives an
-exported APK on the one connected device or emulator:
+exported APK on an emulator. `--serial <id>` or `ANDROID_SERIAL` chooses one of several:
 
 ```bash
 npm run build:native --workspace=packages/android
@@ -72,6 +73,12 @@ npm run prepare:addons --workspace=android-demo -- --runtime-zip <godot-js-runti
 npm run export:android --workspace=android-demo -- debug plain
 npm run proof:android --workspace=android-demo -- build/android-demo-debug.apk
 ```
+
+On a real phone install the APK and open **Test on a phone**. It goes through every
+service step by step and says on the screen what to do. The
+results hold numbers and states, no file names, texts or sound. They are shown at the
+end, can be saved or shared, and are `[android-demo] {"name":"phone-test",…}` lines of the
+log.
 
 ## Common Permissions
 

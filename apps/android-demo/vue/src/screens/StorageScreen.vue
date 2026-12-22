@@ -28,7 +28,7 @@ const run = useActions(props, {
 </script>
 
 <template>
-  <Div :style="{ gap: 12 }">
+  <Div :style="{ flexDirection: 'column', gap: 12 }">
     <Input v-model="value" placeholder="Value"></Input>
     <Button @click="run('write')">Store</Button>
     <Button @click="run('read')">Read</Button>

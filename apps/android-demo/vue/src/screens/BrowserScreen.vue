@@ -17,7 +17,7 @@ const run = useActions(props, {
 </script>
 
 <template>
-  <Div :style="{ gap: 12 }">
+  <Div :style="{ flexDirection: 'column', gap: 12 }">
     <Button @click="run('sign-in')">Sign in</Button>
     <Button @click="run('page')">Open a page</Button>
   </Div>

@@ -202,7 +202,7 @@ request are never dropped.
 | --- | --- |
 | `npm test --workspace=packages/android` | TypeScript, against a fake add-on |
 | `npm run build:native --workspace=packages/android` | Kotlin unit tests (event queue, encrypted files, accept lists, audio blocks, permission states), then both AARs |
-| `npm run proof:android --workspace=android-demo -- <apk>` | Every service in an exported APK on a device or emulator |
+| `npm run proof:android --workspace=android-demo -- <apk>` | Every service in an exported APK on an emulator |
 
 ## Requirements
 

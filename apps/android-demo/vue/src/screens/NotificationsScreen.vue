@@ -21,7 +21,7 @@ const run = useActions(props, {
 </script>
 
 <template>
-  <Div :style="{ gap: 12 }">
+  <Div :style="{ flexDirection: 'column', gap: 12 }">
     <Button @click="run('permission')">Allow notifications</Button>
     <Button @click="run('show')">Show a notification</Button>
     <Button @click="run('cancel')">Remove it</Button>

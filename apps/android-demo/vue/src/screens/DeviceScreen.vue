@@ -45,7 +45,7 @@ const run = useActions(props, {
 </script>
 
 <template>
-  <Div :style="{ gap: 12 }">
+  <Div :style="{ flexDirection: 'column', gap: 12 }">
     <Button @click="run('system')">Languages and color scheme</Button>
     <Button @click="run('network')">Network</Button>
     <Button v-for="kind in kinds" :key="kind" @click="hapticFeedback(kind)">{{ `Haptic: ${kind}` }}</Button>

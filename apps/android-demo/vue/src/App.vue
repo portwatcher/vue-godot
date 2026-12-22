@@ -11,9 +11,11 @@ import DeviceScreen from './screens/DeviceScreen.vue'
 import FilesScreen from './screens/FilesScreen.vue'
 import InsetsScreen from './screens/InsetsScreen.vue'
 import NotificationsScreen from './screens/NotificationsScreen.vue'
+import PhoneTestScreen from './screens/PhoneTestScreen.vue'
 import StorageScreen from './screens/StorageScreen.vue'
 
 const screens = {
+  phone: { title: 'Test on a phone', component: PhoneTestScreen },
   browser: { title: 'Browser and links', component: BrowserScreen },
   storage: { title: 'Secure storage', component: StorageScreen },
   insets: { title: 'Insets and keyboard', component: InsetsScreen },
@@ -70,15 +72,15 @@ onBeforeUnmount(() => {
 
 <template>
   <SafeAreaView :style="{ width: '100%', height: '100%', backgroundColor: '#16181d' }">
-    <KeyboardAvoidingView :style="{ flex: 1, padding: 16 }">
-      <Div :style="{ flex: 1, gap: 12 }">
+    <KeyboardAvoidingView :style="{ flex: 1, flexDirection: 'column', padding: 16 }">
+      <Div :style="{ flex: 1, flexDirection: 'column', gap: 12 }">
         <Label :text="current ? screens[current].title : 'Android demo'"></Label>
-        <component :is="screens[current].component" v-if="current" :command="command"></component>
+        <component :is="screens[current].component" v-if="current" :command="command" :size_flags_vertical="3"></component>
         <template v-else>
-          <Button v-for="(screen, name) in screens" :key="name" @click="current = name">{{ screen.title }}</Button>
+          <Button v-for="(screen, name) in screens" :key="name" :style="{ padding: 10, backgroundColor: '#2f3642' }" @click="current = name">{{ screen.title }}</Button>
         </template>
         <Label
-          v-for="(line, index) in reports"
+          v-for="(line, index) in current === 'phone' ? [] : reports"
           :key="index"
           :text="line"
           :autowrap_mode="1"

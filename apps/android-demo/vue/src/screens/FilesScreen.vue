@@ -38,7 +38,7 @@ const run = useActions(props, {
 </script>
 
 <template>
-  <Div :style="{ gap: 12 }">
+  <Div :style="{ flexDirection: 'column', gap: 12 }">
     <Button @click="run('pick')">Pick a text file</Button>
     <Button @click="run('photo')">Pick a picture</Button>
     <Button @click="run('save')">Save to Downloads</Button>

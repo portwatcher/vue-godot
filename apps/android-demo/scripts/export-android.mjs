@@ -6,6 +6,9 @@
 // Needs `npm run build` and `npm run prepare:addons`, the Godot export
 // templates, and the Android SDK and JDK 17 in Godot's Editor Settings. The
 // release APK is signed with GODOT_ANDROID_KEYSTORE_RELEASE_{PATH,USER,PASSWORD}.
+//
+// Godot stops the adb server when it ends. It gets a port of its own here, so
+// that the server other programs use keeps running.
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -18,7 +21,10 @@ const chosen = process.argv.slice(2)
 const builds = chosen.length > 0 ? chosen : ['debug', 'release']
 
 function godot(...args) {
-  const result = spawnSync(executable, ['--headless', '--audio-driver', 'Dummy', '--path', projectDir, ...args], { encoding: 'utf-8' })
+  const result = spawnSync(executable, ['--headless', '--audio-driver', 'Dummy', '--path', projectDir, ...args], {
+    encoding: 'utf-8',
+    env: { ...process.env, ANDROID_ADB_SERVER_PORT: '5039' },
+  })
   if (result.status !== 0) {
     throw new Error(`Godot ${args[0]} failed (${String(result.status)})\n${result.stdout}${result.stderr}`)
   }
