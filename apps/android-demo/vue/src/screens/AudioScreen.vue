@@ -40,7 +40,7 @@ async function record(blocks = Infinity, keepWhileInactive = false) {
 }
 
 /** The way of the web; a Godot object collects the sound, JavaScript sees only the level. */
-async function openStream() {
+async function openStream(collectMs = 1000) {
   try {
     stream = (await navigator.mediaDevices.getUserMedia({ audio: true })) as unknown as GodotMediaStream
   } catch (error) {
@@ -70,7 +70,7 @@ async function openStream() {
     const samples = new Int16Array(collected.data_array.to_array_buffer())
     const objectPeak = samples.reduce((most, sample) => Math.max(most, Math.abs(sample)), 0) / 32768
     report('stream-sound', { bytes, blocks, levels, ...loudest, objectPeak })
-  }, 1000)
+  }, collectMs)
 }
 
 async function takeFocus() {
@@ -95,7 +95,8 @@ const run = useActions(props, {
   record: () => record(50),
   'record-on': () => record(),
   'record-keep': () => record(Infinity, true),
-  stream: openStream,
+  stream: () => openStream(),
+  'stream-long': () => openStream(5000),
   focus: takeFocus,
   route: () => report('route', { ...getAudioRoute() }),
   stop,

@@ -564,8 +564,10 @@ const checks = {
     await waitFor('microphone given back', () => /rec (stop|release)/.test(lastRecord()), 5)
 
     let sound = 'the level was not checked: needs --grpc'
+    run('audio/stream-long')
+    await report('stream')
+    // Only now: the emulator crashes when it gets sound while no app records.
     const tone = grpc && playTone(grpc)
-    run('audio/stream')
     const { rms, peak, objectPeak } = await report('stream-sound')
     tone?.stop()
     if (tone) {

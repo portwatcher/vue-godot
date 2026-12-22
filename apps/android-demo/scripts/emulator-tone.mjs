@@ -1,5 +1,6 @@
 // Plays a tone into the microphone of an emulator that runs with `-grpc <port>`.
 // It uses injectAudio of the emulator, so the computer's microphone stays off.
+// It also works with `-no-audio`, but an app must record: else the emulator crashes.
 import http2 from 'node:http2'
 
 const RATE = 16000
