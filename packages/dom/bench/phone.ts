@@ -4,7 +4,7 @@ import './browser'
 import { document } from '../src/install'
 import { type CssSurface, SurfaceHost } from '@vue-godot/css/host'
 import type { BoxMetrics, ScrollTarget } from '@vue-godot/css'
-import { Control, DisplayServer, FileAccess, InputEventKey, type Key, OS, Performance, Time, Vector2 } from 'godot'
+import { Control, DisplayServer, Engine, FileAccess, Input, InputEventKey, type Key, OS, Performance, Time, Vector2 } from 'godot'
 import { type App, type Component, createApp, nextTick, shallowReactive } from 'vue'
 import type { HTMLElement } from '../src/index'
 import { createNullRenderer } from './direct-renderer'
@@ -36,6 +36,14 @@ const at = (values: number[], part: number): number => {
 }
 const summary = (values: number[]) => ({ median: at(values, 0.5), p95: at(values, 0.95), max: at(values, 1), first: Number((values[0] ?? 0).toFixed(2)) })
 const readJson = (path: string): Partial<Job> => (FileAccess.file_exists(path) ? (JSON.parse(FileAccess.get_file_as_string(path)) as Partial<Job>) : {})
+
+function keyPress(character: string): InputEventKey {
+  const event = new InputEventKey()
+  event.keycode = character.toUpperCase().codePointAt(0) as Key
+  event.unicode = character.codePointAt(0)!
+  event.pressed = true
+  return event
+}
 
 /** Splits the time between the script and the engine, also when an event runs inside a native call. */
 class Clock {
@@ -229,6 +237,35 @@ export default class DomProof extends Control {
     this.say('mount', { elements: ELEMENTS, ...Object.fromEntries(Object.entries(times).map(([name, values]) => [name, summary(values)])) })
   }
 
+  /**
+   * The way of a key from the engine to Vue. The key goes through the input queue of Godot, as on a phone.
+   * `frames` counts the pictures drawn between the event and the update of Vue: 0 is an update in the same frame.
+   */
+  private async delay(field: HTMLElement, page: Exposed): Promise<void> {
+    const [wait, frames]: number[][] = [[], []]
+    let answered = 0
+    const onInput = (): void => {
+      const seen = now()
+      const drawn = Number(Engine.get_frames_drawn())
+      void nextTick().then(() => {
+        wait.push(now() - seen)
+        frames.push(Number(Engine.get_frames_drawn()) - drawn)
+        answered++
+      })
+    }
+    field.addEventListener('input', onInput)
+    field.focus()
+    await this.frames(5)
+    const text = 'Conversation number 12'
+    for (const character of text) {
+      Input.parse_input_event(keyPress(character))
+      await this.frames(4)
+    }
+    field.removeEventListener('input', onInput)
+    if (answered !== text.length || page.text !== text) throw new Error(`${answered} answers, the text arrived as ${page.text}`)
+    this.say('delay', { wait: summary(wait), frames: summary(frames) })
+  }
+
   private async interact(test: string): Promise<void> {
     const target = document.createElement('div')
     document.body.append(target)
@@ -237,6 +274,15 @@ export default class DomProof extends Control {
     const page = app.mount(target as never) as unknown as Exposed
     document._bridge.settle()
     this.host.flush()
+    if (test === 'delay') {
+      await this.frames(5)
+      await this.delay(target.querySelector('[data-field]') as HTMLElement, page)
+      DisplayServer.virtual_keyboard_hide()
+      app.unmount()
+      target.remove()
+      this.host.flush()
+      return
+    }
     const receive = this.host.onEvent
     this.watchEvents()
     this.waits = []
@@ -262,10 +308,7 @@ export default class DomProof extends Control {
       field.focus()
       await this.frames(5)
       for (const character of 'Conversation number 12') {
-        const event = new InputEventKey()
-        event.keycode = character.toUpperCase().codePointAt(0) as Key
-        event.unicode = character.codePointAt(0)!
-        event.pressed = true
+        const event = keyPress(character)
         await step(() => this.get_viewport().push_input(event, true))
         await this.frames(2)
       }

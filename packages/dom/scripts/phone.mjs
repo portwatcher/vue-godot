@@ -1,9 +1,9 @@
-// The tests of `bench/phone.ts`: mount, scroll, type, open a dialog. One package has all of them.
+// The tests of `bench/phone.ts`: mount, scroll, type, the way of a key to Vue, open a dialog. One package has all of them.
 //
 //   node scripts/phone.mjs                         on this Mac
 //   node scripts/phone.mjs --export [--arch arm64] only the APK, .artifacts/dom-proof.<arch>.apk
 //   ANDROID_SERIAL=… node scripts/phone.mjs --run [--install] [--out result.json]
-//       [--tests mount,scroll-24,scroll-120,type,dialog] [--rounds 15] [--frames 240] [--starts 1]
+//       [--tests mount,scroll-24,scroll-120,type,delay,dialog] [--rounds 15] [--frames 240] [--starts 1]
 //
 // `--run` writes the options into a file of the app, so another run needs no other package.
 // It installs only with `--install` and leaves the app on the device.
@@ -21,7 +21,7 @@ const { values } = parseArgs({
     run: { type: 'boolean', default: false },
     install: { type: 'boolean', default: false },
     arch: { type: 'string', default: 'arm64' },
-    tests: { type: 'string', default: 'mount,scroll-24,scroll-120,type,dialog' },
+    tests: { type: 'string', default: 'mount,scroll-24,scroll-120,type,delay,dialog' },
     rounds: { type: 'string', default: '15' },
     frames: { type: 'string', default: '240' },
     starts: { type: 'string', default: '1' },
@@ -113,6 +113,7 @@ function print(answer) {
   console.log('\n| test | part | median | p95 | max | first |\n|---|---|---|---|---|---|')
   for (const [name, value] of Object.entries(tests)) {
     if (value.script) for (const part of ['script', 'native', 'wait', 'frame']) console.log(`| ${name}${part === 'frame' ? `, ${value.fps} fps` : ''} | ${part} | ${cell(value[part])} |`)
+    else if (value.wait) for (const [part, unit] of [['wait', 'ms'], ['frames', 'pictures drawn']]) console.log(`| ${name} | ${part}, ${unit} | ${cell(value[part])} |`)
     else console.log(`| ${name} | | ${cell(value)} |`)
   }
 }

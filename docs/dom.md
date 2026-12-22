@@ -41,8 +41,10 @@ only encodes. A sampling profile hides most of the encoder, because QuickJS can 
 Writing the texts byte by byte is 19 % of the mount alone. A prototype that collects numbers in an array and texts in one string needs 88 % fewer
 instructions for the encoding and makes the mount 18 % faster, before the cost of the native side. It needs a new format in the engine.
 
-`npm run test:phone` measures mount, scrolling, typing and a dialog in one app. In a frame of the scroll test the script takes 0.9 ms on a MacBook.
-`godot-js-runtime` 0.2.0 runs promise jobs once for each frame, after drawing. So Vue answers an event of the engine about one frame late.
+`npm run test:phone` measures mount, scrolling, typing, the way of a key to Vue and a dialog in one app. In a frame of the scroll test the script takes 0.9 ms on a MacBook.
+`godot-js-runtime` 0.2.0 runs promise jobs once for each frame, after drawing. So Vue answers an event of the engine one frame late.
+The test `delay` shows it: it sends keys through the input queue of Godot and counts the pictures drawn between the event and the update of Vue.
+With 0.2.0 on a MacBook that is 1 for each key; 0 would be an update in the same frame.
 
 No number comes from a phone yet.
 
