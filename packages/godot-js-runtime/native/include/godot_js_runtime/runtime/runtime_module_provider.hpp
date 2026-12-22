@@ -28,6 +28,9 @@ public:
 			const std::string &specifier) = 0;
 	virtual void after_garbage_collection(JSContext *) noexcept {
 	}
+	// Outside every JavaScript call, once per frame.
+	virtual void after_frame() noexcept {
+	}
 	// The host's accounting of native call time (see ExecutionBudget),
 	// given before install(); it outlives the provider's use of the context.
 	virtual void attach_execution_budget(ExecutionBudget *) noexcept {

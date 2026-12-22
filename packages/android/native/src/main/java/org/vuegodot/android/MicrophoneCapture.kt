@@ -13,6 +13,15 @@ import android.os.Build
 import android.os.Process
 import java.util.concurrent.Executor
 import kotlin.concurrent.thread
+import org.json.JSONObject
+
+/** Who wants the blocks: JavaScript, Godot objects through a signal, or only the level. */
+internal class MicrophoneOutputs(wanted: JSONObject) {
+    val blocks = wanted.getBoolean("blocks")
+    val signal = wanted.getBoolean("signal")
+    val levels = wanted.getBoolean("levels")
+    val muted = wanted.getBoolean("muted")
+}
 
 /**
  * The microphone as 16-bit mono blocks, read on a thread of its own.
@@ -28,7 +37,10 @@ internal class MicrophoneCapture(
     maxQueueMs: Int,
     private val voiceProcessing: Boolean,
     val keepWhileInactive: Boolean,
+    @Volatile var outputs: MicrophoneOutputs,
     private val onBlocks: () -> Unit,
+    private val onSignal: (pcm: ByteArray, sampleRate: Int) -> Unit,
+    private val onLevel: (Map<String, Any>) -> Unit,
     private val onEvent: (Map<String, Any>) -> Unit,
 ) {
     val blocks = AudioBlocks(maxOf(2, maxQueueMs / blockMs))
@@ -104,6 +116,19 @@ internal class MicrophoneCapture(
                 if (count < 0) return end("failed", "The microphone gave the error $count.")
                 filled += count
             }
+            deliver(block)
+        }
+    }
+
+    private fun deliver(block: ByteArray) {
+        val wanted = outputs
+        if (wanted.muted) block.fill(0)
+        if (wanted.signal) onSignal(block, sampleRate)
+        if (wanted.levels) {
+            val (rms, peak) = AudioBlocks.level(block)
+            onLevel(mapOf("id" to id, "rms" to rms, "peak" to peak))
+        }
+        if (wanted.blocks) {
             blocks.put(block)
             onBlocks()
         }

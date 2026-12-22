@@ -24,11 +24,22 @@ class EventQueueTest {
     @Test
     fun `wakes the reader once per batch`() {
         val queue = queue()
+        queue.take()
         repeat(3) { queue.add("back") }
         assertEquals(1, wakes.get())
         queue.take()
         queue.add("back")
         assertEquals(2, wakes.get())
+    }
+
+    @Test
+    fun `does not wake a reader that has not started`() {
+        val queue = queue()
+        queue.add("link", mapOf("url" to "a"))
+        assertEquals(0, wakes.get())
+        assertEquals(listOf("a"), queue.take().urls())
+        queue.add("back")
+        assertEquals(1, wakes.get())
     }
 
     @Test

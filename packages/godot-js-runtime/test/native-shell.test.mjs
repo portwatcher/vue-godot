@@ -247,9 +247,11 @@ test('native build embeds pinned QuickJS-ng and exposes host tests', () => {
     path.join(packageRoot, 'native/SConstruct'),
     'utf-8',
   )
-  for (const source of ['dtoa.c', 'libregexp.c', 'libunicode.c', 'quickjs.c']) {
+  for (const source of ['dtoa.c', 'libregexp.c', 'libunicode.c']) {
     assert.ok(sconstruct.includes(`quickjs_dir.File("${source}")`))
   }
+  // It includes quickjs.c and adds the size of the heap.
+  assert.ok(sconstruct.includes('"src/runtime/quickjs_engine.c"'))
   assert.match(sconstruct, /GODOT_JS_RUNTIME_BUILD_TESTS/)
   assert.match(sconstruct, /tests\/runtime_host_tests\.cpp/)
   assert.match(sconstruct, /GODOT_JS_RUNTIME_SANITIZERS/)
@@ -415,6 +417,11 @@ test('script-language implementation registers public contracts and runtime sett
       `${name} setting definition`,
     )
   }
+  assert.match(
+    projectSettings,
+    /GARBAGE_GROWTH_MB, nullptr, 32, 1, 1024/,
+    'a setting from after the rename has no old key',
+  )
   assert.match(projectSettings, /read the old project setting/)
   assert.match(scriptInstance, /GDExtensionScriptInstanceInfo3/)
   assert.match(scriptInstance, /godot::Ref<JavaScriptScript>/)

@@ -69,7 +69,8 @@ quickjs_sources = [
     quickjs_dir.File("dtoa.c"),
     quickjs_dir.File("libregexp.c"),
     quickjs_dir.File("libunicode.c"),
-    quickjs_dir.File("quickjs.c"),
+    # Includes quickjs.c.
+    "src/runtime/quickjs_engine.c",
 ]
 sources.extend(quickjs_sources)
 

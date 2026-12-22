@@ -23,7 +23,7 @@ async function start(options = {}) {
 
 test('microphone: blocks arrive in order, the last ones before the end', async () => {
   const { native, capture, got, ends, id, record } = await start({ blockMs: 1 })
-  assert.deepEqual(JSON.parse(native.named('startMicrophone')[0][1]), { sampleRate: 16000, blockMs: 10, maxQueueMs: 1000, voiceProcessing: true, keepWhileInactive: false })
+  assert.deepEqual(JSON.parse(native.named('startMicrophone')[0][1]), { sampleRate: 16000, blockMs: 10, maxQueueMs: 1000, voiceProcessing: true, keepWhileInactive: false, outputs: { blocks: true, signal: false, levels: false, muted: false } })
   native.push({ type: 'microphone', id, state: 'started', echoCancellation: true })
   const handle = await capture
   assert.deepEqual([handle.running, handle.echoCancellation, handle.noiseSuppression], [true, true, false])
@@ -58,6 +58,62 @@ test('microphone: stop() is quiet, a new start replaces, a failed start rejects'
   await settle()
   native.push({ type: 'microphone', id: native.named('startMicrophone')[2][0], state: 'ended', reason: 'failed', error: 'in use' })
   await assert.rejects(third, /in use/)
+})
+
+test('microphone: a Godot object takes the sound without JavaScript, and only the level comes', async () => {
+  const target = { method: 'push' }
+  const levels = []
+  const { native, capture, id } = await start({ onBlock: undefined, target, onLevel: (level) => levels.push(level) })
+  assert.deepEqual(JSON.parse(native.named('startMicrophone')[0][1]).outputs, { blocks: false, signal: true, levels: true, muted: false })
+  assert.deepEqual(native.blockTargets(), [target])
+  native.push({ type: 'microphone', id, state: 'started' }, { type: 'microphone-level', id, rms: 0.25, peak: 0.5 })
+  const handle = await capture
+  assert.deepEqual(levels, [{ rms: 0.25, peak: 0.5 }])
+  assert.equal(native.named('takeMicrophoneBlocks').length, 0)
+
+  const outputs = () => JSON.parse(native.named('setMicrophoneOutputs').at(-1)[1])
+  const more = handle.connect({ onBlock() {} })
+  handle.setMuted(true)
+  assert.deepEqual(outputs(), { blocks: true, signal: true, levels: true, muted: true })
+  more.disconnect()
+  assert.equal(outputs().blocks, false)
+  native.push({ type: 'microphone', id, state: 'ended', reason: 'interrupted', error: '' })
+  assert.deepEqual(native.blockTargets(), [])
+})
+
+test('getUserMedia: asks for the permission, gives a track, and ends it', async () => {
+  const native = installNative()
+  native.permissions.microphone = 'prompt'
+  install()
+  const { getUserMedia } = device.deviceCapabilities.getAdapter('media-devices')
+  await device.deviceCapabilities.requireCapability('media-devices')
+  const request = getUserMedia({ audio: { sampleRate: { ideal: 24000 }, echoCancellation: false } })
+  await settle()
+  native.permissions.microphone = 'granted'
+  native.push({ type: 'permission', id: native.named('requestPermission')[0][0], state: 'granted' })
+  await settle()
+  const [id, options] = native.named('startMicrophone')[0]
+  const { sampleRate, voiceProcessing, outputs } = JSON.parse(options)
+  assert.deepEqual([sampleRate, voiceProcessing, outputs.blocks, outputs.signal], [24000, false, false, false])
+  native.push({ type: 'microphone', id, state: 'started', echoCancellation: false, noiseSuppression: false })
+  const [track] = (await request).getTracks()
+  assert.deepEqual(track.getSettings(), { sampleRate: 24000, channelCount: 1, echoCancellation: false, noiseSuppression: false })
+  let ended = 0
+  track.subscribeEnded(() => ended++)
+  native.push({ type: 'microphone', id, state: 'ended', reason: 'inactive', error: '' })
+  assert.equal(ended, 1)
+})
+
+test('getUserMedia: a refusal, a camera and a service that is off reject', async () => {
+  const native = installNative()
+  native.permissions.microphone = 'denied'
+  install()
+  const { getUserMedia } = device.deviceCapabilities.getAdapter('media-devices')
+  await assert.rejects(getUserMedia({ audio: true }), { code: 'permission-denied' })
+  await assert.rejects(getUserMedia({ audio: true, video: true }), { code: 'unsupported-platform' })
+  engine().settings['vue_godot_android/services/microphone'] = false
+  await assert.rejects(device.deviceCapabilities.requireCapability('media-devices'), { code: 'export-misconfiguration' })
+  assert.equal(native.named('startMicrophone').length + native.named('requestPermission').length, 0)
 })
 
 test('microphone: no start without the permission or the project setting', async () => {

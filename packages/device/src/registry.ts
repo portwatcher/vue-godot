@@ -61,11 +61,13 @@ export class DeviceCapabilityRegistry {
     DeviceCapabilityName,
     DeviceCapabilityAdapter
   >()
+  private readonly listeners = new Set<(capability: DeviceCapabilityName) => void>()
 
   register<TName extends DeviceCapabilityName>(
     adapter: DeviceCapabilityAdapter<TName>,
   ): () => void {
     this.adapters.set(adapter.capability, adapter)
+    this.changed(adapter.capability)
     return () => {
       this.unregister(adapter.capability, adapter)
     }
@@ -78,11 +80,25 @@ export class DeviceCapabilityRegistry {
     if (adapter && this.adapters.get(capability) !== adapter) {
       return false
     }
-    return this.adapters.delete(capability)
+    const removed = this.adapters.delete(capability)
+    if (removed) this.changed(capability)
+    return removed
   }
 
   clear(): void {
+    const capabilities = [...this.adapters.keys()]
     this.adapters.clear()
+    capabilities.forEach((capability) => this.changed(capability))
+  }
+
+  /** Called after an adapter came, went or was replaced. Returns the way to stop it. */
+  onAdapterChange(listener: (capability: DeviceCapabilityName) => void): () => void {
+    this.listeners.add(listener)
+    return () => void this.listeners.delete(listener)
+  }
+
+  private changed(capability: DeviceCapabilityName): void {
+    for (const listener of [...this.listeners]) listener(capability)
   }
 
   getAdapter<TName extends DeviceCapabilityName>(

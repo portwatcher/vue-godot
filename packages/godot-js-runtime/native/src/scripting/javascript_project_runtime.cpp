@@ -1372,6 +1372,18 @@ void JavaScriptProjectRuntime::pump_jobs() {
 	impl->apply_pending_reload();
 }
 
+void JavaScriptProjectRuntime::collect_idle_garbage(bool screen_changed) {
+	if (impl != nullptr && !impl->stopping && impl->host != nullptr) {
+		impl->host->collect_idle_garbage(screen_changed, std::chrono::steady_clock::now());
+	}
+}
+
+GarbageCollectionInfo JavaScriptProjectRuntime::garbage_collection_info() const {
+	return impl == nullptr || impl->host == nullptr
+			? GarbageCollectionInfo{}
+			: impl->host->garbage_collection_info();
+}
+
 void JavaScriptProjectRuntime::run_scheduled_jobs() {
 	if (impl == nullptr) {
 		return;

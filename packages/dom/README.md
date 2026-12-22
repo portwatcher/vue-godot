@@ -1,0 +1,137 @@
+# @vue-godot/dom
+
+A DOM subset for Vue Godot. The templates of a web app and its small DOM code run on the
+native CSS engine of [`@vue-godot/css`](../css/README.md), with the stock `vue` package.
+
+> **Prototype.** The package is private and not published. The [design document](../../docs/dom.md)
+> has the decisions, the table of DOM members and the known gaps.
+
+## Installation
+
+The package is not on npm. In this repository:
+
+```bash
+npm install
+npm run build --workspace=packages/device
+npm run build --workspace=packages/browser
+npm run build --workspace=packages/css
+npm run build --workspace=packages/dom
+```
+
+## Quick start
+
+Vue reads `document` once, when it is loaded. So the document has to exist before. With
+`@vue-godot/browser`, the order is: browser APIs, DOM, Vue.
+
+```ts
+// platform.ts: import this file first
+import { installBrowserAPIs } from '@vue-godot/browser'
+import { installDom } from '@vue-godot/dom'
+
+installBrowserAPIs()
+export const document = installDom()
+```
+
+```ts
+import { document } from './platform'
+import { createApp } from 'vue'
+import App from './App.vue'
+
+createApp(App).mount(document.body)
+document.attach(host, environment) // a `SurfaceHost` of @vue-godot/css/host
+```
+
+The DOM uses the `setTimeout` of `@vue-godot/browser`, for example for the `close` event of a dialog.
+
+`attach` can come before or after `mount`. Templates compile as for the web: tags stay plain
+elements, and `isNativeTag` and `isCustomElement` keep their defaults.
+
+## Provided APIs
+
+| Export | Description |
+|---|---|
+| `installDom(target?)` | Creates the document and puts `window`, `document` and the DOM classes on `globalThis` |
+| `@vue-godot/dom/install` | A module that calls `installDom()` when it is imported. Exports `document` |
+| `document.attach(host, environment?)` | Shows the document in an engine surface |
+| `document.detach()` | Destroys the nodes in the engine. The document stays usable |
+| `document.setEnvironment(environment)` | Size, theme, motion, pointer: updates the engine, `matchMedia` and `resize` |
+| `document.setVisibility(state)` | `visibilityState` and `visibilitychange` |
+| `document.onNavigate` | Receives a press on `<a href>` that no listener prevented, and `window.open`: `{ href, target, download }` |
+| `document.handleBack()`, `document.canHandleBack` | The Back button of Android: closes the topmost dialog or list. False when nothing is open |
+| `document.platform` | What the platform provides: `loadImage`, `loadAudio`, `pickFiles`, `pickDate`, `pickColor` |
+| `document.validationMessage` | `(reason, control) => string \| null`: own or translated texts for form validation |
+| `Element`, `HTMLDialogElement`, `PointerEvent`, … | The classes that `installDom` makes global |
+| `<godot-view>` | An element that shows its `control`, a Godot `Control` |
+| `createImageLoader(options?)` from `@vue-godot/dom/godot` | `platform.loadImage`: worker decoding, sizes, memory and disk cache |
+| `createAudioLoader(parent, options?)` from `@vue-godot/dom/godot` | `platform.loadAudio`: MP3, Ogg Vorbis and WAV for `Audio` and `<audio>` |
+| `SceneView` from `@vue-godot/dom/godot` | A 3D scene for a `<godot-view>`. It renders only while it is on the screen |
+| `FakeHost` from `@vue-godot/dom/testing` | An `ElementHost` without an engine for unit tests: tree, focus, text, top layer, events |
+
+### Pictures, sounds, files and Back
+
+```ts
+import { createAudioLoader, createImageLoader } from '@vue-godot/dom/godot'
+
+document.platform = {
+  loadImage: createImageLoader({ resolve: (url) => (url.startsWith('/') ? `res://public${url}` : url) }),
+  loadAudio: createAudioLoader(node), // the players become children of this node
+  pickFiles: async (input) => openPicker(input.accept, input.multiple), // your function: `File` objects, or null
+}
+document.onNavigate = ({ href }) => openInBrowser(href)
+```
+
+Without `loadImage` pictures stay empty, without `loadAudio` `play()` rejects, without `pickFiles` a file field does nothing. Without `pickColor` the DOM shows a palette.
+
+In the handler of the Back button, ask the document first:
+
+```ts
+if (!document.handleBack()) router.back()
+```
+
+### A 3D scene
+
+```ts
+import { SceneView } from '@vue-godot/dom/godot'
+
+const view = new SceneView(scene) // a Node3D with a camera
+onMounted(() => view.attach(element.value))
+onBeforeUnmount(() => view.dispose())
+```
+
+```vue
+<godot-view ref="element" class="h-64 w-full"></godot-view>
+```
+
+Set `isCustomElement: (tag) => tag === 'godot-view'` in the options of the Vue compiler. Pointer events arrive at the element.
+The scene and its `_process` stop while the element is outside the screen or the app is in the background.
+
+### HTML text
+
+`innerHTML`, `v-html` and hoisted static content go through a small parser. No script ever runs: `<script>`,
+`<style>`, `<iframe>`, `<object>`, `<embed>`, `<base>`, `<link>` and `<meta>` are left out with their content, and so
+is every `on…` attribute. The parser does not repair broken markup, and it is no sanitizer for a browser.
+
+## Tests and tools
+
+| Command | Description |
+|---|---|
+| `npm test` | Unit tests on `FakeHost`. After each step the tree of the engine must equal the document |
+| `npm run test:vue -- <vuejs/core checkout>` | The unit tests of `@vue/runtime-dom` on this DOM. `--jsdom` runs them on jsdom, `--verbose` shows the reasons |
+| `npm run test:nuxt -- <folder with nuxt>` | A small Nuxt app with `<NuxtLink>` on this DOM, with the client bundle that `nuxt build` makes |
+| `npm run test:slice` | Two Vue pages in Chrome and on the engine with real taps, drags and keys: HTML, every box, events and focus after each step. Then checks on the engine alone |
+| `npm run bench` | Cost of the renderers in `godot-js-runtime` |
+| `npm run test:phone` | One app that mounts 1,002 elements, scrolls a virtual list, types, counts the frames from a key to the update of Vue, opens a dialog and plays whole sounds from `http:`, `data:` and `blob:`, with the time of each part. `-- --export` makes the APK, `-- --run` runs it on the device in `ANDROID_SERIAL` |
+
+`test:slice` and `bench` need `GODOT_BIN`, `GODOT_JS_RUNTIME` (an unpacked `addons/godot_js_runtime` of a release) and
+the native build of `packages/css`. `test:slice` also needs Google Chrome. The package needs the build of `packages/browser`, and that one of `packages/device`. They run on macOS only for now.
+The APK also needs the Android build of `packages/css`, the Android export templates of Godot and a debug keystore. Its options come from a file that `--run` writes
+(`--tests`, `--rounds`, `--frames`), so a second run needs no other package.
+
+## Requirements
+
+- Vue 3.5
+- `godot-js-runtime` 0.2.0 or later, Godot 4.4 or later (tested with 4.8)
+
+## License
+
+MIT

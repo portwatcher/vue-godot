@@ -56,6 +56,7 @@ export {
   createCameraTexture,
   deactivateCameraTexture,
   listCameraFeeds,
+  onCameraFeedsUpdated,
   resolveCameraFeedId,
 } from './utils/camera.js'
 export type {

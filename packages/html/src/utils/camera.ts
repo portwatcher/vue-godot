@@ -1,4 +1,4 @@
-import { CameraServer, CameraTexture } from 'godot'
+import { Callable, CameraServer, CameraTexture } from 'godot'
 import type { CameraFeed, Image as GodotImage, Texture2D } from 'godot'
 
 export type CameraFeedPosition = 'unspecified' | 'front' | 'back'
@@ -66,7 +66,25 @@ function normalizeFeedPosition(position: number | null): CameraFeedPosition {
   }
 }
 
+// Godot reports no feeds until monitoring is on. It stays on, as it does after
+// Godot's own CameraTexture constructor: turning it off removes the feeds that
+// other users of CameraServer hold. Monitoring asks for no camera permission.
+function readFeedCount(): number {
+  try {
+    if (!CameraServer.is_monitoring_feeds()) {
+      CameraServer.set_monitoring_feeds(true)
+    }
+    return Math.max(0, Math.trunc(Number(CameraServer.get_feed_count())))
+  } catch {
+    return 0
+  }
+}
+
 function readFeedAtIndex(index: number): CameraFeed | null {
+  if (index < 0 || index >= readFeedCount()) {
+    return null
+  }
+
   try {
     return CameraServer.get_feed(index)
   } catch {
@@ -74,14 +92,12 @@ function readFeedAtIndex(index: number): CameraFeed | null {
   }
 }
 
+/**
+ * Lists the camera feeds and turns on feed monitoring. Linux finds its feeds
+ * later: list them again from onCameraFeedsUpdated().
+ */
 export function listCameraFeeds(): CameraFeedInfo[] {
-  let count = 0
-  try {
-    count = Math.max(0, Math.trunc(Number(CameraServer.get_feed_count())))
-  } catch {
-    return []
-  }
-
+  const count = readFeedCount()
   const feeds: CameraFeedInfo[] = []
   for (let index = 0; index < count; index++) {
     const feed = readFeedAtIndex(index)
@@ -116,6 +132,26 @@ export function resolveCameraFeedId(
   }
 
   return readNumberMethod(feed, 'get_id') ?? feedIndex
+}
+
+/** The id of the selected feed, or null while Godot does not report it. */
+export function findCameraFeedId(
+  options: Pick<CameraTextureOptions, 'feedId' | 'feedIndex'> = {},
+): number | null {
+  const id = resolveCameraFeedId(options)
+  return listCameraFeeds().some((feed) => feed.id === id) ? id : null
+}
+
+/**
+ * Calls the listener when Godot has looked for camera feeds, which on Linux is
+ * every second, also without a change. Returns a function that stops it.
+ */
+export function onCameraFeedsUpdated(listener: () => void): () => void {
+  const callable = new Callable(Callable.create(listener))
+  CameraServer.camera_feeds_updated.connect(callable)
+  return () => {
+    CameraServer.camera_feeds_updated.disconnect(callable)
+  }
 }
 
 export function createCameraTexture(

@@ -1,6 +1,9 @@
 // Checks every service in an EXPORTED APK on an emulator and prints a table. A
 // check that did not run is "not run".
-//   node scripts/proof-android.mjs <apk> [--serial <id>] [--only <text>] [--repeat <n>]
+//   node scripts/proof-android.mjs <apk> [--serial <id>] [--only <text>] [--repeat <n>] [--grpc <port>]
+//
+// With --grpc, the port of an emulator that was started with `-grpc <port>`, it
+// plays a tone into the emulator's microphone and checks that the app hears it.
 //
 // The app does what a `vgdemo://run/<screen>/<action>` link says and writes
 // `[android-demo] {json}` lines to the log. The sign-in page is served by this
@@ -15,6 +18,7 @@ import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { aapt2, adb, adbBytes, isEmulator, selectDevice } from '../../../scripts/utils/adb.mjs'
+import { playTone } from './emulator-tone.mjs'
 
 const APP = 'org.vuegodot.androiddemo'
 const PORT = 8099
@@ -24,11 +28,11 @@ const OLD = 'vuegodot-demo-old.txt'
 const SECRETS = 'no_backup/vuegodot_secure'
 /** Start of the code after `#`; the app must get it and nobody may log it. */
 const SECRET = 'demo-secret-'
-const { positionals: [apk], values: { only, repeat, serial } } = parseArgs({
+const { positionals: [apk], values: { grpc, only, repeat, serial } } = parseArgs({
   allowPositionals: true,
-  options: { only: { type: 'string', default: '' }, repeat: { type: 'string', default: '1' }, serial: { type: 'string' } },
+  options: { grpc: { type: 'string' }, only: { type: 'string', default: '' }, repeat: { type: 'string', default: '1' }, serial: { type: 'string' } },
 })
-if (!apk) throw new Error('Usage: proof-android.mjs <apk> [--serial <id>] [--only <text>] [--repeat <n>]')
+if (!apk) throw new Error('Usage: proof-android.mjs <apk> [--serial <id>] [--only <text>] [--repeat <n>] [--grpc <port>]')
 selectDevice(serial)
 if (!isEmulator()) throw new Error('This script is only for an emulator; on a phone open "Test on a phone" in the app')
 
@@ -162,7 +166,19 @@ async function openPage(action = 'browser/sign-in') {
   await sleep(2500)
 }
 
-const tapHttps = () => shell(`input tap ${width / 2} ${Math.round(height * 0.3)}`)
+/** The answers of Android other than "approved"; see tapHttps(). */
+const lostApprovals = []
+/**
+ * Some seconds after the installation Android's own check of the host ends. It
+ * fails for this host and takes the approval back; the browser then opens the
+ * link itself. So approve again right before the tap.
+ */
+const tapHttps = () => {
+  const state = /app\.vuegodot\.test: (\S+)/.exec(shell(`pm get-app-links ${APP}`))?.[1]
+  if (state !== 'approved') lostApprovals.push(state)
+  approveHttpsLinks()
+  shell(`input tap ${width / 2} ${Math.round(height * 0.3)}`)
+}
 const tapScheme = () => shell(`input tap ${width / 2} ${Math.round(height * 0.72)}`)
 
 /** Close the browser; its first back may only close a tip of the browser. */
@@ -203,7 +219,7 @@ const checks = {
     const { initialUrl } = await restart('vgdemo://hello?x=1')
     equal(initialUrl, 'vgdemo://hello?x=1', 'initial link')
     const installed = await report('installed')
-    equal(installed.states.length, 15, 'services')
+    equal(installed.states.length, 16, 'services')
     equal(installed.states.filter((state) => !state.endsWith(' supported')), ['microphone-capture permission-denied', 'notifications permission-denied'], 'states before the user allowed anything')
     return `add-on ${installed.version}`
   },
@@ -526,9 +542,6 @@ const checks = {
   },
   'microphone: ends when the user leaves the app': async () => {
     allow('RECORD_AUDIO')
-    // Android's own list of the starts and stops of the microphone.
-    const lastRecord = () => shell('dumpsys audio').split('\n')
-      .filter((line) => /\brec (start|update|stop|release)\b/.test(line) && line.includes(`pack:${APP}`)).at(-1) ?? ''
     const details = []
     for (const [action, reason, seconds] of [['record-on', 'inactive', 3], ['record-keep', 'background', 12]]) {
       await restart()
@@ -544,6 +557,40 @@ const checks = {
       equal((await report('capture-ended')).reason, reason, 'reason')
     }
     return details.join(', ')
+  },
+  'getUserMedia: asks, a Godot object gets the sound, ends when the user leaves': async () => {
+    forgetPermission('RECORD_AUDIO')
+    await restart()
+    run('audio/stream')
+    await tapElement(/permission_deny_button/)
+    equal((await report('stream-refused')).error, 'NotAllowedError', 'refused')
+    run('audio/stream')
+    await tapElement(/permission_allow_foreground_only_button/)
+    const { sampleRate, channelCount } = await report('stream')
+    equal([sampleRate, channelCount], [16000, 1], 'settings')
+    // Bytes that a Godot object got, blocks and levels that JavaScript got in one second.
+    const { bytes, blocks, levels } = await report('stream-sound')
+    if (bytes < 16000 || bytes > 36000 || blocks < 25 || levels < 10) throw new Error(`${bytes} bytes, ${blocks} blocks, ${levels} levels`)
+    clearLog()
+    run('audio/stop')
+    await waitFor('microphone given back', () => /rec (stop|release)/.test(lastRecord()), 5)
+
+    let sound = 'the level was not checked: needs --grpc'
+    run('audio/stream-long')
+    await report('stream')
+    // Only now: the emulator crashes when it gets sound while no app records.
+    const tone = grpc && playTone(grpc)
+    const { rms, peak, objectPeak } = await report('stream-sound')
+    tone?.stop()
+    if (tone) {
+      if (rms < 0.05 || objectPeak < 0.1) throw new Error(`tone: rms ${rms}, peak ${peak}, peak in the Godot object ${objectPeak}`)
+      sound = `tone with rms ${rms.toFixed(2)}, peak ${peak.toFixed(2)}, in the Godot object ${objectPeak.toFixed(2)}`
+    }
+    shell('input keyevent 3')
+    await sleep(1500)
+    link('vgdemo://back')
+    equal((await report('stream-ended')).active, false, 'active')
+    return `${bytes} bytes, ${blocks} blocks, ${levels} levels in 1 s; ${sound}`
   },
   'audio: a phone call takes the focus and gives it back': async () => {
     await restart()
@@ -606,10 +653,12 @@ const checks = {
     shell('cmd connectivity airplane-mode enable')
     try {
       await report('network', (entry) => !entry.online && entry.type === 'none')
+      equal((await report('browser-network')).onLine, false, 'navigator.onLine')
     } finally {
       shell('cmd connectivity airplane-mode disable')
     }
     const after = await report('network', (entry) => entry.online)
+    equal((await report('browser-network', ({ type }) => type === 'online')).onLine, true, 'navigator.onLine again')
     return `${before.type}, none, ${after.type}`
   },
   'sensors: values, and none after stop': async () => {
@@ -745,6 +794,10 @@ function noSecretInLog() {
 
 const isNotified = () => new RegExp(`NotificationRecord\\(.*pkg=${APP}`).test(shell('dumpsys notification'))
 
+/** The last entry of the app in Android's own list of the starts and stops of the microphone. */
+const lastRecord = () => shell('dumpsys audio').split('\n')
+  .filter((line) => /\brec (start|update|stop|release)\b/.test(line) && line.includes(`pack:${APP}`)).at(-1) ?? ''
+
 class NotRun extends Error {}
 
 function needsDebugApk() {
@@ -773,7 +826,7 @@ async function runCheck(check) {
     if (error instanceof NotRun) return { result: 'not run', detail: error.message }
     failures++
     // The whole log of the device, to look into the failure.
-    fs.writeFileSync(path.join(path.dirname(apk), `proof-failure-${failures}.log`), adb('logcat', '-d'))
+    fs.writeFileSync(path.join(path.dirname(apk), `proof-failure-${path.basename(apk, '.apk')}-${failures}.log`), adb('logcat', '-d'))
     const messages = adb('logcat', '-d', '-v', 'raw', '-s', 'VueGodotAndroid:D').split('\n').slice(-12).join('; ')
     return { result: 'FAIL', detail: `${error.message} [add-on: ${messages}]` }
   }
@@ -795,5 +848,6 @@ try {
   shell(`am clear-debug-app; rm -f ${CHROME_FLAGS}`)
   shell(`rm -f /sdcard/Download/${PICK} /sdcard/Download/vuegodot-demo*.txt /sdcard/Pictures/${PHOTO} /sdcard/vuegodot-proof.xml`)
 }
+if (lostApprovals.length > 0) console.log(`\nAndroid took the approval of the host back: state ${lostApprovals.join(', ')}`)
 console.log(`\n${failures} failed`)
 process.exitCode = failures > 0 ? 1 : 0
