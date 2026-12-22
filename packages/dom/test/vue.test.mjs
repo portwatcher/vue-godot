@@ -126,12 +126,13 @@ test('KeepAlive keeps the element and its engine node', async () => {
 test('Transition: classes, frames and transitionend', async () => {
   const { root, data } = await mounted('<Transition name="fade"><p v-if="s.on"></p></Transition>', { on: true })
   const p = root.querySelector('p')
-  host.computed.set(`${p._id} transition-duration`, '0.05s')
+  host.computed.set(`${p._id} transition-duration`, '1s')
   host.computed.set(`${p._id} transition-delay`, '0s')
   data.on = false
   await nextTick()
   assert.equal(p.className, 'fade-leave-from fade-leave-active')
-  await task(25)
+  // Two animation frames, which take longer on a busy computer.
+  for (let count = 0; count < 100 && p.classList.contains('fade-leave-from'); count++) await task()
   assert.equal(p.className, 'fade-leave-active fade-leave-to')
   assert.equal(p.isConnected, true)
   host.send({ type: 'transitionend', target: p._id, name: 'opacity', elapsed: 0.05, pseudoElement: '' })
