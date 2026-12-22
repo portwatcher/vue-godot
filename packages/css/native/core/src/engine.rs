@@ -2,11 +2,14 @@
 
 use crate::atoms::{Atom, Atoms};
 use crate::dom::{matches, state, Element, Kind, NodeId, Tree, NONE};
+use crate::edit::Control;
 use crate::host::Host;
+use crate::input::Input;
 use crate::layout::{BoxState, Ifc};
 use crate::style::{self, CalcPool, Cx, Outer, Prop, Style, Vars};
 use crate::table::{media_matches, parse_inline, reach, Decl, MediaEnv, Sheet};
-use crate::value::{self, Tok, Toks, Units};
+use crate::scroll::Scrolling;
+use crate::value::{self, Rgba, Tok, Toks, Units};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -15,6 +18,10 @@ use taffy::style::Display;
 pub struct Node {
     /// Id that the renderer uses; 0 for boxes that the engine made.
     pub public: u32,
+    /// Event types that this node wants, for itself and what is below it.
+    pub listens: u64,
+    pub natural: Option<taffy::geometry::Size<f32>>,
+    pub control: Option<Box<Control>>,
     pub kind: Kind,
     pub parent: NodeId,
     pub children: Vec<NodeId>,
@@ -22,8 +29,8 @@ pub struct Node {
     pub text: Option<Rc<str>>,
     pub inline: Option<Rc<[Decl]>>,
     pub style: Rc<Style>,
-    /// `::before`, `::after`.
-    pub pseudos: [NodeId; 2],
+    /// `::before`, `::after`, `::backdrop`.
+    pub pseudos: [NodeId; 3],
     /// The box this node is laid out in: its layout parent, or the owner of its inline context.
     pub box_parent: NodeId,
     pub layout: Option<Box<BoxState>>,
@@ -41,6 +48,8 @@ pub mod flag {
     pub const BOXES: u8 = 8;
     pub const LIVE: u8 = 16;
     pub const REPLACED: u8 = 32;
+    /// In the top layer: a box of the root, above everything.
+    pub const TOP: u8 = 64;
 }
 
 #[derive(PartialEq, Eq, Hash)]
@@ -65,7 +74,7 @@ pub struct Engine {
     pub nodes: Vec<Node>,
     free: Vec<NodeId>,
     /// Public ids from the renderer to node slots.
-    ids: Vec<NodeId>,
+    pub ids: Vec<NodeId>,
     pub root: NodeId,
     pub env: Env,
     pub calcs: Rc<RefCell<CalcPool>>,
@@ -73,10 +82,20 @@ pub struct Engine {
     pub fonts: HashMap<(Rc<str>, u16, bool), u32>,
     pub host: Box<dyn Host>,
     pub rem: f32,
+    /// `overflow` of `html` and `body`: the first that is set belongs to the page.
+    pub page_overflow: [taffy::geometry::Point<taffy::style::Overflow>; 2],
+    /// Background of `html` and `body`: the first that is set covers the page.
+    pub canvas: [Rgba; 2],
+    pub scroll: Scrolling,
+    pub input: Input,
+    /// Every `<input>` and `<textarea>`.
+    pub controls: Vec<NodeId>,
     pub layout_dirty: bool,
     pub paint_dirty: bool,
     blank: Rc<Style>,
     pub stats: Stats,
+    /// Text that the last call through the C ABI returned.
+    pub answer: String,
     names: Names,
 }
 
@@ -91,7 +110,13 @@ pub struct Stats {
     pub nodes: u32,
 }
 
+pub const PAGE_VISIBLE: taffy::geometry::Point<taffy::style::Overflow> =
+    taffy::geometry::Point { x: taffy::style::Overflow::Visible, y: taffy::style::Overflow::Visible };
+
 struct Names {
+    body: Atom,
+    input: Atom,
+    textarea: Atom,
     class: Atom,
     style: Atom,
     id: Atom,
@@ -138,6 +163,9 @@ impl Engine {
             width: a("width"),
             height: a("height"),
             br: a("br"),
+            body: a("body"),
+            input: a("input"),
+            textarea: a("textarea"),
             state_attrs: vec![
                 (a("disabled"), state::DISABLED),
                 (a("checked"), state::CHECKED),
@@ -160,10 +188,16 @@ impl Engine {
             fonts: HashMap::new(),
             host,
             rem: 16.0,
+            page_overflow: [PAGE_VISIBLE; 2],
+            canvas: [Rgba::TRANSPARENT; 2],
+            scroll: Scrolling::default(),
+            input: Input::default(),
+            controls: Vec::new(),
             layout_dirty: true,
             paint_dirty: true,
             blank: Rc::new(style::initial(style::initial_text(), None)),
             stats: Stats::default(),
+            answer: String::new(),
             names,
         }
     }
@@ -203,6 +237,9 @@ impl Engine {
     pub fn alloc(&mut self, kind: Kind) -> NodeId {
         let node = Node {
             public: 0,
+            listens: 0,
+            natural: None,
+            control: None,
             kind,
             parent: NONE,
             children: Vec::new(),
@@ -210,7 +247,7 @@ impl Engine {
             text: None,
             inline: None,
             style: self.blank.clone(),
-            pseudos: [NONE; 2],
+            pseudos: [NONE; 3],
             box_parent: NONE,
             layout: None,
             flags: flag::LIVE | flag::SUBTREE | flag::BOXES,
@@ -247,6 +284,10 @@ impl Engine {
         }
         self.nodes[node as usize].element =
             Some(Box::new(Element { tag, id: 0, classes: Vec::new(), attrs: Vec::new(), state: 0 }));
+        if tag == self.names.input || tag == self.names.textarea {
+            self.nodes[node as usize].control = Some(Box::default());
+            self.controls.push(node);
+        }
         self.bind(id, node);
     }
 
@@ -284,6 +325,7 @@ impl Engine {
         let at = list.iter().position(|n| *n == before).unwrap_or(list.len());
         list.insert(at, child);
         self.nodes[child as usize].parent = parent;
+        self.follow_document(parent);
         self.mark(child, flag::SUBTREE);
         self.structure_changed(parent, at);
     }
@@ -319,6 +361,7 @@ impl Engine {
         if parent == NONE {
             return false;
         }
+        self.forget_subtree(node);
         let list = &mut self.nodes[parent as usize].children;
         let at = list.iter().position(|n| *n == node).unwrap_or(0);
         list.remove(at);
@@ -350,6 +393,8 @@ impl Engine {
             return;
         }
         slot.flags = 0;
+        self.release_control(node);
+        let slot = &mut self.nodes[node as usize];
         let public = std::mem::take(&mut slot.public);
         let children = std::mem::take(&mut slot.children);
         let pseudos = slot.pseudos;
@@ -367,9 +412,6 @@ impl Engine {
     pub fn release_box(&mut self, state: BoxState) {
         if state.item != 0 {
             self.host.free_item(state.item);
-        }
-        if state.scroll_item != 0 {
-            self.host.free_item(state.scroll_item);
         }
         if let Some(ifc) = state.ifc {
             self.host.free_paragraph(ifc.paragraph);
@@ -390,6 +432,7 @@ impl Engine {
         let parent = self.nodes[node as usize].parent;
         if parent != NONE {
             self.dirty_boxes(parent);
+            self.follow_document(parent);
         }
     }
 
@@ -438,13 +481,20 @@ impl Engine {
             element.attrs.push((name, value.into()));
         }
         self.invalidate(node, reached);
+        if self.nodes[node as usize].control.is_some() {
+            self.follow_document(node);
+            self.refresh_control(node);
+        }
     }
 
     pub fn set_state(&mut self, id: u32, bits: u32, on: bool) {
         let node = self.node_of(id);
-        if node == NONE {
-            return;
+        if node != NONE {
+            self.set_state_of(node, bits, on);
         }
+    }
+
+    pub fn set_state_of(&mut self, node: NodeId, bits: u32, on: bool) {
         let Some(element) = self.nodes[node as usize].element.as_mut() else { return };
         let next = if on { element.state | bits } else { element.state & !bits };
         let changed = next ^ element.state;
@@ -514,6 +564,8 @@ impl Engine {
         if force || flags & (flag::STYLE | flag::SUBTREE) != 0 {
             let old = self.nodes[node as usize].style.clone();
             let next = self.compute(node, parent_style, 0).unwrap_or_else(|| self.blank.clone());
+            let next = self.move_to_page(node, next);
+            let next = if self.nodes[node as usize].flags & flag::TOP != 0 { Self::lifted(next) } else { next };
             if !Rc::ptr_eq(&old, &next) {
                 let blockifies = |s: &Style| matches!(s.layout.display, Display::Flex | Display::Grid);
                 below |= old.text != next.text
@@ -531,7 +583,8 @@ impl Engine {
                     self.rem = rem;
                     self.share.clear();
                     let again = self.compute(node, parent_style, 0);
-                    self.nodes[node as usize].style = again.unwrap_or_else(|| self.blank.clone());
+                    let again = again.unwrap_or_else(|| self.blank.clone());
+                    self.nodes[node as usize].style = self.move_to_page(node, again);
                     below = true;
                 }
             }
@@ -542,6 +595,42 @@ impl Engine {
             let child = self.nodes[node as usize].children[index];
             self.restyle_node(child, &style, below);
         }
+    }
+
+    /// `overflow` and the background of `html`, or else of `body`, belong to the whole page.
+    fn move_to_page(&mut self, node: NodeId, style: Rc<Style>) -> Rc<Style> {
+        let is_body = self.nodes[node as usize].parent == self.root
+            && self.nodes[node as usize].element.as_ref().is_some_and(|e| e.tag == self.names.body);
+        if node != self.root && !is_body {
+            return style;
+        }
+        let mut own = (*style).clone();
+        let slot = usize::from(is_body);
+        if slot == 0 || self.page_overflow[0] == PAGE_VISIBLE {
+            self.page_overflow[slot] = std::mem::replace(&mut own.layout.overflow, PAGE_VISIBLE);
+            own.clips = false;
+        }
+        if slot == 0 || self.canvas[0].a == 0.0 {
+            self.canvas[slot] = std::mem::replace(&mut own.background, Rgba::TRANSPARENT);
+        }
+        Rc::new(own)
+    }
+
+    /// A box in the top layer is always out of flow.
+    fn lifted(style: Rc<Style>) -> Rc<Style> {
+        if style.outer == Outer::None || style.layout.position.is_out_of_flow() {
+            return style;
+        }
+        let mut own = (*style).clone();
+        own.layout.position = taffy::style::Position::Fixed;
+        own.outer = Outer::Block;
+        Rc::new(own)
+    }
+
+    /// Boxes of the top layer, in paint order.
+    fn top_boxes(&self) -> Vec<NodeId> {
+        let shown = |n: &NodeId| *n != NONE && self.nodes[*n as usize].style.outer != Outer::None;
+        self.input.top.iter().flat_map(|t| [self.nodes[t.node as usize].pseudos[2], t.node]).filter(shown).collect()
     }
 
     /// Anonymous boxes hold the inherited values of their owner.
@@ -561,27 +650,43 @@ impl Engine {
         Rc::new(style)
     }
 
+    pub fn placeholder_style(&mut self, node: NodeId) -> Option<Rc<Style>> {
+        let own = self.nodes[node as usize].style.clone();
+        self.compute(node, &own, 3)
+    }
+
     fn restyle_pseudos(&mut self, node: NodeId) {
         let host_style = self.nodes[node as usize].style.clone();
-        for slot in 0..2 {
-            let style = self.compute(node, &host_style, slot as u8 + 1).filter(|s| s.content.is_some() && s.outer != Outer::None);
+        let on_top = self.nodes[node as usize].flags & flag::TOP != 0 && host_style.outer != Outer::None;
+        for slot in 0..3 {
+            let backdrop = slot == 2;
+            let style = if backdrop {
+                if on_top { self.compute(node, &host_style, 4) } else { None }
+            } else {
+                self.compute(node, &host_style, slot as u8 + 1).filter(|s| s.content.is_some())
+            };
+            let style = style.filter(|s| s.outer != Outer::None);
+            let owner = if backdrop { self.root } else { node };
             let old = self.nodes[node as usize].pseudos[slot];
             match (style, old) {
                 (None, NONE) => {}
                 (None, old) => {
                     self.nodes[node as usize].pseudos[slot] = NONE;
                     self.release(old);
-                    self.dirty_boxes(node);
+                    self.dirty_boxes(owner);
                 }
                 (Some(style), old) => {
                     let pseudo = if old == NONE { self.alloc(Kind::Pseudo) } else { old };
                     let before = self.nodes[pseudo as usize].style.clone();
                     self.nodes[pseudo as usize].parent = node;
-                    self.nodes[pseudo as usize].text = style.content.clone();
+                    self.nodes[pseudo as usize].text = if backdrop { Some("".into()) } else { style.content.clone() };
                     self.nodes[pseudo as usize].flags &= !(flag::STYLE | flag::SUBTREE);
+                    if backdrop {
+                        self.nodes[pseudo as usize].flags |= flag::TOP;
+                    }
                     self.nodes[node as usize].pseudos[slot] = pseudo;
                     if old == NONE {
-                        self.dirty_boxes(node);
+                        self.dirty_boxes(owner);
                     } else {
                         self.changed(pseudo, &before, &style);
                     }
@@ -944,6 +1049,8 @@ impl Engine {
             match child_slot.kind {
                 Kind::Comment => {}
                 Kind::Text => out.push(child),
+                // The root collects the top layer.
+                _ if child_slot.flags & flag::TOP != 0 => {}
                 _ => match child_slot.style.outer {
                     Outer::None => {}
                     Outer::Contents => self.flat_children(child, out),
@@ -960,7 +1067,7 @@ impl Engine {
         let slot = &mut self.nodes[node as usize];
         slot.box_parent = parent;
         if slot.layout.is_none() {
-            slot.layout = Some(Box::default());
+            slot.layout = Some(Box::new(BoxState { hoisted_by: NONE, ..BoxState::default() }));
             slot.flags |= flag::BOXES;
         }
     }
@@ -1023,7 +1130,8 @@ impl Engine {
                     let s = &e.nodes[n as usize];
                     s.kind != Kind::Text && s.style.outer == Outer::Block && !s.style.layout.position.is_out_of_flow()
                 };
-                let mixed = items || flat.iter().any(|n| blocky(self, *n));
+                let top = if node == self.root { self.top_boxes() } else { Vec::new() };
+                let mixed = items || !top.is_empty() || flat.iter().any(|n| blocky(self, *n));
                 if mixed {
                     let mut run: Vec<NodeId> = Vec::new();
                     let mut flush = |e: &mut Engine, run: &mut Vec<NodeId>, boxes: &mut Vec<NodeId>| {
@@ -1059,6 +1167,10 @@ impl Engine {
                         }
                     }
                     flush(self, &mut run, &mut boxes);
+                    for child in top {
+                        self.ensure_box(child, node);
+                        boxes.push(child);
+                    }
                     if items && boxes.iter().any(|n| self.nodes[*n as usize].style.order != 0) {
                         boxes.sort_by_key(|n| self.nodes[*n as usize].style.order);
                     }

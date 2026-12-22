@@ -19,6 +19,8 @@ pub mod state {
     pub const INVALID: u32 = 1 << 10;
     pub const REQUIRED: u32 = 1 << 11;
     pub const READ_ONLY: u32 = 1 << 12;
+    pub const MODAL: u32 = 1 << 13;
+    pub const POPOVER_OPEN: u32 = 1 << 14;
 }
 
 pub type NodeId = u32;

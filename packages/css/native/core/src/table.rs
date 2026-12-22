@@ -97,7 +97,7 @@ pub mod reach {
 pub struct Sheet {
     pub rules: Vec<Rule>,
     /// Indexed by pseudo element: 0 element, 1 before, 2 after, 3 placeholder.
-    pub buckets: [Buckets; 4],
+    pub buckets: [Buckets; 5],
     pub media: Vec<Rc<str>>,
     pub media_on: Vec<bool>,
     pub registered: HashMap<Atom, Registered>,
@@ -333,7 +333,7 @@ impl Sheet {
     }
 
     fn index(&mut self, rule: u32, selector: Rc<Selector>) {
-        let bucket = &mut self.buckets[selector.pseudo.min(3) as usize];
+        let bucket = &mut self.buckets[selector.pseudo.min(4) as usize];
         let entry = || IndexedSelector { rule, selector: selector.clone() };
         let mut keys = Vec::new();
         if selector.compounds.first().is_some_and(|c| compound_keys(c, &mut keys)) {

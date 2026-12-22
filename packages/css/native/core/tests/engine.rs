@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 use vuegodot_css_core::engine::{Engine, Env};
-use vuegodot_css_core::host::{wrap, BoxPaint, Host, ItemState, Run, Seg};
+use vuegodot_css_core::host::{wrap, BoxPaint, Host, ItemState, Run, Seg, TextInput};
 use vuegodot_css_core::table::{media_matches, MediaEnv};
 use vuegodot_css_core::value::Rgba;
 
@@ -12,6 +12,10 @@ struct Log {
     boxes: usize,
     live_items: i32,
     live_paragraphs: i32,
+    texts: usize,
+    clipboard: String,
+    /// Active, text, and the place of the caret.
+    input: Option<(bool, String, [f32; 4])>,
 }
 
 #[derive(Default)]
@@ -20,6 +24,8 @@ struct Double {
     /// Characters with the run they belong to and their width.
     paragraphs: Vec<Vec<(char, u32, f32)>>,
     items: u32,
+    /// Widths of the characters of each committed part.
+    parts: Vec<Vec<f32>>,
 }
 
 impl Host for Double {
@@ -53,9 +59,23 @@ impl Host for Double {
                 x = 0.0;
             }
             for (_, run, w) in &text[start..end] {
+                let commit = flags & wrap::COMMIT != 0;
                 match out.last_mut() {
-                    Some(s) if s.line == line && s.run == *run => s.width += w,
-                    _ => out.push(Seg { line, run: *run, x, width: *w, handle: u32::from(flags & wrap::COMMIT != 0) }),
+                    Some(s) if s.line == line && s.run == *run => {
+                        s.width += w;
+                        s.end += 1;
+                    }
+                    last => {
+                        let from = last.filter(|s| s.run == *run).map_or(0, |s| s.end);
+                        if commit {
+                            self.parts.push(Vec::new());
+                        }
+                        let handle = if commit { self.parts.len() as u32 } else { 0 };
+                        out.push(Seg { line, run: *run, x, width: *w, handle, start: from, end: from + 1 });
+                    }
+                }
+                if commit {
+                    self.parts.last_mut().unwrap().push(*w);
                 }
                 x += w;
             }
@@ -79,7 +99,42 @@ impl Host for Double {
     fn draw_box(&mut self, _: u32, _: &BoxPaint) {
         self.log.borrow_mut().boxes += 1;
     }
-    fn draw_text(&mut self, _: u32, _: u32, _: f32, _: f32, _: Rgba) {}
+    fn draw_text(&mut self, _: u32, _: u32, _: f32, _: f32, _: Rgba) {
+        self.log.borrow_mut().texts += 1;
+    }
+    fn draw_rect(&mut self, _: u32, _: [f32; 4], _: Rgba) {}
+    fn caret_x(&mut self, seg: u32, character: u32) -> f32 {
+        self.parts[seg as usize - 1].iter().take(character as usize).sum()
+    }
+    fn hit_char(&mut self, seg: u32, x: f32) -> u32 {
+        let widths = &self.parts[seg as usize - 1];
+        (x / widths[0]).round().clamp(0.0, widths.len() as f32) as u32
+    }
+    fn breaks(&mut self, text: &str, words: bool) -> Vec<u32> {
+        let chars: Vec<char> = text.chars().collect();
+        if !words {
+            return (1..=chars.len() as u32).collect();
+        }
+        let mut out = Vec::new();
+        for i in 0..chars.len() {
+            if chars[i] != ' ' && (i == 0 || chars[i - 1] == ' ') {
+                out.push(i as u32);
+            }
+            if chars[i] != ' ' && chars.get(i + 1).is_none_or(|c| *c == ' ') {
+                out.push(i as u32 + 1);
+            }
+        }
+        out
+    }
+    fn clipboard_get(&mut self) -> String {
+        self.log.borrow().clipboard.clone()
+    }
+    fn clipboard_set(&mut self, text: &str) {
+        self.log.borrow_mut().clipboard = text.to_string();
+    }
+    fn text_input(&mut self, input: &TextInput) {
+        self.log.borrow_mut().input = Some((input.active, input.text.to_string(), input.caret));
+    }
 }
 
 struct Page {

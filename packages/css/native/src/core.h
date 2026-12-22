@@ -25,6 +25,8 @@ struct VgcssSeg {
 	float x;
 	float width;
 	uint32_t handle;
+	uint32_t start;
+	uint32_t end;
 };
 
 struct VgcssBox {
@@ -43,7 +45,18 @@ struct VgcssItemState {
 	float matrix[6];
 	float opacity;
 	uint32_t clip;
-	float size[2];
+	float clip_rect[4];
+	float scroll[2];
+};
+
+struct VgcssTextInput {
+	bool active;
+	bool restart;
+	uint32_t kind;
+	const uint8_t *text;
+	size_t length;
+	uint32_t selection[2];
+	float caret[4];
 };
 
 struct VgcssHost {
@@ -59,6 +72,13 @@ struct VgcssHost {
 	void (*clear_item)(void *, uint32_t);
 	void (*draw_box)(void *, uint32_t, const VgcssBox *);
 	void (*draw_text)(void *, uint32_t, uint32_t, float, float, const VgcssRgba *);
+	void (*draw_rect)(void *, uint32_t, const float *, const VgcssRgba *);
+	float (*caret_x)(void *, uint32_t, uint32_t);
+	uint32_t (*hit_char)(void *, uint32_t, float);
+	size_t (*breaks)(void *, const uint8_t *, size_t, bool, uint32_t *, size_t);
+	size_t (*clipboard_get)(void *, uint8_t *, size_t);
+	void (*clipboard_set)(void *, const uint8_t *, size_t);
+	void (*text_input)(void *, const VgcssTextInput *);
 };
 
 struct VgcssStats {
@@ -77,10 +97,37 @@ void vgcss_update(VgcssEngine *);
 void vgcss_paint(VgcssEngine *);
 bool vgcss_rect(const VgcssEngine *, uint32_t id, float *out);
 VgcssStats vgcss_stats(VgcssEngine *);
+void vgcss_time(VgcssEngine *, double now);
+void vgcss_pointer(VgcssEngine *, uint32_t phase, int32_t id, uint32_t kind, float x, float y, int32_t button, uint32_t buttons, uint32_t modifiers);
+void vgcss_wheel(VgcssEngine *, float x, float y, float dx, float dy, uint32_t modifiers);
+void vgcss_key(VgcssEngine *, bool down, uint32_t keycode, uint32_t physical, uint32_t unicode, bool repeat, uint32_t modifiers);
+void vgcss_compose(VgcssEngine *, const uint8_t *data, size_t length, uint32_t caret);
+void vgcss_frame(VgcssEngine *, double now);
+void vgcss_observe(VgcssEngine *);
+bool vgcss_next_event(VgcssEngine *, const uint8_t **data, size_t *length);
+void vgcss_answer(VgcssEngine *, bool prevented);
+void vgcss_begin_events(VgcssEngine *);
+void vgcss_end_events(VgcssEngine *);
+void vgcss_listen(VgcssEngine *, uint32_t id, const uint8_t *kind, size_t length, bool on);
+void vgcss_capture(VgcssEngine *, uint32_t id, int32_t pointer, bool on);
+bool vgcss_focus(VgcssEngine *, uint32_t id, int32_t visible, bool prevent_scroll);
+void vgcss_blur(VgcssEngine *);
+uint32_t vgcss_focused(VgcssEngine *);
+uint32_t vgcss_hit_test(VgcssEngine *, float x, float y);
+bool vgcss_covers(VgcssEngine *, float x, float y);
+void vgcss_scroll_to(VgcssEngine *, uint32_t id, float x, float y, uint32_t behavior);
+void vgcss_scroll_into_view(VgcssEngine *, uint32_t id, uint32_t block, uint32_t inline_axis, bool smooth);
+uint32_t vgcss_metrics(VgcssEngine *, uint32_t id, float *out);
+void vgcss_show_top_layer(VgcssEngine *, uint32_t id, uint32_t kind);
+void vgcss_hide_top_layer(VgcssEngine *, uint32_t id);
+bool vgcss_go_back(VgcssEngine *);
+bool vgcss_text_state(VgcssEngine *, uint32_t id, const uint8_t **data, size_t *length, uint32_t *selection);
+void vgcss_set_text_state(VgcssEngine *, uint32_t id, const uint8_t *data, size_t length, int32_t start, int32_t end);
 size_t vgcss_heap_bytes();
 }
 
 namespace vgcss {
 constexpr uint32_t WRAP_ANYWHERE = 1;
 constexpr uint32_t WRAP_COMMIT = 2;
+constexpr uint32_t WRAP_KEEP_SPACES = 4;
 } // namespace vgcss
