@@ -42,6 +42,15 @@ transform on that item, without JavaScript, cascade or layout.
 | `packages/css/src/host.ts` | `SurfaceHost`: the element interface over the native control |
 | `packages/css/scripts` | Native build, benchmark, parity, coverage |
 
+### Fonts and lines
+
+- A family can have several files, each with its `unicode-range`. The engine splits a text into parts by file.
+- Text that no added font covers comes from the system. For Chinese, Japanese and Korean the order is: a system family that
+  `font-family` names, the font of the language (`lang` of the nearest ancestor), then the choice of the system, sans-serif first.
+- `CssSurface` breaks lines itself. Godot gives the places where a line can break; `word-break`, `overflow-wrap`, `text-wrap` and
+  the spaces at the end of a line follow CSS. `overflow-wrap: anywhere` makes the minimum width of the box smaller, `break-word`
+  does not.
+
 ### Rounded boxes and pixels of the screen
 
 `StyleBoxFlat` uploads GPU buffers for each box. So a rounded box, a ring or a shadow is a nine-patch from a shared texture of white
@@ -238,20 +247,20 @@ Rules for text controls:
 - There are no selection handles for touch and no `::selection` colours yet.
 - When the screen keyboard opens, the caller gives the engine the smaller viewport. The engine does not move the page itself.
 
-### Inline SVG (planned)
+### Inline SVG
 
 - The caller creates the SVG elements like all others: `createElement(id, 'path')`, `setAttribute(id, 'd', …)`. It never
   makes a texture. SVG tags and attributes keep their case, such as `viewBox` and `linearGradient`.
+- The engine writes the subtree with its computed paint as one document. Godot's own SVG reader (ThorVG) makes the picture.
 - Elements: `svg`, `g`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `defs`, `symbol`, `use` with a
-  local `href`, `linearGradient`, `radialGradient`, `stop`, `clipPath`. Others are ignored with a warning in
-  development builds. There is no SVG text, filter or script.
-- `fill`, `stroke`, `stroke-width`, `stroke-linecap`, `stroke-linejoin`, `stroke-dasharray`, `stroke-dashoffset`,
-  `opacity`, `fill-opacity`, `stroke-opacity`, `fill-rule`, `transform` and `color` take the computed style. An
-  attribute of the same name is a hint with a lower priority than every rule. `currentColor` is the computed `color`.
+  local `href`, `linearGradient`, `radialGradient`, `stop`, `clipPath`. There is no SVG text, picture, filter or script.
+- `fill`, `stroke`, `stroke-width`, `opacity`, `color` and `display` take the computed style of each shape. An attribute of
+  the same name counts only where no rule does. The other paint attributes count as written; CSS cannot change them yet.
+  `currentColor` is the computed `color`. `fill` and `stroke` on an ancestor of the `svg` do not reach it.
 - The size comes from CSS, then from the `width` and `height` attributes, then from `viewBox`, else 300 x 150.
   `preserveAspectRatio` applies.
-- The engine keeps drawn icons in a cache with the key content, size in physical pixels and resolved paint. The same
-  icon in the same colour is drawn once for the whole surface, and a colour change on hover or with the theme needs no layout.
+- The document is the key of a cache. A drawing with one colour is a white mask in the shared texture of the boxes: the same
+  icon is drawn once for the whole surface, and a colour change on hover or with the theme draws no new picture.
 - The target of an event is the `svg` element, not a shape in it.
 
 ### Accessibility (planned, built last)
@@ -279,6 +288,7 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
 - 2026-12-22: `ChangeBatch.take()` returns `{ numbers, texts }`, and `count` is only 0 or more, not the number of operations
   (asked by the DOM layer). `ElementHost` is the same.
 - 2026-12-22: the DOM layer sends `load` and `error` of pictures itself. The engine does not send them.
+- 2026-12-23: `addFont` has an optional third argument, the `unicode-range` of the file. Calls with two arguments work as before.
 
 ### Errors
 
@@ -366,13 +376,13 @@ box as a plain rectangle, which is wrong for rounded corners, it was 16 ms.
 
 ## Known gaps of the prototype
 
-- **Paint**: gradients and background images, ellipsis, underline, dashed
-  borders, rounded clips, group opacity, inset
-  blur, `filter`, `backdrop-filter`, `clip-path` other than `polygon()`, masks, backgrounds of inline
-  elements, and SVG.
+- **Paint**: background pictures by address, ellipsis, underline, dashed borders, rounded clips, group opacity, inset
+  blur, `filter`, `backdrop-filter`, `clip-path` other than `polygon()`, masks and backgrounds of inline elements.
+  `background-clip: text` leaves the background out. Radial and conic gradients are sampled at small triangles, so
+  their hard stops are not sharp. The middle hint of a gradient (a length without a colour) counts as the default.
 - **Behaviour**: touch selection handles, the list of a `select`, cursor shapes.
 - **Cascade**: `@container` conditions are ignored, `@starting-style` and `@font-face` are not
   read, and vendor pseudo elements do not match. `z-index` sorts inside the parent only.
-- **Text**: no bidirectional layout, `:lang()` never matches, `text-wrap: balance` and `pretty` break like normal text.
+- **Text**: no bidirectional layout. `text-wrap: pretty` breaks like normal text, and `balance` works up to six lines.
 
 `node scripts/coverage.mjs <final.css>` counts what a stylesheet uses and gives the status of each item.
