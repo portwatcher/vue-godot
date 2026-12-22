@@ -15,6 +15,8 @@ import {
 import {
   createCameraTexture,
   deactivateCameraTexture,
+  findCameraFeedId,
+  onCameraFeedsUpdated,
 } from '../utils/camera.js'
 import { warnUnsupportedStyleProps } from '../utils/styleMapping.js'
 import { htmlStyleProp } from '../utils/styleProps.js'
@@ -52,22 +54,35 @@ export const CameraView = defineComponent({
     )
     const texture = shallowRef<CameraTexture | null>(null)
 
+    let shownFeedId: number | null = null
+
+    function showSelectedFeed(): void {
+      deactivateCameraTexture(texture.value)
+      shownFeedId = findCameraFeedId(props)
+      texture.value = createCameraTexture({
+        feedId: props.feedId,
+        feedIndex: props.feedIndex,
+        whichFeed: props.whichFeed,
+        active: props.active,
+      })
+    }
+
     watch(
       () => [props.feedId, props.feedIndex, props.whichFeed, props.active],
-      () => {
-        deactivateCameraTexture(texture.value)
-        texture.value = createCameraTexture({
-          feedId: props.feedId,
-          feedIndex: props.feedIndex,
-          whichFeed: props.whichFeed,
-          active: props.active,
-        })
-      },
+      showSelectedFeed,
       { immediate: true },
     )
 
     if (getCurrentInstance()) {
+      // Feeds can appear after the mount, or disappear.
+      const stopFeedUpdates = onCameraFeedsUpdated(() => {
+        if (findCameraFeedId(props) !== shownFeedId) {
+          showSelectedFeed()
+        }
+      })
+
       onBeforeUnmount(() => {
+        stopFeedUpdates()
         deactivateCameraTexture(texture.value)
         texture.value = null
       })

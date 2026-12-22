@@ -196,11 +196,32 @@ export function load(url, context, nextLoad) {
         }
 
         export class CameraServer {
+          // As Godot 4.8: no feeds are reported until monitoring is on.
+          static is_monitoring_feeds() {
+            return mockCameraServerState().monitoring === true
+          }
+
+          static set_monitoring_feeds(value) {
+            mockCameraServerState().monitoring = value
+          }
+
+          static camera_feeds_updated = {
+            connect(callable) {
+              ;(mockCameraServerState().listeners ??= []).push(callable)
+            },
+            disconnect(callable) {
+              const state = mockCameraServerState()
+              state.listeners = state.listeners.filter((it) => it !== callable)
+            },
+          }
+
           static get_feed_count() {
-            return mockCameraServerState().feeds.length
+            const state = mockCameraServerState()
+            return state.monitoring ? state.feeds.length : 0
           }
 
           static get_feed(index) {
+            if (!mockCameraServerState().monitoring) return null
             const feed = mockCameraServerState().feeds[index]
             return feed == null ? null : toCameraFeed(feed, index)
           }

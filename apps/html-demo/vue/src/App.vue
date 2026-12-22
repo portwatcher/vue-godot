@@ -504,11 +504,10 @@
   <!-- ===== Section: CameraView ===== -->
   <Span>--- CameraView ---</Span>
   <CameraView
-    v-if="cameraActive"
     :active="cameraActive"
     :style="{ width: 320, height: 180, objectFit: 'cover' }"
   ></CameraView>
-  <Span v-else>Camera preview disabled during automated smoke.</Span>
+  <Span v-if="!cameraActive">Camera capture disabled during automated smoke.</Span>
 
   <!-- ===== Section: Svg ===== -->
   <Span>--- Svg ---</Span>
