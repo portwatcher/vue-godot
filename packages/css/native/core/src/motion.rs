@@ -800,8 +800,9 @@ impl Engine {
     }
 
     fn change_transitions(&mut self, node: NodeId, effects: &mut Effects, shown: &Rc<Style>, target: &Rc<Style>) {
-        // A style that only follows the size of its container for the first time does not move.
+        // A style that only follows the size of its container does not move. What moves already gets the new end.
         if self.settling {
+            effects.transitions.iter_mut().for_each(|run| run.to = target.clone());
             return;
         }
         let base = effects.base.clone();
