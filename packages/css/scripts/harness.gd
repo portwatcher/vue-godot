@@ -18,7 +18,7 @@ func _initialize() -> void:
 		"input": answer = await input()
 		_: answer = await rects()
 	if inside:
-		answer.device = {"window": str(DisplayServer.window_get_size()), "gpu": RenderingServer.get_video_adapter_name(), "debug": OS.is_debug_build(), "cpu": OS.get_processor_name()}
+		answer.device = {"window": str(DisplayServer.window_get_size()), "ratio": ratio(), "gpu": RenderingServer.get_video_adapter_name(), "debug": OS.is_debug_build(), "cpu": OS.get_processor_name()}
 		for key: String in answer:
 			print("[css-bench] ", JSON.stringify({key: answer[key]}))
 		print("[css-bench] end")
@@ -44,7 +44,8 @@ func surface() -> Control:
 
 ## Physical pixels for each CSS pixel.
 func ratio() -> float:
-	return job.get("ratio", 1.0)
+	# An installed app stretches the page over the screen.
+	return job.ratio if job.has("ratio") else float(DisplayServer.window_get_size().x) / root.get_visible_rect().size.x
 
 
 func open_page(parent: Node = root) -> Control:

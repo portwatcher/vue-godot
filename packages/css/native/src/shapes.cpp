@@ -4,13 +4,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace godot {
 
 namespace {
 
-constexpr int PAGE_SIZE = 1024;
-constexpr size_t MAX_PAGES = 6;
+constexpr int PAGE_TEXELS = 512;
+constexpr size_t PAGE_LIMIT = 16;
 constexpr float STEP = 8.0f;
 /// A blurred mask has little detail, so it is made small: this is its blur in texels.
 constexpr float BLUR_TEXELS = 4.0f;
@@ -101,7 +102,7 @@ void Shapes::clear() {
 }
 
 bool Shapes::is_full() const {
-	return pages.size() > MAX_PAGES;
+	return pages.size() > PAGE_LIMIT;
 }
 
 void Shapes::draw(RID item, const Rect2 &rect, float ratio, const Look &look, const Color &color) {
@@ -235,12 +236,14 @@ void Shapes::store(Mask &mask, const std::vector<float> &alpha, int width, int h
 	}
 	if (!page) {
 		Page fresh;
-		fresh.size = std::max({ PAGE_SIZE, width, height });
+		fresh.size = std::max({ PAGE_TEXELS, width, height });
 		fresh.data.resize(int64_t(fresh.size) * fresh.size * 2);
-		uint8_t *bytes = fresh.data.ptrw();
-		for (int64_t i = 0; i < fresh.data.size(); i++) {
-			bytes[i] = i % 2 ? 0 : 255;
-		}
+		// White, transparent: one byte of light and one of alpha.
+		const uint8_t blank[2] = { 255, 0 };
+		uint16_t texel;
+		std::memcpy(&texel, blank, 2);
+		uint16_t *texels = reinterpret_cast<uint16_t *>(fresh.data.ptrw());
+		std::fill(texels, texels + int64_t(fresh.size) * fresh.size, texel);
 		fresh.texture = RenderingServer::get_singleton()->texture_2d_create(Image::create_from_data(fresh.size, fresh.size, false, Image::FORMAT_LA8, fresh.data));
 		pages.push_back(fresh);
 		page = &pages.back();

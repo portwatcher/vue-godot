@@ -135,10 +135,10 @@ impl Engine {
         if moved {
             self.host.update_item(item, &next);
         }
-        if redraw {
+        // Always look: the first paint has to remember the colours.
+        let recoloured = self.inline_colors_changed(node);
+        if redraw || recoloured {
             self.stats.painted += 1;
-        }
-        if redraw || self.inline_colors_changed(node) {
             self.host.clear_item(item);
             if !anonymous && style.text.visible {
                 self.draw_decoration(node, item, &style, size);
