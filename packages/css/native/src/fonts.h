@@ -71,6 +71,8 @@ private:
 	RID cut(const PackedByteArray &data, int weight, bool italic) const;
 	RID open_system(const String &path, const String &name, const Font &font, char32_t sample);
 	void add_system(Font &font, char32_t sample);
+	void check_line_breaks();
+	bool checked_breaks = false;
 };
 
 } // namespace godot

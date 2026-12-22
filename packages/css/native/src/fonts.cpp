@@ -183,9 +183,26 @@ RID Fonts::open_system(const String &path, const String &name, const Font &font,
 	return RID();
 }
 
+/// Exported games break lines only at spaces unless they carry the line-breaking data of Godot.
+void Fonts::check_line_breaks() {
+	if (checked_breaks || fonts.empty() || fonts[0].members.empty()) {
+		return;
+	}
+	checked_breaks = true;
+	const RID probe = ts->create_shaped_text();
+	TypedArray<RID> chain;
+	chain.push_back(fonts[0].members[0].rid);
+	ts->shaped_text_add_string(probe, String::utf8("字字"), chain, 16);
+	if (ts->shaped_text_get_line_breaks(probe, 0.01, 0, TextServer::BREAK_MANDATORY | TextServer::BREAK_WORD_BOUND).size() < 4) {
+		WARN_PRINT("CssSurface: Chinese, Japanese and other text without spaces cannot wrap. Turn on the project setting internationalization/locale/include_text_server_data.");
+	}
+	ts->free_rid(probe);
+}
+
 /// Adds the first system font of the family list that has the letter, or else the one for the language.
 void Fonts::add_system(Font &font, char32_t sample) {
 	font.complete = true;
+	check_line_breaks();
 	OS *os = OS::get_singleton();
 	const auto add = [&](const String &path, const String &name) {
 		const RID rid = path.is_empty() ? RID() : open_system(path, name, font, sample);
@@ -206,7 +223,11 @@ void Fonts::add_system(Font &font, char32_t sample) {
 		return;
 	}
 	const bool serif = font.families.has("serif") || font.families.has("ui-serif");
-	const PackedStringArray found = os->get_system_font_path_for_text(serif ? "serif" : "sans-serif", String::chr(sample), font.language, script.code, font.weight, 100, font.italic);
+	const char *kind = serif ? "serif" : "sans-serif";
+	PackedStringArray found = os->get_system_font_path_for_text(kind, String::chr(sample), font.language, script.code, font.weight, 100, font.italic);
+	// Android names a script only for Chinese, so it does not find the sans-serif file for Japanese and Korean. That file
+	// holds all of these languages.
+	found.append_array(os->get_system_font_path_for_text(kind, String::chr(sample), "zh_Hans", "Hans", font.weight, 100, font.italic));
 	// The style that was asked for first. A serif font is better than an empty box.
 	for (const bool wanted : { true, false }) {
 		for (int64_t i = 0; i < found.size(); i++) {

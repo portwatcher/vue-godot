@@ -111,6 +111,8 @@ window/size/viewport_height=${viewport[1]}
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 window/handheld/orientation=1
+[internationalization]
+locale/include_text_server_data=true
 [rendering]
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"

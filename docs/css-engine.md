@@ -47,6 +47,9 @@ transform on that item, without JavaScript, cascade or layout.
 - A family can have several files, each with its `unicode-range`. The engine splits a text into parts by file.
 - Text that no added font covers comes from the system. For Chinese, Japanese and Korean the order is: a system family that
   `font-family` names, the font of the language (`lang` of the nearest ancestor), then the choice of the system, sans-serif first.
+- An exported app needs the project setting `internationalization/locale/include_text_server_data`. Without it Godot has no line-breaking
+  data, and Chinese, Japanese and Korean break only at spaces. It adds about 3 MB to an APK. `CssSurface` prints a warning when the data
+  is missing. The editor always has it.
 - `CssSurface` breaks lines itself. Godot gives the places where a line can break; `word-break`, `overflow-wrap`, `text-wrap` and
   the spaces at the end of a line follow CSS. `overflow-wrap: anywhere` makes the minimum width of the box smaller, `break-word`
   does not.
