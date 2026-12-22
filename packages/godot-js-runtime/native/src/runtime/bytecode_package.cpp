@@ -23,9 +23,9 @@ struct HeaderLine {
 	const char *mismatch;
 };
 
-// Finds a changed or damaged source; it does not protect against an attacker,
-// who could change the bytecode itself.
-std::uint64_t source_hash(std::string_view text) noexcept {
+// Finds changed or damaged contents. It does not protect against an attacker,
+// who could compute it again.
+std::uint64_t content_hash(std::string_view text) noexcept {
 	constexpr std::uint64_t prime = 0x9e3779b97f4a7c15ULL;
 	std::uint64_t hash = text.size() * prime;
 	const auto mix = [&hash](std::uint64_t word) {
@@ -52,19 +52,32 @@ std::array<HeaderLine, 4> header_lines(const std::string &path, const std::strin
 					"it was made with another JavaScript engine version" },
 			{ "path " + path + "\n", "it was made for another path" },
 			{ "source " + std::to_string(source.size()) + " " +
-							std::to_string(source_hash(source)) + "\n\n",
+							std::to_string(content_hash(source)) + "\n",
 					"the source has changed since it was made" },
 	} };
 }
 
+std::string payload_line(std::string_view payload) {
+	return "payload " + std::to_string(payload.size()) + " " +
+			std::to_string(content_hash(payload));
+}
+
+constexpr std::string_view HEADER_END = "\n\n";
+
 } // namespace
 
-std::string bytecode_header(const std::string &path, const std::string &source) {
-	std::string header;
+std::string pack_bytecode(
+		const std::string &path,
+		const std::string &source,
+		std::string_view payload) {
+	std::string package;
 	for (const HeaderLine &line : header_lines(path, source)) {
-		header += line.text;
+		package += line.text;
 	}
-	return header;
+	package += payload_line(payload);
+	package += HEADER_END;
+	package += payload;
+	return package;
 }
 
 bool open_bytecode_package(
@@ -80,8 +93,15 @@ bool open_bytecode_package(
 		}
 		contents.remove_prefix(line.text.size());
 	}
-	payload = contents;
-	return true;
+	const std::size_t end = contents.find(HEADER_END);
+	if (end != std::string_view::npos) {
+		payload = contents.substr(end + HEADER_END.size());
+		if (contents.substr(0, end) == payload_line(payload)) {
+			return true;
+		}
+	}
+	reason = "it is incomplete or damaged";
+	return false;
 }
 
 } // namespace godot_js_runtime

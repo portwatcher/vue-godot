@@ -13,7 +13,6 @@
 #include <utility>
 #include <vector>
 
-#include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/godot.hpp>
 #include <godot_cpp/variant/array.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -43,13 +42,6 @@ std::string evaluation_error(const EvaluationResult &result) {
 	return result.exception.has_value()
 			? format_exception(*result.exception)
 			: std::string("Unknown JavaScript runtime failure");
-}
-
-// Godot calls these while it adds, removes or deletes nodes. The parent node
-// refuses new children then, so Promise jobs wait for a later call or frame.
-bool runs_during_tree_change(const std::string &method) {
-	return method == "_enter_tree" || method == "_ready" ||
-			method == "_exit_tree" || method == "_notification";
 }
 
 bool javascript_string(
@@ -309,6 +301,7 @@ struct JavaScriptProjectRuntime::Impl {
 	std::uint64_t first_module_evaluation_time_microseconds = 0;
 	bool first_module_evaluation_recorded = false;
 	bool stopping = false;
+	bool jobs_scheduled = false;
 
 	bool on_owner_thread() const {
 		return std::this_thread::get_id() == owner_thread;
@@ -351,11 +344,18 @@ struct JavaScriptProjectRuntime::Impl {
 		host->set_promise_job_hooks({
 				[this] {
 					// Jobs of a context that a reload is about to replace never
-					// run. Physics callbacks run while the physics server
-					// refuses changes, such as a new collision shape: jobs wait.
-					const godot::Engine *engine = godot::Engine::get_singleton();
-					return !pending_reload_keep_state.has_value() &&
-							(engine == nullptr || !engine->is_in_physics_frame());
+					// run.
+					return !stopping && !pending_reload_keep_state.has_value();
+				},
+				[this] {
+					// Godot runs deferred calls after its current work and
+					// before it draws. It finds this one by object and name,
+					// so nothing in its queue points into the add-on.
+					JavaScriptLanguage *language = JavaScriptLanguage::get_singleton();
+					if (!jobs_scheduled && language != nullptr) {
+						jobs_scheduled = true;
+						language->call_deferred("_run_scheduled_jobs");
+					}
 				},
 				[this](const EvaluationResult &result) {
 					report("<project>", "Promise job drain", evaluation_error(result));
@@ -948,10 +948,7 @@ struct JavaScriptProjectRuntime::Impl {
 			return false;
 		}
 		const std::string method_name = standard_string(method);
-		std::optional<JavaScriptCallScope> call_scope;
-		if (!runs_during_tree_change(method_name)) {
-			call_scope.emplace(host->call_boundary());
-		}
+		const JavaScriptCallScope call_scope(host->call_boundary(), CallMoment::ENGINE_WORK);
 		std::string conversion_error;
 		const EvaluationResult operation = host->run_javascript_operation(
 				standard_string(instance.script()->source_path()),
@@ -1373,6 +1370,16 @@ void JavaScriptProjectRuntime::pump_jobs() {
 		impl->report("<project>", "Promise job drain", evaluation_error(result));
 	}
 	impl->apply_pending_reload();
+}
+
+void JavaScriptProjectRuntime::run_scheduled_jobs() {
+	if (impl == nullptr) {
+		return;
+	}
+	impl->jobs_scheduled = false;
+	if (impl->host != nullptr) {
+		impl->host->run_waiting_jobs();
+	}
 }
 
 void JavaScriptProjectRuntime::shutdown() noexcept {

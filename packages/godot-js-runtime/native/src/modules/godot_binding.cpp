@@ -482,6 +482,7 @@ struct GodotBinding::Impl {
 				const godot::CallableCustom *left,
 				const godot::CallableCustom *right);
 
+		friend struct Impl;
 		std::shared_ptr<CallbackRoot> root;
 	};
 
@@ -493,6 +494,15 @@ struct GodotBinding::Impl {
 		std::uint64_t target_object_id = 0;
 		int argument_count = 0;
 		bool active = true;
+		// Which signals it is connected to. Timers call between two pieces
+		// of the engine's work, so the jobs of one run before the next.
+		bool on_timer = false;
+		bool on_other_signal = false;
+
+		CallMoment call_moment() const {
+			return on_timer && !on_other_signal ? CallMoment::SETTLED
+												: CallMoment::ENGINE_WORK;
+		}
 
 		void release(JSContext *release_context) {
 			if (!active) {
@@ -562,6 +572,7 @@ struct GodotBinding::Impl {
 	ExecutionBudget *execution_budget = nullptr;
 	JavaScriptCallBoundary *call_boundary = nullptr;
 	godot::StringName class_call_static_name;
+	godot::StringName timeout_signal_name{ "timeout" };
 	std::vector<std::string> export_names;
 	// Value types of generated properties whose dump type is an editor hint
 	// ("BaseMaterial3D,ShaderMaterial" -> "Material"), by that hint.
@@ -2912,11 +2923,7 @@ struct GodotBinding::Impl {
 			if (std::strcmp(method.name, "connect") == 0 &&
 					result.get_type() == godot::Variant::INT &&
 					static_cast<std::int64_t>(result) == godot::OK) {
-				signal_connections.push_back({
-					signal,
-					callable,
-					static_cast<std::uint64_t>(signal.get_object_id()),
-				});
+				track_signal_connection(signal, callable);
 			} else if (std::strcmp(method.name, "disconnect") == 0) {
 				const auto connection = std::find_if(
 						signal_connections.begin(),
@@ -2932,6 +2939,22 @@ struct GodotBinding::Impl {
 		maybe_prune_signal_connections(
 				payload != nullptr && payload->value.get_type() == godot::Variant::SIGNAL);
 		return from_variant(std::move(result));
+	}
+
+	void track_signal_connection(
+			const godot::Signal &signal,
+			const godot::Callable &callable) {
+		signal_connections.push_back({
+			signal,
+			callable,
+			static_cast<std::uint64_t>(signal.get_object_id()),
+		});
+		const auto *custom =
+				dynamic_cast<const JavaScriptCallable *>(callable.get_custom());
+		if (custom != nullptr && custom->root != nullptr) {
+			(signal.get_name() == timeout_signal_name ? custom->root->on_timer
+													  : custom->root->on_other_signal) = true;
+		}
 	}
 
 	// Pruning asks Godot about every tracked connection, so it runs after
@@ -4283,11 +4306,7 @@ struct GodotBinding::Impl {
 					"Signal.as_promise could not create a one-shot connection (error %lld)",
 					static_cast<long long>(result));
 		}
-		binding->signal_connections.push_back({
-			signal,
-			callable,
-			static_cast<std::uint64_t>(signal.get_object_id()),
-		});
+		binding->track_signal_connection(signal, callable);
 		binding->maybe_prune_signal_connections(false);
 		return promise.release();
 	}
@@ -6405,7 +6424,7 @@ void GodotBinding::Impl::JavaScriptCallable::call(
 		return;
 	}
 	// Ends last: the Promise jobs run after the result is converted.
-	const JavaScriptCallScope call_scope(binding->call_boundary);
+	const JavaScriptCallScope call_scope(binding->call_boundary, root->call_moment());
 	std::vector<JSValue> javascript_arguments;
 	javascript_arguments.reserve(static_cast<std::size_t>(argument_count));
 	for (int index = 0; index < argument_count; ++index) {

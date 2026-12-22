@@ -210,24 +210,23 @@ many modules used it.
 
 ## Promise jobs
 
-Promise jobs (`await`, `.then()`, `queueMicrotask`) run when the outermost
-JavaScript call from Godot ends, as in a browser: after a signal callback or
-`Callable`, and after a script method such as `_process` or `_input`. A Vue
-update after a `pressed` signal is therefore done in the same frame, before it
-is drawn, and the jobs of one timer run before the callback of the next timer.
+Promise jobs (`await`, `.then()`, `queueMicrotask`) run soon after the
+JavaScript that made them, and before the frame is drawn:
 
-Jobs wait in these cases, because Godot refuses some changes there. They run
-after the next call, or at the latest at the end of the frame:
+- **After a timer** (the `timeout` signal of a `Timer` or `SceneTreeTimer`)
+  they run at once, as in a browser. The jobs of one timer run before the
+  callback of the next timer.
+- **After any other signal, `Callable` or script method** they run as a
+  deferred call, when Godot has finished what it was doing. Godot may be in
+  the middle of a layout, a redraw or a change of the scene tree, where it
+  refuses `add_child()` and ignores `queue_sort()` and `queue_redraw()`. It
+  also emits many signals in a row there, for example `resized` for each row
+  of a list, and one Vue update is enough for all of them.
 
-- after `_enter_tree`, `_ready`, `_exit_tree` and `_notification`, when the
-  parent node does not accept new children;
-- during the physics step, when the physics server does not accept changes;
-- after a constructor or a property accessor of a script.
-
-Loading a script module runs all waiting jobs, in these cases too.
-
-As in GDScript after `await`, code in a job can run while Godot still emits
-the signal: use `queue_free()` and not `free()` for the node that emits it.
+So a Vue update after a `pressed` signal is visible in the same frame. Jobs
+that a constructor or a property accessor of a script made run after the next
+call, or at the latest at the end of the frame. Loading a script module runs
+all waiting jobs.
 
 `godot_js_runtime/runtime/maximum_promise_jobs_per_frame` (default 10000)
 limits the jobs of all calls in one frame together. The rest waits for the end
@@ -245,10 +244,9 @@ The limit counts JavaScript execution only:
   functions, `new` of Godot classes) is not counted. JavaScript that Godot
   runs during such a call (a signal callback, a script method) counts again.
 - Each run gets the whole limit: a script method that Godot calls (such as
-  `_ready` or `_process`), and one drain of the Promise job queue (after a
-  call, at the end of a frame, and after a script module loads). All the Promise jobs that one
-  drain runs share that one limit, so an `async` loop that awaits between
-  short steps (`for (;;) { work(); await null }`) cannot hold the frame longer
+  `_ready` or `_process`), and one drain of the Promise job queue (see
+  "Promise jobs"). All the Promise jobs that one drain runs share that one
+  limit, so an `async` loop that awaits between short steps (`for (;;) { work(); await null }`) cannot hold the frame longer
   than a single call can. JavaScript that runs inside another run, such as
   the jobs drained while a script loads during a call, counts toward that
   call. A `Callable` or signal handler that Godot calls outside such a run has

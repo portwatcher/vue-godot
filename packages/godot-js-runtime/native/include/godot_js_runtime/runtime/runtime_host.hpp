@@ -45,8 +45,11 @@ struct EvaluationResult {
 
 // How the embedder takes part in the Promise jobs that run after a call.
 struct PromiseJobHooks {
-	// False while the engine is in a state where jobs have to wait.
+	// False while the jobs have to wait for the frame.
 	std::function<bool()> may_run;
+	// Asks for one call of run_waiting_jobs() when the engine has finished
+	// its current work. Without it the jobs wait for the frame.
+	std::function<void()> schedule;
 	std::function<void(const EvaluationResult &)> on_failure;
 };
 
@@ -97,11 +100,13 @@ public:
 	// Runs the waiting Promise jobs once per frame, and starts a new job
 	// allowance (max_jobs_per_pump) for the calls until the next frame.
 	EvaluationResult pump_frame_jobs();
-	// Calls inside this boundary run the Promise jobs when the outermost one
-	// ends. All of them together stay within the allowance of the frame, so
-	// an endless chain of jobs costs no more than one pump per frame.
+	// When the outermost call inside this boundary ends, the Promise jobs run
+	// or are scheduled (see CallMoment). All of them together stay within the
+	// allowance of the frame, so an endless chain of jobs costs no more than
+	// one pump per frame.
 	JavaScriptCallBoundary *call_boundary() noexcept;
 	void set_promise_job_hooks(PromiseJobHooks hooks);
+	void run_waiting_jobs() noexcept;
 	std::vector<std::string> consume_changed_resource_module_paths();
 
 	void request_interrupt();

@@ -1,7 +1,6 @@
 import { defineScript } from 'godot-js'
 import {
   Callable,
-  Engine,
   FileAccess,
   Input,
   InputEventAction,
@@ -31,7 +30,7 @@ class RuntimeShellProbe extends Node {
   notificationCount = 0
   signalDistance = 0
   jobOrder = []
-  physicsJobs = []
+  jobResults = { children: 0, sorts: 0, updates: 0 }
 
   ping(value) {
     return `pong:${String(value)}`
@@ -88,27 +87,67 @@ class RuntimeShellProbe extends Node {
     this.call_deferred('dispatch_input_probe')
   }
 
-  /** Promise jobs run after each callback, and never inside a physics step. */
+  /** When Promise jobs run: see "Promise jobs" in the README. */
   start_job_probe() {
     const listen = (signal, callback) =>
       signal.connect(
         Callable.create(callback),
         GodotObject.ConnectFlags.CONNECT_ONE_SHOT,
       )
+    const later = (callback) => Promise.resolve().then(callback)
+
+    // The jobs of one timer run before the next timer.
     for (const name of ['a', 'b']) {
       listen(this.get_tree().create_timer(0).timeout, () => {
         this.jobOrder.push(name)
-        Promise.resolve()
-          .then(() => this.jobOrder.push(`${name}1`))
-          .then(() => this.jobOrder.push(`${name}2`))
+        later(() => this.jobOrder.push(`${name}1`)).then(() =>
+          this.jobOrder.push(`${name}2`),
+        )
       })
     }
-    listen(this.get_tree().physics_frame, () => {
-      this.physicsJobs.push(Engine.is_in_physics_frame())
-      Promise.resolve().then(() =>
-        this.physicsJobs.push(Engine.is_in_physics_frame()),
+
+    // A job may change the tree, although the signal may not.
+    const scene = new Node()
+    const child = new Node()
+    scene.add_child(child)
+    listen(child.ready, () =>
+      later(() => {
+        scene.add_child(new Node())
+        this.jobResults.children = scene.get_child_count()
+      }),
+    )
+
+    // One update for all signals of one layout, and its new layout is kept.
+    const box = new VBoxContainer()
+    let updateWaits = false
+    let sorts = 0
+    listen(box.ready, () => {
+      box.sort_children.connect(
+        Callable.create(() => {
+          this.jobResults.sorts = ++sorts
+          if (sorts === 1) later(() => box.queue_sort())
+        }),
       )
     })
+    for (let index = 0; index < 10; index += 1) {
+      const row = new Label()
+      row.text = `row ${index}`
+      row.resized.connect(
+        Callable.create(() => {
+          if (sorts > 0 || updateWaits) return
+          updateWaits = true
+          later(() => {
+            updateWaits = false
+            this.jobResults.updates += 1
+          })
+        }),
+      )
+      box.add_child(row)
+    }
+
+    // Deferred: Godot itself adds the nodes, no JavaScript is on the stack.
+    this.call_deferred('add_child', scene)
+    this.call_deferred('add_child', box)
   }
 
   dispatch_input_probe() {
@@ -166,7 +205,7 @@ class RuntimeShellProbe extends Node {
     this.processCount += 1
     if (
       this.processCount < 4 ||
-      ((this.inputCount === 0 || this.physicsJobs.length < 2) &&
+      ((this.inputCount === 0 || this.jobResults.sorts < 2) &&
         this.processCount < 120)
     ) {
       return
@@ -183,8 +222,10 @@ class RuntimeShellProbe extends Node {
       `Promise jobs after each callback: ${this.jobOrder.join()}`,
     )
     assertScript(
-      this.physicsJobs.join() === 'true,false',
-      `Promise jobs wait for the end of the physics step: ${this.physicsJobs.join()}`,
+      this.jobResults.children === 2 &&
+        this.jobResults.sorts === 2 &&
+        this.jobResults.updates <= 2,
+      `Promise jobs after the work of the engine: ${JSON.stringify(this.jobResults)}`,
     )
     const marker = FileAccess.open(
       EDITOR_PLAY_MARKER,

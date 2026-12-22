@@ -1241,8 +1241,10 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 		if (bytes == nullptr) {
 			return exception_result(context);
 		}
-		package = bytecode_header(path, source);
-		package.append(reinterpret_cast<const char *>(bytes), size);
+		package = pack_bytecode(
+				path,
+				source,
+				std::string_view(reinterpret_cast<const char *>(bytes), size));
 		js_free(context, bytes);
 		EvaluationResult result;
 		result.ok = true;
@@ -1640,11 +1642,25 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 		++call_depth;
 	}
 
-	void leave_call() noexcept override {
-		if (call_depth == 0 || --call_depth > 0 || execution_active ||
-				runtime == nullptr || !JS_IsJobPending(runtime) ||
-				frame_jobs >= options.max_jobs_per_pump ||
-				(job_hooks.may_run && !job_hooks.may_run())) {
+	void leave_call(CallMoment moment) noexcept override {
+		if (call_depth > 0) {
+			--call_depth;
+		}
+		if (moment == CallMoment::SETTLED) {
+			run_waiting_jobs();
+		} else if (waiting_jobs_may_run() && job_hooks.schedule) {
+			job_hooks.schedule();
+		}
+	}
+
+	bool waiting_jobs_may_run() const {
+		return call_depth == 0 && !execution_active && runtime != nullptr &&
+				JS_IsJobPending(runtime) && frame_jobs < options.max_jobs_per_pump &&
+				(!job_hooks.may_run || job_hooks.may_run());
+	}
+
+	void run_waiting_jobs() noexcept {
+		if (!waiting_jobs_may_run()) {
 			return;
 		}
 		// Jobs over the allowance are not an error here: they wait for the
@@ -1902,6 +1918,12 @@ EvaluationResult RuntimeHost::pump_frame_jobs() {
 
 JavaScriptCallBoundary *RuntimeHost::call_boundary() noexcept {
 	return impl.get();
+}
+
+void RuntimeHost::run_waiting_jobs() noexcept {
+	if (impl != nullptr) {
+		impl->run_waiting_jobs();
+	}
 }
 
 void RuntimeHost::set_promise_job_hooks(PromiseJobHooks hooks) {

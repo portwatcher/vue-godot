@@ -25,6 +25,7 @@ using godot_js_runtime::ConsoleMessage;
 using godot_js_runtime::ConsoleSink;
 using godot_js_runtime::EvaluationResult;
 using godot_js_runtime::ExecutionBudget;
+using godot_js_runtime::CallMoment;
 using godot_js_runtime::JavaScriptCallBoundary;
 using godot_js_runtime::JavaScriptCallScope;
 using godot_js_runtime::JavaScriptReentryScope;
@@ -780,9 +781,11 @@ void test_promise_jobs_run_when_the_outermost_call_ends() {
 	RuntimeHost runtime(resources, console, options);
 	JavaScriptCallBoundary *boundary = runtime.call_boundary();
 	bool may_run = true;
+	int scheduled = 0;
 	std::vector<EvaluationResult> failures;
 	runtime.set_promise_job_hooks({
 			[&may_run] { return may_run; },
+			[&scheduled] { ++scheduled; },
 			[&failures](const EvaluationResult &result) { failures.push_back(result); },
 	});
 
@@ -792,16 +795,16 @@ void test_promise_jobs_run_when_the_outermost_call_ends() {
 			"globalThis.timer = (name) => { log.push(name);"
 			"  Promise.resolve().then(() => log.push(name + '1')).then(() => log.push(name + '2')) }");
 	for (const char *name : { "a", "b" }) {
-		const JavaScriptCallScope call(boundary);
+		const JavaScriptCallScope call(boundary, CallMoment::SETTLED);
 		evaluated(runtime, std::string("timer('") + name + "')");
 	}
 	expect(evaluated(runtime, "log.join()") == "a,a1,a2,b,b1,b2", "Promise jobs did not run between two calls");
 
 	{
-		const JavaScriptCallScope outer(boundary);
+		const JavaScriptCallScope outer(boundary, CallMoment::SETTLED);
 		expect(runtime.is_executing(), "a call from Godot is not reported as execution");
 		{
-			const JavaScriptCallScope inner(boundary);
+			const JavaScriptCallScope inner(boundary, CallMoment::SETTLED);
 			evaluated(runtime, "log = []; timer('n')");
 		}
 		expect(evaluated(runtime, "log.join()") == "n", "Promise jobs ran inside the outer call");
@@ -809,9 +812,25 @@ void test_promise_jobs_run_when_the_outermost_call_ends() {
 	expect(evaluated(runtime, "log.join()") == "n,n1,n2", "Promise jobs did not run after the outer call");
 	expect(!runtime.is_executing(), "the call boundary stayed open");
 
+	// Many calls during one piece of the engine's work: one drain after it.
+	evaluated(runtime, "log = []");
+	for (const char *name : { "a", "b" }) {
+		const JavaScriptCallScope call(boundary, CallMoment::ENGINE_WORK);
+		evaluated(runtime, std::string("timer('") + name + "')");
+	}
+	expect(evaluated(runtime, "log.join()") == "a,b" && scheduled == 2,
+			"Promise jobs ran during the work of the engine");
+	{
+		const JavaScriptCallScope call(boundary, CallMoment::ENGINE_WORK);
+		runtime.run_waiting_jobs();
+		expect(evaluated(runtime, "log.join()") == "a,b", "scheduled jobs ran inside a call");
+	}
+	runtime.run_waiting_jobs();
+	expect(evaluated(runtime, "log.join()") == "a,b,a1,b1,a2,b2", "the scheduled jobs did not run");
+
 	may_run = false;
 	{
-		const JavaScriptCallScope call(boundary);
+		const JavaScriptCallScope call(boundary, CallMoment::SETTLED);
 		evaluated(runtime, "log = []; timer('w')");
 	}
 	expect(evaluated(runtime, "log.join()") == "w", "Promise jobs ran while the embedder refused them");
@@ -824,7 +843,7 @@ void test_promise_jobs_run_when_the_outermost_call_ends() {
 			"globalThis.turns = 0; globalThis.stop = false;"
 			"(async () => { while (!stop) { turns++; await null } })()");
 	for (int call_index = 0; call_index < 5; ++call_index) {
-		const JavaScriptCallScope call(boundary);
+		const JavaScriptCallScope call(boundary, CallMoment::SETTLED);
 		evaluated(runtime, "0");
 	}
 	const int after_calls = std::stoi(evaluated(runtime, "turns"));
@@ -832,7 +851,7 @@ void test_promise_jobs_run_when_the_outermost_call_ends() {
 	expect(failures.empty(), "a call reported the job allowance as an error");
 	expect_failure(runtime.pump_frame_jobs(), "the frame pump of an endless job chain");
 	{
-		const JavaScriptCallScope call(boundary);
+		const JavaScriptCallScope call(boundary, CallMoment::SETTLED);
 		evaluated(runtime, "0");
 	}
 	const int after_frame = std::stoi(evaluated(runtime, "turns"));
@@ -850,10 +869,11 @@ void test_promise_job_limit_after_a_call() {
 	std::vector<EvaluationResult> failures;
 	runtime.set_promise_job_hooks({
 			{},
+			{},
 			[&failures](const EvaluationResult &result) { failures.push_back(result); },
 	});
 	{
-		const JavaScriptCallScope call(runtime.call_boundary());
+		const JavaScriptCallScope call(runtime.call_boundary(), CallMoment::SETTLED);
 		evaluated(runtime, "Promise.resolve().then(() => { while (true) {} })");
 	}
 	expect(failures.size() == 1 && failures[0].exception.has_value() &&
@@ -903,7 +923,22 @@ void test_commonjs_bytecode_and_fallback() {
 	std::string other_engine = package;
 	other_engine.replace(other_engine.find("quickjs-ng "), 12, "quickjs-ng 9");
 	run(source, other_engine, 0, "another JavaScript engine version");
-	run(source, package.substr(0, package.size() - 20), 0, "checksum");
+	// The engine must not see damaged bytecode: its checksum skips the last
+	// four bytes of some lengths, and 0xFFFFFFFF switches it off.
+	const std::size_t payload_start = package.find("\n\n") + 2;
+	for (const std::size_t length : { package.size() - 1, package.size() - 20, payload_start, payload_start - 1, payload_start - 9 }) {
+		run(source, package.substr(0, length), 0, "incomplete or damaged");
+	}
+	run(source, package + '\0', 0, "incomplete or damaged");
+	for (std::size_t offset = payload_start; offset < package.size(); offset += 7) {
+		std::string damaged = package;
+		damaged[offset] = static_cast<char>(damaged[offset] ^ 0x41);
+		run(source, damaged, 0, "incomplete or damaged");
+	}
+	std::string unchecked = package;
+	unchecked.replace(payload_start + 1, 4, 4, '\xff');
+	unchecked.back() = static_cast<char>(unchecked.back() ^ 1);
+	run(source, unchecked, 0, "incomplete or damaged");
 
 	// Same results and same error locations as from the source.
 	for (const bool with_bytecode : { true, false }) {
