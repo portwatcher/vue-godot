@@ -78,6 +78,13 @@ every callable created for Vue event props, and then queues the nodes for
 deletion. This keeps callback roots and object wrappers at their pre-mount
 baseline across repeated editor reloads and app remounts.
 
+## Parts Of A Property
+
+A prop name with a colon sets one part of a property: `custom_minimum_size:y`
+sets the height and keeps the width. The renderer uses Godot's `set_indexed()`
+for such a name, because `Object.set()` ignores it without an error. In a
+template, bind it through an object: `v-bind="{ 'custom_minimum_size:y': 56 }"`.
+
 ## Prop Removal / Unset Semantics
 
 When Vue removes a non-event prop (`next == null` / `undefined`), the renderer treats this as a request to reset the Godot property instead of writing `null`/`undefined` directly.

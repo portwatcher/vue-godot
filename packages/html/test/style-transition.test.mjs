@@ -465,3 +465,24 @@ test('animation hooks avoid duplicate restarts and clean up active tweens', () =
 
   assert.equal(node.tweens[1].killed, true)
 })
+
+test('a transition of one part of a property starts from its previous value', () => {
+  const node = {
+    ...createTweenNode(),
+    indexedCalls: [],
+    set_indexed(path, value) {
+      this.indexedCalls.push([path, value])
+    },
+  }
+  const style = { transition: 'height 200ms linear' }
+  const first = { 'custom_minimum_size:y': 40 }
+  applyMotionStyleProps(first, { ...style, height: 40 })
+  first.onVnodeMounted({ el: node })
+  const second = { 'custom_minimum_size:y': 80 }
+  applyMotionStyleProps(second, { ...style, height: 80 })
+  second.onVnodeUpdated({ el: node })
+
+  assert.equal(node.tweens.length, 1)
+  assert.deepEqual(node.indexedCalls, [['custom_minimum_size:y', 40]])
+  assert.deepEqual(node.setCalls, [])
+})

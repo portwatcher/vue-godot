@@ -67,10 +67,10 @@ const __dirname = path.dirname(__filename)
 const PACKAGE_SPECS = {
   '@vue-godot/android': '^0.0.1',
   '@vue-godot/browser': '^0.0.3',
-  '@vue-godot/cli': '^0.0.11',
-  '@vue-godot/desktop': '^0.0.7',
+  '@vue-godot/cli': '^0.0.12',
+  '@vue-godot/desktop': '^0.0.8',
   '@vue-godot/device': '^0.0.2',
-  '@vue-godot/html': '^0.0.5',
+  '@vue-godot/html': '^0.0.6',
   '@vue-godot/runtime-tscn': '^0.0.4',
   '@vue/runtime-core': '^3.5.14',
   'vue-router': '~4.5.1',
