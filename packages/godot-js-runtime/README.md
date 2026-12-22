@@ -158,6 +158,24 @@ holds itself throws a `RangeError` at the nesting limit (64). The other way,
 plain arrays and objects become `Array` and `Dictionary` in `new Array(...)`,
 `new Dictionary(...)` and wherever a Godot API takes a Variant.
 
+### Callables
+
+| Constructor                           | Calls                                             |
+| ------------------------------------- | ------------------------------------------------- |
+| `Callable.create(function)`           | a JavaScript function                             |
+| `Callable.create(target, function)`   | a JavaScript function with `target` as its `this` |
+| `new Callable(object, 'method_name')` | a method of a Godot object or its script, by name |
+
+`new Callable(object, 'method_name')` works as `Callable(object, "method_name")`
+in GDScript: two of them with the same object and name are equal, so
+`signal.disconnect(new Callable(node, 'hide'))` removes the connection that
+another one made. The object does not need to have the method yet; `is_valid()`
+tells. The Callable does not keep the object alive. A value that is not a Godot
+object, a freed object or an empty name throws a `TypeError`.
+
+A connection to such a Callable stays when the scripts are loaded again. A
+connection to a JavaScript function ends then.
+
 ### Batch conversions for packed arrays
 
 Building a `PackedVector2Array` from points with one `new Vector2(...)` per

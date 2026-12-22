@@ -16,6 +16,7 @@ class ReloadProbe extends Node {
     timer.timeout.connect(Callable.create(() => {
       console.error('[godot-js-runtime] STALE_RELOAD_TIMER_EXECUTED')
     }))
+    this.renamed.connect(new Callable(this, 'generation'))
     return this.get_script().reload(true)
   }
 }
