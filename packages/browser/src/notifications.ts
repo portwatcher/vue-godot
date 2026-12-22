@@ -4,9 +4,11 @@ import {
   getCapabilityStatus,
   isNotificationAdapter,
   isDeviceCapabilityError,
+  isPermissionAdapter,
   requireCapability,
   type NativeNotificationOptions,
   type NotificationAdapter,
+  type PermissionAdapter,
 } from '@vue-godot/device'
 import { GodotEvent, GodotEventTarget } from './event-target.js'
 
@@ -68,6 +70,11 @@ let notificationPermission: GodotNotificationPermission = 'default'
 export function getRegisteredNotificationAdapter(): NotificationAdapter | null {
   const adapter = deviceCapabilities.getAdapter('notifications')
   return isNotificationAdapter(adapter) ? adapter : null
+}
+
+function registeredPermissionAdapter(): PermissionAdapter | null {
+  const adapter = deviceCapabilities.getAdapter('permissions')
+  return isPermissionAdapter(adapter) ? adapter : null
 }
 
 function requireRegisteredNotificationAdapter(): NotificationAdapter {
@@ -148,6 +155,9 @@ function toNativeNotificationOptions(
   if (options.body !== undefined) {
     nativeOptions.body = String(options.body)
   }
+  if (options.tag) {
+    nativeOptions.id = String(options.tag)
+  }
   if (options.title !== undefined) {
     nativeOptions.title = String(options.title)
   }
@@ -168,7 +178,13 @@ export class GodotNotification extends GodotEventTarget {
   static async requestPermission(
     deprecatedCallback?: GodotNotificationPermissionCallback,
   ): Promise<GodotNotificationPermission> {
-    const permission = await refreshNotificationPermission()
+    const adapter = registeredPermissionAdapter()
+    const answer = await adapter?.requestPermission?.({ name: 'notifications' })
+    // Without a platform package that can ask, the state of the adapter counts.
+    const permission =
+      answer === undefined || answer === 'unknown'
+        ? await refreshNotificationPermission()
+        : (notificationPermission = answer === 'prompt' ? 'default' : answer)
     deprecatedCallback?.(permission)
     return permission
   }
@@ -222,6 +238,10 @@ export class GodotNotification extends GodotEventTarget {
     }
 
     this.closed = true
+    const adapter = deviceCapabilities.getAdapter('notifications')
+    if (this.tag && isNotificationAdapter(adapter)) {
+      adapter.cancel?.(this.tag).catch(() => {})
+    }
     this.dispatchNotificationEvent('close')
   }
 

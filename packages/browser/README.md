@@ -482,8 +482,10 @@ await GodotNotification.show('Build finished', {
 })
 ```
 
-`Notification.requestPermission()` reports the registered adapter status; native
-plugins still own permission prompts and platform setup. Delivery failures map
+`Notification.requestPermission()` asks the user through a registered
+`PermissionAdapter` with `requestPermission()`; without one it reports the status of the
+notification adapter. A `tag` replaces the older notification with the same tag, and
+`close()` removes it where the adapter can. Delivery failures map
 to browser-style error names: `NotAllowedError` for denied permission,
 `NotFoundError` for missing or unsupported adapters, and `NotReadableError` for
 export or platform configuration problems.

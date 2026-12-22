@@ -935,6 +935,7 @@ test('Notification.show sends through a registered adapter', async () => {
         options: {
           body: 'All checks passed.',
           data: { commit: 'abc123' },
+          id: 'build',
         },
       },
     ])
