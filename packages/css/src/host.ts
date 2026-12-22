@@ -21,6 +21,7 @@ import { ChangeBatch, type NodeId } from './ops.js'
 /** The native class. The README has a table of the methods. */
 export interface CssSurface extends Control {
   add_font(family: string, data: PackedByteArray, unicodeRange: string): void
+  warm_fonts(languages: string): void
   load_table(table: PackedByteArray, userAgent: boolean): boolean
   set_environment(viewport: Vector2, dark: boolean, reducedMotion: boolean, hover: boolean): void
   set_screen(pixelRatio: number, safeArea: Vector4): void
@@ -96,6 +97,10 @@ export class SurfaceHost implements ElementHost {
       throw new Error('The CSS table does not fit this version of the engine. Build the app again.')
     }
   }
+  warmFonts(languages: readonly string[]): void {
+    this.ready().warm_fonts(languages.join(','))
+  }
+
   addFont(family: string, data: Uint8Array, unicodeRange = ''): void {
     this.ready().add_font(family, PackedByteArray.fromTypedArray(data), unicodeRange)
   }

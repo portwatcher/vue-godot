@@ -470,6 +470,10 @@ impl Engine {
                     let other = if line { self.line_edge(node, forward) } else { self.step(node, head, forward, word) };
                     (head.min(other), head.max(other))
                 };
+                if self.input.unit_keys && kind == "deleteContentBackward" && start == end {
+                    let units = self.control_value(node).get(range.0..range.1).map_or(0, |t| t.encode_utf16().count());
+                    self.input.spare_keys = (units.saturating_sub(1), self.input.now);
+                }
                 if range.0 < range.1 {
                     self.request_edit(node, kind, range, String::new());
                 }

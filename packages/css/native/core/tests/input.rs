@@ -809,3 +809,29 @@ fn the_focus_scrolls_each_container_for_itself() {
         assert_eq!([page.engine.scroll_of(port)[1], page.engine.scroll_of(root)[1]], to, "{outer} {inner}");
     }
 }
+
+#[test]
+fn a_keyboard_that_counts_units_deletes_one_letter() {
+    let mut page = text_page("input", "width: 100px");
+    page.engine.input.unit_keys = true;
+    page.type_text("hi,\u{1f600}\u{1f600}");
+    // The keyboard sends two keys for one emoji.
+    page.press("Backspace", Modifiers::default());
+    assert!(page.press("Backspace", Modifiers::default()).is_empty());
+    assert_eq!(page.text(2), ("hi,\u{1f600}".into(), 5, 5));
+    // The second key does not come, and the user presses again later.
+    page.press("Backspace", Modifiers::default());
+    page.engine.input.now += 200.0;
+    page.press("Backspace", Modifiers::default());
+    assert_eq!(page.text(2), ("hi".into(), 2, 2));
+    // A letter of one unit takes one key.
+    page.press("Backspace", Modifiers::default());
+    page.press("Backspace", Modifiers::default());
+    assert_eq!(page.text(2), (String::new(), 0, 0));
+    // Another key ends the wait.
+    page.type_text("a\u{1f600}");
+    page.press("Backspace", Modifiers::default());
+    page.type_text("b");
+    page.press("Backspace", Modifiers::default());
+    assert_eq!(page.text(2), ("a".into(), 1, 1));
+}

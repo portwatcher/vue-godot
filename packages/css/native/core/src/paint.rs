@@ -390,7 +390,7 @@ impl Engine {
     /// Whether a box inside has a mask of its own, which is more important than the corners.
     fn holds_mask(&self, node: NodeId) -> bool {
         self.painted_children(node).any(|child| {
-            self.nodes[child as usize].style.mask.as_deref().is_some_and(Layers::masks) && !self.is_silhouette(child) || self.holds_mask(child)
+            self.nodes[child as usize].style.mask.as_deref().is_some_and(Layers::masks) && !self.is_silhouette(child) || self.cuts_parts(child) || self.holds_mask(child)
         })
     }
 

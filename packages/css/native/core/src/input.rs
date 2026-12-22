@@ -23,6 +23,8 @@ pub const EVENTS: [&str; 35] = [
     "dismiss", "",
 ];
 /// An act without an event for the caller.
+/// Milliseconds.
+const UNIT_KEYS_TIME: f64 = 30.0;
 const INTERNAL: &str = "";
 
 /// How far a finger may move and still tap, in CSS pixels.
@@ -127,6 +129,11 @@ pub struct Input {
     pub focused: NodeId,
     pub top: Vec<TopEntry>,
     pub now: f64,
+    /// The screen keyboard sends Backspace once for each UTF-16 unit that it takes away, as on Android.
+    pub unit_keys: bool,
+    /// How many of these are for a letter that is gone already, and the time of the first one.
+    pub spare_keys: (usize, f64),
+    skipped_keys: usize,
     /// Time, place and count of the last click.
     clicked: (f64, [f32; 2], u32),
     pressed_by_space: u32,
@@ -145,6 +152,9 @@ impl Default for Input {
             focused: NONE,
             top: Vec::new(),
             now: 0.0,
+            unit_keys: false,
+            spare_keys: (0, 0.0),
+            skipped_keys: 0,
             clicked: (f64::MIN, [0.0; 2], 0),
             pressed_by_space: 0,
             observed: Vec::new(),
@@ -842,6 +852,22 @@ impl Engine {
     }
 
     pub fn key(&mut self, key: keys::Key, down: bool) {
+        if key.key == "Backspace" {
+            // They come together. A press of the user comes later.
+            let (left, since) = self.input.spare_keys;
+            if down && left > 0 && self.input.now - since <= UNIT_KEYS_TIME {
+                self.input.spare_keys.0 -= 1;
+                self.input.skipped_keys += 1;
+                return;
+            }
+            if !down && self.input.skipped_keys > 0 {
+                self.input.skipped_keys -= 1;
+                return;
+            }
+        }
+        if down {
+            self.input.spare_keys.0 = 0;
+        }
         self.update();
         let target = self.key_target();
         let fields = format!("\"key\":{},\"code\":\"{}\",\"repeat\":{},{}", quoted(&key.key), key.code, key.repeat, key.modifiers.json());

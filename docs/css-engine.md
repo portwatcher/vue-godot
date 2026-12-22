@@ -351,6 +351,7 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
 - 2026-12-23: `addFont` has an optional third argument, the `unicode-range` of the file. Calls with two arguments work as before.
 - 2026-12-23: `range`, `color`, `file` and `progress` are drawn by the engine. `textValue` of a `range` or `color` field gives the
   corrected value. No call has changed.
+- 2026-12-23: `warmFonts(languages)` reads the system fonts for East Asian text ahead. Nobody has to call it.
 - 2026-12-23: `ChangeBatch.setFallbackText`, asked by the DOM layer. `focus()` and Tab put an element that was out of sight in the
   middle of each scroll container, as Chrome does; one that shows in part moves by the shortest way.
 

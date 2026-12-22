@@ -42,7 +42,7 @@ fn marks(path: &[[f32; 2]], width: f32, look: LineLook, closed: bool) -> Option<
         _ if width >= 3.0 => 2.0 * width,
         _ => 3.0 * width,
     };
-    let gap = if look == LineLook::Dotted { width } else { dash };
+    let gap = if look == LineLook::Dashed && width < 3.0 { 2.0 * width } else { width };
     if !length.is_finite() || dash <= 0.0 || length <= dash || length / dash > MOST {
         return None;
     }

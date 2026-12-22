@@ -6,8 +6,8 @@ use crate::edit::run_of;
 use crate::engine::Engine;
 use crate::host::{mask, wrap, BoxPaint, ItemState, Run};
 use crate::input::{Act, Gesture};
-use crate::paint::{radii, IDENTITY};
-use crate::style::{self, Outer, Style};
+use crate::paint::{borders, radii, IDENTITY};
+use crate::style::{self, Outer, Style, LineLook, Lp};
 use crate::value::Rgba;
 use std::rc::Rc;
 use taffy::geometry::Rect;
@@ -245,6 +245,11 @@ impl Engine {
         }
     }
 
+    /// The parts of a progress bar take over its corners. Other parts need a mask.
+    pub fn cuts_parts(&self, node: NodeId) -> bool {
+        self.nodes[node as usize].style.clips && self.parts_of(node).is_some_and(|p| p != Parts::Progress)
+    }
+
     /// Draws the parts in an item of their own, which the shape of the control cuts off if it clips.
     pub fn draw_parts(&mut self, node: NodeId, item: u32, size: [f32; 2]) {
         let Some(kind) = self.parts_of(node) else {
@@ -261,6 +266,7 @@ impl Engine {
                 layout.parts = parts;
             }
         }
+        let cuts = self.cuts_parts(node);
         let state = ItemState {
             parent: item,
             index: 0,
@@ -268,7 +274,7 @@ impl Engine {
             opacity: 1.0,
             clip: 0,
             clip_rect: [0.0; 4],
-            masked: u32::from(style.clips),
+            masked: u32::from(cuts),
             scroll: [0.0; 2],
         };
         self.host.update_item(parts, &state);
@@ -276,7 +282,7 @@ impl Engine {
         if !style.text.visible || size[0] <= 0.0 || size[1] <= 0.0 {
             return;
         }
-        if style.clips {
+        if cuts {
             self.host.mask(parts, mask::ITEM);
             self.host.draw_box(parts, &BoxPaint { fill: Rgba::WHITE, radius: radii(&style, size), ..BoxPaint::plain(size) });
             self.host.mask(parts, mask::END);
@@ -297,9 +303,31 @@ impl Engine {
                 self.draw_part(node, parts, &thumb, [x + share * (w - thumb_w), y + (h - thumb_h) / 2.0, thumb_w, thumb_h], size);
             }
             Parts::Progress => {
-                let (bar, value) = (self.part(node, BAR), self.part(node, VALUE));
+                let native = !style.plain && style.background.a == 0.0 && borders(&style) == [0.0; 4];
+                let [mut bar, mut value] = [BAR, VALUE].map(|number| (*self.part(node, number)).clone());
+                if native {
+                    // What browsers draw instead of the parts, until the page styles the element.
+                    let grey = |v: f32| Rgba { r: v, g: v, b: v, a: 1.0 };
+                    let px = |px: f32| Lp { px, pct: 0.0 };
+                    (bar.radius, value.radius) = ([[px(4.0); 2]; 4], [[px(4.0); 2]; 4]);
+                    (bar.background, value.background) = (grey(0.937), Rgba { r: 0.0, g: 0.459, b: 1.0, a: 1.0 });
+                    bar.border_width = [1.0; 4];
+                    bar.border_look = [LineLook::Solid; 4];
+                    bar.border_color = [grey(0.698); 4];
+                }
+                let round = if style.clips { radii(&style, size) } else { [[0.0; 2]; 4] };
+                let at_start = style.layout.direction != Direction::Rtl;
+                let share = self.progress(node);
+                for (part, full) in [(&mut bar, true), (&mut value, share.is_some_and(|s| s >= 1.0))] {
+                    for (i, corner) in round.iter().enumerate() {
+                        // The bar begins on the left, where the first and the last corner are.
+                        if corner[0] > 0.0 && (full || at_start == (i == 0 || i == 3)) {
+                            part.radius[i] = corner.map(|px| Lp { px, pct: 0.0 });
+                        }
+                    }
+                }
                 self.draw_part(node, parts, &bar, [x, y, w, h], size);
-                if let Some(share) = self.progress(node) {
+                if let Some(share) = share {
                     let left = if style.layout.direction == Direction::Rtl { x + w * (1.0 - share) } else { x };
                     self.draw_part(node, parts, &value, [left, y, w * share, h], size);
                 }

@@ -183,9 +183,16 @@ if (runs) {
         if (!lines.includes('end')) throw new Error(`No result from the app${pid ? `\n${adb('logcat', '-d', `--pid=${pid}`).slice(-4000)}` : ': it did not start'}`)
         const result = Object.assign({}, ...lines.filter((l) => l !== 'end').map((l) => JSON.parse(l)))
         if (result.about.run !== `${name}-${count}`) throw new Error('The app did not read its options')
+        // An older package answers with zeros for a page that it does not have.
+        if (!result.about.elements) {
+          if (positionals.length) throw new Error(`The installed package has no page ${name}`)
+          console.log(`\n## ${name}: not in the installed package, skipped`)
+          break
+        }
         results.push(result)
         await wait(1000)
       }
+      if (!results.length) continue
       fs.writeFileSync(path.join(artifacts, `${name}.android.json`), JSON.stringify(results, null, 1))
       const { elements, device } = results[0].about
       console.log(`\n## ${name}: ${elements} elements on ${model}, ${JSON.stringify(device)}`)

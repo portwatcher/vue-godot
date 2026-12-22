@@ -48,6 +48,9 @@ func installed() -> void:
 	var device := {"settled": ready, "window": str(DisplayServer.window_get_size()), "gpu": RenderingServer.get_video_adapter_name(), "debug": OS.is_debug_build(), "cpu": OS.get_processor_name()}
 	for name: String in options.get("pages", config.pages):
 		base = "%s/%s/" % [folder, name]
+		if not FileAccess.file_exists(base + "job.json"):
+			print("[css-bench] ", JSON.stringify({"about": {"page": name, "run": options.get("run", ""), "device": {}, "elements": 0}}))
+			continue
 		job = JSON.parse_string(FileAccess.get_file_as_string(base + "job.json"))
 		job.rounds = options.get("rounds", job.rounds)
 		device.ratio = ratio()
