@@ -37,7 +37,8 @@ function openUrl(url: string, via: string) {
   command.value = run[2] ? { name: run[2] } : null
 }
 
-const links = onOpenUrl(({ url }) => openUrl(url, 'open'))
+let links: ReturnType<typeof onOpenUrl> = null
+let unmounted = false
 const back = onBack(() => {
   if (!current.value) return false
   report('back', { from: current.value })
@@ -49,8 +50,11 @@ onMounted(async () => {
   const url = await readInitialOpenUrl()
   report('ready', { initialUrl: url })
   if (url) openUrl(url, 'start')
+  // The start link comes first. Links that arrived since then wait for this handler.
+  if (!unmounted) links = onOpenUrl(({ url }) => openUrl(url, 'open'))
 })
 onBeforeUnmount(() => {
+  unmounted = true
   links?.disconnect()
   back.disconnect()
 })

@@ -80,7 +80,8 @@ an error when an entry is not valid. The add-on requests **no Android permission
   `{ type: 'dismissed' }` when the user comes back without one. A prefix ends at a
   boundary: `https://example.com/auth` matches `/auth/done`, not `/authority`.
 - A link that ends a session goes only to the session. Every other link goes to
-  `onOpenUrl()`, also when it arrives before the first handler.
+  `onOpenUrl()`, also when it arrives before the first handler. Call `onOpenUrl()` after
+  `await readInitialOpenUrl()` to get the links in order.
 - **Android may end the app while the page is open.** The promise is then gone, and
   the link starts the app again. Store what is needed to finish (PKCE verifier,
   `state`) before the page opens, and handle the return address from

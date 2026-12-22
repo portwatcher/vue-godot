@@ -44,16 +44,20 @@ function godotArray(items) {
 /** The add-on's singleton. push() queues events and emits the signal, as the add-on does. */
 export function installNative(overrides = {}) {
   const calls = []
+  const pending = new godot.FakeSignal()
   let queue = []
   let dropped = 0
   const native = {
     calls,
-    events_pending: new godot.FakeSignal(),
+    // As in the engine, a signal of an Android plugin is not a member.
+    connect: (_signal, callable) => pending.connect(callable),
+    disconnect: (_signal, callable) => pending.disconnect(callable),
+    listenerCount: () => pending.listeners.length,
     initialUrl: '',
     insets: {},
     push(...events) {
       queue.push(...events)
-      native.events_pending.emit()
+      pending.emit()
     },
     drop(count) {
       dropped += count

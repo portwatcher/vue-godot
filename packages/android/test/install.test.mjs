@@ -34,9 +34,9 @@ test('uninstall removes the adapters and the signal connection', () => {
   const native = installNative()
   const installation = install()
   assert.equal(install(), installation)
-  assert.equal(native.events_pending.listeners.length, 1)
+  assert.equal(native.listenerCount(), 1)
   installation.uninstall()
-  assert.equal(native.events_pending.listeners.length, 0)
+  assert.equal(native.listenerCount(), 0)
   assert.equal(device.deviceCapabilities.getAdapter('back'), null)
 })
 

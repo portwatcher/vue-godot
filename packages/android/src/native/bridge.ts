@@ -1,11 +1,10 @@
 // Typed access to the singleton of the vuegodot_android add-on. This file is
 // the only place that touches it.
 //
-// The methods of an Android plugin are not members of its JavaScript object,
-// so every call goes through Object.call().
-import { Engine, OS } from 'godot'
+// The methods and signals of an Android plugin are not members of its
+// JavaScript object, so everything goes through call() and connect().
+import { Callable, Engine, OS } from 'godot'
 import {
-  connectSignal,
   readBoolean,
   readField,
   readNumber,
@@ -22,7 +21,8 @@ const SINGLETON = 'VueGodotAndroid'
 
 interface AndroidSingleton {
   call(method: string, ...args: ReadonlyArray<string | number | boolean>): unknown
-  readonly events_pending: unknown
+  connect(signal: string, callable: Callable): unknown
+  disconnect(signal: string, callable: Callable): unknown
 }
 
 /** One thing that happened on the Android side; `data` is a Dictionary. */
@@ -82,7 +82,10 @@ export const nativeAndroid = {
   },
   onEventsPending(handler: () => void): () => void {
     const target = singleton()
-    return target ? connectSignal(target.events_pending, handler) : () => undefined
+    if (!target) return () => undefined
+    const callable = new Callable(Callable.create(handler))
+    target.connect('events_pending', callable)
+    return () => target.disconnect('events_pending', callable)
   },
   takeEvents(): NativeEventBatch {
     const batch = call('takeEvents')

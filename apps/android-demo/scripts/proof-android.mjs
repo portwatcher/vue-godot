@@ -69,7 +69,7 @@ async function restart(url) {
   shell(`am force-stop ${APP}`)
   clearLog()
   if (url) link(url)
-  else shell(`monkey -p ${APP} -c android.intent.category.LAUNCHER 1`)
+  else shell(`am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n ${APP}/com.godot.game.GodotAppLauncher`)
   return report('ready')
 }
 
@@ -157,7 +157,7 @@ const checks = {
     link('vgdemo://2')
     link('vgdemo://3')
     await report('link', (entry) => entry.url === 'vgdemo://3')
-    equal(reports().filter((entry) => entry.name === 'link').map((entry) => entry.url).sort(), ['vgdemo://1', 'vgdemo://2', 'vgdemo://3'], 'links')
+    equal(reports().filter((entry) => entry.name === 'link').map((entry) => entry.url), ['vgdemo://1', 'vgdemo://2', 'vgdemo://3'], 'links')
     return reports().filter((entry) => entry.name === 'link').map((entry) => `${entry.url} (${entry.via})`).join(', ')
   },
   'browser: return with the custom scheme': async () => {
@@ -295,7 +295,8 @@ const checks = {
   },
   'insets: style and visibility of the bars': async () => {
     await restart()
-    const light = () => shell('dumpsys window').includes('APPEARANCE_LIGHT_STATUS_BARS')
+    const light = () => shell('dumpsys window windows').split(/^ {2}Window #/m)
+      .some((window) => window.includes(`${APP}/`) && /apr=.*LIGHT_STATUS_BARS/.test(window))
     run('insets/light')
     await waitFor('dark icons', light, 5)
     run('insets/dark')
@@ -323,8 +324,8 @@ const checks = {
     await report('dialog')
     const y = Math.round(height / 2)
     const at = (kind, x) => `input motionevent ${kind} ${x} ${y}`
-    // Out and back to the edge: cancelled.
-    shell([at('DOWN', 2), ...[80, 200, 320, 200, 80, 4].map((x) => at('MOVE', x)), at('UP', 2)].join(';'))
+    // Out and slowly back to the edge: cancelled. A fast move counts as a fling.
+    shell([at('DOWN', 2), ...[60, 150, 260, 330, 330, 260, 180, 100, 40, 10, 4].map((x) => at('MOVE', x)), at('UP', 4)].join(';sleep 0.15;'))
     const cancelled = await report('back-cancelled')
     shell(`input swipe 2 ${y} ${Math.round(width / 2)} ${y} 400`)
     const done = await report('back', (entry) => entry.from === 'dialog')
@@ -356,7 +357,7 @@ try {
     } catch (error) {
       result = error instanceof NotRun ? 'not run' : 'FAIL'
       if (result === 'FAIL') failures++
-      detail = error.message
+      detail = error.message.replace(/\s+/g, ' ').replaceAll('|', '/')
     }
     console.log(`| ${name} | ${result} | ${detail} |`)
   }
