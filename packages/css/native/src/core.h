@@ -32,7 +32,8 @@ struct VgcssSeg {
 
 struct VgcssBox {
 	float x, y, w, h;
-	float radius[4];
+	/// x and y radius of each corner, clockwise from the top left one.
+	float radius[4][2];
 	VgcssRgba fill;
 	float border[4];
 	VgcssRgba border_color[4];

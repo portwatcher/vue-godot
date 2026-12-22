@@ -48,7 +48,8 @@ pub struct BoxPaint {
     pub y: f32,
     pub w: f32,
     pub h: f32,
-    pub radius: [f32; 4],
+    /// Horizontal and vertical radius of each corner, clockwise from the top left one.
+    pub radius: [[f32; 2]; 4],
     pub fill: Rgba,
     pub border: [f32; 4],
     pub border_color: [Rgba; 4],

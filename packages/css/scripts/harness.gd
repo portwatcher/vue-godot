@@ -4,40 +4,75 @@ class_name CssHarness
 extends SceneTree
 
 var job: Dictionary
+## Folder of the job's files, or empty when the paths are absolute.
+var base := ""
 
 
 func _initialize() -> void:
 	var args := OS.get_cmdline_user_args()
-	var inside := args.is_empty()
-	job = JSON.parse_string(FileAccess.get_file_as_string("res://bench/job.json" if inside else args[0]))
-	if not inside:
-		root.size = Vector2i(int(job.viewport[0]), int(job.viewport[1]))
+	if args.is_empty():
+		await installed()
+		quit()
+		return
+	job = JSON.parse_string(FileAccess.get_file_as_string(args[0]))
+	root.size = Vector2i(int(job.viewport[0]), int(job.viewport[1]))
 	var answer: Dictionary
 	match job.mode:
 		"bench": answer = await bench()
 		"input": answer = await input()
 		_: answer = await rects()
-	if inside:
-		answer.device = {"window": str(DisplayServer.window_get_size()), "ratio": ratio(), "gpu": RenderingServer.get_video_adapter_name(), "debug": OS.is_debug_build(), "cpu": OS.get_processor_name()}
-		for key: String in answer:
-			print("[css-bench] ", JSON.stringify({key: answer[key]}))
-		print("[css-bench] end")
-		quit()
-		return
 	var file := FileAccess.open(job.out, FileAccess.WRITE)
 	file.store_string(JSON.stringify(answer))
 	file.close()
 	quit()
 
 
+## The app of `bench-android.mjs`. It reads its options from a file, so a new measurement needs no new package:
+## `pages` (all by default), `dir` (pages outside the package), `rounds`, `run` (comes back in the results), and `show`
+## (seconds; shows the first page and measures nothing).
+func installed() -> void:
+	var config: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://bench/app.json"))
+	var options := {}
+	if FileAccess.file_exists(config.options):
+		var read: Variant = JSON.parse_string(FileAccess.get_file_as_string(config.options))
+		if read is Dictionary:
+			options = read
+	var folder: String = options.get("dir", "res://bench")
+	var device := {"window": str(DisplayServer.window_get_size()), "gpu": RenderingServer.get_video_adapter_name(), "debug": OS.is_debug_build(), "cpu": OS.get_processor_name()}
+	for name: String in options.get("pages", config.pages):
+		base = "%s/%s/" % [folder, name]
+		job = JSON.parse_string(FileAccess.get_file_as_string(base + "job.json"))
+		job.rounds = options.get("rounds", job.rounds)
+		device.ratio = ratio()
+		var about := {"page": name, "run": options.get("run", ""), "device": device, "elements": job.elements}
+		if options.has("show"):
+			root.add_child(ColorRect.new())
+			root.get_child(-1).size = root.get_visible_rect().size
+			var page := open_page(root)
+			page.paint()
+			await create_timer(options.show).timeout
+			break
+		var answer := await bench()
+		# A log line has a limit, so each part is a line.
+		for key: String in answer:
+			print("[css-bench] ", JSON.stringify({key: answer[key]}))
+		print("[css-bench] ", JSON.stringify({"about": about}))
+	print("[css-bench] end")
+
+
+## A file of the job. Paths of an installed page are relative to its folder.
+func read_file(path: String) -> PackedByteArray:
+	return FileAccess.get_file_as_bytes(base + path)
+
+
 func bytes(key: String) -> PackedByteArray:
-	return FileAccess.get_file_as_bytes(job[key])
+	return read_file(job[key])
 
 
 func surface() -> Control:
 	var out: Control = ClassDB.instantiate("CssSurface")
 	for font: Dictionary in job.fonts:
-		out.add_font(font.family, FileAccess.get_file_as_bytes(font.file))
+		out.add_font(font.family, read_file(font.file))
 	out.size = Vector2(job.viewport[0], job.viewport[1])
 	return out
 
@@ -149,8 +184,8 @@ func bench() -> Dictionary:
 	var mount_stats: Dictionary = page.take_stats()
 	var changes := {}
 	for change: Dictionary in job.changes:
-		var on := FileAccess.get_file_as_bytes(change.on)
-		var off := FileAccess.get_file_as_bytes(change.off)
+		var on := read_file(change.on)
+		var off := read_file(change.off)
 		var parts := {"apply": [], "cascade": [], "layout": [], "paint": [], "total": []}
 		var stats := {}
 		for i in 41:

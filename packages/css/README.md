@@ -107,10 +107,10 @@ The Godot class of the add-on, a `Control`.
 | `npm test` | Compiler and batch tests |
 | `npm run test:core` | Rust tests of the core, without Godot. One compares random incremental updates with a fresh build |
 | `npm run build:fixtures` | Compiles the table that the Rust tests load |
-| `npm run parity` | Compares every box with headless Chrome. `--picture` also compares the pixels. `--viewport 1000x700`, `--html` with `--css`, `--font family=file` |
+| `npm run parity` | Compares every box with headless Chrome. `--picture` also compares the pixels. `--viewport 1000x700`, `--ratio 2.625`, `--html` with `--css`, `--font family=file` |
 | `npm run smoke` | Sends real input events to a page and checks events, focus, text and scrolling |
 | `npm run bench` | Compile, first mount, single changes, memory. Opens a window |
-| `npm run bench:android` | The same in an exported release APK on the one connected device or emulator |
+| `npm run bench:android` | The same in one exported release APK with all pages. `--export-only` writes it. `--device <serial>` runs it, `--installed` without a new install, `--show 5` only shows a page. The app reads its options from `/sdcard/Android/data/org.vuegodot.cssbench/files/options.json`: `pages`, `rounds`, `show`, and `dir` for pages outside the package |
 | `npm run coverage -- <final.css>` | Counts selectors, properties and functions with their status |
 
 `parity`, `smoke` and `bench` need `GODOT_BIN`, an installed Google Chrome and the native build. `bench:android` also needs the

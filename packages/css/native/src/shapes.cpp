@@ -116,26 +116,28 @@ void Shapes::draw(RID item, const Rect2 &rect, float ratio, const Look &look, co
 	Look small = look;
 	Key key = {};
 	for (size_t i = 0; i < 4; i++) {
-		small.radius[i] *= detail;
 		small.border[i] *= detail;
-		key[i] = quantized(small.radius[i]);
-		key[i + 4] = quantized(small.border[i]);
+		key[i] = quantized(small.border[i]);
+		for (size_t axis = 0; axis < 2; axis++) {
+			small.radius[i][axis] *= detail;
+			key[4 + 2 * i + axis] = quantized(small.radius[i][axis]);
+		}
 	}
 	small.blur *= detail;
-	key[8] = int32_t(small.sides);
-	key[9] = quantized(small.blur);
+	key[12] = int32_t(small.sides);
+	key[13] = quantized(small.blur);
 
 	// The corners and what the blur reaches keep their size. Where they do not fit, the mask is made for one length.
 	const float reach = std::ceil(small.blur * BLUR_REACH);
-	const auto edge = [&](int a, int b, int side) {
-		return std::ceil(std::max({ small.radius[size_t(a)], small.radius[size_t(b)], small.border[size_t(side)] })) + 1.0f + reach;
+	const auto edge = [&](size_t axis, int a, int b, int side) {
+		return std::ceil(std::max({ small.radius[size_t(a)][axis], small.radius[size_t(b)][axis], small.border[size_t(side)] })) + 1.0f + reach;
 	};
 	std::array<float, 2> exact = {};
 	for (size_t axis = 0; axis < 2; axis++) {
-		const float stiff = axis == 0 ? edge(0, 3, 3) + edge(1, 2, 1) : edge(0, 1, 0) + edge(2, 3, 2);
+		const float stiff = axis == 0 ? edge(0, 0, 3, 3) + edge(0, 1, 2, 1) : edge(1, 0, 1, 0) + edge(1, 2, 3, 2);
 		if (size[int(axis)] < stiff + 1.0f) {
-			key[axis + 10] = std::max(1, quantized(size[int(axis)]));
-			exact[axis] = float(key[axis + 10]) / STEP;
+			key[axis + 14] = std::max(1, quantized(size[int(axis)]));
+			exact[axis] = float(key[axis + 14]) / STEP;
 		}
 	}
 	auto found = masks.find(key);
@@ -163,8 +165,8 @@ Shapes::Mask Shapes::make(const Look &look, const std::array<float, 2> &exact) {
 	const auto &r = look.radius;
 	const auto &b = look.border;
 	const auto edge = [&](float first, float second, float side) { return int(std::ceil(std::max({ first, second, side })) + 1.0f + reach); };
-	std::array<int, 2> begin = { edge(r[0], r[3], b[3]), edge(r[0], r[1], b[0]) };
-	std::array<int, 2> end = { edge(r[1], r[2], b[1]), edge(r[2], r[3], b[2]) };
+	std::array<int, 2> begin = { edge(r[0][0], r[3][0], b[3]), edge(r[0][1], r[1][1], b[0]) };
+	std::array<int, 2> end = { edge(r[1][0], r[2][0], b[1]), edge(r[2][1], r[3][1], b[2]) };
 	std::array<float, 2> length;
 	std::array<int, 2> texels;
 	for (size_t axis = 0; axis < 2; axis++) {
@@ -181,8 +183,8 @@ Shapes::Mask Shapes::make(const Look &look, const std::array<float, 2> &exact) {
 	for (size_t i = 0; i < 4; i++) {
 		const float side_x = i == 1 || i == 2 ? b[1] : b[3];
 		const float side_y = i >= 2 ? b[2] : b[0];
-		outer.radius[i] = { r[i], r[i] };
-		inner.radius[i] = { std::max(0.0f, r[i] - side_x), std::max(0.0f, r[i] - side_y) };
+		outer.radius[i] = r[i];
+		inner.radius[i] = { std::max(0.0f, r[i][0] - side_x), std::max(0.0f, r[i][1] - side_y) };
 	}
 	const bool ring = b[0] + b[1] + b[2] + b[3] > 0.0f;
 	// The sides meet on the line from the outer to the inner corner.

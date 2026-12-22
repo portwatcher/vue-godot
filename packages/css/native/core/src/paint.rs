@@ -195,7 +195,7 @@ impl Engine {
         };
         let canvas = if self.canvas[0].a > 0.0 { self.canvas[0] } else { self.canvas[1] };
         if node == self.root && canvas.a > 0.0 {
-            self.host.draw_box(item, &BoxPaint { fill: canvas.clamped(), radius: [0.0; 4], ..plain });
+            self.host.draw_box(item, &BoxPaint { fill: canvas.clamped(), radius: [[0.0; 2]; 4], ..plain });
         }
         for shadow in style.shadows.iter().rev().filter(|s| !s.inset) {
             self.host.draw_box(
@@ -224,7 +224,7 @@ impl Engine {
             );
         }
         if style.outline_on && style.outline_width > 0.0 {
-            let grow = style.outline_offset + style.outline_width;
+            let grow = ((style.outline_offset * self.pixel_ratio + 0.001).floor() / self.pixel_ratio) + style.outline_width;
             self.host.draw_box(
                 item,
                 &BoxPaint {
@@ -232,7 +232,7 @@ impl Engine {
                     y: -grow,
                     w: size[0] + 2.0 * grow,
                     h: size[1] + 2.0 * grow,
-                    radius: radius.map(|r| if r > 0.0 { r + grow } else { 0.0 }),
+                    radius: radius.map(|corner| corner.map(|r| if r > 0.0 { r + grow } else { 0.0 })),
                     border: [style.outline_width; 4],
                     border_color: [style.outline_color.clamped(); 4],
                     ..plain
@@ -352,13 +352,16 @@ pub fn borders(style: &Style) -> [f32; 4] {
     std::array::from_fn(|i| if style.border_on[i] { style.border_width[i] } else { 0.0 })
 }
 
-pub fn radii(style: &Style, size: [f32; 2]) -> [f32; 4] {
-    let smaller = size[0].min(size[1]);
-    let r = style.radius.map(|Lp { px, pct }| (px + pct * 0.01 * smaller).max(0.0));
-    // Adjacent corners share the side: scale all of them down together.
-    let fit = |a: f32, b: f32, side: f32| if a + b > side && a + b > 0.0 { side / (a + b) } else { 1.0 };
-    let k = fit(r[0], r[1], size[0]).min(fit(r[2], r[3], size[0])).min(fit(r[0], r[3], size[1])).min(fit(r[1], r[2], size[1]));
-    r.map(|v| v * k)
+/// Horizontal and vertical radius of each corner, clockwise from the top left one.
+pub fn radii(style: &Style, size: [f32; 2]) -> [[f32; 2]; 4] {
+    let r = style.radius.map(|corner| std::array::from_fn(|i| (corner[i].px + corner[i].pct * 0.01 * size[i]).max(0.0)));
+    // Corners share the sides: scale all of them down together until they fit.
+    let fit = |a: usize, b: usize, i: usize| {
+        let sum: f32 = r[a][i] + r[b][i];
+        if sum > size[i] { size[i] / sum } else { 1.0 }
+    };
+    let k = fit(0, 1, 0).min(fit(3, 2, 0)).min(fit(0, 3, 1)).min(fit(1, 2, 1));
+    r.map(|corner| corner.map(|v| v * k))
 }
 
 /// Local matrix with the transform origin at the centre of the box.

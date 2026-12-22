@@ -19,9 +19,9 @@ namespace godot {
 /// then one nine-patch: Godot draws thousands of them from one texture in few draw calls, and a new box uploads nothing.
 class Shapes {
 public:
-	/// Lengths in physical pixels. Corners: top left, top right, bottom right, bottom left. Sides: top, right, bottom, left.
+	/// Lengths in physical pixels. x and y radius of the corners: top left, top right, bottom right, bottom left. Sides: top, right, bottom, left.
 	struct Look {
-		std::array<float, 4> radius = {};
+		std::array<std::array<float, 2>, 4> radius = {};
 		/// The widths of a ring. All zero for a filled shape.
 		std::array<float, 4> border = {};
 		/// Which sides of a ring to draw: 1, 2, 4, 8.
@@ -41,7 +41,7 @@ public:
 
 private:
 	/// All numbers in 1/8 pixel: radii, borders, sides, blur, and the size on an axis that cannot stretch, else 0.
-	using Key = std::array<int32_t, 12>;
+	using Key = std::array<int32_t, 16>;
 	struct Mask {
 		RID texture;
 		Rect2 region;
