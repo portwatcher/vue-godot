@@ -38,7 +38,8 @@ func installed() -> void:
 		if read is Dictionary:
 			options = read
 	var folder: String = options.get("dir", "res://bench")
-	var device := {"window": str(DisplayServer.window_get_size()), "gpu": RenderingServer.get_video_adapter_name(), "debug": OS.is_debug_build(), "cpu": OS.get_processor_name()}
+	var ready := await settled()
+	var device := {"settled": ready, "window": str(DisplayServer.window_get_size()), "gpu": RenderingServer.get_video_adapter_name(), "debug": OS.is_debug_build(), "cpu": OS.get_processor_name()}
 	for name: String in options.get("pages", config.pages):
 		base = "%s/%s/" % [folder, name]
 		job = JSON.parse_string(FileAccess.get_file_as_string(base + "job.json"))
@@ -58,6 +59,22 @@ func installed() -> void:
 			print("[css-bench] ", JSON.stringify({key: answer[key]}))
 		print("[css-bench] ", JSON.stringify({"about": about}))
 	print("[css-bench] end")
+
+
+## Waits until the window has the size of the screen and the page is stretched to it. A phone sends the size some frames
+## after the start, and a mount before that would draw its text for a wrong pixel ratio.
+func settled() -> bool:
+	var page := Vector2(root.content_scale_size)
+	var steady := 0
+	for i in 300:
+		await process_frame
+		var window := Vector2(DisplayServer.window_get_size())
+		var scale := minf(window.x / page.x, window.y / page.y)
+		var done := window.y > window.x and absf(root.get_visible_rect().size.x * scale - window.x) < 2.0
+		steady = steady + 1 if done else 0
+		if steady == 20:
+			return true
+	return false
 
 
 ## A file of the job. Paths of an installed page are relative to its folder.
