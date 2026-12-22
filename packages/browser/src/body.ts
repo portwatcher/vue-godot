@@ -1,55 +1,196 @@
+// ---------------------------------------------------------------------------
+// Fetch body handling shared by Request and Response
+// ---------------------------------------------------------------------------
+
 import { GodotBlob } from './blob.js'
-import { GodotTextDecoder, GodotTextEncoder } from './encoding.js'
+import { GodotTextDecoder, GodotTextEncoder, toUint8Array } from './encoding.js'
 import { GodotFormData } from './form-data.js'
+import type { GodotHeaders } from './headers.js'
+import { isReadableStream, ReadableStream } from './streams.js'
+import { GodotURLSearchParams } from './url-search-params.js'
+import { concatBytes } from './utf8.js'
 
 export type GodotBodyInit =
   | string
   | ArrayBuffer
-  | Uint8Array
+  | ArrayBufferView
   | GodotBlob
   | GodotFormData
+  | GodotURLSearchParams
+  | ReadableStream<Uint8Array>
 
-export function cloneArrayBuffer(buffer: ArrayBuffer): ArrayBuffer {
-  return buffer.slice(0) as ArrayBuffer
+/** A body that can be read more than once, because it is not a stream. */
+type BodySource = Uint8Array | GodotBlob | GodotFormData
+
+interface ExtractedBody {
+  source: BodySource | null
+  stream: ReadableStream<Uint8Array> | null
+  type: string | null
 }
 
-export function cloneBodyInit(body: GodotBodyInit): GodotBodyInit {
-  if (typeof body === 'string') {
-    return body
-  }
-  if (body instanceof ArrayBuffer) {
-    return cloneArrayBuffer(body)
-  }
-  if (body instanceof Uint8Array) {
-    return new Uint8Array(body)
+const EMPTY_BODY: ExtractedBody = { source: null, stream: null, type: null }
+
+/** The specification's "extract a body": copy the data, find its type. */
+function extractBody(body: GodotBodyInit | null | undefined): ExtractedBody {
+  if (body === null || body === undefined) return EMPTY_BODY
+  if (body instanceof GodotBlob) {
+    return { source: body, stream: null, type: body.type || null }
   }
   if (body instanceof GodotFormData) {
-    return body.clone()
+    const source = body.clone()
+    return { source, stream: null, type: source._getMultipartContentType() }
   }
-  return body.slice(0, body.size, body.type)
+  if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) {
+    return { source: toUint8Array(body).slice(), stream: null, type: null }
+  }
+  if (isReadableStream(body)) {
+    if (body.locked) {
+      throw new TypeError('The body stream is locked or already read.')
+    }
+    return { source: null, stream: body, type: null }
+  }
+  return {
+    source: new GodotTextEncoder().encode(String(body)),
+    stream: null,
+    type:
+      body instanceof GodotURLSearchParams
+        ? 'application/x-www-form-urlencoded;charset=UTF-8'
+        : 'text/plain;charset=UTF-8',
+  }
+}
+
+async function readStream(
+  stream: ReadableStream<Uint8Array>,
+): Promise<ArrayBuffer> {
+  const reader = stream.getReader()
+  const chunks: Uint8Array[] = []
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) return concatBytes(chunks)
+    if (!ArrayBuffer.isView(value)) {
+      throw new TypeError('A body stream must contain Uint8Array chunks.')
+    }
+    chunks.push(value)
+  }
 }
 
 export async function bodyInitToArrayBuffer(
   body: GodotBodyInit,
 ): Promise<ArrayBuffer> {
-  if (typeof body === 'string') {
-    return new GodotTextEncoder().encode(body).buffer as ArrayBuffer
-  }
-  if (body instanceof ArrayBuffer) {
-    return cloneArrayBuffer(body)
-  }
-  if (body instanceof Uint8Array) {
-    return body.buffer.slice(
-      body.byteOffset,
-      body.byteOffset + body.byteLength,
-    ) as ArrayBuffer
-  }
-  if (body instanceof GodotFormData) {
-    return body._toMultipartArrayBuffer()
-  }
-  return body.arrayBuffer()
+  const { source, stream } = extractBody(body)
+  if (stream) return readStream(stream)
+  return source ? sourceToArrayBuffer(source) : new ArrayBuffer(0)
 }
 
-export function decodeBodyBuffer(buffer: ArrayBuffer): string {
-  return new GodotTextDecoder().decode(buffer)
+function sourceToArrayBuffer(source: BodySource): Promise<ArrayBuffer> {
+  if (source instanceof GodotFormData) return source._toMultipartArrayBuffer()
+  if (source instanceof GodotBlob) return source.arrayBuffer()
+  return Promise.resolve(source.slice().buffer as ArrayBuffer)
+}
+
+/**
+ * The fetch `Body` mixin. `body` is created only when something reads it, so
+ * `.json()` on a buffered body does not go through a stream.
+ */
+export abstract class GodotBody {
+  readonly headers: GodotHeaders
+
+  private _source: BodySource | null
+  private _stream: ReadableStream<Uint8Array> | null
+  private _used = false
+  private _teed = false
+
+  constructor(headers: GodotHeaders, body: GodotBodyInit | null | undefined) {
+    this.headers = headers
+    const { source, stream, type } = extractBody(body)
+    this._source = source
+    this._stream = stream
+    if (type !== null && !headers.has('content-type')) {
+      headers.set('content-type', type)
+    }
+  }
+
+  /** The body as a stream, or `null` when there is no body. */
+  get body(): ReadableStream<Uint8Array> | null {
+    if (this._stream === null && this._source !== null) {
+      this._stream = this._createSourceStream(this._source)
+      this._source = null
+    }
+    return this._stream
+  }
+
+  get bodyUsed(): boolean {
+    return this._used
+  }
+
+  async arrayBuffer(): Promise<ArrayBuffer> {
+    this._assertUnused()
+    const { _source: source, _stream: stream } = this
+    if (source === null && stream === null) return new ArrayBuffer(0)
+    this._used = true
+    if (stream) return readStream(stream)
+    return source ? sourceToArrayBuffer(source) : new ArrayBuffer(0)
+  }
+
+  async bytes(): Promise<Uint8Array> {
+    return new Uint8Array(await this.arrayBuffer())
+  }
+
+  async text(): Promise<string> {
+    return new GodotTextDecoder().decode(await this.arrayBuffer())
+  }
+
+  async json(): Promise<unknown> {
+    return JSON.parse(await this.text())
+  }
+
+  async blob(): Promise<GodotBlob> {
+    const type = this.headers.get('content-type') ?? ''
+    return GodotBlob._fromBuffer(await this.arrayBuffer(), type)
+  }
+
+  /** @internal A consumer of the original stream started to read. */
+  _markUsed(): void {
+    // After a clone, the original stream feeds both branches, so a read from
+    // it no longer says which one was used.
+    if (!this._teed) this._used = true
+  }
+
+  /** @internal True when the body can be read only once. */
+  _isStreamBody(): boolean {
+    return this._source === null && this._stream !== null
+  }
+
+  /** Split the body for a clone. A buffered body is shared, not copied. */
+  protected _teeBody(): GodotBodyInit | null {
+    this._assertUnused()
+    if (this._source !== null) return this._source
+    if (this._stream === null) return null
+    const [own, copy] = this._stream.tee()
+    this._stream = own
+    this._teed = true
+    return copy
+  }
+
+  private _assertUnused(): void {
+    if (this._used || this._stream?.locked) {
+      throw new TypeError('Body has already been consumed.')
+    }
+  }
+
+  private _createSourceStream(source: BodySource): ReadableStream<Uint8Array> {
+    return new ReadableStream<Uint8Array>(
+      {
+        // With no read-ahead, the first pull means that somebody reads.
+        pull: async (controller) => {
+          this._markUsed()
+          const bytes = new Uint8Array(await sourceToArrayBuffer(source))
+          if (bytes.byteLength > 0) controller.enqueue(bytes)
+          controller.close()
+        },
+        cancel: () => this._markUsed(),
+      },
+      { highWaterMark: 0 },
+    )
+  }
 }

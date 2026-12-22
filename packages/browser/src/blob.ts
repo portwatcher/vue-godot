@@ -2,7 +2,14 @@
 // Minimal Blob implementation for the Godot JavaScript Runtime
 // ---------------------------------------------------------------------------
 
-import { GodotTextEncoder } from './encoding.js'
+import { GodotTextDecoder, GodotTextEncoder, toUint8Array } from './encoding.js'
+import { ReadableStream } from './streams.js'
+import { concatBytes } from './utf8.js'
+
+export type GodotBlobPart = ArrayBuffer | ArrayBufferView | string | GodotBlob
+
+// Large enough to keep the per-chunk cost low, small enough to stay responsive.
+const STREAM_CHUNK_SIZE = 256 * 1024
 
 /**
  * A simplified `Blob` implementation backed by an ArrayBuffer.
@@ -11,40 +18,18 @@ export class GodotBlob {
   private _buffer: ArrayBuffer
   private _type: string
 
-  constructor(
-    parts?: (ArrayBuffer | Uint8Array | string | GodotBlob)[],
-    options?: { type?: string },
-  ) {
-    this._type = options?.type ?? ''
-
-    if (!parts || parts.length === 0) {
-      this._buffer = new ArrayBuffer(0)
-      return
-    }
-
+  constructor(parts?: Iterable<GodotBlobPart>, options?: { type?: string }) {
+    this._type = String(options?.type ?? '')
     const encoder = new GodotTextEncoder()
-    const buffers: Uint8Array[] = parts.map((part) => {
-      if (typeof part === 'string') {
-        return encoder.encode(part)
-      }
-      if (part instanceof Uint8Array) {
-        return part
-      }
-      if (part instanceof GodotBlob) {
-        return new Uint8Array(part._buffer)
-      }
-      // ArrayBuffer
-      return new Uint8Array(part)
-    })
-
-    const totalLength = buffers.reduce((sum, b) => sum + b.byteLength, 0)
-    const merged = new Uint8Array(totalLength)
-    let offset = 0
-    for (const buf of buffers) {
-      merged.set(buf, offset)
-      offset += buf.byteLength
-    }
-    this._buffer = merged.buffer as ArrayBuffer
+    this._buffer = concatBytes(
+      Array.from(parts ?? [], (part) => {
+        if (part instanceof GodotBlob) return new Uint8Array(part._buffer)
+        if (part instanceof ArrayBuffer || ArrayBuffer.isView(part)) {
+          return toUint8Array(part)
+        }
+        return encoder.encode(String(part))
+      }),
+    )
   }
 
   get size(): number {
@@ -55,18 +40,43 @@ export class GodotBlob {
     return this._type
   }
 
+  get [Symbol.toStringTag](): string {
+    return 'Blob'
+  }
+
   async arrayBuffer(): Promise<ArrayBuffer> {
     return this._buffer.slice(0)
   }
 
+  async bytes(): Promise<Uint8Array> {
+    return new Uint8Array(await this.arrayBuffer())
+  }
+
   async text(): Promise<string> {
-    const { GodotTextDecoder } = await import('./encoding.js')
     return new GodotTextDecoder().decode(this._buffer)
+  }
+
+  stream(): ReadableStream<Uint8Array> {
+    const buffer = this._buffer
+    let offset = 0
+    return new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          if (offset < buffer.byteLength) {
+            const end = Math.min(offset + STREAM_CHUNK_SIZE, buffer.byteLength)
+            controller.enqueue(new Uint8Array(buffer.slice(offset, end)))
+            offset = end
+          }
+          if (offset >= buffer.byteLength) controller.close()
+        },
+      },
+      { highWaterMark: 0 },
+    )
   }
 
   slice(start?: number, end?: number, contentType?: string): GodotBlob {
     const buf = this._buffer.slice(start ?? 0, end ?? this._buffer.byteLength)
-    return GodotBlob._fromBuffer(buf, contentType ?? this._type)
+    return GodotBlob._fromBuffer(buf, contentType ?? '')
   }
 
   /** @internal Create a Blob wrapping an existing buffer. */

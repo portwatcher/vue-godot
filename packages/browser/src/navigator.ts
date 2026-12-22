@@ -2,7 +2,7 @@
 // Navigator and network reachability polyfills for the Godot JavaScript Runtime
 // ---------------------------------------------------------------------------
 
-import { OS } from 'godot'
+import { Engine, OS } from 'godot'
 import {
   deviceCapabilities,
   packedStringArrayToStrings,
@@ -252,6 +252,52 @@ export class GodotPermissions {
 export const permissions = new GodotPermissions()
 
 /**
+ * Convert a Godot or POSIX locale name to a BCP 47 tag:
+ * `en_US.UTF-8` → `en-US`, `zh_CN_#Hans` (Android) → `zh-Hans-CN`.
+ */
+export function localeToLanguageTag(locale: string): string {
+  const [name] = String(locale).split(/[.@]/)
+  const [language = '', ...rest] = name.split(/[-_]+/)
+  if (!/^[a-z]{2,8}$/i.test(language) || /^(?:posix)$/i.test(language)) {
+    return 'en-US'
+  }
+  const subtags = rest.map((subtag) => subtag.replace(/^#/, ''))
+  const script = subtags.find((subtag) => /^[a-z]{4}$/i.test(subtag))
+  const region = subtags.find((subtag) =>
+    /^(?:[a-z]{2}|[0-9]{3})$/i.test(subtag),
+  )
+  return [
+    language.toLowerCase(),
+    script && script[0].toUpperCase() + script.slice(1).toLowerCase(),
+    region?.toUpperCase(),
+  ]
+    .filter(Boolean)
+    .join('-')
+}
+
+function readSystemLanguages(): readonly string[] {
+  let tag = 'en-US'
+  try {
+    tag = localeToLanguageTag(OS.get_locale())
+  } catch {
+    // No engine locale: keep the default.
+  }
+  const [language] = tag.split('-')
+  // Browsers list the plain language after the regional one.
+  return Object.freeze(tag === language ? [tag] : [tag, language])
+}
+
+function readUserAgent(): string {
+  try {
+    const version: unknown = Engine.get_version_info().get('string')
+    const engine = String(version).split(/[ -]/)[0]
+    return `Mozilla/5.0 (${OS.get_name()} ${OS.get_version()}) Godot/${engine}`
+  } catch {
+    return 'Mozilla/5.0 (Godot)'
+  }
+}
+
+/**
  * Minimal `Navigator` implementation.
  *
  * The `onLine` value starts optimistically as `true`, matching browsers. It is
@@ -260,6 +306,8 @@ export const permissions = new GodotPermissions()
  */
 export class GodotNavigator {
   private _online = true
+  private _languages: readonly string[] | null = null
+  private _userAgent: string | null = null
 
   readonly clipboard: GodotClipboard = clipboard
   readonly permissions: GodotPermissions = permissions
@@ -276,8 +324,27 @@ export class GodotNavigator {
     return this._online
   }
 
+  /** The system language first, or the list of `setNavigatorLanguages()`. */
+  get languages(): readonly string[] {
+    return (this._languages ??= readSystemLanguages())
+  }
+
+  get language(): string {
+    return this.languages[0]
+  }
+
+  get userAgent(): string {
+    return (this._userAgent ??= readUserAgent())
+  }
+
   vibrate(pattern: GodotVibrationPattern): boolean {
     return vibrate(pattern)
+  }
+
+  /** @internal */
+  _setLanguages(languages: readonly string[] | null): void {
+    this._languages = languages && Object.freeze([...languages])
+    getGlobalEventTarget().dispatchEvent(new GodotEvent('languagechange'))
   }
 
   /** @internal */
@@ -307,6 +374,20 @@ export function getNetworkReachabilityOptions(): Required<GodotNetworkReachabili
 
 export function setNavigatorOnline(online: boolean): void {
   navigator._setOnline(Boolean(online))
+}
+
+/**
+ * Override `navigator.languages`, for example with a language that the user
+ * chose in the app. `null` goes back to the system language. Dispatches
+ * `languagechange`.
+ */
+export function setNavigatorLanguages(
+  languages: readonly string[] | null,
+): void {
+  if (languages && languages.length === 0) {
+    throw new TypeError('setNavigatorLanguages: the list must not be empty.')
+  }
+  navigator._setLanguages(languages)
 }
 
 export async function checkNetworkReachability(

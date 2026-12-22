@@ -625,8 +625,15 @@ export function packPackage(packageName, packDir) {
   return path.join(packDir, tarballName)
 }
 
-export function installBuiltRuntime(projectDir) {
-  const source = path.join(runtimePackageDir, 'addon/godot_js_runtime')
+/**
+ * Copy the runtime add-on into a project. `source` defaults to the in-tree
+ * build; GODOT_JS_RUNTIME_ADDON points to another built add-on directory.
+ */
+export function installBuiltRuntime(
+  projectDir,
+  source = process.env.GODOT_JS_RUNTIME_ADDON ??
+    path.join(runtimePackageDir, 'addon/godot_js_runtime'),
+) {
   const destination = path.join(projectDir, 'addons/godot_js_runtime')
   const legacyDestination = path.join(projectDir, 'addons/godot-js-runtime')
   fs.rmSync(legacyDestination, { recursive: true, force: true })

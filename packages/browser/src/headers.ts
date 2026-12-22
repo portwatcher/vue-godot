@@ -2,80 +2,116 @@
 // Minimal Headers implementation for the Godot JavaScript Runtime
 // ---------------------------------------------------------------------------
 
+export type GodotHeadersInit =
+  | Record<string, string>
+  | Iterable<readonly [string, string]>
+  | GodotHeaders
+
+const HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9a-z]+$/
+
+function normalizeName(name: string): string {
+  const normalized = String(name).toLowerCase()
+  if (!HEADER_NAME.test(normalized)) {
+    throw new TypeError(`Invalid header name: ${JSON.stringify(name)}`)
+  }
+  return normalized
+}
+
+function normalizeValue(value: string): string {
+  const normalized = String(value).replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, '')
+  // A line break would let a value add its own headers to the request.
+  if (/[\0\n\r]/.test(normalized)) {
+    throw new TypeError('Invalid header value.')
+  }
+  return normalized
+}
+
+function isIterable(
+  value: unknown,
+): value is Iterable<readonly [string, string]> {
+  return typeof (value as Iterable<unknown>)[Symbol.iterator] === 'function'
+}
+
 /**
- * A simplified `Headers` class compatible with the Fetch API surface.
+ * `Headers` class compatible with the Fetch API surface.
  */
 export class GodotHeaders {
   private _map: Map<string, string[]> = new Map()
 
-  constructor(
-    init?: Record<string, string> | [string, string][] | GodotHeaders,
-  ) {
+  constructor(init?: GodotHeadersInit | null) {
+    if (init === undefined || init === null) return
     if (init instanceof GodotHeaders) {
-      init.forEach((value, key) => this.append(key, value))
-    } else if (Array.isArray(init)) {
-      for (const [k, v] of init) {
-        this.append(k, v)
-      }
-    } else if (init && typeof init === 'object') {
-      for (const key of Object.keys(init)) {
-        this.append(key, init[key])
-      }
+      init._map.forEach((values, key) => this._map.set(key, values.slice()))
+    } else if (isIterable(init)) {
+      for (const [name, value] of init) this.append(name, value)
+    } else {
+      for (const name of Object.keys(init)) this.append(name, init[name])
     }
   }
 
   append(name: string, value: string): void {
-    const key = name.toLowerCase()
+    const key = normalizeName(name)
     const existing = this._map.get(key)
     if (existing) {
-      existing.push(value)
+      existing.push(normalizeValue(value))
     } else {
-      this._map.set(key, [value])
+      this._map.set(key, [normalizeValue(value)])
     }
   }
 
   delete(name: string): void {
-    this._map.delete(name.toLowerCase())
+    this._map.delete(normalizeName(name))
   }
 
   get(name: string): string | null {
-    const values = this._map.get(name.toLowerCase())
+    const values = this._map.get(normalizeName(name))
     return values ? values.join(', ') : null
   }
 
   has(name: string): boolean {
-    return this._map.has(name.toLowerCase())
+    return this._map.has(normalizeName(name))
   }
 
   set(name: string, value: string): void {
-    this._map.set(name.toLowerCase(), [value])
+    this._map.set(normalizeName(name), [normalizeValue(value)])
+  }
+
+  /** Every `Set-Cookie` value; they must not be joined with a comma. */
+  getSetCookie(): string[] {
+    return [...(this._map.get('set-cookie') ?? [])]
   }
 
   forEach(
     callback: (value: string, key: string, parent: GodotHeaders) => void,
   ): void {
-    this._map.forEach((values, key) => {
-      callback(values.join(', '), key, this)
-    })
+    for (const [key, value] of this) callback(value, key, this)
   }
 
-  entries(): IterableIterator<[string, string]> {
-    const self = this
-    return (function* () {
-      for (const [key, values] of self._map) {
-        yield [key, values.join(', ')] as [string, string]
+  *entries(): IterableIterator<[string, string]> {
+    for (const key of [...this._map.keys()].sort()) {
+      const values = this._map.get(key) ?? []
+      if (key === 'set-cookie') {
+        for (const value of values) yield [key, value]
+      } else {
+        yield [key, values.join(', ')]
       }
-    })()
+    }
   }
 
-  keys(): IterableIterator<string> {
-    return this._map.keys()
+  *keys(): IterableIterator<string> {
+    for (const [key] of this.entries()) yield key
   }
 
   *values(): IterableIterator<string> {
-    for (const values of this._map.values()) {
-      yield values.join(', ')
-    }
+    for (const [, value] of this.entries()) yield value
+  }
+
+  [Symbol.iterator](): IterableIterator<[string, string]> {
+    return this.entries()
+  }
+
+  get [Symbol.toStringTag](): string {
+    return 'Headers'
   }
 
   /**
@@ -102,7 +138,11 @@ export class GodotHeaders {
       if (colonIdx === -1) continue
       const key = line.slice(0, colonIdx).trim()
       const value = line.slice(colonIdx + 1).trim()
-      h.append(key, value)
+      try {
+        h.append(key, value)
+      } catch {
+        // Skip a malformed response header instead of failing the response.
+      }
     }
     return h
   }

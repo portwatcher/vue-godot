@@ -77,3 +77,8 @@ jobs:
         env:
           VGD_SMOKE_SKIP_KEYCHAIN: '1'
         run: npm run smoke --workspace=desktop-companion-demo
+
+      # The web API suites of @vue-godot/browser, in the same runtime and
+      # against local HTTP servers.
+      - name: Browser API runtime suites
+        run: npm run smoke:browser-runtime

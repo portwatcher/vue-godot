@@ -256,7 +256,7 @@ test('GodotURL parses absolute and relative URLs', () => {
   assert.equal(absolute.hash, '#h')
 
   const relative = new GodotURL('../next', 'https://example.com/app/page')
-  assert.equal(relative.href, 'https://example.com/app/../next')
+  assert.equal(relative.href, 'https://example.com/next')
 })
 
 test('GodotURLSearchParams preserves duplicates and syncs with GodotURL', () => {

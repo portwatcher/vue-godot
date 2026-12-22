@@ -354,6 +354,18 @@ export function load(url, context, nextLoad) {
         }
 
         export class OS {
+          static get_locale() {
+            return globalThis.__vueGodotBrowserMockLocale ?? 'en_US'
+          }
+
+          static get_name() {
+            return 'TestOS'
+          }
+
+          static get_version() {
+            return '1.2'
+          }
+
           static get_granted_permissions() {
             return new MockStringArray([...mockOSState().grantedPermissions])
           }
@@ -483,6 +495,9 @@ export function load(url, context, nextLoad) {
         export const Engine = {
           get_main_loop() {
             return null
+          },
+          get_version_info() {
+            return new Map([['string', '4.8-stable (official)']])
           },
         }
 

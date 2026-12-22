@@ -57,8 +57,8 @@ test('atob and btoa keep browser behaviour after the shared encoder refactor', (
   assert.equal(atob('aGVsbG8='), 'hello')
   assert.equal(atob(' aGVs bG8= '), 'hello')
   assert.equal(atob(btoa('ÿ\u0000\u0080')), 'ÿ\u0000\u0080')
-  assert.throws(() => btoa('Ā'), { name: 'DOMException' })
-  assert.throws(() => atob('a*b'), { name: 'DOMException' })
+  assert.throws(() => btoa('Ā'), { name: 'InvalidCharacterError' })
+  assert.throws(() => atob('a*b'), { name: 'InvalidCharacterError' })
 })
 
 test('getRandomValues fills integer typed arrays from Godot Crypto', () => {

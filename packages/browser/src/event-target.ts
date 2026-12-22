@@ -14,14 +14,17 @@
 /**
  * Minimal `Event`-compatible base class.
  *
- * Provides the properties that the spec requires listeners to be able to
- * inspect (`type`, `cancelable`, `defaultPrevented`). Subclass for richer
- * event types like `PopStateEvent`.
+ * Subclass for richer event types like `PopStateEvent`.
  */
 export class GodotEvent {
   readonly type: string
   readonly cancelable: boolean
   defaultPrevented = false
+  target: unknown = null
+  currentTarget: unknown = null
+
+  /** @internal */
+  _stopImmediate = false
 
   constructor(type: string, init?: { cancelable?: boolean }) {
     this.type = type
@@ -31,49 +34,104 @@ export class GodotEvent {
   preventDefault(): void {
     if (this.cancelable) this.defaultPrevented = true
   }
+
+  stopPropagation(): void {
+    // Events do not propagate between targets here.
+  }
+
+  stopImmediatePropagation(): void {
+    this._stopImmediate = true
+  }
 }
 
-type Listener = (event: GodotEvent) => void
+type ListenerFunction = (event: GodotEvent) => void
+
+export interface GodotEventListenerObject {
+  handleEvent(event: GodotEvent): void
+}
+
+export type GodotEventListener = ListenerFunction | GodotEventListenerObject
+
+interface AbortSignalLike {
+  readonly aborted: boolean
+  addEventListener(type: 'abort', listener: () => void): void
+}
+
+export interface GodotAddEventListenerOptions {
+  capture?: boolean
+  once?: boolean
+  passive?: boolean
+  signal?: AbortSignalLike
+}
+
+interface Registration {
+  listener: GodotEventListener
+  once: boolean
+}
 
 /**
  * Minimal `EventTarget`-compatible class.
  *
- * Supports `addEventListener`, `removeEventListener`, and `dispatchEvent`
- * with the same signature as the DOM EventTarget.
+ * Supports function and `handleEvent` listeners and the `once` and `signal`
+ * options. There is no event tree, so `capture` has no effect.
  */
 export class GodotEventTarget {
-  private _listeners = new Map<string, Listener[]>()
+  private _listeners = new Map<string, Registration[]>()
 
-  addEventListener(type: string, listener: Listener): void {
+  addEventListener(
+    type: string,
+    listener: GodotEventListener | null,
+    options?: boolean | GodotAddEventListenerOptions,
+  ): void {
+    if (!listener) return
+    const settings = typeof options === 'object' ? options : undefined
+    if (settings?.signal?.aborted) return
+
     let list = this._listeners.get(type)
     if (!list) {
       list = []
       this._listeners.set(type, list)
     }
     // Prevent duplicate registrations (same-type same-listener)
-    if (!list.includes(listener)) {
-      list.push(listener)
-    }
+    if (list.some((entry) => entry.listener === listener)) return
+
+    list.push({ listener, once: settings?.once ?? false })
+    settings?.signal?.addEventListener('abort', () => {
+      this.removeEventListener(type, listener)
+    })
   }
 
-  removeEventListener(type: string, listener: Listener): void {
+  removeEventListener(
+    type: string,
+    listener: GodotEventListener | null,
+    _options?: boolean | GodotAddEventListenerOptions,
+  ): void {
     const list = this._listeners.get(type)
     if (!list) return
-    const idx = list.indexOf(listener)
+    const idx = list.findIndex((entry) => entry.listener === listener)
     if (idx !== -1) list.splice(idx, 1)
   }
 
   dispatchEvent(event: GodotEvent): boolean {
+    event.target = this
+    event.currentTarget = this
     const list = this._listeners.get(event.type)
-    if (!list) return true
     // Iterate a snapshot so mutations during dispatch are safe
-    for (const fn of [...list]) {
+    for (const entry of list ? [...list] : []) {
+      if (!list?.includes(entry)) continue
+      if (entry.once) this.removeEventListener(event.type, entry.listener)
       try {
-        fn(event)
+        if (typeof entry.listener === 'function') {
+          entry.listener.call(this, event)
+        } else {
+          entry.listener.handleEvent(event)
+        }
       } catch {
-        // Swallow listener errors per spec behaviour
+        // One failing listener must not stop the others.
       }
+      if (event._stopImmediate) break
     }
+    event.currentTarget = null
     return !event.defaultPrevented
   }
 }

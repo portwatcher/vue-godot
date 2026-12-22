@@ -51,6 +51,11 @@ export interface BrowserSmokeOptions {
 export const requiredBrowserSmokeNames = [
   'URL',
   'URLSearchParams',
+  'streams',
+  'structuredClone',
+  'AbortSignal',
+  'navigator.languages',
+  'window',
   'Blob',
   'File',
   'FormData',
@@ -145,8 +150,13 @@ export async function runBrowserSmokeTests(
   const results: BrowserSmokeResult[] = []
 
   try {
-    const url = new URL('https://example.com/path?q=1#hash')
-    results.push(pass('URL', `host=${url.host} ok`))
+    const base = new URL('https://example.com/docs/path?q=1#hash')
+    const url = new URL('../next', base)
+    results.push(
+      url.href === 'https://example.com/next'
+        ? pass('URL', `host=${url.host} ok`)
+        : fail('URL', url.href),
+    )
   } catch (error) {
     results.push(failFromError('URL', error))
   }
@@ -161,6 +171,61 @@ export async function runBrowserSmokeTests(
     )
   } catch (error) {
     results.push(failFromError('URLSearchParams', error))
+  }
+
+  try {
+    const stream = new Response('stream').body
+    const text = stream && (await new Response(stream).text())
+    results.push(
+      text === 'stream' ? pass('streams', 'ok') : fail('streams', String(text)),
+    )
+  } catch (error) {
+    results.push(failFromError('streams', error))
+  }
+
+  try {
+    const copy = structuredClone(new Map([['key', [1, 2]]]))
+    results.push(
+      copy.get('key')?.length === 2
+        ? pass('structuredClone', 'ok')
+        : fail('structuredClone', 'missing entry'),
+    )
+  } catch (error) {
+    results.push(failFromError('structuredClone', error))
+  }
+
+  try {
+    const signal = AbortSignal.any([
+      AbortSignal.timeout(60_000),
+      AbortSignal.abort('stop'),
+    ])
+    results.push(
+      signal.aborted && signal.reason === 'stop'
+        ? pass('AbortSignal', 'ok')
+        : fail('AbortSignal', String(signal.reason)),
+    )
+  } catch (error) {
+    results.push(failFromError('AbortSignal', error))
+  }
+
+  try {
+    results.push(
+      navigator.languages.length > 0 && navigator.language !== ''
+        ? pass('navigator.languages', navigator.languages.join())
+        : fail('navigator.languages', 'empty'),
+    )
+  } catch (error) {
+    results.push(failFromError('navigator.languages', error))
+  }
+
+  try {
+    results.push(
+      window === globalThis && self === globalThis
+        ? pass('window', 'ok')
+        : fail('window', 'not globalThis'),
+    )
+  } catch (error) {
+    results.push(failFromError('window', error))
   }
 
   try {
@@ -237,7 +302,9 @@ export async function runBrowserSmokeTests(
     const roundTrip = base64UrlDecode(base64UrlEncode(random))
     const ok =
       challenge === 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM' &&
-      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(uuid) &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
+        uuid,
+      ) &&
       roundTrip.length === 32 &&
       roundTrip.every((value, index) => value === random[index])
     results.push(
@@ -417,7 +484,9 @@ export async function runBrowserSmokeTests(
     if (hasNavigatorMediaDevices) {
       results.push(pass('navigator.mediaDevices', 'registered ok'))
     } else if (!getRegisteredMediaDevicesAdapter()) {
-      results.push(pass('navigator.mediaDevices', 'missing adapter reported ok'))
+      results.push(
+        pass('navigator.mediaDevices', 'missing adapter reported ok'),
+      )
     } else {
       results.push(fail('navigator.mediaDevices', 'adapter not installed'))
     }

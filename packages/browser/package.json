@@ -17,6 +17,11 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
+    "./register": {
+      "types": "./dist/register.d.ts",
+      "import": "./dist/register.js",
+      "default": "./dist/register.js"
+    },
     "./globals": {
       "types": "./dist/globals.d.ts",
       "import": "./dist/globals.js",
@@ -44,10 +49,14 @@
   "author": "Portwatcher",
   "license": "MIT",
   "dependencies": {
-    "@vue-godot/device": "^0.0.2"
+    "@vue-godot/device": "^0.0.2",
+    "web-streams-polyfill": "^4.5.1"
   },
   "devDependencies": {
     "@types/node": "^22.13.10",
+    "ofetch": "^1.5.1",
+    "socket.io": "^4.8.4",
+    "socket.io-client": "^4.8.4",
     "typescript": "^5.8.2"
   }
 }
