@@ -519,7 +519,29 @@ void CssSurface::update_item(uint32_t id, const VgcssItemState &state) {
 	}
 }
 
+/// Plain rectangles. A style box makes GPU buffers of its own for each box, which costs far more than a rectangle.
+void CssSurface::draw_square(RID canvas, const Rect2 &rect, const VgcssBox &box) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	const float top = box.border[0], right = box.border[1], bottom = box.border[2], left = box.border[3];
+	const auto fill = [&](float x, float y, float w, float h, const VgcssRgba &color) {
+		if (w > 0.0f && h > 0.0f && color.a > 0.0f) {
+			rs->canvas_item_add_rect(canvas, Rect2(rect.position + Vector2(x, y), Vector2(w, h)), to_color(color));
+		}
+	};
+	const float w = rect.size.x, h = rect.size.y;
+	fill(left, top, w - left - right, h - top - bottom, box.fill);
+	fill(0.0f, 0.0f, w, top, box.border_color[0]);
+	fill(w - right, top, right, h - top - bottom, box.border_color[1]);
+	fill(0.0f, h - bottom, w, bottom, box.border_color[2]);
+	fill(0.0f, top, left, h - top - bottom, box.border_color[3]);
+}
+
 void CssSurface::draw_flat(RID canvas, const Rect2 &rect, const VgcssBox &box, float shadow) {
+	const bool square = box.radius[0] < 0.5f && box.radius[1] < 0.5f && box.radius[2] < 0.5f && box.radius[3] < 0.5f;
+	if (square && shadow <= 0.0f) {
+		draw_square(canvas, rect, box);
+		return;
+	}
 	// Rows of a list draw the same box again and again: keep one style box for each look.
 	const std::string key(reinterpret_cast<const char *>(&box.radius), sizeof(VgcssBox) - offsetof(VgcssBox, radius));
 	Ref<StyleBoxFlat> &style = boxes[key];

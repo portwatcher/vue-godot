@@ -16,6 +16,9 @@ export const FONT = {
   file: require.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'),
 }
 
+/** Tailwind only writes classes that it sees; these are the ones the benchmark adds. */
+export const BENCH_CLASSES = ['opacity-60', 'btn-active', 'w-full', 'bg-red-500']
+
 export function fixtureHtml(name) {
   if (name === 'list') return listHtml()
   return fs.readFileSync(path.join(packageRoot, 'fixtures', `${name}.html`), 'utf8')

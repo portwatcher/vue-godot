@@ -288,17 +288,36 @@ Godot 4.8 editor binary, 412x915 window. First run after start, middle of three 
 | One colour class (median) | 0.02 ms | 0.09 ms |
 | One size class (median) | 0.02 ms | 0.13 ms |
 
-Memory for each element of the list: 2.6 KB in the core and 4.6 KB in Godot. There are no numbers from a phone yet.
-
+Memory for each element of the list: 2.6 KB in the core and 4.6 KB in Godot.
 A scroll step of the list takes about 0.3 µs on the main thread, and a frame takes the same 0.5 ms (CPU and GPU) while it scrolls
 as while it stands still.
+
+### Android emulator
+
+`npm run bench:android --workspace=packages/css`: an exported release APK (arm64, Compatibility renderer) in the Android 16
+emulator on the same Mac, screen 1080x2400. First run after start, middle of five starts. **An emulator is not a phone**: it runs on
+the CPU cores of the Mac and translates every OpenGL call. There are no numbers from a phone yet.
+
+| Step | Login card (33 elements) | List (1,004 elements) |
+|---|---|---|
+| Cascade | 0.2 ms | 1.5 ms |
+| Boxes, text shaping, layout | 4.1 ms | 9.8 ms |
+| Paint | 8.4 ms | 74.2 ms |
+| Mount without load | 12.7 ms | 86.3 ms (84 to 110) |
+| One colour class (median) | 0.13 ms | 0.23 ms |
+| Theme on the root (median) | 2.8 ms | 68.8 ms |
+
+Almost all of the paint time is `StyleBoxFlat`: it uploads GPU buffers for each box, and these calls are slow in the emulator.
+Boxes with square corners are therefore plain rectangles, which took the first mount of the list from 109 ms to 86 ms. With every
+box as a plain rectangle, which is wrong for rounded corners, it was 16 ms.
 
 ## Known gaps of the prototype
 
 - **Paint**: gradients and background images, ellipsis, underline, dashed
-  borders, a different colour for each border side, rounded clips, group opacity, inset
+  borders, a different colour for each border side of a rounded box, rounded clips, group opacity, inset
   blur, `filter`, `backdrop-filter`, `clip-path` other than `polygon()`, masks, backgrounds of inline
   elements, SVG and pictures. Shadows use a linear fade.
+- **Dense screens**: text is drawn at one pixel for each CSS pixel and then scaled, so it is soft on a phone screen.
 - **Behaviour**: transitions and animations, touch selection handles, the list of a `select`, cursor shapes.
 - **Cascade**: `@container` conditions are ignored, `@starting-style` and `@font-face` are not
   read, and vendor pseudo elements do not match. `z-index` sorts inside the parent only.

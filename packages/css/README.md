@@ -16,7 +16,17 @@ npm run build --workspace=packages/css
 npm run build:native --workspace=packages/css
 ```
 
-The native build needs Rust, Python 3 and the Xcode command line tools. It builds for macOS only for now.
+The native build runs on macOS and needs Rust, Python 3 and the Xcode command line tools. It builds for macOS and Android.
+
+For Android, install NDK 27.1.12297006 in the Android SDK (or set `ANDROID_NDK_ROOT`) and the Rust targets, then build each architecture:
+
+```bash
+rustup target add --toolchain 1.94.0 aarch64-linux-android x86_64-linux-android
+npm run build:native --workspace=packages/css -- --platform android --arch arm64
+npm run build:native --workspace=packages/css -- --platform android --arch x86_64
+```
+
+An app that you export in debug mode also needs the libraries of `--target template_debug`.
 
 ## Quick start
 
@@ -83,9 +93,11 @@ The Godot class of the add-on, a `Control`.
 | `npm run parity` | Compares every box with headless Chrome. `--picture` also compares the pixels. `--viewport 1000x700`, `--html` with `--css`, `--font family=file` |
 | `npm run smoke` | Sends real input events to a page and checks events, focus, text and scrolling |
 | `npm run bench` | Compile, first mount, single changes, memory. Opens a window |
+| `npm run bench:android` | The same in an exported release APK on the one connected device or emulator |
 | `npm run coverage -- <final.css>` | Counts selectors, properties and functions with their status |
 
-`parity`, `smoke` and `bench` need `GODOT_BIN`, an installed Google Chrome and the native build.
+`parity`, `smoke` and `bench` need `GODOT_BIN`, an installed Google Chrome and the native build. `bench:android` also needs the
+Android build, the Android export templates of Godot and a keystore in the `GODOT_ANDROID_KEYSTORE_RELEASE_*` variables.
 
 ## Requirements
 

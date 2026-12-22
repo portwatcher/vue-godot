@@ -91,6 +91,7 @@ class CssSurface : public Control {
 	void drop_segments(Paragraph &paragraph);
 	RID canvas_of(uint32_t item) const;
 	void draw_flat(RID canvas, const Rect2 &rect, const VgcssBox &box, float shadow);
+	void draw_square(RID canvas, const Rect2 &rect, const VgcssBox &box);
 
 	float advance(const RID &shaped) const;
 	uint32_t font(const String &family, int weight, bool italic);

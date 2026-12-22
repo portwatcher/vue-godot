@@ -1,17 +1,29 @@
 # Loads one page in the CSS engine. Modes: "rects" (boxes, optional picture), "bench" and "input".
+# An exported app has the job inside and prints the answer to the log.
+class_name CssHarness
 extends SceneTree
 
 var job: Dictionary
 
 
 func _initialize() -> void:
-	job = JSON.parse_string(FileAccess.get_file_as_string(OS.get_cmdline_user_args()[0]))
-	root.size = Vector2i(int(job.viewport[0]), int(job.viewport[1]))
+	var args := OS.get_cmdline_user_args()
+	var inside := args.is_empty()
+	job = JSON.parse_string(FileAccess.get_file_as_string("res://bench/job.json" if inside else args[0]))
+	if not inside:
+		root.size = Vector2i(int(job.viewport[0]), int(job.viewport[1]))
 	var answer: Dictionary
 	match job.mode:
 		"bench": answer = await bench()
 		"input": answer = await input()
 		_: answer = await rects()
+	if inside:
+		answer.device = {"window": str(DisplayServer.window_get_size()), "gpu": RenderingServer.get_video_adapter_name(), "debug": OS.is_debug_build(), "cpu": OS.get_processor_name()}
+		for key: String in answer:
+			print("[css-bench] ", JSON.stringify({key: answer[key]}))
+		print("[css-bench] end")
+		quit()
+		return
 	var file := FileAccess.open(job.out, FileAccess.WRITE)
 	file.store_string(JSON.stringify(answer))
 	file.close()
@@ -26,7 +38,7 @@ func surface() -> Control:
 	var out: Control = ClassDB.instantiate("CssSurface")
 	for font: Dictionary in job.fonts:
 		out.add_font(font.family, FileAccess.get_file_as_bytes(font.file))
-	out.size = root.size
+	out.size = Vector2(job.viewport[0], job.viewport[1])
 	return out
 
 
@@ -103,6 +115,7 @@ func bench() -> Dictionary:
 		page = surface()
 		root.add_child(page)
 		var step := {}
+		var start := Time.get_ticks_usec()
 		step.load = timed(func() -> void:
 			page.load_table(ua, true)
 			page.load_table(table, false)
@@ -115,7 +128,10 @@ func bench() -> Dictionary:
 		step.paint = timed(func() -> void: page.paint())
 		memory = {"core": page.get_heap_bytes() - heap, "godot": int(Performance.get_monitor(Performance.MEMORY_STATIC)) - godot, "sheet": heap}
 		if round_index == 0:
-			first = step
+			first = step.duplicate()
+			# Includes the wait for the display.
+			await RenderingServer.frame_post_draw
+			first.shown = (Time.get_ticks_usec() - start) / 1000.0
 		for key: String in step:
 			samples[key].append(step[key])
 	var mount := {}
