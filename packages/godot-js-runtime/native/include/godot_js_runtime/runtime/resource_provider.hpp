@@ -14,6 +14,11 @@ public:
 			const std::string &path,
 			std::string &contents,
 			std::string &error) const noexcept = 0;
+	// Reads precompiled bytecode, and only from the package of the app: the
+	// engine does not validate it. False when there is none.
+	virtual bool read_bytecode(const std::string &, std::string &) const noexcept {
+		return false;
+	}
 };
 
 enum class ConsoleLevel {

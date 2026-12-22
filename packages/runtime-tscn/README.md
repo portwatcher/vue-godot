@@ -65,6 +65,36 @@ explanation instead of producing a bundle that godot-js-runtime cannot load.
 | `hasCommonJsBundleBanner(code)`  | True when godot-js-runtime reads `code` as CommonJS (same rule as godot-js-runtime). |
 | `withCommonJsBundleBanner(code)` | Adds the banner on its own first line unless it is present.        |
 
+## Precompiled Bytecode
+
+godot-js-runtime can start a bundle without parsing its source. Add the plugin
+after `commonJsBundleFormat()`; it writes `app.js.qbc` next to `app.js`, and
+the same for every other CommonJS chunk:
+
+```ts
+import { precompiledBytecode } from '@vue-godot/runtime-tscn/bytecode'
+
+export default defineConfig({
+  plugins: [commonJsBundleFormat(), precompiledBytecode(), vue()],
+})
+```
+
+- The build runs the Godot editor headless with the add-on of the project. Set
+  `GODOT_BIN` or the option `godot`. Without it the build warns and the app
+  compiles its source as before. Watch mode writes no bytecode.
+- Add `*.qbc` to the export filter for non-resource files, next to the filter
+  for the `.js` files. The plugin warns about presets that lack it.
+- Keep the `.js` files in the export. The runtime uses the source when the
+  bytecode was made with another engine version or for another source, and it
+  prints a warning.
+- One bytecode file is valid on every platform.
+
+| Export                       | Purpose                                                       |
+| ---------------------------- | ------------------------------------------------------------- |
+| `precompiledBytecode()`      | Vite/Rollup plugin; options `godot` and `project`.            |
+| `compileBytecode(files, …)`  | The same for files that another tool has written.             |
+| `bytecodeSuffix`             | `.qbc`                                                        |
+
 ## Runtime Diagnostics
 
 The renderer emits `[vue-godot]` warnings for unsupported or rejected host operations:

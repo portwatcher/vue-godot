@@ -41,6 +41,10 @@ env.AppendUnique(
     CPPPATH=[env.Dir("include"), quickjs_dir],
     CPPDEFINES=["QUICKJS_NG_BUILD", "_GNU_SOURCE"],
 )
+# Precompiled bytecode names the engine commit that it belongs to.
+with open(File("deps.lock.json").srcnode().abspath, "r", encoding="utf-8") as lock_file:
+    quickjs_commit = json.load(lock_file)["dependencies"]["quickjsNg"]["commit"]
+env.AppendUnique(CPPDEFINES=[("GODOT_JS_RUNTIME_QUICKJS_COMMIT", quickjs_commit)])
 if env["platform"] == "windows":
     env.AppendUnique(CPPDEFINES=["WIN32_LEAN_AND_MEAN", "_WIN32_WINNT=0x0601"])
 elif env["platform"] == "android":
@@ -198,6 +202,7 @@ if os.environ.get("GODOT_JS_RUNTIME_BUILD_TESTS") == "1":
     test_env = env.Clone()
     test_sources = [
         "tests/runtime_host_tests.cpp",
+        "src/runtime/bytecode_package.cpp",
         "src/runtime/module_format.cpp",
         "src/runtime/module_resolver.cpp",
         "src/runtime/execution_budget.cpp",

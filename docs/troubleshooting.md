@@ -390,7 +390,7 @@ window; a transparent titled window gets a shadow and a background alpha of
 godot-js-runtime stops JavaScript that runs longer than
 `godot_js_runtime/runtime/execution_timeout_milliseconds` (5000 ms by default
 in a project). The time counts from the start of one run (a callback, or all
-Promise jobs of one frame together) and includes the time spent inside native
+Promise jobs that run after it together) and includes the time spent inside native
 calls. A synchronous native call that waits, for a system prompt, a daemon or
 the network, ends the run with this error, and an `await` that was running in
 it does not continue: a sign-in restore, for example, never finishes.
