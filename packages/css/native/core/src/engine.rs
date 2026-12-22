@@ -146,6 +146,8 @@ pub struct Engine {
     pub pictures_at: f64,
     blank: Rc<Style>,
     pub stats: Stats,
+    /// The search for a baseline laid out a box again.
+    pub(crate) boxes_moved: bool,
     /// Text that the last call through the C ABI returned.
     pub answer: String,
     pub names: Names,
@@ -294,6 +296,7 @@ impl Engine {
             pictures_at: 0.0,
             blank: Rc::new(style::initial(style::initial_text(), None)),
             stats: Stats::default(),
+            boxes_moved: false,
             answer: String::new(),
             names,
         }

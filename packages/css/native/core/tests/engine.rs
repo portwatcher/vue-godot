@@ -1014,15 +1014,18 @@ fn padding_leaves_less_room_for_the_lines_of_a_flex_item() {
 
 #[test]
 fn boxes_in_boxes_in_lines_do_not_take_forever() {
+    // A debug build uses so much stack that deeper boxes would be cut off, and then nothing is measured.
+    let deepest = if cfg!(debug_assertions) { 24 } else { 60 };
     let mut nodes = vec![(1, 0, "div", "", "width: 300px")];
-    for id in 2..120 {
+    for id in 2..=deepest {
         nodes.push((id, id - 1, "div", "", if id % 2 == 0 { "display: inline-block; padding: 0 1px" } else { "display: inline-flex; margin: 0 1%" }));
     }
     let start = std::time::Instant::now();
     let mut page = Page::new(&nodes);
     page.engine.create_text(200, &"word ".repeat(40));
-    page.engine.insert(200, 119, 0);
+    page.engine.insert(200, deepest, 0);
     page.flush();
+    assert!(page.rect(deepest)[3] > 16.0, "the text wraps");
     page.engine.set_attribute(1, "style", Some("width: 200px"));
     page.flush();
     assert!(start.elapsed().as_secs_f32() < 5.0, "{:?}", start.elapsed());
