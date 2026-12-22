@@ -57,12 +57,15 @@ export function pageDocument(html, css, fonts = [FONT]) {
 }
 
 /** Opens the page in headless Chrome and returns its source tree and its boxes. */
-export async function readInChrome(documentHtml, { width = 412, height = 915 } = {}) {
+export async function readInChrome(documentHtml, { width = 412, height = 915, ratio = 1 } = {}) {
   const { chromium } = await import('playwright-core')
-  const browser = await chromium.launch({ channel: 'chrome', headless: true })
+  const browser = await chromium.launch({ channel: 'chrome', headless: true, args: [`--force-device-scale-factor=${ratio}`] })
   try {
-    const context = await browser.newContext({ viewport: { width, height }, isMobile: true, hasTouch: true })
+    const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: ratio, isMobile: true, hasTouch: true })
     const page = await context.newPage()
+    // 0 is the ratio of the browser itself. An emulated one only enlarges the picture; a phone puts boxes on its pixels.
+    const devtools = await context.newCDPSession(page)
+    await devtools.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 0, mobile: true })
     await page.setContent(documentHtml)
     await page.evaluate(() => document.fonts.ready)
     const nodes = await page.evaluate(() => {
@@ -96,7 +99,10 @@ export async function readInChrome(documentHtml, { width = 412, height = 915 } =
       visit(document.documentElement, 0)
       return out
     })
-    return { nodes, screenshot: await page.screenshot(), version: browser.version() }
+    // macOS makes text bolder; phones do not.
+    await page.addStyleTag({ content: '* { -webkit-font-smoothing: antialiased }' })
+    const { data } = await devtools.send('Page.captureScreenshot', { format: 'png' })
+    return { nodes, screenshot: Buffer.from(data, 'base64'), version: browser.version() }
   } finally {
     await browser.close()
   }
@@ -149,17 +155,19 @@ export function runGodot(job, { window = false } = {}) {
     throw new Error(`Godot gave no answer (${result.status ?? result.signal})\n${result.stdout}\n${result.stderr}`)
   }
   const noise = `${result.stdout}\n${result.stderr}`.split('\n').filter((l) => /ERROR|WARNING|SCRIPT/.test(l))
-  return { ...JSON.parse(fs.readFileSync(outFile, 'utf8')), log: noise }
+  const answer = JSON.parse(fs.readFileSync(outFile, 'utf8'))
+  if (!Object.keys(answer).length) throw new Error(`The harness failed\n${noise.slice(0, 10).join('\n')}`)
+  return { ...answer, log: noise }
 }
 
 /** Compiles one page and writes everything the harness needs. */
-export async function preparePage(name, { css, html, extraClasses, viewport = [412, 915], fonts = [] } = {}) {
+export async function preparePage(name, { css, html, extraClasses, viewport = [412, 915], ratio = 1, fonts = [] } = {}) {
   fs.mkdirSync(artifacts, { recursive: true })
   const source = html ?? fixtureHtml(name)
   const sheet = css ?? (await tailwind(source, extraClasses))
   const compiled = compileCss(sheet)
   const ua = compileCss(fs.readFileSync(path.join(packageRoot, 'src/ua.css'), 'utf8'))
-  const chrome = await readInChrome(pageDocument(source, sheet, [FONT, ...fonts]), { width: viewport[0], height: viewport[1] })
+  const chrome = await readInChrome(pageDocument(source, sheet, [FONT, ...fonts]), { width: viewport[0], height: viewport[1], ratio })
   const file = (suffix, data) => {
     const target = path.join(artifacts, `${name}.${suffix}`)
     fs.writeFileSync(target, data)
@@ -174,6 +182,7 @@ export async function preparePage(name, { css, html, extraClasses, viewport = [4
     job: {
       name,
       viewport,
+      ratio,
       fonts: [FONT, ...fonts],
       ua: file('ua.vgcss', ua.table),
       table: file('app.vgcss', compiled.table),

@@ -1,6 +1,6 @@
 // Lays out the same page in headless Chrome and in the engine, and compares box by box.
 //
-//   GODOT_BIN=… node scripts/parity.mjs [fixture …] [--html file --css file --name page] [--font family=file …] [--viewport 412x915] [--picture] [--limit 40]
+//   GODOT_BIN=… node scripts/parity.mjs [fixture …] [--html file --css file --name page] [--font family=file …] [--viewport 412x915] [--ratio 2.625] [--picture] [--limit 40]
 //
 // `--picture` also compares the two pictures and lists the elements that look different.
 // `--css` takes final CSS. Without it, Tailwind and daisyUI build the CSS of the fixture.
@@ -19,6 +19,7 @@ const { values, positionals } = parseArgs({
     font: { type: 'string', multiple: true, default: [] },
     picture: { type: 'boolean', default: false },
     viewport: { type: 'string', default: '412x915' },
+    ratio: { type: 'string', default: '1' },
     limit: { type: 'string', default: '40' },
   },
 })
@@ -35,6 +36,7 @@ for (const name of names) {
     html: values.html && fs.readFileSync(values.html, 'utf8'),
     css: values.css && fs.readFileSync(values.css, 'utf8'),
     viewport: values.viewport.split('x').map(Number),
+    ratio: Number(values.ratio),
     fonts: values.font.map((text) => {
       const [family, file] = text.split('=')
       return { family, file }
@@ -61,7 +63,7 @@ for (const name of names) {
   }
   if (shapes) console.log(`\n${name}: ${shapes} nodes inside <svg> are not compared as boxes`)
   const widths = texts.widths.sort((a, b) => a - b)
-  console.log(`\n## ${name} — Chrome ${page.chrome.version}, ${values.viewport}`)
+  console.log(`\n## ${name} — Chrome ${page.chrome.version}, ${values.viewport}, ratio ${values.ratio}`)
   console.log(`elements within 1 px: ${elements.exact}/${elements.all} (${percent(elements.exact, elements.all)} %)`)
   console.log(`text boxes within 1 px: ${texts.exact}/${texts.all} (${percent(texts.exact, texts.all)} %)`)
   console.log(
@@ -78,7 +80,7 @@ for (const name of names) {
     }
   }
   if (values.picture) {
-    const pixels = comparePictures(path.join(artifacts, `${name}.chrome.png`), picture, page.chrome.nodes)
+    const pixels = comparePictures(path.join(artifacts, `${name}.chrome.png`), picture, page.chrome.nodes, { ratio: Number(values.ratio) })
     console.log(`\npixels that differ: ${pixels.different}/${pixels.pixels} (${((100 * pixels.different) / pixels.pixels).toFixed(2)} %), mean channel difference ${pixels.mean.toFixed(2)}`)
     if (pixels.regions.length) {
       console.log('\n| id | node | pixels that differ | part of its area |\n|---|---|---|---|')

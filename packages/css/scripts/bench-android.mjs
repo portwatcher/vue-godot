@@ -49,7 +49,8 @@ if (!values['no-export']) {
     fs.copyFileSync(file, path.join(project, 'bench', target))
     return `res://bench/${target}`
   }
-  const { fonts, ua, table, batch, ...job } = page.job
+  // The harness reads the ratio from the screen of the device.
+  const { fonts, ua, table, batch, ratio, ...job } = page.job
   const bench = {
     ...job,
     mode: 'bench',

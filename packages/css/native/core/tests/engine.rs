@@ -306,6 +306,40 @@ fn a_colour_change_repaints_one_box_and_does_not_lay_out() {
 }
 
 #[test]
+fn a_change_after_the_first_paint_leaves_other_texts_alone() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", ""), (3, 1, "div", "", "")]);
+    for (id, parent) in [(4, 2), (5, 3)] {
+        page.engine.create_text(id, "some text");
+        page.engine.insert(id, parent, 0);
+    }
+    page.flush();
+    page.engine.stats = Default::default();
+    page.engine.set_attribute(2, "style", Some("background: blue"));
+    page.flush();
+    assert_eq!(page.engine.stats.painted, 1);
+}
+
+#[test]
+fn a_move_draws_nothing_again() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", "background: red; height: 9px"), (3, 1, "div", "", "background: blue; height: 9px")]);
+    page.flush();
+    page.log.borrow_mut().boxes = 0;
+    page.engine.insert(3, 1, 2);
+    page.flush();
+    assert_eq!(page.log.borrow().boxes, 0);
+    assert_eq!(page.engine.rect(page.engine.node_of(3)).map(|r| r[1]), Some(0.0));
+    assert_eq!(page.engine.rect(page.engine.node_of(2)).map(|r| r[1]), Some(9.0));
+}
+
+#[test]
+fn borders_have_whole_pixels_of_the_screen() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", "border: 1px solid red; height: 10px; box-sizing: content-box")]);
+    page.engine.set_screen(2.5, [0.0; 4]);
+    page.flush();
+    assert_eq!(page.engine.rect(page.engine.node_of(2)).map(|r| r[3]), Some(10.0 + 2.0 * 0.8));
+}
+
+#[test]
 fn a_broken_table_is_refused() {
     let mut page = Page::new(&[(1, 0, "div", "", "")]);
     assert!(page.engine.load(b"nope", false).is_err());

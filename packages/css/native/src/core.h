@@ -38,6 +38,8 @@ struct VgcssBox {
 	VgcssRgba border_color[4];
 	float blur;
 	float spread;
+	/// Only the shadow of the box, with the colour in `fill`.
+	bool shadow;
 };
 
 struct VgcssItemState {
@@ -98,6 +100,7 @@ int32_t vgcss_apply(VgcssEngine *, const uint8_t *, size_t);
 void vgcss_restyle(VgcssEngine *);
 void vgcss_update(VgcssEngine *);
 void vgcss_paint(VgcssEngine *);
+void vgcss_repaint(VgcssEngine *);
 bool vgcss_rect(const VgcssEngine *, uint32_t id, float *out);
 size_t vgcss_line_rects(const VgcssEngine *, uint32_t id, float (*out)[4], size_t capacity);
 VgcssStats vgcss_stats(VgcssEngine *);

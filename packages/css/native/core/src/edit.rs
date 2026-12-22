@@ -925,7 +925,7 @@ impl Engine {
         }
         for (number, line) in control.lines.iter().enumerate() {
             if line.seg != 0 {
-                let baseline = top + number as f32 * control.line_height + control.baseline;
+                let baseline = self.level(node, top + number as f32 * control.line_height + control.baseline);
                 self.host.draw_text(item, line.seg, left + line.x, baseline, control.color.clamped());
             }
         }

@@ -62,7 +62,7 @@ function isMissing(from, to, x, y, tolerance) {
  * One pixel of tolerance keeps the smoothing of text out of the numbers.
  * Each pixel belongs to the last node in document order that covers it.
  */
-export function comparePictures(chromeFile, engineFile, nodes, tolerance = 40) {
+export function comparePictures(chromeFile, engineFile, nodes, { ratio = 1, tolerance = 40 } = {}) {
   const [a, b] = [readPng(chromeFile), readPng(engineFile)]
   if (a.width !== b.width || a.height !== b.height) {
     throw new Error(`pictures have different sizes: ${a.width}x${a.height} and ${b.width}x${b.height}`)
@@ -70,7 +70,7 @@ export function comparePictures(chromeFile, engineFile, nodes, tolerance = 40) {
   const owner = new Uint32Array(a.width * a.height)
   for (const node of nodes) {
     if (!node.seen || node.shape) continue
-    const [x, y, w, h] = node.rect
+    const [x, y, w, h] = node.rect.map((v) => v * ratio)
     const right = Math.min(a.width, Math.round(x + w))
     const bottom = Math.min(a.height, Math.round(y + h))
     for (let row = Math.max(0, Math.round(y)); row < bottom; row++) {

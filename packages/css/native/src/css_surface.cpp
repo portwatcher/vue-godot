@@ -229,6 +229,8 @@ RID CssSurface::cut(const Face &face, int weight, bool italic) {
 	ts->font_set_subpixel_positioning(font, TextServer::SUBPIXEL_POSITIONING_ONE_QUARTER);
 	ts->font_set_keep_rounding_remainders(font, true);
 	ts->font_set_allow_system_fallback(font, true);
+	// Glyphs have the pixels of the screen. Sizes and advances stay in CSS pixels.
+	ts->font_set_oversampling(font, pixel_ratio);
 	Dictionary axes;
 	axes[ts->name_to_tag("wght")] = weight;
 	ts->font_set_variation_coordinates(font, axes);
@@ -520,7 +522,7 @@ void CssSurface::update_item(uint32_t id, const VgcssItemState &state) {
 	}
 }
 
-/// Plain rectangles. A style box makes GPU buffers of its own for each box, which costs far more than a rectangle.
+/// Plain rectangles, the cheapest thing to draw.
 void CssSurface::draw_square(RID canvas, const Rect2 &rect, const VgcssBox &box) {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	const float top = box.border[0], right = box.border[1], bottom = box.border[2], left = box.border[3];
@@ -530,65 +532,72 @@ void CssSurface::draw_square(RID canvas, const Rect2 &rect, const VgcssBox &box)
 		}
 	};
 	const float w = rect.size.x, h = rect.size.y;
-	fill(left, top, w - left - right, h - top - bottom, box.fill);
+	fill(0.0f, 0.0f, w, h, box.fill);
 	fill(0.0f, 0.0f, w, top, box.border_color[0]);
 	fill(w - right, top, right, h - top - bottom, box.border_color[1]);
 	fill(0.0f, h - bottom, w, bottom, box.border_color[2]);
 	fill(0.0f, top, left, h - top - bottom, box.border_color[3]);
 }
 
-void CssSurface::draw_flat(RID canvas, const Rect2 &rect, const VgcssBox &box, float shadow) {
-	const bool square = box.radius[0] < 0.5f && box.radius[1] < 0.5f && box.radius[2] < 0.5f && box.radius[3] < 0.5f;
-	if (square && shadow <= 0.0f) {
-		draw_square(canvas, rect, box);
-		return;
+void CssSurface::draw_rounded(RID canvas, const Rect2 &rect, const VgcssBox &box) {
+	Shapes::Look look;
+	bool framed = true;
+	float thinnest = INFINITY;
+	for (size_t i = 0; i < 4; i++) {
+		look.radius[i] = box.radius[i] * pixel_ratio;
+		framed = framed && box.border[i] > 0.0f && box.border_color[i].a >= 1.0f;
+		thinnest = MIN(thinnest, box.border[i]);
 	}
-	// Rows of a list draw the same box again and again: keep one style box for each look.
-	const std::string key(reinterpret_cast<const char *>(&box.radius), sizeof(VgcssBox) - offsetof(VgcssBox, radius));
-	Ref<StyleBoxFlat> &style = boxes[key];
-	if (style.is_null()) {
-		style.instantiate();
-		style->set_anti_aliased(true);
-		static const Corner corners[4] = { CORNER_TOP_LEFT, CORNER_TOP_RIGHT, CORNER_BOTTOM_RIGHT, CORNER_BOTTOM_LEFT };
-		for (int i = 0; i < 4; i++) {
-			style->set_corner_radius(corners[i], int(std::lround(box.radius[i])));
+	Shapes::Look body = look;
+	Rect2 inside = rect;
+	if (framed) {
+		// Two smooth edges on top of each other would let the fill shine through: end it below the border.
+		inside = rect.grow(-0.5f * thinnest);
+		for (float &radius : body.radius) {
+			radius = MAX(0.0f, radius - 0.5f * thinnest * pixel_ratio);
 		}
-		if (shadow > 0.0f) {
-			style->set_draw_center(false);
-			style->set_shadow_color(to_color(box.fill));
-			style->set_shadow_size(MAX(1, int(std::lround(shadow))));
-		} else {
-			style->set_bg_color(to_color(box.fill));
-			style->set_draw_center(box.fill.a > 0.0f);
-			style->set_border_width(SIDE_TOP, int(box.border[0]));
-			style->set_border_width(SIDE_RIGHT, int(box.border[1]));
-			style->set_border_width(SIDE_BOTTOM, int(box.border[2]));
-			style->set_border_width(SIDE_LEFT, int(box.border[3]));
-			for (int side = 0; side < 4; side++) {
-				if (box.border[side] > 0.0f) {
-					style->set_border_color(to_color(box.border_color[side]));
-					break;
-				}
+	}
+	shapes.draw(canvas, inside, pixel_ratio, body, to_color(box.fill));
+	for (size_t i = 0; i < 4; i++) {
+		look.border[i] = box.border[i] * pixel_ratio;
+	}
+	uint32_t done = 0;
+	for (uint32_t side = 0; side < 4; side++) {
+		if ((done & (1u << side)) || box.border[side] <= 0.0f) {
+			continue;
+		}
+		const Color color = to_color(box.border_color[side]);
+		look.sides = 0;
+		for (uint32_t other = side; other < 4; other++) {
+			// A side without a width takes any colour, so that most boxes need one ring.
+			if (box.border[other] <= 0.0f || to_color(box.border_color[other]) == color) {
+				look.sides |= 1u << other;
 			}
 		}
+		for (uint32_t other = 0; other < side; other++) {
+			look.sides |= box.border[other] <= 0.0f ? 1u << other : 0u;
+		}
+		done |= look.sides;
+		shapes.draw(canvas, rect, pixel_ratio, look, color);
 	}
-	style->draw(canvas, rect);
 }
 
 void CssSurface::draw_box(uint32_t id, const VgcssBox &box) {
-	Rect2 rect(box.x, box.y, box.w, box.h);
-	if (box.blur > 0.0f) {
-		// A Gaussian of `blur / 2` fades over `blur` pixels, half of them inside the edge.
-		rect = rect.grow(box.spread - box.blur * 0.5f);
-		if (rect.size.x > 0.0f && rect.size.y > 0.0f) {
-			draw_flat(items[id].rid, rect, box, box.blur);
+	const RID canvas = items[id].rid;
+	const Rect2 rect(box.x, box.y, box.w, box.h);
+	if (box.shadow) {
+		Shapes::Look look;
+		// The deviation of the blur is half of the CSS value.
+		look.blur = 0.5f * box.blur * pixel_ratio;
+		for (size_t i = 0; i < 4; i++) {
+			look.radius[i] = box.radius[i] > 0.0f ? MAX(0.0f, box.radius[i] + box.spread) * pixel_ratio : 0.0f;
 		}
-		return;
+		shapes.draw(canvas, rect.grow(box.spread), pixel_ratio, look, to_color(box.fill));
+	} else if (box.radius[0] <= 0.0f && box.radius[1] <= 0.0f && box.radius[2] <= 0.0f && box.radius[3] <= 0.0f) {
+		draw_square(canvas, rect, box);
+	} else {
+		draw_rounded(canvas, rect, box);
 	}
-	if (box.spread != 0.0f || box.x != 0.0f || box.y != 0.0f) {
-		rect = rect.grow(box.spread);
-	}
-	draw_flat(items[id].rid, rect, box, 0.0f);
 }
 
 void CssSurface::draw_text(uint32_t id, uint32_t segment_id, Vector2 position, Color color) {
@@ -685,7 +694,7 @@ void CssSurface::render() {
 	vgcss_observe(engine);
 	pump();
 	vgcss_update(engine);
-	vgcss_paint(engine);
+	paint();
 	render_queued = false;
 }
 
@@ -947,9 +956,15 @@ void CssSurface::set_environment(Vector2 viewport, bool dark, bool reduced_motio
 	queue_render();
 }
 
-void CssSurface::set_screen(double pixel_ratio, const Vector4 &safe_area) {
+void CssSurface::set_screen(double ratio, const Vector4 &safe_area) {
 	const float area[4] = { float(safe_area.x), float(safe_area.y), float(safe_area.z), float(safe_area.w) };
-	vgcss_set_screen(engine, float(pixel_ratio), area);
+	pixel_ratio = ratio > 0.0 ? float(ratio) : 1.0f;
+	for (const Font &entry : fonts) {
+		for (const RID &rid : entry.chain) {
+			ts->font_set_oversampling(rid, pixel_ratio);
+		}
+	}
+	vgcss_set_screen(engine, pixel_ratio, area);
 	queue_render();
 }
 
@@ -970,6 +985,12 @@ void CssSurface::update_layout() {
 
 void CssSurface::paint() {
 	vgcss_paint(engine);
+	if (shapes.is_full()) {
+		shapes.clear();
+		vgcss_repaint(engine);
+		vgcss_paint(engine);
+	}
+	shapes.flush();
 }
 
 Rect2 CssSurface::get_element_rect(int64_t id) const {

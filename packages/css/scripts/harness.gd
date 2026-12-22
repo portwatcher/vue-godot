@@ -18,7 +18,7 @@ func _initialize() -> void:
 		"input": answer = await input()
 		_: answer = await rects()
 	if inside:
-		answer.device = {"window": str(DisplayServer.window_get_size()), "gpu": RenderingServer.get_video_adapter_name(), "debug": OS.is_debug_build(), "cpu": OS.get_processor_name()}
+		answer.device = {"window": str(DisplayServer.window_get_size()), "ratio": ratio(), "gpu": RenderingServer.get_video_adapter_name(), "debug": OS.is_debug_build(), "cpu": OS.get_processor_name()}
 		for key: String in answer:
 			print("[css-bench] ", JSON.stringify({key: answer[key]}))
 		print("[css-bench] end")
@@ -42,12 +42,19 @@ func surface() -> Control:
 	return out
 
 
+## Physical pixels for each CSS pixel.
+func ratio() -> float:
+	# An installed app stretches the page over the screen.
+	return job.ratio if job.has("ratio") else float(DisplayServer.window_get_size().x) / root.get_visible_rect().size.x
+
+
 func open_page(parent: Node = root) -> Control:
 	var page := surface()
 	parent.add_child(page)
 	page.load_table(bytes("ua"), true)
 	page.load_table(bytes("table"), false)
 	page.set_environment(Vector2(job.viewport[0], job.viewport[1]), false, false, false)
+	page.set_screen(ratio(), Vector4())
 	page.apply(bytes("batch"))
 	return page
 
@@ -55,13 +62,14 @@ func open_page(parent: Node = root) -> Control:
 func rects() -> Dictionary:
 	# A window has the pixels of the screen, a viewport has exactly the size of the page.
 	var screen := SubViewport.new()
-	screen.size = root.size
+	screen.size = Vector2i((Vector2(job.viewport[0], job.viewport[1]) * ratio()).round())
 	screen.render_target_update_mode = SubViewport.UPDATE_ALWAYS
 	root.add_child(screen)
 	var white := ColorRect.new()
-	white.size = root.size
+	white.size = screen.size
 	screen.add_child(white)
 	var page := open_page(screen)
+	page.scale = Vector2.ONE * ratio()
 	page.update_layout()
 	page.paint()
 	var out := []
@@ -119,7 +127,8 @@ func bench() -> Dictionary:
 		step.load = timed(func() -> void:
 			page.load_table(ua, true)
 			page.load_table(table, false)
-			page.set_environment(Vector2(job.viewport[0], job.viewport[1]), false, false, false))
+			page.set_environment(Vector2(job.viewport[0], job.viewport[1]), false, false, false)
+			page.set_screen(ratio(), Vector4()))
 		var heap: int = page.get_heap_bytes()
 		var godot := int(Performance.get_monitor(Performance.MEMORY_STATIC))
 		step.apply = timed(func() -> void: page.apply(batch))

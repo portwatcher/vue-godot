@@ -79,7 +79,7 @@ fn ease(t: f64) -> f64 {
 impl Engine {
     // --------------------------------------------------------- coordinates
 
-    fn paint_parent(&self, node: NodeId) -> NodeId {
+    pub fn paint_parent(&self, node: NodeId) -> NodeId {
         let slot = &self.nodes[node as usize];
         match slot.layout.as_deref() {
             Some(state) if slot.style.layout.position.is_out_of_flow() => state.hoisted_by,
@@ -90,6 +90,21 @@ impl Engine {
     pub fn is_fixed_to_page(&self, node: NodeId) -> bool {
         self.nodes[node as usize].style.layout.position == Position::Fixed
             && self.nodes[node as usize].layout.as_deref().is_some_and(|l| l.hoisted_by == self.root)
+    }
+
+    /// The scroll position that a fixed or sticky box follows.
+    pub fn followed_scroll(&self, node: NodeId) -> [f32; 2] {
+        if self.is_fixed_to_page(node) {
+            return self.scroll_of(self.root);
+        }
+        if self.nodes[node as usize].style.layout.position != Position::Sticky {
+            return [0.0; 2];
+        }
+        let mut up = self.paint_parent(node);
+        while up != NONE && !self.is_scroller(up) {
+            up = self.paint_parent(up);
+        }
+        if up == NONE { [0.0; 2] } else { self.scroll_of(up) }
     }
 
     /// Matrix from the box to the content of its paint parent.
@@ -126,7 +141,7 @@ impl Engine {
     }
 
     /// Place in the document without transforms and scroll positions.
-    fn place_of(&self, node: NodeId) -> [f32; 2] {
+    pub fn place_of(&self, node: NodeId) -> [f32; 2] {
         let mut out = [0.0; 2];
         let mut up = node;
         while up != NONE {

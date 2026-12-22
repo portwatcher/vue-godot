@@ -206,14 +206,16 @@ impl Engine {
     pub fn text_extent(&mut self, style: &Style) -> (f32, f32, f32, f32) {
         let font = self.font_of(style);
         let (ascent, descent) = self.host.font_metrics(font, style.text.size);
-        let (ascent, descent) = (ascent.round(), descent.round());
+        // Baselines sit on pixels of the screen.
+        let ratio = self.pixel_ratio;
+        let (ascent, descent) = ((ascent * ratio).round() / ratio, (descent * ratio).round() / ratio);
         let height = match style.text.line_height {
             LineHeight::Normal => return (ascent, descent, ascent, descent),
             LineHeight::Factor(f) => f * style.text.size,
             LineHeight::Px(v) => v,
         };
         // Chrome floors the half leading above the text.
-        let above = ascent + ((height - ascent - descent) / 2.0).floor();
+        let above = ascent + ((height - ascent - descent) / 2.0 * ratio + 0.001).floor() / ratio;
         (above, height - above, ascent, descent)
     }
 

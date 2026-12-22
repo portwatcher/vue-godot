@@ -52,9 +52,11 @@ pub struct BoxPaint {
     pub fill: Rgba,
     pub border: [f32; 4],
     pub border_color: [Rgba; 4],
-    /// Blur and spread of an outer shadow; a plain box has both at zero.
+    /// Blur and spread of an outer shadow.
     pub blur: f32,
     pub spread: f32,
+    /// Only the shadow of the box, with the colour in `fill`.
+    pub shadow: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
