@@ -80,8 +80,16 @@ pub mod wrap {
     pub const ANYWHERE: u32 = 1;
     /// Return handles that `draw_text` can use. They stay valid until the next committed wrap or `free_paragraph`.
     pub const COMMIT: u32 = 2;
-    /// White space at the edges of a line stays, for editable text.
+    /// White space at the end of a line belongs to the part, for editable text.
     pub const KEEP_SPACES: u32 = 4;
+    /// Break between any two letters.
+    pub const BREAK_ALL: u32 = 8;
+    /// Never break between two letters, also not in Chinese and Japanese.
+    pub const KEEP_ALL: u32 = 16;
+    /// Lines of about the same length.
+    pub const BALANCE: u32 = 32;
+    /// No short last line.
+    pub const PRETTY: u32 = 64;
 }
 
 /// The text control that has the focus, for the IME and the screen keyboard.
@@ -99,7 +107,8 @@ pub struct TextInput<'a> {
 }
 
 pub trait Host {
-    fn font(&mut self, family: &str, weight: u16, italic: bool) -> u32;
+    /// `language` is a BCP 47 tag or empty.
+    fn font(&mut self, family: &str, weight: u16, italic: bool, language: &str) -> u32;
     /// Ascent and descent in pixels.
     fn font_metrics(&mut self, font: u32, size: f32) -> (f32, f32);
     /// Shapes a paragraph. Returns its handle and its width on one line.

@@ -87,7 +87,7 @@ props! {
     GridRowStart = "grid-row-start", GridRowEnd = "grid-row-end",
     Color = "color", Font = "font", FontSize = "font-size", FontFamily = "font-family", FontWeight = "font-weight",
     FontStyle = "font-style", FontVariantNumeric = "font-variant-numeric", LineHeight = "line-height", LetterSpacing = "letter-spacing",
-    TextAlign = "text-align", TextTransform = "text-transform", WhiteSpace = "white-space", TextWrap = "text-wrap",
+    TextAlign = "text-align", TextTransform = "text-transform", WhiteSpace = "white-space", TextWrap = "text-wrap" | "text-wrap-mode", TextWrapStyle = "text-wrap-style",
     OverscrollBehavior = "overscroll-behavior", OverscrollBehaviorX = "overscroll-behavior-x" | "overscroll-behavior-inline",
     OverscrollBehaviorY = "overscroll-behavior-y" | "overscroll-behavior-block",
     ClipPath = "clip-path", TouchAction = "touch-action", ScrollBehavior = "scroll-behavior", CaretColor = "caret-color",
@@ -138,6 +138,8 @@ impl Shadow {
 pub struct Text {
     pub color: Rgba,
     pub family: Rc<str>,
+    /// The nearest `lang` attribute. It picks the system font of Chinese, Japanese and Korean text.
+    pub lang: Rc<str>,
     pub size: f32,
     pub weight: u16,
     pub italic: bool,
@@ -149,12 +151,25 @@ pub struct Text {
     pub case: Case,
     pub nowrap: bool,
     pub preserve: bool,
-    pub break_anywhere: bool,
+    pub breaks: WordBreak,
+    pub overflow_wrap: OverflowWrap,
+    pub wrap_style: WrapStyle,
     pub visible: bool,
     pub pointer_events: bool,
     /// `None` is `auto`: the text colour.
     pub caret: Option<Rgba>,
 }
+
+/// `word-break`. `BreakWord` is the old name of `overflow-wrap: anywhere`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WordBreak { Normal, KeepAll, BreakAll, BreakWord }
+
+/// Only `Anywhere` also makes the smallest width of a text smaller.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum OverflowWrap { Normal, BreakWord, Anywhere }
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WrapStyle { Auto, Balance, Pretty }
 
 impl Text {
     pub fn same_layout(&self, other: &Text) -> bool {
@@ -168,8 +183,11 @@ impl Text {
             && self.case == other.case
             && self.nowrap == other.nowrap
             && self.preserve == other.preserve
-            && self.break_anywhere == other.break_anywhere
+            && self.breaks == other.breaks
+            && self.overflow_wrap == other.overflow_wrap
+            && self.wrap_style == other.wrap_style
             && self.family == other.family
+            && self.lang == other.lang
     }
 }
 
@@ -286,6 +304,7 @@ pub fn initial_text() -> Text {
     Text {
         color: Rgba::BLACK,
         family: "".into(),
+        lang: "".into(),
         size: 16.0,
         weight: 400,
         italic: false,
@@ -296,7 +315,9 @@ pub fn initial_text() -> Text {
         case: Case::None,
         nowrap: false,
         preserve: false,
-        break_anywhere: false,
+        breaks: WordBreak::Normal,
+        overflow_wrap: OverflowWrap::Normal,
+        wrap_style: WrapStyle::Auto,
         visible: true,
         pointer_events: true,
         caret: None,
@@ -825,6 +846,14 @@ pub fn font_size(tok: &Tok, parent: f32, u: &Units) -> Option<f32> {
     Some(keyword)
 }
 
+fn wrap_style(value: &str) -> WrapStyle {
+    match value {
+        "balance" => WrapStyle::Balance,
+        "pretty" => WrapStyle::Pretty,
+        _ => WrapStyle::Auto,
+    }
+}
+
 fn set_white_space(text: &mut Text, value: &str) -> Option<()> {
     (text.nowrap, text.preserve) = match value {
         "normal" => (false, false),
@@ -896,7 +925,8 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
     if let (1, Tok::Ident(w)) = (toks.len(), first) {
         let inherited = matches!(prop, Prop::Color | Prop::Font | Prop::FontSize | Prop::FontFamily | Prop::FontWeight
             | Prop::FontStyle | Prop::LineHeight | Prop::LetterSpacing | Prop::TextAlign | Prop::TextTransform
-            | Prop::WhiteSpace | Prop::Visibility | Prop::PointerEvents | Prop::CaretColor);
+            | Prop::WhiteSpace | Prop::TextWrap | Prop::TextWrapStyle | Prop::OverflowWrap | Prop::WordBreak
+            | Prop::Visibility | Prop::PointerEvents | Prop::CaretColor);
         match &**w {
             "inherit" => {
                 copy(s, cx.parent, prop);
@@ -1261,11 +1291,30 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         Prop::WhiteSpace => set_white_space(&mut s.text, word(Some(first)))?,
         Prop::TextWrap => match word(Some(first)) {
             "nowrap" => s.text.nowrap = true,
-            _ => s.text.nowrap = false,
+            style => {
+                s.text.nowrap = false;
+                s.text.wrap_style = wrap_style(style);
+            }
         },
+        Prop::TextWrapStyle => s.text.wrap_style = wrap_style(word(Some(first))),
         Prop::TextOverflow => s.ellipsis = word(Some(first)) == "ellipsis",
-        Prop::OverflowWrap => s.text.break_anywhere = matches!(word(Some(first)), "anywhere" | "break-word"),
-        Prop::WordBreak => s.text.break_anywhere = matches!(word(Some(first)), "break-all" | "break-word"),
+        Prop::OverflowWrap => {
+            s.text.overflow_wrap = match word(Some(first)) {
+                "normal" => OverflowWrap::Normal,
+                "break-word" => OverflowWrap::BreakWord,
+                "anywhere" => OverflowWrap::Anywhere,
+                _ => return None,
+            }
+        }
+        Prop::WordBreak => {
+            s.text.breaks = match word(Some(first)) {
+                "normal" | "auto-phrase" => WordBreak::Normal,
+                "keep-all" => WordBreak::KeepAll,
+                "break-all" => WordBreak::BreakAll,
+                "break-word" => WordBreak::BreakWord,
+                _ => return None,
+            }
+        }
         Prop::LineClamp => s.line_clamp = number(first, &u).unwrap_or(0.0) as u32,
         Prop::TextDecoration | Prop::TextDecorationLine => {
             s.underline = toks.iter().any(|t| word(Some(t)) == "underline")

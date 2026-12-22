@@ -102,7 +102,7 @@ pub struct Engine {
     safe_area: [f32; 4],
     pub calcs: Rc<RefCell<CalcPool>>,
     share: HashMap<ShareKey, (Rc<Style>, Rc<Style>)>,
-    pub fonts: HashMap<(Rc<str>, u16, bool), u32>,
+    pub fonts: HashMap<(Rc<str>, u16, bool, Rc<str>), u32>,
     pub host: Box<dyn Host>,
     pub rem: f32,
     /// `overflow` of `html` and `body`: the first that is set belongs to the page.
@@ -150,6 +150,7 @@ pub struct Names {
     pub option: Atom,
     pub optgroup: Atom,
     class: Atom,
+    lang: Atom,
     style: Atom,
     id: Atom,
     width: Atom,
@@ -168,6 +169,16 @@ impl Tree for Engine {
     }
     fn children(&self, node: NodeId) -> &[NodeId] {
         &self.nodes[node as usize].children
+    }
+    fn language(&self, mut node: NodeId) -> Option<&str> {
+        while node != NONE {
+            let slot = &self.nodes[node as usize];
+            if let Some((_, lang)) = slot.element.as_ref().and_then(|e| e.attrs.iter().find(|(name, _)| *name == self.names.lang)) {
+                return Some(lang);
+            }
+            node = slot.parent;
+        }
+        None
     }
     fn is_text(&self, node: NodeId) -> bool {
         let node = &self.nodes[node as usize];
@@ -190,6 +201,7 @@ impl Engine {
         let mut a = |s: &str| atoms.intern(s);
         let names = Names {
             class: a("class"),
+            lang: a("lang"),
             style: a("style"),
             id: a("id"),
             width: a("width"),
@@ -560,6 +572,9 @@ impl Engine {
         if name == self.names.width || name == self.names.height {
             reached |= reach::SELF;
         }
+        if name == self.names.lang {
+            reached |= reach::SELF | reach::DESCENDANTS;
+        }
         if let Some((_, bit)) = self.names.state_attrs.iter().find(|(n, _)| *n == name) {
             let bit = *bit;
             self.set_state(id, bit, value.is_some());
@@ -896,7 +911,8 @@ impl Engine {
                 | (u64::from(pseudo) << 1)
                 | hints.iter().fold(0u64, |h, v| h.wrapping_mul(1_000_003) ^ u64::from(v.map_or(1, f32::to_bits))) << 4,
         };
-        let sharable = inline.is_none() && !uses_attr;
+        let own_language = pseudo == 0 && self.nodes[node as usize].element.as_ref().is_some_and(|e| e.attrs.iter().any(|(name, _)| *name == self.names.lang));
+        let sharable = inline.is_none() && !uses_attr && !own_language;
         if sharable {
             if let Some((_, style)) = self.share.get(&key) {
                 self.stats.shared += 1;
@@ -997,6 +1013,9 @@ impl Engine {
         let vars = self.custom_properties(node, parent, &order);
         let mut style = style::initial(parent.text.clone(), vars.0.clone());
         style.layout.direction = parent.layout.direction;
+        if let Some((_, lang)) = self.nodes[node as usize].element.as_ref().and_then(|e| e.attrs.iter().find(|(name, _)| *name == self.names.lang)) {
+            style.text.lang = lang.clone();
+        }
         let mut units = Units {
             em: parent.text.size,
             rem: self.rem,

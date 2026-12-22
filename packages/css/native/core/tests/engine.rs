@@ -436,3 +436,17 @@ fn a_hosted_control_follows_the_content_box() {
     page.flush();
     assert!(page.engine.slot(2).is_none());
 }
+
+#[test]
+fn the_language_reaches_selectors_and_fonts() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "sign", ""), (3, 2, "span", "", "font-family: serif")]);
+    page.engine.create_text(4, "text");
+    page.engine.insert(4, 3, 0);
+    let width = page.rect(2)[2];
+    assert_ne!(width, 88.0);
+    page.engine.set_attribute(1, "lang", Some("zh-Hans"));
+    assert_eq!(page.rect(2)[2], 88.0);
+    assert!(page.log.borrow().fonts.iter().any(|f| f == "serif|zh-Hans"));
+    page.engine.set_attribute(2, "lang", Some("zhx"));
+    assert_eq!(page.rect(2)[2], width);
+}

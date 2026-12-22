@@ -13,6 +13,8 @@ pub struct Log {
     pub live_items: i32,
     pub live_paragraphs: i32,
     pub texts: usize,
+    /// Family and language of each font that the engine asked for.
+    pub fonts: Vec<String>,
     /// Place and visible part of the last picture.
     pub picture: Option<([f32; 4], [f32; 4])>,
     pub let_go: Vec<u32>,
@@ -32,7 +34,8 @@ pub struct Double {
 }
 
 impl Host for Double {
-    fn font(&mut self, _: &str, _: u16, _: bool) -> u32 {
+    fn font(&mut self, family: &str, _: u16, _: bool, language: &str) -> u32 {
+        self.log.borrow_mut().fonts.push(format!("{family}|{language}"));
         0
     }
     fn font_metrics(&mut self, _: u32, size: f32) -> (f32, f32) {

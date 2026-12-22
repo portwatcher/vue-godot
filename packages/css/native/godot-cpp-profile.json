@@ -3,6 +3,7 @@
     "Control",
     "DisplayServer",
     "Engine",
+    "FileAccess",
     "Image",
     "InputEvent",
     "InputEventKey",

@@ -23,7 +23,7 @@ pub struct CRun {
 #[derive(Clone, Copy)]
 pub struct Vtable {
     user: *mut c_void,
-    font: extern "C" fn(*mut c_void, *const u8, usize, u16, bool) -> u32,
+    font: extern "C" fn(*mut c_void, *const u8, usize, u16, bool, *const u8, usize) -> u32,
     font_metrics: extern "C" fn(*mut c_void, u32, f32, *mut f32),
     shape: extern "C" fn(*mut c_void, *const CRun, usize, *mut f32) -> u32,
     /// Fills at most `capacity` segments and returns how many the paragraph has.
@@ -79,8 +79,8 @@ struct ForeignHost {
 }
 
 impl Host for ForeignHost {
-    fn font(&mut self, family: &str, weight: u16, italic: bool) -> u32 {
-        (self.table.font)(self.table.user, family.as_ptr(), family.len(), weight, italic)
+    fn font(&mut self, family: &str, weight: u16, italic: bool, language: &str) -> u32 {
+        (self.table.font)(self.table.user, family.as_ptr(), family.len(), weight, italic, language.as_ptr(), language.len())
     }
     fn font_metrics(&mut self, font: u32, size: f32) -> (f32, f32) {
         let mut out = [0.0f32; 2];

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core.h"
+#include "fonts.h"
 #include "shapes.h"
 
 #include <godot_cpp/classes/control.hpp>
@@ -10,6 +11,8 @@
 #include <godot_cpp/classes/texture2d.hpp>
 #include <godot_cpp/templates/hash_map.hpp>
 
+#include <memory>
+#include <utility>
 #include <vector>
 
 namespace godot {
@@ -20,17 +23,6 @@ class CssSlot;
 class CssSurface : public Control {
 	GDCLASS(CssSurface, Control)
 
-	struct Face {
-		String family;
-		PackedByteArray data;
-	};
-	/// A family list at one weight and slant, with metrics for a size of 1 px.
-	struct Font {
-		std::vector<RID> chain;
-		float ascent = 0.0f;
-		float descent = 0.0f;
-		float space = 0.0f;
-	};
 	struct Paragraph {
 		struct RunInfo {
 			int64_t start = 0;
@@ -40,14 +32,26 @@ class CssSurface : public Control {
 			float width = 0.0f;
 			bool object = false;
 		};
+		/// A place where a line can end.
+		struct Stop {
+			/// The next line starts here, and this line without the white space at its end ends there.
+			int64_t next = 0;
+			int64_t end = 0;
+			/// Both places in CSS pixels from the start of the paragraph.
+			float next_x = 0.0f;
+			float end_x = 0.0f;
+			bool hard = false;
+		};
 		RID shaped;
 		std::vector<RunInfo> runs;
 		std::vector<uint32_t> segments;
 		float natural = 0.0f;
-		/// Advance of a space before scaling, and where the spaces are.
-		float space = 0.0f;
-		std::vector<bool> spaces;
+		/// Bits of `Letter` for each character.
+		std::vector<uint8_t> letters;
 		bool breaks = false;
+		/// Found when the text first wraps, for the `word-break` in `stops_for`.
+		std::vector<Stop> stops;
+		uint32_t stops_for = UINT32_MAX;
 	};
 	struct Segment {
 		RID shaped;
@@ -63,8 +67,7 @@ class CssSurface : public Control {
 
 	VgcssEngine *engine = nullptr;
 	Ref<TextServer> ts;
-	std::vector<Face> faces;
-	std::vector<Font> fonts;
+	std::unique_ptr<Fonts> fonts;
 	std::vector<Paragraph> paragraphs;
 	std::vector<uint32_t> free_paragraphs;
 	std::vector<Segment> segments;
@@ -102,10 +105,11 @@ class CssSurface : public Control {
 	void draw_rounded(RID canvas, const Rect2 &rect, const VgcssBox &box);
 
 	float advance(const RID &shaped) const;
-	uint32_t font(const String &family, int weight, bool italic);
-	RID cut(const Face &face, int weight, bool italic);
 	Dictionary opentype_features(uint32_t bits) const;
-	PackedInt32Array line_breaks(const Paragraph &paragraph, float limit, int64_t break_flags) const;
+	float place_in(const Paragraph &paragraph, int64_t at) const;
+	void find_stops(Paragraph &paragraph, uint32_t flags) const;
+	void greedy_lines(const Paragraph &paragraph, float limit, uint32_t flags, std::vector<std::pair<int64_t, int64_t>> &out) const;
+	void choose_lines(const Paragraph &paragraph, float limit, uint32_t flags, std::vector<std::pair<int64_t, int64_t>> &out) const;
 	uint32_t shape(const VgcssRun *runs, size_t count, float *width);
 	size_t wrap(uint32_t id, float width, uint32_t flags, VgcssSeg *out, size_t capacity);
 	void free_paragraph(uint32_t id);
@@ -127,8 +131,8 @@ public:
 	CssSurface();
 	~CssSurface() override;
 
-	/// Registers font data for a family. Variable fonts get a `wght` axis.
-	void add_font(const String &family, const PackedByteArray &data);
+	/// Registers font data for a family. Variable fonts get a `wght` axis. `unicode_range` is empty for every character.
+	void add_font(const String &family, const PackedByteArray &data, const String &unicode_range);
 	bool load_table(const PackedByteArray &table, bool user_agent);
 	void set_environment(Vector2 viewport, bool dark, bool reduced_motion, bool hover);
 	/// Physical pixels for each CSS pixel, and the safe area: top, right, bottom, left.
