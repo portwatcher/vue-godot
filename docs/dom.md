@@ -198,7 +198,7 @@ sanitizer in the runtime, and no switch for "trusted" HTML.
 | Events | Equal in all, but for the differences below. In 22 snapshots without any difference |
 | Requests for pictures (`srcset`, `lazy`) | The same ones |
 
-  Then the engine runs 36 checks alone (`bench/checks.ts`): select list, Back, dragged slider, palette, place of the validation message,
+  Then the engine runs 37 checks alone (`bench/checks.ts`): select list, Back, dragged slider, palette, place of the validation message,
   decoded size and caches of pictures, computed values, a transition and a `<Transition>` that waits for it, 50 page changes with pictures and dialogs, the focus after a dialog, a sound from start to end, and a 3D scene in `<godot-view>` that stops outside the screen.
 
 - `npm run test:nuxt -- <folder with nuxt>`: the client bundle of a small Nuxt app (`bench/nuxt`) runs unchanged on `FakeHost`.

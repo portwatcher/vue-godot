@@ -85,6 +85,9 @@ export async function runChecks({ document, host, input, frames, viewport, addre
     const names = DirAccess.get_files_at(folder)
     for (let index = 0; index < names.size(); index++) DirAccess.remove_absolute(`${folder}/${String(names.get(index))}`)
   }
+  const [ownFile, oldPicture] = ['save-1.dat', `${'a'.repeat(64)}-1-1`].map((name) => `${folder}/${name}`)
+  DirAccess.make_dir_recursive_absolute(folder)
+  for (const file of [ownFile, oldPicture]) FileAccess.open(file, FileAccess.ModeFlags.WRITE)!.close()
   document.platform = { loadImage: createImageLoader({ directory: folder }) }
   const start = Number(Time.get_ticks_usec())
   const [big] = (await show(`<img class="h-32 w-24" src="${address}/big-1536x2048.png">`)) as [HTMLImageElement]
@@ -113,6 +116,8 @@ export async function runChecks({ document, host, input, frames, viewport, addre
   const [disk] = (await show(`<img class="h-64 w-48" src="${address}/big-1536x2048.png">`)) as [HTMLImageElement]
   await until(() => disk.complete)
   equal('img: from the disk, in another size', (host.textures.get(disk._id) as Texture2D | undefined)?.get_width(), 192)
+
+  equal('pictures: the cache removes its old file, not a file of the app', [FileAccess.file_exists(ownFile), FileAccess.file_exists(oldPicture)], [true, false])
 
   // ------------------------------------------------------- 50 page changes
   const loader = createImageLoader({ directory: folder, maxBytes: 1 << 20 })
