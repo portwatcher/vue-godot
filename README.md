@@ -190,10 +190,11 @@ builds, exports, and platform constraints.
 
 | Package                                                        | Purpose                                                     |
 | -------------------------------------------------------------- | ----------------------------------------------------------- |
-| [GodotJS](./packages/godot-js-runtime/README.md)              | Native GDExtension for JavaScript in official Godot         |
+| [GodotJS](./packages/godot-js-runtime/README.md)               | Native GDExtension for JavaScript in official Godot         |
 | [`@vue-godot/runtime-tscn`](./packages/runtime-tscn/README.md) | Render Vue components into the Godot scene tree             |
 | [`@vue-godot/html`](./packages/html/README.md)                 | Use HTML-like components backed by Godot nodes              |
 | [`@vue-godot/browser`](./packages/browser/README.md)           | Use browser-like APIs such as `fetch`, `URL`, and `history` |
+| [`@vue-godot/intl`](./packages/intl/README.md)                 | Format numbers, dates, and lists with `Intl`                |
 | [`@vue-godot/device`](./packages/device/README.md)             | Register typed native capability adapters                   |
 | [`@vue-godot/desktop`](./packages/desktop/README.md)           | Desktop windows, click passthrough, tray, browser sign-in   |
 | [`@vue-godot/android`](./packages/android/README.md)           | Android sign-in pages, links, secure storage, insets, back  |

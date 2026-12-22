@@ -4,10 +4,8 @@ import test from 'node:test'
 
 register(new URL('./godot-loader.mjs', import.meta.url).href)
 
-const {
-  deviceCapabilities,
-  registerDeviceCapability,
-} = await import('@vue-godot/device')
+const { deviceCapabilities, registerDeviceCapability } =
+  await import('@vue-godot/device')
 
 const {
   GodotAbortController,
@@ -256,7 +254,7 @@ test('GodotURL parses absolute and relative URLs', () => {
   assert.equal(absolute.hash, '#h')
 
   const relative = new GodotURL('../next', 'https://example.com/app/page')
-  assert.equal(relative.href, 'https://example.com/app/../next')
+  assert.equal(relative.href, 'https://example.com/next')
 })
 
 test('GodotURLSearchParams preserves duplicates and syncs with GodotURL', () => {
@@ -620,12 +618,9 @@ test('navigator.geolocation maps capability failures to browser error codes', as
   deviceCapabilities.clear()
 
   const missingPluginError = await new Promise((resolve) => {
-    godotGeolocation.getCurrentPosition(
-      () => {
-        resolve(null)
-      },
-      resolve,
-    )
+    godotGeolocation.getCurrentPosition(() => {
+      resolve(null)
+    }, resolve)
   })
 
   assert.ok(missingPluginError instanceof GodotGeolocationPositionError)
@@ -655,12 +650,9 @@ test('navigator.geolocation maps capability failures to browser error codes', as
 
   try {
     const permissionError = await new Promise((resolve) => {
-      godotGeolocation.getCurrentPosition(
-        () => {
-          resolve(null)
-        },
-        resolve,
-      )
+      godotGeolocation.getCurrentPosition(() => {
+        resolve(null)
+      }, resolve)
     })
 
     assert.ok(permissionError instanceof GodotGeolocationPositionError)
@@ -692,12 +684,9 @@ test('navigator.geolocation maps capability failures to browser error codes', as
 
   try {
     const timeoutError = await new Promise((resolve) => {
-      godotGeolocation.getCurrentPosition(
-        () => {
-          resolve(null)
-        },
-        resolve,
-      )
+      godotGeolocation.getCurrentPosition(() => {
+        resolve(null)
+      }, resolve)
     })
 
     assert.ok(timeoutError instanceof GodotGeolocationPositionError)
@@ -802,8 +791,7 @@ test('navigator.mediaDevices.getUserMedia maps adapter failures', async () => {
   await assert.rejects(
     () => godotMediaDevices.getUserMedia({ video: true }),
     (error) =>
-      error instanceof GodotMediaDevicesError &&
-      error.name === 'NotFoundError',
+      error instanceof GodotMediaDevicesError && error.name === 'NotFoundError',
   )
 
   const unregisterDenied = registerDeviceCapability({
@@ -912,11 +900,9 @@ test('Notification permission reflects registered adapter status', async () => {
     )
 
     let callbackPermission = null
-    const permission = await GodotNotification.requestPermission(
-      (value) => {
-        callbackPermission = value
-      },
-    )
+    const permission = await GodotNotification.requestPermission((value) => {
+      callbackPermission = value
+    })
     assert.equal(permission, 'granted')
     assert.equal(callbackPermission, 'granted')
     assert.equal(GodotNotification.permission, 'granted')
@@ -981,8 +967,7 @@ test('Notification maps adapter failures', async () => {
   await assert.rejects(
     () => GodotNotification.show('Missing adapter'),
     (error) =>
-      error instanceof GodotNotificationError &&
-      error.name === 'NotFoundError',
+      error instanceof GodotNotificationError && error.name === 'NotFoundError',
   )
 
   const unregisterDenied = registerDeviceCapability({
@@ -1201,7 +1186,19 @@ test('GodotWebSocket opens, sends, receives, and closes', async () => {
 })
 
 test('GodotWebSocket validates URLs and reports send errors', async () => {
-  assert.throws(() => new GodotWebSocket('https://example.com'), /ws: or wss:/)
+  assert.throws(() => new GodotWebSocket('ftp://example.com'), {
+    name: 'SyntaxError',
+  })
+  assert.throws(() => new GodotWebSocket('ws://example.com/#a'), {
+    name: 'SyntaxError',
+  })
+  assert.throws(() => new GodotWebSocket('ws://example.com', ['a', 'a']), {
+    name: 'SyntaxError',
+  })
+  resetMockWebSocket()
+  const secure = new GodotWebSocket('https://example.com/a')
+  assert.equal(secure.url, 'wss://example.com/a')
+  secure.close()
 
   resetMockWebSocket({ connectError: 42 })
   const failedSocket = new GodotWebSocket('ws://example.com/fail')
@@ -1228,6 +1225,38 @@ test('GodotWebSocket validates URLs and reports send errors', async () => {
 
   assert.equal(closed?.code, 1006)
   assert.equal(socket.readyState, socket.CLOSED)
+})
+
+test('GodotWebSocket checks close arguments and survives app exceptions', async () => {
+  const socketState = resetMockWebSocket()
+  const socket = new GodotWebSocket('ws://example.com/socket')
+  assert.throws(() => socket.send('early'), { name: 'InvalidStateError' })
+  assert.throws(() => socket.close(1001), { name: 'InvalidAccessError' })
+  assert.throws(() => socket.close(1000, 'x'.repeat(124)), {
+    name: 'SyntaxError',
+  })
+
+  const messages = []
+  socket.onmessage = (event) => {
+    messages.push(event.data)
+    if (event.data === 'bad') throw new Error('app bug')
+  }
+  const closed = new Promise((resolve) => (socket.onclose = resolve))
+  await new Promise((resolve) => globalThis.setTimeout(resolve, 20))
+
+  const [peer] = socketState.peers
+  peer.queueText('bad')
+  peer.queueText('last')
+  await new Promise((resolve) => globalThis.setTimeout(resolve, 20))
+  peer.closeCode = 4001
+  peer.closeReason = 'bye'
+  peer.state = 3
+  const { code, reason, wasClean } = await closed
+  assert.deepEqual(messages, ['bad', 'last'])
+  assert.deepEqual(
+    { code, reason, wasClean },
+    { code: 4001, reason: 'bye', wasClean: true },
+  )
 })
 
 test('GodotHeaders stores case-insensitive values and serializes for Godot', () => {
