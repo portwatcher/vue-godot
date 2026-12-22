@@ -186,6 +186,33 @@ not a multiple of the component count a `RangeError`. A view (`subarray`) is
 read from its offset. `toTypedArray()` keeps its behaviour: typed arrays for
 the scalar packed arrays, arrays of wrappers for the vector and color arrays.
 
+## Promise jobs
+
+Promise jobs (`await`, `.then()`, `queueMicrotask`) run when the outermost
+JavaScript call from Godot ends, as in a browser: after a signal callback or
+`Callable`, and after a script method such as `_process` or `_input`. A Vue
+update after a `pressed` signal is therefore done in the same frame, before it
+is drawn, and the jobs of one timer run before the callback of the next timer.
+
+Jobs wait in these cases, because Godot refuses some changes there. They run
+after the next call, or at the latest at the end of the frame:
+
+- after `_enter_tree`, `_ready`, `_exit_tree` and `_notification`, when the
+  parent node does not accept new children;
+- during the physics step, when the physics server does not accept changes;
+- after a constructor or a property accessor of a script.
+
+Loading a script module runs all waiting jobs, in these cases too.
+
+As in GDScript after `await`, code in a job can run while Godot still emits
+the signal: use `queue_free()` and not `free()` for the node that emits it.
+
+`godot_js_runtime/runtime/maximum_promise_jobs_per_frame` (default 10000)
+limits the jobs of all calls in one frame together. The rest waits for the end
+of the frame, which gets a new allowance and reports a chain that does not
+end. A loop such as `for (;;) await null` slows the frames down but does not
+stop them.
+
 ## Execution limit
 
 `godot_js_runtime/runtime/execution_timeout_milliseconds` (default 5000; 0
@@ -196,8 +223,8 @@ The limit counts JavaScript execution only:
   functions, `new` of Godot classes) is not counted. JavaScript that Godot
   runs during such a call (a signal callback, a script method) counts again.
 - Each run gets the whole limit: a script method that Godot calls (such as
-  `_ready` or `_process`), and one drain of the Promise job queue (once per
-  frame, and after a script module loads). All the Promise jobs that one
+  `_ready` or `_process`), and one drain of the Promise job queue (after a
+  call, at the end of a frame, and after a script module loads). All the Promise jobs that one
   drain runs share that one limit, so an `async` loop that awaits between
   short steps (`for (;;) { work(); await null }`) cannot hold the frame longer
   than a single call can. JavaScript that runs inside another run, such as

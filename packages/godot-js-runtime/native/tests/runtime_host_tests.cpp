@@ -24,6 +24,8 @@ using godot_js_runtime::ConsoleMessage;
 using godot_js_runtime::ConsoleSink;
 using godot_js_runtime::EvaluationResult;
 using godot_js_runtime::ExecutionBudget;
+using godot_js_runtime::JavaScriptCallBoundary;
+using godot_js_runtime::JavaScriptCallScope;
 using godot_js_runtime::JavaScriptReentryScope;
 using godot_js_runtime::NativeCallScope;
 using godot_js_runtime::ModuleKind;
@@ -756,6 +758,101 @@ void test_nested_pump_keeps_the_outer_execution() {
 			"a nested pump changed the label of the call: " + renewed.exception->message);
 }
 
+std::string evaluated(RuntimeHost &runtime, const std::string &source) {
+	const EvaluationResult result = runtime.evaluate_script(source);
+	expect_ok(result, source);
+	return result.value;
+}
+
+void test_promise_jobs_run_when_the_outermost_call_ends() {
+	MemoryResources resources;
+	RecordingConsole console;
+	RuntimeOptions options = leak_checked_options();
+	options.max_jobs_per_pump = 50;
+	RuntimeHost runtime(resources, console, options);
+	JavaScriptCallBoundary *boundary = runtime.call_boundary();
+	bool may_run = true;
+	std::vector<EvaluationResult> failures;
+	runtime.set_promise_job_hooks({
+			[&may_run] { return may_run; },
+			[&failures](const EvaluationResult &result) { failures.push_back(result); },
+	});
+
+	// Two timers of one frame: the jobs of the first run before the second.
+	evaluated(runtime,
+			"globalThis.log = [];"
+			"globalThis.timer = (name) => { log.push(name);"
+			"  Promise.resolve().then(() => log.push(name + '1')).then(() => log.push(name + '2')) }");
+	for (const char *name : { "a", "b" }) {
+		const JavaScriptCallScope call(boundary);
+		evaluated(runtime, std::string("timer('") + name + "')");
+	}
+	expect(evaluated(runtime, "log.join()") == "a,a1,a2,b,b1,b2", "Promise jobs did not run between two calls");
+
+	{
+		const JavaScriptCallScope outer(boundary);
+		expect(runtime.is_executing(), "a call from Godot is not reported as execution");
+		{
+			const JavaScriptCallScope inner(boundary);
+			evaluated(runtime, "log = []; timer('n')");
+		}
+		expect(evaluated(runtime, "log.join()") == "n", "Promise jobs ran inside the outer call");
+	}
+	expect(evaluated(runtime, "log.join()") == "n,n1,n2", "Promise jobs did not run after the outer call");
+	expect(!runtime.is_executing(), "the call boundary stayed open");
+
+	may_run = false;
+	{
+		const JavaScriptCallScope call(boundary);
+		evaluated(runtime, "log = []; timer('w')");
+	}
+	expect(evaluated(runtime, "log.join()") == "w", "Promise jobs ran while the embedder refused them");
+	may_run = true;
+	expect_ok(runtime.pump_frame_jobs(), "the jobs that waited for the frame");
+	expect(evaluated(runtime, "log.join()") == "w,w1,w2", "the frame did not run the jobs that waited");
+
+	// An endless chain gets one allowance per frame, not one per call.
+	evaluated(runtime,
+			"globalThis.turns = 0; globalThis.stop = false;"
+			"(async () => { while (!stop) { turns++; await null } })()");
+	for (int call_index = 0; call_index < 5; ++call_index) {
+		const JavaScriptCallScope call(boundary);
+		evaluated(runtime, "0");
+	}
+	const int after_calls = std::stoi(evaluated(runtime, "turns"));
+	expect(after_calls > 10 && after_calls <= 51, "an endless job chain ran " + std::to_string(after_calls) + " turns");
+	expect(failures.empty(), "a call reported the job allowance as an error");
+	expect_failure(runtime.pump_frame_jobs(), "the frame pump of an endless job chain");
+	{
+		const JavaScriptCallScope call(boundary);
+		evaluated(runtime, "0");
+	}
+	const int after_frame = std::stoi(evaluated(runtime, "turns"));
+	expect(after_frame <= after_calls + 50, "a call ran jobs after the frame used the allowance");
+	evaluated(runtime, "stop = true");
+	expect_ok(runtime.pump_frame_jobs(), "the end of the job chain");
+}
+
+void test_promise_job_limit_after_a_call() {
+	MemoryResources resources;
+	RecordingConsole console;
+	RuntimeOptions options = leak_checked_options();
+	options.execution_timeout_milliseconds = 100;
+	RuntimeHost runtime(resources, console, options);
+	std::vector<EvaluationResult> failures;
+	runtime.set_promise_job_hooks({
+			{},
+			[&failures](const EvaluationResult &result) { failures.push_back(result); },
+	});
+	{
+		const JavaScriptCallScope call(runtime.call_boundary());
+		evaluated(runtime, "Promise.resolve().then(() => { while (true) {} })");
+	}
+	expect(failures.size() == 1 && failures[0].exception.has_value() &&
+					failures[0].exception->message.find("An interrupted Promise job") != std::string::npos,
+			"a looping job after a call was not stopped and reported");
+}
+
 } // namespace
 
 int main() {
@@ -764,6 +861,8 @@ int main() {
 		{ "Promises, interrupt, memory, job limits", test_promises_interrupt_memory_and_job_limits },
 		{ "execution limit counts JavaScript only", test_execution_limit_counts_javascript_only },
 		{ "nested pump keeps the outer execution", test_nested_pump_keeps_the_outer_execution },
+		{ "Promise jobs run after the outermost call", test_promise_jobs_run_when_the_outermost_call_ends },
+		{ "Promise job limit after a call", test_promise_job_limit_after_a_call },
 		{ "module resolution", test_module_resolution },
 		{ "ESM, JSON, cycles, cache, bad paths", test_esm_json_cycles_cache_and_bad_paths },
 		{ "CommonJS, JSON, cycles, cache, Vite chunks", test_commonjs_json_cycles_cache_and_vite_chunks },

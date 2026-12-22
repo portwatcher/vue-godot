@@ -1,11 +1,13 @@
 import { defineScript } from 'godot-js'
 import {
   Callable,
+  Engine,
   FileAccess,
   Input,
   InputEventAction,
   Label,
   Node,
+  Object as GodotObject,
   ResourceLoader,
   VBoxContainer,
 } from 'godot'
@@ -28,6 +30,8 @@ class RuntimeShellProbe extends Node {
   inputCount = 0
   notificationCount = 0
   signalDistance = 0
+  jobOrder = []
+  physicsJobs = []
 
   ping(value) {
     return `pong:${String(value)}`
@@ -84,6 +88,29 @@ class RuntimeShellProbe extends Node {
     this.call_deferred('dispatch_input_probe')
   }
 
+  /** Promise jobs run after each callback, and never inside a physics step. */
+  start_job_probe() {
+    const listen = (signal, callback) =>
+      signal.connect(
+        Callable.create(callback),
+        GodotObject.ConnectFlags.CONNECT_ONE_SHOT,
+      )
+    for (const name of ['a', 'b']) {
+      listen(this.get_tree().create_timer(0).timeout, () => {
+        this.jobOrder.push(name)
+        Promise.resolve()
+          .then(() => this.jobOrder.push(`${name}1`))
+          .then(() => this.jobOrder.push(`${name}2`))
+      })
+    }
+    listen(this.get_tree().physics_frame, () => {
+      this.physicsJobs.push(Engine.is_in_physics_frame())
+      Promise.resolve().then(() =>
+        this.physicsJobs.push(Engine.is_in_physics_frame()),
+      )
+    })
+  }
+
   dispatch_input_probe() {
     const input = new InputEventAction()
     input.action = 'ui_accept'
@@ -118,6 +145,8 @@ class RuntimeShellProbe extends Node {
     console.log(
       '[godot-js-runtime] PHASE4_SCRIPT_READY PASS lifecycle method property signal modules',
     )
+    // After the loads: loading a module runs all waiting jobs.
+    this.start_job_probe()
   }
 
   _physics_process() {
@@ -137,7 +166,8 @@ class RuntimeShellProbe extends Node {
     this.processCount += 1
     if (
       this.processCount < 4 ||
-      (this.inputCount === 0 && this.processCount < 120)
+      ((this.inputCount === 0 || this.physicsJobs.length < 2) &&
+        this.processCount < 120)
     ) {
       return
     }
@@ -148,6 +178,14 @@ class RuntimeShellProbe extends Node {
       this.get_tree().quit(1)
     }
     assertScript(this.inputCount > 0, 'input callback')
+    assertScript(
+      this.jobOrder.join() === 'a,a1,a2,b,b1,b2',
+      `Promise jobs after each callback: ${this.jobOrder.join()}`,
+    )
+    assertScript(
+      this.physicsJobs.join() === 'true,false',
+      `Promise jobs wait for the end of the physics step: ${this.physicsJobs.join()}`,
+    )
     const marker = FileAccess.open(
       EDITOR_PLAY_MARKER,
       FileAccess.ModeFlags.READ_WRITE,

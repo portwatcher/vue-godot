@@ -52,6 +52,7 @@
 #include "godot_js_runtime/generated/binding_metadata.gen.hpp"
 #include "godot_js_runtime/generated/utility_dispatch.gen.hpp"
 #include "godot_js_runtime/modules/class_reflection.hpp"
+#include "godot_js_runtime/runtime/call_boundary.hpp"
 #include "godot_js_runtime/runtime/execution_budget.hpp"
 #include "godot_js_runtime/runtime/native_dispatch.hpp"
 #include "godot_js_runtime/runtime/scoped_js_value.hpp"
@@ -559,6 +560,7 @@ struct GodotBinding::Impl {
 	// The host's accounting of time in native calls (not counted by the
 	// execution limit); null when the host gives none.
 	ExecutionBudget *execution_budget = nullptr;
+	JavaScriptCallBoundary *call_boundary = nullptr;
 	godot::StringName class_call_static_name;
 	std::vector<std::string> export_names;
 	// Value types of generated properties whose dump type is an editor hint
@@ -6402,6 +6404,8 @@ void GodotBinding::Impl::JavaScriptCallable::call(
 		call_error.error = GDEXTENSION_CALL_ERROR_INVALID_METHOD;
 		return;
 	}
+	// Ends last: the Promise jobs run after the result is converted.
+	const JavaScriptCallScope call_scope(binding->call_boundary);
 	std::vector<JSValue> javascript_arguments;
 	javascript_arguments.reserve(static_cast<std::size_t>(argument_count));
 	for (int index = 0; index < argument_count; ++index) {
@@ -6528,6 +6532,10 @@ void GodotBinding::after_garbage_collection(JSContext *) noexcept {
 
 void GodotBinding::attach_execution_budget(ExecutionBudget *budget) noexcept {
 	impl->execution_budget = budget;
+}
+
+void GodotBinding::attach_call_boundary(JavaScriptCallBoundary *boundary) noexcept {
+	impl->call_boundary = boundary;
 }
 
 void GodotBinding::shutdown(JSContext *context) noexcept {

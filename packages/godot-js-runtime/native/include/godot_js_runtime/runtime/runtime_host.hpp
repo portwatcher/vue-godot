@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "godot_js_runtime/runtime/call_boundary.hpp"
 #include "godot_js_runtime/runtime/resource_provider.hpp"
 #include "quickjs.h"
 
@@ -40,6 +41,13 @@ struct EvaluationResult {
 	std::string value;
 	std::optional<JavaScriptException> exception;
 	std::size_t jobs_executed = 0;
+};
+
+// How the embedder takes part in the Promise jobs that run after a call.
+struct PromiseJobHooks {
+	// False while the engine is in a state where jobs have to wait.
+	std::function<bool()> may_run;
+	std::function<void(const EvaluationResult &)> on_failure;
 };
 
 using JavaScriptOperation = std::function<JSValue(JSContext *)>;
@@ -80,6 +88,14 @@ public:
 			const JavaScriptOperation &operation,
 			JSValue *result = nullptr);
 	EvaluationResult pump_jobs();
+	// Runs the waiting Promise jobs once per frame, and starts a new job
+	// allowance (max_jobs_per_pump) for the calls until the next frame.
+	EvaluationResult pump_frame_jobs();
+	// Calls inside this boundary run the Promise jobs when the outermost one
+	// ends. All of them together stay within the allowance of the frame, so
+	// an endless chain of jobs costs no more than one pump per frame.
+	JavaScriptCallBoundary *call_boundary() noexcept;
+	void set_promise_job_hooks(PromiseJobHooks hooks);
 	std::vector<std::string> consume_changed_resource_module_paths();
 
 	void request_interrupt();
