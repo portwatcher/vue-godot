@@ -2946,6 +2946,12 @@ struct GodotBinding::Impl {
 	void track_signal_connection(
 			const godot::Signal &signal,
 			const godot::Callable &callable) {
+		// An object and a method name hold no JavaScript value: as in Godot,
+		// such a connection lasts as long as its objects do, also when the
+		// scripts are loaded again.
+		if (callable.is_standard()) {
+			return;
+		}
 		signal_connections.push_back({
 			signal,
 			callable,
@@ -3336,6 +3342,37 @@ struct GodotBinding::Impl {
 		return context != nullptr && class_index_for_prototype(value).has_value();
 	}
 
+	// Why `new Callable(object, method)` cannot work; empty when it can. As in
+	// Godot, the object does not need to have the method yet.
+	std::string callable_method_error(
+			JSContext *call_context,
+			JSValueConst object,
+			JSValueConst method) {
+		godot::Variant converted;
+		std::string error;
+		// to_variant takes both for a null object.
+		if (JS_IsNull(object) || JS_IsUndefined(object) ||
+				!to_variant(call_context, object, "Object", converted, error)) {
+			clear_exception(call_context);
+			return "Callable constructor argument 0 ('object') expected a Godot object; received " +
+					describe_value(call_context, object) +
+					(error.empty() ? "" : ": " + error);
+		}
+		if (JS_IsFunction(call_context, method)) {
+			return "Callable constructor argument 1 ('method') expected a method name; "
+				   "use Callable.create(target, function) for a function";
+		}
+		if (!to_variant(call_context, method, "StringName", converted, error)) {
+			clear_exception(call_context);
+			return "Callable constructor argument 1 ('method') expected a method name; received " +
+					describe_value(call_context, method) + ": " + error;
+		}
+		if (static_cast<godot::StringName>(converted).is_empty()) {
+			return "Callable constructor argument 1 ('method') must not be empty";
+		}
+		return {};
+	}
+
 	static JSValue js_builtin_constructor(
 			JSContext *call_context,
 			JSValueConst,
@@ -3388,7 +3425,8 @@ struct GodotBinding::Impl {
 			return binding->from_variant(godot::Variant(converted));
 		}
 		if (std::strcmp(builtin.name, "Dictionary") == 0 && argument_count == 1 &&
-				JS_IsObject(arguments[0]) && !JS_IsArray(arguments[0])) {
+				JS_IsObject(arguments[0]) && !JS_IsArray(arguments[0]) &&
+				binding->wrapper_payload(arguments[0]) == nullptr) {
 			godot::Dictionary converted;
 			std::string error;
 			if (!binding->convert_javascript_dictionary(
@@ -3406,26 +3444,30 @@ struct GodotBinding::Impl {
 			return binding->from_variant(godot::Variant(converted));
 		}
 
-		if (std::strcmp(builtin.name, "Callable") == 0 && argument_count >= 1) {
-			if (argument_count == 1) {
-				godot::Variant callable;
-				std::string error;
-				if (!binding->javascript_callable(
-							call_context,
-							arguments[0],
-							callable,
-							error)) {
-					binding->clear_exception(call_context);
-					return JS_ThrowTypeError(
-							call_context,
-							"Callable constructor expected a Callable or function: %s",
-							error.c_str());
-				}
-				return binding->from_variant(callable);
+		if (std::strcmp(builtin.name, "Callable") == 0 && argument_count == 1) {
+			godot::Variant callable;
+			std::string error;
+			if (!binding->javascript_callable(
+						call_context,
+						arguments[0],
+						callable,
+						error)) {
+				binding->clear_exception(call_context);
+				return JS_ThrowTypeError(
+						call_context,
+						"Callable constructor expected a Callable or function: %s",
+						error.c_str());
 			}
-			return JS_ThrowTypeError(
-					call_context,
-					"Callable constructor expects 0 or 1 argument; use Callable.create(target?, function)");
+			return binding->from_variant(callable);
+		}
+		if (std::strcmp(builtin.name, "Callable") == 0 && argument_count == 2) {
+			// Godot only logs these mistakes and makes a Callable that never
+			// works.
+			const std::string error =
+					binding->callable_method_error(call_context, arguments[0], arguments[1]);
+			if (!error.empty()) {
+				return JS_ThrowTypeError(call_context, "%s", error.c_str());
+			}
 		}
 
 		const generated::BindingConstructor *matched = nullptr;

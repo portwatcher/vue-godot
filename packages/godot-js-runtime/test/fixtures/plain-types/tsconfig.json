@@ -8,5 +8,9 @@
     "strict": true,
     "target": "ES2022"
   },
-  "files": ["../../../../cli/templates/typings/index.d.ts", "player.ts"]
+  "files": [
+    "../../../../cli/templates/typings/index.d.ts",
+    "callable.ts",
+    "player.ts"
+  ]
 }
