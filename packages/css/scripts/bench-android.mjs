@@ -58,7 +58,7 @@ async function writePage(name, folder, source = {}) {
     return target
   }
   // The harness reads the ratio from the screen of the device.
-  const { fonts, ua, table, batch, ratio, ...job } = page.job
+  const { fonts, ua, table, batch, pictures, ratio, ...job } = page.job
   const bench = {
     ...job,
     mode: 'bench',
@@ -68,6 +68,7 @@ async function writePage(name, folder, source = {}) {
     ua: inside(ua),
     table: inside(table),
     batch: inside(batch),
+    pictures: pictures.map((picture) => ({ ...picture, file: inside(picture.file) })),
     changes: benchChanges(name, elements).map((change) => ({ ...change, on: inside(change.on), off: inside(change.off) })),
   }
   fs.writeFileSync(path.join(folder, 'job.json'), JSON.stringify(bench))

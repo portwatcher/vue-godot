@@ -6,6 +6,9 @@ extends SceneTree
 var job: Dictionary
 ## Folder of the job's files, or empty when the paths are absolute.
 var base := ""
+## The control of the "control" step, and how often it was pressed.
+var control: Control
+var presses := 0
 
 
 func _initialize() -> void:
@@ -86,6 +89,16 @@ func bytes(key: String) -> PackedByteArray:
 	return read_file(job[key])
 
 
+## Numbers and texts of a batch file.
+func unpack(data: PackedByteArray) -> Array:
+	var end := 4 + data.decode_u32(0)
+	return [data.slice(4, end), data.slice(end).get_string_from_utf8()]
+
+
+func apply(page: Control, batch: Array) -> void:
+	page.apply(batch[0], batch[1])
+
+
 func surface() -> Control:
 	var out: Control = ClassDB.instantiate("CssSurface")
 	for font: Dictionary in job.fonts:
@@ -107,7 +120,11 @@ func open_page(parent: Node = root) -> Control:
 	page.load_table(bytes("table"), false)
 	page.set_environment(Vector2(job.viewport[0], job.viewport[1]), false, false, false)
 	page.set_screen(ratio(), Vector4())
-	page.apply(bytes("batch"))
+	apply(page, unpack(bytes("batch")))
+	for picture: Dictionary in job.get("pictures", []):
+		var image := Image.new()
+		image.load_png_from_buffer(read_file(picture.file))
+		page.set_texture(int(picture.id), ImageTexture.create_from_image(image))
 	return page
 
 
@@ -164,7 +181,7 @@ func frame_time(page: Control, step: float) -> float:
 func bench() -> Dictionary:
 	var ua := bytes("ua")
 	var table := bytes("table")
-	var batch := bytes("batch")
+	var batch := unpack(bytes("batch"))
 	var samples := {"load": [], "apply": [], "cascade": [], "layout": [], "paint": []}
 	var first := {}
 	var memory := {}
@@ -183,7 +200,7 @@ func bench() -> Dictionary:
 			page.set_screen(ratio(), Vector4()))
 		var heap: int = page.get_heap_bytes()
 		var godot := int(Performance.get_monitor(Performance.MEMORY_STATIC))
-		step.apply = timed(func() -> void: page.apply(batch))
+		step.apply = timed(func() -> void: apply(page, batch))
 		step.cascade = timed(func() -> void: page.restyle())
 		step.layout = timed(func() -> void: page.update_layout())
 		step.paint = timed(func() -> void: page.paint())
@@ -201,13 +218,13 @@ func bench() -> Dictionary:
 	var mount_stats: Dictionary = page.take_stats()
 	var changes := {}
 	for change: Dictionary in job.changes:
-		var on := read_file(change.on)
-		var off := read_file(change.off)
+		var on := unpack(read_file(change.on))
+		var off := unpack(read_file(change.off))
 		var parts := {"apply": [], "cascade": [], "layout": [], "paint": [], "total": []}
 		var stats := {}
 		for i in 41:
 			var data := on if i % 2 == 0 else off
-			var a := timed(func() -> void: page.apply(data))
+			var a := timed(func() -> void: apply(page, data))
 			var b := timed(func() -> void: page.restyle())
 			var c := timed(func() -> void: page.update_layout())
 			var d := timed(func() -> void: page.paint())
@@ -252,8 +269,20 @@ func input() -> Dictionary:
 		var states := {}
 		for id: float in job.texts:
 			states[str(int(id))] = page.get_text_state(int(id))
-		out.append({"events": seen.duplicate(), "focused": page.get_focused_element(), "texts": states, "scroll": page.get_metrics(int(job.scroller))[10]})
+		var values := {}
+		for value: Array in job.get("values", []):
+			values["%d %s" % [value[0], value[1]]] = page.get_computed_value(int(value[0]), value[1])
+		var held := {}
+		if is_instance_valid(control) and control.is_inside_tree():
+			var at := control.get_global_rect()
+			held = {"rect": [at.position.x, at.position.y, at.size.x, at.size.y], "visible": control.is_visible_in_tree(), "pressed": presses}
+		out.append({"values": values, "control": held, "alive": is_instance_valid(control), "events": seen.duplicate(), "focused": page.get_focused_element(), "texts": states, "scroll": page.get_metrics(int(job.scroller))[10]})
 	page.free()
+	if control:
+		# The surface must leave the control to its owner.
+		out.append({"alive": is_instance_valid(control)})
+		if is_instance_valid(control):
+			control.free()
 	return {"steps": out}
 
 
@@ -265,6 +294,15 @@ func send(event: InputEvent, at: Array = []) -> void:
 
 func perform(page: Control, step: Dictionary) -> void:
 	match step.do:
+		"wait":
+			await create_timer(step.seconds).timeout
+		"apply":
+			apply(page, unpack(Marshalls.base64_to_raw(step.data)))
+		"control":
+			# Not a Button: that wants a hovering mouse, which does not exist without a window.
+			control = Control.new()
+			control.gui_input.connect(func(event: InputEvent) -> void: presses += int(event is InputEventMouseButton and event.pressed))
+			page.set_control(int(step.id), control)
 		"click":
 			for pressed: bool in [true, false]:
 				var event := InputEventMouseButton.new()

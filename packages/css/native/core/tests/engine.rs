@@ -350,30 +350,34 @@ fn a_broken_table_is_refused() {
 #[test]
 fn a_batch_uses_the_string_table() {
     let mut page = Page::new(&[(1, 0, "div", "", "")]);
-    let mut data = Vec::new();
-    let mut op = |code: u8, id: u32, rest: &[u32], text: Option<&str>| {
-        data.push(code);
-        for number in std::iter::once(&id).chain(rest) {
-            data.extend(number.to_le_bytes());
-        }
+    let mut numbers: Vec<u8> = Vec::new();
+    let mut texts = String::new();
+    let mut op = |list: &[u32], text: Option<&str>| {
+        numbers.extend(list.iter().flat_map(|n| n.to_le_bytes()));
         if let Some(text) = text {
-            data.extend((text.len() as u32).to_le_bytes());
-            data.extend(text.as_bytes());
+            numbers.extend((text.encode_utf16().count() as u32).to_le_bytes());
+            texts.push_str(text);
         }
     };
-    op(1, 0, &[], Some("div"));
-    op(1, 1, &[], Some("width"));
-    op(1, 2, &[], Some("style"));
-    op(13, 2, &[0], None);
-    op(14, 2, &[2], Some("width: 40px; height: env(safe-area-inset-bottom)"));
-    op(4, 2, &[1, 0], None);
+    op(&[1, 0], Some("div"));
+    op(&[1, 1], Some("title"));
+    op(&[1, 2], Some("style"));
+    op(&[13, 2, 0], None);
+    // More bytes than UTF-16 units.
+    op(&[14, 2, 1], Some("Zoë 😀"));
+    op(&[14, 2, 2], Some("width: 40px; height: env(safe-area-inset-bottom)"));
+    op(&[4, 2, 1, 0], None);
     page.engine.set_screen(2.0, [1.0, 2.0, 34.0, 4.0]);
-    assert_eq!(vuegodot_css_core::ffi::apply(&mut page.engine, &data), Some(3));
+    assert_eq!(vuegodot_css_core::ffi::apply(&mut page.engine, &numbers, &texts), Some(4));
     page.engine.update();
     let node = page.engine.node_of(2);
     assert_eq!(page.engine.rect(node).map(|r| [r[2], r[3]]), Some([40.0, 34.0]));
-    // A string that nobody defined.
-    assert_eq!(vuegodot_css_core::ffi::apply(&mut page.engine, &[13, 3, 0, 0, 0, 9, 0, 0, 0]), None);
+    // A string that nobody defined, a text that is too short, half a character, and half a number.
+    let list = |list: &[u32]| list.iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<u8>>();
+    assert_eq!(vuegodot_css_core::ffi::apply(&mut page.engine, &list(&[13, 3, 9]), ""), None);
+    assert_eq!(vuegodot_css_core::ffi::apply(&mut page.engine, &list(&[2, 3, 4]), "abc"), None);
+    assert_eq!(vuegodot_css_core::ffi::apply(&mut page.engine, &list(&[2, 3, 1]), "😀"), None);
+    assert_eq!(vuegodot_css_core::ffi::apply(&mut page.engine, &[13, 0, 0], ""), None);
 }
 
 #[test]
@@ -385,4 +389,50 @@ fn inline_content_has_a_rectangle_for_each_line() {
     let lines = page.engine.line_rects(page.engine.node_of(2));
     assert_eq!(lines.len(), 2);
     assert!(lines[1][1] > lines[0][1]);
+}
+
+#[test]
+fn a_picture_follows_its_ratio_and_object_fit() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "img", "", "display: block; width: 100px"),
+        (3, 1, "img", "", "display: block; max-width: 100%; height: auto"),
+        (4, 1, "img", "", "display: block; width: 100px; height: 100px; object-fit: cover"),
+    ]);
+    page.engine.set_natural_size(2, 200.0, 300.0);
+    page.engine.set_picture(3, Some([800.0, 200.0]));
+    assert_eq!(page.rect(2)[2..], [100.0, 150.0]);
+    assert_eq!(page.rect(3)[2..], [400.0, 100.0]);
+    page.engine.set_picture(4, Some([200.0, 100.0]));
+    page.flush();
+    assert_eq!(page.log.borrow_mut().picture.take(), Some(([0.0, 0.0, 100.0, 100.0], [0.25, 0.0, 0.5, 1.0])));
+    page.engine.set_attribute(4, "style", Some("display: block; width: 100px; height: 100px; object-fit: contain; object-position: right bottom"));
+    page.flush();
+    assert_eq!(page.log.borrow_mut().picture.take(), Some(([0.0, 50.0, 100.0, 50.0], [0.0, 0.0, 1.0, 1.0])));
+    page.engine.remove(4);
+    assert_eq!(page.log.borrow().let_go, [4]);
+}
+
+#[test]
+fn width_and_height_attributes_reserve_the_ratio() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "img", "", "display: block; width: 100%; height: auto")]);
+    page.engine.set_attribute(2, "width", Some("400"));
+    page.engine.set_attribute(2, "height", Some("100"));
+    assert_eq!(page.rect(2)[2..], [400.0, 100.0]);
+    page.engine.set_natural_size(2, 100.0, 50.0);
+    assert_eq!(page.rect(2)[2..], [400.0, 200.0]);
+}
+
+#[test]
+fn a_hosted_control_follows_the_content_box() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "godot-view", "", "display: block; padding: 10px; height: 50px; margin-top: 5px")]);
+    page.engine.set_hosted(2, vuegodot_css_core::engine::hosted::CONTROL, true);
+    page.flush();
+    let (_, rect, matrix) = page.engine.slot(2).unwrap();
+    assert_eq!(rect[..2], [10.0, 10.0]);
+    assert_eq!(rect[3], 50.0);
+    assert_eq!(matrix[4..], [0.0, 5.0]);
+    page.engine.set_attribute(2, "style", Some("display: none"));
+    page.flush();
+    assert!(page.engine.slot(2).is_none());
 }

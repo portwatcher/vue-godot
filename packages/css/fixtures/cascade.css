@@ -20,3 +20,8 @@
 .scope { --size: calc(2 * 21px); }
 .on:hover { width: 77px; }
 @media (width >= 500px) { .wide { width: 500px; } }
+
+@keyframes fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}

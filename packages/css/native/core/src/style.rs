@@ -1,6 +1,7 @@
 //! Computed style and how declarations change it.
 
 use crate::atoms::{Atom, Atoms};
+use crate::motion::Motion;
 use crate::value::*;
 use std::rc::Rc;
 use taffy::geometry::{Line, MinMax, Rect, Size};
@@ -97,7 +98,12 @@ props! {
     BoxShadow = "box-shadow", Outline = "outline", OutlineWidth = "outline-width", OutlineStyle = "outline-style",
     OutlineColor = "outline-color", OutlineOffset = "outline-offset",
     Transform = "transform", Translate = "translate", Scale = "scale", Rotate = "rotate",
-    PointerEvents = "pointer-events",
+    PointerEvents = "pointer-events", ObjectFit = "object-fit", ObjectPosition = "object-position",
+    Transition = "transition", TransitionProperty = "transition-property", TransitionDuration = "transition-duration",
+    TransitionDelay = "transition-delay", TransitionTiming = "transition-timing-function",
+    Animation = "animation", AnimationName = "animation-name", AnimationDuration = "animation-duration",
+    AnimationDelay = "animation-delay", AnimationTiming = "animation-timing-function", AnimationCount = "animation-iteration-count",
+    AnimationDirection = "animation-direction", AnimationFill = "animation-fill-mode", AnimationPlayState = "animation-play-state",
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,6 +123,15 @@ pub enum LineHeight { Normal, Factor(f32), Px(f32) }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shadow { pub x: f32, pub y: f32, pub blur: f32, pub spread: f32, pub color: Rgba, pub inset: bool }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fit { Fill, Contain, Cover, None, ScaleDown }
+
+impl Shadow {
+    pub fn is_visible(&self) -> bool {
+        self.color.a > 0.0 && [self.x, self.y, self.blur, self.spread] != [0.0; 4]
+    }
+}
 
 /// Inherited values.
 #[derive(Debug, Clone, PartialEq)]
@@ -208,6 +223,11 @@ pub struct Style {
     pub smooth_scroll: bool,
     /// One bit for each transform property that is not `none`: the box holds its fixed and absolute descendants.
     pub transforms: u8,
+    pub fit: Fit,
+    /// `object-position`.
+    pub fit_at: (Lp, Lp),
+    /// Transitions and animations. Most elements have none.
+    pub motion: Option<Rc<Motion>>,
     pub vars: Option<Rc<Vars>>,
 }
 
@@ -321,6 +341,9 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
         pan: [true; 2],
         smooth_scroll: false,
         transforms: 0,
+        fit: Fit::Fill,
+        fit_at: (Lp { px: 0.0, pct: 50.0 }, Lp { px: 0.0, pct: 50.0 }),
+        motion: None,
         vars,
     }
 }
@@ -332,7 +355,11 @@ pub struct CalcPool {
 }
 
 impl CalcPool {
-    fn handle(&mut self, calc: Calc) -> CalcHandle {
+    pub fn get(&self, handle: CalcHandle) -> Calc {
+        self.items[(handle.to_bits() >> 8) as usize - 1].clone()
+    }
+
+    pub fn handle(&mut self, calc: Calc) -> CalcHandle {
         let index = self.items.iter().position(|c| *c == calc).unwrap_or_else(|| {
             self.items.push(calc);
             self.items.len() - 1
@@ -684,11 +711,28 @@ fn shadows(toks: &[Tok], current: Rgba, u: &Units) -> Option<Rc<[Shadow]>> {
             }
         }
         [shadow.x, shadow.y, shadow.blur, shadow.spread] = lengths;
-        if shadow.color.a > 0.0 && lengths != [0.0; 4] {
-            out.push(shadow);
-        }
+        // One that shows nothing stays too: transitions go from shadow to shadow by their place in the list.
+        out.push(shadow);
     }
     Some(out.into())
+}
+
+/// One or two values of `object-position`, as a part of the free space.
+fn position(toks: &[Tok], u: &Units) -> Option<(Lp, Lp)> {
+    let one = |tok: &Tok| match word(Some(tok)) {
+        "left" | "top" => Some(Lp { px: 0.0, pct: 0.0 }),
+        "center" => Some(Lp { px: 0.0, pct: 50.0 }),
+        "right" | "bottom" => Some(Lp { px: 0.0, pct: 100.0 }),
+        _ => small(tok, u),
+    };
+    let vertical = |tok: &Tok| matches!(word(Some(tok)), "top" | "bottom");
+    Some(match toks {
+        [a] if vertical(a) => (Lp { px: 0.0, pct: 50.0 }, one(a)?),
+        [a] => (one(a)?, Lp { px: 0.0, pct: 50.0 }),
+        [a, b] if vertical(a) || matches!(word(Some(b)), "left" | "right") => (one(b)?, one(a)?),
+        [a, b] => (one(a)?, one(b)?),
+        _ => return None,
+    })
 }
 
 fn angle(tok: &Tok, u: &Units) -> Option<f32> {
@@ -835,6 +879,9 @@ fn copy(s: &mut Style, from: &Style, prop: Prop) {
         Prop::BoxShadow => fields!(shadows),
         Prop::Outline => fields!(outline_width, outline_on, outline_color),
         Prop::PointerEvents => fields!(text.pointer_events),
+        Prop::ObjectFit => fields!(fit),
+        Prop::ObjectPosition => fields!(fit_at),
+        Prop::Transition | Prop::Animation | Prop::TransitionProperty | Prop::AnimationName => fields!(motion),
         Prop::CaretColor => fields!(text.caret),
         Prop::Transform => fields!(transform),
         Prop::AlignItems => fields!(layout.align_items),
@@ -1323,6 +1370,22 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         Prop::ScrollBehavior => s.smooth_scroll = word(Some(first)) == "smooth",
         Prop::CaretColor => s.text.caret = if word(Some(first)) == "auto" { None } else { Some(paint(first)?) },
         Prop::PointerEvents => s.text.pointer_events = word(Some(first)) != "none",
+        Prop::ObjectFit => {
+            s.fit = match word(Some(first)) {
+                "fill" => Fit::Fill,
+                "contain" => Fit::Contain,
+                "cover" => Fit::Cover,
+                "none" => Fit::None,
+                "scale-down" => Fit::ScaleDown,
+                _ => return None,
+            }
+        }
+        Prop::ObjectPosition => s.fit_at = position(toks, &u)?,
+        Prop::Transition | Prop::TransitionProperty | Prop::TransitionDuration | Prop::TransitionDelay | Prop::TransitionTiming
+        | Prop::Animation | Prop::AnimationName | Prop::AnimationDuration | Prop::AnimationDelay | Prop::AnimationTiming
+        | Prop::AnimationCount | Prop::AnimationDirection | Prop::AnimationFill | Prop::AnimationPlayState => {
+            crate::motion::apply(&mut s.motion, prop, toks, &u)?
+        }
     }
     Some(())
 }

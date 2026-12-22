@@ -125,5 +125,9 @@ pub trait Host {
     fn draw_polygon(&mut self, item: u32, corners: &[[f32; 2]], color: Rgba);
     /// A plain rectangle in the content, over what was drawn before.
     fn draw_rect(&mut self, item: u32, rect: [f32; 4], color: Rgba);
+    /// A picture that the host has for a node. `part` is the visible part of it: x, y, width and height from 0 to 1.
+    fn draw_picture(&mut self, item: u32, node: u32, rect: [f32; 4], part: [f32; 4], radius: &[[f32; 2]; 4]);
+    /// The node is gone: the host forgets its picture and its control.
+    fn let_go(&mut self, node: u32);
     fn draw_text(&mut self, item: u32, seg: u32, x: f32, baseline: f32, color: Rgba);
 }

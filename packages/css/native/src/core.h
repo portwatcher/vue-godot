@@ -84,6 +84,8 @@ struct VgcssHost {
 	size_t (*clipboard_get)(void *, uint8_t *, size_t);
 	void (*clipboard_set)(void *, const uint8_t *, size_t);
 	void (*text_input)(void *, const VgcssTextInput *);
+	void (*draw_picture)(void *, uint32_t, uint32_t, const float *, const float *, const float (*)[2]);
+	void (*let_go)(void *, uint32_t);
 };
 
 struct VgcssStats {
@@ -97,7 +99,7 @@ void vgcss_free(VgcssEngine *);
 int32_t vgcss_load(VgcssEngine *, const uint8_t *, size_t, bool user_agent);
 void vgcss_set_env(VgcssEngine *, float width, float height, bool dark, bool reduced_motion, bool hover);
 void vgcss_set_screen(VgcssEngine *, float pixel_ratio, const float *safe_area);
-int32_t vgcss_apply(VgcssEngine *, const uint8_t *, size_t);
+int32_t vgcss_apply(VgcssEngine *, const uint8_t *numbers, size_t length, const uint8_t *texts, size_t texts_length);
 void vgcss_restyle(VgcssEngine *);
 void vgcss_update(VgcssEngine *);
 void vgcss_paint(VgcssEngine *);
@@ -131,6 +133,10 @@ void vgcss_hide_top_layer(VgcssEngine *, uint32_t id);
 bool vgcss_go_back(VgcssEngine *);
 bool vgcss_text_state(VgcssEngine *, uint32_t id, const uint8_t **data, size_t *length, uint32_t *selection);
 void vgcss_set_text_state(VgcssEngine *, uint32_t id, const uint8_t *data, size_t length, int32_t start, int32_t end);
+void vgcss_computed(VgcssEngine *, uint32_t id, const uint8_t *name, size_t name_length, uint32_t pseudo, const uint8_t **data, size_t *length);
+void vgcss_set_picture(VgcssEngine *, uint32_t id, float width, float height);
+void vgcss_set_control(VgcssEngine *, uint32_t id, bool on);
+uint32_t vgcss_slot(const VgcssEngine *, uint32_t id, float *out);
 size_t vgcss_heap_bytes();
 }
 

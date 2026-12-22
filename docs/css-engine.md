@@ -12,7 +12,7 @@ build   Vue SFC styles + Tailwind output (final CSS)
           -> Lightning CSS (flattens nesting) -> css-tree -> rule table (binary)
 
 run     Vue renderer / DOM subset (JavaScript)
-          | ChangeBatch: one buffer for each flush
+          | ChangeBatch: numbers and texts, once for each flush
         CssSurface : Control            GDExtension shell, C++ and godot-cpp
           | C ABI                         shapes with TextServer, draws with RenderingServer
         vuegodot_css_core               Rust, no Godot types, unit tests run without Godot
@@ -122,7 +122,7 @@ Special attributes:
 - Event listeners and DOM properties (`value`, `innerHTML`, …) are not attributes. They
   belong to the caller.
 
-### Reads (work, except `getComputedValue`)
+### Reads (work)
 
 - **Every** call of the interface applies the batch first, not only the reads: also `listen`, `focus`, `showTopLayer`,
   `scrollTo`, `setTextState` and the others. A caller never needs `flush()` before a call.
@@ -136,8 +136,23 @@ Special attributes:
 - `getMetrics` has the numbers for `offsetWidth`, `clientWidth`, `scrollHeight` and
   their relatives. The DOM subset rounds them, the engine does not.
 - `getComputedValue` gives the resolved value as text, for example `rgb(…)` and `12px`.
-  It also answers `transition-duration` and `animation-duration`, which Vue's
-  `<Transition>` reads.
+  It also answers the lists of `transition-*` and `animation-*`, which Vue's `<Transition>` reads, and custom properties
+  (the spaces can differ from the source). Sizes, margins and padding are the used pixels. A property that the
+  engine does not know gives an empty text.
+
+### Transitions and animations (work)
+
+- `transition` runs for the properties of the list in `core/src/motion.rs`: opacity, transforms, colours, shadows, sizes, insets,
+  margins, padding, borders, radii, gaps, flex factors, grid tracks of the same number, font size, line height, letter spacing
+  and `visibility`. `auto` and other keywords change at once, and other properties do not animate.
+- `@keyframes` run with every `animation-*` property except `animation-composition` and `animation-timeline`.
+- The events are `transitionrun`, `transitionstart`, `transitionend`, `transitioncancel`, `animationstart`,
+  `animationiteration`, `animationend` and `animationcancel`. The property name is the long form, such as `border-top-color`.
+- A change back in the middle takes only the time that has passed, as in a browser.
+- Opacity and transforms change the canvas item only: no layout, and nothing is drawn again. Every other property computes the
+  style of the element for each frame, and its layout when the property moves boxes.
+- Colours mix in Oklab. Chrome mixes older colour forms in sRGB, so the colours in the middle can differ a little.
+- An animation of a `transform` with several functions mixes the sum of the functions, not each function.
 
 ### Scroll (works)
 
@@ -195,17 +210,23 @@ Special attributes:
 - `hideTopLayer` returns the focus to the element that had it before. `remove` and `detach` hide the element too.
 - The `open` attribute stays the job of the caller. `display: none` applies in the top layer as well.
 
-### Replaced elements (text controls work, textures and controls are planned)
+### Replaced elements (text controls, textures and controls work)
 
 | Element | Content |
 |---|---|
-| `img`, `video`, `canvas` | A texture through `setTexture`. The caller loads it and calls `setNaturalSize`. Then the engine sends `load` |
+| `img`, `video`, `canvas` | A texture through `setTexture`. The caller loads it and calls `setNaturalSize`; without that call the size of the texture counts. The caller also sends `load` and `error` |
 | `input`, `textarea` | A native text control that the engine makes itself: caret, selection, IME and screen keyboard come from Godot, the look comes from CSS |
 | `select` | Draws the option with the `selected` attribute, else the first one. Without `option` elements it draws its own text: a caller that keeps the options to itself gives it one text node with the chosen label. The caller opens the list |
 | `svg` | Drawn by the engine from its own subtree, see below |
 | Every other Godot control, such as a 3D view | `setControl`: the engine keeps it on the content box, with the clip and visibility of the element |
 
-A replaced element has no child boxes.
+A replaced element has no child boxes. With one given size, the other follows from the ratio of the natural size.
+
+Rules for `setControl`:
+
+- The caller owns the control. `setControl(id, null)`, `remove` of the element and `dispose()` take it out of the tree and never free it.
+- The control gets the input only where its element is on top. It is clipped to the content box, without rounded corners.
+- Its drawing follows the scroll position, the transform and the opacity of the element.
 
 Rules for text controls:
 
@@ -255,6 +276,9 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
 
 - 2026-12-22: `prevented` on a touch `pointerup` or `pointerout` keeps the focus (asked by the DOM layer). `SurfaceHost` has `goBack()`
   and `dispose()` in addition to `ElementHost`.
+- 2026-12-22: `ChangeBatch.take()` returns `{ numbers, texts }`, and `count` is only 0 or more, not the number of operations
+  (asked by the DOM layer). `ElementHost` is the same.
+- 2026-12-22: the DOM layer sends `load` and `error` of pictures itself. The engine does not send them.
 
 ### Errors
 
@@ -294,7 +318,8 @@ nodes with the most differences. This finds what box positions cannot show, such
 | Controls | 0.05 % | 0.18 % | 0.03 % | 0.10 % |
 | List | 0.50 % | 1.12 % | 0.14 % | 0.46 % |
 
-`npm run smoke` sends real Godot input events to the controls page and checks events, focus, text and scroll position.
+`npm run smoke` sends real Godot input events to the controls page and checks events, focus, text and scroll position. On the
+pictures page it checks a hosted control, a transition and an animation.
 
 ## Speed
 
@@ -344,8 +369,8 @@ box as a plain rectangle, which is wrong for rounded corners, it was 16 ms.
 - **Paint**: gradients and background images, ellipsis, underline, dashed
   borders, rounded clips, group opacity, inset
   blur, `filter`, `backdrop-filter`, `clip-path` other than `polygon()`, masks, backgrounds of inline
-  elements, SVG and pictures.
-- **Behaviour**: transitions and animations, touch selection handles, the list of a `select`, cursor shapes.
+  elements, and SVG.
+- **Behaviour**: touch selection handles, the list of a `select`, cursor shapes.
 - **Cascade**: `@container` conditions are ignored, `@starting-style` and `@font-face` are not
   read, and vendor pseudo elements do not match. `z-index` sorts inside the parent only.
 - **Text**: no bidirectional layout, `:lang()` never matches, `text-wrap: balance` and `pretty` break like normal text.

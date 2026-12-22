@@ -1,4 +1,5 @@
 #include "css_surface.h"
+#include "slot.h"
 
 #include <godot_cpp/classes/display_server.hpp>
 #include <godot_cpp/classes/input_event_key.hpp>
@@ -15,6 +16,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <utility>
 
 namespace godot {
 
@@ -39,6 +41,7 @@ constexpr int32_t FIRST_TOUCH_ID = 2;
 constexpr float WHEEL_STEP = 100.0f;
 /// Godot on macOS multiplies the pixels of a trackpad by this.
 constexpr float PAN_SCALE = 0.03f;
+constexpr float PI = 3.14159265f;
 
 double now() {
 	const auto time = std::chrono::steady_clock::now().time_since_epoch();
@@ -171,6 +174,12 @@ VgcssHost CssSurface::make_host() {
 		DisplayServer::get_singleton()->clipboard_set(to_text(data, length));
 	};
 	host.text_input = [](void *u, const VgcssTextInput *input) { self(u)->text_input(*input); };
+	host.draw_picture = [](void *u, uint32_t id, uint32_t element, const float *r, const float *p, const float (*radius)[2]) {
+		if (const Ref<Texture2D> *texture = self(u)->pictures.getptr(element)) {
+			self(u)->draw_picture(id, *texture, Rect2(r[0], r[1], r[2], r[3]), Rect2(p[0], p[1], p[2], p[3]), radius);
+		}
+	};
+	host.let_go = [](void *u, uint32_t element) { self(u)->gone.push_back(element); };
 	return host;
 }
 
@@ -632,6 +641,49 @@ void CssSurface::draw_text(uint32_t id, uint32_t segment_id, Vector2 position, C
 	}
 }
 
+void CssSurface::draw_picture(uint32_t id, const Ref<Texture2D> &texture, const Rect2 &rect, const Rect2 &part, const float (*radius)[2]) {
+	const RID canvas = items[id].rid;
+	const bool square = std::all_of(radius, radius + 4, [](const float(&r)[2]) { return r[0] <= 0.0f || r[1] <= 0.0f; });
+	if (square) {
+		const Vector2 size = texture->get_size();
+		texture->draw_rect_region(canvas, rect, Rect2(part.position * size, part.size * size), Color(1, 1, 1), false, false);
+		return;
+	}
+	// A fan inside the shape, and around it a ring that fades out over one pixel of the screen.
+	const Vector2 corners[4] = { rect.position, rect.position + Vector2(rect.size.x, 0), rect.position + rect.size, rect.position + Vector2(0, rect.size.y) };
+	const Vector2 inward[4] = { Vector2(1, 1), Vector2(-1, 1), Vector2(-1, -1), Vector2(1, -1) };
+	const float half = 0.5f / pixel_ratio;
+	PackedVector2Array points, uvs;
+	PackedColorArray colors;
+	PackedInt32Array indices;
+	const auto add = [&](const Vector2 &point, float alpha) {
+		points.push_back(point);
+		uvs.push_back(part.position + (point - rect.position) / rect.size * part.size);
+		colors.push_back(Color(1, 1, 1, alpha));
+	};
+	add(rect.get_center(), 1.0f);
+	for (size_t i = 0; i < 4; i++) {
+		const Vector2 r(radius[i][0], radius[i][1]);
+		const Vector2 centre = corners[i] + r * inward[i];
+		const int steps = CLAMP(int(std::ceil(MAX(r.x, r.y) * pixel_ratio * 0.5f)), 1, 48);
+		for (int step = 0; step <= steps; step++) {
+			const float angle = PI * (1.0f + 0.5f * (float(i) + float(step) / float(steps)));
+			const Vector2 direction(std::cos(angle), std::sin(angle));
+			const Vector2 edge = centre + direction * r;
+			add(edge - direction * half, 1.0f);
+			add(edge + direction * half, 0.0f);
+		}
+	}
+	const int rim = (int(points.size()) - 1) / 2;
+	for (int i = 0; i < rim; i++) {
+		const int a = 1 + 2 * i, b = 1 + 2 * ((i + 1) % rim);
+		for (const int index : { 0, a, b, a, a + 1, b + 1, a, b + 1, b }) {
+			indices.push_back(index);
+		}
+	}
+	RenderingServer::get_singleton()->canvas_item_add_triangle_array(canvas, indices, points, colors, uvs, PackedInt32Array(), PackedFloat32Array(), texture->get_rid());
+}
+
 float CssSurface::caret_x(uint32_t segment_id, uint32_t character) const {
 	const Segment &segment = segments[segment_id];
 	const Vector2i range = ts->shaped_text_get_range(segment.shaped);
@@ -815,8 +867,92 @@ void CssSurface::_notification(int what) {
 				pump();
 			}
 			break;
+		case NOTIFICATION_PREDELETE:
+			// The controls belong to the application, so they must not go with the surface.
+			while (!slots.is_empty()) {
+				drop_slot(slots.begin()->key);
+			}
+			break;
 		default:
 			break;
+	}
+}
+
+// ------------------------------------------------------- pictures and controls
+
+String CssSurface::get_computed_value(int64_t id, const String &property, int64_t pseudo) {
+	const CharString name = property.utf8();
+	const uint8_t *data;
+	size_t length;
+	vgcss_computed(engine, uint32_t(id), utf8_of(name), size_t(name.length()), uint32_t(pseudo), &data, &length);
+	return to_text(data, length);
+}
+
+void CssSurface::set_texture(int64_t id, const Ref<Texture2D> &texture) {
+	if (texture.is_valid()) {
+		pictures[uint32_t(id)] = texture;
+		const Vector2 size = texture->get_size();
+		vgcss_set_picture(engine, uint32_t(id), size.x, size.y);
+	} else {
+		pictures.erase(uint32_t(id));
+		vgcss_set_picture(engine, uint32_t(id), -1.0f, -1.0f);
+	}
+	queue_render();
+}
+
+void CssSurface::set_control(int64_t id, Control *control) {
+	const uint32_t element = uint32_t(id);
+	vgcss_set_control(engine, element, control != nullptr);
+	if (control == nullptr) {
+		drop_slot(element);
+	} else {
+		CssSlot **known = slots.getptr(element);
+		CssSlot *slot = known != nullptr ? *known : nullptr;
+		if (slot == nullptr) {
+			slot = memnew(CssSlot);
+			slot->element = element;
+			slot->set_mouse_filter(MOUSE_FILTER_IGNORE);
+			slot->set_clip_contents(true);
+			slot->hide();
+			add_child(slot, false, INTERNAL_MODE_BACK);
+			slots[element] = slot;
+		}
+		slot->hold(control);
+	}
+	queue_render();
+}
+
+void CssSurface::drop_slot(uint32_t id) {
+	if (CssSlot **known = slots.getptr(id)) {
+		CssSlot *slot = *known;
+		slots.erase(id);
+		slot->leave();
+	}
+}
+
+void CssSurface::let_go() {
+	for (const uint32_t id : std::exchange(gone, {})) {
+		pictures.erase(id);
+		drop_slot(id);
+	}
+}
+
+void CssSurface::place_slots() {
+	// A control can call a script when it moves or hides, and the script can change the list.
+	std::vector<uint32_t> ids;
+	for (const KeyValue<uint32_t, CssSlot *> &entry : slots) {
+		ids.push_back(entry.key);
+	}
+	for (const uint32_t id : ids) {
+		float at[10];
+		const uint32_t item = vgcss_slot(engine, id, at);
+		if (CssSlot **slot = slots.getptr(id)) {
+			(*slot)->set_visible(item != 0);
+		}
+		CssSlot **slot = slots.getptr(id);
+		if (slot != nullptr && item != 0) {
+			(*slot)->put(items[item].rid, Rect2(at[0], at[1], at[2], at[3]), Transform2D(at[4], at[5], at[6], at[7], at[8], at[9]));
+		}
 	}
 }
 
@@ -973,8 +1109,10 @@ void CssSurface::set_screen(double ratio, const Vector4 &safe_area) {
 	queue_render();
 }
 
-int64_t CssSurface::apply(const PackedByteArray &batch) {
-	const int32_t count = vgcss_apply(engine, batch.ptr(), size_t(batch.size()));
+int64_t CssSurface::apply(const PackedByteArray &numbers, const String &texts) {
+	const CharString utf8 = texts.utf8();
+	const int32_t count = vgcss_apply(engine, numbers.ptr(), size_t(numbers.size()), utf8_of(utf8), size_t(utf8.length()));
+	let_go();
 	ERR_FAIL_COND_V_MSG(count < 0, -1, "CssSurface: malformed change batch.");
 	queue_render();
 	return count;
@@ -996,6 +1134,7 @@ void CssSurface::paint() {
 		vgcss_paint(engine);
 	}
 	shapes.flush();
+	place_slots();
 }
 
 Rect2 CssSurface::get_element_rect(int64_t id) const {
@@ -1041,7 +1180,7 @@ void CssSurface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("load_table", "table", "user_agent"), &CssSurface::load_table);
 	ClassDB::bind_method(D_METHOD("set_environment", "viewport", "dark", "reduced_motion", "hover"), &CssSurface::set_environment);
 	ClassDB::bind_method(D_METHOD("set_screen", "pixel_ratio", "safe_area"), &CssSurface::set_screen);
-	ClassDB::bind_method(D_METHOD("apply", "batch"), &CssSurface::apply);
+	ClassDB::bind_method(D_METHOD("apply", "numbers", "texts"), &CssSurface::apply);
 	ClassDB::bind_method(D_METHOD("restyle"), &CssSurface::restyle);
 	ClassDB::bind_method(D_METHOD("update_layout"), &CssSurface::update_layout);
 	ClassDB::bind_method(D_METHOD("paint"), &CssSurface::paint);
@@ -1064,6 +1203,9 @@ void CssSurface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_text_state", "id"), &CssSurface::get_text_state);
 	ClassDB::bind_method(D_METHOD("set_text_value", "id", "value"), &CssSurface::set_text_value);
 	ClassDB::bind_method(D_METHOD("set_text_selection", "id", "start", "end"), &CssSurface::set_text_selection);
+	ClassDB::bind_method(D_METHOD("get_computed_value", "id", "property", "pseudo"), &CssSurface::get_computed_value, DEFVAL(0));
+	ClassDB::bind_method(D_METHOD("set_texture", "id", "texture"), &CssSurface::set_texture);
+	ClassDB::bind_method(D_METHOD("set_control", "id", "control"), &CssSurface::set_control);
 	ClassDB::bind_method(D_METHOD("get_heap_bytes"), &CssSurface::get_heap_bytes);
 }
 

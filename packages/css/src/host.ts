@@ -2,7 +2,7 @@
  * `ElementHost` over the `CssSurface` of the add-on. This file runs only inside
  * Godot, so it has its own entry: `@vue-godot/css/host`.
  */
-import { Callable, ClassDB, type Control, PackedByteArray, type PackedFloat32Array, type Rect2, Vector2, Vector4 } from 'godot'
+import { Callable, ClassDB, type Control, PackedByteArray, type PackedFloat32Array, type Rect2, type Texture2D, Vector2, Vector4 } from 'godot'
 import type {
   BoxMetrics,
   ElementHost,
@@ -24,7 +24,7 @@ export interface CssSurface extends Control {
   load_table(table: PackedByteArray, userAgent: boolean): boolean
   set_environment(viewport: Vector2, dark: boolean, reducedMotion: boolean, hover: boolean): void
   set_screen(pixelRatio: number, safeArea: Vector4): void
-  apply(batch: PackedByteArray): number
+  apply(numbers: PackedByteArray, texts: string): number
   update_layout(): void
   paint(): void
   get_element_rect(id: number): Rect2
@@ -45,10 +45,14 @@ export interface CssSurface extends Control {
   get_text_state(id: number): { size(): number; get(index: number): unknown }
   set_text_value(id: number, value: string): void
   set_text_selection(id: number, start: number, end: number): void
+  get_computed_value(id: number, property: string, pseudo: number): string
+  set_texture(id: number, texture: Texture2D | null): void
+  set_control(id: number, control: Control | null): void
 }
 
 const BEHAVIOR = { auto: 0, instant: 1, smooth: 2 } as const
 const ALIGN = { start: 0, center: 1, end: 2, nearest: 3 } as const
+const PSEUDO = { '::before': 1, '::after': 2 } as const
 const LAYER = { modal: 0, auto: 1, manual: 2 } as const
 
 export class SurfaceHost implements ElementHost {
@@ -58,7 +62,6 @@ export class SurfaceHost implements ElementHost {
   /** The Godot control of the document. The caller adds it to the scene tree. */
   readonly control: Control
   private surface: CssSurface | null
-  private readonly missing = new Set<string>()
 
   constructor() {
     if (!ClassDB.class_exists('CssSurface')) {
@@ -107,7 +110,8 @@ export class SurfaceHost implements ElementHost {
   // ------------------------------------------------------------------ tree
   flush(): void {
     if (!this.surface || this.batch.count === 0) return
-    if (this.surface.apply(PackedByteArray.fromTypedArray(this.batch.take())) < 0) throw new Error('The engine refused a change batch')
+    const { numbers, texts } = this.batch.take()
+    if (this.surface.apply(PackedByteArray.fromTypedArray(numbers), texts) < 0) throw new Error('The engine refused a change batch')
   }
 
   // --------------------------------------------------------------- measure
@@ -135,9 +139,8 @@ export class SurfaceHost implements ElementHost {
       scrollHeight: m.get(12),
     }
   }
-  getComputedValue(): string {
-    this.warnOnce('getComputedValue')
-    return ''
+  getComputedValue(id: NodeId, property: string, pseudoElement?: '::before' | '::after'): string {
+    return this.ready().get_computed_value(id, property, pseudoElement ? PSEUDO[pseudoElement] : 0)
   }
   hitTest(x: number, y: number): NodeId {
     return this.ready().hit_test(new Vector2(x, y))
@@ -186,11 +189,11 @@ export class SurfaceHost implements ElementHost {
   }
 
   // ----------------------------------------------------- replaced elements
-  setTexture(): void {
-    this.warnOnce('setTexture')
+  setTexture(id: NodeId, texture: object | null): void {
+    this.ready().set_texture(id, texture as Texture2D | null)
   }
-  setControl(): void {
-    this.warnOnce('setControl')
+  setControl(id: NodeId, control: object | null): void {
+    this.ready().set_control(id, control as Control | null)
   }
   getTextState(id: NodeId): TextControlState {
     const state = this.ready().get_text_state(id)
@@ -213,12 +216,6 @@ export class SurfaceHost implements ElementHost {
     this.batch.onFirst = null
     surface.set_event_listener(new Callable())
     surface.queue_free()
-  }
-
-  private warnOnce(member: string): void {
-    if (this.missing.has(member)) return
-    this.missing.add(member)
-    console.warn(`@vue-godot/css: ElementHost.${member} does nothing yet`)
   }
 }
 

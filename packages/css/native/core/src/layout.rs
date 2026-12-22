@@ -1,12 +1,13 @@
 //! Taffy integration and inline layout.
 
 use crate::dom::{Tree, Kind, NodeId, NONE};
-use crate::engine::{flag, Engine};
+use crate::engine::{flag, hosted, Engine};
 use crate::host::{wrap, Run, Seg};
 use crate::style::{Align, Case, Ident, LineHeight, Style, VAlign};
 use std::rc::Rc;
 use taffy::geometry::{Point, Rect, Size};
-use taffy::style::{AvailableSpace, CalcHandle, Display, Style as TStyle};
+use taffy::style::{AvailableSpace, BoxSizing, CalcHandle, Display, Style as TStyle};
+use taffy::{MaybeResolve, ResolveOrZero};
 use taffy::tree::{
     AxisStaticEdge, AxisStaticPosition, Cache, Layout, LayoutInput, LayoutOutput, NodeId as TId, OofCandidate, OofCandidates, OofPositioningArea, RequestedAxis,
     RunMode, SizingMode,
@@ -621,8 +622,42 @@ impl Engine {
         if node == NONE {
             return;
         }
-        self.nodes[node as usize].natural = Some(Size { width, height });
+        let size = Some(Size { width, height });
+        if self.nodes[node as usize].natural == size {
+            return;
+        }
+        self.nodes[node as usize].natural = size;
+        // The ratio of the sides is a part of the style.
+        self.mark(node, flag::STYLE);
         self.dirty_layout(node);
+        self.redraw(node);
+    }
+
+    /// Shows a picture of the host in the content box, or takes it away. `size` is the natural size if nobody set one.
+    pub fn set_picture(&mut self, id: u32, size: Option<[f32; 2]>) {
+        self.set_hosted(id, hosted::PICTURE, size.is_some());
+        let node = self.node_of(id);
+        if let Some([width, height]) = size.filter(|_| node != NONE && self.nodes[node as usize].natural.is_none()) {
+            self.set_natural_size(id, width, height);
+        }
+    }
+
+    pub fn set_hosted(&mut self, id: u32, bit: u8, on: bool) {
+        let node = self.node_of(id);
+        if node != NONE {
+            let bits = &mut self.nodes[node as usize].hosted;
+            *bits = if on { *bits | bit } else { *bits & !bit };
+            self.redraw(node);
+        }
+    }
+
+    /// Where a control of the host goes: the item it belongs to, its place in the item, and the matrix of the item in the viewport.
+    pub fn slot(&self, id: u32) -> Option<(u32, [f32; 4], [f32; 6])> {
+        let slot = self.nodes.get(self.node_of(id) as usize)?;
+        let state = slot.layout.as_deref().filter(|s| s.item != 0 && slot.style.text.visible)?;
+        let node = self.node_of(id);
+        let size = [state.layout.size.width, state.layout.size.height];
+        Some((state.item, self.content_rect(node, self.snapped_size(self.place_of(node), size)), self.to_viewport(node)))
     }
 
     // ------------------------------------------------------- whole document
@@ -660,6 +695,22 @@ impl Engine {
             None => unreachable!("Taffy visits only nodes with a box"),
         }
     }
+}
+
+/// Minimum and maximum sizes change both sides of a picture, so that it keeps its ratio.
+fn limit_picture(natural: Size<f32>, style: &TStyle<Ident>, parent: Size<Option<f32>>, calc: impl Fn(CalcHandle, f32) -> f32) -> Size<f32> {
+    let edges = (style.padding.resolve_or_zero(parent.width, &calc) + style.border.resolve_or_zero(parent.width, &calc)).sum_axes();
+    let edges = if style.box_sizing == BoxSizing::BorderBox { edges } else { Size::ZERO };
+    let (min, max) = (style.min_size.maybe_resolve(parent, &calc), style.max_size.maybe_resolve(parent, &calc));
+    let shrink = |size: f32, max: Option<f32>, edge: f32| max.map_or(1.0, |m| if size > m - edge { (m - edge).max(0.0) / size } else { 1.0 });
+    let grow = |size: f32, min: Option<f32>, edge: f32| min.map_or(1.0, |m| if size < m - edge { (m - edge) / size } else { 1.0 });
+    if natural.width <= 0.0 || natural.height <= 0.0 {
+        return natural;
+    }
+    let k = shrink(natural.width, max.width, edges.width).min(shrink(natural.height, max.height, edges.height));
+    let size = natural.map(|v| v * k);
+    let k = grow(size.width, min.width, edges.width).max(grow(size.height, min.height, edges.height));
+    size.map(|v| v * k)
 }
 
 fn collapse(raw: &str, style: &Rc<Style>, space: &mut bool) -> String {
@@ -786,15 +837,18 @@ impl taffy::LayoutPartialTree for Engine {
         compute_cached_layout(self, node, inputs, |tree, node, inputs| {
             let slot = &tree.nodes[usize::from(node)];
             let mut output = if slot.flags & flag::REPLACED != 0 {
-                let natural = tree.natural_size(usize::from(node) as NodeId);
+                let mut natural = tree.natural_size(usize::from(node) as NodeId);
                 let style = tree.nodes[usize::from(node)].style.clone();
                 let calcs = tree.calcs.clone();
+                if style.layout.aspect_ratio.is_some() && inputs.sizing_mode == SizingMode::InherentSize {
+                    natural = limit_picture(natural, &style.layout, inputs.parent_size, |h, b| calcs.borrow().resolve(h, b));
+                }
                 compute_leaf_layout(inputs, &style.layout, |h, b| calcs.borrow().resolve(h, b), |known, _| {
-                    let ratio = |a: f32, b: f32| if b > 0.0 { a / b } else { 0.0 };
+                    let ratio = style.layout.aspect_ratio;
                     match (known.width, known.height) {
                         (Some(width), Some(height)) => Size { width, height },
-                        (Some(width), None) => Size { width, height: natural.height },
-                        (None, Some(height)) => Size { width: height * ratio(natural.width, natural.height), height },
+                        (Some(width), None) => Size { width, height: ratio.map_or(natural.height, |r| width / r) },
+                        (None, Some(height)) => Size { width: ratio.map_or(natural.width, |r| height * r), height },
                         (None, None) => natural,
                     }
                 })

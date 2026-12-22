@@ -1,8 +1,9 @@
-// Drives `fixtures/controls.html` with real Godot input events and checks the answers.
+// Drives the controls page and the pictures page with real Godot input events and checks the answers.
 //
 //   GODOT_BIN=… node scripts/smoke.mjs
 import assert from 'node:assert/strict'
-import { preparePage, runGodot } from './lib.mjs'
+import { ChangeBatch } from '../dist/index.js'
+import { packBatch, preparePage, runGodot } from './lib.mjs'
 
 const page = await preparePage('controls')
 const { nodes } = page.chrome
@@ -51,18 +52,64 @@ const steps = [
 ]
 
 const listen = ['pointerover', 'pointerout', 'pointerdown', 'pointerup', 'pointercancel', 'click', 'focusin', 'focusout', 'input', 'change', 'scroll', 'scrollend']
-const job = { ...page.job, mode: 'input', prevent: [], listen, texts: [name.id, mail.id, area.id], scroller: scroller.id, steps: steps.map(([step]) => step) }
-const answer = runGodot(job)
+const job = { ...page.job, mode: 'input', prevent: [], listen, texts: [name.id, mail.id, area.id], scroller: scroller.id }
+
+// ------------------------------------------------ pictures, controls, motion
+
+const media = await preparePage('pictures', { extraClasses: ['opacity-0', 'w-40', 'animate-pulse', 'hidden'] })
+const part = (id) => media.chrome.nodes.find((node) => node.attributes?.id === id) ?? assert.fail('the fixture changed')
+const [host, fade, grow] = ['host', 'fade', 'grow'].map(part)
+const apply = (write) => {
+  const batch = new ChangeBatch()
+  write(batch)
+  return { do: 'apply', data: packBatch(batch.take()).toString('base64') }
+}
+const addClass = (node, more) => apply((batch) => batch.setAttribute(node.id, 'class', `${node.attributes.class} ${more}`))
+const opacity = (s) => Number(s.values[`${fade.id} opacity`])
+const width = (s) => parseFloat(s.values[`${grow.id} width`])
+const inside = ([x, y, w, h]) => [x + 1, y + 1, w - 2, h - 2]
+const mediaSteps = [
+  [{ do: 'control', id: host.id }, (s) => {
+    assert.deepEqual([s.control.visible, s.control.pressed], [true, 0])
+    inside(host.rect).forEach((value, i) => assert.ok(Math.abs(value - s.control.rect[i]) < 1, `the control fills the content box: ${s.control.rect}`))
+  }],
+  [{ do: 'click', at: middle(host) }, (s) => assert.equal(s.control.pressed, 1)],
+  [addClass(fade, 'opacity-0'), (s) => assert.ok(opacity(s) > 0.5 && opacity(s) <= 1, `the fade has begun: ${opacity(s)}`)],
+  [{ do: 'wait', seconds: 0.45 }, (s) => {
+    assert.equal(opacity(s), 0)
+    assert.deepEqual(s.events, [`transitionend:${fade.id}`])
+  }],
+  [addClass(grow, 'w-40'), (s) => assert.ok(width(s) >= 80 && width(s) < 160, `the width has begun: ${width(s)}`)],
+  [{ do: 'wait', seconds: 0.35 }, (s) => assert.equal(width(s), 160)],
+  [addClass(fade, 'animate-pulse'), (s) => assert.deepEqual(s.events, [`animationstart:${fade.id}`])],
+  [addClass(host, 'hidden'), (s) => assert.equal(s.control.visible, false)],
+  [addClass(host, ''), (s) => assert.equal(s.control.visible, true)],
+  [apply((batch) => batch.remove(host.id)), (s) => assert.deepEqual([s.control, s.alive], [{}, true])],
+]
+const mediaJob = {
+  ...media.job, mode: 'input', prevent: [], listen: ['transitionend', 'animationstart'], texts: [], scroller: 1,
+  values: [[fade.id, 'opacity'], [grow.id, 'width']],
+}
+
 let failed = 0
-for (const [index, [step, check]] of steps.entries()) {
-  try {
-    check(answer.steps[index])
-    console.log(`ok   ${JSON.stringify(step)}`)
-  } catch (error) {
+let total = 0
+for (const [pageJob, list] of [[job, steps], [mediaJob, mediaSteps]]) {
+  const answer = runGodot({ ...pageJob, steps: list.map(([step]) => step) })
+  for (const [index, [step, check]] of list.entries()) {
+    total++
+    try {
+      check(answer.steps[index])
+      console.log(`ok   ${JSON.stringify(step)}`)
+    } catch (error) {
+      failed++
+      console.log(`FAIL ${JSON.stringify(step)}\n     ${error.message.split('\n').join('\n     ')}\n     ${JSON.stringify(answer.steps[index])}`)
+    }
+  }
+  if (pageJob === mediaJob) assert.ok(answer.steps.at(-1).alive, 'the control outlives the surface')
+  if (answer.log.length) {
     failed++
-    console.log(`FAIL ${JSON.stringify(step)}\n     ${error.message.split('\n').join('\n     ')}\n     ${JSON.stringify(answer.steps[index])}`)
+    console.log(`Godot log: ${[...new Set(answer.log)].slice(0, 8).join('\n')}`)
   }
 }
-if (answer.log.length) console.log(`Godot log: ${[...new Set(answer.log)].slice(0, 8).join('\n')}`)
-console.log(`${steps.length - failed} of ${steps.length} steps passed`)
-process.exitCode = failed || answer.log.length ? 1 : 0
+console.log(`${total - failed} of ${total} steps passed`)
+process.exitCode = failed ? 1 : 0
