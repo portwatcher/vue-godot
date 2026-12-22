@@ -632,6 +632,10 @@ impl Engine {
                 Size { width: self.widest_option(node, &style), height: above + below }
             }
             "img" => Size::ZERO,
+            "svg" => {
+                let height = self.view_box(node).map_or(150.0, |[_, _, w, h]| 300.0 * h / w);
+                Size { width: 300.0, height }
+            }
             _ => Size { width: 300.0, height: 150.0 },
         }
     }

@@ -132,6 +132,10 @@ pub trait Host {
     fn draw_box(&mut self, item: u32, paint: &BoxPaint);
     /// A filled shape with straight edges: x and y of each corner.
     fn draw_polygon(&mut self, item: u32, corners: &[[f32; 2]], color: Rgba);
+    /// Triangles: three corners each, with a colour for every corner.
+    fn draw_mesh(&mut self, item: u32, points: &[[f32; 2]], colors: &[Rgba]);
+    /// An SVG document. With a `tone` it is white and takes that colour. Its size is in pixels of the screen.
+    fn draw_vector(&mut self, item: u32, markup: &str, rect: [f32; 4], tone: Option<Rgba>);
     /// A plain rectangle in the content, over what was drawn before.
     fn draw_rect(&mut self, item: u32, rect: [f32; 4], color: Rgba);
     /// A picture that the host has for a node. `part` is the visible part of it: x, y, width and height from 0 to 1.

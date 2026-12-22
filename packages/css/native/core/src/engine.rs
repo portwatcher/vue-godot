@@ -147,6 +147,7 @@ pub struct Names {
     textarea: Atom,
     pub button: Atom,
     pub select: Atom,
+    pub svg: Atom,
     pub option: Atom,
     pub optgroup: Atom,
     class: Atom,
@@ -213,6 +214,7 @@ impl Engine {
             textarea: a("textarea"),
             button: a("button"),
             select: a("select"),
+            svg: a("svg"),
             option: a("option"),
             optgroup: a("optgroup"),
             state_attrs: vec![
@@ -429,6 +431,7 @@ impl Engine {
 
     fn structure_changed(&mut self, parent: NodeId, at: usize) {
         self.dirty_boxes(parent);
+        self.redraw_drawing(parent);
         let reached = self.sheet.structure_reach;
         if reached & reach::SELF != 0 {
             self.mark(parent, flag::STYLE);
@@ -599,6 +602,11 @@ impl Engine {
             self.mark(node, flag::STYLE);
             self.dirty_boxes(node);
         }
+        if self.is_drawing(node) {
+            self.mark(node, flag::STYLE);
+            self.dirty_layout(node);
+        }
+        self.redraw_drawing(node);
         self.follow_document(node);
         if self.nodes[node as usize].control.is_some() {
             self.refresh_control(node);
@@ -835,6 +843,9 @@ impl Engine {
         } else {
             Change::None
         };
+        if !matches!(change, Change::None) {
+            self.redraw_drawing(node);
+        }
         match change {
             Change::None => {}
             Change::Paint => self.paint_dirty = true,
@@ -940,6 +951,8 @@ impl Engine {
             // The size of a text control does not come from a picture.
             _ if self.nodes[node as usize].control.is_some() => None,
             (Some(natural), ..) => ratio(natural.width, natural.height),
+            // The view box of a drawing says more than its attributes.
+            _ if self.is_drawing(node) && self.view_box(node).is_some() => self.view_box(node).and_then(|b| ratio(b[2], b[3])),
             (None, Some(w), Some(h)) => ratio(w, h),
             _ => None,
         };

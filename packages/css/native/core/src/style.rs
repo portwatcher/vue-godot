@@ -1,8 +1,10 @@
 //! Computed style and how declarations change it.
 
 use crate::atoms::{Atom, Atoms};
+use crate::background::{self, Layers};
 use crate::motion::Motion;
 use crate::value::*;
+use crate::vector::{Ink, Paint};
 use std::rc::Rc;
 use taffy::geometry::{Line, MinMax, Rect, Size};
 use taffy::prelude::{FromLength, TaffyAuto, TaffyZero};
@@ -95,6 +97,9 @@ props! {
     LineClamp = "-webkit-line-clamp" | "line-clamp", TextDecoration = "text-decoration",
     TextDecorationLine = "text-decoration-line", VerticalAlign = "vertical-align", Content = "content",
     Background = "background", BackgroundColor = "background-color", BackgroundImage = "background-image",
+    BackgroundPosition = "background-position", BackgroundSize = "background-size", BackgroundRepeat = "background-repeat",
+    BackgroundClip = "background-clip" | "-webkit-background-clip",
+    Fill = "fill", Stroke = "stroke", StrokeWidth = "stroke-width",
     BoxShadow = "box-shadow", Outline = "outline", OutlineWidth = "outline-width", OutlineStyle = "outline-style",
     OutlineColor = "outline-color", OutlineOffset = "outline-offset",
     Transform = "transform", Translate = "translate", Scale = "scale", Rotate = "rotate",
@@ -198,6 +203,13 @@ pub struct Transform { pub tx: Lp, pub ty: Lp, pub sx: f32, pub sy: f32, pub rot
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Lp { pub px: f32, pub pct: f32 }
 
+impl Lp {
+    /// `basis` is what 100 % means.
+    pub fn at(self, basis: f32) -> f32 {
+        self.px + self.pct * 0.01 * basis
+    }
+}
+
 impl Transform {
     pub const IDENTITY: Transform =
         Transform { tx: Lp { px: 0.0, pct: 0.0 }, ty: Lp { px: 0.0, pct: 0.0 }, sx: 1.0, sy: 1.0, rotate: 0.0 };
@@ -212,6 +224,10 @@ pub struct Style {
     pub z_index: Option<i32>,
     pub opacity: f32,
     pub background: Rgba,
+    /// Gradients. Most elements have none.
+    pub layers: Option<Rc<Layers>>,
+    /// `fill` and `stroke` from CSS, for `<svg>` and its shapes.
+    pub ink: Option<Rc<Ink>>,
     pub border_color: [Rgba; 4],
     pub border_width: [f32; 4],
     pub border_on: [bool; 4],
@@ -358,6 +374,8 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
         content: None,
         clips: false,
         polygon: None,
+        layers: None,
+        ink: None,
         contain_scroll: [false; 2],
         pan: [true; 2],
         smooth_scroll: false,
@@ -437,14 +455,14 @@ fn limit(cx: &mut Cx, tok: &Tok) -> Option<LengthPercentageAuto> {
     Some(unsafe { LengthPercentageAuto::from_raw(value.into_raw()) })
 }
 
-fn small(tok: &Tok, u: &Units) -> Option<Lp> {
+pub fn small(tok: &Tok, u: &Units) -> Option<Lp> {
     match length(tok, u)? {
         Calc::Lin { px, pct } => Some(Lp { px, pct }),
         _ => None,
     }
 }
 
-fn word(tok: Option<&Tok>) -> &str {
+pub fn word(tok: Option<&Tok>) -> &str {
     match tok {
         Some(Tok::Ident(w)) => w,
         _ => "",
@@ -739,7 +757,7 @@ fn shadows(toks: &[Tok], current: Rgba, u: &Units) -> Option<Rc<[Shadow]>> {
 }
 
 /// One or two values of `object-position`, as a part of the free space.
-fn position(toks: &[Tok], u: &Units) -> Option<(Lp, Lp)> {
+pub fn position(toks: &[Tok], u: &Units) -> Option<(Lp, Lp)> {
     let one = |tok: &Tok| match word(Some(tok)) {
         "left" | "top" => Some(Lp { px: 0.0, pct: 0.0 }),
         "center" => Some(Lp { px: 0.0, pct: 50.0 }),
@@ -904,7 +922,14 @@ fn copy(s: &mut Style, from: &Style, prop: Prop) {
         Prop::TextDecoration | Prop::TextDecorationLine => fields!(underline),
         Prop::VerticalAlign => fields!(vertical_align),
         Prop::Content => fields!(content),
-        Prop::Background | Prop::BackgroundColor => fields!(background),
+        Prop::Background => fields!(background, layers),
+        Prop::BackgroundColor => fields!(background),
+        Prop::BackgroundImage | Prop::BackgroundPosition | Prop::BackgroundSize | Prop::BackgroundRepeat | Prop::BackgroundClip => fields!(layers),
+        Prop::Fill | Prop::Stroke | Prop::StrokeWidth => fields!(ink),
+        Prop::TextWrap => fields!(text.nowrap),
+        Prop::TextWrapStyle => fields!(text.wrap_style),
+        Prop::OverflowWrap => fields!(text.overflow_wrap),
+        Prop::WordBreak => fields!(text.breaks),
         Prop::BoxShadow => fields!(shadows),
         Prop::Outline => fields!(outline_width, outline_on, outline_color),
         Prop::PointerEvents => fields!(text.pointer_events),
@@ -1346,10 +1371,36 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         }
         Prop::Background => {
             s.background = toks.iter().find_map(|t| color(t, current, &u)).unwrap_or(Rgba::TRANSPARENT);
+            let layers = background::shorthand(toks, current, &u);
+            s.layers = layers.shows().then(|| Rc::new(layers));
         }
         Prop::BackgroundColor => s.background = color(first, current, &u)?,
-        // Prototype: gradients and pictures are parsed later (STOP B).
-        Prop::BackgroundImage => {}
+        Prop::BackgroundImage => {
+            let images = background::images(toks, current, &u)?;
+            background::change(&mut s.layers, |l| l.images = if images.iter().any(Option::is_some) { images } else { Vec::new() });
+        }
+        Prop::BackgroundPosition => {
+            let list = background::positions(toks, &u)?;
+            background::change(&mut s.layers, |l| l.positions = list);
+        }
+        Prop::BackgroundSize => {
+            let list = background::sizes(toks, &u)?;
+            background::change(&mut s.layers, |l| l.sizes = list);
+        }
+        Prop::BackgroundRepeat => {
+            let list = background::repeats(toks)?;
+            background::change(&mut s.layers, |l| l.repeats = list);
+        }
+        Prop::BackgroundClip => background::change(&mut s.layers, |l| l.text_only = word(Some(first)) == "text"),
+        Prop::Fill | Prop::Stroke => {
+            let paint = Paint::parse(toks, current, &u)?;
+            let ink = Rc::make_mut(s.ink.get_or_insert_with(Rc::default));
+            *(if prop == Prop::Fill { &mut ink.fill } else { &mut ink.stroke }) = Some(paint);
+        }
+        Prop::StrokeWidth => {
+            let width = if let Tok::Num(n) = first { *n } else { px(first, &u)? };
+            Rc::make_mut(s.ink.get_or_insert_with(Rc::default)).stroke_width = Some(width);
+        }
         Prop::BoxShadow => s.shadows = shadows(toks, current, &u)?,
         Prop::Outline => {
             for tok in toks {

@@ -450,3 +450,47 @@ fn the_language_reaches_selectors_and_fonts() {
     page.engine.set_attribute(2, "lang", Some("zhx"));
     assert_eq!(page.rect(2)[2], width);
 }
+
+#[test]
+fn a_drawing_of_one_colour_is_white_with_a_tone() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "svg", "", "display: block; width: 48px; height: 24px; color: rgb(255 0 0 / 50%)"),
+        (3, 2, "path", "", ""),
+    ]);
+    for (id, name, value) in [(2, "viewBox", "0 0 24 24"), (2, "fill", "none"), (2, "stroke", "currentColor"), (2, "width", "24"), (3, "d", "M1 1h9")] {
+        page.engine.set_attribute(id, name, Some(value));
+    }
+    page.flush();
+    let (markup, rect, tone) = page.log.borrow_mut().vectors.pop().unwrap();
+    assert_eq!(rect, [12.0, 0.0, 24.0, 24.0]);
+    assert!((tone.unwrap().a - 0.5).abs() < 0.01 && tone.unwrap().r == 1.0);
+    assert!(markup.contains(r##"fill="none" stroke="#ffffff""##) && markup.contains(r##"<path d="M1 1h9">"##), "{markup}");
+    page.engine.set_attribute(3, "style", Some("fill: blue; stroke-width: 3"));
+    page.flush();
+    let (markup, _, tone) = page.log.borrow_mut().vectors.pop().unwrap();
+    assert!(tone.is_none() && markup.contains(r##"fill="#0000ff" stroke-width="3""##), "{markup}");
+    page.engine.set_attribute(2, "aria-hidden", Some("true"));
+    page.engine.remove(3);
+    page.flush();
+    assert!(page.log.borrow().vectors.is_empty());
+}
+
+#[test]
+fn the_view_box_gives_the_ratio_of_a_drawing() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "svg", "", "display: block; width: 50px"), (3, 1, "svg", "", "display: block")]);
+    page.engine.set_attribute(2, "viewBox", Some("0 0 10 20"));
+    page.engine.set_attribute(3, "viewBox", Some("0,0,10,20"));
+    assert_eq!(page.rect(2)[2..], [50.0, 100.0]);
+    assert_eq!(page.rect(3)[2..], [300.0, 600.0]);
+}
+
+#[test]
+fn gradients_are_drawn_as_triangles() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", "height: 50px; background-image: linear-gradient(red, blue); background-size: 10px 10px; background-repeat: no-repeat")]);
+    page.flush();
+    assert_eq!(std::mem::take(&mut page.log.borrow_mut().triangles), 2);
+    page.engine.set_attribute(2, "style", Some("height: 50px; background: linear-gradient(red, blue); background-image: none"));
+    page.flush();
+    assert_eq!(page.log.borrow().triangles, 0);
+}

@@ -1,10 +1,12 @@
 #pragma once
 
 #include <godot_cpp/classes/rendering_server.hpp>
+#include <godot_cpp/templates/hash_map.hpp>
 #include <godot_cpp/variant/color.hpp>
 #include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/rect2.hpp>
 #include <godot_cpp/variant/rid.hpp>
+#include <godot_cpp/variant/string.hpp>
 
 #include <array>
 #include <map>
@@ -13,7 +15,7 @@
 
 namespace godot {
 
-/// Draws rounded boxes, rings and blurred shadows.
+/// Draws rounded boxes, rings, blurred shadows and SVG documents.
 ///
 /// Each shape is a white mask with smooth edges in a shared texture, made once at the resolution of the screen. A box is
 /// then one nine-patch: Godot draws thousands of them from one texture in few draw calls, and a new box uploads nothing.
@@ -33,6 +35,8 @@ public:
 	~Shapes();
 	/// Draws a shape of `rect`, given in the coordinates of the item. `ratio` is the number of physical pixels for each unit.
 	void draw(RID item, const Rect2 &rect, float ratio, const Look &look, const Color &color);
+	/// Draws an SVG document, made once at its own size. With a `tone` only its alpha counts.
+	void draw_vector(RID item, const Rect2 &rect, const String &markup, const Color *tone);
 	/// Sends new masks to the GPU. Call it after the last `draw` of a frame.
 	void flush();
 	/// Too many looks were used, for example by an animation. After `clear` every item must be drawn again.
@@ -63,6 +67,9 @@ private:
 	};
 
 	std::map<Key, Mask> masks;
+	/// Drawings of one colour are masks too. The others have a texture of their own.
+	HashMap<String, Mask> drawings;
+	std::vector<RID> textures;
 	std::vector<Page> pages;
 
 	Mask make(const Look &look, const std::array<float, 2> &exact);

@@ -86,6 +86,8 @@ struct VgcssHost {
 	void (*text_input)(void *, const VgcssTextInput *);
 	void (*draw_picture)(void *, uint32_t, uint32_t, const float *, const float *, const float (*)[2]);
 	void (*let_go)(void *, uint32_t);
+	void (*draw_mesh)(void *, uint32_t, const float (*)[2], const VgcssRgba *, size_t);
+	void (*draw_vector)(void *, uint32_t, const uint8_t *, size_t, const float *, const VgcssRgba *);
 };
 
 struct VgcssStats {

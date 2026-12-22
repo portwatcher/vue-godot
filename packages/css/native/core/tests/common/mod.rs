@@ -17,6 +17,9 @@ pub struct Log {
     pub fonts: Vec<String>,
     /// Place and visible part of the last picture.
     pub picture: Option<([f32; 4], [f32; 4])>,
+    pub triangles: usize,
+    /// Markup, place and only colour of each drawing.
+    pub vectors: Vec<(String, [f32; 4], Option<Rgba>)>,
     pub let_go: Vec<u32>,
     pub clipboard: String,
     /// Active, text, and the place of the caret.
@@ -109,6 +112,12 @@ impl Host for Double {
         self.log.borrow_mut().texts += 1;
     }
     fn draw_polygon(&mut self, _: u32, _: &[[f32; 2]], _: Rgba) {}
+    fn draw_mesh(&mut self, _: u32, points: &[[f32; 2]], _: &[Rgba]) {
+        self.log.borrow_mut().triangles += points.len() / 3;
+    }
+    fn draw_vector(&mut self, _: u32, markup: &str, rect: [f32; 4], tone: Option<Rgba>) {
+        self.log.borrow_mut().vectors.push((markup.into(), rect, tone));
+    }
     fn draw_rect(&mut self, _: u32, _: [f32; 4], _: Rgba) {}
     fn draw_picture(&mut self, _: u32, _: u32, rect: [f32; 4], part: [f32; 4], _: &[[f32; 2]; 4]) {
         self.log.borrow_mut().picture = Some((rect, part));

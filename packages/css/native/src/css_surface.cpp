@@ -195,6 +195,24 @@ VgcssHost CssSurface::make_host() {
 			self(u)->draw_picture(id, *texture, Rect2(r[0], r[1], r[2], r[3]), Rect2(p[0], p[1], p[2], p[3]), radius);
 		}
 	};
+	host.draw_mesh = [](void *u, uint32_t id, const float (*points)[2], const VgcssRgba *colors, size_t count) {
+		PackedVector2Array places;
+		PackedColorArray tones;
+		PackedInt32Array indices;
+		places.resize(int64_t(count));
+		tones.resize(int64_t(count));
+		indices.resize(int64_t(count));
+		for (size_t i = 0; i < count; i++) {
+			places.set(int64_t(i), Vector2(points[i][0], points[i][1]));
+			tones.set(int64_t(i), to_color(colors[i]));
+			indices.set(int64_t(i), int32_t(i));
+		}
+		RenderingServer::get_singleton()->canvas_item_add_triangle_array(self(u)->items[id].rid, indices, places, tones);
+	};
+	host.draw_vector = [](void *u, uint32_t id, const uint8_t *data, size_t length, const float *r, const VgcssRgba *tone) {
+		const Color color = tone ? to_color(*tone) : Color();
+		self(u)->shapes.draw_vector(self(u)->items[id].rid, Rect2(r[0], r[1], r[2], r[3]), to_text(data, length), tone ? &color : nullptr);
+	};
 	host.let_go = [](void *u, uint32_t element) { self(u)->gone.push_back(element); };
 	return host;
 }

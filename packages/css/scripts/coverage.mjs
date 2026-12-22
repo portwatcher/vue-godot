@@ -27,9 +27,9 @@ const NOT_NEEDED = new Set([
   'text-rendering', 'user-select', '-webkit-user-select', 'scrollbar-width', 'scrollbar-color', 'scrollbar-gutter', 'backface-visibility', '-moz-appearance', 'interpolate-size', 'break-inside', '-webkit-user-drag', 'color-adjust', 'image-rendering',
 ])
 const DEGRADED = {
-  background: 'colour only; images and gradients are ignored',
-  'background-image': 'read, not drawn',
-  'box-shadow': 'blur is a linear fade; an inset blur is ignored',
+  background: 'colour and gradients; pictures by address are ignored',
+  'background-image': 'gradients only; pictures by address are ignored',
+  'box-shadow': 'an inset blur is ignored',
   opacity: 'multiplies into each child, not as a group',
   overflow: 'clips to a rectangle, ignores the radius',
   'overflow-x': 'clips to a rectangle, ignores the radius',
