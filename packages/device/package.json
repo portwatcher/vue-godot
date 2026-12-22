@@ -81,6 +81,26 @@
       "types": "./dist/native.d.ts",
       "import": "./dist/native.js",
       "default": "./dist/native.js"
+    },
+    "./audio-session": {
+      "types": "./dist/audioSession.d.ts",
+      "import": "./dist/audioSession.js",
+      "default": "./dist/audioSession.js"
+    },
+    "./files": {
+      "types": "./dist/files.d.ts",
+      "import": "./dist/files.js",
+      "default": "./dist/files.js"
+    },
+    "./microphone-capture": {
+      "types": "./dist/microphoneCapture.d.ts",
+      "import": "./dist/microphoneCapture.js",
+      "default": "./dist/microphoneCapture.js"
+    },
+    "./network": {
+      "types": "./dist/network.d.ts",
+      "import": "./dist/network.js",
+      "default": "./dist/network.js"
     }
   },
   "files": [

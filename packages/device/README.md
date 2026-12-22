@@ -63,8 +63,8 @@ unregister()
 | `DeviceCapabilityError`                            | Typed error with `code` and `capability` fields.                                                                                                                                                       |
 | `createDeviceCapabilityError()`                    | Constructs a typed capability error.                                                                                                                                                                   |
 | `normalizeDeviceCapabilityError()`                 | Preserves typed errors and wraps unknown errors.                                                                                                                                                       |
-| Adapter interfaces                                 | `DeepLinkAdapter`, `GeolocationAdapter`, `MediaDevicesAdapter`, `NotificationAdapter`, `PermissionAdapter`, `ShareAdapter`, and generic `DeviceCapabilityAdapter`.                                     |
-| Adapter type guards                                | `isDeepLinkAdapter()`, `isNotificationAdapter()`, and `isShareAdapter()` for safely narrowing registry adapters.                                                                                       |
+| Adapter interfaces                                 | `AudioSessionAdapter`, `DeepLinkAdapter`, `FilesAdapter`, `GeolocationAdapter`, `HapticsAdapter`, `MediaDevicesAdapter`, `MicrophoneCaptureAdapter`, `MotionSensorsAdapter`, `NetworkAdapter`, `SystemAdapter`, `NotificationAdapter`, `PermissionAdapter`, `ShareAdapter`, and generic `DeviceCapabilityAdapter`.                                     |
+| Adapter type guards                                | One `is…Adapter()` for each adapter except geolocation and media devices, e.g. `isFilesAdapter()`, for safely narrowing registry adapters.                                                                                       |
 | `packedStringArrayToStrings()`                     | Normalizes stock-runtime indexed `PackedStringArray` values and compatible array-like values into JavaScript strings.                                                                                  |
 | `@vue-godot/device/clipboard`                      | Godot-backed text, primary-selection text, and image-read clipboard helpers. Imported from a subpath so the root package stays backend-neutral outside Godot.                                          |
 | `@vue-godot/device/haptics`                        | Godot-backed handheld and joypad/controller vibration helpers. Imported from a subpath so the root package stays backend-neutral outside Godot.                                                        |
@@ -76,9 +76,25 @@ unregister()
 | `@vue-godot/device/browser-session` | `openBrowserSession()` for sign-in and payment pages that come back with a link, `openInAppBrowser()`, `matchesRedirectPrefix()`. Needs a `BrowserSessionAdapter`. |
 | `@vue-godot/device/insets` | `readInsets()`, `onInsetsChange()`, `setSystemBars()`: system bars, cutout and keyboard in Control units. Without an adapter it gives the safe area and the keyboard height of Godot. |
 | `@vue-godot/device/back` | `onBack()` and `leaveApp()`: back button and back gesture. Without an adapter it uses the `back-request` window event. |
+| `@vue-godot/device/files` | `pickFiles()`, `saveFile()` on a registered `FilesAdapter`, and `readFileBytes()`. Failures are a `FileExchangeError` with a `reason` (`too-large`, `wrong-type`, `unreadable`, `no-app`, `failed`). |
+| `@vue-godot/device/microphone-capture` | `startMicrophoneCapture({ sampleRate, blockMs, maxQueueMs, voiceProcessing, onBlock, onEnd })`: 16-bit mono blocks with a level, for speech recognition and voice chat. Needs a `MicrophoneCaptureAdapter`. |
+| `@vue-godot/device/audio-session` | `requestAudioFocus({ usage, mayDuck })` gives an `AudioFocus`, or `null` when the system refuses. `getAudioRoute()`, `onAudioRouteChange()`. |
+| `@vue-godot/device/network` | `getNetworkState()` and `onNetworkChange()`: online, validated, type, metered. `null` without an adapter. |
 | `@vue-godot/device/native` | Variant readers, signal connection and scheduler for packages that bridge a native add-on. Apps do not need it. |
 | `@vue-godot/device/sensors`                        | Godot-backed accelerometer, gravity, gyroscope, magnetometer, motion, and orientation snapshot helpers. Imported from a subpath so the root package stays backend-neutral outside Godot.               |
 | `@vue-godot/device/system`                         | Godot-backed platform, feature, URL open, window lifecycle, deep-link, share, and native-notification helpers. Imported from a subpath so the root package stays backend-neutral outside Godot.        |
+
+Helpers that came with the Android layer, in the subpaths above:
+
+| API | Behavior |
+| --- | --- |
+| `hapticFeedback(kind)` in `/haptics` | `tick`, `click`, `heavy`, `confirm`, `reject`, `long-press` in the style of the device. Returns `false` without an adapter. |
+| `queryDevicePermission(name)`, `requestDevicePermission(name)` in `/permissions` | `granted`, `prompt`, `denied` (the system will not ask again) or `unknown`. |
+| `openAppSettings()` in `/permissions` | The system's settings of the app. |
+| `startSensor(kind, { hz })` in `/sensors` | `gyroscope` or `rotation-vector`; `read()` gives the newest value. A running `rotation-vector` also feeds `readDeviceOrientation()`. |
+| `getPreferredLocales()`, `getColorScheme()`, `onColorSchemeChange()`, `setKeepScreenOn()` in `/system` | Work without an adapter; the adapter adds the full list of languages. |
+| `onAppStateChange(handler)` in `/system` | `active`, `inactive`, `background` with the time. Without an adapter it follows the window focus. |
+| `showNativeNotification(title, { id, channel, body, openUrl })`, `cancelNativeNotification(id)`, `setNotificationChannel(channel)` in `/system` | The same `id` replaces a notification; a tap opens `openUrl`. |
 
 ## Capability Status
 

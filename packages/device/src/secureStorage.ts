@@ -1,7 +1,6 @@
 import { isSecureStorageAdapter } from './adapterGuards.js'
 import type { SecureStorageAdapter } from './adapters.js'
-import { createDeviceCapabilityError } from './errors.js'
-import { deviceCapabilities, requireCapability } from './registry.js'
+import { registeredAdapter, requireAdapter } from './utils/adapterAccess.js'
 
 export type SecureStorageOperation = 'read' | 'write' | 'delete'
 
@@ -66,25 +65,15 @@ export function isSecureStorageError(
 }
 
 export function getRegisteredSecureStorageAdapter(): SecureStorageAdapter | null {
-  const adapter = deviceCapabilities.getAdapter('secure-storage')
-  return isSecureStorageAdapter(adapter) ? adapter : null
+  return registeredAdapter('secure-storage', isSecureStorageAdapter)
 }
 
-async function requireSecureStorageAdapter(): Promise<SecureStorageAdapter> {
-  const adapter = getRegisteredSecureStorageAdapter()
-  if (!adapter) {
-    if (deviceCapabilities.getAdapter('secure-storage')) {
-      // A platform package knows why there is no storage.
-      await requireCapability('secure-storage')
-    }
-    throw createDeviceCapabilityError('missing-plugin', 'secure-storage', {
-      message:
-        'No secure storage adapter is registered. Register a @vue-godot/device SecureStorageAdapter before storing secrets.',
-    })
-  }
-
-  await requireCapability('secure-storage')
-  return adapter
+function requireSecureStorageAdapter(): Promise<SecureStorageAdapter> {
+  return requireAdapter(
+    'secure-storage',
+    isSecureStorageAdapter,
+    'No secure storage adapter is registered. Register a @vue-godot/device SecureStorageAdapter before storing secrets.',
+  )
 }
 
 export async function getSecureItem(key: string): Promise<string | null> {
