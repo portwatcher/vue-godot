@@ -2,6 +2,7 @@
 
 pub mod atoms;
 pub mod computed;
+pub mod container;
 pub mod dom;
 pub mod engine;
 pub mod ffi;

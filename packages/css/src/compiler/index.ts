@@ -139,7 +139,7 @@ export function compileCss(source: string, options: { filename?: string } = {}):
     if (selectors.length === 0 || declarations.length === 0) return
     rules.push({
       media: scope.media.join('&&'),
-      container: scope.container.join(' and '),
+      container: scope.container.join('&&'),
       layer: scope.layer,
       selectors,
       declarations,
