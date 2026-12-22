@@ -79,8 +79,8 @@ Windows rows without the add-on come from Godot's sources.
 ### Installing The Add-On
 
 Copy `addons/vuegodot_desktop/` into the project: unpack
-`vuegodot-desktop-v<version>.zip` from a `desktop-native-v<version>` GitHub
-release (verify it with the release's `SHA256SUMS`), or use the repository
+`vuegodot-desktop-v<version>.zip` from a `vuegodot_desktop-v<version>` GitHub
+release (`desktop-native-v<version>` up to 0.0.5; verify it with the release's `SHA256SUMS`), or use the repository
 build. The `@vue-godot/desktop` npm package holds
 no `.gdextension`, so a `node_modules/` folder inside the Godot project never
 makes Godot load the library a second time; keep `node_modules/.gdignore`
