@@ -33,6 +33,16 @@ bool is_east_asian(char32_t c) {
 	return is_hangul(c) || in(c, 0x2E80, 0x31FF) || in(c, 0x3200, 0x9FFF) || in(c, 0xF900, 0xFAFF) || in(c, 0xFE30, 0xFE4F) || in(c, 0xFF00, 0xFFEF) || in(c, 0x20000, 0x3FFFF);
 }
 
+/// Symbols that the system draws as pictures.
+bool is_picture(char32_t c) {
+	return in(c, 0x2600, 0x27BF) || in(c, 0x1F000, 0x1FAFF);
+}
+
+/// Characters that show nothing themselves: spaces, marks of direction, joiners, variation selectors, tags and private ones.
+bool is_joiner(char32_t c) {
+	return c == 0xA0 || c == 0xAD || in(c, 0x2000, 0x200F) || in(c, 0x2028, 0x202F) || in(c, 0x205F, 0x206F) || c == 0xFEFF || in(c, 0xFE00, 0xFE0F) || in(c, 0xE000, 0xF8FF) || c >= 0xE0000;
+}
+
 struct Script {
 	/// Name of the script for the system, the suffix of the fonts that hold several languages in one file, and the
 	/// font of macOS.
@@ -120,13 +130,8 @@ Fonts::~Fonts() {
 	for (const std::unique_ptr<Reading> &reading : readings) {
 		reading->thread.join();
 	}
-	for (const Font &font : fonts) {
-		for (const Member &member : font.members) {
-			ts->free_rid(member.rid);
-			for (const KeyValue<int, RID> &size : member.sizes) {
-				ts->free_rid(size.value);
-			}
-		}
+	for (const KeyValue<String, RID> &entry : cuts) {
+		ts->free_rid(entry.value);
 	}
 }
 
@@ -164,38 +169,38 @@ RID Fonts::cut(const PackedByteArray &data, int weight, bool italic, float optic
 	return font;
 }
 
-Fonts::Member Fonts::member_of(const Face &face, int weight, bool italic) const {
+/// A font object for a file of the application.
+RID Fonts::cut_of(int face, int weight, bool italic, int twice_size) {
+	const String key = vformat("%d/%d/%d/%d", face, weight, int(italic), twice_size);
+	const RID *known = cuts.getptr(key);
+	return known ? *known : cuts.insert(key, cut(faces[size_t(face)].data, weight, italic, float(twice_size) / 2.0f))->value;
+}
+
+Fonts::Member Fonts::member_of(int face, int weight, bool italic) {
 	Member member;
-	member.rid = cut(face.data, weight, italic);
-	member.ranges = face.ranges;
+	member.rid = cut_of(face, weight, italic);
+	member.ranges = faces[size_t(face)].ranges;
 	const Variant axis = ts->font_supported_variation_list(member.rid).get(ts->name_to_tag("opsz"), Variant());
 	if (axis.get_type() == Variant::VECTOR3I) {
 		const Vector3i ends = axis;
-		member.data = face.data;
+		member.face = face;
 		member.optical = Vector2i(ends.x, ends.y);
 	}
 	return member;
 }
 
 /// `font-optical-sizing: auto`: the axis follows the font size in CSS pixels. Moving sizes take steps of half a pixel.
-RID Fonts::at_size(Member &member, const Font &font, float size) {
-	if (member.data.is_empty()) {
+RID Fonts::at_size(const Member &member, const Font &font, float size) {
+	if (member.face < 0) {
 		return member.rid;
 	}
-	const int key = int(std::lround(std::clamp(size, float(member.optical.x), float(member.optical.y)) * 2.0f));
-	const RID *known = member.sizes.getptr(key);
-	return known ? *known : member.sizes.insert(key, cut(member.data, font.weight, font.italic, float(key) / 2.0f))->value;
+	return cut_of(member.face, font.weight, font.italic, int(std::lround(std::clamp(size, float(member.optical.x), float(member.optical.y)) * 2.0f)));
 }
 
 void Fonts::set_pixel_ratio(float ratio) {
 	pixel_ratio = ratio;
-	for (const Font &font : fonts) {
-		for (const Member &member : font.members) {
-			ts->font_set_oversampling(member.rid, ratio);
-			for (const KeyValue<int, RID> &size : member.sizes) {
-				ts->font_set_oversampling(size.value, ratio);
-			}
-		}
+	for (const KeyValue<String, RID> &entry : cuts) {
+		ts->font_set_oversampling(entry.value, ratio);
 	}
 }
 
@@ -268,6 +273,11 @@ void Fonts::warm(const PackedStringArray &languages) {
 
 /// Opens the face of a font file that fits best. `name` ends in the wanted language, or is the whole name of the font.
 RID Fonts::open_system(const String &path, const String &name, const Font &font, char32_t sample) {
+	const String key = vformat("%s/%s/%d/%d", path, name, font.weight, int(font.italic));
+	const RID *known = cuts.getptr(key);
+	if (known != nullptr) {
+		return ts->font_has_char(*known, sample) ? *known : RID();
+	}
 	const PackedByteArray &data = contents(path);
 	if (data.is_empty()) {
 		return RID();
@@ -284,18 +294,17 @@ RID Fonts::open_system(const String &path, const String &name, const Font &font,
 			best_cost = cost;
 		}
 	}
-	if (best >= 0) {
-		ts->font_set_face_index(rid, best);
-		if (ts->font_has_char(rid, sample)) {
-			const bool axis = ts->font_supported_variation_list(rid).has(ts->name_to_tag("wght"));
-			if (!axis && font.weight >= BOLD && ts->font_get_weight(rid) < BOLD) {
-				ts->font_set_embolden(rid, EMBOLDEN);
-			}
-			return rid;
-		}
+	if (best < 0) {
+		ts->free_rid(rid);
+		return RID();
 	}
-	ts->free_rid(rid);
-	return RID();
+	ts->font_set_face_index(rid, best);
+	const bool axis = ts->font_supported_variation_list(rid).has(ts->name_to_tag("wght"));
+	if (!axis && font.weight >= BOLD && ts->font_get_weight(rid) < BOLD && !is_picture(sample)) {
+		ts->font_set_embolden(rid, EMBOLDEN);
+	}
+	cuts.insert(key, rid);
+	return ts->font_has_char(rid, sample) ? rid : RID();
 }
 
 /// A font of the device by its name, or one with letters of the same width.
@@ -312,7 +321,6 @@ RID Fonts::open_named(const String &family, const Font &font) {
 	const RID rid = open_system(path, name, font, U'a');
 	// The system can answer with another font.
 	if (rid.is_valid() && family != "monospace" && ts->font_get_name(rid).to_lower() != name) {
-		ts->free_rid(rid);
 		return RID();
 	}
 	return rid;
@@ -336,7 +344,6 @@ void Fonts::check_line_breaks() {
 
 /// Adds the first system font of the family list that has the letter, or else the one for the language.
 void Fonts::add_system(Font &font, char32_t sample) {
-	font.complete = true;
 	check_line_breaks();
 	OS *os = OS::get_singleton();
 	const auto add = [&](const String &path, const String &name) {
@@ -355,12 +362,22 @@ void Fonts::add_system(Font &font, char32_t sample) {
 			return;
 		}
 	}
+	const bool serif = font.families.has("serif") || font.families.has("ui-serif");
+	const char *kind = serif ? "serif" : "sans-serif";
+	if (!is_east_asian(sample)) {
+		// Symbols, emoji and other scripts. Godot would find them too, but it reads the file again for every weight.
+		const PackedStringArray found = os->get_system_font_path_for_text(kind, String::chr(sample), font.language, "", font.weight, 100, font.italic);
+		for (int64_t i = 0; i < found.size(); i++) {
+			if (add(found[i].get_slice("::", 0), String())) {
+				return;
+			}
+		}
+		return;
+	}
 	const Script script = script_of(font.language, sample);
 	if (os->get_name() == "macOS" && add(os->get_system_font_path(script.mac, font.weight, 100, font.italic), String(script.mac).to_lower())) {
 		return;
 	}
-	const bool serif = font.families.has("serif") || font.families.has("ui-serif");
-	const char *kind = serif ? "serif" : "sans-serif";
 	const PackedStringArray found = system_fonts(kind, sample, font.language, script, font.weight, font.italic);
 	// The style that was asked for first. A serif font is better than an empty box.
 	for (const bool wanted : { true, false }) {
@@ -382,10 +399,10 @@ uint32_t Fonts::open(const String &families, int weight, bool italic, const Stri
 		const String name = font.families[i].strip_edges();
 		font.families[i] = name;
 		const size_t first = font.members.size();
-		for (const Face &face : faces) {
-			if (face.family == name) {
-				font.members.push_back(member_of(face, weight, italic));
-				font.ranged = font.ranged || !face.ranges.empty();
+		for (size_t face = 0; face < faces.size(); face++) {
+			if (faces[face].family == name) {
+				font.members.push_back(member_of(int(face), weight, italic));
+				font.ranged = font.ranged || !faces[face].ranges.empty();
 			}
 		}
 		// The first family that exists gives the letters. Without one the first file of the application does.
@@ -398,13 +415,13 @@ uint32_t Fonts::open(const String &families, int weight, bool italic, const Stri
 			}
 		}
 		if (is_generic(name) && name != "monospace" && !name.begins_with("ui-") && font.members.empty() && !faces.empty()) {
-			font.members.push_back(member_of(faces[0], weight, italic));
+			font.members.push_back(member_of(0, weight, italic));
 		}
 		// A family in several files: the one with the basic letters is the one that most text needs.
 		std::stable_partition(font.members.begin() + int64_t(first), font.members.end(), [&](const Member &member) { return ts->font_has_char(member.rid, 'a'); });
 	}
 	if (font.members.empty() && !faces.empty()) {
-		font.members.push_back(member_of(faces[0], weight, italic));
+		font.members.push_back(member_of(0, weight, italic));
 	}
 	if (font.members.empty()) {
 		ERR_PRINT("CssSurface: call add_font() before the first layout.");
@@ -420,13 +437,14 @@ uint32_t Fonts::open(const String &families, int weight, bool italic, const Stri
 void Fonts::split(uint32_t id, float size, const String &text, std::vector<Part> &out) {
 	Font &font = fonts[id];
 	const int64_t length = text.length();
-	if (!font.complete) {
-		for (int64_t i = 0; i < length; i++) {
-			const char32_t c = text[i];
-			if (is_east_asian(c) && std::none_of(font.members.begin(), font.members.end(), [&](const Member &member) { return ts->font_has_char(member.rid, c); })) {
-				add_system(font, c);
-				break;
-			}
+	for (int64_t i = 0; i < length; i++) {
+		const char32_t c = text[i];
+		if (c < 0x80 || is_joiner(c) || font.seen.has(c)) {
+			continue;
+		}
+		font.seen.insert(c);
+		if (std::none_of(font.members.begin(), font.members.end(), [&](const Member &member) { return ts->font_has_char(member.rid, c); })) {
+			add_system(font, c);
 		}
 	}
 	const auto may = [&](const Member &member, char32_t c) {

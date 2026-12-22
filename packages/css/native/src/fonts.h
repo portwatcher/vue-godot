@@ -2,6 +2,7 @@
 
 #include <godot_cpp/classes/text_server.hpp>
 #include <godot_cpp/templates/hash_map.hpp>
+#include <godot_cpp/templates/hash_set.hpp>
 
 #include <cstdio>
 #include <memory>
@@ -53,10 +54,9 @@ private:
 	struct Member {
 		RID rid;
 		Ranges ranges;
-		/// For a font with an optical size axis: the file, the ends of the axis, and the cuts by twice the size.
-		PackedByteArray data;
+		/// For a font with an optical size axis: the file, and the ends of the axis.
+		int face = -1;
 		Vector2i optical;
-		HashMap<int, RID> sizes;
 	};
 	struct Font {
 		std::vector<Member> members;
@@ -65,8 +65,8 @@ private:
 		int weight = 400;
 		bool italic = false;
 		bool ranged = false;
-		/// Whether the system font for East Asian text was looked for.
-		bool complete = false;
+		/// Characters outside of ASCII that are known: a file has them, or the system has none.
+		HashSet<char32_t> seen;
 		float ascent = 0.0f;
 		float descent = 0.0f;
 	};
@@ -85,13 +85,16 @@ private:
 		std::thread thread;
 	};
 	std::vector<std::unique_ptr<Reading>> readings;
+	/// All font objects, by their file and look. Font lists of several languages and sizes share them.
+	HashMap<String, RID> cuts;
 	float pixel_ratio = 1.0f;
 
 	void read_ahead(const String &path);
 	const PackedByteArray &contents(const String &path);
 	RID cut(const PackedByteArray &data, int weight, bool italic, float optical_size = 0.0f) const;
-	Member member_of(const Face &face, int weight, bool italic) const;
-	RID at_size(Member &member, const Font &font, float size);
+	RID cut_of(int face, int weight, bool italic, int twice_size = 0);
+	Member member_of(int face, int weight, bool italic);
+	RID at_size(const Member &member, const Font &font, float size);
 	RID open_named(const String &family, const Font &font);
 	RID open_system(const String &path, const String &name, const Font &font, char32_t sample);
 	void add_system(Font &font, char32_t sample);
