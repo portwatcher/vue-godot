@@ -115,6 +115,8 @@ pub const PAGE_VISIBLE: taffy::geometry::Point<taffy::style::Overflow> =
 
 struct Names {
     body: Atom,
+    /// The `type` attribute.
+    kind: Atom,
     input: Atom,
     textarea: Atom,
     class: Atom,
@@ -164,6 +166,7 @@ impl Engine {
             height: a("height"),
             br: a("br"),
             body: a("body"),
+            kind: a("type"),
             input: a("input"),
             textarea: a("textarea"),
             state_attrs: vec![
@@ -481,6 +484,14 @@ impl Engine {
             element.attrs.push((name, value.into()));
         }
         self.invalidate(node, reached);
+        if name == self.names.kind && self.nodes[node as usize].control.is_some() {
+            // Check boxes and radio buttons can have `::before` and `::after`, like a plain box.
+            let plain = matches!(value, Some("checkbox" | "radio"));
+            let flags = &mut self.nodes[node as usize].flags;
+            *flags = if plain { *flags & !flag::REPLACED } else { *flags | flag::REPLACED };
+            self.mark(node, flag::STYLE);
+            self.dirty_boxes(node);
+        }
         if self.nodes[node as usize].control.is_some() {
             self.follow_document(node);
             self.refresh_control(node);
@@ -907,7 +918,9 @@ impl Engine {
                     Prop::Color | Prop::Direction => 1,
                     _ => 2,
                 };
-                if wanted != pass {
+                // `font` also sets the line height, so it counts again in its place among the rest.
+                let again = pass == 2 && matches!(decl.prop, Prop::Font | Prop::FontSize);
+                if wanted != pass && !again {
                     continue;
                 }
                 let resolved: Vec<Tok>;

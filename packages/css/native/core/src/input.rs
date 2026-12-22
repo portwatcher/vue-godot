@@ -626,6 +626,9 @@ impl Engine {
         }
         let hit = self.hit_test(input.at);
         let target = if touch && down != 0 { down } else { self.target_of(index, hit) };
+        if !touch {
+            self.move_over(index, target);
+        }
         self.input.pointers[index].captured = 0;
         let pressed = self.node_of(down);
         self.set_chain(pressed, state::ACTIVE, false);

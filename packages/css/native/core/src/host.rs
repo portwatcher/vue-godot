@@ -104,6 +104,8 @@ pub trait Host {
     fn update_item(&mut self, item: u32, state: &ItemState);
     fn clear_item(&mut self, item: u32);
     fn draw_box(&mut self, item: u32, paint: &BoxPaint);
+    /// A filled shape with straight edges: x and y of each corner.
+    fn draw_polygon(&mut self, item: u32, corners: &[[f32; 2]], color: Rgba);
     /// A plain rectangle in the content, over what was drawn before.
     fn draw_rect(&mut self, item: u32, rect: [f32; 4], color: Rgba);
     fn draw_text(&mut self, item: u32, seg: u32, x: f32, baseline: f32, color: Rgba);

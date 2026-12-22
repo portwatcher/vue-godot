@@ -41,6 +41,8 @@ pub struct Control {
     dirty: bool,
     anchor: usize,
     head: usize,
+    /// At a soft line break the caret is at the end of the first line, not at the start of the next.
+    before_break: bool,
     composition: Option<(String, usize)>,
     /// Value at the last `change`, and whether the user edited since then.
     settled: String,
@@ -92,7 +94,9 @@ impl Control {
     }
 
     fn line_of(&self, shown: usize) -> usize {
-        self.lines.iter().rposition(|l| l.start <= shown).unwrap_or(0)
+        let line = self.lines.iter().rposition(|l| l.start <= shown).unwrap_or(0);
+        let soft = line > 0 && self.lines[line].start == shown && self.lines[line - 1].end == shown;
+        if soft && self.before_break { line - 1 } else { line }
     }
 
     fn snapshot(&self) -> (String, usize, usize) {
@@ -397,6 +401,11 @@ impl Engine {
         };
         let anchor = if m.shift { self.control(node).map_or(target, |c| c.anchor) } else { target };
         self.set_selection(node, anchor, target);
+        if key.key == "End" || (line && key.key == "ArrowRight") {
+            if let Some(control) = self.control_mut(node) {
+                control.before_break = true;
+            }
+        }
         true
     }
 
@@ -521,6 +530,7 @@ impl Engine {
         control.dirty = true;
         control.edited = true;
         control.fresh = false;
+        control.before_break = false;
         control.goal = None;
         self.mark_empty(node);
         self.redraw_control(node);
@@ -572,6 +582,7 @@ impl Engine {
         let changed = (control.anchor, control.head) != (anchor, head);
         control.anchor = anchor;
         control.head = head;
+        control.before_break = false;
         control.last_edit = "";
         self.redraw_control(node);
         self.reveal_caret(node);
@@ -785,7 +796,7 @@ impl Engine {
     fn text_top(&self, node: NodeId) -> f32 {
         let c = self.content_box(node);
         let height = self.control(node).map_or(0.0, |c| c.line_height);
-        if self.is_multiline(node) { c[1] } else { c[1] + ((c[3] - height) / 2.0).floor() }
+        if self.is_multiline(node) { c[1] } else { c[1] + ((c[3] - height) / 2.0).round() }
     }
 
     /// The caret relative to the content box and the first line.
@@ -801,7 +812,8 @@ impl Engine {
 
     fn map_rect(&self, node: NodeId, r: [f32; 4]) -> [f32; 4] {
         let (m, c, scroll) = (self.to_viewport(node), self.content_box(node), self.scroll_of(node));
-        crate::paint::bounds(&m, [r[0] + c[0] - scroll[0], r[1] + self.text_top(node) - scroll[1], r[2], r[3]])
+        let (x, y) = (r[0] + c[0] - scroll[0], r[1] + self.text_top(node) - scroll[1]);
+        crate::paint::bounds(&m, [x, y, x + r[2], y + r[3]])
     }
 
     fn reveal_caret(&mut self, node: NodeId) {

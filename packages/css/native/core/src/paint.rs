@@ -156,6 +156,14 @@ impl Engine {
                 &BoxPaint { x: shadow.x, y: shadow.y, fill: shadow.color.clamped(), blur: shadow.blur, spread: shadow.spread, ..plain },
             );
         }
+        if let Some(polygon) = &style.polygon {
+            let at = |v: crate::style::Lp, basis: f32| v.px + v.pct * 0.01 * basis;
+            let corners: Vec<[f32; 2]> = polygon.iter().map(|(x, y)| [at(*x, size[0]), at(*y, size[1])]).collect();
+            if style.background.a > 0.0 {
+                self.host.draw_polygon(item, &corners, style.background.clamped());
+            }
+            return;
+        }
         let border = borders(style);
         if style.background.a > 0.0 || border.iter().zip(&style.border_color).any(|(w, c)| *w > 0.0 && c.a > 0.0) {
             let border_color = style.border_color.map(Rgba::clamped);
@@ -268,6 +276,7 @@ pub fn multiply(m: &[f32; 6], n: &[f32; 6]) -> [f32; 6] {
 }
 
 /// Bounding x, y, width, height of the corners `x0, y0, x1, y1` after a transform.
+/// Rectangle around `r`, which is left, top, right, bottom, after the matrix: x, y, width, height.
 pub fn bounds(m: &[f32; 6], r: [f32; 4]) -> [f32; 4] {
     let corners = [(r[0], r[1]), (r[2], r[1]), (r[0], r[3]), (r[2], r[3])];
     let points = corners.map(|(x, y)| (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]));

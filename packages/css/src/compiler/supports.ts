@@ -1,5 +1,5 @@
 /** Declarations that answer "no" in `@supports`, as current Chrome does. */
-const UNSUPPORTED = /^\s*(-webkit-hyphens|-moz-|-ms-|margin-trim)/
+const UNSUPPORTED = /^\s*(-webkit-hyphens|-webkit-touch-callout|-moz-|-ms-|margin-trim)/
 
 /**
  * Evaluates an `@supports` condition at build time. The engine claims every

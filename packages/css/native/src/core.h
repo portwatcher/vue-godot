@@ -73,6 +73,7 @@ struct VgcssHost {
 	void (*draw_box)(void *, uint32_t, const VgcssBox *);
 	void (*draw_text)(void *, uint32_t, uint32_t, float, float, const VgcssRgba *);
 	void (*draw_rect)(void *, uint32_t, const float *, const VgcssRgba *);
+	void (*draw_polygon)(void *, uint32_t, const float (*)[2], size_t, const VgcssRgba *);
 	float (*caret_x)(void *, uint32_t, uint32_t);
 	uint32_t (*hit_char)(void *, uint32_t, float);
 	size_t (*breaks)(void *, const uint8_t *, size_t, bool, uint32_t *, size_t);

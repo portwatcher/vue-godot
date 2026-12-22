@@ -139,6 +139,21 @@ VgcssHost CssSurface::make_host() {
 	host.draw_rect = [](void *u, uint32_t id, const float *r, const VgcssRgba *color) {
 		RenderingServer::get_singleton()->canvas_item_add_rect(self(u)->canvas_of(id), Rect2(r[0], r[1], r[2], r[3]), to_color(*color));
 	};
+	host.draw_polygon = [](void *u, uint32_t id, const float (*corners)[2], size_t count, const VgcssRgba *color) {
+		PackedVector2Array points;
+		for (size_t i = 0; i < count; i++) {
+			const Vector2 point(corners[i][0], corners[i][1]);
+			// Godot cannot fill a shape that has the same corner twice.
+			if (points.is_empty() || !points[points.size() - 1].is_equal_approx(point)) {
+				points.push_back(point);
+			}
+		}
+		PackedColorArray colors;
+		colors.push_back(to_color(*color));
+		if (points.size() > 2) {
+			RenderingServer::get_singleton()->canvas_item_add_polygon(self(u)->items[id].rid, points, colors);
+		}
+	};
 	host.caret_x = [](void *u, uint32_t id, uint32_t character) -> float { return self(u)->caret_x(id, character); };
 	host.hit_char = [](void *u, uint32_t id, float x) -> uint32_t { return self(u)->hit_char(id, x); };
 	host.breaks = [](void *u, const uint8_t *data, size_t length, bool words, uint32_t *out, size_t capacity) -> size_t {
@@ -578,12 +593,12 @@ void CssSurface::queue_render() {
 
 /// Runs after every script of this frame, and before Godot draws.
 void CssSurface::render() {
-	render_queued = false;
+	// The flag stays on until the end: what a listener changes here is drawn here.
 	vgcss_observe(engine);
 	pump();
-	render_queued = false;
 	vgcss_update(engine);
 	vgcss_paint(engine);
+	render_queued = false;
 }
 
 void CssSurface::send_pointer(uint32_t phase, int32_t id, uint32_t kind, Vector2 at, int32_t button, uint32_t held, uint32_t modifiers) {

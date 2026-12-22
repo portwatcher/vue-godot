@@ -1,4 +1,4 @@
-# Loads one page in the CSS engine. Modes: "rects" (boxes, optional picture) and "bench".
+# Loads one page in the CSS engine. Modes: "rects" (boxes, optional picture), "bench" and "input".
 extends SceneTree
 
 var job: Dictionary
@@ -7,7 +7,11 @@ var job: Dictionary
 func _initialize() -> void:
 	job = JSON.parse_string(FileAccess.get_file_as_string(OS.get_cmdline_user_args()[0]))
 	root.size = Vector2i(int(job.viewport[0]), int(job.viewport[1]))
-	var answer: Dictionary = await bench() if job.mode == "bench" else await rects()
+	var answer: Dictionary
+	match job.mode:
+		"bench": answer = await bench()
+		"input": answer = await input()
+		_: answer = await rects()
 	var file := FileAccess.open(job.out, FileAccess.WRITE)
 	file.store_string(JSON.stringify(answer))
 	file.close()
@@ -26,9 +30,9 @@ func surface() -> Control:
 	return out
 
 
-func open_page() -> Control:
+func open_page(parent: Node = root) -> Control:
 	var page := surface()
-	root.add_child(page)
+	parent.add_child(page)
 	page.load_table(bytes("ua"), true)
 	page.load_table(bytes("table"), false)
 	page.set_environment(Vector2(job.viewport[0], job.viewport[1]), false, false, false)
@@ -37,7 +41,15 @@ func open_page() -> Control:
 
 
 func rects() -> Dictionary:
-	var page := open_page()
+	# A window has the pixels of the screen, a viewport has exactly the size of the page.
+	var screen := SubViewport.new()
+	screen.size = root.size
+	screen.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	root.add_child(screen)
+	var white := ColorRect.new()
+	white.size = root.size
+	screen.add_child(white)
+	var page := open_page(screen)
 	page.update_layout()
 	page.paint()
 	var out := []
@@ -45,10 +57,9 @@ func rects() -> Dictionary:
 		var r: Rect2 = page.get_element_rect(id)
 		out.append([r.position.x, r.position.y, r.size.x, r.size.y])
 	if job.has("picture"):
-		RenderingServer.set_default_clear_color(Color.WHITE)
 		for i in 4:
 			await process_frame
-		root.get_texture().get_image().save_png(job.picture)
+		screen.get_texture().get_image().save_png(job.picture)
 	var answer := {"rects": out, "stats": page.take_stats()}
 	page.free()
 	return answer
@@ -65,13 +76,13 @@ func median(values: Array) -> float:
 	return values[values.size() / 2]
 
 
-## Median render time of a frame while the page moves by `step` pixels a frame.
+## Median render time of a frame while the page scrolls by `step` pixels a frame.
 func frame_time(page: Control, step: float) -> float:
 	var viewport := root.get_viewport_rid()
 	RenderingServer.viewport_set_measure_render_time(viewport, true)
 	var samples := []
 	for i in 90:
-		page.position.y += step
+		page.scroll_element_to(1, Vector2(NAN, i * step), 1)
 		await process_frame
 		if i >= 10:
 			samples.append(RenderingServer.viewport_get_measured_render_time_cpu(viewport) + RenderingServer.viewport_get_measured_render_time_gpu(viewport))
@@ -133,6 +144,93 @@ func bench() -> Dictionary:
 		for key: String in parts:
 			row[key] = median(parts[key])
 		changes[change.name] = row
-	var frames := {"still": await frame_time(page, 0.0), "scroll": await frame_time(page, -7.0)}
+	var frames := {"still": await frame_time(page, 0.0), "scroll": await frame_time(page, 7.0)}
+	var scroll := []
+	for i in 200:
+		page.scroll_element_to(1, Vector2(NAN, i * 7.0), 1)
+		scroll.append(timed(func() -> void: page.paint()) + timed(func() -> void: page.scroll_element_to(1, Vector2(NAN, i * 7.0 + 3.0), 1)))
+	frames.scroll_call = median(scroll)
 	page.free()
 	return {"first": first, "mount": mount, "memory": memory, "stats": mount_stats, "changes": changes, "frames": frames}
+
+
+## Performs `job.steps` with real input events and returns the events and states after each step.
+func input() -> Dictionary:
+	var page := open_page()
+	var seen := []
+	page.set_event_listener(func(json: String) -> bool:
+		var event: Dictionary = JSON.parse_string(json)
+		seen.append("%s:%d" % [event.type, event.target])
+		return event.type in job.prevent)
+	for type: String in job.listen:
+		page.listen(1, type, true)
+	await process_frame
+	var out := []
+	for step: Dictionary in job.steps:
+		seen.clear()
+		await perform(page, step)
+		var states := {}
+		for id: float in job.texts:
+			states[str(int(id))] = page.get_text_state(int(id))
+		out.append({"events": seen.duplicate(), "focused": page.get_focused_element(), "texts": states, "scroll": page.get_metrics(int(job.scroller))[10]})
+	page.free()
+	return {"steps": out}
+
+
+func send(event: InputEvent, at: Array = []) -> void:
+	if at:
+		event.position = Vector2(at[0], at[1])
+	root.push_input(event)
+
+
+func perform(page: Control, step: Dictionary) -> void:
+	match step.do:
+		"click":
+			for pressed: bool in [true, false]:
+				var event := InputEventMouseButton.new()
+				event.button_index = MOUSE_BUTTON_LEFT
+				event.button_mask = MOUSE_BUTTON_MASK_LEFT if pressed else 0
+				event.pressed = pressed
+				send(event, step.at)
+		"tap":
+			for pressed: bool in [true, false]:
+				var event := InputEventScreenTouch.new()
+				event.pressed = pressed
+				send(event, step.at)
+		"drag":
+			var from := Vector2(step.at[0], step.at[1])
+			var touch := InputEventScreenTouch.new()
+			touch.pressed = true
+			send(touch, step.at)
+			for i in range(1, 7):
+				await process_frame
+				var event := InputEventScreenDrag.new()
+				var at := from + Vector2(step.by[0], step.by[1]) * i / 6.0
+				send(event, [at.x, at.y])
+			var up := InputEventScreenTouch.new()
+			send(up, [from.x + step.by[0], from.y + step.by[1]])
+			await create_timer(step.wait).timeout
+		"wheel":
+			var event := InputEventMouseButton.new()
+			event.button_index = MOUSE_BUTTON_WHEEL_DOWN
+			event.pressed = true
+			send(event, step.at)
+		"key":
+			for pressed: bool in [true, false]:
+				var event := InputEventKey.new()
+				event.keycode = OS.find_keycode_from_string(step.key) as Key
+				event.physical_keycode = event.keycode
+				event.shift_pressed = step.get("shift", false)
+				event.pressed = pressed
+				send(event)
+		"type":
+			for character: String in step.text:
+				var event := InputEventKey.new()
+				event.keycode = character.to_upper().unicode_at(0) as Key
+				event.unicode = character.unicode_at(0)
+				event.pressed = true
+				send(event)
+		"value":
+			page.set_text_value(int(step.id), step.text)
+	await process_frame
+	await process_frame

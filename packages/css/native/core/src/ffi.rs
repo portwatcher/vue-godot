@@ -35,6 +35,7 @@ pub struct Vtable {
     draw_box: extern "C" fn(*mut c_void, u32, *const BoxPaint),
     draw_text: extern "C" fn(*mut c_void, u32, u32, f32, f32, *const Rgba),
     draw_rect: extern "C" fn(*mut c_void, u32, *const f32, *const Rgba),
+    draw_polygon: extern "C" fn(*mut c_void, u32, *const [f32; 2], usize, *const Rgba),
     caret_x: extern "C" fn(*mut c_void, u32, u32) -> f32,
     hit_char: extern "C" fn(*mut c_void, u32, f32) -> u32,
     /// Fills at most `capacity` positions and returns how many there are.
@@ -138,6 +139,9 @@ impl Host for ForeignHost {
     }
     fn draw_rect(&mut self, item: u32, rect: [f32; 4], color: Rgba) {
         (self.table.draw_rect)(self.table.user, item, rect.as_ptr(), &color);
+    }
+    fn draw_polygon(&mut self, item: u32, corners: &[[f32; 2]], color: Rgba) {
+        (self.table.draw_polygon)(self.table.user, item, corners.as_ptr(), corners.len(), &color);
     }
     fn caret_x(&mut self, seg: u32, character: u32) -> f32 {
         (self.table.caret_x)(self.table.user, seg, character)

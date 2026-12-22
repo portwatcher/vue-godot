@@ -538,14 +538,19 @@ impl Engine {
         }
         let style = self.nodes[node as usize].style.clone();
         let tag = self.nodes[node as usize].element.as_ref().map_or(0, |e| e.tag);
+        let count = |name: &str, default: f32| {
+            self.attribute(node, name).and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| *v >= 1.0).unwrap_or(default)
+        };
+        let (rows, columns) = (count("rows", 2.0), count("cols", 20.0));
+        let letters = count("size", 20.0);
         match &**self.atoms.name(tag) {
             "input" => {
                 let (above, below, ..) = self.text_extent(&style);
-                Size { width: (style.text.size * 0.5 * 20.0).round(), height: above + below }
+                Size { width: (style.text.size * 0.5 * letters).round(), height: above + below }
             }
             "textarea" => {
                 let (above, below, ..) = self.text_extent(&style);
-                Size { width: (style.text.size * 0.6 * 20.0).round(), height: (above + below) * 2.0 }
+                Size { width: (style.text.size * 0.6 * columns).round(), height: (above + below) * rows }
             }
             "img" => Size::ZERO,
             _ => Size { width: 300.0, height: 150.0 },

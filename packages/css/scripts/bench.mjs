@@ -74,6 +74,6 @@ for (const name of names) {
       `| ${label} | ${ms(row.cascade)} | ${ms(row.layout)} | ${ms(row.paint)} | ${ms(row.total)} | ${ms(row.worst)} | ${row.stats.styled} | ${row.stats.painted} |`,
     )
   }
-  console.log(`\nframe (CPU + GPU of the viewport): still ${ms(frames.still)} ms, moved by a transform ${ms(frames.scroll)} ms`)
+  console.log(`\nframe (CPU + GPU of the viewport): still ${ms(frames.still)} ms, scrolling ${ms(frames.scroll)} ms`)
   if (result.log.length) console.log(`\nGodot log: ${[...new Set(result.log)].slice(0, 5).join('\n')}`)
 }
