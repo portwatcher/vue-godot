@@ -788,3 +788,24 @@ fn the_focus_scrolls_as_in_a_browser() {
         assert_eq!(page.engine.scroll_of(root)[1], to, "{top} {height} {from}");
     }
 }
+
+#[test]
+fn the_focus_scrolls_each_container_for_itself() {
+    // Top of the inner container, top of the field in it, and the positions of both that Chrome gives.
+    for (outer, inner, to) in [(1500, 800, [670.0, 1192.0]), (100, 800, [670.0, 0.0]), (1500, 100, [0.0, 1162.0])] {
+        let port = format!("position: absolute; top: {outer}px; height: 300px; width: 200px; overflow: auto");
+        let field = format!("position: absolute; top: {inner}px; height: 40px; width: 50px");
+        let mut page = Page::new(&[
+            (1, 0, "div", "", ""),
+            (2, 1, "div", "", "position: relative; height: 5000px"),
+            (3, 2, "div", "", &port),
+            (4, 3, "div", "", "position: relative; height: 2000px"),
+            (5, 4, "button", "", &field),
+        ]);
+        page.engine.set_env(vuegodot_css_core::engine::Env { width: 400.0, height: 916.0, dark: false, reduced_motion: false, hover: true });
+        page.flush();
+        let [root, port, node] = [1, 3, 5].map(|id| page.engine.node_of(id));
+        page.engine.focus_by_script(node, None, false);
+        assert_eq!([page.engine.scroll_of(port)[1], page.engine.scroll_of(root)[1]], to, "{outer} {inner}");
+    }
+}
