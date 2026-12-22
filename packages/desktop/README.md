@@ -20,8 +20,8 @@ npx vue-godot integrate --desktop   # Vite tags, main.ts, project settings
 ```
 
 The native features need the add-on in `addons/vuegodot_desktop/`.
-Download `vuegodot-desktop-v0.0.5.zip` from the
-[`desktop-native-v0.0.5`](https://github.com/portwatcher/vue-godot/releases/tag/desktop-native-v0.0.5)
+Download `vuegodot-desktop-v0.0.6.zip` from the
+[`vuegodot_desktop-v0.0.6`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_desktop-v0.0.6)
 GitHub release (check it against the release's `SHA256SUMS`) and unpack it
 into `addons/`, or build it with `npm run build:native --workspace=packages/desktop`
 in this repository. Without it these features report `missing-plugin`;
@@ -34,6 +34,9 @@ everything else works.
 | 0.0.4 | `desktop-native-v0.0.3` (built from `@vue-godot/desktop` 0.0.4) |
 | 0.0.5 | `desktop-native-v0.0.4` (built from `@vue-godot/desktop` 0.0.5) |
 | 0.0.6 | `desktop-native-v0.0.5` (built from `@vue-godot/desktop` 0.0.6) |
+| 0.0.7 | `vuegodot_desktop-v0.0.6` (built from `@vue-godot/desktop` 0.0.7; the first with Windows x64) |
+
+The release tag has the add-on's name since 0.0.6; it was `desktop-native-v*` before.
 
 With an older add-on `@vue-godot/desktop` reports the features that add-on
 lacks (for example `keychain-interaction-control`, `microphone-capture`,

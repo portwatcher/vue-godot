@@ -61,8 +61,8 @@ const __dirname = path.dirname(__filename)
 
 const PACKAGE_SPECS = {
   '@vue-godot/browser': '^0.0.3',
-  '@vue-godot/cli': '^0.0.10',
-  '@vue-godot/desktop': '^0.0.6',
+  '@vue-godot/cli': '^0.0.11',
+  '@vue-godot/desktop': '^0.0.7',
   '@vue-godot/device': '^0.0.2',
   '@vue-godot/html': '^0.0.5',
   '@vue-godot/runtime-tscn': '^0.0.4',
