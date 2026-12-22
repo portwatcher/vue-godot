@@ -968,3 +968,28 @@ fn a_minimum_wins_over_a_maximum_of_0_and_keeps_the_ratio() {
     page.engine.set_natural_size(2, f32::NAN, -5.0);
     assert!(page.rect(2).iter().all(|v| v.is_finite()));
 }
+
+/// The text that a `::before` of each node shows.
+fn numbers(page: &mut Page, ids: &[u32]) -> Vec<String> {
+    page.flush();
+    let of = |id: &u32| page.engine.nodes[page.engine.node_of(*id) as usize].pseudos[0];
+    ids.iter().map(of).map(|p| if p == vuegodot_css_core::dom::NONE { "-".into() } else { page.engine.nodes[p as usize].text.as_deref().unwrap_or("").to_string() }).collect()
+}
+
+#[test]
+fn counters_follow_the_document() {
+    let list = "counter-reset: step";
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "ul", "", list), (3, 2, "li", "tick", ""), (4, 2, "li", "tick", ""), (5, 4, "ul", "", list), (6, 5, "li", "tick", ""), (7, 2, "li", "tick", "")]);
+    page.engine.load(include_bytes!("counters.vgcss"), false).unwrap();
+    assert_eq!(numbers(&mut page, &[3, 4, 6, 7]), ["1/i", "2/ii", "1/ii.i", "3/iii"]);
+    page.engine.create_element(8, "li");
+    page.engine.set_attribute(8, "class", Some("tick"));
+    page.engine.insert(8, 2, 3);
+    assert_eq!(numbers(&mut page, &[8, 3, 7]), ["1/i", "2/ii", "4/iv"]);
+    // An element without a box does not count.
+    page.engine.set_attribute(8, "style", Some("display: none"));
+    assert_eq!(numbers(&mut page, &[3, 7]), ["1/i", "3/iii"]);
+    page.engine.remove(3);
+    page.engine.set_attribute(2, "style", Some("counter-reset: step 26"));
+    assert_eq!(numbers(&mut page, &[4, 7]), ["27/xxvii", "28/xxviii"]);
+}

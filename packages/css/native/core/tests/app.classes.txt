@@ -275,6 +275,7 @@ stack
 step
 step-primary
 steps
+steps-vertical
 sticky
 swap
 swap-off

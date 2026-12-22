@@ -41,7 +41,7 @@ const DEGRADED = {
   'clip-path': 'polygon() cuts the own background only; other shapes are ignored',
   'text-wrap': 'nowrap only; balance and pretty break like wrap',
   transform: '2D only, origin always at the centre',
-  content: 'strings only; no counter() or url()',
+  content: 'strings and counters; no url()',
   'font-style': 'italic is a slanted cut',
 }
 const FUNCTIONS = new Set([

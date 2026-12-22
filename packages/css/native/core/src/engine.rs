@@ -139,6 +139,8 @@ pub struct Engine {
     pub settling: bool,
     pub layout_dirty: bool,
     pub paint_dirty: bool,
+    /// A style with a counter was seen.
+    pub uses_counters: bool,
     /// Nodes that show an SVG document with animations, and when they were last drawn.
     pub moving_pictures: Vec<NodeId>,
     pub pictures_at: f64,
@@ -285,6 +287,7 @@ impl Engine {
             settling: false,
             layout_dirty: true,
             paint_dirty: true,
+            uses_counters: false,
             moving_pictures: Vec::new(),
             pictures_at: 0.0,
             blank: Rc::new(style::initial(style::initial_text(), None)),
@@ -987,7 +990,11 @@ impl Engine {
                     let before = self.nodes[pseudo as usize].style.clone();
                     self.nodes[pseudo as usize].parent = node;
                     let style = self.move_to(pseudo, style);
-                    self.nodes[pseudo as usize].text = if backdrop { Some("".into()) } else { style.content.clone() };
+                    // `count` writes the numbers, and only when a layout comes: keep the old ones until then.
+                    let counts = style.counters.as_deref().is_some_and(|c| !c.content.is_empty());
+                    if !counts || old == NONE {
+                        self.nodes[pseudo as usize].text = if backdrop { Some("".into()) } else { style.content.clone() };
+                    }
                     self.nodes[pseudo as usize].flags &= !(flag::STYLE | flag::SUBTREE);
                     if backdrop {
                         self.nodes[pseudo as usize].flags |= flag::TOP;
@@ -1010,6 +1017,7 @@ impl Engine {
             || old.layout.display != next.layout.display
             || old.layout.position.is_out_of_flow() != next.layout.position.is_out_of_flow()
             || old.content != next.content
+            || old.counters != next.counters
             || old.order != next.order
             || old.text.case != next.text.case
             || old.text.preserve != next.text.preserve
@@ -1117,6 +1125,7 @@ impl Engine {
         let decls: Vec<(Rc<[Decl]>, bool)> =
             key.rules.iter().map(|r| &self.sheet.rules[*r as usize]).map(|r| (r.decls.clone(), r.has_important)).collect();
         let style = Rc::new(self.cascade(node, parent, &key.rules, &decls, inline.as_deref(), pseudo, replaced, hints, container));
+        self.uses_counters |= style.counters.is_some();
         if sharable {
             self.share.insert(key, (parent.clone(), style.clone()));
         }

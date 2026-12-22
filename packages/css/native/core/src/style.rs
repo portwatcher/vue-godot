@@ -2,6 +2,7 @@
 
 use crate::atoms::{Atom, Atoms};
 use crate::container::Containment;
+use crate::counters::{self, Counters};
 use crate::background::{self, Layers};
 use crate::motion::Motion;
 use crate::value::*;
@@ -99,6 +100,7 @@ props! {
     LineClamp = "-webkit-line-clamp" | "line-clamp", TextDecoration = "text-decoration",
     TextDecorationLine = "text-decoration-line", TextDecorationColor = "text-decoration-color",
     TextDecorationThickness = "text-decoration-thickness", UnderlineOffset = "text-underline-offset", VerticalAlign = "vertical-align", Content = "content",
+    CounterReset = "counter-reset", CounterIncrement = "counter-increment", CounterSet = "counter-set",
     Background = "background", BackgroundColor = "background-color", BackgroundImage = "background-image",
     BackgroundPosition = "background-position", BackgroundPositionX = "background-position-x", BackgroundPositionY = "background-position-y", BackgroundSize = "background-size", BackgroundRepeat = "background-repeat",
     BackgroundClip = "background-clip" | "-webkit-background-clip",
@@ -289,6 +291,7 @@ pub struct Style {
     pub decoration: Decoration,
     pub vertical_align: VAlign,
     pub content: Option<Rc<str>>,
+    pub counters: Option<Rc<Counters>>,
     pub clips: bool,
     /// Corners of `clip-path: polygon()`. It cuts the background only.
     pub polygon: Option<Rc<[(Lp, Lp)]>>,
@@ -354,6 +357,7 @@ impl Style {
             && self.line_clamp == other.line_clamp
             && self.vertical_align == other.vertical_align
             && self.content == other.content
+            && self.counters == other.counters
     }
 }
 
@@ -451,6 +455,7 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
         decoration: Decoration::default(),
         vertical_align: VAlign::Baseline,
         content: None,
+        counters: None,
         clips: false,
         polygon: None,
         layers: None,
@@ -1099,7 +1104,19 @@ fn copy(s: &mut Style, from: &Style, prop: Prop) {
         Prop::TextDecorationThickness => fields!(decoration.thickness),
         Prop::UnderlineOffset => fields!(text.underline_offset),
         Prop::VerticalAlign => fields!(vertical_align),
-        Prop::Content => fields!(content),
+        Prop::Content => {
+            fields!(content);
+            let parts = from.counters.as_deref().map(|c| c.content.clone()).unwrap_or_default();
+            counters::change(&mut s.counters, |c| c.content = parts);
+        }
+        Prop::CounterReset | Prop::CounterIncrement | Prop::CounterSet => {
+            let from = from.counters.as_deref().cloned().unwrap_or_default();
+            counters::change(&mut s.counters, |c| match prop {
+                Prop::CounterReset => c.reset = from.reset,
+                Prop::CounterIncrement => c.increment = from.increment,
+                _ => c.set = from.set,
+            });
+        }
         Prop::Background => fields!(background, layers),
         Prop::BackgroundColor => fields!(background),
         Prop::BackgroundImage | Prop::BackgroundPosition | Prop::BackgroundPositionX | Prop::BackgroundPositionY | Prop::BackgroundSize | Prop::BackgroundRepeat | Prop::BackgroundClip => fields!(layers),
@@ -1555,7 +1572,23 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
                 _ => VAlign::Shift(px(first, &u)?),
             }
         }
+        Prop::CounterReset => {
+            let list = counters::list(toks, 0)?;
+            counters::change(&mut s.counters, |c| c.reset = list);
+        }
+        Prop::CounterIncrement => {
+            let list = counters::list(toks, 1)?;
+            counters::change(&mut s.counters, |c| c.increment = list);
+        }
+        Prop::CounterSet => {
+            let list = counters::list(toks, 0)?;
+            counters::change(&mut s.counters, |c| c.set = list);
+        }
         Prop::Content => {
+            let parts = counters::content(toks);
+            if !parts.is_empty() || s.counters.is_some() {
+                counters::change(&mut s.counters, |c| c.content = parts);
+            }
             s.content = match first {
                 Tok::Ident(_) => None,
                 _ => {

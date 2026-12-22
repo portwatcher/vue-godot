@@ -28,7 +28,7 @@ const CASCADE: [&str; 24] = [
     "w-20", "themed", "card", "grow", "mark", "late", "scope", "on", "sign", "tick", "flex", "off", "narrow", "top", "deep", "wide", "badge",
     "after", "panel", "wrap", "icon", "label", "error", "press",
 ];
-const TOKENS: [&str; 97] = [
+const TOKENS: [&str; 100] = [
     "0", "1", "-1", "2", "0.5", "1e9", "-1e9", "1e39", "0px", "1px", "-3px", "20px", "1e7px", "50%", "-20%", "100%", "3e5%", "1fr", "0fr", "auto",
     "none", "inherit", "initial", "unset", "normal", "red", "currentcolor", "#12", "#1234", "rgb(1 2 3)", "rgb(1,2)", "rgb(1% 2% 3% 4% 5%)",
     "hsl(1 2% 3%)", "oklch(1 2 3)", "color-mix(in srgb, red, blue)", "calc(1px + 2%)", "calc(1px * -1)", "calc(infinity * 1px)", "calc(1px / 0)",
@@ -37,7 +37,7 @@ const TOKENS: [&str; 97] = [
     "max-content", "fit-content", "repeat(3, 1fr)", "repeat(auto-fill, minmax(10px, 1fr))", "minmax(1px, 2fr)", "span 3", "a / b", "/", ",",
     "linear-gradient(red, blue)", "radial-gradient(red, blue)", "0 0 / 16px 16px", "1s", "-1s", "infinite", "fade", "grow", "inline-size", "size",
     "\"a b\"", "'x y' 'x z'", "polygon(0 0, 1px 1px, 50% 3%)", "url(x)", "10cqw", "2em", "1rem", "100vh", "underline", "line-through", "ellipsis",
-    "monospace", "contain", "cover", "intersect", "round",
+    "counter(a)", "counters(a, \".\", lower-roman)", "a 2147483647", "monospace", "contain", "cover", "intersect", "round",
     "url(\"data:image/svg+xml,%3Csvg viewBox='0 0 9 9' xmlns='http://www.w3.org/2000/svg'%3E%3Ccircle cx='4' cy='4' r='3'%3E%3Canimate attributeName='r' values='1;4' dur='1s' repeatCount='indefinite'/%3E%3C/circle%3E%3C/svg%3E\")",
 ];
 const ATTRIBUTES: [&str; 21] = [

@@ -61,6 +61,11 @@ transform on that item, without JavaScript, cascade or layout.
   content inside, in the colour of that element. Its place and thickness come from the font, `text-decoration-thickness` and
   `text-underline-offset`.
 
+### Counters
+
+- `counter()` and `counters()` in `content` work with `counter-reset`, `counter-increment` and `counter-set`. The styles are the
+  decimal, alphabetic and Roman ones; any other style shows digits. The numbers are written before each layout.
+
 ### Masks and SVG pictures
 
 - `mask-image` and `background-image` take gradients and SVG documents in `data:` addresses. An address of a file draws nothing.

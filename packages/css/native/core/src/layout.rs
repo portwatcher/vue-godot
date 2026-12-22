@@ -940,6 +940,7 @@ impl Engine {
     }
 
     fn lay_out(&mut self) {
+        self.count();
         self.layout_dirty = false;
         self.paint_dirty = true;
         self.stack = stack_address();
