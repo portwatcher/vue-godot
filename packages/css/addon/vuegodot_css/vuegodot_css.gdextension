@@ -1,7 +1,7 @@
 [configuration]
 
 entry_symbol = "vuegodot_css_library_init"
-compatibility_minimum = "4.4"
+compatibility_minimum = "4.8"
 reloadable = false
 
 [libraries]

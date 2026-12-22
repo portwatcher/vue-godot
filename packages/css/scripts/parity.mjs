@@ -7,7 +7,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
-import { artifacts, preparePage, runGodot } from './lib.mjs'
+import { artifacts, FIXTURES, preparePage, runGodot } from './lib.mjs'
 import { comparePictures } from './pixels.mjs'
 
 const { values, positionals } = parseArgs({
@@ -23,7 +23,7 @@ const { values, positionals } = parseArgs({
     limit: { type: 'string', default: '40' },
   },
 })
-const names = positionals.length ? positionals : values.html ? [values.name] : ['login-card', 'layout-mix', 'controls', 'list']
+const names = positionals.length ? positionals : values.html ? [values.name] : FIXTURES
 const percent = (part, whole) => (whole ? ((100 * part) / whole).toFixed(1) : '0.0')
 const describe = (node, nodes) => {
   if (node.text !== undefined) return `"${node.text.trim().slice(0, 28)}"`

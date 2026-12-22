@@ -544,7 +544,7 @@ void CssSurface::draw_rounded(RID canvas, const Rect2 &rect, const VgcssBox &box
 	bool framed = true;
 	float thinnest = INFINITY;
 	for (size_t i = 0; i < 4; i++) {
-		look.radius[i] = box.radius[i] * pixel_ratio;
+		look.radius[i] = { box.radius[i][0] * pixel_ratio, box.radius[i][1] * pixel_ratio };
 		framed = framed && box.border[i] > 0.0f && box.border_color[i].a >= 1.0f;
 		thinnest = MIN(thinnest, box.border[i]);
 	}
@@ -553,8 +553,10 @@ void CssSurface::draw_rounded(RID canvas, const Rect2 &rect, const VgcssBox &box
 	if (framed) {
 		// Two smooth edges on top of each other would let the fill shine through: end it below the border.
 		inside = rect.grow(-0.5f * thinnest);
-		for (float &radius : body.radius) {
-			radius = MAX(0.0f, radius - 0.5f * thinnest * pixel_ratio);
+		for (auto &corner : body.radius) {
+			for (float &radius : corner) {
+				radius = MAX(0.0f, radius - 0.5f * thinnest * pixel_ratio);
+			}
 		}
 	}
 	shapes.draw(canvas, inside, pixel_ratio, body, to_color(box.fill));
@@ -590,10 +592,13 @@ void CssSurface::draw_box(uint32_t id, const VgcssBox &box) {
 		// The deviation of the blur is half of the CSS value.
 		look.blur = 0.5f * box.blur * pixel_ratio;
 		for (size_t i = 0; i < 4; i++) {
-			look.radius[i] = box.radius[i] > 0.0f ? MAX(0.0f, box.radius[i] + box.spread) * pixel_ratio : 0.0f;
+			for (size_t axis = 0; axis < 2; axis++) {
+				const float radius = box.radius[i][axis];
+				look.radius[i][axis] = radius > 0.0f ? MAX(0.0f, radius + box.spread) * pixel_ratio : 0.0f;
+			}
 		}
 		shapes.draw(canvas, rect.grow(box.spread), pixel_ratio, look, to_color(box.fill));
-	} else if (box.radius[0] <= 0.0f && box.radius[1] <= 0.0f && box.radius[2] <= 0.0f && box.radius[3] <= 0.0f) {
+	} else if (std::all_of(std::begin(box.radius), std::end(box.radius), [](const float(&r)[2]) { return r[0] <= 0.0f || r[1] <= 0.0f; })) {
 		draw_square(canvas, rect, box);
 	} else {
 		draw_rounded(canvas, rect, box);

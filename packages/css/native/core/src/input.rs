@@ -343,8 +343,8 @@ impl Engine {
         let r = radii(&slot.style, size);
         let corners = [(0.0, 0.0, r[0]), (size[0], 0.0, r[1]), (size[0], size[1], r[2]), (0.0, size[1], r[3])];
         let cut = corners.iter().any(|&(cx, cy, r)| {
-            let (dx, dy) = (r - (p[0] - cx).abs(), r - (p[1] - cy).abs());
-            dx > 0.0 && dy > 0.0 && dx * dx + dy * dy > r * r
+            let [dx, dy] = [r[0] - (p[0] - cx).abs(), r[1] - (p[1] - cy).abs()];
+            dx > 0.0 && dy > 0.0 && (dx / r[0]).hypot(dy / r[1]) > 1.0
         });
         if cut { NONE } else { node }
     }

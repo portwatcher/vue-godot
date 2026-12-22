@@ -37,10 +37,23 @@ transform on that item, without JavaScript, cascade or layout.
 | `packages/css/src/contract.ts` | `ElementHost`, the whole element interface as types |
 | `packages/css/src/ua.css` | Default styles of the HTML elements |
 | `packages/css/native/core` | Rust core and its tests |
-| `packages/css/native/src` | `CssSurface`, the Godot shell |
+| `packages/css/native/src` | `CssSurface`, the Godot shell. `shapes.cpp` draws rounded boxes and shadows |
 | `packages/css/addon/vuegodot_css` | The add-on that an app installs |
 | `packages/css/src/host.ts` | `SurfaceHost`: the element interface over the native control |
 | `packages/css/scripts` | Native build, benchmark, parity, coverage |
+
+### Rounded boxes and pixels of the screen
+
+`StyleBoxFlat` uploads GPU buffers for each box. So a rounded box, a ring or a shadow is a nine-patch from a shared texture of white
+masks, tinted with the colour. `shapes.cpp` makes a mask on the CPU once for each combination of radii, widths and blur, with exact
+edges and a Gaussian blur, at the resolution of the screen. Boxes with square corners are plain rectangles.
+
+`set_screen` tells the engine the number of physical pixels for each CSS pixel. As in Chrome on a phone:
+
+- Border and outline widths, ascents and descents are whole physical pixels, also in the layout. At a ratio of 2.625, `1px` is
+  2 physical pixels, so 0.762 CSS pixels.
+- Boxes, baselines and scroll positions are drawn on whole physical pixels. Rectangles that the engine reports are not rounded.
+- Glyphs are rendered at the physical size.
 
 ## Choice of the layout library: Taffy
 
@@ -240,6 +253,9 @@ An activation from an assistive tool arrives as `click` with `pointerId` -1. A f
 
 The interface is frozen since 2026-12-22. A later change needs the agreement of its users and a line here.
 
+- 2026-12-22: `prevented` on a touch `pointerup` or `pointerout` keeps the focus (asked by the DOM layer). `SurfaceHost` has `goBack()`
+  and `dispose()` in addition to `ElementHost`.
+
 ### Errors
 
 A table of another format version is refused before anything changes, so build the app again. A malformed batch is refused
@@ -254,8 +270,9 @@ npm run parity --workspace=packages/css
 
 The tool lays out the same page in headless Chrome and in Godot and lists every box
 that differs by more than 1 px. The fixtures are public pages: a login card, a mix of
-layouts, form controls, and a list of 1,004 elements. Results of 2026-12-22 (Chrome 159, Godot 4.8,
-macOS), equal at 412x915 and 1000x700:
+layouts, form controls, and a list of 1,004 elements. `--ratio 2.625` compares at the pixel ratio of a phone; Chrome then really runs
+at this ratio, because the emulated ratio of the developer tools does not put boxes on physical pixels. Results of 2026-12-22
+(Chrome 159, Godot 4.8, macOS), equal at 412x915 and 1000x700, and at the ratios 1 and 2.625:
 
 | Page | Elements within 1 px | Texts within 1 px | Worst text advance error |
 |---|---|---|---|
@@ -270,12 +287,12 @@ The one text is a line clamp: Chrome also reports the hidden lines.
 picture, so text antialiasing counts little. Each pixel belongs to the last node in document order that covers it, and the table lists the
 nodes with the most differences. This finds what box positions cannot show, such as a missing check mark:
 
-| Page | 412x915 | 1000x700 |
-|---|---|---|
-| Login card | 0.24 % | 0.56 % |
-| Layout mix | 0.88 % | 0.30 % |
-| Controls | 0.10 % | 0.05 % |
-| List | 0.66 % | 0.21 % |
+| Page | 412x915 | 412x915, ratio 2.625 | 1000x700 | 1000x700, ratio 2.625 |
+|---|---|---|---|---|
+| Login card | 0.17 % | 0.28 % | 0.09 % | 0.16 % |
+| Layout mix | 0.78 % | 0.65 % | 0.31 % | 0.36 % |
+| Controls | 0.05 % | 0.18 % | 0.03 % | 0.10 % |
+| List | 0.50 % | 1.12 % | 0.14 % | 0.46 % |
 
 `npm run smoke` sends real Godot input events to the controls page and checks events, focus, text and scroll position.
 
@@ -289,14 +306,17 @@ Godot 4.8 editor binary, 412x915 window. First run after start, middle of three 
 | Compile the CSS (build time) | 7.3 ms | 5.0 ms |
 | Load the table | 0.5 ms | 0.4 ms |
 | Cascade | 0.2 ms | 1.5 ms |
-| Boxes, text shaping, layout | 5.8 ms | 9.7 ms |
-| Paint | 5.4 ms | 11.3 ms |
-| Mount without load | 11.1 ms | 23.0 ms |
-| Mount again (median of 15) | 8.0 ms | 18.8 ms |
-| One colour class (median) | 0.02 ms | 0.09 ms |
-| One size class (median) | 0.02 ms | 0.13 ms |
+| Boxes, text shaping, layout | 5.6 ms | 10.2 ms |
+| Paint | 5.8 ms | 7.7 ms |
+| Mount without load | 11.6 ms | 19.7 ms |
+| Mount again (median of 15) | 8.7 ms | 16.0 ms |
+| One colour class (median) | 0.01 ms | 0.10 ms |
+| One size class (median) | 0.02 ms | 0.14 ms |
 
-Memory for each element of the list: 2.6 KB in the core and 4.6 KB in Godot.
+Most of the paint time is the first rendering of the glyphs. The bench loads its fonts again for each mount; in an app the second
+mount of the list paints in 1.9 ms.
+
+Memory for each element of the list: 2.6 KB in the core and 6.9 KB in Godot.
 A scroll step of the list takes about 0.3 µs on the main thread, and a frame takes the same 0.5 ms (CPU and GPU) while it scrolls
 as while it stands still.
 
@@ -322,10 +342,9 @@ box as a plain rectangle, which is wrong for rounded corners, it was 16 ms.
 ## Known gaps of the prototype
 
 - **Paint**: gradients and background images, ellipsis, underline, dashed
-  borders, a different colour for each border side of a rounded box, rounded clips, group opacity, inset
+  borders, rounded clips, group opacity, inset
   blur, `filter`, `backdrop-filter`, `clip-path` other than `polygon()`, masks, backgrounds of inline
-  elements, SVG and pictures. Shadows use a linear fade.
-- **Dense screens**: text is drawn at one pixel for each CSS pixel and then scaled, so it is soft on a phone screen.
+  elements, SVG and pictures.
 - **Behaviour**: transitions and animations, touch selection handles, the list of a `select`, cursor shapes.
 - **Cascade**: `@container` conditions are ignored, `@starting-style` and `@font-face` are not
   read, and vendor pseudo elements do not match. `z-index` sorts inside the parent only.

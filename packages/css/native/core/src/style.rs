@@ -182,7 +182,8 @@ pub struct Style {
     pub border_color: [Rgba; 4],
     pub border_width: [f32; 4],
     pub border_on: [bool; 4],
-    pub radius: [Lp; 4],
+    /// Horizontal and vertical radius of each corner, clockwise from the top left one.
+    pub radius: [[Lp; 2]; 4],
     pub shadows: Rc<[Shadow]>,
     pub outline_width: f32,
     pub outline_on: bool,
@@ -299,7 +300,7 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
         border_color: [current; 4],
         border_width: [3.0; 4],
         border_on: [false; 4],
-        radius: [Lp::default(); 4],
+        radius: [[Lp::default(); 2]; 4],
         shadows: Rc::new([]),
         outline_width: 3.0,
         outline_on: false,
@@ -1010,14 +1011,16 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         Prop::BorderInlineStartColor => s.border_color[start] = paint(first)?,
         Prop::BorderInlineEndColor => s.border_color[end] = paint(first)?,
         Prop::BorderRadius => {
-            let horizontal = toks.split(|t| *t == Tok::Slash).next()?;
-            s.radius = sides(horizontal, |t| small(t, &u))?;
+            let mut parts = toks.split(|t| *t == Tok::Slash);
+            let across = sides(parts.next()?, |t| small(t, &u))?;
+            let down = parts.next().map_or(Some(across), |part| sides(part, |t| small(t, &u)))?;
+            s.radius = std::array::from_fn(|i| [across[i], down[i]]);
         }
         // Radii run clockwise from the top left corner.
-        Prop::BorderTopLeftRadius | Prop::BorderStartStartRadius => s.radius[0] = small(first, &u)?,
-        Prop::BorderTopRightRadius | Prop::BorderStartEndRadius => s.radius[1] = small(first, &u)?,
-        Prop::BorderBottomRightRadius | Prop::BorderEndEndRadius => s.radius[2] = small(first, &u)?,
-        Prop::BorderBottomLeftRadius | Prop::BorderEndStartRadius => s.radius[3] = small(first, &u)?,
+        Prop::BorderTopLeftRadius | Prop::BorderStartStartRadius => s.radius[0] = [small(first, &u)?, small(toks.get(1).unwrap_or(first), &u)?],
+        Prop::BorderTopRightRadius | Prop::BorderStartEndRadius => s.radius[1] = [small(first, &u)?, small(toks.get(1).unwrap_or(first), &u)?],
+        Prop::BorderBottomRightRadius | Prop::BorderEndEndRadius => s.radius[2] = [small(first, &u)?, small(toks.get(1).unwrap_or(first), &u)?],
+        Prop::BorderBottomLeftRadius | Prop::BorderEndStartRadius => s.radius[3] = [small(first, &u)?, small(toks.get(1).unwrap_or(first), &u)?],
         Prop::Overflow | Prop::OverflowX | Prop::OverflowY => {
             let one = |t: &Tok| {
                 Some(match word(Some(t)) {
