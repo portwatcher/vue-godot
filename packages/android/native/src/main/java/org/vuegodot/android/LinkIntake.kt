@@ -11,8 +11,11 @@ import androidx.activity.ComponentActivity
  * when it recreates it, for example when the user comes back to an app whose
  * process was killed. A link that JavaScript has already read must not run a
  * second time, so "read" is stored in the activity's saved state.
+ *
+ * A link is passed on as it is, with the part after "#". It can hold a sign-in
+ * code, so it is never logged.
  */
-internal class LinkIntake(activity: ComponentActivity, private val onLink: (String) -> Unit) {
+internal class LinkIntake(activity: ComponentActivity, private val onLink: (url: String, source: String) -> Unit) {
     private val initial: String
     @Volatile private var taken = false
 
@@ -24,7 +27,7 @@ internal class LinkIntake(activity: ComponentActivity, private val onLink: (Stri
         taken = restored?.getBoolean(TAKEN) == true || fromRecents
         initial = if (taken) "" else url
         registry.registerSavedStateProvider(STATE_KEY) { Bundle().apply { putBoolean(TAKEN, taken) } }
-        activity.addOnNewIntentListener { intent -> linkOf(intent).takeIf { it.isNotEmpty() }?.let(onLink) }
+        activity.addOnNewIntentListener { intent -> linkOf(intent).takeIf { it.isNotEmpty() }?.let { onLink(it, sourceOf(intent)) } }
     }
 
     fun takeInitial(): String {
@@ -35,8 +38,12 @@ internal class LinkIntake(activity: ComponentActivity, private val onLink: (Stri
     private fun linkOf(intent: Intent?): String =
         if (intent?.action == Intent.ACTION_VIEW) intent.dataString.orEmpty() else ""
 
-    private companion object {
-        const val STATE_KEY = "org.vuegodot.android.link"
-        const val TAKEN = "taken"
+    private fun sourceOf(intent: Intent) = if (intent.getStringExtra(SOURCE) == "notification") "notification" else "link"
+
+    companion object {
+        /** Extra of the links that the app's own notifications open. */
+        const val SOURCE = "org.vuegodot.android.source"
+        private const val STATE_KEY = "org.vuegodot.android.link"
+        private const val TAKEN = "taken"
     }
 }

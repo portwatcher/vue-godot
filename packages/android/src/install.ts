@@ -3,11 +3,21 @@ import type { DeviceCapabilityStatus } from '@vue-godot/device'
 import { readString } from '@vue-godot/device/native'
 import { ANDROID_PLUGIN_NAME, nativeAndroid } from './native/bridge.js'
 import { createNativeEventSource } from './native/events.js'
+import { createAndroidAudioSession } from './services/audio-session.js'
 import { createAndroidBack } from './services/back.js'
 import { createAndroidBrowser } from './services/browser.js'
+import { createAndroidFiles } from './services/files.js'
+import { androidHaptics } from './services/haptics.js'
 import { createAndroidInsets } from './services/insets.js'
 import { createAndroidLinks } from './services/links.js'
+import { createAndroidMicrophone } from './services/microphone.js'
+import { createAndroidNetwork } from './services/network.js'
+import { androidNotifications } from './services/notifications.js'
+import type { AndroidServicePart } from './services/part.js'
+import { createAndroidPermissions } from './services/permissions.js'
 import { createAndroidSecureStorage } from './services/secure-storage.js'
+import { androidSensors } from './services/sensors.js'
+import { createAndroidSystem } from './services/system.js'
 import { ANDROID_FEATURES, androidStatus, androidStatuses } from './status.js'
 import type { AndroidFeature } from './status.js'
 
@@ -47,26 +57,31 @@ export function installAndroid(options: InstallAndroidOptions = {}): AndroidInst
   } else if (nativeAndroid.isAndroid()) {
     const links = createAndroidLinks()
     const browser = createAndroidBrowser()
-    const storage = createAndroidSecureStorage(options.secureStorageName ?? 'default')
-    const insets = createAndroidInsets()
-    const back = createAndroidBack()
-    cleanups.push(
-      registerDeviceCapability(links.adapter),
-      registerDeviceCapability(browser.adapter),
-      registerDeviceCapability(storage.adapter),
-      registerDeviceCapability(insets.adapter),
-      registerDeviceCapability(back.adapter),
-    )
+    const services: AndroidServicePart[] = [
+      browser,
+      createAndroidSecureStorage(options.secureStorageName ?? 'default'),
+      createAndroidInsets(),
+      createAndroidBack(),
+      createAndroidPermissions(),
+      ...createAndroidFiles(),
+      createAndroidMicrophone(),
+      createAndroidAudioSession(),
+      createAndroidSystem(),
+      createAndroidNetwork(),
+      androidHaptics,
+      androidSensors,
+      androidNotifications,
+    ]
     const events = createNativeEventSource()
     events.on('link', (data) => {
       const url = readString(data, 'url')
-      if (!browser.takeLink(url)) links.deliver(url)
+      if (!browser.takeLink(url)) links.deliver(url, readString(data, 'source', 'link'))
     })
-    events.on('browser', browser.handleEvent)
-    events.on('secure-storage', storage.handleEvent)
-    events.on('insets', insets.handleEvent)
-    events.on('back', back.handleEvent)
-    events.on('back-progress', back.handleEvent)
+    cleanups.push(registerDeviceCapability(links.adapter))
+    for (const { adapter, events: handlers = {} } of services) {
+      cleanups.push(registerDeviceCapability(adapter))
+      for (const [type, handler] of Object.entries(handlers)) events.on(type, handler)
+    }
     events.start()
     cleanups.push(() => events.stop())
   }

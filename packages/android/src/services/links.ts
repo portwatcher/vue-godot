@@ -8,7 +8,7 @@ const MAX_WAITING_LINKS = 16
 export interface AndroidLinks {
   adapter: DeepLinkAdapter
   /** Hand a link to the app, or keep it until a handler is there. */
-  deliver(url: string): void
+  deliver(url: string, source: string): void
 }
 
 export function createAndroidLinks(): AndroidLinks {
@@ -34,8 +34,8 @@ export function createAndroidLinks(): AndroidLinks {
         }
       },
     },
-    deliver(url) {
-      const event = { url, source: 'link' }
+    deliver(url, source) {
+      const event = { url, source }
       if (handlers.size === 0) {
         waiting.push(event)
         if (waiting.length > MAX_WAITING_LINKS) waiting.shift()

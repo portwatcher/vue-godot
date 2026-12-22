@@ -9,6 +9,13 @@ export const device = {
   ...(await import('@vue-godot/device/insets')),
   ...(await import('@vue-godot/device/back')),
   ...(await import('@vue-godot/device/system')),
+  ...(await import('@vue-godot/device/files')),
+  ...(await import('@vue-godot/device/permissions')),
+  ...(await import('@vue-godot/device/microphone-capture')),
+  ...(await import('@vue-godot/device/audio-session')),
+  ...(await import('@vue-godot/device/network')),
+  ...(await import('@vue-godot/device/haptics')),
+  ...(await import('@vue-godot/device/sensors')),
 }
 export const { installAndroid, isDeepLinkConfigured } = await import('../dist/index.js')
 
@@ -30,14 +37,17 @@ export function reset() {
   godot.resetGodot()
   engine().settings['vue_godot_android/deep_links/schemes'] = ['myapp']
   engine().settings['vue_godot_android/deep_links/hosts'] = ['example.com/auth']
+  for (const service of ['microphone', 'notifications', 'network_state']) {
+    engine().settings[`vue_godot_android/services/${service}`] = true
+  }
 }
 
 /** A Dictionary as godot-js-runtime returns it: fields only through get(). */
-function dictionary(values) {
+export function dictionary(values) {
   return { get: (key) => values[key] ?? null }
 }
 
-function godotArray(items) {
+export function godotArray(items) {
   return { size: () => items.length, get_indexed: (index) => items[index] }
 }
 
@@ -55,6 +65,7 @@ export function installNative(overrides = {}) {
     listenerCount: () => pending.listeners.length,
     initialUrl: '',
     insets: {},
+    permissions: {},
     push(...events) {
       queue.push(...events)
       pending.emit()
@@ -71,6 +82,8 @@ export function installNative(overrides = {}) {
           return '0.0.1'
         case 'takeInitialUrl':
           return native.initialUrl
+        case 'queryPermission':
+          return native.permissions[args[0]] ?? 'granted'
         case 'readInsets':
           return dictionary(native.insets)
         case 'takeEvents': {

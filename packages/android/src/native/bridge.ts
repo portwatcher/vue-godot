@@ -11,8 +11,21 @@ import {
   readString,
 } from '@vue-godot/device/native'
 import type {
+  AppState,
+  AppStateEvent,
+  AudioFocusState,
+  AudioOutput,
+  AudioRoute,
+  DevicePermissionState,
+  HapticKind,
   InsetEdges,
+  MotionSensorKind,
+  MotionSensorValue,
+  NetworkState,
+  NotificationChannel,
+  PickedFile,
   NativeWindowInsets,
+  SaveFileRequest,
   SecureStorageOperation,
 } from '@vue-godot/device'
 
@@ -38,8 +51,8 @@ export interface NativeEventBatch {
 }
 
 export type NativeSecureStorageReply =
-  | { id: number; ok: true; value: string | null }
-  | { id: number; ok: false; reason: string; error: string }
+  | { ok: true; value: string | null }
+  | { ok: false; reason: string; error: string }
 
 function singleton(): AndroidSingleton | null {
   if (!Engine.has_singleton(SINGLETON)) return null
@@ -58,6 +71,30 @@ function readList(value: unknown): unknown[] {
   const read = list.get_indexed ?? list.get
   if (typeof read !== 'function') return []
   return Array.from({ length: Number(list.size()) }, (_, index) => read.call(list, index))
+}
+
+/** One of the known words, else the fallback. */
+function word<TWord extends string>(value: unknown, words: readonly TWord[], fallback: TWord): TWord {
+  return words.find((entry) => entry === value) ?? fallback
+}
+
+const OUTPUTS: readonly AudioOutput[] = ['speaker', 'earpiece', 'wired', 'bluetooth', 'other']
+const NETWORKS: ReadonlyArray<NetworkState['type']> = ['wifi', 'cellular', 'ethernet', 'other', 'none']
+const FOCUS_STATES: readonly AudioFocusState[] = ['gained', 'duck', 'paused', 'lost']
+const APP_STATES: readonly AppState[] = ['active', 'inactive', 'background']
+const PERMISSION_STATES: readonly DevicePermissionState[] = ['granted', 'denied', 'prompt', 'unknown']
+
+export interface NativeMicrophoneBlock {
+  pcm16: Uint8Array
+  rms: number
+  peak: number
+  droppedBefore: number
+}
+
+function readBytes(value: unknown): Uint8Array {
+  if (value instanceof Uint8Array) return value
+  const packed = value as { to_array_buffer?: () => ArrayBuffer } | null | undefined
+  return typeof packed?.to_array_buffer === 'function' ? new Uint8Array(packed.to_array_buffer()) : new Uint8Array(0)
 }
 
 function readEdges(value: unknown, name: string): InsetEdges {
@@ -105,11 +142,10 @@ export const nativeAndroid = {
     call('secureStorage', id, operation, store, item, value)
   },
   readSecureStorageReply(data: unknown): NativeSecureStorageReply {
-    const id = readNumber(data, 'id')
     if (!readBoolean(data, 'ok')) {
-      return { id, ok: false, reason: readString(data, 'reason'), error: readString(data, 'error') }
+      return { ok: false, reason: readString(data, 'reason'), error: readString(data, 'error') }
     }
-    return { id, ok: true, value: readBoolean(data, 'found') ? readString(data, 'value') : null }
+    return { ok: true, value: readBoolean(data, 'found') ? readString(data, 'value') : null }
   },
   readInsets(): NativeWindowInsets {
     const data = call('readInsets')
@@ -130,5 +166,115 @@ export const nativeAndroid = {
   },
   leaveApp(): void {
     call('leaveApp')
+  },
+  pickFiles(id: number, options: { accept: string; multiple: boolean; maxBytes: number; source: string }): void {
+    call('pickFiles', id, JSON.stringify(options))
+  },
+  readPickedFiles(data: unknown): PickedFile[] {
+    return readList(readField(data, 'files')).map((file) => ({
+      name: readString(file, 'name'),
+      type: readString(file, 'mime'),
+      size: readNumber(file, 'size'),
+      lastModified: readNumber(file, 'lastModified'),
+      path: readString(file, 'path'),
+    }))
+  },
+  saveFile(id: number, request: SaveFileRequest): void {
+    call('saveFile', id, JSON.stringify(request))
+  },
+  share(id: number, content: { title: string; text: string; files: string[] }): void {
+    call('share', id, JSON.stringify(content))
+  },
+  queryPermission(name: string): DevicePermissionState {
+    return word(call('queryPermission', name), PERMISSION_STATES, 'unknown')
+  },
+  requestPermission(id: number, name: string): void {
+    call('requestPermission', id, name)
+  },
+  readPermission(data: unknown): DevicePermissionState {
+    return word(readField(data, 'state'), PERMISSION_STATES, 'unknown')
+  },
+  openAppSettings(): void {
+    call('openAppSettings')
+  },
+  startMicrophone(id: number, options: { sampleRate: number; blockMs: number; maxQueueMs: number; voiceProcessing: boolean }): void {
+    call('startMicrophone', id, JSON.stringify(options))
+  },
+  stopMicrophone(id: number): void {
+    call('stopMicrophone', id)
+  },
+  takeMicrophoneBlocks(id: number): NativeMicrophoneBlock[] {
+    return readList(readField(call('takeMicrophoneBlocks', id), 'blocks')).map((block) => ({
+      pcm16: readBytes(readField(block, 'pcm')),
+      rms: readNumber(block, 'rms'),
+      peak: readNumber(block, 'peak'),
+      droppedBefore: readNumber(block, 'droppedBefore'),
+    }))
+  },
+  requestAudioFocus(id: number, voice: boolean, mayDuck: boolean): boolean {
+    return call('requestAudioFocus', id, voice, mayDuck) === true
+  },
+  releaseAudioFocus(id: number): void {
+    call('releaseAudioFocus', id)
+  },
+  readFocusState(data: unknown): AudioFocusState {
+    return word(readField(data, 'state'), FOCUS_STATES, 'lost')
+  },
+  readAudioOutput(): AudioOutput {
+    return word(call('readAudioOutput'), OUTPUTS, 'other')
+  },
+  watchAudioRoute(on: boolean): void {
+    call('watchAudioRoute', on)
+  },
+  readAudioRoute(data: unknown): AudioRoute {
+    return { output: word(readField(data, 'output'), OUTPUTS, 'other'), becomingNoisy: readBoolean(data, 'becomingNoisy') }
+  },
+  readLocales(): string[] {
+    return String(call('readLocales') ?? '').split(',').filter((locale) => locale !== '')
+  },
+  readAppState(data: unknown): AppStateEvent {
+    return { state: word(readField(data, 'state'), APP_STATES, 'active'), at: readNumber(data, 'at') }
+  },
+  readNetwork(): NetworkState {
+    return this.readNetworkState(call('readNetwork'))
+  },
+  readNetworkState(data: unknown): NetworkState {
+    return {
+      online: readBoolean(data, 'online'),
+      validated: readBoolean(data, 'validated'),
+      type: word(readField(data, 'network'), NETWORKS, 'none'),
+      metered: readBoolean(data, 'metered'),
+    }
+  },
+  watchNetwork(on: boolean): void {
+    call('watchNetwork', on)
+  },
+  hapticFeedback(kind: HapticKind): boolean {
+    return call('hapticFeedback', kind) === true
+  },
+  startSensor(kind: MotionSensorKind, hz: number): boolean {
+    return call('startSensor', kind, hz) === true
+  },
+  readSensor(kind: MotionSensorKind): MotionSensorValue {
+    const data = call('readSensor', kind)
+    return {
+      x: readNumber(data, 'x'),
+      y: readNumber(data, 'y'),
+      z: readNumber(data, 'z'),
+      w: readNumber(data, 'w'),
+      timestamp: readNumber(data, 'timestamp'),
+    }
+  },
+  stopSensor(kind: MotionSensorKind): void {
+    call('stopSensor', kind)
+  },
+  setNotificationChannel(channel: NotificationChannel): void {
+    call('setNotificationChannel', JSON.stringify(channel))
+  },
+  showNotification(notification: { id: string; channel: string; title: string; body: string; openUrl: string }): boolean {
+    return call('showNotification', JSON.stringify(notification)) === true
+  },
+  cancelNotification(id: string): void {
+    call('cancelNotification', id)
   },
 }

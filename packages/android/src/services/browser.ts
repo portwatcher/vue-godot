@@ -4,12 +4,11 @@ import { readNumber, readString } from '@vue-godot/device/native'
 import { ANDROID_PLUGIN_NAME, nativeAndroid } from '../native/bridge.js'
 import { isDeepLinkConfigured, readDeepLinkSettings } from '../settings.js'
 import { androidStatus } from '../status.js'
+import type { AndroidServicePart } from './part.js'
 
-export interface AndroidBrowser {
-  adapter: BrowserSessionAdapter
+export interface AndroidBrowser extends AndroidServicePart {
   /** True when the link ended the open session. */
   takeLink(url: string): boolean
-  handleEvent(data: unknown): void
 }
 
 interface OpenPage {
@@ -64,34 +63,38 @@ export function createAndroidBrowser(): AndroidBrowser {
     })
   }
 
-  return {
-    adapter: {
-      capability: 'browser-session',
-      pluginName: ANDROID_PLUGIN_NAME,
-      getStatus: () => androidStatus('browser-session'),
-      async openSession({ url, redirectPrefixes, toolbarColor, signal }) {
-        const settings = readDeepLinkSettings()
-        const unknown = redirectPrefixes.filter((prefix) => !isDeepLinkConfigured(prefix, settings))
-        if (unknown.length > 0) {
-          throw createDeviceCapabilityError('export-misconfiguration', 'browser-session', {
-            message: `Android does not open this app with ${unknown.join(', ')}: add the scheme to vue_godot_android/deep_links/schemes, or the https host to vue_godot_android/deep_links/hosts.`,
-          })
-        }
-        return open(url, redirectPrefixes, toolbarColor, signal)
-      },
-      async openPage(url) {
-        await open(url, [])
-      },
+  const adapter: BrowserSessionAdapter = {
+    capability: 'browser-session',
+    pluginName: ANDROID_PLUGIN_NAME,
+    getStatus: () => androidStatus('browser-session'),
+    async openSession({ url, redirectPrefixes, toolbarColor, signal }) {
+      const settings = readDeepLinkSettings()
+      const unknown = redirectPrefixes.filter((prefix) => !isDeepLinkConfigured(prefix, settings))
+      if (unknown.length > 0) {
+        throw createDeviceCapabilityError('export-misconfiguration', 'browser-session', {
+          message: `Android does not open this app with ${unknown.join(', ')}: add the scheme to vue_godot_android/deep_links/schemes, or the https host to vue_godot_android/deep_links/hosts.`,
+        })
+      }
+      return open(url, redirectPrefixes, toolbarColor, signal)
     },
+    async openPage(url) {
+      await open(url, [])
+    },
+  }
+
+  return {
+    adapter,
     takeLink(url) {
       if (!page?.redirectPrefixes.some((prefix) => matchesRedirectPrefix(url, prefix))) return false
       page.settle({ type: 'redirect', url })
       return true
     },
-    handleEvent(data) {
-      if (!page || readNumber(data, 'id') !== page.id) return
-      if (readString(data, 'state') === 'failed') page.fail(new Error(`The web page could not be opened: ${readString(data, 'error')}`))
-      else page.settle({ type: 'dismissed' })
+    events: {
+      browser(data) {
+        if (!page || readNumber(data, 'id') !== page.id) return
+        if (readString(data, 'state') === 'failed') page.fail(new Error(`The web page could not be opened: ${readString(data, 'error')}`))
+        else page.settle({ type: 'dismissed' })
+      },
     },
   }
 }

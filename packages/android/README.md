@@ -2,7 +2,8 @@
 
 Android services for Vue Godot apps: sign-in and payment pages in a Custom Tab,
 links that open the app, secrets under an Android Keystore key, window insets
-with the moving keyboard, and the back gesture.
+with the moving keyboard, the back gesture, files and sharing, the microphone and the
+audio focus, notifications, network state, motion sensors and haptics.
 
 The package is the Android side only. Apps use the interfaces of
 [`@vue-godot/device`](../device/README.md), so screens hold no Android code.
@@ -50,7 +51,7 @@ if (result.type === 'redirect') await finishSignIn(result.url)
 | --- | --- |
 | `installAndroid(options?)` | Registers the services with `@vue-godot/device`. Registers nothing on other platforms. Returns `{ nativeVersion, statuses(), uninstall() }`. Calling it again returns the same installation. |
 | `options.secureStorageName` | Keeps the items of several stores in one app apart. Default `"default"`. A changed name does not find the old items. |
-| `ANDROID_FEATURES`, `AndroidFeature` | `browser-session`, `deep-links`, `secure-storage`, `insets`, `back`. |
+| `ANDROID_FEATURES`, `AndroidFeature` | The names of the services in `statuses()`. |
 | `readDeepLinkSettings()`, `isDeepLinkConfigured(prefix, settings)` | The exported link settings, and whether they cover an address. |
 | `ANDROID_PLUGIN_NAME` | `"vuegodot_android"`. |
 
@@ -61,6 +62,16 @@ if (result.type === 'redirect') await finishSignIn(result.url)
 | `getSecureItem()`, `setSecureItem()`, `removeSecureItem()` | `@vue-godot/device/secure-storage` | AES-256-GCM files, key in the Android Keystore |
 | `readInsets()`, `onInsetsChange()`, `setSystemBars()` | `@vue-godot/device/insets` | `WindowInsets`, `WindowInsetsController` |
 | `onBack()`, `leaveApp()` | `@vue-godot/device/back` | `OnBackPressedCallback` with progress |
+| `pickFiles()`, `saveFile()`, `readFileBytes()` | `@vue-godot/device/files` | Photo picker, document picker, `MediaStore` Downloads, create-document dialog |
+| `share()` | `@vue-godot/device/system` | Share sheet, files through a `FileProvider` |
+| `queryDevicePermission()`, `requestDevicePermission()`, `openAppSettings()` | `@vue-godot/device/permissions` | Runtime permissions `microphone` and `notifications` |
+| `startMicrophoneCapture()` | `@vue-godot/device/microphone-capture` | `AudioRecord` with echo cancellation and noise suppression |
+| `requestAudioFocus()`, `getAudioRoute()`, `onAudioRouteChange()` | `@vue-godot/device/audio-session` | `AudioManager` |
+| `getPreferredLocales()`, `onAppStateChange()` | `@vue-godot/device/system` | Languages of the app or the phone, activity states |
+| `getNetworkState()`, `onNetworkChange()` | `@vue-godot/device/network` | `ConnectivityManager` |
+| `hapticFeedback()` | `@vue-godot/device/haptics` | `performHapticFeedback()`; no `VIBRATE` permission |
+| `startSensor()` | `@vue-godot/device/sensors` | Gyroscope and game rotation vector |
+| `showNativeNotification()`, `cancelNativeNotification()`, `setNotificationChannel()` | `@vue-godot/device/system` | `NotificationManager`; no remote push |
 
 Without the add-on in the APK each service reports `missing-plugin`.
 
@@ -70,9 +81,16 @@ Without the add-on in the APK each service reports `missing-plugin`.
 | --- | --- |
 | `vue_godot_android/deep_links/schemes` | Custom schemes that open the app, e.g. `myapp` |
 | `vue_godot_android/deep_links/hosts` | Hosts of https App Links with an optional path prefix, e.g. `example.com/auth` |
+| `vue_godot_android/services/microphone` | Adds `RECORD_AUDIO`. Default off |
+| `vue_godot_android/services/notifications` | Adds `POST_NOTIFICATIONS`. Default off |
+| `vue_godot_android/services/network_state` | Adds `ACCESS_NETWORK_STATE`. Default off |
+| `vue_godot_android/notifications/icon` | A white PNG with transparency for the status bar. Default: a bell |
 
 The export plugin writes one intent filter for each entry and stops the export with
-an error when an entry is not valid. The add-on requests **no Android permission**.
+an error when an entry is not valid. With the three services off the add-on adds **no
+Android permission**. A service that is off reports `export-misconfiguration` and names
+its setting. Permissions are asked for only when the app calls
+`requestDevicePermission()`.
 
 ## Browser Sessions And Links
 
@@ -91,6 +109,10 @@ an error when an entry is not valid. The add-on requests **no Android permission
   scheme as its fallback, and always PKCE and `state`. An App Link needs
   `https://<host>/.well-known/assetlinks.json` with the package name and the
   fingerprint of the signing certificate.
+- The whole link arrives as the browser sent it, with the part after `#`. The add-on
+  writes no link to the log, also not in its error messages and diagnostic log.
+- The page opens in a `CustomTabsSession`, so the page can return to the app from a
+  script, without a tap of the user.
 - JavaScript does not run while the page covers the app. An `AbortSignal` rejects the
   promise; it cannot close the page.
 
@@ -119,6 +141,51 @@ an error when an entry is not valid. The add-on requests **no Android permission
   `android:enableOnBackInvokedCallback="true"` in the manifest of the build template;
   Android 16 has it on.
 
+## Files And Sharing
+
+- No permission is needed: the user chooses in screens of the system.
+- Picked files are copied to the app's cache, and `path` is the copy. It is gone after
+  the next start of the app. The bytes never pass through the script unless it calls
+  `readFileBytes()`.
+- A closed picker gives `[]`. A file over `maxBytes` or of another type rejects with
+  `FileExchangeError.reason` `too-large` or `wrong-type`.
+- `saveFile()` writes to Downloads; `ask: true`, and Android 9 and older, show the
+  dialog of the system.
+- `share()` can share files of `user://` and of the cache. It resolves when the share
+  sheet closes; Android does not say whether the user sent something.
+- When Android ends the app behind a system screen, the answer is lost.
+
+## Microphone And Audio Focus
+
+- Blocks are 16-bit mono PCM. Android records on its own thread; when the script is
+  late, up to `maxQueueMs` of sound waits, then the oldest blocks are lost and counted
+  in `droppedBefore`.
+- The capture ends with `onEnd({ reason })` when the app leaves the screen
+  (`background`) or another app takes the microphone (`interrupted`). It does not
+  start again on its own.
+- `echoCancellation` and `noiseSuppression` of the handle say what the device turned on.
+- Take the audio focus before the app plays speech, and stop at `paused` and `lost`.
+
+## Notifications, Network And App State
+
+- The notification permission is asked for with
+  `requestDevicePermission('notifications')`. `prompt` means that Android can still ask;
+  after `denied` only `openAppSettings()` helps.
+- A tap opens the app with `openUrl`. The link comes like any other one, with
+  `source: 'notification'` when the app was running.
+- `online` says that a network offers the internet, `validated` that Android's own test
+  reached it. That test can fail where the internet works, so do not block the app on it.
+- The script does not run in the background. `background` and `active` can arrive
+  together when the user is back; `at` holds the real times.
+
+## Finding Faults
+
+```bash
+adb shell setprop log.tag.VueGodotAndroid DEBUG
+```
+
+The add-on then logs its back and page events. The messages hold no links or values.
+
 ## Native Events
 
 Android delivers events before the script runs and while Godot is paused. The add-on
@@ -131,7 +198,7 @@ request are never dropped.
 | Command | Checks |
 | --- | --- |
 | `npm test --workspace=packages/android` | TypeScript, against a fake add-on |
-| `npm run build:native --workspace=packages/android` | Kotlin unit tests (event queue, encrypted files), then both AARs |
+| `npm run build:native --workspace=packages/android` | Kotlin unit tests (event queue, encrypted files, accept lists, audio blocks, permission states), then both AARs |
 | `npm run proof:android --workspace=android-demo -- <apk>` | Every service in an exported APK on a device or emulator |
 
 ## Requirements

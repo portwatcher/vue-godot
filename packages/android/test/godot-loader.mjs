@@ -36,7 +36,7 @@ export class SceneTree {
 }
 export function resetGodot() {
   for (const key of Object.keys(state)) delete state[key]
-  Object.assign(state, { os: 'Android', singletons: {}, settings: {}, tree: new SceneTree(), keyboard: 0, windowEvents: null })
+  Object.assign(state, { os: 'Android', singletons: {}, settings: {}, tree: new SceneTree(), keyboard: 0, windowEvents: null, files: {}, removed: [] })
 }
 resetGodot()
 
@@ -45,8 +45,24 @@ export class Engine {
   static get_singleton(name) { return state.singletons[name] }
   static get_main_loop() { return state.tree }
 }
-export class OS { static get_name() { return state.os } }
-export class ProjectSettings { static get_setting(name) { return state.settings[name] ?? null } }
+export class OS {
+  static get_name() { return state.os }
+  static get_cache_dir() { return '/cache' }
+}
+export class ProjectSettings {
+  static get_setting(name) { return state.settings[name] ?? null }
+  static globalize_path(path) { return path.replace('user://', '/data/files/') }
+}
+export class DirAccess {
+  static remove_absolute(path) { state.removed.push(path); delete state.files[path] }
+}
+export class FileAccess {
+  static ModeFlags = { READ: 1, WRITE: 2 }
+  static open(path) {
+    return { store_buffer: (data) => { state.files[path] = data; return true }, close() {} }
+  }
+}
+export class Input {}
 export class DisplayServer {
   static WindowEvent = { WINDOW_EVENT_GO_BACK_REQUEST: 5 }
   static virtual_keyboard_get_height() { return state.keyboard }

@@ -37,3 +37,14 @@ export function isDeepLinkConfigured(prefix: string, settings: DeepLinkSettings)
     return entryHost === host && parts[3].startsWith(entryPath)
   })
 }
+
+/** Services that are off until the project turns them on. */
+export type AndroidService = 'microphone' | 'network_state' | 'notifications'
+
+export function serviceSetting(service: AndroidService): string {
+  return `vue_godot_android/services/${service}`
+}
+
+export function isServiceOn(service: AndroidService): boolean {
+  return ProjectSettings.get_setting(serviceSetting(service)) === true
+}

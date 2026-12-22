@@ -1,10 +1,34 @@
 import type { DeviceCapabilityState, DeviceCapabilityStatus } from '@vue-godot/device'
 import { ANDROID_PLUGIN_NAME, nativeAndroid } from './native/bridge.js'
-import { readDeepLinkSettings } from './settings.js'
+import { isServiceOn, readDeepLinkSettings, serviceSetting } from './settings.js'
+import type { AndroidService } from './settings.js'
 
-export const ANDROID_FEATURES = ['browser-session', 'deep-links', 'secure-storage', 'insets', 'back'] as const
+export const ANDROID_FEATURES = [
+  'browser-session',
+  'deep-links',
+  'secure-storage',
+  'insets',
+  'back',
+  'files',
+  'share',
+  'permissions',
+  'microphone-capture',
+  'audio-session',
+  'system',
+  'network',
+  'haptics',
+  'sensors',
+  'notifications',
+] as const
 
 export type AndroidFeature = (typeof ANDROID_FEATURES)[number]
+
+/** Services that add a permission to the app: off until the project turns them on. */
+const SERVICES: Partial<Record<AndroidFeature, { service: AndroidService; permission?: string }>> = {
+  'microphone-capture': { service: 'microphone', permission: 'microphone' },
+  network: { service: 'network_state' },
+  notifications: { service: 'notifications', permission: 'notifications' },
+}
 
 export function androidStatus<TFeature extends AndroidFeature>(capability: TFeature): DeviceCapabilityStatus<TFeature> {
   const problem = (state: DeviceCapabilityState, message: string) => ({ capability, state, message })
@@ -25,6 +49,13 @@ export function androidStatus<TFeature extends AndroidFeature>(capability: TFeat
         'No link opens this app: set vue_godot_android/deep_links/schemes or vue_godot_android/deep_links/hosts and export again.',
       )
     }
+  }
+  const needs = SERVICES[capability]
+  if (needs && !isServiceOn(needs.service)) {
+    return problem('export-misconfiguration', `"${capability}" is off: set ${serviceSetting(needs.service)}=true and export again.`)
+  }
+  if (needs?.permission && nativeAndroid.queryPermission(needs.permission) !== 'granted') {
+    return problem('permission-denied', `The user has not allowed "${needs.permission}": call requestDevicePermission('${needs.permission}').`)
   }
   return { capability, state: 'supported', pluginName: ANDROID_PLUGIN_NAME }
 }

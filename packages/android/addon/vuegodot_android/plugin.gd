@@ -3,18 +3,33 @@ extends EditorPlugin
 
 const SCHEMES := "vue_godot_android/deep_links/schemes"
 const HOSTS := "vue_godot_android/deep_links/hosts"
+const ICON := "vue_godot_android/notifications/icon"
+## Each service adds its permission only when the project turns it on.
+const SERVICES := {
+	"vue_godot_android/services/microphone": "android.permission.RECORD_AUDIO",
+	"vue_godot_android/services/notifications": "android.permission.POST_NOTIFICATIONS",
+	"vue_godot_android/services/network_state": "android.permission.ACCESS_NETWORK_STATE",
+}
 
 var exporter: AndroidExporter
 
 
 func _enter_tree() -> void:
 	for setting: String in [SCHEMES, HOSTS]:
-		if not ProjectSettings.has_setting(setting):
-			ProjectSettings.set_setting(setting, PackedStringArray())
-		ProjectSettings.set_initial_value(setting, PackedStringArray())
-		ProjectSettings.add_property_info({"name": setting, "type": TYPE_PACKED_STRING_ARRAY})
+		_add_setting(setting, PackedStringArray(), {"type": TYPE_PACKED_STRING_ARRAY})
+	for setting: String in SERVICES:
+		_add_setting(setting, false, {"type": TYPE_BOOL})
+	_add_setting(ICON, "", {"type": TYPE_STRING, "hint": PROPERTY_HINT_FILE, "hint_string": "*.png"})
 	exporter = AndroidExporter.new()
 	add_export_plugin(exporter)
+
+
+func _add_setting(setting: String, initial: Variant, info: Dictionary) -> void:
+	if not ProjectSettings.has_setting(setting):
+		ProjectSettings.set_setting(setting, initial)
+	ProjectSettings.set_initial_value(setting, initial)
+	info["name"] = setting
+	ProjectSettings.add_property_info(info)
 
 
 func _exit_tree() -> void:
@@ -36,6 +51,30 @@ class AndroidExporter extends EditorExportPlugin:
 
 	func _get_android_dependencies(_platform: EditorExportPlatform, _debug: bool) -> PackedStringArray:
 		return PackedStringArray(["androidx.browser:browser:1.8.0"])
+
+	func _get_android_manifest_element_contents(_platform: EditorExportPlatform, _debug: bool) -> String:
+		var contents := ""
+		for setting: String in SERVICES:
+			if ProjectSettings.get_setting(setting, false):
+				contents += '<uses-permission android:name="%s" />\n' % SERVICES[setting]
+		if ProjectSettings.get_setting("vue_godot_android/services/microphone", false):
+			# Without it a store hides the app from devices without a microphone.
+			contents += '<uses-feature android:name="android.hardware.microphone" android:required="false" />\n'
+		return contents
+
+	## The app's picture replaces the add-on's drawable of the same name.
+	func _export_begin(_features: PackedStringArray, _debug: bool, _path: String, _flags: int) -> void:
+		var folder := "res://android/build/res/drawable"
+		var target := folder.path_join("vuegodot_notification.png")
+		var icon: String = ProjectSettings.get_setting(ICON, "")
+		if icon.is_empty() or not ProjectSettings.get_setting("vue_godot_android/services/notifications", false):
+			if FileAccess.file_exists(target):
+				DirAccess.remove_absolute(target)
+			return
+		DirAccess.make_dir_recursive_absolute(folder)
+		var error := DirAccess.copy_absolute(icon, target)
+		if error != OK:
+			_reject(get_export_platform(), ICON, icon, "the file cannot be copied (%s)" % error_string(error))
 
 	func _get_android_manifest_activity_element_contents(platform: EditorExportPlatform, _debug: bool) -> String:
 		var filters := ""

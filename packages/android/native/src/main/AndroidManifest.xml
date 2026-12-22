@@ -10,5 +10,15 @@
         <meta-data
             android:name="org.godotengine.plugin.v2.VueGodotAndroid"
             android:value="org.vuegodot.android.VueGodotAndroidPlugin" />
+        <!-- A class of its own: Godot's template has a FileProvider already. -->
+        <provider
+            android:name="org.vuegodot.android.ShareFileProvider"
+            android:authorities="${applicationId}.vuegodot.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/vuegodot_share_paths" />
+        </provider>
     </application>
 </manifest>
