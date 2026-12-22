@@ -9,9 +9,11 @@
 // This package implements those APIs on top of Godot's native classes:
 //   • fetch()         → Godot HTTPClient
 //   • Request         → Fetch-compatible request metadata/body wrapper
-//   • URL             → Pure JS parser
+//   • URL             → Pure JS WHATWG parser
 //   • Headers         → Map-backed, Godot-array interop
-//   • Response        → ArrayBuffer-backed, fetch-compatible
+//   • Response        → fetch-compatible, with a streaming body
+//   • Streams         → web-streams-polyfill plus the text streams
+//   • structuredClone → Pure JS
 //   • Blob            → ArrayBuffer-backed
 //   • atob / btoa     → Pure JS base64 (plus base64url helpers)
 //   • crypto          → getRandomValues/randomUUID on Godot Crypto,
@@ -40,6 +42,7 @@
 
 // Individual implementations
 export { GodotAbortController, GodotAbortSignal } from './abort.js'
+export type { GodotAbortEvent, GodotAbortHandler } from './abort.js'
 export { atob, base64UrlDecode, base64UrlEncode, btoa } from './base64.js'
 export type { Base64UrlEncodeOptions } from './base64.js'
 export {
@@ -59,6 +62,7 @@ export type {
   GodotDigestAlgorithm,
 } from './crypto.js'
 export { GodotBlob } from './blob.js'
+export type { GodotBlobPart } from './blob.js'
 export type { GodotBodyInit } from './body.js'
 export {
   GodotClipboard,
@@ -66,8 +70,14 @@ export {
   clipboard,
   isClipboardSupported,
 } from './clipboard.js'
+export { GodotDOMException } from './dom-exception.js'
 export { GodotTextDecoder, GodotTextEncoder } from './encoding.js'
 export { GodotEvent, GodotEventTarget } from './event-target.js'
+export type {
+  GodotAddEventListenerOptions,
+  GodotEventListener,
+  GodotEventListenerObject,
+} from './event-target.js'
 export { GodotFile } from './file.js'
 export type { GodotFilePart, GodotFilePropertyBag } from './file.js'
 export { GodotFileReader } from './file-reader.js'
@@ -138,8 +148,10 @@ export {
   configureNetworkReachability,
   getNetworkReachabilityOptions,
   getRegisteredPermissionAdapter,
+  localeToLanguageTag,
   navigator,
   permissions,
+  setNavigatorLanguages,
   setNavigatorOnline,
 } from './navigator.js'
 export type {
@@ -164,6 +176,7 @@ export type {
   GodotNotificationPermissionCallback,
 } from './notifications.js'
 export { GodotResponse } from './response.js'
+export type { GodotResponseInit, GodotResponseType } from './response.js'
 export {
   GodotStorage,
   createLocalStorage,
@@ -171,6 +184,17 @@ export {
   localStorage,
   sessionStorage,
 } from './storage.js'
+export {
+  ByteLengthQueuingStrategy,
+  CountQueuingStrategy,
+  GodotTextDecoderStream,
+  GodotTextEncoderStream,
+  ReadableStream,
+  TransformStream,
+  WritableStream,
+} from './streams.js'
+export { structuredClone } from './structured-clone.js'
+export type { GodotStructuredSerializeOptions } from './structured-clone.js'
 export {
   GodotURL,
   createObjectURL,

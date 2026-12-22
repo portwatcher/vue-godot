@@ -18,6 +18,7 @@
     "@vue-godot/browser": "*",
     "@vue-godot/device": "*",
     "@vue-godot/html": "*",
+    "@vue-godot/intl": "*",
     "@vue-godot/runtime-tscn": "*",
     "@vue/runtime-core": "^3.5.14"
   }

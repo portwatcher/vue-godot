@@ -78,11 +78,11 @@ export class GodotFileReader extends GodotEventTarget {
     )
   }
 
-  readAsText(blob: GodotBlob, encoding?: string): void {
-    this._read(blob, async () => {
-      const decoder = new GodotTextDecoder(encoding)
-      return decoder.decode(await blob.arrayBuffer())
-    })
+  /** Always UTF-8: a label for another encoding has no effect. */
+  readAsText(blob: GodotBlob, _encoding?: string): void {
+    this._read(blob, async () =>
+      new GodotTextDecoder().decode(await blob.arrayBuffer()),
+    )
   }
 
   private _read(
