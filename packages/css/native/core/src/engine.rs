@@ -261,7 +261,16 @@ impl Engine {
     }
 
     pub fn set_screen(&mut self, pixel_ratio: f32, safe_area: [f32; 4]) {
-        self.pixel_ratio = pixel_ratio;
+        if self.pixel_ratio != pixel_ratio {
+            self.pixel_ratio = pixel_ratio;
+            // Borders and baselines sit on pixels of the screen, so every size can change.
+            for node in 0..self.nodes.len() as NodeId {
+                self.forget_size(node);
+            }
+            self.layout_dirty = true;
+            self.update_media();
+            self.repaint();
+        }
         if self.safe_area != safe_area {
             self.safe_area = safe_area;
             self.update_media();
@@ -374,13 +383,17 @@ impl Engine {
             }
             up = self.nodes[up as usize].parent;
         }
+        let stays = self.nodes[child as usize].parent == parent;
         self.detach(child);
         let list = &mut self.nodes[parent as usize].children;
         let at = list.iter().position(|n| *n == before).unwrap_or(list.len());
         list.insert(at, child);
         self.nodes[child as usize].parent = parent;
         self.follow_document(parent);
-        self.mark(child, flag::SUBTREE);
+        // A move below the same parent changes a style only where a rule looks at the order.
+        if !stays {
+            self.mark(child, flag::SUBTREE);
+        }
         self.structure_changed(parent, at);
     }
 
@@ -634,10 +647,12 @@ impl Engine {
             let next = self.compute(node, parent_style, 0).unwrap_or_else(|| self.blank.clone());
             let next = self.move_to_page(node, next);
             let next = if self.nodes[node as usize].flags & flag::TOP != 0 { Self::lifted(next) } else { next };
+            // An equal style keeps its address: nothing below it is computed or drawn again.
+            let next = if *old == *next { old.clone() } else { next };
             if !Rc::ptr_eq(&old, &next) {
                 let blockifies = |s: &Style| matches!(s.layout.display, Display::Flex | Display::Grid);
                 below |= old.text != next.text
-                    || old.vars.as_ref().map(Rc::as_ptr) != next.vars.as_ref().map(Rc::as_ptr)
+                    || old.vars != next.vars
                     || blockifies(&old) != blockifies(&next);
                 self.changed(node, &old, &next);
                 if old.text != next.text {
@@ -746,6 +761,7 @@ impl Engine {
                 (Some(style), old) => {
                     let pseudo = if old == NONE { self.alloc(Kind::Pseudo) } else { old };
                     let before = self.nodes[pseudo as usize].style.clone();
+                    let style = if *before == *style { before.clone() } else { style };
                     self.nodes[pseudo as usize].parent = node;
                     self.nodes[pseudo as usize].text = if backdrop { Some("".into()) } else { style.content.clone() };
                     self.nodes[pseudo as usize].flags &= !(flag::STYLE | flag::SUBTREE);
@@ -1012,7 +1028,7 @@ impl Engine {
         style.layout.item_is_replaced = replaced;
         style.layout.item_is_compressible_replaced = replaced;
         let blockified = matches!(parent.layout.display, Display::Flex | Display::Grid) || (pseudo == 0 && node == self.root);
-        style::finish(&mut style, blockified);
+        style::finish(&mut style, blockified, self.pixel_ratio);
         style
     }
 
@@ -1148,7 +1164,11 @@ impl Engine {
 
     /// Removes the box of `node` and the boxes below it. The nodes stay.
     pub fn drop_box(&mut self, node: NodeId) {
-        if let Some(state) = self.nodes[node as usize].layout.take() {
+        if let Some(mut state) = self.nodes[node as usize].layout.take() {
+            // The parent goes first: Godot looks for a child in the list of its parent, one by one.
+            if state.item != 0 {
+                self.host.free_item(std::mem::take(&mut state.item));
+            }
             for &child in &state.boxes {
                 if self.nodes[child as usize].box_parent == node && self.nodes[child as usize].kind != Kind::Anonymous {
                     self.drop_box(child);
@@ -1218,7 +1238,10 @@ impl Engine {
                             used.push(anonymous);
                             e.ensure_box(anonymous, node);
                             let slot = &mut e.nodes[anonymous as usize];
-                            slot.style = Self::anonymous_style(&style);
+                            let own = Self::anonymous_style(&style);
+                            if *slot.style != *own {
+                                slot.style = own;
+                            }
                             slot.children = std::mem::take(run);
                             slot.flags |= flag::BOXES;
                             if let Some(state) = slot.layout.as_mut() {

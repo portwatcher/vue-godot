@@ -170,7 +170,7 @@ impl Transform {
         Transform { tx: Lp { px: 0.0, pct: 0.0 }, ty: Lp { px: 0.0, pct: 0.0 }, sx: 1.0, sy: 1.0, rotate: 0.0 };
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Style {
     pub text: Text,
     pub outer: Outer,
@@ -233,7 +233,22 @@ pub struct Vars {
     pub own: Vec<(Atom, Option<Toks>)>,
 }
 
+impl PartialEq for Vars {
+    fn eq(&self, other: &Vars) -> bool {
+        self.own == other.own && Vars::same(&self.parent, &other.parent)
+    }
+}
+
 impl Vars {
+    /// Levels are shared, so most comparisons end at the pointer.
+    fn same(a: &Option<Rc<Vars>>, b: &Option<Rc<Vars>>) -> bool {
+        match (a, b) {
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b) || a == b,
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
     pub fn find(&self, name: Atom) -> Option<&Option<Toks>> {
         let mut level = Some(self);
         while let Some(vars) = level {
@@ -1328,8 +1343,17 @@ fn flex_wrap(value: &str) -> Option<FlexWrap> {
     })
 }
 
-/// Fixes values that depend on other properties, after every declaration.
-pub fn finish(s: &mut Style, blockified: bool) {
+/// Whole pixels of the screen, but not less than one.
+fn whole_pixels(v: f32, ratio: f32) -> f32 {
+    // The small part keeps a value that is whole already.
+    if v > 0.0 { (v * ratio + 0.001).floor().max(1.0) / ratio } else { v }
+}
+
+/// Fixes values that depend on other properties, after every declaration. `ratio` is the number of screen pixels for a CSS pixel.
+pub fn finish(s: &mut Style, blockified: bool, ratio: f32) {
+    // Browsers lay out with the width that they can draw, so 1px is less than 1px on many phones.
+    s.border_width = s.border_width.map(|v| whole_pixels(v, ratio));
+    s.outline_width = whole_pixels(s.outline_width, ratio);
     if s.outer == Outer::Inline && (blockified || s.layout.position.is_out_of_flow()) {
         s.outer = Outer::Block;
     }

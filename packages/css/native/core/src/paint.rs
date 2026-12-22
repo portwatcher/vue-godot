@@ -14,29 +14,64 @@ pub struct Painted {
     size: [f32; 2],
     version: u32,
     state: ItemState,
+    /// How far the box moved to reach a pixel of the screen, down. The baselines depend on it.
+    nudge: f32,
 }
 
 impl Engine {
+    /// Forgets what is on the screen, so that the next `paint` records every item again.
+    pub fn repaint(&mut self) {
+        self.paint_dirty = true;
+        for painted in self.nodes.iter_mut().filter_map(|n| n.layout.as_deref_mut()?.painted.as_mut()) {
+            painted.size = [f32::NAN; 2];
+        }
+    }
+
     pub fn paint(&mut self) {
         if !self.paint_dirty || self.root == NONE || self.nodes[self.root as usize].layout.is_none() {
             return;
         }
         self.paint_dirty = false;
         self.scroll.pinned.clear();
-        self.paint_box(self.root, 0, 0);
+        self.paint_box(self.root, 0, 0, [0.0; 2]);
+    }
+
+    /// The nearest pixel of the screen, in CSS pixels. As in browsers, boxes and baselines start on whole pixels.
+    pub fn snap(&self, v: f32) -> f32 {
+        // The small part decides ties that rounding errors would decide at random.
+        (v * self.pixel_ratio + 0.501).floor() / self.pixel_ratio
+    }
+
+    /// Puts a baseline of the box on a pixel of the screen.
+    pub fn level(&self, node: NodeId, baseline: f32) -> f32 {
+        let y = self.place_of(node)[1];
+        self.snap(y + baseline) - self.snap(y)
+    }
+
+    fn snapped_size(&self, place: [f32; 2], size: [f32; 2]) -> [f32; 2] {
+        std::array::from_fn(|i| self.snap(place[i] + size[i]) - self.snap(place[i]))
     }
 
     /// Where the box is in its parent item, and how it holds its content.
-    fn item_state(&self, node: NodeId, parent: u32, index: i32) -> ItemState {
+    fn item_state(&self, node: NodeId, parent: u32, index: i32, from: [f32; 2]) -> ItemState {
         let slot = &self.nodes[node as usize];
         let (scroll, size) = slot.layout.as_deref().map_or(([0.0; 2], [0.0; 2]), |s| (s.scroll, [s.layout.size.width, s.layout.size.height]));
         let [top, right, bottom, left] = borders(&slot.style);
+        let mut matrix = self.local_matrix(node);
+        if matrix[..4] == IDENTITY[..4] {
+            let followed = self.followed_scroll(node);
+            for i in 0..2 {
+                matrix[4 + i] = self.snap(from[i] + matrix[4 + i] - followed[i]) + self.snap(followed[i]) - self.snap(from[i]);
+            }
+        }
+        let place = slot.layout.as_deref().map_or(from, |s| [from[0] + s.layout.location.x, from[1] + s.layout.location.y]);
+        let size = self.snapped_size(place, size);
         let is_root = node == self.root;
         let is_input = self.control_overflow(node).is_some();
         ItemState {
             parent,
             index,
-            matrix: self.local_matrix(node),
+            matrix,
             opacity: slot.style.opacity,
             clip: u32::from(slot.style.clips || is_root || is_input),
             clip_rect: if is_root {
@@ -46,7 +81,7 @@ impl Engine {
             } else {
                 [left, top, (size[0] - left - right).max(0.0), (size[1] - top - bottom).max(0.0)]
             },
-            scroll,
+            scroll: scroll.map(|v| self.snap(v)),
         }
     }
 
@@ -55,7 +90,9 @@ impl Engine {
         let Some((item, old)) = self.nodes[node as usize].layout.as_deref().and_then(|l| Some((l.item, l.painted.as_ref()?.state))) else {
             return;
         };
-        let next = self.item_state(node, old.parent, old.index);
+        let parent = self.paint_parent(node);
+        let from = if parent == NONE { [0.0; 2] } else { self.place_of(parent) };
+        let next = self.item_state(node, old.parent, old.index, from);
         if next != old {
             self.host.update_item(item, &next);
             if let Some(painted) = self.nodes[node as usize].layout.as_deref_mut().and_then(|l| l.painted.as_mut()) {
@@ -64,19 +101,24 @@ impl Engine {
         }
     }
 
-    fn paint_box(&mut self, node: NodeId, parent_item: u32, index: i32) {
+    /// `from` is the place of the parent in the document, without transforms and scroll positions.
+    fn paint_box(&mut self, node: NodeId, parent_item: u32, index: i32, from: [f32; 2]) {
         let style = self.nodes[node as usize].style.clone();
         let anonymous = self.nodes[node as usize].kind == Kind::Anonymous;
         if style.layout.position == Position::Sticky || self.is_fixed_to_page(node) {
             self.scroll.pinned.push(node);
         }
-        let next = self.item_state(node, parent_item, index);
-        let Some(state) = self.nodes[node as usize].layout.as_deref_mut() else { return };
+        let next = self.item_state(node, parent_item, index, from);
+        let Some(layout) = self.nodes[node as usize].layout.as_deref().map(|s| s.layout) else { return };
+        let place = [from[0] + layout.location.x, from[1] + layout.location.y];
+        let nudge = self.snap(place[1]) - place[1];
         let size = if node == self.root {
             [self.env.width, self.env.height]
         } else {
-            [state.layout.size.width, state.layout.size.height]
+            self.snapped_size(place, [layout.size.width, layout.size.height])
         };
+        let Some(state) = self.nodes[node as usize].layout.as_deref_mut() else { return };
+        let holds_text = state.ifc.is_some();
         let version = state.version;
         let mut item = state.item;
         if item == 0 {
@@ -84,8 +126,12 @@ impl Engine {
         }
         state.item = item;
         let old = state.painted.take();
-        let moved = old.as_ref().is_none_or(|p| p.state != next);
-        let redraw = old.as_ref().is_none_or(|p| p.version != version || p.size != size || !Rc::ptr_eq(&p.style, &style));
+        let moved = old.as_deref().is_none_or(|p| p.state != next);
+        let same = |p: &Painted| {
+            let still = p.size.iter().zip(size).all(|(a, b)| (a - b).abs() < 0.01) && (!holds_text || (p.nudge - nudge).abs() < 0.01);
+            p.version == version && still && Rc::ptr_eq(&p.style, &style)
+        };
+        let redraw = !old.as_deref().is_some_and(same);
         if moved {
             self.host.update_item(item, &next);
         }
@@ -97,14 +143,14 @@ impl Engine {
             if !anonymous && style.text.visible {
                 self.draw_decoration(node, item, &style, size);
             }
-            self.draw_lines(node, item);
+            self.draw_lines(node, item, place[1]);
             self.draw_control(node, item);
         }
         if let Some(state) = self.nodes[node as usize].layout.as_deref_mut() {
-            state.painted = Some(Box::new(Painted { style, size, version, state: next }));
+            state.painted = Some(Box::new(Painted { style, size, version, state: next, nudge }));
         }
         for (index, child) in self.paint_order(node).into_iter().enumerate() {
-            self.paint_box(child, item, index as i32);
+            self.paint_box(child, item, index as i32, place);
         }
     }
 
@@ -145,6 +191,7 @@ impl Engine {
             border_color: [Rgba::TRANSPARENT; 4],
             blur: 0.0,
             spread: 0.0,
+            shadow: false,
         };
         let canvas = if self.canvas[0].a > 0.0 { self.canvas[0] } else { self.canvas[1] };
         if node == self.root && canvas.a > 0.0 {
@@ -153,7 +200,7 @@ impl Engine {
         for shadow in style.shadows.iter().rev().filter(|s| !s.inset) {
             self.host.draw_box(
                 item,
-                &BoxPaint { x: shadow.x, y: shadow.y, fill: shadow.color.clamped(), blur: shadow.blur, spread: shadow.spread, ..plain },
+                &BoxPaint { x: shadow.x, y: shadow.y, fill: shadow.color.clamped(), blur: shadow.blur, spread: shadow.spread, shadow: true, ..plain },
             );
         }
         if let Some(polygon) = &style.polygon {
@@ -211,13 +258,15 @@ impl Engine {
         changed
     }
 
-    fn draw_lines(&mut self, node: NodeId, item: u32) {
+    fn draw_lines(&mut self, node: NodeId, item: u32, top: f32) {
+        let (ratio, from) = (self.pixel_ratio, self.snap(top));
+        let level = |y: f32| ((top + y) * ratio + 0.501).floor() / ratio - from;
         let Some(ifc) = self.nodes[node as usize].layout.as_ref().and_then(|l| l.ifc.as_ref()) else { return };
         for placed in &ifc.placed {
             if let Item::Text(text) = ifc.items[placed.item as usize] {
                 let style = &self.nodes[text as usize].style;
                 if style.text.visible && style.text.color.a > 0.0 {
-                    self.host.draw_text(item, placed.seg, placed.x, placed.baseline, style.text.color.clamped());
+                    self.host.draw_text(item, placed.seg, placed.x, level(placed.baseline), style.text.color.clamped());
                 }
             }
         }

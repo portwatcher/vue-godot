@@ -342,6 +342,14 @@ pub unsafe extern "C" fn vgcss_paint(engine: *mut Engine) {
     (*engine).paint();
 }
 
+/// Every item is recorded again by the next `vgcss_paint`.
+/// # Safety
+/// `engine` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_repaint(engine: *mut Engine) {
+    (*engine).repaint();
+}
+
 /// Writes x, y, width, height. Returns false when the node has no box.
 /// # Safety
 /// `engine` must be live and `out` must hold four floats.

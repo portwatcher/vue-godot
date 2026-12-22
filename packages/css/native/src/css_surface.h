@@ -1,16 +1,14 @@
 #pragma once
 
 #include "core.h"
+#include "shapes.h"
 
 #include <godot_cpp/classes/control.hpp>
 #include <godot_cpp/classes/input_event.hpp>
 #include <godot_cpp/classes/input_event_with_modifiers.hpp>
-#include <godot_cpp/classes/style_box_flat.hpp>
 #include <godot_cpp/classes/text_server.hpp>
 #include <godot_cpp/templates/hash_map.hpp>
 
-#include <string>
-#include <unordered_map>
 #include <vector>
 
 namespace godot {
@@ -70,7 +68,9 @@ class CssSurface : public Control {
 	std::vector<uint32_t> free_segments;
 	std::vector<Item> items;
 	std::vector<uint32_t> free_items;
-	std::unordered_map<std::string, Ref<StyleBoxFlat>> boxes;
+	Shapes shapes;
+	/// Physical pixels for each CSS pixel.
+	float pixel_ratio = 1.0f;
 	/// Takes an event as JSON and returns whether its default is prevented.
 	Callable listener;
 	/// Pressed mouse buttons, as `MouseEvent.buttons`.
@@ -90,8 +90,8 @@ class CssSurface : public Control {
 	uint32_t add_segment(const Segment &segment);
 	void drop_segments(Paragraph &paragraph);
 	RID canvas_of(uint32_t item) const;
-	void draw_flat(RID canvas, const Rect2 &rect, const VgcssBox &box, float shadow);
 	void draw_square(RID canvas, const Rect2 &rect, const VgcssBox &box);
+	void draw_rounded(RID canvas, const Rect2 &rect, const VgcssBox &box);
 
 	float advance(const RID &shaped) const;
 	uint32_t font(const String &family, int weight, bool italic);
@@ -120,7 +120,7 @@ public:
 	bool load_table(const PackedByteArray &table, bool user_agent);
 	void set_environment(Vector2 viewport, bool dark, bool reduced_motion, bool hover);
 	/// Physical pixels for each CSS pixel, and the safe area: top, right, bottom, left.
-	void set_screen(double pixel_ratio, const Vector4 &safe_area);
+	void set_screen(double ratio, const Vector4 &safe_area);
 	/// Applies a batch of tree changes. Returns the number of operations, or -1.
 	int64_t apply(const PackedByteArray &batch);
 	void restyle();
