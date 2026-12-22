@@ -28,9 +28,9 @@ hashes and complete commits are recorded in `native/deps.lock.json`.
 ### godot-cpp
 
 - Project: https://github.com/godotengine/godot-cpp
-- Revision: `e4b7c25e721ce3435a029087e3917a30aa73f06b`
+- Revision: `7d69bf214ce5f4bd2a75ce9047f606bdd536e679`
 - License: MIT
-- Use: compiled Godot 4.4 GDExtension C++ bindings
+- Use: compiled Godot 4.8 GDExtension C++ bindings
 
 The upstream copyright and MIT license are retained in the bootstrapped source
 tree and must be included in source and binary release archives.

@@ -11,6 +11,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   downloadArchive,
+  godotCppSConsArguments,
   resolveBootstrapPlan,
 } from '../../godot-js-runtime/scripts/bootstrap-deps.mjs'
 import { resolveSConsInvocation } from '../../godot-js-runtime/scripts/build-native.mjs'
@@ -100,7 +101,7 @@ export async function buildDesktopNative(options = {}) {
         `platform=${plan.platform}`,
         `arch=${plan.arch}`,
         `target=${target}`,
-        'build_profile=godot-cpp-profile.json',
+        ...godotCppSConsArguments(plan.platform),
         `-j${jobs}`,
       ],
       { cwd: nativeRoot, env: { ...process.env, ...scons.environment } },

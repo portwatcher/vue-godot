@@ -64,7 +64,7 @@ jobs:
       - name: Setup official Godot
         uses: ./.github/actions/setup-godot
         with:
-          version: 4.7.1-stable
+          version: 4.8-stable
 
       - name: Stock-Godot headless smoke
         env:

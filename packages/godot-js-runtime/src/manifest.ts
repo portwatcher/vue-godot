@@ -1,6 +1,6 @@
 export const runtimeName = 'godot-js-runtime' as const
 export const runtimePackageName = 'godot-js-runtime' as const
-export const minimumGodotVersion = '4.4' as const
+export const minimumGodotVersion = '4.8' as const
 
 export interface RuntimeDependencyRevision {
   readonly name: string

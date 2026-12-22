@@ -1,22 +1,26 @@
 {
   "schemaVersion": 1,
   "reviewedAt": "2026-12-22",
+  "toolchains": {
+    "androidNdk": "29.0.14206865"
+  },
   "dependencies": {
     "godotCpp": {
       "kind": "source-archive",
       "name": "godot-cpp",
       "repository": "https://github.com/godotengine/godot-cpp",
-      "ref": "godot-4.4.1-stable",
-      "commit": "e4b7c25e721ce3435a029087e3917a30aa73f06b",
-      "url": "https://codeload.github.com/godotengine/godot-cpp/tar.gz/e4b7c25e721ce3435a029087e3917a30aa73f06b",
-      "archiveName": "godot-cpp-e4b7c25e721ce3435a029087e3917a30aa73f06b.tar.gz",
-      "sha256": "7cd6104fb04013f88763555ed44974bc997f2f3c2829ba34569dba9268065102",
+      "ref": "10.0.1-stable",
+      "apiVersion": "4.8",
+      "commit": "7d69bf214ce5f4bd2a75ce9047f606bdd536e679",
+      "url": "https://codeload.github.com/godotengine/godot-cpp/tar.gz/7d69bf214ce5f4bd2a75ce9047f606bdd536e679",
+      "archiveName": "godot-cpp-7d69bf214ce5f4bd2a75ce9047f606bdd536e679.tar.gz",
+      "sha256": "a342b531be78c49af85cbec33103c908821fb12bfff940e80bb4ea1cd57579a0",
       "license": "MIT",
       "licenseFile": "LICENSE.md",
       "destination": "godot-cpp",
       "requiredFiles": [
         "SConstruct",
-        "gdextension/extension_api.json",
+        "gdextension/extension_api-4-8.json",
         "include/godot_cpp/godot.hpp",
         "LICENSE.md"
       ]

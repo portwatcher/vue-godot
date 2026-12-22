@@ -27,11 +27,11 @@ test(
       const custom = path.join(tempDir, 'custom-godot')
       fs.writeFileSync(
         official,
-        "#!/bin/sh\nprintf '%s\\n' '4.4.1.stable.official.fixture'\n",
+        "#!/bin/sh\nprintf '%s\\n' '4.8.stable.official.fixture'\n",
       )
       fs.writeFileSync(
         custom,
-        "#!/bin/sh\nprintf '%s\\n' '4.4.1.stable.custom_build.fixture'\n",
+        "#!/bin/sh\nprintf '%s\\n' '4.8.stable.custom_build.fixture'\n",
       )
       fs.chmodSync(official, 0o755)
       fs.chmodSync(custom, 0o755)

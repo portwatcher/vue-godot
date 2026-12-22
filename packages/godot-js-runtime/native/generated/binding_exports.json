@@ -1,18 +1,18 @@
 {
   "schemaVersion": 1,
-  "godotVersion": "4.4.1",
-  "godotCppCommit": "e4b7c25e721ce3435a029087e3917a30aa73f06b",
-  "extensionApiSha256": "1136ad8c676034a0d9ac15ec55f1f4c79f300fd645f45a08a129c0254ca95d51",
+  "godotVersion": "4.8.0",
+  "godotCppCommit": "7d69bf214ce5f4bd2a75ce9047f606bdd536e679",
+  "extensionApiSha256": "c0be5e2f1eaf3243e32acaf7bce04c591bcae6a6cab1246c446db9c6e3e81af5",
   "counts": {
-    "classes": 952,
+    "classes": 1069,
     "builtins": 38,
-    "singletons": 37,
+    "singletons": 42,
     "utilities": 114,
     "globalEnums": 22,
-    "methods": 16324,
-    "properties": 3843,
-    "signals": 466,
-    "exports": 1120
+    "methods": 18319,
+    "properties": 4270,
+    "signals": 518,
+    "exports": 1237
   },
   "exports": [
     {
@@ -37,6 +37,14 @@
     },
     {
       "name": "AcceptDialog",
+      "kind": "class"
+    },
+    {
+      "name": "AccessibilityServer",
+      "kind": "singleton"
+    },
+    {
+      "name": "AimModifier3D",
       "kind": "class"
     },
     {
@@ -112,6 +120,22 @@
       "kind": "class"
     },
     {
+      "name": "AnimationNodeObserver",
+      "kind": "class"
+    },
+    {
+      "name": "AnimationNodeObserverBlendSpace",
+      "kind": "class"
+    },
+    {
+      "name": "AnimationNodeObserverOneShot",
+      "kind": "class"
+    },
+    {
+      "name": "AnimationNodeObserverTransition",
+      "kind": "class"
+    },
+    {
       "name": "AnimationNodeOneShot",
       "kind": "class"
     },
@@ -169,6 +193,10 @@
     },
     {
       "name": "Area3D",
+      "kind": "class"
+    },
+    {
+      "name": "AreaLight3D",
       "kind": "class"
     },
     {
@@ -424,6 +452,10 @@
       "kind": "class"
     },
     {
+      "name": "AwaitTweener",
+      "kind": "class"
+    },
+    {
       "name": "BackBufferCopy",
       "kind": "class"
     },
@@ -444,6 +476,10 @@
       "kind": "class"
     },
     {
+      "name": "BlitMaterial",
+      "kind": "class"
+    },
+    {
       "name": "Bone2D",
       "kind": "class"
     },
@@ -452,7 +488,19 @@
       "kind": "class"
     },
     {
+      "name": "BoneConstraint3D",
+      "kind": "class"
+    },
+    {
       "name": "BoneMap",
+      "kind": "class"
+    },
+    {
+      "name": "BoneSpaceAdjuster3D",
+      "kind": "class"
+    },
+    {
+      "name": "BoneTwistDisperser3D",
       "kind": "class"
     },
     {
@@ -477,6 +525,10 @@
     },
     {
       "name": "ButtonGroup",
+      "kind": "class"
+    },
+    {
+      "name": "CCDIK3D",
       "kind": "class"
     },
     {
@@ -601,6 +653,10 @@
     },
     {
       "name": "CenterContainer",
+      "kind": "class"
+    },
+    {
+      "name": "ChainIK3D",
       "kind": "class"
     },
     {
@@ -748,11 +804,19 @@
       "kind": "class"
     },
     {
+      "name": "ConvertTransformModifier3D",
+      "kind": "class"
+    },
+    {
       "name": "ConvexPolygonShape2D",
       "kind": "class"
     },
     {
       "name": "ConvexPolygonShape3D",
+      "kind": "class"
+    },
+    {
+      "name": "CopyTransformModifier3D",
       "kind": "class"
     },
     {
@@ -804,6 +868,10 @@
       "kind": "class"
     },
     {
+      "name": "DPITexture",
+      "kind": "class"
+    },
+    {
       "name": "DTLSServer",
       "kind": "class"
     },
@@ -836,6 +904,10 @@
       "kind": "singleton"
     },
     {
+      "name": "DrawableTexture2D",
+      "kind": "class"
+    },
+    {
       "name": "ENetConnection",
       "kind": "class"
     },
@@ -864,11 +936,19 @@
       "kind": "class"
     },
     {
+      "name": "EditorDock",
+      "kind": "class"
+    },
+    {
       "name": "EditorExportPlatform",
       "kind": "class"
     },
     {
       "name": "EditorExportPlatformAndroid",
+      "kind": "class"
+    },
+    {
+      "name": "EditorExportPlatformAppleEmbedded",
       "kind": "class"
     },
     {
@@ -889,6 +969,10 @@
     },
     {
       "name": "EditorExportPlatformPC",
+      "kind": "class"
+    },
+    {
+      "name": "EditorExportPlatformVisionOS",
       "kind": "class"
     },
     {
@@ -1088,6 +1172,10 @@
       "kind": "class"
     },
     {
+      "name": "FABRIK3D",
+      "kind": "class"
+    },
+    {
       "name": "FBXDocument",
       "kind": "class"
     },
@@ -1124,6 +1212,14 @@
       "kind": "class"
     },
     {
+      "name": "FoldableContainer",
+      "kind": "class"
+    },
+    {
+      "name": "FoldableGroup",
+      "kind": "class"
+    },
+    {
       "name": "Font",
       "kind": "class"
     },
@@ -1140,6 +1236,14 @@
       "kind": "class"
     },
     {
+      "name": "FuzzySearch",
+      "kind": "class"
+    },
+    {
+      "name": "FuzzySearchMatch",
+      "kind": "class"
+    },
+    {
       "name": "GDExtension",
       "kind": "class"
     },
@@ -1152,7 +1256,19 @@
       "kind": "class"
     },
     {
+      "name": "GDScriptLanguageProtocol",
+      "kind": "singleton"
+    },
+    {
       "name": "GDScriptSyntaxHighlighter",
+      "kind": "class"
+    },
+    {
+      "name": "GDScriptTextDocument",
+      "kind": "class"
+    },
+    {
+      "name": "GDScriptWorkspace",
       "kind": "class"
     },
     {
@@ -1292,6 +1408,10 @@
       "kind": "class"
     },
     {
+      "name": "GodotInstance",
+      "kind": "class"
+    },
+    {
       "name": "Gradient",
       "kind": "class"
     },
@@ -1386,6 +1506,10 @@
     {
       "name": "HorizontalAlignment",
       "kind": "global-enum"
+    },
+    {
+      "name": "IKModifier3D",
+      "kind": "class"
     },
     {
       "name": "IP",
@@ -1520,6 +1644,10 @@
       "kind": "class"
     },
     {
+      "name": "IterateIK3D",
+      "kind": "class"
+    },
+    {
       "name": "JNISingleton",
       "kind": "class"
     },
@@ -1529,6 +1657,10 @@
     },
     {
       "name": "JSONRPC",
+      "kind": "class"
+    },
+    {
+      "name": "JacobianIK3D",
       "kind": "class"
     },
     {
@@ -1557,6 +1689,14 @@
     },
     {
       "name": "Joint3D",
+      "kind": "class"
+    },
+    {
+      "name": "JointLimitation3D",
+      "kind": "class"
+    },
+    {
+      "name": "JointLimitationCone3D",
       "kind": "class"
     },
     {
@@ -1632,7 +1772,15 @@
       "kind": "class"
     },
     {
+      "name": "LimitAngularVelocityModifier3D",
+      "kind": "class"
+    },
+    {
       "name": "Line2D",
+      "kind": "class"
+    },
+    {
+      "name": "LineBase3D",
       "kind": "class"
     },
     {
@@ -1641,6 +1789,10 @@
     },
     {
       "name": "LinkButton",
+      "kind": "class"
+    },
+    {
+      "name": "Logger",
       "kind": "class"
     },
     {
@@ -1729,6 +1881,10 @@
     },
     {
       "name": "MobileVRInterface",
+      "kind": "class"
+    },
+    {
+      "name": "ModifierBoneTarget3D",
       "kind": "class"
     },
     {
@@ -1860,7 +2016,15 @@
       "kind": "singleton"
     },
     {
+      "name": "NavigationServer2DManager",
+      "kind": "singleton"
+    },
+    {
       "name": "NavigationServer3D",
+      "kind": "singleton"
+    },
+    {
+      "name": "NavigationServer3DManager",
       "kind": "singleton"
     },
     {
@@ -1964,6 +2128,14 @@
       "kind": "class"
     },
     {
+      "name": "OpenXRAnchorTracker",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRAndroidThreadSettingsExtension",
+      "kind": "class"
+    },
+    {
       "name": "OpenXRBindingModifier",
       "kind": "class"
     },
@@ -1992,7 +2164,27 @@
       "kind": "class"
     },
     {
+      "name": "OpenXRExtensionWrapper",
+      "kind": "class"
+    },
+    {
       "name": "OpenXRExtensionWrapperExtension",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRFoveatedInsetViewport",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRFrameSynthesisExtension",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRFutureExtension",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRFutureResult",
       "kind": "class"
     },
     {
@@ -2033,6 +2225,146 @@
     },
     {
       "name": "OpenXRInterface",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRMarkerTracker",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRPlaneTracker",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRRenderModel",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRRenderModelExtension",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRRenderModelManager",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialAnchorCapability",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialCapabilityConfigurationAnchor",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialCapabilityConfigurationAprilTag",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialCapabilityConfigurationAruco",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialCapabilityConfigurationBaseHeader",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialCapabilityConfigurationMicroQrCode",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialCapabilityConfigurationPlaneTracking",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialCapabilityConfigurationQrCode",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialComponentAnchorList",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialComponentBounded2DList",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialComponentBounded3DList",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialComponentData",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialComponentMarkerList",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialComponentMesh2DList",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialComponentMesh3DList",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialComponentParentList",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialComponentPersistenceList",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialComponentPlaneAlignmentList",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialComponentPlaneSemanticLabelList",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialComponentPolygon2DList",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialContainerExtension",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialContainerSelfRenderingExtension",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialContainerState",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialContextPersistenceConfig",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialEntityExtension",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialEntityTracker",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialMarkerTrackingCapability",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialPlaneTrackingCapability",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRSpatialQueryResultData",
+      "kind": "class"
+    },
+    {
+      "name": "OpenXRStructureBase",
       "kind": "class"
     },
     {
@@ -2200,6 +2532,22 @@
       "kind": "class"
     },
     {
+      "name": "PhysicsCastMotionResult2D",
+      "kind": "class"
+    },
+    {
+      "name": "PhysicsCastMotionResult3D",
+      "kind": "class"
+    },
+    {
+      "name": "PhysicsCollideShapeResult2D",
+      "kind": "class"
+    },
+    {
+      "name": "PhysicsCollideShapeResult3D",
+      "kind": "class"
+    },
+    {
       "name": "PhysicsDirectBodyState2D",
       "kind": "class"
     },
@@ -2229,6 +2577,38 @@
     },
     {
       "name": "PhysicsDirectSpaceState3DExtension",
+      "kind": "class"
+    },
+    {
+      "name": "PhysicsGetRestInfoResult2D",
+      "kind": "class"
+    },
+    {
+      "name": "PhysicsGetRestInfoResult3D",
+      "kind": "class"
+    },
+    {
+      "name": "PhysicsIntersectPointResult2D",
+      "kind": "class"
+    },
+    {
+      "name": "PhysicsIntersectPointResult3D",
+      "kind": "class"
+    },
+    {
+      "name": "PhysicsIntersectRayResult2D",
+      "kind": "class"
+    },
+    {
+      "name": "PhysicsIntersectRayResult3D",
+      "kind": "class"
+    },
+    {
+      "name": "PhysicsIntersectShapeResult2D",
+      "kind": "class"
+    },
+    {
+      "name": "PhysicsIntersectShapeResult3D",
       "kind": "class"
     },
     {
@@ -2436,11 +2816,23 @@
       "kind": "builtin"
     },
     {
+      "name": "RDAccelerationStructureGeometry",
+      "kind": "class"
+    },
+    {
+      "name": "RDAccelerationStructureInstance",
+      "kind": "class"
+    },
+    {
       "name": "RDAttachmentFormat",
       "kind": "class"
     },
     {
       "name": "RDFramebufferPass",
+      "kind": "class"
+    },
+    {
+      "name": "RDHitGroup",
       "kind": "class"
     },
     {
@@ -2461,6 +2853,10 @@
     },
     {
       "name": "RDPipelineRasterizationState",
+      "kind": "class"
+    },
+    {
+      "name": "RDPipelineShader",
       "kind": "class"
     },
     {
@@ -2664,11 +3060,19 @@
       "kind": "class"
     },
     {
+      "name": "ResourceImporterSVG",
+      "kind": "class"
+    },
+    {
       "name": "ResourceImporterScene",
       "kind": "class"
     },
     {
       "name": "ResourceImporterShaderFile",
+      "kind": "class"
+    },
+    {
+      "name": "ResourceImporterStreamedTexture",
       "kind": "class"
     },
     {
@@ -2732,6 +3136,10 @@
       "kind": "class"
     },
     {
+      "name": "ScenePaint2DEditor",
+      "kind": "class"
+    },
+    {
       "name": "SceneReplicationConfig",
       "kind": "class"
     },
@@ -2749,6 +3157,10 @@
     },
     {
       "name": "Script",
+      "kind": "class"
+    },
+    {
+      "name": "ScriptBacktrace",
       "kind": "class"
     },
     {
@@ -2932,6 +3344,10 @@
       "kind": "class"
     },
     {
+      "name": "SocketServer",
+      "kind": "class"
+    },
+    {
       "name": "SoftBody3D",
       "kind": "class"
     },
@@ -2949,6 +3365,10 @@
     },
     {
       "name": "SpinBox",
+      "kind": "class"
+    },
+    {
+      "name": "SplineIK3D",
       "kind": "class"
     },
     {
@@ -3032,11 +3452,23 @@
       "kind": "class"
     },
     {
+      "name": "StreamPeerSocket",
+      "kind": "class"
+    },
+    {
       "name": "StreamPeerTCP",
       "kind": "class"
     },
     {
       "name": "StreamPeerTLS",
+      "kind": "class"
+    },
+    {
+      "name": "StreamPeerUDS",
+      "kind": "class"
+    },
+    {
+      "name": "StreamedTexture2D",
       "kind": "class"
     },
     {
@@ -3196,6 +3628,10 @@
       "kind": "class"
     },
     {
+      "name": "TextureStreaming",
+      "kind": "singleton"
+    },
+    {
       "name": "Theme",
       "kind": "class"
     },
@@ -3256,6 +3692,10 @@
       "kind": "class"
     },
     {
+      "name": "Trail3D",
+      "kind": "class"
+    },
+    {
       "name": "Transform2D",
       "kind": "builtin"
     },
@@ -3300,7 +3740,15 @@
       "kind": "class"
     },
     {
+      "name": "TwoBoneIK3D",
+      "kind": "class"
+    },
+    {
       "name": "UDPServer",
+      "kind": "class"
+    },
+    {
+      "name": "UDSServer",
       "kind": "class"
     },
     {
@@ -3408,6 +3856,10 @@
       "kind": "class"
     },
     {
+      "name": "VirtualJoystick",
+      "kind": "class"
+    },
+    {
       "name": "VisibleOnScreenEnabler2D",
       "kind": "class"
     },
@@ -3429,6 +3881,10 @@
     },
     {
       "name": "VisualShader",
+      "kind": "class"
+    },
+    {
+      "name": "VisualShaderGroup",
       "kind": "class"
     },
     {
@@ -3552,7 +4008,19 @@
       "kind": "class"
     },
     {
+      "name": "VisualShaderNodeGroup",
+      "kind": "class"
+    },
+    {
       "name": "VisualShaderNodeGroupBase",
+      "kind": "class"
+    },
+    {
+      "name": "VisualShaderNodeGroupInput",
+      "kind": "class"
+    },
+    {
+      "name": "VisualShaderNodeGroupOutput",
       "kind": "class"
     },
     {

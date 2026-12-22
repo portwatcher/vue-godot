@@ -98,7 +98,7 @@ for (const { mode, feature } of modes) {
             platform: 'android',
             arch,
             target: mode,
-            androidApiLevel: 21,
+            androidApiLevel: 24,
           },
         ],
       }),

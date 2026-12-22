@@ -183,32 +183,12 @@ export function validateStableGodotReleaseMetadata(metadata) {
   return metadata
 }
 
-function sortedCatalog(catalog) {
-  return Object.fromEntries(
-    Object.entries(catalog).sort(([left], [right]) =>
-      compareStableGodotTags(left, right),
-    ),
-  )
-}
-
-export function mergeStableGodotReleaseMetadata(
-  metadata,
-  editorCatalog,
-  templateCatalog,
-) {
+/** The setup catalogs for a release. They hold the latest stable Godot only. */
+export function stableGodotCatalogs(metadata) {
   validateStableGodotReleaseMetadata(metadata)
-  if (!isRecord(editorCatalog) || !isRecord(templateCatalog)) {
-    throw new Error('Official Godot catalogs must be objects')
-  }
   return {
-    editorCatalog: sortedCatalog({
-      ...editorCatalog,
-      [metadata.version]: metadata.editors,
-    }),
-    templateCatalog: sortedCatalog({
-      ...templateCatalog,
-      [metadata.version]: metadata.exportTemplates,
-    }),
+    editorCatalog: { [metadata.version]: metadata.editors },
+    templateCatalog: { [metadata.version]: metadata.exportTemplates },
   }
 }
 
@@ -329,7 +309,7 @@ Options:
   --metadata <path>       Read previously resolved metadata instead of GitHub.
   --output <path>         Write resolved metadata to a JSON file.
   --github-output <path>  Append workflow outputs for the resolved release.
-  --write-catalogs        Merge the release into the checked-in setup catalogs.
+  --write-catalogs        Replace the checked-in setup catalogs with this release.
   --help                  Show this help.
 `)
       process.exit(0)
@@ -347,13 +327,9 @@ async function runCli() {
   validateStableGodotReleaseMetadata(metadata)
 
   if (options.writeCatalogs) {
-    const merged = mergeStableGodotReleaseMetadata(
-      metadata,
-      readJson(editorCatalogPath),
-      readJson(templateCatalogPath),
-    )
-    writeJson(editorCatalogPath, merged.editorCatalog)
-    writeJson(templateCatalogPath, merged.templateCatalog)
+    const catalogs = stableGodotCatalogs(metadata)
+    writeJson(editorCatalogPath, catalogs.editorCatalog)
+    writeJson(templateCatalogPath, catalogs.templateCatalog)
   }
   if (options.output) {
     writeJson(options.output, metadata)

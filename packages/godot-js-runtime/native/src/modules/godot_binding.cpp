@@ -387,8 +387,8 @@ struct GodotBinding::Impl {
 		bool generated = false;
 		bool instantiable = false;
 		bool refcounted = false;
-		// Names of the integer constants and enums on the constructor;
-		// singletons of the class receive the same values.
+		// Names of the integer constants, enums and static methods on the
+		// constructor; singletons of the class receive the same values.
 		std::vector<std::string> static_value_names;
 	};
 
@@ -552,8 +552,8 @@ struct GodotBinding::Impl {
 	// class's tag is fixed for the process); nullptr until looked up.
 	std::vector<void *> generated_class_tags;
 	std::vector<std::uint8_t> generated_class_tag_resolved;
-	// Pointer to the internal value of a Variant, per Variant type
-	// (Godot 4.4+); empty when the engine does not offer it.
+	// Pointer to the internal value of a Variant, per Variant type;
+	// empty when the engine does not offer it.
 	std::vector<GDExtensionVariantGetInternalPtrFunc> variant_internal_getters;
 	GDExtensionObjectPtr class_db_singleton = nullptr;
 	// The host's accounting of time in native calls (not counted by the
@@ -622,6 +622,13 @@ struct GodotBinding::Impl {
 					enum_name = enum_name.substr(separator + 1);
 				}
 				record.static_value_names.push_back(std::move(enum_name));
+			}
+			for (std::uint32_t offset = 0; offset < binding_class.methods_count; ++offset) {
+				const generated::BindingMethod &method =
+						generated::METHODS[binding_class.methods_offset + offset];
+				if ((method.flags & METHOD_STATIC) != 0) {
+					record.static_value_names.emplace_back(method.name);
+				}
 			}
 			class_records.push_back(std::move(record));
 		}
@@ -817,7 +824,7 @@ struct GodotBinding::Impl {
 			return nullptr;
 		}
 		GDExtensionObjectPtr object =
-				godot::internal::gdextension_interface_object_get_instance_from_id(
+				godot::gdextension_interface::object_get_instance_from_id(
 						payload->object_id);
 		if (object == nullptr) {
 			JS_ThrowReferenceError(
@@ -849,7 +856,7 @@ struct GodotBinding::Impl {
 					: nullptr;
 			if (target != nullptr) {
 				const godot::StringName method_name(method.name);
-				*target = godot::internal::gdextension_interface_classdb_get_method_bind(
+				*target = godot::gdextension_interface::classdb_get_method_bind(
 						class_name._native_ptr(),
 						method_name._native_ptr(),
 						method.hash);
@@ -869,10 +876,10 @@ struct GodotBinding::Impl {
 			// Class tags of GDExtension classes are their native parent's,
 			// so ask Object.is_class() for anything outside the generated
 			// tables.
-			const godot::String name(class_name);
+			const godot::StringName name(class_name);
 			const GDExtensionConstTypePtr arguments[] = { name._native_ptr() };
 			GDExtensionBool result = 0;
-			godot::internal::gdextension_interface_object_method_bind_ptrcall(
+			godot::gdextension_interface::object_method_bind_ptrcall(
 					object_is_class_method,
 					object,
 					arguments,
@@ -881,10 +888,10 @@ struct GodotBinding::Impl {
 		}
 		godot::StringName name(class_name);
 		void *class_tag =
-				godot::internal::gdextension_interface_classdb_get_class_tag(
+				godot::gdextension_interface::classdb_get_class_tag(
 						name._native_ptr());
 		return class_tag != nullptr &&
-				godot::internal::gdextension_interface_object_cast_to(
+				godot::gdextension_interface::object_cast_to(
 						object,
 						class_tag) != nullptr;
 	}
@@ -912,7 +919,7 @@ struct GodotBinding::Impl {
 	bool object_class_name(GDExtensionObjectPtr object, std::string &class_name) {
 		if (object_get_class != nullptr) {
 			godot::String name;
-			godot::internal::gdextension_interface_object_method_bind_ptrcall(
+			godot::gdextension_interface::object_method_bind_ptrcall(
 					object_get_class,
 					object,
 					nullptr,
@@ -921,9 +928,9 @@ struct GodotBinding::Impl {
 			return !class_name.empty();
 		}
 		godot::StringName runtime_class_name;
-		if (!godot::internal::gdextension_interface_object_get_class_name(
+		if (!godot::gdextension_interface::object_get_class_name(
 					object,
-					godot::internal::library,
+					godot::gdextension_interface::library,
 					runtime_class_name._native_ptr())) {
 			return false;
 		}
@@ -981,7 +988,7 @@ struct GodotBinding::Impl {
 			return false;
 		}
 		if (result.get_type() != godot::Variant::OBJECT ||
-				godot::internal::gdextension_interface_variant_get_object_instance_id(
+				godot::gdextension_interface::variant_get_object_instance_id(
 						result._native_ptr()) == 0) {
 			error = std::string("ClassDB could not instantiate ") + class_name;
 			return false;
@@ -1004,10 +1011,10 @@ struct GodotBinding::Impl {
 			JSValueConst prototype_override = JS_UNDEFINED,
 			bool defer_members = false) {
 		const std::uint64_t object_id =
-				godot::internal::gdextension_interface_variant_get_object_instance_id(
+				godot::gdextension_interface::variant_get_object_instance_id(
 						value._native_ptr());
 		GDExtensionObjectPtr object =
-				godot::internal::gdextension_interface_object_get_instance_from_id(object_id);
+				godot::gdextension_interface::object_get_instance_from_id(object_id);
 		if (object == nullptr) {
 			return JS_NULL;
 		}
@@ -1227,7 +1234,7 @@ struct GodotBinding::Impl {
 		}
 		GDExtensionCallError call_error{};
 		alignas(godot::Variant) std::byte storage[sizeof(godot::Variant)]{};
-		godot::internal::gdextension_interface_variant_construct(
+		godot::gdextension_interface::variant_construct(
 				static_cast<GDExtensionVariantType>(type),
 				storage,
 				reinterpret_cast<GDExtensionConstVariantPtr *>(argument_pointers),
@@ -1236,10 +1243,10 @@ struct GodotBinding::Impl {
 		if (call_error.error == GDEXTENSION_CALL_OK) {
 			result = godot::Variant(
 					reinterpret_cast<GDExtensionConstVariantPtr>(storage));
-			godot::internal::gdextension_interface_variant_destroy(storage);
+			godot::gdextension_interface::variant_destroy(storage);
 			return true;
 		}
-		godot::internal::gdextension_interface_variant_destroy(storage);
+		godot::gdextension_interface::variant_destroy(storage);
 		error = std::string(godot_call_error_name(call_error.error)) +
 				" (argument=" + std::to_string(call_error.argument) +
 				", expected_variant_type=" + std::to_string(call_error.expected) + ")";
@@ -1515,7 +1522,7 @@ struct GodotBinding::Impl {
 		WrapperPayload *payload = wrapper_payload(value);
 		if (payload != nullptr) {
 			GDExtensionObjectPtr object = payload->is_object()
-					? godot::internal::gdextension_interface_object_get_instance_from_id(
+					? godot::gdextension_interface::object_get_instance_from_id(
 							  payload->object_id)
 					: nullptr;
 			if (payload->is_object() && object == nullptr) {
@@ -1847,7 +1854,7 @@ struct GodotBinding::Impl {
 			return cache->method_bind;
 		}
 		GDExtensionMethodBindPtr method_bind =
-				godot::internal::gdextension_interface_classdb_get_method_bind(
+				godot::gdextension_interface::classdb_get_method_bind(
 						class_name._native_ptr(),
 						method_name._native_ptr(),
 						hash);
@@ -2032,7 +2039,7 @@ struct GodotBinding::Impl {
 		if (generated_class_tag_resolved[class_index] == 0U) {
 			const godot::StringName &name = class_godot_name(class_index);
 			generated_class_tags[class_index] =
-					godot::internal::gdextension_interface_classdb_get_class_tag(
+					godot::gdextension_interface::classdb_get_class_tag(
 							name._native_ptr());
 			generated_class_tag_resolved[class_index] = 1U;
 		}
@@ -2049,7 +2056,7 @@ struct GodotBinding::Impl {
 				type.class_index < generated_class_tags.size()) {
 			void *class_tag = generated_class_tag(type.class_index);
 			return class_tag != nullptr &&
-					godot::internal::gdextension_interface_object_cast_to(object, class_tag) != nullptr;
+					godot::gdextension_interface::object_cast_to(object, class_tag) != nullptr;
 		}
 		return object_is_class(object, class_records[type.class_index].name.c_str());
 	}
@@ -2071,7 +2078,7 @@ struct GodotBinding::Impl {
 		if (payload == nullptr || !payload->is_object()) {
 			return false;
 		}
-		object = godot::internal::gdextension_interface_object_get_instance_from_id(
+		object = godot::gdextension_interface::object_get_instance_from_id(
 				payload->object_id);
 		return object != nullptr && object_has_argument_class(object, type);
 	}
@@ -2488,7 +2495,7 @@ struct GodotBinding::Impl {
 			}
 			const WrapperPayload *payload = wrapper_payload(arguments[index]);
 			if (payload == nullptr ||
-					godot::internal::gdextension_interface_object_get_instance_from_id(payload->object_id) != object) {
+					godot::gdextension_interface::object_get_instance_from_id(payload->object_id) != object) {
 				JS_ThrowReferenceError(
 						call_context,
 						"%s.%s argument %d cannot use a Godot object freed while the arguments were converted",
@@ -2547,7 +2554,7 @@ struct GodotBinding::Impl {
 			case ReturnKind::BUILTIN: {
 				godot::Variant result;
 				GDExtensionCallError construct_error{};
-				godot::internal::gdextension_interface_variant_construct(
+				godot::gdextension_interface::variant_construct(
 						static_cast<GDExtensionVariantType>(return_type.variant_type),
 						result._native_ptr(),
 						nullptr,
@@ -2596,7 +2603,7 @@ struct GodotBinding::Impl {
 		}
 		NativeCallScope native_call(execution_budget, method.owner_name, method.name);
 		return ptrcall_result(call_context, method, return_type, [&](GDExtensionTypePtr result) {
-			godot::internal::gdextension_interface_object_method_bind_ptrcall(
+			godot::gdextension_interface::object_method_bind_ptrcall(
 					method_bind, object, prepared.data(), result);
 		});
 	}
@@ -2639,7 +2646,7 @@ struct GodotBinding::Impl {
 			return state;
 		}
 		const godot::StringName name(utility.name);
-		state.function = godot::internal::gdextension_interface_variant_get_ptr_utility_function(
+		state.function = godot::gdextension_interface::variant_get_ptr_utility_function(
 				name._native_ptr(),
 				method.hash);
 		return state;
@@ -2763,7 +2770,7 @@ struct GodotBinding::Impl {
 			if (class_db_singleton == nullptr) {
 				const godot::StringName class_db_name("ClassDB");
 				class_db_singleton =
-						godot::internal::gdextension_interface_global_get_singleton(
+						godot::gdextension_interface::global_get_singleton(
 								class_db_name._native_ptr());
 				class_call_static_name = godot::StringName("class_call_static");
 			}
@@ -2799,7 +2806,7 @@ struct GodotBinding::Impl {
 				method_bind = method_bind_for(class_name, method_name, hash, bind_cache);
 			}
 			if (method_bind != nullptr) {
-				godot::internal::gdextension_interface_object_method_bind_call(
+				godot::gdextension_interface::object_method_bind_call(
 						method_bind,
 						object,
 						reinterpret_cast<const GDExtensionConstVariantPtr *>(converted.pointers()),
@@ -2944,7 +2951,7 @@ struct GodotBinding::Impl {
 						signal_connections.end(),
 						[](const SignalConnection &entry) {
 							return entry.owner_id == 0 ||
-									godot::internal::gdextension_interface_object_get_instance_from_id(
+									godot::gdextension_interface::object_get_instance_from_id(
 											entry.owner_id) == nullptr ||
 									entry.signal.is_null() ||
 									!entry.signal.is_connected(entry.callable);
@@ -2955,7 +2962,7 @@ struct GodotBinding::Impl {
 	void disconnect_signal_connections() noexcept {
 		for (SignalConnection &entry : signal_connections) {
 			if (entry.owner_id != 0 &&
-					godot::internal::gdextension_interface_object_get_instance_from_id(
+					godot::gdextension_interface::object_get_instance_from_id(
 							entry.owner_id) != nullptr &&
 					!entry.signal.is_null() &&
 					entry.signal.is_connected(entry.callable)) {
@@ -2985,7 +2992,7 @@ struct GodotBinding::Impl {
 			if (payload != nullptr && payload->is_object()) {
 				return JS_NewBool(
 						call_context,
-						godot::internal::gdextension_interface_object_get_instance_from_id(
+						godot::gdextension_interface::object_get_instance_from_id(
 								payload->object_id) != nullptr);
 			}
 		}
@@ -3167,9 +3174,9 @@ struct GodotBinding::Impl {
 				return JS_ThrowPlainError(call_context, "%s", error.c_str());
 			}
 			const std::uint64_t object_id =
-					godot::internal::gdextension_interface_variant_get_object_instance_id(
+					godot::gdextension_interface::variant_get_object_instance_id(
 							object_value._native_ptr());
-			owner = godot::internal::gdextension_interface_object_get_instance_from_id(
+			owner = godot::gdextension_interface::object_get_instance_from_id(
 					object_id);
 			owns_constructed_object = owner != nullptr;
 		}
@@ -3181,7 +3188,7 @@ struct GodotBinding::Impl {
 		}
 		JSValue wrapper = binding->wrap_object(object_value, prototype.get());
 		if (JS_IsException(wrapper) && owns_constructed_object && !record.refcounted) {
-			godot::internal::gdextension_interface_object_destroy(owner);
+			godot::gdextension_interface::object_destroy(owner);
 		}
 		return wrapper;
 	}
@@ -4147,7 +4154,7 @@ struct GodotBinding::Impl {
 		}
 		const std::uint64_t object_id = payload->object_id;
 		payload->value.clear();
-		godot::internal::gdextension_interface_object_destroy(object);
+		godot::gdextension_interface::object_destroy(object);
 		const auto cached = binding->object_wrappers.find(object_id);
 		if (cached != binding->object_wrappers.end()) {
 			JS_FreeValue(call_context, cached->second.weak_reference);
@@ -4205,7 +4212,7 @@ struct GodotBinding::Impl {
 			function = arguments[1];
 			WrapperPayload *target_payload = binding->wrapper_payload(target);
 			if (target_payload != nullptr && target_payload->is_object()) {
-				if (godot::internal::gdextension_interface_object_get_instance_from_id(
+				if (godot::gdextension_interface::object_get_instance_from_id(
 							target_payload->object_id) == nullptr) {
 					return JS_ThrowReferenceError(
 							call_context,
@@ -4833,7 +4840,7 @@ struct GodotBinding::Impl {
 		WrapperPayload *payload = binding->wrapper_payload(arguments[0]);
 		GDExtensionObjectPtr object = payload == nullptr || !payload->is_object()
 				? nullptr
-				: godot::internal::gdextension_interface_object_get_instance_from_id(
+				: godot::gdextension_interface::object_get_instance_from_id(
 						  payload->object_id);
 		return JS_NewBool(
 				call_context,
@@ -5368,6 +5375,9 @@ struct GodotBinding::Impl {
 									method_index))) {
 					return false;
 				}
+				if (as_static && !method.name_only) {
+					record.static_value_names.push_back(method.name);
+				}
 			}
 		}
 		for (const ReflectedProperty &property : reflected.properties) {
@@ -5628,7 +5638,7 @@ struct GodotBinding::Impl {
 					generated::BUILTIN_CONSTANTS[builtin.constants_offset + offset];
 			godot::Variant value;
 			godot::StringName constant_name(constant.name);
-			godot::internal::gdextension_interface_variant_get_constant_value(
+			godot::gdextension_interface::variant_get_constant_value(
 					static_cast<GDExtensionVariantType>(builtin.variant_type),
 					constant_name._native_ptr(),
 					value._native_ptr());
@@ -5671,7 +5681,7 @@ struct GodotBinding::Impl {
 		}
 		godot::StringName engine_name("Engine");
 		GDExtensionObjectPtr owner =
-				godot::internal::gdextension_interface_global_get_singleton(
+				godot::gdextension_interface::global_get_singleton(
 						engine_name._native_ptr());
 		if (owner == nullptr) {
 			editor_hint_cache = false;
@@ -5703,8 +5713,8 @@ struct GodotBinding::Impl {
 		return named_singleton_object(singleton.name);
 	}
 
-	// Wraps an engine singleton and copies the integer constants and enums
-	// of its class and its ancestors onto it, so `Engine.SomeEnum` works on
+	// Wraps an engine singleton and copies the integer constants, enums and
+	// static methods of its class and its ancestors onto it, so `Engine.SomeEnum` works on
 	// the object. The runtime class can be a platform subclass of the
 	// declared one (Godot's IP singleton is an IPUnix).
 	//
@@ -5719,7 +5729,7 @@ struct GodotBinding::Impl {
 	JSValue named_singleton_object(const char *name) {
 		godot::StringName singleton_name(name);
 		GDExtensionObjectPtr owner =
-				godot::internal::gdextension_interface_global_get_singleton(
+				godot::gdextension_interface::global_get_singleton(
 						singleton_name._native_ptr());
 		if (owner == nullptr) {
 			return JS_ThrowPlainError(context, "Godot singleton %s is unavailable", name);
@@ -5981,7 +5991,7 @@ struct GodotBinding::Impl {
 
 	static bool engine_is_newer_than_generated_tables() {
 		GDExtensionGodotVersion running{};
-		godot::internal::gdextension_interface_get_godot_version(&running);
+		godot::gdextension_interface::get_godot_version(&running);
 		unsigned int major = 0;
 		unsigned int minor = 0;
 		unsigned int patch = 0;
@@ -6080,11 +6090,11 @@ struct GodotBinding::Impl {
 		generated_class_tags.assign(generated::CLASSES_COUNT, nullptr);
 		generated_class_tag_resolved.assign(generated::CLASSES_COUNT, 0U);
 		variant_internal_getters.clear();
-		if (godot::internal::gdextension_interface_variant_get_ptr_internal_getter != nullptr) {
+		if (godot::gdextension_interface::variant_get_ptr_internal_getter != nullptr) {
 			variant_internal_getters.resize(static_cast<std::size_t>(godot::Variant::VARIANT_MAX), nullptr);
 			for (int type = 1; type < static_cast<int>(godot::Variant::VARIANT_MAX); ++type) {
 				variant_internal_getters[static_cast<std::size_t>(type)] =
-						godot::internal::gdextension_interface_variant_get_ptr_internal_getter(
+						godot::gdextension_interface::variant_get_ptr_internal_getter(
 								static_cast<GDExtensionVariantType>(type));
 			}
 		}
@@ -6352,7 +6362,7 @@ bool GodotBinding::Impl::JavaScriptCallable::is_valid() const {
 	return root != nullptr && root->active && root->binding != nullptr &&
 			root->binding->context != nullptr &&
 			(root->target_object_id == 0 ||
-					godot::internal::gdextension_interface_object_get_instance_from_id(
+					godot::gdextension_interface::object_get_instance_from_id(
 							root->target_object_id) != nullptr);
 }
 

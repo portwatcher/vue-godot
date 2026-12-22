@@ -48,8 +48,6 @@ public:
 			bool validate_warnings,
 			bool validate_safe_lines) const override;
 	godot::String _validate_path(const godot::String &path) const override;
-	godot::Object *_create_script() const override;
-	bool _has_named_classes() const override;
 	bool _supports_builtin_mode() const override;
 	bool _supports_documentation() const override;
 	bool _can_inherit_from_file() const override;
