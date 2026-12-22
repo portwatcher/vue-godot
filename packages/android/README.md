@@ -165,7 +165,8 @@ its setting. Permissions are asked for only when the app calls
   in `droppedBefore`.
 - The capture ends with `onEnd({ reason })` when the app leaves the screen
   (`background`) or another app takes the microphone (`interrupted`). It does not
-  start again on its own.
+  start again on its own. Android can report `background` some seconds after the user
+  left; call `stop()` at the app state `inactive` when that is too late.
 - `echoCancellation` and `noiseSuppression` of the handle say what the device turned on.
 - Take the audio focus before the app plays speech, and stop at `paused` and `lost`.
 

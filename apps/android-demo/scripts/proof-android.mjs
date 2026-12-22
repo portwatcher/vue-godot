@@ -53,13 +53,13 @@ async function waitFor(what, read, seconds = 20) {
   throw new Error(`no ${what} after ${seconds} s; reports: ${JSON.stringify(reports()).slice(0, 600)}`)
 }
 
-const report = (name, matches = () => true) =>
+const report = (name, matches = () => true, seconds = 20) =>
   waitFor(`report "${name}"`, () => {
     const all = reports()
     const failed = all.find((entry) => entry.name === 'failed' && name !== 'failed')
     if (failed) throw new Error(`the app reported ${JSON.stringify(failed)}`)
     return all.find((entry) => entry.name === name && matches(entry))
-  })
+  }, seconds)
 
 const link = (url) => shell(`am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d '${url}'`)
 const run = (action) => (clearLog(), link(`vgdemo://run/${action}`))
@@ -117,7 +117,9 @@ async function restart(url) {
   clearLog()
   if (url) link(url)
   else shell(`am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n ${APP}/com.godot.game.GodotAppLauncher`)
-  return report('ready')
+  // The first start of an installation compiles shaders. That takes many
+  // seconds on an emulator when the computer is busy.
+  return report('ready', undefined, 90)
 }
 
 /* ------------------------------------------------------------ sign-in page */
@@ -490,10 +492,11 @@ const checks = {
     await sleep(500)
     shell('input keyevent 3')
     await waitFor('another app in front', () => front() !== APP)
-    await sleep(2000)
-    // Android's own list of the starts and stops of the microphone.
-    const last = shell('dumpsys audio').split('\n').filter((line) => /\brec (start|update|stop|release)\b/.test(line) && line.includes(`pack:${APP}`)).at(-1) ?? ''
-    if (!/rec (stop|release)/.test(last)) throw new Error(`Android says: ${last}`)
+    // Android's own list of the starts and stops of the microphone. It tells the
+    // app about the stop only some seconds after it left the screen.
+    const lastRecord = () => shell('dumpsys audio').split('\n')
+      .filter((line) => /\brec (start|update|stop|release)\b/.test(line) && line.includes(`pack:${APP}`)).at(-1) ?? ''
+    await waitFor('end of the recording', () => /rec (stop|release)/.test(lastRecord()), 12)
     link('vgdemo://back')
     const end = await report('capture-ended')
     equal(end.reason, 'background', 'reason')
@@ -639,6 +642,11 @@ const checks = {
       pick: () => tapElement(/^vuegodot-demo( \(\d+\))?\.txt$/),
       'save-as': () => tapElement(/^SAVE$/i),
       'microphone-background': home,
+      'focus-call': async () => {
+        adb('emu', 'gsm', 'call', '5551234')
+        await sleep(4000)
+        adb('emu', 'gsm', 'cancel', '5551234')
+      },
       notification: async () => {
         shell('cmd statusbar expand-notifications')
         await tapElement(/^Demo message$/)
@@ -700,6 +708,11 @@ function needsDebugApk() {
 server.listen(PORT, '127.0.0.1')
 adb('reverse', `tcp:${PORT}`, `tcp:${PORT}`)
 adb('install', '-r', apk)
+// A new Chrome shows its welcome screens instead of the page.
+const CHROME_FLAGS = '/data/local/tmp/chrome-command-line'
+shell(`echo '_ --disable-fre --no-first-run --no-default-browser-check' > ${CHROME_FLAGS}`)
+shell('am set-debug-app --persistent com.android.chrome')
+shell('am force-stop com.android.chrome')
 // The add-on's messages for finding faults; they never hold a link.
 shell('setprop log.tag.VueGodotAndroid DEBUG')
 let failures = 0
@@ -731,6 +744,7 @@ try {
   server.closeAllConnections()
   adb('uninstall', APP)
   adb('reverse', '--remove', `tcp:${PORT}`)
+  shell(`am clear-debug-app; rm -f ${CHROME_FLAGS}`)
   shell(`rm -f /sdcard/Download/${PICK} /sdcard/Download/vuegodot-demo*.txt /sdcard/Pictures/${PHOTO} /sdcard/vuegodot-proof.xml`)
 }
 console.log(`\n${failures} failed`)
