@@ -121,10 +121,11 @@ export function toRows({ apkBytes, pssKb, starts, events }) {
     } else if (event.event === 'mount') {
       rows.push([`mount ${event.name}, ms`, event.ms])
     } else if (event.event === 'memory') {
-      rows.push(
-        ['QuickJS heap, MB', event.quickJsBytes / 1048576],
-        ['Godot static memory, MB', event.godotStaticBytes / 1048576],
-      )
+      rows.push(['QuickJS heap, MB', event.quickJsBytes / 1048576])
+      // Release templates do not count static memory and report 0.
+      if (event.godotStaticBytes > 0) {
+        rows.push(['Godot static memory, MB', event.godotStaticBytes / 1048576])
+      }
     } else if (event.event === 'loops') {
       const { event: _event, atMs: _atMs, frames: _frames, ...loops } = event
       for (const [name, ms] of Object.entries(loops))
