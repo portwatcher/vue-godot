@@ -983,6 +983,35 @@ impl Engine {
         self.redraw(node);
     }
 
+    /// Text in a box. A failed picture keeps the ratio of its attributes, but it is never lower than its text.
+    fn layout_alt(&mut self, node: NodeId, inputs: LayoutInput) -> LayoutOutput {
+        let output = self.layout_ifc(node, inputs);
+        let style = self.nodes[node as usize].style.clone();
+        let free = inputs.known_dimensions.height.is_none() && style.layout.size.height.is_auto() && style.layout.aspect_ratio.is_none();
+        if !free || !self.shows_alt(node) || style.outer == crate::style::Outer::Inline {
+            return output;
+        }
+        let Some(ratio) = self.size_hints(node)[2] else { return output };
+        let calcs = self.calcs.clone();
+        let resolve = |h, b| calcs.borrow().resolve(h, b);
+        let edges = |r: &Rect<LengthPercentage>| {
+            let room = inputs.parent_size.width.unwrap_or(0.0);
+            let side = |v: LengthPercentage| v.maybe_resolve(room, resolve).unwrap_or(0.0);
+            [side(r.left) + side(r.right), side(r.top) + side(r.bottom)]
+        };
+        let (padding, border) = (edges(&style.layout.padding), edges(&style.layout.border));
+        let mut height = (output.size.width - padding[0] - border[0]).max(0.0) / ratio + padding[1] + border[1];
+        if let Some(most) = style.layout.max_size.height.maybe_resolve(inputs.parent_size.height, resolve) {
+            height = height.min(most);
+        }
+        if height <= output.size.height {
+            return output;
+        }
+        let mut inputs = inputs;
+        inputs.known_dimensions.height = Some(height);
+        self.layout_ifc(node, inputs)
+    }
+
     pub fn shows_alt(&self, node: NodeId) -> bool {
         let slot = &self.nodes[node as usize];
         slot.kind == Kind::Element && slot.text.is_some()
@@ -1258,7 +1287,7 @@ impl taffy::LayoutPartialTree for Engine {
                     }
                 })
             } else if tree.state(node).ifc.is_some() {
-                tree.layout_ifc(usize::from(node) as NodeId, inputs)
+                tree.layout_alt(usize::from(node) as NodeId, inputs)
             } else {
                 match slot.style.layout.display {
                     Display::Flex => tree.layout_flex(node, inputs),

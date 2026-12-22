@@ -1180,3 +1180,27 @@ fn a_text_of_a_picture_or_grid_box_is_an_item() {
     page.engine.set_fallback_text(2, None);
     page.flush();
 }
+
+#[test]
+fn a_failed_picture_keeps_the_ratio_of_its_attributes() {
+    let auto = "display: block; max-width: 100%; height: auto";
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "width: 300px; font-size: 20px; line-height: 24px"),
+        (2, 1, "img", "", auto),
+        (3, 1, "img", "", auto),
+        (4, 1, "img", "", "display: block; height: auto; width: auto"),
+        (5, 1, "img", "", auto),
+    ]);
+    for (id, width, height) in [(2, "100", "50"), (3, "400", "50"), (4, "100", "50"), (5, "100", "10")] {
+        page.engine.set_attribute(id, "width", Some(width));
+        page.engine.set_attribute(id, "height", Some(height));
+        page.engine.set_fallback_text(id, Some(if id == 5 { "gone gone gone" } else { "gone" }));
+    }
+    page.flush();
+    // The sizes of Chrome. The last text needs more than the ratio gives.
+    let sizes = [2, 3, 4, 5].map(|id| (page.rect(id)[2], page.rect(id)[3]));
+    assert_eq!(sizes, [(100.0, 50.0), (300.0, 37.5), (300.0, 150.0), (100.0, 48.0)]);
+    page.engine.set_attribute(2, "height", Some("80"));
+    page.flush();
+    assert_eq!(page.rect(2)[3], 80.0);
+}

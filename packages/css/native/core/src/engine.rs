@@ -712,6 +712,10 @@ impl Engine {
         }
         if name == self.names.width || name == self.names.height {
             reached |= reach::SELF;
+            if self.shows_alt(node) {
+                // The ratio is not in the style.
+                self.dirty_layout(node);
+            }
         }
         if name == self.names.lang {
             reached |= reach::SELF | reach::DESCENDANTS;
@@ -1110,7 +1114,11 @@ impl Engine {
         let alt = pseudo == 0 && self.shows_alt(node);
         let replaced = pseudo == 0 && (alt || self.nodes[node as usize].flags & flag::REPLACED != 0);
         let uses_attr = pseudo != 0;
-        let hints = if replaced { self.size_hints(node) } else { [None; 3] };
+        let mut hints = if replaced { self.size_hints(node) } else { [None; 3] };
+        if alt {
+            // `layout_alt` uses the ratio: the text can need more room than it gives.
+            hints[2] = None;
+        }
         let container = self.container_size(node, pseudo);
         let key = ShareKey {
             container: container.map(f32::to_bits),
@@ -1143,7 +1151,7 @@ impl Engine {
     }
 
     /// `width` and `height` attributes act as presentational hints. The third value is the ratio of the sides.
-    fn size_hints(&self, node: NodeId) -> [Option<f32>; 3] {
+    pub(crate) fn size_hints(&self, node: NodeId) -> [Option<f32>; 3] {
         let Some(element) = self.element(node) else { return [None; 3] };
         let [width, height] = [self.names.width, self.names.height].map(|name| {
             let (_, value) = element.attrs.iter().find(|(n, _)| *n == name)?;
@@ -1152,11 +1160,11 @@ impl Engine {
         let ratio = |w: f32, h: f32| (w > 0.0 && h > 0.0).then(|| w / h);
         let ratio = match (self.nodes[node as usize].natural, width, height) {
             // The size of a text control does not come from a picture.
-            _ if self.nodes[node as usize].control.is_some() || self.shows_alt(node) => None,
-            (Some(natural), ..) => ratio(natural.width, natural.height),
+            _ if self.nodes[node as usize].control.is_some() => None,
+            (Some(natural), ..) if !self.shows_alt(node) => ratio(natural.width, natural.height),
             // The view box of a drawing says more than its attributes.
             _ if self.is_drawing(node) && self.view_box(node).is_some() => self.view_box(node).and_then(|b| ratio(b[2], b[3])),
-            (None, Some(w), Some(h)) => ratio(w, h),
+            (_, Some(w), Some(h)) => ratio(w, h),
             _ => None,
         };
         [width, height, ratio]
