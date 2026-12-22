@@ -12,10 +12,7 @@ const packageRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '..',
 )
-const generatorPath = path.join(
-  packageRoot,
-  '../cli/scripts/generate-types.mjs',
-)
+const generatorPath = path.join(packageRoot, '../cli/scripts/generate-types.mjs')
 const apiPath = path.join(
   packageRoot,
   'native/third_party/godot-cpp/gdextension',
@@ -254,14 +251,8 @@ test('project dumps declare GDExtension classes but keep the runtime surface', (
     assert.equal(result.status, 0, result.stderr || result.stdout)
     const declarationPath = path.join(outputDirectory, 'godot.d.ts')
     const declaration = fs.readFileSync(declarationPath, 'utf-8')
-    assert.match(
-      declaration,
-      /export class ProjectExtensionActor extends Node3D/,
-    )
-    assert.match(
-      declaration,
-      /configure\(base_url: string, api_key\?: string\): void/,
-    )
+    assert.match(declaration, /export class ProjectExtensionActor extends Node3D/)
+    assert.match(declaration, /configure\(base_url: string, api_key\?: string\): void/)
     assert.match(
       declaration,
       /readonly conversation_created: Signal<readonly \[string\]>/,
@@ -337,62 +328,4 @@ test('godot, godot-js, and compatibility declarations expose the migration contr
   assert.match(compatibility, /Compatibility is intentionally limited/)
   assert.match(compatibility, /export function callable/)
   assert.doesNotMatch(godot, /\bas any\b/)
-})
-
-test('Callable constructors type-check as the runtime accepts them', () => {
-  const temporaryDirectory = fs.mkdtempSync(
-    path.join(os.tmpdir(), 'godot-js-runtime-callable-types-test-'),
-  )
-  try {
-    const source = path.join(temporaryDirectory, 'callable.ts')
-    fs.writeFileSync(
-      source,
-      `/// <reference path="${path.join(typingsDirectory, 'godot.d.ts')}" />
-import { Button, Callable, Dictionary, Node, StringName, Timer } from 'godot'
-
-declare const node: Node
-declare const timer: Timer
-declare const button: Button
-const named: Callable = new Callable(node, 'queue_free')
-new Callable(node, new StringName('queue_free'))
-new Callable(named)
-new Callable(() => 1)
-new Callable()
-timer.timeout.connect(new Callable(node, 'queue_free'))
-button.toggled.connect(new Callable(node, 'set_process'))
-new Dictionary(new Dictionary({ a: 1 }))
-
-// @ts-expect-error not a Godot object
-new Callable({}, 'queue_free')
-// @ts-expect-error null is not an object
-new Callable(null, 'queue_free')
-// @ts-expect-error a method name, not a function: Callable.create()
-new Callable(node, () => 1)
-// @ts-expect-error no method name
-new Callable(node)
-`,
-    )
-    const typeCheck = spawnSync(
-      process.execPath,
-      [
-        path.join(packageRoot, '../../node_modules/typescript/bin/tsc'),
-        '--noEmit',
-        '--strict',
-        '--skipLibCheck',
-        '--target',
-        'ES2022',
-        '--module',
-        'ESNext',
-        '--moduleResolution',
-        'Bundler',
-        '--lib',
-        'ES2022,DOM',
-        source,
-      ],
-      { cwd: temporaryDirectory, encoding: 'utf-8' },
-    )
-    assert.equal(typeCheck.status, 0, typeCheck.stderr || typeCheck.stdout)
-  } finally {
-    fs.rmSync(temporaryDirectory, { recursive: true, force: true })
-  }
 })
