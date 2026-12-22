@@ -256,8 +256,7 @@ async function startTlsServer(certificate, listener) {
     }
   })
   const port = await listen(server)
-  // `localhost` can also mean ::1. Godot before 4.8 does not try the second
-  // address on recent macOS when the first one refuses the connection.
+  // `localhost` can also mean ::1, so serve both loopback addresses.
   const ipv6 = net.createServer((socket) => server.emit('connection', socket))
   await new Promise((resolve, reject) => {
     ipv6.on('error', reject)

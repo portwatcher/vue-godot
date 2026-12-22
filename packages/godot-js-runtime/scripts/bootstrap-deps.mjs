@@ -216,6 +216,18 @@ function extractSourceDependency(dependency, archivePath, depsDir, force) {
   return targetDir
 }
 
+// SCons arguments that every GDExtension built from the pinned godot-cpp shares.
+export function godotCppSConsArguments(platform) {
+  const lock = readLock()
+  return [
+    'build_profile=godot-cpp-profile.json',
+    `api_version=${lock.dependencies.godotCpp.apiVersion}`,
+    ...(platform === 'android'
+      ? [`ndk_version=${lock.toolchains.androidNdk}`]
+      : []),
+  ]
+}
+
 export function resolveBootstrapPlan(options = {}) {
   const lock = readLock()
   const cacheDir = path.resolve(options.cacheDir ?? defaultCacheDir)

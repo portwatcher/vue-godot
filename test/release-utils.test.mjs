@@ -83,7 +83,7 @@ test('godot-js-runtime release manifest validator requires the complete pinned m
     packageName: 'godot-js-runtime',
     version,
     gitCommit: commit,
-    godotMinimum: '4.4',
+    godotMinimum: '4.8',
     dependencies: [
       {
         name: 'QuickJS-ng',

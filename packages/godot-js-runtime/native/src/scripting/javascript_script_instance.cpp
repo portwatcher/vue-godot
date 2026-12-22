@@ -79,7 +79,7 @@ void *JavaScriptScriptInstance::create(
 		std::uint64_t owner_id) {
 	JavaScriptProjectRuntime *runtime = project_runtime();
 	if (script == nullptr || owner == nullptr || owner_id == 0 || runtime == nullptr ||
-			godot::internal::gdextension_interface_script_instance_create3 == nullptr) {
+			godot::gdextension_interface::script_instance_create3 == nullptr) {
 		return nullptr;
 	}
 	auto *instance = new JavaScriptScriptInstance(script, owner, owner_id);
@@ -87,7 +87,7 @@ void *JavaScriptScriptInstance::create(
 		delete instance;
 		return nullptr;
 	}
-	void *script_instance = godot::internal::gdextension_interface_script_instance_create3(
+	void *script_instance = godot::gdextension_interface::script_instance_create3(
 			&INSTANCE_INFO,
 			instance);
 	if (script_instance == nullptr) {
@@ -250,7 +250,7 @@ const GDExtensionMethodInfo *JavaScriptScriptInstance::get_method_list(
 		result[index].flags = method.flags;
 		result[index].id = method.id;
 		result[index].argument_count = static_cast<uint32_t>(method.arguments.size());
-		if (!method.arguments.empty()) {
+		if (!method.arguments.is_empty()) {
 			result[index].arguments = static_cast<GDExtensionPropertyInfo *>(
 					memalloc(sizeof(GDExtensionPropertyInfo) * method.arguments.size()));
 			for (std::size_t argument = 0; argument < method.arguments.size(); ++argument) {

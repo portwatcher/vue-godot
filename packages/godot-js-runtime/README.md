@@ -221,14 +221,14 @@ asynchronous (signals, `await`, timers).
 
 ## GDExtension classes and newer engine API
 
-The `godot` module is built from the pinned Godot 4.4.1 API
+The `godot` module is built from the pinned Godot 4.8 API
 (`native/src/generated`). Everything else that the running engine registers
 in `ClassDB` is reflected at run time and behaves like a generated class:
 
 - classes of other GDExtensions in the project (for example the Npcify SDK's
   `NpcifyCharacter`, or a desktop integration singleton);
 - engine classes, methods, properties, signals, constants and enum values
-  that are newer than 4.4.1 when godot-js-runtime runs on a newer Godot.
+  that are newer than 4.8 when godot-js-runtime runs on a newer Godot.
 
 ```ts
 import { NpcifyCharacter, Node3D } from 'godot'
@@ -264,17 +264,19 @@ a subclass) is wrapped, when the class is constructed or extended, or on the
 first lookup of a member that the constructor does not have yet (so static
 methods and constants exist before any instance). Singletons of such classes
 fill on their first property lookup; a singleton object carries the
-constants and enums of its class and of its ancestors (Godot's `IP`
-singleton is a platform subclass such as `IPUnix`). On Godot 4.4.x nothing
-extra runs for generated classes.
+constants, enums and static methods of its class and of its ancestors (Godot's `IP`
+singleton is a platform subclass such as `IPUnix`). A singleton that the
+running engine lacks is exported as `null`: an editor singleton outside the
+editor, or one that a platform does not have, such as `TextureStreaming` on Web. On the pinned Godot version
+nothing extra runs for generated classes.
 
 On a newer Godot, the static surface of the generated classes stays
 complete: every enum, enum value, constant and static method of the pinned
-4.4.1 API is on its class, also when Godot moved it to a new base class
+API is on its class, also when Godot moved it to a new base class
 (Godot 4.5 moved `StreamPeerTCP.Status` to `StreamPeerSocket`). Enum values
 follow the running engine where it lists them (new members, grown `*_MAX`
-values). The stock smoke checks all of it on 4.4.1 and on the latest stable
-Godot.
+values). The stock smoke checks all of it on the pinned and on the latest
+stable Godot.
 
 Limits:
 
@@ -287,20 +289,18 @@ Limits:
   its objects are still wrapped with their full class meanwhile. After an
   editor hot reload of another GDExtension, new members appear when the
   JavaScript runtime restarts.
-- On Godot 4.4, which reports no method hashes, reflected methods are called
-  by name. A GDScript (not JavaScript) attached to the object can then
-  override them, as with `obj.call()`.
 - Release export templates report `ClassDB` methods by name only. Reflected
   methods then convert arguments dynamically and Godot checks their count and
   types; such methods are also present on both the prototype and the
-  constructor, because the static flag is not reported.
+  constructor, because the static flag is not reported. They are called by
+  name, so a GDScript (not JavaScript) attached to the object can override
+  them, as with `obj.call()`.
 
 Cost (`npm run bench:extension-classes`, Apple M-series, median of 5 runs):
 generated-class calls and object wrapping are unchanged; a reflected method
 call costs about the same as a generated one and about half of `obj.call()`;
 the first use of a reflected class costs 0.1–0.7 ms of `ClassDB` reflection
-once per runtime; runtime start time stays within run-to-run noise on 4.4.1
-and on 4.8.
+once per runtime; runtime start time stays within run-to-run noise.
 
 Godot wrappers also carry Vue's `markRaw` marker, so `ref()`, `reactive()` and
 template refs hold them unchanged (see [runtime renderer
@@ -341,9 +341,33 @@ application `extensions` ships both libraries on macOS, Windows, Linux,
 Android and Web (debug and release). iOS is not covered: the fixtures would
 need static XCFrameworks linked into the Xcode export.
 
+## Error handling
+
+Failures an application can recover from, such as an unavailable singleton, a
+class that cannot be instantiated, or a rejected signal connection, are thrown
+as ordinary `Error` or `TypeError` objects. QuickJS-ng does not let JavaScript
+catch `InternalError` or out-of-memory errors: they skip `catch` blocks and are
+reported by the runtime. Native code must therefore use
+`JS_ThrowInternalError` only for broken runtime invariants and
+`JS_ThrowPlainError` or `JS_ThrowTypeError` for everything else.
+
 ## Compatibility automation
 
-Godot 4.4.1 is the minimum ABI floor. The scheduled latest-stable workflow
+The runtime supports the latest stable Godot minor release only. `godotCpp` in
+`native/deps.lock.json` pins godot-cpp and its `apiVersion`, which is also the
+minimum Godot version. After a new Godot minor release:
+
+1. Pin a godot-cpp release that has `gdextension/extension_api-<major>-<minor>.json`,
+   and set `apiVersion`, `requiredFiles` and `toolchains.androidNdk` (the NDK and
+   the Emscripten image in the release workflow match Godot's own builds).
+2. Run `node scripts/resolve-latest-godot-stable.mjs --write-catalogs`.
+3. Run `npm run bootstrap:native -- --force`, `generate:bindings`, `gen:types`
+   and `generate:manifest` in this package.
+4. Run `npm run test:scripts`; it lists every hard-coded version that is left.
+
+A Godot patch release needs step 2 and the versions in `.github`.
+
+The scheduled latest-stable workflow
 resolves the newest official stable Godot release, validates checksums for the
 editor and export templates, builds and tests every target, runs stock-editor
 and exported-application gates, and publishes a new godot-js-runtime compatibility

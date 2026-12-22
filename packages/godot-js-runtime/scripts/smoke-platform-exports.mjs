@@ -13,8 +13,8 @@ import {
 import { installReleaseAddon } from './utils/install-release-addon.mjs'
 
 import {
-  compareGodotVersionParts,
-  parseGodotNumericVersion,
+  meetsMinimumGodotVersion,
+  minimumGodotVersion,
   parseStableGodotTag,
 } from './godot-version.mjs'
 
@@ -108,14 +108,9 @@ export function assertPlatformExportGodotVersion(
   actualVersion,
   expectedRelease,
 ) {
-  if (
-    compareGodotVersionParts(
-      parseGodotNumericVersion(actualVersion),
-      [4, 4, 1],
-    ) < 0
-  ) {
+  if (!meetsMinimumGodotVersion(actualVersion)) {
     throw new Error(
-      `Platform exports require official Godot 4.4.1 or newer, received ${actualVersion}`,
+      `Platform exports require official Godot ${minimumGodotVersion} or newer, received ${actualVersion}`,
     )
   }
   if (expectedRelease) {

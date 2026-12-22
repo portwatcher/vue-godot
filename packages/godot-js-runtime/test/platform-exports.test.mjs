@@ -314,32 +314,32 @@ test('platform export imports use the bounded one-shot Godot lifecycle', () => {
 test('platform exports retain the minimum ABI and enforce the selected stable release', () => {
   assert.equal(
     assertPlatformExportGodotVersion(
-      '4.7.1.stable.official.fixture',
-      '4.7.1-stable',
+      '4.8.1.stable.official.fixture',
+      '4.8.1-stable',
     ),
-    '4.7.1.stable.official.fixture',
+    '4.8.1.stable.official.fixture',
   )
   assert.equal(
-    assertPlatformExportGodotVersion('4.4.1.stable.official.fixture'),
-    '4.4.1.stable.official.fixture',
+    assertPlatformExportGodotVersion('4.8.stable.official.fixture'),
+    '4.8.stable.official.fixture',
   )
   assert.throws(
-    () => assertPlatformExportGodotVersion('4.3.stable.official.fixture'),
-    /4\.4\.1 or newer/,
+    () => assertPlatformExportGodotVersion('4.7.2.stable.official.fixture'),
+    /4\.8 or newer/,
   )
   assert.throws(
     () =>
       assertPlatformExportGodotVersion(
-        '4.7.1.stable.official.fixture',
-        '4.8-stable',
+        '4.8.1.stable.official.fixture',
+        '4.9-stable',
       ),
-    /expected official Godot 4\.8-stable/,
+    /expected official Godot 4\.9-stable/,
   )
   assert.throws(
     () =>
       assertPlatformExportGodotVersion(
-        '4.7.1.stable.official.fixture',
-        '4.8-rc1',
+        '4.8.1.stable.official.fixture',
+        '4.9-rc1',
       ),
     /Invalid expected Godot stable release/,
   )
@@ -347,14 +347,14 @@ test('platform exports retain the minimum ABI and enforce the selected stable re
 
 test('export markers accept compatible stable Godot evidence', () => {
   const marker =
-    '[godot-js-runtime-export] STANDALONE PASS runtime=0.0.1 godot=4.7.1-stable (official) platform=Linux'
+    '[godot-js-runtime-export] STANDALONE PASS runtime=0.0.1 godot=4.8.1-stable (official) platform=Linux'
   assert.equal(assertExportLaunchMarker(marker, { id: 'standalone' }), marker)
   assert.throws(
     () =>
-      assertExportLaunchMarker(marker.replace('4.7.1-stable', '4.3-stable'), {
+      assertExportLaunchMarker(marker.replace('4.8.1-stable', '4.7.2-stable'), {
         id: 'standalone',
       }),
-    /4\.4\.1 or newer/,
+    /4\.8 or newer/,
   )
   assert.throws(
     () =>

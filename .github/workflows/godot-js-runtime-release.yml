@@ -7,12 +7,12 @@ on:
         description: Official stable Godot release used for export integration.
         required: false
         type: string
-        default: 4.7.1-stable
+        default: 4.8-stable
       godot_installed_version:
         description: Godot export-template directory name.
         required: false
         type: string
-        default: 4.7.1.stable
+        default: 4.8.stable
       godot_metadata_artifact:
         description: Optional artifact containing dynamically resolved stable-release metadata.
         required: false
@@ -135,13 +135,13 @@ jobs:
         uses: android-actions/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699 # v4.0.1
         with:
           cmdline-tools-version: '14742923'
-          packages: 'ndk;23.2.8568313'
+          packages: 'ndk;29.0.14206865'
 
       - name: Export pinned Android NDK
         if: matrix.platform == 'android'
         run: |
-          test -x "${ANDROID_SDK_ROOT}/ndk/23.2.8568313/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++"
-          echo "ANDROID_NDK_ROOT=${ANDROID_SDK_ROOT}/ndk/23.2.8568313" >> "$GITHUB_ENV"
+          test -x "${ANDROID_SDK_ROOT}/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/bin/clang++"
+          echo "ANDROID_NDK_ROOT=${ANDROID_SDK_ROOT}/ndk/29.0.14206865" >> "$GITHUB_ENV"
 
       - name: Build pinned Web artifacts
         if: matrix.platform == 'web'
@@ -149,7 +149,7 @@ jobs:
           docker run --rm --platform linux/amd64
           --volume "$GITHUB_WORKSPACE:/workspace"
           --workdir /workspace
-          emscripten/emsdk@sha256:2d3fb46aa26bf2824b14c1c12a4002c1a04751b0e935f907a101c2554610214d
+          emscripten/emsdk:6.0.12@sha256:77638e6c215a65f25a704c0c831d5c2463a8c0468a58c6cb82489dbe621dfa05
           node packages/godot-js-runtime/scripts/build-release-artifacts.mjs
           --platform web --mode all --clean --fixtures
 
@@ -304,13 +304,13 @@ jobs:
       - name: Setup official Godot
         uses: ./.github/actions/setup-godot
         with:
-          version: ${{ inputs.godot_version || '4.7.1-stable' }}
+          version: ${{ inputs.godot_version || '4.8-stable' }}
 
       - name: Setup official export templates
         uses: ./.github/actions/setup-godot-export-templates
         with:
-          version: ${{ inputs.godot_version || '4.7.1-stable' }}
-          installed-version: ${{ inputs.godot_installed_version || '4.7.1.stable' }}
+          version: ${{ inputs.godot_version || '4.8-stable' }}
+          installed-version: ${{ inputs.godot_installed_version || '4.8.stable' }}
 
       - name: Download release bundle
         uses: actions/download-artifact@v8
@@ -329,7 +329,7 @@ jobs:
         shell: bash
         run: >-
           node packages/godot-js-runtime/scripts/smoke-platform-exports.mjs
-          --godot-version "${{ inputs.godot_version || '4.7.1-stable' }}"
+          --godot-version "${{ inputs.godot_version || '4.8-stable' }}"
           --platform "${{ matrix.platforms }}"
           --release-dir ".artifacts/godot-js-runtime/${{ needs.package-release.outputs.godot_js_runtime_version }}"
           ${{ matrix.launch_argument }}

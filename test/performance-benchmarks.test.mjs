@@ -72,7 +72,7 @@ function officialMetrics(overrides = {}) {
 test('official-Godot performance output is parsed and budgeted', () => {
   const metrics = officialMetrics()
   const output = [
-    'Godot Engine v4.4.1.stable.official',
+    'Godot Engine v4.8.stable.official',
     `[vue-godot-performance] ${JSON.stringify(metrics)}`,
   ].join('\n')
 

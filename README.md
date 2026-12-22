@@ -178,8 +178,8 @@ and Web. Standalone TypeScript projects include
 `addons/godot_js_runtime/typings/index.d.ts`; Vue projects run `npm run gen:types` for
 project declarations.
 
-Godot 4.4.1 is the minimum compatibility floor. Release integration tracks
-the latest official stable Godot (4.8 at the time of writing): a daily workflow discovers
+Vue Godot follows the latest stable Godot minor release, currently 4.8; older
+versions are not supported. A daily workflow discovers
 official checksummed editor and export-template assets, runs stock-engine smoke
 tests plus the complete six-platform debug/release export matrix, and publishes
 a versioned universal GDExtension ZIP only when every gate passes. See the
@@ -217,7 +217,7 @@ and node ordering under [`apps`](./apps). See the
 ## Requirements
 
 - Node.js 20 or newer
-- Official Godot 4.4.1 or newer
+- Official Godot 4.8 or newer
 - godot-js-runtime extracted under `addons/godot_js_runtime`
 
 ## Documentation

@@ -374,14 +374,6 @@ godot::String JavaScriptLanguage::_validate_path(const godot::String &path) cons
 			: godot::String("JavaScript scripts must use .js, .mjs, or .cjs");
 }
 
-godot::Object *JavaScriptLanguage::_create_script() const {
-	return memnew(JavaScriptScript);
-}
-
-bool JavaScriptLanguage::_has_named_classes() const {
-	return false;
-}
-
 bool JavaScriptLanguage::_supports_builtin_mode() const {
 	return false;
 }

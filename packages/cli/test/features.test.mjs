@@ -267,3 +267,15 @@ test('integrate writes a lean router-only home screen', async () => {
     fs.rmSync(tempDir, { recursive: true, force: true })
   }
 })
+
+test('generated Vite configs give Vue the build mode', async () => {
+  const { generateHtmlViteConfig } = await import('../dist/integrate.js')
+  const template = fs.readFileSync(
+    new URL('../templates/vue/vite.config.ts', import.meta.url),
+    'utf-8',
+  )
+  for (const config of [generateHtmlViteConfig(), template]) {
+    assert.match(config, /defineConfig\(\(\{ mode \}\) => \(\{/)
+    assert.match(config, /'process\.env\.NODE_ENV': JSON\.stringify\(mode\)/)
+  }
+})

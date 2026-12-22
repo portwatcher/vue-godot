@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFileSync } from 'node:child_process'
+import { minimumGodotVersion } from './godot-version.mjs'
 import {
   collectReleaseArtifacts,
   defaultReleaseBaseUrl,
@@ -41,10 +42,9 @@ export function generateExtensionManifest(options = {}) {
     path.join(packageRoot, 'native/deps.lock.json'),
   )
   const extensionTemplate = fs.readFileSync(templatePath, 'utf-8')
-  const godotMinimum = '4.4'
   const extension = extensionTemplate.replaceAll(
     '{{GODOT_MINIMUM}}',
-    godotMinimum,
+    minimumGodotVersion,
   )
   const artifacts =
     options.artifacts ??
@@ -84,7 +84,7 @@ export function generateExtensionManifest(options = {}) {
       (packageJson.version.includes('development')
         ? 'development'
         : resolveGitCommit()),
-    godotMinimum,
+    godotMinimum: minimumGodotVersion,
     dependencies: Object.values(dependencyLock.dependencies)
       .filter((dependency) => dependency.kind === 'source-archive')
       .map((dependency) => ({
