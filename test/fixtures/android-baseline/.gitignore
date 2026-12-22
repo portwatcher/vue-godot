@@ -1,0 +1,6 @@
+.godot/
+addons/
+android/
+build/
+dist/
+*.import

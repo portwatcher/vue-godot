@@ -1,0 +1,203 @@
+// System bars, display cutout and keyboard, in the units of Control nodes.
+import { DisplayServer } from 'godot'
+import type { Window } from 'godot'
+import { isInsetsAdapter } from './adapterGuards.js'
+import type {
+  InsetEdges,
+  InsetsAdapter,
+  NativeWindowInsets,
+  SystemBarsOptions,
+} from './adapters.js'
+import { deviceCapabilities } from './registry.js'
+import { getSceneTree, scheduler } from './utils/scheduler.js'
+import { connectSignal } from './utils/signals.js'
+
+export type { InsetEdges, SystemBarsOptions } from './adapters.js'
+
+export interface KeyboardInsets {
+  /** The part of the window the keyboard covers in this frame, from the bottom. */
+  height: number
+  visible: boolean
+  animating: boolean
+  /** The height at the end of the animation. */
+  targetHeight: number
+}
+
+export interface WindowInsets {
+  statusBar: number
+  navigationBar: number
+  cutout: InsetEdges
+  /** System bars and cutout together, without the keyboard. */
+  safeArea: InsetEdges
+  keyboard: KeyboardInsets
+}
+
+export interface InsetsSubscription {
+  disconnect(): void
+}
+
+/** A keyboard animation that has not arrived after this time counts as ended. */
+const ANIMATION_LIMIT_MS = 1000
+
+const handlers = new Set<(insets: WindowInsets) => void>()
+let stopWatching: (() => void) | null = null
+let lastTarget = 0
+let animationEnd = 0
+
+export function getRegisteredInsetsAdapter(): InsetsAdapter | null {
+  const adapter = deviceCapabilities.getAdapter('insets')
+  return isInsetsAdapter(adapter) ? adapter : null
+}
+
+function keyboardHeight(): number {
+  try {
+    return Math.max(0, Number(DisplayServer.virtual_keyboard_get_height()) || 0)
+  } catch {
+    return 0
+  }
+}
+
+function readGodotInsets(): NativeWindowInsets {
+  const safeArea = { top: 0, right: 0, bottom: 0, left: 0 }
+  try {
+    const area = DisplayServer.get_display_safe_area()
+    const size = DisplayServer.window_get_size()
+    const origin = DisplayServer.window_get_position()
+    const left = Number(area.position.x) - Number(origin.x)
+    const top = Number(area.position.y) - Number(origin.y)
+    const width = Number(area.size.x)
+    const height = Number(area.size.y)
+    if (width > 0 && height > 0) {
+      safeArea.left = Math.max(0, left)
+      safeArea.top = Math.max(0, top)
+      safeArea.right = Math.max(0, Number(size.x) - left - width)
+      safeArea.bottom = Math.max(0, Number(size.y) - top - height)
+    }
+  } catch {
+    // No display server.
+  }
+  const keyboard = keyboardHeight()
+  return {
+    statusBar: 0,
+    navigationBar: 0,
+    cutout: { top: 0, right: 0, bottom: 0, left: 0 },
+    safeArea,
+    keyboardTarget: keyboard,
+    keyboardVisible: keyboard > 0,
+  }
+}
+
+function rootWindow(): Window | null {
+  // The root of a SceneTree is always a Window; the typings say Node.
+  return (getSceneTree()?.root as Window | undefined) ?? null
+}
+
+/** Window pixels to Control units: undoes stretch scale and letterboxing. */
+function controlUnits(): (edges: InsetEdges) => InsetEdges {
+  const root = rootWindow()
+  if (!root) return (edges) => edges
+  const transform = root.get_final_transform()
+  const size = root.get_visible_rect().size
+  const scaleX = transform.x.x || 1
+  const scaleY = transform.y.y || 1
+  const marginX = transform.origin.x
+  const marginY = transform.origin.y
+  const farX = Number(root.size.x) - marginX - size.x * scaleX
+  const farY = Number(root.size.y) - marginY - size.y * scaleY
+  const convert = (pixels: number, margin: number, scale: number) =>
+    Math.max(0, pixels - Math.max(0, margin)) / scale
+  return (edges) => ({
+    top: convert(edges.top, marginY, scaleY),
+    right: convert(edges.right, farX, scaleX),
+    bottom: convert(edges.bottom, farY, scaleY),
+    left: convert(edges.left, marginX, scaleX),
+  })
+}
+
+/**
+ * The insets now. Without a platform package it is Godot's safe area and
+ * keyboard height; statusBar, navigationBar and cutout are then 0.
+ */
+export function readInsets(): WindowInsets {
+  const adapter = getRegisteredInsetsAdapter()
+  const native = adapter ? adapter.readInsets() : readGodotInsets()
+  const height = adapter ? keyboardHeight() : native.keyboardTarget
+  const now = Date.now()
+  if (native.keyboardTarget !== lastTarget) {
+    lastTarget = native.keyboardTarget
+    animationEnd = now + ANIMATION_LIMIT_MS
+  }
+  const animating = height !== native.keyboardTarget && now < animationEnd
+  const convert = controlUnits()
+  const only = (edge: Partial<InsetEdges>) =>
+    convert({ top: 0, right: 0, bottom: 0, left: 0, ...edge })
+  return {
+    statusBar: only({ top: native.statusBar }).top,
+    navigationBar: only({ bottom: native.navigationBar }).bottom,
+    cutout: convert(native.cutout),
+    safeArea: convert(native.safeArea),
+    keyboard: {
+      height: only({ bottom: height }).bottom,
+      visible: native.keyboardVisible,
+      animating,
+      targetHeight: only({ bottom: animating ? native.keyboardTarget : height })
+        .bottom,
+    },
+  }
+}
+
+function watch(): () => void {
+  let stopFrame: (() => void) | null = null
+  let last = ''
+  const update = () => {
+    stopFrame?.()
+    stopFrame = null
+    const insets = readInsets()
+    const text = JSON.stringify(insets)
+    if (text !== last) {
+      last = text
+      for (const handler of [...handlers]) handler(insets)
+    }
+    // Godot follows the keyboard; read it in every frame until it has arrived.
+    if (insets.keyboard.animating && handlers.size > 0) {
+      stopFrame = scheduler().nextFrame(update)
+    }
+  }
+  last = JSON.stringify(readInsets())
+  const stopAdapter = getRegisteredInsetsAdapter()?.subscribeInsets(update)
+  const root = rootWindow()
+  const stopResize = root ? connectSignal(root.size_changed, update) : undefined
+  return () => {
+    stopFrame?.()
+    stopAdapter?.()
+    stopResize?.()
+  }
+}
+
+/**
+ * Called when the insets change, and once per frame while the keyboard moves.
+ * Without a platform package it is called only when the window size changes.
+ */
+export function onInsetsChange(
+  handler: (insets: WindowInsets) => void,
+): InsetsSubscription {
+  // A wrapper, so that one function can subscribe twice.
+  const entry = (insets: WindowInsets) => handler(insets)
+  handlers.add(entry)
+  stopWatching ??= watch()
+  return {
+    disconnect() {
+      if (!handlers.delete(entry) || handlers.size > 0) return
+      stopWatching?.()
+      stopWatching = null
+    },
+  }
+}
+
+/** Returns false where the platform has no control over its bars. */
+export function setSystemBars(options: SystemBarsOptions): boolean {
+  const adapter = getRegisteredInsetsAdapter()
+  if (!adapter?.setSystemBars) return false
+  adapter.setSystemBars(options)
+  return true
+}

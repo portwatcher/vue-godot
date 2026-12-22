@@ -295,6 +295,18 @@ export function load(url, context, nextLoad) {
         }
 
         export class DisplayServer {
+          static is_dark_mode() {
+            return mockDisplayServerState().dark === true
+          }
+
+          static set_system_theme_change_callback(callable) {
+            mockDisplayServerState().themeCallback = callable
+          }
+
+          static screen_set_keep_on(on) {
+            mockDisplayServerState().keepOn = on
+          }
+
           static get_name() {
             return mockDisplayServerState().displayServerName
           }

@@ -13,7 +13,13 @@
 // `allowPrompt: false` (or readKeychainWithoutPrompt) a request that would
 // need one fails with `interaction-required` instead, and the app asks again
 // after a user action.
-import type { DeviceCapabilityStatus, SecureStorageAdapter } from '@vue-godot/device'
+import { SecureStorageError, isSecureStorageError } from '@vue-godot/device'
+import type {
+  DeviceCapabilityStatus,
+  SecureStorageAdapter,
+  SecureStorageFailureReason,
+  SecureStorageOperation,
+} from '@vue-godot/device'
 import { nativeDesktop, readKeychainResult } from '../native/bridge.js'
 import type { NativeKeychainResult } from '../native/bridge.js'
 import { scheduler } from '../utils/scheduler.js'
@@ -21,51 +27,8 @@ import { nativeFeatureError } from './errors.js'
 
 export const DESKTOP_PLUGIN_NAME = 'vuegodot_desktop'
 
-export type SecureStorageOperation = 'read' | 'write' | 'delete'
-
-/**
- * Why a Keychain request failed:
- * - `denied`: the user chose Deny in the "allow access" prompt (errSecAuthFailed, -25293).
- * - `cancelled`: the user cancelled a Keychain dialog (errSecUserCanceled, -128).
- * - `interaction-required`: the request ran without a prompt (`allowPrompt: false`)
- *   and macOS would have had to ask the user (errSecInteractionNotAllowed, -25308);
- *   nothing was shown. Run it again with the prompt allowed after a user action.
- * - `interaction-not-allowed`: macOS needed to ask but could not show a prompt,
- *   e.g. the screen is locked or there is no GUI session (errSecInteractionNotAllowed, -25308).
- * - `timeout`: no answer within `timeoutMs`; the Keychain call itself cannot be
- *   stopped and may still finish later (a write may still be stored).
- * - `insecure-permissions` (file backend): the directory or the file is open to
- *   other users and was not narrowed (policy `refuse`, or the change failed).
- * - `failed`: any other status; `status` and the message say which.
- */
-export type SecureStorageFailureReason =
-  | 'denied'
-  | 'cancelled'
-  | 'interaction-required'
-  | 'interaction-not-allowed'
-  | 'timeout'
-  | 'insecure-permissions'
-  | 'failed'
-
-export class SecureStorageError extends Error {
-  readonly reason: SecureStorageFailureReason
-  readonly operation: SecureStorageOperation
-  /** The macOS OSStatus; 0 for a timeout. */
-  readonly status: number
-
-  constructor(reason: SecureStorageFailureReason, operation: SecureStorageOperation, status: number, message: string) {
-    super(message)
-    this.name = 'SecureStorageError'
-    this.reason = reason
-    this.operation = operation
-    this.status = status
-    Object.setPrototypeOf(this, SecureStorageError.prototype)
-  }
-}
-
-export function isSecureStorageError(value: unknown): value is SecureStorageError {
-  return value instanceof SecureStorageError
-}
+export { SecureStorageError, isSecureStorageError }
+export type { SecureStorageFailureReason, SecureStorageOperation }
 
 /** Map a Keychain OSStatus to a failure reason. */
 export function keychainFailureReason(status: number): SecureStorageFailureReason {

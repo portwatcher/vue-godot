@@ -1,5 +1,6 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
+import { diagnoseAndroidProject } from './android.js'
 import { diagnoseDesktopProject } from './desktop.js'
 
 import {
@@ -1337,14 +1338,17 @@ function diagnoseMigrationReadiness(
   addCheck(checks, 'warning', `Migration audit: ${overallTier}`, details)
 }
 
-function diagnoseDesktop(checks: DoctorCheck[], targetDir: string, source: string): void {
+function diagnosePlatforms(checks: DoctorCheck[], targetDir: string, source: string): void {
   const packageJson = readJsonFile(path.join(targetDir, 'package.json'))
   const dependencies =
     packageJson.ok && isRecord(packageJson.value) && isRecord(packageJson.value['dependencies'])
       ? packageJson.value['dependencies']
       : {}
-  const usesDesktop = '@vue-godot/desktop' in dependencies || source.includes('@vue-godot/desktop')
-  for (const check of diagnoseDesktopProject(targetDir, source, usesDesktop)) {
+  const uses = (name: string) => name in dependencies || source.includes(name)
+  for (const check of [
+    ...diagnoseDesktopProject(targetDir, source, uses('@vue-godot/desktop')),
+    ...diagnoseAndroidProject(targetDir, source, uses('@vue-godot/android')),
+  ]) {
     addCheck(checks, check.status, check.label, check.details)
   }
 }
@@ -1371,7 +1375,7 @@ export function diagnoseProject(options: DoctorOptions): DoctorReport {
     diagnosePluginBackedApis(checks, source, selectedFeatures)
   }
 
-  diagnoseDesktop(checks, targetDir, source)
+  diagnosePlatforms(checks, targetDir, source)
 
   if (options.migration) {
     diagnoseMigrationReadiness(checks, targetDir)

@@ -7,6 +7,7 @@ import {
 import { useBackgroundTexture } from '../utils/backgroundTexture.js'
 import { applyCommonControlStyleProps } from '../utils/controlStyle.js'
 import { createMarginThemeOverrides } from '../utils/edgeInsets.js'
+import { uncoveredSafeArea, useNativeInsets } from '../utils/nativeInsets.js'
 import {
   allSafeAreaEdges,
   readDisplayServerSafeAreaInsets,
@@ -44,12 +45,15 @@ export const SafeAreaView = defineComponent({
       'SafeAreaView',
     )
 
+    const nativeInsets = useNativeInsets()
+
     return () => {
       const style = resolveStyle(props.style).style
       const contentStyle = normalizeHtmlStyle(props.contentStyle)
-      const safeAreaInsets = readDisplayServerSafeAreaInsets(
-        props.fallbackInsets,
-      )
+      const native = nativeInsets()
+      const safeAreaInsets = native
+        ? uncoveredSafeArea(native)
+        : readDisplayServerSafeAreaInsets(props.fallbackInsets)
       const padding = resolveSafeAreaPadding(
         style,
         safeAreaInsets,

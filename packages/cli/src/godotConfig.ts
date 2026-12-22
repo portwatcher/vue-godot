@@ -1,0 +1,111 @@
+// Reads and changes project.godot and export_presets.cfg as text, so that the
+// rest of a file stays as the editor wrote it.
+
+/** One result of a platform's part of `vue-godot doctor`. */
+export interface PlatformDoctorCheck {
+  status: 'ok' | 'warning' | 'error'
+  label: string
+  details: string[]
+}
+
+/* ------------------------------------------------------------------ */
+/*  project.godot                                                     */
+/* ------------------------------------------------------------------ */
+
+/** Read project.godot into "section/key" → raw value. */
+export function parseGodotProjectSettings(text: string): Map<string, string> {
+  const settings = new Map<string, string>()
+  let section = ''
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line || line.startsWith(';')) continue
+    const header = /^\[([^\]]+)\]$/.exec(line)
+    if (header) {
+      section = header[1]
+      continue
+    }
+    const equals = line.indexOf('=')
+    if (equals <= 0) continue
+    const key = line.slice(0, equals).trim()
+    settings.set(section ? `${section}/${key}` : key, line.slice(equals + 1).trim())
+  }
+  return settings
+}
+
+/** Set `key=value` in `[section]`, adding the section or key when missing. */
+export function setGodotProjectSetting(text: string, section: string, key: string, value: string): string {
+  const lines = text.split(/\r?\n/)
+  let current = ''
+  let sectionEnd = -1
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index].trim()
+    const header = /^\[([^\]]+)\]$/.exec(line)
+    if (header) {
+      if (current === section) break
+      current = header[1]
+      continue
+    }
+    if (current !== section) continue
+    if (line) sectionEnd = index
+    const equals = line.indexOf('=')
+    if (equals > 0 && line.slice(0, equals).trim() === key) {
+      lines[index] = `${key}=${value}`
+      return lines.join('\n')
+    }
+  }
+  if (sectionEnd >= 0 || current === section) {
+    const at = sectionEnd >= 0 ? sectionEnd + 1 : lines.findIndex((line) => line.trim() === `[${section}]`) + 2
+    lines.splice(at, 0, `${key}=${value}`)
+    return lines.join('\n')
+  }
+  const trimmed = text.replace(/\s*$/, '')
+  return `${trimmed}\n\n[${section}]\n\n${key}=${value}\n`
+}
+
+/** The strings of a PackedStringArray("a", "b") value. */
+export function parsePackedStrings(value: string | undefined): string[] {
+  return [...(value ?? '').matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((match) => match[1])
+}
+
+/* ------------------------------------------------------------------ */
+/*  export_presets.cfg                                                */
+/* ------------------------------------------------------------------ */
+
+export function settingIs(settings: Map<string, string>, key: string, expected: string): boolean {
+  return (settings.get(key) ?? '').replace(/^"|"$/g, '') === expected
+}
+
+export interface ExportPreset {
+  /** N of [preset.N]. */
+  index: number
+  platform: string
+  options: Map<string, string>
+}
+
+export function parseExportPresets(text: string): ExportPreset[] {
+  const presets: ExportPreset[] = []
+  let current: ExportPreset | null = null
+  let inOptions = false
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    const header = /^\[preset\.(\d+)(\.options)?\]$/.exec(line)
+    if (header) {
+      if (!header[2]) {
+        current = { index: Number(header[1]), platform: '', options: new Map() }
+        presets.push(current)
+        inOptions = false
+      } else {
+        inOptions = true
+      }
+      continue
+    }
+    if (!current) continue
+    const equals = line.indexOf('=')
+    if (equals <= 0) continue
+    const key = line.slice(0, equals).trim()
+    const value = line.slice(equals + 1).trim().replace(/^"|"$/g, '')
+    if (!inOptions && key === 'platform') current.platform = value
+    else if (inOptions) current.options.set(key, value)
+  }
+  return presets
+}

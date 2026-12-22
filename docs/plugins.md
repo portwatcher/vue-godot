@@ -1,7 +1,7 @@
 # Plugin And Adapter Guide
 
 Vue Godot does not bundle native camera, microphone capture, location,
-deep-link, notification, or share-sheet plugins for mobile. Instead, native
+notification, or share-sheet plugins for mobile. Instead, native
 integrations register adapters through `@vue-godot/device`, and browser-like
 wrappers in `@vue-godot/browser` expose those capabilities only when a real
 backend is present.
@@ -18,6 +18,15 @@ registers its Keychain store as the `secure-storage` adapter and its
 add-on these report `missing-plugin`. On Windows x64 the add-on has a
 [part of them](../packages/desktop/README.md#windows); the rest, and all of
 them on Linux, report `unsupported-platform`.
+
+For Android it ships `vuegodot_android`, an Android plugin (AAR) with an export
+plugin that writes the manifest entries. [`@vue-godot/android`](../packages/android/README.md)
+registers it as the `browser-session`, `deep-links`, `secure-storage`, `insets`, `back`,
+`files`, `share`, `permissions`, `microphone-capture`, `audio-session`, `system`,
+`network`, `haptics`, `sensors` and `notifications` adapter. It needs a Gradle export;
+without the add-on in the APK these report `missing-plugin`. Microphone, notifications
+and network state are off until a project setting turns them on. Geolocation and the
+camera are not in it.
 
 ## Adapter Lifecycle
 
@@ -97,9 +106,19 @@ Current first-party contracts:
 | `geolocation` | `GeolocationAdapter` | `navigator.geolocation` |
 | `media-devices` | `MediaDevicesAdapter` | `navigator.mediaDevices.getUserMedia()` and `MediaStream` subset |
 | `notifications` | `NotificationAdapter` | `Notification` and direct `@vue-godot/device/system` helper |
-| `permissions` | `PermissionAdapter` | `navigator.permissions.query()` adapter-first lookup |
+| `permissions` | `PermissionAdapter` | `navigator.permissions.query()` adapter-first lookup, `Notification.requestPermission()`, `requestDevicePermission()` |
 | `share` | `ShareAdapter` | Direct `@vue-godot/device/system` helper |
-| `secure-storage` | `SecureStorageAdapter` | `getSecureItem()` / `setSecureItem()` / `removeSecureItem()`; macOS Keychain implementation in `@vue-godot/desktop` |
+| `secure-storage` | `SecureStorageAdapter` | `getSecureItem()` / `setSecureItem()` / `removeSecureItem()`; macOS Keychain implementation in `@vue-godot/desktop`, Android Keystore in `@vue-godot/android` |
+| `browser-session` | `BrowserSessionAdapter` | `openBrowserSession()` / `openInAppBrowser()` from `@vue-godot/device/browser-session` |
+| `insets` | `InsetsAdapter` | `readInsets()` / `onInsetsChange()` / `setSystemBars()`; `<SafeAreaView>` and `<KeyboardAvoidingView>` follow it |
+| `back` | `BackAdapter` | `onBack()` / `leaveApp()` from `@vue-godot/device/back` |
+| `files` | `FilesAdapter` | `pickFiles()` / `saveFile()` from `@vue-godot/device/files` |
+| `microphone-capture` | `MicrophoneCaptureAdapter` | `startMicrophoneCapture()` from `@vue-godot/device/microphone-capture` |
+| `audio-session` | `AudioSessionAdapter` | `requestAudioFocus()` / `onAudioRouteChange()` from `@vue-godot/device/audio-session` |
+| `network` | `NetworkAdapter` | `getNetworkState()` / `onNetworkChange()` from `@vue-godot/device/network` |
+| `system` | `SystemAdapter` | `getPreferredLocales()` / `onAppStateChange()` from `@vue-godot/device/system` |
+| `haptics` | `HapticsAdapter` | `hapticFeedback()` from `@vue-godot/device/haptics` |
+| `sensors` | `MotionSensorsAdapter` | `startSensor()` from `@vue-godot/device/sensors` |
 
 Adapters may be implemented by a Godot script plugin, a native Android/iOS
 plugin, desktop integration code, or app-specific JavaScript that bridges to a

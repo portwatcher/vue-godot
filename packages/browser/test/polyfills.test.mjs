@@ -851,6 +851,29 @@ test('navigator.mediaDevices.getUserMedia maps adapter failures', async () => {
   }
 })
 
+test('Notification.requestPermission resolves when the platform cannot ask', async () => {
+  const unregister = registerDeviceCapability({
+    capability: 'permissions',
+    pluginName: 'mock-permissions',
+    getStatus: () => ({ capability: 'permissions', state: 'supported' }),
+    queryPermission: () => 'unknown',
+    async requestPermission() {
+      throw new Error('notifications are off in this project')
+    },
+  })
+  try {
+    const answers = []
+    assert.equal(
+      await GodotNotification.requestPermission((answer) => answers.push(answer)),
+      'default',
+    )
+    assert.deepEqual(answers, ['default'])
+  } finally {
+    unregister()
+    deviceCapabilities.clear()
+  }
+})
+
 test('Notification permission reflects registered adapter status', async () => {
   deviceCapabilities.clear()
 
@@ -921,6 +944,7 @@ test('Notification.show sends through a registered adapter', async () => {
         options: {
           body: 'All checks passed.',
           data: { commit: 'abc123' },
+          id: 'build',
         },
       },
     ])
