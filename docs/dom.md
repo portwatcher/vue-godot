@@ -27,6 +27,23 @@ On the engine (`fe8d41b`), the same mount is 10.2 ms JavaScript, 0.5 ms native c
 sends 4,157 operations in 60 KB. An unmount takes 0.9 ms in JavaScript and 4.6 ms in the native call.
 A click through capture and bubble takes 30 µs, a `pointermove` 9 µs.
 
+### Where the time of a mount goes
+
+Bytecode instructions of QuickJS for the same mount, counted in a patched build of the same QuickJS version, outside Godot and with a host that
+only encodes. A sampling profile hides most of the encoder, because QuickJS can only be sampled at calls and loops.
+
+| Part | Mount | A frame of a virtual list that replaces rows |
+|---|---|---|
+| `ChangeBatch` of `packages/css` | 43 % | 15 % |
+| Vue | 33 % | 72 % |
+| This DOM | 23 % | 11 % |
+
+Writing the texts byte by byte is 19 % of the mount alone. A prototype that collects numbers in an array and texts in one string needs 88 % fewer
+instructions for the encoding and makes the mount 18 % faster, before the cost of the native side. It needs a new format in the engine.
+
+`npm run test:phone` measures mount, scrolling, typing and a dialog in one app. In a frame of the scroll test the script takes 0.9 ms on a MacBook.
+`godot-js-runtime` 0.2.0 runs promise jobs once for each frame, after drawing. So Vue answers an event of the engine about one frame late.
+
 No number comes from a phone yet.
 
 ## Architecture
