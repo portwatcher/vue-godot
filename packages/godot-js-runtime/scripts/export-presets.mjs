@@ -18,6 +18,8 @@ const exportApplicationResources = [
   'dist/**/*.json',
   'dist/*.js.map',
   'dist/**/*.js.map',
+  'dist/*.qbc',
+  'dist/**/*.qbc',
 ].join(',')
 
 export const exportApplications = Object.freeze([

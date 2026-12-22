@@ -24,6 +24,8 @@ export const releasePackageConfigs = [
       'dist/index.d.ts',
       'dist/bundle-format.js',
       'dist/bundle-format.d.ts',
+      'dist/bytecode.js',
+      'dist/bytecode.d.ts',
     ],
   },
   {

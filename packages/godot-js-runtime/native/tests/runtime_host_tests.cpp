@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "godot_js_runtime/runtime/bytecode_package.hpp"
 #include "godot_js_runtime/runtime/execution_budget.hpp"
 #include "godot_js_runtime/runtime/module_resolver.hpp"
 #include "godot_js_runtime/runtime/module_format.hpp"
@@ -56,6 +57,13 @@ public:
 		}
 		contents = iterator->second;
 		return true;
+	}
+
+	bool read_bytecode(
+			const std::string &path,
+			std::string &contents) const noexcept override {
+		std::string error;
+		return read_text(path, contents, error);
 	}
 };
 
@@ -853,6 +861,72 @@ void test_promise_job_limit_after_a_call() {
 			"a looping job after a call was not stopped and reported");
 }
 
+void test_commonjs_bytecode_and_fallback() {
+	const std::string path = "res://dist/app.js";
+	const std::string bytecode_path = path + std::string(godot_js_runtime::BYTECODE_SUFFIX);
+	const std::string source =
+			"const { half } = require('./chunk.js');\n"
+			"exports.answer = half(84) + ' ' + __filename;\n"
+			"exports.fail = () => {\n  throw new Error('from bytecode')\n};";
+	std::string package;
+	{
+		MemoryResources none;
+		RecordingConsole console;
+		RuntimeHost compiler(none, console, leak_checked_options());
+		expect_ok(compiler.compile_bytecode(source, path, package), "bytecode of a bundle whose chunks are elsewhere");
+		std::string unused;
+		expect_failure(compiler.compile_bytecode("exports.a = (", path, unused), "bytecode of a syntax error");
+		expect_failure(compiler.compile_bytecode(source, "/tmp/app.js", unused), "bytecode for a path outside the package");
+	}
+
+	const auto run = [&](const std::string &app, const std::string &bytecode, std::size_t from_bytecode, const std::string &warning) {
+		MemoryResources resources;
+		resources.files = {
+			{ path, app },
+			{ bytecode_path, bytecode },
+			{ "res://dist/chunk.js", "exports.half = (value) => value / 2;" },
+		};
+		RecordingConsole console;
+		RuntimeHost runtime(resources, console, leak_checked_options());
+		expect_ok(runtime.evaluate_commonjs(path), "bundle: " + warning);
+		expect(runtime.bytecode_module_count() == from_bytecode, "wrong number of bytecode modules: " + warning);
+		expect(console.messages.size() == (warning.empty() ? 0U : 1U), "unexpected console messages: " + warning);
+		if (!warning.empty()) {
+			expect(console.messages[0].level == ConsoleLevel::WARNING &&
+							console.messages[0].text.find(warning) != std::string::npos,
+					"wrong warning: " + console.messages[0].text);
+		}
+	};
+	run(source, package, 1, "");
+	run(source + " ", package, 0, "the source has changed");
+	run(source, "", 0, "not a bytecode file");
+	std::string other_engine = package;
+	other_engine.replace(other_engine.find("quickjs-ng "), 12, "quickjs-ng 9");
+	run(source, other_engine, 0, "another JavaScript engine version");
+	run(source, package.substr(0, package.size() - 20), 0, "checksum");
+
+	// Same results and same error locations as from the source.
+	for (const bool with_bytecode : { true, false }) {
+		MemoryResources resources;
+		resources.files = {
+			{ path, source },
+			{ "res://dist/chunk.js", "exports.half = (value) => value / 2;" },
+			{ "res://entry.cjs",
+					"const app = require('./dist/app.js');\n"
+					"let stack = ''; try { app.fail() } catch (error) { stack = error.stack }\n"
+					"module.exports = function () {}; globalThis.report = app.answer + ' ' + /app\\.js:4:\\d+/.test(stack);" },
+		};
+		if (with_bytecode) {
+			resources.files.emplace(bytecode_path, package);
+		}
+		RecordingConsole console;
+		RuntimeHost runtime(resources, console, leak_checked_options());
+		expect_ok(runtime.evaluate_commonjs("res://entry.cjs"), "entry of the bundle");
+		expect(evaluated(runtime, "report") == "42 res://dist/app.js true",
+				"the bundle gave another result: " + evaluated(runtime, "report"));
+	}
+}
+
 } // namespace
 
 int main() {
@@ -866,6 +940,7 @@ int main() {
 		{ "module resolution", test_module_resolution },
 		{ "ESM, JSON, cycles, cache, bad paths", test_esm_json_cycles_cache_and_bad_paths },
 		{ "CommonJS, JSON, cycles, cache, Vite chunks", test_commonjs_json_cycles_cache_and_vite_chunks },
+		{ "CommonJS bytecode and fallback", test_commonjs_bytecode_and_fallback },
 		{ "source maps and fallback", test_source_maps_and_fallback },
 		{ "deterministic teardown", test_deterministic_teardown },
 	};

@@ -186,6 +186,28 @@ not a multiple of the component count a `RangeError`. A view (`subarray`) is
 read from its offset. `toTypedArray()` keeps its behaviour: typed arrays for
 the scalar packed arrays, arrays of wrappers for the vector and color arrays.
 
+## Precompiled bytecode
+
+When `res://dist/app.js` is a CommonJS bundle and `res://dist/app.js.qbc`
+exists, the runtime starts the bundle from that bytecode and does not parse
+the source. The build step is in `@vue-godot/runtime-tscn/bytecode`; it calls
+`GodotJavaScriptRuntimeInfo.compile_bytecode(source, path)`.
+
+The bytecode file names the QuickJS-ng version and commit, the resource path,
+and the size and hash of the source. When one of them differs, the runtime
+prints a warning and compiles the source. So the `.js` file must stay in the
+package, and a runtime update needs a new build only for the speed.
+
+QuickJS-ng does not check that bytecode is safe to run. The runtime therefore
+reads it only from `res://`. Do not mount resource packs from people that you
+do not trust: their scripts already run in your app, and bytecode in them can
+also corrupt memory.
+
+Stack traces and source maps work as before. `Function.prototype.toString()`
+returns no source text for functions from bytecode. ES modules have no
+bytecode. `GodotJavaScriptRuntimeInfo.get_bytecode_module_count()` says how
+many modules used it.
+
 ## Promise jobs
 
 Promise jobs (`await`, `.then()`, `queueMicrotask`) run when the outermost

@@ -76,6 +76,22 @@ bool GodotResourceProvider::read_text(
 	return true;
 }
 
+bool GodotResourceProvider::read_bytecode(
+		const std::string &path,
+		std::string &contents) const noexcept {
+	const godot::String godot_path = godot_string(path);
+	if (path.rfind("res://", 0) != 0 ||
+			!godot::FileAccess::file_exists(godot_path)) {
+		return false;
+	}
+	const godot::PackedByteArray bytes =
+			godot::FileAccess::get_file_as_bytes(godot_path);
+	contents.assign(
+			reinterpret_cast<const char *>(bytes.ptr()),
+			static_cast<std::size_t>(bytes.size()));
+	return true;
+}
+
 void GodotConsoleSink::write(const ConsoleMessage &message) noexcept {
 	const godot::String formatted = godot_string(
 			"[godot-js-runtime][console." +

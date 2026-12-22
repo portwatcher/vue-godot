@@ -1399,6 +1399,12 @@ std::size_t JavaScriptProjectRuntime::memory_usage_bytes() const {
 			: impl->host->memory_usage_bytes();
 }
 
+std::size_t JavaScriptProjectRuntime::bytecode_module_count() const {
+	return impl == nullptr || impl->host == nullptr
+			? 0
+			: impl->host->bytecode_module_count();
+}
+
 std::uint64_t JavaScriptProjectRuntime::initialization_time_microseconds() const {
 	return impl == nullptr ? 0 : impl->initialization_time_microseconds;
 }

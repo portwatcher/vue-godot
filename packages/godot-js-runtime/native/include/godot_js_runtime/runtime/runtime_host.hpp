@@ -75,6 +75,12 @@ public:
 			const std::string &source,
 			const std::string &source_path,
 			bool module);
+	// Compiles a CommonJS bundle for the resource `path` into the contents of
+	// its bytecode file (see bytecode_package.hpp).
+	EvaluationResult compile_bytecode(
+			const std::string &source,
+			const std::string &path,
+			std::string &package);
 	EvaluationResult evaluate_module(const std::string &entry_path);
 	EvaluationResult evaluate_commonjs(const std::string &entry_path);
 	EvaluationResult evaluate_module_default(
@@ -101,6 +107,8 @@ public:
 	void request_interrupt();
 	void collect_garbage();
 	std::size_t memory_usage_bytes() const;
+	// Modules that started from bytecode and not from their source.
+	std::size_t bytecode_module_count() const;
 	void shutdown();
 	bool is_running() const;
 	bool is_executing() const;

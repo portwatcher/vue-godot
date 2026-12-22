@@ -60,6 +60,7 @@ public:
 	void shutdown() noexcept;
 	bool is_running() const;
 	std::size_t memory_usage_bytes() const;
+	std::size_t bytecode_module_count() const;
 	std::uint64_t initialization_time_microseconds() const;
 	std::uint64_t first_module_evaluation_time_microseconds() const;
 	void collect_garbage();
