@@ -134,7 +134,7 @@ export function godotProject() {
   fs.writeFileSync(path.join(project, 'project.godot'), 'config_version=5\n[application]\nconfig/name="css harness"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n')
   fs.writeFileSync(
     path.join(project, 'css.gdextension'),
-    `[configuration]\nentry_symbol = "vuegodot_css_library_init"\ncompatibility_minimum = "4.4"\n[libraries]\nmacos = "${library}"\n`,
+    `[configuration]\nentry_symbol = "vuegodot_css_library_init"\ncompatibility_minimum = "4.8"\n[libraries]\nmacos = "${library}"\n`,
   )
   fs.writeFileSync(path.join(project, '.godot/extension_list.cfg'), 'res://css.gdextension\n')
   fs.copyFileSync(path.join(packageRoot, 'scripts/harness.gd'), path.join(project, 'harness.gd'))
@@ -144,7 +144,7 @@ export function godotProject() {
 /** Runs the harness and returns its JSON answer. `window` opens a real window to draw. */
 export function runGodot(job, { window = false } = {}) {
   const godot = process.env.GODOT_BIN
-  if (!godot) throw new Error('Set GODOT_BIN to a Godot 4.4 or later binary')
+  if (!godot) throw new Error('Set GODOT_BIN to a Godot 4.8 or later binary')
   const project = godotProject()
   const base = path.join(artifacts, `${job.name}.${job.mode}`)
   const jobFile = `${base}.job.json`

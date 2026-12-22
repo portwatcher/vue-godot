@@ -2,20 +2,20 @@
   "schemaVersion": 2,
   "runtimeName": "godot-js-runtime",
   "packageName": "godot-js-runtime",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "gitCommit": "f54ecd3cd962ba6eab84e89a4b9dbc0234992e74",
-  "godotMinimum": "4.4",
+  "godotMinimum": "4.8",
   "dependencies": [
     {
       "name": "godot-cpp",
       "repository": "https://github.com/godotengine/godot-cpp",
-      "commit": "e4b7c25e721ce3435a029087e3917a30aa73f06b",
+      "commit": "7d69bf214ce5f4bd2a75ce9047f606bdd536e679",
       "license": "MIT"
     },
     {
       "name": "QuickJS-ng",
       "repository": "https://github.com/quickjs-ng/quickjs",
-      "commit": "433941b99fb3c5e7f98b7ebd78727972bcf467ee",
+      "commit": "d7215b0ad3fc2c562e8317fd9bca058fd4863804",
       "license": "MIT"
     }
   ],

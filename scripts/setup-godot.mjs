@@ -5,7 +5,11 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { readGodotVersion } from '../packages/godot-js-runtime/scripts/godot-command.mjs'
-import { compareStableGodotTags } from '../packages/godot-js-runtime/scripts/godot-version.mjs'
+import {
+  compareStableGodotTags,
+  meetsMinimumGodotVersion,
+  minimumGodotVersion,
+} from '../packages/godot-js-runtime/scripts/godot-version.mjs'
 import {
   editorPlatformKey,
   officialGodotAssetUrl,
@@ -21,7 +25,6 @@ const releasesPath = path.join(
   'official-godot-releases.json',
 )
 
-export const pinnedOfficialGodotVersion = '4.4.1-stable'
 export const defaultOfficialGodotCacheDir = path.join(
   repoRoot,
   '.cache/godot-official',
@@ -272,18 +275,13 @@ function probeOfficialGodot(executablePath, expectedVersion) {
   }
   const version = readGodotVersion(executablePath)
   const numericVersion = expectedVersion?.replace(/-stable$/, '')
-  const parsedVersion = version.match(/^(\d+)\.(\d+)(?:\.(\d+))?/)
-  const meetsMinimum =
-    parsedVersion !== null &&
-    (Number(parsedVersion[1]) > 4 ||
-      (Number(parsedVersion[1]) === 4 && Number(parsedVersion[2]) >= 4))
   if (
     !version.includes('official') ||
-    !meetsMinimum ||
+    !meetsMinimumGodotVersion(version) ||
     (numericVersion !== undefined && !version.includes(numericVersion))
   ) {
     throw new Error(
-      `Expected official Godot ${numericVersion ?? '4.4 or newer'}, received ${version || '<empty>'}`,
+      `Expected official Godot ${numericVersion ?? `${minimumGodotVersion} or newer`}, received ${version || '<empty>'}`,
     )
   }
   return version

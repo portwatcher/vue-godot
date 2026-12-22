@@ -119,7 +119,7 @@ Android build, the Android export templates of Godot and a keystore in the `GODO
 ## Requirements
 
 - Node.js 20 or later
-- Godot 4.4 or later (tested with 4.8)
+- Godot 4.8 or later
 - For the native build: Rust and the tools of godot-cpp
 
 ## License

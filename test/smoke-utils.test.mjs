@@ -153,7 +153,7 @@ test('resolveGodotBin rejects directories without a Godot executable', () => {
 
 test('Godot smoke diagnostics include missing resource loads', () => {
   const output = [
-    'Godot Engine v4.4',
+    'Godot Engine v4.8',
     'ERROR: Resource file not found: user://tmp/vue-godot-audio/1.wav',
     "ERROR: Error loading resource: 'user://tmp/vue-godot-audio/1.wav'.",
   ].join('\n')
@@ -170,7 +170,7 @@ test('Godot smoke diagnostics include missing resource loads', () => {
 
 test('Godot smoke diagnostics include failed signal wiring', () => {
   const output = [
-    'Godot Engine v4.4',
+    'Godot Engine v4.8',
     'WARN: [vue-godot] Unable to connect signal "scrolling" on @ScrollContainer@2147483771 from Vue event prop "onScrolling". Check that this Godot class defines the signal and that the event name maps to the expected Godot signal:',
     "ERROR: In Object of type 'ScrollContainer': Attempt to connect nonexistent signal 'scrolling' to callable ''.",
   ].join('\n')

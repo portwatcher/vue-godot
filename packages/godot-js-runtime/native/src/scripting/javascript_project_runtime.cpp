@@ -158,7 +158,7 @@ std::optional<PropertyTypeDescriptor> property_type_descriptor(
 		return known->second;
 	}
 	godot::StringName class_name(godot_string(type_name));
-	if (godot::internal::gdextension_interface_classdb_get_class_tag(
+	if (godot::gdextension_interface::classdb_get_class_tag(
 				class_name._native_ptr()) != nullptr) {
 		return PropertyTypeDescriptor{
 			godot::Variant::OBJECT,
@@ -440,9 +440,9 @@ struct JavaScriptProjectRuntime::Impl {
 				method.return_val_metadata = GDEXTENSION_METHOD_ARGUMENT_METADATA_NONE;
 				method.return_val = godot::PropertyInfo(godot::Variant::NIL, {});
 				for (int32_t index = 0; index < argument_count; ++index) {
-					method.arguments.emplace_back(
+					method.arguments.push_back(godot::PropertyInfo(
 							godot::Variant::NIL,
-							godot::StringName("arg" + godot::String::num_int64(index)));
+							godot::StringName("arg" + godot::String::num_int64(index))));
 					method.arguments_metadata.push_back(
 							GDEXTENSION_METHOD_ARGUMENT_METADATA_NONE);
 				}
@@ -616,13 +616,13 @@ struct JavaScriptProjectRuntime::Impl {
 							argument_type_text + "'";
 					return false;
 				}
-				signal.arguments.emplace_back(
+				signal.arguments.push_back(godot::PropertyInfo(
 						type->type,
 						godot::StringName(godot_string(argument_name_text)),
 						godot::PROPERTY_HINT_NONE,
 						godot::String(),
 						godot::PROPERTY_USAGE_DEFAULT,
-						type->class_name);
+						type->class_name));
 				signal.arguments_metadata.push_back(
 						GDEXTENSION_METHOD_ARGUMENT_METADATA_NONE);
 			}
@@ -783,7 +783,7 @@ struct JavaScriptProjectRuntime::Impl {
 			return false;
 		}
 		GDExtensionObjectPtr owner =
-				godot::internal::gdextension_interface_object_get_instance_from_id(
+				godot::gdextension_interface::object_get_instance_from_id(
 						instance.owner_id());
 		if (owner == nullptr) {
 			return false;
@@ -1052,7 +1052,7 @@ struct JavaScriptProjectRuntime::Impl {
 		for (auto &entry : instances) {
 			JavaScriptScriptInstance *instance = entry.first;
 			if (instance->is_active() &&
-					godot::internal::gdextension_interface_object_get_instance_from_id(
+					godot::gdextension_interface::object_get_instance_from_id(
 							instance->owner_id()) != nullptr) {
 				construct_instance(*instance);
 			}

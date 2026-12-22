@@ -47,14 +47,14 @@ test('newPackageJson keeps the backward-compatible html boolean option', () => {
   const pkg = newPackageJson('html-app', true)
   assert.equal(pkg.dependencies['@vue-godot/browser'], '^0.0.3')
   assert.equal(pkg.dependencies['@vue-godot/device'], '^0.0.2')
-  assert.equal(pkg.dependencies['@vue-godot/html'], '^0.0.5')
+  assert.equal(pkg.dependencies['@vue-godot/html'], '^0.0.6')
 })
 
 test('newPackageJson adds router starter dependencies', () => {
   const pkg = newPackageJson('router-app', { router: true })
   assert.equal(pkg.dependencies['@vue-godot/browser'], '^0.0.3')
   assert.equal(pkg.dependencies['@vue-godot/device'], '^0.0.2')
-  assert.equal(pkg.dependencies['@vue-godot/html'], '^0.0.5')
+  assert.equal(pkg.dependencies['@vue-godot/html'], '^0.0.6')
   assert.equal(pkg.dependencies['vue-router'], '~4.5.1')
 })
 
@@ -265,5 +265,17 @@ test('integrate writes a lean router-only home screen', async () => {
     )
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true })
+  }
+})
+
+test('generated Vite configs give Vue the build mode', async () => {
+  const { generateHtmlViteConfig } = await import('../dist/integrate.js')
+  const template = fs.readFileSync(
+    new URL('../templates/vue/vite.config.ts', import.meta.url),
+    'utf-8',
+  )
+  for (const config of [generateHtmlViteConfig(), template]) {
+    assert.match(config, /defineConfig\(\(\{ mode \}\) => \(\{/)
+    assert.match(config, /'process\.env\.NODE_ENV': JSON\.stringify\(mode\)/)
   }
 })

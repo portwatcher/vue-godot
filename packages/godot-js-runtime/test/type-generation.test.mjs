@@ -6,6 +6,8 @@ import { spawnSync } from 'node:child_process'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import { pinnedExtensionApiFile } from '../scripts/godot-version.mjs'
+
 const packageRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '..',
@@ -13,7 +15,8 @@ const packageRoot = path.resolve(
 const generatorPath = path.join(packageRoot, '../cli/scripts/generate-types.mjs')
 const apiPath = path.join(
   packageRoot,
-  'native/third_party/godot-cpp/gdextension/extension_api.json',
+  'native/third_party/godot-cpp/gdextension',
+  pinnedExtensionApiFile,
 )
 const typingsDirectory = path.join(packageRoot, '../cli/templates/typings')
 
@@ -33,15 +36,15 @@ test('checked-in declarations match the pinned stock Godot API', () => {
   )
   assert.deepEqual(manifest.counts, {
     builtins: 38,
-    classes: 952,
+    classes: 1069,
     globalEnums: 22,
     nativeStructures: 14,
-    singletons: 37,
+    singletons: 42,
     utilityFunctions: 114,
   })
   assert.equal(
     manifest.apiSha256,
-    '1136ad8c676034a0d9ac15ec55f1f4c79f300fd645f45a08a129c0254ca95d51',
+    'c0be5e2f1eaf3243e32acaf7bce04c591bcae6a6cab1246c446db9c6e3e81af5',
   )
 })
 
@@ -319,7 +322,7 @@ test('godot, godot-js, and compatibility declarations expose the migration contr
   assert.match(godot, /as_promise\(\): Promise</)
   assert.match(godot, /export namespace Variant/)
   assert.match(godot, /export enum PropertyUsageFlags/)
-  assert.match(godot, /@see https:\/\/docs\.godotengine\.org\/en\/4\.4/)
+  assert.match(godot, /@see https:\/\/docs\.godotengine\.org\/en\/4\.8/)
   assert.match(helpers, /export function defineScript/)
   assert.match(helpers, /export function runtimeFeatures/)
   assert.match(compatibility, /Compatibility is intentionally limited/)

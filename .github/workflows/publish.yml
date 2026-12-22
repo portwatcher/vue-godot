@@ -3,7 +3,8 @@ name: Publish
 on:
   push:
     tags:
-      - 'v*'
+      # Not 'v*': it also matches the add-on tags 'vuegodot_desktop-v*'.
+      - 'v[0-9]*'
   workflow_dispatch:
     inputs:
       dist_tag:
@@ -63,7 +64,7 @@ jobs:
       - name: Setup official Godot
         uses: ./.github/actions/setup-godot
         with:
-          version: 4.7.1-stable
+          version: 4.8-stable
 
       - name: Install virtual display
         run: sudo apt-get update && sudo apt-get install -y xvfb

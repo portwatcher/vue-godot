@@ -12,6 +12,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { ensureGodotCpp } from '../../desktop/scripts/build-native.mjs'
+import { godotCppSConsArguments } from '../../godot-js-runtime/scripts/bootstrap-deps.mjs'
 import { resolveSConsInvocation } from '../../godot-js-runtime/scripts/build-native.mjs'
 
 const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -74,7 +75,7 @@ run(
     ...(android ? [`android_api_level=${ANDROID_API_LEVEL}`] : []),
     `arch=${values.arch}`,
     `target=${values.target}`,
-    'build_profile=godot-cpp-profile.json',
+    ...godotCppSConsArguments(values.platform),
     `core=core/target/${rustTarget}/release/libvuegodot_css_core.a`,
     `-j${jobs}`,
   ],

@@ -29,6 +29,11 @@ if sanitizers:
     env.AppendUnique(
         CCFLAGS=[sanitizer_flag, "-fno-omit-frame-pointer"],
         LINKFLAGS=[sanitizer_flag],
+        # godot-cpp refuses sanitizer builds without these.
+        CPPDEFINES=[
+            {"address": "ASAN_ENABLED", "undefined": "UBSAN_ENABLED"}[sanitizer]
+            for sanitizer in sanitizers
+        ],
     )
 
 quickjs_dir = env.Dir("third_party/quickjs-ng")

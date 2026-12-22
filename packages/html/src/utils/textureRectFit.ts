@@ -8,7 +8,7 @@ import {
 /**
  * TextureRect.ExpandMode enum values (Godot 4.x).
  *
- * @see https://docs.godotengine.org/en/4.4/classes/class_texturerect.html#enum-texturerect-expandmode
+ * @see https://docs.godotengine.org/en/stable/classes/class_texturerect.html#enum-texturerect-expandmode
  */
 const ExpandMode = {
   EXPAND_KEEP_SIZE: 0,
@@ -22,7 +22,7 @@ const ExpandMode = {
 /**
  * TextureRect.StretchMode enum values (Godot 4.x).
  *
- * @see https://docs.godotengine.org/en/4.4/classes/class_texturerect.html#enum-texturerect-stretchmode
+ * @see https://docs.godotengine.org/en/stable/classes/class_texturerect.html#enum-texturerect-stretchmode
  */
 const StretchMode = {
   STRETCH_SCALE: 0,

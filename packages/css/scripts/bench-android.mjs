@@ -76,7 +76,7 @@ async function writePage(name, folder, source = {}) {
 
 if (!values.installed && (!runs || !fs.existsSync(apk))) {
   const godot = process.env.GODOT_BIN
-  if (!godot) throw new Error('Set GODOT_BIN to a Godot 4.4 or later binary')
+  if (!godot) throw new Error('Set GODOT_BIN to a Godot 4.8 or later binary')
   fs.rmSync(project, { recursive: true, force: true })
   const names = positionals.length ? [...positionals] : [...FIXTURES]
   let viewport

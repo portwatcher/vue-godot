@@ -142,7 +142,6 @@ const screenStyle: HtmlStyle = {
 }
 const headerStyle: HtmlStyle = {
   flexDirection: 'row',
-  justifyContent: 'space-between',
   alignItems: 'center',
   gap: 12,
 }
