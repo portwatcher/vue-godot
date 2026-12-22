@@ -17,13 +17,18 @@
 #include "godot_js_runtime/runtime/scoped_js_value.hpp"
 #include "godot_js_runtime/runtime/source_map.hpp"
 #include "godot_js_runtime/version.hpp"
-#include "quickjs.h"
+#include "godot_js_runtime/runtime/quickjs_engine.h"
 
 namespace godot_js_runtime {
 
 namespace {
 
 std::atomic_size_t live_runtimes = 0;
+
+// How long the screen or JavaScript has to be quiet before a collection.
+constexpr std::chrono::milliseconds IDLE_TIME{ 250 };
+// Less new memory than this is not worth a collection.
+constexpr std::size_t MINIMUM_IDLE_GARBAGE_BYTES = 1024 * 1024;
 
 bool has_suffix(const std::string &value, const std::string &suffix) {
 	return value.size() >= suffix.size() &&
@@ -119,6 +124,13 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 	// Jobs that already ran since the last pump_frame_jobs().
 	std::size_t frame_jobs = 0;
 	PromiseJobHooks job_hooks;
+	std::size_t garbage_threshold = 0;
+	std::size_t heap_after_collection = 0;
+	std::uint64_t calls = 0;
+	std::uint64_t calls_at_last_frame = 0;
+	std::chrono::steady_clock::time_point screen_changed_at;
+	std::chrono::steady_clock::time_point javascript_ran_at;
+	GarbageCollectionInfo garbage_info;
 	// The execution limit counts JavaScript time: wall time since
 	// execution_started minus the native calls in execution_budget. A call
 	// and all the Promise jobs of one pump are one execution each; nested
@@ -176,6 +188,7 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 		}
 		JS_SetMemoryLimit(runtime, options.memory_limit_bytes);
 		JS_SetMaxStackSize(runtime, options.stack_limit_bytes);
+		set_garbage_threshold();
 		JS_SetCanBlock(runtime, false);
 		JS_SetRuntimeOpaque(runtime, this);
 		JS_SetInterruptHandler(runtime, interrupt_handler, this);
@@ -478,10 +491,7 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 		if (host == nullptr || host->runtime == nullptr) {
 			return JS_ThrowInternalError(context, "JavaScript runtime host is unavailable");
 		}
-		JS_RunGC(host->runtime);
-		if (host->module_provider != nullptr) {
-			host->module_provider->after_garbage_collection(context);
-		}
+		host->collect_garbage();
 		return JS_UNDEFINED;
 	}
 
@@ -1640,6 +1650,7 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 
 	void enter_call() noexcept override {
 		++call_depth;
+		++calls;
 	}
 
 	void leave_call(CallMoment moment) noexcept override {
@@ -1669,6 +1680,81 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 		if (!result.ok && job_hooks.on_failure) {
 			job_hooks.on_failure(result);
 		}
+	}
+
+	std::size_t garbage_growth_limit() const {
+		return std::max(options.garbage_growth_bytes, heap_after_collection / 2);
+	}
+
+	void set_garbage_threshold() {
+		heap_after_collection = godot_js_runtime_heap_size(runtime);
+		// The engine does not collect when it reaches the memory limit: the
+		// allocation fails. So the last collection has to come before that.
+		const std::size_t limit = options.memory_limit_bytes;
+		const std::size_t last = std::max(
+				limit - limit / 8,
+				heap_after_collection + limit / 32);
+		garbage_threshold = std::min(heap_after_collection + garbage_growth_limit(), last);
+		JS_SetGCThreshold(runtime, garbage_threshold);
+	}
+
+	// The engine sets its own threshold after a collection that it started.
+	// The module provider then still holds what belongs to the freed values.
+	void finish_forced_collection() {
+		if (JS_GetGCThreshold(runtime) != garbage_threshold) {
+			++garbage_info.forced_collections;
+			release_after_collection();
+		}
+	}
+
+	void release_after_collection() {
+		if (module_provider != nullptr && context != nullptr) {
+			module_provider->after_garbage_collection(context);
+		}
+		set_garbage_threshold();
+	}
+
+	void collect_garbage() {
+		finish_forced_collection();
+		JS_RunGC(runtime);
+		release_after_collection();
+	}
+
+	void collect_idle_garbage(
+			bool screen_changed,
+			std::chrono::steady_clock::time_point now) {
+		finish_forced_collection();
+		if (screen_changed) {
+			screen_changed_at = now;
+		}
+		if (calls != calls_at_last_frame) {
+			calls_at_last_frame = calls;
+			javascript_ran_at = now;
+		}
+		if (execution_active || call_depth > 0) {
+			return;
+		}
+		if (module_provider != nullptr) {
+			module_provider->after_frame();
+		}
+		const std::size_t heap = godot_js_runtime_heap_size(runtime);
+		const std::size_t growth =
+				heap > heap_after_collection ? heap - heap_after_collection : 0;
+		const bool screen_is_still = now - screen_changed_at >= IDLE_TIME;
+		const bool javascript_is_quiet = now - javascript_ran_at >= IDLE_TIME;
+		if (!(screen_is_still && growth >= MINIMUM_IDLE_GARBAGE_BYTES) &&
+				!(javascript_is_quiet && growth >= garbage_growth_limit() / 2)) {
+			return;
+		}
+		const auto started = std::chrono::steady_clock::now();
+		collect_garbage();
+		++garbage_info.idle_collections;
+		garbage_info.longest_idle_microseconds = std::max(
+				garbage_info.longest_idle_microseconds,
+				static_cast<std::uint64_t>(
+						std::chrono::duration_cast<std::chrono::microseconds>(
+								std::chrono::steady_clock::now() - started)
+								.count()));
 	}
 
 	EvaluationResult pump_frame_jobs() {
@@ -1946,11 +2032,26 @@ void RuntimeHost::request_interrupt() {
 
 void RuntimeHost::collect_garbage() {
 	if (impl != nullptr && impl->runtime != nullptr) {
-		JS_RunGC(impl->runtime);
-		if (impl->module_provider != nullptr && impl->context != nullptr) {
-			impl->module_provider->after_garbage_collection(impl->context);
-		}
+		impl->collect_garbage();
 	}
+}
+
+void RuntimeHost::collect_idle_garbage(
+		bool screen_changed,
+		std::chrono::steady_clock::time_point now) {
+	if (impl != nullptr && impl->runtime != nullptr) {
+		impl->collect_idle_garbage(screen_changed, now);
+	}
+}
+
+GarbageCollectionInfo RuntimeHost::garbage_collection_info() const {
+	if (impl == nullptr || impl->runtime == nullptr) {
+		return {};
+	}
+	GarbageCollectionInfo info = impl->garbage_info;
+	info.heap_bytes = godot_js_runtime_heap_size(impl->runtime);
+	info.threshold_bytes = impl->garbage_threshold;
+	return info;
 }
 
 std::size_t RuntimeHost::memory_usage_bytes() const {

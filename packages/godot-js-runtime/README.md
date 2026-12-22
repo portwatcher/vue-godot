@@ -246,8 +246,9 @@ The limit counts JavaScript execution only:
 - Each run gets the whole limit: a script method that Godot calls (such as
   `_ready` or `_process`), and one drain of the Promise job queue (see
   "Promise jobs"). All the Promise jobs that one drain runs share that one
-  limit, so an `async` loop that awaits between short steps (`for (;;) { work(); await null }`) cannot hold the frame longer
-  than a single call can. JavaScript that runs inside another run, such as
+  limit, so an `async` loop that awaits between short steps
+  (`for (;;) { work(); await null }`) cannot hold the frame longer than a
+  single call can. JavaScript that runs inside another run, such as
   the jobs drained while a script loads during a call, counts toward that
   call. A `Callable` or signal handler that Godot calls outside such a run has
   no limit.
@@ -265,6 +266,36 @@ A loop that spends almost all of its time blocked in native calls (for
 example `while (!done) OS.delay_msec(100)`) is therefore not stopped by the
 limit; it freezes the frame like any long native call. Keep waits
 asynchronous (signals, `await`, timers).
+
+## Garbage collection
+
+JavaScript frees most values at once, when the last reference to them goes
+away. Values that refer to each other in a circle, which Vue makes for each
+component, wait for a garbage collection. A collection stops everything while
+it walks the whole heap, so its time grows with the heap and not with the
+garbage, and it cannot be split. The runtime therefore chooses its moment:
+
+- **On a still screen**: nothing on the screen changed for 250 ms and the heap
+  grew by 1 MB or more since the last collection.
+- **On a screen that never stops moving** (a 3D character, a video): no
+  JavaScript ran for 250 ms, and the heap grew by half of the limit below.
+- **At the limit**: when the heap has grown by
+  `godot_js_runtime/runtime/garbage_growth_mb` (default 32 MB), or by half of
+  its size when that is more, a collection interrupts JavaScript at once.
+
+So the heap is never larger than its size after the last collection plus that
+growth: an app that keeps 12 MB alive uses at most 44 MB, one that keeps 80 MB
+at most 112 MB (with a higher memory limit up to 120 MB). A collection also comes before the heap reaches 7/8 of
+`godot_js_runtime/runtime/memory_limit_mb` (default 128 MB), because an
+allocation over the memory limit fails without one. A smaller growth limit
+saves memory and makes collections during an animation more likely.
+
+`collectGarbage()` from `godot-js` collects at once: call it where a pause does
+not matter, for example behind a loading screen.
+`GodotJavaScriptRuntimeInfo.get_garbage_collection_info()` returns a
+Dictionary with `heap_bytes`, `threshold_bytes` (where the next collection
+interrupts JavaScript), `idle_collections`, `longest_idle_usec` and
+`forced_collections`.
 
 ## GDExtension classes and newer engine API
 

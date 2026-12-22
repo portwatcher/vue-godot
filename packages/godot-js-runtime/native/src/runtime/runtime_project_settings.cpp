@@ -15,7 +15,8 @@ namespace {
 
 struct IntegerSetting {
 	const char *name;
-	// The key from before the rename to godot-js-runtime (GodotJS 0.0.x).
+	// The key from before the rename to godot-js-runtime (GodotJS 0.0.x);
+	// null for a newer setting.
 	const char *legacy_name;
 	std::int64_t default_value;
 	std::int64_t minimum;
@@ -29,6 +30,7 @@ constexpr IntegerSetting SETTINGS[] = {
 	{ runtime_project_setting::INTERRUPT_INTERVAL_MILLISECONDS, "godotjs/runtime/interrupt_interval_milliseconds", 1, 0, 1000, " ms" },
 	{ runtime_project_setting::EXECUTION_TIMEOUT_MILLISECONDS, "godotjs/runtime/execution_timeout_milliseconds", 5000, 0, 600000, " ms" },
 	{ runtime_project_setting::MAXIMUM_PROMISE_JOBS_PER_FRAME, "godotjs/runtime/maximum_promise_jobs_per_frame", 10000, 1, 1000000, "" },
+	{ runtime_project_setting::GARBAGE_GROWTH_MB, nullptr, 32, 1, 1024, " MB" },
 };
 
 const IntegerSetting &setting_definition(const char *name) {
@@ -52,7 +54,8 @@ std::int64_t read_setting(
 			definition.default_value);
 	// A project from before the rename keeps its value under the old key
 	// until `vue-godot integrate --migrate-runtime` renames it (0.1.x only).
-	if (value == godot::Variant(definition.default_value) &&
+	if (definition.legacy_name != nullptr &&
+			value == godot::Variant(definition.default_value) &&
 			settings->has_setting(definition.legacy_name)) {
 		value = settings->get_setting(definition.legacy_name);
 		godot::UtilityFunctions::push_warning(
@@ -129,6 +132,10 @@ RuntimeOptions runtime_options_from_project_settings() {
 	options.max_jobs_per_pump = static_cast<std::size_t>(read_setting(
 			settings,
 			setting_definition(runtime_project_setting::MAXIMUM_PROMISE_JOBS_PER_FRAME)));
+	options.garbage_growth_bytes = static_cast<std::size_t>(read_setting(
+										   settings,
+										   setting_definition(runtime_project_setting::GARBAGE_GROWTH_MB))) *
+			1024U * 1024U;
 	return options;
 }
 
