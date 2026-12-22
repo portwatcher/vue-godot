@@ -53,6 +53,28 @@ class AcceptFilter(accept: String, private val typeOfExtension: (String) -> Stri
             return text.substring(0, end)
         }
 
+        /**
+         * The type of a picked file for the app. Android has types that are not
+         * registered, such as `x-world/x-vrml`; servers refuse them. A browser
+         * gives an empty type for a file that it does not know.
+         */
+        fun webType(type: String): String = type.takeIf { it.substringBefore('/').lowercase() in REGISTERED }.orEmpty()
+
+        /**
+         * The type to save a file with. Android keeps the extension of a second
+         * file with the same name only when the type is the one that it has for
+         * the extension: "a (1).vrm", else "a.vrm (1)".
+         */
+        fun typeToSave(name: String, type: String, typeOfExtension: (String) -> String?): String {
+            val extension = name.substringAfterLast('.', "").lowercase()
+            return if (extension.isEmpty()) type.ifEmpty { UNKNOWN } else typeOfExtension(extension) ?: UNKNOWN
+        }
+
+        /** The top-level types that IANA lists. */
+        private val REGISTERED = setOf(
+            "application", "audio", "example", "font", "haptics", "image", "message", "model", "multipart", "text", "video",
+        )
+
         /** One type for several files, as ACTION_SEND wants it. */
         fun commonType(types: List<String>): String = when {
             types.isEmpty() -> ANY

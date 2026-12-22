@@ -52,6 +52,25 @@ class AcceptFilterTest {
     }
 
     @Test
+    fun aTypeThatIsNotRegisteredIsEmpty() {
+        assertEquals("", AcceptFilter.webType("x-world/x-vrml"))
+        assertEquals("", AcceptFilter.webType(""))
+        assertEquals("model/gltf-binary", AcceptFilter.webType("model/gltf-binary"))
+        assertEquals("application/octet-stream", AcceptFilter.webType("application/octet-stream"))
+    }
+
+    @Test
+    fun aSavedFileHasTheTypeOfItsExtension() {
+        val types = mapOf("vrm" to "x-world/x-vrml", "txt" to "text/plain")
+        fun type(name: String, given: String) = AcceptFilter.typeToSave(name, given, types::get)
+        assertEquals("x-world/x-vrml", type("a.VRM", "application/octet-stream"))
+        assertEquals("application/octet-stream", type("a.unknown", "model/gltf-binary"))
+        assertEquals("text/plain", type("a.txt", ""))
+        assertEquals("text/plain", type("notes", "text/plain"))
+        assertEquals("application/octet-stream", type("notes", ""))
+    }
+
+    @Test
     fun severalFilesShareOneType() {
         assertEquals("image/png", AcceptFilter.commonType(listOf("image/png", "image/png")))
         assertEquals("image/*", AcceptFilter.commonType(listOf("image/png", "image/jpeg")))

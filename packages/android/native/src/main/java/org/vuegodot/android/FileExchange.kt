@@ -124,7 +124,7 @@ internal class FileExchange(
         }
         return mapOf(
             "name" to name,
-            "mime" to type,
+            "mime" to AcceptFilter.webType(type),
             "size" to target.length(),
             "lastModified" to if (modified > 0) modified else System.currentTimeMillis(),
             "path" to target.path,
@@ -150,7 +150,7 @@ internal class FileExchange(
     fun save(id: Int, options: JSONObject) = attempt(id, { save = null }) {
         val source = File(options.getString("path"))
         val name = AcceptFilter.safeFileName(options.getString("name"))
-        val type = options.optString("type").ifEmpty { typeOf(name) }
+        val type = AcceptFilter.typeToSave(name, options.optString("type"), ::systemTypeOf)
         if (!source.canRead()) throw Failure("unreadable", "The file to save cannot be read.")
         if (options.optBoolean("ask") || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             save = Save(id, source)
@@ -222,8 +222,9 @@ internal class FileExchange(
         shareSheet.launch(Intent.createChooser(send, title.ifEmpty { null }))
     }
 
-    private fun typeOf(name: String) =
-        MimeTypeMap.getSingleton().getMimeTypeFromExtension(name.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
+    private fun typeOf(name: String) = AcceptFilter.typeToSave(name, "", ::systemTypeOf)
+
+    private fun systemTypeOf(extension: String): String? = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
 
     private fun attempt(id: Int, reset: () -> Unit, action: () -> Unit) {
         try {
