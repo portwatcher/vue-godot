@@ -12,6 +12,8 @@ var presses := 0
 ## The picture of the "late" step, and how often the listener of the "close" step ran.
 var late: Texture2D
 var closed := 0
+## The first page of a benchmark with `warm`, which knows its fonts already.
+var warm: Control
 
 
 func _initialize() -> void:
@@ -35,7 +37,7 @@ func _initialize() -> void:
 
 ## The app of `bench-android.mjs`. It reads its options from a file, so a new measurement needs no new package:
 ## `pages` (all by default), `dir` (pages outside the package), `rounds`, `run` (comes back in the results), and `show`
-## (seconds; shows the first page and measures nothing).
+## (seconds; shows the first page and measures nothing), and `warm` (languages for `warm_fonts`, a second before the first page).
 func installed() -> void:
 	var config: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://bench/app.json"))
 	var options := {}
@@ -62,6 +64,11 @@ func installed() -> void:
 			page.paint()
 			await create_timer(options.show).timeout
 			break
+		if options.get("warm", ""):
+			warm = surface()
+			var call := timed(func() -> void: warm.warm_fonts(options.warm))
+			await create_timer(1.0).timeout
+			device.warm = "%s: %.1f ms" % [options.warm, call]
 		var answer := await bench()
 		# A log line has a limit, so each part is a line.
 		for key: String in answer:
@@ -195,7 +202,8 @@ func bench() -> Dictionary:
 	for round_index in int(job.rounds):
 		if page:
 			page.free()
-		page = surface()
+		page = warm if warm else surface()
+		warm = null
 		root.add_child(page)
 		var step := {}
 		var start := Time.get_ticks_usec()
