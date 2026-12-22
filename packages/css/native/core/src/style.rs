@@ -449,8 +449,15 @@ fn dimension(cx: &mut Cx, tok: &Tok) -> Option<Dimension> {
     })
 }
 
-fn limit(cx: &mut Cx, tok: &Tok) -> Option<LengthPercentageAuto> {
-    let value = dimension(cx, tok)?;
+/// A minimum or maximum. The layout replaces the keywords of a width by numbers. The minimum and maximum height of
+/// the content are no limits.
+fn limit(cx: &mut Cx, tok: &Tok, across: bool) -> Option<LengthPercentageAuto> {
+    let value = match word(Some(tok)) {
+        "stretch" | "-webkit-fill-available" => Dimension::percent(1.0),
+        "min-content" | "max-content" | "fit-content" if !across => Dimension::auto(),
+        "content" => return None,
+        _ => dimension(cx, tok)?,
+    };
     // SAFETY: `Dimension` and `LengthPercentageAuto` wrap the same tagged length; min/max sizes accept the keywords.
     Some(unsafe { LengthPercentageAuto::from_raw(value.into_raw()) })
 }
@@ -1037,10 +1044,10 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         Prop::Direction => s.layout.direction = if word(Some(first)) == "rtl" { Direction::Rtl } else { Direction::Ltr },
         Prop::Width => s.layout.size.width = dimension(cx, first)?,
         Prop::Height => s.layout.size.height = dimension(cx, first)?,
-        Prop::MinWidth => s.layout.min_size.width = limit(cx, first)?,
-        Prop::MinHeight => s.layout.min_size.height = limit(cx, first)?,
-        Prop::MaxWidth => s.layout.max_size.width = limit(cx, first)?,
-        Prop::MaxHeight => s.layout.max_size.height = limit(cx, first)?,
+        Prop::MinWidth => s.layout.min_size.width = limit(cx, first, true)?,
+        Prop::MinHeight => s.layout.min_size.height = limit(cx, first, false)?,
+        Prop::MaxWidth => s.layout.max_size.width = limit(cx, first, true)?,
+        Prop::MaxHeight => s.layout.max_size.height = limit(cx, first, false)?,
         Prop::AspectRatio => {
             let numbers: Vec<f32> = toks.iter().filter_map(|t| number(t, &u)).collect();
             s.layout.aspect_ratio = match numbers[..] {

@@ -4,9 +4,10 @@ use crate::dom::{Tree, Kind, NodeId, NONE};
 use crate::engine::{flag, hosted, Engine};
 use crate::host::{wrap, Run, Seg};
 use crate::style::{Align, Case, Ident, LineHeight, OverflowWrap, Style, VAlign, WordBreak, WrapStyle};
+use crate::value::Calc;
 use std::rc::Rc;
 use taffy::geometry::{Point, Rect, Size};
-use taffy::style::{AvailableSpace, BoxSizing, CalcHandle, Display, Style as TStyle};
+use taffy::style::{AvailableSpace, BoxSizing, CalcHandle, CompactLength, Dimension, Display, LengthPercentage, LengthPercentageAuto, Style as TStyle};
 use taffy::{MaybeResolve, ResolveOrZero};
 use taffy::tree::{
     AxisStaticEdge, AxisStaticPosition, Cache, Layout, LayoutInput, LayoutOutput, NodeId as TId, OofCandidate, OofCandidates, OofPositioningArea, RequestedAxis,
@@ -25,6 +26,8 @@ pub struct BoxState {
     /// Out-of-flow boxes that this box is the containing block of.
     pub hoisted: Vec<TId>,
     pub cache: Cache,
+    /// The layout style with numbers in place of keywords such as `min-width: fit-content`. Only boxes that have one need it.
+    pub limits: Option<Box<TStyle<Ident>>>,
     pub layout: Layout,
     pub ifc: Option<Box<Ifc>>,
     pub scroll: [f32; 2],
@@ -34,6 +37,14 @@ pub struct BoxState {
     pub painted: Option<Box<crate::paint::Painted>>,
     /// Grows when the inline content is placed again.
     pub version: u32,
+}
+
+impl BoxState {
+    /// Drops everything that depends on the content.
+    pub fn forget(&mut self) {
+        self.cache.clear();
+        self.limits = None;
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -172,10 +183,10 @@ impl Engine {
         self.drop_box(node);
         self.nodes[node as usize].box_parent = owner;
         let edge = |left: bool| {
-            let pick = |r: &Rect<taffy::style::LengthPercentage>| if left { r.left } else { r.right };
+            let pick = |r: &Rect<LengthPercentage>| if left { r.left } else { r.right };
             let margin = if left { style.layout.margin.left } else { style.layout.margin.right };
             let calcs = self.calcs.borrow();
-            let resolve = |v: taffy::style::LengthPercentageAuto| v.resolve_to_option(0.0, |h, b| calcs.resolve(h, b)).unwrap_or(0.0);
+            let resolve = |v: LengthPercentageAuto| v.resolve_to_option(0.0, |h, b| calcs.resolve(h, b)).unwrap_or(0.0);
             resolve(pick(&style.layout.padding).into()) + resolve(pick(&style.layout.border).into()) + resolve(margin)
         };
         let (left, right) = (edge(true), edge(false));
@@ -256,6 +267,82 @@ impl Engine {
     }
 
     /// Margin box of an inline-level box.
+    /// The style that Taffy sees.
+    fn box_style(&self, node: usize) -> &TStyle<Ident> {
+        let slot = &self.nodes[node];
+        slot.layout.as_deref().and_then(|l| l.limits.as_deref()).unwrap_or(&slot.style.layout)
+    }
+
+    fn resolve_limits(&mut self, node: TId) {
+        for index in 0..self.state(node).boxes.len() {
+            self.resolve_limit(self.state(node).boxes[index] as usize);
+        }
+    }
+
+    /// Taffy knows only lengths and percentages as minimum and maximum: measures a box that has a keyword there.
+    fn resolve_limit(&mut self, child: usize) {
+        let style = self.nodes[child].style.clone();
+        let (min, max) = (style.layout.min_size.width, style.layout.max_size.width);
+        let is_keyword = |v: LengthPercentageAuto| v.into_raw().is_sizing_keyword();
+        if !(is_keyword(min) || is_keyword(max)) || self.state(TId::from(child)).limits.is_some() {
+            return;
+        }
+        let mut free = style.layout.clone();
+        free.size.width = Dimension::auto();
+        (free.min_size.width, free.max_size.width) = (LengthPercentageAuto::auto(), LengthPercentageAuto::auto());
+        self.set_limits(child, free);
+        let mut width = |space: AvailableSpace| {
+            let inputs = LayoutInput {
+                run_mode: RunMode::ComputeSize,
+                sizing_mode: SizingMode::InherentSize,
+                axis: RequestedAxis::Horizontal,
+                known_dimensions: Size::NONE,
+                known_dimensions_are_definite: Size { width: false, height: false },
+                parent_size: Size::NONE,
+                available_space: Size { width: space, height: AvailableSpace::MaxContent },
+                vertical_margins_are_collapsible: taffy::geometry::Line::FALSE,
+            };
+            taffy::LayoutPartialTree::compute_child_layout(self, TId::from(child), inputs).size.width
+        };
+        let (least, most) = (width(AvailableSpace::MinContent), width(AvailableSpace::MaxContent));
+        let margins = self.margins(child as NodeId, 0.0);
+        let layout = &style.layout;
+        let edges = {
+            let calcs = self.calcs.borrow();
+            let part = |v: LengthPercentage| LengthPercentageAuto::from(v).resolve_to_option(0.0, |h, b| calcs.resolve(h, b)).unwrap_or(0.0);
+            part(layout.padding.left) + part(layout.padding.right) + part(layout.border.left) + part(layout.border.right)
+        };
+        // Taffy adds the edges again where the limits are for the content box.
+        let edges = if layout.box_sizing == BoxSizing::ContentBox { edges } else { 0.0 };
+        let (least, most) = (least - edges, most - edges);
+        let number = |v: LengthPercentageAuto| {
+            let raw = v.into_raw();
+            if !raw.is_sizing_keyword() {
+                return v;
+            }
+            match raw.tag() {
+                CompactLength::MIN_CONTENT_TAG => LengthPercentageAuto::length(least),
+                CompactLength::MAX_CONTENT_TAG => LengthPercentageAuto::length(most),
+                _ if most - least < 0.01 => LengthPercentageAuto::length(most),
+                _ => {
+                    let px = |px: f32| Calc::Lin { px, pct: 0.0 };
+                    let space = Calc::Lin { px: -margins.left - margins.right - edges, pct: 100.0 };
+                    let fit = Calc::Min(vec![px(most), Calc::Max(vec![px(least), space])]);
+                    LengthPercentageAuto::calc(self.calcs.borrow_mut().handle(fit))
+                }
+            }
+        };
+        let mut limited = layout.clone();
+        (limited.min_size.width, limited.max_size.width) = (number(min), number(max));
+        self.set_limits(child, limited);
+    }
+
+    fn set_limits(&mut self, child: usize, style: TStyle<Ident>) {
+        let state = self.state_mut(TId::from(child));
+        state.limits = Some(Box::new(style));
+        state.cache.clear();
+    }
+
     fn atom_size(&mut self, child: NodeId) -> Size<f32> {
         let output = taffy::LayoutPartialTree::compute_child_layout(
             self,
@@ -409,17 +496,17 @@ impl Engine {
     /// available space as long as its items can shrink.
     fn layout_flex(&mut self, node: TId, mut inputs: LayoutInput) -> LayoutOutput {
         use taffy::style::{FlexDirection, FlexWrap};
-        let style = &self.nodes[usize::from(node)].style.layout;
+        let style = self.box_style(usize::from(node));
         let row = matches!(style.flex_direction, FlexDirection::Row | FlexDirection::RowReverse);
         if !row || inputs.known_dimensions.width.is_some() || !style.size.width.is_auto() {
             return compute_flexbox_layout(self, node, inputs);
         }
-        let limit = |v: taffy::style::LengthPercentageAuto| {
+        let limit = |v: LengthPercentageAuto| {
             let calcs = self.calcs.borrow();
             // Without a basis a percentage has no value.
             let basis = inputs.parent_size.width.unwrap_or(f32::NAN);
             let v = v.resolve_to_option(basis, |h, b| calcs.resolve(h, b)).filter(|v| v.is_finite())?;
-            let part = |v| taffy::style::LengthPercentageAuto::from(v).resolve_to_option(basis, |h, b| calcs.resolve(h, b)).filter(|v| v.is_finite()).unwrap_or(0.0);
+            let part = |v| LengthPercentageAuto::from(v).resolve_to_option(basis, |h, b| calcs.resolve(h, b)).filter(|v| v.is_finite()).unwrap_or(0.0);
             let edges = part(style.padding.left) + part(style.padding.right) + part(style.border.left) + part(style.border.right);
             Some(if style.box_sizing == taffy::style::BoxSizing::ContentBox { v + edges } else { v })
         };
@@ -485,7 +572,8 @@ impl Engine {
         let style = self.nodes[node as usize].style.clone();
         let calcs = self.calcs.clone();
         let resolve = |handle: CalcHandle, basis: f32| calcs.borrow().resolve(handle, basis);
-        let mut output = compute_leaf_layout(inputs, &style.layout, resolve, |known, space| {
+        let limited = self.box_style(node as usize).clone();
+        let mut output = compute_leaf_layout(inputs, &limited, resolve, |known, space| {
             self.measure_ifc(node, &mut ifc, known, space)
         });
         if inputs.run_mode == RunMode::PerformLayout {
@@ -504,8 +592,8 @@ impl Engine {
         let basis = parent_width.unwrap_or(0.0);
         let (left, mut top, right, bottom) = {
             let calcs = self.calcs.borrow();
-            let side = |v: taffy::style::LengthPercentage| {
-                taffy::style::LengthPercentageAuto::from(v).resolve_to_option(basis, |h, b| calcs.resolve(h, b)).unwrap_or(0.0)
+            let side = |v: LengthPercentage| {
+                LengthPercentageAuto::from(v).resolve_to_option(basis, |h, b| calcs.resolve(h, b)).unwrap_or(0.0)
             };
             let (p, b) = (&style.layout.padding, &style.layout.border);
             (side(p.left) + side(b.left), side(p.top) + side(b.top), side(p.right) + side(b.right), side(p.bottom) + side(b.bottom))
@@ -563,7 +651,7 @@ impl Engine {
         // A leaf reports no positioning area, but an inline context can hold out-of-flow boxes.
         let border = {
             let b = &style.layout.border;
-            let side = |v: taffy::style::LengthPercentage| taffy::style::LengthPercentageAuto::from(v).resolve_to_option(0.0, |_, _| 0.0);
+            let side = |v: LengthPercentage| LengthPercentageAuto::from(v).resolve_to_option(0.0, |_, _| 0.0);
             Rect { left: b.left, right: b.right, top: b.top, bottom: b.bottom }.map(|v| side(v).unwrap_or(0.0))
         };
         output.oof_positioning_area = Some(OofPositioningArea {
@@ -703,6 +791,7 @@ impl Engine {
         self.ensure_box(self.root, NONE);
         self.build_boxes(self.root);
         let space = Size { width: AvailableSpace::Definite(self.env.width), height: AvailableSpace::Definite(self.env.height) };
+        self.resolve_limit(self.root as usize);
         compute_root_layout(self, TId::from(self.root as usize), space);
         self.clamp_scrolls();
         self.layout_controls();
@@ -786,11 +875,11 @@ impl Iterator for Children<'_> {
 }
 
 /// A layout style that also knows about transforms.
-pub struct Container<'a>(&'a Style);
+pub struct Container<'a>(&'a Style, &'a TStyle<Ident>);
 
 macro_rules! same {
     ($($name:ident -> $type:ty),* $(,)?) => {
-        $(fn $name(&self) -> $type { taffy::CoreStyle::$name(&self.0.layout) })*
+        $(fn $name(&self) -> $type { taffy::CoreStyle::$name(&self.1) })*
     };
 }
 
@@ -806,14 +895,14 @@ impl taffy::CoreStyle for Container<'_> {
         overflow -> Point<taffy::style::Overflow>,
         scrollbar_width -> f32,
         position -> Position,
-        inset -> Rect<taffy::style::LengthPercentageAuto>,
-        size -> Size<taffy::style::Dimension>,
-        min_size -> Size<taffy::style::LengthPercentageAuto>,
-        max_size -> Size<taffy::style::LengthPercentageAuto>,
+        inset -> Rect<LengthPercentageAuto>,
+        size -> Size<Dimension>,
+        min_size -> Size<LengthPercentageAuto>,
+        max_size -> Size<LengthPercentageAuto>,
         aspect_ratio -> Option<f32>,
-        margin -> Rect<taffy::style::LengthPercentageAuto>,
-        padding -> Rect<taffy::style::LengthPercentage>,
-        border -> Rect<taffy::style::LengthPercentage>,
+        margin -> Rect<LengthPercentageAuto>,
+        padding -> Rect<LengthPercentage>,
+        border -> Rect<LengthPercentage>,
         contain -> taffy::style::Contain,
     }
     fn is_containing_block(&self) -> taffy::style::ContainingBlockClaims {
@@ -845,7 +934,7 @@ impl taffy::LayoutPartialTree for Engine {
     type CustomIdent = Ident;
 
     fn get_core_container_style(&self, node: TId) -> Container<'_> {
-        Container(&self.nodes[usize::from(node)].style)
+        Container(&self.nodes[usize::from(node)].style, self.box_style(usize::from(node)))
     }
 
     fn resolve_calc_value(&self, handle: CalcHandle, basis: f32) -> f32 {
@@ -861,15 +950,17 @@ impl taffy::LayoutPartialTree for Engine {
             return compute_hidden_layout(self, node);
         }
         compute_cached_layout(self, node, inputs, |tree, node, inputs| {
+            tree.resolve_limits(node);
             let slot = &tree.nodes[usize::from(node)];
             let mut output = if slot.flags & flag::REPLACED != 0 {
                 let mut natural = tree.natural_size(usize::from(node) as NodeId);
                 let style = tree.nodes[usize::from(node)].style.clone();
+                let limited = tree.box_style(usize::from(node)).clone();
                 let calcs = tree.calcs.clone();
                 if style.layout.aspect_ratio.is_some() && inputs.sizing_mode == SizingMode::InherentSize {
-                    natural = limit_picture(natural, &style.layout, inputs.parent_size, |h, b| calcs.borrow().resolve(h, b));
+                    natural = limit_picture(natural, &limited, inputs.parent_size, |h, b| calcs.borrow().resolve(h, b));
                 }
-                compute_leaf_layout(inputs, &style.layout, |h, b| calcs.borrow().resolve(h, b), |known, _| {
+                compute_leaf_layout(inputs, &limited, |h, b| calcs.borrow().resolve(h, b), |known, _| {
                     let ratio = style.layout.aspect_ratio;
                     match (known.width, known.height) {
                         (Some(width), Some(height)) => Size { width, height },
@@ -898,7 +989,7 @@ impl taffy::LayoutPartialTree for Engine {
 impl taffy::LayoutContainingBlock for Engine {
     type OofItemStyle<'a> = &'a TStyle<Ident>;
     fn get_oof_item_style(&self, node: TId) -> &TStyle<Ident> {
-        &self.nodes[usize::from(node)].style.layout
+        self.box_style(usize::from(node))
     }
     fn clear_hoisted_children(&mut self, node: TId) {
         self.state_mut(node).hoisted.clear();
@@ -927,10 +1018,10 @@ impl taffy::LayoutFlexboxContainer for Engine {
     type FlexboxContainerStyle<'a> = &'a TStyle<Ident>;
     type FlexboxItemStyle<'a> = &'a TStyle<Ident>;
     fn get_flexbox_container_style(&self, node: TId) -> &TStyle<Ident> {
-        &self.nodes[usize::from(node)].style.layout
+        self.box_style(usize::from(node))
     }
     fn get_flexbox_child_style(&self, node: TId) -> &TStyle<Ident> {
-        &self.nodes[usize::from(node)].style.layout
+        self.box_style(usize::from(node))
     }
 }
 
@@ -938,10 +1029,10 @@ impl taffy::LayoutGridContainer for Engine {
     type GridContainerStyle<'a> = &'a TStyle<Ident>;
     type GridItemStyle<'a> = &'a TStyle<Ident>;
     fn get_grid_container_style(&self, node: TId) -> &TStyle<Ident> {
-        &self.nodes[usize::from(node)].style.layout
+        self.box_style(usize::from(node))
     }
     fn get_grid_child_style(&self, node: TId) -> &TStyle<Ident> {
-        &self.nodes[usize::from(node)].style.layout
+        self.box_style(usize::from(node))
     }
 }
 
@@ -949,9 +1040,9 @@ impl taffy::LayoutBlockContainer for Engine {
     type BlockContainerStyle<'a> = &'a TStyle<Ident>;
     type BlockItemStyle<'a> = &'a TStyle<Ident>;
     fn get_block_container_style(&self, node: TId) -> &TStyle<Ident> {
-        &self.nodes[usize::from(node)].style.layout
+        self.box_style(usize::from(node))
     }
     fn get_block_child_style(&self, node: TId) -> &TStyle<Ident> {
-        &self.nodes[usize::from(node)].style.layout
+        self.box_style(usize::from(node))
     }
 }
