@@ -123,10 +123,88 @@ export interface DeepLinkAdapter extends PluginBackedDeviceAdapter<'deep-links'>
   ) => NativeOpenUrlSubscription | (() => void)
 }
 
+export interface BrowserSessionRequest {
+  url: string
+  /** At least one; a link that matches one of them ends the session. */
+  redirectPrefixes: readonly string[]
+  signal?: AbortSignalLike
+  toolbarColor?: string
+}
+
+/** The part of AbortSignal that the package uses. */
+export interface AbortSignalLike {
+  readonly aborted: boolean
+  readonly reason?: unknown
+  addEventListener(type: 'abort', listener: () => void): void
+  removeEventListener(type: 'abort', listener: () => void): void
+}
+
+export type BrowserSessionResult =
+  | { type: 'redirect'; url: string }
+  | { type: 'dismissed' }
+
+export interface BrowserSessionAdapter
+  extends PluginBackedDeviceAdapter<'browser-session'> {
+  openSession: (request: BrowserSessionRequest) => Promise<BrowserSessionResult>
+  openPage: (url: string) => Promise<void>
+}
+
+export interface InsetEdges {
+  top: number
+  right: number
+  bottom: number
+  left: number
+}
+
+/** Insets as the system reports them, in window pixels. */
+export interface NativeWindowInsets {
+  statusBar: number
+  navigationBar: number
+  cutout: InsetEdges
+  safeArea: InsetEdges
+  /** The keyboard height at the end of the running animation. */
+  keyboardTarget: number
+  keyboardVisible: boolean
+}
+
+export interface SystemBarsOptions {
+  /** The look of the content behind the bars; the bar icons get the opposite one. */
+  style: 'light' | 'dark'
+  /** false hides the navigation bar until the user swipes. Default true. */
+  navigationBar?: boolean
+}
+
+export interface InsetsAdapter extends PluginBackedDeviceAdapter<'insets'> {
+  readInsets: () => NativeWindowInsets
+  subscribeInsets: (handler: () => void) => () => void
+  setSystemBars?: (options: SystemBarsOptions) => void
+}
+
+export interface BackProgress {
+  /** 0 to 1. */
+  progress: number
+  /** The screen edge the gesture started from. */
+  edge: 'left' | 'right'
+}
+
+export type NativeBackEvent =
+  | { type: 'back' }
+  | { type: 'cancel' }
+  | ({ type: 'progress' } & BackProgress)
+
+export interface BackAdapter extends PluginBackedDeviceAdapter<'back'> {
+  /** Take the back action from the system while the subscription lasts. */
+  subscribeBack: (handler: (event: NativeBackEvent) => void) => () => void
+  leaveApp: () => void
+}
+
 export type DeviceAdapter =
   | DeviceCapabilityAdapter
+  | BackAdapter
+  | BrowserSessionAdapter
   | DeepLinkAdapter
   | GeolocationAdapter
+  | InsetsAdapter
   | MediaDevicesAdapter
   | NotificationAdapter
   | PermissionAdapter

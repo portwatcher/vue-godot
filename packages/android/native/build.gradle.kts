@@ -1,0 +1,37 @@
+// Builds the add-on's AAR. The Android and Kotlin plugin versions are the ones
+// of the Godot 4.8 Android build template.
+plugins {
+    id("com.android.library") version "8.13.2"
+    id("org.jetbrains.kotlin.android") version "2.1.21"
+}
+
+// The add-on's plugin.cfg holds the version.
+val addonVersion: String = file("../addon/vuegodot_android/plugin.cfg").readLines()
+    .first { it.startsWith("version=") }
+    .substringAfter('"').substringBefore('"')
+
+android {
+    namespace = "org.vuegodot.android"
+    compileSdk = 36
+    defaultConfig {
+        minSdk = 24
+        buildConfigField("String", "ADDON_VERSION", "\"$addonVersion\"")
+        consumerProguardFiles("consumer-rules.pro")
+    }
+    buildFeatures { buildConfig = true }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+}
+
+dependencies {
+    // An AAR file carries no dependencies. Godot, core and fragment come from
+    // the app's build template; the export plugin adds browser.
+    compileOnly("org.godotengine:godot:4.8.0.stable")
+    implementation("androidx.core:core:1.13.1")
+    implementation("androidx.fragment:fragment:1.8.6")
+    implementation("androidx.browser:browser:1.8.0")
+    testImplementation("junit:junit:4.13.2")
+}

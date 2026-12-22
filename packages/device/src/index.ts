@@ -18,7 +18,10 @@ export {
   unregisterDeviceCapability,
 } from './registry.js'
 export {
+  isBackAdapter,
+  isBrowserSessionAdapter,
   isDeepLinkAdapter,
+  isInsetsAdapter,
   isNotificationAdapter,
   isSecureStorageAdapter,
   isShareAdapter,
@@ -41,11 +44,18 @@ export {
   normalizeMediaDevicesPluginError,
 } from './mediaDevices.js'
 export {
+  SecureStorageError,
   getRegisteredSecureStorageAdapter,
   getSecureItem,
+  isSecureStorageError,
   removeSecureItem,
   setSecureItem,
 } from './secureStorage.js'
+export type {
+  SecureStorageFailureReason,
+  SecureStorageOperation,
+} from './secureStorage.js'
+export { matchesRedirectPrefix } from './utils/redirectPrefix.js'
 export type {
   NativeMediaDeviceStream,
   NativeMediaDeviceTrack,
@@ -63,6 +73,12 @@ export type {
   PluginBackedDeviceAdapter,
 } from './types.js'
 export type {
+  AbortSignalLike,
+  BackAdapter,
+  BackProgress,
+  BrowserSessionAdapter,
+  BrowserSessionRequest,
+  BrowserSessionResult,
   DeepLinkAdapter,
   DeviceAdapter,
   DeviceGeolocationCoordinates,
@@ -74,15 +90,20 @@ export type {
   DevicePermissionDescriptor,
   DevicePermissionState,
   GeolocationAdapter,
+  InsetEdges,
+  InsetsAdapter,
   MediaDevicesAdapter,
+  NativeBackEvent,
   NativeOpenUrlEvent,
   NativeOpenUrlHandler,
   NativeOpenUrlSubscription,
   NativeNotificationOptions,
   NativeShareData,
+  NativeWindowInsets,
   NotificationAdapter,
   PermissionAdapter,
   SecureStorageAdapter,
   ShareAdapter,
+  SystemBarsOptions,
 } from './adapters.js'
 export { packedStringArrayToStrings } from './utils/packedStringArray.js'

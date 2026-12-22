@@ -1,0 +1,65 @@
+// Node loader hook: resolves 'godot' to a small fake engine.
+const GODOT_MOCK_URL = 'mock:godot'
+
+export function resolve(specifier, context, nextResolve) {
+  if (specifier === 'godot') return { url: GODOT_MOCK_URL, shortCircuit: true }
+  return nextResolve(specifier, context)
+}
+
+const source = String.raw`
+const state = (globalThis.__godot ??= {})
+
+export class FakeSignal {
+  listeners = []
+  connect(callable) { this.listeners.push(callable) }
+  disconnect(callable) { this.listeners = this.listeners.filter((entry) => entry !== callable) }
+  emit(...args) { for (const listener of [...this.listeners]) listener.handler(...args) }
+}
+export class Callable {
+  constructor(from) { this.handler = from.handler }
+  static create(handler) { return { handler } }
+}
+export class SceneTree {
+  process_frame = new FakeSignal()
+  root = {
+    size: { x: 1080, y: 2400 },
+    scale: 1,
+    margin: 0,
+    size_changed: new FakeSignal(),
+    get_final_transform() {
+      return { x: { x: this.scale, y: 0 }, y: { x: 0, y: this.scale }, origin: { x: 0, y: this.margin } }
+    },
+    get_visible_rect() {
+      return { size: { x: this.size.x / this.scale, y: (this.size.y - 2 * this.margin) / this.scale } }
+    },
+  }
+}
+export function resetGodot() {
+  for (const key of Object.keys(state)) delete state[key]
+  Object.assign(state, { os: 'Android', singletons: {}, settings: {}, tree: new SceneTree(), keyboard: 0, windowEvents: null })
+}
+resetGodot()
+
+export class Engine {
+  static has_singleton(name) { return name in state.singletons }
+  static get_singleton(name) { return state.singletons[name] }
+  static get_main_loop() { return state.tree }
+}
+export class OS { static get_name() { return state.os } }
+export class ProjectSettings { static get_setting(name) { return state.settings[name] ?? null } }
+export class DisplayServer {
+  static WindowEvent = { WINDOW_EVENT_GO_BACK_REQUEST: 5 }
+  static virtual_keyboard_get_height() { return state.keyboard }
+  static get_display_safe_area() { return { position: { x: 0, y: 100 }, size: { x: 1080, y: 2250 } } }
+  static window_get_size() { return { x: 1080, y: 2400 } }
+  static window_get_position() { return { x: 0, y: 0 } }
+  static window_set_window_event_callback(callable) { state.windowEvents = callable }
+  static get_name() { return 'Android' }
+  static has_feature() { return false }
+}
+`
+
+export function load(url, context, nextLoad) {
+  if (url === GODOT_MOCK_URL) return { format: 'module', shortCircuit: true, source }
+  return nextLoad(url, context)
+}

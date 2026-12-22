@@ -1,6 +1,8 @@
 import type { DeviceCapabilityErrorCode } from './errors.js'
 
 export type CoreDeviceCapabilityName =
+  | 'back'
+  | 'browser-session'
   | 'deep-links'
   | 'geolocation'
   | 'camera'
@@ -10,6 +12,7 @@ export type CoreDeviceCapabilityName =
   | 'permissions'
   | 'clipboard'
   | 'haptics'
+  | 'insets'
   | 'sensors'
   | 'secure-storage'
   | 'network'

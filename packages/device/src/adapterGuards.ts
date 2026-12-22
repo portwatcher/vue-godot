@@ -1,5 +1,8 @@
 import type {
+  BackAdapter,
+  BrowserSessionAdapter,
   DeepLinkAdapter,
+  InsetsAdapter,
   NotificationAdapter,
   SecureStorageAdapter,
   ShareAdapter,
@@ -45,5 +48,34 @@ export function isSecureStorageAdapter(
     typeof value.getItem === 'function' &&
     typeof value.setItem === 'function' &&
     typeof value.removeItem === 'function'
+  )
+}
+
+export function isBrowserSessionAdapter(
+  value: unknown,
+): value is BrowserSessionAdapter {
+  return (
+    isObject(value) &&
+    value.capability === 'browser-session' &&
+    typeof value.openSession === 'function' &&
+    typeof value.openPage === 'function'
+  )
+}
+
+export function isInsetsAdapter(value: unknown): value is InsetsAdapter {
+  return (
+    isObject(value) &&
+    value.capability === 'insets' &&
+    typeof value.readInsets === 'function' &&
+    typeof value.subscribeInsets === 'function'
+  )
+}
+
+export function isBackAdapter(value: unknown): value is BackAdapter {
+  return (
+    isObject(value) &&
+    value.capability === 'back' &&
+    typeof value.subscribeBack === 'function' &&
+    typeof value.leaveApp === 'function'
   )
 }
