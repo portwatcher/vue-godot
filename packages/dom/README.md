@@ -130,7 +130,7 @@ The APK also needs the Android build of `packages/css`, the Android export templ
 ## Requirements
 
 - Vue 3.5
-- `godot-js-runtime` 0.2.0 or later, Godot 4.4 or later (tested with 4.8)
+- `godot-js-runtime` after 0.3.0, with `new Callable(object, name)`, and Godot 4.8 or later
 
 ## License
 
