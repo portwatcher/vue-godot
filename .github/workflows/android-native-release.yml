@@ -1,0 +1,79 @@
+name: Android Native Add-on Release
+
+# Builds the vuegodot_android add-on archive. It publishes a GitHub release only for
+# a `vuegodot_android-v*` tag; a manual run uploads the archive as a workflow artifact.
+
+on:
+  push:
+    tags:
+      - 'vuegodot_android-v*'
+  pull_request:
+    paths:
+      - '.github/workflows/android-native-release.yml'
+      - 'scripts/package-addon.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Kotlin unit tests, debug and release AAR
+        run: node packages/android/scripts/build-native.mjs
+
+      - name: Package
+        run: |
+          test -f packages/android/addon/vuegodot_android/bin/vuegodot_android-debug.aar
+          test -f packages/android/addon/vuegodot_android/bin/vuegodot_android-release.aar
+          node scripts/package-addon.mjs packages/android/addon/vuegodot_android --platform android
+          cat .artifacts/addon/SHA256SUMS
+
+      - name: Upload archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-android-release
+          path: .artifacts/addon/
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/vuegodot_android-v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download archive
+        uses: actions/download-artifact@v8
+        with:
+          name: vuegodot-android-release
+          path: release
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME"
+          --repo "$GITHUB_REPOSITORY"
+          --latest=false
+          --title "vuegodot_android ${GITHUB_REF_NAME#vuegodot_android-v}"
+          --notes "Native Android add-on for @vue-godot/android. Unpack it into addons/. Verify with SHA256SUMS."
+          release/*

@@ -1,0 +1,174 @@
+name: CSS Native Add-on Release
+
+# Builds the vuegodot_css add-on archive (Android and macOS). It publishes a GitHub release only for
+# a `vuegodot_css-v*` tag; a manual run uploads the archive as a workflow artifact.
+
+on:
+  push:
+    tags:
+      - 'vuegodot_css-v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        include:
+          - arch: arm64
+            rust: aarch64-linux-android
+          - arch: x86_64
+            rust: x86_64-linux-android
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Install the locked NDK
+        run: |
+          version=$(node -p "require('./packages/godot-js-runtime/native/deps.lock.json').toolchains.androidNdk")
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$version" > /dev/null
+          test -d "$ANDROID_HOME/ndk/$version"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$version" >> "$GITHUB_ENV"
+
+      - name: Add the Rust target
+        working-directory: packages/css/native
+        run: rustup target add ${{ matrix.rust }}
+
+      - name: Build (debug + release)
+        run: |
+          for target in template_debug template_release; do
+            npm run build:native --workspace=packages/css -- --platform android --arch ${{ matrix.arch }} --target "$target"
+          done
+
+      - name: Hand the libraries to the archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-css-bin-android-${{ matrix.arch }}
+          path: packages/css/addon/vuegodot_css/bin/*.so
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Add the Rust targets
+        working-directory: packages/css/native
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      # The build makes one architecture at a time, always with the same file name.
+      - name: Build (universal, debug + release) and sign ad hoc
+        run: |
+          bin=packages/css/addon/vuegodot_css/bin
+          for target in template_debug template_release; do
+            library="libvuegodot_css.macos.$target.dylib"
+            for arch in arm64 x86_64; do
+              npm run build:native --workspace=packages/css -- --platform macos --arch "$arch" --target "$target"
+              mv "$bin/$library" "$RUNNER_TEMP/$arch.dylib"
+            done
+            lipo -create "$RUNNER_TEMP/arm64.dylib" "$RUNNER_TEMP/x86_64.dylib" -output "$bin/$library"
+            lipo "$bin/$library" -verify_arch arm64 x86_64
+            codesign --force --sign - "$bin/$library"
+            codesign --verify --strict "$bin/$library"
+          done
+
+      - name: Hand the libraries to the archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-css-bin-macos
+          path: packages/css/addon/vuegodot_css/bin/*.dylib
+          if-no-files-found: error
+
+  build:
+    needs: [android, macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Collect the libraries
+        uses: actions/download-artifact@v8
+        with:
+          pattern: vuegodot-css-bin-*
+          path: packages/css/addon/vuegodot_css/bin
+          merge-multiple: true
+
+      - name: Package
+        run: |
+          node scripts/package-addon.mjs packages/css/addon/vuegodot_css --platform android.arm64 --platform android.x86_64 --platform macos.universal
+          cat .artifacts/addon/SHA256SUMS
+
+      - name: Upload archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-css
+          path: .artifacts/addon/
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/vuegodot_css-v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download archive
+        uses: actions/download-artifact@v8
+        with:
+          name: vuegodot-css
+          path: release
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME"
+          --repo "$GITHUB_REPOSITORY"
+          --latest=false
+          --title "vuegodot_css ${GITHUB_REF_NAME#vuegodot_css-v}"
+          --notes "Native CSS engine for @vue-godot/css (Android arm64 and x86_64, macOS universal). Unpack it into addons/. Verify with SHA256SUMS."
+          release/*
