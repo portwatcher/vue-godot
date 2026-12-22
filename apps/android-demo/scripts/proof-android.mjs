@@ -1,21 +1,30 @@
 // Checks every service in an EXPORTED APK on the one connected device or
 // emulator and prints a table. A check that did not run is "not run".
-//   node scripts/proof-android.mjs <apk> [--only <text>]
+//   node scripts/proof-android.mjs <apk> [--only <text>] [--repeat <n>]
 //
 // The app does what a `vgdemo://run/<screen>/<action>` link says and writes
 // `[android-demo] {json}` lines to the log. The sign-in page is served by this
 // script through `adb reverse`. The checks that read or replace the app's
 // private files need a debug APK. The script uninstalls the demo app.
+import fs from 'node:fs'
 import http from 'node:http'
+import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { parseArgs } from 'node:util'
 import { aapt2, adb, adbBytes } from '../../../scripts/utils/adb.mjs'
 
 const APP = 'org.vuegodot.androiddemo'
 const PORT = 8099
+const PICK = 'vuegodot-pick.txt'
+const PHOTO = 'vuegodot-photo.png'
 const SECRETS = 'no_backup/vuegodot_secure'
-const [apk, ...flags] = process.argv.slice(2)
-if (!apk) throw new Error('Usage: proof-android.mjs <apk> [--only <text>]')
-const only = flags[0] === '--only' ? flags[1] : ''
+/** Start of the code after `#`; the app must get it and nobody may log it. */
+const SECRET = 'demo-secret-'
+const { positionals: [apk], values: { only, repeat } } = parseArgs({
+  allowPositionals: true,
+  options: { only: { type: 'string', default: '' }, repeat: { type: 'string', default: '1' } },
+})
+if (!apk) throw new Error('Usage: proof-android.mjs <apk> [--only <text>] [--repeat <n>]')
 
 /* ---------------------------------------------------------------- helpers */
 
@@ -64,6 +73,37 @@ function equal(actual, expected, what) {
   if (a !== b) throw new Error(`${what}: expected ${b}, got ${a}`)
 }
 
+/** The visible elements of the system's screens. */
+function elements() {
+  try {
+    shell('uiautomator dump /sdcard/vuegodot-proof.xml >/dev/null 2>&1')
+  } catch {
+    return []
+  }
+  return [...shell('cat /sdcard/vuegodot-proof.xml').matchAll(/<node ([^>]*)>/g)].map(([, text]) => {
+    const value = (name) => new RegExp(` ${name}="([^"]*)"`).exec(` ${text}`)?.[1] ?? ''
+    const [left, top, right, bottom] = value('bounds').match(/\d+/g).map(Number)
+    return { text: value('text'), label: value('content-desc'), id: value('resource-id'), x: (left + right) >> 1, y: (top + bottom) >> 1 }
+  })
+}
+
+const element = (pattern, seconds = 20) =>
+  waitFor(`element ${pattern}`, () => elements().find(({ text, label, id }) => [text, label, id].some((value) => pattern.test(value))), seconds)
+
+async function tapElement(pattern, seconds) {
+  const { x, y } = await element(pattern, seconds)
+  shell(`input tap ${x} ${y}`)
+}
+
+/** The state of a new installation: Android may ask. */
+function forgetPermission(name) {
+  shell(`pm revoke ${APP} android.permission.${name}`)
+  shell(`pm clear-permission-flags ${APP} android.permission.${name} user-set user-fixed`)
+}
+
+const allow = (name) => shell(`pm grant ${APP} android.permission.${name}`)
+const failed = (reason) => report('failed', (entry) => entry.reason === reason)
+
 /** Stop the app and start it with its icon, or with a link. */
 async function restart(url) {
   shell(`am force-stop ${APP}`)
@@ -81,13 +121,19 @@ let pageLoads = 0
 
 const server = http.createServer((request, response) => {
   const url = new URL(request.url, `http://localhost:${PORT}`)
-  if (!['/sign-in', '/sign-in/auto', '/page'].includes(url.pathname)) {
+  if (!['/sign-in', '/sign-in/auto', '/sign-in/timer', '/page'].includes(url.pathname)) {
     response.writeHead(404).end()
     return
   }
-  const query = `state=${url.searchParams.get('state')}`
+  const state = url.searchParams.get('state')
+  const query = `state=${state}#code=${SECRET}${state}`
   if (url.pathname === '/sign-in/auto') {
     response.writeHead(302, { location: `vgdemo://auth/done?${query}` }).end()
+    return
+  }
+  if (url.pathname === '/sign-in/timer') {
+    response.setHeader('content-type', 'text/html')
+    response.end(`<!doctype html><title>Demo page</title><script>setTimeout(() => { location.href = 'vgdemo://auth/done?${query}' }, 1500)</script>`)
     return
   }
   pageLoads++
@@ -129,20 +175,25 @@ async function killBehindPage() {
 /* ----------------------------------------------------------------- checks */
 
 const checks = {
-  'manifest: no permission but the preset one, links only for the settings': () => {
-    const permissions = [...aapt2('dump', 'permissions', apk).matchAll(/uses-permission: name='([^']+)'/g)].map((match) => match[1])
-    equal(permissions, ['android.permission.INTERNET'], 'permissions')
+  'manifest: a permission for each service that is on, links only for the settings': () => {
+    const permissions = permissionsOf(apk)
+    equal(permissions, ['ACCESS_NETWORK_STATE', 'INTERNET', 'POST_NOTIFICATIONS', 'RECORD_AUDIO'], 'permissions')
     const manifest = aapt2('dump', 'xmltree', '--file', 'AndroidManifest.xml', apk)
     const values = (name) => [...new Set([...manifest.matchAll(new RegExp(`:${name}\\([^)]*\\)="([^"]*)"`, 'g'))].map((match) => match[1]))]
     equal(values('scheme'), ['vgdemo', 'https'], 'schemes')
     equal(values('host'), ['app.vuegodot.test'], 'hosts')
     return `${permissions.join(', ')}; ${values('scheme').join(', ')}`
   },
+  'manifest: no permission but the preset one when the services are off': () => {
+    const plain = path.join(path.dirname(apk), 'android-demo-plain.apk')
+    if (!fs.existsSync(plain)) throw new NotRun('needs `export-android.mjs plain`')
+    equal(permissionsOf(plain), ['INTERNET'], 'permissions')
+  },
   'links: the app starts with a link': async () => {
     const { initialUrl } = await restart('vgdemo://hello?x=1')
     equal(initialUrl, 'vgdemo://hello?x=1', 'initial link')
     const installed = await report('installed')
-    equal(Object.values(installed.statuses).map((status) => status.state), Array(5).fill('supported'), 'states')
+    equal(Object.entries(installed.statuses).filter(([, status]) => status.state !== 'supported').map(([name, status]) => `${name} ${status.state}`), ['microphone-capture permission-denied', 'notifications permission-denied'], 'states before the user allowed anything')
     return `add-on ${installed.version}`
   },
   'links: a link while the app runs': async () => {
@@ -165,7 +216,8 @@ const checks = {
     await openPage()
     tapScheme()
     const result = await report('sign-in')
-    equal([result.via, result.accepted, front()], ['session', true, APP], 'sign-in')
+    equal([result.via, result.accepted, result.code, front()], ['session', true, true, APP], 'sign-in')
+    noSecretInLog()
   },
   'browser: return with an https App Link (approved by hand)': async () => {
     shell(`pm set-app-links --package ${APP} 1 app.vuegodot.test`)
@@ -173,13 +225,22 @@ const checks = {
     await openPage()
     tapHttps()
     const result = await report('sign-in')
-    equal([result.via, result.accepted, result.url.startsWith('https://')], ['session', true, true], 'sign-in')
+    equal([result.via, result.accepted, result.code, result.scheme], ['session', true, true, 'https'], 'sign-in')
+    noSecretInLog()
   },
   'browser: return with a server redirect, without a tap': async () => {
     await restart()
     run('browser/sign-in-auto')
     const result = await report('sign-in')
-    equal([result.via, result.accepted], ['session', true], 'sign-in')
+    equal([result.via, result.accepted, result.code], ['session', true, true], 'sign-in')
+    noSecretInLog()
+  },
+  'browser: return by a script of the page, without a tap': async () => {
+    await restart()
+    run('browser/sign-in-timer')
+    const result = await report('sign-in')
+    equal([result.via, result.accepted, result.code], ['session', true, true], 'sign-in')
+    noSecretInLog()
   },
   'browser: the user closes the page': async () => {
     await restart()
@@ -201,9 +262,10 @@ const checks = {
       const result = await report('sign-in')
       await sleep(1500)
       const signIns = reports().filter((entry) => entry.name === 'sign-in')
-      equal([signIns.length, result.accepted, front()], [1, true, APP], 'sign-in')
+      equal([signIns.length, result.accepted, result.code, front()], [1, true, true, APP], 'sign-in')
+      noSecretInLog()
       if (pid() === before) throw new Error('the process was not new')
-      details.push(`${result.url.split(':')[0]}: ${result.via}`)
+      details.push(`${result.scheme}: ${result.via}`)
     }
     return details.join(', ')
   },
@@ -332,7 +394,240 @@ const checks = {
     if (done.steps < 2) throw new Error(`only ${done.steps} progress events`)
     return `${cancelled.steps} progress events cancelled, ${done.steps} completed`
   },
+  'files: pick, the size limit, and close': async () => {
+    shell(`echo -n 'demo file' > /sdcard/Download/${PICK}`)
+    shell('content call --uri content://media --method scan_volume --arg external_primary')
+    await restart()
+    run('files/pick')
+    await tapElement(new RegExp(`^${PICK}$`))
+    equal((await report('picked')).files, [{ name: PICK, type: 'text/plain', size: 9, read: 9 }], 'files')
+    run('files/pick-small')
+    await tapElement(new RegExp(`^${PICK}$`))
+    await failed('too-large')
+    run('files/pick')
+    await element(new RegExp(`^${PICK}$`))
+    await closePage()
+    equal((await report('picked')).files, [], 'files after closing')
+  },
+  'files: pick a picture': async () => {
+    shell(`screencap -p /sdcard/Pictures/${PHOTO}`)
+    shell('content call --uri content://media --method scan_volume --arg external_primary')
+    await restart()
+    run('files/photo')
+    await tapElement(/^(Photo|Media item) taken/)
+    const { files } = await report('picked')
+    equal([files.length, files[0].type, files[0].size === files[0].read && files[0].size > 1000], [1, 'image/png', true], 'picture')
+    return `${files[0].size} bytes`
+  },
+  'files: save to Downloads, and save as': async () => {
+    await restart()
+    run('files/save')
+    const { location } = await report('saved')
+    equal(shell(`cat '/sdcard/${location}'`), 'Saved by the Android demo\n', 'content')
+    run('files/save-as')
+    await tapElement(/^SAVE$/i)
+    const second = await report('saved')
+    equal(second.saved, true, 'saved')
+    run('files/save-as')
+    await element(/^SAVE$/i)
+    await closePage()
+    equal((await report('saved')).saved, false, 'saved after closing')
+    return `${location}, ${second.location}`
+  },
+  'share: a text and a file': async () => {
+    await restart()
+    for (const [action, shown] of [['share', /Hello from the demo/], ['share-file', /card\.txt/]]) {
+      run(`files/${action}`)
+      await element(shown)
+      await closePage()
+      await report('shared')
+    }
+  },
+  'permissions: asked on use, refused, refused for good, allowed': async () => {
+    forgetPermission('RECORD_AUDIO')
+    await restart()
+    run('audio/query')
+    equal((await report('permission')).state, 'prompt', 'state before')
+    run('audio/record')
+    await failed('permission-denied')
+    const states = []
+    for (const button of [/permission_deny_button/, /permission_deny_and_dont_ask_again_button/]) {
+      run('audio/permission')
+      await tapElement(button)
+      states.push((await report('permission')).state)
+    }
+    run('audio/permission')
+    states.push((await report('permission')).state)
+    equal(states, ['prompt', 'denied', 'denied'], 'refused')
+    forgetPermission('RECORD_AUDIO')
+    await restart()
+    run('audio/permission')
+    await tapElement(/permission_allow_foreground_only_button/)
+    equal((await report('permission')).state, 'granted', 'allowed')
+  },
+  'microphone: blocks of 20 ms': async () => {
+    allow('RECORD_AUDIO')
+    await restart()
+    run('audio/record')
+    const started = await report('recording')
+    const result = await report('recorded')
+    equal([result.count, result.frames, result.samples, result.dropped], [50, 16000, 320, 0], 'one second')
+    return `1 s of sound in ${result.ms} ms; echo cancellation ${started.echoCancellation}, noise suppression ${started.noiseSuppression}`
+  },
+  'microphone: ends when the app goes to the background': async () => {
+    allow('RECORD_AUDIO')
+    await restart()
+    run('audio/record-on')
+    await report('recording')
+    await sleep(500)
+    shell('input keyevent 3')
+    await waitFor('another app in front', () => front() !== APP)
+    await sleep(2000)
+    const recording = shell('dumpsys audio').split(/recording activity/i).at(-1).includes(`pack:${APP}`)
+    equal(recording, false, 'still recording in the background')
+    link('vgdemo://back')
+    const end = await report('capture-ended')
+    equal(end.reason, 'background', 'reason')
+    return `${end.count} blocks`
+  },
+  'audio: a phone call takes the focus and gives it back': async () => {
+    await restart()
+    run('audio/focus')
+    equal((await report('focus')).state, 'gained', 'focus')
+    clearLog()
+    adb('emu', 'gsm', 'call', '5551234')
+    try {
+      await report('focus', (entry) => entry.state === 'paused')
+    } finally {
+      adb('emu', 'gsm', 'cancel', '5551234')
+    }
+    await report('focus', (entry) => entry.state === 'gained')
+    run('audio/route')
+    return `output ${(await report('route')).output}`
+  },
+  'system: languages, dark mode, keep the screen on': async () => {
+    shell(`cmd locale set-app-locales ${APP} --locales zh-Hans-CN,en-US`)
+    shell('cmd uimode night no')
+    try {
+      await restart()
+      run('device/system')
+      const system = await report('system')
+      equal([system.locales.slice(0, 2), system.scheme], [['zh-Hans-CN', 'en-US'], 'light'], 'system')
+      shell('cmd uimode night yes')
+      await report('scheme', (entry) => entry.scheme === 'dark')
+      const kept = () => shell('dumpsys window windows').split(/^ {2}Window #/m)
+        .some((window) => window.includes(`${APP}/`) && window.includes('KEEP_SCREEN_ON'))
+      run('device/keep-on')
+      await waitFor('flag to keep the screen on', kept, 5)
+      run('device/keep-off')
+      await waitFor('end of the flag', () => !kept(), 5)
+    } finally {
+      shell('cmd uimode night no')
+      shell(`cmd locale set-app-locales ${APP} --locales ''`)
+    }
+  },
+  'system: background and back': async () => {
+    await restart()
+    run('device')
+    await report('link')
+    shell('input keyevent 3')
+    await waitFor('another app in front', () => front() !== APP)
+    await sleep(2000)
+    link('vgdemo://run/device')
+    await waitFor('app state "active"', () => reports().filter((entry) => entry.name === 'app-state').at(-1)?.state === 'active')
+    const states = reports().filter((entry) => entry.name === 'app-state')
+    const away = states.find((entry) => entry.state === 'background')
+    if (!away) throw new Error(`no background: ${JSON.stringify(states)}`)
+    const ms = states.at(-1).at - away.at
+    if (ms < 1500) throw new Error(`only ${ms} ms between the states`)
+    return `${states.map((entry) => entry.state).join(', ')}; ${ms} ms away`
+  },
+  'network: off and on again': async () => {
+    await restart()
+    run('device/network')
+    const before = await report('network')
+    equal(before.online, true, 'online')
+    clearLog()
+    shell('cmd connectivity airplane-mode enable')
+    try {
+      await report('network', (entry) => !entry.online && entry.type === 'none')
+    } finally {
+      shell('cmd connectivity airplane-mode disable')
+    }
+    const after = await report('network', (entry) => entry.online)
+    return `${before.type}, none, ${after.type}`
+  },
+  'sensors: values, and none after stop': async () => {
+    await restart()
+    run('device/sensors')
+    equal(await report('sensors').then(({ gyroscope, rotation }) => [gyroscope, rotation]), [true, true], 'sensors')
+    adb('emu', 'sensor', 'set', 'gyroscope', '0.5:0:0')
+    try {
+      await sleep(500)
+      run('device/read-sensors')
+      const { gyroscope, rotation, orientation } = await report('values')
+      const length = Math.hypot(rotation.x, rotation.y, rotation.z, rotation.w)
+      if (Math.abs(gyroscope.x - 0.5) > 0.01 || Math.abs(length - 1) > 0.01) throw new Error(JSON.stringify({ gyroscope, rotation }))
+      run('device/stop-sensors')
+      await sleep(300)
+      run('device/read-sensors')
+      equal((await report('values')).gyroscope.timestamp, 0, 'time after stop')
+      return `beta ${orientation.beta.toFixed(1)}°`
+    } finally {
+      adb('emu', 'sensor', 'set', 'gyroscope', '0:0:0')
+    }
+  },
+  'haptics: the calls are accepted': async () => {
+    await restart()
+    run('device/haptics')
+    const { results } = await report('haptics')
+    return `returned ${results.join(', ')}; the feel needs a phone`
+  },
+  'notifications: permission, show, tap, remove': async () => {
+    forgetPermission('POST_NOTIFICATIONS')
+    await restart()
+    run('notifications/show')
+    await failed('permission-denied')
+    run('notifications/permission')
+    await tapElement(/permission_allow_button/)
+    equal((await report('permission')).state, 'granted', 'permission')
+    run('notifications/show')
+    await report('notified')
+    await waitFor('notification', isNotified, 5)
+    run('notifications/cancel')
+    await report('cancelled')
+    await waitFor('removal', () => !isNotified(), 5)
+
+    const details = []
+    for (const kill of [false, true]) {
+      run('notifications/show')
+      await report('notified')
+      shell('input keyevent 3')
+      await waitFor('another app in front', () => front() !== APP)
+      if (kill) await killBehindPage()
+      clearLog()
+      shell('cmd statusbar expand-notifications')
+      await tapElement(/^Demo message$/)
+      const opened = await report('link')
+      equal([opened.url, front()], ['vgdemo://chat/7#last', APP], 'link')
+      details.push(`${kill ? 'cold' : 'warm'}: ${opened.via}, ${opened.source}`)
+    }
+    return details.join('; ')
+  },
 }
+
+function permissionsOf(file) {
+  return [...aapt2('dump', 'permissions', file).matchAll(/uses-permission: name='([^']+)'/g)]
+    .map((match) => match[1].replace('android.permission.', '')).sort()
+}
+
+/** Looks at the messages of every process, also the system's and the browser's. */
+function noSecretInLog() {
+  const lines = adb('logcat', '-d').split('\n').filter((line) => line.includes(SECRET))
+  if (lines.length > 0) throw new Error(`${lines.length} log lines hold the code, the first is from ${lines[0].slice(19, 60)}`)
+}
+
+const isNotified = () => new RegExp(`NotificationRecord\\(.*pkg=${APP}`).test(shell('dumpsys notification'))
 
 class NotRun extends Error {}
 
@@ -345,26 +640,36 @@ function needsDebugApk() {
 server.listen(PORT, '127.0.0.1')
 adb('reverse', `tcp:${PORT}`, `tcp:${PORT}`)
 adb('install', '-r', apk)
+// The add-on's messages for finding faults; they never hold a link.
+shell('setprop log.tag.VueGodotAndroid DEBUG')
 let failures = 0
 console.log(`| Check | Result | Detail |\n|---|---|---|`)
+
+async function runCheck(check) {
+  try {
+    return { result: 'pass', detail: (await check()) ?? '' }
+  } catch (error) {
+    if (error instanceof NotRun) return { result: 'not run', detail: error.message }
+    failures++
+    const messages = adb('logcat', '-d', '-v', 'raw', '-s', 'VueGodotAndroid:D').split('\n').slice(-12).join('; ')
+    return { result: 'FAIL', detail: `${error.message} [add-on: ${messages}]` }
+  }
+}
+
 try {
   for (const [name, check] of Object.entries(checks)) {
     if (!name.includes(only)) continue
-    let result = 'pass'
-    let detail = ''
-    try {
-      detail = (await check()) ?? ''
-    } catch (error) {
-      result = error instanceof NotRun ? 'not run' : 'FAIL'
-      if (result === 'FAIL') failures++
-      detail = error.message.replace(/\s+/g, ' ').replaceAll('|', '/')
+    for (let turn = 1; turn <= Number(repeat); turn++) {
+      const { result, detail } = await runCheck(check)
+      console.log(`| ${name}${repeat === '1' ? '' : ` (${turn})`} | ${result} | ${detail.replace(/\s+/g, ' ').replaceAll('|', '/')} |`)
     }
-    console.log(`| ${name} | ${result} | ${detail} |`)
   }
 } finally {
   server.close()
   server.closeAllConnections()
   adb('reverse', '--remove', `tcp:${PORT}`)
   adb('uninstall', APP)
+  shell(`rm -f /sdcard/Download/${PICK} /sdcard/Download/vuegodot-demo*.txt /sdcard/Pictures/${PHOTO} /sdcard/vuegodot-proof.xml`)
 }
+console.log(`\n${failures} failed`)
 process.exitCode = failures > 0 ? 1 : 0

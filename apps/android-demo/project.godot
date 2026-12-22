@@ -23,6 +23,7 @@ window/size/viewport_height=915
 window/stretch/mode="canvas_items"
 window/stretch/aspect="expand"
 window/handheld/orientation=1
+window/frame_pacing/android/swappy_mode=0
 
 [editor_plugins]
 
@@ -38,3 +39,6 @@ textures/vram_compression/import_etc2_astc=true
 
 deep_links/schemes=PackedStringArray("vgdemo")
 deep_links/hosts=PackedStringArray("app.vuegodot.test/auth")
+services/microphone=true
+services/notifications=true
+services/network_state=true

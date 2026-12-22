@@ -4,9 +4,13 @@ import { readInitialOpenUrl, onOpenUrl } from '@vue-godot/device/system'
 import { onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
 import { reports, report } from './report'
 import { finishSignIn, isSignInReturn } from './sign-in'
+import AudioScreen from './screens/AudioScreen.vue'
 import BackScreen from './screens/BackScreen.vue'
 import BrowserScreen from './screens/BrowserScreen.vue'
+import DeviceScreen from './screens/DeviceScreen.vue'
+import FilesScreen from './screens/FilesScreen.vue'
 import InsetsScreen from './screens/InsetsScreen.vue'
+import NotificationsScreen from './screens/NotificationsScreen.vue'
 import StorageScreen from './screens/StorageScreen.vue'
 
 const screens = {
@@ -14,6 +18,10 @@ const screens = {
   storage: { title: 'Secure storage', component: StorageScreen },
   insets: { title: 'Insets and keyboard', component: InsetsScreen },
   back: { title: 'Back', component: BackScreen },
+  files: { title: 'Files and share', component: FilesScreen },
+  audio: { title: 'Microphone and audio focus', component: AudioScreen },
+  device: { title: 'System, network, sensors', component: DeviceScreen },
+  notifications: { title: 'Notifications', component: NotificationsScreen },
 }
 type ScreenName = keyof typeof screens
 
@@ -25,12 +33,12 @@ function isScreen(name: string): name is ScreenName {
 }
 
 /** `vgdemo://run/<screen>/<action>` does what the screen's button does. */
-function openUrl(url: string, via: string) {
+function openUrl(url: string, via: string, source: string) {
   if (isSignInReturn(url)) {
     void finishSignIn(url, via)
     return
   }
-  report('link', { url, via })
+  report('link', { url, via, source })
   const run = /^vgdemo:\/\/run\/(\w+)(?:\/([\w-]+))?/.exec(url)
   if (!run || !isScreen(run[1])) return
   current.value = run[1]
@@ -49,9 +57,9 @@ const back = onBack(() => {
 onMounted(async () => {
   const url = await readInitialOpenUrl()
   report('ready', { initialUrl: url })
-  if (url) openUrl(url, 'start')
+  if (url) openUrl(url, 'start', 'link')
   // The start link comes first. Links that arrived since then wait for this handler.
-  if (!unmounted) links = onOpenUrl(({ url }) => openUrl(url, 'open'))
+  if (!unmounted) links = onOpenUrl(({ url, source = 'link' }) => openUrl(url, 'open', source))
 })
 onBeforeUnmount(() => {
   unmounted = true

@@ -1,5 +1,7 @@
 // Export build/android-demo-debug.apk and build/android-demo-release.apk.
-//   node scripts/export-android.mjs [debug] [release]      default: both
+//   node scripts/export-android.mjs [debug] [release] [plain]      default: debug release
+//
+// `plain` is a debug APK with every service switched off, to compare the manifests.
 //
 // Needs `npm run build` and `npm run prepare:addons`, the Godot export
 // templates, and the Android SDK and JDK 17 in Godot's Editor Settings. The
@@ -22,6 +24,7 @@ function godot(...args) {
   }
 }
 
+const settingsFile = path.join(projectDir, 'project.godot')
 fs.mkdirSync(path.join(projectDir, 'build'), { recursive: true })
 // Generated: always the template of the Godot that exports.
 fs.rmSync(path.join(projectDir, 'android'), { recursive: true, force: true })
@@ -31,6 +34,12 @@ const install = ['--install-android-build-template']
 for (const build of builds) {
   const apk = path.join(projectDir, 'build', `android-demo-${build}.apk`)
   fs.rmSync(apk, { force: true })
-  godot(...install.splice(0), `--export-${build}`, 'Android', apk)
+  const settings = fs.readFileSync(settingsFile, 'utf-8')
+  try {
+    if (build === 'plain') fs.writeFileSync(settingsFile, settings.replace(/^(services\/\w+)=true$/gm, '$1=false'))
+    godot(...install.splice(0), `--export-${build === 'plain' ? 'debug' : build}`, 'Android', apk)
+  } finally {
+    fs.writeFileSync(settingsFile, settings)
+  }
   console.log(`[export-android] ${path.basename(apk)} ${(fs.statSync(apk).size / 1e6).toFixed(1)} MB`)
 }

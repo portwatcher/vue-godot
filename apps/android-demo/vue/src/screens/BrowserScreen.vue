@@ -8,6 +8,7 @@ const props = defineProps<CommandProps>()
 const run = useActions(props, {
   'sign-in': () => signIn(),
   'sign-in-auto': () => signIn('/auto'),
+  'sign-in-timer': () => signIn('/timer'),
   page: async () => {
     await openInAppBrowser('http://localhost:8099/page')
     report('page-closed')

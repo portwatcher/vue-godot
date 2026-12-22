@@ -22,10 +22,14 @@ export function isSignInReturn(url: string): boolean {
 
 /** Every way back ends here: the page's result, and a link that started the app. */
 export async function finishSignIn(url: string, via: string): Promise<void> {
-  const state = new URLSearchParams(url.slice(url.indexOf('?') + 1)).get('state')
+  const [address, fragment = ''] = url.split('#')
+  const state = new URLSearchParams(address.slice(address.indexOf('?') + 1)).get('state')
+  // The demo page makes this code from the state. A real one is a secret: a
+  // report says whether it came, never the link or the code.
+  const code = fragment === `code=demo-secret-${state}`
   const expected = await getSecureItem(PENDING)
   await removeSecureItem(PENDING)
-  report('sign-in', { via, url, accepted: expected !== null && state === expected })
+  report('sign-in', { via, scheme: url.split(':')[0], code, accepted: expected !== null && state === expected })
 }
 
 export async function signIn(path = ''): Promise<void> {
