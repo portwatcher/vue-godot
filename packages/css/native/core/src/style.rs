@@ -28,6 +28,9 @@ macro_rules! props {
             pub fn parse(name: &str) -> Prop {
                 match name { $($name $(| $alias)* => Prop::$variant,)* _ => Prop::Unknown }
             }
+            pub fn name(self) -> &'static str {
+                match self { $(Prop::$variant => $name,)* _ => "" }
+            }
             /// Names of every property the engine reads.
             pub const NAMES: &'static [&'static str] = &[$($name $(, $alias)*),*];
         }
@@ -288,7 +291,7 @@ pub struct Style {
     pub border_look: [LineLook; 4],
     /// `isolation: isolate`.
     pub isolates: bool,
-    /// `appearance: none`.
+    /// Not drawn as the system does: `appearance: none`, or a progress bar whose background or border the page sets.
     pub plain: bool,
     /// Horizontal and vertical radius of each corner, clockwise from the top left one.
     pub radius: [[Lp; 2]; 4],

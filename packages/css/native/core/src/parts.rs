@@ -6,7 +6,7 @@ use crate::edit::run_of;
 use crate::engine::Engine;
 use crate::host::{mask, wrap, BoxPaint, ItemState, Run};
 use crate::input::{Act, Gesture};
-use crate::paint::{borders, radii, IDENTITY};
+use crate::paint::{radii, IDENTITY};
 use crate::style::{self, Outer, Style, LineLook, Lp};
 use crate::value::Rgba;
 use std::rc::Rc;
@@ -303,7 +303,7 @@ impl Engine {
                 self.draw_part(node, parts, &thumb, [x + share * (w - thumb_w), y + (h - thumb_h) / 2.0, thumb_w, thumb_h], size);
             }
             Parts::Progress => {
-                let native = !style.plain && style.background.a == 0.0 && borders(&style) == [0.0; 4];
+                let native = !style.plain;
                 let [mut bar, mut value] = [BAR, VALUE].map(|number| (*self.part(node, number)).clone());
                 if native {
                     // What browsers draw instead of the parts, until the page styles the element.
