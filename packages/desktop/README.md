@@ -20,8 +20,8 @@ npx vue-godot integrate --desktop   # Vite tags, main.ts, project settings
 ```
 
 The native features need the add-on in `addons/vuegodot_desktop/`.
-Download `vuegodot-desktop-v0.0.6.zip` from the
-[`vuegodot_desktop-v0.0.6`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_desktop-v0.0.6)
+Download `vuegodot-desktop-v0.0.7.zip` from the
+[`vuegodot_desktop-v0.0.7`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_desktop-v0.0.7)
 GitHub release (check it against the release's `SHA256SUMS`) and unpack it
 into `addons/`, or build it with `npm run build:native --workspace=packages/desktop`
 in this repository. Without it these features report `missing-plugin`;
@@ -35,6 +35,7 @@ everything else works.
 | 0.0.5 | `desktop-native-v0.0.4` (built from `@vue-godot/desktop` 0.0.5) |
 | 0.0.6 | `desktop-native-v0.0.5` (built from `@vue-godot/desktop` 0.0.6) |
 | 0.0.7 | `vuegodot_desktop-v0.0.6` (built from `@vue-godot/desktop` 0.0.7; the first with Windows x64) |
+| 0.0.8 | `vuegodot_desktop-v0.0.7` (built from `@vue-godot/desktop` 0.0.8; needs Godot 4.8) |
 
 The release tag has the add-on's name since 0.0.6; it was `desktop-native-v*` before.
 
