@@ -1,0 +1,174 @@
+// Shared steps of the fixture build, the benchmark and the parity tool.
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { compile } from '@tailwindcss/node'
+import { ChangeBatch, compileCss } from '../dist/index.js'
+
+export const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+export const artifacts = path.join(packageRoot, '.artifacts')
+const require = createRequire(import.meta.url)
+
+export const FONT = {
+  family: 'Inter Variable',
+  file: require.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'),
+}
+
+export function fixtureHtml(name) {
+  if (name === 'list') return listHtml()
+  return fs.readFileSync(path.join(packageRoot, 'fixtures', `${name}.html`), 'utf8')
+}
+
+/** 143 rows of 7 elements: 1,004 elements with the page and the list. */
+function listHtml() {
+  const rows = Array.from({ length: 143 }, (_, i) => `
+  <li class="list-row flex items-center gap-3 border-b border-base-300 px-4 py-3">
+    <div class="size-10 shrink-0 rounded-box bg-primary/20"></div>
+    <div class="min-w-0 flex-1"><p class="truncate text-sm font-semibold">Conversation number ${i + 1}</p><p class="truncate text-xs text-base-content/60">The latest message of this entry, long enough to be cut</p></div>
+    <span class="badge badge-sm ${i % 3 ? 'badge-ghost' : 'badge-primary'}">${i % 60} min</span>
+    <button class="btn btn-ghost btn-xs">Open</button>
+  </li>`)
+  return `<ul class="list bg-base-100">${rows.join('')}</ul>`
+}
+
+/** Runs Tailwind over the class names of `html`. */
+export async function tailwind(html, extraClasses = []) {
+  const cssFile = path.join(packageRoot, 'fixtures/app.css')
+  const compiler = await compile(fs.readFileSync(cssFile, 'utf8'), {
+    base: path.dirname(cssFile),
+    onDependency() {},
+  })
+  const classes = [...html.matchAll(/class="([^"]*)"/g)].flatMap((m) => m[1].split(/\s+/))
+  return compiler.build([...new Set([...classes, ...extraClasses])])
+}
+
+export function pageDocument(html, css) {
+  const font = fs.readFileSync(FONT.file).toString('base64')
+  return `<!doctype html><html data-theme="light"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<style>@font-face{font-family:'${FONT.family}';font-weight:100 900;src:url(data:font/woff2;base64,${font}) format('woff2-variations')}</style>
+<style>${css}</style></head><body>${html}</body></html>`
+}
+
+/** Opens the page in headless Chrome and returns its source tree and its boxes. */
+export async function readInChrome(documentHtml, { width = 412, height = 915 } = {}) {
+  const { chromium } = await import('playwright-core')
+  const browser = await chromium.launch({ channel: 'chrome', headless: true })
+  try {
+    const context = await browser.newContext({ viewport: { width, height }, isMobile: true, hasTouch: true })
+    const page = await context.newPage()
+    await page.setContent(documentHtml)
+    await page.evaluate(() => document.fonts.ready)
+    const nodes = await page.evaluate(() => {
+      const out = []
+      const visit = (node, parent) => {
+        const id = out.length + 1
+        if (node.nodeType === Node.TEXT_NODE) {
+          const range = document.createRange()
+          range.selectNodeContents(node)
+          const r = range.getBoundingClientRect()
+          out.push({ id, parent, text: node.data, rect: [r.x + scrollX, r.y + scrollY, r.width, r.height], lines: range.getClientRects().length })
+          return
+        }
+        if (node.nodeType !== Node.ELEMENT_NODE || node.tagName === 'HEAD') return
+        const r = node.getBoundingClientRect()
+        out.push({
+          id,
+          parent,
+          tag: node.tagName.toLowerCase(),
+          attributes: Object.fromEntries([...node.attributes].map((a) => [a.name, a.value])),
+          rect: [r.x + scrollX, r.y + scrollY, r.width, r.height],
+          hidden: getComputedStyle(node).display === 'none',
+        })
+        node.childNodes.forEach((child) => visit(child, id))
+      }
+      visit(document.documentElement, 0)
+      return out
+    })
+    return { nodes, screenshot: await page.screenshot(), version: browser.version() }
+  } finally {
+    await browser.close()
+  }
+}
+
+/** The change batch that a renderer would send for a first mount of `nodes`. */
+export function mountBatch(nodes) {
+  const batch = new ChangeBatch()
+  for (const node of nodes) {
+    if (node.text !== undefined) batch.createText(node.id, node.text)
+    else {
+      batch.createElement(node.id, node.tag)
+      for (const [name, value] of Object.entries(node.attributes)) batch.setAttribute(node.id, name, value)
+    }
+    if (node.parent) batch.insert(node.id, node.parent)
+  }
+  batch.setRoot(1)
+  return batch.take()
+}
+
+/** A Godot project that loads the built add-on. */
+export function godotProject() {
+  const project = path.join(artifacts, 'project')
+  const library = path.join(packageRoot, 'addon/vuegodot_css/bin/libvuegodot_css.macos.template_release.dylib')
+  if (!fs.existsSync(library)) throw new Error('Run `npm run build:native --workspace=packages/css` first')
+  fs.mkdirSync(path.join(project, '.godot'), { recursive: true })
+  fs.writeFileSync(path.join(project, 'project.godot'), 'config_version=5\n[application]\nconfig/name="css harness"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n')
+  fs.writeFileSync(
+    path.join(project, 'css.gdextension'),
+    `[configuration]\nentry_symbol = "vuegodot_css_library_init"\ncompatibility_minimum = "4.4"\n[libraries]\nmacos = "${library}"\n`,
+  )
+  fs.writeFileSync(path.join(project, '.godot/extension_list.cfg'), 'res://css.gdextension\n')
+  fs.copyFileSync(path.join(packageRoot, 'scripts/harness.gd'), path.join(project, 'harness.gd'))
+  return project
+}
+
+/** Runs the harness and returns its JSON answer. `window` opens a real window to draw. */
+export function runGodot(job, { window = false } = {}) {
+  const godot = process.env.GODOT_BIN
+  if (!godot) throw new Error('Set GODOT_BIN to a Godot 4.4 or later binary')
+  const project = godotProject()
+  const base = path.join(artifacts, `${job.name}.${job.mode}`)
+  const jobFile = `${base}.job.json`
+  const outFile = `${base}.out.json`
+  fs.rmSync(outFile, { force: true })
+  fs.writeFileSync(jobFile, JSON.stringify({ ...job, out: outFile }))
+  const args = ['--path', project, '--audio-driver', 'Dummy', ...(window ? ['--resolution', job.viewport.join('x'), '--disable-vsync'] : ['--headless']), '--script', 'res://harness.gd', '--', jobFile]
+  const result = spawnSync(godot, args, { encoding: 'utf8', timeout: 90_000 })
+  if (!fs.existsSync(outFile)) {
+    throw new Error(`Godot gave no answer (${result.status ?? result.signal})\n${result.stdout}\n${result.stderr}`)
+  }
+  const noise = `${result.stdout}\n${result.stderr}`.split('\n').filter((l) => /ERROR|WARNING|SCRIPT/.test(l))
+  return { ...JSON.parse(fs.readFileSync(outFile, 'utf8')), log: noise }
+}
+
+/** Compiles one page and writes everything the harness needs. */
+export async function preparePage(name, { css, html, extraClasses, viewport = [412, 915] } = {}) {
+  fs.mkdirSync(artifacts, { recursive: true })
+  const source = html ?? fixtureHtml(name)
+  const sheet = css ?? (await tailwind(source, extraClasses))
+  const compiled = compileCss(sheet)
+  const ua = compileCss(fs.readFileSync(path.join(packageRoot, 'src/ua.css'), 'utf8'))
+  const chrome = await readInChrome(pageDocument(source, sheet), { width: viewport[0], height: viewport[1] })
+  const file = (suffix, data) => {
+    const target = path.join(artifacts, `${name}.${suffix}`)
+    fs.writeFileSync(target, data)
+    return target
+  }
+  file('chrome.png', chrome.screenshot)
+  return {
+    chrome,
+    compiled,
+    cssBytes: sheet.length,
+    css: sheet,
+    job: {
+      name,
+      viewport,
+      fonts: [{ family: FONT.family, file: FONT.file }],
+      ua: file('ua.vgcss', ua.table),
+      table: file('app.vgcss', compiled.table),
+      batch: file('mount.bin', mountBatch(chrome.nodes)),
+      ids: chrome.nodes.length,
+    },
+  }
+}

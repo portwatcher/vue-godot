@@ -1,0 +1,222 @@
+/**
+ * The element interface between the engine and its callers: the Vue renderer
+ * and the DOM subset. `docs/css-engine.md` defines the exact behaviour and says
+ * which members the prototype already has.
+ */
+import type { ChangeBatch, NodeId } from './ops.js'
+
+/** CSS pixels. Relative to the viewport unless a member says otherwise. */
+export interface Rect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** The numbers behind `offset*`, `client*` and `scroll*` of a DOM element. */
+export interface BoxMetrics {
+  /** Nearest positioned ancestor, or the root; 0 when the node has no box. */
+  offsetParent: NodeId
+  /** Border box relative to the padding box of `offsetParent`, before transforms. */
+  offset: Rect
+  /** Padding box relative to the own border box. */
+  client: Rect
+  scrollLeft: number
+  scrollTop: number
+  scrollWidth: number
+  scrollHeight: number
+}
+
+export interface Environment {
+  /** Size of the surface in CSS pixels. */
+  width: number
+  height: number
+  /** Physical pixels for each CSS pixel. */
+  pixelRatio: number
+  dark: boolean
+  reducedMotion: boolean
+  /** The main pointer can hover (mouse), false on touch screens. */
+  hover: boolean
+  /** `env(safe-area-inset-*)`: top, right, bottom, left. */
+  safeArea: readonly [number, number, number, number]
+}
+
+export interface ScrollTarget {
+  left?: number
+  top?: number
+  behavior?: 'instant' | 'smooth'
+}
+
+export interface ScrollIntoViewOptions {
+  block?: 'start' | 'center' | 'end' | 'nearest'
+  inline?: 'start' | 'center' | 'end' | 'nearest'
+  behavior?: 'instant' | 'smooth'
+}
+
+export interface Modifiers {
+  alt: boolean
+  ctrl: boolean
+  meta: boolean
+  shift: boolean
+}
+
+export interface PointerHostEvent extends Modifiers {
+  type: 'pointerdown' | 'pointermove' | 'pointerup' | 'pointercancel' | 'click' | 'contextmenu'
+  target: NodeId
+  pointerId: number
+  pointerType: 'mouse' | 'touch' | 'pen'
+  /** Viewport position. */
+  x: number
+  y: number
+  /** The button that changed, -1 for none. `buttons` holds the pressed ones. */
+  button: number
+  buttons: number
+  /** Number of quick clicks, for `click`. */
+  detail: number
+}
+
+export interface WheelHostEvent extends Modifiers {
+  type: 'wheel'
+  target: NodeId
+  x: number
+  y: number
+  deltaX: number
+  deltaY: number
+}
+
+export interface KeyHostEvent extends Modifiers {
+  type: 'keydown' | 'keyup'
+  target: NodeId
+  /** Values of `KeyboardEvent.key` and `KeyboardEvent.code`. */
+  key: string
+  code: string
+  repeat: boolean
+}
+
+export interface FocusHostEvent {
+  type: 'focusin' | 'focusout'
+  target: NodeId
+  /** The element that loses or gets the focus. */
+  related: NodeId
+}
+
+export interface InputHostEvent {
+  type: 'beforeinput' | 'input' | 'change' | 'compositionstart' | 'compositionupdate' | 'compositionend' | 'selectionchange'
+  target: NodeId
+  /** Inserted or composed text. */
+  data: string | null
+  /** Values of `InputEvent.inputType`. */
+  inputType: string
+}
+
+export interface NodeHostEvent {
+  type: 'scroll' | 'scrollend' | 'load' | 'error'
+  target: NodeId
+}
+
+export interface TransitionHostEvent {
+  type: 'transitionrun' | 'transitionstart' | 'transitionend' | 'transitioncancel' | 'animationstart' | 'animationiteration' | 'animationend' | 'animationcancel'
+  target: NodeId
+  /** CSS property for transitions, `@keyframes` name for animations. */
+  name: string
+  elapsed: number
+  pseudoElement: '' | '::before' | '::after'
+}
+
+/** Sizes of all observed elements that changed in this frame. */
+export interface ResizeHostEvent {
+  type: 'resize'
+  target: NodeId
+  borderBox: readonly [width: number, height: number]
+  /** Content box relative to the padding box. */
+  contentBox: Rect
+}
+
+export type HostEvent =
+  | PointerHostEvent
+  | WheelHostEvent
+  | KeyHostEvent
+  | FocusHostEvent
+  | InputHostEvent
+  | NodeHostEvent
+  | TransitionHostEvent
+  | ResizeHostEvent
+
+export type HostEventType = HostEvent['type']
+
+/** What the caller decided after it dispatched an event through its own tree. */
+export interface EventAnswer {
+  /** `preventDefault()`: the engine skips its own reaction. */
+  prevented: boolean
+}
+
+export interface TextControlState {
+  value: string
+  selectionStart: number
+  selectionEnd: number
+}
+
+/**
+ * One surface: one document tree on one Godot `Control`.
+ * All calls run on the JavaScript thread, which is Godot's main thread.
+ */
+export interface ElementHost {
+  // ------------------------------------------------------------- resources
+  /**
+   * Loads a table from `compileCss`. An app has one author table, because the
+   * order of the layers is fixed when it is compiled.
+   */
+  loadTable(table: Uint8Array, origin?: 'author' | 'user-agent'): void
+  /** Adds a font file. A variable font covers every weight. */
+  addFont(family: string, data: Uint8Array): void
+  setEnvironment(environment: Environment): void
+
+  // ------------------------------------------------------------------ tree
+  /** All writes to the tree go in here. */
+  readonly batch: ChangeBatch
+  /** Applies `batch` now. Without a call, the engine does it before the next frame. */
+  flush(): void
+
+  // --------------------------------------------------------------- measure
+  /** `getBoundingClientRect()`; `null` when the node has no box. */
+  getRect(id: NodeId): Rect | null
+  /** `getClientRects()`: one entry for each line of inline content. */
+  getLineRects(id: NodeId): Rect[]
+  getMetrics(id: NodeId): BoxMetrics
+  /** Resolved value as `getComputedStyle(…).getPropertyValue(property)` gives it. */
+  getComputedValue(id: NodeId, property: string, pseudoElement?: '::before' | '::after'): string
+  /** Topmost node at a viewport position that takes pointer events; 0 for none. */
+  hitTest(x: number, y: number): NodeId
+
+  // ---------------------------------------------------------------- scroll
+  scrollTo(id: NodeId, target: ScrollTarget): void
+  scrollIntoView(id: NodeId, options?: ScrollIntoViewOptions): void
+
+  // ---------------------------------------------------------------- events
+  /** Turns the delivery of one event type for one node on or off. */
+  listen(id: NodeId, type: HostEventType, on: boolean): void
+  /** The one place where all events arrive. */
+  onEvent: ((event: HostEvent) => EventAnswer) | null
+  /** Sends every pointer event of this pointer to `id` until it goes up. */
+  setPointerCapture(id: NodeId, pointerId: number): void
+  releasePointerCapture(id: NodeId, pointerId: number): void
+
+  // ----------------------------------------------------------------- focus
+  /** Returns false when the node cannot take the focus. */
+  focus(id: NodeId, options?: { preventScroll?: boolean; focusVisible?: boolean }): boolean
+  blur(): void
+  readonly focused: NodeId
+  /** Keeps Tab navigation and pointer events inside a subtree; 0 ends it. */
+  setModalRoot(id: NodeId): void
+
+  // ----------------------------------------------------- replaced elements
+  /** Shows a Godot texture in the content box; `object-fit` applies. */
+  setTexture(id: NodeId, texture: object | null): void
+  /** Places a Godot `Control` over the content box and keeps it there. */
+  setControl(id: NodeId, control: object | null): void
+  /** Text and selection of `<input>` and `<textarea>`. */
+  getTextState(id: NodeId): TextControlState
+  setTextState(id: NodeId, state: Partial<TextControlState>): void
+
+  dispose(): void
+}

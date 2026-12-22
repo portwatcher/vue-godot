@@ -1,0 +1,89 @@
+# @vue-godot/css
+
+A CSS engine for Vue Godot. CSS is compiled at build time to a rule table. A native
+Godot add-on does the cascade, the layout and the paint.
+
+> **Prototype.** The package is private and not published. The [design document](../../docs/css-engine.md)
+> has the architecture, the element interface and the known gaps.
+
+## Installation
+
+The package is not on npm. In this repository:
+
+```bash
+npm install
+npm run build --workspace=packages/css
+npm run build:native --workspace=packages/css
+```
+
+The native build needs Rust, Python 3 and the Xcode command line tools. It builds for macOS only for now.
+
+## Quick start
+
+At build time, compile the final CSS, after Tailwind and Vue's scoped styles:
+
+```ts
+import { compileCss } from '@vue-godot/css/compiler'
+
+const { table, warnings } = compileCss(css, { filename: 'app.css' })
+```
+
+At run time, describe the tree with a `ChangeBatch` and give the bytes to a `CssSurface`:
+
+```ts
+import { ChangeBatch } from '@vue-godot/css'
+
+const batch = new ChangeBatch()
+batch.createElement(1, 'button')
+batch.setAttribute(1, 'class', 'btn btn-primary')
+batch.createText(2, 'Save')
+batch.insert(2, 1)
+batch.setRoot(1)
+const bytes = batch.take()
+```
+
+## Provided APIs
+
+| Export | Description |
+|---|---|
+| `compileCss(source, options?)` | Compiles final CSS. Returns `table` (bytes), `stats` and `warnings` |
+| `ChangeBatch` | Collects tree changes in one buffer |
+| `STATE_BITS` | Bits for `ChangeBatch.setState`, such as `hover` and `disabled` |
+| `ElementHost` and related types | The element interface for renderers. Mostly planned, see the design document |
+
+### `CssSurface`
+
+The Godot class of the add-on, a `Control`.
+
+| Method | Description |
+|---|---|
+| `add_font(family, data)` | Adds a font file. A variable font covers every weight |
+| `load_table(table, user_agent)` | Loads a compiled table: one user-agent table and one for the app |
+| `set_environment(viewport, dark, reduced_motion, hover)` | Values for media queries and viewport units |
+| `apply(batch)` | Applies a change batch. Returns the number of operations, or -1 |
+| `restyle()`, `update_layout()`, `paint()` | The steps of a frame. `update_layout()` includes `restyle()` |
+| `get_element_rect(id)` | The border box in the document. The size is -1 when there is no box |
+| `take_stats()`, `get_heap_bytes()` | Counters for the benchmark |
+
+## Tests and tools
+
+| Command | Description |
+|---|---|
+| `npm test` | Compiler and batch tests |
+| `npm run test:core` | Rust tests of the core, without Godot. One compares random incremental updates with a fresh build |
+| `npm run build:fixtures` | Compiles the table that the Rust tests load |
+| `npm run parity` | Compares every box with headless Chrome. `--viewport 1000x700`, `--picture`, `--html` with `--css` |
+| `npm run bench` | Compile, first mount, single changes, memory. Opens a window |
+| `npm run coverage -- <final.css>` | Counts selectors, properties and functions with their status |
+
+`parity` and `bench` need `GODOT_BIN`, an installed Google Chrome and the native build.
+
+## Requirements
+
+- Node.js 20 or later
+- Godot 4.4 or later (tested with 4.8)
+- For the native build: Rust and the tools of godot-cpp
+
+## License
+
+MIT

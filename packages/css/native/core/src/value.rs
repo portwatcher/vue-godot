@@ -1,0 +1,797 @@
+//! Component values: tokens, `var()` substitution, lengths, `calc()` and colours.
+//!
+//! A declaration is tokenised once, when the table loads. `var()` splices token
+//! lists, so the cascade never builds or parses a string.
+
+use std::rc::Rc;
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Tok {
+    Ident(Rc<str>),
+    Str(Rc<str>),
+    Hash(Rc<str>),
+    Num(f32),
+    Pct(f32),
+    Dim(f32, Unit),
+    Func(Rc<str>, Rc<[Tok]>),
+    /// A bare `(…)` group.
+    Paren(Rc<[Tok]>),
+    Comma,
+    Slash,
+    Delim(char),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unit {
+    Px, Em, Rem, Ex, Ch, Lh, Vw, Vh, Vmin, Vmax, Cqw, Cqh, Deg, Rad, Turn, S, Ms, Fr, Unknown,
+}
+
+fn unit(name: &str) -> (Unit, f32) {
+    match name {
+        "px" => (Unit::Px, 1.0),
+        "em" => (Unit::Em, 1.0),
+        "rem" => (Unit::Rem, 1.0),
+        "ex" => (Unit::Ex, 1.0),
+        "ch" => (Unit::Ch, 1.0),
+        "lh" => (Unit::Lh, 1.0),
+        "vw" | "dvw" | "svw" | "lvw" | "vi" => (Unit::Vw, 1.0),
+        "vh" | "dvh" | "svh" | "lvh" | "vb" => (Unit::Vh, 1.0),
+        "vmin" => (Unit::Vmin, 1.0),
+        "vmax" => (Unit::Vmax, 1.0),
+        "cqw" | "cqi" => (Unit::Cqw, 1.0),
+        "cqh" | "cqb" => (Unit::Cqh, 1.0),
+        "pt" => (Unit::Px, 96.0 / 72.0),
+        "in" => (Unit::Px, 96.0),
+        "cm" => (Unit::Px, 96.0 / 2.54),
+        "mm" => (Unit::Px, 96.0 / 25.4),
+        "deg" => (Unit::Deg, 1.0),
+        "rad" => (Unit::Rad, 1.0),
+        "turn" => (Unit::Turn, 1.0),
+        "s" => (Unit::S, 1.0),
+        "ms" => (Unit::Ms, 1.0),
+        "fr" => (Unit::Fr, 1.0),
+        _ => (Unit::Unknown, 1.0),
+    }
+}
+
+pub type Toks = Rc<[Tok]>;
+
+pub fn tokenize(text: &str) -> Toks {
+    let mut parser = Lexer { src: text.as_bytes(), text, pos: 0 };
+    parser.list().into()
+}
+
+struct Lexer<'a> {
+    src: &'a [u8],
+    text: &'a str,
+    pos: usize,
+}
+
+impl Lexer<'_> {
+    fn peek(&self, ahead: usize) -> u8 {
+        self.src.get(self.pos + ahead).copied().unwrap_or(0)
+    }
+
+    fn list(&mut self) -> Vec<Tok> {
+        let mut out = Vec::new();
+        while self.pos < self.src.len() {
+            let c = self.peek(0);
+            match c {
+                b')' => {
+                    self.pos += 1;
+                    break;
+                }
+                b' ' | b'\n' | b'\t' | b'\r' => self.pos += 1,
+                b',' => {
+                    self.pos += 1;
+                    out.push(Tok::Comma);
+                }
+                b'/' => {
+                    self.pos += 1;
+                    out.push(Tok::Slash);
+                }
+                b'(' => {
+                    self.pos += 1;
+                    out.push(Tok::Paren(self.list().into()));
+                }
+                b'"' | b'\'' => out.push(self.string(c)),
+                b'#' => {
+                    self.pos += 1;
+                    out.push(Tok::Hash(self.name().into()));
+                }
+                _ if self.number_start() => out.push(self.number()),
+                _ if is_name(c) || c == b'\\' => {
+                    let name = self.name();
+                    if self.peek(0) != b'(' {
+                        out.push(Tok::Ident(name.into()));
+                    } else if name.eq_ignore_ascii_case("url") {
+                        self.pos += 1;
+                        out.push(self.url());
+                    } else {
+                        self.pos += 1;
+                        let args = self.list();
+                        out.push(Tok::Func(name.to_ascii_lowercase().into(), args.into()));
+                    }
+                }
+                _ => {
+                    let ch = self.text[self.pos..].chars().next().unwrap_or(' ');
+                    self.pos += ch.len_utf8();
+                    out.push(Tok::Delim(ch));
+                }
+            }
+        }
+        out
+    }
+
+    fn number_start(&self) -> bool {
+        let digit = |c: u8| c.is_ascii_digit();
+        let at = usize::from(matches!(self.peek(0), b'+' | b'-'));
+        digit(self.peek(at)) || (self.peek(at) == b'.' && digit(self.peek(at + 1)))
+    }
+
+    fn number(&mut self) -> Tok {
+        let start = self.pos;
+        if matches!(self.peek(0), b'+' | b'-') {
+            self.pos += 1;
+        }
+        while self.peek(0).is_ascii_digit() || (self.peek(0) == b'.' && self.peek(1).is_ascii_digit()) {
+            self.pos += 1;
+        }
+        if matches!(self.peek(0), b'e' | b'E') {
+            let sign = usize::from(matches!(self.peek(1), b'+' | b'-'));
+            if self.peek(1 + sign).is_ascii_digit() {
+                self.pos += 1 + sign;
+                while self.peek(0).is_ascii_digit() {
+                    self.pos += 1;
+                }
+            }
+        }
+        let value: f32 = self.text[start..self.pos].parse().unwrap_or(0.0);
+        if self.peek(0) == b'%' {
+            self.pos += 1;
+            return Tok::Pct(value);
+        }
+        if self.peek(0).is_ascii_alphabetic() {
+            let name = self.name().to_ascii_lowercase();
+            let (unit, scale) = unit(&name);
+            return Tok::Dim(value * scale, unit);
+        }
+        Tok::Num(value)
+    }
+
+    fn name(&mut self) -> String {
+        let mut out = String::new();
+        while self.pos < self.src.len() {
+            let c = self.peek(0);
+            if c == b'\\' {
+                self.pos += 1;
+                self.escape(&mut out);
+            } else if is_name(c) {
+                let ch = self.text[self.pos..].chars().next().unwrap_or(' ');
+                self.pos += ch.len_utf8();
+                out.push(ch);
+            } else {
+                break;
+            }
+        }
+        out
+    }
+
+    fn escape(&mut self, out: &mut String) {
+        let start = self.pos;
+        while self.pos - start < 6 && self.peek(0).is_ascii_hexdigit() {
+            self.pos += 1;
+        }
+        if self.pos > start {
+            let code = u32::from_str_radix(&self.text[start..self.pos], 16).unwrap_or(0xfffd);
+            out.push(char::from_u32(code).unwrap_or('\u{fffd}'));
+            if self.peek(0) == b' ' {
+                self.pos += 1;
+            }
+        } else if let Some(ch) = self.text[self.pos..].chars().next() {
+            self.pos += ch.len_utf8();
+            out.push(ch);
+        }
+    }
+
+    fn string(&mut self, quote: u8) -> Tok {
+        self.pos += 1;
+        let mut out = String::new();
+        while self.pos < self.src.len() && self.peek(0) != quote {
+            if self.peek(0) == b'\\' {
+                self.pos += 1;
+                self.escape(&mut out);
+            } else {
+                let ch = self.text[self.pos..].chars().next().unwrap_or(' ');
+                self.pos += ch.len_utf8();
+                out.push(ch);
+            }
+        }
+        self.pos += 1;
+        Tok::Str(out.into())
+    }
+
+    fn url(&mut self) -> Tok {
+        while self.peek(0) == b' ' {
+            self.pos += 1;
+        }
+        let c = self.peek(0);
+        let inner = if c == b'"' || c == b'\'' {
+            let inner = self.string(c);
+            while self.pos < self.src.len() && self.peek(0) != b')' {
+                self.pos += 1;
+            }
+            inner
+        } else {
+            let start = self.pos;
+            while self.pos < self.src.len() && self.peek(0) != b')' {
+                self.pos += 1;
+            }
+            Tok::Str(self.text[start..self.pos].trim().into())
+        };
+        self.pos += 1;
+        Tok::Func("url".into(), vec![inner].into())
+    }
+}
+
+fn is_name(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'-' || c == b'_' || c >= 0x80
+}
+
+pub fn has_var(toks: &[Tok]) -> bool {
+    toks.iter().any(|tok| match tok {
+        Tok::Func(name, args) => matches!(&**name, "var" | "env" | "attr") || has_var(args),
+        Tok::Paren(args) => has_var(args),
+        _ => false,
+    })
+}
+
+/// Splices `var()`, `env()` and `attr()`. `None` means invalid at computed-value time.
+pub fn substitute(toks: &[Tok], lookup: &mut dyn FnMut(&str, &str) -> Option<Toks>) -> Option<Vec<Tok>> {
+    let mut out = Vec::with_capacity(toks.len() + 4);
+    for tok in toks {
+        match tok {
+            Tok::Func(name, args) if matches!(&**name, "var" | "env" | "attr") => {
+                let Some(Tok::Ident(key)) = args.first() else { return None };
+                if let Some(value) = lookup(name, key) {
+                    out.extend(value.iter().cloned());
+                } else {
+                    let comma = args.iter().position(|t| *t == Tok::Comma)?;
+                    out.extend(substitute(&args[comma + 1..], lookup)?);
+                }
+            }
+            Tok::Func(name, args) if has_var(args) => {
+                out.push(Tok::Func(name.clone(), substitute(args, lookup)?.into()));
+            }
+            Tok::Paren(args) if has_var(args) => out.push(Tok::Paren(substitute(args, lookup)?.into())),
+            _ => out.push(tok.clone()),
+        }
+    }
+    Some(out)
+}
+
+/// What relative units resolve against.
+#[derive(Debug, Clone, Copy)]
+pub struct Units {
+    pub em: f32,
+    pub rem: f32,
+    pub lh: f32,
+    pub vw: f32,
+    pub vh: f32,
+}
+
+/// A length that may still hold a percentage.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Calc {
+    Lin { px: f32, pct: f32 },
+    Sum(Vec<Calc>),
+    Scale(Box<Calc>, f32),
+    Min(Vec<Calc>),
+    Max(Vec<Calc>),
+}
+
+impl Calc {
+    pub fn resolve(&self, basis: f32) -> f32 {
+        match self {
+            Calc::Lin { px, pct } => px + pct * 0.01 * basis,
+            Calc::Sum(list) => list.iter().map(|c| c.resolve(basis)).sum(),
+            Calc::Scale(inner, k) => inner.resolve(basis) * k,
+            Calc::Min(list) => list.iter().map(|c| c.resolve(basis)).fold(f32::INFINITY, f32::min),
+            Calc::Max(list) => list.iter().map(|c| c.resolve(basis)).fold(f32::NEG_INFINITY, f32::max),
+        }
+    }
+}
+
+/// A calc term: a plain number, or a length/percentage.
+#[derive(Debug, Clone)]
+pub enum Term {
+    Num(f32),
+    Len(Calc),
+}
+
+const HUGE: f32 = 3.0e7;
+
+fn finite(value: f32) -> f32 {
+    if value.is_nan() { 0.0 } else { value.clamp(-HUGE, HUGE) }
+}
+
+pub fn dim_px(value: f32, unit: Unit, u: &Units) -> Option<f32> {
+    let px = match unit {
+        Unit::Px => value,
+        Unit::Em => value * u.em,
+        Unit::Rem => value * u.rem,
+        Unit::Ex | Unit::Ch => value * u.em * 0.5,
+        Unit::Lh => value * u.lh,
+        Unit::Vw | Unit::Cqw => value * 0.01 * u.vw,
+        Unit::Vh | Unit::Cqh => value * 0.01 * u.vh,
+        Unit::Vmin => value * 0.01 * u.vw.min(u.vh),
+        Unit::Vmax => value * 0.01 * u.vw.max(u.vh),
+        _ => return None,
+    };
+    Some(finite(px))
+}
+
+/// Evaluates one token as a number, length, percentage, angle (degrees) or time (seconds).
+pub fn term(tok: &Tok, u: &Units) -> Option<Term> {
+    Some(match tok {
+        Tok::Num(n) => Term::Num(*n),
+        Tok::Pct(p) => Term::Len(Calc::Lin { px: 0.0, pct: *p }),
+        Tok::Dim(v, Unit::Deg) => Term::Num(*v),
+        Tok::Dim(v, Unit::Rad) => Term::Num(v.to_degrees()),
+        Tok::Dim(v, Unit::Turn) => Term::Num(v * 360.0),
+        Tok::Dim(v, Unit::S) => Term::Num(*v),
+        Tok::Dim(v, Unit::Ms) => Term::Num(v * 0.001),
+        Tok::Dim(v, unit) => Term::Len(Calc::Lin { px: dim_px(*v, *unit, u)?, pct: 0.0 }),
+        Tok::Ident(name) => match &**name {
+            "infinity" => Term::Num(f32::INFINITY),
+            "-infinity" => Term::Num(f32::NEG_INFINITY),
+            "pi" => Term::Num(std::f32::consts::PI),
+            _ => return None,
+        },
+        Tok::Paren(args) => sum(args, u)?,
+        Tok::Func(name, args) => match &**name {
+            "calc" => sum(args, u)?,
+            "min" | "max" => {
+                let terms = split_commas(args).map(|part| sum(part, u)).collect::<Option<Vec<_>>>()?;
+                min_max(terms, &**name == "min")?
+            }
+            "clamp" => {
+                let mut parts = split_commas(args).map(|part| sum(part, u));
+                let (low, value, high) = (parts.next()??, parts.next()??, parts.next()??);
+                min_max(vec![low, min_max(vec![value, high], true)?], false)?
+            }
+            "abs" | "sign" | "round" | "mod" | "rem" | "sin" | "cos" | "tan" | "sqrt" | "pow" => {
+                math_function(name, args, u)?
+            }
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
+fn math_function(name: &str, args: &[Tok], u: &Units) -> Option<Term> {
+    let mut mode = "nearest";
+    let mut values = Vec::new();
+    let mut length = false;
+    for part in split_commas(args) {
+        if let [Tok::Ident(word)] = part {
+            if matches!(&**word, "up" | "down" | "nearest" | "to-zero") {
+                mode = word;
+                continue;
+            }
+        }
+        values.push(match sum(part, u)? {
+            Term::Num(n) => n,
+            Term::Len(Calc::Lin { px, pct }) if pct == 0.0 => {
+                length = true;
+                px
+            }
+            _ => return None,
+        });
+    }
+    let a = *values.first()?;
+    let b = values.get(1).copied().unwrap_or(1.0);
+    let result = match name {
+        "abs" => a.abs(),
+        "sign" => return Some(Term::Num(if a == 0.0 { 0.0 } else { a.signum() })),
+        "round" => match mode {
+            "up" => (a / b).ceil() * b,
+            "down" => (a / b).floor() * b,
+            "to-zero" => (a / b).trunc() * b,
+            _ => (a / b).round() * b,
+        },
+        "mod" => a - b * (a / b).floor(),
+        "rem" => a % b,
+        "sin" => a.to_radians().sin(),
+        "cos" => a.to_radians().cos(),
+        "tan" => a.to_radians().tan(),
+        "sqrt" => a.sqrt(),
+        _ => a.powf(b),
+    };
+    Some(if length { Term::Len(Calc::Lin { px: result, pct: 0.0 }) } else { Term::Num(result) })
+}
+
+pub fn split_commas(toks: &[Tok]) -> impl Iterator<Item = &[Tok]> {
+    toks.split(|tok| *tok == Tok::Comma)
+}
+
+fn min_max(terms: Vec<Term>, min: bool) -> Option<Term> {
+    let pick = |a: f32, b: f32| if min { a.min(b) } else { a.max(b) };
+    if terms.iter().all(|t| matches!(t, Term::Num(_))) {
+        return terms.into_iter().filter_map(|t| if let Term::Num(n) = t { Some(n) } else { None }).reduce(pick).map(Term::Num);
+    }
+    let list = terms
+        .into_iter()
+        .map(|t| match t {
+            Term::Len(calc) => Some(calc),
+            Term::Num(n) if n == 0.0 => Some(Calc::Lin { px: 0.0, pct: 0.0 }),
+            Term::Num(_) => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let mut folded: Option<f32> = None;
+    for calc in &list {
+        match calc {
+            Calc::Lin { px, pct } if *pct == 0.0 => folded = Some(folded.map_or(*px, |f| pick(f, *px))),
+            _ => return Some(Term::Len(if min { Calc::Min(list) } else { Calc::Max(list) })),
+        }
+    }
+    folded.map(|px| Term::Len(Calc::Lin { px, pct: 0.0 }))
+}
+
+fn scale(term: Term, k: f32) -> Term {
+    match term {
+        Term::Num(n) => Term::Num(n * k),
+        Term::Len(Calc::Lin { px, pct }) => Term::Len(Calc::Lin { px: finite(px * k), pct: pct * k }),
+        Term::Len(other) => Term::Len(Calc::Scale(Box::new(other), k)),
+    }
+}
+
+fn plus(left: Term, right: Term) -> Option<Term> {
+    Some(match (left, right) {
+        (Term::Num(a), Term::Num(b)) => Term::Num(a + b),
+        (Term::Len(a), Term::Len(b)) => Term::Len(match (a, b) {
+            (Calc::Lin { px: ax, pct: ap }, Calc::Lin { px: bx, pct: bp }) => Calc::Lin { px: ax + bx, pct: ap + bp },
+            (a, b) => Calc::Sum(vec![a, b]),
+        }),
+        (Term::Len(a), Term::Num(n)) | (Term::Num(n), Term::Len(a)) if n == 0.0 => Term::Len(a),
+        _ => return None,
+    })
+}
+
+fn sum(toks: &[Tok], u: &Units) -> Option<Term> {
+    let mut index = 0;
+    let mut total = product(toks, &mut index, u)?;
+    while index < toks.len() {
+        let sign = match &toks[index] {
+            Tok::Delim('+') => 1.0,
+            Tok::Delim('-') => -1.0,
+            Tok::Ident(name) if &**name == "-" => -1.0,
+            _ => return None,
+        };
+        index += 1;
+        let right = product(toks, &mut index, u)?;
+        total = plus(total, scale(right, sign))?;
+    }
+    Some(total)
+}
+
+fn product(toks: &[Tok], index: &mut usize, u: &Units) -> Option<Term> {
+    let mut left = term(toks.get(*index)?, u)?;
+    *index += 1;
+    loop {
+        match toks.get(*index) {
+            Some(Tok::Delim('*')) => {
+                let right = term(toks.get(*index + 1)?, u)?;
+                *index += 2;
+                left = match (left, right) {
+                    (Term::Num(k), other) | (other, Term::Num(k)) => scale(other, k),
+                    _ => return None,
+                };
+            }
+            Some(Tok::Slash) => {
+                let right = term(toks.get(*index + 1)?, u)?;
+                *index += 2;
+                let Term::Num(k) = right else { return None };
+                left = scale(left, 1.0 / k);
+            }
+            _ => return Some(left),
+        }
+    }
+}
+
+pub fn number(tok: &Tok, u: &Units) -> Option<f32> {
+    match term(tok, u)? {
+        Term::Num(n) => Some(n),
+        _ => None,
+    }
+}
+
+/// A number where a percentage counts as a fraction (opacity, scale, alpha).
+pub fn fraction(tok: &Tok, u: &Units) -> Option<f32> {
+    match term(tok, u)? {
+        Term::Num(n) => Some(n),
+        Term::Len(Calc::Lin { px, pct }) if px == 0.0 => Some(pct * 0.01),
+        _ => None,
+    }
+}
+
+pub fn length(tok: &Tok, u: &Units) -> Option<Calc> {
+    match term(tok, u)? {
+        Term::Len(calc) => Some(calc),
+        Term::Num(n) if n == 0.0 => Some(Calc::Lin { px: 0.0, pct: 0.0 }),
+        Term::Num(_) => None,
+    }
+}
+
+pub fn px(tok: &Tok, u: &Units) -> Option<f32> {
+    match length(tok, u)? {
+        Calc::Lin { px, pct } if pct == 0.0 => Some(px),
+        _ => None,
+    }
+}
+
+// ---------------------------------------------------------------- colours
+
+/// Gamma-encoded sRGB, not premultiplied. Channels may leave 0..1 until paint.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[repr(C)]
+pub struct Rgba {
+    pub r: f32,
+    pub g: f32,
+    pub b: f32,
+    pub a: f32,
+}
+
+impl Rgba {
+    pub const TRANSPARENT: Rgba = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
+    pub const BLACK: Rgba = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 1.0 };
+    pub const WHITE: Rgba = Rgba { r: 1.0, g: 1.0, b: 1.0, a: 1.0 };
+    pub fn clamped(self) -> Rgba {
+        let c = |v: f32| v.clamp(0.0, 1.0);
+        Rgba { r: c(self.r), g: c(self.g), b: c(self.b), a: c(self.a) }
+    }
+}
+
+fn to_linear(v: f32) -> f32 {
+    let a = v.abs();
+    if a <= 0.04045 { v / 12.92 } else { v.signum() * ((a + 0.055) / 1.055).powf(2.4) }
+}
+
+fn to_gamma(v: f32) -> f32 {
+    let a = v.abs();
+    if a <= 0.0031308 { v * 12.92 } else { v.signum() * (1.055 * a.powf(1.0 / 2.4) - 0.055) }
+}
+
+fn oklab_from(c: Rgba) -> [f32; 3] {
+    let (r, g, b) = (to_linear(c.r), to_linear(c.g), to_linear(c.b));
+    let l = (0.412_221_46 * r + 0.536_332_55 * g + 0.051_445_995 * b).cbrt();
+    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+    let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+    [
+        0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
+        1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
+        0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
+    ]
+}
+
+fn oklab_to([l, a, b]: [f32; 3], alpha: f32) -> Rgba {
+    let l_ = (l + 0.396_337_78 * a + 0.215_803_76 * b).powi(3);
+    let m_ = (l - 0.105_561_346 * a - 0.063_854_17 * b).powi(3);
+    let s_ = (l - 0.089_484_18 * a - 1.291_485_5 * b).powi(3);
+    Rgba {
+        r: to_gamma(4.076_741_7 * l_ - 3.307_711_6 * m_ + 0.230_969_94 * s_),
+        g: to_gamma(-1.268_438 * l_ + 2.609_757_4 * m_ - 0.341_319_4 * s_),
+        b: to_gamma(-0.004_196_086 * l_ - 0.703_418_6 * m_ + 1.707_614_7 * s_),
+        a: alpha,
+    }
+}
+
+fn lch(lab: [f32; 3]) -> [f32; 3] {
+    let hue = lab[2].atan2(lab[1]).to_degrees();
+    [lab[0], lab[1].hypot(lab[2]), if hue < 0.0 { hue + 360.0 } else { hue }]
+}
+
+fn unlch(l: f32, c: f32, h: f32) -> [f32; 3] {
+    let h = h.to_radians();
+    [l, c * h.cos(), c * h.sin()]
+}
+
+fn hsl_to(h: f32, s: f32, l: f32, a: f32) -> Rgba {
+    let f = |n: f32| {
+        let k = (n + h.rem_euclid(360.0) / 30.0) % 12.0;
+        l - s * l.min(1.0 - l) * (k - 3.0).min(9.0 - k).clamp(-1.0, 1.0)
+    };
+    Rgba { r: f(0.0), g: f(8.0), b: f(4.0), a }
+}
+
+fn hex(text: &str) -> Option<Rgba> {
+    let digits: Vec<u32> = text.chars().map(|c| c.to_digit(16)).collect::<Option<_>>()?;
+    let at = |i: usize| match digits.len() {
+        3 | 4 => digits.get(i).map(|d| (d * 17) as f32 / 255.0),
+        6 | 8 => digits.get(i * 2).map(|d| (d * 16 + digits[i * 2 + 1]) as f32 / 255.0),
+        _ => None,
+    };
+    Some(Rgba { r: at(0)?, g: at(1)?, b: at(2)?, a: at(3).unwrap_or(1.0) })
+}
+
+/// Parses a colour. `currentcolor` resolves to `current`.
+pub fn color(tok: &Tok, current: Rgba, u: &Units) -> Option<Rgba> {
+    match tok {
+        Tok::Hash(text) => hex(text),
+        Tok::Ident(name) => match name.to_ascii_lowercase().as_str() {
+            "transparent" => Some(Rgba::TRANSPARENT),
+            "currentcolor" => Some(current),
+            other => named(other),
+        },
+        Tok::Func(name, args) if &**name == "color-mix" => color_mix(args, current, u),
+        Tok::Func(name, args) if &**name == "light-dark" => color(split_commas(args).next()?.first()?, current, u),
+        Tok::Func(name, args) => color_function(name, args, current, u),
+        _ => None,
+    }
+}
+
+fn color_function(name: &str, args: &[Tok], current: Rgba, u: &Units) -> Option<Rgba> {
+    let mut args = args;
+    let mut origin: Option<([f32; 3], f32)> = None;
+    if matches!(args.first(), Some(Tok::Ident(word)) if &**word == "from") {
+        let base = color(args.get(1)?, current, u)?;
+        let lab = oklab_from(base);
+        let channels = match name {
+            "oklch" => lch(lab),
+            "oklab" => lab,
+            "rgb" | "rgba" => [base.r * 255.0, base.g * 255.0, base.b * 255.0],
+            _ => return None,
+        };
+        origin = Some((channels, base.a));
+        args = &args[2..];
+    }
+    let names = match name {
+        "oklch" => ["l", "c", "h"],
+        "oklab" => ["l", "a", "b"],
+        "rgb" | "rgba" => ["r", "g", "b"],
+        _ => ["h", "s", "l"],
+    };
+    // Relative colours: channel keywords become numbers before `calc()`.
+    let bound: Vec<Tok>;
+    let args = if let Some((channels, alpha)) = origin {
+        let mut bind = |tok: &Tok| bind_channels(tok, &names, &channels, alpha);
+        bound = args.iter().map(&mut bind).collect();
+        &bound[..]
+    } else {
+        args
+    };
+    let full: [f32; 4] = match name {
+        "oklch" => [1.0, 0.4, 360.0, 1.0],
+        "oklab" => [1.0, 0.4, 0.4, 1.0],
+        "rgb" | "rgba" => [255.0, 255.0, 255.0, 1.0],
+        "hsl" | "hsla" => [360.0, 1.0, 1.0, 1.0],
+        _ => return None,
+    };
+    let mut channels = [0.0, 0.0, 0.0, origin.map_or(1.0, |(_, a)| a)];
+    let mut index = 0;
+    for tok in args {
+        match tok {
+            Tok::Comma => continue,
+            Tok::Slash => {
+                index = 3;
+                continue;
+            }
+            Tok::Ident(word) if &**word == "none" => {}
+            _ => {
+                *channels.get_mut(index)? = match term(tok, u)? {
+                    Term::Num(n) => n,
+                    Term::Len(Calc::Lin { px, pct }) if px == 0.0 => pct * 0.01 * full[index],
+                    _ => return None,
+                };
+            }
+        }
+        index += 1;
+    }
+    let [a, b, c, alpha] = channels;
+    let alpha = alpha.clamp(0.0, 1.0);
+    Some(match name {
+        "oklch" => oklab_to(unlch(a, b.max(0.0), c), alpha),
+        "oklab" => oklab_to([a, b, c], alpha),
+        "rgb" | "rgba" => Rgba { r: a / 255.0, g: b / 255.0, b: c / 255.0, a: alpha },
+        _ => hsl_to(a, b, c, alpha),
+    })
+}
+
+fn bind_channels(tok: &Tok, names: &[&str; 3], channels: &[f32; 3], alpha: f32) -> Tok {
+    match tok {
+        Tok::Ident(word) if &**word == "alpha" => Tok::Num(alpha),
+        Tok::Ident(word) => match names.iter().position(|n| *n == &**word) {
+            Some(i) => Tok::Num(channels[i]),
+            None => tok.clone(),
+        },
+        Tok::Func(name, args) => {
+            Tok::Func(name.clone(), args.iter().map(|t| bind_channels(t, names, channels, alpha)).collect())
+        }
+        Tok::Paren(args) => Tok::Paren(args.iter().map(|t| bind_channels(t, names, channels, alpha)).collect()),
+        _ => tok.clone(),
+    }
+}
+
+fn color_mix(args: &[Tok], current: Rgba, u: &Units) -> Option<Rgba> {
+    let mut parts = split_commas(args);
+    let space = parts.next()?.iter().find_map(|t| match t {
+        Tok::Ident(word) if &**word != "in" => Some(word.clone()),
+        _ => None,
+    })?;
+    let side = |part: &[Tok]| -> Option<(Rgba, Option<f32>)> {
+        let mut value = None;
+        let mut share = None;
+        for tok in part {
+            if let Some(c) = color(tok, current, u) {
+                value = Some(c);
+            } else {
+                share = Some(fraction(tok, u)?.clamp(0.0, 1.0));
+            }
+        }
+        Some((value?, share))
+    };
+    let (a, pa) = side(parts.next()?)?;
+    let (b, pb) = side(parts.next()?)?;
+    let (pa, pb) = match (pa, pb) {
+        (None, None) => (0.5, 0.5),
+        (Some(p), None) => (p, 1.0 - p),
+        (None, Some(p)) => (1.0 - p, p),
+        (Some(p), Some(q)) => (p, q),
+    };
+    let total = pa + pb;
+    if total <= 0.0 {
+        return None;
+    }
+    let strength = total.min(1.0);
+    let (wa, wb) = (pa / total, pb / total);
+    let alpha = a.a * wa + b.a * wb;
+    if alpha <= 0.0 {
+        return Some(Rgba::TRANSPARENT);
+    }
+    // Premultiplied interpolation; a transparent side gives no colour.
+    let mix = |x: f32, y: f32| (x * a.a * wa + y * b.a * wb) / alpha;
+    let out_alpha = alpha * strength;
+    Some(match &*space {
+        "srgb" => Rgba { r: mix(a.r, b.r), g: mix(a.g, b.g), b: mix(a.b, b.b), a: out_alpha },
+        "oklch" => {
+            let (mut p, mut q) = (lch(oklab_from(a)), lch(oklab_from(b)));
+            // A colour without chroma has no hue: take the other side's.
+            if p[1] < 4e-4 { p[2] = q[2] }
+            if q[1] < 4e-4 { q[2] = p[2] }
+            let mut delta = q[2] - p[2];
+            if delta > 180.0 { delta -= 360.0 }
+            if delta < -180.0 { delta += 360.0 }
+            // Keywords such as `transparent` are not powerless in chroma or lightness.
+            oklab_to(unlch(mix(p[0], q[0]), mix(p[1], q[1]), p[2] + delta * wb), out_alpha)
+        }
+        _ => {
+            let (p, q) = (oklab_from(a), oklab_from(b));
+            oklab_to([mix(p[0], q[0]), mix(p[1], q[1]), mix(p[2], q[2])], out_alpha)
+        }
+    })
+}
+
+fn named(name: &str) -> Option<Rgba> {
+    let rgb: u32 = match name {
+        "black" => 0x000000,
+        "white" => 0xffffff,
+        "red" => 0xff0000,
+        "green" => 0x008000,
+        "blue" => 0x0000ff,
+        "yellow" => 0xffff00,
+        "orange" => 0xffa500,
+        "purple" => 0x800080,
+        "pink" => 0xffc0cb,
+        "gray" | "grey" => 0x808080,
+        "silver" => 0xc0c0c0,
+        "canvas" => 0xffffff,
+        "canvastext" | "buttontext" | "fieldtext" => 0x000000,
+        _ => return None,
+    };
+    Some(Rgba {
+        r: (rgb >> 16) as f32 / 255.0,
+        g: ((rgb >> 8) & 255) as f32 / 255.0,
+        b: (rgb & 255) as f32 / 255.0,
+        a: 1.0,
+    })
+}

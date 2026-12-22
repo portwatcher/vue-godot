@@ -1,0 +1,17 @@
+#!/usr/bin/env python
+# Build script of the vuegodot_css GDExtension. Use `npm run build:native
+# --workspace=packages/css`: it builds the Rust core, fetches the pinned
+# godot-cpp and runs this file.
+
+EnsureSConsVersion(4, 0)
+
+env = SConscript("third_party/godot-cpp/SConstruct")
+core = ARGUMENTS.get("core")
+if not core:
+    raise SystemExit("core=<path of libvuegodot_css_core.a> is required")
+
+sources = Glob("src/*.cpp")
+target = env.File("../addon/vuegodot_css/bin/libvuegodot_css.%s.%s%s" % (env["platform"], env["target"], env["SHLIBSUFFIX"]))
+library = env.SharedLibrary(target, source=sources, LIBS=env.get("LIBS", []) + [env.File(core)])
+Depends(library, core)
+Default(library)

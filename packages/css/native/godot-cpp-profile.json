@@ -1,0 +1,12 @@
+{
+  "enabled_classes": [
+    "Control",
+    "Engine",
+    "OS",
+    "RenderingServer",
+    "StyleBoxFlat",
+    "TextServer",
+    "TextServerExtension",
+    "TextServerManager"
+  ]
+}

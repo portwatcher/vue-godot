@@ -1,0 +1,1272 @@
+//! Computed style and how declarations change it.
+
+use crate::atoms::{Atom, Atoms};
+use crate::value::*;
+use std::rc::Rc;
+use taffy::geometry::{Line, MinMax, Rect, Size};
+use taffy::prelude::{FromLength, TaffyAuto, TaffyZero};
+use taffy::style::{
+    AlignContent, AlignItems, BoxSizing, CalcHandle, CompactLength, Dimension, Direction, Display as TDisplay, FlexDirection,
+    FlexWrap, GridAutoFlow, GridPlacement, GridTemplateArea, GridTemplateAreas, GridTemplateComponent,
+    GridTemplateRepetition, LengthPercentage, LengthPercentageAuto, MaxTrackSizingFunction, MinTrackSizingFunction,
+    Overflow, Position, RepetitionCount, Style as TStyle, TrackSizingFunction,
+};
+
+pub type Ident = String;
+
+macro_rules! props {
+    ($($variant:ident = $name:literal $(| $alias:literal)*),* $(,)?) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum Prop { Unknown, Custom, $($variant),* }
+        impl Prop {
+            pub fn parse(name: &str) -> Prop {
+                match name { $($name $(| $alias)* => Prop::$variant,)* _ => Prop::Unknown }
+            }
+            /// Names of every property the engine reads.
+            pub const NAMES: &'static [&'static str] = &[$($name $(, $alias)*),*];
+        }
+    };
+}
+
+props! {
+    All = "all", Display = "display", Position = "position", BoxSizing = "box-sizing", Visibility = "visibility",
+    Opacity = "opacity", ZIndex = "z-index", Order = "order", Direction = "direction",
+    Width = "width" | "inline-size", Height = "height" | "block-size",
+    MinWidth = "min-width" | "min-inline-size", MinHeight = "min-height" | "min-block-size",
+    MaxWidth = "max-width" | "max-inline-size", MaxHeight = "max-height" | "max-block-size",
+    AspectRatio = "aspect-ratio",
+    Inset = "inset", InsetInline = "inset-inline", InsetBlock = "inset-block",
+    Top = "top" | "inset-block-start", Bottom = "bottom" | "inset-block-end", Left = "left", Right = "right",
+    InsetInlineStart = "inset-inline-start", InsetInlineEnd = "inset-inline-end",
+    Margin = "margin", MarginInline = "margin-inline", MarginBlock = "margin-block",
+    MarginTop = "margin-top" | "margin-block-start", MarginBottom = "margin-bottom" | "margin-block-end",
+    MarginLeft = "margin-left", MarginRight = "margin-right",
+    MarginInlineStart = "margin-inline-start", MarginInlineEnd = "margin-inline-end",
+    Padding = "padding", PaddingInline = "padding-inline", PaddingBlock = "padding-block",
+    PaddingTop = "padding-top" | "padding-block-start", PaddingBottom = "padding-bottom" | "padding-block-end",
+    PaddingLeft = "padding-left", PaddingRight = "padding-right",
+    PaddingInlineStart = "padding-inline-start", PaddingInlineEnd = "padding-inline-end",
+    Border = "border", BorderWidth = "border-width", BorderStyle = "border-style", BorderColor = "border-color",
+    BorderInline = "border-inline", BorderBlock = "border-block",
+    BorderTop = "border-top" | "border-block-start", BorderBottom = "border-bottom" | "border-block-end",
+    BorderLeft = "border-left", BorderRight = "border-right",
+    BorderInlineStart = "border-inline-start", BorderInlineEnd = "border-inline-end",
+    BorderInlineWidth = "border-inline-width", BorderBlockWidth = "border-block-width",
+    BorderInlineStyle = "border-inline-style", BorderBlockStyle = "border-block-style",
+    BorderInlineColor = "border-inline-color", BorderBlockColor = "border-block-color",
+    BorderTopWidth = "border-top-width" | "border-block-start-width",
+    BorderBottomWidth = "border-bottom-width" | "border-block-end-width",
+    BorderLeftWidth = "border-left-width", BorderRightWidth = "border-right-width",
+    BorderInlineStartWidth = "border-inline-start-width", BorderInlineEndWidth = "border-inline-end-width",
+    BorderTopStyle = "border-top-style" | "border-block-start-style",
+    BorderBottomStyle = "border-bottom-style" | "border-block-end-style",
+    BorderLeftStyle = "border-left-style", BorderRightStyle = "border-right-style",
+    BorderInlineStartStyle = "border-inline-start-style", BorderInlineEndStyle = "border-inline-end-style",
+    BorderTopColor = "border-top-color" | "border-block-start-color",
+    BorderBottomColor = "border-bottom-color" | "border-block-end-color",
+    BorderLeftColor = "border-left-color", BorderRightColor = "border-right-color",
+    BorderInlineStartColor = "border-inline-start-color", BorderInlineEndColor = "border-inline-end-color",
+    BorderRadius = "border-radius",
+    BorderTopLeftRadius = "border-top-left-radius", BorderTopRightRadius = "border-top-right-radius",
+    BorderBottomRightRadius = "border-bottom-right-radius", BorderBottomLeftRadius = "border-bottom-left-radius",
+    BorderStartStartRadius = "border-start-start-radius", BorderStartEndRadius = "border-start-end-radius",
+    BorderEndEndRadius = "border-end-end-radius", BorderEndStartRadius = "border-end-start-radius",
+    Overflow = "overflow", OverflowX = "overflow-x", OverflowY = "overflow-y",
+    Flex = "flex", FlexDirection = "flex-direction", FlexWrap = "flex-wrap", FlexFlow = "flex-flow",
+    FlexGrow = "flex-grow", FlexShrink = "flex-shrink", FlexBasis = "flex-basis",
+    Gap = "gap", RowGap = "row-gap", ColumnGap = "column-gap",
+    AlignItems = "align-items", AlignSelf = "align-self", AlignContent = "align-content",
+    JustifyItems = "justify-items", JustifySelf = "justify-self", JustifyContent = "justify-content",
+    PlaceItems = "place-items", PlaceSelf = "place-self", PlaceContent = "place-content",
+    GridTemplateColumns = "grid-template-columns", GridTemplateRows = "grid-template-rows",
+    GridTemplateAreas = "grid-template-areas", GridAutoFlow = "grid-auto-flow",
+    GridAutoColumns = "grid-auto-columns", GridAutoRows = "grid-auto-rows",
+    GridColumn = "grid-column", GridRow = "grid-row", GridArea = "grid-area",
+    GridColumnStart = "grid-column-start", GridColumnEnd = "grid-column-end",
+    GridRowStart = "grid-row-start", GridRowEnd = "grid-row-end",
+    Color = "color", Font = "font", FontSize = "font-size", FontFamily = "font-family", FontWeight = "font-weight",
+    FontStyle = "font-style", LineHeight = "line-height", LetterSpacing = "letter-spacing",
+    TextAlign = "text-align", TextTransform = "text-transform", WhiteSpace = "white-space", TextWrap = "text-wrap",
+    TextOverflow = "text-overflow", OverflowWrap = "overflow-wrap" | "word-wrap", WordBreak = "word-break",
+    LineClamp = "-webkit-line-clamp" | "line-clamp", TextDecoration = "text-decoration",
+    TextDecorationLine = "text-decoration-line", VerticalAlign = "vertical-align", Content = "content",
+    Background = "background", BackgroundColor = "background-color", BackgroundImage = "background-image",
+    BoxShadow = "box-shadow", Outline = "outline", OutlineWidth = "outline-width", OutlineStyle = "outline-style",
+    OutlineColor = "outline-color", OutlineOffset = "outline-offset",
+    Transform = "transform", Translate = "translate", Scale = "scale", Rotate = "rotate",
+    PointerEvents = "pointer-events",
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outer { None, Block, Inline, Contents }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Align { Start, End, Center, Left, Right, Justify }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Case { None, Upper, Lower, Capitalize }
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum VAlign { Baseline, Top, Middle, Bottom, Shift(f32) }
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LineHeight { Normal, Factor(f32), Px(f32) }
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Shadow { pub x: f32, pub y: f32, pub blur: f32, pub spread: f32, pub color: Rgba, pub inset: bool }
+
+/// Inherited values.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Text {
+    pub color: Rgba,
+    pub family: Rc<str>,
+    pub size: f32,
+    pub weight: u16,
+    pub italic: bool,
+    pub line_height: LineHeight,
+    pub letter_spacing: f32,
+    pub align: Align,
+    pub case: Case,
+    pub nowrap: bool,
+    pub preserve: bool,
+    pub break_anywhere: bool,
+    pub visible: bool,
+    pub pointer_events: bool,
+}
+
+impl Text {
+    pub fn same_layout(&self, other: &Text) -> bool {
+        self.size == other.size
+            && self.weight == other.weight
+            && self.italic == other.italic
+            && self.line_height == other.line_height
+            && self.letter_spacing == other.letter_spacing
+            && self.align == other.align
+            && self.case == other.case
+            && self.nowrap == other.nowrap
+            && self.preserve == other.preserve
+            && self.break_anywhere == other.break_anywhere
+            && self.family == other.family
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Transform { pub tx: Lp, pub ty: Lp, pub sx: f32, pub sy: f32, pub rotate: f32 }
+
+/// Pixels plus a percentage of the box itself.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Lp { pub px: f32, pub pct: f32 }
+
+impl Transform {
+    pub const IDENTITY: Transform =
+        Transform { tx: Lp { px: 0.0, pct: 0.0 }, ty: Lp { px: 0.0, pct: 0.0 }, sx: 1.0, sy: 1.0, rotate: 0.0 };
+}
+
+#[derive(Debug, Clone)]
+pub struct Style {
+    pub text: Text,
+    pub outer: Outer,
+    pub layout: TStyle<Ident>,
+    pub order: i32,
+    pub z_index: Option<i32>,
+    pub opacity: f32,
+    pub background: Rgba,
+    pub border_color: [Rgba; 4],
+    pub border_width: [f32; 4],
+    pub border_on: [bool; 4],
+    pub radius: [Lp; 4],
+    pub shadows: Rc<[Shadow]>,
+    pub outline_width: f32,
+    pub outline_on: bool,
+    pub outline_color: Rgba,
+    pub outline_offset: f32,
+    pub transform: Transform,
+    pub translate: (Lp, Lp),
+    pub scale: (f32, f32),
+    pub rotate: f32,
+    pub ellipsis: bool,
+    pub line_clamp: u32,
+    pub underline: bool,
+    pub vertical_align: VAlign,
+    pub content: Option<Rc<str>>,
+    pub clips: bool,
+    pub vars: Option<Rc<Vars>>,
+}
+
+impl Style {
+    /// Same boxes and same text shape: a change between the two needs paint only.
+    pub fn same_layout(&self, other: &Style) -> bool {
+        self.outer == other.outer
+            && self.layout == other.layout
+            && self.order == other.order
+            && self.text.same_layout(&other.text)
+            && self.ellipsis == other.ellipsis
+            && self.line_clamp == other.line_clamp
+            && self.vertical_align == other.vertical_align
+            && self.content == other.content
+    }
+}
+
+/// Custom properties. A level exists only where an element declares some.
+#[derive(Debug)]
+pub struct Vars {
+    pub parent: Option<Rc<Vars>>,
+    /// Sorted by name. `None` is the guaranteed-invalid value (`initial`).
+    pub own: Vec<(Atom, Option<Toks>)>,
+}
+
+impl Vars {
+    pub fn find(&self, name: Atom) -> Option<&Option<Toks>> {
+        let mut level = Some(self);
+        while let Some(vars) = level {
+            if let Ok(index) = vars.own.binary_search_by_key(&name, |(n, _)| *n) {
+                return Some(&vars.own[index].1);
+            }
+            level = vars.parent.as_deref();
+        }
+        None
+    }
+}
+
+pub fn initial_text() -> Text {
+    Text {
+        color: Rgba::BLACK,
+        family: "".into(),
+        size: 16.0,
+        weight: 400,
+        italic: false,
+        line_height: LineHeight::Normal,
+        letter_spacing: 0.0,
+        align: Align::Start,
+        case: Case::None,
+        nowrap: false,
+        preserve: false,
+        break_anywhere: false,
+        visible: true,
+        pointer_events: true,
+    }
+}
+
+pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
+    let current = text.color;
+    let mut layout = TStyle::<Ident>::DEFAULT;
+    layout.display = TDisplay::Block;
+    layout.box_sizing = BoxSizing::ContentBox;
+    layout.flex_shrink = 1.0;
+    Style {
+        text,
+        outer: Outer::Inline,
+        layout,
+        order: 0,
+        z_index: None,
+        opacity: 1.0,
+        background: Rgba::TRANSPARENT,
+        border_color: [current; 4],
+        border_width: [3.0; 4],
+        border_on: [false; 4],
+        radius: [Lp::default(); 4],
+        shadows: Rc::new([]),
+        outline_width: 3.0,
+        outline_on: false,
+        outline_color: current,
+        outline_offset: 0.0,
+        transform: Transform::IDENTITY,
+        translate: (Lp::default(), Lp::default()),
+        scale: (1.0, 1.0),
+        rotate: 0.0,
+        ellipsis: false,
+        line_clamp: 0,
+        underline: false,
+        vertical_align: VAlign::Baseline,
+        content: None,
+        clips: false,
+        vars,
+    }
+}
+
+/// Interned non-foldable `calc()` values, addressed by Taffy handles.
+#[derive(Default)]
+pub struct CalcPool {
+    items: Vec<Calc>,
+}
+
+impl CalcPool {
+    fn handle(&mut self, calc: Calc) -> CalcHandle {
+        let index = self.items.iter().position(|c| *c == calc).unwrap_or_else(|| {
+            self.items.push(calc);
+            self.items.len() - 1
+        });
+        CalcHandle::from_bits((index as u64 + 1) << 8)
+    }
+
+    pub fn resolve(&self, handle: CalcHandle, basis: f32) -> f32 {
+        self.items.get((handle.to_bits() >> 8) as usize - 1).map_or(0.0, |c| c.resolve(basis))
+    }
+}
+
+/// Everything a declaration needs besides the style it changes.
+pub struct Cx<'a> {
+    pub units: Units,
+    pub parent: &'a Style,
+    pub calcs: &'a mut CalcPool,
+    pub atoms: &'a Atoms,
+}
+
+fn lp(cx: &mut Cx, tok: &Tok) -> Option<LengthPercentage> {
+    Some(match length(tok, &cx.units)? {
+        Calc::Lin { px, pct } if pct == 0.0 => LengthPercentage::length(px),
+        Calc::Lin { px, pct } if px == 0.0 => LengthPercentage::percent(pct * 0.01),
+        calc => LengthPercentage::calc(cx.calcs.handle(calc)),
+    })
+}
+
+fn lpa(cx: &mut Cx, tok: &Tok) -> Option<LengthPercentageAuto> {
+    match tok {
+        Tok::Ident(w) if &**w == "auto" => Some(LengthPercentageAuto::AUTO),
+        _ => lp(cx, tok).map(Into::into),
+    }
+}
+
+fn dimension(cx: &mut Cx, tok: &Tok) -> Option<Dimension> {
+    Some(match tok {
+        Tok::Ident(w) => match &**w {
+            "auto" | "none" => Dimension::auto(),
+            "min-content" => Dimension::min_content(),
+            "max-content" => Dimension::max_content(),
+            "fit-content" => Dimension::fit_content(),
+            "stretch" | "-webkit-fill-available" => Dimension::stretch(),
+            "content" => Dimension::content(),
+            _ => return None,
+        },
+        _ => lp(cx, tok)?.into(),
+    })
+}
+
+fn limit(cx: &mut Cx, tok: &Tok) -> Option<LengthPercentageAuto> {
+    let value = dimension(cx, tok)?;
+    // SAFETY: `Dimension` and `LengthPercentageAuto` wrap the same tagged length; min/max sizes accept the keywords.
+    Some(unsafe { LengthPercentageAuto::from_raw(value.into_raw()) })
+}
+
+fn small(tok: &Tok, u: &Units) -> Option<Lp> {
+    match length(tok, u)? {
+        Calc::Lin { px, pct } => Some(Lp { px, pct }),
+        _ => None,
+    }
+}
+
+fn word(tok: Option<&Tok>) -> &str {
+    match tok {
+        Some(Tok::Ident(w)) => w,
+        _ => "",
+    }
+}
+
+fn align_items(toks: &[Tok]) -> Option<AlignItems> {
+    let (safe, rest) = match word(toks.first()) {
+        "safe" => (true, &toks[1..]),
+        "unsafe" => (false, &toks[1..]),
+        _ => (false, toks),
+    };
+    let base = match word(rest.first()) {
+        "normal" => AlignItems::NORMAL,
+        "start" | "left" => AlignItems::START,
+        "end" | "right" => AlignItems::END,
+        "self-start" => AlignItems::SELF_START,
+        "self-end" => AlignItems::SELF_END,
+        "flex-start" => AlignItems::FLEX_START,
+        "flex-end" => AlignItems::FLEX_END,
+        "center" => AlignItems::CENTER,
+        "baseline" | "first" | "last" => AlignItems::BASELINE,
+        "stretch" => AlignItems::STRETCH,
+        _ => return None,
+    };
+    Some(if safe { base.with_safety(taffy::style::AlignmentSafety::Safe) } else { base })
+}
+
+fn align_self(toks: &[Tok]) -> Option<Option<AlignItems>> {
+    if word(toks.first()) == "auto" { Some(None) } else { align_items(toks).map(Some) }
+}
+
+fn align_content(toks: &[Tok]) -> Option<AlignContent> {
+    let (safe, rest) = match word(toks.first()) {
+        "safe" => (true, &toks[1..]),
+        "unsafe" => (false, &toks[1..]),
+        _ => (false, toks),
+    };
+    let base = match word(rest.first()) {
+        "normal" => AlignContent::NORMAL,
+        "start" | "left" | "baseline" => AlignContent::START,
+        "end" | "right" => AlignContent::END,
+        "flex-start" => AlignContent::FLEX_START,
+        "flex-end" => AlignContent::FLEX_END,
+        "center" => AlignContent::CENTER,
+        "stretch" => AlignContent::STRETCH,
+        "space-between" => AlignContent::SPACE_BETWEEN,
+        "space-around" => AlignContent::SPACE_AROUND,
+        "space-evenly" => AlignContent::SPACE_EVENLY,
+        _ => return None,
+    };
+    Some(if safe { base.with_safety(taffy::style::AlignmentSafety::Safe) } else { base })
+}
+
+/// Expands one to four values to top, right, bottom, left.
+fn sides<T: Clone>(toks: &[Tok], mut parse: impl FnMut(&Tok) -> Option<T>) -> Option<[T; 4]> {
+    let v = toks.iter().map(&mut parse).collect::<Option<Vec<T>>>()?;
+    Some(match &v[..] {
+        [a] => [a.clone(), a.clone(), a.clone(), a.clone()],
+        [a, b] => [a.clone(), b.clone(), a.clone(), b.clone()],
+        [a, b, c] => [a.clone(), b.clone(), c.clone(), b.clone()],
+        [a, b, c, d] => [a.clone(), b.clone(), c.clone(), d.clone()],
+        _ => return None,
+    })
+}
+
+fn pair<T: Clone>(toks: &[Tok], parse: impl FnMut(&Tok) -> Option<T>) -> Option<(T, T)> {
+    let [a, b, _, _] = if toks.len() <= 2 { sides(toks, parse)? } else { return None };
+    Some((a, b))
+}
+
+const T: usize = 0;
+const R: usize = 1;
+const B: usize = 2;
+const L: usize = 3;
+
+fn rect_mut<V>(rect: &mut Rect<V>, side: usize) -> &mut V {
+    match side {
+        T => &mut rect.top,
+        R => &mut rect.right,
+        B => &mut rect.bottom,
+        _ => &mut rect.left,
+    }
+}
+
+fn line_width(tok: &Tok, u: &Units) -> Option<f32> {
+    match word(Some(tok)) {
+        "thin" => Some(1.0),
+        "medium" => Some(3.0),
+        "thick" => Some(5.0),
+        // Chrome snaps to whole device pixels, but never a visible line to zero.
+        _ => px(tok, u).map(|w| if w > 0.0 && w < 1.0 { 1.0 } else { w.floor() }),
+    }
+}
+
+fn line_style(tok: &Tok) -> Option<bool> {
+    match word(Some(tok)) {
+        "none" | "hidden" => Some(false),
+        "solid" | "dashed" | "dotted" | "double" | "groove" | "ridge" | "inset" | "outset" | "auto" => Some(true),
+        _ => None,
+    }
+}
+
+fn border(style: &mut Style, toks: &[Tok], which: &[usize], u: &Units) -> Option<()> {
+    let (mut width, mut on, mut paint) = (3.0, false, style.text.color);
+    for tok in toks {
+        if let Some(w) = line_width(tok, u) {
+            width = w;
+        } else if let Some(s) = line_style(tok) {
+            on = s;
+        } else {
+            paint = color(tok, style.text.color, u)?;
+        }
+    }
+    for &side in which {
+        style.border_width[side] = width;
+        style.border_on[side] = on;
+        style.border_color[side] = paint;
+    }
+    Some(())
+}
+
+fn placement(toks: &[Tok]) -> Option<GridPlacement<Ident>> {
+    let mut span = false;
+    let mut count: Option<f32> = None;
+    let mut name: Option<Ident> = None;
+    for tok in toks {
+        match tok {
+            Tok::Ident(w) if &**w == "auto" => return Some(GridPlacement::Auto),
+            Tok::Ident(w) if &**w == "span" => span = true,
+            Tok::Ident(w) => name = Some(w.to_string()),
+            Tok::Num(n) => count = Some(*n),
+            _ => return None,
+        }
+    }
+    Some(match (span, count, name) {
+        (true, n, None) => GridPlacement::Span(n.unwrap_or(1.0) as u16),
+        (true, n, Some(name)) => GridPlacement::NamedSpan(name, n.unwrap_or(1.0) as u16),
+        (false, Some(n), None) => taffy::style_helpers::line(n as i16),
+        (false, n, Some(name)) => GridPlacement::NamedLine(name, n.unwrap_or(1.0) as i16),
+        _ => return None,
+    })
+}
+
+fn placement_line(toks: &[Tok]) -> Option<Line<GridPlacement<Ident>>> {
+    let mut parts = toks.split(|t| *t == Tok::Slash);
+    let start = placement(parts.next()?)?;
+    let end = match parts.next() {
+        Some(part) => placement(part)?,
+        // A lone custom identifier names both edges.
+        None if matches!(start, GridPlacement::NamedLine(..)) => start.clone(),
+        None => GridPlacement::Auto,
+    };
+    Some(Line { start, end })
+}
+
+fn track(cx: &mut Cx, tok: &Tok) -> Option<TrackSizingFunction> {
+    let raw = |cx: &mut Cx, tok: &Tok| -> Option<CompactLength> {
+        Some(match tok {
+            Tok::Dim(v, Unit::Fr) => CompactLength::fr(*v),
+            _ => dimension(cx, tok)?.into_raw(),
+        })
+    };
+    if let Tok::Func(name, args) = tok {
+        if &**name == "minmax" {
+            let mut parts = split_commas(args);
+            let min = raw(cx, parts.next()?.first()?)?;
+            let max = raw(cx, parts.next()?.first()?)?;
+            // SAFETY: both wrap the same tagged length, checked by `raw`.
+            return Some(MinMax { min: unsafe { min_track(min) }, max: unsafe { max_track(max) } });
+        }
+        if &**name == "fit-content" {
+            let Calc::Lin { px, pct } = length(args.first()?, &cx.units)? else { return None };
+            let max = if pct != 0.0 {
+                MaxTrackSizingFunction::fit_content_percent(pct * 0.01)
+            } else {
+                MaxTrackSizingFunction::fit_content_px(px)
+            };
+            return Some(MinMax { min: MinTrackSizingFunction::AUTO, max });
+        }
+    }
+    let value = raw(cx, tok)?;
+    let min = if value.is_fr() { MinTrackSizingFunction::AUTO } else { unsafe { min_track(value) } };
+    Some(MinMax { min, max: unsafe { max_track(value) } })
+}
+
+/// # Safety
+/// `raw` must be a length, percentage, calc or sizing keyword.
+unsafe fn min_track(raw: CompactLength) -> MinTrackSizingFunction {
+    MinTrackSizingFunction::from_raw(raw)
+}
+
+/// # Safety
+/// `raw` must be a length, percentage, calc, sizing keyword or flex factor.
+unsafe fn max_track(raw: CompactLength) -> MaxTrackSizingFunction {
+    MaxTrackSizingFunction::from_raw(raw)
+}
+
+/// Tracks and line names. `[name]` arrives as delimiters around identifiers.
+#[allow(clippy::type_complexity)]
+fn template(cx: &mut Cx, toks: &[Tok]) -> Option<(Vec<GridTemplateComponent<Ident>>, Vec<Vec<Ident>>)> {
+    let mut tracks = Vec::new();
+    let mut names: Vec<Vec<Ident>> = vec![Vec::new()];
+    let mut in_name = false;
+    if word(toks.first()) == "none" || word(toks.first()) == "subgrid" {
+        return Some((tracks, Vec::new()));
+    }
+    for tok in toks {
+        match tok {
+            Tok::Delim('[') => in_name = true,
+            Tok::Delim(']') => in_name = false,
+            Tok::Ident(w) if in_name => names.last_mut()?.push(w.to_string()),
+            Tok::Func(name, args) if &**name == "repeat" => {
+                let mut parts = args.splitn(2, |t| *t == Tok::Comma);
+                let count = match parts.next()?.first()? {
+                    Tok::Num(n) => RepetitionCount::Count(*n as u16),
+                    Tok::Ident(w) if &**w == "auto-fill" => RepetitionCount::AutoFill,
+                    Tok::Ident(w) if &**w == "auto-fit" => RepetitionCount::AutoFit,
+                    _ => return None,
+                };
+                let inner = parts.next()?.iter().map(|t| track(cx, t)).collect::<Option<Vec<_>>>()?;
+                let line_names = vec![Vec::new(); inner.len() + 1];
+                tracks.push(GridTemplateComponent::Repeat(GridTemplateRepetition { count, tracks: inner, line_names }));
+                names.push(Vec::new());
+            }
+            _ => {
+                tracks.push(GridTemplateComponent::Single(track(cx, tok)?));
+                names.push(Vec::new());
+            }
+        }
+    }
+    if names.iter().all(Vec::is_empty) {
+        names.clear();
+    }
+    Some((tracks, names))
+}
+
+fn areas(toks: &[Tok]) -> Option<GridTemplateAreas<Ident>> {
+    let rows: Vec<Vec<&str>> = toks
+        .iter()
+        .map(|t| if let Tok::Str(s) = t { Some(s.split_whitespace().collect()) } else { None })
+        .collect::<Option<_>>()?;
+    let mut found: Vec<GridTemplateArea<Ident>> = Vec::new();
+    for (r, row) in rows.iter().enumerate() {
+        for (c, name) in row.iter().enumerate() {
+            if name.starts_with('.') {
+                continue;
+            }
+            let (row_end, column_end) = (r as u16 + 2, c as u16 + 2);
+            if let Some(area) = found.iter_mut().find(|a| a.name == *name) {
+                area.row_end = area.row_end.max(row_end);
+                area.column_end = area.column_end.max(column_end);
+            } else {
+                found.push(GridTemplateArea {
+                    name: name.to_string(),
+                    row_start: r as u16 + 1,
+                    row_end,
+                    column_start: c as u16 + 1,
+                    column_end,
+                });
+            }
+        }
+    }
+    let column_count = rows.first()?.len() as u16;
+    Some(GridTemplateAreas { areas: found.into_iter().collect(), row_count: rows.len() as u16, column_count })
+}
+
+fn shadows(toks: &[Tok], current: Rgba, u: &Units) -> Option<Rc<[Shadow]>> {
+    if word(toks.first()) == "none" {
+        return Some(Rc::new([]));
+    }
+    let mut out = Vec::new();
+    for part in split_commas(toks) {
+        let mut lengths = [0.0f32; 4];
+        let mut count = 0;
+        let mut shadow = Shadow { x: 0.0, y: 0.0, blur: 0.0, spread: 0.0, color: current, inset: false };
+        for tok in part {
+            if word(Some(tok)) == "inset" {
+                shadow.inset = true;
+            } else if let Some(v) = px(tok, u) {
+                *lengths.get_mut(count)? = v;
+                count += 1;
+            } else {
+                shadow.color = color(tok, current, u)?;
+            }
+        }
+        [shadow.x, shadow.y, shadow.blur, shadow.spread] = lengths;
+        if shadow.color.a > 0.0 && lengths != [0.0; 4] {
+            out.push(shadow);
+        }
+    }
+    Some(out.into())
+}
+
+fn angle(tok: &Tok, u: &Units) -> Option<f32> {
+    number(tok, u)
+}
+
+fn transform(toks: &[Tok], u: &Units) -> Option<Transform> {
+    let mut out = Transform::IDENTITY;
+    if word(toks.first()) == "none" {
+        return Some(out);
+    }
+    for tok in toks {
+        let Tok::Func(name, args) = tok else { return None };
+        let mut parts = split_commas(args).filter_map(|p| p.first());
+        let first = parts.next()?;
+        let second = parts.next();
+        match &**name {
+            "translate" | "translate3d" => {
+                out.tx = small(first, u)?;
+                if let Some(y) = second {
+                    out.ty = small(y, u)?;
+                }
+            }
+            "translatex" => out.tx = small(first, u)?,
+            "translatey" => out.ty = small(first, u)?,
+            "scale" | "scale3d" => {
+                out.sx *= fraction(first, u)?;
+                out.sy *= second.map_or_else(|| fraction(first, u), |t| fraction(t, u))?;
+            }
+            "scalex" => out.sx *= fraction(first, u)?,
+            "scaley" => out.sy *= fraction(first, u)?,
+            "rotate" | "rotatez" => out.rotate += angle(first, u)?,
+            _ => {}
+        }
+    }
+    Some(out)
+}
+
+fn family(toks: &[Tok]) -> Rc<str> {
+    let mut out = String::new();
+    for part in split_commas(toks) {
+        if !out.is_empty() {
+            out.push(',');
+        }
+        for (index, tok) in part.iter().enumerate() {
+            if index > 0 {
+                out.push(' ');
+            }
+            if let Tok::Ident(w) | Tok::Str(w) = tok {
+                out.push_str(w);
+            }
+        }
+    }
+    out.into()
+}
+
+fn line_height(tok: &Tok, u: &Units) -> Option<LineHeight> {
+    if word(Some(tok)) == "normal" {
+        return Some(LineHeight::Normal);
+    }
+    Some(match term(tok, u)? {
+        Term::Num(n) => LineHeight::Factor(n),
+        Term::Len(calc) => LineHeight::Px(calc.resolve(u.em)),
+    })
+}
+
+fn weight(tok: &Tok, parent: u16, u: &Units) -> Option<u16> {
+    Some(match word(Some(tok)) {
+        "normal" => 400,
+        "bold" => 700,
+        "bolder" => if parent < 350 { 400 } else if parent < 550 { 700 } else { 900 },
+        "lighter" => if parent < 550 { 100 } else if parent < 750 { 400 } else { 700 },
+        _ => number(tok, u)?.clamp(1.0, 1000.0) as u16,
+    })
+}
+
+pub fn font_size(tok: &Tok, parent: f32, u: &Units) -> Option<f32> {
+    let keyword = match word(Some(tok)) {
+        "xx-small" => 9.0,
+        "x-small" => 10.0,
+        "small" => 13.0,
+        "medium" => 16.0,
+        "large" => 18.0,
+        "x-large" => 24.0,
+        "xx-large" => 32.0,
+        "smaller" => parent / 1.2,
+        "larger" => parent * 1.2,
+        _ => return Some(length(tok, &Units { em: parent, ..*u })?.resolve(parent)),
+    };
+    Some(keyword)
+}
+
+fn set_white_space(text: &mut Text, value: &str) -> Option<()> {
+    (text.nowrap, text.preserve) = match value {
+        "normal" => (false, false),
+        "nowrap" => (true, false),
+        "pre" => (true, true),
+        "pre-wrap" | "pre-line" | "break-spaces" => (false, true),
+        _ => return None,
+    };
+    Some(())
+}
+
+/// Copies one property from another style: `inherit`, `initial` and `unset`.
+fn copy(s: &mut Style, from: &Style, prop: Prop) {
+    macro_rules! fields { ($($($part:ident).+),*) => {{ $(s.$($part).+ = from.$($part).+.clone();)* }}; }
+    match prop {
+        Prop::Display => fields!(outer, layout.display),
+        Prop::Position => fields!(layout.position),
+        Prop::BoxSizing => fields!(layout.box_sizing),
+        Prop::Visibility => fields!(text.visible),
+        Prop::Opacity => fields!(opacity),
+        Prop::ZIndex => fields!(z_index),
+        Prop::Width => fields!(layout.size.width),
+        Prop::Height => fields!(layout.size.height),
+        Prop::MinWidth => fields!(layout.min_size.width),
+        Prop::MinHeight => fields!(layout.min_size.height),
+        Prop::MaxWidth => fields!(layout.max_size.width),
+        Prop::MaxHeight => fields!(layout.max_size.height),
+        Prop::Inset => fields!(layout.inset),
+        Prop::Margin => fields!(layout.margin),
+        Prop::Padding => fields!(layout.padding),
+        Prop::Border => fields!(border_width, border_on, border_color),
+        Prop::BorderColor => fields!(border_color),
+        Prop::BorderWidth => fields!(border_width),
+        Prop::BorderStyle => fields!(border_on),
+        Prop::BorderRadius => fields!(radius),
+        Prop::Color => fields!(text.color),
+        Prop::Font => fields!(text.size, text.family, text.weight, text.italic, text.line_height),
+        Prop::FontSize => fields!(text.size),
+        Prop::FontFamily => fields!(text.family),
+        Prop::FontWeight => fields!(text.weight),
+        Prop::FontStyle => fields!(text.italic),
+        Prop::LineHeight => fields!(text.line_height),
+        Prop::LetterSpacing => fields!(text.letter_spacing),
+        Prop::TextAlign => fields!(text.align),
+        Prop::TextTransform => fields!(text.case),
+        Prop::WhiteSpace => fields!(text.nowrap, text.preserve),
+        Prop::TextDecoration | Prop::TextDecorationLine => fields!(underline),
+        Prop::VerticalAlign => fields!(vertical_align),
+        Prop::Content => fields!(content),
+        Prop::Background | Prop::BackgroundColor => fields!(background),
+        Prop::BoxShadow => fields!(shadows),
+        Prop::Outline => fields!(outline_width, outline_on, outline_color),
+        Prop::PointerEvents => fields!(text.pointer_events),
+        Prop::Transform => fields!(transform),
+        Prop::AlignItems => fields!(layout.align_items),
+        Prop::JustifyContent => fields!(layout.justify_content),
+        _ => {}
+    }
+}
+
+/// Applies one declaration. `None` means the value is not valid for the property.
+pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()> {
+    let first = toks.first()?;
+    if let (1, Tok::Ident(w)) = (toks.len(), first) {
+        let inherited = matches!(prop, Prop::Color | Prop::Font | Prop::FontSize | Prop::FontFamily | Prop::FontWeight
+            | Prop::FontStyle | Prop::LineHeight | Prop::LetterSpacing | Prop::TextAlign | Prop::TextTransform
+            | Prop::WhiteSpace | Prop::Visibility | Prop::PointerEvents);
+        match &**w {
+            "inherit" => {
+                copy(s, cx.parent, prop);
+                return Some(());
+            }
+            "unset" | "revert" | "revert-layer" if inherited => {
+                copy(s, cx.parent, prop);
+                return Some(());
+            }
+            "initial" | "unset" | "revert" | "revert-layer" => {
+                copy(s, &initial(initial_text(), None), prop);
+                return Some(());
+            }
+            _ => {}
+        }
+    }
+    let u = cx.units;
+    let current = s.text.color;
+    let inline = |side: &str, rtl: bool| if (side == "start") != rtl { L } else { R };
+    let rtl = s.layout.direction == Direction::Rtl;
+    macro_rules! edges {
+        ($field:ident, $parse:ident, all) => {{
+            let [t, r, b, l] = sides(toks, |x| $parse(cx, x))?;
+            s.layout.$field = Rect { top: t, right: r, bottom: b, left: l };
+        }};
+        ($field:ident, $parse:ident, inline) => {{
+            let (a, b) = pair(toks, |x| $parse(cx, x))?;
+            *rect_mut(&mut s.layout.$field, inline("start", rtl)) = a;
+            *rect_mut(&mut s.layout.$field, inline("end", rtl)) = b;
+        }};
+        ($field:ident, $parse:ident, block) => {{
+            let (a, b) = pair(toks, |x| $parse(cx, x))?;
+            s.layout.$field.top = a;
+            s.layout.$field.bottom = b;
+        }};
+        ($field:ident, $parse:ident, $side:expr) => {
+            *rect_mut(&mut s.layout.$field, $side) = $parse(cx, first)?
+        };
+    }
+    macro_rules! two { ($array:expr, $parse:expr, $a:expr, $b:expr) => {{ let (x, y) = pair(toks, $parse)?; $array[$a] = x; $array[$b] = y; }}; }
+    let (start, end) = (inline("start", rtl), inline("end", rtl));
+    let paint = |t: &Tok| color(t, current, &u);
+    let wide = |t: &Tok| line_width(t, &u);
+    match prop {
+        Prop::Unknown | Prop::Custom | Prop::All => {}
+        Prop::Display => {
+            let (outer, inner) = match word(Some(first)) {
+                "none" => (Outer::None, TDisplay::None),
+                "contents" => (Outer::Contents, TDisplay::Block),
+                "block" | "list-item" | "table" | "-webkit-box" => (Outer::Block, TDisplay::Block),
+                "flow-root" => (Outer::Block, TDisplay::FlowRoot),
+                "flex" => (Outer::Block, TDisplay::Flex),
+                "grid" => (Outer::Block, TDisplay::Grid),
+                "inline" => (Outer::Inline, TDisplay::Block),
+                "inline-block" => (Outer::Inline, TDisplay::FlowRoot),
+                "inline-flex" => (Outer::Inline, TDisplay::Flex),
+                "inline-grid" => (Outer::Inline, TDisplay::Grid),
+                _ => return None,
+            };
+            s.outer = outer;
+            s.layout.display = inner;
+        }
+        Prop::Position => {
+            s.layout.position = match word(Some(first)) {
+                "static" => Position::Static,
+                "relative" => Position::Relative,
+                "absolute" => Position::Absolute,
+                "fixed" => Position::Fixed,
+                "sticky" | "-webkit-sticky" => Position::Sticky,
+                _ => return None,
+            }
+        }
+        Prop::BoxSizing => {
+            s.layout.box_sizing = if word(Some(first)) == "border-box" { BoxSizing::BorderBox } else { BoxSizing::ContentBox }
+        }
+        Prop::Visibility => s.text.visible = word(Some(first)) == "visible",
+        Prop::Opacity => s.opacity = fraction(first, &u)?.clamp(0.0, 1.0),
+        Prop::ZIndex => s.z_index = if word(Some(first)) == "auto" { None } else { Some(number(first, &u)? as i32) },
+        Prop::Order => s.order = number(first, &u)? as i32,
+        Prop::Direction => s.layout.direction = if word(Some(first)) == "rtl" { Direction::Rtl } else { Direction::Ltr },
+        Prop::Width => s.layout.size.width = dimension(cx, first)?,
+        Prop::Height => s.layout.size.height = dimension(cx, first)?,
+        Prop::MinWidth => s.layout.min_size.width = limit(cx, first)?,
+        Prop::MinHeight => s.layout.min_size.height = limit(cx, first)?,
+        Prop::MaxWidth => s.layout.max_size.width = limit(cx, first)?,
+        Prop::MaxHeight => s.layout.max_size.height = limit(cx, first)?,
+        Prop::AspectRatio => {
+            let numbers: Vec<f32> = toks.iter().filter_map(|t| number(t, &u)).collect();
+            s.layout.aspect_ratio = match numbers[..] {
+                [a] => Some(a),
+                [a, b] if b != 0.0 => Some(a / b),
+                _ => None,
+            }
+        }
+        Prop::Inset => edges!(inset, lpa, all),
+        Prop::InsetInline => edges!(inset, lpa, inline),
+        Prop::InsetBlock => edges!(inset, lpa, block),
+        Prop::Top => edges!(inset, lpa, T),
+        Prop::Bottom => edges!(inset, lpa, B),
+        Prop::Left => edges!(inset, lpa, L),
+        Prop::Right => edges!(inset, lpa, R),
+        Prop::InsetInlineStart => edges!(inset, lpa, start),
+        Prop::InsetInlineEnd => edges!(inset, lpa, end),
+        Prop::Margin => edges!(margin, lpa, all),
+        Prop::MarginInline => edges!(margin, lpa, inline),
+        Prop::MarginBlock => edges!(margin, lpa, block),
+        Prop::MarginTop => edges!(margin, lpa, T),
+        Prop::MarginBottom => edges!(margin, lpa, B),
+        Prop::MarginLeft => edges!(margin, lpa, L),
+        Prop::MarginRight => edges!(margin, lpa, R),
+        Prop::MarginInlineStart => edges!(margin, lpa, start),
+        Prop::MarginInlineEnd => edges!(margin, lpa, end),
+        Prop::Padding => edges!(padding, lp, all),
+        Prop::PaddingInline => edges!(padding, lp, inline),
+        Prop::PaddingBlock => edges!(padding, lp, block),
+        Prop::PaddingTop => edges!(padding, lp, T),
+        Prop::PaddingBottom => edges!(padding, lp, B),
+        Prop::PaddingLeft => edges!(padding, lp, L),
+        Prop::PaddingRight => edges!(padding, lp, R),
+        Prop::PaddingInlineStart => edges!(padding, lp, start),
+        Prop::PaddingInlineEnd => edges!(padding, lp, end),
+        Prop::Border => border(s, toks, &[T, R, B, L], &u)?,
+        Prop::BorderInline => border(s, toks, &[L, R], &u)?,
+        Prop::BorderBlock => border(s, toks, &[T, B], &u)?,
+        Prop::BorderTop => border(s, toks, &[T], &u)?,
+        Prop::BorderBottom => border(s, toks, &[B], &u)?,
+        Prop::BorderLeft => border(s, toks, &[L], &u)?,
+        Prop::BorderRight => border(s, toks, &[R], &u)?,
+        Prop::BorderInlineStart => border(s, toks, &[start], &u)?,
+        Prop::BorderInlineEnd => border(s, toks, &[end], &u)?,
+        Prop::BorderWidth => s.border_width = sides(toks, wide)?,
+        Prop::BorderStyle => s.border_on = sides(toks, line_style)?,
+        Prop::BorderColor => s.border_color = sides(toks, paint)?,
+        Prop::BorderInlineWidth => two!(s.border_width, wide, start, end),
+        Prop::BorderBlockWidth => two!(s.border_width, wide, T, B),
+        Prop::BorderInlineStyle => two!(s.border_on, line_style, start, end),
+        Prop::BorderBlockStyle => two!(s.border_on, line_style, T, B),
+        Prop::BorderInlineColor => two!(s.border_color, paint, start, end),
+        Prop::BorderBlockColor => two!(s.border_color, paint, T, B),
+        Prop::BorderTopWidth => s.border_width[T] = wide(first)?,
+        Prop::BorderBottomWidth => s.border_width[B] = wide(first)?,
+        Prop::BorderLeftWidth => s.border_width[L] = wide(first)?,
+        Prop::BorderRightWidth => s.border_width[R] = wide(first)?,
+        Prop::BorderInlineStartWidth => s.border_width[start] = wide(first)?,
+        Prop::BorderInlineEndWidth => s.border_width[end] = wide(first)?,
+        Prop::BorderTopStyle => s.border_on[T] = line_style(first)?,
+        Prop::BorderBottomStyle => s.border_on[B] = line_style(first)?,
+        Prop::BorderLeftStyle => s.border_on[L] = line_style(first)?,
+        Prop::BorderRightStyle => s.border_on[R] = line_style(first)?,
+        Prop::BorderInlineStartStyle => s.border_on[start] = line_style(first)?,
+        Prop::BorderInlineEndStyle => s.border_on[end] = line_style(first)?,
+        Prop::BorderTopColor => s.border_color[T] = paint(first)?,
+        Prop::BorderBottomColor => s.border_color[B] = paint(first)?,
+        Prop::BorderLeftColor => s.border_color[L] = paint(first)?,
+        Prop::BorderRightColor => s.border_color[R] = paint(first)?,
+        Prop::BorderInlineStartColor => s.border_color[start] = paint(first)?,
+        Prop::BorderInlineEndColor => s.border_color[end] = paint(first)?,
+        Prop::BorderRadius => {
+            let horizontal = toks.split(|t| *t == Tok::Slash).next()?;
+            s.radius = sides(horizontal, |t| small(t, &u))?;
+        }
+        // Radii run clockwise from the top left corner.
+        Prop::BorderTopLeftRadius | Prop::BorderStartStartRadius => s.radius[0] = small(first, &u)?,
+        Prop::BorderTopRightRadius | Prop::BorderStartEndRadius => s.radius[1] = small(first, &u)?,
+        Prop::BorderBottomRightRadius | Prop::BorderEndEndRadius => s.radius[2] = small(first, &u)?,
+        Prop::BorderBottomLeftRadius | Prop::BorderEndStartRadius => s.radius[3] = small(first, &u)?,
+        Prop::Overflow | Prop::OverflowX | Prop::OverflowY => {
+            let one = |t: &Tok| {
+                Some(match word(Some(t)) {
+                    "visible" => Overflow::Visible,
+                    "clip" => Overflow::Clip,
+                    "hidden" => Overflow::Hidden,
+                    "auto" | "scroll" | "overlay" => Overflow::Scroll,
+                    _ => return None,
+                })
+            };
+            let (x, y) = pair(toks, one)?;
+            if prop != Prop::OverflowY {
+                s.layout.overflow.x = x;
+            }
+            if prop != Prop::OverflowX {
+                s.layout.overflow.y = y;
+            }
+        }
+        Prop::Flex => {
+            let (mut grow, mut shrink, mut basis) = (1.0, 1.0, Dimension::length(0.0));
+            match word(Some(first)) {
+                "none" => (grow, shrink, basis) = (0.0, 0.0, Dimension::auto()),
+                "auto" if toks.len() == 1 => basis = Dimension::auto(),
+                _ => {
+                    let mut numbers = 0;
+                    for tok in toks {
+                        match (number(tok, &u), numbers) {
+                            (Some(n), 0) => (grow, numbers) = (n, 1),
+                            (Some(n), 1) => (shrink, numbers) = (n, 2),
+                            _ => basis = dimension(cx, tok)?,
+                        }
+                    }
+                    // A bare number keeps `flex-basis: 0%`, which is `content` in an indefinite container.
+                    if toks.len() == numbers {
+                        basis = Dimension::percent(0.0);
+                    }
+                }
+            }
+            (s.layout.flex_grow, s.layout.flex_shrink, s.layout.flex_basis) = (grow, shrink, basis);
+        }
+        Prop::FlexDirection => s.layout.flex_direction = flex_direction(word(Some(first)))?,
+        Prop::FlexWrap => s.layout.flex_wrap = flex_wrap(word(Some(first)))?,
+        Prop::FlexFlow => {
+            for tok in toks {
+                match (flex_direction(word(Some(tok))), flex_wrap(word(Some(tok)))) {
+                    (Some(d), _) => s.layout.flex_direction = d,
+                    (_, Some(w)) => s.layout.flex_wrap = w,
+                    _ => return None,
+                }
+            }
+        }
+        Prop::FlexGrow => s.layout.flex_grow = number(first, &u)?,
+        Prop::FlexShrink => s.layout.flex_shrink = number(first, &u)?,
+        Prop::FlexBasis => s.layout.flex_basis = dimension(cx, first)?,
+        Prop::Gap | Prop::RowGap | Prop::ColumnGap => {
+            let one = |t: &Tok| if word(Some(t)) == "normal" { Some(LengthPercentage::ZERO) } else { lp(cx, t) };
+            let (row, column) = pair(toks, one)?;
+            if prop != Prop::ColumnGap {
+                s.layout.gap.height = row;
+            }
+            if prop != Prop::RowGap {
+                s.layout.gap.width = column;
+            }
+        }
+        Prop::AlignItems => s.layout.align_items = align_items(toks)?,
+        Prop::JustifyItems => s.layout.justify_items = align_items(toks)?,
+        Prop::PlaceItems => {
+            s.layout.align_items = align_items(&toks[..1])?;
+            s.layout.justify_items = align_items(&toks[toks.len() - 1..])?;
+        }
+        Prop::AlignSelf => s.layout.align_self = align_self(toks)?,
+        Prop::JustifySelf => s.layout.justify_self = align_self(toks)?,
+        Prop::PlaceSelf => {
+            s.layout.align_self = align_self(&toks[..1])?;
+            s.layout.justify_self = align_self(&toks[toks.len() - 1..])?;
+        }
+        Prop::AlignContent => s.layout.align_content = align_content(toks)?,
+        Prop::JustifyContent => s.layout.justify_content = align_content(toks)?,
+        Prop::PlaceContent => {
+            s.layout.align_content = align_content(&toks[..1])?;
+            s.layout.justify_content = align_content(&toks[toks.len() - 1..])?;
+        }
+        Prop::GridTemplateColumns => {
+            let (tracks, names) = template(cx, toks)?;
+            s.layout.grid_template_columns = tracks.into_iter().collect();
+            s.layout.grid_template_column_names = names.into_iter().map(|n| n.into_iter().collect()).collect();
+        }
+        Prop::GridTemplateRows => {
+            let (tracks, names) = template(cx, toks)?;
+            s.layout.grid_template_rows = tracks.into_iter().collect();
+            s.layout.grid_template_row_names = names.into_iter().map(|n| n.into_iter().collect()).collect();
+        }
+        Prop::GridTemplateAreas => {
+            s.layout.grid_template_areas = if word(Some(first)) == "none" { None } else { Some(areas(toks)?) }
+        }
+        Prop::GridAutoFlow => {
+            let has = |w: &str| toks.iter().any(|t| word(Some(t)) == w);
+            s.layout.grid_auto_flow = match (has("column"), has("dense")) {
+                (false, false) => GridAutoFlow::Row,
+                (false, true) => GridAutoFlow::RowDense,
+                (true, false) => GridAutoFlow::Column,
+                (true, true) => GridAutoFlow::ColumnDense,
+            }
+        }
+        Prop::GridAutoColumns => s.layout.grid_auto_columns = toks.iter().map(|t| track(cx, t)).collect::<Option<_>>()?,
+        Prop::GridAutoRows => s.layout.grid_auto_rows = toks.iter().map(|t| track(cx, t)).collect::<Option<_>>()?,
+        Prop::GridColumn => s.layout.grid_column = placement_line(toks)?,
+        Prop::GridRow => s.layout.grid_row = placement_line(toks)?,
+        Prop::GridArea => {
+            let parts: Vec<_> = toks.split(|t| *t == Tok::Slash).map(placement).collect::<Option<_>>()?;
+            let named = |p: &GridPlacement<Ident>| {
+                if matches!(p, GridPlacement::NamedLine(..)) { p.clone() } else { GridPlacement::Auto }
+            };
+            let row = parts[0].clone();
+            let column = parts.get(1).cloned().unwrap_or_else(|| named(&row));
+            let row_end = parts.get(2).cloned().unwrap_or_else(|| named(&row));
+            let column_end = parts.get(3).cloned().unwrap_or_else(|| named(&column));
+            s.layout.grid_row = Line { start: row, end: row_end };
+            s.layout.grid_column = Line { start: column, end: column_end };
+        }
+        Prop::GridColumnStart => s.layout.grid_column.start = placement(toks)?,
+        Prop::GridColumnEnd => s.layout.grid_column.end = placement(toks)?,
+        Prop::GridRowStart => s.layout.grid_row.start = placement(toks)?,
+        Prop::GridRowEnd => s.layout.grid_row.end = placement(toks)?,
+        Prop::Color => s.text.color = color(first, cx.parent.text.color, &u)?,
+        Prop::Font => {
+            for (index, tok) in toks.iter().enumerate() {
+                if let Some(size) = font_size(tok, cx.parent.text.size, &u) {
+                    s.text.size = size;
+                    let mut rest = index + 1;
+                    if toks.get(rest) == Some(&Tok::Slash) {
+                        s.text.line_height = line_height(toks.get(rest + 1)?, &Units { em: size, ..u })?;
+                        rest += 2;
+                    }
+                    s.text.family = family(&toks[rest..]);
+                    break;
+                }
+                match word(Some(tok)) {
+                    "italic" | "oblique" => s.text.italic = true,
+                    _ => {
+                        if let Some(w) = weight(tok, cx.parent.text.weight, &u) {
+                            s.text.weight = w;
+                        }
+                    }
+                }
+            }
+        }
+        Prop::FontSize => s.text.size = font_size(first, cx.parent.text.size, &u)?,
+        Prop::FontFamily => s.text.family = family(toks),
+        Prop::FontWeight => s.text.weight = weight(first, cx.parent.text.weight, &u)?,
+        Prop::FontStyle => s.text.italic = word(Some(first)) != "normal",
+        Prop::LineHeight => s.text.line_height = line_height(first, &u)?,
+        Prop::LetterSpacing => s.text.letter_spacing = if word(Some(first)) == "normal" { 0.0 } else { px(first, &u)? },
+        Prop::TextAlign => {
+            s.text.align = match word(Some(first)) {
+                "start" | "-webkit-auto" => Align::Start,
+                "end" => Align::End,
+                "center" => Align::Center,
+                "left" => Align::Left,
+                "right" => Align::Right,
+                "justify" => Align::Justify,
+                _ => return None,
+            }
+        }
+        Prop::TextTransform => {
+            s.text.case = match word(Some(first)) {
+                "none" => Case::None,
+                "uppercase" => Case::Upper,
+                "lowercase" => Case::Lower,
+                "capitalize" => Case::Capitalize,
+                _ => return None,
+            }
+        }
+        Prop::WhiteSpace => set_white_space(&mut s.text, word(Some(first)))?,
+        Prop::TextWrap => match word(Some(first)) {
+            "nowrap" => s.text.nowrap = true,
+            _ => s.text.nowrap = false,
+        },
+        Prop::TextOverflow => s.ellipsis = word(Some(first)) == "ellipsis",
+        Prop::OverflowWrap => s.text.break_anywhere = matches!(word(Some(first)), "anywhere" | "break-word"),
+        Prop::WordBreak => s.text.break_anywhere = matches!(word(Some(first)), "break-all" | "break-word"),
+        Prop::LineClamp => s.line_clamp = number(first, &u).unwrap_or(0.0) as u32,
+        Prop::TextDecoration | Prop::TextDecorationLine => {
+            s.underline = toks.iter().any(|t| word(Some(t)) == "underline")
+        }
+        Prop::VerticalAlign => {
+            s.vertical_align = match word(Some(first)) {
+                "baseline" => VAlign::Baseline,
+                "top" | "text-top" => VAlign::Top,
+                "middle" => VAlign::Middle,
+                "bottom" | "text-bottom" => VAlign::Bottom,
+                "sub" => VAlign::Shift(-0.2 * u.em),
+                "super" => VAlign::Shift(0.34 * u.em),
+                _ => VAlign::Shift(px(first, &u)?),
+            }
+        }
+        Prop::Content => {
+            s.content = match first {
+                Tok::Ident(_) => None,
+                _ => {
+                    let mut out = String::new();
+                    for tok in toks.iter().take_while(|t| **t != Tok::Slash) {
+                        if let Tok::Str(text) = tok {
+                            out.push_str(text);
+                        }
+                    }
+                    Some(out.into())
+                }
+            }
+        }
+        Prop::Background => {
+            s.background = toks.iter().find_map(|t| color(t, current, &u)).unwrap_or(Rgba::TRANSPARENT);
+        }
+        Prop::BackgroundColor => s.background = color(first, current, &u)?,
+        // Prototype: gradients and pictures are parsed later (STOP B).
+        Prop::BackgroundImage => {}
+        Prop::BoxShadow => s.shadows = shadows(toks, current, &u)?,
+        Prop::Outline => {
+            for tok in toks {
+                if let Some(w) = wide(tok) {
+                    s.outline_width = w;
+                } else if let Some(on) = line_style(tok) {
+                    s.outline_on = on;
+                } else {
+                    s.outline_color = color(tok, current, &u)?;
+                }
+            }
+        }
+        Prop::OutlineWidth => s.outline_width = wide(first)?,
+        Prop::OutlineStyle => s.outline_on = line_style(first)?,
+        Prop::OutlineColor => s.outline_color = color(first, current, &u)?,
+        Prop::OutlineOffset => s.outline_offset = px(first, &u)?,
+        Prop::Transform => s.transform = transform(toks, &u)?,
+        Prop::Translate => {
+            s.translate = if word(Some(first)) == "none" {
+                (Lp::default(), Lp::default())
+            } else {
+                (small(first, &u)?, toks.get(1).map_or(Some(Lp::default()), |t| small(t, &u))?)
+            }
+        }
+        Prop::Scale => {
+            s.scale = if word(Some(first)) == "none" {
+                (1.0, 1.0)
+            } else {
+                let x = fraction(first, &u)?;
+                (x, toks.get(1).map_or(Some(x), |t| fraction(t, &u))?)
+            }
+        }
+        Prop::Rotate => s.rotate = if word(Some(first)) == "none" { 0.0 } else { angle(first, &u)? },
+        Prop::PointerEvents => s.text.pointer_events = word(Some(first)) != "none",
+    }
+    Some(())
+}
+
+fn flex_direction(value: &str) -> Option<FlexDirection> {
+    Some(match value {
+        "row" => FlexDirection::Row,
+        "row-reverse" => FlexDirection::RowReverse,
+        "column" => FlexDirection::Column,
+        "column-reverse" => FlexDirection::ColumnReverse,
+        _ => return None,
+    })
+}
+
+fn flex_wrap(value: &str) -> Option<FlexWrap> {
+    Some(match value {
+        "nowrap" => FlexWrap::NoWrap,
+        "wrap" => FlexWrap::Wrap,
+        "wrap-reverse" => FlexWrap::WrapReverse,
+        _ => return None,
+    })
+}
+
+/// Fixes values that depend on other properties, after every declaration.
+pub fn finish(s: &mut Style, blockified: bool) {
+    if s.outer == Outer::Inline && (blockified || s.layout.position.is_out_of_flow()) {
+        s.outer = Outer::Block;
+    }
+    let border = |i: usize| if s.border_on[i] { s.border_width[i] } else { 0.0 };
+    let from = LengthPercentage::from_length::<f32>;
+    s.layout.border = Rect { top: from(border(T)), right: from(border(R)), bottom: from(border(B)), left: from(border(L)) };
+    // `visible` computes to `auto` when the other axis scrolls.
+    let o = &mut s.layout.overflow;
+    let scrolls = |v: Overflow| matches!(v, Overflow::Hidden | Overflow::Scroll);
+    if scrolls(o.x) && o.y == Overflow::Visible {
+        o.y = Overflow::Scroll;
+    }
+    if scrolls(o.y) && o.x == Overflow::Visible {
+        o.x = Overflow::Scroll;
+    }
+    s.clips = o.x != Overflow::Visible || o.y != Overflow::Visible;
+    s.layout.scrollbar_width = 0.0;
+}
+
+pub fn no_size() -> Size<Option<f32>> {
+    Size { width: None, height: None }
+}
