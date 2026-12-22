@@ -65,7 +65,14 @@ export class HTMLImageElement extends HTMLElement {
   declare decoding: string
   /** The address of the picture that loads or is shown. */
   currentSrc = ''
+  /** Only while the engine has the element: a page forgets its elements without a word, and the cache must be able to drop the picture. */
   private picture: LoadedImage | null = null
+  /** Of the last picture, also when it is not held any more. */
+  private size: Size | null = null
+  /** The same address can be asked for again. */
+  private failed = false
+  /** The element came back and gets its picture from the cache. The page does not notice. */
+  private quiet = false
   private density = 1
   /** Grows with each request, so a late answer is known as such. */
   private request = 0
@@ -84,10 +91,10 @@ export class HTMLImageElement extends HTMLElement {
     this.setAttribute('src', value)
   }
   get naturalWidth(): number {
-    return this.picture ? Math.round(this.picture.width / this.density) : 0
+    return this.size ? Math.round(this.size.width / this.density) : 0
   }
   get naturalHeight(): number {
-    return this.picture ? Math.round(this.picture.height / this.density) : 0
+    return this.size ? Math.round(this.size.height / this.density) : 0
   }
   get width(): number {
     return this._id ? this.offsetWidth : Number(this.getAttribute('width')) || this.naturalWidth
@@ -102,10 +109,10 @@ export class HTMLImageElement extends HTMLElement {
     this.setAttribute('height', value)
   }
   get complete(): boolean {
-    return !this.queued && !this.busy
+    return !this.queued && (!this.busy || this.quiet)
   }
   decode(): Promise<void> {
-    if (this.complete) return this.picture ? Promise.resolve() : Promise.reject(broken())
+    if (this.complete) return this.size ? Promise.resolve() : Promise.reject(broken())
     return new Promise((resolve, reject) => this.waiting.push({ resolve, reject }))
   }
 
@@ -132,7 +139,7 @@ export class HTMLImageElement extends HTMLElement {
     return choices.find((entry) => entry.density >= pixelRatio) ?? choices[choices.length - 1] ?? null
   }
 
-  private load(choice: Choice | null, again = false): void {
+  private load(choice: Choice | null, again = false, quiet = false): void {
     if (!choice) {
       this.request++
       this.busy = false
@@ -141,7 +148,7 @@ export class HTMLImageElement extends HTMLElement {
       return
     }
     const url = absoluteUrl(choice.url)
-    if (url === this.currentSrc && !again) return
+    if (url === this.currentSrc && !again && !this.failed) return
     if (this.getAttribute('loading')?.toLowerCase() === 'lazy' && !this.near) {
       // A lazy picture outside the document waits until it is inserted.
       if (this._id) whenNear(this)
@@ -151,6 +158,8 @@ export class HTMLImageElement extends HTMLElement {
     if (!platform.loadImage) return warn('`document.platform.loadImage` is not set, so pictures stay empty')
     const request = ++this.request
     this.busy = true
+    this.failed = false
+    this.quiet = quiet
     this.currentSrc = url
     platform.loadImage(url, (source) => (request === this.request ? this.fit(source, choice.density) : null)).then(
       (picture) => {
@@ -158,11 +167,12 @@ export class HTMLImageElement extends HTMLElement {
         this.busy = false
         this.show(picture, choice.density)
         for (const { resolve } of this.waiting.splice(0)) resolve()
-        this.dispatchEvent(new Event('load'))
+        if (!quiet) this.dispatchEvent(new Event('load'))
       },
       (error: unknown) => {
         if (request !== this.request) return
         this.busy = false
+        this.failed = true
         this.show(null, 1)
         for (const { reject } of this.waiting.splice(0)) reject(broken())
         if (!this.dispatchEvent(new Event('error', { cancelable: true }))) return
@@ -185,9 +195,11 @@ export class HTMLImageElement extends HTMLElement {
 
   private show(picture: LoadedImage | null, density: number): void {
     const old = this.picture
-    this.picture = picture
+    this.size = picture && { width: picture.width, height: picture.height }
     this.density = density
+    this.picture = this._id ? picture : null
     if (this._id) this.write(this.ownerDocument._bridge)
+    else picture?.release()
     old?.release()
   }
   private write(bridge: Bridge): void {
@@ -199,12 +211,21 @@ export class HTMLImageElement extends HTMLElement {
   }
   override _writeState(bridge: Bridge): void {
     this.ownerDocument._images.add(this)
-    if (this.picture) this.write(bridge)
-    else if (!this.busy) this.update()
+    if (this.size) this.write(bridge)
+    if (this.picture || this.busy) return
+    if (this.size && !this.queued) this.load(this.choose(), true, true)
+    else this.update()
   }
   override _released(): void {
     this.ownerDocument._images.delete(this)
     lazy.get(this.ownerDocument)?.unobserve(this)
+    // Not at once: the page can put it into another place in the same turn.
+    if (this.picture) void Promise.resolve().then(() => this.letGo())
+  }
+  private letGo(): void {
+    if (this._id) return
+    this.picture?.release()
+    this.picture = null
   }
   override _cloneInto(clone: HTMLElement): void {
     ;(clone as HTMLImageElement).update()

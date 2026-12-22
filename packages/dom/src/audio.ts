@@ -168,9 +168,7 @@ export class HTMLAudioElement extends HTMLElement {
     this.busy = true
     this.currentSrc = url
     this.tell('loadstart')
-    const loadAudio = platform.loadAudio.bind(platform)
-    // One step later: QuickJS reports a promise that is rejected before anybody listens.
-    Promise.resolve().then(() => loadAudio(url, () => request === this.request && this.finish())).then(
+    platform.loadAudio(url, () => request === this.request && this.finish()).then(
       (sound) => {
         if (request !== this.request) return sound.release()
         this.busy = false

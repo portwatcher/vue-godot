@@ -1,8 +1,8 @@
 // What only the engine has, or what a headless Chrome cannot show: lists, Back, the picture loader, transitions, 3D.
-import { BoxMesh, Camera3D, Color, DirAccess, FileAccess, MeshInstance3D, Node3D, PackedByteArray, StandardMaterial3D, SubViewport, type Texture2D, Time, Vector3, type Viewport } from 'godot'
-import { createApp, h, ref, Transition } from 'vue'
+import { BoxMesh, Camera3D, Color, DirAccess, FileAccess, MeshInstance3D, Node3D, PackedByteArray, Performance, StandardMaterial3D, SubViewport, type Texture2D, Time, Vector3, type Viewport } from 'godot'
+import { createApp, h, ref, Teleport, Transition, type VNode } from 'vue'
 import type { Document } from '../src/document'
-import type { GodotViewElement, HTMLAudioElement, HTMLElement, HTMLImageElement, HTMLInputElement, HTMLSelectElement } from '../src/index'
+import type { GodotViewElement, HTMLAudioElement, HTMLDialogElement, HTMLElement, HTMLImageElement, HTMLInputElement, HTMLSelectElement } from '../src/index'
 import { createAudioLoader, createImageLoader, SceneView } from '../src/godot'
 import type { Input } from './scenario'
 import type { TestHost } from './slice-godot'
@@ -114,6 +114,54 @@ export async function runChecks({ document, host, input, frames, viewport, addre
   await until(() => disk.complete)
   equal('img: from the disk, in another size', (host.textures.get(disk._id) as Texture2D | undefined)?.get_width(), 192)
 
+  // ------------------------------------------------------- 50 page changes
+  const loader = createImageLoader({ directory: folder, maxBytes: 1 << 20 })
+  document.platform = { loadImage: loader }
+  const number = ref(0)
+  const place50 = document.createElement('div')
+  page.replaceChildren(place50)
+  const pages = createApp(() => h('section', { key: number.value }, [
+    ...Array.from({ length: 4 }, (_, index) => h('img', { class: 'h-32 w-24', src: `${address}/page${number.value}x${index}-300x400.png`, onClick: () => undefined })),
+    h('input', { value: 'text' }),
+    h(Teleport, { to: 'body' }, h('dialog', { onVnodeMounted: ({ el }: VNode) => (el as unknown as HTMLDialogElement).showModal() }, [h('button', 'Close')])),
+  ]))
+  pages.mount(place50 as never)
+  const loadedAll = (): boolean => (place50.querySelectorAll('img') as HTMLImageElement[]).every((entry) => entry.complete && entry.naturalWidth > 0)
+  await until(loadedAll)
+  await frames(3)
+  const objects = (): number => Number(Performance.get_monitor(Performance.Monitor.OBJECT_COUNT))
+  const resources = (): number => Number(Performance.get_monitor(Performance.Monitor.OBJECT_NODE_COUNT))
+  const [nodesBefore, objectsBefore, own] = [resources(), objects(), document._bridge.size]
+  for (number.value = 1; number.value < 50; number.value++) {
+    await frames(2)
+    await until(loadedAll)
+  }
+  await frames(5)
+  equal('50 page changes: nodes of the DOM and of Godot', [document._bridge.size, resources()], [own, nodesBefore])
+  less('50 page changes: decoded pictures in memory, MiB', loader.bytes / (1 << 20), 1.3)
+  equal('50 page changes: pictures of the page, dialogs', [document._images.size, document._bridge.layers.length], [4, 1])
+  checks.push({ name: '50 page changes: more objects of Godot', passed: true, found: String(objects() - objectsBefore) })
+  pages.unmount()
+
+  // ---------------------------------------- focus after a dialog, composition
+  const [opener, , modal] = await show('<button class="btn">Open</button><input class="input" value="field"><dialog class="modal"><div class="modal-box"><input class="input"><button class="btn">Close</button></div></dialog>')
+  const dialog = modal as HTMLDialogElement
+  const focusLog: string[] = []
+  opener.focus()
+  for (const type of ['focusin', 'focusout']) document.addEventListener(type, (event) => focusLog.push(`${type} ${(event.target as HTMLElement).localName}`))
+  dialog.addEventListener('close', () => focusLog.push('close'))
+  dialog.showModal()
+  await frames(2)
+  const inside = document.activeElement
+  dialog.close()
+  await until(() => focusLog.includes('close'))
+  equal('focus: into the dialog and back to its opener', [inside.localName, document.activeElement === opener, focusLog], ['input', true, ['focusout button', 'focusin input', 'focusout input', 'focusin button', 'close']])
+  dialog.showModal()
+  opener.remove()
+  document.handleBack()
+  await frames(3)
+  equal('focus: the opener is gone', document.activeElement.localName, 'body')
+
   // ---------------------------------------------- computed values, transitions
   const [styled] = await show('<div class="w-1/2 p-4 text-sm" style="--gap: 3px; color: rgb(1 2 3)">x</div>')
   const style = document._window.getComputedStyle(styled)
@@ -167,8 +215,15 @@ export async function runChecks({ document, host, input, frames, viewport, addre
   equal('audio: ends once', [audio.ended, audio.paused, audio.currentTime], [true, true, 0.5])
   audio.src = 'user://missing.mp3'
   equal('audio: a missing file', await audio.play().catch((error: Error) => error.name), 'NotSupportedError')
+  for (let count = 0; count < 20; count++) {
+    const click = document.createElement('audio') as HTMLAudioElement
+    click.src = tone
+    await click.play()
+    click.playbackRate = 8
+    await until(() => click.ended)
+  }
   await frames(3)
-  equal('audio: no player is left', viewport.get_child_count(), players)
+  equal('audio: 20 forgotten sounds leave no player', viewport.get_child_count(), players)
 
   // -------------------------------------------------------------- 3D scene
   const scene = new Node3D()

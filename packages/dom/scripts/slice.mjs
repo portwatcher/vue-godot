@@ -131,7 +131,7 @@ for (const { name, passed, found } of godot.checks) {
   failed ||= !passed
 }
 // The checks load the big picture three times and ask for it once.
-const [asked, wanted] = [requests.godot.filter((name) => name !== 'big'), requests.chrome].map((names) => names.sort().join(' '))
+const [asked, wanted] = [requests.godot.filter((name) => !/^(big|page)/.test(name)), requests.chrome].map((names) => names.sort().join(' '))
 const big = requests.godot.filter((name) => name === 'big').length
 console.log(`requests for pictures: ${asked} (Chrome: ${wanted}), the big one ${big} time`)
 failed ||= asked !== wanted || big !== 1

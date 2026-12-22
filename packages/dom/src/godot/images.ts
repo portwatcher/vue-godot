@@ -24,6 +24,9 @@ interface Entry {
   users: number
 }
 
+/** The files of the disk cache: hash of the address, end of the life, size. */
+const CACHED = /^[\da-f]{64}-(\d+)-(\d+)$/
+
 type Format = 'png' | 'jpg' | 'webp' | 'bmp' | 'svg'
 
 function formatOf(bytes: Uint8Array): Format | null {
@@ -77,8 +80,10 @@ class DiskCache {
     const names = DirAccess.get_files_at(this.directory)
     for (let index = 0; index < names.size(); index++) {
       const name = String(names.get(index))
-      const [key, expires, size] = name.split('-')
-      if (Number(expires) > Date.now()) this.files.set(key, { name, expires: Number(expires), size: Number(size) })
+      const [, expires, size] = CACHED.exec(name) ?? []
+      // The app can have other files in this folder.
+      if (!expires) continue
+      if (Number(expires) > Date.now()) this.files.set(name.slice(0, 64), { name, expires: Number(expires), size: Number(size) })
       else DirAccess.remove_absolute(`${this.directory}/${name}`)
     }
     return this.files

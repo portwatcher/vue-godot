@@ -35,6 +35,9 @@ export function nextFrame(callback: () => void): void {
   else runtime.setTimeout(callback, 16)
 }
 
+/** `location` of `@vue-godot/browser`. Undefined without it. */
+export const appLocation = (): { href?: string } | undefined => runtime.location
+
 /** Resolves against the address of the app. Null when the text is no URL. */
 export function resolveUrl(url: string): ParsedUrl | null {
   const { URL, location } = runtime

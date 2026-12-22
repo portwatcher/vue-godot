@@ -1,6 +1,6 @@
 import type { ElementHost, Environment } from '@vue-godot/css'
 import { Bridge } from './bridge.js'
-import { warn } from './env.js'
+import { appLocation, warn } from './env.js'
 import { createHtmlElement, type FormControl } from './elements.js'
 import { Event, type EventTarget, pageOffset } from './events.js'
 import type { HTMLImageElement } from './image.js'
@@ -53,6 +53,16 @@ export class Document extends ParentNode {
   }
   get defaultView(): unknown {
     return globalThis
+  }
+  get location(): { href?: string } | undefined {
+    return appLocation()
+  }
+  get URL(): string {
+    return appLocation()?.href ?? 'about:blank'
+  }
+  /** There is no `<base>`. */
+  get baseURI(): string {
+    return this.URL
   }
   override get textContent(): null {
     return null

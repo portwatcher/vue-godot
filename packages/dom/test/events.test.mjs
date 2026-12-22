@@ -219,3 +219,12 @@ test('events of another library reach window', async () => {
   listeners.popstate({ type: 'popstate', state: 5 })
   assert.deepEqual(seen, [5, true])
 })
+
+test('a closed dialog does not keep the focus when its opener is gone', () => {
+  document.body.innerHTML = '<dialog><input></dialog>'
+  const dialog = document.body.firstElementChild
+  dialog.showModal()
+  dialog.firstElementChild.focus()
+  dialog.close()
+  assert.equal(document.activeElement, document.body)
+})

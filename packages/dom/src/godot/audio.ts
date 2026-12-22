@@ -31,26 +31,48 @@ export function createAudioLoader(parent: Node, { resolve = (url) => url, bus = 
     }
     const duration = stream?.get_length() ?? 0
     if (!stream || !duration) throw new Error('The sound has no format that Godot can play')
-    const player = new AudioStreamPlayer()
-    player.stream = stream
-    player.bus = bus
-    parent.add_child(player)
-    player.connect('finished', new Callable(onEnd))
+    // Only a sound that runs has a player. A page can forget its `Audio` at any time, and nobody would free the node.
+    let player: AudioStreamPlayer | null = null
+    let [volume, rate] = [1, 1]
+    const apply = (): void => {
+      if (!player) return
+      player.volume_linear = volume
+      player.pitch_scale = rate
+    }
+    const stop = (): void => {
+      const old = player
+      player = null
+      old?.stop()
+      old?.queue_free()
+    }
+    const start = (): AudioStreamPlayer => {
+      const made = new AudioStreamPlayer()
+      made.stream = stream
+      made.bus = bus
+      parent.add_child(made)
+      made.connect('finished', new Callable(() => {
+        onEnd()
+        // A loop has started it again.
+        if (player === made && !made.is_playing()) stop()
+      }))
+      return made
+    }
     return {
       duration,
       get position() {
-        return player.get_playback_position()
+        return player?.get_playback_position() ?? 0
       },
-      play: (from) => player.play(from),
-      stop: () => player.stop(),
-      set: (volume, rate) => {
-        player.volume_linear = volume
-        player.pitch_scale = rate
+      play: (from) => {
+        player ??= start()
+        apply()
+        player.play(from)
       },
-      release: () => {
-        player.stop()
-        player.queue_free()
+      stop,
+      set: (newVolume, newRate) => {
+        ;[volume, rate] = [newVolume, newRate]
+        apply()
       },
+      release: stop,
     } satisfies LoadedAudio
   }
 }

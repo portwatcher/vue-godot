@@ -70,7 +70,7 @@ export abstract class FormControl extends HTMLElement {
     this._check()
   }
   override _attributeChanged(name: string, _old: string | null, _value: string | null): void {
-    if (this._id && (name === 'disabled' || name === 'readonly' || name === 'type' || LIMITS.includes(name))) this._check()
+    if (this._id && (name === 'disabled' || name === 'readonly' || name === 'type' || name === 'value' || LIMITS.includes(name))) this._check()
   }
   get validity(): ValidityState {
     const state = noProblems()
@@ -156,14 +156,16 @@ abstract class TextControl extends FormControl {
     this._check()
   }
   override _settle(bridge: Bridge): void {
-    if (!this.native || this.own === null) return
+    if (!this.native) return
+    const { value } = this
     // Writing the same text again would move the caret.
-    if (bridge.host?.getTextState(this._id).value !== this.own) bridge.host?.setTextState(this._id, { value: this.own })
+    if (bridge.host?.getTextState(this._id).value === value) return
+    bridge.host?.setTextState(this._id, { value })
+    bridge.endComposition(this)
   }
   override _writeState(bridge: Bridge): void {
     super._writeState(bridge)
-    if (this.own === null && this.native) this.own = this.clean(this.defaultValue)
-    if (this.own) bridge.defer(this)
+    if (this.native && this.value) bridge.defer(this)
   }
   override _typed(): void {
     if (!this.native) return
@@ -226,6 +228,16 @@ abstract class TextControl extends FormControl {
 
 const NOT_TEXT = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 'image', 'file', 'hidden', 'range', 'color'])
 const TYPES = new Set([...NOT_TEXT, 'text', 'password', 'email', 'url', 'tel', 'search', 'number', 'date', 'time', 'datetime-local', 'month', 'week'])
+
+/** Null for a pattern that is no regular expression. It counts as absent, as in browsers. */
+function compiled(pattern: string): RegExp | null {
+  try {
+    return new RegExp(`^(?:${pattern})$`, 'u')
+  } catch {
+    warn(`\`pattern\` is not a valid regular expression: ${pattern}`)
+    return null
+  }
+}
 
 /** Types with a picker of the platform. */
 const PICKED = new Set(['date', 'time', 'datetime-local', 'month', 'week'])
@@ -554,7 +566,7 @@ export class HTMLInputElement extends TextControl {
     if (type === 'email') state.typeMismatch = !EMAIL.test(value)
     if (type === 'url') state.typeMismatch = !URL_TEXT.test(value)
     const pattern = this.getAttribute('pattern')
-    if (pattern !== null) state.patternMismatch = !new RegExp(`^(?:${pattern})$`, 'u').test(value)
+    if (pattern !== null) state.patternMismatch = compiled(pattern)?.test(value) === false
     // The formats of dates and times sort as text.
     if (PICKED.has(type)) {
       const [first, last] = [this.getAttribute('min'), this.getAttribute('max')]
@@ -582,6 +594,9 @@ export class HTMLTextAreaElement extends TextControl {
   }
   /** The text is the value of the native control, not a box. */
   override _materializeChildren(): void {}
+  override _childrenChanged(): void {
+    if (this._id && this.own === null) this.ownerDocument._bridge.defer(this)
+  }
 }
 
 export class HTMLOptionElement extends HTMLElement {
@@ -845,6 +860,8 @@ export class HTMLDialogElement extends HTMLElement {
     const bridge = this.ownerDocument._bridge
     bridge.leaveTopLayer(this)
     if (this._id) bridge.read()?.hideTopLayer(this._id)
+    // Whoever had the focus before is gone, so the engine left it in the dialog, which nobody sees any more.
+    if (bridge.active && this.contains(bridge.active)) bridge.read()?.blur()
   }
   /** `showModal()` can run before the engine is attached. */
   override _writeState(bridge: Bridge): void {

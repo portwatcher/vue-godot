@@ -256,3 +256,16 @@ test('links: address, fragment, download and window.open', () => {
   delete globalThis.location
   document.setEnvironment(ENVIRONMENT)
 })
+
+test('an untouched control follows its markup, and a broken pattern counts as absent', async () => {
+  body.innerHTML = '<input value="a"><textarea>a</textarea><input pattern="[\\w-.]+" value="b">'
+  const [input, area, field] = body.children
+  await inStep(assert)
+  input.setAttribute('value', 'b')
+  area.defaultValue = 'b'
+  await inStep(assert)
+  assert.deepEqual([input.value, area.value, host.getTextState(area._id).value, field.validity.valid], ['b', 'b', 'b', true])
+  host.type(input._id, 'typed')
+  input.setAttribute('value', 'c')
+  assert.equal(input.value, 'typed')
+})

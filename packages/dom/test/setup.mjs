@@ -3,6 +3,8 @@ import { installDom } from '../dist/index.js'
 import { FakeHost } from '../dist/testing.js'
 
 globalThis.requestAnimationFrame ??= (callback) => setTimeout(() => callback(performance.now()), 5)
+// Without a hook, the development build of Vue keeps every component for 3 seconds, which looks like a leak.
+globalThis.__VUE_DEVTOOLS_GLOBAL_HOOK__ = { emit() {}, on() {} }
 export const document = installDom()
 export const host = new FakeHost()
 export const ENVIRONMENT = {

@@ -32,6 +32,10 @@ export class MediaQueryList extends EventTarget {
   override _listenerAdded(): void {
     this.view.queries.add(this)
   }
+  override removeEventListener(...values: Parameters<EventTarget['removeEventListener']>): void {
+    super.removeEventListener(...values)
+    if (!this._listeners) this.view.queries.delete(this)
+  }
   addListener(listener: (event: Event) => void): void {
     this.addEventListener('change', listener)
   }
@@ -41,7 +45,6 @@ export class MediaQueryList extends EventTarget {
   /** @internal */
   _update(): void {
     const { matches } = this
-    if (!this._listeners) this.view.queries.delete(this)
     if (matches === this.last) return
     this.last = matches
     this.dispatchEvent(new MediaQueryListEvent('change', { media: this.media, matches }))

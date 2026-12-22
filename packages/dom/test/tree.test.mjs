@@ -156,3 +156,8 @@ test('matchMedia and resize follow the environment', () => {
   assert.equal(dark.matches, true)
   document.setEnvironment(ENVIRONMENT)
 })
+
+test('getElementsByClassName takes any class name', () => {
+  body.innerHTML = '<p class="w-1/2 md:flex"></p>'
+  assert.equal(body.getElementsByClassName('w-1/2 md:flex').length, 1)
+})

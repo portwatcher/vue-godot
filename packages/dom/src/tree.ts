@@ -6,7 +6,7 @@ import { parseHtml, serializeChildren, serializeNode } from './html.js'
 import { createDataset, DOMTokenList } from './lists.js'
 import { mutations } from './mutations.js'
 import { DOMRect } from './rect.js'
-import { matchesAny, parseSelectors } from './selectors.js'
+import { escapeCss, matchesAny, parseSelectors } from './selectors.js'
 import { CSSStyleDeclaration } from './style.js'
 
 export const HTML_NS = 'http://www.w3.org/1999/xhtml'
@@ -374,7 +374,7 @@ export abstract class ParentNode extends Node {
     return this.querySelectorAll(name)
   }
   getElementsByClassName(names: string): Element[] {
-    return this.querySelectorAll(names.trim().split(/\s+/).map((name) => `.${name}`).join(''))
+    return this.querySelectorAll(names.trim().split(/\s+/).map((name) => `.${escapeCss(name)}`).join(''))
   }
 
   /** @internal */

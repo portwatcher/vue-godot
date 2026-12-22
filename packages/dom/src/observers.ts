@@ -104,10 +104,11 @@ export function checkIntersections(bridge: Bridge): void {
   nextFrame(() => {
     scheduled.delete(bridge)
     const observers = [...(watching.get(bridge) ?? [])]
-    if (!observers.length || !bridge.host) return
-    const found = observers.map((observer) => observer._measure())
-    // What the callbacks write counts as a new change.
+    if (!observers.length) return
+    const found = bridge.host ? observers.map((observer) => observer._measure()) : []
+    // What the callbacks write counts as a new change, and so does the next host.
     bridge.onWrite = () => checkIntersections(bridge)
+    if (!bridge.host) return
     observers.forEach((observer, index) => observer._deliver(found[index]))
   })
 }

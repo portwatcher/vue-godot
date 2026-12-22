@@ -242,7 +242,7 @@ export class FakeHost implements ElementHost {
   }
   getTextState(id: NodeId): TextControlState {
     this.flush()
-    return this.texts.get(id) ?? { value: '', selectionStart: 0, selectionEnd: 0 }
+    return this.texts.get(id) ?? { value: this.batch.nodes.get(id)?.attributes.get('value') ?? '', selectionStart: 0, selectionEnd: 0 }
   }
   setTextState(id: NodeId, state: Partial<TextControlState>): void {
     const old = this.getTextState(id)

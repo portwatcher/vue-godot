@@ -201,3 +201,23 @@ test('img: addresses that are not of the web stay as they are', async () => {
     assert.equal(requests.at(-1).url, url)
   }
 })
+
+test('img: the same address again after an error, and back from the cache without a second load event', async () => {
+  let online = false
+  const { loadImage } = document.platform
+  document.platform.loadImage = (url, fit) => loadImage(online ? url : 'bad', fit)
+  const img = image('<img src="a.png">')
+  const log = []
+  for (const type of ['load', 'error']) img.addEventListener(type, (event) => (event.preventDefault(), log.push(type)))
+  await wait()
+  online = true
+  img.src = 'a.png'
+  await wait()
+  assert.deepEqual([log, img.naturalWidth], [['error', 'load'], 1200])
+  img.remove()
+  await wait()
+  assert.deepEqual([requests[1].released, img.naturalWidth, img.complete], [1, 1200, true])
+  body.append(img)
+  await wait()
+  assert.deepEqual([log.length, requests.length, host.textures.get(img._id) === requests[2].texture], [2, 3, true])
+})

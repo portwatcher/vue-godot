@@ -83,11 +83,15 @@ export class Bridge {
 
   private readonly nodes: (Node | null)[] = [null]
   private readonly free: NodeId[] = []
+  /** Ids of this turn. The engine can still have an event for them in its queue, which must not reach a new node. */
+  private freed: NodeId[] = []
   private readonly wanted = new Set<HostEventType>(ALWAYS)
   /** DOM event types that `want()` has seen. Every listener of a page asks. */
   private readonly asked = new Set<string>()
   private readonly deferred = new Set<Element>()
   private readonly unwatched = new Set<Element>()
+  /** The text control in which the system composes text, for example Pinyin. */
+  private composing: Element | null = null
   /** The element that the mouse events of a finger touched last. */
   private hovered: Element | null = null
   /** The finger that can still make a tap. */
@@ -146,7 +150,14 @@ export class Bridge {
   }
   releaseInner(id: NodeId): void {
     this.nodes[id] = null
-    this.free.push(id)
+    this.recycle(id)
+  }
+  private recycle(id: NodeId): void {
+    if (this.freed.push(id) > 1) return
+    void Promise.resolve().then(() => {
+      for (const old of this.freed) this.free.push(old)
+      this.freed = []
+    })
   }
 
   destroy(node: Node): void {
@@ -156,11 +167,12 @@ export class Bridge {
   private forget(node: Node): void {
     if (node._id) {
       this.nodes[node._id] = null
-      this.free.push(node._id)
+      this.recycle(node._id)
       node._id = 0
       if (node instanceof Element) {
         if (this.active === node) this.active = null
         if (this.hovered === node) this.hovered = null
+        if (this.composing === node) this.composing = null
         if (this.layers.length) this.leaveTopLayer(node)
         node._released()
       }
@@ -176,6 +188,10 @@ export class Bridge {
   /** A subtree leaves the document but stays in the engine, which hides its dialogs. */
   detachNode(node: Node): void {
     this.batch.detach(node._id)
+    // The engine drops both without an event.
+    if (this.active && node.contains(this.active)) this.active = null
+    const { composing } = this
+    if (composing && node.contains(composing)) void Promise.resolve().then(() => this.endComposition(composing))
     for (const layer of [...this.layers]) {
       if (!node.contains(layer)) continue
       this.leaveTopLayer(layer)
@@ -196,7 +212,7 @@ export class Bridge {
     return this.nodes[id] ?? null
   }
   get size(): number {
-    return this.nodes.length - 1 - this.free.length
+    return this.nodes.length - 1 - this.free.length - this.freed.length
   }
 
   /** Runs `element._settle()` before the next read or in a microtask. */
@@ -214,10 +230,11 @@ export class Bridge {
     const list = [...this.deferred]
     this.deferred.clear()
     for (const element of list) {
+      const unwatched = this.unwatched.delete(element)
       if (!element._id) continue
       element._writeStyle()
       element._settle(this)
-      if (this.unwatched.delete(element) && element._observed) this.host?.listen(element._id, 'resize', true)
+      if (unwatched && element._observed) this.host?.listen(element._id, 'resize', true)
     }
   }
 
@@ -279,10 +296,11 @@ export class Bridge {
       case 'keydown':
       case 'keyup': {
         const { key, code, repeat } = event
+        const isComposing = this.composing === target
         const open = this.send(target, new KeyboardEvent(event.type, {
-          bubbles: true, cancelable: true, composed: true, key, code, repeat, ...modifiers(event),
+          bubbles: true, cancelable: true, composed: true, key, code, repeat, isComposing, ...modifiers(event),
         }))
-        if (open && event.type === 'keydown') target._keyDefault(key)
+        if (open && event.type === 'keydown' && !isComposing && target._id) target._keyDefault(key)
         return !open
       }
       case 'focusin':
@@ -302,10 +320,12 @@ export class Bridge {
         if (event.type === 'input') target._typed()
         return !this.send(target, new InputEvent(event.type, {
           bubbles: true, cancelable: event.type === 'beforeinput', composed: true, data: event.data, inputType: event.inputType,
+          isComposing: this.composing === target,
         }))
       case 'compositionstart':
       case 'compositionupdate':
       case 'compositionend':
+        this.composing = event.type === 'compositionend' ? null : target
         target._typed()
         this.send(target, new CompositionEvent(event.type, { bubbles: true, composed: true, data: event.data ?? '' }))
         return false
@@ -351,6 +371,13 @@ export class Bridge {
     }
   }
 
+  /** For a composition that the engine drops without a word. `v-model` waits for this event. */
+  endComposition(target: Element): void {
+    if (this.composing !== target) return
+    this.composing = null
+    this.send(target, new CompositionEvent('compositionend', { bubbles: true, composed: true }))
+  }
+
   private pointer(event: PointerHostEvent, target: Element): boolean {
     const { type } = event
     const relatedTarget = this.element(event.related)
@@ -381,7 +408,7 @@ export class Bridge {
       return !open
     }
     const open = this.send(target, new PointerEvent(type, init))
-    if (open) target._pointerDefault(event)
+    if (open && target._id) target._pointerDefault(event)
     const touch = event.pointerType === 'touch'
     const twin = MOUSE_TWIN[type]
     // `preventDefault()` on `pointerdown` stops the mouse events, but only `mousedown` can stop the focus change.
