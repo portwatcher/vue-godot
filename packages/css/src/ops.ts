@@ -1,6 +1,6 @@
 /** Opcodes of the change batch. Keep in step with `native/core/src/ffi.rs`. */
 const OP = {
-  createElement: 1,
+  defineString: 1,
   createText: 2,
   createComment: 3,
   insert: 4,
@@ -12,7 +12,14 @@ const OP = {
   setState: 10,
   naturalSize: 11,
   detach: 12,
+  createElement: 13,
+  setLongAttribute: 14,
 } as const
+
+/** A string that is longer than this, and not a class list, is probably used once. */
+const SHARED_LENGTH = 32
+/** After so many strings the table starts again, so that it cannot grow for ever. */
+const TABLE_SIZE = 4096
 
 /** Public id of a node. The renderer allocates them; 0 means "no node". */
 export type NodeId = number
@@ -20,14 +27,27 @@ export type NodeId = number
 /**
  * Collects tree changes in one buffer. The renderer sends it to the engine
  * once for each flush, so a Vue update costs one native call.
+ *
+ * Tags, attribute names and values that come back often are sent once and then
+ * named by a number. The engine keeps these strings, so all batches for one
+ * document must come from one `ChangeBatch`, in the order of the `take()` calls.
  */
 export class ChangeBatch {
   private bytes = new Uint8Array(4096)
   private view = new DataView(this.bytes.buffer)
   private length = 0
+  private readonly strings = new Map<string, number>()
+  /** Operations since the last `take()`. */
   count = 0
+  /** Called when the first operation goes into an empty batch. */
+  onFirst: (() => void) | null = null
 
   private begin(op: number, id: NodeId, extra: number): void {
+    this.write(op, id, extra)
+    if (this.count++ === 0) this.onFirst?.()
+  }
+
+  private write(op: number, id: number, extra: number): void {
     const needed = this.length + 5 + extra
     if (needed > this.bytes.length) {
       const next = new Uint8Array(Math.max(needed, this.bytes.length * 2))
@@ -37,7 +57,23 @@ export class ChangeBatch {
     }
     this.bytes[this.length++] = op
     this.u32(id)
-    this.count++
+  }
+
+  /** The number of a shared string. The engine learns a new one here. */
+  private shared(text: string): number {
+    let index = this.strings.get(text)
+    if (index === undefined) {
+      index = this.strings.size
+      this.strings.set(text, index)
+      this.write(OP.defineString, index, 4 + text.length * 3)
+      this.text(text)
+    }
+    return index
+  }
+
+  /** Every operation calls this first: numbers from before a restart must not go into the batch after it. */
+  private room(): void {
+    if (this.strings.size >= TABLE_SIZE) this.strings.clear()
   }
 
   private u32(value: number): void {
@@ -58,8 +94,10 @@ export class ChangeBatch {
   }
 
   createElement(id: NodeId, tag: string): void {
-    this.begin(OP.createElement, id, 4 + tag.length * 3)
-    this.text(tag)
+    this.room()
+    const index = this.shared(tag)
+    this.begin(OP.createElement, id, 4)
+    this.u32(index)
   }
 
   createText(id: NodeId, text: string): void {
@@ -94,14 +132,21 @@ export class ChangeBatch {
 
   /** `class`, `style`, `id`, `data-*`, `aria-*` and every other attribute. */
   setAttribute(id: NodeId, name: string, value: string | null): void {
+    this.room()
+    const index = this.shared(name)
     if (value === null) {
-      this.begin(OP.removeAttribute, id, 4 + name.length * 3)
-      this.text(name)
-      return
+      this.begin(OP.removeAttribute, id, 4)
+      this.u32(index)
+    } else if (name !== 'class' && (name === 'style' || value.length > SHARED_LENGTH)) {
+      this.begin(OP.setLongAttribute, id, 8 + value.length * 3)
+      this.u32(index)
+      this.text(value)
+    } else {
+      const shared = this.shared(value)
+      this.begin(OP.setAttribute, id, 8)
+      this.u32(index)
+      this.u32(shared)
     }
-    this.begin(OP.setAttribute, id, 8 + (name.length + value.length) * 3)
-    this.text(name)
-    this.text(value)
   }
 
   setRoot(id: NodeId): void {

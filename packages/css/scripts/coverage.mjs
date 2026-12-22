@@ -9,7 +9,7 @@ import path from 'node:path'
 import { parseArgs } from 'node:util'
 import * as csstree from 'css-tree'
 import { Features, transform } from 'lightningcss'
-import { compileCss } from '../dist/index.js'
+import { compileCss } from '../dist/compiler/index.js'
 import { packageRoot } from './lib.mjs'
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: { rows: { type: 'string', default: '200' } } })

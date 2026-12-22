@@ -1,4 +1,5 @@
 import type { CssNode, Selector } from 'css-tree'
+import { STATE_BITS } from '../states.js'
 import type { TableWriter } from './writer.js'
 
 /** Selector opcodes. Keep in step with `native/core/src/table.rs`. */
@@ -21,25 +22,6 @@ export const SEL = {
   never: 16,
   dir: 17,
   lang: 18,
-} as const
-
-/** Bits of the element state word. Keep in step with `native/core/src/dom.rs`. */
-export const STATE_BITS = {
-  hover: 1 << 0,
-  active: 1 << 1,
-  focus: 1 << 2,
-  'focus-visible': 1 << 3,
-  'focus-within': 1 << 4,
-  disabled: 1 << 5,
-  checked: 1 << 6,
-  indeterminate: 1 << 7,
-  'placeholder-shown': 1 << 8,
-  open: 1 << 9,
-  invalid: 1 << 10,
-  required: 1 << 11,
-  'read-only': 1 << 12,
-  modal: 1 << 13,
-  'popover-open': 1 << 14,
 } as const
 
 /** States that are the absence of another state. */

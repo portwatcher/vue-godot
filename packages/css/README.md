@@ -38,28 +38,43 @@ import { compileCss } from '@vue-godot/css/compiler'
 const { table, warnings } = compileCss(css, { filename: 'app.css' })
 ```
 
-At run time, describe the tree with a `ChangeBatch` and give the bytes to a `CssSurface`:
+At run time, make a `SurfaceHost`, add its control to the scene and write the tree into its batch:
 
 ```ts
-import { ChangeBatch } from '@vue-godot/css'
+import { SurfaceHost } from '@vue-godot/css/host'
 
-const batch = new ChangeBatch()
-batch.createElement(1, 'button')
-batch.setAttribute(1, 'class', 'btn btn-primary')
-batch.createText(2, 'Save')
-batch.insert(2, 1)
-batch.setRoot(1)
-const bytes = batch.take()
+const host = new SurfaceHost()
+host.addFont('Inter', fontBytes)
+parent.add_child(host.control)
+host.loadTable(userAgentTable, 'user-agent')
+host.loadTable(appTable)
+host.setEnvironment({
+  width: 412, height: 915, pixelRatio: 2.625, dark: false, reducedMotion: false, hover: false,
+  safeArea: [24, 0, 16, 0],
+})
+host.onEvent = (event) => ({ prevented: false })
+
+host.batch.createElement(1, 'button')
+host.batch.setAttribute(1, 'class', 'btn btn-primary')
+host.batch.createText(2, 'Save')
+host.batch.insert(2, 1)
+host.batch.setRoot(1)
+host.listen(1, 'click', true)
 ```
+
+The engine gets the batch at the next read, or in a microtask. The user-agent table is `src/ua.css`, compiled like any other file.
 
 ## Provided APIs
 
-| Export | Description |
-|---|---|
-| `compileCss(source, options?)` | Compiles final CSS. Returns `table` (bytes), `stats` and `warnings` |
-| `ChangeBatch` | Collects tree changes in one buffer |
-| `STATE_BITS` | Bits for `ChangeBatch.setState`, such as `hover` and `disabled` |
-| `ElementHost` and related types | The element interface for renderers. The design document says which parts work |
+| Entry | Export | Description |
+|---|---|---|
+| `@vue-godot/css` | `ChangeBatch` | Collects tree changes in one buffer. One for each document |
+| | `STATE_BITS` | Bits for `ChangeBatch.setState`, such as `hover` and `disabled` |
+| | `ElementHost` and related types | The element interface for renderers. The design document says which parts work |
+| `@vue-godot/css/host` | `SurfaceHost` | `ElementHost` over `CssSurface`, with `control` (the Godot node) and `goBack()` (Android). Runs only in Godot |
+| `@vue-godot/css/compiler` | `compileCss(source, options?)` | Compiles final CSS. Returns `table` (bytes), `stats` and `warnings`. Runs only in Node.js |
+
+`getComputedValue`, `setTexture` and `setControl` of `SurfaceHost` do nothing yet and warn once.
 
 ### `CssSurface`
 
@@ -70,9 +85,11 @@ The Godot class of the add-on, a `Control`.
 | `add_font(family, data)` | Adds a font file. A variable font covers every weight |
 | `load_table(table, user_agent)` | Loads a compiled table: one user-agent table and one for the app |
 | `set_environment(viewport, dark, reduced_motion, hover)` | Values for media queries and viewport units |
+| `set_screen(pixel_ratio, safe_area)` | Physical pixels for each CSS pixel, and `env(safe-area-inset-*)`: top, right, bottom, left |
 | `apply(batch)` | Applies a change batch. Returns the number of operations, or -1 |
 | `restyle()`, `update_layout()`, `paint()` | The steps of a frame. `update_layout()` includes `restyle()` |
 | `get_element_rect(id)` | The border box in the viewport. The size is -1 when there is no box |
+| `get_line_rects(id)` | x, y, width and height of each line of inline content |
 | `get_metrics(id)` | Client, scroll and offset sizes, and the scroll position |
 | `hit_test(position)` | The element at a point |
 | `set_event_listener(callable)` | Gets each event as JSON. Returns whether the default action is prevented |

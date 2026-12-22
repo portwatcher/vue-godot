@@ -12,6 +12,7 @@
 #include <godot_cpp/classes/window.hpp>
 #include <godot_cpp/core/class_db.hpp>
 
+#include <array>
 #include <chrono>
 #include <cmath>
 
@@ -943,6 +944,13 @@ bool CssSurface::load_table(const PackedByteArray &table, bool user_agent) {
 
 void CssSurface::set_environment(Vector2 viewport, bool dark, bool reduced_motion, bool hover) {
 	vgcss_set_env(engine, viewport.x, viewport.y, dark, reduced_motion, hover);
+	queue_render();
+}
+
+void CssSurface::set_screen(double pixel_ratio, const Vector4 &safe_area) {
+	const float area[4] = { float(safe_area.x), float(safe_area.y), float(safe_area.z), float(safe_area.w) };
+	vgcss_set_screen(engine, float(pixel_ratio), area);
+	queue_render();
 }
 
 int64_t CssSurface::apply(const PackedByteArray &batch) {
@@ -969,6 +977,23 @@ Rect2 CssSurface::get_element_rect(int64_t id) const {
 	return vgcss_rect(engine, uint32_t(id), r) ? Rect2(r[0], r[1], r[2], r[3]) : Rect2(0, 0, -1, -1);
 }
 
+PackedFloat32Array CssSurface::get_line_rects(int64_t id) const {
+	std::vector<std::array<float, 4>> rects(16);
+	const auto read = [&] { return vgcss_line_rects(engine, uint32_t(id), reinterpret_cast<float(*)[4]>(rects.data()), rects.size()); };
+	size_t count = read();
+	if (count > rects.size()) {
+		rects.resize(count);
+		count = read();
+	}
+	PackedFloat32Array out;
+	for (size_t i = 0; i < count; i++) {
+		for (const float number : rects[i]) {
+			out.push_back(number);
+		}
+	}
+	return out;
+}
+
 Dictionary CssSurface::take_stats() {
 	const VgcssStats stats = vgcss_stats(engine);
 	Dictionary out;
@@ -989,11 +1014,13 @@ void CssSurface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_font", "family", "data"), &CssSurface::add_font);
 	ClassDB::bind_method(D_METHOD("load_table", "table", "user_agent"), &CssSurface::load_table);
 	ClassDB::bind_method(D_METHOD("set_environment", "viewport", "dark", "reduced_motion", "hover"), &CssSurface::set_environment);
+	ClassDB::bind_method(D_METHOD("set_screen", "pixel_ratio", "safe_area"), &CssSurface::set_screen);
 	ClassDB::bind_method(D_METHOD("apply", "batch"), &CssSurface::apply);
 	ClassDB::bind_method(D_METHOD("restyle"), &CssSurface::restyle);
 	ClassDB::bind_method(D_METHOD("update_layout"), &CssSurface::update_layout);
 	ClassDB::bind_method(D_METHOD("paint"), &CssSurface::paint);
 	ClassDB::bind_method(D_METHOD("get_element_rect", "id"), &CssSurface::get_element_rect);
+	ClassDB::bind_method(D_METHOD("get_line_rects", "id"), &CssSurface::get_line_rects);
 	ClassDB::bind_method(D_METHOD("take_stats"), &CssSurface::take_stats);
 	ClassDB::bind_method(D_METHOD("set_event_listener", "callable"), &CssSurface::set_event_listener);
 	ClassDB::bind_method(D_METHOD("listen", "id", "type", "on"), &CssSurface::listen);

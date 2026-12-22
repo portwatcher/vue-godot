@@ -1,0 +1,227 @@
+/**
+ * `ElementHost` over the `CssSurface` of the add-on. This file runs only inside
+ * Godot, so it has its own entry: `@vue-godot/css/host`.
+ */
+import { Callable, ClassDB, type Control, PackedByteArray, type PackedFloat32Array, type Rect2, Vector2, Vector4 } from 'godot'
+import type {
+  BoxMetrics,
+  ElementHost,
+  Environment,
+  EventAnswer,
+  HostEvent,
+  HostEventType,
+  Rect,
+  ScrollIntoViewOptions,
+  ScrollTarget,
+  TextControlState,
+  TopLayerKind,
+} from './contract.js'
+import { ChangeBatch, type NodeId } from './ops.js'
+
+/** The native class. The README has a table of the methods. */
+export interface CssSurface extends Control {
+  add_font(family: string, data: PackedByteArray): void
+  load_table(table: PackedByteArray, userAgent: boolean): boolean
+  set_environment(viewport: Vector2, dark: boolean, reducedMotion: boolean, hover: boolean): void
+  set_screen(pixelRatio: number, safeArea: Vector4): void
+  apply(batch: PackedByteArray): number
+  update_layout(): void
+  paint(): void
+  get_element_rect(id: number): Rect2
+  get_line_rects(id: number): PackedFloat32Array
+  get_metrics(id: number): PackedFloat32Array
+  hit_test(at: Vector2): number
+  set_event_listener(listener: Callable): void
+  listen(id: number, type: string, on: boolean): void
+  set_pointer_capture(id: number, pointer: number, on: boolean): void
+  focus_element(id: number, focusVisible: number, preventScroll: boolean): boolean
+  blur_element(): void
+  get_focused_element(): number
+  scroll_element_to(id: number, to: Vector2, behavior: number): void
+  scroll_element_into_view(id: number, block: number, inline: number, smooth: boolean): void
+  show_top_layer(id: number, kind: number): void
+  hide_top_layer(id: number): void
+  go_back(): boolean
+  get_text_state(id: number): { size(): number; get(index: number): unknown }
+  set_text_value(id: number, value: string): void
+  set_text_selection(id: number, start: number, end: number): void
+}
+
+const BEHAVIOR = { auto: 0, instant: 1, smooth: 2 } as const
+const ALIGN = { start: 0, center: 1, end: 2, nearest: 3 } as const
+const LAYER = { modal: 0, auto: 1, manual: 2 } as const
+
+export class SurfaceHost implements ElementHost {
+  readonly batch = new ChangeBatch()
+  onEvent: ((event: HostEvent) => EventAnswer) | null = null
+
+  /** The Godot control of the document. The caller adds it to the scene tree. */
+  readonly control: Control
+  private surface: CssSurface | null
+  private readonly missing = new Set<string>()
+
+  constructor() {
+    if (!ClassDB.class_exists('CssSurface')) {
+      throw new Error('The vuegodot_css add-on is not loaded. Copy it to res://addons and enable this platform in its .gdextension file.')
+    }
+    const surface = ClassDB.instantiate('CssSurface') as unknown as CssSurface
+    this.surface = surface
+    this.control = surface
+    this.batch.onFirst = () => void Promise.resolve().then(() => this.flush())
+    surface.set_event_listener(new Callable((json) => this.receive(JSON.parse(String(json)) as HostEvent)))
+  }
+
+  private receive(event: HostEvent): boolean {
+    try {
+      return this.onEvent?.(event).prevented ?? false
+    } finally {
+      // The engine acts on the event right after this, so it has to know what the listener changed.
+      this.flush()
+    }
+  }
+
+  /** The surface with every change applied. */
+  private ready(): CssSurface {
+    this.flush()
+    if (!this.surface) throw new Error('This host is disposed')
+    return this.surface
+  }
+
+  // ------------------------------------------------------------- resources
+  loadTable(table: Uint8Array, origin: 'author' | 'user-agent' = 'author'): void {
+    if (!this.ready().load_table(PackedByteArray.fromTypedArray(table), origin === 'user-agent')) {
+      throw new Error('The CSS table does not fit this version of the engine. Build the app again.')
+    }
+  }
+  addFont(family: string, data: Uint8Array): void {
+    this.ready().add_font(family, PackedByteArray.fromTypedArray(data))
+  }
+  setEnvironment({ width, height, pixelRatio, dark, reducedMotion, hover, safeArea }: Environment): void {
+    const surface = this.ready()
+    const size = new Vector2(width, height)
+    surface.size = size
+    surface.set_screen(pixelRatio, new Vector4(...safeArea))
+    surface.set_environment(size, dark, reducedMotion, hover)
+  }
+
+  // ------------------------------------------------------------------ tree
+  flush(): void {
+    if (!this.surface || this.batch.count === 0) return
+    if (this.surface.apply(PackedByteArray.fromTypedArray(this.batch.take())) < 0) throw new Error('The engine refused a change batch')
+  }
+
+  // --------------------------------------------------------------- measure
+  getRect(id: NodeId): Rect | null {
+    const surface = this.ready()
+    surface.update_layout()
+    const { position, size } = surface.get_element_rect(id)
+    return size.x < 0 ? null : { x: position.x, y: position.y, width: size.x, height: size.y }
+  }
+  getLineRects(id: NodeId): Rect[] {
+    const surface = this.ready()
+    surface.update_layout()
+    const numbers = surface.get_line_rects(id)
+    return Array.from({ length: Number(numbers.size()) / 4 }, (_, line) => rectAt(numbers, line * 4))
+  }
+  getMetrics(id: NodeId): BoxMetrics {
+    const m = this.ready().get_metrics(id)
+    return {
+      offsetParent: m.get(0),
+      offset: rectAt(m, 1),
+      client: rectAt(m, 5),
+      scrollLeft: m.get(9),
+      scrollTop: m.get(10),
+      scrollWidth: m.get(11),
+      scrollHeight: m.get(12),
+    }
+  }
+  getComputedValue(): string {
+    this.warnOnce('getComputedValue')
+    return ''
+  }
+  hitTest(x: number, y: number): NodeId {
+    return this.ready().hit_test(new Vector2(x, y))
+  }
+
+  // ---------------------------------------------------------------- scroll
+  scrollTo(id: NodeId, { left = NaN, top = NaN, behavior }: ScrollTarget): void {
+    this.ready().scroll_element_to(id, new Vector2(left, top), BEHAVIOR[behavior ?? 'auto'])
+  }
+  scrollIntoView(id: NodeId, { block = 'start', inline = 'nearest', behavior }: ScrollIntoViewOptions = {}): void {
+    this.ready().scroll_element_into_view(id, ALIGN[block], ALIGN[inline], behavior === 'smooth')
+  }
+
+  // ---------------------------------------------------------------- events
+  listen(id: NodeId, type: HostEventType, on: boolean): void {
+    this.ready().listen(id, type, on)
+  }
+  setPointerCapture(id: NodeId, pointerId: number): void {
+    this.ready().set_pointer_capture(id, pointerId, true)
+  }
+  releasePointerCapture(id: NodeId, pointerId: number): void {
+    this.ready().set_pointer_capture(id, pointerId, false)
+  }
+
+  // ----------------------------------------------------------------- focus
+  focus(id: NodeId, { preventScroll = false, focusVisible }: { preventScroll?: boolean; focusVisible?: boolean } = {}): boolean {
+    return this.ready().focus_element(id, focusVisible === undefined ? -1 : Number(focusVisible), preventScroll)
+  }
+  blur(): void {
+    this.ready().blur_element()
+  }
+  get focused(): NodeId {
+    return this.ready().get_focused_element()
+  }
+
+  // ------------------------------------------------------------- top layer
+  showTopLayer(id: NodeId, kind: TopLayerKind): void {
+    this.ready().show_top_layer(id, LAYER[kind])
+  }
+  hideTopLayer(id: NodeId): void {
+    this.ready().hide_top_layer(id)
+  }
+  /** The Back button or gesture of Android. False when nothing in the document takes it. */
+  goBack(): boolean {
+    return this.ready().go_back()
+  }
+
+  // ----------------------------------------------------- replaced elements
+  setTexture(): void {
+    this.warnOnce('setTexture')
+  }
+  setControl(): void {
+    this.warnOnce('setControl')
+  }
+  getTextState(id: NodeId): TextControlState {
+    const state = this.ready().get_text_state(id)
+    if (state.size() === 0) return { value: '', selectionStart: 0, selectionEnd: 0 }
+    return { value: String(state.get(0)), selectionStart: Number(state.get(1)), selectionEnd: Number(state.get(2)) }
+  }
+  setTextState(id: NodeId, { value, selectionStart, selectionEnd }: Partial<TextControlState>): void {
+    const surface = this.ready()
+    if (value !== undefined) surface.set_text_value(id, value)
+    if (selectionStart === undefined && selectionEnd === undefined) return
+    const now = this.getTextState(id)
+    surface.set_text_selection(id, selectionStart ?? now.selectionStart, selectionEnd ?? now.selectionEnd)
+  }
+
+  dispose(): void {
+    const { surface } = this
+    if (!surface) return
+    this.surface = null
+    this.onEvent = null
+    this.batch.onFirst = null
+    surface.set_event_listener(new Callable())
+    surface.queue_free()
+  }
+
+  private warnOnce(member: string): void {
+    if (this.missing.has(member)) return
+    this.missing.add(member)
+    console.warn(`@vue-godot/css: ElementHost.${member} does nothing yet`)
+  }
+}
+
+function rectAt(numbers: PackedFloat32Array, at: number): Rect {
+  return { x: numbers.get(at), y: numbers.get(at + 1), width: numbers.get(at + 2), height: numbers.get(at + 3) }
+}

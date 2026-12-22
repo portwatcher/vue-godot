@@ -59,6 +59,8 @@ pub struct PointerInput {
 pub enum Act {
     None,
     PointerDown { pointer: i32, node: u32 },
+    /// The listeners can keep the focus until the finger has left.
+    TapEnd,
     TapFocus { node: u32, at: [f32; 2] },
     Wheel { node: u32, delta: [f32; 2] },
     Key { node: u32, key: keys::Key },
@@ -125,6 +127,7 @@ pub struct Input {
     pressed_by_space: u32,
     observed: Vec<(u32, [f32; 6])>,
     keyboard: bool,
+    tap_prevented: bool,
 }
 
 impl Default for Input {
@@ -141,6 +144,7 @@ impl Default for Input {
             pressed_by_space: 0,
             observed: Vec::new(),
             keyboard: false,
+            tap_prevented: false,
         }
     }
 }
@@ -264,6 +268,8 @@ impl Engine {
                     self.focus_from_press(node, at, count, button == 0);
                 }
             }
+            Act::TapEnd => self.input.tap_prevented |= prevented,
+            Act::TapFocus { .. } if self.input.tap_prevented => {}
             Act::TapFocus { node, at } => self.focus_from_press(node, at, self.input.clicked.2, false),
             Act::Wheel { node, delta } if !prevented => self.wheel_scroll(self.node_of(node), delta),
             Act::Key { node, key } if !prevented => self.key_default(self.node_of(node), &key),
@@ -420,7 +426,8 @@ impl Engine {
         }
         self.input.pointers[index].over = next;
         if old != 0 {
-            self.send_pointer("pointerout", old, &input, next, 0, Act::None);
+            let act = if input.kind == PointerKind::Touch { Act::TapEnd } else { Act::None };
+            self.send_pointer("pointerout", old, &input, next, 0, act);
         }
         if next != 0 {
             self.send_pointer("pointerover", next, &input, old, 0, Act::None);
@@ -632,7 +639,8 @@ impl Engine {
         self.input.pointers[index].captured = 0;
         let pressed = self.node_of(down);
         self.set_chain(pressed, state::ACTIVE, false);
-        self.send_pointer("pointerup", target, &input, 0, 0, Act::None);
+        self.input.tap_prevented = false;
+        self.send_pointer("pointerup", target, &input, 0, 0, if touch { Act::TapEnd } else { Act::None });
         if touch {
             self.move_over(index, 0);
         }

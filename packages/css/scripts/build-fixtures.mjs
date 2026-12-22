@@ -2,7 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { compileCss } from '../dist/index.js'
+import { compileCss } from '../dist/compiler/index.js'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const cascadeTable = path.join(root, 'native/core/tests/cascade.vgcss')

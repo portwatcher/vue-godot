@@ -312,3 +312,43 @@ fn a_broken_table_is_refused() {
     let table = include_bytes!("cascade.vgcss");
     assert!(page.engine.load(&table[..table.len() / 2], false).is_err());
 }
+
+#[test]
+fn a_batch_uses_the_string_table() {
+    let mut page = Page::new(&[(1, 0, "div", "", "")]);
+    let mut data = Vec::new();
+    let mut op = |code: u8, id: u32, rest: &[u32], text: Option<&str>| {
+        data.push(code);
+        for number in std::iter::once(&id).chain(rest) {
+            data.extend(number.to_le_bytes());
+        }
+        if let Some(text) = text {
+            data.extend((text.len() as u32).to_le_bytes());
+            data.extend(text.as_bytes());
+        }
+    };
+    op(1, 0, &[], Some("div"));
+    op(1, 1, &[], Some("width"));
+    op(1, 2, &[], Some("style"));
+    op(13, 2, &[0], None);
+    op(14, 2, &[2], Some("width: 40px; height: env(safe-area-inset-bottom)"));
+    op(4, 2, &[1, 0], None);
+    page.engine.set_screen(2.0, [1.0, 2.0, 34.0, 4.0]);
+    assert_eq!(vuegodot_css_core::ffi::apply(&mut page.engine, &data), Some(3));
+    page.engine.update();
+    let node = page.engine.node_of(2);
+    assert_eq!(page.engine.rect(node).map(|r| [r[2], r[3]]), Some([40.0, 34.0]));
+    // A string that nobody defined.
+    assert_eq!(vuegodot_css_core::ffi::apply(&mut page.engine, &[13, 3, 0, 0, 0, 9, 0, 0, 0]), None);
+}
+
+#[test]
+fn inline_content_has_a_rectangle_for_each_line() {
+    let mut page = Page::new(&[(1, 0, "div", "", "width: 60px; font-size: 10px"), (2, 1, "span", "", "")]);
+    page.engine.create_text(3, "aaaa bbbb cccc dddd");
+    page.engine.insert(3, 2, 0);
+    page.engine.update();
+    let lines = page.engine.line_rects(page.engine.node_of(2));
+    assert_eq!(lines.len(), 2);
+    assert!(lines[1][1] > lines[0][1]);
+}

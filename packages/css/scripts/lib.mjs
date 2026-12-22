@@ -5,7 +5,8 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { compile } from '@tailwindcss/node'
-import { ChangeBatch, compileCss } from '../dist/index.js'
+import { compileCss } from '../dist/compiler/index.js'
+import { ChangeBatch } from '../dist/index.js'
 
 export const packageRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const artifacts = path.join(packageRoot, '.artifacts')

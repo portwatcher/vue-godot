@@ -177,7 +177,8 @@ impl Host for ForeignHost {
 
 /// Opcodes of the change batch. Keep in step with `src/ops.ts`.
 mod op {
-    pub const CREATE_ELEMENT: u8 = 1;
+    /// Gives a string a number. The operations after it use the number.
+    pub const DEFINE_STRING: u8 = 1;
     pub const CREATE_TEXT: u8 = 2;
     pub const CREATE_COMMENT: u8 = 3;
     pub const INSERT: u8 = 4;
@@ -189,6 +190,9 @@ mod op {
     pub const SET_STATE: u8 = 10;
     pub const NATURAL_SIZE: u8 = 11;
     pub const DETACH: u8 = 12;
+    pub const CREATE_ELEMENT: u8 = 13;
+    /// An attribute whose value is not in the string table.
+    pub const SET_LONG_ATTRIBUTE: u8 = 14;
 }
 
 struct Batch<'a> {
@@ -219,7 +223,14 @@ pub fn apply(engine: &mut Engine, data: &[u8]) -> Option<u32> {
         batch.pos += 1;
         let id = batch.u32()?;
         match code {
-            op::CREATE_ELEMENT => engine.create_element(id, batch.str()?),
+            op::DEFINE_STRING => {
+                engine.define_string(id, batch.str()?)?;
+                continue;
+            }
+            op::CREATE_ELEMENT => {
+                let tag = engine.string(batch.u32()?)?;
+                engine.create_element_of(id, tag.atom);
+            }
             op::CREATE_TEXT => engine.create_text(id, batch.str()?),
             op::CREATE_COMMENT => engine.create_comment(id),
             op::INSERT => {
@@ -230,10 +241,17 @@ pub fn apply(engine: &mut Engine, data: &[u8]) -> Option<u32> {
             op::DETACH => engine.take_out(id),
             op::SET_TEXT => engine.set_text(id, batch.str()?),
             op::SET_ATTRIBUTE => {
-                let name = batch.str()?;
-                engine.set_attribute(id, name, Some(batch.str()?));
+                let (name, value) = (engine.string(batch.u32()?)?.atom, engine.string(batch.u32()?)?.text);
+                engine.set_attribute_of(id, name, Some(value));
             }
-            op::REMOVE_ATTRIBUTE => engine.set_attribute(id, batch.str()?, None),
+            op::SET_LONG_ATTRIBUTE => {
+                let name = engine.string(batch.u32()?)?.atom;
+                engine.set_attribute_of(id, name, Some(batch.str()?.into()));
+            }
+            op::REMOVE_ATTRIBUTE => {
+                let name = engine.string(batch.u32()?)?.atom;
+                engine.set_attribute_of(id, name, None);
+            }
             op::SET_ROOT => engine.set_root(id),
             op::SET_STATE => {
                 let (bits, on) = (batch.u32()?, batch.u32()?);
@@ -285,6 +303,16 @@ pub unsafe extern "C" fn vgcss_set_env(engine: *mut Engine, width: f32, height: 
     (*engine).set_env(Env { width, height, dark, reduced_motion, hover });
 }
 
+/// Physical pixels for each CSS pixel, and the safe area: top, right, bottom, left.
+/// # Safety
+/// `engine` must be live and `safe_area` must hold four floats.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_set_screen(engine: *mut Engine, pixel_ratio: f32, safe_area: *const f32) {
+    let mut area = [0.0f32; 4];
+    std::ptr::copy_nonoverlapping(safe_area, area.as_mut_ptr(), 4);
+    (*engine).set_screen(pixel_ratio, area);
+}
+
 /// Returns the number of operations applied, or -1 for a malformed batch.
 /// # Safety
 /// `engine` must be live and `data` must hold `length` bytes.
@@ -331,6 +359,21 @@ pub unsafe extern "C" fn vgcss_rect(engine: *const Engine, id: u32, out: *mut f3
         }
         None => false,
     }
+}
+
+/// `getClientRects()`: writes x, y, width, height of at most `capacity` lines and returns how many there are.
+/// # Safety
+/// `engine` must be live and `out` must hold four floats for each of `capacity`.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_line_rects(engine: *const Engine, id: u32, out: *mut [f32; 4], capacity: usize) -> usize {
+    let engine = &*engine;
+    let node = engine.node_of(id);
+    if node == NONE {
+        return 0;
+    }
+    let rects = engine.line_rects(node);
+    std::ptr::copy_nonoverlapping(rects.as_ptr(), out, rects.len().min(capacity));
+    rects.len()
 }
 
 /// # Safety
