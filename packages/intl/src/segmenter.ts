@@ -1,3 +1,4 @@
+/// <reference lib="es2022.intl" preserve="true" />
 import type { LocalesArgument } from './locales.js'
 import { resolveLocale, supportedLocales } from './locales.js'
 import { getOption, toOptions } from './options.js'

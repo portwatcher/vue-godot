@@ -1,3 +1,4 @@
+/// <reference lib="es2021.intl" preserve="true" />
 import type { ListPatterns } from './locale-data.js'
 import type { LocalesArgument } from './locales.js'
 import { resolveLocale, supportedLocales } from './locales.js'
