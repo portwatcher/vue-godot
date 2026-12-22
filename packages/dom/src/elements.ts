@@ -1,4 +1,5 @@
 import type { NodeId, PointerHostEvent } from '@vue-godot/css'
+import { HTMLAudioElement } from './audio.js'
 import type { Bridge } from './bridge.js'
 import type { Document } from './document.js'
 import { type ParsedUrl, queueTask, resolveUrl, warn } from './env.js'
@@ -992,6 +993,7 @@ class HTMLFieldSetElement extends HTMLElement {
 type HTMLElementClass = new (document: Document, tag: string) => HTMLElement
 const CLASSES = new Map<string, HTMLElementClass>([
   ['a', HTMLAnchorElement],
+  ['audio', HTMLAudioElement],
   ['button', HTMLButtonElement],
   ['details', HTMLDetailsElement],
   ['dialog', HTMLDialogElement],
@@ -1020,7 +1022,7 @@ export function createHtmlElement(document: Document, tag: string): HTMLElement 
 const mark = (key: '_hidden' | '_leaf' | '_activates' | '_hasState', ...classes: Prototype[]): void => {
   for (const entry of classes) Object.defineProperty(entry.prototype, key, { value: true })
 }
-mark('_hidden', HiddenElement, HTMLTemplateElement, HTMLOptionElement, HTMLOptGroupElement)
+mark('_hidden', HTMLAudioElement, HiddenElement, HTMLTemplateElement, HTMLOptionElement, HTMLOptGroupElement)
 mark('_leaf', HiddenElement, HTMLTemplateElement, HTMLOptionElement, HTMLOptGroupElement, HTMLSelectElement, HTMLTextAreaElement)
 mark('_activates', HTMLAnchorElement, HTMLButtonElement, HTMLInputElement, HTMLLabelElement, HTMLSelectElement, HTMLSummaryElement)
 mark('_hasState', HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, HTMLDialogElement)

@@ -1,6 +1,6 @@
 import type { Bridge } from './bridge.js'
 import type { Document } from './document.js'
-import { reportError, resolveUrl, warn } from './env.js'
+import { reportError, absoluteUrl, warn } from './env.js'
 import { Event } from './events.js'
 import { matchesMedia, pixels } from './media.js'
 import { IntersectionObserver } from './observers.js'
@@ -78,7 +78,7 @@ export class HTMLImageElement extends HTMLElement {
 
   get src(): string {
     const src = this.getAttribute('src')
-    return src === null ? '' : (resolveUrl(src)?.href ?? src)
+    return src === null ? '' : absoluteUrl(src)
   }
   set src(value: string) {
     this.setAttribute('src', value)
@@ -140,7 +140,7 @@ export class HTMLImageElement extends HTMLElement {
       this.show(null, 1)
       return
     }
-    const url = resolveUrl(choice.url)?.href ?? choice.url
+    const url = absoluteUrl(choice.url)
     if (url === this.currentSrc && !again) return
     if (this.getAttribute('loading')?.toLowerCase() === 'lazy' && !this.near) {
       // A lazy picture outside the document waits until it is inserted.
@@ -219,7 +219,7 @@ export class HTMLImageElement extends HTMLElement {
   _environmentChanged(): void {
     const choice = this.choose()
     if (!choice || (!this.picture && !this.busy)) return
-    if ((resolveUrl(choice.url)?.href ?? choice.url) !== this.currentSrc) return this.load(choice)
+    if (absoluteUrl(choice.url) !== this.currentSrc) return this.load(choice)
     const { picture, fitted } = this
     if (!picture || !fitted) return
     const wanted = this.fit(picture, choice.density)

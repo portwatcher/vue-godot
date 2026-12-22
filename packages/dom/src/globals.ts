@@ -1,3 +1,4 @@
+import { HTMLAudioElement } from './audio.js'
 import { Document } from './document.js'
 import * as elements from './elements.js'
 import { resolveUrl } from './env.js'
@@ -51,7 +52,7 @@ export function installDom(target: object = globalThis): Document {
     Node, CharacterData, Text, Comment, DocumentFragment, Document, Element, HTMLElement, SVGElement, DOMException,
     HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, HTMLOptionElement, HTMLButtonElement,
     HTMLFormElement, HTMLLabelElement, HTMLDialogElement, HTMLDetailsElement, HTMLAnchorElement,
-    HTMLImageElement, HTMLProgressElement, HTMLTemplateElement,
+    HTMLImageElement, HTMLProgressElement, HTMLTemplateElement, HTMLAudioElement, HTMLMediaElement: HTMLAudioElement,
     DOMRect, DOMTokenList, CSSStyleDeclaration, MediaQueryList, MutationObserver, ResizeObserver, IntersectionObserver,
   }
   // As in browsers. Bundlers can shorten the names of the classes, so these are text.
@@ -64,6 +65,12 @@ export function installDom(target: object = globalThis): Document {
       if (width !== undefined) image.width = width
       if (height !== undefined) image.height = height
       return image
+    },
+    Audio: function Audio(src?: string) {
+      const audio = document.createElement('audio') as HTMLAudioElement
+      audio.preload = 'auto'
+      if (src !== undefined) audio.src = src
+      return audio
     },
     open: (url = '', name = '_blank') => {
       document._navigate({ href: resolveUrl(String(url))?.href ?? String(url), target: String(name), download: null })

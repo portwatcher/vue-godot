@@ -192,3 +192,12 @@ test('godot-view shows a control as long as it is in the document', async () => 
   assert.equal(host.controls.size, 0)
   await inStep(assert)
 })
+
+test('img: addresses that are not of the web stay as they are', async () => {
+  for (const url of ['res://logo.png', 'user://logo.png', 'data:image/png;base64,AAAA']) {
+    const img = image(`<img src="${url}">`)
+    assert.equal(img.src, url)
+    await wait()
+    assert.equal(requests.at(-1).url, url)
+  }
+})

@@ -1,6 +1,7 @@
 import { DirAccess, Expression, FileAccess, Image, ImageTexture, PackedByteArray, ResourceLoader, Texture2D, WorkerThreadPool } from 'godot'
 import { digestSync, GodotTextEncoder } from '@vue-godot/browser'
 import { nextFrame } from '../env.js'
+import { download, hasBytes, readFile } from './files.js'
 import type { LoadedImage, Platform, Size } from '../platform.js'
 
 export interface ImageLoaderOptions {
@@ -26,7 +27,7 @@ interface Entry {
 type Format = 'png' | 'jpg' | 'webp' | 'bmp' | 'svg'
 
 function formatOf(bytes: Uint8Array): Format | null {
-  const is = (at: number, ...values: number[]): boolean => values.every((value, index) => bytes[at + index] === value)
+  const is = (at: number, ...values: number[]): boolean => hasBytes(bytes, at, ...values)
   if (is(0, 0x89, 0x50, 0x4e, 0x47)) return 'png'
   if (is(0, 0xff, 0xd8, 0xff)) return 'jpg'
   if (is(0, 0x52, 0x49, 0x46, 0x46) && is(8, 0x57, 0x45, 0x42, 0x50)) return 'webp'
@@ -127,11 +128,6 @@ function hash(text: string): string {
   return Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('')
 }
 
-function readFile(path: string): Uint8Array | null {
-  const bytes = FileAccess.get_file_as_bytes(path)
-  return bytes.size() ? new Uint8Array(bytes.to_array_buffer()) : null
-}
-
 /**
  * `platform.loadImage` for Godot: downloads with `fetch`, decodes on a worker thread, halves the
  * picture until it is just larger than its place on the screen, and keeps the result.
@@ -191,13 +187,11 @@ export function createImageLoader(options: ImageLoaderOptions = {}): NonNullable
     return level === undefined ? null : (levels.get(level) ?? null)
   }
 
-  const download = async (url: string): Promise<Uint8Array> => {
+  const fetchPicture = async (url: string): Promise<Uint8Array> => {
     const known = disk.read(url)
     if (known) return known
-    const response = await (globalThis as unknown as { fetch(url: string): Promise<FetchAnswer> }).fetch(url)
-    if (!response.ok) throw new Error(`HTTP ${response.status} for a picture`)
-    const bytes = new Uint8Array(await response.arrayBuffer())
-    if (/^https?:/i.test(url)) disk.write(url, bytes, response.headers.get('cache-control') ?? '')
+    const { bytes, control } = await download(url)
+    if (/^https?:/i.test(url)) disk.write(url, bytes, control)
     return bytes
   }
   const decode = async (url: string, fit: (source: Size) => Size | null): Promise<[number, Entry]> => {
@@ -208,7 +202,7 @@ export function createImageLoader(options: ImageLoaderOptions = {}): NonNullable
       // Godot has it in its own cache and in its own format.
       return [0, { texture, source: { width: texture.get_width(), height: texture.get_height() }, bytes: 0, users: 0 }]
     }
-    const bytes = /^(res|user):/.test(path) ? readFile(path) : await download(path)
+    const bytes = /^(res|user):/.test(path) ? readFile(path) : await fetchPicture(path)
     const format = bytes && formatOf(bytes)
     if (!format) throw new Error('The picture has no known format')
     const image = new Image()
@@ -260,11 +254,4 @@ export function createImageLoader(options: ImageLoaderOptions = {}): NonNullable
     return work
   }
   return Object.defineProperty(Object.assign(load, { clear: () => trim(0) }), 'bytes', { get: () => total }) as ReturnType<typeof createImageLoader>
-}
-
-interface FetchAnswer {
-  ok: boolean
-  status: number
-  headers: { get(name: string): string | null }
-  arrayBuffer(): Promise<ArrayBuffer>
 }

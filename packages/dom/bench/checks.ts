@@ -1,8 +1,8 @@
 // What only the engine has, or what a headless Chrome cannot show: lists, Back, the picture loader, 3D.
-import { BoxMesh, Camera3D, Color, DirAccess, MeshInstance3D, Node3D, StandardMaterial3D, SubViewport, type Texture2D, Time, Vector3, type Viewport } from 'godot'
+import { BoxMesh, Camera3D, Color, DirAccess, FileAccess, MeshInstance3D, Node3D, PackedByteArray, StandardMaterial3D, SubViewport, type Texture2D, Time, Vector3, type Viewport } from 'godot'
 import type { Document } from '../src/document'
-import type { GodotViewElement, HTMLElement, HTMLImageElement, HTMLInputElement, HTMLSelectElement } from '../src/index'
-import { createImageLoader, SceneView } from '../src/godot'
+import type { GodotViewElement, HTMLAudioElement, HTMLElement, HTMLImageElement, HTMLInputElement, HTMLSelectElement } from '../src/index'
+import { createAudioLoader, createImageLoader, SceneView } from '../src/godot'
 import type { Input } from './scenario'
 import type { TestHost } from './slice-godot'
 
@@ -41,7 +41,7 @@ export async function runChecks({ document, host, input, frames, viewport, addre
     await input.tap(box.x + box.width / 2, box.y + box.height / 2)
   }
   const until = async (done: () => boolean): Promise<void> => {
-    for (let count = 0; count < 200 && !done(); count++) await frames(1)
+    for (let count = 0; count < 1000 && !done(); count++) await frames(1)
   }
   document.documentElement.scrollTop = 0
 
@@ -109,6 +109,32 @@ export async function runChecks({ document, host, input, frames, viewport, addre
   await until(() => disk.complete)
   equal('img: from the disk, in another size', (host.textures.get(disk._id) as Texture2D | undefined)?.get_width(), 192)
 
+  // ---------------------------------------------------------------- sound
+  const tone = 'user://check-tone.wav'
+  const wave = FileAccess.open(tone, FileAccess.ModeFlags.WRITE)!
+  wave.store_buffer(PackedByteArray.fromTypedArray(silentWave(0.5)))
+  wave.close()
+  document.platform = { loadAudio: createAudioLoader(viewport) }
+  const players = viewport.get_child_count()
+  const audio = document.createElement('audio') as HTMLAudioElement
+  let ends = 0
+  audio.addEventListener('ended', () => ends++)
+  audio.src = tone
+  await audio.play()
+  equal('audio: length of the file', audio.duration, 0.5)
+  await until(() => audio.currentTime > 0.1)
+  audio.pause()
+  const held = audio.currentTime
+  await frames(5)
+  equal('audio: pause keeps the place', [audio.currentTime === held, held < 0.5], [true, true])
+  await audio.play()
+  await until(() => ends > 0)
+  equal('audio: ends once', [audio.ended, audio.paused, audio.currentTime], [true, true, 0.5])
+  audio.src = 'user://missing.mp3'
+  equal('audio: a missing file', await audio.play().catch((error: Error) => error.name), 'NotSupportedError')
+  await frames(3)
+  equal('audio: no player is left', viewport.get_child_count(), players)
+
   // -------------------------------------------------------------- 3D scene
   const scene = new Node3D()
   const cube = new MeshInstance3D()
@@ -153,4 +179,24 @@ export async function runChecks({ document, host, input, frames, viewport, addre
   equal('godot-view: nothing is left', host.controls.size, 0)
   page.remove()
   return checks
+}
+
+/** 16 bit, mono, 8 kHz. */
+function silentWave(seconds: number): Uint8Array {
+  const size = seconds * 16000
+  const view = new DataView(new ArrayBuffer(44 + size))
+  const text = (at: number, value: string): void => [...value].forEach((char, index) => view.setUint8(at + index, char.charCodeAt(0)))
+  text(0, 'RIFF')
+  view.setUint32(4, 36 + size, true)
+  text(8, 'WAVEfmt ')
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 1, true)
+  view.setUint16(22, 1, true)
+  view.setUint32(24, 8000, true)
+  view.setUint32(28, 16000, true)
+  view.setUint16(32, 2, true)
+  view.setUint16(34, 16, true)
+  text(36, 'data')
+  view.setUint32(40, size, true)
+  return new Uint8Array(view.buffer)
 }
