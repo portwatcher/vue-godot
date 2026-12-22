@@ -205,7 +205,7 @@ impl Engine {
         let slot = &self.nodes[node as usize];
         let Some(element) = slot.element.as_deref() else { return };
         let style = &slot.style;
-        let units = Units { em: style.text.size, rem: self.rem, lh: style.text.size * 1.2, vw: self.env.width, vh: self.env.height };
+        let units = self.units(style.text.size, self.container_size(node, 0));
         let ink = style.ink.as_deref().cloned().unwrap_or_default();
         for (name, value) in &element.attrs {
             let name = self.atoms.name(*name);

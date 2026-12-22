@@ -51,6 +51,14 @@ transform on that item, without JavaScript, cascade or layout.
   the spaces at the end of a line follow CSS. `overflow-wrap: anywhere` makes the minimum width of the box smaller, `break-word`
   does not.
 
+### Containers, limits and legends
+
+- Styles below a `container-type` depend on the layout. The engine lays out with the last known size of each container and
+  starts again below those that got another one, at most six rounds. The first mount below a container therefore needs two.
+- Taffy takes only lengths and percentages as minimum and maximum width. The engine measures a box with `min-content`,
+  `max-content` or `fit-content` there first. As a minimum or maximum height these keywords are no limit.
+- The first `<legend>` of a `<fieldset>` stands above the padding and is no flex or grid item. It does not lie over the border.
+
 ### Rounded boxes and pixels of the screen
 
 `StyleBoxFlat` uploads GPU buffers for each box. So a rounded box, a ring or a shadow is a nine-patch from a shared texture of white
@@ -381,7 +389,7 @@ box as a plain rectangle, which is wrong for rounded corners, it was 16 ms.
   `background-clip: text` leaves the background out. Radial and conic gradients are sampled at small triangles, so
   their hard stops are not sharp. The middle hint of a gradient (a length without a colour) counts as the default.
 - **Behaviour**: touch selection handles, the list of a `select`, cursor shapes.
-- **Cascade**: `@container` conditions are ignored, `@starting-style` and `@font-face` are not
+- **Cascade**: `@container` knows sizes only, not `style()` or `scroll-state()`. `@starting-style` and `@font-face` are not
   read, and vendor pseudo elements do not match. `z-index` sorts inside the parent only.
 - **Text**: no bidirectional layout. `text-wrap: pretty` breaks like normal text, and `balance` works up to six lines.
 

@@ -800,6 +800,10 @@ impl Engine {
     }
 
     fn change_transitions(&mut self, node: NodeId, effects: &mut Effects, shown: &Rc<Style>, target: &Rc<Style>) {
+        // A style that only follows the size of its container for the first time does not move.
+        if self.settling {
+            return;
+        }
         let base = effects.base.clone();
         let old = std::mem::take(&mut effects.transitions);
         let wanted = match &target.motion {
@@ -885,7 +889,7 @@ impl Engine {
         let frames = self.sheet.keyframes.get(&atom)?;
         let owner = self.nodes[node as usize].parent;
         let parent = if owner == NONE { base.clone() } else { self.nodes[owner as usize].style.clone() };
-        let units = Units { em: base.text.size, rem: self.rem, lh: base.text.size * 1.2, vw: self.env.width, vh: self.env.height };
+        let units = self.units(base.text.size, self.container_size(node, 0));
         let mut out: Vec<(Channel, Stops)> = Vec::new();
         let calcs = self.calcs.clone();
         let mut calcs = calcs.borrow_mut();

@@ -587,7 +587,7 @@ pub fn change(layers: &mut Option<Rc<Layers>>, edit: impl FnOnce(&mut Layers)) {
 mod tests {
     use super::*;
 
-    const UNITS: Units = Units { em: 16.0, rem: 16.0, lh: 19.2, vw: 400.0, vh: 800.0 };
+    const UNITS: Units = Units { em: 16.0, rem: 16.0, lh: 19.2, vw: 400.0, vh: 800.0, cw: 400.0, ch: 800.0 };
     const RED: Rgba = Rgba { r: 1.0, g: 0.0, b: 0.0, a: 1.0 };
 
     fn mesh(css: &str, size: [f32; 2]) -> Mesh {

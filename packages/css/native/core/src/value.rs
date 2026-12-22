@@ -278,6 +278,9 @@ pub struct Units {
     pub lh: f32,
     pub vw: f32,
     pub vh: f32,
+    /// Size of the container of the element.
+    pub cw: f32,
+    pub ch: f32,
 }
 
 /// A length that may still hold a percentage.
@@ -322,8 +325,10 @@ pub fn dim_px(value: f32, unit: Unit, u: &Units) -> Option<f32> {
         Unit::Rem => value * u.rem,
         Unit::Ex | Unit::Ch => value * u.em * 0.5,
         Unit::Lh => value * u.lh,
-        Unit::Vw | Unit::Cqw => value * 0.01 * u.vw,
-        Unit::Vh | Unit::Cqh => value * 0.01 * u.vh,
+        Unit::Vw => value * 0.01 * u.vw,
+        Unit::Cqw => value * 0.01 * u.cw,
+        Unit::Cqh => value * 0.01 * u.ch,
+        Unit::Vh => value * 0.01 * u.vh,
         Unit::Vmin => value * 0.01 * u.vw.min(u.vh),
         Unit::Vmax => value * 0.01 * u.vw.max(u.vh),
         _ => return None,

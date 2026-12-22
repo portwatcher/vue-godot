@@ -549,3 +549,74 @@ fn a_grid_that_overflows_keeps_the_rows_of_clipped_items() {
     assert_eq!(page.rect(2)[3], 618.0);
     assert_eq!(page.rect(4)[3], 18.0);
 }
+
+#[test]
+fn styles_follow_the_size_of_their_container() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", "width: 200px; padding: 0 9px; container-type: inline-size"),
+        (3, 2, "div", "narrow", "width: 50cqw"),
+        (4, 2, "div", "", "position: relative; height: 40px"),
+        (5, 4, "div", "", "position: absolute; width: min(208px, 100cqw - 8px); height: 10cqh"),
+    ]);
+    let content = page.rect(3)[2] * 2.0;
+    assert!(content == 200.0 || content == 182.0);
+    assert_eq!(page.rect(5)[2..].iter().map(|v| v.round()).collect::<Vec<_>>(), [content - 8.0, 80.0]);
+    assert_eq!(page.rect(3)[3], 11.0);
+    page.engine.set_attribute(2, "style", Some("width: 300px; container-type: inline-size"));
+    assert_eq!(page.rect(3)[2..], [150.0, 12.0]);
+    page.engine.set_attribute(2, "style", Some("width: 100px; container: other side / inline-size"));
+    assert_eq!(page.rect(3)[2..], [50.0, 13.0]);
+    page.engine.set_attribute(2, "style", Some("width: 100px"));
+    assert_eq!(page.rect(3)[2], 200.0);
+}
+
+#[test]
+fn the_content_of_a_container_does_not_make_it_wider() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", "display: flex; width: 300px"),
+        (3, 2, "div", "", "container-type: inline-size; padding: 0 5px; box-sizing: border-box"),
+        (4, 3, "div", "", "width: 80px; height: 3px"),
+        (5, 2, "div", "", "container-type: inline-size; flex: 1"),
+        (6, 5, "div", "", "width: 100cqw; height: 3px"),
+        (7, 1, "div", "", "container-type: inline-size"),
+    ]);
+    assert_eq!(page.rect(3)[2], 10.0);
+    assert_eq!(page.rect(6)[2], 290.0);
+    assert_eq!(page.rect(7)[2], 400.0);
+}
+
+#[test]
+fn a_change_far_above_reaches_a_rule_below_equal_styles() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", ""), (3, 2, "div", "", ""), (4, 3, "div", "", ""), (5, 4, "div", "wide deep", "")]);
+    assert_eq!(page.rect(5)[2], 400.0);
+    page.engine.set_attribute(1, "class", Some("top"));
+    assert_eq!(page.rect(5)[3], 21.0);
+    let env = &page.engine.env;
+    let next = vuegodot_css_core::engine::Env { width: 700.0, height: env.height, dark: env.dark, reduced_motion: env.reduced_motion, hover: env.hover };
+    page.engine.set_env(next);
+    assert_eq!(page.rect(5)[2], 500.0);
+}
+
+#[test]
+fn a_legend_is_no_item_of_its_fieldset() {
+    for (around, height) in [("display: flex; flex-direction: column; gap: 12px", 92.0), ("display: grid; gap: 12px; padding: 3px 4px", 98.0), ("display: block", 80.0)] {
+        let mut page = Page::new(&[
+            (1, 0, "div", "", ""),
+            (2, 1, "fieldset", "", around),
+            (3, 2, "legend", "", "display: block; height: 20px"),
+            (4, 3, "div", "", "width: 33px"),
+            (5, 2, "div", "", "height: 30px"),
+            (6, 2, "div", "", "height: 30px"),
+        ]);
+        let edge = if height == 98.0 { [4.0, 3.0] } else { [0.0; 2] };
+        assert_eq!(page.rect(2)[3], height, "{around}");
+        assert_eq!(page.rect(3), [edge[0], 0.0, 33.0, 20.0], "{around}");
+        assert_eq!(page.rect(5)[1], 20.0 + edge[1], "{around}");
+        page.engine.set_attribute(3, "style", Some("display: block; height: 25px"));
+        assert_eq!(page.rect(5)[1], 25.0 + edge[1], "{around}");
+        page.engine.remove(3);
+        assert_eq!(page.rect(5)[1], edge[1], "{around}");
+    }
+}

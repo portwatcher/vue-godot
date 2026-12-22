@@ -23,7 +23,7 @@ const read = new Set(macro)
 const NOT_NEEDED = new Set([
   'cursor', '-webkit-tap-highlight-color', '-webkit-text-size-adjust', 'text-size-adjust', 'will-change', 'appearance', '-webkit-appearance',
   '-webkit-font-smoothing', '-moz-osx-font-smoothing', 'print-color-adjust', '-webkit-print-color-adjust', 'forced-color-adjust', 'color-scheme',
-  'contain', 'container-name', 'content-visibility', 'speak', 'resize', 'touch-callout', '-webkit-touch-callout', 'font-synthesis',
+  'contain', 'content-visibility', 'speak', 'resize', 'touch-callout', '-webkit-touch-callout', 'font-synthesis',
   'text-rendering', 'user-select', '-webkit-user-select', 'scrollbar-width', 'scrollbar-color', 'scrollbar-gutter', 'backface-visibility', '-moz-appearance', 'interpolate-size', 'break-inside', '-webkit-user-drag', 'color-adjust', 'image-rendering',
 ])
 const DEGRADED = {
@@ -57,7 +57,7 @@ const FUNCTIONS = new Set([
 const DEGRADED_FUNCTIONS = { env: 'always the fallback value; safe-area insets come from the host later', translate3d: 'z is ignored', scale3d: 'z is ignored' }
 const AT_RULES = {
   layer: ['supported', ''], media: ['supported', ''], supports: ['supported', 'evaluated at build time'], property: ['supported', ''],
-  container: ['degraded', 'condition is ignored'], keyframes: ['supported', ''],
+  container: ['degraded', 'size conditions only'], keyframes: ['supported', ''],
   'font-face': ['missing', 'stored in the table; fonts come from add_font()'], charset: ['not needed', ''],
 }
 
