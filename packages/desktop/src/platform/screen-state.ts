@@ -3,12 +3,15 @@
 // `screen-state`): read once, then kept by system notifications
 // (com.apple.screenIsLocked/Unlocked, com.apple.screensaver.didstart/didstop,
 // NSWorkspace screens sleep/wake, session resign/become active, will
-// sleep/did wake); nothing polls, so it never keeps the app awake.
+// sleep/did wake); nothing polls, so it never keeps the app awake. Windows
+// reports the display power and the suspend; the add-on compares the lock
+// screen and the screensaver once per second after the first read (`locked`
+// is also true while a UAC prompt covers the desktop).
 import { nativeDesktop } from '../native/bridge.js'
 import { readBoolean } from '../utils/variant.js'
 
 export interface ScreenState {
-  /** The add-on reports the state (macOS); otherwise every flag is a default. */
+  /** The add-on reports the state (macOS, Windows); otherwise every flag is a default. */
   supported: boolean
   locked: boolean
   screensaver: boolean

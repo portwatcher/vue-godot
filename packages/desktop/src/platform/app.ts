@@ -56,6 +56,15 @@ export function yieldAppFocus(): boolean {
   return nativeDesktop.hasFeature('activate-app') ? nativeDesktop.yieldFocus() : false
 }
 
+/**
+ * A mouse button is down over another program now: close an own popup then.
+ * Windows, where Godot sees such a press only while one of the app's windows
+ * has the focus; false elsewhere (Godot reports the press itself).
+ */
+export function isPointerPressedOutsideApp(): boolean {
+  return nativeDesktop.hasFeature('pointer-outside-press') && nativeDesktop.isPointerPressedOutsideApp()
+}
+
 /** Subscribe to app activation changes (macOS). Returns an unsubscribe function. */
 export function onAppActivationChange(handler: (active: boolean) => void): () => void {
   return nativeDesktop.connect('app_activation_changed', (active) => handler(active === true))

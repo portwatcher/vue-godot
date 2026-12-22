@@ -100,11 +100,11 @@ export function getDesktopFeatureStatus(feature: DesktopFeature): DeviceCapabili
           ? supported(feature)
           : { capability: feature, state: 'export-misconfiguration', message: 'Launch at login works only in an exported app.' }
       }
-      if (platform === 'macos' && nativeDesktop.hasFeature('launch-at-login') && !isExportedApp()) {
+      if (nativeDesktop.hasFeature('launch-at-login') && !isExportedApp()) {
         return {
           capability: feature,
           state: 'export-misconfiguration',
-          message: 'Launch at login works only in an exported, signed macOS app, not in an editor run.',
+          message: 'Launch at login works only in an exported app (macOS: also signed), not in an editor run.',
           pluginName: DESKTOP_PLUGIN_NAME,
         }
       }

@@ -141,8 +141,9 @@ Vue Godot chooses compatibility backends with these rules:
 `@vue-godot/desktop` (windows, click passthrough, tray, loopback sign-in) and
 the optional native add-on `vuegodot_desktop`. Status per platform is in the
 [desktop guide](platforms/desktop.md#capabilities-per-platform): macOS
-`supported` (real-window proof on macOS 26, Godot 4.8), Windows and Linux
-`partial` (Godot-backed features only; the rest returns `unsupported-platform`).
+`supported` (real-window proof on macOS 26, Godot 4.8), Windows
+`partial` (Godot-backed features and the x64 add-on's services) and Linux
+`partial` (Godot-backed features only); the rest returns `unsupported-platform`.
 Loopback receiver and PKCE helpers are `supported` on every platform with
 networking.
 

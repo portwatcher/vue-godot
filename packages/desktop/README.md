@@ -5,10 +5,11 @@ always on top, sized in points, remembered position, drag, real hide), click
 passthrough outside irregular content, tray menus, browser sign-in through a
 loopback redirect, and the first-party native add-on `vuegodot_desktop`
 (macOS: all Spaces, accessory mode, non-activating windows, keyboard focus
-hand-back, launch at login, global hotkeys, Keychain, microphone permission).
+hand-back, launch at login, global hotkeys, Keychain, microphone permission;
+Windows x64: see [Windows](#windows)).
 
-macOS is complete. Windows and Linux use what stock Godot provides and report
-the rest as a typed `unsupported-platform` status (see the
+macOS is complete. Windows has the add-on's services that a companion app needs.
+Linux uses what stock Godot provides. Each platform reports the rest as a typed `unsupported-platform` status (see the
 [platform table](../../docs/platforms/desktop.md#capabilities-per-platform)).
 
 ## Installation
@@ -18,7 +19,7 @@ npm install @vue-godot/desktop @vue-godot/browser @vue-godot/device
 npx vue-godot integrate --desktop   # Vite tags, main.ts, project settings
 ```
 
-The macOS features need the native add-on in `addons/vuegodot_desktop/`.
+The native features need the add-on in `addons/vuegodot_desktop/`.
 Download `vuegodot-desktop-v0.0.5.zip` from the
 [`desktop-native-v0.0.5`](https://github.com/portwatcher/vue-godot/releases/tag/desktop-native-v0.0.5)
 GitHub release (check it against the release's `SHA256SUMS`) and unpack it
@@ -126,15 +127,17 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | `runLoopbackAuthorization(options)` | function | PKCE + state + receiver + system browser + state check + app to the front. |
 | `createPkcePair()`, `createPkceChallenge()`, `createOAuthState()` | function | RFC 7636 S256 helpers on `@vue-godot/browser` crypto. |
 | `setAccessoryMode()`, `isAccessoryMode()`, `activateApp()`, `yieldAppFocus()`, `onAppActivationChange()` | function | App-level focus and Dock icon (macOS add-on). |
-| `getLaunchAtLoginStatus()`, `setLaunchAtLogin()`, `onLaunchAtLoginStatusChange()` | function | macOS `SMAppService` (exported, signed app; the status is cached, see below); Linux XDG autostart; Windows unsupported. |
-| `registerGlobalHotkey(accelerator, { onPress, onRelease })` / `useGlobalHotkey(accelerator, handlers, enabled?, { onError })` | function, composable | System-wide hotkey with press and release (push-to-talk), no extra macOS permission; needs Cmd or Ctrl. A combination macOS would not deliver throws `GlobalHotkeyError` with a `reason` (see "Global hotkeys"). |
+| `getLaunchAtLoginStatus()`, `setLaunchAtLogin()`, `onLaunchAtLoginStatusChange()` | function | macOS `SMAppService` (exported, signed app; the status is cached, see below); Linux XDG autostart; Windows the user's Run key (exported app; options `appId`, `executable`). |
+| `registerGlobalHotkey(accelerator, { onPress, onRelease })` / `useGlobalHotkey(accelerator, handlers, enabled?, { onError })` | function, composable | System-wide hotkey with press and release (push-to-talk), no extra macOS permission; macOS needs Cmd or Ctrl. A combination macOS would not deliver throws `GlobalHotkeyError` with a `reason` (see "Global hotkeys"). |
 | `isDesktopInputReady()` / `whenDesktopInputReady()` | function | Mouse and wheel input reaches the app's windows (no background launch, or it has ended); wait for it before showing a window that takes input (see "Launch without taking the focus"). |
-| `startMicrophoneCapture(options)` | function | Microphone capture between start and `stop()`, in blocks of `blockMs` (20) as a PackedVector2Array with the sample rate and level; never shows a prompt and never opens the device without the permission (`not-determined`, `not-granted`); keeps at most `maxQueueMs` (1000) of blocks while the app does not read and counts the dropped ones; the device opens off the main thread, the promise settles with the add-on's answer or `timeout` (`startTimeoutMs`, 10 000), a newer start supersedes one still opening (see "Microphone capture"). macOS with add-on 0.0.4+ (feature `microphone-capture`). |
+| `startMicrophoneCapture(options)` | function | Microphone capture between start and `stop()`, in blocks of `blockMs` (20) as a PackedVector2Array with the sample rate and level; never shows a prompt and never opens the device without the permission (`not-determined`, `not-granted`); keeps at most `maxQueueMs` (1000) of blocks while the app does not read and counts the dropped ones; the device opens off the main thread, the promise settles with the add-on's answer or `timeout` (`startTimeoutMs`, 10 000), a newer start supersedes one still opening (see "Microphone capture"). macOS with add-on 0.0.4+, Windows (feature `microphone-capture`). |
 | `MicrophoneCaptureError` / `isMicrophoneCaptureError()` / `readMicrophoneBlock()` | class, guard, function | `reason`: `not-granted`, `no-device`, `device-lost`, `start-failed`, `unsupported`. |
 | `getScreenCapturePermission()` / `requestScreenCapturePermission()` | function | Screen Recording permission: read without a prompt; the system prompt only on request (see "Screen capture"). |
-| `captureScreen(options)` / `watchScreen(options)` / `releaseScreenCapture()` | function | A small picture (default JPEG in 640 x 360) of the display a window is on, without the app's own windows, with a brightness grid to skip unchanged screens; `watchScreen` takes one every `periodMs` until `stop()`. macOS 14+ with the add-on (feature `screen-capture`). |
+| `pickScreenCaptureSource(window)` | function | Windows: opens the system's picker over `window` and resolves with the permission state when the user has selected or cancelled. macOS: the same as `requestScreenCapturePermission()`. |
+| `isPointerPressedOutsideApp()` | function | Windows: a mouse button is down over another program (to close an own popup); `false` elsewhere. |
+| `captureScreen(options)` / `watchScreen(options)` / `releaseScreenCapture()` | function | A small picture (default JPEG in 640 x 360) of the display a window is on, without the app's own windows, with a brightness grid to skip unchanged screens; `watchScreen` takes one every `periodMs` until `stop()`. macOS 14+ and Windows with the add-on (feature `screen-capture`). |
 | `ScreenCaptureError` / `isScreenCaptureError()` | class, guard | `reason`: `not-granted`, `screen-unavailable`, `unsupported`, `no-display`, `capture-failed`, `timeout`. |
-| `getScreenState()` / `onScreenStateChange(handler)` | function | `locked`, `screensaver`, `displaysAsleep`, `sessionActive`, `systemSleeping`, `visible`; kept by system notifications, never polled (macOS add-on, feature `screen-state`). |
+| `getScreenState()` / `onScreenStateChange(handler)` | function | `locked`, `screensaver`, `displaysAsleep`, `sessionActive`, `systemSleeping`, `visible`; kept by system notifications, never polled on macOS (add-on, feature `screen-state`; Windows: see below). |
 | `checkGlobalHotkey(accelerator)` | function | `{ available: true }` or `{ available: false, reason, message }` without registering: the Cmd-or-Ctrl rule and the enabled macOS keyboard shortcuts. |
 | `GlobalHotkeyError` / `isGlobalHotkeyError()` | class, guard | A refused hotkey: a `DeviceCapabilityError` (`unsupported-platform`, `global-hotkey`) with `reason` (`needs-cmd-or-ctrl`, `unknown-key`, `system-shortcut`, `in-use`, `failed`), `accelerator` and `status` (OSStatus). |
 | `getMicrophonePermission()`, `requestMicrophonePermission()` | function | `AVCaptureDevice` status and request; also through `navigator.permissions` / `queryPermission({ name: 'microphone' })`. |
@@ -146,6 +149,26 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | `getDeviceName()` / `getDeviceNameInfo()` | function | Human-readable name of this computer (for example to label a sign-in session): macOS computer name (add-on), Windows `COMPUTERNAME`, Linux `/etc/hostname` or `HOSTNAME`; otherwise `DeviceCapabilityError` (`missing-plugin` / `unsupported-platform`). `getDesktopFeatureStatus('device-name')` reports it. |
 | `nativeDesktop` | object | Typed access to the add-on (used by everything above). It calls the direct members of the `VueGodotDesktop` singleton that godot-js-runtime 0.1.0+ exports from `godot`; with GodotJS 0.0.1 (the runtime's earlier name) the add-on counts as missing and one warning names the required version. |
 | `DESKTOP_COMPONENT_TAGS` (`@vue-godot/desktop/tags`) | constant | Lower-case component tags for Vite configs, loadable in Node. |
+
+## Windows
+
+The Windows x64 build of the add-on (`native/src/windows/`) gives the same API
+as macOS for these features. It needs Windows 10 version 2004 or newer.
+
+| Feature | Behavior |
+| --- | --- |
+| `real-hide` | `hide()` of the main window removes it from the screen and the taskbar; `show({ activate: true })` restores it. |
+| Hit regions (`click-region`) | Godot's passthrough polygon (`SetWindowRgn`) also cuts the picture. With the add-on the picture stays complete: the add-on compares the mouse with the polygon every 16 ms and lets the window below take the input outside it. |
+| `global-hotkey` | `RegisterHotKey`. Windows reports only the press; the add-on looks for the release every 20 ms while the hotkey is held. A hotkey does not need Ctrl. |
+| `launch-at-login` | A value of the user's Run key. `appId` is its name (default: the project name) and `executable` the program to start (default: this program), for an app that a launcher starts. If the name has another command, the status is `unsupported` and the add-on does not change it. |
+| `microphone-permission` | Windows has no prompt for desktop programs. The status is `denied` when the system's switch is off, else `granted`. An app that wants the user's consent must ask for it. |
+| `microphone-capture` | Wave input, 16 kHz mono. `voiceProcessing` has no effect. |
+| `screen-state` | The display power and the suspend are events. The lock screen and the screensaver are compared once per second after the first read. |
+| `screen-capture` | Windows.Graphics.Capture. `pickScreenCaptureSource(window)` opens the system's picker; the selection is the permission until `releaseScreenCapture()` or `ScreenWatch.stop()`. The app's own windows are left out. A minimized window gives `capture-failed`. |
+
+`npm run smoke:windows --workspace=packages/desktop -- --window` checks the
+add-on on Windows (CI: `windows-2022`). It moves the mouse. The picker, a real
+capture and a real microphone need a person and are not in this check.
 
 ## Windows in points
 
@@ -745,7 +768,7 @@ Measured on an M3 Pro, macOS 26, 1728 x 1117 display, 2026-12-17
   Its attribution is the app that is responsible for the process.
 
 Not checked on a screen yet: whether macOS 26 applies a newly granted
-permission without a restart. Windows and Linux: `unsupported`.
+permission without a restart. Windows: see [Windows](#windows). Linux: `unsupported`.
 
 ### Screen state
 

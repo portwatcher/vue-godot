@@ -44,10 +44,11 @@ checks the settings below. `apps/desktop-companion-demo` is the reference app.
 
 ### Capabilities Per Platform
 
-"Add-on" means the `vuegodot_desktop` GDExtension (macOS build in this
-release); "—" means the call returns or throws a typed `unsupported-platform`
-status. Linux and Windows rows come from Godot's sources and have not been run
-on those systems by this project yet.
+"Add-on" means the `vuegodot_desktop` GDExtension (macOS universal and
+Windows x64); "—" means the call returns or throws a typed `unsupported-platform`
+status. The Windows add-on is built and smoke-tested in CI (hide and show, hotkey,
+click region); its capture functions are not checked there. Linux rows and the
+Windows rows without the add-on come from Godot's sources.
 
 | Feature | macOS | Windows | Linux X11 | Linux Wayland |
 | --- | --- | --- | --- | --- |
@@ -56,19 +57,21 @@ on those systems by this project yet.
 | Size and position in points, several screens | Godot + package (proved on one Retina screen; multi-screen rules unit-tested) | Godot + package (DPI / 96) | Godot + package | Position — |
 | Remembered position | Package | Package | Package | Size only |
 | Drag | Godot `window_start_drag` (proved) | Godot | Godot | Godot (xdg move) |
-| Click passthrough polygon | Godot, applied once per frame (proved) | Godot (`SetWindowRgn`) | Godot (XShape) | Godot |
+| Click passthrough polygon | Godot, applied once per frame (proved) | Add-on, the picture is not cut (without it Godot's `SetWindowRgn`) | Godot (XShape) | Godot |
 | Tray icon + native menu | Godot (proved through Accessibility) | Godot | — | — |
-| Real hide of the main window | Add-on `orderOut:` (proved) | Godot (minimize) | Godot (minimize) | Godot (minimize) |
+| Real hide of the main window | Add-on `orderOut:` (proved) | Add-on (without it: minimize) | Godot (minimize) | Godot (minimize) |
 | All Spaces, over full-screen apps | Add-on (proved in accessory mode; a regular app's new window is placed with retries, a short accessory switch or a new native window, not proved yet, see the package README) | — | — | — |
 | Accessory mode (no Dock icon) | Add-on (proved) | — | — | — |
 | Click does not activate the app | Add-on, non-public AppKit call (proved; see [Non-Public API](#non-public-api-on-macos)) | — | — | — |
 | Keyboard focus on demand, focus handed back | Add-on (proved, IME included) | Godot focus only, no hand-back | Godot focus only | Godot focus only |
 | Launch without taking the focus | Add-on (proved; Godot's activation for starts without Launch Services skipped during the launch) | — | — | — |
 | Bring the app to the front | Add-on (proved after a loopback redirect, accessory on and off) | Godot | Godot | Limited by the compositor |
-| Launch at login | Add-on `SMAppService`, exported signed app, macOS 13+ (proved: register and unregister) | — | Package: XDG autostart entry | Package: XDG autostart entry |
-| Global hotkey with press and release | Add-on, no extra permission (proved) | — | — | — |
+| Launch at login | Add-on `SMAppService`, exported signed app, macOS 13+ (proved: register and unregister) | Add-on: Run key, exported app | Package: XDG autostart entry | Package: XDG autostart entry |
+| Global hotkey with press and release | Add-on, no extra permission (proved) | Add-on `RegisterHotKey` | — | — |
 | Secure storage | Add-on Keychain, asynchronous: a Keychain prompt blocks neither the main thread nor JavaScript (proved) | — | — | — |
-| Microphone permission status/request | Add-on `AVCaptureDevice` | `unknown` | `unknown` | `unknown` |
+| Microphone permission status/request | Add-on `AVCaptureDevice` | Add-on: the system's switch, no prompt | `unknown` | `unknown` |
+| Microphone capture | Add-on | Add-on | — | — |
+| Screen capture, screen state | Add-on, macOS 14+ | Add-on, with the system's picker | — | — |
 | App Nap opt-out while windows are visible | Add-on | n/a | n/a | n/a |
 | Device name (`getDeviceName()`) | Add-on: computer name (proved) | Package: `COMPUTERNAME` | Package: `/etc/hostname`, `HOSTNAME` | Package: `/etc/hostname`, `HOSTNAME` |
 | Loopback sign-in receiver, `crypto` | Package (all platforms) | Package | Package | Package |

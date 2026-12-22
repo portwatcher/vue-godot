@@ -1,11 +1,12 @@
 // Platform layer of the vuegodot_desktop GDExtension.
-// macos/desktop_macos.mm implements it on macOS; stub/desktop_stub.cpp reports
-// "unsupported" on the other platforms so that phase 2 is additive.
+// macos/desktop_macos.mm implements it on macOS and windows/*.cpp the part that
+// Windows needs; stub/*.cpp reports "unsupported" for the rest.
 #pragma once
 
 #include <godot_cpp/classes/object.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
 #include <godot_cpp/variant/packed_string_array.hpp>
+#include <godot_cpp/variant/packed_vector2_array.hpp>
 #include <godot_cpp/variant/string.hpp>
 
 namespace vgd {
@@ -69,6 +70,14 @@ godot::Dictionary set_window_size_anchored(int64_t handle, double width, double 
 // layer's opaque flag: what makes a window see-through, read without a capture.
 godot::Dictionary get_window_appearance(int64_t handle);
 
+// Windows: the mouse area of a window without a cut in its picture (Godot's
+// SetWindowRgn cuts both). points: a polygon in client pixels; none: every
+// click goes to the window below. enabled false: the whole window takes input.
+bool set_window_click_region(int64_t handle, bool enabled, const godot::PackedVector2Array &points);
+// Windows: a mouse button is down over another program now. Godot sees such a
+// press only while one of its windows has the focus.
+bool is_pointer_pressed_outside_app();
+
 // "regular" | "accessory" | "prohibited" | "unsupported"
 bool set_activation_policy(const godot::String &policy);
 godot::String get_activation_policy();
@@ -96,8 +105,10 @@ godot::Dictionary set_status_indicator_template(const godot::Dictionary &options
 godot::Dictionary finish_launch();
 godot::Dictionary get_launch_info();
 
-godot::Dictionary login_item_status();
-godot::Dictionary login_item_set(bool enabled);
+// Windows: name is the entry's name (empty: the project name), executable the
+// program it starts (empty: this one). macOS always means the app bundle.
+godot::Dictionary login_item_status(const godot::String &name, const godot::String &executable);
+godot::Dictionary login_item_set(bool enabled, const godot::String &name, const godot::String &executable);
 
 // key: "A".."Z", "0".."9", "F1".."F20", "Space", "Return", "Escape", "Tab",
 // "Left", "Right", "Up", "Down". modifiers: 1 shift, 2 ctrl, 4 alt, 8 cmd.
@@ -150,7 +161,11 @@ godot::Dictionary get_screen_state();
 godot::Dictionary screen_capture_status();
 // The system prompt (macOS shows it once per app), then the status.
 godot::Dictionary screen_capture_request();
-// One picture of a display, taken and processed off the main thread: the
+// Windows: the system's picker, where the user selects a window or a display.
+// The selection is the permission; it lasts until screen_capture_release().
+// The status has selecting while the picker is open.
+bool screen_capture_pick(int64_t owner);
+// One picture of a display (Windows: of the selection), taken and processed off the main thread: the
 // request id at once (0: not possible here); the singleton emits
 // screen_capture_result(request_id, result) on the main thread. Options:
 // window (native handle) or screen (Godot index), max_width, max_height,

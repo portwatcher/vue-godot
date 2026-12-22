@@ -1,5 +1,5 @@
-// Microphone capture between an explicit start and stop (macOS, add-on 0.0.4+,
-// feature `microphone-capture`). An app that keeps Godot's
+// Microphone capture between an explicit start and stop (add-on feature
+// `microphone-capture`: macOS with add-on 0.0.4+, and Windows). An app that keeps Godot's
 // `audio/driver/enable_input` off gets no microphone prompt at engine start.
 // The capture never asks for the permission itself: the app calls
 // `requestMicrophonePermission()` after a user action, and the capture opens
@@ -14,7 +14,8 @@
 // Godot PackedVector2Array (the mono sample in x and y) made once in the
 // add-on, ready for a consumer that takes stereo frames (for example an SDK's
 // `push_voice_audio(frames, mix_rate)`) without a copy in JavaScript, and
-// device events between them.
+// device events between them. On Windows the add-on uses the wave input at
+// 16 kHz mono; `voiceProcessing` has no effect and no device change is reported.
 import { DeviceCapabilityError } from '@vue-godot/device'
 import { nativeDesktop } from '../native/bridge.js'
 import { toList } from '../utils/collections.js'
@@ -61,7 +62,7 @@ export interface MicrophoneDevice {
  * - `start-failed`: AVAudioEngine did not start (`status` has its error code).
  * - `superseded`: a newer start came before this one had started (the device is closed).
  * - `timeout`: the add-on gave no answer within `startTimeoutMs` (the device is closed if it opens later).
- * - `unsupported`: not macOS with add-on 0.0.4+.
+ * - `unsupported`: no add-on with the feature `microphone-capture`.
  */
 export type MicrophoneCaptureFailureReason =
   | 'not-determined'

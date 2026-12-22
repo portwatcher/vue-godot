@@ -2,6 +2,7 @@
 
 #include <godot_cpp/classes/object.hpp>
 #include <godot_cpp/core/class_db.hpp>
+#include <godot_cpp/variant/packed_vector2_array.hpp>
 
 namespace godot {
 
@@ -34,6 +35,8 @@ public:
 	bool set_window_wheel_events(int64_t handle, bool enabled);
 	Dictionary set_window_size_anchored(int64_t handle, double width, double height, double anchor_x, double anchor_y, bool keep_on_screen);
 	Dictionary get_window_appearance(int64_t handle) const;
+	bool set_window_click_region(int64_t handle, bool enabled, const PackedVector2Array &points);
+	bool is_pointer_pressed_outside_app() const;
 
 	bool set_activation_policy(const String &policy);
 	String get_activation_policy() const;
@@ -51,8 +54,8 @@ public:
 	Dictionary finish_launch();
 	Dictionary get_launch_info() const;
 
-	Dictionary login_item_status() const;
-	Dictionary login_item_set(bool enabled);
+	Dictionary login_item_status(const String &name = String(), const String &executable = String()) const;
+	Dictionary login_item_set(bool enabled, const String &name = String(), const String &executable = String());
 
 	Dictionary hotkey_register(const String &key, int64_t modifiers);
 	Dictionary hotkey_check(const String &key, int64_t modifiers) const;
@@ -73,6 +76,7 @@ public:
 	Dictionary get_screen_state() const;
 	Dictionary screen_capture_status() const;
 	Dictionary screen_capture_request();
+	bool screen_capture_pick(int64_t owner);
 	int64_t screen_capture_async(const Dictionary &options);
 	void screen_capture_release();
 };

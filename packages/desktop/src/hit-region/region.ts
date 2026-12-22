@@ -1,7 +1,10 @@
 // A window's interactive area: the union of hit shapes, applied as the one
 // mouse-passthrough polygon Godot allows per window. Recomputed on a timer,
-// pushed to the OS only when it changed.
+// pushed to the OS only when it changed. On Windows Godot's polygon
+// (SetWindowRgn) also cuts the picture, so the add-on (feature click-region)
+// gets the polygon instead and Godot's own passthrough stays off.
 import { Geometry2D, PackedVector2Array, Time, Vector2 } from 'godot'
+import { nativeDesktop } from '../native/bridge.js'
 import { toList } from '../utils/collections.js'
 import { vector2Components } from '../utils/packed.js'
 import { scheduler } from '../utils/scheduler.js'
@@ -109,8 +112,21 @@ export function createHitRegion(win: DesktopWindow, options: HitRegionOptions = 
   let disposed = false
   let force = true
 
+  const native = nativeDesktop.hasFeature('click-region')
+  const releaseWindow = () => {
+    win.node.mouse_passthrough = false
+    win.node.mouse_passthrough_polygon = []
+    if (native && win.handle) nativeDesktop.setWindowClickRegion(win.handle, false, toPacked([]))
+  }
+
   const applyToWindow = (polygon: Polygon) => {
     const node = win.node
+    if (native) {
+      // Without a native window: onNativeWindow applies it to the next one.
+      const enabled = polygon.length > 0 || (options.whenEmpty ?? 'pass-all') === 'pass-all'
+      if (win.handle) nativeDesktop.setWindowClickRegion(win.handle, enabled, toPacked(polygon))
+      return
+    }
     if (polygon.length === 0) {
       node.mouse_passthrough_polygon = []
       node.mouse_passthrough = (options.whenEmpty ?? 'pass-all') === 'pass-all'
@@ -232,9 +248,9 @@ export function createHitRegion(win: DesktopWindow, options: HitRegionOptions = 
       disposed = true
       stopTimer()
       stopVisibility()
+      stopNativeWindow()
       shapes.clear()
-      win.node.mouse_passthrough = false
-      win.node.mouse_passthrough_polygon = []
+      releaseWindow()
     },
   }
 
@@ -247,5 +263,6 @@ export function createHitRegion(win: DesktopWindow, options: HitRegionOptions = 
       region.update()
     }
   })
+  const stopNativeWindow = native ? win.onNativeWindow(() => applyToWindow(applied)) : () => undefined
   return region
 }

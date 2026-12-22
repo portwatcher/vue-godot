@@ -5,14 +5,16 @@ import { ALL_NATIVE_FEATURES, installManualScheduler, installNative, resetAll, s
 const desktop = await import('../dist/index.js')
 const device = await import('@vue-godot/device')
 
-test('without the add-on, native features report missing-plugin on macOS and unsupported elsewhere', () => {
+test('without the add-on, native features report missing-plugin where it has them and unsupported elsewhere', () => {
   resetAll()
   assert.equal(desktop.nativeDesktop.isAvailable(), false)
   assert.throws(() => desktop.setAccessoryMode(true), (error) => error.code === 'missing-plugin')
   assert.equal(desktop.getDesktopFeatureStatus('all-spaces').state, 'missing-plugin')
   state().features = new Set(['windows', 'pc'])
-  assert.throws(() => desktop.registerGlobalHotkey('Ctrl+Alt+Space', {}), (error) => error.code === 'unsupported-platform')
+  assert.throws(() => desktop.registerGlobalHotkey('Ctrl+Alt+Space', {}), (error) => error.code === 'missing-plugin')
   assert.equal(desktop.getDesktopFeatureStatus('secure-storage').state, 'unsupported-platform')
+  state().features = new Set(['linux', 'pc'])
+  assert.throws(() => desktop.registerGlobalHotkey('Ctrl+Alt+Space', {}), (error) => error.code === 'unsupported-platform')
   // Godot features keep working without the add-on.
   assert.equal(desktop.getDesktopFeatureStatus('tray').state, 'supported')
   assert.equal(desktop.activateApp().method, 'display-server')
@@ -274,7 +276,7 @@ test('launch at login: macOS only in an exported app, Linux through XDG autostar
   assert.equal(await desktop.setLaunchAtLogin(false), 'not-registered')
   assert.equal(desktop.linuxAutostartEntry('x', '/a/"b"$c').includes('Exec="/a/\\"b\\"\\$c"'), true)
   state().features = new Set(['windows', 'pc', 'template'])
-  await assert.rejects(desktop.setLaunchAtLogin(true), (error) => error.code === 'unsupported-platform')
+  await assert.rejects(desktop.setLaunchAtLogin(true), (error) => error.code === 'missing-plugin')
 })
 
 test('launch-at-login changes reach onLaunchAtLoginStatusChange (macOS) and never fire elsewhere', () => {

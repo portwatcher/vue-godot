@@ -14,7 +14,40 @@ permissions:
   contents: read
 
 jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Build vuegodot_desktop (x86_64, debug + release)
+        run: npm run build:native --workspace=packages/desktop
+
+      - name: Hand the DLLs to the archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-desktop-windows
+          path: packages/desktop/addon/vuegodot_desktop/bin/*.dll
+          if-no-files-found: error
+
   build:
+    needs: windows
     runs-on: macos-15
     timeout-minutes: 40
 
@@ -38,6 +71,12 @@ jobs:
 
       - name: Build vuegodot_desktop (universal, debug + release)
         run: npm run build:native --workspace=packages/desktop
+
+      - name: Add the Windows DLLs
+        uses: actions/download-artifact@v8
+        with:
+          name: vuegodot-desktop-windows
+          path: packages/desktop/addon/vuegodot_desktop/bin
 
       - name: Sign ad hoc and package
         run: |
@@ -63,7 +102,7 @@ jobs:
             fs.writeFileSync('.artifacts/desktop-native/manifest.json', JSON.stringify({
               name: 'vuegodot_desktop', version: '${version}', packageVersion: '${package_version}', gitCommit: process.env.GITHUB_SHA,
               godotMinimum: '4.4', godotCpp: lock.dependencies.godotCpp.commit,
-              platforms: ['macos.universal'],
+              platforms: ['macos.universal', 'windows.x86_64'],
             }, null, 2));
           "
           cat .artifacts/desktop-native/SHA256SUMS
@@ -95,5 +134,5 @@ jobs:
           gh release create "$GITHUB_REF_NAME"
           --repo "$GITHUB_REPOSITORY"
           --title "vuegodot_desktop ${GITHUB_REF_NAME#desktop-native-v}"
-          --notes "Native desktop add-on for @vue-godot/desktop (macOS universal). Verify with SHA256SUMS."
+          --notes "Native desktop add-on for @vue-godot/desktop (macOS universal, Windows x64). Verify with SHA256SUMS."
           release/*

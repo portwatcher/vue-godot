@@ -35,6 +35,9 @@ export type NativeDesktopFeature =
   | 'screen-capture'
   | 'screen-state'
   | 'microphone-capture'
+  | 'click-region'
+  | 'pointer-outside-press'
+  | 'screen-capture-picker'
 
 export type NativeActivationPolicy = 'regular' | 'accessory' | 'prohibited'
 
@@ -155,6 +158,10 @@ interface VueGodotDesktopSingleton {
   get_window_number(handle: number): number
   get_window_appearance(handle: number): unknown
   get_window_space_placement(handle: number): unknown
+  /** Windows (feature click-region). */
+  set_window_click_region?(handle: number, enabled: boolean, points: unknown): boolean
+  /** Windows (feature pointer-outside-press). */
+  is_pointer_pressed_outside_app?(): boolean
   /** Add-on 0.0.3+ (feature wheel-phases). */
   set_window_wheel_events?(handle: number, enabled: boolean): boolean
   /** Add-on 0.0.3+ (feature anchored-resize). */
@@ -185,8 +192,9 @@ interface VueGodotDesktopSingleton {
   set_status_indicator_template?(options: Record<string, unknown>): unknown
   finish_launch(): unknown
   get_launch_info(): unknown
-  login_item_status(): unknown
-  login_item_set(enabled: boolean): unknown
+  /** Name and executable: Windows only (feature launch-at-login there). */
+  login_item_status(name?: string, executable?: string): unknown
+  login_item_set(enabled: boolean, name?: string, executable?: string): unknown
   hotkey_register(key: string, modifiers: number): unknown
   /** Add-on 0.0.3+. */
   hotkey_check?(key: string, modifiers: number): unknown
@@ -209,6 +217,8 @@ interface VueGodotDesktopSingleton {
   screen_capture_request?(): unknown
   screen_capture_async?(options: Record<string, unknown>): number
   screen_capture_release?(): void
+  /** Windows (feature screen-capture-picker). */
+  screen_capture_pick?(owner: number): boolean
   readonly global_hotkey: unknown
   readonly microphone_permission_result: unknown
   readonly app_activation_changed: unknown
@@ -470,12 +480,17 @@ export const nativeDesktop = {
     return launchInfo(withNative((desktop) => desktop.get_launch_info()))
   },
 
-  loginItemStatus(): NativeResult & { status: NativeLoginItemStatus } {
-    const value = withNative((desktop) => desktop.login_item_status())
+  // `entry`: Windows only; an add-on for macOS may not take the arguments.
+  loginItemStatus(entry?: NativeLoginEntry): NativeResult & { status: NativeLoginItemStatus } {
+    const value = withNative((desktop) =>
+      entry ? desktop.login_item_status(entry.name, entry.executable) : desktop.login_item_status(),
+    )
     return { ...result(value), status: loginStatus(readString(value, 'status', 'unsupported')) }
   },
-  setLoginItem(enabled: boolean): NativeResult & { status: NativeLoginItemStatus } {
-    const value = withNative((desktop) => desktop.login_item_set(enabled))
+  setLoginItem(enabled: boolean, entry?: NativeLoginEntry): NativeResult & { status: NativeLoginItemStatus } {
+    const value = withNative((desktop) =>
+      entry ? desktop.login_item_set(enabled, entry.name, entry.executable) : desktop.login_item_set(enabled),
+    )
     return { ...result(value), status: loginStatus(readString(value, 'status', 'unsupported')) }
   },
 
@@ -557,6 +572,16 @@ export const nativeDesktop = {
   screenState(): unknown {
     return withNative((desktop) => desktop.get_screen_state?.())
   },
+  screenCapturePick(owner: number): boolean {
+    return withNative((desktop) => desktop.screen_capture_pick?.(owner)) === true
+  },
+  /** `points`: a PackedVector2Array in window pixels; empty: no input at all. */
+  setWindowClickRegion(handle: number, enabled: boolean, points: unknown): boolean {
+    return withNative((desktop) => desktop.set_window_click_region?.(handle, enabled, points)) === true
+  },
+  isPointerPressedOutsideApp(): boolean {
+    return withNative((desktop) => desktop.is_pointer_pressed_outside_app?.()) === true
+  },
   screenCaptureRelease(): void {
     withNative((desktop) => desktop.screen_capture_release?.())
   },
@@ -587,9 +612,17 @@ export function readKeychainResult(value: unknown): NativeKeychainResult {
   }
 }
 
+/** The Windows Run entry; an empty executable means this program. */
+export interface NativeLoginEntry {
+  name: string
+  executable: string
+}
+
 export interface NativeScreenCaptureStatus {
   supported: boolean
   granted: boolean
+  /** The system's picker is open (Windows). */
+  selecting: boolean
   /** This run asked for the permission. */
   requested: boolean
 }
@@ -598,6 +631,7 @@ function screenCaptureStatus(value: unknown): NativeScreenCaptureStatus {
   return {
     supported: readBoolean(value, 'supported'),
     granted: readBoolean(value, 'granted'),
+    selecting: readBoolean(value, 'selecting'),
     requested: readBoolean(value, 'requested'),
   }
 }
