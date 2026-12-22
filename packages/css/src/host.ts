@@ -24,7 +24,7 @@ export interface CssSurface extends Control {
   load_table(table: PackedByteArray, userAgent: boolean): boolean
   set_environment(viewport: Vector2, dark: boolean, reducedMotion: boolean, hover: boolean): void
   set_screen(pixelRatio: number, safeArea: Vector4): void
-  apply(batch: PackedByteArray): number
+  apply(numbers: PackedByteArray, texts: string): number
   update_layout(): void
   paint(): void
   get_element_rect(id: number): Rect2
@@ -110,7 +110,8 @@ export class SurfaceHost implements ElementHost {
   // ------------------------------------------------------------------ tree
   flush(): void {
     if (!this.surface || this.batch.count === 0) return
-    if (this.surface.apply(PackedByteArray.fromTypedArray(this.batch.take())) < 0) throw new Error('The engine refused a change batch')
+    const { numbers, texts } = this.batch.take()
+    if (this.surface.apply(PackedByteArray.fromTypedArray(numbers), texts) < 0) throw new Error('The engine refused a change batch')
   }
 
   // --------------------------------------------------------------- measure

@@ -1110,8 +1110,9 @@ void CssSurface::set_screen(double ratio, const Vector4 &safe_area) {
 	queue_render();
 }
 
-int64_t CssSurface::apply(const PackedByteArray &batch) {
-	const int32_t count = vgcss_apply(engine, batch.ptr(), size_t(batch.size()));
+int64_t CssSurface::apply(const PackedByteArray &numbers, const String &texts) {
+	const CharString utf8 = texts.utf8();
+	const int32_t count = vgcss_apply(engine, numbers.ptr(), size_t(numbers.size()), utf8_of(utf8), size_t(utf8.length()));
 	let_go();
 	ERR_FAIL_COND_V_MSG(count < 0, -1, "CssSurface: malformed change batch.");
 	queue_render();
@@ -1180,7 +1181,7 @@ void CssSurface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("load_table", "table", "user_agent"), &CssSurface::load_table);
 	ClassDB::bind_method(D_METHOD("set_environment", "viewport", "dark", "reduced_motion", "hover"), &CssSurface::set_environment);
 	ClassDB::bind_method(D_METHOD("set_screen", "pixel_ratio", "safe_area"), &CssSurface::set_screen);
-	ClassDB::bind_method(D_METHOD("apply", "batch"), &CssSurface::apply);
+	ClassDB::bind_method(D_METHOD("apply", "numbers", "texts"), &CssSurface::apply);
 	ClassDB::bind_method(D_METHOD("restyle"), &CssSurface::restyle);
 	ClassDB::bind_method(D_METHOD("update_layout"), &CssSurface::update_layout);
 	ClassDB::bind_method(D_METHOD("paint"), &CssSurface::paint);

@@ -155,6 +155,13 @@ export async function readInChrome(documentHtml, { width = 412, height = 915, ra
   }
 }
 
+/** A batch as one file: the length of the numbers, the numbers, the texts. */
+export function packBatch({ numbers, texts }) {
+  const length = Buffer.alloc(4)
+  length.writeUInt32LE(numbers.length)
+  return Buffer.concat([length, numbers, Buffer.from(texts)])
+}
+
 /** The change batch that a renderer would send for a first mount of `nodes`. */
 export function mountBatch(nodes) {
   const batch = new ChangeBatch()
@@ -167,7 +174,7 @@ export function mountBatch(nodes) {
     if (node.parent) batch.insert(node.id, node.parent)
   }
   batch.setRoot(1)
-  return batch.take()
+  return packBatch(batch.take())
 }
 
 /** A Godot project that loads the built add-on. */

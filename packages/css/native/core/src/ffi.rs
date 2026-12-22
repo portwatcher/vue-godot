@@ -186,49 +186,64 @@ impl Host for ForeignHost {
 /// Opcodes of the change batch. Keep in step with `src/ops.ts`.
 mod op {
     /// Gives a string a number. The operations after it use the number.
-    pub const DEFINE_STRING: u8 = 1;
-    pub const CREATE_TEXT: u8 = 2;
-    pub const CREATE_COMMENT: u8 = 3;
-    pub const INSERT: u8 = 4;
-    pub const REMOVE: u8 = 5;
-    pub const SET_TEXT: u8 = 6;
-    pub const SET_ATTRIBUTE: u8 = 7;
-    pub const REMOVE_ATTRIBUTE: u8 = 8;
-    pub const SET_ROOT: u8 = 9;
-    pub const SET_STATE: u8 = 10;
-    pub const NATURAL_SIZE: u8 = 11;
-    pub const DETACH: u8 = 12;
-    pub const CREATE_ELEMENT: u8 = 13;
+    pub const DEFINE_STRING: u32 = 1;
+    pub const CREATE_TEXT: u32 = 2;
+    pub const CREATE_COMMENT: u32 = 3;
+    pub const INSERT: u32 = 4;
+    pub const REMOVE: u32 = 5;
+    pub const SET_TEXT: u32 = 6;
+    pub const SET_ATTRIBUTE: u32 = 7;
+    pub const REMOVE_ATTRIBUTE: u32 = 8;
+    pub const SET_ROOT: u32 = 9;
+    pub const SET_STATE: u32 = 10;
+    pub const NATURAL_SIZE: u32 = 11;
+    pub const DETACH: u32 = 12;
+    pub const CREATE_ELEMENT: u32 = 13;
     /// An attribute whose value is not in the string table.
-    pub const SET_LONG_ATTRIBUTE: u8 = 14;
+    pub const SET_LONG_ATTRIBUTE: u32 = 14;
 }
 
 struct Batch<'a> {
-    data: &'a [u8],
-    pos: usize,
+    numbers: &'a [u8],
+    /// The texts that are left.
+    texts: &'a str,
 }
 
 impl<'a> Batch<'a> {
     fn u32(&mut self) -> Option<u32> {
-        let bytes = self.data.get(self.pos..self.pos + 4)?;
-        self.pos += 4;
-        Some(u32::from_le_bytes(bytes.try_into().ok()?))
+        let (number, rest) = self.numbers.split_first_chunk::<4>()?;
+        self.numbers = rest;
+        Some(u32::from_le_bytes(*number))
     }
+    /// The next text. Its length counts UTF-16 units, as `String.length` in JavaScript.
     fn str(&mut self) -> Option<&'a str> {
-        let length = self.u32()? as usize;
-        let bytes = self.data.get(self.pos..self.pos.checked_add(length)?)?;
-        self.pos += length;
-        std::str::from_utf8(bytes).ok()
+        let units = self.u32()? as usize;
+        let end = match self.texts.as_bytes().get(..units) {
+            Some(bytes) if bytes.is_ascii() => units,
+            _ => {
+                let mut left = units;
+                let mut end = 0;
+                let mut chars = self.texts.chars();
+                while left > 0 {
+                    let next = chars.next()?;
+                    left = left.checked_sub(next.len_utf16())?;
+                    end += next.len_utf8();
+                }
+                end
+            }
+        };
+        let (text, rest) = self.texts.split_at(end);
+        self.texts = rest;
+        Some(text)
     }
 }
 
 /// Applies a batch. Returns the number of operations, or `None` for a malformed batch.
-pub fn apply(engine: &mut Engine, data: &[u8]) -> Option<u32> {
-    let mut batch = Batch { data, pos: 0 };
+pub fn apply(engine: &mut Engine, numbers: &[u8], texts: &str) -> Option<u32> {
+    let mut batch = Batch { numbers, texts };
     let mut count = 0;
-    while batch.pos < data.len() {
-        let code = data[batch.pos];
-        batch.pos += 1;
+    while !batch.numbers.is_empty() {
+        let code = batch.u32()?;
         let id = batch.u32()?;
         match code {
             op::DEFINE_STRING => {
@@ -323,10 +338,11 @@ pub unsafe extern "C" fn vgcss_set_screen(engine: *mut Engine, pixel_ratio: f32,
 
 /// Returns the number of operations applied, or -1 for a malformed batch.
 /// # Safety
-/// `engine` must be live and `data` must hold `length` bytes.
+/// `engine` must be live, and pointers must hold what their length says.
 #[no_mangle]
-pub unsafe extern "C" fn vgcss_apply(engine: *mut Engine, data: *const u8, length: usize) -> i32 {
-    apply(&mut *engine, bytes(data, length)).map_or(-1, |n| n as i32)
+pub unsafe extern "C" fn vgcss_apply(engine: *mut Engine, numbers: *const u8, length: usize, texts: *const u8, texts_length: usize) -> i32 {
+    let Ok(texts) = std::str::from_utf8(bytes(texts, texts_length)) else { return -1 };
+    apply(&mut *engine, bytes(numbers, length), texts).map_or(-1, |n| n as i32)
 }
 
 /// # Safety

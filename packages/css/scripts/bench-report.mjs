@@ -2,7 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { ChangeBatch } from '../dist/index.js'
-import { artifacts } from './lib.mjs'
+import { artifacts, packBatch } from './lib.mjs'
 
 const ms = (value) => value.toFixed(2)
 
@@ -17,7 +17,7 @@ export function benchChanges(name, elements) {
       const batch = new ChangeBatch()
       batch.setAttribute(id, attribute, value)
       const file = path.join(artifacts, `${name}.${label.replace(/\W+/g, '-')}.${suffix}.bin`)
-      fs.writeFileSync(file, batch.take())
+      fs.writeFileSync(file, packBatch(batch.take()))
       return file
     }
     return { name: label, on: write('on', on), off: write('off', off) }

@@ -27,45 +27,46 @@ test('an unknown selector drops itself with a warning', () => {
   assert.equal(result.warnings.length, 1)
 })
 
-test('a batch holds valid UTF-8 and starts again after take()', () => {
+/** The numbers of a batch. */
+const numbersOf = ({ numbers }) => [...new Uint32Array(numbers.buffer)]
+
+test('a batch has a text of the same length that Godot can read, and starts again after take()', () => {
   const batch = new ChangeBatch()
-  const text = 'é 中文 😀 \ud800'
   let first = 0
   batch.onFirst = () => first++
-  batch.createText(1, text)
-  assert.equal(batch.count, 1)
-  const bytes = batch.take()
-  const length = new DataView(bytes.buffer, bytes.byteOffset).getUint32(5, true)
-  assert.equal(new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(9, 9 + length)), 'é 中文 😀 \ufffd')
-  assert.equal(batch.take().length, 0)
+  batch.createText(1, '\ufeffé 😀 \ud800')
+  batch.setText(2, 'a\0b')
+  const taken = batch.take()
+  assert.deepEqual(numbersOf(taken), [2, 1, 7, 6, 2, 3])
+  assert.equal(taken.texts, '\u200bé 😀 \ufffda\ufffdb')
+  assert.equal(batch.count, 0)
+  assert.equal(batch.take().numbers.length, 0)
   batch.remove(1)
   batch.remove(2)
+  assert.ok(batch.count > 0)
   assert.equal(first, 2)
 })
 
-test('a batch grows past its first buffer', () => {
+test('a natural size keeps its fraction', () => {
   const batch = new ChangeBatch()
-  for (let id = 1; id <= 3000; id++) batch.setText(id, 'flex items-center')
-  assert.equal(batch.take().length, 3000 * (1 + 4 + 4 + 17))
+  batch.setNaturalSize(1, 1.5, 0)
+  assert.equal(new Float32Array(batch.take().numbers.buffer)[2], 1.5)
 })
 
 test('a batch sends a string once and starts its table again when it is full', () => {
   const batch = new ChangeBatch()
-  for (let id = 1; id <= 3000; id++) batch.setAttribute(id, 'class', 'flex items-center')
-  assert.equal(batch.count, 3000)
-  assert.equal(batch.take().length, 9 + 5 + 9 + 17 + 3000 * (1 + 4 + 4 + 4))
-  batch.setAttribute(1, 'class', 'flex items-center')
-  assert.equal(batch.take().length, 13)
+  batch.setAttribute(1, 'class', 'flex')
+  batch.setAttribute(2, 'class', 'flex')
+  const taken = batch.take()
+  assert.deepEqual(numbersOf(taken), [1, 0, 5, 1, 1, 4, 7, 1, 0, 1, 7, 2, 0, 1])
+  assert.equal(taken.texts, 'classflex')
+  batch.setAttribute(1, 'class', 'flex')
+  assert.deepEqual(numbersOf(batch.take()), [7, 1, 0, 1])
   for (let id = 1; id <= 5000; id++) batch.setAttribute(1, 'class', `c${id}`)
-  const bytes = batch.take()
-  const view = new DataView(bytes.buffer, bytes.byteOffset)
+  const numbers = numbersOf(batch.take())
   let highest = 0
-  for (let at = 0; at < bytes.length; ) {
-    const index = view.getUint32(at + 1, true)
-    if (bytes[at] === 1) {
-      highest = Math.max(highest, index)
-      at += 9 + view.getUint32(at + 5, true)
-    } else at += 13
+  for (let at = 0; at < numbers.length; at += numbers[at] === 1 ? 3 : 4) {
+    if (numbers[at] === 1) highest = Math.max(highest, numbers[at + 1])
   }
   assert.ok(highest < 5000 && highest >= 4095)
 })

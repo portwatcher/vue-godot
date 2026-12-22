@@ -12,7 +12,7 @@ build   Vue SFC styles + Tailwind output (final CSS)
           -> Lightning CSS (flattens nesting) -> css-tree -> rule table (binary)
 
 run     Vue renderer / DOM subset (JavaScript)
-          | ChangeBatch: one buffer for each flush
+          | ChangeBatch: numbers and texts, once for each flush
         CssSurface : Control            GDExtension shell, C++ and godot-cpp
           | C ABI                         shapes with TextServer, draws with RenderingServer
         vuegodot_css_core               Rust, no Godot types, unit tests run without Godot
@@ -276,6 +276,8 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
 
 - 2026-12-22: `prevented` on a touch `pointerup` or `pointerout` keeps the focus (asked by the DOM layer). `SurfaceHost` has `goBack()`
   and `dispose()` in addition to `ElementHost`.
+- 2026-12-22: `ChangeBatch.take()` returns `{ numbers, texts }`, and `count` is only 0 or more, not the number of operations
+  (asked by the DOM layer). `ElementHost` is the same.
 - 2026-12-22: the DOM layer sends `load` and `error` of pictures itself. The engine does not send them.
 
 ### Errors

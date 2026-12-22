@@ -68,7 +68,7 @@ The engine gets the batch at the next read, or in a microtask. The user-agent ta
 
 | Entry | Export | Description |
 |---|---|---|
-| `@vue-godot/css` | `ChangeBatch` | Collects tree changes in one buffer. One for each document |
+| `@vue-godot/css` | `ChangeBatch` | Collects tree changes. `take()` returns their `numbers` and `texts`. One for each document |
 | | `STATE_BITS` | Bits for `ChangeBatch.setState`, such as `hover` and `disabled` |
 | | `ElementHost` and related types | The element interface for renderers. The design document says which parts work |
 | `@vue-godot/css/host` | `SurfaceHost` | `ElementHost` over `CssSurface`, with `control` (the Godot node) and `goBack()` (Android). Runs only in Godot |
@@ -84,7 +84,7 @@ The Godot class of the add-on, a `Control`.
 | `load_table(table, user_agent)` | Loads a compiled table: one user-agent table and one for the app |
 | `set_environment(viewport, dark, reduced_motion, hover)` | Values for media queries and viewport units |
 | `set_screen(pixel_ratio, safe_area)` | Physical pixels for each CSS pixel, and `env(safe-area-inset-*)`: top, right, bottom, left |
-| `apply(batch)` | Applies a change batch. Returns the number of operations, or -1 |
+| `apply(numbers, texts)` | Applies a change batch: the two parts of `ChangeBatch.take()`. Returns the number of operations, or -1 |
 | `restyle()`, `update_layout()`, `paint()` | The steps of a frame. `update_layout()` includes `restyle()` |
 | `get_element_rect(id)` | The border box in the viewport. The size is -1 when there is no box |
 | `get_line_rects(id)` | x, y, width and height of each line of inline content |

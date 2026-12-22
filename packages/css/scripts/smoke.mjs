@@ -3,7 +3,7 @@
 //   GODOT_BIN=… node scripts/smoke.mjs
 import assert from 'node:assert/strict'
 import { ChangeBatch } from '../dist/index.js'
-import { preparePage, runGodot } from './lib.mjs'
+import { packBatch, preparePage, runGodot } from './lib.mjs'
 
 const page = await preparePage('controls')
 const { nodes } = page.chrome
@@ -62,7 +62,7 @@ const [host, fade, grow] = ['host', 'fade', 'grow'].map(part)
 const apply = (write) => {
   const batch = new ChangeBatch()
   write(batch)
-  return { do: 'apply', data: Buffer.from(batch.take()).toString('base64') }
+  return { do: 'apply', data: packBatch(batch.take()).toString('base64') }
 }
 const addClass = (node, more) => apply((batch) => batch.setAttribute(node.id, 'class', `${node.attributes.class} ${more}`))
 const opacity = (s) => Number(s.values[`${fade.id} opacity`])

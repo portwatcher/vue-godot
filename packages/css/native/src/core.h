@@ -99,7 +99,7 @@ void vgcss_free(VgcssEngine *);
 int32_t vgcss_load(VgcssEngine *, const uint8_t *, size_t, bool user_agent);
 void vgcss_set_env(VgcssEngine *, float width, float height, bool dark, bool reduced_motion, bool hover);
 void vgcss_set_screen(VgcssEngine *, float pixel_ratio, const float *safe_area);
-int32_t vgcss_apply(VgcssEngine *, const uint8_t *, size_t);
+int32_t vgcss_apply(VgcssEngine *, const uint8_t *numbers, size_t length, const uint8_t *texts, size_t texts_length);
 void vgcss_restyle(VgcssEngine *);
 void vgcss_update(VgcssEngine *);
 void vgcss_paint(VgcssEngine *);

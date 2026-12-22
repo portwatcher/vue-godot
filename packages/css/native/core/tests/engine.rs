@@ -350,30 +350,34 @@ fn a_broken_table_is_refused() {
 #[test]
 fn a_batch_uses_the_string_table() {
     let mut page = Page::new(&[(1, 0, "div", "", "")]);
-    let mut data = Vec::new();
-    let mut op = |code: u8, id: u32, rest: &[u32], text: Option<&str>| {
-        data.push(code);
-        for number in std::iter::once(&id).chain(rest) {
-            data.extend(number.to_le_bytes());
-        }
+    let mut numbers: Vec<u8> = Vec::new();
+    let mut texts = String::new();
+    let mut op = |list: &[u32], text: Option<&str>| {
+        numbers.extend(list.iter().flat_map(|n| n.to_le_bytes()));
         if let Some(text) = text {
-            data.extend((text.len() as u32).to_le_bytes());
-            data.extend(text.as_bytes());
+            numbers.extend((text.encode_utf16().count() as u32).to_le_bytes());
+            texts.push_str(text);
         }
     };
-    op(1, 0, &[], Some("div"));
-    op(1, 1, &[], Some("width"));
-    op(1, 2, &[], Some("style"));
-    op(13, 2, &[0], None);
-    op(14, 2, &[2], Some("width: 40px; height: env(safe-area-inset-bottom)"));
-    op(4, 2, &[1, 0], None);
+    op(&[1, 0], Some("div"));
+    op(&[1, 1], Some("title"));
+    op(&[1, 2], Some("style"));
+    op(&[13, 2, 0], None);
+    // More bytes than UTF-16 units.
+    op(&[14, 2, 1], Some("Zoë 😀"));
+    op(&[14, 2, 2], Some("width: 40px; height: env(safe-area-inset-bottom)"));
+    op(&[4, 2, 1, 0], None);
     page.engine.set_screen(2.0, [1.0, 2.0, 34.0, 4.0]);
-    assert_eq!(vuegodot_css_core::ffi::apply(&mut page.engine, &data), Some(3));
+    assert_eq!(vuegodot_css_core::ffi::apply(&mut page.engine, &numbers, &texts), Some(4));
     page.engine.update();
     let node = page.engine.node_of(2);
     assert_eq!(page.engine.rect(node).map(|r| [r[2], r[3]]), Some([40.0, 34.0]));
-    // A string that nobody defined.
-    assert_eq!(vuegodot_css_core::ffi::apply(&mut page.engine, &[13, 3, 0, 0, 0, 9, 0, 0, 0]), None);
+    // A string that nobody defined, a text that is too short, half a character, and half a number.
+    let list = |list: &[u32]| list.iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<u8>>();
+    assert_eq!(vuegodot_css_core::ffi::apply(&mut page.engine, &list(&[13, 3, 9]), ""), None);
+    assert_eq!(vuegodot_css_core::ffi::apply(&mut page.engine, &list(&[2, 3, 4]), "abc"), None);
+    assert_eq!(vuegodot_css_core::ffi::apply(&mut page.engine, &list(&[2, 3, 1]), "😀"), None);
+    assert_eq!(vuegodot_css_core::ffi::apply(&mut page.engine, &[13, 0, 0], ""), None);
 }
 
 #[test]

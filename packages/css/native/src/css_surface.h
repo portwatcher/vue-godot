@@ -134,7 +134,7 @@ public:
 	/// Physical pixels for each CSS pixel, and the safe area: top, right, bottom, left.
 	void set_screen(double ratio, const Vector4 &safe_area);
 	/// Applies a batch of tree changes. Returns the number of operations, or -1.
-	int64_t apply(const PackedByteArray &batch);
+	int64_t apply(const PackedByteArray &numbers, const String &texts);
 	void restyle();
 	void update_layout();
 	void paint();
