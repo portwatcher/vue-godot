@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "godot_js_runtime/runtime/call_boundary.hpp"
 #include "godot_js_runtime/runtime/resource_provider.hpp"
 #include "quickjs.h"
 
@@ -42,6 +43,16 @@ struct EvaluationResult {
 	std::size_t jobs_executed = 0;
 };
 
+// How the embedder takes part in the Promise jobs that run after a call.
+struct PromiseJobHooks {
+	// False while the jobs have to wait for the frame.
+	std::function<bool()> may_run;
+	// Asks for one call of run_waiting_jobs() when the engine has finished
+	// its current work. Without it the jobs wait for the frame.
+	std::function<void()> schedule;
+	std::function<void(const EvaluationResult &)> on_failure;
+};
+
 using JavaScriptOperation = std::function<JSValue(JSContext *)>;
 
 std::string format_exception(const JavaScriptException &exception);
@@ -67,6 +78,12 @@ public:
 			const std::string &source,
 			const std::string &source_path,
 			bool module);
+	// Compiles a CommonJS bundle for the resource `path` into the contents of
+	// its bytecode file (see bytecode_package.hpp).
+	EvaluationResult compile_bytecode(
+			const std::string &source,
+			const std::string &path,
+			std::string &package);
 	EvaluationResult evaluate_module(const std::string &entry_path);
 	EvaluationResult evaluate_commonjs(const std::string &entry_path);
 	EvaluationResult evaluate_module_default(
@@ -80,11 +97,23 @@ public:
 			const JavaScriptOperation &operation,
 			JSValue *result = nullptr);
 	EvaluationResult pump_jobs();
+	// Runs the waiting Promise jobs once per frame, and starts a new job
+	// allowance (max_jobs_per_pump) for the calls until the next frame.
+	EvaluationResult pump_frame_jobs();
+	// When the outermost call inside this boundary ends, the Promise jobs run
+	// or are scheduled (see CallMoment). All of them together stay within the
+	// allowance of the frame, so an endless chain of jobs costs no more than
+	// one pump per frame.
+	JavaScriptCallBoundary *call_boundary() noexcept;
+	void set_promise_job_hooks(PromiseJobHooks hooks);
+	void run_waiting_jobs() noexcept;
 	std::vector<std::string> consume_changed_resource_module_paths();
 
 	void request_interrupt();
 	void collect_garbage();
 	std::size_t memory_usage_bytes() const;
+	// Modules that started from bytecode and not from their source.
+	std::size_t bytecode_module_count() const;
 	void shutdown();
 	bool is_running() const;
 	bool is_executing() const;

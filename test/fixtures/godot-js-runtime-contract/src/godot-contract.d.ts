@@ -7,6 +7,7 @@ declare const console: RuntimeContractConsole
 
 declare module 'godot' {
   class Object {
+    call(method: string, ...values: unknown[]): unknown
     free(): void
     get(property: string): unknown
     set(property: string, value: unknown): void

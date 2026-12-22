@@ -1,3 +1,9 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import {
+  bytecodeSuffix,
+  compileBytecode,
+} from '../packages/runtime-tscn/dist/bytecode.js'
 import {
   buildRuntimeContractFixture,
   runtimeContractFixtureDir,
@@ -39,7 +45,7 @@ function combinedOutput(result) {
   return `${result.stdout ?? ''}\n${result.stderr ?? ''}`
 }
 
-async function runSuccessSmoke(godot) {
+async function runSuccessSmoke(godot, files) {
   const importResult = await runAsync(
     godot,
     godotCommandArguments([
@@ -57,6 +63,28 @@ async function runSuccessSmoke(godot) {
     'runtime contract import',
   )
 
+  await runContract(godot, 0)
+
+  const scripts = files
+    .filter((file) => file.endsWith('.js'))
+    .map((file) => path.join(runtimeContractFixtureDir, 'dist', file))
+  compileBytecode(scripts, { godot, project: runtimeContractFixtureDir })
+  await runContract(godot, scripts.length)
+
+  for (const script of scripts) {
+    const file = script + bytecodeSuffix
+    const contents = fs.readFileSync(file)
+    const version = contents.indexOf('engine quickjs-ng ')
+    contents.write('X', version + 'engine quickjs-ng '.length)
+    fs.writeFileSync(file, contents)
+  }
+  const output = await runContract(godot, 0)
+  if (!output.includes('made with another JavaScript engine version')) {
+    throw new Error('Bytecode of another engine version gave no warning')
+  }
+}
+
+async function runContract(godot, bytecodeModules) {
   const result = await runAsync(
     godot,
     ['--headless', '--path', runtimeContractFixtureDir, '--quit-after', '600'],
@@ -72,11 +100,15 @@ async function runSuccessSmoke(godot) {
 
   const output = combinedOutput(result)
   assertNoGodotScriptLoadErrors(output, 'runtime contract smoke')
-  for (const marker of [PASS_MARKER, EXIT_MARKER]) {
+  for (const marker of [
+    PASS_MARKER,
+    `${EXIT_MARKER} bytecode=${bytecodeModules}`,
+  ]) {
     if (!output.includes(marker)) {
       throw new Error(`Runtime contract smoke did not print marker: ${marker}`)
     }
   }
+  return output
 }
 
 async function runMissingRuntimeSmoke(godot, contract) {
@@ -107,7 +139,7 @@ async function runMissingRuntimeSmoke(godot, contract) {
 
 try {
   buildRuntimeContractFixture()
-  const { contract } = verifyRuntimeContractBundle()
+  const { contract, files } = verifyRuntimeContractBundle()
   const godot = resolveGodotCommand()
 
   if (!godot) {
@@ -127,7 +159,7 @@ try {
   } else {
     assertOfficialGodotExecutable(godot)
     installBuiltRuntime(runtimeContractFixtureDir)
-    await runSuccessSmoke(godot)
+    await runSuccessSmoke(godot, files)
     console.log('[runtime-contract] runtime contract passed')
   }
 } catch (error) {
