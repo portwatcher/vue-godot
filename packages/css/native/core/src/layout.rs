@@ -3,7 +3,7 @@
 use crate::container::Containment;
 use crate::dom::{Tree, Kind, NodeId, NONE};
 use crate::engine::{flag, hosted, Engine, LAYOUT_STACK};
-use crate::host::{wrap, Run, Seg};
+use crate::host::{object, wrap, Run, Seg};
 use crate::parts::Parts;
 use crate::style::{Align, Case, Ident, LineHeight, OverflowWrap, Style, VAlign, WordBreak, WrapStyle};
 use crate::value::Calc;
@@ -61,8 +61,10 @@ pub enum Item {
     Text(NodeId),
     /// An inline-level box.
     Atom(NodeId),
-    /// Margin, border and padding at an edge of an inline element.
-    Edge,
+    /// Margin, border and padding where an inline element begins or ends.
+    Opening,
+    /// Also a text of which nothing is left.
+    Closing,
     Break,
 }
 
@@ -152,9 +154,9 @@ impl Engine {
                         break;
                     }
                     // Nothing is left to draw.
-                    ifc.items[index] = Item::Edge;
+                    ifc.items[index] = Item::Closing;
                 }
-                Item::Edge => {}
+                Item::Opening | Item::Closing => {}
                 _ => break,
             }
         }
@@ -217,7 +219,7 @@ impl Engine {
         };
         let (left, right) = (edge(true), edge(false));
         if left != 0.0 {
-            push(ifc, Item::Edge, String::new(), left);
+            push(ifc, Item::Opening, String::new(), left);
         }
         let mut flat = Vec::new();
         if pseudo {
@@ -229,7 +231,7 @@ impl Engine {
             self.gather_node(owner, child, false, ifc, boxes, space);
         }
         if right != 0.0 {
-            push(ifc, Item::Edge, String::new(), right);
+            push(ifc, Item::Closing, String::new(), right);
         }
     }
 
@@ -331,7 +333,12 @@ impl Engine {
                 size: style.text.size,
                 letter_spacing: style.text.letter_spacing,
                 width: ifc.atoms[index].width + ifc.edges[index],
-                features: style.text.features,
+                features: match item {
+                    Item::Atom(_) => object::BOX,
+                    Item::Opening => object::OPENING_EDGE,
+                    Item::Closing => object::CLOSING_EDGE,
+                    _ => style.text.features,
+                },
             });
         }
         self.free_text(ifc);

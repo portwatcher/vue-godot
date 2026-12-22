@@ -496,6 +496,14 @@ pub unsafe extern "C" fn vgcss_wheel(engine: *mut Engine, x: f32, y: f32, dx: f3
     engine.wheel([x, y], [dx, dy], modifiers_of(modifiers));
 }
 
+/// Whether the screen keyboard sends Backspace once for each UTF-16 unit.
+/// # Safety
+/// `engine` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_set_unit_keys(engine: *mut Engine, on: bool) {
+    (*engine).input.unit_keys = on;
+}
+
 /// Codes as Godot gives them.
 /// # Safety
 /// `engine` must be live, and pointers must hold what their length says.

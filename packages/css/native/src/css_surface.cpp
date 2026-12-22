@@ -9,12 +9,14 @@
 #include <godot_cpp/classes/input_event_pan_gesture.hpp>
 #include <godot_cpp/classes/input_event_screen_drag.hpp>
 #include <godot_cpp/classes/input_event_screen_touch.hpp>
+#include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/classes/popup_panel.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/classes/text_server_manager.hpp>
 #include <godot_cpp/classes/window.hpp>
 #include <godot_cpp/core/class_db.hpp>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -47,7 +49,11 @@ constexpr float PI = 3.14159265f;
 /// Chrome does not balance longer texts.
 constexpr size_t BALANCED_LINES = 6;
 
-enum Letter : uint8_t { SPACE = 1, NEWLINE = 2, LETTER = 4 };
+/// `BOX` is an inline-level box, and `OPENING` and `CLOSING` are the edges of inline elements. No line ends before `STAYS`
+/// or after `HOLDS`, also where a box is next to it.
+enum Letter : uint8_t { SPACE = 1, NEWLINE = 2, LETTER = 4, BOX = 8, OPENING = 16, CLOSING = 32, STAYS = 64, HOLDS = 128 };
+/// The numbers of `object` in core/src/host.rs.
+enum Object : uint32_t { OBJECT_BOX = 1, OBJECT_OPENING = 2 };
 
 /// `LETTER` covers what `word-break` calls letters: also digits, ideographs, kana and Hangul.
 uint8_t letter_of(char32_t c) {
@@ -59,7 +65,24 @@ uint8_t letter_of(char32_t c) {
 	}
 	const auto in = [c](char32_t from, char32_t to) { return c >= from && c <= to; };
 	const bool letter = in('0', '9') || in('A', 'Z') || in('a', 'z') || in(0xC0, 0x1FFF) || in(0x3005, 0x3007) || in(0x3041, 0x309F) || in(0x30A1, 0x30FA) || in(0x30FC, 0x4DBF) || in(0x4E00, 0xA4CF) || in(0xAC00, 0xD7FF) || in(0xF900, 0xFAFF) || in(0xFF10, 0xFF19) || in(0xFF21, 0xFF3A) || in(0xFF41, 0xFF5A) || in(0xFF66, 0xFFDC) || in(0x20000, 0x3FFFF);
-	return letter ? LETTER : 0;
+	if (letter) {
+		return LETTER;
+	}
+	const auto one_of = [c](const char32_t *list) {
+		while (*list != 0 && *list != c) {
+			list++;
+		}
+		return *list != 0;
+	};
+	uint8_t out = 0;
+	if (one_of(U"\u00A0\u2007\u200D\u202F\u2060\uFEFF\"'")) {
+		out = STAYS | HOLDS;
+	} else if (one_of(U"!%),-./:;?]}»’”…、。，．！？：；）］｝〉》」』】〕％")) {
+		out = STAYS;
+	} else if (one_of(U"([{«‘“（［｛〈《「『【〔")) {
+		out = HOLDS;
+	}
+	return out;
 }
 
 double now() {
@@ -259,6 +282,7 @@ CssSurface::CssSurface() {
 	items.resize(1);
 	const VgcssHost host = make_host();
 	engine = vgcss_new(&host);
+	vgcss_set_unit_keys(engine, OS::get_singleton()->has_feature("android"));
 	set_focus_mode(FOCUS_ALL);
 }
 
@@ -341,7 +365,7 @@ uint32_t CssSurface::shape(const VgcssRun *runs, size_t count, float *width) {
 			info.object = true;
 			info.length = 1;
 			info.width = run.width;
-			paragraph.letters.push_back(0);
+			paragraph.letters.push_back(run.features == OBJECT_BOX ? BOX : (run.features == OBJECT_OPENING ? OPENING : CLOSING));
 			ts->shaped_text_add_object(paragraph.shaped, int64_t(i), Vector2(run.width, 1.0), INLINE_ALIGNMENT_CENTER, 1);
 		} else {
 			const String text = String::utf8(reinterpret_cast<const char *>(run.text), int64_t(run.length));
@@ -429,6 +453,7 @@ void CssSurface::find_stops(Paragraph &paragraph, uint32_t flags) const {
 		paragraph.stops.push_back(stop);
 	};
 	const PackedInt32Array ranges = ts->shaped_text_get_line_breaks(paragraph.shaped, 0.01, 0, TextServer::BREAK_MANDATORY | TextServer::BREAK_WORD_BOUND);
+	std::vector<int64_t> found;
 	int64_t from = 0;
 	for (int64_t r = 1; r < ranges.size(); r += 2) {
 		const int64_t next = ranges[r];
@@ -438,15 +463,37 @@ void CssSurface::find_stops(Paragraph &paragraph, uint32_t flags) const {
 		if (mode == vgcss::WRAP_BREAK_ALL) {
 			for (int64_t at = ts->shaped_text_next_character_pos(paragraph.shaped, from); at > from && at < next; at = ts->shaped_text_next_character_pos(paragraph.shaped, at)) {
 				if (inside_word(at)) {
-					add(at);
+					found.push_back(at);
 				}
 				from = at;
 			}
 		}
 		if (mode != vgcss::WRAP_KEEP_ALL || !inside_word(next)) {
-			add(next);
+			found.push_back(next);
 		}
 		from = next;
+	}
+	// Godot breaks only at texts. A line can also end before and after a box.
+	int64_t left = -1;
+	for (int64_t right = 0; right < length; right++) {
+		const uint8_t after = letters[size_t(right)];
+		if ((after & (OPENING | CLOSING)) != 0) {
+			continue;
+		}
+		const uint8_t before = left < 0 ? uint8_t(NEWLINE) : letters[size_t(left)];
+		if (((before | after) & BOX) != 0 && (before & (NEWLINE | HOLDS)) == 0 && (after & (SPACE | NEWLINE | STAYS)) == 0) {
+			int64_t at = left + 1;
+			while ((letters[size_t(at)] & CLOSING) != 0) {
+				at++;
+			}
+			found.push_back(at);
+		}
+		left = right;
+	}
+	std::sort(found.begin(), found.end());
+	found.erase(std::unique(found.begin(), found.end()), found.end());
+	for (const int64_t at : found) {
+		add(at);
 	}
 	if (length > 0 && (paragraph.stops.empty() || paragraph.stops.back().next < length)) {
 		add(length);
@@ -1207,7 +1254,19 @@ void CssSurface::follow_typing() {
 		display->window_set_ime_position(Vector2i(caret.position + Vector2(0, caret.size.y)), window);
 	}
 	if (keyboard && input.restart) {
-		display->virtual_keyboard_show(input.text, caret, DisplayServer::VirtualKeyboardType(input.kind), -1, int32_t(input.selection[0]), int32_t(input.selection[1]));
+		int32_t ends[2] = { int32_t(input.selection[0]), int32_t(input.selection[1]) };
+		if (OS::get_singleton()->has_feature("android")) {
+			// Android counts UTF-16 units.
+			for (int32_t &end : ends) {
+				int32_t pairs = 0;
+				for (int32_t i = 0; i < end && i < input.text.length(); i++) {
+					pairs += input.text[i] > 0xFFFF ? 1 : 0;
+				}
+				end += pairs;
+			}
+		}
+		// Any end but -1 counts as a selection, also an empty one.
+		display->virtual_keyboard_show(input.text, caret, DisplayServer::VirtualKeyboardType(input.kind), -1, ends[0], ends[0] == ends[1] ? -1 : ends[1]);
 	}
 }
 

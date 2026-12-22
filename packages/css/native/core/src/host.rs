@@ -9,8 +9,15 @@ pub struct Run<'a> {
     pub size: f32,
     pub letter_spacing: f32,
     pub width: f32,
-    /// Bits of `features`.
+    /// Bits of `features`, or one of `object` for an inline object.
     pub features: u32,
+}
+
+/// What an inline object is, because a line can end next to a box, but not between an edge and its content.
+pub mod object {
+    pub const BOX: u32 = 1;
+    pub const OPENING_EDGE: u32 = 2;
+    pub const CLOSING_EDGE: u32 = 4;
 }
 
 /// OpenType features of `font-variant-numeric`.
