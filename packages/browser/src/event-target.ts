@@ -44,6 +44,14 @@ export class GodotEvent {
   }
 }
 
+/** Browsers report an exception in a listener and go on. */
+export function reportListenerError(error: unknown): void {
+  console.error(
+    'Uncaught exception in an event listener:',
+    error instanceof Error ? `${error}\n${error.stack ?? ''}` : error,
+  )
+}
+
 type ListenerFunction = (event: GodotEvent) => void
 
 export interface GodotEventListenerObject {
@@ -126,8 +134,9 @@ export class GodotEventTarget {
         } else {
           entry.listener.handleEvent(event)
         }
-      } catch {
+      } catch (error) {
         // One failing listener must not stop the others.
+        reportListenerError(error)
       }
       if (event._stopImmediate) break
     }

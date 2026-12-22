@@ -79,6 +79,11 @@ export class GodotBlob {
     return GodotBlob._fromBuffer(buf, contentType ?? '')
   }
 
+  /** @internal The content without a copy; do not change it. */
+  _bytes(): Uint8Array {
+    return new Uint8Array(this._buffer)
+  }
+
   /** @internal Create a Blob wrapping an existing buffer. */
   static _fromBuffer(buffer: ArrayBuffer, type: string): GodotBlob {
     const blob = new GodotBlob([], { type })

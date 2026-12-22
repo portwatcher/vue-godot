@@ -1,7 +1,14 @@
-// Local HTTP servers for the browser runtime suites.
+// Local HTTP and WebSocket servers for the browser runtime suites.
+import { execFileSync } from 'node:child_process'
+import fs from 'node:fs'
 import http from 'node:http'
+import https from 'node:https'
 import net from 'node:net'
+import os from 'node:os'
+import path from 'node:path'
 import zlib from 'node:zlib'
+import { Server as SocketServer } from 'socket.io'
+import { WebSocketServer } from 'ws'
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -136,20 +143,154 @@ async function startHttpServer(state) {
   }
 }
 
+/** A certificate for localhost that only a client with this file trusts. */
+function createCertificate() {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-tls-'))
+  try {
+    const file = (name) => path.join(directory, name)
+    fs.writeFileSync(
+      file('openssl.cnf'),
+      [
+        '[req]',
+        'distinguished_name=name',
+        'x509_extensions=extensions',
+        'prompt=no',
+        '[name]',
+        'CN=localhost',
+        '[extensions]',
+        'basicConstraints=critical,CA:TRUE',
+        'subjectAltName=DNS:localhost',
+        '',
+      ].join('\n'),
+    )
+    execFileSync(
+      'openssl',
+      [
+        ...'req -x509 -newkey rsa:2048 -nodes -sha256 -days 2'.split(' '),
+        ...['-config', file('openssl.cnf')],
+        ...['-keyout', file('key.pem'), '-out', file('cert.pem')],
+      ],
+      { stdio: 'ignore' },
+    )
+    return {
+      key: fs.readFileSync(file('key.pem'), 'utf-8'),
+      cert: fs.readFileSync(file('cert.pem'), 'utf-8'),
+    }
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true })
+  }
+}
+
+/** Keep the TCP connection, but send and read nothing more, as a dead link does. */
+function freeze(webSocket) {
+  const socket = webSocket._socket
+  socket.pause()
+  socket.write = () => true
+  socket.end = () => socket
+  socket.destroy = () => socket
+  return socket
+}
+
+/** What the plain WebSocket at `/ws` does for each text command. */
+function handleWebSocket(webSocket, request) {
+  webSocket.on('message', (data, isBinary) => {
+    const text = isBinary ? '' : data.toString()
+    if (text === 'close') {
+      webSocket.send('last message')
+      webSocket.close(4001, 'server says 再見')
+    } else if (text.startsWith('burst ')) {
+      // Messages of every length and the close frame in one write.
+      const length = Number(text.slice(6))
+      webSocket._socket.cork()
+      for (let i = 0; i < 20; i++)
+        webSocket.send('漢é😀x'.repeat(i) + '.'.repeat(length))
+      webSocket.close(4002, `${'.'.repeat(length)}再見😀`)
+      webSocket._socket.uncork()
+    } else if (text === 'close-without-code') webSocket.close()
+    else if (text === 'terminate') webSocket.terminate()
+    else if (text === 'freeze') freeze(webSocket)
+    else if (text === 'big') webSocket.send(Buffer.alloc(5_000_000, 7))
+    else if (text === 'headers') webSocket.send(JSON.stringify(request.headers))
+    else webSocket.send(data, { binary: isBinary })
+  })
+}
+
+function handleSocketIo(socket) {
+  const { transport } = socket.conn
+  socket.emit('hello', { transport: transport.name })
+  socket.on('echo', (value, acknowledge) => acknowledge(value))
+  socket.on('drop', () => socket.conn.transport.socket.terminate())
+  socket.on('freeze', () => freeze(socket.conn.transport.socket))
+  // Stops the Godot process, as a phone does when the app is in the background.
+  socket.on('suspend', (pid, milliseconds) => {
+    process.kill(pid, 'SIGSTOP')
+    setTimeout(() => process.kill(pid, 'SIGCONT'), milliseconds)
+  })
+}
+
+async function startTlsServer(certificate, listener) {
+  const server = https.createServer(certificate, listener)
+  const frozen = new Set()
+  server.on('secureConnection', (socket) => {
+    frozen.add(socket)
+    socket.on('close', () => frozen.delete(socket))
+  })
+  const plain = new WebSocketServer({
+    noServer: true,
+    handleProtocols: (protocols) => (protocols.has('chat') ? 'chat' : false),
+  })
+  plain.on('connection', handleWebSocket)
+  const io = new SocketServer(server, {
+    pingInterval: 300,
+    pingTimeout: 400,
+    destroyUpgrade: false,
+  })
+  io.on('connection', handleSocketIo)
+  server.on('upgrade', (request, socket, head) => {
+    if (request.url === '/ws') {
+      plain.handleUpgrade(request, socket, head, (webSocket) =>
+        plain.emit('connection', webSocket, request),
+      )
+    } else if (request.url === '/refuse') {
+      socket.end('HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n\r\n')
+    }
+  })
+  const port = await listen(server)
+  return {
+    url: `https://localhost:${port}`,
+    async close() {
+      const closed = io.close()
+      for (const socket of frozen)
+        Object.getPrototypeOf(socket).destroy.call(socket)
+      await closed
+    },
+  }
+}
+
 export async function startBrowserTestServers() {
   const state = { pending: 0, flaky: new Map() }
   const main = await startHttpServer(state)
   // A second origin, for redirects that must drop credentials.
   const other = await startHttpServer(state)
+  const certificate = createCertificate()
+  const listener = createRequestListener(state)
+  const secure = await startTlsServer(certificate, listener)
+  const untrusted = await startTlsServer(createCertificate(), listener)
 
   return {
+    /** The project setting `network/tls/certificate_bundle_override` needs it. */
+    trustedCertificate: certificate.cert,
     env: {
+      VG_TEST_HTTPS: secure.url,
+      VG_TEST_UNTRUSTED: untrusted.url,
       VG_TEST_HTTP: main.url,
       VG_TEST_OTHER: other.url,
       VG_TEST_CLOSED: `http://127.0.0.1:${await findClosedPort()}`,
     },
     async close() {
-      await Promise.all([main.close(), other.close()])
+      await Promise.all(
+        [main, other, secure, untrusted].map((server) => server.close()),
+      )
     },
   }
 }

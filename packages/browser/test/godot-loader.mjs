@@ -406,6 +406,9 @@ export function load(url, context, nextLoad) {
             if (this.state === 0 && mockWebSocketState().openOnPoll) {
               this.state = 1
             }
+            if (this.state === 2 && !mockWebSocketState().ignoreClose) {
+              this.state = 3
+            }
           }
 
           get_ready_state() {
@@ -472,7 +475,7 @@ export function load(url, context, nextLoad) {
           close(code = 1000, reason = '') {
             this.closeCode = code
             this.closeReason = String(reason)
-            this.state = 3
+            this.state = code === -1 ? 3 : 2
           }
 
           get_close_code() {

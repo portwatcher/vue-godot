@@ -6,18 +6,27 @@
 
 import { TLSOptions, WebSocketPeer } from 'godot'
 import { GodotBlob } from './blob.js'
-import { bodyInitToArrayBuffer } from './body.js'
-import { GodotTextDecoder } from './encoding.js'
-import { GodotEvent, GodotEventTarget } from './event-target.js'
+import { createDOMException } from './dom-exception.js'
+import { toUint8Array } from './encoding.js'
+import {
+  GodotEvent,
+  GodotEventTarget,
+  reportListenerError,
+} from './event-target.js'
 import {
   clearInterval as clearGodotInterval,
   setInterval as setGodotInterval,
   setTimeout as setGodotTimeout,
 } from './timing.js'
 import { GodotURL } from './url.js'
+import { decodeUtf8, encodeUtf8 } from './utf8.js'
 
 export type GodotWebSocketBinaryType = 'arraybuffer' | 'blob'
-export type GodotWebSocketData = string | ArrayBuffer | Uint8Array | GodotBlob
+export type GodotWebSocketData =
+  | string
+  | ArrayBuffer
+  | ArrayBufferView
+  | GodotBlob
 export type GodotWebSocketEventHandler = (event: GodotEvent) => void
 export type GodotWebSocketMessageEventHandler = (
   event: GodotMessageEvent,
@@ -44,16 +53,28 @@ const WriteMode = {
 } as const
 
 const POLL_INTERVAL_MS = 16
+/** Godot refuses larger messages, and its default is only 64 KiB. */
+const BUFFER_SIZE = 16 * 1024 * 1024
+const SEND_QUEUE_LENGTH = 65536
+/** How long a server may take to answer the closing handshake. */
+const CLOSE_TIMEOUT_MS = 3000
+const MAX_REASON_BYTES = 123
+/** RFC 6455 codes that never travel on the wire. */
+const NO_STATUS = 1005
+const ABNORMAL_CLOSURE = 1006
 
 export class GodotMessageEvent extends GodotEvent {
   readonly data: string | ArrayBuffer | GodotBlob
+  readonly origin: string
+  readonly lastEventId = ''
 
   constructor(
     type: 'message',
-    init: { data: string | ArrayBuffer | GodotBlob },
+    init: { data: string | ArrayBuffer | GodotBlob; origin?: string },
   ) {
     super(type)
     this.data = init.data
+    this.origin = init.origin ?? ''
   }
 }
 
@@ -67,34 +88,46 @@ export class GodotCloseEvent extends GodotEvent {
     init?: { code?: number; reason?: string; wasClean?: boolean },
   ) {
     super(type)
-    this.code = init?.code ?? 1000
+    this.code = init?.code ?? 0
     this.reason = init?.reason ?? ''
-    this.wasClean = init?.wasClean ?? this.code === 1000
+    this.wasClean = init?.wasClean ?? false
   }
 }
 
-function normalizeProtocols(protocols?: string | readonly string[]): string[] {
-  if (typeof protocols === 'undefined') {
-    return []
+function normalizeProtocols(protocols: string | readonly string[]): string[] {
+  const list = typeof protocols === 'string' ? [protocols] : [...protocols]
+  const isToken = (text: string) => /^[!#$%&'*+\-.^_`|~\dA-Za-z]+$/.test(text)
+  if (new Set(list).size !== list.length || !list.every(isToken)) {
+    throw createDOMException(
+      `The subprotocol list '${list.join(', ')}' is invalid.`,
+      'SyntaxError',
+    )
   }
-  return typeof protocols === 'string' ? [protocols] : [...protocols]
+  return list
 }
 
-function validateUrl(url: string): string {
-  const parsed = new GodotURL(url)
+function normalizeUrl(url: string | GodotURL): GodotURL {
+  let parsed: GodotURL
+  try {
+    parsed = new GodotURL(String(url))
+  } catch {
+    throw createDOMException(`The URL '${url}' is invalid.`, 'SyntaxError')
+  }
+  if (parsed.protocol === 'http:') parsed.protocol = 'ws:'
+  else if (parsed.protocol === 'https:') parsed.protocol = 'wss:'
   if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') {
-    throw new SyntaxError('WebSocket URL must use ws: or wss:.')
+    throw createDOMException(
+      `The URL's scheme must be 'ws:' or 'wss:', not '${parsed.protocol}'.`,
+      'SyntaxError',
+    )
   }
-  if (!parsed.hostname) {
-    throw new SyntaxError('WebSocket URL must include a host.')
+  if (parsed.href.includes('#')) {
+    throw createDOMException(
+      'The URL of a WebSocket must not have a fragment.',
+      'SyntaxError',
+    )
   }
-  return parsed.href
-}
-
-function packetToArrayBuffer(packet: {
-  to_array_buffer(): ArrayBuffer
-}): ArrayBuffer {
-  return packet.to_array_buffer()
+  return parsed
 }
 
 export class GodotWebSocket extends GodotEventTarget {
@@ -118,33 +151,41 @@ export class GodotWebSocket extends GodotEventTarget {
   onclose: GodotWebSocketCloseEventHandler | null = null
 
   private readonly _peer = new WebSocketPeer()
+  private readonly _origin: string
   private _readyState: number = ReadyState.CONNECTING
   private _pollIntervalId: number | null = null
-  private _closeDispatched = false
+  private _closeDeadline = Infinity
 
-  constructor(url: string, protocols?: string | readonly string[]) {
+  constructor(
+    url: string | GodotURL,
+    protocols: string | readonly string[] = [],
+  ) {
     super()
-    this.url = validateUrl(url)
+    const parsed = normalizeUrl(url)
+    this.url = parsed.href
+    this._origin = parsed.origin
 
-    const normalizedProtocols = normalizeProtocols(protocols)
-    if (normalizedProtocols.length > 0) {
-      this._peer.supported_protocols = normalizedProtocols
-    }
+    const names = normalizeProtocols(protocols)
+    if (names.length > 0) this._peer.supported_protocols = names
+    this._peer.inbound_buffer_size = BUFFER_SIZE
+    this._peer.outbound_buffer_size = BUFFER_SIZE
+    // Godot drops unread messages when it handles the close frame. It reads
+    // nothing more while its queue is full, so with a queue of one message the
+    // close frame waits until the last message is out.
+    this._peer.max_queued_packets = 1
 
-    const tlsOptions = this.url.startsWith('wss:')
-      ? TLSOptions.client()
-      : undefined
-    const error = this._peer.connect_to_url(this.url, tlsOptions)
+    const error = this._peer.connect_to_url(
+      this.url,
+      parsed.protocol === 'wss:' ? TLSOptions.client() : undefined,
+    )
     if (error !== 0) {
-      setGodotTimeout(() => {
-        if (this._readyState !== ReadyState.CLOSED) {
-          this._handleError(`connect_to_url failed (${error})`)
-        }
-      }, 0)
+      setGodotTimeout(() => this._fail(`connect_to_url failed (${error})`), 0)
       return
     }
-
-    this._startPolling()
+    this._pollIntervalId = setGodotInterval(
+      () => this._poll(),
+      POLL_INTERVAL_MS,
+    )
   }
 
   get readyState(): number {
@@ -152,221 +193,164 @@ export class GodotWebSocket extends GodotEventTarget {
   }
 
   get protocol(): string {
-    try {
-      return this._peer.get_selected_protocol()
-    } catch {
-      return ''
-    }
+    return this._readyState === ReadyState.CONNECTING
+      ? ''
+      : this._peer.get_selected_protocol()
   }
 
   get bufferedAmount(): number {
-    try {
-      return Number(this._peer.get_current_outbound_buffered_amount())
-    } catch {
-      return 0
-    }
+    return this._readyState === ReadyState.OPEN ||
+      this._readyState === ReadyState.CLOSING
+      ? Number(this._peer.get_current_outbound_buffered_amount())
+      : 0
   }
 
-  close(code = 1000, reason = ''): void {
+  close(code?: number, reason = ''): void {
     if (
-      this._readyState === ReadyState.CLOSING ||
-      this._readyState === ReadyState.CLOSED
+      code !== undefined &&
+      code !== 1000 &&
+      !(code >= 3000 && code <= 4999)
     ) {
+      throw createDOMException(
+        `The close code must be 1000 or between 3000 and 4999, not ${code}.`,
+        'InvalidAccessError',
+      )
+    }
+    if (encodeUtf8(reason).byteLength > MAX_REASON_BYTES) {
+      throw createDOMException(
+        `The close reason must not be longer than ${MAX_REASON_BYTES} bytes.`,
+        'SyntaxError',
+      )
+    }
+    if (this._readyState >= ReadyState.CLOSING) return
+
+    const wasConnecting = this._readyState === ReadyState.CONNECTING
+    this._readyState = ReadyState.CLOSING
+    if (wasConnecting) {
+      // There is no connection yet, so there is no closing handshake.
+      setGodotTimeout(
+        () => this._fail('closed before the connection was established'),
+        0,
+      )
       return
     }
-
-    this._readyState = ReadyState.CLOSING
-    this._peer.close(Math.trunc(Number(code)), String(reason))
-    this._poll()
+    this._closeDeadline = Date.now() + CLOSE_TIMEOUT_MS
+    this._peer.close(code ?? 1000, reason)
   }
 
   send(data: GodotWebSocketData): void {
     if (this._readyState === ReadyState.CONNECTING) {
-      throw new Error('WebSocket is still connecting.')
+      throw createDOMException(
+        'The WebSocket is still connecting.',
+        'InvalidStateError',
+      )
     }
-    if (this._readyState !== ReadyState.OPEN) {
-      return
-    }
+    if (this._readyState !== ReadyState.OPEN) return
 
-    if (typeof data === 'string') {
-      this._sendText(data)
-      return
-    }
-
+    let error: number
     if (data instanceof GodotBlob) {
-      void this._sendBlob(data)
-      return
+      error = this._sendBinary(data._bytes())
+    } else if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+      error = this._sendBinary(toUint8Array(data))
+    } else {
+      error = this._peer.send_text(String(data))
     }
-
-    const body = data instanceof Uint8Array ? data : data.slice(0)
-    this._sendBinary(body)
+    if (error !== 0) this._fail(`send failed (${error})`)
   }
 
-  private async _sendBlob(blob: GodotBlob): Promise<void> {
-    if (this._readyState !== ReadyState.OPEN) {
-      return
-    }
-
-    const body = await bodyInitToArrayBuffer(blob)
-    if (this._readyState === ReadyState.OPEN) {
-      this._sendBinary(body)
-    }
-  }
-
-  private _sendText(data: string): void {
-    const error = this._peer.send_text(data)
-    if (error !== 0) {
-      this._handleError(`send_text failed (${error})`)
-    }
-  }
-
-  private _sendBinary(data: Uint8Array | ArrayBuffer): void {
-    if (this._readyState !== ReadyState.OPEN) {
-      return
-    }
-
-    const error = this._peer.send(data, WriteMode.WRITE_MODE_BINARY)
-    if (error !== 0) {
-      this._handleError(`send failed (${error})`)
-    }
-  }
-
-  private _startPolling(): void {
-    if (this._pollIntervalId !== null) {
-      return
-    }
-
-    this._pollIntervalId = setGodotInterval(() => {
-      this._poll()
-    }, POLL_INTERVAL_MS)
-  }
-
-  private _stopPolling(): void {
-    if (this._pollIntervalId === null) {
-      return
-    }
-
-    clearGodotInterval(this._pollIntervalId)
-    this._pollIntervalId = null
+  private _sendBinary(data: Uint8Array): number {
+    return this._peer.send(data, WriteMode.WRITE_MODE_BINARY)
   }
 
   private _poll(): void {
-    if (this._readyState === ReadyState.CLOSED) {
-      this._stopPolling()
-      return
-    }
+    if (this._readyState === ReadyState.CLOSED) return
+    this._peer.poll()
 
-    try {
-      this._peer.poll()
-      this._syncState()
-      if (this._readyState === ReadyState.CLOSED) {
-        return
-      }
-      this._readPackets()
-    } catch (error) {
-      this._handleError(error instanceof Error ? error.message : String(error))
-    }
-  }
-
-  private _syncState(): void {
-    const peerState = this._peer.get_ready_state()
-
+    let state = this._peer.get_ready_state()
     if (
-      peerState === GodotPeerState.STATE_OPEN &&
+      state === GodotPeerState.STATE_OPEN &&
       this._readyState === ReadyState.CONNECTING
     ) {
       this._readyState = ReadyState.OPEN
-      this._emit('open', new GodotEvent('open'))
-      return
+      // The size of the receive queue is fixed now; this one is for sending.
+      this._peer.max_queued_packets = SEND_QUEUE_LENGTH
+      this._emit(this.onopen, new GodotEvent('open'))
     }
-
-    if (peerState === GodotPeerState.STATE_CLOSING) {
-      this._readyState = ReadyState.CLOSING
-      return
-    }
-
-    if (peerState === GodotPeerState.STATE_CLOSED) {
-      this._readyState = ReadyState.CLOSED
-      this._stopPolling()
-      this._dispatchClose(
-        Number(this._peer.get_close_code()),
-        this._peer.get_close_reason(),
-        this._peer.get_close_code() !== -1,
-      )
-    }
-  }
-
-  private _readPackets(): void {
     while (this._peer.get_available_packet_count() > 0) {
-      const packet = this._peer.get_packet()
-      const buffer = packetToArrayBuffer(packet)
+      this._readPacket()
+      // The app can close the socket in its message handler.
+      this._peer.poll()
+    }
+    state = this._peer.get_ready_state()
 
-      if (this._peer.was_string_packet()) {
-        this._emit(
-          'message',
-          new GodotMessageEvent('message', {
-            data: new GodotTextDecoder().decode(buffer),
-          }),
-        )
-      } else {
-        this._emit(
-          'message',
-          new GodotMessageEvent('message', {
-            data:
-              this.binaryType === 'arraybuffer'
-                ? buffer
-                : GodotBlob._fromBuffer(buffer, 'application/octet-stream'),
-          }),
-        )
+    if (state === GodotPeerState.STATE_CLOSED) this._handleClosed()
+    else if (state === GodotPeerState.STATE_CLOSING) {
+      if (this._readyState === ReadyState.OPEN) {
+        this._readyState = ReadyState.CLOSING
+        this._closeDeadline = Date.now() + CLOSE_TIMEOUT_MS
       }
     }
-  }
-
-  private _handleError(message: string): void {
-    this._emit('error', new GodotEvent('error'))
-    this._readyState = ReadyState.CLOSED
-    this._stopPolling()
-    this._dispatchClose(1006, message, false)
-  }
-
-  private _dispatchClose(
-    code: number,
-    reason: string,
-    wasClean: boolean,
-  ): void {
-    if (this._closeDispatched) {
-      return
+    // A dead connection never answers, for example after the device slept.
+    if (Date.now() > this._closeDeadline) {
+      this._finish(ABNORMAL_CLOSURE, '', false)
     }
+  }
 
-    this._closeDispatched = true
+  private _readPacket(): void {
+    const buffer = this._peer.get_packet().to_array_buffer()
+    const data = this._peer.was_string_packet()
+      ? decodeUtf8(new Uint8Array(buffer))
+      : this.binaryType === 'arraybuffer'
+        ? buffer
+        : GodotBlob._fromBuffer(buffer, '')
     this._emit(
-      'close',
-      new GodotCloseEvent('close', {
-        code,
-        reason,
-        wasClean,
-      }),
+      this.onmessage,
+      new GodotMessageEvent('message', { data, origin: this._origin }),
     )
   }
 
-  private _emit(type: string, event: GodotEvent): void {
-    switch (type) {
-      case 'open':
-        this.onopen?.(event)
-        break
-      case 'message':
-        if (event instanceof GodotMessageEvent) {
-          this.onmessage?.(event)
-        }
-        break
-      case 'error':
-        this.onerror?.(event)
-        break
-      case 'close':
-        if (event instanceof GodotCloseEvent) {
-          this.onclose?.(event)
-        }
-        break
+  private _handleClosed(): void {
+    if (this._readyState === ReadyState.CONNECTING) {
+      this._fail('the connection could not be established')
+      return
+    }
+    const code = Number(this._peer.get_close_code())
+    // Godot reports -1 without a closing handshake, and 0 or 1005 without a code.
+    if (code === -1) this._finish(ABNORMAL_CLOSURE, '', false)
+    else this._finish(code || NO_STATUS, this._peer.get_close_reason(), true)
+  }
+
+  private _fail(message: string): void {
+    if (this._readyState === ReadyState.CLOSED) return
+    this._readyState = ReadyState.CLOSED
+    this._emit(this.onerror, new GodotEvent('error'))
+    this._finish(ABNORMAL_CLOSURE, message, false)
+  }
+
+  private _finish(code: number, reason: string, wasClean: boolean): void {
+    if (this._pollIntervalId !== null) clearGodotInterval(this._pollIntervalId)
+    this._pollIntervalId = null
+    this._closeDeadline = Infinity
+    this._readyState = ReadyState.CLOSED
+    // A negative code drops the connection without a closing handshake.
+    if (!wasClean) this._peer.close(-1)
+    this._emit(
+      this.onclose,
+      new GodotCloseEvent('close', { code, reason, wasClean }),
+    )
+  }
+
+  /** An exception in app code must not break the connection. */
+  private _emit<E extends GodotEvent>(
+    handler: ((event: E) => void) | null,
+    event: E,
+  ): void {
+    event.target = this
+    event.currentTarget = this
+    try {
+      handler?.call(this, event)
+    } catch (error) {
+      reportListenerError(error)
     }
     this.dispatchEvent(event)
   }

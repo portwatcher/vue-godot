@@ -34,7 +34,8 @@ function findSuites() {
   })
 }
 
-function writeProject(projectDir) {
+function writeProject(projectDir, trustedCertificate) {
+  fs.writeFileSync(path.join(projectDir, 'trusted.crt'), trustedCertificate)
   fs.writeFileSync(
     path.join(projectDir, 'project.godot'),
     [
@@ -44,6 +45,8 @@ function writeProject(projectDir) {
       'run/main_scene="res://app.tscn"',
       '[rendering]',
       'renderer/rendering_method="gl_compatibility"',
+      '[network]',
+      'tls/certificate_bundle_override="res://trusted.crt"',
       '',
     ].join('\n'),
   )
@@ -63,7 +66,7 @@ async function runSuite(godot, suite, servers) {
   const name = path.relative(repoRoot, suite)
   const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-browser-'))
   try {
-    writeProject(projectDir)
+    writeProject(projectDir, servers.trustedCertificate)
     await build({
       root: path.dirname(suite),
       configFile: false,

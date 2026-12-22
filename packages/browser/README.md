@@ -85,7 +85,7 @@ globals and can conflict with TypeScript's `lib.dom.d.ts`.
 | `File`                                                  | `GodotFile`                                         | Blob-backed file metadata; `.name`, `.lastModified`, `.webkitRelativePath`                                                                                                                                                                                |
 | `FormData`                                              | `GodotFormData`                                     | Ordered duplicate keys, string/file values, multipart serialization for `fetch()` bodies                                                                                                                                                                  |
 | `FileReader`                                            | `GodotFileReader`                                   | Async `readAsText()`, `readAsArrayBuffer()`, `readAsDataURL()`, `readAsBinaryString()` for Blob/File values                                                                                                                                               |
-| `WebSocket`                                             | `GodotWebSocket`                                    | Browser WebSocket subset backed by `WebSocketPeer`; supports open/message/error/close, text/binary send, `binaryType`, protocols, and close codes                                                                                                         |
+| `WebSocket`                                             | `GodotWebSocket`                                    | Browser WebSocket subset backed by `WebSocketPeer`; supports open/message/error/close, text/binary send, `binaryType`, protocols, and close codes; checked with `socket.io-client` 4 over TLS                                                             |
 | `Storage`                                               | `GodotStorage`                                      | Web Storage API shape; `.length`, `.key()`, `.getItem()`, `.setItem()`, `.removeItem()`, `.clear()`                                                                                                                                                       |
 | `localStorage`                                          | `GodotStorage`                                      | Persistent JSON-backed storage at `user://vue-godot-browser-local-storage.json`; keeps values in the current instance if file access fails                                                                                                                |
 | `sessionStorage`                                        | `GodotStorage`                                      | Process-memory storage; cleared when the JavaScript runtime exits or reloads                                                                                                                                                                              |
@@ -313,7 +313,27 @@ socket.onclose = (event) => {
 }
 ```
 
-Text messages are delivered as strings. Binary messages are delivered as `Blob` by default or `ArrayBuffer` when `socket.binaryType = 'arraybuffer'`. Godot's WebSocket implementation still needs the app to keep running its main loop; this wrapper polls automatically while the socket is connecting or open.
+Text messages are delivered as strings. Binary messages are delivered as `Blob` by default or `ArrayBuffer` when `socket.binaryType = 'arraybuffer'`. The app must keep its main loop running; the wrapper polls once per frame or so.
+
+- Wrong arguments throw the same `DOMException` names as a browser. A connection that fails gives `error` and then `close` with code 1006.
+- An exception in a handler goes to `console.error` and does not close the socket.
+- Messages can have up to 16 MiB in each direction.
+- `close()` waits up to 3 seconds for the server. If the server does not answer, or still sends messages at that moment, the event has code 1006.
+- As in a browser, a link that dies without a TCP close gives no event. Use a heartbeat, as `socket.io` does. After the device slept, `socket.io-client` finds the missed ping and connects again.
+- `wss:` trusts the certificates that Godot trusts. For a private certificate authority, set the project setting `network/tls/certificate_bundle_override`.
+
+### socket.io
+
+`socket.io-client` reads the globals when it loads, so import the polyfills first:
+
+```ts
+import '@vue-godot/browser/register'
+import { io } from 'socket.io-client'
+
+const socket = io('https://example.com', { transports: ['websocket'] })
+```
+
+There is no `XMLHttpRequest`. To start with HTTP polling, pass the `Fetch` transport of `engine.io-client`: `transports: [Fetch, WebSocket]`.
 
 ## Request API
 
