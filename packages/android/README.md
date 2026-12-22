@@ -191,7 +191,7 @@ import type { Callable } from 'godot'
 const stream = await navigator.mediaDevices.getUserMedia({ audio: { sampleRate: 16000 } })
 const [track] = stream.getAudioTracks()
 const sound = track.connectAudio({
-  // The method itself, as a Godot Callable. `new Callable(object, 'method')` does not work.
+  // The method as a Godot Callable. `new Callable(object, 'method')` needs a runtime after 0.3.0.
   target: recognizer.get('push_audio') as Callable,
   onLevel: ({ rms }) => (level.value = rms),
 })
