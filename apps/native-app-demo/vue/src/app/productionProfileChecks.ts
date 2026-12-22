@@ -323,12 +323,13 @@ async function checkGeolocationCall(): Promise<ProductionProfileCheckResult> {
     if (status.state !== 'supported') {
       return info('navigator.geolocation', statusDetail(status))
     }
-    if (!godotNavigator.geolocation) {
+    const { geolocation } = godotNavigator
+    if (!geolocation) {
       return fail('navigator.geolocation', 'navigator adapter missing')
     }
 
     return new Promise((resolve) => {
-      godotNavigator.geolocation.getCurrentPosition(
+      geolocation.getCurrentPosition(
         (position) => {
           resolve(
             pass(

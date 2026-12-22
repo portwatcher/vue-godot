@@ -412,7 +412,7 @@ export function startAutomation(): () => void {
   const stops: Array<() => void> = []
   if (statusPath) {
     const id = setInterval(() => {
-      const started = Time.get_ticks_usec()
+      const started = Number(Time.get_ticks_usec())
       const status = {
         pid: OS.get_process_id(),
         ticksMs: Date.now(),
@@ -463,7 +463,7 @@ export function startAutomation(): () => void {
         measure,
         log: demo.log,
         // What building this status cost on the main thread (it must stay small).
-        statusCostMs: Number(Time.get_ticks_usec() - started) / 1000,
+        statusCostMs: (Number(Time.get_ticks_usec()) - started) / 1000,
       }
       writeFile(statusPath, JSON.stringify(status))
     }, 200)
