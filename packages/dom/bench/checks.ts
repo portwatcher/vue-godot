@@ -4,6 +4,7 @@ import { createApp, h, ref, Teleport, Transition, type VNode } from 'vue'
 import type { Document } from '../src/document'
 import type { GodotViewElement, HTMLAudioElement, HTMLDialogElement, HTMLElement, HTMLImageElement, HTMLInputElement, HTMLSelectElement } from '../src/index'
 import { createAudioLoader, createImageLoader, SceneView } from '../src/godot'
+import { silentWave } from './sounds'
 import type { Input } from './scenario'
 import type { TestHost } from './slice-godot'
 
@@ -145,7 +146,9 @@ export async function runChecks({ document, host, input, frames, viewport, addre
   equal('50 page changes: nodes of the DOM and of Godot', [document._bridge.size, resources()], [own, nodesBefore])
   less('50 page changes: decoded pictures in memory, MiB', loader.bytes / (1 << 20), 1.3)
   equal('50 page changes: pictures of the page, dialogs', [document._images.size, document._bridge.layers.length], [4, 1])
-  checks.push({ name: '50 page changes: more objects of Godot', passed: true, found: String(objects() - objectsBefore) })
+  // The runtime collects garbage when it is idle. 400 changes leave no more objects than 50 do.
+  await frames(60)
+  less('50 page changes: more objects of Godot', objects() - objectsBefore, 40)
   pages.unmount()
 
   // ---------------------------------------- focus after a dialog, composition
@@ -275,24 +278,4 @@ export async function runChecks({ document, host, input, frames, viewport, addre
   equal('godot-view: nothing is left', host.control.get_child_count(), controls)
   page.remove()
   return checks
-}
-
-/** 16 bit, mono, 8 kHz. */
-function silentWave(seconds: number): Uint8Array {
-  const size = seconds * 16000
-  const view = new DataView(new ArrayBuffer(44 + size))
-  const text = (at: number, value: string): void => [...value].forEach((char, index) => view.setUint8(at + index, char.charCodeAt(0)))
-  text(0, 'RIFF')
-  view.setUint32(4, 36 + size, true)
-  text(8, 'WAVEfmt ')
-  view.setUint32(16, 16, true)
-  view.setUint16(20, 1, true)
-  view.setUint16(22, 1, true)
-  view.setUint32(24, 8000, true)
-  view.setUint32(28, 16000, true)
-  view.setUint16(32, 2, true)
-  view.setUint16(34, 16, true)
-  text(36, 'data')
-  view.setUint32(40, size, true)
-  return new Uint8Array(view.buffer)
 }

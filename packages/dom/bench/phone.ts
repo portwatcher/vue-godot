@@ -6,9 +6,11 @@ import { type CssSurface, SurfaceHost } from '@vue-godot/css/host'
 import type { BoxMetrics, ScrollTarget } from '@vue-godot/css'
 import { Control, DisplayServer, Engine, FileAccess, Input, InputEventKey, type Key, OS, Performance, Time, Vector2 } from 'godot'
 import { type App, type Component, createApp, nextTick, shallowReactive } from 'vue'
-import type { HTMLElement } from '../src/index'
+import type { HTMLAudioElement, HTMLElement } from '../src/index'
 import { createNullRenderer } from './direct-renderer'
 import { createHost, type SurfaceJob } from './hosts'
+import { createAudioLoader } from '../src/godot'
+import { silentMp3, silentWave } from './sounds'
 import List from './page.vue'
 import Page from './phone.vue'
 import { createRows, ELEMENTS, type PageState } from './state'
@@ -19,6 +21,8 @@ interface Job extends SurfaceJob {
   frames: number
   /** The app stays open for the user after the tests. */
   stay: boolean
+  /** An MP3 on a server of the script. The app alone has none, so it leaves this address out. */
+  sound?: string
   /** Set on a Mac: the scripts wait for this file. */
   out?: string
 }
@@ -195,6 +199,7 @@ export default class DomProof extends Control {
     await this.frames(3)
     for (const test of job.tests) {
       if (test === 'mount') await this.mount()
+      else if (test === 'audio') await this.audio()
       else await this.interact(test)
       await this.frames(5)
     }
@@ -235,6 +240,32 @@ export default class DomProof extends Control {
       await this.frame()
     }
     this.say('mount', { elements: ELEMENTS, ...Object.fromEntries(Object.entries(times).map(([name, values]) => [name, summary(values)])) })
+  }
+
+  /** Whole sounds from the start to `ended`, by each kind of address. */
+  private async audio(): Promise<void> {
+    document.platform = { ...document.platform, loadAudio: createAudioLoader(this) }
+    const wave = URL.createObjectURL(new Blob([silentWave(0.5)], { type: 'audio/wav' }))
+    const mp3 = `data:audio/mpeg;base64,${btoa(String.fromCharCode(...silentMp3(0.5)))}`
+    const found: Record<string, unknown> = {}
+    for (const [name, address] of Object.entries({ 'MP3, http:': this.job.sound, 'MP3, data:': mp3, 'WAV, blob:': wave })) {
+      if (!address) {
+        found[name] = 'not tested, no server'
+        continue
+      }
+      const audio = document.createElement('audio') as HTMLAudioElement
+      const events: string[] = []
+      for (const type of ['playing', 'ended', 'error']) audio.addEventListener(type, () => events.push(type))
+      audio.src = address
+      const start = now()
+      await audio.play()
+      while (!audio.ended && now() - start < 5000) await this.frame()
+      await this.frames(3)
+      if (events.join() !== 'playing,ended') throw new Error(`${name}: ${events.join()}`)
+      found[name] = { events, seconds: Number(audio.duration.toFixed(2)), ms: Math.round(now() - start) }
+    }
+    URL.revokeObjectURL(wave)
+    this.say('audio', found)
   }
 
   /**

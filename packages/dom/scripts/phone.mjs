@@ -1,16 +1,19 @@
-// The tests of `bench/phone.ts`: mount, scroll, type, the way of a key to Vue, open a dialog. One package has all of them.
+// The tests of `bench/phone.ts`: mount, scroll, type, the way of a key to Vue, open a dialog,
+// play whole sounds. One package has all of them.
 //
 //   node scripts/phone.mjs                         on this Mac
 //   node scripts/phone.mjs --export [--arch arm64] only the APK, .artifacts/dom-proof.<arch>.apk
 //   ANDROID_SERIAL=… node scripts/phone.mjs --run [--install] [--out result.json]
-//       [--tests mount,scroll-24,scroll-120,type,delay,dialog] [--rounds 15] [--frames 240] [--starts 1]
+//       [--tests mount,scroll-24,scroll-120,type,delay,dialog,audio] [--rounds 15] [--frames 240] [--starts 1]
 //
 // `--run` writes the options into a file of the app, so another run needs no other package.
 // It installs only with `--install` and leaves the app on the device.
 import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
+import http from 'node:http'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
+import { build } from 'esbuild'
 import { fixtureHtml } from '../../css/scripts/lib.mjs'
 import { artifacts, createProject, project, root, runProject, surfaceJob, VIEWPORT } from './lib.mjs'
 
@@ -21,7 +24,7 @@ const { values } = parseArgs({
     run: { type: 'boolean', default: false },
     install: { type: 'boolean', default: false },
     arch: { type: 'string', default: 'arm64' },
-    tests: { type: 'string', default: 'mount,scroll-24,scroll-120,type,delay,dialog' },
+    tests: { type: 'string', default: 'mount,scroll-24,scroll-120,type,delay,dialog,audio' },
     rounds: { type: 'string', default: '15' },
     frames: { type: 'string', default: '240' },
     starts: { type: 'string', default: '1' },
@@ -62,6 +65,7 @@ architectures/x86_64=${values.arch === 'x86_64'}
 package/unique_name="${APP}"
 package/name="dom proof"
 package/signed=true
+permissions/internet=true
 `)
   // The editor stops the adb server when it ends: it gets one of its own.
   const env = { ...process.env, ANDROID_ADB_SERVER_PORT: '5147' }
@@ -81,6 +85,8 @@ async function runOnDevice() {
   const adb = (args, input) => execFileSync(tool, args, { encoding: 'utf8', maxBuffer: 1 << 26, input })
   const wait = (time) => new Promise((done) => setTimeout(done, time))
   if (values.install) adb(['install', '-r', apk])
+  const port = `tcp:${new URL(options.sound).port}`
+  adb(['reverse', port, port])
   adb(['shell', `run-as ${APP} sh -c 'mkdir -p files && cat > files/dom-proof.json'`], JSON.stringify(options))
   const activity = adb(['shell', 'cmd', 'package', 'resolve-activity', '--brief', APP]).trim().split('\n').pop().trim()
   const answers = []
@@ -100,6 +106,7 @@ async function runOnDevice() {
     if (!lines.includes('end') || !answer.device || answer.error) throw new Error(`The app gave no full result\n${lines.join('\n')}`)
     answers.push(answer)
   }
+  adb(['reverse', '--remove', port])
   return answers
 }
 
@@ -113,18 +120,31 @@ function print(answer) {
   }
   console.log('\n| test | part | median | p95 | max | first |\n|---|---|---|---|---|---|')
   for (const [name, value] of Object.entries(tests)) {
-    if (value.script) for (const part of ['script', 'native', 'wait', 'frame']) console.log(`| ${name}${part === 'frame' ? `, ${value.fps} fps` : ''} | ${part} | ${cell(value[part])} |`)
+    if (name === 'audio') console.log(`| audio | ${JSON.stringify(value).replaceAll('|', '/')} | | | | |`)
+    else if (value.script) for (const part of ['script', 'native', 'wait', 'frame']) console.log(`| ${name}${part === 'frame' ? `, ${value.fps} fps` : ''} | ${part} | ${cell(value[part])} |`)
     else if (value.wait) for (const [part, unit] of [['wait', 'ms'], ['frames', 'pictures drawn']]) console.log(`| ${name} | ${part}, ${unit} | ${cell(value[part])} |`)
     else console.log(`| ${name} | | ${cell(value)} |`)
   }
 }
 
+/** An MP3 for the audio test. The device reaches it through `adb reverse`. */
+async function serveSound() {
+  const { outputFiles } = await build({ entryPoints: [path.join(root, 'bench/sounds.ts')], bundle: true, format: 'esm', write: false })
+  const { silentMp3 } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
+  const server = http.createServer((_, response) => response.writeHead(200, { 'content-type': 'audio/mpeg' }).end(silentMp3(0.5)))
+  await new Promise((done) => server.listen(0, '127.0.0.1', done))
+  options.sound = `http://127.0.0.1:${server.address().port}/sound.mp3`
+  return server
+}
+
 if (values.export) await exportApk()
+const server = values.run || !values.export ? await serveSound() : null
 let answers = []
 if (values.run) answers = await runOnDevice()
 else if (!values.export) {
   await createProject('phone.ts')
   answers = [(await runProject('phone', { ...(await compile()).job, ...options }, { window: true, vsync: true })).answer]
 }
+server?.close()
 answers.forEach(print)
 if (values.out && answers.length) fs.writeFileSync(values.out, JSON.stringify(answers, null, 1))
