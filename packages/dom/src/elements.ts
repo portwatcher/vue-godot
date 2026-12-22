@@ -251,6 +251,16 @@ function round(value: number, ...like: number[]): string {
   return String(Number(value.toFixed(Math.min(places, 100))))
 }
 
+/** The answer of a picker of the app. One that fails counts as cancelled, so that the page is not left waiting. */
+async function asked<T>(pick: () => Promise<T | null>): Promise<T | null> {
+  try {
+    return await pick()
+  } catch (error) {
+    warn(`A picker of \`document.platform\` failed: ${error instanceof Error ? error.message : String(error)}`)
+    return null
+  }
+}
+
 export class HTMLInputElement extends TextControl {
   get size(): number {
     return Number(this.getAttribute('size') ?? 20)
@@ -368,7 +378,7 @@ export class HTMLInputElement extends TextControl {
     const { type } = this
     if (type === 'file') {
       if (!platform.pickFiles) return warn('`document.platform.pickFiles` is not set')
-      void platform.pickFiles(this).then((files) => {
+      void asked(() => platform.pickFiles!(this)).then((files) => {
         if (!files?.length) return void this.dispatchEvent(new Event('cancel', { bubbles: true }))
         this.files = [...files]
         this._check()
@@ -378,7 +388,7 @@ export class HTMLInputElement extends TextControl {
     }
     const pick = type === 'color' ? platform.pickColor : PICKED.has(type) ? platform.pickDate : undefined
     if (pick) {
-      void pick.call(platform, this).then((value) => {
+      void asked(() => pick.call(platform, this)).then((value) => {
         if (value === null || value === this.value) return
         this.value = value
         tellChange(this)

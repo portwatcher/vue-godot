@@ -171,6 +171,27 @@ test('file: pick, cancel, and a label for a hidden field', async () => {
   assert.equal(input.files, null)
 })
 
+test('a picker of the app that fails counts as cancelled', async () => {
+  const form = mount('<form><input type="file"><input type="date" value="2026-01-02"><input type="color" value="#010203"></form>')
+  const log = record(form, 'input', 'change', 'cancel')
+  const warnings = []
+  const { warn } = console
+  console.warn = (message) => warnings.push(message)
+  try {
+    for (const fail of [async () => { throw new Error('No activity') }, () => { throw new Error('No activity') }]) {
+      document.platform = { pickFiles: fail, pickDate: fail, pickColor: fail }
+      for (const input of form.children) input.showPicker()
+      await task()
+    }
+  } finally {
+    console.warn = warn
+  }
+  assert.deepEqual(log, ['cancel', 'cancel'])
+  assert.deepEqual([...form.children].map(({ value }) => value), ['', '2026-01-02', '#010203'])
+  assert.equal(warnings.length, 6)
+  assert.match(warnings[0], /failed: No activity/)
+})
+
 test('validation: message on the screen, own texts, the invalid state', async () => {
   const form = mount('<form><input required minlength="3"><button>Go</button></form>')
   const [input, button] = form.children
