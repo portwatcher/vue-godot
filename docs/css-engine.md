@@ -47,6 +47,9 @@ transform on that item, without JavaScript, cascade or layout.
 - A family can have several files, each with its `unicode-range`. The engine splits a text into parts by file.
 - Text that no added font covers comes from the system. For Chinese, Japanese and Korean the order is: a system family that
   `font-family` names, the font of the language (`lang` of the nearest ancestor), then the choice of the system, sans-serif first.
+- An exported app needs the project setting `internationalization/locale/include_text_server_data`. Without it Godot has no line-breaking
+  data, and Chinese, Japanese and Korean break only at spaces. It adds about 3 MB to an APK. `CssSurface` prints a warning when the data
+  is missing. The editor always has it.
 - `CssSurface` breaks lines itself. Godot gives the places where a line can break; `word-break`, `overflow-wrap`, `text-wrap` and
   the spaces at the end of a line follow CSS. `overflow-wrap: anywhere` makes the minimum width of the box smaller, `break-word`
   does not.
@@ -383,16 +386,13 @@ the CPU cores of the Mac and translates every OpenGL call. There are no numbers 
 
 | Step | Login card (33 elements) | List (1,004 elements) |
 |---|---|---|
-| Cascade | 0.2 ms | 1.5 ms |
-| Boxes, text shaping, layout | 4.1 ms | 9.8 ms |
-| Paint | 8.4 ms | 74.2 ms |
-| Mount without load | 12.7 ms | 86.3 ms (84 to 110) |
-| One colour class (median) | 0.13 ms | 0.23 ms |
-| Theme on the root (median) | 2.8 ms | 68.8 ms |
-
-Almost all of the paint time is `StyleBoxFlat`: it uploads GPU buffers for each box, and these calls are slow in the emulator.
-Boxes with square corners are therefore plain rectangles, which took the first mount of the list from 109 ms to 86 ms. With every
-box as a plain rectangle, which is wrong for rounded corners, it was 16 ms.
+| Cascade | 0.6 ms | 2.3 ms |
+| Boxes, text shaping, layout | 10.5 ms | 15.3 ms |
+| Paint | 26.7 ms | 14.5 ms |
+| Mount without load | 37.9 ms (33 to 49) | 33.6 ms (28 to 49) |
+| Mount again (median of 15) | 22.9 ms | 23.3 ms |
+| One colour class (median) | 0.01 ms | 0.12 ms |
+| Theme on the root (median) | 0.37 ms | 3.3 ms |
 
 ## Known gaps of the prototype
 

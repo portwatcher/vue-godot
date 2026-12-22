@@ -30,6 +30,9 @@ npm run build:native --workspace=packages/css -- --platform android --arch x86_6
 
 An app that you export in debug mode also needs the libraries of `--target template_debug`.
 
+Turn on the project setting `internationalization/locale/include_text_server_data`. Without it, exported apps cannot wrap Chinese,
+Japanese and other text without spaces.
+
 ## Quick start
 
 At build time, compile the final CSS, after Tailwind and Vue's scoped styles:

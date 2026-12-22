@@ -23,7 +23,8 @@ export function benchChanges(name, elements) {
     return { name: label, on: write('on', on), off: write('off', off) }
   }
   return [
-    change('colour class', target.id, 'class', `${own} bg-red-500`, own),
+    // A button moves to its new colour, so the change itself would paint nothing.
+    change('colour class', target.id, 'class', `${own} transition-none bg-red-500`, `${own} transition-none`),
     change('component class', target.id, 'class', `${own} btn-active`, own),
     change('size class', target.id, 'class', `${own} w-full`, own),
     change('theme on the root', elements[0].id, 'data-theme', 'dark', 'light'),
