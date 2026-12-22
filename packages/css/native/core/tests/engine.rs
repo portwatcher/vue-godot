@@ -1107,9 +1107,10 @@ fn a_failed_picture_shows_its_text() {
     }
     page.flush();
     assert_eq!(sizes(&mut page), [(40.0, 24.0), (40.0, 24.0), (200.0, 24.0), (100.0, 50.0)]);
-    page.log.borrow_mut().texts = 0;
+    page.engine.repaint();
+    page.log.borrow_mut().placed.clear();
     page.engine.paint();
-    assert_eq!(page.log.borrow().texts, 4);
+    assert_eq!(page.log.borrow().placed.len(), 4);
     // A long text wraps in itself, and the pointer finds the picture.
     page.engine.set_fallback_text(2, Some("gone words that need lines"));
     page.flush();
