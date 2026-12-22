@@ -21,7 +21,7 @@ import org.godotengine.godot.plugin.UsedByGodot
 class VueGodotAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
     private val events = EventQueue { emitSignal(EVENTS_PENDING) }
     private val pages = BrowserPages { events.addReply("browser", it) }
-    private val storage = Executors.newSingleThreadExecutor { Thread(it, "vuegodot-secure-storage") }
+    private val storage = Executors.newSingleThreadExecutor { Thread(it, "vuegodot-secure-storage").apply { isDaemon = true } }
     private val secrets by lazy {
         SecureStore(File(context!!.noBackupFilesDir, "vuegodot_secure"), KeystoreKeySource())
     }
@@ -44,10 +44,6 @@ class VueGodotAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
     override fun onMainPause() = pages.onPause()
 
     override fun onMainResume() = pages.onResume()
-
-    override fun onMainDestroy() {
-        storage.shutdown()
-    }
 
     @UsedByGodot
     fun getAddonVersion(): String = BuildConfig.ADDON_VERSION
