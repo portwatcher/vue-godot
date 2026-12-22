@@ -30,7 +30,9 @@ dependencies {
     // An AAR file carries no dependencies. Godot, core and fragment come from
     // the app's build template; the export plugin adds browser.
     compileOnly("org.godotengine:godot:4.8.0.stable")
-    implementation("androidx.core:core:1.13.1")
+    // The same libraries as in addon/vuegodot_android/plugin.gd. Core 1.9 and newer
+    // add a permission of their own to every app.
+    implementation("androidx.core:core:1.8.0")
     implementation("androidx.fragment:fragment:1.8.6")
     implementation("androidx.browser:browser:1.8.0")
     testImplementation("junit:junit:4.13.2")

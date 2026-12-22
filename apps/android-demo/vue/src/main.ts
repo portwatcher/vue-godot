@@ -13,7 +13,8 @@ export default class AndroidDemo extends Control {
 
   _ready() {
     const android = installAndroid()
-    report('installed', { version: android.nativeVersion, statuses: android.statuses() })
+    const states = Object.values(android.statuses()).map(({ capability, state }) => `${capability} ${state}`)
+    report('installed', { version: android.nativeVersion, states })
     const app = createApp(App)
     app.use(htmlPlugin)
     app.mount(this)

@@ -111,6 +111,9 @@ its setting. Permissions are asked for only when the app calls
   fingerprint of the signing certificate.
 - The whole link arrives as the browser sent it, with the part after `#`. The add-on
   writes no link to the log, also not in its error messages and diagnostic log.
+  Android 16 can write a whole https link into its own system log (the window manager's
+  `capturedLink`), which other apps cannot read. Codes in links should work once and need
+  PKCE.
 - The page opens in a `CustomTabsSession`, so the page can return to the app from a
   script, without a tap of the user.
 - JavaScript does not run while the page covers the app. An `AbortSignal` rejects the

@@ -51,7 +51,9 @@ Set a project up with `vue-godot integrate --android`, then check it with
 2. Set `screen/edge_to_edge=true`, `screen/immersive_mode=false` and
    `application/config/quit_on_go_back=false`.
 3. Turn on `gradle_build/compress_native_libraries` for an APK you give to users.
-4. Export one APK at a time. Two exports use the same temporary file.
+4. Export one APK at a time. Two exports use the same temporary file. Godot also ends the
+   `adb` server after an export; set `ANDROID_ADB_SERVER_PORT` to another port for the
+   export when something else uses a device at the same time.
 5. List your links in `vue_godot_android/deep_links/schemes` and
    `vue_godot_android/deep_links/hosts`.
 6. Turn on the services you use: `vue_godot_android/services/microphone`,

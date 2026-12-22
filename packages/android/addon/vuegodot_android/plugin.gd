@@ -50,7 +50,7 @@ class AndroidExporter extends EditorExportPlugin:
 		return PackedStringArray(["vuegodot_android/bin/vuegodot_android-%s.aar" % ("debug" if debug else "release")])
 
 	func _get_android_dependencies(_platform: EditorExportPlatform, _debug: bool) -> PackedStringArray:
-		return PackedStringArray(["androidx.browser:browser:1.8.0"])
+		return PackedStringArray(["androidx.core:core:1.8.0", "androidx.fragment:fragment:1.8.6", "androidx.browser:browser:1.8.0"])
 
 	func _get_android_manifest_element_contents(_platform: EditorExportPlatform, _debug: bool) -> String:
 		var contents := ""

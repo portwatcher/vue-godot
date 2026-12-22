@@ -76,7 +76,11 @@ export function installNative(overrides = {}) {
     named: (method) => calls.filter(([name]) => name === method).map(([, ...args]) => args),
     call(method, ...args) {
       calls.push([method, ...args])
-      if (overrides[method]) return overrides[method](...args)
+      if (overrides[method]) {
+        const result = overrides[method](...args)
+        // As Godot returns the booleans of an Android plugin.
+        return typeof result === 'boolean' ? Number(result) : result
+      }
       switch (method) {
         case 'getAddonVersion':
           return '0.0.1'

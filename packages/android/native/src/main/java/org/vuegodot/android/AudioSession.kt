@@ -12,7 +12,6 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import androidx.core.content.ContextCompat
 
 /** Audio focus, and where the sound goes. */
 internal class AudioSession(
@@ -84,7 +83,8 @@ internal class AudioSession(
         if (on) {
             lastOutput = output()
             manager.registerAudioDeviceCallback(devices, handler)
-            ContextCompat.registerReceiver(context, noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY), ContextCompat.RECEIVER_NOT_EXPORTED)
+            // Only the system sends it, so the receiver needs no "not exported" mark.
+            context.registerReceiver(noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
         } else {
             manager.unregisterAudioDeviceCallback(devices)
             context.unregisterReceiver(noisy)

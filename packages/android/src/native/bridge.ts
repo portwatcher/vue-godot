@@ -63,6 +63,11 @@ function call(method: string, ...args: Array<string | number | boolean>): unknow
   return singleton()?.call(method, ...args)
 }
 
+/** Call a method that returns a boolean: Godot gives the ones of Android plugins as 1 and 0. */
+function ask(...request: Parameters<typeof call>): boolean {
+  return Number(call(...request) ?? 0) === 1
+}
+
 /** Read a Godot Array (or a JavaScript one, in tests). */
 function readList(value: unknown): unknown[] {
   if (Array.isArray(value)) return value
@@ -212,7 +217,7 @@ export const nativeAndroid = {
     }))
   },
   requestAudioFocus(id: number, voice: boolean, mayDuck: boolean): boolean {
-    return call('requestAudioFocus', id, voice, mayDuck) === true
+    return ask('requestAudioFocus', id, voice, mayDuck)
   },
   releaseAudioFocus(id: number): void {
     call('releaseAudioFocus', id)
@@ -250,10 +255,10 @@ export const nativeAndroid = {
     call('watchNetwork', on)
   },
   hapticFeedback(kind: HapticKind): boolean {
-    return call('hapticFeedback', kind) === true
+    return ask('hapticFeedback', kind)
   },
   startSensor(kind: MotionSensorKind, hz: number): boolean {
-    return call('startSensor', kind, hz) === true
+    return ask('startSensor', kind, hz)
   },
   readSensor(kind: MotionSensorKind): MotionSensorValue {
     const data = call('readSensor', kind)
@@ -272,7 +277,7 @@ export const nativeAndroid = {
     call('setNotificationChannel', JSON.stringify(channel))
   },
   showNotification(notification: { id: string; channel: string; title: string; body: string; openUrl: string }): boolean {
-    return call('showNotification', JSON.stringify(notification)) === true
+    return ask('showNotification', JSON.stringify(notification))
   },
   cancelNotification(id: string): void {
     call('cancelNotification', id)
