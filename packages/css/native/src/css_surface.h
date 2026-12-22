@@ -64,15 +64,17 @@ class CssSurface : public Control {
 		RID rid;
 		/// Clipped child item that holds text and children when the box clips.
 		RID content;
+		/// Parent of `content` when the box has round corners: its drawing says where the content shows.
+		RID cut;
 		/// Parent of `rid` when the box has a mask: its drawing says with its alpha what of the box shows.
 		RID mask;
-		/// What is drawn now belongs to the mask.
-		bool in_mask = false;
+		/// Where drawing goes now: 0 the box, 1 `mask`, 2 `cut`.
+		uint32_t part = 0;
 		/// Textures of drawings that move, in the order of the drawing, and how many are in use.
 		std::vector<std::pair<RID, Vector2i>> moving;
 		size_t moving_used = 0;
 
-		RID canvas() const { return in_mask ? mask : rid; }
+		RID canvas() const { return part == 1 ? mask : (part == 2 ? cut : rid); }
 	};
 
 	VgcssEngine *engine = nullptr;

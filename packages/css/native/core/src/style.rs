@@ -52,6 +52,7 @@ props! {
     PaddingTop = "padding-top" | "padding-block-start", PaddingBottom = "padding-bottom" | "padding-block-end",
     PaddingLeft = "padding-left", PaddingRight = "padding-right",
     PaddingInlineStart = "padding-inline-start", PaddingInlineEnd = "padding-inline-end",
+    Isolation = "isolation",
     Border = "border", BorderWidth = "border-width", BorderStyle = "border-style", BorderColor = "border-color",
     BorderInline = "border-inline", BorderBlock = "border-block",
     BorderTop = "border-top" | "border-block-start", BorderBottom = "border-bottom" | "border-block-end",
@@ -236,6 +237,16 @@ impl Text {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Transform { pub tx: Lp, pub ty: Lp, pub sx: f32, pub sy: f32, pub rotate: f32 }
 
+/// How a border is drawn. The other styles of CSS count as solid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineLook { None, Solid, Dashed, Dotted }
+
+impl LineLook {
+    pub fn shows(self) -> bool {
+        self != LineLook::None
+    }
+}
+
 /// Pixels plus a percentage of the box itself.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Lp { pub px: f32, pub pct: f32 }
@@ -274,7 +285,9 @@ pub struct Style {
     pub container_name: Option<Rc<str>>,
     pub border_color: [Rgba; 4],
     pub border_width: [f32; 4],
-    pub border_on: [bool; 4],
+    pub border_look: [LineLook; 4],
+    /// `isolation: isolate`.
+    pub isolates: bool,
     /// Horizontal and vertical radius of each corner, clockwise from the top left one.
     pub radius: [[Lp; 2]; 4],
     pub shadows: Rc<[Shadow]>,
@@ -439,7 +452,8 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
         background: Rgba::TRANSPARENT,
         border_color: [current; 4],
         border_width: [3.0; 4],
-        border_on: [false; 4],
+        border_look: [LineLook::None; 4],
+        isolates: false,
         radius: [[Lp::default(); 2]; 4],
         shadows: Rc::new([]),
         outline_width: 3.0,
@@ -723,28 +737,30 @@ fn line_width(tok: &Tok, u: &Units) -> Option<f32> {
     }
 }
 
-fn line_style(tok: &Tok) -> Option<bool> {
+fn line_style(tok: &Tok) -> Option<LineLook> {
     match word(Some(tok)) {
-        "none" | "hidden" => Some(false),
-        "solid" | "dashed" | "dotted" | "double" | "groove" | "ridge" | "inset" | "outset" | "auto" => Some(true),
+        "none" | "hidden" => Some(LineLook::None),
+        "dashed" => Some(LineLook::Dashed),
+        "dotted" => Some(LineLook::Dotted),
+        "solid" | "double" | "groove" | "ridge" | "inset" | "outset" | "auto" => Some(LineLook::Solid),
         _ => None,
     }
 }
 
 fn border(style: &mut Style, toks: &[Tok], which: &[usize], u: &Units) -> Option<()> {
-    let (mut width, mut on, mut paint) = (3.0, false, style.text.color);
+    let (mut width, mut look, mut paint) = (3.0, LineLook::None, style.text.color);
     for tok in toks {
         if let Some(w) = line_width(tok, u) {
             width = w;
         } else if let Some(s) = line_style(tok) {
-            on = s;
+            look = s;
         } else {
             paint = color(tok, style.text.color, u)?;
         }
     }
     for &side in which {
         style.border_width[side] = width;
-        style.border_on[side] = on;
+        style.border_look[side] = look;
         style.border_color[side] = paint;
     }
     Some(())
@@ -1072,6 +1088,7 @@ fn copy(s: &mut Style, from: &Style, prop: Prop) {
         Prop::Visibility => fields!(text.visible),
         Prop::Opacity => fields!(opacity),
         Prop::ZIndex => fields!(z_index),
+        Prop::Isolation => fields!(isolates),
         Prop::Width => fields!(layout.size.width),
         Prop::Height => fields!(layout.size.height),
         Prop::MinWidth => fields!(layout.min_size.width),
@@ -1081,10 +1098,10 @@ fn copy(s: &mut Style, from: &Style, prop: Prop) {
         Prop::Inset => fields!(layout.inset),
         Prop::Margin => fields!(layout.margin),
         Prop::Padding => fields!(layout.padding),
-        Prop::Border => fields!(border_width, border_on, border_color),
+        Prop::Border => fields!(border_width, border_look, border_color),
         Prop::BorderColor => fields!(border_color),
         Prop::BorderWidth => fields!(border_width),
-        Prop::BorderStyle => fields!(border_on),
+        Prop::BorderStyle => fields!(border_look),
         Prop::BorderRadius => fields!(radius),
         Prop::Color => fields!(text.color),
         Prop::Font => fields!(text.size, text.family, text.weight, text.italic, text.line_height),
@@ -1229,6 +1246,7 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         Prop::Visibility => s.text.visible = word(Some(first)) == "visible",
         Prop::Opacity => s.opacity = fraction(first, &u)?.clamp(0.0, 1.0),
         Prop::ZIndex => s.z_index = if word(Some(first)) == "auto" { None } else { Some(number(first, &u)? as i32) },
+        Prop::Isolation => s.isolates = word(Some(first)) == "isolate",
         Prop::Order => s.order = number(first, &u)? as i32,
         Prop::Direction => s.layout.direction = if word(Some(first)) == "rtl" { Direction::Rtl } else { Direction::Ltr },
         Prop::Width => s.layout.size.width = dimension(cx, first)?,
@@ -1284,12 +1302,12 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         Prop::BorderInlineStart => border(s, toks, &[start], &u)?,
         Prop::BorderInlineEnd => border(s, toks, &[end], &u)?,
         Prop::BorderWidth => s.border_width = sides(toks, wide)?,
-        Prop::BorderStyle => s.border_on = sides(toks, line_style)?,
+        Prop::BorderStyle => s.border_look = sides(toks, line_style)?,
         Prop::BorderColor => s.border_color = sides(toks, paint)?,
         Prop::BorderInlineWidth => two!(s.border_width, wide, start, end),
         Prop::BorderBlockWidth => two!(s.border_width, wide, T, B),
-        Prop::BorderInlineStyle => two!(s.border_on, line_style, start, end),
-        Prop::BorderBlockStyle => two!(s.border_on, line_style, T, B),
+        Prop::BorderInlineStyle => two!(s.border_look, line_style, start, end),
+        Prop::BorderBlockStyle => two!(s.border_look, line_style, T, B),
         Prop::BorderInlineColor => two!(s.border_color, paint, start, end),
         Prop::BorderBlockColor => two!(s.border_color, paint, T, B),
         Prop::BorderTopWidth => s.border_width[T] = wide(first)?,
@@ -1298,12 +1316,12 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         Prop::BorderRightWidth => s.border_width[R] = wide(first)?,
         Prop::BorderInlineStartWidth => s.border_width[start] = wide(first)?,
         Prop::BorderInlineEndWidth => s.border_width[end] = wide(first)?,
-        Prop::BorderTopStyle => s.border_on[T] = line_style(first)?,
-        Prop::BorderBottomStyle => s.border_on[B] = line_style(first)?,
-        Prop::BorderLeftStyle => s.border_on[L] = line_style(first)?,
-        Prop::BorderRightStyle => s.border_on[R] = line_style(first)?,
-        Prop::BorderInlineStartStyle => s.border_on[start] = line_style(first)?,
-        Prop::BorderInlineEndStyle => s.border_on[end] = line_style(first)?,
+        Prop::BorderTopStyle => s.border_look[T] = line_style(first)?,
+        Prop::BorderBottomStyle => s.border_look[B] = line_style(first)?,
+        Prop::BorderLeftStyle => s.border_look[L] = line_style(first)?,
+        Prop::BorderRightStyle => s.border_look[R] = line_style(first)?,
+        Prop::BorderInlineStartStyle => s.border_look[start] = line_style(first)?,
+        Prop::BorderInlineEndStyle => s.border_look[end] = line_style(first)?,
         Prop::BorderTopColor => s.border_color[T] = paint(first)?,
         Prop::BorderBottomColor => s.border_color[B] = paint(first)?,
         Prop::BorderLeftColor => s.border_color[L] = paint(first)?,
@@ -1666,14 +1684,14 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
                 if let Some(w) = wide(tok) {
                     s.outline_width = w;
                 } else if let Some(on) = line_style(tok) {
-                    s.outline_on = on;
+                    s.outline_on = on.shows();
                 } else {
                     s.outline_color = color(tok, current, &u)?;
                 }
             }
         }
         Prop::OutlineWidth => s.outline_width = wide(first)?,
-        Prop::OutlineStyle => s.outline_on = line_style(first)?,
+        Prop::OutlineStyle => s.outline_on = line_style(first)?.shows(),
         Prop::OutlineColor => s.outline_color = color(first, current, &u)?,
         Prop::OutlineOffset => s.outline_offset = px(first, &u)?,
         Prop::Transform => {
@@ -1792,7 +1810,7 @@ pub fn finish(s: &mut Style, blockified: bool, ratio: f32) {
     if s.outer == Outer::Inline && (blockified || s.layout.position.is_out_of_flow()) {
         s.outer = Outer::Block;
     }
-    let border = |i: usize| if s.border_on[i] { s.border_width[i] } else { 0.0 };
+    let border = |i: usize| if s.border_look[i].shows() { s.border_width[i] } else { 0.0 };
     let from = LengthPercentage::from_length::<f32>;
     s.layout.border = Rect { top: from(border(T)), right: from(border(R)), bottom: from(border(B)), left: from(border(L)) };
     // `visible` computes to `auto` when the other axis scrolls.

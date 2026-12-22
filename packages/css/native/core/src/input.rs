@@ -325,7 +325,7 @@ impl Engine {
         let inside = |p: [f32; 2], at: [f32; 2], size: [f32; 2]| (0..2).all(|i| p[i] >= at[i] && p[i] < at[i] + size[i]);
         if is_root || !slot.style.clips || inside(p, [left, top], port) {
             let content = [p[0] + state.scroll[0], p[1] + state.scroll[1]];
-            for child in self.paint_order(node, lifts).into_iter().rev() {
+            for (_, child) in self.paint_order(node, lifts).into_iter().rev() {
                 let parent = self.paint_parent(child);
                 let point = if parent == node {
                     content

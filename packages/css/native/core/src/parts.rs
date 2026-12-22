@@ -4,7 +4,7 @@
 use crate::dom::{state, NodeId, Tree, NONE};
 use crate::edit::run_of;
 use crate::engine::Engine;
-use crate::host::{wrap, BoxPaint, ItemState, Run};
+use crate::host::{mask, wrap, BoxPaint, ItemState, Run};
 use crate::input::{Act, Gesture};
 use crate::paint::{radii, IDENTITY};
 use crate::style::{self, Outer, Style};
@@ -277,9 +277,9 @@ impl Engine {
             return;
         }
         if style.clips {
-            self.host.mask(parts, true);
+            self.host.mask(parts, mask::ITEM);
             self.host.draw_box(parts, &BoxPaint { fill: Rgba::WHITE, radius: radii(&style, size), ..BoxPaint::plain(size) });
-            self.host.mask(parts, false);
+            self.host.mask(parts, mask::END);
         }
         let [x, y, w, h] = self.content_rect(node, size);
         match kind {

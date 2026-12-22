@@ -104,7 +104,7 @@ float CssSurface::advance(const RID &shaped) const {
 
 void CssSurface::free_item_rids(const Item &item) {
 	RenderingServer *rs = RenderingServer::get_singleton();
-	for (const RID &rid : { item.content, item.rid, item.mask }) {
+	for (const RID &rid : { item.content, item.cut, item.rid, item.mask }) {
 		if (rid.is_valid()) {
 			rs->free_rid(rid);
 		}
@@ -163,8 +163,10 @@ VgcssHost CssSurface::make_host() {
 			// Clearing an item also switches its clip off.
 			rs->canvas_item_set_clip(s->items[id].content, true);
 		}
-		if (s->items[id].mask.is_valid()) {
-			rs->canvas_item_clear(s->items[id].mask);
+		for (const RID &group : { s->items[id].mask, s->items[id].cut }) {
+			if (group.is_valid()) {
+				rs->canvas_item_clear(group);
+			}
 		}
 		s->items[id].moving_used = 0;
 	};
@@ -240,7 +242,10 @@ VgcssHost CssSurface::make_host() {
 	};
 	host.pick_color = [](void *u, uint32_t element, const uint8_t *data, size_t length) { self(u)->pick_color(element, to_text(data, length)); };
 	host.cut = [](void *u, uint32_t segment, float width, bool keep_one) -> float { return self(u)->cut_segment(segment, width, keep_one); };
-	host.mask = [](void *u, uint32_t id, bool open) { self(u)->items[id].in_mask = open && self(u)->items[id].mask.is_valid(); };
+	host.mask = [](void *u, uint32_t id, uint32_t part) {
+		Item &item = self(u)->items[id];
+		item.part = (part == 1 && item.mask.is_valid()) || (part == 2 && item.cut.is_valid()) ? part : 0;
+	};
 	host.let_go = [](void *u, uint32_t element) { self(u)->gone.push_back(element); };
 	return host;
 }
@@ -632,6 +637,16 @@ void CssSurface::update_item(uint32_t id, const VgcssItemState &state) {
 		rs->canvas_item_set_parent(item.content, item.rid);
 		rs->canvas_item_set_clip(item.content, true);
 	}
+	if (state.clip == 2 && !item.cut.is_valid()) {
+		item.cut = rs->canvas_item_create();
+		rs->canvas_item_set_canvas_group_mode(item.cut, RenderingServer::CANVAS_GROUP_MODE_CLIP_ONLY);
+		rs->canvas_item_set_parent(item.cut, item.rid);
+		rs->canvas_item_set_parent(item.content, item.cut);
+	} else if (state.clip != 2 && item.cut.is_valid()) {
+		rs->canvas_item_set_parent(item.content, item.rid);
+		rs->free_rid(item.cut);
+		item.cut = RID();
+	}
 	if (item.content.is_valid()) {
 		// The clip rectangle moves with the content, so add the scroll position again.
 		const Vector2 scroll(state.scroll[0], state.scroll[1]);
@@ -899,6 +914,10 @@ void CssSurface::send_pointer(uint32_t phase, int32_t id, uint32_t kind, Vector2
 	touch_clock();
 	vgcss_pointer(engine, phase, id, kind, at.x, at.y, button, held, modifiers);
 	pump();
+	// Keys arrive only where Godot has its focus. A finger or a control without text does not bring it here.
+	if ((phase == 0 || phase == 2) && vgcss_focused(engine) != 0 && is_inside_tree() && !has_focus()) {
+		grab_focus();
+	}
 }
 
 void CssSurface::_gui_input(const Ref<InputEvent> &event) {

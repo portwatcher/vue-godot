@@ -38,6 +38,8 @@ pub struct BoxState {
     pub item: u32,
     /// The item of the inner parts of a control, or 0.
     pub parts: u32,
+    /// The item of the text, when boxes with a negative `z-index` are between it and the background, or 0.
+    pub front: u32,
     /// The containing block that paints this out-of-flow box.
     pub hoisted_by: NodeId,
     pub painted: Option<Box<crate::paint::Painted>>,
@@ -78,6 +80,8 @@ pub struct Ifc {
     atoms: Vec<Size<f32>>,
     /// The width that the sizes in `atoms` are for.
     room: Option<AvailableSpace>,
+    /// The parts in `placed` belong to the paragraph.
+    set: bool,
     edges: Vec<f32>,
     outside: Vec<NodeId>,
     sizes: Vec<(u32, Size<f32>)>,
@@ -114,6 +118,7 @@ impl Engine {
     pub fn gather(&mut self, owner: NodeId, nodes: &[NodeId], boxes: &mut Vec<NodeId>) -> Ifc {
         let mut ifc = Ifc {
             room: None,
+            set: false,
             items: Vec::new(),
             texts: Vec::new(),
             paragraph: 0,
@@ -306,6 +311,7 @@ impl Engine {
     fn shape(&mut self, node: NodeId, ifc: &mut Ifc) {
         ifc.sizes.clear();
         ifc.stale = false;
+        ifc.set = false;
         let owner = self.nodes[node as usize].style.clone();
         let mut runs = Vec::with_capacity(ifc.items.len());
         for (index, item) in ifc.items.iter().enumerate() {
@@ -328,7 +334,6 @@ impl Engine {
         self.stats.measured += 1;
     }
 
-    /// Margin box of an inline-level box.
     /// The style that Taffy sees.
     fn box_style(&self, node: usize) -> &TStyle<Ident> {
         let slot = &self.nodes[node];
@@ -674,7 +679,36 @@ impl Engine {
         compute_flexbox_layout(self, node, inputs)
     }
 
+    /// Measures the lines. The parent can ask for another width after the box has its place, and then use the place it knows:
+    /// what is placed must stay as it is.
     fn measure_ifc(&mut self, node: NodeId, ifc: &mut Ifc, known: Size<Option<f32>>, space: Size<AvailableSpace>) -> Size<f32> {
+        let has_atoms = ifc.items.iter().any(|item| matches!(item, Item::Atom(_)));
+        if !ifc.set || ifc.stale || !has_atoms || ifc.room == Some(space.width) {
+            return self.measure_lines(node, ifc, known, space);
+        }
+        let placed = (std::mem::take(&mut ifc.paragraph), std::mem::take(&mut ifc.dots), ifc.natural, ifc.room);
+        let (atoms, sizes) = (ifc.atoms.clone(), std::mem::take(&mut ifc.sizes));
+        let size = self.measure_lines(node, ifc, known, space);
+        self.free_text(ifc);
+        let tried = std::mem::replace(&mut ifc.atoms, atoms);
+        (ifc.paragraph, ifc.dots, ifc.natural, ifc.room) = placed;
+        (ifc.sizes, ifc.set) = (sizes, true);
+        // To find the baseline of a box lays it out.
+        let line = ifc.room.and_then(AvailableSpace::into_option).unwrap_or(0.0);
+        for index in 0..ifc.items.len() {
+            if let Item::Atom(atom) = ifc.items[index] {
+                let (size, padding) = (ifc.atoms[index], &self.nodes[atom as usize].style.layout.padding);
+                let relative = [padding.left, padding.right, padding.top, padding.bottom].iter().any(|v| v.into_raw().uses_percentage());
+                if size != tried[index] || relative {
+                    let margin = self.margins(atom, line);
+                    self.perform(atom, Size { width: size.width - margin.left - margin.right, height: size.height - margin.top - margin.bottom }, line);
+                }
+            }
+        }
+        size
+    }
+
+    fn measure_lines(&mut self, node: NodeId, ifc: &mut Ifc, known: Size<Option<f32>>, space: Size<AvailableSpace>) -> Size<f32> {
         self.prepare(node, ifc, space.width);
         // A known width counts padding and border. The space is without them, and it holds the known width too.
         let limit = match space.width {
@@ -735,6 +769,7 @@ impl Engine {
         self.prepare(node, ifc, AvailableSpace::Definite(content));
         // The box can be a rounding error narrower than the text it was sized for.
         let limit = if content + 0.02 >= ifc.natural { f32::INFINITY } else { content + 0.02 };
+        ifc.set = true;
         let (segs, lines) = self.lines(node, ifc, limit, true, false);
         ifc.placed.clear();
         let clamp = style.line_clamp as usize;

@@ -89,7 +89,8 @@ struct VgcssHost {
 	void (*let_go)(void *, uint32_t);
 	void (*draw_mesh)(void *, uint32_t, const float (*)[2], const VgcssRgba *, size_t);
 	void (*draw_vector)(void *, uint32_t, const uint8_t *, size_t, const float *, const VgcssRgba *, bool);
-	void (*mask)(void *, uint32_t, bool);
+	/// What the drawing that follows belongs to: 0 the item, 1 its mask, 2 the shape that cuts its content.
+	void (*mask)(void *, uint32_t, uint32_t);
 	void (*pick_color)(void *, uint32_t, const uint8_t *, size_t);
 	float (*cut)(void *, uint32_t, float, bool);
 };

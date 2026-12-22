@@ -50,7 +50,7 @@ pub struct Vtable {
     draw_mesh: extern "C" fn(*mut c_void, u32, *const [f32; 2], *const Rgba, usize),
     /// The last pointer is null for a drawing with its own colours.
     draw_vector: extern "C" fn(*mut c_void, u32, *const u8, usize, *const f32, *const Rgba, bool),
-    mask: extern "C" fn(*mut c_void, u32, bool),
+    mask: extern "C" fn(*mut c_void, u32, u32),
     pick_color: extern "C" fn(*mut c_void, u32, *const u8, usize),
     cut: extern "C" fn(*mut c_void, u32, f32, bool) -> f32,
 }
@@ -169,8 +169,8 @@ impl Host for ForeignHost {
     fn cut(&mut self, seg: u32, width: f32, keep_one: bool) -> f32 {
         (self.table.cut)(self.table.user, seg, width, keep_one)
     }
-    fn mask(&mut self, item: u32, open: bool) {
-        (self.table.mask)(self.table.user, item, open);
+    fn mask(&mut self, item: u32, part: u32) {
+        (self.table.mask)(self.table.user, item, part);
     }
     fn let_go(&mut self, node: u32) {
         (self.table.let_go)(self.table.user, node);

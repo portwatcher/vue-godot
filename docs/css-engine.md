@@ -73,6 +73,13 @@ transform on that item, without JavaScript, cascade or layout.
   no more than an icon. Any other mask cuts the box and all that is inside with a canvas group of Godot.
 - `animate` and `animateTransform` in such a document run about 30 times each second while the box is on the screen.
 
+### Round corners with `overflow`
+
+- A box that clips cuts its content with a rectangle, which costs nothing. The corners need more only when something shows there.
+- A box inside that fills the corner takes over its radius: a picture or a header in a card needs no mask.
+- Anything else, and everything that scrolls, is cut with a canvas group of Godot. Godot cannot nest these groups. So the
+  outermost round clip wins, and a box that has something with a `mask` inside cuts with the rectangle.
+
 ### Containers, limits and legends
 
 - Styles below a `container-type` depend on the layout. The engine lays out with the last known size of each container and
@@ -444,7 +451,7 @@ the CPU cores of the Mac and translates every OpenGL call. There are no numbers 
 
 ## Known gaps of the prototype
 
-- **Paint**: background pictures by address, dashed borders, rounded clips, group opacity, inset
+- **Paint**: background pictures by address, double and 3D borders, group opacity, inset
   blur, `filter`, `backdrop-filter`, `clip-path` other than `polygon()`, and backgrounds of inline elements.
   Text lines are always solid and do not leave out the tails of letters. A mask inside a mask can be wrong, `mask-composite`
   knows only the plain sum and `intersect` of layers that need no real cut, and an SVG background has no rounded corners.

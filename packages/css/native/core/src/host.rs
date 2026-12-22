@@ -76,13 +76,23 @@ pub struct ItemState {
     /// 2D matrix, column major: x axis, y axis, origin.
     pub matrix: [f32; 6],
     pub opacity: f32,
-    /// Clips the content to `clip_rect`, given in the coordinates of the box.
+    /// 1 clips the content to `clip_rect`, given in the coordinates of the box. 2 also cuts it with what is recorded
+    /// between `mask(item, mask::CONTENT)` and `mask(item, mask::END)`.
     pub clip: u32,
     pub clip_rect: [f32; 4],
-    /// Another item, recorded between `mask(item, true)` and `mask(item, false)`, says with its alpha what of this one shows.
+    /// Another item, recorded between `mask(item, mask::ITEM)` and `mask(item, mask::END)`, says with its alpha what of this one shows.
     pub masked: u32,
     /// The content moves by the negative of this.
     pub scroll: [f32; 2],
+}
+
+/// What the drawing that follows belongs to.
+pub mod mask {
+    pub const END: u32 = 0;
+    /// The mask of the whole item.
+    pub const ITEM: u32 = 1;
+    /// The shape that cuts the content.
+    pub const CONTENT: u32 = 2;
 }
 
 pub mod wrap {
@@ -152,7 +162,7 @@ pub trait Host {
     /// One that `moves` is another one in the next frame, so it is not worth keeping.
     fn draw_vector(&mut self, item: u32, markup: &str, rect: [f32; 4], tone: Option<Rgba>, moves: bool);
     /// Starts and ends the drawing of the mask of an item with `masked`: boxes, meshes and SVG documents.
-    fn mask(&mut self, item: u32, open: bool);
+    fn mask(&mut self, item: u32, part: u32);
     /// A plain rectangle in the content, over what was drawn before.
     fn draw_rect(&mut self, item: u32, rect: [f32; 4], color: Rgba);
     /// A picture that the host has for a node. `part` is the visible part of it: x, y, width and height from 0 to 1.

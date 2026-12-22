@@ -646,7 +646,7 @@ impl Engine {
     }
 
     pub fn release_box(&mut self, state: BoxState) {
-        for item in [state.item, state.parts] {
+        for item in [state.item, state.parts, state.front] {
             if item != 0 {
                 self.host.free_item(item);
             }
@@ -1427,7 +1427,7 @@ impl Engine {
     pub fn drop_box(&mut self, node: NodeId) {
         if let Some(mut state) = self.nodes[node as usize].layout.take() {
             // The parent goes first: Godot looks for a child in the list of its parent, one by one.
-            for item in [std::mem::take(&mut state.item), std::mem::take(&mut state.parts)] {
+            for item in [std::mem::take(&mut state.item), std::mem::take(&mut state.parts), std::mem::take(&mut state.front)] {
                 if item != 0 {
                     self.host.free_item(item);
                 }

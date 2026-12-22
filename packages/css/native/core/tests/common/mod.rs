@@ -22,6 +22,8 @@ pub struct Log {
     /// The last state of each item.
     pub states: HashMap<u32, ItemState>,
     pub masks: usize,
+    /// Shapes that cut the content of a round box.
+    pub cuts: usize,
     pub picking: Option<(u32, String)>,
     pub rects: Vec<([f32; 4], Rgba)>,
     /// Parts and where they were drawn.
@@ -171,9 +173,11 @@ impl Host for Double {
     fn draw_mesh(&mut self, _: u32, points: &[[f32; 2]], _: &[Rgba]) {
         self.log.borrow_mut().triangles += points.len() / 3;
     }
-    fn mask(&mut self, item: u32, open: bool) {
+    fn mask(&mut self, item: u32, part: u32) {
         self.item(item);
-        self.log.borrow_mut().masks += usize::from(open);
+        let mut log = self.log.borrow_mut();
+        log.masks += usize::from(part == 1);
+        log.cuts += usize::from(part == 2);
     }
     fn draw_vector(&mut self, _: u32, markup: &str, rect: [f32; 4], tone: Option<Rgba>, _: bool) {
         self.log.borrow_mut().vectors.push((markup.into(), rect, tone));

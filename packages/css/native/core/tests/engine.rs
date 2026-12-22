@@ -1011,3 +1011,78 @@ fn padding_leaves_less_room_for_the_lines_of_a_flex_item() {
     assert_eq!(page.rect(3)[2..], [100.0, 60.0]);
     assert_eq!((page.rect(5)[2], page.rect(6)[2], page.rect(7)[0]), (100.0, 50.0, 50.0));
 }
+
+#[test]
+fn boxes_in_boxes_in_lines_do_not_take_forever() {
+    let mut nodes = vec![(1, 0, "div", "", "width: 300px")];
+    for id in 2..120 {
+        nodes.push((id, id - 1, "div", "", if id % 2 == 0 { "display: inline-block; padding: 0 1px" } else { "display: inline-flex; margin: 0 1%" }));
+    }
+    let start = std::time::Instant::now();
+    let mut page = Page::new(&nodes);
+    page.engine.create_text(200, &"word ".repeat(40));
+    page.engine.insert(200, 119, 0);
+    page.flush();
+    page.engine.set_attribute(1, "style", Some("width: 200px"));
+    page.flush();
+    assert!(start.elapsed().as_secs_f32() < 5.0, "{:?}", start.elapsed());
+}
+
+#[test]
+fn round_corners_cut_what_is_inside() {
+    let card = "width: 100px; height: 60px; border-radius: 12px; overflow: hidden";
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", card),
+        (3, 2, "div", "", "height: 60px; background: red"),
+    ]);
+    let cuts = |page: &mut Page, style: &str| {
+        page.engine.set_attribute(3, "style", Some(style));
+        page.log.borrow_mut().cuts = 0;
+        page.flush();
+        page.engine.paint();
+        page.log.borrow().cuts
+    };
+    // A box that fills the card, or that is away from the corners, needs no mask.
+    assert_eq!(cuts(&mut page, "height: 60px; background: red"), 0);
+    assert_eq!(cuts(&mut page, "height: 20px; margin: 0 14px; background: red"), 0);
+    assert_eq!(cuts(&mut page, "height: 20px; background: red; margin-left: 2px"), 1);
+    // What scrolls passes the corners.
+    page.engine.set_attribute(2, "style", Some(&format!("{card} auto")));
+    assert_eq!(cuts(&mut page, "height: 200px; background: red"), 1);
+}
+
+#[test]
+fn a_negative_level_is_between_the_background_and_the_text() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "p", "", "position: relative; z-index: 0; background: red"), (3, 2, "i", "", "position: absolute; inset: 0; background: blue; z-index: -1")]);
+    page.engine.create_text(4, "words");
+    page.engine.insert(4, 2, 0);
+    page.flush();
+    page.engine.paint();
+    let fronts = |page: &Page| {
+        let log = page.log.borrow();
+        log.states.values().filter(|s| s.parent != 0 && s.index == 1 && s.clip == 0).count()
+    };
+    assert_eq!(fronts(&page), 1);
+    let items = page.log.borrow().live_items;
+    page.engine.set_attribute(3, "style", Some("position: absolute; inset: 0; background: blue"));
+    page.flush();
+    page.engine.paint();
+    assert_eq!(page.log.borrow().live_items, items - 1);
+}
+
+#[test]
+fn dashed_borders_are_drawn_in_parts() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", "width: 100px; height: 40px; border: 2px solid red")]);
+    let boxes = |page: &mut Page, style: &str| {
+        page.engine.set_attribute(2, "style", Some(style));
+        page.log.borrow_mut().boxes = 0;
+        page.flush();
+        page.engine.paint();
+        page.log.borrow().boxes
+    };
+    assert_eq!(boxes(&mut page, "width: 100px; height: 41px; border: 2px solid red"), 1);
+    assert!(boxes(&mut page, "width: 100px; height: 40px; border: 2px dashed red") > 20);
+    assert!(boxes(&mut page, "width: 100px; height: 40px; border: 4px dotted red; border-radius: 9px") > 20);
+    assert_eq!(page.engine.computed(2, "border-top-style", 0), "dotted");
+}
