@@ -141,7 +141,10 @@ impl Engine {
             if !text.is_empty() {
                 push(ifc, Item::Text(node), text, 0.0);
             }
-            self.nodes[node as usize].box_parent = owner;
+            // A pseudo element is its own text. Its box can be the owner here, which must not become its own parent.
+            if self.nodes[node as usize].kind != Kind::Pseudo {
+                self.nodes[node as usize].box_parent = owner;
+            }
             return;
         }
         if style.layout.position.is_out_of_flow() {
