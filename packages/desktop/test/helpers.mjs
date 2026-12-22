@@ -145,6 +145,7 @@ export function installNative(impl = {}, features = ALL_NATIVE_FEATURES) {
     is_window_nonactivating: () => false,
     is_window_on_active_space: () => true,
     get_window_number: () => 0,
+    set_window_click_region: () => true,
     get_window_appearance: () => ({ found: false }),
     get_window_space_placement: () => ({ found: false }),
     prepare_all_spaces_show: () => false,

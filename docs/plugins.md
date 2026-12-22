@@ -15,8 +15,9 @@ macOS desktop features of [`@vue-godot/desktop`](../packages/desktop/README.md)
 real hide, launch at login, global hotkeys, App Nap opt-out). `installDesktop()`
 registers its Keychain store as the `secure-storage` adapter and its
 `AVCaptureDevice` status as the microphone `PermissionAdapter`. Without the
-add-on these report `missing-plugin`; on Windows and Linux they report
-`unsupported-platform` until the add-on gains those platforms.
+add-on these report `missing-plugin`. On Windows x64 the add-on has a
+[part of them](../packages/desktop/README.md#windows); the rest, and all of
+them on Linux, report `unsupported-platform`.
 
 ## Adapter Lifecycle
 

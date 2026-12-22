@@ -30,6 +30,9 @@ void VueGodotDesktop::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_window_size_anchored", "handle", "width", "height", "anchor_x", "anchor_y", "keep_on_screen"), &VueGodotDesktop::set_window_size_anchored);
 	ClassDB::bind_method(D_METHOD("get_window_appearance", "handle"), &VueGodotDesktop::get_window_appearance);
 
+	ClassDB::bind_method(D_METHOD("set_window_click_region", "handle", "enabled", "points"), &VueGodotDesktop::set_window_click_region);
+	ClassDB::bind_method(D_METHOD("is_pointer_pressed_outside_app"), &VueGodotDesktop::is_pointer_pressed_outside_app);
+
 	ClassDB::bind_method(D_METHOD("set_activation_policy", "policy"), &VueGodotDesktop::set_activation_policy);
 	ClassDB::bind_method(D_METHOD("get_activation_policy"), &VueGodotDesktop::get_activation_policy);
 	ClassDB::bind_method(D_METHOD("activate_app"), &VueGodotDesktop::activate_app);
@@ -46,8 +49,8 @@ void VueGodotDesktop::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("finish_launch"), &VueGodotDesktop::finish_launch);
 	ClassDB::bind_method(D_METHOD("get_launch_info"), &VueGodotDesktop::get_launch_info);
 
-	ClassDB::bind_method(D_METHOD("login_item_status"), &VueGodotDesktop::login_item_status);
-	ClassDB::bind_method(D_METHOD("login_item_set", "enabled"), &VueGodotDesktop::login_item_set);
+	ClassDB::bind_method(D_METHOD("login_item_status", "name", "executable"), &VueGodotDesktop::login_item_status, DEFVAL(String()), DEFVAL(String()));
+	ClassDB::bind_method(D_METHOD("login_item_set", "enabled", "name", "executable"), &VueGodotDesktop::login_item_set, DEFVAL(String()), DEFVAL(String()));
 
 	ClassDB::bind_method(D_METHOD("hotkey_register", "key", "modifiers"), &VueGodotDesktop::hotkey_register);
 	ClassDB::bind_method(D_METHOD("hotkey_check", "key", "modifiers"), &VueGodotDesktop::hotkey_check);
@@ -68,6 +71,7 @@ void VueGodotDesktop::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_screen_state"), &VueGodotDesktop::get_screen_state);
 	ClassDB::bind_method(D_METHOD("screen_capture_status"), &VueGodotDesktop::screen_capture_status);
 	ClassDB::bind_method(D_METHOD("screen_capture_request"), &VueGodotDesktop::screen_capture_request);
+	ClassDB::bind_method(D_METHOD("screen_capture_pick", "owner"), &VueGodotDesktop::screen_capture_pick);
 	ClassDB::bind_method(D_METHOD("screen_capture_async", "options"), &VueGodotDesktop::screen_capture_async);
 	ClassDB::bind_method(D_METHOD("screen_capture_release"), &VueGodotDesktop::screen_capture_release);
 
@@ -112,6 +116,9 @@ Dictionary VueGodotDesktop::set_window_size_anchored(int64_t handle, double widt
 }
 Dictionary VueGodotDesktop::get_window_appearance(int64_t handle) const { return vgd::get_window_appearance(handle); }
 
+bool VueGodotDesktop::set_window_click_region(int64_t handle, bool enabled, const PackedVector2Array &points) { return vgd::set_window_click_region(handle, enabled, points); }
+bool VueGodotDesktop::is_pointer_pressed_outside_app() const { return vgd::is_pointer_pressed_outside_app(); }
+
 bool VueGodotDesktop::set_activation_policy(const String &policy) { return vgd::set_activation_policy(policy); }
 String VueGodotDesktop::get_activation_policy() const { return vgd::get_activation_policy(); }
 Dictionary VueGodotDesktop::activate_app() { return vgd::activate_app(); }
@@ -128,8 +135,8 @@ Dictionary VueGodotDesktop::set_status_indicator_template(const Dictionary &opti
 Dictionary VueGodotDesktop::finish_launch() { return vgd::finish_launch(); }
 Dictionary VueGodotDesktop::get_launch_info() const { return vgd::get_launch_info(); }
 
-Dictionary VueGodotDesktop::login_item_status() const { return vgd::login_item_status(); }
-Dictionary VueGodotDesktop::login_item_set(bool enabled) { return vgd::login_item_set(enabled); }
+Dictionary VueGodotDesktop::login_item_status(const String &name, const String &executable) const { return vgd::login_item_status(name, executable); }
+Dictionary VueGodotDesktop::login_item_set(bool enabled, const String &name, const String &executable) { return vgd::login_item_set(enabled, name, executable); }
 
 Dictionary VueGodotDesktop::hotkey_register(const String &key, int64_t modifiers) { return vgd::hotkey_register(key, modifiers); }
 Dictionary VueGodotDesktop::hotkey_check(const String &key, int64_t modifiers) const { return vgd::hotkey_check(key, modifiers); }
@@ -149,6 +156,7 @@ Dictionary VueGodotDesktop::microphone_capture_state() const { return vgd::micro
 Dictionary VueGodotDesktop::get_screen_state() const { return vgd::get_screen_state(); }
 Dictionary VueGodotDesktop::screen_capture_status() const { return vgd::screen_capture_status(); }
 Dictionary VueGodotDesktop::screen_capture_request() { return vgd::screen_capture_request(); }
+bool VueGodotDesktop::screen_capture_pick(int64_t owner) { return vgd::screen_capture_pick(owner); }
 int64_t VueGodotDesktop::screen_capture_async(const Dictionary &options) { return vgd::screen_capture_async(options); }
 void VueGodotDesktop::screen_capture_release() { vgd::screen_capture_release(); }
 

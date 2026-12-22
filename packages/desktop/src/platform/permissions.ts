@@ -1,4 +1,7 @@
-// Microphone permission on macOS (AVCaptureDevice) as a PermissionAdapter.
+// Microphone permission as a PermissionAdapter: AVCaptureDevice on macOS. On
+// Windows the add-on reads the system's switch for desktop programs: `denied`
+// when it is off, else `granted`; Windows has no prompt, so a request answers
+// with the same status, and an app that wants a consent asks for it itself.
 // Other names are passed to the adapter that was registered before, if any.
 import type { DevicePermissionDescriptor, DevicePermissionState, PermissionAdapter } from '@vue-godot/device'
 import { nativeDesktop } from '../native/bridge.js'

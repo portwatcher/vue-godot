@@ -13,6 +13,7 @@ import { runInputPanelCheck } from './check-input-panel.mjs'
 import { runTrayIconCheck } from './check-tray-icon.mjs'
 import { runAudioBlocksCheck } from './check-audio-blocks.mjs'
 import { runCaptureImageCheck } from './check-capture-image.mjs'
+import { runWindowsPictureCheck } from './check-windows-picture.mjs'
 import { runMicStreamCheck } from './check-mic-stream.mjs'
 import { runSpacePlacementCheck } from './check-space-placement.mjs'
 
@@ -590,6 +591,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     // Capture image steps on synthetic pictures: size, brightness grid, change, encoding and their cost.
     const captureImage = process.platform === 'darwin' ? runCaptureImageCheck() : { ok: true, skipped: true }
     if (!captureImage.ok) failures.push(`capture image: ${captureImage.failures.join('; ')}`)
+    const windowsPicture = process.platform === 'win32' ? { ok: true, skipped: true } : runWindowsPictureCheck()
+    if (!windowsPicture.ok) failures.push(`windows picture: ${windowsPicture.failures.join('; ')}`)
     // Microphone blocks and levels from a fake source.
     const audioBlocks = process.platform === 'darwin' ? runAudioBlocksCheck() : { ok: true, skipped: true }
     if (!audioBlocks.ok) failures.push(`audio blocks: ${audioBlocks.failures.join('; ')}`)
@@ -598,7 +601,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     if (!micStream.ok) failures.push(`mic stream: ${micStream.failures.join('; ')}`)
     console.log(
       JSON.stringify(
-        { godot: version, ...report, packedPackageInsideProject: packed, godotAppKit, inputPanel, trayIcon, spacePlacement, captureImage, audioBlocks, micStream },
+        { godot: version, ...report, packedPackageInsideProject: packed, godotAppKit, inputPanel, trayIcon, spacePlacement, captureImage, windowsPicture, audioBlocks, micStream },
         null,
         2,
       ),

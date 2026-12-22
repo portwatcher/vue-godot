@@ -8,3 +8,5 @@ reloadable = false
 
 macos.debug = "res://addons/vuegodot_desktop/bin/libvuegodot_desktop.macos.template_debug.universal.framework"
 macos.release = "res://addons/vuegodot_desktop/bin/libvuegodot_desktop.macos.template_release.universal.framework"
+windows.debug.x86_64 = "res://addons/vuegodot_desktop/bin/libvuegodot_desktop.windows.template_debug.x86_64.dll"
+windows.release.x86_64 = "res://addons/vuegodot_desktop/bin/libvuegodot_desktop.windows.template_release.x86_64.dll"
