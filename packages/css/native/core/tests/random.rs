@@ -19,16 +19,16 @@ use vuegodot_css_core::style::Prop;
 const LIMIT: Duration = Duration::from_secs(30);
 const STEPS: usize = 300;
 
-const TAGS: [&str; 18] = [
+const TAGS: [&str; 20] = [
     "div", "div", "div", "span", "span", "input", "textarea", "select", "option", "optgroup", "button", "svg", "path", "img", "fieldset", "legend",
-    "br", "label",
+    "br", "label", "progress", "dialog",
 ];
 const TEXTS: [&str; 8] = ["", " ", "a", "hello big world", "US$5.00，通过、好", "e\u{301}👨‍👩‍👧 x", "a\n\nb", "한국어 テキスト"];
 const CASCADE: [&str; 24] = [
     "w-20", "themed", "card", "grow", "mark", "late", "scope", "on", "sign", "tick", "flex", "off", "narrow", "top", "deep", "wide", "badge",
     "after", "panel", "wrap", "icon", "label", "error", "press",
 ];
-const TOKENS: [&str; 88] = [
+const TOKENS: [&str; 97] = [
     "0", "1", "-1", "2", "0.5", "1e9", "-1e9", "1e39", "0px", "1px", "-3px", "20px", "1e7px", "50%", "-20%", "100%", "3e5%", "1fr", "0fr", "auto",
     "none", "inherit", "initial", "unset", "normal", "red", "currentcolor", "#12", "#1234", "rgb(1 2 3)", "rgb(1,2)", "rgb(1% 2% 3% 4% 5%)",
     "hsl(1 2% 3%)", "oklch(1 2 3)", "color-mix(in srgb, red, blue)", "calc(1px + 2%)", "calc(1px * -1)", "calc(infinity * 1px)", "calc(1px / 0)",
@@ -36,14 +36,16 @@ const TOKENS: [&str; 88] = [
     "block", "inline", "inline-block", "contents", "absolute", "fixed", "sticky", "relative", "hidden", "scroll", "visible", "clip", "min-content",
     "max-content", "fit-content", "repeat(3, 1fr)", "repeat(auto-fill, minmax(10px, 1fr))", "minmax(1px, 2fr)", "span 3", "a / b", "/", ",",
     "linear-gradient(red, blue)", "radial-gradient(red, blue)", "0 0 / 16px 16px", "1s", "-1s", "infinite", "fade", "grow", "inline-size", "size",
-    "\"a b\"", "'x y' 'x z'", "polygon(0 0, 1px 1px, 50% 3%)", "url(x)", "10cqw", "2em", "1rem", "100vh",
+    "\"a b\"", "'x y' 'x z'", "polygon(0 0, 1px 1px, 50% 3%)", "url(x)", "10cqw", "2em", "1rem", "100vh", "underline", "line-through", "ellipsis",
+    "monospace", "contain", "cover", "intersect", "round",
+    "url(\"data:image/svg+xml,%3Csvg viewBox='0 0 9 9' xmlns='http://www.w3.org/2000/svg'%3E%3Ccircle cx='4' cy='4' r='3'%3E%3Canimate attributeName='r' values='1;4' dur='1s' repeatCount='indefinite'/%3E%3C/circle%3E%3C/svg%3E\")",
 ];
-const ATTRIBUTES: [&str; 18] = [
+const ATTRIBUTES: [&str; 21] = [
     "type", "value", "rows", "size", "viewBox", "disabled", "checked", "tabindex", "placeholder", "open", "width", "height", "id", "lang", "d", "fill",
-    "selected", "readonly",
+    "selected", "readonly", "min", "max", "step",
 ];
-const VALUES: [&str; 16] = [
-    "0", "-1", "3", "checkbox", "radio", "password", "range", "file", "number", "abc", "open", "0 0 24 24", "0 0 0 0", "", "red", "1e9",
+const VALUES: [&str; 20] = [
+    "0", "-1", "3", "checkbox", "radio", "password", "range", "file", "number", "abc", "open", "0 0 24 24", "0 0 0 0", "", "red", "1e9", "color", "0.1", "any", "-1e300",
 ];
 const KEYS: [u32; 14] = [
     0x400002, 0x400004, 0x400005, 0x400008, 0x40000d, 0x40000e, 0x40000f, 0x400010, 0x400011, 0x400012, 0x400013, 0x400001, 65, 32,

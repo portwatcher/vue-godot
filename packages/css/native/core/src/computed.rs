@@ -3,7 +3,7 @@
 use crate::dom::{Kind, NONE};
 use crate::engine::Engine;
 use crate::motion::{Easing, Motion, Way};
-use crate::style::{Align, Case, Fit, LineHeight, Lp, Outer, Prop, Style, VAlign};
+use crate::style::{line, Align, Case, Fit, LineHeight, Lp, Outer, Prop, Style, VAlign};
 use crate::value::{Calc, Rgba, Tok, Unit};
 use taffy::geometry::Rect;
 use taffy::style::{AlignContent, AlignItems, BoxSizing, CompactLength, Display, FlexDirection, FlexWrap, Overflow, Position};
@@ -352,7 +352,12 @@ impl Engine {
             }
             .into(),
             Prop::TextOverflow => if s.ellipsis { "ellipsis".into() } else { "clip".into() },
-            Prop::TextDecorationLine => if s.underline { "underline".into() } else { "none".into() },
+            Prop::TextDecorationLine => {
+                let names = [(line::UNDER, "underline"), (line::OVER, "overline"), (line::THROUGH, "line-through")];
+                let on: Vec<&str> = names.iter().filter(|(bit, _)| s.decoration.lines & bit != 0).map(|(_, name)| *name).collect();
+                if on.is_empty() { "none".into() } else { on.join(" ") }
+            }
+            Prop::TextDecorationColor => rgb(s.decoration.color.unwrap_or(s.text.color)),
             Prop::VerticalAlign => match s.vertical_align {
                 VAlign::Baseline => "baseline".into(),
                 VAlign::Top => "top".into(),

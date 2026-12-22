@@ -6,6 +6,7 @@
 
 use crate::dom::{state, Kind, NodeId, NONE};
 use crate::engine::{flag, Engine};
+use crate::parts::Parts;
 use crate::keys;
 use crate::layout::Item;
 use crate::paint::radii;
@@ -66,6 +67,8 @@ pub enum Act {
     Key { node: u32, key: keys::Key },
     KeyUp { node: u32, key: keys::Key },
     Edit { node: u32, edit: crate::edit::Edit },
+    /// A click on a colour field.
+    PickColor { node: u32 },
 }
 
 struct Pending {
@@ -76,25 +79,27 @@ struct Pending {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Gesture {
+pub enum Gesture {
     /// Mouse, or a finger that has not decided yet.
     Open,
     /// The finger belongs to the caller: no scroll and no click.
     Free,
     Scroll { node: NodeId, axes: [bool; 2] },
     Select { node: NodeId },
+    /// The thumb of a slider follows.
+    Slide { node: NodeId },
     /// The press stopped a fling or opened a menu.
     Spent,
 }
 
-struct Pointer {
+pub struct Pointer {
     input: PointerInput,
     over: u32,
     down: u32,
     captured: u32,
     start: [f32; 2],
     since: f64,
-    gesture: Gesture,
+    pub gesture: Gesture,
     keep_focus: bool,
     samples: Vec<(f64, [f32; 2])>,
 }
@@ -118,7 +123,7 @@ pub struct Input {
     queues: Vec<VecDeque<Pending>>,
     out: Vec<Pending>,
     awaiting: Vec<Act>,
-    pointers: Vec<Pointer>,
+    pub pointers: Vec<Pointer>,
     pub focused: NodeId,
     pub top: Vec<TopEntry>,
     pub now: f64,
@@ -266,6 +271,7 @@ impl Engine {
                     let (at, button) = (p.input.at, p.input.button);
                     let count = if button == 0 { self.click_count(at) } else { 1 };
                     self.focus_from_press(node, at, count, button == 0);
+                    self.press_slider(pointer, node, at, button);
                 }
             }
             Act::TapEnd => self.input.tap_prevented |= prevented,
@@ -279,6 +285,7 @@ impl Engine {
                 }
             }
             Act::Edit { node, edit } if !prevented => self.apply_edit(self.node_of(node), edit),
+            Act::PickColor { node } if !prevented => self.pick_color(node),
             Act::Edit { node, .. } => self.sync_text_input(self.node_of(node)),
             _ => {}
         }
@@ -326,7 +333,7 @@ impl Engine {
             }
             for placed in state.ifc.iter().flat_map(|i| i.placed.iter().map(move |p| (i, p))) {
                 let (ifc, placed) = placed;
-                let Item::Text(text) = ifc.items[placed.item as usize] else { continue };
+                let Some(&Item::Text(text)) = ifc.items.get(placed.item as usize) else { continue };
                 let style = &self.nodes[text as usize].style;
                 let at = [placed.x, placed.baseline - placed.ascent];
                 if style.text.pointer_events && style.text.visible && inside(content, at, [placed.width, placed.ascent + placed.descent]) {
@@ -528,23 +535,29 @@ impl Engine {
             Gesture::Select { node } => {
                 self.select_to_point(node, input.at);
             }
+            Gesture::Slide { node } => self.slide_to(node, input.at),
             Gesture::Spent | Gesture::Open if input.kind == PointerKind::Touch && down != 0 => {
                 let moved = [start[0] - input.at[0], start[1] - input.at[1]];
                 if moved[0].hypot(moved[1]) < SLOP {
                     return;
                 }
-                if self.start_scroll(index, moved) {
+                if moved[0].abs() >= moved[1].abs() && self.start_slide(index, self.node_of(down)) {
+                    self.slide_to(self.node_of(down), input.at);
+                } else if self.start_scroll(index, moved) {
                     return;
                 }
-                self.input.pointers[index].gesture = Gesture::Free;
-                self.set_chain(self.node_of(down), state::ACTIVE, false);
+                if !matches!(self.input.pointers[index].gesture, Gesture::Slide { .. }) {
+                    self.input.pointers[index].gesture = Gesture::Free;
+                    self.set_chain(self.node_of(down), state::ACTIVE, false);
+                }
             }
             _ => {}
         }
         let hit = self.hit_test(input.at);
         let mut target = self.target_of(index, hit);
-        if input.kind == PointerKind::Touch && down != 0 && self.input.pointers[index].captured == 0 {
-            // A finger stays with the element that it pressed.
+        let holds = input.kind == PointerKind::Touch || matches!(gesture, Gesture::Slide { .. });
+        if holds && down != 0 && self.input.pointers[index].captured == 0 {
+            // A finger stays with the element that it pressed, and a slider with its pointer.
             target = down;
         }
         self.move_over(index, target);
@@ -649,12 +662,18 @@ impl Engine {
         if touch {
             self.move_over(index, 0);
         }
+        if matches!(gesture, Gesture::Open) && touch && input.button == 0 {
+            self.slide_to(pressed, input.at);
+        }
+        if pressed != NONE && self.parts_of(pressed) == Some(Parts::Range) {
+            self.send_change(pressed);
+        }
         // The click goes to the element that holds both the press and the release.
         let mut common = pressed;
         while common != NONE && !self.is_inside(hit, common) {
             common = self.nodes[common as usize].parent;
         }
-        let clicks = matches!(gesture, Gesture::Open | Gesture::Select { .. }) && input.button == 0 && common != NONE;
+        let clicks = matches!(gesture, Gesture::Open | Gesture::Select { .. } | Gesture::Slide { .. }) && input.button == 0 && common != NONE;
         if clicks {
             let id = self.public(common);
             if touch && !keep_focus {
@@ -665,7 +684,7 @@ impl Engine {
                 let near = (place[0] - input.at[0]).hypot(place[1] - input.at[1]) < 2.0 * SLOP;
                 let count = if near && now - time < DOUBLE_CLICK_MS { count + 1 } else { 1 };
                 self.input.clicked = (now, input.at, count);
-                self.send_pointer("click", id, &input, 0, count, Act::None);
+                self.send_pointer("click", id, &input, 0, count, self.click_act(common));
             }
         }
         if touch {
@@ -707,7 +726,7 @@ impl Engine {
                     self.scroll.held = false;
                     pointer.gesture = Gesture::Spent;
                 }
-                Gesture::Select { node: held } if held == node => pointer.gesture = Gesture::Spent,
+                Gesture::Select { node: held } | Gesture::Slide { node: held } if held == node => pointer.gesture = Gesture::Spent,
                 _ => {}
             }
         }
@@ -744,6 +763,22 @@ impl Engine {
             } else if !on && p.captured == id {
                 p.captured = 0;
             }
+        }
+    }
+
+    fn press_slider(&mut self, pointer: i32, id: u32, at: [f32; 2], button: i32) {
+        let node = self.node_of(id);
+        let Some(index) = self.input.pointers.iter().position(|p| p.input.id == pointer && p.down != 0) else { return };
+        if button == 0 && self.start_slide(index, node) {
+            self.slide_to(node, at);
+        }
+    }
+
+    fn pick_color(&mut self, id: u32) {
+        let node = self.node_of(id);
+        if node != NONE && !self.is_disabled(node) {
+            let value = self.clean_value(node).unwrap_or_default();
+            self.host.pick_color(id, &value);
         }
     }
 
@@ -822,6 +857,10 @@ impl Engine {
         if self.edit_key(node, key) {
             return;
         }
+        let plain = !key.modifiers.ctrl && !key.modifiers.alt && !key.modifiers.meta;
+        if plain && self.slider_key(node, &key.key) {
+            return;
+        }
         if key.key == "Escape" {
             self.dismiss("escape");
             return;
@@ -884,7 +923,7 @@ impl Engine {
             "\"related\":0,\"pointerId\":-1,\"pointerType\":\"\",\"x\":{},\"y\":{},\"button\":0,\"buttons\":0,\"detail\":0,{}",
             at[0], at[1], Modifiers::default().json()
         );
-        self.push_event("click", self.public(node), &fields, Act::None);
+        self.push_event("click", self.public(node), &fields, self.click_act(node));
     }
 
     // -------------------------------------------------------------- focus
@@ -945,6 +984,8 @@ impl Engine {
             "button" | "select" | "textarea" | "summary" => true,
             "input" => self.attribute(node, "type").as_deref() != Some("hidden"),
             "a" => self.attribute(node, "href").is_some(),
+            // A press on its empty space, or a dialog without controls. Tab passes it by.
+            "dialog" => self.has_state(node, state::OPEN | state::MODAL),
             _ => false,
         };
         let index = self.attribute(node, "tabindex").is_some_and(|v| v.trim().parse::<i32>().is_ok());
@@ -952,7 +993,8 @@ impl Engine {
     }
 
     fn is_tab_stop(&self, node: NodeId) -> bool {
-        self.is_focusable(node) && self.attribute(node, "tabindex").and_then(|v| v.trim().parse::<i32>().ok()).unwrap_or(0) >= 0
+        let index = self.attribute(node, "tabindex").and_then(|v| v.trim().parse::<i32>().ok());
+        self.is_focusable(node) && index.unwrap_or(if &*self.tag(node) == "dialog" { -1 } else { 0 }) >= 0
     }
 
     fn collect(&self, node: NodeId, test: &dyn Fn(NodeId) -> bool, out: &mut Vec<NodeId>) {
@@ -1098,12 +1140,13 @@ impl Engine {
         self.update();
         let mut inside = Vec::new();
         self.collect(node, &|n| self.is_focusable(n), &mut inside);
-        let wanted = inside.iter().copied().find(|n| self.attribute(*n, "autofocus").is_some()).or(inside.first().copied());
+        let wanted = inside.iter().copied().find(|n| self.attribute(*n, "autofocus").is_some());
+        // Without controls the dialog itself takes the focus, so that Escape and Tab start from here.
+        let wanted = wanted.or(inside.iter().copied().find(|n| *n != node)).or(inside.first().copied());
         match wanted {
             Some(first) => {
                 self.focus_by_script(first, None, false);
             }
-            // The dialog itself holds the focus, so that Escape and Tab start from here.
             None => self.blur(),
         }
     }
@@ -1161,6 +1204,7 @@ impl Engine {
         self.update();
         self.advance_scrolls(now);
         self.advance_motions(now);
+        self.advance_pictures(now);
         self.blink();
         for index in 0..self.input.pointers.len() {
             let p = &mut self.input.pointers[index];

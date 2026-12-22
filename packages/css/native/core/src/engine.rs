@@ -139,6 +139,9 @@ pub struct Engine {
     pub settling: bool,
     pub layout_dirty: bool,
     pub paint_dirty: bool,
+    /// Nodes that show an SVG document with animations, and when they were last drawn.
+    pub moving_pictures: Vec<NodeId>,
+    pub pictures_at: f64,
     blank: Rc<Style>,
     pub stats: Stats,
     /// Text that the last call through the C ABI returned.
@@ -163,8 +166,9 @@ pub const PAGE_VISIBLE: taffy::geometry::Point<taffy::style::Overflow> =
 pub struct Names {
     body: Atom,
     /// The `type` attribute.
-    kind: Atom,
-    input: Atom,
+    pub kind: Atom,
+    pub input: Atom,
+    pub progress: Atom,
     textarea: Atom,
     pub button: Atom,
     pub select: Atom,
@@ -234,6 +238,7 @@ impl Engine {
             body: a("body"),
             kind: a("type"),
             input: a("input"),
+            progress: a("progress"),
             textarea: a("textarea"),
             button: a("button"),
             select: a("select"),
@@ -249,7 +254,7 @@ impl Engine {
                 (a("required"), state::REQUIRED),
                 (a("readonly"), state::READ_ONLY),
             ],
-            replaced: ["img", "svg", "canvas", "video", "input", "textarea", "select", "godot-view"].iter().map(|s| a(s)).collect(),
+            replaced: ["img", "svg", "canvas", "video", "input", "textarea", "select", "progress", "godot-view"].iter().map(|s| a(s)).collect(),
         };
         Engine {
             atoms,
@@ -280,6 +285,8 @@ impl Engine {
             settling: false,
             layout_dirty: true,
             paint_dirty: true,
+            moving_pictures: Vec::new(),
+            pictures_at: 0.0,
             blank: Rc::new(style::initial(style::initial_text(), None)),
             stats: Stats::default(),
             answer: String::new(),
@@ -414,6 +421,7 @@ impl Engine {
             self.controls.push(node);
         }
         self.bind(id, node);
+        self.follow_progress(node);
     }
 
     pub fn create_text(&mut self, id: u32, text: &str) {
@@ -635,11 +643,13 @@ impl Engine {
     }
 
     pub fn release_box(&mut self, state: BoxState) {
-        if state.item != 0 {
-            self.host.free_item(state.item);
+        for item in [state.item, state.parts] {
+            if item != 0 {
+                self.host.free_item(item);
+            }
         }
         if let Some(ifc) = state.ifc {
-            self.host.free_paragraph(ifc.paragraph);
+            self.free_text(&ifc);
         }
         for anonymous in state.anonymous {
             // Its run list points at nodes that somebody else owns.
@@ -733,6 +743,10 @@ impl Engine {
         }
         self.redraw_drawing(node);
         self.follow_document(node);
+        if self.parts_of(node).is_some() {
+            self.follow_progress(node);
+            self.redraw(node);
+        }
         if self.nodes[node as usize].control.is_some() {
             self.refresh_control(node);
         }
@@ -869,6 +883,10 @@ impl Engine {
                 }
             }
             self.restyle_pseudos(node);
+            // The rules of the parts can change without the style of the control.
+            if self.parts_of(node).is_some() {
+                self.redraw(node);
+            }
         }
         if depth >= DEEPEST {
             return;
@@ -1065,14 +1083,14 @@ impl Engine {
     // ------------------------------------------------------------ cascade
 
     /// Computed style of an element (`pseudo` 0) or one of its pseudo elements.
-    fn compute(&mut self, node: NodeId, parent: &Rc<Style>, pseudo: u8) -> Option<Rc<Style>> {
+    pub fn compute(&mut self, node: NodeId, parent: &Rc<Style>, pseudo: u8) -> Option<Rc<Style>> {
         self.stats.styled += 1;
         let matched = self.match_rules(node, pseudo);
         if pseudo != 0 && matched.is_empty() {
             return None;
         }
         let inline = if pseudo == 0 { self.nodes[node as usize].inline.clone() } else { None };
-        let replaced = self.nodes[node as usize].flags & flag::REPLACED != 0;
+        let replaced = pseudo == 0 && self.nodes[node as usize].flags & flag::REPLACED != 0;
         let uses_attr = pseudo != 0;
         let hints = if replaced { self.size_hints(node) } else { [None; 3] };
         let container = self.container_size(node, pseudo);
@@ -1397,8 +1415,10 @@ impl Engine {
     pub fn drop_box(&mut self, node: NodeId) {
         if let Some(mut state) = self.nodes[node as usize].layout.take() {
             // The parent goes first: Godot looks for a child in the list of its parent, one by one.
-            if state.item != 0 {
-                self.host.free_item(std::mem::take(&mut state.item));
+            for item in [std::mem::take(&mut state.item), std::mem::take(&mut state.parts)] {
+                if item != 0 {
+                    self.host.free_item(item);
+                }
             }
             for &child in &state.boxes {
                 if self.nodes[child as usize].box_parent == node && self.nodes[child as usize].kind != Kind::Anonymous {
@@ -1533,7 +1553,7 @@ impl Engine {
             self.release(anonymous);
         }
         if let Some(old) = old {
-            self.host.free_paragraph(old.paragraph);
+            self.free_text(&old);
         }
         if let Some(state) = self.nodes[node as usize].layout.as_mut() {
             state.boxes = boxes;

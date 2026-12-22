@@ -1,11 +1,11 @@
 //! Paint: one canvas item for each box, updated only where something changed.
 
-use crate::background;
+use crate::background::{self, Layers, Piece};
 use crate::dom::{Kind, NodeId, NONE};
 use crate::engine::{flag, hosted, Engine};
 use crate::host::{BoxPaint, ItemState};
-use crate::layout::Item;
-use crate::style::{Fit, Style};
+use crate::layout::{Item, DOTS};
+use crate::style::{line, Fit, Style, TextLine};
 use crate::value::Rgba;
 use std::rc::Rc;
 use taffy::style::Position;
@@ -99,7 +99,66 @@ impl Engine {
             } else {
                 [left, top, (size[0] - left - right).max(0.0), (size[1] - top - bottom).max(0.0)]
             },
+            masked: u32::from(slot.style.mask.as_deref().is_some_and(Layers::masks) && !self.is_silhouette(node)),
             scroll: scroll.map(|v| self.snap(v)),
+        }
+    }
+
+    /// A box with nothing but a background colour and a mask, such as an icon or a loading sign: the mask in that colour
+    /// looks the same and costs much less.
+    fn is_silhouette(&self, node: NodeId) -> bool {
+        let slot = &self.nodes[node as usize];
+        let style = &slot.style;
+        let bare = slot.layout.as_deref().is_some_and(|l| l.boxes.is_empty() && l.hoisted.is_empty() && l.ifc.is_none());
+        let plain = style.layers.is_none() && style.polygon.is_none() && style.shadows.is_empty() && !style.outline_on && borders(style) == [0.0; 4];
+        let shape = match style.mask.as_deref().and_then(Layers::single) {
+            Some(background::Image::Gradient(_)) => true,
+            Some(background::Image::Svg(_)) => radii(style, [1.0; 2]) == [[0.0; 2]; 4],
+            None => false,
+        };
+        bare && plain && shape && node != self.root && slot.hosted & hosted::PICTURE == 0 && !self.is_drawing(node) && slot.flags & flag::REPLACED == 0
+    }
+
+    /// Draws layers in their own colours, or their alpha in one colour.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_layers(&mut self, node: NodeId, item: u32, layers: &Layers, style: &Style, at: [f32; 2], size: [f32; 2], border: [f32; 4], tone: Option<Rgba>) {
+        let radius = radii(style, size);
+        for piece in background::draw(layers, size, &radius, border, 1.0 / self.pixel_ratio) {
+            match piece {
+                Piece::Mesh(mut mesh) => {
+                    for point in &mut mesh.points {
+                        *point = [point[0] + at[0], point[1] + at[1]];
+                    }
+                    if let Some(tone) = tone {
+                        for color in &mut mesh.colors {
+                            *color = Rgba { a: color.a * tone.a, ..tone };
+                        }
+                    }
+                    self.host.draw_mesh(item, &mesh.points, &mesh.colors);
+                }
+                Piece::Picture(picture) => {
+                    let moves = picture.svg.moves;
+                    let markup = picture.svg.markup(picture.size, picture.part, picture.texels, self.input.now / 1000.0);
+                    let [x, y, w, h] = picture.rect;
+                    self.host.draw_vector(item, &markup, [at[0] + x, at[1] + y, w, h], tone, moves);
+                    if moves && !self.moving_pictures.contains(&node) {
+                        self.moving_pictures.push(node);
+                    }
+                }
+            }
+        }
+    }
+
+    /// SVG documents that move by themselves are drawn again, about thirty times in a second.
+    pub fn advance_pictures(&mut self, now: f64) {
+        const PAUSE_MS: f64 = 30.0;
+        if self.moving_pictures.is_empty() || (0.0..PAUSE_MS).contains(&(now - self.pictures_at)) {
+            return;
+        }
+        self.pictures_at = now;
+        // The paint puts those back that still show one.
+        for node in std::mem::take(&mut self.moving_pictures) {
+            self.redraw(node);
         }
     }
 
@@ -149,7 +208,7 @@ impl Engine {
             let still = p.size.iter().zip(size).all(|(a, b)| (a - b).abs() < 0.01) && (!holds_text || (p.nudge - nudge).abs() < 0.01);
             p.version == version && still && Rc::ptr_eq(&p.style, &style)
         };
-        let redraw = !old.as_deref().is_some_and(same);
+        let redraw = !old.as_deref().is_some_and(|p| same(p) && p.state.masked == next.masked);
         if moved {
             self.host.update_item(item, &next);
         }
@@ -159,16 +218,30 @@ impl Engine {
             self.stats.painted += 1;
             self.host.clear_item(item);
             if !anonymous && style.text.visible {
-                self.draw_decoration(node, item, &style, size);
+                let mask = style.mask.clone().filter(|m| m.masks());
+                match mask {
+                    Some(mask) if next.masked == 0 => {
+                        self.draw_layers(node, item, &mask, &style, [0.0; 2], size, [0.0; 4], Some(style.background.clamped()));
+                    }
+                    mask => {
+                        if let Some(mask) = mask {
+                            self.host.mask(item, true);
+                            self.draw_layers(node, item, &mask, &style, [0.0; 2], size, [0.0; 4], Some(Rgba::WHITE));
+                            self.host.mask(item, false);
+                        }
+                        self.draw_decoration(node, item, &style, [0.0; 2], size);
+                    }
+                }
                 if self.nodes[node as usize].hosted & hosted::PICTURE != 0 {
                     self.draw_picture(node, item, &style, size);
                 }
                 if self.is_drawing(node) {
                     if let Some(drawing) = self.drawing(node, self.content_rect(node, size)) {
-                        self.host.draw_vector(item, &drawing.markup, drawing.rect, drawing.tone.map(Rgba::clamped));
+                        self.host.draw_vector(item, &drawing.markup, drawing.rect, drawing.tone.map(Rgba::clamped), false);
                     }
                 }
             }
+            self.draw_parts(node, item, size);
             self.draw_lines(node, item, place[1]);
             self.draw_control(node, item);
         }
@@ -204,21 +277,10 @@ impl Engine {
         order.into_iter().map(|(_, _, child)| child).collect()
     }
 
-    fn draw_decoration(&mut self, node: NodeId, item: u32, style: &Style, size: [f32; 2]) {
+    /// The background, the borders and the shadows of a box that starts at `at`.
+    pub fn draw_decoration(&mut self, node: NodeId, item: u32, style: &Style, at: [f32; 2], size: [f32; 2]) {
         let radius = radii(style, size);
-        let plain = BoxPaint {
-            x: 0.0,
-            y: 0.0,
-            w: size[0],
-            h: size[1],
-            radius,
-            fill: Rgba::TRANSPARENT,
-            border: [0.0; 4],
-            border_color: [Rgba::TRANSPARENT; 4],
-            blur: 0.0,
-            spread: 0.0,
-            shadow: false,
-        };
+        let plain = BoxPaint { x: at[0], y: at[1], radius, ..BoxPaint::plain(size) };
         let canvas = if self.canvas[0].a > 0.0 { self.canvas[0] } else { self.canvas[1] };
         if node == self.root && canvas.a > 0.0 {
             self.host.draw_box(item, &BoxPaint { fill: canvas.clamped(), radius: [[0.0; 2]; 4], ..plain });
@@ -226,11 +288,11 @@ impl Engine {
         for shadow in style.shadows.iter().rev().filter(|s| !s.inset && s.is_visible()) {
             self.host.draw_box(
                 item,
-                &BoxPaint { x: shadow.x, y: shadow.y, fill: shadow.color.clamped(), blur: shadow.blur, spread: shadow.spread, shadow: true, ..plain },
+                &BoxPaint { x: at[0] + shadow.x, y: at[1] + shadow.y, fill: shadow.color.clamped(), blur: shadow.blur, spread: shadow.spread, shadow: true, ..plain },
             );
         }
         if let Some(polygon) = &style.polygon {
-            let corners: Vec<[f32; 2]> = polygon.iter().map(|(x, y)| [x.at(size[0]), y.at(size[1])]).collect();
+            let corners: Vec<[f32; 2]> = polygon.iter().map(|(x, y)| [at[0] + x.at(size[0]), at[1] + y.at(size[1])]).collect();
             if style.background.a > 0.0 {
                 self.host.draw_polygon(item, &corners, style.background.clamped());
             }
@@ -246,10 +308,7 @@ impl Engine {
             if fill.a > 0.0 {
                 self.host.draw_box(item, &BoxPaint { fill, ..plain });
             }
-            let mesh = background::draw(layers, size, &radius, border, 1.0 / self.pixel_ratio);
-            if !mesh.points.is_empty() {
-                self.host.draw_mesh(item, &mesh.points, &mesh.colors);
-            }
+            self.draw_layers(node, item, layers, style, at, size, border, None);
             if has_border {
                 self.host.draw_box(item, &BoxPaint { border, border_color, ..plain });
             }
@@ -268,8 +327,8 @@ impl Engine {
             self.host.draw_box(
                 item,
                 &BoxPaint {
-                    x: -grow,
-                    y: -grow,
+                    x: at[0] - grow,
+                    y: at[1] - grow,
                     w: size[0] + 2.0 * grow,
                     h: size[1] + 2.0 * grow,
                     radius: radius.map(|corner| corner.map(|r| if r > 0.0 { r + grow } else { 0.0 })),
@@ -322,8 +381,12 @@ impl Engine {
         let Some(ifc) = self.nodes[node as usize].layout.as_ref().and_then(|l| l.ifc.as_ref()) else { return false };
         let hash = ifc.items.iter().fold(0u64, |h, item| match item {
             Item::Text(text) => {
-                let c = self.nodes[*text as usize].style.text.color;
-                [c.r, c.g, c.b, c.a].iter().fold(h, |h, v| h.wrapping_mul(0x100_0000_01b3) ^ u64::from(v.to_bits()))
+                let style = &self.nodes[*text as usize].style.text;
+                let mix = |h: u64, v: f32| h.wrapping_mul(0x100_0000_01b3) ^ u64::from(v.to_bits());
+                let color = |h: u64, c: Rgba| [c.r, c.g, c.b, c.a].into_iter().fold(h, mix);
+                style.lines.iter().flat_map(|l| l.iter()).fold(color(h, style.color), |h, l| {
+                    [f32::from(l.lines), l.thickness, l.offset].into_iter().fold(color(h, l.color), mix)
+                })
             }
             _ => h,
         });
@@ -339,11 +402,32 @@ impl Engine {
         let level = |y: f32| ((top + y) * ratio + 0.501).floor() / ratio - from;
         let Some(ifc) = self.nodes[node as usize].layout.as_ref().and_then(|l| l.ifc.as_ref()) else { return };
         for placed in &ifc.placed {
-            if let Item::Text(text) = ifc.items[placed.item as usize] {
-                let style = &self.nodes[text as usize].style;
-                if style.text.visible && style.text.color.a > 0.0 {
-                    self.host.draw_text(item, placed.seg, placed.x, level(placed.baseline), style.text.color.clamped());
-                }
+            let owner = match ifc.items.get(placed.item as usize) {
+                Some(Item::Text(text)) => *text,
+                None if placed.item == DOTS => node,
+                _ => continue,
+            };
+            let text = &self.nodes[owner as usize].style.text;
+            if !text.visible {
+                continue;
+            }
+            let baseline = level(placed.baseline);
+            let rect = |line: &TextLine, y: f32| {
+                let thickness = (line.thickness * ratio).round().max(1.0) / ratio;
+                [placed.x, ((baseline + y) * ratio).round() / ratio, placed.width, thickness]
+            };
+            let with = |bit: u8| text.lines.iter().flat_map(|l| l.iter()).filter(move |l| l.lines & bit != 0 && l.color.a > 0.0);
+            for line in with(line::UNDER) {
+                self.host.draw_rect(item, rect(line, line.offset), line.color.clamped());
+            }
+            for line in with(line::OVER) {
+                self.host.draw_rect(item, rect(line, -placed.ascent), line.color.clamped());
+            }
+            if text.color.a > 0.0 {
+                self.host.draw_text(item, placed.seg, placed.x, baseline, text.color.clamped());
+            }
+            for line in with(line::THROUGH) {
+                self.host.draw_rect(item, rect(line, -placed.ascent / 3.0 - line.thickness / 2.0), line.color.clamped());
             }
         }
     }
@@ -387,7 +471,8 @@ impl Engine {
         // Left, top, right, bottom, and the baseline that tells the lines apart.
         let mut lines: Vec<([f32; 4], f32)> = Vec::new();
         for placed in &ifc.placed {
-            let Item::Text(text) = ifc.items[placed.item as usize] else { continue };
+            // The dots of a cut text belong to no item.
+            let Some(&Item::Text(text)) = ifc.items.get(placed.item as usize) else { continue };
             let mut up = text;
             while up != node && up != NONE {
                 up = self.nodes[up as usize].parent;

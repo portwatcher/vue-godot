@@ -4,6 +4,7 @@ use crate::container::Containment;
 use crate::dom::{Tree, Kind, NodeId, NONE};
 use crate::engine::{flag, hosted, Engine, LAYOUT_STACK};
 use crate::host::{wrap, Run, Seg};
+use crate::parts::Parts;
 use crate::style::{Align, Case, Ident, LineHeight, OverflowWrap, Style, VAlign, WordBreak, WrapStyle};
 use crate::value::Calc;
 use std::rc::Rc;
@@ -35,6 +36,8 @@ pub struct BoxState {
     pub ifc: Option<Box<Ifc>>,
     pub scroll: [f32; 2],
     pub item: u32,
+    /// The item of the inner parts of a control, or 0.
+    pub parts: u32,
     /// The containing block that paints this out-of-flow box.
     pub hoisted_by: NodeId,
     pub painted: Option<Box<crate::paint::Painted>>,
@@ -66,6 +69,8 @@ pub struct Ifc {
     pub items: Vec<Item>,
     texts: Vec<String>,
     pub paragraph: u32,
+    /// The paragraph with only an ellipsis, or 0.
+    dots: u32,
     /// Width without soft breaks.
     natural: f32,
     /// Atoms changed size: shape again.
@@ -77,6 +82,9 @@ pub struct Ifc {
     pub placed: Vec<Placed>,
     pub color_key: u64,
 }
+
+/// The `item` of an ellipsis, which belongs to the block.
+pub const DOTS: u32 = u32::MAX;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Placed {
@@ -106,6 +114,7 @@ impl Engine {
             items: Vec::new(),
             texts: Vec::new(),
             paragraph: 0,
+            dots: 0,
             natural: 0.0,
             stale: true,
             atoms: Vec::new(),
@@ -210,6 +219,42 @@ impl Engine {
         }
     }
 
+    pub fn free_text(&mut self, ifc: &Ifc) {
+        for paragraph in [ifc.paragraph, ifc.dots] {
+            if paragraph != 0 {
+                self.host.free_paragraph(paragraph);
+            }
+        }
+    }
+
+    /// Handle and width of an ellipsis in the font of the block.
+    fn dots(&mut self, ifc: &mut Ifc, style: &Style) -> Seg {
+        if ifc.dots == 0 {
+            let run = Run {
+                text: "…",
+                font: self.font_of(style),
+                size: style.text.size,
+                letter_spacing: style.text.letter_spacing,
+                width: 0.0,
+                features: 0,
+            };
+            ifc.dots = self.host.shape(&[run]).0;
+        }
+        let mut out = Vec::new();
+        self.host.wrap(ifc.dots, f32::INFINITY, wrap::COMMIT, &mut out);
+        out.first().copied().unwrap_or_default()
+    }
+
+    /// `text-overflow: ellipsis` of a block that cuts off what does not fit.
+    fn has_ellipsis(&self, node: NodeId) -> bool {
+        let slot = &self.nodes[node as usize];
+        let parent = slot.box_parent;
+        // The lines between the blocks inside of a block belong to it.
+        let owner = if slot.kind == Kind::Anonymous && parent != NONE && self.nodes[parent as usize].style.layout.display == Display::Block { parent } else { node };
+        let style = &self.nodes[owner as usize].style;
+        style.ellipsis && style.clips
+    }
+
     pub fn font_of(&mut self, style: &Style) -> u32 {
         let key = (style.text.family.clone(), style.text.weight, style.text.italic, style.text.lang.clone());
         if let Some(&font) = self.fonts.get(&key) {
@@ -262,9 +307,8 @@ impl Engine {
                 features: style.text.features,
             });
         }
-        if ifc.paragraph != 0 {
-            self.host.free_paragraph(ifc.paragraph);
-        }
+        self.free_text(ifc);
+        ifc.dots = 0;
         (ifc.paragraph, ifc.natural) = self.host.shape(&runs);
         self.stats.measured += 1;
     }
@@ -665,6 +709,8 @@ impl Engine {
             let height: f32 = lines.iter().map(|l| l.ascent + l.descent).sum();
             top += ((output.size.height - top - bottom - height) / 2.0).max(0.0);
         }
+        let ellipsis = self.has_ellipsis(node);
+        let mut dots = None;
         let mut y = top;
         let (mut first_baseline, mut last_baseline) = (None, None);
         for (number, line) in lines.iter().enumerate() {
@@ -674,14 +720,35 @@ impl Engine {
             let baseline = y + line.ascent;
             first_baseline = first_baseline.or(Some(baseline));
             last_baseline = Some(baseline);
-            let free = content - line.width;
+            // Too long, or the last line that `line-clamp` shows.
+            let cut = ellipsis && line.width > content + 0.5 || clamp > 0 && number + 1 == clamp && lines.len() > clamp;
+            if cut && dots.is_none() {
+                dots = Some(self.dots(ifc, style));
+            }
+            let dots = dots.filter(|_| cut);
+            let room = dots.map_or(f32::INFINITY, |d| (content - d.width).max(0.0) + 0.02);
+            // Where the ellipsis stands, as soon as something does not fit.
+            let (mut end, mut full, placed) = (0.0f32, false, ifc.placed.len());
+            let free = content - (line.width + dots.map_or(0.0, |d| d.width));
             let shift = match style.text.align {
                 Align::Center => (free / 2.0).max(0.0),
                 Align::End | Align::Right => free.max(0.0),
                 _ => 0.0,
             };
             for seg in &segs[line.first..line.last] {
-                let x = left + shift + seg.x;
+                let mut x = left + shift + seg.x;
+                let mut width = seg.width;
+                if full || seg.x + seg.width > room {
+                    if let Item::Text(_) = ifc.items[seg.run as usize] {
+                        width = if full { 0.0 } else { self.host.cut(seg.handle, (room - seg.x).max(0.0), ifc.placed.len() == placed) };
+                    } else if end > 0.0 {
+                        // A box that does not fit does not show: it goes where it is cut off.
+                        width = 0.0;
+                        x = left + content.max(seg.x + shift);
+                    }
+                    full = true;
+                }
+                end = end.max(if width > 0.0 { seg.x + width } else { 0.0 });
                 match ifc.items[seg.run as usize] {
                     Item::Atom(atom) => {
                         let size = ifc.atoms[seg.run as usize];
@@ -693,14 +760,19 @@ impl Engine {
                         let mut inner = self.place_atom(atom, size, x, baseline - above, seg.run);
                         output.oof_candidates.append(&mut inner);
                     }
+                    Item::Text(_) if width <= 0.0 && seg.width > 0.0 => {}
                     Item::Text(text) => {
                         let text_style = self.nodes[text as usize].style.clone();
                         let (_, _, ascent, descent) = self.text_extent(&text_style);
                         let baseline = baseline - self.inline_shift(text);
-                        ifc.placed.push(Placed { item: seg.run, seg: seg.handle, x, width: seg.width, baseline, ascent, descent });
+                        ifc.placed.push(Placed { item: seg.run, seg: seg.handle, x, width, baseline, ascent, descent });
                     }
                     _ => {}
                 }
+            }
+            if let Some(dots) = dots {
+                let (_, _, ascent, descent) = self.text_extent(style);
+                ifc.placed.push(Placed { item: DOTS, seg: dots.handle, x: left + shift + end, width: dots.width, baseline, ascent, descent });
             }
             y += line.ascent + line.descent;
         }
@@ -766,6 +838,11 @@ impl Engine {
         let (rows, columns) = (count("rows", 2.0), count("cols", 20.0));
         let letters = count("size", 20.0);
         match &**self.atoms.name(tag) {
+            "progress" => Size { width: style.text.size * 10.0, height: style.text.size },
+            "input" if self.parts_of(node) == Some(Parts::File) => {
+                let (above, below, ..) = self.text_extent(&style);
+                Size { width: (style.text.size * 19.0).round(), height: above + below + 6.0 }
+            }
             "input" => {
                 let (above, below, ..) = self.text_extent(&style);
                 Size { width: (style.text.size * 0.5 * letters).round(), height: above + below }
@@ -1045,6 +1122,8 @@ impl taffy::LayoutPartialTree for Engine {
         if inputs.run_mode == RunMode::PerformHiddenLayout {
             return compute_hidden_layout(self, node);
         }
+        // `calc(100% - 2rem)` can be below 0, and a size cannot.
+        inputs.known_dimensions = inputs.known_dimensions.map(|v| v.map(|v| v.max(0.0)));
         self.contain_width(usize::from(node), &mut inputs);
         compute_cached_layout(self, node, inputs, |tree, node, inputs| {
             tree.resolve_limits(node);

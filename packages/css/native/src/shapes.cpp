@@ -1,7 +1,5 @@
 #include "shapes.h"
 
-#include <godot_cpp/classes/image.hpp>
-
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -88,6 +86,17 @@ void blur(std::vector<float> &alpha, int width, int height, float sigma) {
 	}
 }
 
+/// Nothing for a document that Godot cannot read.
+Ref<Image> rasterized(const String &markup) {
+	Ref<Image> image;
+	image.instantiate();
+	if (image->load_svg_from_string(markup) != OK || image->is_empty()) {
+		return Ref<Image>();
+	}
+	image->convert(Image::FORMAT_RGBA8);
+	return image;
+}
+
 } // namespace
 
 Shapes::~Shapes() {
@@ -170,10 +179,8 @@ void Shapes::draw_vector(RID item, const Rect2 &rect, const String &markup, cons
 	Mask *mask = drawings.getptr(markup);
 	if (!mask) {
 		Mask fresh;
-		Ref<Image> image;
-		image.instantiate();
-		if (image->load_svg_from_string(markup) == OK && !image->is_empty()) {
-			image->convert(Image::FORMAT_RGBA8);
+		const Ref<Image> image = rasterized(markup);
+		if (image.is_valid()) {
 			const int width = image->get_width(), height = image->get_height();
 			if (tone) {
 				const PackedByteArray data = image->get_data();
@@ -194,6 +201,36 @@ void Shapes::draw_vector(RID item, const Rect2 &rect, const String &markup, cons
 	if (mask->texture.is_valid()) {
 		rs->canvas_item_add_texture_rect_region(item, rect, mask->texture, mask->region, tone ? *tone : Color(1.0f, 1.0f, 1.0f), false, true);
 	}
+}
+
+void Shapes::draw_moving(RID item, const Rect2 &rect, const String &markup, const Color *tone, std::pair<RID, Vector2i> &slot) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	Ref<Image> *known = moments.getptr(markup);
+	if (!known) {
+		Ref<Image> image = rasterized(markup);
+		if (image.is_valid() && tone) {
+			PackedByteArray data = image->get_data();
+			uint8_t *bytes = data.ptrw();
+			for (int64_t i = 0; i < data.size(); i += 4) {
+				bytes[i] = bytes[i + 1] = bytes[i + 2] = 255;
+			}
+			image->set_data(image->get_width(), image->get_height(), false, Image::FORMAT_RGBA8, data);
+		}
+		known = &moments.insert(markup, image)->value;
+	}
+	if (known->is_null()) {
+		return;
+	}
+	const Ref<Image> image = *known;
+	if (slot.first.is_valid() && slot.second == image->get_size()) {
+		rs->texture_2d_update(slot.first, image, 0);
+	} else {
+		if (slot.first.is_valid()) {
+			rs->free_rid(slot.first);
+		}
+		slot = { rs->texture_2d_create(image), image->get_size() };
+	}
+	rs->canvas_item_add_texture_rect(item, rect, slot.first, false, tone ? *tone : Color(1.0f, 1.0f, 1.0f));
 }
 
 Shapes::Mask Shapes::make(const Look &look, const std::array<float, 2> &exact) {
@@ -302,6 +339,7 @@ void Shapes::store(Mask &mask, const std::vector<float> &alpha, int width, int h
 }
 
 void Shapes::flush() {
+	moments.clear();
 	for (Page &page : pages) {
 		if (page.changed) {
 			page.changed = false;

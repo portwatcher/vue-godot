@@ -577,3 +577,142 @@ fn a_drag_ends_when_its_nodes_changed_places() {
     page.engine.wheel([2.0, 2.0], [0.0, 50.0], Modifiers::default());
     page.drain(&[]);
 }
+
+/// A slider of 116 px with a thumb of 16 px: 1 px for each step from 0 to 100.
+fn slider_page() -> Page {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "input", "", ""), (3, 1, "div", "", "height: 2000px")]);
+    page.engine.load(include_bytes!("ua.vgcss"), true).unwrap();
+    page.engine.set_attribute(2, "type", Some("range"));
+    page.engine.set_attribute(2, "style", Some("display: block; width: 116px; height: 16px; margin: 0"));
+    page.listen_to_all();
+    page.flush();
+    page
+}
+
+#[test]
+fn a_slider_follows_the_pointer_and_the_keys() {
+    let mut page = slider_page();
+    assert_eq!(page.text(2).0, "50");
+    page.point(0, PointerKind::Mouse, 28.0, 8.0);
+    assert!(page.drain(&[]).contains(&"input:2".to_string()));
+    assert_eq!(page.text(2).0, "20");
+    page.point(1, PointerKind::Mouse, 500.0, 300.0);
+    assert_eq!(page.drain(&[]), ["input:2", "pointermove:2"]);
+    assert_eq!(page.text(2).0, "100");
+    page.point(2, PointerKind::Mouse, 500.0, 300.0);
+    assert!(page.drain(&[]).contains(&"change:2".to_string()));
+    assert_eq!((page.focused(), page.press("ArrowLeft", Modifiers::default())), (2, vec!["keydown:2".into(), "input:2".into(), "change:2".into()]));
+    page.engine.set_attribute(2, "min", Some("-1"));
+    page.engine.set_attribute(2, "max", Some("1"));
+    page.engine.set_attribute(2, "step", Some("0.05"));
+    assert_eq!(page.text(2).0, "1");
+    page.press("ArrowLeft", Modifiers::default());
+    assert_eq!(page.text(2).0, "0.95");
+    let node = page.engine.node_of(2);
+    page.engine.set_text_state(node, Some("0.123"), None);
+    assert_eq!(page.text(2).0, "0.1");
+    // A page that prevents the press keeps the value.
+    page.point(0, PointerKind::Mouse, 28.0, 8.0);
+    page.drain(&["pointerdown"]);
+    assert_eq!(page.text(2).0, "0.1");
+}
+
+#[test]
+fn a_finger_slides_sideways_and_scrolls_up_and_down() {
+    let mut page = slider_page();
+    page.point(0, PointerKind::Touch, 58.0, 8.0);
+    page.point(1, PointerKind::Touch, 78.0, 10.0);
+    page.point(1, PointerKind::Touch, 98.0, 200.0);
+    page.point(2, PointerKind::Touch, 98.0, 200.0);
+    let events = page.drain(&[]);
+    assert_eq!((page.text(2).0.as_str(), page.scroll(1)[1]), ("90", 0.0));
+    assert!(events.contains(&"change:2".to_string()) && !events.iter().any(|e| e.starts_with("pointercancel")), "{events:?}");
+    page.point(0, PointerKind::Touch, 20.0, 8.0);
+    page.point(1, PointerKind::Touch, 22.0, -10.0);
+    page.point(1, PointerKind::Touch, 22.0, -40.0);
+    page.point(2, PointerKind::Touch, 22.0, -40.0);
+    page.drain(&[]);
+    assert_eq!(page.text(2).0, "90");
+    assert!(page.scroll(1)[1] > 0.0);
+    let root = page.engine.node_of(1);
+    page.engine.scroll_to(root, [0.0; 2]);
+    assert!(page.tap(PointerKind::Touch, 28.0, 8.0).contains(&"change:2".to_string()));
+    assert_eq!(page.text(2).0, "20");
+    page.engine.set_attribute(2, "disabled", Some(""));
+    page.tap(PointerKind::Touch, 98.0, 8.0);
+    assert_eq!(page.text(2).0, "20");
+}
+
+#[test]
+fn a_colour_field_asks_the_host() {
+    let mut page = slider_page();
+    page.engine.set_attribute(2, "type", Some("color"));
+    assert_eq!(page.text(2).0, "#000000");
+    page.engine.set_attribute(2, "value", Some("#FF8800"));
+    page.flush();
+    page.tap(PointerKind::Mouse, 28.0, 8.0);
+    assert_eq!(page.log.borrow_mut().picking.take(), Some((2, "#ff8800".into())));
+    page.engine.picked(2, "#00FF00", false);
+    page.engine.picked(2, "", true);
+    assert_eq!(page.drain(&[]), ["input:2", "change:2"]);
+    assert_eq!(page.text(2).0, "#00ff00");
+    page.point(0, PointerKind::Mouse, 28.0, 8.0);
+    page.point(2, PointerKind::Mouse, 28.0, 8.0);
+    page.drain(&["click"]);
+    assert_eq!(page.log.borrow().picking, None);
+}
+
+#[test]
+fn the_parts_of_controls_are_drawn_and_leave_nothing() {
+    let mut page = slider_page();
+    let items = page.log.borrow().live_items;
+    for (kind, value) in [("range", "30"), ("color", "#123456"), ("file", "a/b/picture.png"), ("checkbox", ""), ("text", "a")] {
+        page.engine.set_attribute(2, "type", Some(kind));
+        page.engine.set_attribute(2, "value", Some(value));
+        page.flush();
+        page.engine.paint();
+        let parts = i32::from(!matches!(kind, "checkbox" | "text"));
+        assert_eq!(page.log.borrow().live_items, items - 1 + parts, "{kind}");
+    }
+    page.engine.create_element(4, "progress");
+    page.engine.insert(4, 1, 2);
+    page.flush();
+    page.engine.paint();
+    let node = page.engine.node_of(4);
+    assert!(page.engine.has_state(node, vuegodot_css_core::dom::state::INDETERMINATE));
+    page.engine.set_attribute(4, "value", Some("0.5"));
+    assert!(!page.engine.has_state(node, vuegodot_css_core::dom::state::INDETERMINATE));
+    page.log.borrow_mut().boxes = 0;
+    page.flush();
+    page.engine.paint();
+    // The bar with its two looks, and the value.
+    assert!(page.log.borrow().boxes >= 2);
+    page.engine.remove(4);
+    page.flush();
+    assert_eq!(page.log.borrow().live_items, items - 1);
+}
+
+#[test]
+fn the_empty_space_of_a_dialog_takes_the_focus() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "dialog", "", "display: block; top: 0; left: 0; width: 200px; height: 200px"),
+        (3, 2, "button", "", "display: block; height: 50px; width: 100px"),
+    ]);
+    page.listen_to_all();
+    page.engine.set_attribute(2, "open", Some(""));
+    page.engine.show_top_layer(2, TopKind::Modal);
+    page.flush();
+    assert_eq!(page.focused(), 3);
+    page.drain(&[]);
+    page.tap(PointerKind::Mouse, 150.0, 150.0);
+    assert_eq!(page.focused(), 2);
+    page.press("Tab", Modifiers::default());
+    assert_eq!(page.focused(), 3);
+    page.press("Tab", Modifiers::default());
+    assert_eq!(page.focused(), 3, "the dialog is no stop");
+    page.engine.hide_top_layer(2);
+    page.engine.remove(3);
+    page.engine.show_top_layer(2, TopKind::Modal);
+    assert_eq!(page.focused(), 2, "nothing else is there");
+}

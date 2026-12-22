@@ -845,3 +845,117 @@ fn negative_paddings_are_refused_or_become_zero() {
     assert_eq!(page.rect(3), [5.0, 0.0, 395.0, 4.0]);
     assert_eq!(page.rect(2)[3], 4.0);
 }
+
+#[test]
+fn a_mask_over_a_colour_is_drawn_in_that_colour() {
+    let icon = "url(\"data:image/svg+xml,<svg viewBox='0 0 10 10'><circle r='5'/></svg>\")";
+    let moving = "url(\"data:image/svg+xml,<svg viewBox='0 0 10 10'><circle r='5'><animate attributeName='r' values='1;5' dur='1s' repeatCount='indefinite'/></circle></svg>\")";
+    let look = format!("width: 20px; height: 20px; background: red; -webkit-mask: {icon} center / contain no-repeat");
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", &look)]);
+    page.flush();
+    page.engine.paint();
+    let (_, rect, tone) = page.log.borrow_mut().vectors.pop().unwrap();
+    assert_eq!((rect, tone.unwrap().r, page.log.borrow().masks), ([0.0, 0.0, 20.0, 20.0], 1.0, 0));
+    // With something inside, the whole box needs the mask.
+    page.engine.create_element(3, "div");
+    page.engine.insert(3, 2, 0);
+    page.flush();
+    page.engine.paint();
+    let (_, _, tone) = page.log.borrow_mut().vectors.pop().unwrap();
+    assert_eq!((tone.unwrap().g, page.log.borrow().masks), (1.0, 1));
+    page.engine.remove(3);
+    // A document that moves is drawn again by itself, but not in every frame.
+    page.engine.set_attribute(2, "style", Some(&look.replace(icon, moving)));
+    page.log.borrow_mut().vectors.clear();
+    for frame in 0..10 {
+        page.engine.frame(f64::from(frame) * 16.0);
+        page.flush();
+        page.engine.paint();
+    }
+    let drawn = page.log.borrow().vectors.len();
+    assert!((4..=6).contains(&drawn), "{drawn} drawings");
+    // What cannot be read hides the element, as in browsers. `none` shows it.
+    page.engine.set_attribute(2, "style", Some(&look.replace(icon, "url(a.png)")));
+    page.flush();
+    page.log.borrow_mut().boxes = 0;
+    page.engine.paint();
+    assert_eq!(page.log.borrow().masks, 2);
+    page.engine.set_attribute(2, "style", Some("height: 20px; background: red; mask: none"));
+    page.flush();
+    page.engine.paint();
+    assert_eq!((page.log.borrow().masks, page.log.borrow().boxes), (2, 1));
+}
+
+/// Places and widths of the texts and lines that the next paint draws.
+fn drawn(page: &mut Page) -> (Vec<f32>, Vec<[f32; 4]>) {
+    page.engine.repaint();
+    {
+        let mut log = page.log.borrow_mut();
+        log.placed.clear();
+        log.rects.clear();
+    }
+    page.flush();
+    page.engine.paint();
+    let log = page.log.borrow();
+    (log.placed.iter().map(|p| p.1).collect(), log.rects.iter().map(|r| r.0).collect())
+}
+
+#[test]
+fn text_that_is_too_long_ends_with_an_ellipsis() {
+    let look = "width: 60px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-decoration: underline";
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", look), (4, 2, "b", "", "")]);
+    page.engine.create_text(3, "hello");
+    page.engine.insert(3, 2, 4);
+    page.engine.create_text(5, "world");
+    page.engine.insert(5, 4, 0);
+    // Each letter has 8 px: 40 for the first text, one letter of the second one, and the dots.
+    let (places, lines) = drawn(&mut page);
+    assert_eq!(places, [0.0, 40.0, 48.0]);
+    assert_eq!(lines.iter().map(|l| (l[0], l[2])).collect::<Vec<_>>(), [(0.0, 40.0), (40.0, 8.0), (48.0, 8.0)]);
+    // The box still knows how long its text is, and a wider one shows all of it.
+    assert_eq!(page.engine.metrics(page.engine.node_of(2)).1[10], 80.0);
+    page.engine.set_attribute(2, "style", Some(&look.replace("60px", "80px")));
+    assert_eq!(drawn(&mut page).0, [0.0, 40.0]);
+    // One letter always stays.
+    page.engine.set_attribute(2, "style", Some(&look.replace("60px", "4px")));
+    assert_eq!(drawn(&mut page).0, [0.0, 8.0]);
+    page.engine.set_attribute(2, "style", Some(&look.replace("ellipsis", "clip")));
+    assert_eq!(drawn(&mut page).0.len(), 2);
+}
+
+#[test]
+fn a_clamped_text_ends_with_an_ellipsis() {
+    let look = "width: 60px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2";
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", look)]);
+    page.engine.create_text(3, "one two three four");
+    page.engine.insert(3, 2, 0);
+    let (places, _) = drawn(&mut page);
+    assert_eq!(places.len(), 3, "{places:?}");
+    assert!(places[2] <= 52.0, "{places:?}");
+}
+
+#[test]
+fn lines_of_a_text_go_through_what_is_inside() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", "color: red; text-decoration: underline 2px; text-underline-offset: 3px"),
+        (3, 2, "span", "", "color: blue; text-decoration: line-through"),
+        (4, 2, "span", "", "display: inline-block"),
+    ]);
+    for (text, parent) in [(5, 3), (6, 4)] {
+        page.engine.create_text(text, "ab");
+        page.engine.insert(text, parent, 0);
+    }
+    let (_, lines) = drawn(&mut page);
+    // The red line under the blue text, the blue one through it, and none in the inline block.
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!((lines[0][3], lines[1][3]), (2.0, 2.0));
+    let colors: Vec<f32> = page.log.borrow().rects.iter().map(|r| r.1.r).collect();
+    assert_eq!(colors, [1.0, 0.0]);
+    // Only the look of the line changes: the text is drawn again.
+    page.log.borrow_mut().rects.clear();
+    page.engine.set_attribute(2, "style", Some("color: red; text-decoration: none"));
+    page.flush();
+    page.engine.paint();
+    assert_eq!(page.log.borrow().rects.len(), 1);
+}

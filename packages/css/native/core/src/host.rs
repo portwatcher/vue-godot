@@ -60,6 +60,14 @@ pub struct BoxPaint {
     pub shadow: bool,
 }
 
+impl BoxPaint {
+    /// A box that shows nothing yet.
+    pub fn plain(size: [f32; 2]) -> BoxPaint {
+        let none = Rgba::TRANSPARENT;
+        BoxPaint { x: 0.0, y: 0.0, w: size[0], h: size[1], radius: [[0.0; 2]; 4], fill: none, border: [0.0; 4], border_color: [none; 4], blur: 0.0, spread: 0.0, shadow: false }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[repr(C)]
 pub struct ItemState {
@@ -71,6 +79,8 @@ pub struct ItemState {
     /// Clips the content to `clip_rect`, given in the coordinates of the box.
     pub clip: u32,
     pub clip_rect: [f32; 4],
+    /// Another item, recorded between `mask(item, true)` and `mask(item, false)`, says with its alpha what of this one shows.
+    pub masked: u32,
     /// The content moves by the negative of this.
     pub scroll: [f32; 2],
 }
@@ -115,6 +125,8 @@ pub trait Host {
     fn shape(&mut self, runs: &[Run]) -> (u32, f32);
     fn wrap(&mut self, paragraph: u32, width: f32, flags: u32, out: &mut Vec<Seg>);
     fn free_paragraph(&mut self, paragraph: u32);
+    /// Shortens a committed part to the letters that fit into `width` and returns its new width. The first letter can stay in any case.
+    fn cut(&mut self, seg: u32, width: f32, keep_one: bool) -> f32;
     /// Position of the caret before a character of a committed part.
     fn caret_x(&mut self, seg: u32, character: u32) -> f32;
     /// The caret position nearest to `x`, in characters.
@@ -124,6 +136,8 @@ pub trait Host {
     fn clipboard_get(&mut self) -> String;
     fn clipboard_set(&mut self, text: &str);
     fn text_input(&mut self, input: &TextInput);
+    /// Lets the user choose a colour, `#rrggbb`. The answers go to `Engine::picked`.
+    fn pick_color(&mut self, node: u32, value: &str);
 
     fn new_item(&mut self) -> u32;
     fn free_item(&mut self, item: u32);
@@ -134,8 +148,11 @@ pub trait Host {
     fn draw_polygon(&mut self, item: u32, corners: &[[f32; 2]], color: Rgba);
     /// Triangles: three corners each, with a colour for every corner.
     fn draw_mesh(&mut self, item: u32, points: &[[f32; 2]], colors: &[Rgba]);
-    /// An SVG document. With a `tone` it is white and takes that colour. Its size is in pixels of the screen.
-    fn draw_vector(&mut self, item: u32, markup: &str, rect: [f32; 4], tone: Option<Rgba>);
+    /// An SVG document. With a `tone` only its alpha counts, in that colour. Its size is in pixels of the screen.
+    /// One that `moves` is another one in the next frame, so it is not worth keeping.
+    fn draw_vector(&mut self, item: u32, markup: &str, rect: [f32; 4], tone: Option<Rgba>, moves: bool);
+    /// Starts and ends the drawing of the mask of an item with `masked`: boxes, meshes and SVG documents.
+    fn mask(&mut self, item: u32, open: bool);
     /// A plain rectangle in the content, over what was drawn before.
     fn draw_rect(&mut self, item: u32, rect: [f32; 4], color: Rgba);
     /// A picture that the host has for a node. `part` is the visible part of it: x, y, width and height from 0 to 1.

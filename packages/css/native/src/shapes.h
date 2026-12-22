@@ -1,5 +1,6 @@
 #pragma once
 
+#include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/templates/hash_map.hpp>
 #include <godot_cpp/variant/color.hpp>
@@ -37,6 +38,8 @@ public:
 	void draw(RID item, const Rect2 &rect, float ratio, const Look &look, const Color &color);
 	/// Draws an SVG document, made once at its own size. With a `tone` only its alpha counts.
 	void draw_vector(RID item, const Rect2 &rect, const String &markup, const Color *tone);
+	/// Draws one moment of an SVG document that moves into `slot`: the texture of the caller and its size.
+	void draw_moving(RID item, const Rect2 &rect, const String &markup, const Color *tone, std::pair<RID, Vector2i> &slot);
 	/// Sends new masks to the GPU. Call it after the last `draw` of a frame.
 	void flush();
 	/// Too many looks were used, for example by an animation. After `clear` every item must be drawn again.
@@ -69,6 +72,8 @@ private:
 	std::map<Key, Mask> masks;
 	/// Drawings of one colour are masks too. The others have a texture of their own.
 	HashMap<String, Mask> drawings;
+	/// This frame's pictures of documents that move: many elements can show the same one.
+	HashMap<String, Ref<Image>> moments;
 	std::vector<RID> textures;
 	std::vector<Page> pages;
 

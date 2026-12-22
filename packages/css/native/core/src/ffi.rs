@@ -49,7 +49,10 @@ pub struct Vtable {
     let_go: extern "C" fn(*mut c_void, u32),
     draw_mesh: extern "C" fn(*mut c_void, u32, *const [f32; 2], *const Rgba, usize),
     /// The last pointer is null for a drawing with its own colours.
-    draw_vector: extern "C" fn(*mut c_void, u32, *const u8, usize, *const f32, *const Rgba),
+    draw_vector: extern "C" fn(*mut c_void, u32, *const u8, usize, *const f32, *const Rgba, bool),
+    mask: extern "C" fn(*mut c_void, u32, bool),
+    pick_color: extern "C" fn(*mut c_void, u32, *const u8, usize),
+    cut: extern "C" fn(*mut c_void, u32, f32, bool) -> f32,
 }
 
 #[repr(C)]
@@ -156,9 +159,18 @@ impl Host for ForeignHost {
     fn draw_mesh(&mut self, item: u32, points: &[[f32; 2]], colors: &[Rgba]) {
         (self.table.draw_mesh)(self.table.user, item, points.as_ptr(), colors.as_ptr(), points.len().min(colors.len()));
     }
-    fn draw_vector(&mut self, item: u32, markup: &str, rect: [f32; 4], tone: Option<Rgba>) {
+    fn draw_vector(&mut self, item: u32, markup: &str, rect: [f32; 4], tone: Option<Rgba>, moves: bool) {
         let tone = tone.as_ref().map_or(std::ptr::null(), |t| t as *const Rgba);
-        (self.table.draw_vector)(self.table.user, item, markup.as_ptr(), markup.len(), rect.as_ptr(), tone);
+        (self.table.draw_vector)(self.table.user, item, markup.as_ptr(), markup.len(), rect.as_ptr(), tone, moves);
+    }
+    fn pick_color(&mut self, node: u32, value: &str) {
+        (self.table.pick_color)(self.table.user, node, value.as_ptr(), value.len())
+    }
+    fn cut(&mut self, seg: u32, width: f32, keep_one: bool) -> f32 {
+        (self.table.cut)(self.table.user, seg, width, keep_one)
+    }
+    fn mask(&mut self, item: u32, open: bool) {
+        (self.table.mask)(self.table.user, item, open);
     }
     fn let_go(&mut self, node: u32) {
         (self.table.let_go)(self.table.user, node);
@@ -723,6 +735,14 @@ pub unsafe extern "C" fn vgcss_text_state(engine: *mut Engine, id: u32, data: *m
     *selection = start;
     *selection.add(1) = end;
     true
+}
+
+/// The colour that the user chose for a node, or no text at the end of the choice.
+/// # Safety
+/// `engine` must be live, and `data` must hold `length` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_picked(engine: *mut Engine, id: u32, data: *const u8, length: usize, over: bool) {
+    (*engine).picked(id, std::str::from_utf8(bytes(data, length)).unwrap_or_default(), over);
 }
 
 /// Sets the value unless `data` is null, and the selection unless `start` is negative.

@@ -97,10 +97,13 @@ props! {
     ClipPath = "clip-path", TouchAction = "touch-action", ScrollBehavior = "scroll-behavior", CaretColor = "caret-color",
     TextOverflow = "text-overflow", OverflowWrap = "overflow-wrap" | "word-wrap", WordBreak = "word-break",
     LineClamp = "-webkit-line-clamp" | "line-clamp", TextDecoration = "text-decoration",
-    TextDecorationLine = "text-decoration-line", VerticalAlign = "vertical-align", Content = "content",
+    TextDecorationLine = "text-decoration-line", TextDecorationColor = "text-decoration-color",
+    TextDecorationThickness = "text-decoration-thickness", UnderlineOffset = "text-underline-offset", VerticalAlign = "vertical-align", Content = "content",
     Background = "background", BackgroundColor = "background-color", BackgroundImage = "background-image",
-    BackgroundPosition = "background-position", BackgroundSize = "background-size", BackgroundRepeat = "background-repeat",
+    BackgroundPosition = "background-position", BackgroundPositionX = "background-position-x", BackgroundPositionY = "background-position-y", BackgroundSize = "background-size", BackgroundRepeat = "background-repeat",
     BackgroundClip = "background-clip" | "-webkit-background-clip",
+    Mask = "mask" | "-webkit-mask", MaskImage = "mask-image" | "-webkit-mask-image", MaskPosition = "mask-position" | "-webkit-mask-position",
+    MaskSize = "mask-size" | "-webkit-mask-size", MaskRepeat = "mask-repeat" | "-webkit-mask-repeat", MaskComposite = "mask-composite",
     Float = "float", ContainerProp = "container", ContainerType = "container-type", ContainerName = "container-name",
     Fill = "fill", Stroke = "stroke", StrokeWidth = "stroke-width",
     BoxShadow = "box-shadow", Outline = "outline", OutlineWidth = "outline-width", OutlineStyle = "outline-style",
@@ -166,6 +169,35 @@ pub struct Text {
     pub pointer_events: bool,
     /// `None` is `auto`: the text colour.
     pub caret: Option<Rgba>,
+    /// `None` is `auto`.
+    pub underline_offset: Option<f32>,
+    /// The lines of this element and of those around it.
+    pub lines: Option<Rc<[TextLine]>>,
+}
+
+pub mod line {
+    pub const UNDER: u8 = 1;
+    pub const OVER: u8 = 2;
+    pub const THROUGH: u8 = 4;
+}
+
+/// `text-decoration` of one element, without its colour when that is `currentcolor`.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Decoration {
+    /// Bits of `line`.
+    pub lines: u8,
+    pub color: Option<Rgba>,
+    pub thickness: Option<f32>,
+}
+
+/// Lines that go through the text of an element and everything in it, as the element looks that asks for them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextLine {
+    pub lines: u8,
+    pub color: Rgba,
+    pub thickness: f32,
+    /// From the baseline to the top of an underline.
+    pub offset: f32,
 }
 
 /// `word-break`. `BreakWord` is the old name of `overflow-wrap: anywhere`.
@@ -229,6 +261,8 @@ pub struct Style {
     pub background: Rgba,
     /// Gradients. Most elements have none.
     pub layers: Option<Rc<Layers>>,
+    /// `mask`. It works when it has images, also when none of them can be drawn: the element is then invisible.
+    pub mask: Option<Rc<Layers>>,
     /// `fill` and `stroke` from CSS, for `<svg>` and its shapes.
     pub ink: Option<Rc<Ink>>,
     /// Boxes do not float yet, but a floating `<legend>` is a plain child of its `<fieldset>`.
@@ -252,7 +286,7 @@ pub struct Style {
     pub rotate: f32,
     pub ellipsis: bool,
     pub line_clamp: u32,
-    pub underline: bool,
+    pub decoration: Decoration,
     pub vertical_align: VAlign,
     pub content: Option<Rc<str>>,
     pub clips: bool,
@@ -380,6 +414,8 @@ pub fn initial_text() -> Text {
         visible: true,
         pointer_events: true,
         caret: None,
+        underline_offset: None,
+        lines: None,
     }
 }
 
@@ -412,12 +448,13 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
         rotate: 0.0,
         ellipsis: false,
         line_clamp: 0,
-        underline: false,
+        decoration: Decoration::default(),
         vertical_align: VAlign::Baseline,
         content: None,
         clips: false,
         polygon: None,
         layers: None,
+        mask: None,
         ink: None,
         floats: false,
         container: Containment::Normal,
@@ -1056,12 +1093,17 @@ fn copy(s: &mut Style, from: &Style, prop: Prop) {
         Prop::TextAlign => fields!(text.align),
         Prop::TextTransform => fields!(text.case),
         Prop::WhiteSpace => fields!(text.nowrap, text.preserve),
-        Prop::TextDecoration | Prop::TextDecorationLine => fields!(underline),
+        Prop::TextDecoration => fields!(decoration),
+        Prop::TextDecorationLine => fields!(decoration.lines),
+        Prop::TextDecorationColor => fields!(decoration.color),
+        Prop::TextDecorationThickness => fields!(decoration.thickness),
+        Prop::UnderlineOffset => fields!(text.underline_offset),
         Prop::VerticalAlign => fields!(vertical_align),
         Prop::Content => fields!(content),
         Prop::Background => fields!(background, layers),
         Prop::BackgroundColor => fields!(background),
-        Prop::BackgroundImage | Prop::BackgroundPosition | Prop::BackgroundSize | Prop::BackgroundRepeat | Prop::BackgroundClip => fields!(layers),
+        Prop::BackgroundImage | Prop::BackgroundPosition | Prop::BackgroundPositionX | Prop::BackgroundPositionY | Prop::BackgroundSize | Prop::BackgroundRepeat | Prop::BackgroundClip => fields!(layers),
+        Prop::Mask | Prop::MaskImage | Prop::MaskPosition | Prop::MaskSize | Prop::MaskRepeat | Prop::MaskComposite => fields!(mask),
         Prop::Fill | Prop::Stroke | Prop::StrokeWidth => fields!(ink),
         Prop::TextWrap => fields!(text.nowrap),
         Prop::TextWrapStyle => fields!(text.wrap_style),
@@ -1088,7 +1130,7 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         let inherited = matches!(prop, Prop::Color | Prop::Font | Prop::FontSize | Prop::FontFamily | Prop::FontWeight
             | Prop::FontStyle | Prop::LineHeight | Prop::LetterSpacing | Prop::TextAlign | Prop::TextTransform
             | Prop::WhiteSpace | Prop::TextWrap | Prop::TextWrapStyle | Prop::OverflowWrap | Prop::WordBreak
-            | Prop::Visibility | Prop::PointerEvents | Prop::CaretColor);
+            | Prop::Visibility | Prop::PointerEvents | Prop::CaretColor | Prop::UnderlineOffset);
         match &**w {
             "inherit" => {
                 copy(s, cx.parent, prop);
@@ -1481,7 +1523,26 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         }
         Prop::LineClamp => s.line_clamp = number(first, &u).unwrap_or(0.0) as u32,
         Prop::TextDecoration | Prop::TextDecorationLine => {
-            s.underline = toks.iter().any(|t| word(Some(t)) == "underline")
+            let mut next = if prop == Prop::TextDecoration { Decoration::default() } else { Decoration { lines: 0, ..s.decoration } };
+            for tok in toks {
+                match word(Some(tok)) {
+                    "underline" => next.lines |= line::UNDER,
+                    "overline" => next.lines |= line::OVER,
+                    "line-through" => next.lines |= line::THROUGH,
+                    "none" | "auto" | "from-font" | "blink" | "solid" | "double" | "dotted" | "dashed" | "wavy" => {}
+                    _ => match (color(tok, current, &u), small(tok, &u)) {
+                        (Some(color), _) => next.color = (word(Some(tok)) != "currentcolor").then_some(color),
+                        (_, Some(v)) => next.thickness = Some(v.at(u.em)),
+                        _ => return None,
+                    },
+                }
+            }
+            s.decoration = next;
+        }
+        Prop::TextDecorationColor => s.decoration.color = if word(Some(first)) == "currentcolor" { None } else { Some(color(first, current, &u)?) },
+        Prop::TextDecorationThickness | Prop::UnderlineOffset => {
+            let value = if matches!(word(Some(first)), "auto" | "from-font") { None } else { Some(small(first, &u)?.at(u.em)) };
+            *(if prop == Prop::UnderlineOffset { &mut s.text.underline_offset } else { &mut s.decoration.thickness }) = value;
         }
         Prop::VerticalAlign => {
             s.vertical_align = match word(Some(first)) {
@@ -1514,21 +1575,39 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
             s.layers = layers.shows().then(|| Rc::new(layers));
         }
         Prop::BackgroundColor => s.background = color(first, current, &u)?,
+        Prop::Mask => {
+            let layers = background::shorthand(toks, current, &u);
+            s.mask = (word(Some(first)) != "none").then(|| Rc::new(layers));
+        }
+        Prop::MaskImage => {
+            let images = if word(Some(first)) == "none" && toks.len() == 1 { Vec::new() } else { background::images(toks, current, &u)? };
+            background::change(&mut s.mask, |l| l.images = images);
+        }
+        Prop::MaskComposite => background::change(&mut s.mask, |l| l.intersect = word(Some(first)) == "intersect"),
         Prop::BackgroundImage => {
             let images = background::images(toks, current, &u)?;
             background::change(&mut s.layers, |l| l.images = if images.iter().any(Option::is_some) { images } else { Vec::new() });
         }
-        Prop::BackgroundPosition => {
+        Prop::BackgroundPositionX | Prop::BackgroundPositionY => {
             let list = background::positions(toks, &u)?;
-            background::change(&mut s.layers, |l| l.positions = list);
+            background::change(&mut s.layers, |l| {
+                let old = if l.positions.is_empty() { vec![Default::default()] } else { std::mem::take(&mut l.positions) };
+                let count = old.len().max(list.len());
+                // One value alone is always the first one of the pair.
+                l.positions = (0..count).map(|i| (old[i % old.len()], list[i % list.len()].0)).map(|(o, v)| if prop == Prop::BackgroundPositionX { (v, o.1) } else { (o.0, v) }).collect();
+            });
         }
-        Prop::BackgroundSize => {
+        Prop::BackgroundPosition | Prop::MaskPosition => {
+            let list = background::positions(toks, &u)?;
+            background::change(if prop == Prop::MaskPosition { &mut s.mask } else { &mut s.layers }, |l| l.positions = list);
+        }
+        Prop::BackgroundSize | Prop::MaskSize => {
             let list = background::sizes(toks, &u)?;
-            background::change(&mut s.layers, |l| l.sizes = list);
+            background::change(if prop == Prop::MaskSize { &mut s.mask } else { &mut s.layers }, |l| l.sizes = list);
         }
-        Prop::BackgroundRepeat => {
+        Prop::BackgroundRepeat | Prop::MaskRepeat => {
             let list = background::repeats(toks)?;
-            background::change(&mut s.layers, |l| l.repeats = list);
+            background::change(if prop == Prop::MaskRepeat { &mut s.mask } else { &mut s.layers }, |l| l.repeats = list);
         }
         Prop::Float => s.floats = word(Some(first)) != "none",
         Prop::ContainerType => s.container = containment(first)?,
@@ -1694,6 +1773,33 @@ pub fn finish(s: &mut Style, blockified: bool, ratio: f32) {
     }
     s.clips = o.x != Overflow::Visible || o.y != Overflow::Visible;
     s.layout.scrollbar_width = 0.0;
+    // Lines do not go into boxes inside of a line, nor into those out of the flow.
+    let atom = s.outer == Outer::Inline && !matches!(s.layout.display, TDisplay::Block);
+    if s.text.lines.is_some() && (atom || s.layout.position.is_out_of_flow()) {
+        s.text.lines = None;
+    }
+    if s.decoration.lines != 0 {
+        let own = own_line(s);
+        s.text.lines = Some(s.text.lines.iter().flat_map(|l| l.iter()).copied().chain([own]).collect());
+    }
+}
+
+fn own_line(s: &Style) -> TextLine {
+    // The automatic values of Chrome.
+    let thickness = s.decoration.thickness.unwrap_or(s.text.size / 10.0).clamp(1.0, 1.0e3);
+    let offset = s.text.underline_offset.map_or((thickness / 2.0).ceil().max(1.0), |v| v.clamp(-1.0e4, 1.0e4).round());
+    TextLine { lines: s.decoration.lines, color: s.decoration.color.unwrap_or(s.text.color), thickness, offset }
+}
+
+/// The colour of the text moved, and that of its lines with it.
+pub fn recolour_lines(s: &mut Style) {
+    if s.decoration.lines == 0 || s.decoration.color.is_some() {
+        return;
+    }
+    let own = own_line(s);
+    if let Some(last) = s.text.lines.as_mut().and_then(|lines| Rc::make_mut(lines).last_mut()) {
+        *last = own;
+    }
 }
 
 pub fn no_size() -> Size<Option<f32>> {

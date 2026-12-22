@@ -103,6 +103,9 @@ Fonts::~Fonts() {
 	for (const Font &font : fonts) {
 		for (const Member &member : font.members) {
 			ts->free_rid(member.rid);
+			for (const KeyValue<int, RID> &size : member.sizes) {
+				ts->free_rid(size.value);
+			}
 		}
 	}
 }
@@ -118,7 +121,7 @@ void Fonts::add_face(const String &family, const PackedByteArray &data, const St
 /// A font object for each weight and slant. `create_font_linked_variation` does not
 /// work here: linked fonts share the axis coordinates of their base font, so the last
 /// weight would apply to all of them. The file bytes are shared, not copied.
-RID Fonts::cut(const PackedByteArray &data, int weight, bool italic) const {
+RID Fonts::cut(const PackedByteArray &data, int weight, bool italic, float optical_size) const {
 	const RID font = ts->create_font();
 	ts->font_set_data(font, data);
 	ts->font_set_antialiasing(font, TextServer::FONT_ANTIALIASING_GRAY);
@@ -131,6 +134,9 @@ RID Fonts::cut(const PackedByteArray &data, int weight, bool italic) const {
 	ts->font_set_oversampling(font, pixel_ratio);
 	Dictionary axes;
 	axes[ts->name_to_tag("wght")] = weight;
+	if (optical_size > 0.0f) {
+		axes[ts->name_to_tag("opsz")] = optical_size;
+	}
 	ts->font_set_variation_coordinates(font, axes);
 	if (italic) {
 		ts->font_set_transform(font, Transform2D(1.0, 0.0, 0.2, 1.0, 0.0, 0.0));
@@ -138,11 +144,37 @@ RID Fonts::cut(const PackedByteArray &data, int weight, bool italic) const {
 	return font;
 }
 
+Fonts::Member Fonts::member_of(const Face &face, int weight, bool italic) const {
+	Member member;
+	member.rid = cut(face.data, weight, italic);
+	member.ranges = face.ranges;
+	const Variant axis = ts->font_supported_variation_list(member.rid).get(ts->name_to_tag("opsz"), Variant());
+	if (axis.get_type() == Variant::VECTOR3I) {
+		const Vector3i ends = axis;
+		member.data = face.data;
+		member.optical = Vector2i(ends.x, ends.y);
+	}
+	return member;
+}
+
+/// `font-optical-sizing: auto`: the axis follows the font size in CSS pixels. Moving sizes take steps of half a pixel.
+RID Fonts::at_size(Member &member, const Font &font, float size) {
+	if (member.data.is_empty()) {
+		return member.rid;
+	}
+	const int key = int(std::lround(std::clamp(size, float(member.optical.x), float(member.optical.y)) * 2.0f));
+	const RID *known = member.sizes.getptr(key);
+	return known ? *known : member.sizes.insert(key, cut(member.data, font.weight, font.italic, float(key) / 2.0f))->value;
+}
+
 void Fonts::set_pixel_ratio(float ratio) {
 	pixel_ratio = ratio;
 	for (const Font &font : fonts) {
 		for (const Member &member : font.members) {
 			ts->font_set_oversampling(member.rid, ratio);
+			for (const KeyValue<int, RID> &size : member.sizes) {
+				ts->font_set_oversampling(size.value, ratio);
+			}
 		}
 	}
 }
@@ -183,6 +215,26 @@ RID Fonts::open_system(const String &path, const String &name, const Font &font,
 	return RID();
 }
 
+/// A font of the device by its name, or one with letters of the same width.
+RID Fonts::open_named(const String &family, const Font &font) {
+	OS *os = OS::get_singleton();
+	String name = family;
+	if (family == "monospace") {
+		name = os->get_name() == "macOS" ? "menlo" : "monospace";
+	}
+	const String path = os->get_system_font_path(name, font.weight, 100, font.italic);
+	if (path.is_empty()) {
+		return RID();
+	}
+	const RID rid = open_system(path, name, font, U'a');
+	// The system can answer with another font.
+	if (rid.is_valid() && family != "monospace" && ts->font_get_name(rid).to_lower() != name) {
+		ts->free_rid(rid);
+		return RID();
+	}
+	return rid;
+}
+
 /// Exported games break lines only at spaces unless they carry the line-breaking data of Godot.
 void Fonts::check_line_breaks() {
 	if (checked_breaks || fonts.empty() || fonts[0].members.empty()) {
@@ -207,7 +259,9 @@ void Fonts::add_system(Font &font, char32_t sample) {
 	const auto add = [&](const String &path, const String &name) {
 		const RID rid = path.is_empty() ? RID() : open_system(path, name, font, sample);
 		if (rid.is_valid()) {
-			font.members.push_back({ rid, {} });
+			Member member;
+			member.rid = rid;
+			font.members.push_back(member);
 		}
 		return rid.is_valid();
 	};
@@ -251,15 +305,27 @@ uint32_t Fonts::open(const String &families, int weight, bool italic, const Stri
 		const size_t first = font.members.size();
 		for (const Face &face : faces) {
 			if (face.family == name) {
-				font.members.push_back({ cut(face.data, weight, italic), face.ranges });
+				font.members.push_back(member_of(face, weight, italic));
 				font.ranged = font.ranged || !face.ranges.empty();
 			}
+		}
+		// The first family that exists gives the letters. Without one the first file of the application does.
+		if (font.members.empty() && !name.is_empty() && (name == "monospace" || !is_generic(name))) {
+			const RID rid = open_named(name, font);
+			if (rid.is_valid()) {
+				Member member;
+				member.rid = rid;
+				font.members.push_back(member);
+			}
+		}
+		if (is_generic(name) && name != "monospace" && !name.begins_with("ui-") && font.members.empty() && !faces.empty()) {
+			font.members.push_back(member_of(faces[0], weight, italic));
 		}
 		// A family in several files: the one with the basic letters is the one that most text needs.
 		std::stable_partition(font.members.begin() + int64_t(first), font.members.end(), [&](const Member &member) { return ts->font_has_char(member.rid, 'a'); });
 	}
 	if (font.members.empty() && !faces.empty()) {
-		font.members.push_back({ cut(faces[0].data, weight, italic), {} });
+		font.members.push_back(member_of(faces[0], weight, italic));
 	}
 	if (font.members.empty()) {
 		ERR_PRINT("CssSurface: call add_font() before the first layout.");
@@ -272,7 +338,7 @@ uint32_t Fonts::open(const String &families, int weight, bool italic, const Stri
 }
 
 /// Cuts the text where other fonts may take part, so that a file only gives the characters of its `unicode-range`.
-void Fonts::split(uint32_t id, const String &text, std::vector<Part> &out) {
+void Fonts::split(uint32_t id, float size, const String &text, std::vector<Part> &out) {
 	Font &font = fonts[id];
 	const int64_t length = text.length();
 	if (!font.complete) {
@@ -304,7 +370,7 @@ void Fonts::split(uint32_t id, const String &text, std::vector<Part> &out) {
 		for (size_t m = 0; m < font.members.size(); m++) {
 			// Without any font for a character, Godot looks for one in the system and needs a font to start from.
 			if (now == 0 || m >= 64 || (now >> m & 1) != 0) {
-				part.chain.push_back(font.members[m].rid);
+				part.chain.push_back(at_size(font.members[m], font, size));
 			}
 		}
 		out.push_back(part);
