@@ -1128,3 +1128,55 @@ fn a_failed_picture_shows_its_text() {
     page.flush();
     assert_eq!((sizes(&mut page)[0], sizes(&mut page)[3]), ((30.0, 10.0), before[3]));
 }
+
+#[test]
+fn a_grid_in_a_line_keeps_its_text() {
+    let item = "display: grid; grid-template-rows: 40px 1fr; place-items: center";
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "ul", "", "display: inline-grid; width: 100%; overflow: auto hidden; grid-auto-columns: 1fr; grid-auto-flow: column; margin: 0; padding: 0"),
+        (3, 2, "li", "", item),
+        (4, 2, "li", "", item),
+        (7, 3, "i", "", "grid-row-start: 1; grid-column-start: 1; width: 100%; height: 8px; margin-left: -100%"),
+        (8, 4, "i", "", "grid-row-start: 1; grid-column-start: 1; width: 100%; height: 8px; margin-left: -100%"),
+        (9, 3, "i", "", "grid-row-start: 1; grid-column-start: 1; width: 32px; height: 32px"),
+        (10, 4, "i", "", "grid-row-start: 1; grid-column-start: 1; width: 32px; height: 32px"),
+    ]);
+    for (id, parent) in [(11, 7), (12, 8), (13, 9), (14, 10)] {
+        page.engine.create_text(id, "");
+        page.engine.insert(id, parent, 0);
+    }
+    for (id, parent) in [(5, 3), (6, 4)] {
+        page.engine.create_text(id, "A");
+        page.engine.insert(id, parent, if parent < 5 { 9 + parent - 3 } else { 0 });
+    }
+    // White space at the end of a line is no text.
+    page.engine.create_text(15, "\n");
+    page.engine.insert(15, 1, 0);
+    page.flush();
+    assert_eq!(page.log.borrow().placed.len(), 2);
+    // Another width measures it again.
+    page.engine.set_attribute(1, "style", Some("width: 200px"));
+    page.flush();
+    page.engine.repaint();
+    page.flush();
+}
+
+#[test]
+fn a_text_of_a_picture_or_grid_box_is_an_item() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "img", "", "display: grid; place-items: center; width: 100px; height: 50px; font-size: 20px; line-height: 20px")]);
+    page.engine.set_fallback_text(2, Some("ab"));
+    page.flush();
+    assert_eq!(page.log.borrow().placed.len(), 1);
+    let hit = page.engine.hit_test([50.0, 25.0]);
+    assert_eq!(page.engine.public(page.engine.element_of(hit)), 2);
+    // The box of the text is in the middle.
+    let places: Vec<_> = page.log.borrow().states.values().map(|s| [s.matrix[4], s.matrix[5]]).collect();
+    assert!(places.contains(&[40.0, 15.0]), "{places:?}");
+    page.engine.set_attribute(2, "style", Some("display: grid; place-items: center; width: 100px; height: 50px; font-size: 10px; line-height: 10px"));
+    page.flush();
+    let places: Vec<_> = page.log.borrow().states.values().map(|s| [s.matrix[4], s.matrix[5]]).collect();
+    assert!(places.contains(&[45.0, 20.0]), "{places:?}");
+    page.engine.set_fallback_text(2, None);
+    page.flush();
+}

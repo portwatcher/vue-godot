@@ -135,7 +135,9 @@ impl Engine {
         // Collapsible white space at the start of a line disappears.
         let mut space = true;
         for &node in nodes {
-            self.gather_node(owner, node, node == owner, &mut ifc, boxes, &mut space);
+            // An element or pseudo element with a text of its own, in its box or in an anonymous one below.
+            let own_text = node == owner || node == self.nodes[owner as usize].box_parent;
+            self.gather_node(owner, node, own_text, &mut ifc, boxes, &mut space);
         }
         // And at the end of the block.
         for index in (0..ifc.items.len()).rev() {
@@ -149,6 +151,8 @@ impl Engine {
                     if kept > 0 {
                         break;
                     }
+                    // Nothing is left to draw.
+                    ifc.items[index] = Item::Edge;
                 }
                 Item::Edge => {}
                 _ => break,

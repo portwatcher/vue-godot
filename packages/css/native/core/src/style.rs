@@ -52,7 +52,7 @@ props! {
     PaddingTop = "padding-top" | "padding-block-start", PaddingBottom = "padding-bottom" | "padding-block-end",
     PaddingLeft = "padding-left", PaddingRight = "padding-right",
     PaddingInlineStart = "padding-inline-start", PaddingInlineEnd = "padding-inline-end",
-    Isolation = "isolation",
+    Isolation = "isolation", Appearance = "appearance", WebkitAppearance = "-webkit-appearance",
     Border = "border", BorderWidth = "border-width", BorderStyle = "border-style", BorderColor = "border-color",
     BorderInline = "border-inline", BorderBlock = "border-block",
     BorderTop = "border-top" | "border-block-start", BorderBottom = "border-bottom" | "border-block-end",
@@ -288,6 +288,8 @@ pub struct Style {
     pub border_look: [LineLook; 4],
     /// `isolation: isolate`.
     pub isolates: bool,
+    /// `appearance: none`.
+    pub plain: bool,
     /// Horizontal and vertical radius of each corner, clockwise from the top left one.
     pub radius: [[Lp; 2]; 4],
     pub shadows: Rc<[Shadow]>,
@@ -454,6 +456,7 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
         border_width: [3.0; 4],
         border_look: [LineLook::None; 4],
         isolates: false,
+        plain: false,
         radius: [[Lp::default(); 2]; 4],
         shadows: Rc::new([]),
         outline_width: 3.0,
@@ -1089,6 +1092,7 @@ fn copy(s: &mut Style, from: &Style, prop: Prop) {
         Prop::Opacity => fields!(opacity),
         Prop::ZIndex => fields!(z_index),
         Prop::Isolation => fields!(isolates),
+        Prop::Appearance | Prop::WebkitAppearance => fields!(plain),
         Prop::Width => fields!(layout.size.width),
         Prop::Height => fields!(layout.size.height),
         Prop::MinWidth => fields!(layout.min_size.width),
@@ -1247,6 +1251,7 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         Prop::Opacity => s.opacity = fraction(first, &u)?.clamp(0.0, 1.0),
         Prop::ZIndex => s.z_index = if word(Some(first)) == "auto" { None } else { Some(number(first, &u)? as i32) },
         Prop::Isolation => s.isolates = word(Some(first)) == "isolate",
+        Prop::Appearance | Prop::WebkitAppearance => s.plain = word(Some(first)) == "none",
         Prop::Order => s.order = number(first, &u)? as i32,
         Prop::Direction => s.layout.direction = if word(Some(first)) == "rtl" { Direction::Rtl } else { Direction::Ltr },
         Prop::Width => s.layout.size.width = dimension(cx, first)?,

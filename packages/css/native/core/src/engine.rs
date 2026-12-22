@@ -1023,6 +1023,10 @@ impl Engine {
             || old.order != next.order
             || old.text.case != next.text.case
             || old.text.preserve != next.text.preserve
+            // An anonymous box holds the text.
+            || (matches!(next.layout.display, Display::Flex | Display::Grid)
+                && (self.nodes[node as usize].kind == Kind::Pseudo || self.shows_alt(node))
+                && !old.same_layout(next))
             // The run list of the block holds the margins and paddings of its inline elements.
             || (self.nodes[node as usize].layout.is_none() && old.layout != next.layout)
         {
@@ -1496,7 +1500,16 @@ impl Engine {
             }
             let style = self.nodes[node as usize].style.clone();
             let items = matches!(style.layout.display, Display::Flex | Display::Grid) && kind != Kind::Anonymous;
-            if kind == Kind::Pseudo || self.shows_alt(node) {
+            let own_text = kind == Kind::Pseudo || self.shows_alt(node);
+            // The text of a flex or grid box is an item, also where the text is no node.
+            let wraps = own_text && items && self.nodes[node as usize].text.as_deref().is_some_and(|t| !t.is_empty());
+            if wraps {
+                flat.push(node);
+            }
+            let wrapped = kind == Kind::Anonymous && flat.first() == Some(&self.nodes[node as usize].box_parent);
+            if wrapped {
+                ifc = Some(self.gather(node, &flat, &mut boxes));
+            } else if own_text && !wraps {
                 ifc = Some(self.gather(node, &[node], &mut boxes));
             } else {
                 let blocky = |e: &Engine, n: NodeId| {
@@ -1533,6 +1546,7 @@ impl Engine {
                     for child in flat {
                         let slot = &self.nodes[child as usize];
                         let own_box = slot.kind != Kind::Text
+                            && child != node
                             && (items || slot.style.outer == Outer::Block || slot.style.layout.position.is_out_of_flow());
                         if own_box {
                             flush(self, &mut run, &mut boxes);
