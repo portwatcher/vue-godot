@@ -64,6 +64,21 @@ export const releasePackageConfigs = [
     ],
   },
   {
+    name: '@vue-godot/intl',
+    dir: 'packages/intl',
+    expectedFiles: [
+      'LICENSE-CLDR',
+      'dist/index.js',
+      'dist/index.d.ts',
+      'dist/core-data.js',
+      'dist/time-zone-data.js',
+      ...['de', 'en', 'ja', 'ko', 'zh'].flatMap((locale) => [
+        `dist/locales/${locale}.js`,
+        `dist/locales/${locale}.d.ts`,
+      ]),
+    ],
+  },
+  {
     name: '@vue-godot/device',
     dir: 'packages/device',
     expectedFiles: ['dist/index.js', 'dist/index.d.ts'],
@@ -91,6 +106,7 @@ const publishOrder = [
   '@vue-godot/runtime-tscn',
   '@vue-godot/device',
   '@vue-godot/browser',
+  '@vue-godot/intl',
   '@vue-godot/desktop',
   '@vue-godot/html',
   '@vue-godot/cli',

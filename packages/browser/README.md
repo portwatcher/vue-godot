@@ -320,6 +320,7 @@ Text messages are delivered as strings. Binary messages are delivered as `Blob` 
 - Messages can have up to 16 MiB in each direction.
 - `close()` waits up to 3 seconds for the server. If the server does not answer, or still sends messages at that moment, the event has code 1006.
 - As in a browser, a link that dies without a TCP close gives no event. Use a heartbeat, as `socket.io` does. After the device slept, `socket.io-client` finds the missed ping and connects again.
+- On recent macOS, Godot before 4.8 does not try the second address of a host when the first one refuses the connection. A development server for `localhost` should listen on both `127.0.0.1` and `::1`.
 - `wss:` trusts the certificates that Godot trusts. For a private certificate authority, set the project setting `network/tls/certificate_bundle_override`.
 
 ### socket.io

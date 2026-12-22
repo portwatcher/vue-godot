@@ -17,10 +17,30 @@
       "import": "./dist/index.js",
       "default": "./dist/index.js"
     },
-    "./locales/*": {
-      "types": "./dist/locales/*.d.ts",
-      "import": "./dist/locales/*.js",
-      "default": "./dist/locales/*.js"
+    "./locales/de": {
+      "types": "./dist/locales/de.d.ts",
+      "import": "./dist/locales/de.js",
+      "default": "./dist/locales/de.js"
+    },
+    "./locales/en": {
+      "types": "./dist/locales/en.d.ts",
+      "import": "./dist/locales/en.js",
+      "default": "./dist/locales/en.js"
+    },
+    "./locales/ja": {
+      "types": "./dist/locales/ja.d.ts",
+      "import": "./dist/locales/ja.js",
+      "default": "./dist/locales/ja.js"
+    },
+    "./locales/ko": {
+      "types": "./dist/locales/ko.d.ts",
+      "import": "./dist/locales/ko.js",
+      "default": "./dist/locales/ko.js"
+    },
+    "./locales/zh": {
+      "types": "./dist/locales/zh.d.ts",
+      "import": "./dist/locales/zh.js",
+      "default": "./dist/locales/zh.js"
     }
   },
   "sideEffects": false,

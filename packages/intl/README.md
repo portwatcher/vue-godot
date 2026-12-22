@@ -35,23 +35,23 @@ locales, and changes the default locale and time zone.
 
 ## Provided APIs
 
-| API                                                           | Notes                                                                                                                                                                |
-| ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `installIntl(options)`                                        | Sets `globalThis.Intl` and the `toLocale…String` methods. Options: `locales`, `defaultLocale` (default `navigator.language`), `timeZone` (default the device's zone) |
-| `@vue-godot/intl/locales/<locale>`                            | Data for `de`, `en`, `ja`, `ko`, and `zh`                                                                                                                            |
-| `Intl.NumberFormat`                                           | Decimal, percent, currency, unit; compact, scientific, engineering; all digit, rounding, sign, and grouping options; parts and ranges                                |
-| `Intl.DateTimeFormat`                                         | Styles and components, all IANA time zones and offsets such as `+09:00`, hour cycles, day periods, zone names; parts and ranges                                      |
-| `Intl.RelativeTimeFormat`                                     | `style`, `numeric`, parts                                                                                                                                            |
-| `Intl.PluralRules`                                            | Cardinal and ordinal, `selectRange()`                                                                                                                                |
-| `Intl.ListFormat`                                             | All types and styles, parts                                                                                                                                          |
-| `Intl.DisplayNames`                                           | `region`, `language`, `script`, `currency`                                                                                                                           |
-| `Intl.Collator`                                               | `sensitivity`, `numeric`, `caseFirst`, `ignorePunctuation`; Chinese in Pinyin order, Japanese in JIS order, Korean Hanja by reading                                  |
-| `Intl.Segmenter`                                              | `grapheme`, `word`, `sentence`                                                                                                                                       |
-| `Intl.Locale`, `getCanonicalLocales()`, `supportedValuesOf()` | `Locale` has the parts of the tag; no `maximize()` or week data                                                                                                      |
-| `Number`, `BigInt`, `Date` `toLocaleString()`                 | Also `toLocaleDateString()`, `toLocaleTimeString()`, and `String.prototype.localeCompare()`                                                                          |
-| `registerLocales()`, `registeredLocales()`                    | Add locale data later, for example from a dynamic import                                                                                                             |
-| `setDefaultTimeZone()`, `defaultTimeZone()`                   | Read or change the default zone                                                                                                                                      |
-| `GodotIntl`                                                   | The same object without a change to `globalThis`                                                                                                                     |
+| API                                                                                                                                                  | Notes                                                                                                                                                                |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `installIntl(options)`                                                                                                                               | Sets `globalThis.Intl` and the `toLocale…String` methods. Options: `locales`, `defaultLocale` (default `navigator.language`), `timeZone` (default the device's zone) |
+| `@vue-godot/intl/locales/de`, `@vue-godot/intl/locales/en`, `@vue-godot/intl/locales/ja`, `@vue-godot/intl/locales/ko`, `@vue-godot/intl/locales/zh` | Locale data                                                                                                                                                          |
+| `Intl.NumberFormat`                                                                                                                                  | Decimal, percent, currency, unit; compact, scientific, engineering; all digit, rounding, sign, and grouping options; parts and ranges                                |
+| `Intl.DateTimeFormat`                                                                                                                                | Styles and components, all IANA time zones and offsets such as `+09:00`, hour cycles, day periods, zone names; parts and ranges                                      |
+| `Intl.RelativeTimeFormat`                                                                                                                            | `style`, `numeric`, parts                                                                                                                                            |
+| `Intl.PluralRules`                                                                                                                                   | Cardinal and ordinal, `selectRange()`                                                                                                                                |
+| `Intl.ListFormat`                                                                                                                                    | All types and styles, parts                                                                                                                                          |
+| `Intl.DisplayNames`                                                                                                                                  | `region`, `language`, `script`, `currency`                                                                                                                           |
+| `Intl.Collator`                                                                                                                                      | `sensitivity`, `numeric`, `caseFirst`, `ignorePunctuation`; Chinese in Pinyin order, Japanese in JIS order, Korean Hanja by reading                                  |
+| `Intl.Segmenter`                                                                                                                                     | `grapheme`, `word`, `sentence`                                                                                                                                       |
+| `Intl.Locale`, `getCanonicalLocales()`, `supportedValuesOf()`                                                                                        | `Locale` has the parts of the tag; no `maximize()` or week data                                                                                                      |
+| `Number`, `BigInt`, `Date` `toLocaleString()`                                                                                                        | Also `toLocaleDateString()`, `toLocaleTimeString()`, and `String.prototype.localeCompare()`                                                                          |
+| `registerLocales()`, `registeredLocales()`                                                                                                           | Add locale data later, for example from a dynamic import                                                                                                             |
+| `setDefaultTimeZone()`, `defaultTimeZone()`                                                                                                          | Read or change the default zone                                                                                                                                      |
+| `GodotIntl`                                                                                                                                          | The same object without a change to `globalThis`                                                                                                                     |
 
 ## Locales
 
@@ -67,6 +67,8 @@ directory and run the generator. It needs `zic` and `tzdata.zi`, which macOS has
 npm install --prefix /tmp/cldr cldr-{core,bcp47}@48 cldr-{numbers,dates,localenames,units,misc}-full@48
 CLDR_DIR=/tmp/cldr/node_modules node scripts/generate-data.mjs fr
 ```
+
+Then add the locale to `exports` in `package.json` and to `scripts/release-utils.mjs`.
 
 ## Time Zones
 

@@ -256,6 +256,13 @@ async function startTlsServer(certificate, listener) {
     }
   })
   const port = await listen(server)
+  // `localhost` can also mean ::1. Godot before 4.8 does not try the second
+  // address on recent macOS when the first one refuses the connection.
+  const ipv6 = net.createServer((socket) => server.emit('connection', socket))
+  await new Promise((resolve, reject) => {
+    ipv6.on('error', reject)
+    ipv6.listen(port, '::1', resolve)
+  })
   return {
     url: `https://localhost:${port}`,
     async close() {
@@ -263,6 +270,7 @@ async function startTlsServer(certificate, listener) {
       for (const socket of frozen)
         Object.getPrototypeOf(socket).destroy.call(socket)
       await closed
+      await new Promise((resolve) => ipv6.close(resolve))
     },
   }
 }
