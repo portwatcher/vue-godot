@@ -4,7 +4,7 @@ package org.vuegodot.android
  * The `accept` list of an HTML file input: MIME types, `image` wildcards and
  * file name extensions, separated by commas.
  */
-class AcceptFilter(accept: String, typeOfExtension: (String) -> String?) {
+class AcceptFilter(accept: String, private val typeOfExtension: (String) -> String?) {
     private val entries = accept.split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
 
     /** The types to ask the system for. An extension Android does not know needs every type. */
@@ -19,7 +19,8 @@ class AcceptFilter(accept: String, typeOfExtension: (String) -> String?) {
     fun matches(name: String, type: String): Boolean = entries.isEmpty() || entries.any { entry ->
         when {
             entry == ANY -> true
-            entry.startsWith('.') -> name.lowercase().endsWith(entry)
+            // The picker asked for the type, so a file of it may have any name.
+            entry.startsWith('.') -> name.lowercase().endsWith(entry) || (type != UNKNOWN && type.lowercase() == typeOfExtension(entry.drop(1)))
             entry.endsWith("/*") -> type.lowercase().startsWith(entry.dropLast(1))
             else -> type.lowercase() == entry
         }
@@ -27,15 +28,29 @@ class AcceptFilter(accept: String, typeOfExtension: (String) -> String?) {
 
     companion object {
         const val ANY = "*/*"
+        private const val UNKNOWN = "application/octet-stream"
 
         /** A name from another app as a plain file name: no folders, no control characters, not too long. */
         fun safeFileName(name: String): String {
             val plain = name.substringAfterLast('/').substringAfterLast('\\')
                 .filter { it >= ' ' && it !in ":*?\"<>|" }.trim().trimStart('.')
             if (plain.isEmpty()) return "file"
-            if (plain.length <= MAX_NAME) return plain
-            val extension = plain.substringAfterLast('.', "").take(16)
-            return if (extension.isEmpty()) plain.take(MAX_NAME) else plain.take(MAX_NAME - extension.length - 1) + "." + extension
+            if (plain.toByteArray().size <= MAX_BYTES) return plain
+            val extension = plain.substringAfterLast('.', "").takeIf { it.isNotEmpty() && it.length <= 16 }?.let { ".$it" }.orEmpty()
+            return startOf(plain, MAX_BYTES - extension.toByteArray().size) + extension
+        }
+
+        /** The first whole characters of [text] that fit into [bytes] of UTF-8. */
+        private fun startOf(text: String, bytes: Int): String {
+            var end = 0
+            var used = 0
+            while (end < text.length) {
+                val next = text.offsetByCodePoints(end, 1)
+                used += text.substring(end, next).toByteArray().size
+                if (used > bytes) break
+                end = next
+            }
+            return text.substring(0, end)
         }
 
         /** One type for several files, as ACTION_SEND wants it. */
@@ -46,6 +61,7 @@ class AcceptFilter(accept: String, typeOfExtension: (String) -> String?) {
             else -> ANY
         }
 
-        private const val MAX_NAME = 120
+        /** File systems allow 255. */
+        private const val MAX_BYTES = 200
     }
 }

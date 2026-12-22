@@ -297,7 +297,7 @@ export const steps: Step[] = [
     todo: ['Tap Start.', 'Go to the home screen, wait 3 seconds and come back.'],
     async run() {
       const outcome = await listenUntilEnd(40)
-      return { ...outcome, ok: outcome.data?.reason === 'background' }
+      return { ...outcome, ok: outcome.data?.reason === 'inactive' }
     },
   },
   {

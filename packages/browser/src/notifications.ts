@@ -6,6 +6,7 @@ import {
   isDeviceCapabilityError,
   isPermissionAdapter,
   requireCapability,
+  type DevicePermissionState,
   type NativeNotificationOptions,
   type NotificationAdapter,
   type PermissionAdapter,
@@ -179,7 +180,13 @@ export class GodotNotification extends GodotEventTarget {
     deprecatedCallback?: GodotNotificationPermissionCallback,
   ): Promise<GodotNotificationPermission> {
     const adapter = registeredPermissionAdapter()
-    const answer = await adapter?.requestPermission?.({ name: 'notifications' })
+    let answer: DevicePermissionState | undefined
+    try {
+      answer = await adapter?.requestPermission?.({ name: 'notifications' })
+    } catch {
+      // It cannot ask, e.g. the project leaves notifications off. On the web
+      // this never rejects.
+    }
     // Without a platform package that can ask, the state of the adapter counts.
     const permission =
       answer === undefined || answer === 'unknown'

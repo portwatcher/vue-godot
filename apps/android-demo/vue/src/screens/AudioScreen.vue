@@ -14,12 +14,13 @@ let focus: AudioFocus | null = null
 const route = onAudioRouteChange((next) => report('route', { ...next }))
 
 /** Record until `blocks` came, or until something ends it. */
-async function record(blocks = Infinity) {
+async function record(blocks = Infinity, keepWhileInactive = false) {
   let count = 0
   let frames = 0
   let dropped = 0
   const start = Date.now()
   capture = await startMicrophoneCapture({
+    keepWhileInactive,
     onBlock(block) {
       count++
       frames += block.frameCount
@@ -55,6 +56,7 @@ const run = useActions(props, {
   permission: async () => report('permission', { state: await requestDevicePermission('microphone') }),
   record: () => record(50),
   'record-on': () => record(),
+  'record-keep': () => record(Infinity, true),
   focus: takeFocus,
   route: () => report('route', { ...getAudioRoute() }),
   stop,

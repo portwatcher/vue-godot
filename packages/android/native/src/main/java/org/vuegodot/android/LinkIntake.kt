@@ -15,7 +15,7 @@ import androidx.activity.ComponentActivity
  * A link is passed on as it is, with the part after "#". It can hold a sign-in
  * code, so it is never logged.
  */
-internal class LinkIntake(activity: ComponentActivity, private val onLink: (url: String, source: String) -> Unit) {
+internal class LinkIntake(private val activity: ComponentActivity, private val onLink: (url: String, source: String) -> Unit) {
     private val initial: String
     @Volatile private var taken = false
 
@@ -38,12 +38,10 @@ internal class LinkIntake(activity: ComponentActivity, private val onLink: (url:
     private fun linkOf(intent: Intent?): String =
         if (intent?.action == Intent.ACTION_VIEW) intent.dataString.orEmpty() else ""
 
-    private fun sourceOf(intent: Intent) = if (intent.getStringExtra(SOURCE) == "notification") "notification" else "link"
+    private fun sourceOf(intent: Intent) = if (NotificationMark.isOn(activity, intent)) "notification" else "link"
 
-    companion object {
-        /** Extra of the links that the app's own notifications open. */
-        const val SOURCE = "org.vuegodot.android.source"
-        private const val STATE_KEY = "org.vuegodot.android.link"
-        private const val TAKEN = "taken"
+    private companion object {
+        const val STATE_KEY = "org.vuegodot.android.link"
+        const val TAKEN = "taken"
     }
 }

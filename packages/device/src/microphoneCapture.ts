@@ -43,6 +43,7 @@ export async function startMicrophoneCapture(
     blockMs,
     maxQueueMs: between(options.maxQueueMs, 1000, 2 * blockMs, 10000),
     voiceProcessing: options.voiceProcessing ?? true,
+    keepWhileInactive: options.keepWhileInactive ?? false,
     onBlock: options.onBlock,
     onEnd: options.onEnd,
   })

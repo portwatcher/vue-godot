@@ -163,10 +163,12 @@ its setting. Permissions are asked for only when the app calls
 - Blocks are 16-bit mono PCM. Android records on its own thread; when the script is
   late, up to `maxQueueMs` of sound waits, then the oldest blocks are lost and counted
   in `droppedBefore`.
-- The capture ends with `onEnd({ reason })` when the app leaves the screen
-  (`background`) or another app takes the microphone (`interrupted`). It does not
-  start again on its own. Android can report `background` some seconds after the user
-  left; call `stop()` at the app state `inactive` when that is too late.
+- The capture ends with `onEnd({ reason })` when the app is not in front any more
+  (`inactive`) or another app takes the microphone (`interrupted`). It does not start
+  again on its own.
+- `keepWhileInactive: true` goes on while the app is visible behind something else, such
+  as a dialog of the system, and ends with `background`. Android can report the
+  background 2 to 3 seconds after the user left, and it records until then.
 - `echoCancellation` and `noiseSuppression` of the handle say what the device turned on.
 - Take the audio focus before the app plays speech, and stop at `paused` and `lost`.
 
@@ -174,9 +176,10 @@ its setting. Permissions are asked for only when the app calls
 
 - The notification permission is asked for with
   `requestDevicePermission('notifications')`. `prompt` means that Android can still ask;
-  after `denied` only `openAppSettings()` helps.
+  after `denied` only `openAppSettings()` helps. After a visit there the state is
+  `prompt` until the next request, because Android does not say what the user chose.
 - A tap opens the app with `openUrl`. The link comes like any other one, with
-  `source: 'notification'` when the app was running.
+  `source: 'notification'` when the app was running. Other apps cannot fake that source.
 - `online` says that a network offers the internet, `validated` that Android's own test
   reached it. That test can fail where the internet works, so do not block the app on it.
 - The script does not run in the background. `background` and `active` can arrive

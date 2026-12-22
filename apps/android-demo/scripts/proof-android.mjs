@@ -20,6 +20,7 @@ const APP = 'org.vuegodot.androiddemo'
 const PORT = 8099
 const PICK = 'vuegodot-pick.txt'
 const PHOTO = 'vuegodot-photo.png'
+const OLD = 'vuegodot-demo-old.txt'
 const SECRETS = 'no_backup/vuegodot_secure'
 /** Start of the code after `#`; the app must get it and nobody may log it. */
 const SECRET = 'demo-secret-'
@@ -262,6 +263,24 @@ const checks = {
     await closePage()
     await report('page-closed')
   },
+  'browser: the user leaves while the page opens': async () => {
+    await restart()
+    clearLog()
+    // A browser that has to start leaves time to go.
+    shell('am force-stop com.android.chrome')
+    shell(`am start -a android.intent.action.VIEW -d vgdemo://run/browser/sign-in; input keyevent 3`)
+    await sleep(3000)
+    const opened = front() !== APP && pageLoads
+    link('vgdemo://back')
+    await sleep(4000)
+    await closePage()
+    equal((await report('sign-in')).dismissed, true, 'dismissed')
+    // The next page opens.
+    await openPage('browser/page')
+    await closePage()
+    await report('page-closed')
+    return `${pageLoads - opened} page loads after the return`
+  },
   'browser: process killed behind the page, then the link': async () => {
     approveHttpsLinks()
     const details = []
@@ -438,6 +457,15 @@ const checks = {
     await tapElement(/^SAVE$/i)
     const second = await report('saved')
     equal(second.saved, true, 'saved')
+    // Over a larger file: nothing of the old content may stay.
+    shell(`head -c 5000 /dev/zero | tr '\\0' x > /sdcard/Download/${OLD}`)
+    shell('content call --uri content://media --method scan_volume --arg external_primary')
+    run('files/save-as')
+    await tapElement(new RegExp(`^${OLD}$`))
+    await tapElement(/^SAVE$/i)
+    await tapElement(/^OK$/i)
+    equal((await report('saved')).saved, true, 'saved over a file')
+    equal(shell(`cat /sdcard/Download/${OLD}`), 'Saved by the Android demo\n', 'content after saving over a file')
     run('files/save-as')
     await element(/^SAVE$/i)
     await closePage()
@@ -469,6 +497,18 @@ const checks = {
     run('audio/permission')
     states.push((await report('permission')).state)
     equal(states, ['prompt', 'denied', 'denied'], 'refused')
+    // Android does not say that the user chose "ask every time".
+    run('notifications/settings')
+    await tapElement(/^Permissions$/)
+    await tapElement(/^Microphone$/)
+    await tapElement(/^Ask every time$/)
+    link('vgdemo://back')
+    await waitFor('app in front', () => front() === APP)
+    run('audio/query')
+    equal((await report('permission')).state, 'prompt', 'state after the settings')
+    run('audio/permission')
+    await tapElement(/permission_allow_one_time_button/)
+    equal((await report('permission')).state, 'granted', 'allowed once')
     forgetPermission('RECORD_AUDIO')
     await restart()
     run('audio/permission')
@@ -484,23 +524,26 @@ const checks = {
     equal([result.count, result.frames, result.samples, result.dropped], [50, 16000, 320, 0], 'one second')
     return `1 s of sound in ${result.ms} ms; echo cancellation ${started.echoCancellation}, noise suppression ${started.noiseSuppression}`
   },
-  'microphone: ends when the app goes to the background': async () => {
+  'microphone: ends when the user leaves the app': async () => {
     allow('RECORD_AUDIO')
-    await restart()
-    run('audio/record-on')
-    await report('recording')
-    await sleep(500)
-    shell('input keyevent 3')
-    await waitFor('another app in front', () => front() !== APP)
-    // Android's own list of the starts and stops of the microphone. It tells the
-    // app about the stop only some seconds after it left the screen.
+    // Android's own list of the starts and stops of the microphone.
     const lastRecord = () => shell('dumpsys audio').split('\n')
       .filter((line) => /\brec (start|update|stop|release)\b/.test(line) && line.includes(`pack:${APP}`)).at(-1) ?? ''
-    await waitFor('end of the recording', () => /rec (stop|release)/.test(lastRecord()), 12)
-    link('vgdemo://back')
-    const end = await report('capture-ended')
-    equal(end.reason, 'background', 'reason')
-    return `${end.count} blocks`
+    const details = []
+    for (const [action, reason, seconds] of [['record-on', 'inactive', 3], ['record-keep', 'background', 12]]) {
+      await restart()
+      run(`audio/${action}`)
+      await report('recording')
+      await sleep(500)
+      shell('input keyevent 3')
+      const left = Date.now()
+      await waitFor('end of the recording', () => /rec (stop|release)/.test(lastRecord()), seconds)
+      details.push(`${reason} within ${Date.now() - left} ms`)
+      await waitFor('another app in front', () => front() !== APP)
+      link('vgdemo://back')
+      equal((await report('capture-ended')).reason, reason, 'reason')
+    }
+    return details.join(', ')
   },
   'audio: a phone call takes the focus and gives it back': async () => {
     await restart()
@@ -609,6 +652,11 @@ const checks = {
     run('notifications/cancel')
     await report('cancelled')
     await waitFor('removal', () => !isNotified(), 5)
+
+    // Another app cannot pass for the notification.
+    clearLog()
+    shell(`am start -a android.intent.action.VIEW -d vgdemo://chat/7 --es org.vuegodot.android.notification notification`)
+    equal((await report('link')).source, 'link', 'source of a foreign link')
 
     const details = []
     for (const kill of [false, true]) {

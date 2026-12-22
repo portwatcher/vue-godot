@@ -35,7 +35,7 @@ background lifecycle events need exported-device validation.
 | Window insets and keyboard | `supported` | Bars, keyboard in every frame, bar style and visibility |
 | Back button and gesture | `supported` | Dialog, screen, leaving the app, gesture progress, cancelled gesture |
 | Files and share sheet | `supported` | Pick, size limit, closed picker, picture, Downloads, save as, share a text and a file |
-| Microphone | `supported` | Permission dialogs, 20 ms blocks, end in the background. **Needs a phone:** echo cancellation, noise suppression, sound quality |
+| Microphone | `supported` | Permission dialogs, 20 ms blocks, end when the user leaves the app. **Needs a phone:** echo cancellation, noise suppression, sound quality |
 | Audio focus and output | `supported` | Phone call takes and returns the focus. **Needs a phone:** headphones and Bluetooth |
 | Languages, dark mode, screen stays on, app state | `supported` | All |
 | Network state | `supported` | Off and on again |

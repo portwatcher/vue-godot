@@ -23,7 +23,7 @@ async function start(options = {}) {
 
 test('microphone: blocks arrive in order, the last ones before the end', async () => {
   const { native, capture, got, ends, id, record } = await start({ blockMs: 1 })
-  assert.deepEqual(JSON.parse(native.named('startMicrophone')[0][1]), { sampleRate: 16000, blockMs: 10, maxQueueMs: 1000, voiceProcessing: true })
+  assert.deepEqual(JSON.parse(native.named('startMicrophone')[0][1]), { sampleRate: 16000, blockMs: 10, maxQueueMs: 1000, voiceProcessing: true, keepWhileInactive: false })
   native.push({ type: 'microphone', id, state: 'started', echoCancellation: true })
   const handle = await capture
   assert.deepEqual([handle.running, handle.echoCancellation, handle.noiseSuppression], [true, true, false])
@@ -32,9 +32,9 @@ test('microphone: blocks arrive in order, the last ones before the end', async (
   assert.deepEqual([...got[0].samples()], [0.5, -1])
   assert.deepEqual([got[0].frameCount, got[0].droppedBefore, got[0].level], [2, 3, { rms: 0.5, peak: 1 }])
   record({ pcm: pcm(1), rms: 0, peak: 0, droppedBefore: 0 })
-  native.push({ type: 'microphone', id, state: 'ended', reason: 'background', error: '' })
+  native.push({ type: 'microphone', id, state: 'ended', reason: 'inactive', error: '' })
   assert.equal(got.length, 2)
-  assert.deepEqual(ends, [{ reason: 'background' }])
+  assert.deepEqual(ends, [{ reason: 'inactive' }])
   assert.equal(handle.running, false)
 })
 

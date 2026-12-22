@@ -4,7 +4,6 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import java.security.KeyStore
-import java.security.UnrecoverableKeyException
 import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -38,13 +37,12 @@ internal class KeystoreKeySource : KeySource {
     }
 
     override fun find(id: String): SecretKey? {
+        // Any other failure can pass, so it is not caught: the key may still be there.
+        val key = store.getKey(PREFIX + id, null) as? SecretKey ?: return null
         return try {
-            val key = store.getKey(PREFIX + id, null) as? SecretKey ?: return null
             // Only using the key shows that Android invalidated it.
             Cipher.getInstance("AES/GCM/NoPadding").init(Cipher.ENCRYPT_MODE, key)
             key
-        } catch (_: UnrecoverableKeyException) {
-            null
         } catch (_: KeyPermanentlyInvalidatedException) {
             null
         }

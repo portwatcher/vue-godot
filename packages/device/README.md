@@ -77,7 +77,7 @@ unregister()
 | `@vue-godot/device/insets` | `readInsets()`, `onInsetsChange()`, `setSystemBars()`: system bars, cutout and keyboard in Control units. Without an adapter it gives the safe area and the keyboard height of Godot. |
 | `@vue-godot/device/back` | `onBack()` and `leaveApp()`: back button and back gesture. Without an adapter it uses the `back-request` window event. |
 | `@vue-godot/device/files` | `pickFiles()`, `saveFile()` on a registered `FilesAdapter`, and `readFileBytes()`. Failures are a `FileExchangeError` with a `reason` (`too-large`, `wrong-type`, `unreadable`, `no-app`, `failed`). |
-| `@vue-godot/device/microphone-capture` | `startMicrophoneCapture({ sampleRate, blockMs, maxQueueMs, voiceProcessing, onBlock, onEnd })`: 16-bit mono blocks with a level, for speech recognition and voice chat. Needs a `MicrophoneCaptureAdapter`. |
+| `@vue-godot/device/microphone-capture` | `startMicrophoneCapture({ sampleRate, blockMs, maxQueueMs, voiceProcessing, keepWhileInactive, onBlock, onEnd })`: 16-bit mono blocks with a level, for speech recognition and voice chat. It ends when the app is not in front any more, unless `keepWhileInactive` is `true`. Needs a `MicrophoneCaptureAdapter`. |
 | `@vue-godot/device/audio-session` | `requestAudioFocus({ usage, mayDuck })` gives an `AudioFocus`, or `null` when the system refuses. `getAudioRoute()`, `onAudioRouteChange()`. |
 | `@vue-godot/device/network` | `getNetworkState()` and `onNetworkChange()`: online, validated, type, metered. `null` without an adapter. |
 | `@vue-godot/device/native` | Variant readers, signal connection and scheduler for packages that bridge a native add-on. Apps do not need it. |

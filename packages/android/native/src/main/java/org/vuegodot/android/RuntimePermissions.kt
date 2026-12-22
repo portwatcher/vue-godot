@@ -19,6 +19,8 @@ import androidx.core.content.ContextCompat
  * "denied" means that Android will not ask again; only its settings help then.
  * Android does not say so directly: it shows no explanation wish both before
  * the first question and after the last one, so the first refusal is stored.
+ * In the settings the user can choose "ask every time", which Android does not
+ * say either: a visit there makes a stored refusal unsure until the next question.
  */
 internal class RuntimePermissions(private val activity: ComponentActivity, private val reply: (Map<String, Any>) -> Unit) {
     private val refusals = activity.getSharedPreferences("vuegodot_permissions", Context.MODE_PRIVATE)
@@ -27,6 +29,7 @@ internal class RuntimePermissions(private val activity: ComponentActivity, priva
     private val dialog = activity.activityResultRegistry.register("vuegodot.permission", ActivityResultContracts.RequestPermission()) {
         val (id, name) = waiting ?: return@register
         waiting = null
+        if (refusals.getBoolean(unsure(name), false)) refusals.edit().remove(unsure(name)).putBoolean(name, true).apply()
         reply(mapOf("id" to id, "state" to query(name)))
     }
 
@@ -37,7 +40,7 @@ internal class RuntimePermissions(private val activity: ComponentActivity, priva
         val permission = androidName(name) ?: return "unknown"
         val granted = ContextCompat.checkSelfPermission(activity, permission) == PackageManager.PERMISSION_GRANTED
         val mayExplain = ActivityCompat.shouldShowRequestPermissionRationale(activity, permission)
-        if (granted) refusals.edit().remove(name).apply()
+        if (granted) refusals.edit().remove(name).remove(unsure(name)).apply()
         if (mayExplain) refusals.edit().putBoolean(name, true).apply()
         return stateOf(granted, mayExplain, refusals.getBoolean(name, false))
     }
@@ -52,6 +55,8 @@ internal class RuntimePermissions(private val activity: ComponentActivity, priva
     }
 
     fun openSettings() {
+        val refused = refusals.all.keys.filter { it in NAMES }
+        refusals.edit().apply { refused.forEach { remove(it).putBoolean(unsure(it), true) } }.apply()
         val details = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", activity.packageName, null))
         activity.startActivity(details)
     }
@@ -62,7 +67,11 @@ internal class RuntimePermissions(private val activity: ComponentActivity, priva
         else -> null
     }
 
+    private fun unsure(name: String) = "$name.unsure"
+
     companion object {
+        private val NAMES = setOf("microphone", "notifications")
+
         fun stateOf(granted: Boolean, mayExplain: Boolean, refusedBefore: Boolean): String = when {
             granted -> "granted"
             refusedBefore && !mayExplain -> "denied"

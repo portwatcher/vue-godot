@@ -3,6 +3,8 @@ package org.vuegodot.android
 import android.app.Activity
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.Vibrator
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -25,6 +27,7 @@ import org.json.JSONObject
  * the signal says that something waits, `takeEvents` returns it in order.
  */
 class VueGodotAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
+    private val handler = Handler(Looper.getMainLooper())
     private val events = EventQueue { emitSignal(EVENTS_PENDING) }
     private val pages = BrowserPages { events.addReply("browser", it) }
     private val storage = worker("vuegodot-secure-storage")
@@ -38,6 +41,8 @@ class VueGodotAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
     private var files: FileExchange? = null
     private var permissions: RuntimePermissions? = null
     @Volatile private var microphone: MicrophoneCapture? = null
+    /** "active", "inactive" or "background". */
+    @Volatile private var state = "inactive"
     private val audio by lazy {
         AudioSession(context!!, { events.add("audio-focus", it) }, { events.add("audio-route", it) })
     }
@@ -61,6 +66,8 @@ class VueGodotAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
 
     override fun onMainPause() {
         appState("inactive")
+        // Android can tell about the background some seconds later.
+        endInactiveCapture()
         sensors.pause()
         pages.onPause()
     }
@@ -76,7 +83,12 @@ class VueGodotAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
         pages.onResume()
     }
 
+    private fun endInactiveCapture() {
+        if (state != "active") microphone?.takeUnless { it.keepWhileInactive }?.stop("inactive")
+    }
+
     private fun appState(state: String) {
+        this.state = state
         Diagnostics.log { "app $state" }
         events.add("app-state", mapOf("state" to state, "at" to System.currentTimeMillis()))
     }
@@ -153,11 +165,19 @@ class VueGodotAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
     fun startMicrophone(id: Int, options: String) {
         microphone?.stop("stopped")
         val wanted = JSONObject(options)
-        microphone = MicrophoneCapture(
+        val capture = MicrophoneCapture(
             id, wanted.getInt("sampleRate"), wanted.getInt("blockMs"), wanted.getInt("maxQueueMs"), wanted.getBoolean("voiceProcessing"),
+            wanted.getBoolean("keepWhileInactive"),
             { events.add("microphone-blocks", latestOnly = true) },
             { events.addReply("microphone", it) },
-        ).also { it.start() }
+        )
+        microphone = capture
+        when (state) {
+            "background" -> return capture.stop("background")
+            // The answer to a permission question comes just before the app is active again.
+            "inactive" -> handler.postDelayed({ if (microphone === capture) endInactiveCapture() }, RESUME_WAIT_MS)
+        }
+        capture.start()
     }
 
     @UsedByGodot
@@ -245,5 +265,6 @@ class VueGodotAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
 
     private companion object {
         const val EVENTS_PENDING = "events_pending"
+        const val RESUME_WAIT_MS = 1000L
     }
 }

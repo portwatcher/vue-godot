@@ -5,6 +5,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.security.GeneralSecurityException
 import java.security.MessageDigest
+import java.security.UnrecoverableKeyException
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
@@ -15,7 +16,10 @@ interface KeySource {
     fun currentId(): String?
     /** Create a key and return its id. */
     fun create(): String
-    /** The key, or null when it does not exist or can no longer be used. */
+    /**
+     * The key, or null when it is gone for ever. Throws when it cannot be read now:
+     * the Keystore may give it again later.
+     */
     fun find(id: String): SecretKey?
     fun delete(id: String)
 }
@@ -53,17 +57,22 @@ class SecureStore(private val directory: File, private val keys: KeySource) {
     }
 
     fun write(store: String, item: String, value: String) {
-        // A current key that cannot be used any more is replaced; items it
-        // encrypted read as key-lost.
+        // A current key that is gone is replaced; items it encrypted read as
+        // key-lost. One that cannot be read now stays: other items need it.
         val id = keys.currentId()
-        val usable = id?.let(keys::find)
+        var gone = false
+        val usable = try {
+            id?.let(keys::find).also { gone = it == null }
+        } catch (_: UnrecoverableKeyException) {
+            null
+        }
         val keyId: String
         val key: SecretKey
         if (id != null && usable != null) {
             keyId = id
             key = usable
         } else {
-            id?.let(keys::delete)
+            if (gone) id?.let(keys::delete)
             keyId = keys.create()
             key = keys.find(keyId) ?: throw SecureStoreException("failed", "The new key cannot be used.")
         }

@@ -1,6 +1,7 @@
 package org.vuegodot.android
 
 import java.io.File
+import java.security.UnrecoverableKeyException
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import org.junit.Assert.assertEquals
@@ -16,6 +17,8 @@ import org.junit.rules.TemporaryFolder
 class SecureStoreTest {
     private class FakeKeys : KeySource {
         val keys = linkedMapOf<String, SecretKey?>()
+        /** The Keystore cannot read these keys now. */
+        val busy = mutableSetOf<String>()
         private var next = 1
         override fun currentId() = keys.keys.lastOrNull()
         override fun create(): String {
@@ -23,7 +26,10 @@ class SecureStoreTest {
             keys[id] = KeyGenerator.getInstance("AES").run { init(256); generateKey() }
             return id
         }
-        override fun find(id: String) = keys[id]
+        override fun find(id: String): SecretKey? {
+            if (id in busy) throw UnrecoverableKeyException("busy")
+            return keys[id]
+        }
         override fun delete(id: String) { keys.remove(id) }
     }
 
@@ -88,6 +94,19 @@ class SecureStoreTest {
         store.write("app", "token", "new")
         assertEquals("new", store.read("app", "token"))
         assertEquals(1, keys.keys.size)
+    }
+
+    @Test
+    fun `a key that cannot be read for a moment is kept`() {
+        store.write("app", "token", "old")
+        val first = keys.currentId()!!
+        keys.busy += first
+        assertThrows(UnrecoverableKeyException::class.java) { store.read("app", "token") }
+        store.write("app", "other", "new")
+        assertEquals("new", store.read("app", "other"))
+        keys.busy.clear()
+        assertEquals("old", store.read("app", "token"))
+        assertEquals("new", store.read("app", "other"))
     }
 
     @Test

@@ -28,9 +28,13 @@ internal class BrowserPages(private val onEvent: (Map<String, Any>) -> Unit) {
     private val handler = Handler(Looper.getMainLooper())
     private var page = 0
     private var left = false
+    private var resumed = false
+    /** A page to open when the app is in front again. */
+    private var waiting: (() -> Unit)? = null
     private var release: () -> Unit = {}
 
     fun open(activity: Activity, id: Int, url: String, toolbarColor: String) {
+        waiting = null
         val uri = Uri.parse(url)
         val browser = CustomTabsClient.getPackageName(activity, null)
         if (browser == null) {
@@ -52,8 +56,16 @@ internal class BrowserPages(private val onEvent: (Map<String, Any>) -> Unit) {
         }
     }
 
-    // The messages hold no address: a page address can carry a secret.
+    /**
+     * Android starts no page while the user is elsewhere, and says nothing: the
+     * page then opens when the user is back. The messages hold no address,
+     * because a page address can carry a secret.
+     */
     private fun launch(id: Int, start: () -> Unit) {
+        if (!resumed) {
+            waiting = { launch(id, start) }
+            return
+        }
         val problem = try {
             start()
             page = id
@@ -72,10 +84,10 @@ internal class BrowserPages(private val onEvent: (Map<String, Any>) -> Unit) {
     private fun withSession(activity: Activity, browser: String, next: (CustomTabsSession?) -> Unit) {
         release()
         val context: Context = activity.applicationContext
-        var waiting = true
+        var connecting = true
         val proceed = { session: CustomTabsSession? ->
-            if (waiting) {
-                waiting = false
+            if (connecting) {
+                connecting = false
                 next(session)
             }
         }
@@ -89,17 +101,23 @@ internal class BrowserPages(private val onEvent: (Map<String, Any>) -> Unit) {
         // Bound until the user is back: it also keeps the browser alive.
         release = {
             release = {}
-            waiting = false
+            connecting = false
             context.unbindService(connection)
         }
         if (bound) handler.postDelayed({ proceed(null) }, SESSION_WAIT_MS) else proceed(null)
     }
 
     fun onPause() {
+        resumed = false
         if (page != 0) left = true
     }
 
     fun onResume() {
+        resumed = true
+        waiting?.let {
+            waiting = null
+            return it()
+        }
         if (page == 0 || !left) return
         onEvent(mapOf("id" to page, "state" to "returned"))
         page = 0

@@ -191,7 +191,8 @@ internal class FileExchange(
     }
 
     private fun write(source: File, target: Uri) {
-        val output = app.contentResolver.openOutputStream(target) ?: throw IOException("The new file cannot be opened.")
+        // "w" alone can keep the end of a larger file that the user replaces.
+        val output = app.contentResolver.openOutputStream(target, "wt") ?: throw IOException("The new file cannot be opened.")
         output.use { out -> source.inputStream().use { it.copyTo(out) } }
     }
 

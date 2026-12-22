@@ -5,7 +5,7 @@ import type { NativeMicrophoneBlock } from '../native/bridge.js'
 import { androidStatus } from '../status.js'
 import type { AndroidServicePart } from './part.js'
 
-const END_REASONS: ReadonlyArray<MicrophoneCaptureEnd['reason']> = ['background', 'interrupted', 'device-lost']
+const END_REASONS: ReadonlyArray<MicrophoneCaptureEnd['reason']> = ['inactive', 'background', 'interrupted', 'device-lost']
 
 function toBlock({ pcm16, rms, peak, droppedBefore }: NativeMicrophoneBlock, sampleRate: number): MicrophoneBlock {
   const frameCount = pcm16.byteLength >> 1
@@ -74,8 +74,8 @@ export function createAndroidMicrophone(): AndroidServicePart {
         },
       }
       current = capture
-      const { sampleRate, blockMs, maxQueueMs, voiceProcessing } = request
-      nativeAndroid.startMicrophone(id, { sampleRate, blockMs, maxQueueMs, voiceProcessing })
+      const { sampleRate, blockMs, maxQueueMs, voiceProcessing, keepWhileInactive } = request
+      nativeAndroid.startMicrophone(id, { sampleRate, blockMs, maxQueueMs, voiceProcessing, keepWhileInactive })
     })
   }
 

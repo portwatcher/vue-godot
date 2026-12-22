@@ -272,12 +272,13 @@ export interface MicrophoneBlock {
 }
 
 /**
+ * - `inactive`: the app is not in front any more (see `keepWhileInactive`).
  * - `background`: the app is not on the screen; the system gives no sound there.
  * - `interrupted`: a call or another app has the microphone.
  * - `replaced`: a newer capture started.
  */
 export interface MicrophoneCaptureEnd {
-  reason: 'background' | 'interrupted' | 'replaced' | 'device-lost' | 'failed'
+  reason: 'inactive' | 'background' | 'interrupted' | 'replaced' | 'device-lost' | 'failed'
   message?: string
 }
 
@@ -290,6 +291,12 @@ export interface MicrophoneCaptureRequest {
   maxQueueMs: number
   /** Echo cancellation and noise suppression of the device. Default true. */
   voiceProcessing: boolean
+  /**
+   * Go on while the app is visible but not in front, e.g. behind a dialog of
+   * the system. The system can tell seconds late that the user left the app, and
+   * the capture then goes on until it does. Default false.
+   */
+  keepWhileInactive: boolean
   onBlock: (block: MicrophoneBlock) => void
   /** The capture ended without stop(). */
   onEnd?: (end: MicrophoneCaptureEnd) => void

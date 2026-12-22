@@ -202,7 +202,7 @@ export const nativeAndroid = {
   openAppSettings(): void {
     call('openAppSettings')
   },
-  startMicrophone(id: number, options: { sampleRate: number; blockMs: number; maxQueueMs: number; voiceProcessing: boolean }): void {
+  startMicrophone(id: number, options: { sampleRate: number; blockMs: number; maxQueueMs: number; voiceProcessing: boolean; keepWhileInactive: boolean }): void {
     call('startMicrophone', id, JSON.stringify(options))
   },
   stopMicrophone(id: number): void {

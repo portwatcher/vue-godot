@@ -35,7 +35,7 @@ internal class Notifications(private val context: Context) {
         val id = options.getString("id")
         val url = options.optString("openUrl")
         val open = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: Intent()
-        if (url.isNotEmpty()) open.setAction(Intent.ACTION_VIEW).setData(Uri.parse(url)).putExtra(LinkIntake.SOURCE, "notification")
+        if (url.isNotEmpty()) NotificationMark.put(context, open.setAction(Intent.ACTION_VIEW).setData(Uri.parse(url)))
         // The id keeps the targets of two notifications apart.
         val target = PendingIntent.getActivity(context, id.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val body = options.optString("body")

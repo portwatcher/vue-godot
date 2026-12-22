@@ -17,8 +17,8 @@ import kotlin.concurrent.thread
 /**
  * The microphone as 16-bit mono blocks, read on a thread of its own.
  *
- * It ends when the app goes to the background (Android gives silence there),
- * and when Android silences it for another app or a call.
+ * The plugin ends it when the app is not in front any more. It ends itself
+ * when Android silences it for another app or a call.
  */
 @SuppressLint("MissingPermission") // The plugin checks it before a start.
 internal class MicrophoneCapture(
@@ -27,6 +27,7 @@ internal class MicrophoneCapture(
     blockMs: Int,
     maxQueueMs: Int,
     private val voiceProcessing: Boolean,
+    val keepWhileInactive: Boolean,
     private val onBlocks: () -> Unit,
     private val onEvent: (Map<String, Any>) -> Unit,
 ) {
