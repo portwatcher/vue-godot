@@ -110,7 +110,7 @@ export async function runChecks({ document, host, input, frames, viewport, addre
   equal('img: from the disk, in another size', (host.textures.get(disk._id) as Texture2D | undefined)?.get_width(), 192)
 
   // ---------------------------------------------------------------- sound
-  const tone = 'user://check-tone.wav'
+  const tone = 'user://check tone é.wav'
   const wave = FileAccess.open(tone, FileAccess.ModeFlags.WRITE)!
   wave.store_buffer(PackedByteArray.fromTypedArray(silentWave(0.5)))
   wave.close()

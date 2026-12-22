@@ -46,9 +46,9 @@ export function resolveUrl(url: string): ParsedUrl | null {
   }
 }
 
-/** The full address of a picture, a sound or a link. `res:`, `user:`, `data:` and `blob:` stay as they are. */
+/** The full address of a picture or a sound. A `data:` address stays as it is: parsing a big picture byte by byte is slow. */
 export function absoluteUrl(url: string): string {
-  return /^(?!https?:)[a-z][a-z\d+.-]*:/i.test(url) ? url : (resolveUrl(url)?.href ?? url)
+  return /^data:/i.test(url) ? url : (resolveUrl(url)?.href ?? url)
 }
 
 export function reportError(error: unknown): void {

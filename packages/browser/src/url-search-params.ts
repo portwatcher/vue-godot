@@ -2,6 +2,13 @@
 // URLSearchParams polyfill for the Godot JavaScript Runtime
 // ---------------------------------------------------------------------------
 
+import {
+  decodeUtf8,
+  encodeUtf8,
+  percentDecodeToBytes,
+  percentEncodeByte,
+} from './utf8.js'
+
 export type GodotURLSearchParamsInit =
   | string
   | GodotURLSearchParams
@@ -10,12 +17,28 @@ export type GodotURLSearchParamsInit =
 
 type SearchParamEntry = [string, string]
 
+const NEEDS_DECODING = /[%\u{80}-\u{10ffff}]/u
+const NEEDS_ENCODING = /[^A-Za-z0-9*\-._]/
+
 function decodeParam(value: string): string {
-  return decodeURIComponent(value.replace(/\+/g, ' '))
+  const spaced = value.replace(/\+/g, ' ')
+  // Malformed escapes and invalid UTF-8 must not throw, unlike
+  // decodeURIComponent().
+  return NEEDS_DECODING.test(spaced)
+    ? decodeUtf8(percentDecodeToBytes(spaced))
+    : spaced
 }
 
 function encodeParam(value: string): string {
-  return encodeURIComponent(value).replace(/%20/g, '+')
+  if (!NEEDS_ENCODING.test(value)) return value
+  return value.replace(/[^A-Za-z0-9*\-._]+/g, (run) => {
+    const bytes = encodeUtf8(run)
+    let output = ''
+    for (let i = 0; i < bytes.length; i++) {
+      output += bytes[i] === 0x20 ? '+' : percentEncodeByte(bytes[i])
+    }
+    return output
+  })
 }
 
 function hasIterator(
@@ -111,7 +134,8 @@ export class GodotURLSearchParams implements Iterable<SearchParamEntry> {
   }
 
   sort(): void {
-    this._entries.sort(([a], [b]) => a.localeCompare(b))
+    // The specification orders by UTF-16 code unit, not by locale.
+    this._entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     this._notifyChange()
   }
 
@@ -139,6 +163,10 @@ export class GodotURLSearchParams implements Iterable<SearchParamEntry> {
     return this._entries
       .map(([key, value]) => [key, value] as SearchParamEntry)
       [Symbol.iterator]()
+  }
+
+  get [Symbol.toStringTag](): string {
+    return 'URLSearchParams'
   }
 
   toString(): string {

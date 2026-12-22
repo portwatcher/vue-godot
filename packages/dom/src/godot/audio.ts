@@ -1,6 +1,6 @@
 import { type AudioStream, AudioStreamMP3, AudioStreamOggVorbis, AudioStreamPlayer, AudioStreamWAV, Callable, Node, PackedByteArray, ResourceLoader } from 'godot'
 import type { LoadedAudio, Platform } from '../platform.js'
-import { download, hasBytes, readFile } from './files.js'
+import { download, hasBytes, localPath, readFile } from './files.js'
 
 export interface AudioLoaderOptions {
   /** Maps the address of a sound, for example `/click.mp3` to `res://assets/click.mp3`. */
@@ -22,7 +22,7 @@ function decode(bytes: Uint8Array): AudioStream | null {
 /** `platform.loadAudio` for Godot. The players become children of `parent`, which has to be in the scene tree. */
 export function createAudioLoader(parent: Node, { resolve = (url) => url, bus = 'Master' }: AudioLoaderOptions = {}): NonNullable<Platform['loadAudio']> {
   return async (url, onEnd) => {
-    const path = resolve(url)
+    const path = localPath(resolve(url))
     let stream: AudioStream | null
     if (path.startsWith('res://') && ResourceLoader.exists(path)) stream = ResourceLoader.load(path) as AudioStream | null
     else {

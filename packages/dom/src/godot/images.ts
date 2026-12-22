@@ -1,7 +1,7 @@
 import { DirAccess, Expression, FileAccess, Image, ImageTexture, PackedByteArray, ResourceLoader, Texture2D, WorkerThreadPool } from 'godot'
 import { digestSync, GodotTextEncoder } from '@vue-godot/browser'
 import { nextFrame } from '../env.js'
-import { download, hasBytes, readFile } from './files.js'
+import { download, hasBytes, localPath, readFile } from './files.js'
 import type { LoadedImage, Platform, Size } from '../platform.js'
 
 export interface ImageLoaderOptions {
@@ -195,7 +195,7 @@ export function createImageLoader(options: ImageLoaderOptions = {}): NonNullable
     return bytes
   }
   const decode = async (url: string, fit: (source: Size) => Size | null): Promise<[number, Entry]> => {
-    const path = resolve(url)
+    const path = localPath(resolve(url))
     if (path.startsWith('res://') && ResourceLoader.exists(path)) {
       const texture = ResourceLoader.load(path)
       if (!(texture instanceof Texture2D)) throw new Error('The resource is not a picture')

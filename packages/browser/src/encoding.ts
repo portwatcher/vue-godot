@@ -4,15 +4,15 @@
 // Only UTF-8 is supported (matching the web platform's practical reality).
 // ---------------------------------------------------------------------------
 
-/**
- * Minimal TextEncoder — encodes a JS string into a UTF-8 Uint8Array.
- */
+import { encodeUtf8, Utf8Decoder } from './utf8.js'
+
 interface NativeTextEncoderLike {
   encode(input?: string): Uint8Array
 }
 
 type NativeTextEncoderConstructor = new () => NativeTextEncoderLike
 
+/** UTF-8 `TextEncoder`. */
 export class GodotTextEncoder {
   readonly encoding = 'utf-8'
 
@@ -28,173 +28,89 @@ export class GodotTextEncoder {
         input,
       )
     }
-
-    const bytes: number[] = []
-    for (let i = 0; i < input.length; i++) {
-      let code = input.charCodeAt(i)
-
-      // Handle surrogate pairs
-      if (code >= 0xd800 && code <= 0xdbff && i + 1 < input.length) {
-        const lo = input.charCodeAt(i + 1)
-        if (lo >= 0xdc00 && lo <= 0xdfff) {
-          code = ((code - 0xd800) << 10) + (lo - 0xdc00) + 0x10000
-          i++
-        }
-      }
-
-      if (code < 0x80) {
-        bytes.push(code)
-      } else if (code < 0x800) {
-        bytes.push(0xc0 | (code >> 6), 0x80 | (code & 0x3f))
-      } else if (code < 0x10000) {
-        bytes.push(
-          0xe0 | (code >> 12),
-          0x80 | ((code >> 6) & 0x3f),
-          0x80 | (code & 0x3f),
-        )
-      } else {
-        bytes.push(
-          0xf0 | (code >> 18),
-          0x80 | ((code >> 12) & 0x3f),
-          0x80 | ((code >> 6) & 0x3f),
-          0x80 | (code & 0x3f),
-        )
-      }
-    }
-
-    return new Uint8Array(bytes)
+    return encodeUtf8(String(input))
   }
 
   encodeInto(
     source: string,
     destination: Uint8Array,
   ): { read: number; written: number } {
-    const encoded = this.encode(source)
-    const written = Math.min(encoded.length, destination.byteLength)
-    destination.set(encoded.subarray(0, written))
-    // Count how many source chars were consumed for `written` bytes
-    // (approximation — correct for ASCII, conservative for multi-byte)
     let read = 0
-    let byteCount = 0
-    while (read < source.length && byteCount < written) {
-      const code = source.charCodeAt(read)
-      if (code < 0x80) byteCount += 1
-      else if (code < 0x800) byteCount += 2
-      else if (code >= 0xd800 && code <= 0xdbff) {
-        byteCount += 4
-        read++ // skip low surrogate
-      } else byteCount += 3
-      read++
+    let written = 0
+    for (const char of source) {
+      const bytes = encodeUtf8(char)
+      if (written + bytes.length > destination.length) break
+      destination.set(bytes, written)
+      written += bytes.length
+      read += char.length
     }
     return { read, written }
   }
 }
 
-/**
- * Minimal TextDecoder — decodes a UTF-8 byte sequence into a JS string.
- */
-interface NativeTextDecoderLike {
-  decode(input?: ArrayBuffer | Uint8Array | ArrayBufferView): string
+const UTF8_LABELS = new Set([
+  'unicode-1-1-utf-8',
+  'unicode11utf8',
+  'unicode20utf8',
+  'utf-8',
+  'utf8',
+  'x-unicode20utf8',
+])
+
+/** View any `BufferSource` as bytes without a copy. */
+export function toUint8Array(input: ArrayBuffer | ArrayBufferView): Uint8Array {
+  if (input instanceof Uint8Array) return input
+  return ArrayBuffer.isView(input)
+    ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+    : new Uint8Array(input)
 }
 
-type NativeTextDecoderConstructor = new (
-  encoding?: string,
-  options?: { fatal?: boolean; ignoreBOM?: boolean },
-) => NativeTextDecoderLike
-
+/** UTF-8 `TextDecoder` with `stream`, `fatal`, and `ignoreBOM`. */
 export class GodotTextDecoder {
   readonly encoding = 'utf-8'
   readonly fatal: boolean
   readonly ignoreBOM: boolean
 
+  private _decoder: Utf8Decoder | null = null
+  private _bomSeen = false
+
   constructor(
-    _encoding: string = 'utf-8',
+    label: string = 'utf-8',
     options?: { fatal?: boolean; ignoreBOM?: boolean },
   ) {
+    if (!UTF8_LABELS.has(String(label).trim().toLowerCase())) {
+      throw new RangeError(`TextDecoder: unsupported encoding "${label}".`)
+    }
     this.fatal = options?.fatal ?? false
     this.ignoreBOM = options?.ignoreBOM ?? false
   }
 
-  decode(input?: ArrayBuffer | Uint8Array | ArrayBufferView): string {
-    if (!input) return ''
-
-    // Fast path
-    const g: Record<string, unknown> = globalThis
-    const TextDecoderCtor = g['TextDecoder']
-    if (
-      typeof TextDecoderCtor === 'function' &&
-      TextDecoderCtor !== GodotTextDecoder
-    ) {
-      return new (TextDecoderCtor as NativeTextDecoderConstructor)('utf-8', {
-        fatal: this.fatal,
-        ignoreBOM: this.ignoreBOM,
-      }).decode(input)
+  decode(
+    input?: ArrayBuffer | ArrayBufferView,
+    options?: { stream?: boolean },
+  ): string {
+    const stream = options?.stream ?? false
+    const decoder = (this._decoder ??= new Utf8Decoder(this.fatal))
+    let text: string
+    try {
+      text = decoder.decode(
+        input ? toUint8Array(input) : new Uint8Array(0),
+        !stream,
+      )
+    } catch (error) {
+      this._decoder = null
+      this._bomSeen = false
+      throw error
     }
 
-    const bytes =
-      input instanceof Uint8Array
-        ? input
-        : new Uint8Array(
-            'buffer' in input
-              ? (input as ArrayBufferView).buffer
-              : (input as ArrayBuffer),
-          )
-
-    let result = ''
-    let i = 0
-
-    // Skip BOM if present and not ignored
-    if (
-      !this.ignoreBOM &&
-      bytes.length >= 3 &&
-      bytes[0] === 0xef &&
-      bytes[1] === 0xbb &&
-      bytes[2] === 0xbf
-    ) {
-      i = 3
+    if (!this._bomSeen && text !== '') {
+      this._bomSeen = true
+      if (!this.ignoreBOM && text.charCodeAt(0) === 0xfeff) text = text.slice(1)
     }
-
-    while (i < bytes.length) {
-      const byte = bytes[i]
-      let codePoint: number
-
-      if (byte < 0x80) {
-        codePoint = byte
-        i++
-      } else if ((byte & 0xe0) === 0xc0) {
-        codePoint = ((byte & 0x1f) << 6) | (bytes[i + 1] & 0x3f)
-        i += 2
-      } else if ((byte & 0xf0) === 0xe0) {
-        codePoint =
-          ((byte & 0x0f) << 12) |
-          ((bytes[i + 1] & 0x3f) << 6) |
-          (bytes[i + 2] & 0x3f)
-        i += 3
-      } else if ((byte & 0xf8) === 0xf0) {
-        codePoint =
-          ((byte & 0x07) << 18) |
-          ((bytes[i + 1] & 0x3f) << 12) |
-          ((bytes[i + 2] & 0x3f) << 6) |
-          (bytes[i + 3] & 0x3f)
-        i += 4
-      } else {
-        // Invalid byte — replacement character
-        codePoint = 0xfffd
-        i++
-      }
-
-      if (codePoint > 0xffff) {
-        // Encode as surrogate pair
-        codePoint -= 0x10000
-        result += String.fromCharCode(
-          0xd800 + (codePoint >> 10),
-          0xdc00 + (codePoint & 0x3ff),
-        )
-      } else {
-        result += String.fromCharCode(codePoint)
-      }
+    if (!stream) {
+      this._decoder = null
+      this._bomSeen = false
     }
-
-    return result
+    return text
   }
 }

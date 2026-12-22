@@ -420,6 +420,7 @@ async function downloadRemoteTexture(
 ): Promise<DecodedRemoteTexture | null> {
   const res = await godotFetch(url)
   if (!res.ok) {
+    await res.body?.cancel()
     return null
   }
 

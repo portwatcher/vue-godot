@@ -7,6 +7,16 @@ interface FetchAnswer {
   arrayBuffer(): Promise<ArrayBuffer>
 }
 
+/** An address has spaces and other letters percent-encoded, but a path of Godot has not. */
+export function localPath(url: string): string {
+  if (!/^(res|user):/.test(url)) return url
+  try {
+    return decodeURIComponent(url)
+  } catch {
+    return url // A file name with a plain percent sign.
+  }
+}
+
 export function readFile(path: string): Uint8Array | null {
   const bytes = FileAccess.get_file_as_bytes(path)
   return bytes.size() ? new Uint8Array(bytes.to_array_buffer()) : null

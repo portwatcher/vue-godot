@@ -43,7 +43,11 @@ test('fetch accepts Request input without consuming the original body', async ()
     method: 2,
     methodName: 'POST',
     path: '/upload?q=1',
-    headers: ['x-test: 1', 'host: api.example.com:9443'],
+    headers: [
+      'x-test: 1',
+      'content-type: text/plain;charset=UTF-8',
+      'host: api.example.com:9443',
+    ],
     body: 'payload',
     bodyBytes: [112, 97, 121, 108, 111, 97, 100],
   })

@@ -3,8 +3,12 @@ export {}
 declare global {
   type AbortController = import('../dist/abort.js').GodotAbortController
   type AbortSignal = import('../dist/abort.js').GodotAbortSignal
+  type ByteLengthQueuingStrategy =
+    import('../dist/streams.js').ByteLengthQueuingStrategy
+  type CountQueuingStrategy = import('../dist/streams.js').CountQueuingStrategy
+  type DOMException = import('../dist/dom-exception.js').GodotDOMException
   type Blob = import('../dist/blob.js').GodotBlob
-  type BlobPart = ArrayBuffer | Uint8Array | string | Blob
+  type BlobPart = import('../dist/blob.js').GodotBlobPart
   type BodyInit = import('../dist/body.js').GodotBodyInit
   type CloseEvent = import('../dist/websocket.js').GodotCloseEvent
   type Crypto = import('../dist/crypto.js').GodotWebCrypto
@@ -39,28 +43,48 @@ declare global {
   type PermissionStatus = import('../dist/navigator.js').GodotPermissionStatus
   type Permissions = import('../dist/navigator.js').GodotPermissions
   type PopStateEvent = import('../dist/history.js').PopStateEvent
+  type ReadableStream<R = unknown> =
+    import('../dist/streams.js').ReadableStream<R>
   type Request = import('../dist/request.js').GodotRequest
   type RequestInfo = import('../dist/request.js').GodotRequestInput
   type RequestInit = import('../dist/request.js').GodotRequestInit
   type RequestRedirect = import('../dist/request.js').GodotRequestRedirect
   type Response = import('../dist/response.js').GodotResponse
+  type ResponseInit = import('../dist/response.js').GodotResponseInit
   type Storage = import('../dist/storage.js').GodotStorage
   type TextDecoder = import('../dist/encoding.js').GodotTextDecoder
   type TextEncoder = import('../dist/encoding.js').GodotTextEncoder
+  type TextDecoderStream = import('../dist/streams.js').GodotTextDecoderStream
+  type TextEncoderStream = import('../dist/streams.js').GodotTextEncoderStream
+  type TransformStream<
+    I = unknown,
+    O = unknown,
+  > = import('../dist/streams.js').TransformStream<I, O>
+  type WritableStream<W = unknown> =
+    import('../dist/streams.js').WritableStream<W>
   type URL = import('../dist/url.js').GodotURL
-  type URLSearchParams = import('../dist/url-search-params.js').GodotURLSearchParams
+  type URLSearchParams =
+    import('../dist/url-search-params.js').GodotURLSearchParams
   type WebSocket = import('../dist/websocket.js').GodotWebSocket
 
   var AbortController: typeof import('../dist/abort.js').GodotAbortController
   var AbortSignal: typeof import('../dist/abort.js').GodotAbortSignal
   var Blob: typeof import('../dist/blob.js').GodotBlob
+  var ByteLengthQueuingStrategy: typeof import('../dist/streams.js').ByteLengthQueuingStrategy
+  var CountQueuingStrategy: typeof import('../dist/streams.js').CountQueuingStrategy
+  var DOMException: typeof import('../dist/dom-exception.js').GodotDOMException
+  var Event: typeof import('../dist/event-target.js').GodotEvent
+  var EventTarget: typeof import('../dist/event-target.js').GodotEventTarget
+  var ReadableStream: typeof import('../dist/streams.js').ReadableStream
+  var TextDecoderStream: typeof import('../dist/streams.js').GodotTextDecoderStream
+  var TextEncoderStream: typeof import('../dist/streams.js').GodotTextEncoderStream
+  var TransformStream: typeof import('../dist/streams.js').TransformStream
+  var WritableStream: typeof import('../dist/streams.js').WritableStream
   var CloseEvent: typeof import('../dist/websocket.js').GodotCloseEvent
   var Crypto: typeof import('../dist/crypto.js').GodotWebCrypto
   var SubtleCrypto: typeof import('../dist/crypto.js').GodotSubtleCrypto
-  var DeviceMotionEvent:
-    typeof import('../dist/device-sensors.js').GodotDeviceMotionEvent
-  var DeviceOrientationEvent:
-    typeof import('../dist/device-sensors.js').GodotDeviceOrientationEvent
+  var DeviceMotionEvent: typeof import('../dist/device-sensors.js').GodotDeviceMotionEvent
+  var DeviceOrientationEvent: typeof import('../dist/device-sensors.js').GodotDeviceOrientationEvent
   var File: typeof import('../dist/file.js').GodotFile
   var FileReader: typeof import('../dist/file-reader.js').GodotFileReader
   var FormData: typeof import('../dist/form-data.js').GodotFormData
@@ -69,13 +93,11 @@ declare global {
   var Location: typeof import('../dist/history.js').GodotLocation
   var MediaDevices: typeof import('../dist/media-devices.js').GodotMediaDevices
   var MediaStream: typeof import('../dist/media-devices.js').GodotMediaStream
-  var MediaStreamTrack:
-    typeof import('../dist/media-devices.js').GodotMediaStreamTrack
+  var MediaStreamTrack: typeof import('../dist/media-devices.js').GodotMediaStreamTrack
   var MessageEvent: typeof import('../dist/websocket.js').GodotMessageEvent
   var Navigator: typeof import('../dist/navigator.js').GodotNavigator
   var Notification: typeof import('../dist/notifications.js').GodotNotification
-  var PermissionStatus:
-    typeof import('../dist/navigator.js').GodotPermissionStatus
+  var PermissionStatus: typeof import('../dist/navigator.js').GodotPermissionStatus
   var Permissions: typeof import('../dist/navigator.js').GodotPermissions
   var PopStateEvent: typeof import('../dist/history.js').PopStateEvent
   var Request: typeof import('../dist/request.js').GodotRequest
@@ -84,8 +106,7 @@ declare global {
   var TextDecoder: typeof import('../dist/encoding.js').GodotTextDecoder
   var TextEncoder: typeof import('../dist/encoding.js').GodotTextEncoder
   var URL: typeof import('../dist/url.js').GodotURL
-  var URLSearchParams:
-    typeof import('../dist/url-search-params.js').GodotURLSearchParams
+  var URLSearchParams: typeof import('../dist/url-search-params.js').GodotURLSearchParams
   var WebSocket: typeof import('../dist/websocket.js').GodotWebSocket
 
   var crypto: import('../dist/crypto.js').GodotWebCrypto
@@ -94,11 +115,16 @@ declare global {
   var location: import('../dist/history.js').GodotLocation
   var navigator: import('../dist/navigator.js').GodotNavigator
   var performance: import('../dist/timing.js').GodotPerformance
+  var self: typeof globalThis
+  var window: typeof globalThis
   var sessionStorage: import('../dist/storage.js').GodotStorage
 
   function addEventListener(
     type: string,
-    listener: (event: import('../dist/event-target.js').GodotEvent) => void,
+    listener: import('../dist/event-target.js').GodotEventListener,
+    options?:
+      | boolean
+      | import('../dist/event-target.js').GodotAddEventListenerOptions,
   ): void
   function atob(data: string): string
   function btoa(data: string): string
@@ -115,7 +141,10 @@ declare global {
   function queueMicrotask(callback: () => void): void
   function removeEventListener(
     type: string,
-    listener: (event: import('../dist/event-target.js').GodotEvent) => void,
+    listener: import('../dist/event-target.js').GodotEventListener,
+    options?:
+      | boolean
+      | import('../dist/event-target.js').GodotAddEventListenerOptions,
   ): void
   function requestAnimationFrame(
     callback: import('../dist/timing.js').GodotAnimationFrameCallback,
@@ -130,4 +159,8 @@ declare global {
     timeout?: number,
     ...args: unknown[]
   ): number
+  function structuredClone<T>(
+    value: T,
+    options?: import('../dist/structured-clone.js').GodotStructuredSerializeOptions,
+  ): T
 }
