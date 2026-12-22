@@ -40,7 +40,7 @@ std::vector<Buffer> g_buffers; // never resized while the device is open
 size_t g_next = 0;
 size_t g_frames = 0;
 ULONGLONG g_last_data = 0;
-String g_name;
+std::wstring g_name; // no Godot type: a global is made before godot-cpp is ready
 int64_t g_session = 0; // 0: not running
 int64_t g_last_session = 0;
 // What the app has not read yet, also after the end of the session.
@@ -173,7 +173,7 @@ bool microphone_message(UINT message, WPARAM wparam, LPARAM) {
 void microphone_shutdown() {
 	close_device();
 	g_items.clear();
-	g_name = String();
+	g_name.clear();
 }
 
 } // namespace vgd_windows
@@ -247,7 +247,7 @@ Dictionary microphone_capture_start(const Dictionary &options) {
 	WAVEINCAPSW caps{};
 	UINT device = 0;
 	waveInGetID(g_device, &device);
-	g_name = waveInGetDevCapsW(device, &caps, sizeof(caps)) == MMSYSERR_NOERROR ? String(caps.szPname) : String();
+	g_name = waveInGetDevCapsW(device, &caps, sizeof(caps)) == MMSYSERR_NOERROR ? caps.szPname : L"";
 
 	emit_deferred("microphone_capture_started", g_session, microphone_capture_state());
 	Dictionary result = success();
@@ -287,7 +287,7 @@ Dictionary microphone_capture_state() {
 	result["running"] = running;
 	result["starting"] = false;
 	result["session"] = g_session;
-	result["device"] = running ? g_name : String();
+	result["device"] = running ? String(g_name.c_str()) : String();
 	result["sample_rate"] = running ? static_cast<double>(RATE) : 0.0;
 	result["channels"] = running ? 1 : 0;
 	result["block_frames"] = running ? static_cast<int64_t>(g_frames) : static_cast<int64_t>(0);
