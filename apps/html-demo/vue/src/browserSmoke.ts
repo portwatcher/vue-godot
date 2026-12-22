@@ -35,6 +35,8 @@ import {
   createGeolocationAdapter,
   createMediaDevicesAdapter,
   type DeviceCapabilityAdapter,
+  type NetworkAdapter,
+  type NetworkState,
 } from '@vue-godot/device'
 
 export interface BrowserSmokeResult {
@@ -69,6 +71,7 @@ export const requiredBrowserSmokeNames = [
   'AbortController',
   'navigator.onLine',
   'navigator online events',
+  'navigator follows the network',
   'network reachability helpers',
   'navigator.permissions.query',
   'navigator.geolocation',
@@ -419,6 +422,32 @@ export async function runBrowserSmokeTests(
     )
   } catch (error) {
     results.push(failFromError('navigator online events', error))
+  }
+
+  try {
+    let change: (state: NetworkState) => void = () => undefined
+    const state: NetworkState = { online: false, validated: false, type: 'none', metered: false }
+    const network: NetworkAdapter = {
+      capability: 'network',
+      pluginName: 'html-demo-network',
+      readNetwork: () => state,
+      subscribeNetwork(handler) {
+        change = handler
+        return { disconnect: () => undefined }
+      },
+    }
+    const unregister = registerDeviceCapability(network)
+    const before = navigator.onLine
+    change({ ...state, online: true, type: 'wifi' })
+    unregister()
+
+    results.push(
+      !before && navigator.onLine
+        ? pass('navigator follows the network', 'ok')
+        : fail('navigator follows the network', `before=${before} after=${navigator.onLine}`),
+    )
+  } catch (error) {
+    results.push(failFromError('navigator follows the network', error))
   }
 
   try {

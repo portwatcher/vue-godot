@@ -55,13 +55,15 @@ export function godotArray(items) {
 export function installNative(overrides = {}) {
   const calls = []
   const pending = new godot.FakeSignal()
+  const signals = { events_pending: pending, microphone_block: new godot.FakeSignal() }
   let queue = []
   let dropped = 0
   const native = {
     calls,
     // As in the engine, a signal of an Android plugin is not a member.
-    connect: (_signal, callable) => pending.connect(callable),
-    disconnect: (_signal, callable) => pending.disconnect(callable),
+    connect: (signal, callable) => signals[signal].connect(callable),
+    disconnect: (signal, callable) => signals[signal].disconnect(callable),
+    blockTargets: () => signals.microphone_block.listeners,
     listenerCount: () => pending.listeners.length,
     initialUrl: '',
     insets: {},

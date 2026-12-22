@@ -300,7 +300,7 @@ export default createSuite(() => [
       )
       equal(timeout.name, 'TimeoutError')
       const elapsed = Date.now() - start
-      check(elapsed >= 140 && elapsed < 300, `${elapsed} ms`)
+      check(elapsed >= 149 && elapsed < 300, `${elapsed} ms`)
       await waitForNoPending()
     },
   ],
