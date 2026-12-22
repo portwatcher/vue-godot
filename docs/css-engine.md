@@ -322,8 +322,14 @@ at this ratio, because the emulated ratio of the developer tools does not put bo
 | Layout mix | 61 of 61 | 46 of 47 | 0.067 % |
 | Controls | 28 of 28 | 9 of 9 | 0.057 % |
 | List | 1,004 of 1,004 | 572 of 572 | 0.055 % |
+| Pictures | 23 of 23 | 1 of 1 | 0.000 % |
+| Line breaking | 25 of 25 | 16 of 16 | 0.022 % |
+| Chinese, Japanese and Korean | 21 of 21 | 12 of 13 | 0.937 % |
+| SVG icons and select arrows | 14 of 14 | 1 of 1 | 0.114 % |
+| Gradients | 12 of 12 | no text | |
 
-The one text is a line clamp: Chrome also reports the hidden lines.
+In the layout mix, the one text is a line clamp: Chrome also reports the hidden lines. The one Japanese text is 1.1 px narrower than
+in Chrome.
 
 `--picture` also compares screenshots. A pixel differs when its colour has no match within one pixel in the other
 picture, so text antialiasing counts little. Each pixel belongs to the last node in document order that covers it, and the table lists the
@@ -335,6 +341,11 @@ nodes with the most differences. This finds what box positions cannot show, such
 | Layout mix | 0.78 % | 0.65 % | 0.31 % | 0.36 % |
 | Controls | 0.05 % | 0.18 % | 0.03 % | 0.10 % |
 | List | 0.50 % | 1.12 % | 0.14 % | 0.46 % |
+| Pictures | 0.01 % | 0.01 % | 0.00 % | 0.00 % |
+| Line breaking | 0.24 % | 0.47 % | 0.12 % | 0.22 % |
+| Chinese, Japanese and Korean | 0.35 % | 0.47 % | 0.19 % | 0.25 % |
+| SVG icons and select arrows | 0.01 % | 0.03 % | 0.01 % | 0.01 % |
+| Gradients | 0.00 % | 0.00 % | 0.00 % | 0.00 % |
 
 `npm run smoke` sends real Godot input events to the controls page and checks events, focus, text and scroll position. On the
 pictures page it checks a hosted control, a transition and an animation.
