@@ -926,8 +926,7 @@ void CssSurface::drop_slot(uint32_t id) {
 	if (CssSlot **known = slots.getptr(id)) {
 		CssSlot *slot = *known;
 		slots.erase(id);
-		slot->hold(nullptr);
-		slot->queue_free();
+		slot->leave();
 	}
 }
 

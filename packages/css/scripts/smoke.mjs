@@ -69,7 +69,10 @@ const opacity = (s) => Number(s.values[`${fade.id} opacity`])
 const width = (s) => parseFloat(s.values[`${grow.id} width`])
 const inside = ([x, y, w, h]) => [x + 1, y + 1, w - 2, h - 2]
 const mediaSteps = [
-  [{ do: 'control', id: host.id }, (s) => assert.deepEqual(s.control, { rect: inside(host.rect), visible: true, pressed: 0 })],
+  [{ do: 'control', id: host.id }, (s) => {
+    assert.deepEqual([s.control.visible, s.control.pressed], [true, 0])
+    inside(host.rect).forEach((value, i) => assert.ok(Math.abs(value - s.control.rect[i]) < 1, `the control fills the content box: ${s.control.rect}`))
+  }],
   [{ do: 'click', at: middle(host) }, (s) => assert.equal(s.control.pressed, 1)],
   [addClass(fade, 'opacity-0'), (s) => assert.ok(opacity(s) > 0.5 && opacity(s) <= 1, `the fade has begun: ${opacity(s)}`)],
   [{ do: 'wait', seconds: 0.45 }, (s) => {

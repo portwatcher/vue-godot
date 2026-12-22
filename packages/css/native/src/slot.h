@@ -28,6 +28,8 @@ public:
 
 	/// `rect` is the content box in `item`, `to_viewport` goes from the item to the viewport.
 	void put(const RID &item, const Rect2 &rect, const Transform2D &to_viewport);
+	/// Gives the control back and lets go of the canvas item, which the surface frees with the element.
+	void leave();
 	Control *held() const;
 	void hold(Control *control);
 	/// Only where the element is on top: a dialog above it and the edge of a scroll box take the press away.

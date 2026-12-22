@@ -271,7 +271,7 @@ func input() -> Dictionary:
 			states[str(int(id))] = page.get_text_state(int(id))
 		var values := {}
 		for value: Array in job.get("values", []):
-			values["%s %s" % [value[0], value[1]]] = page.get_computed_value(int(value[0]), value[1])
+			values["%d %s" % [value[0], value[1]]] = page.get_computed_value(int(value[0]), value[1])
 		var held := {}
 		if is_instance_valid(control) and control.is_inside_tree():
 			var at := control.get_global_rect()
@@ -299,8 +299,9 @@ func perform(page: Control, step: Dictionary) -> void:
 		"apply":
 			apply(page, unpack(Marshalls.base64_to_raw(step.data)))
 		"control":
-			control = Button.new()
-			control.pressed.connect(func() -> void: presses += 1)
+			# Not a Button: that wants a hovering mouse, which does not exist without a window.
+			control = Control.new()
+			control.gui_input.connect(func(event: InputEvent) -> void: presses += int(event is InputEventMouseButton and event.pressed))
 			page.set_control(int(step.id), control)
 		"click":
 			for pressed: bool in [true, false]:

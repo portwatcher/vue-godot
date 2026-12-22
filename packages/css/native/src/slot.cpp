@@ -30,6 +30,13 @@ void CssSlot::put(const RID &canvas, const Rect2 &rect, const Transform2D &to_vi
 	hang();
 }
 
+void CssSlot::leave() {
+	item = RID();
+	hide();
+	hold(nullptr);
+	queue_free();
+}
+
 Control *CssSlot::held() const {
 	return get_child_count() > 0 ? Object::cast_to<Control>(get_child(0)) : nullptr;
 }
