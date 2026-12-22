@@ -6,8 +6,12 @@ import {
   type DeviceMediaConstraints,
   type DeviceMediaStream,
   type DeviceMediaTrack,
+  type DeviceMediaTrackSettings,
+  type DeviceSubscription,
   type MediaDevicesAdapter,
+  type MicrophoneOutput,
 } from '@vue-godot/device'
+import { GodotEvent, GodotEventTarget } from './event-target.js'
 
 export type GodotMediaStreamConstraints = DeviceMediaConstraints
 export type GodotMediaStreamTrackKind = 'audio' | 'video'
@@ -32,22 +36,57 @@ export class GodotMediaDevicesError extends Error {
   }
 }
 
-export class GodotMediaStreamTrack {
+/** A track ends without `stop()` when the user leaves the app or a call takes the microphone. */
+export class GodotMediaStreamTrack extends GodotEventTarget {
   readonly id: string
   readonly kind: GodotMediaStreamTrackKind
   readonly label: string
 
-  enabled = true
-  muted = false
+  readonly muted = false
   readyState: GodotMediaStreamTrackState = 'live'
+  onended: ((event: GodotEvent) => void) | null = null
 
   private readonly source: DeviceMediaTrack
+  private isEnabled = true
 
   constructor(track: DeviceMediaTrack) {
+    super()
     this.source = track
     this.id = track.id
     this.kind = track.kind
     this.label = track.label ?? ''
+    track.subscribeEnded?.(() => {
+      if (this.readyState === 'ended') return
+      this.readyState = 'ended'
+      const event = new GodotEvent('ended')
+      this.onended?.(event)
+      this.dispatchEvent(event)
+    })
+  }
+
+  get enabled(): boolean {
+    return this.isEnabled
+  }
+
+  /** `false` gives silence; the microphone stays open. */
+  set enabled(enabled: boolean) {
+    this.isEnabled = Boolean(enabled)
+    this.source.setEnabled?.(this.isEnabled)
+  }
+
+  getSettings(): DeviceMediaTrackSettings {
+    return this.source.getSettings?.() ?? {}
+  }
+
+  /**
+   * Not in browsers: hand the sound to a Godot object (`target`), to JavaScript
+   * in blocks (`onBlock`), or only its level (`onLevel`).
+   */
+  connectAudio(output: MicrophoneOutput): DeviceSubscription {
+    if (!this.source.connectAudio) {
+      throw new TypeError('This track does not give its sound to the app.')
+    }
+    return this.source.connectAudio(output)
   }
 
   stop(): void {
@@ -171,7 +210,8 @@ function toMediaDevicesError(error: unknown): GodotMediaDevicesError {
   }
 
   return new GodotMediaDevicesError(
-    'NotFoundError',
+    // Any other failure comes from a device that is there, e.g. it is in use.
+    deviceError ? 'NotFoundError' : 'NotReadableError',
     error instanceof Error
       ? error.message
       : 'No media device stream is available.',

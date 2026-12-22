@@ -399,7 +399,9 @@ the script context is reloaded.
 
 ## Network Reachability
 
-`navigator.onLine` starts as `true`, matching browser behavior. Call `checkNetworkReachability()` to run a configurable HTTP probe; when the result changes, the shared global event target dispatches `online` or `offline`.
+`navigator.onLine` starts as `true`, matching browser behavior. When a platform package registers a `NetworkAdapter` (`@vue-godot/android` with its network service on), it follows the system and dispatches `online` and `offline` on the shared global event target. `installBrowserAPIs()` turns this on; without it call `followNetwork()`.
+
+Elsewhere, call `checkNetworkReachability()` to run a configurable HTTP probe; when the result changes, the shared global event target dispatches `online` or `offline`.
 
 ```ts
 import {
@@ -522,10 +524,14 @@ for (const track of stream?.getTracks() ?? []) {
 
 The returned stream supports `id`, `active`, `getTracks()`,
 `getAudioTracks()`, `getVideoTracks()`, and `getTrackById()`. Tracks support
-`id`, `kind`, `label`, `enabled`, `muted`, `readyState`, and `stop()`.
+`id`, `kind`, `label`, `enabled`, `muted`, `readyState`, `getSettings()`, `stop()`, and
+the `ended` event. `connectAudio({ target, onBlock, onLevel })` is not in browsers: it
+hands the sound of an audio track to a Godot object, to JavaScript in blocks, or only its
+level. `@vue-godot/android` provides `getUserMedia({ audio })`; its README shows the ways
+to use the sound.
 Permission failures reject with `NotAllowedError`; missing adapters or
 unsupported platforms reject with `NotFoundError`; export misconfiguration
-rejects with `NotReadableError`. Use
+and a microphone that is in use reject with `NotReadableError`. Use
 `@vue-godot/device/media-devices` to bridge native camera/microphone plugins;
 plugins still own device enumeration, permission prompts, platform entitlements,
 and capture implementation.

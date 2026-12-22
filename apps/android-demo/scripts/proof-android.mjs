@@ -545,6 +545,25 @@ const checks = {
     }
     return details.join(', ')
   },
+  'getUserMedia: asks, a Godot object gets the sound, ends when the user leaves': async () => {
+    forgetPermission('RECORD_AUDIO')
+    await restart()
+    run('audio/stream')
+    await tapElement(/permission_deny_button/)
+    equal((await report('stream-refused')).name, 'NotAllowedError', 'refused')
+    run('audio/stream')
+    await tapElement(/permission_allow_foreground_only_button/)
+    const { sampleRate, channelCount } = await report('stream')
+    equal([sampleRate, channelCount], [16000, 1], 'settings')
+    const { bytes, levels } = await report('stream-sound')
+    // One second of 16-bit sound; the emulator starts slowly.
+    if (bytes < 16000 || bytes > 36000 || levels < 10) throw new Error(`${bytes} bytes, ${levels} levels`)
+    shell('input keyevent 3')
+    await sleep(1500)
+    link('vgdemo://back')
+    equal((await report('stream-ended')).active, false, 'active')
+    return `${bytes} bytes in 1 s, ${levels} levels`
+  },
   'audio: a phone call takes the focus and gives it back': async () => {
     await restart()
     run('audio/focus')
@@ -606,10 +625,12 @@ const checks = {
     shell('cmd connectivity airplane-mode enable')
     try {
       await report('network', (entry) => !entry.online && entry.type === 'none')
+      equal((await report('browser-network')).onLine, false, 'navigator.onLine')
     } finally {
       shell('cmd connectivity airplane-mode disable')
     }
     const after = await report('network', (entry) => entry.online)
+    equal((await report('browser-network', ({ type }) => type === 'online')).onLine, true, 'navigator.onLine again')
     return `${before.type}, none, ${after.type}`
   },
   'sensors: values, and none after stop': async () => {

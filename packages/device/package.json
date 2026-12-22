@@ -97,6 +97,11 @@
       "import": "./dist/microphoneCapture.js",
       "default": "./dist/microphoneCapture.js"
     },
+    "./microphone-stream": {
+      "types": "./dist/microphoneStream.d.ts",
+      "import": "./dist/microphoneStream.js",
+      "default": "./dist/microphoneStream.js"
+    },
     "./network": {
       "types": "./dist/network.d.ts",
       "import": "./dist/network.js",

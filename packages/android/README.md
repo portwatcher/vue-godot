@@ -66,6 +66,7 @@ if (result.type === 'redirect') await finishSignIn(result.url)
 | `share()` | `@vue-godot/device/system` | Share sheet, files through a `FileProvider` |
 | `queryDevicePermission()`, `requestDevicePermission()`, `openAppSettings()` | `@vue-godot/device/permissions` | Runtime permissions `microphone` and `notifications` |
 | `startMicrophoneCapture()` | `@vue-godot/device/microphone-capture` | `AudioRecord` with echo cancellation and noise suppression |
+| `navigator.mediaDevices.getUserMedia({ audio })` | `@vue-godot/browser` | The same capture as a `MediaStream` |
 | `requestAudioFocus()`, `getAudioRoute()`, `onAudioRouteChange()` | `@vue-godot/device/audio-session` | `AudioManager` |
 | `getPreferredLocales()`, `onAppStateChange()` | `@vue-godot/device/system` | Languages of the app or the phone, activity states |
 | `getNetworkState()`, `onNetworkChange()` | `@vue-godot/device/network` | `ConnectivityManager` |
@@ -170,7 +171,46 @@ its setting. Permissions are asked for only when the app calls
   as a dialog of the system, and ends with `background`. Android can report the
   background 2 to 3 seconds after the user left, and it records until then.
 - `echoCancellation` and `noiseSuppression` of the handle say what the device turned on.
+- The microphone is one device: a new capture ends the running one with `replaced`.
 - Take the audio focus before the app plays speech, and stop at `paused` and `lost`.
+
+### Where The Sound Goes
+
+`startMicrophoneCapture()` takes any of three receivers, and `capture.connect()` adds
+one later. The track of `getUserMedia()` has the same as `track.connectAudio()`.
+
+| Receiver | For | What JavaScript does |
+| --- | --- | --- |
+| `target: new Callable(object, 'method')` | Speech in a native or GDScript object | Nothing for each block. Godot calls `method(pcm16: PackedByteArray, sample_rate: int)` on its main thread |
+| `onBlock(block)` | Sending the sound over a `WebSocket` | One call for each block (50 a second). `block.pcm16` is one buffer to pass on; `block.samples()` makes a number of each sample, so do not use it in a running app |
+| `onLevel({ rms, peak })` | A level meter, or noticing speech | At most one call in a frame, without the sound |
+
+```ts
+import { Callable } from 'godot'
+
+const stream = await navigator.mediaDevices.getUserMedia({ audio: { sampleRate: 16000 } })
+const [track] = stream.getAudioTracks()
+const sound = track.connectAudio({
+  target: new Callable(recognizer, 'push_audio'),
+  onLevel: ({ rms }) => (level.value = rms),
+})
+track.addEventListener('ended', () => showMicrophoneOff())
+
+track.enabled = false // silence, for a mute button
+sound.disconnect() // this receiver gets nothing more
+track.stop() // gives the microphone back
+```
+
+- `getUserMedia({ audio })` needs `installBrowserAPIs()` of `@vue-godot/browser`. It asks
+  for the permission when Android can still ask, and rejects with `NotAllowedError` after
+  a refusal, `NotReadableError` when the microphone is in use or the service is off, and
+  `NotFoundError` for `video`.
+- It reads `sampleRate` (default 16000), `echoCancellation` and `noiseSuppression`. Android
+  has one switch for both effects; `track.getSettings()` says what is on.
+- A track ends when the user leaves the app or a call takes the microphone. Call
+  `getUserMedia()` again after the return; use `startMicrophoneCapture()` for the reason
+  of the end or for `keepWhileInactive`.
+- There is no `AudioContext` and no `MediaRecorder`.
 
 ## Notifications, Network And App State
 
@@ -182,8 +222,13 @@ its setting. Permissions are asked for only when the app calls
   `source: 'notification'` when the app was running. Other apps cannot fake that source.
 - `online` says that a network offers the internet, `validated` that Android's own test
   reached it. That test can fail where the internet works, so do not block the app on it.
+- With `services/network_state` on, `navigator.onLine` and the `online` and `offline`
+  events of `@vue-godot/browser` follow `online`.
 - The script does not run in the background. `background` and `active` can arrive
   together when the user is back; `at` holds the real times.
+
+- When the user changes the wallpaper colors while the app runs, Android starts the
+  activity again and Godot's Android template ends the app. Store what must survive.
 
 ## Finding Faults
 

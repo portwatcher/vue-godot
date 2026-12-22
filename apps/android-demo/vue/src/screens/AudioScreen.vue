@@ -2,6 +2,8 @@
 import { getAudioRoute, onAudioRouteChange, requestAudioFocus, type AudioFocus } from '@vue-godot/device/audio-session'
 import { startMicrophoneCapture, type MicrophoneCaptureHandle } from '@vue-godot/device/microphone-capture'
 import { queryDevicePermission, requestDevicePermission } from '@vue-godot/device/permissions'
+import type { GodotMediaStream } from '@vue-godot/browser'
+import { Callable, StreamPeerBuffer } from 'godot'
 import { onBeforeUnmount, ref } from 'vue'
 import { type CommandProps, useActions } from '../command'
 import { report } from '../report'
@@ -10,6 +12,7 @@ const props = defineProps<CommandProps>()
 const level = ref(0)
 let capture: MicrophoneCaptureHandle | null = null
 let focus: AudioFocus | null = null
+let stream: GodotMediaStream | null = null
 
 const route = onAudioRouteChange((next) => report('route', { ...next }))
 
@@ -36,6 +39,34 @@ async function record(blocks = Infinity, keepWhileInactive = false) {
   report('recording', { echoCancellation, noiseSuppression })
 }
 
+/** The way of the web; a Godot object collects the sound, JavaScript sees only the level. */
+async function openStream() {
+  try {
+    stream = (await navigator.mediaDevices.getUserMedia({ audio: true })) as unknown as GodotMediaStream
+  } catch (error) {
+    const { name, message } = error as Error
+    return report('stream-refused', { name, message })
+  }
+  const [track] = stream.getAudioTracks()
+  const collected = new StreamPeerBuffer()
+  let levels = 0
+  track.addEventListener('ended', () => report('stream-ended', { active: stream?.active }))
+  report('stream', { ...track.getSettings(), label: track.label })
+  const sound = track.connectAudio({
+    // put_data() takes only the bytes, so the sample rate is cut off.
+    target: new Callable(collected, 'put_data').unbind(1),
+    onLevel(next) {
+      levels++
+      level.value = next.rms
+    },
+  })
+  setTimeout(() => {
+    sound.disconnect()
+    const bytes = Number(collected.get_size())
+    report('stream-sound', { bytes, levels })
+  }, 1000)
+}
+
 async function takeFocus() {
   focus = await requestAudioFocus({ usage: 'voice-chat' })
   report('focus', { state: focus?.state ?? 'refused' })
@@ -44,6 +75,7 @@ async function takeFocus() {
 
 function stop() {
   capture?.stop()
+  stream?.getTracks().forEach((track) => track.stop())
   focus?.release()
 }
 onBeforeUnmount(() => {
@@ -57,6 +89,7 @@ const run = useActions(props, {
   record: () => record(50),
   'record-on': () => record(),
   'record-keep': () => record(Infinity, true),
+  stream: openStream,
   focus: takeFocus,
   route: () => report('route', { ...getAudioRoute() }),
   stop,
@@ -68,6 +101,7 @@ const run = useActions(props, {
     <Label :text="`Level ${level.toFixed(3)}`"></Label>
     <Button @click="run('permission')">Ask for the microphone</Button>
     <Button @click="run('record-on')">Record</Button>
+    <Button @click="run('stream')">Open a MediaStream</Button>
     <Button @click="run('focus')">Take the audio focus</Button>
     <Button @click="run('stop')">Stop</Button>
   </Div>

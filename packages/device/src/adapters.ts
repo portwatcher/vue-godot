@@ -64,6 +64,20 @@ export interface DeviceMediaTrack {
   kind: 'audio' | 'video'
   label?: string
   stop: () => void
+  /** Off: the track gives silence. */
+  setEnabled?: (enabled: boolean) => void
+  /** The track ended without stop(). */
+  subscribeEnded?: (handler: () => void) => DeviceSubscription
+  getSettings?: () => DeviceMediaTrackSettings
+  /** Hand the sound of an audio track to a receiver. */
+  connectAudio?: (output: MicrophoneOutput) => DeviceSubscription
+}
+
+export interface DeviceMediaTrackSettings {
+  sampleRate?: number
+  channelCount?: number
+  echoCancellation?: boolean
+  noiseSuppression?: boolean
 }
 
 export interface DeviceMediaStream {
@@ -271,6 +285,26 @@ export interface MicrophoneBlock {
   samples(): Float32Array
 }
 
+/** A Godot `Callable`, without the types of the engine. */
+export interface NativeCallable {
+  is_valid(): boolean
+  get_method(): unknown
+}
+
+/** Where the sound of a capture goes; at least one of the three. */
+export interface MicrophoneOutput {
+  /**
+   * Godot calls it for each block with (pcm16: PackedByteArray, sample_rate: int).
+   * With `new Callable(object, 'method')` of a native or GDScript object the
+   * sound does not go through JavaScript.
+   */
+  target?: NativeCallable
+  /** Each block in JavaScript, as one buffer. */
+  onBlock?: (block: MicrophoneBlock) => void
+  /** The newest level, at most once in a frame, without the sound. */
+  onLevel?: (level: MicrophoneBlock['level']) => void
+}
+
 /**
  * - `inactive`: the app is not in front any more (see `keepWhileInactive`).
  * - `background`: the app is not on the screen; the system gives no sound there.
@@ -282,7 +316,7 @@ export interface MicrophoneCaptureEnd {
   message?: string
 }
 
-export interface MicrophoneCaptureRequest {
+export interface MicrophoneCaptureRequest extends MicrophoneOutput {
   /** Default 16000. */
   sampleRate: number
   /** 10 to 200, default 20. */
@@ -297,7 +331,6 @@ export interface MicrophoneCaptureRequest {
    * the capture then goes on until it does. Default false.
    */
   keepWhileInactive: boolean
-  onBlock: (block: MicrophoneBlock) => void
   /** The capture ended without stop(). */
   onEnd?: (end: MicrophoneCaptureEnd) => void
 }
@@ -307,6 +340,11 @@ export interface MicrophoneCaptureHandle {
   /** The effects that the device really has on. */
   readonly echoCancellation: boolean
   readonly noiseSuppression: boolean
+  readonly sampleRate: number
+  /** Add a receiver. It goes away with disconnect() or the end of the capture. */
+  connect(output: MicrophoneOutput): DeviceSubscription
+  /** Record silence, without giving the microphone back. */
+  setMuted(muted: boolean): void
   stop(): void
 }
 
