@@ -123,6 +123,7 @@ public:
 	void _profiling_stop() override;
 	void _profiling_set_save_native_calls(bool enable) override;
 	void _frame() override;
+	void run_scheduled_jobs();
 	bool _handles_global_class_type(const godot::String &type) const override;
 	godot::Dictionary _get_global_class_name(const godot::String &path) const override;
 

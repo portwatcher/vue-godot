@@ -65,7 +65,7 @@ struct VgcssTextInput {
 
 struct VgcssHost {
 	void *user;
-	uint32_t (*font)(void *, const uint8_t *, size_t, uint16_t, bool);
+	uint32_t (*font)(void *, const uint8_t *, size_t, uint16_t, bool, const uint8_t *, size_t);
 	void (*font_metrics)(void *, uint32_t, float, float *);
 	uint32_t (*shape)(void *, const VgcssRun *, size_t, float *);
 	size_t (*wrap)(void *, uint32_t, float, uint32_t, VgcssSeg *, size_t);
@@ -86,6 +86,8 @@ struct VgcssHost {
 	void (*text_input)(void *, const VgcssTextInput *);
 	void (*draw_picture)(void *, uint32_t, uint32_t, const float *, const float *, const float (*)[2]);
 	void (*let_go)(void *, uint32_t);
+	void (*draw_mesh)(void *, uint32_t, const float (*)[2], const VgcssRgba *, size_t);
+	void (*draw_vector)(void *, uint32_t, const uint8_t *, size_t, const float *, const VgcssRgba *);
 };
 
 struct VgcssStats {
@@ -144,4 +146,8 @@ namespace vgcss {
 constexpr uint32_t WRAP_ANYWHERE = 1;
 constexpr uint32_t WRAP_COMMIT = 2;
 constexpr uint32_t WRAP_KEEP_SPACES = 4;
+constexpr uint32_t WRAP_BREAK_ALL = 8;
+constexpr uint32_t WRAP_KEEP_ALL = 16;
+constexpr uint32_t WRAP_BALANCE = 32;
+constexpr uint32_t WRAP_PRETTY = 64;
 } // namespace vgcss

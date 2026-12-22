@@ -99,7 +99,10 @@ export default class RuntimeContract extends Node {
     }
     this.timerCallable = null
     this.timer = null
-    console.log(EXIT_MARKER)
+    const info = ClassDB.instantiate('GodotJavaScriptRuntimeInfo')
+    console.log(
+      `${EXIT_MARKER} bytecode=${info.call('get_bytecode_module_count')}`,
+    )
   }
 
   private runSynchronousContract(): void {

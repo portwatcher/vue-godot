@@ -438,6 +438,64 @@ fn a_hosted_control_follows_the_content_box() {
 }
 
 #[test]
+fn the_language_reaches_selectors_and_fonts() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "sign", ""), (3, 2, "span", "", "font-family: serif")]);
+    page.engine.create_text(4, "text");
+    page.engine.insert(4, 3, 0);
+    let width = page.rect(2)[2];
+    assert_ne!(width, 88.0);
+    page.engine.set_attribute(1, "lang", Some("zh-Hans"));
+    assert_eq!(page.rect(2)[2], 88.0);
+    assert!(page.log.borrow().fonts.iter().any(|f| f == "serif|zh-Hans"));
+    page.engine.set_attribute(2, "lang", Some("zhx"));
+    assert_eq!(page.rect(2)[2], width);
+}
+
+#[test]
+fn a_drawing_of_one_colour_is_white_with_a_tone() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "svg", "", "display: block; width: 48px; height: 24px; color: rgb(255 0 0 / 50%)"),
+        (3, 2, "path", "", ""),
+    ]);
+    for (id, name, value) in [(2, "viewBox", "0 0 24 24"), (2, "fill", "none"), (2, "stroke", "currentColor"), (2, "width", "24"), (3, "d", "M1 1h9")] {
+        page.engine.set_attribute(id, name, Some(value));
+    }
+    page.flush();
+    let (markup, rect, tone) = page.log.borrow_mut().vectors.pop().unwrap();
+    assert_eq!(rect, [12.0, 0.0, 24.0, 24.0]);
+    assert!((tone.unwrap().a - 0.5).abs() < 0.01 && tone.unwrap().r == 1.0);
+    assert!(markup.contains(r##"fill="none" stroke="#ffffff""##) && markup.contains(r##"<path d="M1 1h9">"##), "{markup}");
+    page.engine.set_attribute(3, "style", Some("fill: blue; stroke-width: 3"));
+    page.flush();
+    let (markup, _, tone) = page.log.borrow_mut().vectors.pop().unwrap();
+    assert!(tone.is_none() && markup.contains(r##"fill="#0000ff" stroke-width="3""##), "{markup}");
+    page.engine.set_attribute(2, "aria-hidden", Some("true"));
+    page.engine.remove(3);
+    page.flush();
+    assert!(page.log.borrow().vectors.is_empty());
+}
+
+#[test]
+fn the_view_box_gives_the_ratio_of_a_drawing() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "svg", "", "display: block; width: 50px"), (3, 1, "svg", "", "display: block")]);
+    page.engine.set_attribute(2, "viewBox", Some("0 0 10 20"));
+    page.engine.set_attribute(3, "viewBox", Some("0,0,10,20"));
+    assert_eq!(page.rect(2)[2..], [50.0, 100.0]);
+    assert_eq!(page.rect(3)[2..], [300.0, 600.0]);
+}
+
+#[test]
+fn gradients_are_drawn_as_triangles() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", "height: 50px; background-image: linear-gradient(red, blue); background-size: 10px 10px; background-repeat: no-repeat")]);
+    page.flush();
+    assert_eq!(std::mem::take(&mut page.log.borrow_mut().triangles), 2);
+    page.engine.set_attribute(2, "style", Some("height: 50px; background: linear-gradient(red, blue); background-image: none"));
+    page.flush();
+    assert_eq!(page.log.borrow().triangles, 0);
+}
+
+#[test]
 fn content_keywords_limit_the_width() {
     let text = |style: &str, around: &str| {
         let mut page = Page::new(&[(1, 0, "div", "", around), (2, 1, "div", "", style)]);
@@ -560,5 +618,23 @@ fn a_legend_is_no_item_of_its_fieldset() {
         assert_eq!(page.rect(5)[1], 25.0 + edge[1], "{around}");
         page.engine.remove(3);
         assert_eq!(page.rect(5)[1], edge[1], "{around}");
+    }
+}
+
+#[test]
+fn a_floating_legend_is_an_item() {
+    for around in ["display: grid; gap: 6px", "display: flex; flex-direction: column; gap: 6px"] {
+        let mut page = Page::new(&[
+            (1, 0, "div", "", ""),
+            (2, 1, "fieldset", "", around),
+            (3, 2, "legend", "", "display: block; float: inline-start; height: 20px"),
+            (4, 2, "div", "", "height: 30px"),
+            (5, 2, "div", "", "height: 30px"),
+        ]);
+        assert_eq!((page.rect(2)[3], page.rect(3)[2]), (92.0, 400.0), "{around}");
+        page.engine.set_attribute(3, "style", Some("display: block; height: 20px"));
+        assert_eq!((page.rect(2)[3], page.rect(3)[2]), (86.0, 0.0), "{around}");
+        page.engine.set_attribute(3, "style", Some("display: block; float: left; height: 20px"));
+        assert_eq!((page.rect(2)[3], page.rect(3)[2]), (92.0, 400.0), "{around}");
     }
 }

@@ -16,9 +16,11 @@ npm run build --workspace=packages/css
 npm run build:native --workspace=packages/css
 ```
 
-The native build runs on macOS and needs Rust, Python 3 and the Xcode command line tools. It builds for macOS and Android.
+The native build needs Rust and Python 3. On a Mac with the Xcode command line tools it builds for macOS and Android, on Linux
+for Android only.
 
-For Android, install NDK 27.1.12297006 in the Android SDK (or set `ANDROID_NDK_ROOT`) and the Rust targets, then build each architecture:
+For Android, install the NDK of `packages/godot-js-runtime/native/deps.lock.json` in the Android SDK (or set `ANDROID_NDK_ROOT`;
+a local build also accepts 27.1.12297006) and the Rust targets, then build each architecture:
 
 ```bash
 rustup target add --toolchain 1.94.0 aarch64-linux-android x86_64-linux-android
@@ -80,7 +82,7 @@ The Godot class of the add-on, a `Control`.
 
 | Method | Description |
 |---|---|
-| `add_font(family, data)` | Adds a font file. A variable font covers every weight |
+| `add_font(family, data, unicode_range)` | Adds a font file. A variable font covers every weight. `unicode_range` is the CSS descriptor and can be empty; the files of one family then share the text |
 | `load_table(table, user_agent)` | Loads a compiled table: one user-agent table and one for the app |
 | `set_environment(viewport, dark, reduced_motion, hover)` | Values for media queries and viewport units |
 | `set_screen(pixel_ratio, safe_area)` | Physical pixels for each CSS pixel, and `env(safe-area-inset-*)`: top, right, bottom, left |

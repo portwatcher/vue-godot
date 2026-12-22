@@ -1,5 +1,6 @@
 #include "godot_js_runtime/runtime/runtime_host.hpp"
 
+#include "godot_js_runtime/runtime/bytecode_package.hpp"
 #include "godot_js_runtime/runtime/execution_budget.hpp"
 
 #include <algorithm>
@@ -52,7 +53,7 @@ using ScopedValue = ScopedJSValue;
 
 } // namespace
 
-struct RuntimeHost::Impl {
+struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 	class ExecutionGuard {
 	public:
 		explicit ExecutionGuard(Impl &host) : host(host), owner(host.begin_execution()) {
@@ -110,9 +111,14 @@ struct RuntimeHost::Impl {
 	std::unordered_map<std::string, JSValue> commonjs_cache;
 	std::unordered_map<std::string, std::string> resource_module_sources;
 	SourceMapRegistry source_maps;
+	std::size_t bytecode_modules = 0;
 	std::string current_source = "<runtime>";
 	std::atomic_bool interrupt_requested = false;
 	bool execution_active = false;
+	std::size_t call_depth = 0;
+	// Jobs that already ran since the last pump_frame_jobs().
+	std::size_t frame_jobs = 0;
+	PromiseJobHooks job_hooks;
 	// The execution limit counts JavaScript time: wall time since
 	// execution_started minus the native calls in execution_budget. A call
 	// and all the Promise jobs of one pump are one execution each; nested
@@ -180,6 +186,7 @@ struct RuntimeHost::Impl {
 		JS_SetModuleLoaderFunc(runtime, module_normalizer, module_loader, this);
 		if (module_provider != nullptr) {
 			module_provider->attach_execution_budget(&execution_budget);
+			module_provider->attach_call_boundary(this);
 		}
 
 		context = JS_NewContext(runtime);
@@ -212,7 +219,7 @@ struct RuntimeHost::Impl {
 		}
 	}
 
-	~Impl() {
+	~Impl() override {
 		shutdown();
 	}
 
@@ -1161,6 +1168,90 @@ struct RuntimeHost::Impl {
 		return load_commonjs(require_context, resolution.path);
 	}
 
+	// The function around a CommonJS module, compiled but not evaluated.
+	static JSValue compile_commonjs(
+			JSContext *compile_context,
+			const std::string &path,
+			const std::string &source) {
+		const std::string wrapped_source =
+				"(function (exports, require, module, __filename, __dirname) {" +
+				source + "\n})";
+		return JS_Eval(
+				compile_context,
+				wrapped_source.c_str(),
+				wrapped_source.size(),
+				path.c_str(),
+				JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_COMPILE_ONLY |
+						JS_EVAL_FLAG_BACKTRACE_BARRIER);
+	}
+
+	// The same from the bytecode next to the source; undefined when there is
+	// none for exactly this source, path and engine.
+	JSValue read_commonjs_bytecode(
+			JSContext *read_context,
+			const std::string &path,
+			const std::string &source) {
+		std::string contents;
+		if (!resource_provider.read_bytecode(path + std::string(BYTECODE_SUFFIX), contents)) {
+			return JS_UNDEFINED;
+		}
+		std::string_view payload;
+		std::string reason;
+		if (open_bytecode_package(contents, path, source, payload, reason)) {
+			const JSValue code = JS_ReadObject(
+					read_context,
+					reinterpret_cast<const std::uint8_t *>(payload.data()),
+					payload.size(),
+					JS_READ_OBJ_BYTECODE);
+			if (!JS_IsException(code)) {
+				++bytecode_modules;
+				return code;
+			}
+			reason = format_exception(capture_exception(read_context));
+		}
+		emit(
+				ConsoleLevel::WARNING,
+				path,
+				"Ignored the precompiled bytecode and compiled the source: " + reason);
+		return JS_UNDEFINED;
+	}
+
+	EvaluationResult compile_bytecode(
+			const std::string &source,
+			const std::string &path,
+			std::string &package) {
+		if (context == nullptr) {
+			return host_error("JavaScript runtime has been shut down");
+		}
+		if (!is_resource_path(path) || path.find('\n') != std::string::npos) {
+			return host_error("Bytecode needs a res:// path: " + path);
+		}
+		ExecutionGuard execution_guard(*this);
+		SourceGuard source_guard(*this, path);
+		ScopedValue code(context, compile_commonjs(context, path, source));
+		if (JS_IsException(code.get())) {
+			return exception_result(context);
+		}
+		std::size_t size = 0;
+		std::uint8_t *bytes = JS_WriteObject(
+				context,
+				&size,
+				code.get(),
+				JS_WRITE_OBJ_BYTECODE | JS_WRITE_OBJ_STRIP_SOURCE);
+		if (bytes == nullptr) {
+			return exception_result(context);
+		}
+		package = pack_bytecode(
+				path,
+				source,
+				std::string_view(reinterpret_cast<const char *>(bytes), size));
+		js_free(context, bytes);
+		EvaluationResult result;
+		result.ok = true;
+		result.value = std::to_string(package.size());
+		return result;
+	}
+
 	JSValue load_commonjs(JSContext *require_context, const std::string &path) {
 		const auto cached = commonjs_cache.find(path);
 		if (cached != commonjs_cache.end()) {
@@ -1204,17 +1295,14 @@ struct RuntimeHost::Impl {
 		}
 
 		register_source_map(path, source);
-		const std::string wrapped_source =
-				"(function (exports, require, module, __filename, __dirname) {" +
-				source + "\n})";
-		ScopedValue wrapper(
-				require_context,
-				JS_Eval(
-						require_context,
-						wrapped_source.c_str(),
-						wrapped_source.size(),
-						path.c_str(),
-						JS_EVAL_TYPE_GLOBAL | JS_EVAL_FLAG_BACKTRACE_BARRIER));
+		JSValue code = read_commonjs_bytecode(require_context, path, source);
+		if (JS_IsUndefined(code)) {
+			code = compile_commonjs(require_context, path, source);
+		}
+		if (JS_IsException(code)) {
+			return JS_EXCEPTION;
+		}
+		ScopedValue wrapper(require_context, JS_EvalFunction(require_context, code));
 		if (JS_IsException(wrapper.get())) {
 			return JS_EXCEPTION;
 		}
@@ -1550,10 +1638,61 @@ struct RuntimeHost::Impl {
 		return result;
 	}
 
+	void enter_call() noexcept override {
+		++call_depth;
+	}
+
+	void leave_call(CallMoment moment) noexcept override {
+		if (call_depth > 0) {
+			--call_depth;
+		}
+		if (moment == CallMoment::SETTLED) {
+			run_waiting_jobs();
+		} else if (waiting_jobs_may_run() && job_hooks.schedule) {
+			job_hooks.schedule();
+		}
+	}
+
+	bool waiting_jobs_may_run() const {
+		return call_depth == 0 && !execution_active && runtime != nullptr &&
+				JS_IsJobPending(runtime) && frame_jobs < options.max_jobs_per_pump &&
+				(!job_hooks.may_run || job_hooks.may_run());
+	}
+
+	void run_waiting_jobs() noexcept {
+		if (!waiting_jobs_may_run()) {
+			return;
+		}
+		// Jobs over the allowance are not an error here: they wait for the
+		// pump of the frame, which reports a chain that does not end.
+		const EvaluationResult result = run_jobs(options.max_jobs_per_pump - frame_jobs);
+		if (!result.ok && job_hooks.on_failure) {
+			job_hooks.on_failure(result);
+		}
+	}
+
+	EvaluationResult pump_frame_jobs() {
+		frame_jobs = 0;
+		return pump_jobs();
+	}
+
 	EvaluationResult pump_jobs() {
 		if (context == nullptr || runtime == nullptr) {
 			return host_error("JavaScript runtime has been shut down");
 		}
+		EvaluationResult result = run_jobs(options.max_jobs_per_pump);
+		if (result.ok && JS_IsJobPending(runtime)) {
+			EvaluationResult failed = host_error(
+					"Promise job limit exceeded before the queue drained",
+					"RuntimeLimitError",
+					current_source);
+			failed.jobs_executed = result.jobs_executed;
+			return failed;
+		}
+		return result;
+	}
+
+	EvaluationResult run_jobs(std::size_t limit) {
 		ExecutionGuard execution_guard(*this);
 		// The Promise jobs of one pump share one execution limit, so a chain
 		// of short jobs (an async loop that awaits) cannot hold the frame
@@ -1565,7 +1704,8 @@ struct RuntimeHost::Impl {
 		}
 		EvaluationResult result;
 		result.ok = true;
-		while (JS_IsJobPending(runtime) && result.jobs_executed < options.max_jobs_per_pump) {
+		while (JS_IsJobPending(runtime) && result.jobs_executed < limit) {
+			++frame_jobs;
 			if (owner) {
 				++execution_jobs;
 				javascript_before_job = javascript_time(std::chrono::steady_clock::now());
@@ -1579,14 +1719,6 @@ struct RuntimeHost::Impl {
 				return failed;
 			}
 			++result.jobs_executed;
-		}
-		if (JS_IsJobPending(runtime)) {
-			EvaluationResult failed = host_error(
-					"Promise job limit exceeded before the queue drained",
-					"RuntimeLimitError",
-					current_source);
-			failed.jobs_executed = result.jobs_executed;
-			return failed;
 		}
 		result.value = std::to_string(result.jobs_executed);
 		return result;
@@ -1681,6 +1813,20 @@ EvaluationResult RuntimeHost::validate_syntax(
 			: impl->validate_syntax(source, source_path, module);
 }
 
+EvaluationResult RuntimeHost::compile_bytecode(
+		const std::string &source,
+		const std::string &path,
+		std::string &package) {
+	return impl == nullptr
+			? EvaluationResult{
+				  false,
+				  {},
+				  JavaScriptException{ "RuntimeError", "Runtime host was moved", {}, {}, 0, 0, false },
+				  0,
+			  }
+			: impl->compile_bytecode(source, path, package);
+}
+
 EvaluationResult RuntimeHost::evaluate_module(const std::string &entry_path) {
 	return impl == nullptr
 			? EvaluationResult{
@@ -1759,6 +1905,33 @@ EvaluationResult RuntimeHost::pump_jobs() {
 			: impl->pump_jobs();
 }
 
+EvaluationResult RuntimeHost::pump_frame_jobs() {
+	return impl == nullptr
+			? EvaluationResult{
+				  false,
+				  {},
+				  JavaScriptException{ "RuntimeError", "Runtime host was moved", {}, {}, 0, 0, false },
+				  0,
+			  }
+			: impl->pump_frame_jobs();
+}
+
+JavaScriptCallBoundary *RuntimeHost::call_boundary() noexcept {
+	return impl.get();
+}
+
+void RuntimeHost::run_waiting_jobs() noexcept {
+	if (impl != nullptr) {
+		impl->run_waiting_jobs();
+	}
+}
+
+void RuntimeHost::set_promise_job_hooks(PromiseJobHooks hooks) {
+	if (impl != nullptr) {
+		impl->job_hooks = std::move(hooks);
+	}
+}
+
 std::vector<std::string> RuntimeHost::consume_changed_resource_module_paths() {
 	return impl == nullptr
 			? std::vector<std::string>{}
@@ -1789,6 +1962,10 @@ std::size_t RuntimeHost::memory_usage_bytes() const {
 	return usage.malloc_size <= 0 ? 0 : static_cast<std::size_t>(usage.malloc_size);
 }
 
+std::size_t RuntimeHost::bytecode_module_count() const {
+	return impl == nullptr ? 0 : impl->bytecode_modules;
+}
+
 void RuntimeHost::shutdown() {
 	if (impl != nullptr) {
 		impl->shutdown();
@@ -1800,7 +1977,7 @@ bool RuntimeHost::is_running() const {
 }
 
 bool RuntimeHost::is_executing() const {
-	return impl != nullptr && impl->execution_active;
+	return impl != nullptr && (impl->execution_active || impl->call_depth > 0);
 }
 
 std::string RuntimeHost::initialization_error() const {

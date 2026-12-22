@@ -106,7 +106,7 @@ pub struct Engine {
     safe_area: [f32; 4],
     pub calcs: Rc<RefCell<CalcPool>>,
     share: HashMap<ShareKey, (Rc<Style>, Rc<Style>)>,
-    pub fonts: HashMap<(Rc<str>, u16, bool), u32>,
+    pub fonts: HashMap<(Rc<str>, u16, bool, Rc<str>), u32>,
     pub host: Box<dyn Host>,
     pub rem: f32,
     /// `overflow` of `html` and `body`: the first that is set belongs to the page.
@@ -155,11 +155,13 @@ pub struct Names {
     textarea: Atom,
     pub button: Atom,
     pub select: Atom,
+    pub svg: Atom,
     pub fieldset: Atom,
     pub legend: Atom,
     pub option: Atom,
     pub optgroup: Atom,
     class: Atom,
+    lang: Atom,
     style: Atom,
     id: Atom,
     width: Atom,
@@ -178,6 +180,16 @@ impl Tree for Engine {
     }
     fn children(&self, node: NodeId) -> &[NodeId] {
         &self.nodes[node as usize].children
+    }
+    fn language(&self, mut node: NodeId) -> Option<&str> {
+        while node != NONE {
+            let slot = &self.nodes[node as usize];
+            if let Some((_, lang)) = slot.element.as_ref().and_then(|e| e.attrs.iter().find(|(name, _)| *name == self.names.lang)) {
+                return Some(lang);
+            }
+            node = slot.parent;
+        }
+        None
     }
     fn is_text(&self, node: NodeId) -> bool {
         let node = &self.nodes[node as usize];
@@ -200,6 +212,7 @@ impl Engine {
         let mut a = |s: &str| atoms.intern(s);
         let names = Names {
             class: a("class"),
+            lang: a("lang"),
             style: a("style"),
             id: a("id"),
             width: a("width"),
@@ -211,6 +224,7 @@ impl Engine {
             textarea: a("textarea"),
             button: a("button"),
             select: a("select"),
+            svg: a("svg"),
             fieldset: a("fieldset"),
             legend: a("legend"),
             option: a("option"),
@@ -432,6 +446,7 @@ impl Engine {
 
     fn structure_changed(&mut self, parent: NodeId, at: usize) {
         self.dirty_boxes(parent);
+        self.redraw_drawing(parent);
         let reached = self.sheet.structure_reach;
         if reached & reach::SELF != 0 {
             self.mark(parent, flag::STYLE);
@@ -575,6 +590,9 @@ impl Engine {
         if name == self.names.width || name == self.names.height {
             reached |= reach::SELF;
         }
+        if name == self.names.lang {
+            reached |= reach::SELF | reach::DESCENDANTS;
+        }
         if let Some((_, bit)) = self.names.state_attrs.iter().find(|(n, _)| *n == name) {
             let bit = *bit;
             self.set_state(id, bit, value.is_some());
@@ -599,6 +617,11 @@ impl Engine {
             self.mark(node, flag::STYLE);
             self.dirty_boxes(node);
         }
+        if self.is_drawing(node) {
+            self.mark(node, flag::STYLE);
+            self.dirty_layout(node);
+        }
+        self.redraw_drawing(node);
         self.follow_document(node);
         if self.nodes[node as usize].control.is_some() {
             self.refresh_control(node);
@@ -823,6 +846,7 @@ impl Engine {
 
     pub fn changed(&mut self, node: NodeId, old: &Style, next: &Style) {
         let change = if old.outer != next.outer
+            || old.floats != next.floats
             || old.layout.display != next.layout.display
             || old.layout.position.is_out_of_flow() != next.layout.position.is_out_of_flow()
             || old.content != next.content
@@ -840,6 +864,9 @@ impl Engine {
         } else {
             Change::None
         };
+        if !matches!(change, Change::None) {
+            self.redraw_drawing(node);
+        }
         match change {
             Change::None => {}
             Change::Paint => self.paint_dirty = true,
@@ -918,7 +945,8 @@ impl Engine {
                 | (u64::from(pseudo) << 1)
                 | hints.iter().fold(0u64, |h, v| h.wrapping_mul(1_000_003) ^ u64::from(v.map_or(1, f32::to_bits))) << 4,
         };
-        let sharable = inline.is_none() && !uses_attr;
+        let own_language = pseudo == 0 && self.nodes[node as usize].element.as_ref().is_some_and(|e| e.attrs.iter().any(|(name, _)| *name == self.names.lang));
+        let sharable = inline.is_none() && !uses_attr && !own_language;
         if sharable {
             if let Some((_, style)) = self.share.get(&key) {
                 self.stats.shared += 1;
@@ -946,6 +974,8 @@ impl Engine {
             // The size of a text control does not come from a picture.
             _ if self.nodes[node as usize].control.is_some() => None,
             (Some(natural), ..) => ratio(natural.width, natural.height),
+            // The view box of a drawing says more than its attributes.
+            _ if self.is_drawing(node) && self.view_box(node).is_some() => self.view_box(node).and_then(|b| ratio(b[2], b[3])),
             (None, Some(w), Some(h)) => ratio(w, h),
             _ => None,
         };
@@ -1023,6 +1053,9 @@ impl Engine {
         let vars = self.custom_properties(node, parent, &order);
         let mut style = style::initial(parent.text.clone(), vars.0.clone());
         style.layout.direction = parent.layout.direction;
+        if let Some((_, lang)) = self.nodes[node as usize].element.as_ref().and_then(|e| e.attrs.iter().find(|(name, _)| *name == self.names.lang)) {
+            style.text.lang = lang.clone();
+        }
         let mut units = self.units(parent.text.size, container);
         for (hint, size) in hints.iter().zip([true, false]) {
             if let Some(v) = hint {
@@ -1273,7 +1306,7 @@ impl Engine {
             if self.element(node).is_some_and(|e| e.tag == self.names.fieldset) {
                 let at = flat.iter().position(|n| {
                     let style = &self.nodes[*n as usize].style;
-                    self.element(*n).is_some_and(|e| e.tag == self.names.legend) && style.outer == Outer::Block && !style.layout.position.is_out_of_flow()
+                    self.element(*n).is_some_and(|e| e.tag == self.names.legend) && style.outer == Outer::Block && !style.floats && !style.layout.position.is_out_of_flow()
                 });
                 legend = at.map_or(NONE, |at| flat.remove(at));
             }

@@ -2,8 +2,9 @@
 //
 //   node scripts/build-native.mjs [--platform macos|android] [--target template_debug|template_release] [--arch arm64|x86_64]
 //
-// It runs on macOS. Android needs the Rust target of the architecture (`rustup target add`)
-// and NDK 27.1, from ANDROID_NDK_ROOT or the Android SDK. Windows, Linux and iOS would use the
+// macOS libraries need a Mac; Android ones build on macOS and Linux. Android needs the Rust target of the architecture
+// (`rustup target add`) and the NDK of deps.lock.json, from ANDROID_NDK_ROOT or the Android SDK. CI builds with that one;
+// without it a local build takes NDK 27.1 and says so. Windows, Linux and iOS would use the
 // same two steps with another Rust target and another SCons platform.
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -21,15 +22,19 @@ const RUST_TARGETS = {
   macos: { arm64: 'aarch64-apple-darwin', x86_64: 'x86_64-apple-darwin' },
   android: { arm64: 'aarch64-linux-android', x86_64: 'x86_64-linux-android' },
 }
-const NDK_VERSION = '27.1.12297006'
+const LOCK_FILE = path.resolve(packageRoot, '../godot-js-runtime/native/deps.lock.json')
+const NDK_VERSION = JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8')).toolchains.androidNdk
+const LOCAL_NDK_VERSION = '27.1.12297006'
 const ANDROID_API_LEVEL = 24
 
 /** godot-cpp only looks for its own NDK version below ANDROID_HOME, so it gets the exact folder instead. */
 function androidEnvironment() {
   const { ANDROID_HOME, ANDROID_SDK_ROOT, ANDROID_NDK_ROOT, ...rest } = process.env
   const sdk = ANDROID_HOME ?? ANDROID_SDK_ROOT ?? path.join(os.homedir(), 'Library/Android/sdk')
-  const ndk = ANDROID_NDK_ROOT ?? path.join(sdk, 'ndk', NDK_VERSION)
-  if (!fs.existsSync(ndk)) throw new Error(`No Android NDK at ${ndk}. Install ${NDK_VERSION} or set ANDROID_NDK_ROOT`)
+  const folders = ANDROID_NDK_ROOT ? [ANDROID_NDK_ROOT] : [NDK_VERSION, LOCAL_NDK_VERSION].map((version) => path.join(sdk, 'ndk', version))
+  const ndk = folders.find((folder) => fs.existsSync(folder))
+  if (!ndk) throw new Error(`No Android NDK at ${folders.join(' or ')}. Install ${NDK_VERSION} or set ANDROID_NDK_ROOT`)
+  if (path.basename(ndk) === LOCAL_NDK_VERSION) console.warn(`NDK ${LOCAL_NDK_VERSION} is for local use only. Releases need ${NDK_VERSION}`)
   // The build reads ANDROID_HOME and fails when it does not exist, but an empty one counts as not set.
   return { ...rest, ANDROID_HOME: '', ANDROID_NDK_ROOT: ndk }
 }
@@ -56,7 +61,9 @@ const { values } = parseArgs({
     arch: { type: 'string', default: process.arch === 'arm64' ? 'arm64' : 'x86_64' },
   },
 })
-if (process.platform !== 'darwin') throw new Error('The CSS engine prototype builds on macOS only')
+if (process.platform !== 'darwin' && !(process.platform === 'linux' && values.platform === 'android')) {
+  throw new Error(`Cannot build ${values.platform} libraries on ${process.platform}`)
+}
 const rustTarget = RUST_TARGETS[values.platform]?.[values.arch]
 if (!rustTarget) throw new Error(`Unknown platform or architecture: ${values.platform} ${values.arch}`)
 const android = values.platform === 'android'

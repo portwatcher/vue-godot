@@ -19,7 +19,7 @@ export const FONT = {
 }
 
 /** The public pages, which every tool uses by default. */
-export const FIXTURES = ['login-card', 'layout-mix', 'controls', 'list', 'pictures']
+export const FIXTURES = ['login-card', 'layout-mix', 'controls', 'list', 'pictures', 'wrapping', 'languages', 'icons', 'gradients']
 /** Tailwind only writes classes that it sees; these are the ones the benchmark adds. */
 export const BENCH_CLASSES = ['opacity-60', 'btn-active', 'w-full', 'bg-red-500']
 
@@ -134,7 +134,7 @@ export async function readInChrome(documentHtml, { width = 412, height = 915, ra
         out.push({
           id,
           parent,
-          tag: node.tagName.toLowerCase(),
+          tag: node.localName,
           attributes: Object.fromEntries([...node.attributes].map((a) => [a.name, a.value])),
           rect: [r.x + scrollX, r.y + scrollY, r.width, r.height],
           seen: isSeen(node),

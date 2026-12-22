@@ -1,5 +1,5 @@
-/** Declarations that answer "no" in `@supports`, as current Chrome does. */
-const UNSUPPORTED = /^\s*(-webkit-hyphens|-webkit-touch-callout|-moz-|-ms-|margin-trim)/
+/** Declarations that answer "no" in `@supports`: Chrome has none of them, but for `auto-phrase`, which needs a word list. */
+const UNSUPPORTED = /^\s*(-webkit-hyphens|-webkit-touch-callout|-moz-|-ms-|margin-trim|word-break:\s*auto-phrase)/
 
 /**
  * Evaluates an `@supports` condition at build time. The engine claims every

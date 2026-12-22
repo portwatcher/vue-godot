@@ -23,7 +23,7 @@ pub struct CRun {
 #[derive(Clone, Copy)]
 pub struct Vtable {
     user: *mut c_void,
-    font: extern "C" fn(*mut c_void, *const u8, usize, u16, bool) -> u32,
+    font: extern "C" fn(*mut c_void, *const u8, usize, u16, bool, *const u8, usize) -> u32,
     font_metrics: extern "C" fn(*mut c_void, u32, f32, *mut f32),
     shape: extern "C" fn(*mut c_void, *const CRun, usize, *mut f32) -> u32,
     /// Fills at most `capacity` segments and returns how many the paragraph has.
@@ -47,6 +47,9 @@ pub struct Vtable {
     text_input: extern "C" fn(*mut c_void, *const CTextInput),
     draw_picture: extern "C" fn(*mut c_void, u32, u32, *const f32, *const f32, *const [f32; 2]),
     let_go: extern "C" fn(*mut c_void, u32),
+    draw_mesh: extern "C" fn(*mut c_void, u32, *const [f32; 2], *const Rgba, usize),
+    /// The last pointer is null for a drawing with its own colours.
+    draw_vector: extern "C" fn(*mut c_void, u32, *const u8, usize, *const f32, *const Rgba),
 }
 
 #[repr(C)]
@@ -79,8 +82,8 @@ struct ForeignHost {
 }
 
 impl Host for ForeignHost {
-    fn font(&mut self, family: &str, weight: u16, italic: bool) -> u32 {
-        (self.table.font)(self.table.user, family.as_ptr(), family.len(), weight, italic)
+    fn font(&mut self, family: &str, weight: u16, italic: bool, language: &str) -> u32 {
+        (self.table.font)(self.table.user, family.as_ptr(), family.len(), weight, italic, language.as_ptr(), language.len())
     }
     fn font_metrics(&mut self, font: u32, size: f32) -> (f32, f32) {
         let mut out = [0.0f32; 2];
@@ -149,6 +152,13 @@ impl Host for ForeignHost {
     }
     fn draw_picture(&mut self, item: u32, node: u32, rect: [f32; 4], part: [f32; 4], radius: &[[f32; 2]; 4]) {
         (self.table.draw_picture)(self.table.user, item, node, rect.as_ptr(), part.as_ptr(), radius.as_ptr());
+    }
+    fn draw_mesh(&mut self, item: u32, points: &[[f32; 2]], colors: &[Rgba]) {
+        (self.table.draw_mesh)(self.table.user, item, points.as_ptr(), colors.as_ptr(), points.len().min(colors.len()));
+    }
+    fn draw_vector(&mut self, item: u32, markup: &str, rect: [f32; 4], tone: Option<Rgba>) {
+        let tone = tone.as_ref().map_or(std::ptr::null(), |t| t as *const Rgba);
+        (self.table.draw_vector)(self.table.user, item, markup.as_ptr(), markup.len(), rect.as_ptr(), tone);
     }
     fn let_go(&mut self, node: u32) {
         (self.table.let_go)(self.table.user, node);

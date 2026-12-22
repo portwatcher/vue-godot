@@ -12,6 +12,7 @@ namespace {
 
 constexpr int PAGE_TEXELS = 512;
 constexpr size_t PAGE_LIMIT = 16;
+constexpr size_t TEXTURE_LIMIT = 256;
 constexpr float STEP = 8.0f;
 /// A blurred mask has little detail, so it is made small: this is its blur in texels.
 constexpr float BLUR_TEXELS = 4.0f;
@@ -97,12 +98,17 @@ void Shapes::clear() {
 	for (const Page &page : pages) {
 		RenderingServer::get_singleton()->free_rid(page.texture);
 	}
+	for (const RID &texture : textures) {
+		RenderingServer::get_singleton()->free_rid(texture);
+	}
+	textures.clear();
 	pages.clear();
 	masks.clear();
+	drawings.clear();
 }
 
 bool Shapes::is_full() const {
-	return pages.size() > PAGE_LIMIT;
+	return pages.size() > PAGE_LIMIT || textures.size() > TEXTURE_LIMIT;
 }
 
 void Shapes::draw(RID item, const Rect2 &rect, float ratio, const Look &look, const Color &color) {
@@ -157,6 +163,37 @@ void Shapes::draw(RID item, const Rect2 &rect, float ratio, const Look &look, co
 	}
 	rs->canvas_item_add_nine_patch(item, target, mask.region, mask.texture, mask.begin, mask.end, RenderingServer::NINE_PATCH_STRETCH, RenderingServer::NINE_PATCH_STRETCH, true, color);
 	rs->canvas_item_add_set_transform(item, Transform2D());
+}
+
+void Shapes::draw_vector(RID item, const Rect2 &rect, const String &markup, const Color *tone) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	Mask *mask = drawings.getptr(markup);
+	if (!mask) {
+		Mask fresh;
+		Ref<Image> image;
+		image.instantiate();
+		if (image->load_svg_from_string(markup) == OK && !image->is_empty()) {
+			image->convert(Image::FORMAT_RGBA8);
+			const int width = image->get_width(), height = image->get_height();
+			if (tone) {
+				const PackedByteArray data = image->get_data();
+				std::vector<float> alpha(size_t(width) * size_t(height));
+				for (size_t i = 0; i < alpha.size(); i++) {
+					alpha[i] = float(data[int64_t(i) * 4 + 3]) / 255.0f;
+				}
+				store(fresh, alpha, width, height);
+			} else {
+				fresh.texture = rs->texture_2d_create(image);
+				fresh.region = Rect2(0.0f, 0.0f, float(width), float(height));
+				textures.push_back(fresh.texture);
+			}
+		}
+		// A document that Godot cannot read stays empty and is not tried again.
+		mask = &drawings.insert(markup, fresh)->value;
+	}
+	if (mask->texture.is_valid()) {
+		rs->canvas_item_add_texture_rect_region(item, rect, mask->texture, mask->region, tone ? *tone : Color(1.0f, 1.0f, 1.0f), false, true);
+	}
 }
 
 Shapes::Mask Shapes::make(const Look &look, const std::array<float, 2> &exact) {

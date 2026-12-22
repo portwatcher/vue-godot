@@ -4,7 +4,7 @@ use crate::container::Containment;
 use crate::dom::{Tree, Kind, NodeId, NONE};
 use crate::engine::{flag, hosted, Engine};
 use crate::host::{wrap, Run, Seg};
-use crate::style::{Align, Case, Ident, LineHeight, Style, VAlign};
+use crate::style::{Align, Case, Ident, LineHeight, OverflowWrap, Style, VAlign, WordBreak, WrapStyle};
 use crate::value::Calc;
 use std::rc::Rc;
 use taffy::geometry::{Point, Rect, Size};
@@ -211,11 +211,11 @@ impl Engine {
     }
 
     pub fn font_of(&mut self, style: &Style) -> u32 {
-        let key = (style.text.family.clone(), style.text.weight, style.text.italic);
+        let key = (style.text.family.clone(), style.text.weight, style.text.italic, style.text.lang.clone());
         if let Some(&font) = self.fonts.get(&key) {
             return font;
         }
-        let font = self.host.font(&key.0, key.1, key.2);
+        let font = self.host.font(&key.0, key.1, key.2, &key.3);
         self.fonts.insert(key, font);
         font
     }
@@ -423,13 +423,29 @@ impl Engine {
     }
 
     /// Breaks into lines and computes line boxes. Vertical alignment inside a line follows CSS 2.
-    fn lines(&mut self, node: NodeId, ifc: &Ifc, limit: f32, commit: bool) -> (Vec<Seg>, Vec<LineBox>) {
+    /// `smallest` asks for the narrowest lines, where `overflow-wrap: break-word` does not count.
+    fn lines(&mut self, node: NodeId, ifc: &Ifc, limit: f32, commit: bool, smallest: bool) -> (Vec<Seg>, Vec<LineBox>) {
         let owner = self.nodes[node as usize].style.clone();
         let strut = self.text_extent(&owner);
         let mut segs = Vec::new();
         let mut flags = if commit { wrap::COMMIT } else { 0 };
-        if owner.text.break_anywhere {
-            flags |= wrap::ANYWHERE;
+        flags |= match owner.text.breaks {
+            WordBreak::Normal => 0,
+            WordBreak::KeepAll => wrap::KEEP_ALL,
+            WordBreak::BreakAll => wrap::BREAK_ALL,
+            WordBreak::BreakWord => wrap::ANYWHERE,
+        };
+        flags |= match owner.text.overflow_wrap {
+            OverflowWrap::Normal => 0,
+            OverflowWrap::BreakWord if smallest => 0,
+            _ => wrap::ANYWHERE,
+        };
+        if commit {
+            flags |= match owner.text.wrap_style {
+                WrapStyle::Auto => 0,
+                WrapStyle::Balance => wrap::BALANCE,
+                WrapStyle::Pretty => wrap::PRETTY,
+            };
         }
         let width = if owner.text.nowrap { f32::INFINITY } else { limit };
         self.host.wrap(ifc.paragraph, width, flags, &mut segs);
@@ -588,18 +604,21 @@ impl Engine {
         });
         // Every width that holds the whole text gives the same result.
         let limit = if limit >= ifc.natural { f32::INFINITY } else { limit };
-        if let Some((_, size)) = ifc.sizes.iter().find(|(key, _)| *key == limit.to_bits()) {
+        let smallest = known.width.is_none() && space.width == AvailableSpace::MinContent;
+        // The sign bit keeps the smallest width apart from a real width of 0.
+        let key = if smallest && limit == 0.0 { (-0.0f32).to_bits() } else { limit.to_bits() };
+        if let Some((_, size)) = ifc.sizes.iter().find(|(known, _)| *known == key) {
             return *size;
         }
         let clamp = self.nodes[node as usize].style.line_clamp as usize;
-        let (_, lines) = self.lines(node, ifc, limit, false);
+        let (_, lines) = self.lines(node, ifc, limit, false, smallest);
         let longest = lines.iter().map(|l| l.width).fold(0.0, f32::max);
         let shown = if clamp > 0 { lines.len().min(clamp) } else { lines.len() };
         let height = lines[..shown].iter().map(|l| l.ascent + l.descent).sum();
         // Text that wraps fills the space it was given.
         let width = if lines.len() > 1 && limit > longest && limit.is_finite() { limit } else { longest };
         let size = Size { width, height };
-        ifc.sizes.push((limit.to_bits(), size));
+        ifc.sizes.push((key, size));
         size
     }
 
@@ -638,7 +657,7 @@ impl Engine {
         let content = (output.size.width - left - right).max(0.0);
         // The box can be a rounding error narrower than the text it was sized for.
         let limit = if content + 0.02 >= ifc.natural { f32::INFINITY } else { content + 0.02 };
-        let (segs, lines) = self.lines(node, ifc, limit, true);
+        let (segs, lines) = self.lines(node, ifc, limit, true, false);
         ifc.placed.clear();
         let clamp = style.line_clamp as usize;
         // A button centres its content, also when it is taller than that.
@@ -760,6 +779,10 @@ impl Engine {
                 Size { width: self.widest_option(node, &style), height: above + below }
             }
             "img" => Size::ZERO,
+            "svg" => {
+                let height = self.view_box(node).map_or(150.0, |[_, _, w, h]| 300.0 * h / w);
+                Size { width: 300.0, height }
+            }
             _ => Size { width: 300.0, height: 150.0 },
         }
     }

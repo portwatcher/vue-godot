@@ -42,6 +42,24 @@ transform on that item, without JavaScript, cascade or layout.
 | `packages/css/src/host.ts` | `SurfaceHost`: the element interface over the native control |
 | `packages/css/scripts` | Native build, benchmark, parity, coverage |
 
+### Fonts and lines
+
+- A family can have several files, each with its `unicode-range`. The engine splits a text into parts by file.
+- Text that no added font covers comes from the system. For Chinese, Japanese and Korean the order is: a system family that
+  `font-family` names, the font of the language (`lang` of the nearest ancestor), then the choice of the system, sans-serif first.
+- `CssSurface` breaks lines itself. Godot gives the places where a line can break; `word-break`, `overflow-wrap`, `text-wrap` and
+  the spaces at the end of a line follow CSS. `overflow-wrap: anywhere` makes the minimum width of the box smaller, `break-word`
+  does not.
+
+### Containers, limits and legends
+
+- Styles below a `container-type` depend on the layout. The engine lays out with the last known size of each container and
+  starts again below those that got another one, at most six rounds. The first mount below a container therefore needs two.
+- Taffy takes only lengths and percentages as minimum and maximum width. The engine measures a box with `min-content`,
+  `max-content` or `fit-content` there first. As a minimum or maximum height these keywords are no limit.
+- The first `<legend>` of a `<fieldset>` stands above the padding and is no flex or grid item. It does not lie over the border. A
+  legend with `float` or an absolute position is a plain child, as in browsers. Boxes do not float yet.
+
 ### Rounded boxes and pixels of the screen
 
 `StyleBoxFlat` uploads GPU buffers for each box. So a rounded box, a ring or a shadow is a nine-patch from a shared texture of white
@@ -238,20 +256,20 @@ Rules for text controls:
 - There are no selection handles for touch and no `::selection` colours yet.
 - When the screen keyboard opens, the caller gives the engine the smaller viewport. The engine does not move the page itself.
 
-### Inline SVG (planned)
+### Inline SVG
 
 - The caller creates the SVG elements like all others: `createElement(id, 'path')`, `setAttribute(id, 'd', …)`. It never
   makes a texture. SVG tags and attributes keep their case, such as `viewBox` and `linearGradient`.
+- The engine writes the subtree with its computed paint as one document. Godot's own SVG reader (ThorVG) makes the picture.
 - Elements: `svg`, `g`, `path`, `rect`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `defs`, `symbol`, `use` with a
-  local `href`, `linearGradient`, `radialGradient`, `stop`, `clipPath`. Others are ignored with a warning in
-  development builds. There is no SVG text, filter or script.
-- `fill`, `stroke`, `stroke-width`, `stroke-linecap`, `stroke-linejoin`, `stroke-dasharray`, `stroke-dashoffset`,
-  `opacity`, `fill-opacity`, `stroke-opacity`, `fill-rule`, `transform` and `color` take the computed style. An
-  attribute of the same name is a hint with a lower priority than every rule. `currentColor` is the computed `color`.
+  local `href`, `linearGradient`, `radialGradient`, `stop`, `clipPath`. There is no SVG text, picture, filter or script.
+- `fill`, `stroke`, `stroke-width`, `opacity`, `color` and `display` take the computed style of each shape. An attribute of
+  the same name counts only where no rule does. The other paint attributes count as written; CSS cannot change them yet.
+  `currentColor` is the computed `color`. `fill` and `stroke` on an ancestor of the `svg` do not reach it.
 - The size comes from CSS, then from the `width` and `height` attributes, then from `viewBox`, else 300 x 150.
   `preserveAspectRatio` applies.
-- The engine keeps drawn icons in a cache with the key content, size in physical pixels and resolved paint. The same
-  icon in the same colour is drawn once for the whole surface, and a colour change on hover or with the theme needs no layout.
+- The document is the key of a cache. A drawing with one colour is a white mask in the shared texture of the boxes: the same
+  icon is drawn once for the whole surface, and a colour change on hover or with the theme draws no new picture.
 - The target of an event is the `svg` element, not a shape in it.
 
 ### Accessibility (planned, built last)
@@ -279,6 +297,7 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
 - 2026-12-22: `ChangeBatch.take()` returns `{ numbers, texts }`, and `count` is only 0 or more, not the number of operations
   (asked by the DOM layer). `ElementHost` is the same.
 - 2026-12-22: the DOM layer sends `load` and `error` of pictures itself. The engine does not send them.
+- 2026-12-23: `addFont` has an optional third argument, the `unicode-range` of the file. Calls with two arguments work as before.
 
 ### Errors
 
@@ -304,8 +323,14 @@ at this ratio, because the emulated ratio of the developer tools does not put bo
 | Layout mix | 61 of 61 | 46 of 47 | 0.067 % |
 | Controls | 28 of 28 | 9 of 9 | 0.057 % |
 | List | 1,004 of 1,004 | 572 of 572 | 0.055 % |
+| Pictures | 23 of 23 | 1 of 1 | 0.000 % |
+| Line breaking | 25 of 25 | 16 of 16 | 0.022 % |
+| Chinese, Japanese and Korean | 21 of 21 | 12 of 13 | 0.937 % |
+| SVG icons and select arrows | 14 of 14 | 1 of 1 | 0.114 % |
+| Gradients | 12 of 12 | no text | |
 
-The one text is a line clamp: Chrome also reports the hidden lines.
+In the layout mix, the one text is a line clamp: Chrome also reports the hidden lines. The one Japanese text is 1.1 px narrower than
+in Chrome.
 
 `--picture` also compares screenshots. A pixel differs when its colour has no match within one pixel in the other
 picture, so text antialiasing counts little. Each pixel belongs to the last node in document order that covers it, and the table lists the
@@ -317,6 +342,11 @@ nodes with the most differences. This finds what box positions cannot show, such
 | Layout mix | 0.78 % | 0.65 % | 0.31 % | 0.36 % |
 | Controls | 0.05 % | 0.18 % | 0.03 % | 0.10 % |
 | List | 0.50 % | 1.12 % | 0.14 % | 0.46 % |
+| Pictures | 0.01 % | 0.01 % | 0.00 % | 0.00 % |
+| Line breaking | 0.24 % | 0.47 % | 0.12 % | 0.22 % |
+| Chinese, Japanese and Korean | 0.35 % | 0.47 % | 0.19 % | 0.25 % |
+| SVG icons and select arrows | 0.01 % | 0.03 % | 0.01 % | 0.01 % |
+| Gradients | 0.00 % | 0.00 % | 0.00 % | 0.00 % |
 
 `npm run smoke` sends real Godot input events to the controls page and checks events, focus, text and scroll position. On the
 pictures page it checks a hosted control, a transition and an animation.
@@ -366,13 +396,13 @@ box as a plain rectangle, which is wrong for rounded corners, it was 16 ms.
 
 ## Known gaps of the prototype
 
-- **Paint**: gradients and background images, ellipsis, underline, dashed
-  borders, rounded clips, group opacity, inset
-  blur, `filter`, `backdrop-filter`, `clip-path` other than `polygon()`, masks, backgrounds of inline
-  elements, and SVG.
+- **Paint**: background pictures by address, ellipsis, underline, dashed borders, rounded clips, group opacity, inset
+  blur, `filter`, `backdrop-filter`, `clip-path` other than `polygon()`, masks and backgrounds of inline elements.
+  `background-clip: text` leaves the background out. Radial and conic gradients are sampled at small triangles, so
+  their hard stops are not sharp. The middle hint of a gradient (a length without a colour) counts as the default.
 - **Behaviour**: touch selection handles, the list of a `select`, cursor shapes.
-- **Cascade**: `@container` conditions are ignored, `@starting-style` and `@font-face` are not
+- **Cascade**: `@container` knows sizes only, not `style()` or `scroll-state()`. `@starting-style` and `@font-face` are not
   read, and vendor pseudo elements do not match. `z-index` sorts inside the parent only.
-- **Text**: no bidirectional layout, `:lang()` never matches, `text-wrap: balance` and `pretty` break like normal text.
+- **Text**: no bidirectional layout. `text-wrap: pretty` breaks like normal text, and `balance` works up to six lines.
 
 `node scripts/coverage.mjs <final.css>` counts what a stylesheet uses and gives the status of each item.

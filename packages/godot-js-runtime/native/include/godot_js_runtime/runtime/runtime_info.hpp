@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include <godot_cpp/classes/ref_counted.hpp>
+#include <godot_cpp/variant/packed_byte_array.hpp>
 #include <godot_cpp/variant/string.hpp>
 
 namespace godot_js_runtime {
@@ -31,6 +32,12 @@ public:
 	int64_t get_memory_usage_bytes() const;
 	int64_t get_initialization_time_usec() const;
 	int64_t get_first_module_evaluation_time_usec() const;
+	int64_t get_bytecode_module_count() const;
+	// The contents of `<path>.qbc` for a CommonJS bundle that the project
+	// loads from `path`; empty after an error, which goes to the log.
+	godot::PackedByteArray compile_bytecode(
+			const godot::String &source,
+			const godot::String &path) const;
 	void collect_garbage() const;
 	bool is_initialized() const;
 };

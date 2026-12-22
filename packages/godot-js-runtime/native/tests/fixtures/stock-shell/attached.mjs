@@ -6,6 +6,7 @@ import {
   InputEventAction,
   Label,
   Node,
+  Object as GodotObject,
   ResourceLoader,
   VBoxContainer,
 } from 'godot'
@@ -28,6 +29,8 @@ class RuntimeShellProbe extends Node {
   inputCount = 0
   notificationCount = 0
   signalDistance = 0
+  jobOrder = []
+  jobResults = { children: 0, sorts: 0, updates: 0 }
 
   ping(value) {
     return `pong:${String(value)}`
@@ -84,6 +87,69 @@ class RuntimeShellProbe extends Node {
     this.call_deferred('dispatch_input_probe')
   }
 
+  /** When Promise jobs run: see "Promise jobs" in the README. */
+  start_job_probe() {
+    const listen = (signal, callback) =>
+      signal.connect(
+        Callable.create(callback),
+        GodotObject.ConnectFlags.CONNECT_ONE_SHOT,
+      )
+    const later = (callback) => Promise.resolve().then(callback)
+
+    // The jobs of one timer run before the next timer.
+    for (const name of ['a', 'b']) {
+      listen(this.get_tree().create_timer(0).timeout, () => {
+        this.jobOrder.push(name)
+        later(() => this.jobOrder.push(`${name}1`)).then(() =>
+          this.jobOrder.push(`${name}2`),
+        )
+      })
+    }
+
+    // A job may change the tree, although the signal may not.
+    const scene = new Node()
+    const child = new Node()
+    scene.add_child(child)
+    listen(child.ready, () =>
+      later(() => {
+        scene.add_child(new Node())
+        this.jobResults.children = scene.get_child_count()
+      }),
+    )
+
+    // One update for all signals of one layout, and its new layout is kept.
+    const box = new VBoxContainer()
+    let updateWaits = false
+    let sorts = 0
+    listen(box.ready, () => {
+      box.sort_children.connect(
+        Callable.create(() => {
+          this.jobResults.sorts = ++sorts
+          if (sorts === 1) later(() => box.queue_sort())
+        }),
+      )
+    })
+    for (let index = 0; index < 10; index += 1) {
+      const row = new Label()
+      row.text = `row ${index}`
+      row.resized.connect(
+        Callable.create(() => {
+          if (sorts > 0 || updateWaits) return
+          updateWaits = true
+          later(() => {
+            updateWaits = false
+            this.jobResults.updates += 1
+          })
+        }),
+      )
+      box.add_child(row)
+    }
+
+    // Deferred: Godot itself adds the nodes, no JavaScript is on the stack.
+    this.call_deferred('add_child', scene)
+    this.call_deferred('add_child', box)
+  }
+
   dispatch_input_probe() {
     const input = new InputEventAction()
     input.action = 'ui_accept'
@@ -118,6 +184,8 @@ class RuntimeShellProbe extends Node {
     console.log(
       '[godot-js-runtime] PHASE4_SCRIPT_READY PASS lifecycle method property signal modules',
     )
+    // After the loads: loading a module runs all waiting jobs.
+    this.start_job_probe()
   }
 
   _physics_process() {
@@ -137,7 +205,8 @@ class RuntimeShellProbe extends Node {
     this.processCount += 1
     if (
       this.processCount < 4 ||
-      (this.inputCount === 0 && this.processCount < 120)
+      ((this.inputCount === 0 || this.jobResults.sorts < 2) &&
+        this.processCount < 120)
     ) {
       return
     }
@@ -148,6 +217,16 @@ class RuntimeShellProbe extends Node {
       this.get_tree().quit(1)
     }
     assertScript(this.inputCount > 0, 'input callback')
+    assertScript(
+      this.jobOrder.join() === 'a,a1,a2,b,b1,b2',
+      `Promise jobs after each callback: ${this.jobOrder.join()}`,
+    )
+    assertScript(
+      this.jobResults.children === 2 &&
+        this.jobResults.sorts === 2 &&
+        this.jobResults.updates <= 2,
+      `Promise jobs after the work of the engine: ${JSON.stringify(this.jobResults)}`,
+    )
     const marker = FileAccess.open(
       EDITOR_PLAY_MARKER,
       FileAccess.ModeFlags.READ_WRITE,

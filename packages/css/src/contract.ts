@@ -188,8 +188,11 @@ export interface ElementHost {
    * order of the layers is fixed when it is compiled.
    */
   loadTable(table: Uint8Array, origin?: 'author' | 'user-agent'): void
-  /** Adds a font file. A variable font covers every weight. */
-  addFont(family: string, data: Uint8Array): void
+  /**
+   * Adds a font file. A variable font covers every weight. `unicodeRange` is the text of the
+   * `unicode-range` descriptor, for a family in several files.
+   */
+  addFont(family: string, data: Uint8Array, unicodeRange?: string): void
   setEnvironment(environment: Environment): void
 
   // ------------------------------------------------------------------ tree

@@ -51,6 +51,16 @@ pub trait Tree {
     fn parent(&self, node: NodeId) -> NodeId;
     fn children(&self, node: NodeId) -> &[NodeId];
     fn is_text(&self, node: NodeId) -> bool;
+    /// The nearest `lang` attribute.
+    fn language(&self, node: NodeId) -> Option<&str>;
+}
+
+/// `zh` covers `zh-Hans` and `zh-CN`. `ranges` is lower case.
+fn speaks(language: &str, ranges: &str) -> bool {
+    let language = language.to_ascii_lowercase();
+    ranges.split(',').any(|range| {
+        language.strip_prefix(range.trim()).is_some_and(|rest| !language.is_empty() && !range.trim().is_empty() && (rest.is_empty() || rest.starts_with('-')))
+    })
 }
 
 fn siblings<T: Tree>(tree: &T, node: NodeId) -> &[NodeId] {
@@ -161,7 +171,7 @@ fn match_simple<T: Tree>(tree: &T, simple: &Simple, node: NodeId) -> bool {
         Simple::Empty => !tree.children(node).iter().any(|n| tree.element(*n).is_some() || tree.is_text(*n)),
         Simple::Never => false,
         Simple::Dir(dir) => &**dir == "ltr",
-        Simple::Lang(_) => false,
+        Simple::Lang(ranges) => tree.language(node).is_some_and(|language| speaks(language, ranges)),
     }
 }
 

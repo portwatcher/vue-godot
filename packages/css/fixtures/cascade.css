@@ -19,6 +19,7 @@
 .late.late.late { height: 90px; }
 .scope { --size: calc(2 * 21px); }
 .on:hover { width: 77px; }
+.sign:lang(zh, ja) { width: 88px; }
 .tick::before { display: block; width: 16px; height: 16px; content: ""; transition: opacity 100ms linear, rotate 100ms linear; }
 .tick.flex::before { display: flex; content: "x"; }
 .tick.off::before { opacity: 0.5; rotate: 45deg; }

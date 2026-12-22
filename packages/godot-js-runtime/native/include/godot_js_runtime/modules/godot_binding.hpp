@@ -36,6 +36,7 @@ public:
 			const std::string &specifier) override;
 	void after_garbage_collection(JSContext *context) noexcept override;
 	void attach_execution_budget(ExecutionBudget *budget) noexcept override;
+	void attach_call_boundary(JavaScriptCallBoundary *boundary) noexcept override;
 	void shutdown(JSContext *context) noexcept override;
 	const std::vector<std::string> &feature_names() const noexcept override;
 

@@ -20,7 +20,7 @@ import { ChangeBatch, type NodeId } from './ops.js'
 
 /** The native class. The README has a table of the methods. */
 export interface CssSurface extends Control {
-  add_font(family: string, data: PackedByteArray): void
+  add_font(family: string, data: PackedByteArray, unicodeRange: string): void
   load_table(table: PackedByteArray, userAgent: boolean): boolean
   set_environment(viewport: Vector2, dark: boolean, reducedMotion: boolean, hover: boolean): void
   set_screen(pixelRatio: number, safeArea: Vector4): void
@@ -96,8 +96,8 @@ export class SurfaceHost implements ElementHost {
       throw new Error('The CSS table does not fit this version of the engine. Build the app again.')
     }
   }
-  addFont(family: string, data: Uint8Array): void {
-    this.ready().add_font(family, PackedByteArray.fromTypedArray(data))
+  addFont(family: string, data: Uint8Array, unicodeRange = ''): void {
+    this.ready().add_font(family, PackedByteArray.fromTypedArray(data), unicodeRange)
   }
   setEnvironment({ width, height, pixelRatio, dark, reducedMotion, hover, safeArea }: Environment): void {
     const surface = this.ready()

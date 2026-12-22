@@ -1,10 +1,11 @@
 //! Paint: one canvas item for each box, updated only where something changed.
 
+use crate::background;
 use crate::dom::{Kind, NodeId, NONE};
 use crate::engine::{flag, hosted, Engine};
 use crate::host::{BoxPaint, ItemState};
 use crate::layout::Item;
-use crate::style::{Fit, Lp, Style};
+use crate::style::{Fit, Style};
 use crate::value::Rgba;
 use std::rc::Rc;
 use taffy::style::Position;
@@ -162,6 +163,11 @@ impl Engine {
                 if self.nodes[node as usize].hosted & hosted::PICTURE != 0 {
                     self.draw_picture(node, item, &style, size);
                 }
+                if self.is_drawing(node) {
+                    if let Some(drawing) = self.drawing(node, self.content_rect(node, size)) {
+                        self.host.draw_vector(item, &drawing.markup, drawing.rect, drawing.tone.map(Rgba::clamped));
+                    }
+                }
             }
             self.draw_lines(node, item, place[1]);
             self.draw_control(node, item);
@@ -224,17 +230,31 @@ impl Engine {
             );
         }
         if let Some(polygon) = &style.polygon {
-            let at = |v: crate::style::Lp, basis: f32| v.px + v.pct * 0.01 * basis;
-            let corners: Vec<[f32; 2]> = polygon.iter().map(|(x, y)| [at(*x, size[0]), at(*y, size[1])]).collect();
+            let corners: Vec<[f32; 2]> = polygon.iter().map(|(x, y)| [x.at(size[0]), y.at(size[1])]).collect();
             if style.background.a > 0.0 {
                 self.host.draw_polygon(item, &corners, style.background.clamped());
             }
             return;
         }
         let border = borders(style);
-        if style.background.a > 0.0 || border.iter().zip(&style.border_color).any(|(w, c)| *w > 0.0 && c.a > 0.0) {
-            let border_color = style.border_color.map(Rgba::clamped);
-            self.host.draw_box(item, &BoxPaint { fill: style.background.clamped(), border, border_color, ..plain });
+        let border_color = style.border_color.map(Rgba::clamped);
+        let has_border = border.iter().zip(&border_color).any(|(w, c)| *w > 0.0 && c.a > 0.0);
+        let layers = style.layers.as_deref();
+        // The background shows only through the letters, which is not possible here: leave it out.
+        let fill = if layers.is_some_and(|l| l.text_only) { Rgba::TRANSPARENT } else { style.background.clamped() };
+        if let Some(layers) = layers.filter(|l| l.shows() && !l.text_only) {
+            if fill.a > 0.0 {
+                self.host.draw_box(item, &BoxPaint { fill, ..plain });
+            }
+            let mesh = background::draw(layers, size, &radius, border, 1.0 / self.pixel_ratio);
+            if !mesh.points.is_empty() {
+                self.host.draw_mesh(item, &mesh.points, &mesh.colors);
+            }
+            if has_border {
+                self.host.draw_box(item, &BoxPaint { border, border_color, ..plain });
+            }
+        } else if fill.a > 0.0 || has_border {
+            self.host.draw_box(item, &BoxPaint { fill, border, border_color, ..plain });
         }
         // An inset shadow without blur is a ring inside the box.
         for shadow in style.shadows.iter().rev().filter(|s| s.inset && s.spread > 0.0 && s.is_visible()) {
@@ -275,8 +295,7 @@ impl Engine {
             Fit::None => natural,
             Fit::ScaleDown => natural.map(|v| v * across.min(down).min(1.0)),
         };
-        let at = |lp: Lp, free: f32| lp.px + lp.pct * 0.01 * free;
-        let from = [at(style.fit_at.0, w - whole[0]), at(style.fit_at.1, h - whole[1])];
+        let from = [style.fit_at.0.at(w - whole[0]), style.fit_at.1.at(h - whole[1])];
         // The part of the picture that the content box shows.
         let (left, top) = (from[0].max(0.0), from[1].max(0.0));
         let (right, bottom) = ((from[0] + whole[0]).min(w), (from[1] + whole[1]).min(h));
@@ -418,7 +437,7 @@ pub fn borders(style: &Style) -> [f32; 4] {
 
 /// Horizontal and vertical radius of each corner, clockwise from the top left one.
 pub fn radii(style: &Style, size: [f32; 2]) -> [[f32; 2]; 4] {
-    let r = style.radius.map(|corner| std::array::from_fn(|i| (corner[i].px + corner[i].pct * 0.01 * size[i]).max(0.0)));
+    let r = style.radius.map(|corner| std::array::from_fn(|i| corner[i].at(size[i]).max(0.0)));
     // Corners share the sides: scale all of them down together until they fit.
     let fit = |a: usize, b: usize, i: usize| {
         let sum: f32 = r[a][i] + r[b][i];
@@ -431,9 +450,8 @@ pub fn radii(style: &Style, size: [f32; 2]) -> [[f32; 2]; 4] {
 /// Local matrix with the transform origin at the centre of the box.
 pub fn matrix(style: &Style, x: f32, y: f32, size: [f32; 2]) -> [f32; 6] {
     let t = &style.transform;
-    let at = |lp: Lp, side: f32| lp.px + lp.pct * 0.01 * side;
-    let dx = at(style.translate.0, size[0]) + at(t.tx, size[0]);
-    let dy = at(style.translate.1, size[1]) + at(t.ty, size[1]);
+    let dx = style.translate.0.at(size[0]) + t.tx.at(size[0]);
+    let dy = style.translate.1.at(size[1]) + t.ty.at(size[1]);
     let (sx, sy) = (style.scale.0 * t.sx, style.scale.1 * t.sy);
     let (sin, cos) = (style.rotate + t.rotate).to_radians().sin_cos();
     let (a, b, c, d) = (cos * sx, sin * sx, -sin * sy, cos * sy);

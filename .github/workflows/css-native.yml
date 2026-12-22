@@ -1,0 +1,140 @@
+name: CSS Engine
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/css-native.yml'
+      - 'package*.json'
+      - 'packages/css/**'
+      - 'packages/desktop/scripts/build-native.mjs'
+      - 'packages/godot-js-runtime/native/deps.lock.json'
+      - 'packages/godot-js-runtime/scripts/**'
+  push:
+    branches:
+      - develop
+      - main
+    paths:
+      - '.github/workflows/css-native.yml'
+      - 'package*.json'
+      - 'packages/css/**'
+      - 'packages/desktop/scripts/build-native.mjs'
+      - 'packages/godot-js-runtime/native/deps.lock.json'
+      - 'packages/godot-js-runtime/scripts/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Compiler tests
+        run: npm test --workspace=packages/css
+
+      - name: Engine tests
+        working-directory: packages/css/native
+        run: cargo test --locked --manifest-path core/Cargo.toml
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            rust: aarch64-linux-android
+          - arch: x86_64
+            rust: x86_64-linux-android
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Install the locked NDK
+        run: |
+          version=$(node -p "require('./packages/godot-js-runtime/native/deps.lock.json').toolchains.androidNdk")
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$version" > /dev/null
+          test -d "$ANDROID_HOME/ndk/$version"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$version" >> "$GITHUB_ENV"
+
+      - name: Add the Rust target
+        working-directory: packages/css/native
+        run: rustup target add ${{ matrix.rust }}
+
+      - name: Build (debug + release)
+        run: |
+          for target in template_debug template_release; do
+            npm run build:native --workspace=packages/css -- --platform android --arch ${{ matrix.arch }} --target "$target"
+          done
+
+      - name: Keep the libraries
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-css-android-${{ matrix.arch }}
+          path: packages/css/addon/vuegodot_css/bin/*.so
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Build vuegodot_css
+        run: npm run build:native --workspace=packages/css
+
+      - name: Setup official Godot
+        uses: ./.github/actions/setup-godot
+        with:
+          version: 4.8-stable
+
+      - name: Smoke test with real input events
+        run: |
+          npm run build --workspace=packages/css
+          npm run smoke --workspace=packages/css

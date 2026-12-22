@@ -172,6 +172,23 @@ fn computed_values_have_the_form_of_a_browser() {
 }
 
 #[test]
+fn a_box_of_a_pseudo_element_can_move() {
+    for class in ["tick", "tick flex"] {
+        let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", class, "")]);
+        page.frame(0.0);
+        page.engine.set_attribute(2, "class", Some(&format!("{class} off")));
+        page.flush();
+        page.frame(16.0);
+        page.frame(50.0);
+        let middle: f32 = page.engine.computed(2, "opacity", 1).parse().unwrap();
+        assert!((middle - 0.75).abs() < 0.01, "{middle}");
+        page.frame(101.0);
+        assert_eq!(page.engine.computed(2, "opacity", 1), "0.5");
+        assert!(page.engine.moving.is_empty());
+    }
+}
+
+#[test]
 fn the_tick_of_a_checkbox_can_move() {
     for display in ["inline-block", "inline-grid", "block"] {
         let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "input", "tick", &format!("display: {display}"))]);

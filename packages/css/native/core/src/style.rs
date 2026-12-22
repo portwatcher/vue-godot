@@ -2,8 +2,10 @@
 
 use crate::atoms::{Atom, Atoms};
 use crate::container::Containment;
+use crate::background::{self, Layers};
 use crate::motion::Motion;
 use crate::value::*;
+use crate::vector::{Ink, Paint};
 use std::rc::Rc;
 use taffy::geometry::{Line, MinMax, Rect, Size};
 use taffy::prelude::{FromLength, TaffyAuto, TaffyZero};
@@ -88,7 +90,7 @@ props! {
     GridRowStart = "grid-row-start", GridRowEnd = "grid-row-end",
     Color = "color", Font = "font", FontSize = "font-size", FontFamily = "font-family", FontWeight = "font-weight",
     FontStyle = "font-style", FontVariantNumeric = "font-variant-numeric", LineHeight = "line-height", LetterSpacing = "letter-spacing",
-    TextAlign = "text-align", TextTransform = "text-transform", WhiteSpace = "white-space", TextWrap = "text-wrap",
+    TextAlign = "text-align", TextTransform = "text-transform", WhiteSpace = "white-space", TextWrap = "text-wrap" | "text-wrap-mode", TextWrapStyle = "text-wrap-style",
     OverscrollBehavior = "overscroll-behavior", OverscrollBehaviorX = "overscroll-behavior-x" | "overscroll-behavior-inline",
     OverscrollBehaviorY = "overscroll-behavior-y" | "overscroll-behavior-block",
     ClipPath = "clip-path", TouchAction = "touch-action", ScrollBehavior = "scroll-behavior", CaretColor = "caret-color",
@@ -96,7 +98,10 @@ props! {
     LineClamp = "-webkit-line-clamp" | "line-clamp", TextDecoration = "text-decoration",
     TextDecorationLine = "text-decoration-line", VerticalAlign = "vertical-align", Content = "content",
     Background = "background", BackgroundColor = "background-color", BackgroundImage = "background-image",
-    ContainerProp = "container", ContainerType = "container-type", ContainerName = "container-name",
+    BackgroundPosition = "background-position", BackgroundSize = "background-size", BackgroundRepeat = "background-repeat",
+    BackgroundClip = "background-clip" | "-webkit-background-clip",
+    Float = "float", ContainerProp = "container", ContainerType = "container-type", ContainerName = "container-name",
+    Fill = "fill", Stroke = "stroke", StrokeWidth = "stroke-width",
     BoxShadow = "box-shadow", Outline = "outline", OutlineWidth = "outline-width", OutlineStyle = "outline-style",
     OutlineColor = "outline-color", OutlineOffset = "outline-offset",
     Transform = "transform", Translate = "translate", Scale = "scale", Rotate = "rotate",
@@ -140,6 +145,8 @@ impl Shadow {
 pub struct Text {
     pub color: Rgba,
     pub family: Rc<str>,
+    /// The nearest `lang` attribute. It picks the system font of Chinese, Japanese and Korean text.
+    pub lang: Rc<str>,
     pub size: f32,
     pub weight: u16,
     pub italic: bool,
@@ -151,12 +158,25 @@ pub struct Text {
     pub case: Case,
     pub nowrap: bool,
     pub preserve: bool,
-    pub break_anywhere: bool,
+    pub breaks: WordBreak,
+    pub overflow_wrap: OverflowWrap,
+    pub wrap_style: WrapStyle,
     pub visible: bool,
     pub pointer_events: bool,
     /// `None` is `auto`: the text colour.
     pub caret: Option<Rgba>,
 }
+
+/// `word-break`. `BreakWord` is the old name of `overflow-wrap: anywhere`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WordBreak { Normal, KeepAll, BreakAll, BreakWord }
+
+/// Only `Anywhere` also makes the smallest width of a text smaller.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum OverflowWrap { Normal, BreakWord, Anywhere }
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WrapStyle { Auto, Balance, Pretty }
 
 impl Text {
     pub fn same_layout(&self, other: &Text) -> bool {
@@ -170,8 +190,11 @@ impl Text {
             && self.case == other.case
             && self.nowrap == other.nowrap
             && self.preserve == other.preserve
-            && self.break_anywhere == other.break_anywhere
+            && self.breaks == other.breaks
+            && self.overflow_wrap == other.overflow_wrap
+            && self.wrap_style == other.wrap_style
             && self.family == other.family
+            && self.lang == other.lang
     }
 }
 
@@ -181,6 +204,13 @@ pub struct Transform { pub tx: Lp, pub ty: Lp, pub sx: f32, pub sy: f32, pub rot
 /// Pixels plus a percentage of the box itself.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Lp { pub px: f32, pub pct: f32 }
+
+impl Lp {
+    /// `basis` is what 100 % means.
+    pub fn at(self, basis: f32) -> f32 {
+        self.px + self.pct * 0.01 * basis
+    }
+}
 
 impl Transform {
     pub const IDENTITY: Transform =
@@ -196,6 +226,12 @@ pub struct Style {
     pub z_index: Option<i32>,
     pub opacity: f32,
     pub background: Rgba,
+    /// Gradients. Most elements have none.
+    pub layers: Option<Rc<Layers>>,
+    /// `fill` and `stroke` from CSS, for `<svg>` and its shapes.
+    pub ink: Option<Rc<Ink>>,
+    /// Boxes do not float yet, but a floating `<legend>` is a plain child of its `<fieldset>`.
+    pub floats: bool,
     pub container: Containment,
     /// Names, separated by spaces.
     pub container_name: Option<Rc<str>>,
@@ -244,6 +280,7 @@ impl Style {
             && (self.transforms != 0) == (other.transforms != 0)
             && self.order == other.order
             && self.text.same_layout(&other.text)
+            && self.floats == other.floats
             && self.container == other.container
             && self.ellipsis == other.ellipsis
             && self.line_clamp == other.line_clamp
@@ -292,6 +329,7 @@ pub fn initial_text() -> Text {
     Text {
         color: Rgba::BLACK,
         family: "".into(),
+        lang: "".into(),
         size: 16.0,
         weight: 400,
         italic: false,
@@ -302,7 +340,9 @@ pub fn initial_text() -> Text {
         case: Case::None,
         nowrap: false,
         preserve: false,
-        break_anywhere: false,
+        breaks: WordBreak::Normal,
+        overflow_wrap: OverflowWrap::Normal,
+        wrap_style: WrapStyle::Auto,
         visible: true,
         pointer_events: true,
         caret: None,
@@ -343,6 +383,9 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
         content: None,
         clips: false,
         polygon: None,
+        layers: None,
+        ink: None,
+        floats: false,
         container: Containment::Normal,
         container_name: None,
         contain_scroll: [false; 2],
@@ -431,14 +474,14 @@ fn limit(cx: &mut Cx, tok: &Tok, across: bool) -> Option<LengthPercentageAuto> {
     Some(unsafe { LengthPercentageAuto::from_raw(value.into_raw()) })
 }
 
-fn small(tok: &Tok, u: &Units) -> Option<Lp> {
+pub fn small(tok: &Tok, u: &Units) -> Option<Lp> {
     match length(tok, u)? {
         Calc::Lin { px, pct } => Some(Lp { px, pct }),
         _ => None,
     }
 }
 
-fn word(tok: Option<&Tok>) -> &str {
+pub fn word(tok: Option<&Tok>) -> &str {
     match tok {
         Some(Tok::Ident(w)) => w,
         _ => "",
@@ -733,7 +776,7 @@ fn shadows(toks: &[Tok], current: Rgba, u: &Units) -> Option<Rc<[Shadow]>> {
 }
 
 /// One or two values of `object-position`, as a part of the free space.
-fn position(toks: &[Tok], u: &Units) -> Option<(Lp, Lp)> {
+pub fn position(toks: &[Tok], u: &Units) -> Option<(Lp, Lp)> {
     let one = |tok: &Tok| match word(Some(tok)) {
         "left" | "top" => Some(Lp { px: 0.0, pct: 0.0 }),
         "center" => Some(Lp { px: 0.0, pct: 50.0 }),
@@ -854,6 +897,14 @@ fn container_name(toks: &[Tok]) -> Option<Rc<str>> {
     (!names.is_empty()).then(|| names.join(" ").into())
 }
 
+fn wrap_style(value: &str) -> WrapStyle {
+    match value {
+        "balance" => WrapStyle::Balance,
+        "pretty" => WrapStyle::Pretty,
+        _ => WrapStyle::Auto,
+    }
+}
+
 fn set_white_space(text: &mut Text, value: &str) -> Option<()> {
     (text.nowrap, text.preserve) = match value {
         "normal" => (false, false),
@@ -904,7 +955,14 @@ fn copy(s: &mut Style, from: &Style, prop: Prop) {
         Prop::TextDecoration | Prop::TextDecorationLine => fields!(underline),
         Prop::VerticalAlign => fields!(vertical_align),
         Prop::Content => fields!(content),
-        Prop::Background | Prop::BackgroundColor => fields!(background),
+        Prop::Background => fields!(background, layers),
+        Prop::BackgroundColor => fields!(background),
+        Prop::BackgroundImage | Prop::BackgroundPosition | Prop::BackgroundSize | Prop::BackgroundRepeat | Prop::BackgroundClip => fields!(layers),
+        Prop::Fill | Prop::Stroke | Prop::StrokeWidth => fields!(ink),
+        Prop::TextWrap => fields!(text.nowrap),
+        Prop::TextWrapStyle => fields!(text.wrap_style),
+        Prop::OverflowWrap => fields!(text.overflow_wrap),
+        Prop::WordBreak => fields!(text.breaks),
         Prop::BoxShadow => fields!(shadows),
         Prop::Outline => fields!(outline_width, outline_on, outline_color),
         Prop::PointerEvents => fields!(text.pointer_events),
@@ -925,7 +983,8 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
     if let (1, Tok::Ident(w)) = (toks.len(), first) {
         let inherited = matches!(prop, Prop::Color | Prop::Font | Prop::FontSize | Prop::FontFamily | Prop::FontWeight
             | Prop::FontStyle | Prop::LineHeight | Prop::LetterSpacing | Prop::TextAlign | Prop::TextTransform
-            | Prop::WhiteSpace | Prop::Visibility | Prop::PointerEvents | Prop::CaretColor);
+            | Prop::WhiteSpace | Prop::TextWrap | Prop::TextWrapStyle | Prop::OverflowWrap | Prop::WordBreak
+            | Prop::Visibility | Prop::PointerEvents | Prop::CaretColor);
         match &**w {
             "inherit" => {
                 copy(s, cx.parent, prop);
@@ -1290,11 +1349,30 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         Prop::WhiteSpace => set_white_space(&mut s.text, word(Some(first)))?,
         Prop::TextWrap => match word(Some(first)) {
             "nowrap" => s.text.nowrap = true,
-            _ => s.text.nowrap = false,
+            style => {
+                s.text.nowrap = false;
+                s.text.wrap_style = wrap_style(style);
+            }
         },
+        Prop::TextWrapStyle => s.text.wrap_style = wrap_style(word(Some(first))),
         Prop::TextOverflow => s.ellipsis = word(Some(first)) == "ellipsis",
-        Prop::OverflowWrap => s.text.break_anywhere = matches!(word(Some(first)), "anywhere" | "break-word"),
-        Prop::WordBreak => s.text.break_anywhere = matches!(word(Some(first)), "break-all" | "break-word"),
+        Prop::OverflowWrap => {
+            s.text.overflow_wrap = match word(Some(first)) {
+                "normal" => OverflowWrap::Normal,
+                "break-word" => OverflowWrap::BreakWord,
+                "anywhere" => OverflowWrap::Anywhere,
+                _ => return None,
+            }
+        }
+        Prop::WordBreak => {
+            s.text.breaks = match word(Some(first)) {
+                "normal" | "auto-phrase" => WordBreak::Normal,
+                "keep-all" => WordBreak::KeepAll,
+                "break-all" => WordBreak::BreakAll,
+                "break-word" => WordBreak::BreakWord,
+                _ => return None,
+            }
+        }
         Prop::LineClamp => s.line_clamp = number(first, &u).unwrap_or(0.0) as u32,
         Prop::TextDecoration | Prop::TextDecorationLine => {
             s.underline = toks.iter().any(|t| word(Some(t)) == "underline")
@@ -1326,16 +1404,43 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         }
         Prop::Background => {
             s.background = toks.iter().find_map(|t| color(t, current, &u)).unwrap_or(Rgba::TRANSPARENT);
+            let layers = background::shorthand(toks, current, &u);
+            s.layers = layers.shows().then(|| Rc::new(layers));
         }
         Prop::BackgroundColor => s.background = color(first, current, &u)?,
-        // Prototype: gradients and pictures are parsed later (STOP B).
-        Prop::BackgroundImage => {}
+        Prop::BackgroundImage => {
+            let images = background::images(toks, current, &u)?;
+            background::change(&mut s.layers, |l| l.images = if images.iter().any(Option::is_some) { images } else { Vec::new() });
+        }
+        Prop::BackgroundPosition => {
+            let list = background::positions(toks, &u)?;
+            background::change(&mut s.layers, |l| l.positions = list);
+        }
+        Prop::BackgroundSize => {
+            let list = background::sizes(toks, &u)?;
+            background::change(&mut s.layers, |l| l.sizes = list);
+        }
+        Prop::BackgroundRepeat => {
+            let list = background::repeats(toks)?;
+            background::change(&mut s.layers, |l| l.repeats = list);
+        }
+        Prop::Float => s.floats = word(Some(first)) != "none",
         Prop::ContainerType => s.container = containment(first)?,
         Prop::ContainerName => s.container_name = container_name(toks),
         Prop::ContainerProp => {
             let mut parts = toks.split(|t| *t == Tok::Slash);
             s.container_name = container_name(parts.next()?);
             s.container = parts.next().map_or(Some(Containment::Normal), |t| containment(t.first()?))?;
+        }
+        Prop::BackgroundClip => background::change(&mut s.layers, |l| l.text_only = word(Some(first)) == "text"),
+        Prop::Fill | Prop::Stroke => {
+            let paint = Paint::parse(toks, current, &u)?;
+            let ink = Rc::make_mut(s.ink.get_or_insert_with(Rc::default));
+            *(if prop == Prop::Fill { &mut ink.fill } else { &mut ink.stroke }) = Some(paint);
+        }
+        Prop::StrokeWidth => {
+            let width = if let Tok::Num(n) = first { *n } else { px(first, &u)? };
+            Rc::make_mut(s.ink.get_or_insert_with(Rc::default)).stroke_width = Some(width);
         }
         Prop::BoxShadow => s.shadows = shadows(toks, current, &u)?,
         Prop::Outline => {
