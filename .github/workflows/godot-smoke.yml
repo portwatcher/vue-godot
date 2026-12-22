@@ -7,7 +7,7 @@ on:
         description: JSON array of official stable Godot release tags to test.
         required: false
         type: string
-        default: '["4.4.1-stable","4.7.1-stable"]'
+        default: '["4.8-stable"]'
       godot_metadata_artifact:
         description: Optional artifact containing dynamically resolved stable-release metadata.
         required: false
@@ -49,7 +49,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        godot-version: ${{ fromJSON(inputs.godot_versions || '["4.4.1-stable","4.7.1-stable"]') }}
+        godot-version: ${{ fromJSON(inputs.godot_versions || '["4.8-stable"]') }}
 
     steps:
       - name: Checkout

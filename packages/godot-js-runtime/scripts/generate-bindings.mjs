@@ -3,13 +3,19 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import {
+  minimumGodotVersion,
+  pinnedExtensionApiFile,
+} from './godot-version.mjs'
+
 const packageRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '..',
 )
 const apiPath = path.join(
   packageRoot,
-  'native/third_party/godot-cpp/gdextension/extension_api.json',
+  'native/third_party/godot-cpp/gdextension',
+  pinnedExtensionApiFile,
 )
 const lockPath = path.join(packageRoot, 'native/deps.lock.json')
 const headerPath = path.join(
@@ -231,9 +237,9 @@ function renderUtilityCase(value, index) {
   const utilityCppName = value.name === 'typeof' ? 'type_of' : value.name
   const expression =
     value.name === 'is_instance_valid'
-      ? '(arguments[0].get_type() == godot::Variant::OBJECT && godot::internal::gdextension_interface_object_get_instance_from_id(godot::internal::gdextension_interface_variant_get_object_instance_id(arguments[0]._native_ptr())) != nullptr)'
+      ? '(arguments[0].get_type() == godot::Variant::OBJECT && godot::gdextension_interface::object_get_instance_from_id(godot::gdextension_interface::variant_get_object_instance_id(arguments[0]._native_ptr())) != nullptr)'
       : value.name === 'instance_from_id'
-        ? 'object_variant(godot::internal::gdextension_interface_object_get_instance_from_id(static_cast<std::int64_t>(arguments[0])))'
+        ? 'object_variant(godot::gdextension_interface::object_get_instance_from_id(static_cast<std::int64_t>(arguments[0])))'
         : `godot::UtilityFunctions::${utilityCppName}(${callArguments})`
   return `\t\tcase ${index}U: {\n\t\t\tif (argument_count != ${argumentsList.length}U) {\n\t\t\t\treturn { false, godot::Variant(), "${value.name} expects ${argumentsList.length} argument(s)" };\n\t\t\t}\n\t\t\t${utilityResult(value.return_type, expression)}\n\t\t}`
 }
@@ -248,12 +254,13 @@ const dependencyLock = JSON.parse(
 const api = JSON.parse(apiSource)
 const apiVersion = `${api.header.version_major}.${api.header.version_minor}.${api.header.version_patch}`
 if (
-  api.header.version_major !== 4 ||
-  api.header.version_minor !== 4 ||
-  api.header.version_patch !== 1 ||
+  `${api.header.version_major}.${api.header.version_minor}` !==
+    minimumGodotVersion ||
   api.header.version_status !== 'stable'
 ) {
-  fail(`expected the pinned Godot 4.4.1 stable API, received ${apiVersion}`)
+  fail(
+    `expected the pinned Godot ${minimumGodotVersion} stable API, received ${apiVersion}`,
+  )
 }
 const godotCppCommit = dependencyLock.dependencies?.godotCpp?.commit
 if (!/^[0-9a-f]{40}$/.test(godotCppCommit ?? '')) {
@@ -701,7 +708,7 @@ namespace {
 // engine runs.
 GDExtensionPtrUtilityFunction utility_function(const char *name, GDExtensionInt hash) {
 	const godot::StringName utility_name(name);
-	return godot::internal::gdextension_interface_variant_get_ptr_utility_function(
+	return godot::gdextension_interface::variant_get_ptr_utility_function(
 			utility_name._native_ptr(),
 			hash);
 }
@@ -710,11 +717,11 @@ godot::Variant object_variant(GDExtensionObjectPtr object) {
 	if (object == nullptr) return godot::Variant();
 	alignas(godot::Variant) std::byte storage[sizeof(godot::Variant)]{};
 	GDExtensionVariantFromTypeConstructorFunc constructor =
-			godot::internal::gdextension_interface_get_variant_from_type_constructor(
+			godot::gdextension_interface::get_variant_from_type_constructor(
 					GDEXTENSION_VARIANT_TYPE_OBJECT);
 	constructor(storage, &object);
 	godot::Variant result(reinterpret_cast<GDExtensionConstVariantPtr>(storage));
-	godot::internal::gdextension_interface_variant_destroy(storage);
+	godot::gdextension_interface::variant_destroy(storage);
 	return result;
 }
 

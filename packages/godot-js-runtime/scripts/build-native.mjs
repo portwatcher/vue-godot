@@ -3,7 +3,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { bootstrapDependencies } from './bootstrap-deps.mjs'
+import {
+  bootstrapDependencies,
+  godotCppSConsArguments,
+} from './bootstrap-deps.mjs'
 import { generateExtensionManifest } from './generate-extension-manifest.mjs'
 
 const scriptPath = fileURLToPath(import.meta.url)
@@ -157,9 +160,9 @@ function parseArgs(argv) {
   if (
     options.androidApiLevel !== undefined &&
     (!Number.isSafeInteger(options.androidApiLevel) ||
-      options.androidApiLevel < 21)
+      options.androidApiLevel < 24)
   ) {
-    throw new Error('--android-api-level must be an integer of at least 21')
+    throw new Error('--android-api-level must be an integer of at least 24')
   }
   if (options.androidApiLevel !== undefined && options.platform !== 'android') {
     throw new Error('--android-api-level requires --platform android')
@@ -219,7 +222,7 @@ export function resolveNativeBuildPlan(options) {
     '-C',
     nativeRoot,
     `-j${jobs}`,
-    'build_profile=godot-cpp-profile.json',
+    ...godotCppSConsArguments(platform),
     `platform=${platform}`,
     `target=${target}`,
     `arch=${arch}`,

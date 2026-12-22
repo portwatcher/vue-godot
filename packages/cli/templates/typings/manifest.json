@@ -1,22 +1,22 @@
 {
   "schemaVersion": 1,
   "generatorVersion": 2,
-  "godotVersion": "4.4.1",
-  "apiSha256": "1136ad8c676034a0d9ac15ec55f1f4c79f300fd645f45a08a129c0254ca95d51",
-  "runtimeSurfaceSha256": "05b77ce0de6eec59a46418e8f35065b0105d54acfb0cc352fd575778a39b6652",
+  "godotVersion": "4.8.0",
+  "apiSha256": "c0be5e2f1eaf3243e32acaf7bce04c591bcae6a6cab1246c446db9c6e3e81af5",
+  "runtimeSurfaceSha256": "2c5ba6bb75f81ed6b44dcf52a1c0209d504c6b491b10549e39327d9f2d0c35a4",
   "extensionClasses": [],
   "counts": {
     "builtins": 38,
-    "classes": 952,
+    "classes": 1069,
     "globalEnums": 22,
     "nativeStructures": 14,
-    "singletons": 37,
+    "singletons": 42,
     "utilityFunctions": 114
   },
   "files": {
-    "godot.d.ts": "c77295e4803dba1e36ff85c7df67da1048639a2175462f8e28e4f43ad6ddceb1",
-    "godot-js.d.ts": "1b39b8f0ceea84c27f19c9a5620f6dd7f9e799ce1937a621a4db54d9ae8624bf",
-    "godot-jsb.d.ts": "255ede4cf4791d1aeb208019a8e8d0d5a62b8de700af15677e4cf314ed04c46b",
+    "godot.d.ts": "d99f8fc539b901c294849a34a4eaaa6b1bf4c935cc1d9ce08235a3b1c7dee827",
+    "godot-js.d.ts": "a5c5878ff079ab6e50ce168b8a50bfa03c27823648bdae9cf0da1887acf3f90a",
+    "godot-jsb.d.ts": "a61365bf52df1aa422cc8bf02d59760f8beaa32147039fa08945b7438fac031e",
     "index.d.ts": "b0ac0057ffccf4a6911c9865c89f6fa2929d522c7bb494ad8bd7ab0b0254f005"
   }
 }

@@ -20,7 +20,7 @@ const defaultExtensionPath = path.join(
 )
 const defaultManifestPath = path.join(addonRoot, 'manifest.json')
 const entrySymbol = 'godot_js_runtime_library_init'
-const godotCppInterfaceSymbol = 'gdextension_interface_variant_destroy'
+const godotCppInterfaceSymbol = '_variant_destroy'
 
 function readJson(filePath) {
   return JSON.parse(fs.readFileSync(filePath, 'utf-8'))
@@ -193,7 +193,7 @@ function inspectIos(binDirectory, target) {
         `${target.id} slice does not export ${entrySymbol}: ${binary}`,
       )
     }
-    if (!symbols.includes(godotCppInterfaceSymbol)) {
+    if (!symbols.split(/\s+/).includes(godotCppInterfaceSymbol)) {
       throw new Error(
         `${target.id} slice is not merged with godot-cpp (${godotCppInterfaceSymbol} is missing): ${binary}`,
       )

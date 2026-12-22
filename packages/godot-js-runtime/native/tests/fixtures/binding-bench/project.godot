@@ -4,7 +4,7 @@ config_version=5
 
 config/name="godot-js-runtime binding benchmark"
 run/main_scene="res://bench.tscn"
-config/features=PackedStringArray("4.4")
+config/features=PackedStringArray("4.8")
 
 [native_extensions]
 

@@ -35,8 +35,8 @@ struct ReflectedMethod {
 	bool is_static = false;
 	bool is_vararg = false;
 	bool is_virtual = false;
-	// Godot 4.4 does not report method hashes through ClassDB; newer
-	// engines do. Without a hash the binding calls by name.
+	// False for name-only methods (see below): the binding calls them by
+	// name.
 	bool has_hash = false;
 	std::uint32_t hash = 0;
 	// Release export templates report ClassDB methods by name only. Then
