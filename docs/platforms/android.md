@@ -22,6 +22,64 @@ Editor play mode is not enough for Android capabilities. Permission prompts,
 manifest entries, plugin loading, safe areas, virtual keyboard behavior, and
 background lifecycle events need exported-device validation.
 
+## Android Layer
+
+[`@vue-godot/android`](../../packages/android/README.md) and its native add-on
+`vuegodot_android` give an app these services:
+
+| Service | Status | Checked in an exported APK on the emulator |
+| --- | --- | --- |
+| Sign-in and payment pages (Custom Tab) | `supported` | Custom scheme, https link, server redirect, closed by the user, process ended behind the page |
+| Links that open the app | `supported` | Start, running app, links during the start. The check of `assetlinks.json` by Android was not run: the test approves the link by hand |
+| Secure storage (Android Keystore) | `supported` | Restart, removed, key lost, Android backup and restore |
+| Window insets and keyboard | `supported` | Bars, keyboard in every frame, bar style and visibility |
+| Back button and gesture | `supported` | Dialog, screen, leaving the app, gesture progress, cancelled gesture |
+| Files and share sheet | `supported` | Pick, size limit, closed picker, picture, Downloads, save as, share a text and a file |
+| Microphone | `supported` | Permission dialogs, 20 ms blocks, end when the user leaves the app. **Needs a phone:** echo cancellation, noise suppression, sound quality |
+| Audio focus and output | `supported` | Phone call takes and returns the focus. **Needs a phone:** headphones and Bluetooth |
+| Languages, dark mode, screen stays on, app state | `supported` | All |
+| Network state | `supported` | Off and on again |
+| Motion sensors | `supported` | Gyroscope value, rotation vector, none after stop |
+| Haptics | `supported` | Only that the calls are accepted. **Needs a phone:** the feel |
+| Notifications | `supported` | Permission, show, tap (app running, app ended), remove |
+
+Set a project up with `vue-godot integrate --android`, then check it with
+`vue-godot doctor`. The rules that matter:
+
+1. Export with Gradle: `gradle_build/use_gradle_build=true`, and install the Android
+   build template of the Godot version that exports.
+2. Set `screen/edge_to_edge=true`, `screen/immersive_mode=false` and
+   `application/config/quit_on_go_back=false`.
+3. Turn on `gradle_build/compress_native_libraries` for an APK you give to users.
+4. Export one APK at a time. Two exports use the same temporary file. Godot also ends the
+   `adb` server after an export; set `ANDROID_ADB_SERVER_PORT` to another port for the
+   export when something else uses a device at the same time. `export:android` of the demo
+   does it.
+5. List your links in `vue_godot_android/deep_links/schemes` and
+   `vue_godot_android/deep_links/hosts`.
+6. Turn on the services you use: `vue_godot_android/services/microphone`,
+   `…/notifications`, `…/network_state`. Each adds one permission to the app.
+7. Set `display/window/frame_pacing/android/swappy_mode=0`. The default (automatic)
+   lowers the frame rate after slow frames, for example while a scene loads, and can
+   stay at 30 fps. `integrate --android` writes it and `doctor` checks it.
+
+`apps/android-demo` has a screen for each service. Its proof script drives an
+exported APK on an emulator. `--serial <id>` or `ANDROID_SERIAL` chooses one of several:
+
+```bash
+npm run build:native --workspace=packages/android
+npm run build --workspace=android-demo
+npm run prepare:addons --workspace=android-demo -- --runtime-zip <godot-js-runtime release>.zip
+npm run export:android --workspace=android-demo -- debug plain
+npm run proof:android --workspace=android-demo -- build/android-demo-debug.apk
+```
+
+On a real phone install the APK and open **Test on a phone**. It goes through every
+service step by step and says on the screen what to do. The
+results hold numbers and states, no file names, texts or sound. They are shown at the
+end, can be saved or shared, and are `[android-demo] {"name":"phone-test",…}` lines of the
+log.
+
 ## Common Permissions
 
 | App capability                                                                      | Android setup                                                                                            |
@@ -29,11 +87,12 @@ background lifecycle events need exported-device validation.
 | `fetch()`, `WebSocket`, reachability probes                                         | `android.permission.INTERNET` where required by the export profile                                       |
 | Geolocation adapters / `navigator.geolocation`                                      | `android.permission.ACCESS_FINE_LOCATION` and/or `android.permission.ACCESS_COARSE_LOCATION`             |
 | Camera adapters / `getUserMedia({ video: true })` / `<CameraView>` fallback plugins | `android.permission.CAMERA`                                                                              |
-| Microphone adapters / `getUserMedia({ audio: true })`                               | `android.permission.RECORD_AUDIO`                                                                        |
+| Microphone adapters, `startMicrophoneCapture()`                                     | `android.permission.RECORD_AUDIO`                                                                        |
 | Handheld vibration / `navigator.vibrate()`                                          | `android.permission.VIBRATE`                                                                             |
 | Native notifications                                                                | `android.permission.POST_NOTIFICATIONS` on Android versions that require runtime notification permission |
 
-The browser package never opens Android permission prompts on its own.
+The browser package opens a permission prompt only in `Notification.requestPermission()`,
+and only when a `PermissionAdapter` such as the one of `@vue-godot/android` can ask.
 `navigator.permissions.query()` is query-only. Request runtime permissions from
 your app or native plugin, then report the result through a
 `PermissionAdapter` or the capability-specific adapter.
@@ -99,10 +158,11 @@ registerDeviceCapability({
 installBrowserAPIs()
 ```
 
-Deep links, share sheets, camera fallback capture, microphone streaming, and
-native notifications are plugin-backed responsibilities. The first-party
-packages define the adapter contracts and browser-shaped wrappers; the Android
-plugin still owns manifest entries, Gradle setup, activity/intent handling, and
+Camera fallback capture and geolocation are plugin-backed responsibilities; share
+sheets, microphone streaming and notifications are part of the
+[Android layer](#android-layer). The first-party
+packages define the adapter contracts and browser-shaped wrappers; your Android
+plugin owns manifest entries, Gradle setup, activity/intent handling, and
 native resource lifetime.
 
 ## UI And Lifecycle Checks
@@ -110,8 +170,7 @@ native resource lifetime.
 - Test `<SafeAreaView>` on devices with and without cutouts.
 - Test `<KeyboardAvoidingView>` with the actual soft keyboard and your target
   input fields.
-- Use `onAppLifecycleEvent()` from `@vue-godot/device/system` for Android back
-  requests and route them through modals, screen stacks, router history, then
+- Use `onBack()` from `@vue-godot/device/back` for the back action and route it through modals, screen stacks, router history, then
   app quit confirmation.
 - Confirm camera, microphone, and sensor adapters stop native resources when
   Vue screens unmount or Godot scenes exit.

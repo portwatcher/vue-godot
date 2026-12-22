@@ -1,0 +1,16 @@
+.godot/
+/android/
+
+# Add-ons copied by `npm run prepare:addons`
+addons/
+
+# Generated declarations
+typings/*.d.ts
+typings/manifest.json
+!typings/.gdignore
+
+node_modules/
+
+# Build and export output
+dist/
+build/

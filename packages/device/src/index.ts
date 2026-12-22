@@ -17,11 +17,24 @@ export {
   requireCapability,
   unregisterDeviceCapability,
 } from './registry.js'
+export { FileExchangeError, isFileExchangeError } from './fileErrors.js'
+export type { FileExchangeFailureReason } from './fileErrors.js'
 export {
+  isAudioSessionAdapter,
+  isBackAdapter,
+  isBrowserSessionAdapter,
   isDeepLinkAdapter,
+  isFilesAdapter,
+  isHapticsAdapter,
+  isInsetsAdapter,
+  isMicrophoneCaptureAdapter,
+  isMotionSensorsAdapter,
+  isNetworkAdapter,
   isNotificationAdapter,
+  isPermissionAdapter,
   isSecureStorageAdapter,
   isShareAdapter,
+  isSystemAdapter,
 } from './adapterGuards.js'
 export {
   createGeolocationAdapter,
@@ -41,11 +54,18 @@ export {
   normalizeMediaDevicesPluginError,
 } from './mediaDevices.js'
 export {
+  SecureStorageError,
   getRegisteredSecureStorageAdapter,
   getSecureItem,
+  isSecureStorageError,
   removeSecureItem,
   setSecureItem,
 } from './secureStorage.js'
+export type {
+  SecureStorageFailureReason,
+  SecureStorageOperation,
+} from './secureStorage.js'
+export { matchesRedirectPrefix } from './utils/redirectPrefix.js'
 export type {
   NativeMediaDeviceStream,
   NativeMediaDeviceTrack,
@@ -63,6 +83,20 @@ export type {
   PluginBackedDeviceAdapter,
 } from './types.js'
 export type {
+  AbortSignalLike,
+  AppState,
+  AppStateEvent,
+  AudioFocus,
+  AudioFocusOptions,
+  AudioFocusState,
+  AudioOutput,
+  AudioRoute,
+  AudioSessionAdapter,
+  BackAdapter,
+  BackProgress,
+  BrowserSessionAdapter,
+  BrowserSessionRequest,
+  BrowserSessionResult,
   DeepLinkAdapter,
   DeviceAdapter,
   DeviceGeolocationCoordinates,
@@ -73,16 +107,40 @@ export type {
   DeviceMediaTrack,
   DevicePermissionDescriptor,
   DevicePermissionState,
+  DeviceSubscription,
+  FilesAdapter,
   GeolocationAdapter,
+  HapticKind,
+  HapticsAdapter,
+  InsetEdges,
+  InsetsAdapter,
   MediaDevicesAdapter,
+  MicrophoneBlock,
+  MicrophoneCaptureAdapter,
+  MicrophoneCaptureEnd,
+  MicrophoneCaptureHandle,
+  MicrophoneCaptureRequest,
+  MotionSensorKind,
+  MotionSensorValue,
+  MotionSensorsAdapter,
+  NativeBackEvent,
   NativeOpenUrlEvent,
   NativeOpenUrlHandler,
   NativeOpenUrlSubscription,
   NativeNotificationOptions,
   NativeShareData,
+  NativeWindowInsets,
+  NetworkAdapter,
+  NetworkState,
   NotificationAdapter,
+  NotificationChannel,
   PermissionAdapter,
+  PickFilesOptions,
+  PickedFile,
+  SaveFileRequest,
   SecureStorageAdapter,
   ShareAdapter,
+  SystemAdapter,
+  SystemBarsOptions,
 } from './adapters.js'
 export { packedStringArrayToStrings } from './utils/packedStringArray.js'

@@ -137,6 +137,7 @@ function checkPackageMetadata(packagesByName) {
 
   const browser = packagesByName.get('@vue-godot/browser')
   const device = packagesByName.get('@vue-godot/device')
+  const android = packagesByName.get('@vue-godot/android')
   const desktop = packagesByName.get('@vue-godot/desktop')
   const html = packagesByName.get('@vue-godot/html')
   const runtime = packagesByName.get('@vue-godot/runtime-tscn')
@@ -149,6 +150,18 @@ function checkPackageMetadata(packagesByName) {
       html.dependencies?.['@vue-godot/browser'],
       expectedRange(browser.version),
     )
+  }
+  for (const [name, pkg] of [
+    ['@vue-godot/html', html],
+    ['@vue-godot/android', android],
+  ]) {
+    if (pkg && device) {
+      assertEqual(
+        `${name} dependency @vue-godot/device`,
+        pkg.dependencies?.['@vue-godot/device'],
+        expectedRange(device.version),
+      )
+    }
   }
   if (browser && device) {
     assertEqual(

@@ -262,6 +262,7 @@ Options:
   --network   Add a network reachability helper module
   --device-api Add a native/device adapter status helper module
   --desktop   Add @vue-godot/desktop (desktop windows, tray, sign-in) and its project settings
+  --android   Add @vue-godot/android (browser sign-in, links, secure storage, insets, back) and its settings
   --migrate-runtime
               Only migrate a GodotJS 0.0.x project (addons/godotjs) to
               godot-js-runtime: settings, extension list, export presets,
@@ -282,6 +283,7 @@ function parseIntegrateArgs(argv: string[]) {
   let network = false
   let deviceApi = false
   let desktop = false
+  let android = false
   let migrateRuntime = false
   let yes = false
 
@@ -292,6 +294,9 @@ function parseIntegrateArgs(argv: string[]) {
         break
       case '--desktop':
         desktop = true
+        break
+      case '--android':
+        android = true
         break
       case '--migrate-runtime':
         migrateRuntime = true
@@ -344,6 +349,7 @@ function parseIntegrateArgs(argv: string[]) {
     network,
     deviceApi,
     desktop,
+    android,
     migrateRuntime,
     yes,
   }
@@ -480,6 +486,7 @@ switch (command) {
       network: parsed.network,
       deviceApi: parsed.deviceApi,
       desktop: parsed.desktop,
+      android: parsed.android,
       migrateRuntime: parsed.migrateRuntime,
       yes: parsed.yes,
     })
