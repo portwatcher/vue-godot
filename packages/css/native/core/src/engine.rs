@@ -8,11 +8,11 @@ use crate::input::Input;
 use crate::layout::{BoxState, Ifc};
 use crate::motion::Effects;
 use crate::style::{self, CalcPool, Cx, Outer, Prop, Style, Vars};
-use crate::table::{media_matches, parse_inline, reach, Decl, MediaEnv, Sheet};
+use crate::table::{media_matches, parse_inline, reach, Decl, HasSubject, MediaEnv, Sheet};
 use crate::scroll::Scrolling;
 use crate::value::{self, Rgba, Tok, Toks, Unit};
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use taffy::style::Display;
 
@@ -44,6 +44,13 @@ pub struct Node {
     pub flags: u8,
 }
 
+/// Elements inside elements. What is deeper has no box, because style and paint call themselves for each level. Chrome
+/// stops at 512 when it reads a page.
+pub const DEEPEST: usize = 256;
+/// Bytes of the stack that a layout can use. Android gives the thread that draws about 1 MB, and scripts need some of it.
+/// This is enough for 100 grids inside each other. A box that is deeper gets no size.
+pub const LAYOUT_STACK: usize = 640 * 1024;
+
 pub mod flag {
     /// Recompute this element.
     pub const STYLE: u8 = 1;
@@ -57,6 +64,8 @@ pub mod flag {
     pub const REPLACED: u8 = 32;
     /// In the top layer: a box of the root, above everything.
     pub const TOP: u8 = 64;
+    /// On the list of what moves.
+    pub const MOVING: u8 = 128;
 }
 
 /// What the host shows in the content box of a node.
@@ -106,6 +115,8 @@ pub struct Engine {
     safe_area: [f32; 4],
     pub calcs: Rc<RefCell<CalcPool>>,
     share: HashMap<ShareKey, (Rc<Style>, Rc<Style>)>,
+    /// Elements with a change in them since the last restyle, for `:has()`.
+    changed_in: Vec<NodeId>,
     pub fonts: HashMap<(Rc<str>, u16, bool, Rc<str>), u32>,
     pub host: Box<dyn Host>,
     pub rem: f32,
@@ -122,6 +133,8 @@ pub struct Engine {
     pub controls: Vec<NodeId>,
     /// Elements with a `container-type`.
     pub containers: Vec<NodeId>,
+    /// Address on the stack where the layout began.
+    pub stack: usize,
     /// The styles follow a layout that nobody has seen.
     pub settling: bool,
     pub layout_dirty: bool,
@@ -251,6 +264,7 @@ impl Engine {
             safe_area: [0.0; 4],
             calcs: Rc::default(),
             share: HashMap::new(),
+            changed_in: Vec::new(),
             fonts: HashMap::new(),
             host,
             rem: 16.0,
@@ -262,6 +276,7 @@ impl Engine {
             motion_now: 0.0,
             controls: Vec::new(),
             containers: Vec::new(),
+            stack: 0,
             settling: false,
             layout_dirty: true,
             paint_dirty: true,
@@ -413,13 +428,29 @@ impl Engine {
     }
 
     pub fn set_root(&mut self, id: u32) {
+        let old = self.root;
         self.root = self.node_of(id);
+        if old == self.root {
+            return;
+        }
+        if old != NONE {
+            self.forget_subtree(old);
+            self.drop_boxes(old);
+        }
+        if self.root != NONE {
+            // The document has nothing above it.
+            if self.detach(self.root) {
+                self.drop_boxes(self.root);
+            }
+            self.mark(self.root, flag::SUBTREE);
+            self.dirty_boxes(self.root);
+        }
         self.layout_dirty = true;
     }
 
     pub fn insert(&mut self, child: u32, parent: u32, before: u32) {
         let (child, parent, before) = (self.node_of(child), self.node_of(parent), self.node_of(before));
-        if child == NONE || parent == NONE {
+        if child == NONE || parent == NONE || self.nodes[parent as usize].kind != Kind::Element {
             return;
         }
         // A node cannot go into its own subtree.
@@ -432,6 +463,9 @@ impl Engine {
         }
         let stays = self.nodes[child as usize].parent == parent;
         self.detach(child);
+        if child == self.root {
+            self.root = NONE;
+        }
         let list = &mut self.nodes[parent as usize].children;
         let at = list.iter().position(|n| *n == before).unwrap_or(list.len());
         list.insert(at, child);
@@ -439,6 +473,8 @@ impl Engine {
         self.follow_document(parent);
         // A move below the same parent changes a style only where a rule looks at the order.
         if !stays {
+            // The boxes of the old place know nothing of the new one.
+            self.drop_boxes(child);
             self.mark(child, flag::SUBTREE);
         }
         self.structure_changed(parent, at);
@@ -447,36 +483,71 @@ impl Engine {
     fn structure_changed(&mut self, parent: NodeId, at: usize) {
         self.dirty_boxes(parent);
         self.redraw_drawing(parent);
-        let reached = self.sheet.structure_reach;
-        if reached & reach::SELF != 0 {
-            self.mark(parent, flag::STYLE);
+        let list = &self.nodes[parent as usize].children;
+        let content = list.iter().filter(|n| self.element(**n).is_some() || self.is_text(**n)).take(2).count();
+        // With one child it was empty before, or it is a child that stays.
+        if content < 2 {
+            self.invalidate(parent, self.sheet.empty_reach);
         }
+        let reached = self.sheet.structure_reach;
         if reached & reach::SIBLINGS != 0 {
-            // `:last-child` looks forward, so the previous element can change too.
-            for index in at.saturating_sub(1)..self.nodes[parent as usize].children.len() {
+            // `:last-child` looks forward, so the previous element can change too. There can be text between.
+            let list = &self.nodes[parent as usize].children;
+            let previous = list[..at].iter().rposition(|n| self.element(*n).is_some()).unwrap_or(at);
+            for index in if self.sheet.counts_back { 0 } else { previous }..self.nodes[parent as usize].children.len() {
                 let sibling = self.nodes[parent as usize].children[index];
                 self.mark(sibling, flag::SUBTREE);
             }
         }
         if reached & reach::ANCESTORS != 0 {
-            self.mark_ancestors(parent);
+            self.note_change(parent);
         }
     }
 
-    fn mark_ancestors(&mut self, from: NodeId) {
-        let mut up = from;
-        while up != NONE {
-            self.mark(up, flag::STYLE);
-            up = self.nodes[up as usize].parent;
+    /// Something in `parent` came, went or changed, so a `:has()` above can have another answer.
+    fn note_change(&mut self, parent: NodeId) {
+        if parent != NONE && self.changed_in.last() != Some(&parent) {
+            self.changed_in.push(parent);
         }
+    }
+
+    /// Marks every element whose `:has()` can have another answer after the changes since the last call. A page comes in
+    /// thousands of steps, so this looks at each element once and not at each step.
+    fn mark_subjects(&mut self) {
+        let subjects = std::mem::take(&mut self.sheet.has_subjects);
+        let earlier = subjects.iter().any(|s| s.earlier);
+        let mut seen = HashSet::new();
+        for from in std::mem::take(&mut self.changed_in) {
+            let mut up = from;
+            while up != NONE && seen.insert(up) {
+                self.mark_subject(up, &subjects, false);
+                for index in 0..if earlier { self.nodes[up as usize].children.len() } else { 0 } {
+                    self.mark_subject(self.nodes[up as usize].children[index], &subjects, true);
+                }
+                up = self.nodes[up as usize].parent;
+            }
+        }
+        self.sheet.has_subjects = subjects;
+    }
+
+    fn mark_subject(&mut self, node: NodeId, subjects: &[HasSubject], earlier: bool) {
+        // A new element is marked already, with everything below it.
+        let known = if self.nodes[node as usize].flags & flag::SUBTREE != 0 { reach::SELF | reach::DESCENDANTS } else { 0 };
+        let mut reached = known;
+        for subject in subjects.iter().filter(|s| s.earlier == earlier) {
+            if reached | subject.reached != reached && matches(self, &subject.selector, node, None) {
+                reached |= subject.reached;
+            }
+        }
+        self.invalidate(node, reached & !known);
     }
 
     fn detach(&mut self, node: NodeId) -> bool {
         let parent = self.nodes[node as usize].parent;
+        self.forget_subtree(node);
         if parent == NONE {
             return false;
         }
-        self.forget_subtree(node);
         let list = &mut self.nodes[parent as usize].children;
         let at = list.iter().position(|n| *n == node).unwrap_or(0);
         list.remove(at);
@@ -500,15 +571,51 @@ impl Engine {
         let node = self.node_of(id);
         if node != NONE {
             self.detach(node);
+            self.drop_boxes(node);
+            if node == self.root {
+                self.root = NONE;
+                self.layout_dirty = true;
+            }
         }
     }
 
+    /// Drops every box of a subtree that left its place. Inline elements have none, but what is in them can.
+    fn drop_boxes(&mut self, node: NodeId) {
+        let mut open = vec![node];
+        while let Some(node) = open.pop() {
+            self.drop_box(node);
+            let slot = &self.nodes[node as usize];
+            open.extend(slot.children.iter().chain(slot.pseudos.iter().filter(|p| **p != NONE)));
+        }
+    }
+
+    /// Frees a subtree. A list instead of a call for each level: a document can be deeper than the stack.
     pub fn release(&mut self, node: NodeId) {
+        let mut open = vec![node];
+        while let Some(node) = open.pop() {
+            self.release_one(node, &mut open);
+        }
+    }
+
+    fn release_one(&mut self, node: NodeId, open: &mut Vec<NodeId>) {
         let slot = &mut self.nodes[node as usize];
         if slot.flags & flag::LIVE == 0 {
             return;
         }
+        // The slot goes to another node soon, so no list may hold its number.
+        if slot.flags & flag::MOVING != 0 {
+            self.moving.retain(|n| *n != node);
+        }
+        self.containers.retain(|n| *n != node);
+        self.forget_scroll(node);
+        self.forget_gestures(node);
+        if self.root == node {
+            self.root = NONE;
+            self.layout_dirty = true;
+        }
+        let slot = &mut self.nodes[node as usize];
         slot.flags = 0;
+        slot.effects = None;
         self.release_control(node);
         let slot = &mut self.nodes[node as usize];
         let public = std::mem::take(&mut slot.public);
@@ -523,9 +630,7 @@ impl Engine {
         }
         // A node that left this subtree a moment ago can still have its box in here.
         self.drop_box(node);
-        for child in children.into_iter().chain(pseudos.into_iter().filter(|p| *p != NONE)) {
-            self.release(child);
-        }
+        open.extend(children.into_iter().chain(pseudos.into_iter().filter(|p| *p != NONE)));
         self.free.push(node);
     }
 
@@ -548,9 +653,12 @@ impl Engine {
         if node == NONE {
             return;
         }
-        self.nodes[node as usize].text = Some(text.into());
+        let old = self.nodes[node as usize].text.replace(text.into());
         let parent = self.nodes[node as usize].parent;
         if parent != NONE {
+            if old.is_none_or(|t| t.is_empty()) != text.is_empty() {
+                self.invalidate(parent, self.sheet.empty_reach);
+            }
             self.dirty_boxes(parent);
             self.follow_document(parent);
         }
@@ -601,8 +709,9 @@ impl Engine {
         let id_atom = if is_id { self.atoms.intern(value.unwrap_or("")) } else { 0 };
         let Some(element) = self.nodes[node as usize].element.as_mut() else { return };
         if is_id {
-            element.id = id_atom;
-            reached |= reach::SELF | reach::DESCENDANTS;
+            for id in [std::mem::replace(&mut element.id, id_atom), id_atom] {
+                reached |= self.sheet.id_reach.get(&id).copied().unwrap_or(0);
+            }
         }
         element.attrs.retain(|(n, _)| *n != name);
         if let Some(value) = &shared {
@@ -611,7 +720,8 @@ impl Engine {
         self.invalidate(node, reached);
         if name == self.names.kind && self.nodes[node as usize].control.is_some() {
             // Check boxes and radio buttons can have `::before` and `::after`, like a plain box.
-            let plain = matches!(value, Some("checkbox" | "radio"));
+            let is_input = self.element(node).is_some_and(|e| e.tag == self.names.input);
+            let plain = is_input && matches!(value, Some("checkbox" | "radio"));
             let flags = &mut self.nodes[node as usize].flags;
             *flags = if plain { *flags & !flag::REPLACED } else { *flags | flag::REPLACED };
             self.mark(node, flag::STYLE);
@@ -625,6 +735,9 @@ impl Engine {
         self.follow_document(node);
         if self.nodes[node as usize].control.is_some() {
             self.refresh_control(node);
+            if matches!(&**self.atoms.name(name), "rows" | "cols" | "size") {
+                self.dirty_layout(node);
+            }
         }
     }
 
@@ -660,10 +773,7 @@ impl Engine {
             }
         }
         if reached & reach::ANCESTORS != 0 {
-            if reached & (reach::DESCENDANTS | reach::SIBLINGS) != 0 && self.root != NONE {
-                self.mark(self.root, flag::SUBTREE);
-            }
-            self.mark_ancestors(node);
+            self.note_change(self.nodes[node as usize].parent);
         }
     }
 
@@ -680,16 +790,47 @@ impl Engine {
 
     pub fn restyle(&mut self) {
         if self.root == NONE {
+            // The next root gets every style anew.
+            self.changed_in.clear();
             return;
         }
-        if self.share.len() > 20_000 {
+        self.mark_subjects();
+        // Most of the shared styles belong to a page that is gone.
+        if self.share.len() > 4096.max(2 * (self.nodes.len() - self.free.len())) {
             self.share.clear();
         }
+        self.sweep_calcs();
         let blank = self.blank.clone();
-        self.restyle_node(self.root, &blank, false);
+        self.restyle_node(self.root, &blank, false, 0);
     }
 
-    fn restyle_node(&mut self, node: NodeId, parent_style: &Rc<Style>, force: bool) {
+    /// Forgets the `calc()` values that no style has. Movements and changing styles make new ones all the time.
+    fn sweep_calcs(&mut self) {
+        let calcs = self.calcs.clone();
+        if !calcs.borrow().is_full() {
+            return;
+        }
+        self.share.clear();
+        let mut seen: HashSet<*const Style> = HashSet::new();
+        let mut used = HashSet::new();
+        for node in &self.nodes {
+            for style in std::iter::once(&node.style).chain(node.effects.iter().flat_map(|e| e.styles())) {
+                if seen.insert(Rc::as_ptr(style)) {
+                    style::calcs_of(&style.layout, &mut |h| {
+                        used.insert(h);
+                    });
+                }
+            }
+            if let Some(limits) = node.layout.as_deref().and_then(|l| l.limits.as_deref()) {
+                style::calcs_of(limits, &mut |h| {
+                    used.insert(h);
+                });
+            }
+        }
+        calcs.borrow_mut().sweep(&used);
+    }
+
+    fn restyle_node(&mut self, node: NodeId, parent_style: &Rc<Style>, force: bool, depth: usize) {
         let flags = self.nodes[node as usize].flags;
         if !force && flags & (flag::STYLE | flag::SUBTREE | flag::BELOW) == 0 {
             return;
@@ -708,6 +849,7 @@ impl Engine {
             let next = self.compute(node, parent_style, 0).unwrap_or_else(|| self.blank.clone());
             let next = self.move_to_page(node, next);
             let next = if self.nodes[node as usize].flags & flag::TOP != 0 { Self::lifted(next) } else { next };
+            let next = if depth < DEEPEST { next } else { Rc::new(Style { outer: Outer::None, ..(*next).clone() }) };
             let next = self.move_to(node, next);
             if !Rc::ptr_eq(&old, &next) {
                 let blockifies = |s: &Style| matches!(s.layout.display, Display::Flex | Display::Grid);
@@ -726,13 +868,13 @@ impl Engine {
                 if rem != self.rem {
                     self.rem = rem;
                     self.share.clear();
-                    let again = self.compute(node, parent_style, 0);
-                    let again = again.unwrap_or_else(|| self.blank.clone());
-                    self.nodes[node as usize].style = self.move_to_page(node, again);
                     below = true;
                 }
             }
             self.restyle_pseudos(node);
+        }
+        if depth >= DEEPEST {
+            return;
         }
         let style = self.nodes[node as usize].style.clone();
         for index in 0..self.nodes[node as usize].children.len() {
@@ -740,7 +882,7 @@ impl Engine {
             if deep {
                 self.nodes[child as usize].flags |= flag::SUBTREE;
             }
-            self.restyle_node(child, &style, below);
+            self.restyle_node(child, &style, below, depth + 1);
         }
     }
 
@@ -946,7 +1088,8 @@ impl Engine {
                 | hints.iter().fold(0u64, |h, v| h.wrapping_mul(1_000_003) ^ u64::from(v.map_or(1, f32::to_bits))) << 4,
         };
         let own_language = pseudo == 0 && self.nodes[node as usize].element.as_ref().is_some_and(|e| e.attrs.iter().any(|(name, _)| *name == self.names.lang));
-        let sharable = inline.is_none() && !uses_attr && !own_language;
+        // The root is a block without a word in the style sheet, unlike its children with the same style.
+        let sharable = inline.is_none() && !uses_attr && !own_language && node != self.root;
         if sharable {
             if let Some((_, style)) = self.share.get(&key) {
                 self.stats.shared += 1;
@@ -1057,6 +1200,7 @@ impl Engine {
             style.text.lang = lang.clone();
         }
         let mut units = self.units(parent.text.size, container);
+        let is_root = pseudo == 0 && node == self.root;
         for (hint, size) in hints.iter().zip([true, false]) {
             if let Some(v) = hint {
                 let value = taffy::style::Dimension::length(*v);
@@ -1078,6 +1222,10 @@ impl Engine {
                 let again = pass == 2 && matches!(decl.prop, Prop::Font | Prop::FontSize);
                 if wanted != pass && !again {
                     continue;
+                }
+                if is_root {
+                    // The root gives `rem` its size, so its own font size counts from the initial one.
+                    units.rem = if wanted == 0 { parent.text.size } else { style.text.size };
                 }
                 let resolved: Vec<Tok>;
                 let toks: &[Tok] = if decl.has_var {
@@ -1113,7 +1261,7 @@ impl Engine {
         }
         style.layout.item_is_replaced = replaced;
         style.layout.item_is_compressible_replaced = replaced;
-        let blockified = matches!(parent.layout.display, Display::Flex | Display::Grid) || (pseudo == 0 && node == self.root);
+        let blockified = matches!(parent.layout.display, Display::Flex | Display::Grid) || is_root;
         style::finish(&mut style, blockified, self.pixel_ratio);
         style
     }

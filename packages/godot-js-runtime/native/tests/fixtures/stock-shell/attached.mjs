@@ -1,5 +1,6 @@
 import { defineScript } from 'godot-js'
 import {
+  Button,
   Callable,
   FileAccess,
   Input,
@@ -8,6 +9,7 @@ import {
   Node,
   Object as GodotObject,
   ResourceLoader,
+  Timer,
   VBoxContainer,
 } from 'godot'
 
@@ -30,7 +32,7 @@ class RuntimeShellProbe extends Node {
   notificationCount = 0
   signalDistance = 0
   jobOrder = []
-  jobResults = { children: 0, sorts: 0, updates: 0 }
+  jobResults = { children: 0, sorts: 0, updates: 0, freed: 0, handlers: 0 }
 
   ping(value) {
     return `pong:${String(value)}`
@@ -145,6 +147,35 @@ class RuntimeShellProbe extends Node {
       box.add_child(row)
     }
 
+    // A job may free the node whose signal made it; the later handlers of
+    // that signal still run. After a timer the signal is still being emitted.
+    const button = new Button()
+    const timer = new Timer()
+    timer.one_shot = true
+    timer.wait_time = 0.01
+    timer.autostart = true
+    for (const [signal, free] of [
+      [button.pressed, () => button.free()],
+      [timer.timeout, () => timer.queue_free()],
+    ]) {
+      signal.connect(
+        Callable.create(() =>
+          later(() => {
+            free()
+            this.jobResults.freed += 1
+          }),
+        ),
+      )
+      signal.connect(
+        Callable.create(() => {
+          this.jobResults.handlers += 1
+        }),
+      )
+    }
+    this.add_child(button)
+    this.add_child(timer)
+    button.call_deferred('emit_signal', 'pressed')
+
     // Deferred: Godot itself adds the nodes, no JavaScript is on the stack.
     this.call_deferred('add_child', scene)
     this.call_deferred('add_child', box)
@@ -205,7 +236,9 @@ class RuntimeShellProbe extends Node {
     this.processCount += 1
     if (
       this.processCount < 4 ||
-      ((this.inputCount === 0 || this.jobResults.sorts < 2) &&
+      ((this.inputCount === 0 ||
+        this.jobResults.sorts < 2 ||
+        this.jobResults.freed < 2) &&
         this.processCount < 120)
     ) {
       return
@@ -224,7 +257,9 @@ class RuntimeShellProbe extends Node {
     assertScript(
       this.jobResults.children === 2 &&
         this.jobResults.sorts === 2 &&
-        this.jobResults.updates <= 2,
+        this.jobResults.updates <= 2 &&
+        this.jobResults.freed === 2 &&
+        this.jobResults.handlers === 2,
       `Promise jobs after the work of the engine: ${JSON.stringify(this.jobResults)}`,
     )
     const marker = FileAccess.open(

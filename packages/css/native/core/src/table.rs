@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 const VERSION: u32 = 1;
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Simple {
     Universal,
     Type(Atom),
@@ -30,14 +30,14 @@ pub enum Simple {
     Lang(Rc<str>),
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Compound {
     /// Joins this compound to the next one (on its left): 0 none, 1 descendant, 2 child, 3 next, 4 later sibling.
     pub combinator: u8,
     pub simples: Vec<Simple>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Selector {
     pub pseudo: u8,
     pub specificity: u32,
@@ -93,6 +93,8 @@ pub mod reach {
     pub const DESCENDANTS: u8 = 2;
     pub const SIBLINGS: u8 = 4;
     pub const ANCESTORS: u8 = 8;
+    /// Siblings of the element and of what is above it, also the earlier ones: `:has(+ x)`.
+    pub const EARLIER: u8 = 16;
 }
 
 #[derive(Default)]
@@ -108,10 +110,16 @@ pub struct Sheet {
     pub keyframes: HashMap<Atom, Vec<Keyframe>>,
     pub font_faces: Vec<Rc<[Decl]>>,
     pub class_reach: HashMap<Atom, u8>,
+    pub id_reach: HashMap<Atom, u8>,
     pub attr_reach: HashMap<Atom, u8>,
     pub state_reach: [u8; 32],
-    /// Reach of a change of an element's children (`:empty`, `:nth-child`, sibling combinators).
+    /// Reach of a change of an element's children (`:nth-child`, sibling combinators, `:has()`).
     pub structure_reach: u8,
+    /// A rule counts siblings from the end, so a new one at the end changes all before it. `:last-child` alone does not.
+    pub counts_back: bool,
+    /// Reach of an element that becomes `:empty`, or stops being it.
+    pub empty_reach: u8,
+    pub has_subjects: Vec<HasSubject>,
     pub unknown: HashMap<Rc<str>, u32>,
 }
 
@@ -336,7 +344,7 @@ impl Sheet {
                 decls,
             });
             for selector in selectors {
-                self.record_reach(&selector, reach::SELF);
+                self.record_reach(&selector, reach::SELF, &[]);
                 self.index(rule, Rc::new(selector));
             }
         }
@@ -361,7 +369,8 @@ impl Sheet {
         }
     }
 
-    fn record_reach(&mut self, selector: &Selector, base: u8) {
+    /// `outer` holds what is also asked of the element of the first compound, when the selector stands in `:is()`.
+    fn record_reach(&mut self, selector: &Selector, base: u8, outer: &[Simple]) {
         let mut reached = base;
         for (index, compound) in selector.compounds.iter().enumerate() {
             if index > 0 {
@@ -375,9 +384,17 @@ impl Sheet {
                     self.structure_reach |= reach::SIBLINGS;
                 }
             }
+            let around = |own: &Compound| {
+                let mut plain = own.simples.iter().filter(|s| !s.has_has()).cloned().collect::<Vec<_>>();
+                if index == 0 {
+                    plain.extend_from_slice(outer);
+                }
+                plain
+            };
             for simple in &compound.simples {
                 match simple {
                     Simple::Class(a) => *self.class_reach.entry(*a).or_insert(0) |= reached,
+                    Simple::Id(a) => *self.id_reach.entry(*a).or_insert(0) |= reached,
                     Simple::Attr { name, .. } => *self.attr_reach.entry(*name).or_insert(0) |= reached,
                     Simple::State(bits) => {
                         for bit in 0..32 {
@@ -387,23 +404,62 @@ impl Sheet {
                         }
                     }
                     Simple::Is(list) | Simple::Not(list) => {
+                        let around = around(compound);
                         for inner in list {
-                            self.record_reach(inner, reached);
+                            self.record_reach(inner, reached, &around);
                         }
                     }
                     Simple::Has(list) => {
-                        self.structure_reach |= reach::ANCESTORS;
+                        let mut up = reach::ANCESTORS;
                         for inner in list {
-                            self.record_reach(inner, reached | reach::ANCESTORS);
+                            let first = inner.compounds.len().checked_sub(2).map_or(0, |i| inner.compounds[i].combinator);
+                            if matches!(first, 3 | 4) {
+                                up |= reach::EARLIER;
+                            }
+                            self.record_reach(inner, reached | up, &[]);
+                        }
+                        self.structure_reach |= up;
+                        let mut compounds = vec![Compound { combinator: compound.combinator, simples: around(compound) }];
+                        compounds.extend(selector.compounds[index + 1..].iter().map(|c| {
+                            Compound { combinator: c.combinator, simples: c.simples.iter().filter(|s| !s.has_has()).cloned().collect() }
+                        }));
+                        let subject = HasSubject {
+                            selector: Selector { pseudo: 0, specificity: 0, compounds },
+                            reached: reached & (reach::SELF | reach::DESCENDANTS | reach::SIBLINGS),
+                            earlier: up & reach::EARLIER != 0,
+                        };
+                        if !self.has_subjects.contains(&subject) {
+                            self.has_subjects.push(subject);
                         }
                     }
                     Simple::NthChild(..) | Simple::NthLastChild(..) | Simple::NthOfType(..) | Simple::NthLastOfType(..) => {
                         self.structure_reach |= reach::SIBLINGS;
+                        self.counts_back |= matches!(simple, Simple::NthLastChild(..) | Simple::NthLastOfType(..)) && *simple != Simple::NthLastChild(0, 1);
                     }
-                    Simple::Empty => self.structure_reach |= reach::SELF,
+                    Simple::Empty => self.empty_reach |= reached,
                     _ => {}
                 }
             }
+        }
+    }
+}
+
+/// The element that a `:has()` asks about, with everything that the selector wants of it except the `:has()`.
+#[derive(Debug, PartialEq)]
+pub struct HasSubject {
+    pub selector: Selector,
+    /// What the answer changes, seen from this element.
+    pub reached: u8,
+    /// The answer depends on later siblings: `:has(+ x)`.
+    pub earlier: bool,
+}
+
+impl Simple {
+    fn has_has(&self) -> bool {
+        match self {
+            Simple::Has(_) => true,
+            Simple::Is(list) | Simple::Not(list) => list.iter().any(|s| s.compounds.iter().any(|c| c.simples.iter().any(Simple::has_has))),
+            _ => false,
         }
     }
 }

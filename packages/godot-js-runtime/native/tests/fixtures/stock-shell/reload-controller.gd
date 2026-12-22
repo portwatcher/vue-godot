@@ -50,6 +50,12 @@ func _ready() -> void:
 	):
 		get_tree().quit(1)
 		return
+	if not require_condition(
+		probe.renamed.is_connected(Callable(probe, "generation")),
+		"reload kept a connection by object and method name",
+	):
+		get_tree().quit(1)
+		return
 	print("[godot-js-runtime] PHASE4_DEFERRED_RELOAD PASS")
 
 	if not replace_source(VERSION_TWO):

@@ -312,6 +312,15 @@ impl Ramp {
         last.1
     }
 
+    /// The colour between two places, if it is only one.
+    fn single(&self, low: f32, high: f32) -> Option<Rgba> {
+        let (first, last) = (self.stops[0], self.stops[self.stops.len() - 1]);
+        if !self.repeating && high <= first.0 {
+            return Some(first.1);
+        }
+        (!self.repeating && low >= last.0).then_some(last.1)
+    }
+
     /// Bands in which the colour is linear for the renderer: start, end and their colours.
     fn bands(&self, low: f32, high: f32) -> Vec<(f32, f32, Rgba, Rgba)> {
         const STEPS: usize = 8;
@@ -434,8 +443,9 @@ impl Mesh {
         }
     }
 
-    /// Small triangles, each corner in the colour of its place.
-    fn sampled(&mut self, shapes: &[Polygon], step: f32, color: &impl Fn(f32, f32) -> Rgba) {
+    /// Small triangles, each corner in the colour of its place. `single` gives the colour of a circle (its middle and
+    /// radius) that has only one: such a part stays whole.
+    fn sampled(&mut self, shapes: &[Polygon], step: f32, color: &impl Fn(f32, f32) -> Rgba, single: &impl Fn(f32, f32, f32) -> Option<Rgba>) {
         let mut open: Vec<[Point; 3]> =
             shapes.iter().flat_map(|s| (1..s.len().saturating_sub(1)).map(|i| [s[0], s[i], s[i + 1]])).collect();
         while let Some([a, b, c]) = open.pop() {
@@ -444,6 +454,12 @@ impl Mesh {
             let longest = ab.max(bc).max(ca);
             if longest <= step {
                 self.add(&[a, b, c], |p| color(p.x, p.y));
+                continue;
+            }
+            let (x, y) = ((a.x + b.x + c.x) / 3.0, (a.y + b.y + c.y) / 3.0);
+            let radius = [a, b, c].iter().map(|p| (p.x - x).hypot(p.y - y)).fold(0.0, f32::max);
+            if let Some(one) = single(x, y, radius) {
+                self.add(&[a, b, c], |_| one);
                 continue;
             }
             let (a, b, c) = if longest == ab { (a, b, c) } else if longest == bc { (b, c, a) } else { (c, a, b) };
@@ -476,12 +492,17 @@ impl Mesh {
                 };
                 let (rx, ry) = (rx.max(1.0e-3), ry.max(1.0e-3));
                 let ramp = Ramp::new(gradient, rx);
-                self.sampled(shapes, step, &|px, py| ramp.at(((px - x - cx) / rx).hypot((py - y - cy) / ry)));
+                let along = |px: f32, py: f32| ((px - x - cx) / rx).hypot((py - y - cy) / ry);
+                let single = |px: f32, py: f32, radius: f32| {
+                    let (middle, reach) = (along(px, py), radius / rx.min(ry));
+                    ramp.single(middle - reach, middle + reach)
+                };
+                self.sampled(shapes, step, &|px, py| ramp.at(along(px, py)), &single);
             }
             Shape::Conic { from, at } => {
                 let (cx, cy) = (x + at.0.at(w), y + at.1.at(h));
                 let ramp = Ramp::new(gradient, 100.0);
-                self.sampled(shapes, step, &|px, py| ramp.at(((px - cx).atan2(cy - py).to_degrees() - from).rem_euclid(360.0) / 360.0));
+                self.sampled(shapes, step, &|px, py| ramp.at(((px - cx).atan2(cy - py).to_degrees() - from).rem_euclid(360.0) / 360.0), &|_, _, _| None);
             }
         }
     }
@@ -557,12 +578,28 @@ pub fn draw(layers: &Layers, size: [f32; 2], radius: &[[f32; 2]; 4], border: [f3
         if row[0].1 * row[1].1 > TILES {
             continue;
         }
+        // Whole tiles in the middle of the box look the same: one is made, the others are copies.
+        let corner = radius.iter().flatten().fold(0.0f32, |most, r| most.max(*r));
+        let mut model: Option<(Mesh, [f32; 2])> = None;
         for (i, j) in (0..row[1].1 as u32).flat_map(|j| (0..row[0].1 as u32).map(move |i| (i, j))) {
             let (x, y) = (row[0].0 + i as f32 * tile[0], row[1].0 + j as f32 * tile[1]);
             let whole = x <= 0.0 && y <= 0.0 && x + tile[0] >= size[0] && y + tile[1] >= size[1];
             let place = [x, y, tile[0], tile[1]];
             if whole {
                 mesh.paint(&shapes, gradient, place, pixel);
+                continue;
+            }
+            let inside = x >= 0.0 && y >= 0.0 && x + tile[0] <= size[0] && y + tile[1] <= size[1];
+            let clear = |at: f32, tile: f32, size: f32| at >= corner && at + tile <= size - corner;
+            if inside && (corner <= 0.0 || clear(x, tile[0], size[0]) || clear(y, tile[1], size[1])) {
+                let (one, from) = model.get_or_insert_with(|| {
+                    let mut one = Mesh::default();
+                    let corners = [(x, y), (x + tile[0], y), (x + tile[0], y + tile[1]), (x, y + tile[1])];
+                    one.paint(&[corners.map(|(x, y)| Point { x, y, cover: 1.0 }).to_vec()], gradient, place, pixel);
+                    (one, [x, y])
+                });
+                mesh.points.extend(one.points.iter().map(|p| [p[0] - from[0] + x, p[1] - from[1] + y]));
+                mesh.colors.extend_from_slice(&one.colors);
                 continue;
             }
             let parts: Vec<Polygon> = shapes
@@ -613,6 +650,27 @@ mod tests {
         let mesh = mesh("linear-gradient(45deg, #0000 50%, currentColor 50%) calc(100% - 20px) 50% / 4px 4px no-repeat", [100.0, 20.0]);
         assert!((surface(&mesh) - 8.0).abs() < 0.01, "{}", surface(&mesh));
         assert!(mesh.points.iter().all(|p| p[0] >= 75.99 && p[0] <= 80.01 && p[1] >= 7.99 && p[1] <= 12.01));
+    }
+
+    #[test]
+    fn a_dotted_background_is_cheap() {
+        let start = std::time::Instant::now();
+        let layers = shorthand(&tokenize("radial-gradient(#ccc 1px, transparent 1px) 0 0 / 16px 16px"), RED, &UNITS);
+        let mesh = draw(&layers, [400.0, 800.0], &[[12.0; 2]; 4], [0.0; 4], 1.0 / 2.625);
+        assert!(mesh.points.len() / 3 < 100 * 25 * 50, "{} triangles", mesh.points.len() / 3);
+        assert!(start.elapsed().as_millis() < 500, "{:?}", start.elapsed());
+        // Each dot is a circle with a radius of 1 px in the middle of its tile.
+        let dots = surface(&mesh) / (25.0 * 50.0);
+        assert!((2.0..5.5).contains(&dots), "{dots}");
+    }
+
+    #[test]
+    fn copies_of_a_tile_cover_the_same_as_cut_ones() {
+        let css = "radial-gradient(circle at 30% 60%, red, blue) 0 0 / 20px 20px";
+        let round = draw(&shorthand(&tokenize(css), RED, &UNITS), [100.0, 60.0], &[[8.0; 2]; 4], [0.0; 4], 1.0);
+        // The corners are cut off, and the fading edge adds a little.
+        let corners = (4.0 - std::f32::consts::PI) * 64.0;
+        assert!((surface(&round) - (6000.0 - corners)).abs() < 40.0, "{}", surface(&round));
     }
 
     #[test]

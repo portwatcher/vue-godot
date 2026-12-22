@@ -12,7 +12,9 @@ const {
   deactivateCameraTexture,
   listCameraFeeds,
   resolveCameraFeedId,
+  onCameraFeedsUpdated,
 } = await import('../dist/index.js')
+const { createRenderer, h, nextTick, ref } = await import('@vue/runtime-core')
 
 function setMockCameraServer(state) {
   globalThis.__vueGodotHtmlMockCameraServer = {
@@ -171,4 +173,75 @@ test('CameraView renders without a texture when no feed is available', () => {
 
   assert.equal(vnode.type, 'TextureRect')
   assert.equal('texture' in vnode.props, false)
+})
+
+test('listCameraFeeds turns on feed monitoring', () => {
+  setMockFeeds([{ id: 7, name: 'Back Camera', position: 2, active: false }])
+
+  assert.equal(listCameraFeeds().length, 1)
+  assert.equal(globalThis.__vueGodotHtmlMockCameraServer.monitoring, true)
+})
+
+function emitFeedsUpdated() {
+  for (const callable of globalThis.__vueGodotHtmlMockCameraServer.listeners) {
+    callable.call()
+  }
+}
+
+test('onCameraFeedsUpdated reports updates until it is stopped', () => {
+  setMockCameraServer({ listeners: [] })
+  let calls = 0
+  const stop = onCameraFeedsUpdated(() => calls++)
+
+  emitFeedsUpdated()
+  stop()
+  emitFeedsUpdated()
+
+  assert.equal(calls, 1)
+})
+
+test('a mounted CameraView follows feeds that appear and disappear', async () => {
+  setMockCameraServer({ feeds: [], listeners: [] })
+  const state = globalThis.__vueGodotHtmlMockCameraServer
+  const node = { props: {} }
+  const renderer = createRenderer({
+    createElement: () => node,
+    createText: () => ({}),
+    createComment: () => ({}),
+    insert() {},
+    remove() {},
+    parentNode: () => null,
+    nextSibling: () => null,
+    patchProp(element, key, _previous, next) {
+      element.props[key] = next
+    },
+  })
+  const shown = ref(true)
+  const root = {}
+  renderer.render(
+    h({ render: () => (shown.value ? h(CameraView) : null) }),
+    root,
+  )
+  assert.equal(node.props.texture ?? null, null)
+
+  state.feeds = [{ id: 7, name: 'Webcam', position: 0, active: false }]
+  emitFeedsUpdated()
+  await nextTick()
+  const texture = node.props.texture
+  assert.equal(texture.camera_feed_id, 7)
+  assert.equal(texture.camera_is_active, true)
+
+  // Linux reports every second: an unchanged feed keeps its texture.
+  emitFeedsUpdated()
+  await nextTick()
+  assert.equal(node.props.texture, texture)
+
+  state.feeds = []
+  emitFeedsUpdated()
+  await nextTick()
+  assert.equal(node.props.texture ?? null, null)
+
+  shown.value = false
+  await nextTick()
+  assert.equal(state.listeners.length, 0)
 })

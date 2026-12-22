@@ -881,6 +881,85 @@ void test_promise_job_limit_after_a_call() {
 			"a looping job after a call was not stopped and reported");
 }
 
+void test_garbage_collection_waits_for_idle_time() {
+	constexpr std::size_t MB = 1024 * 1024;
+	MemoryResources resources;
+	RecordingConsole console;
+	RuntimeOptions options = leak_checked_options();
+	options.memory_limit_bytes = 64 * MB;
+	options.garbage_growth_bytes = 8 * MB;
+	options.execution_timeout_milliseconds = 0;
+	RuntimeHost runtime(resources, console, options);
+	JavaScriptCallBoundary *boundary = runtime.call_boundary();
+	// Cycles: reference counts alone never free them.
+	const auto make_garbage = [&](int count) {
+		const JavaScriptCallScope call(boundary, CallMoment::SETTLED);
+		expect_ok(
+				runtime.evaluate_script(
+						"for (let i = 0; i < " + std::to_string(count) +
+								"; i++) { const a = {}; a.a = a }",
+						"res://tests/garbage.js"),
+				"garbage");
+	};
+	auto now = std::chrono::steady_clock::time_point{} + std::chrono::hours(1);
+	const auto frames = [&](int count, bool screen_changes, bool javascript_runs) {
+		for (int index = 0; index < count; ++index) {
+			now += std::chrono::milliseconds(16);
+			if (javascript_runs) {
+				make_garbage(1);
+			}
+			runtime.collect_idle_garbage(screen_changes, now);
+		}
+	};
+	frames(1, true, true);
+	const std::size_t start = runtime.garbage_collection_info().heap_bytes;
+
+	make_garbage(30000);
+	expect(runtime.garbage_collection_info().heap_bytes > start + 2 * MB, "the garbage is too small");
+	frames(60, true, true);
+	expect(runtime.garbage_collection_info().idle_collections == 0, "collected while the screen moves");
+	frames(10, false, true);
+	expect(runtime.garbage_collection_info().idle_collections == 0, "collected too early");
+	frames(20, false, true);
+	expect(runtime.garbage_collection_info().idle_collections == 1, "no collection on a still screen");
+	expect(runtime.garbage_collection_info().heap_bytes < start + MB, "the garbage is still there");
+	frames(60, false, true);
+	expect(runtime.garbage_collection_info().idle_collections == 1, "collected without garbage");
+
+	// A screen that never stops: only much garbage counts, without JavaScript.
+	make_garbage(30000);
+	frames(60, true, false);
+	expect(runtime.garbage_collection_info().idle_collections == 1, "collected little garbage on a moving screen");
+	make_garbage(30000);
+	frames(60, true, true);
+	expect(runtime.garbage_collection_info().idle_collections == 1, "collected while JavaScript runs");
+	frames(60, true, false);
+	expect(runtime.garbage_collection_info().idle_collections == 2, "no collection while JavaScript is quiet");
+	expect(runtime.garbage_collection_info().forced_collections == 0, "a collection interrupted JavaScript");
+
+	// Without idle time the heap stays below its limit.
+	for (int index = 0; index < 20; ++index) {
+		make_garbage(30000);
+		frames(1, true, true);
+		const auto info = runtime.garbage_collection_info();
+		expect(info.heap_bytes <= info.threshold_bytes, "the heap is over its threshold");
+		expect(info.threshold_bytes <= start + 20 * MB, "the threshold grows");
+	}
+	expect(runtime.garbage_collection_info().forced_collections > 0, "no collection at the threshold");
+
+	// A growth over the memory limit still collects before the limit.
+	RuntimeOptions tight = leak_checked_options();
+	tight.memory_limit_bytes = 8 * MB;
+	tight.garbage_growth_bytes = 1024 * MB;
+	tight.execution_timeout_milliseconds = 0;
+	RuntimeHost limited(resources, console, tight);
+	expect_ok(
+			limited.evaluate_script(
+					"for (let i = 0; i < 500000; i++) { const a = {}; a.a = a }",
+					"res://tests/garbage-limit.js"),
+			"garbage below the memory limit");
+}
+
 void test_commonjs_bytecode_and_fallback() {
 	const std::string path = "res://dist/app.js";
 	const std::string bytecode_path = path + std::string(godot_js_runtime::BYTECODE_SUFFIX);
@@ -972,6 +1051,7 @@ int main() {
 		{ "nested pump keeps the outer execution", test_nested_pump_keeps_the_outer_execution },
 		{ "Promise jobs run after the outermost call", test_promise_jobs_run_when_the_outermost_call_ends },
 		{ "Promise job limit after a call", test_promise_job_limit_after_a_call },
+		{ "garbage collection waits for idle time", test_garbage_collection_waits_for_idle_time },
 		{ "module resolution", test_module_resolution },
 		{ "ESM, JSON, cycles, cache, bad paths", test_esm_json_cycles_cache_and_bad_paths },
 		{ "CommonJS, JSON, cycles, cache, Vite chunks", test_commonjs_json_cycles_cache_and_vite_chunks },

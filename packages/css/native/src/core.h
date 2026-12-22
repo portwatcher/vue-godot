@@ -111,6 +111,7 @@ size_t vgcss_line_rects(const VgcssEngine *, uint32_t id, float (*out)[4], size_
 VgcssStats vgcss_stats(VgcssEngine *);
 void vgcss_time(VgcssEngine *, double now);
 void vgcss_pointer(VgcssEngine *, uint32_t phase, int32_t id, uint32_t kind, float x, float y, int32_t button, uint32_t buttons, uint32_t modifiers);
+void vgcss_cancel_pointers(VgcssEngine *);
 void vgcss_wheel(VgcssEngine *, float x, float y, float dx, float dy, uint32_t modifiers);
 void vgcss_key(VgcssEngine *, bool down, uint32_t keycode, uint32_t physical, uint32_t unicode, bool repeat, uint32_t modifiers);
 void vgcss_compose(VgcssEngine *, const uint8_t *data, size_t length, uint32_t caret);
@@ -136,8 +137,8 @@ bool vgcss_go_back(VgcssEngine *);
 bool vgcss_text_state(VgcssEngine *, uint32_t id, const uint8_t **data, size_t *length, uint32_t *selection);
 void vgcss_set_text_state(VgcssEngine *, uint32_t id, const uint8_t *data, size_t length, int32_t start, int32_t end);
 void vgcss_computed(VgcssEngine *, uint32_t id, const uint8_t *name, size_t name_length, uint32_t pseudo, const uint8_t **data, size_t *length);
-void vgcss_set_picture(VgcssEngine *, uint32_t id, float width, float height);
-void vgcss_set_control(VgcssEngine *, uint32_t id, bool on);
+bool vgcss_set_picture(VgcssEngine *, uint32_t id, float width, float height);
+bool vgcss_set_control(VgcssEngine *, uint32_t id, bool on);
 uint32_t vgcss_slot(const VgcssEngine *, uint32_t id, float *out);
 size_t vgcss_heap_bytes();
 }

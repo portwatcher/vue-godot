@@ -13,6 +13,8 @@
 
 namespace godot_js_runtime {
 
+struct GarbageCollectionInfo;
+
 class JavaScriptScript;
 class JavaScriptScriptInstance;
 struct EvaluationResult;
@@ -66,6 +68,8 @@ public:
 	std::uint64_t initialization_time_microseconds() const;
 	std::uint64_t first_module_evaluation_time_microseconds() const;
 	void collect_garbage();
+	void collect_idle_garbage(bool screen_changed);
+	GarbageCollectionInfo garbage_collection_info() const;
 
 private:
 	struct Impl;

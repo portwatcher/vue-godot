@@ -54,6 +54,9 @@ void GodotJavaScriptRuntimeInfo::_bind_methods() {
 			godot::D_METHOD("compile_bytecode", "source", "path"),
 			&GodotJavaScriptRuntimeInfo::compile_bytecode);
 	godot::ClassDB::bind_method(
+			godot::D_METHOD("get_garbage_collection_info"),
+			&GodotJavaScriptRuntimeInfo::get_garbage_collection_info);
+	godot::ClassDB::bind_method(
 			godot::D_METHOD("collect_garbage"),
 			&GodotJavaScriptRuntimeInfo::collect_garbage);
 	godot::ClassDB::bind_method(
@@ -162,6 +165,21 @@ godot::PackedByteArray GodotJavaScriptRuntimeInfo::compile_bytecode(
 	bytes.resize(static_cast<int64_t>(package.size()));
 	std::memcpy(bytes.ptrw(), package.data(), package.size());
 	return bytes;
+}
+
+godot::Dictionary GodotJavaScriptRuntimeInfo::get_garbage_collection_info() const {
+	JavaScriptLanguage *language = JavaScriptLanguage::get_singleton();
+	JavaScriptProjectRuntime *runtime =
+			language == nullptr ? nullptr : language->project_runtime();
+	const GarbageCollectionInfo info =
+			runtime == nullptr ? GarbageCollectionInfo{} : runtime->garbage_collection_info();
+	godot::Dictionary result;
+	result["heap_bytes"] = static_cast<std::int64_t>(info.heap_bytes);
+	result["threshold_bytes"] = static_cast<std::int64_t>(info.threshold_bytes);
+	result["idle_collections"] = static_cast<std::int64_t>(info.idle_collections);
+	result["longest_idle_usec"] = static_cast<std::int64_t>(info.longest_idle_microseconds);
+	result["forced_collections"] = static_cast<std::int64_t>(info.forced_collections);
+	return result;
 }
 
 void GodotJavaScriptRuntimeInfo::collect_garbage() const {

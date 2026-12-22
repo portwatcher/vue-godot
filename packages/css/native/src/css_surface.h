@@ -12,6 +12,7 @@
 #include <godot_cpp/templates/hash_map.hpp>
 
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -79,6 +80,17 @@ class CssSurface : public Control {
 	float pixel_ratio = 1.0f;
 	/// Takes an event as JSON and returns whether its default is prevented.
 	Callable listener;
+	/// What the engine last asked of the keyboard. It waits until the engine call returned, because the focus of Godot
+	/// calls scripts.
+	struct Typing {
+		bool active = false;
+		bool restart = false;
+		uint32_t kind = 0;
+		String text;
+		uint32_t selection[2] = {};
+		Rect2 caret;
+	};
+	std::optional<Typing> typing;
 	/// Pressed mouse buttons, as `MouseEvent.buttons`.
 	uint32_t buttons = 0;
 	bool render_queued = false;
@@ -94,6 +106,7 @@ class CssSurface : public Control {
 	void send_pointer(uint32_t phase, int32_t id, uint32_t kind, Vector2 at, int32_t button, uint32_t held, uint32_t modifiers);
 	void touch_clock();
 	void text_input(const VgcssTextInput &input);
+	void follow_typing();
 	template <typename F>
 	void nested(F &&call);
 

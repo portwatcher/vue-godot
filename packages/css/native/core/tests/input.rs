@@ -509,3 +509,82 @@ fn resize_reports_the_first_size_and_every_change() {
     page.engine.observe();
     assert_eq!(page.drain(&[]), ["resize:2"]);
 }
+
+#[test]
+fn tab_without_a_document_does_nothing() {
+    let mut page = Page::new(&[(1, 0, "div", "", "")]);
+    page.engine.set_root(0);
+    page.press("Tab", Modifiers::default());
+    page.engine.remove(1);
+    page.press("Tab", Modifiers::default());
+    page.flush();
+}
+
+#[test]
+fn the_root_and_loose_elements_stay_out_of_the_top_layer() {
+    let mut page = button_page();
+    page.engine.create_element(90, "div");
+    page.engine.show_top_layer(1, TopKind::Modal);
+    page.engine.show_top_layer(90, TopKind::Auto);
+    assert!(page.engine.input.top.is_empty());
+    page.flush();
+}
+
+#[test]
+fn the_look_of_a_press_leaves_with_the_pointer_when_the_pressed_child_went() {
+    for (kind, leaves) in [(PointerKind::Mouse, true), (PointerKind::Touch, true), (PointerKind::Mouse, false)] {
+        let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "button", "press", "display: block; height: 30px"), (3, 2, "div", "", "height: 20px"), (4, 1, "div", "", "height: 100px")]);
+        page.listen_to_all();
+        let idle = page.rect(2);
+        let at = [idle[0] + 5.0, idle[1] + idle[3] / 2.0];
+        page.point(0, kind, at[0], at[1]);
+        assert_eq!(page.rect(2)[2], 31.0);
+        if leaves { page.engine.remove(3) } else { page.engine.take_out(3) }
+        page.drain(&[]);
+        assert_eq!(page.rect(2)[2], 31.0, "the button is still pressed");
+        page.point(2, kind, at[0], at[1]);
+        assert!(page.drain(&[]).contains(&"click:2".to_string()));
+        page.point(1, PointerKind::Mouse, 5.0, 700.0);
+        assert_ne!(page.rect(2)[2], 31.0);
+    }
+}
+
+#[test]
+fn a_hidden_surface_forgets_its_pointers() {
+    let mut page = button_page();
+    page.listen_to_all();
+    page.point(0, PointerKind::Touch, 20.0, 20.0);
+    page.drain(&[]);
+    page.engine.cancel_pointers();
+    assert!(page.drain(&[]).iter().any(|e| e.starts_with("pointercancel")));
+    assert!(page.tap(PointerKind::Touch, 20.0, 20.0).iter().any(|e| e.starts_with("pointerdown")));
+    // Without the cancel, a second press of the same finger starts again too.
+    page.point(0, PointerKind::Touch, 20.0, 20.0);
+    page.drain(&[]);
+    assert!(page.tap(PointerKind::Touch, 20.0, 20.0).iter().any(|e| e.starts_with("pointerdown")));
+}
+
+#[test]
+fn a_drag_ends_when_its_nodes_changed_places() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", ""), (3, 2, "span", "", ""), (4, 3, "div", "", "display: inline-block; height: 50px"), (5, 1, "div", "", "display: none")]);
+    page.flush();
+    page.point(0, PointerKind::Touch, 2.0, 2.0);
+    page.drain(&[]);
+    page.engine.insert(3, 5, 0);
+    page.engine.insert(2, 3, 0);
+    page.engine.insert(4, 2, 0);
+    page.point(1, PointerKind::Touch, 2.0, 90.0);
+    page.engine.wheel([2.0, 2.0], [0.0, 50.0], Modifiers::default());
+    page.drain(&[]);
+}
+
+#[test]
+fn the_size_attributes_of_a_control_change_its_box() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "textarea", "", "display: inline-block"), (3, 1, "input", "", "display: inline-block")]);
+    let (area, field) = (page.rect(2), page.rect(3));
+    page.engine.set_attribute(2, "rows", Some("4"));
+    page.engine.set_attribute(3, "size", Some("10"));
+    assert_eq!((page.rect(2)[3], page.rect(3)[2]), (area[3] * 2.0, field[2] / 2.0));
+    page.engine.set_attribute(2, "rows", None);
+    assert_eq!(page.rect(2), area);
+}
