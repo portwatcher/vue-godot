@@ -881,6 +881,103 @@ void test_promise_job_limit_after_a_call() {
 			"a looping job after a call was not stopped and reported");
 }
 
+void test_unhandled_rejections_are_reported_after_the_jobs() {
+	MemoryResources resources;
+	RecordingConsole console;
+	RuntimeOptions options = leak_checked_options();
+	options.max_jobs_per_pump = 50;
+	int scheduled = 0;
+	const auto reported = [&console] {
+		std::string text;
+		for (const ConsoleMessage &message : console.messages) {
+			expect(message.level == ConsoleLevel::ERROR, "a rejection is not an error message");
+			text += (text.empty() ? "" : "|") + message.text;
+		}
+		console.messages.clear();
+		return text;
+	};
+	const std::string prefix = "Unhandled Promise rejection: ";
+	{
+		RuntimeHost runtime(resources, console, options);
+		runtime.set_promise_job_hooks({ {}, [&scheduled] { ++scheduled; }, {} });
+		const auto call = [&runtime](const std::string &source, CallMoment moment = CallMoment::SETTLED) {
+			const JavaScriptCallScope scope(runtime.call_boundary(), moment);
+			evaluated(runtime, source);
+		};
+
+		for (const char *handled : {
+					 "Promise.resolve().then(() => Promise.reject(new Error('x'))).catch(() => {})",
+					 "Promise.reject(new Error('x')).catch(() => {})",
+					 "{ const p = Promise.reject(new Error('x')); Promise.resolve().then(() => {}).then(() => p.catch(() => {})) }",
+					 "{ const f = async () => { await null; throw new Error('x') };"
+					 "  (async () => { try { await f() } catch {} })() }",
+					 "Promise.allSettled([Promise.reject(1), Promise.reject(2)])",
+			 }) {
+			call(handled);
+			expect(reported().empty(), std::string("reported a handled rejection: ") + handled);
+		}
+
+		call("Promise.reject(new Error('no job'))");
+		expect(reported() == prefix + "Error: no job", "a rejection without a job was not reported");
+		call("Promise.resolve().then(() => { throw new Error('in a job') })");
+		expect(reported() == prefix + "Error: in a job", "a rejection in a job was not reported");
+		call("(async () => { await null; throw new Error('async') })()");
+		expect(reported() == prefix + "Error: async", "a rejected async function was not reported");
+		call("{ const p = Promise.reject(new Error('both')); p.then(() => {}); p.then(() => {}) }");
+		expect(reported() == prefix + "Error: both|" + prefix + "Error: both",
+				"the Promises that then() returned were not reported");
+		call("for (const name of ['a', 'b', 'c']) { const p = Promise.reject(name); if (name === 'b') p.catch(() => {}) }");
+		expect(reported() == prefix + "a|" + prefix + "c", "handling one rejection changed the others");
+		call("Promise.reject({ toString() { throw 1 } })");
+		expect(reported() == prefix + "<unprintable>", "a reason without a text was not reported");
+		call("0");
+		expect_ok(runtime.pump_frame_jobs(), "the frame after the rejections");
+		expect(reported().empty(), "a rejection was reported twice");
+
+		// Too late for this one, as in a browser: the queue was empty.
+		call("globalThis.late = Promise.reject('late')");
+		expect(reported() == prefix + "late", "a rejection was not reported before a later call");
+		call("late.catch(() => {})");
+		expect(reported().empty(), "a late handler caused a message");
+
+		// A script that loads during a call pumps the jobs. The call can
+		// still handle its Promise.
+		{
+			const JavaScriptCallScope scope(runtime.call_boundary(), CallMoment::SETTLED);
+			evaluated(runtime, "globalThis.outer = Promise.reject('outer')");
+			expect_ok(runtime.pump_jobs(), "a pump inside a call");
+			expect(reported().empty(), "reported before the call ended");
+			evaluated(runtime, "outer.catch(() => {})");
+		}
+		expect(reported().empty(), "reported a rejection that the call handled");
+
+		// During the work of the engine: with the jobs, after that work.
+		scheduled = 0;
+		call("Promise.reject('engine')", CallMoment::ENGINE_WORK);
+		expect(reported().empty() && scheduled == 1, "the report of a rejection was not scheduled");
+		runtime.run_waiting_jobs();
+		expect(reported() == prefix + "engine", "the scheduled report is missing");
+
+		// JavaScript outside a call, for example a constructor.
+		evaluated(runtime, "Promise.reject('constructor')");
+		expect(reported().empty(), "reported without a pump");
+		expect_ok(runtime.pump_frame_jobs(), "the frame after a constructor");
+		expect(reported() == prefix + "constructor", "the frame did not report a rejection");
+
+		// A job chain without an end does not hide a rejection.
+		evaluated(runtime,
+				"globalThis.stop = false; (async () => { while (!stop) await null })();"
+				"Promise.reject('endless')");
+		expect_failure(runtime.pump_frame_jobs(), "the frame pump of an endless job chain");
+		expect(reported() == prefix + "endless", "an endless job chain hid a rejection");
+		evaluated(runtime, "stop = true");
+		expect_ok(runtime.pump_frame_jobs(), "the end of the job chain");
+
+		evaluated(runtime, "Promise.reject({ toString() { Promise.reject('again'); return 'last' } })");
+	}
+	expect(reported() == prefix + "last", "a rejection before the shutdown was not reported");
+}
+
 void test_garbage_collection_waits_for_idle_time() {
 	constexpr std::size_t MB = 1024 * 1024;
 	MemoryResources resources;
@@ -936,6 +1033,13 @@ void test_garbage_collection_waits_for_idle_time() {
 	frames(60, true, false);
 	expect(runtime.garbage_collection_info().idle_collections == 2, "no collection while JavaScript is quiet");
 	expect(runtime.garbage_collection_info().forced_collections == 0, "a collection interrupted JavaScript");
+
+	// JavaScript sees a collection that interrupted it in the same frame.
+	make_garbage(150000);
+	expect(runtime.garbage_collection_info().forced_collections >= 1, "a forced collection is not counted yet");
+	const std::size_t counted = runtime.garbage_collection_info().forced_collections;
+	frames(1, true, true);
+	expect(runtime.garbage_collection_info().forced_collections == counted, "a forced collection is counted twice");
 
 	// Without idle time the heap stays below its limit.
 	for (int index = 0; index < 20; ++index) {
@@ -1051,6 +1155,7 @@ int main() {
 		{ "nested pump keeps the outer execution", test_nested_pump_keeps_the_outer_execution },
 		{ "Promise jobs run after the outermost call", test_promise_jobs_run_when_the_outermost_call_ends },
 		{ "Promise job limit after a call", test_promise_job_limit_after_a_call },
+		{ "unhandled rejections after the jobs", test_unhandled_rejections_are_reported_after_the_jobs },
 		{ "garbage collection waits for idle time", test_garbage_collection_waits_for_idle_time },
 		{ "module resolution", test_module_resolution },
 		{ "ESM, JSON, cycles, cache, bad paths", test_esm_json_cycles_cache_and_bad_paths },
