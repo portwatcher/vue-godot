@@ -835,3 +835,11 @@ fn a_keyboard_that_counts_units_deletes_one_letter() {
     page.press("Backspace", Modifiers::default());
     assert_eq!(page.text(2), ("a".into(), 1, 1));
 }
+
+#[test]
+fn a_progress_bar_with_a_border_of_the_page_is_plain() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "progress", "", ""), (3, 1, "progress", "", "border: 0 solid"), (4, 1, "progress", "", "color: red")]);
+    page.flush();
+    let plain = [2, 3, 4].map(|id| page.engine.nodes[page.engine.node_of(id) as usize].style.plain);
+    assert_eq!(plain, [false, true, false]);
+}

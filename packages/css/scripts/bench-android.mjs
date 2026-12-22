@@ -2,7 +2,7 @@
 //
 //   GODOT_BIN=… node scripts/bench-android.mjs [fixture …] [--html file --css file --name page --font family=file …]
 //     [--arch arm64|x86_64] --export-only
-//   node scripts/bench-android.mjs [page …] --device <serial> [--starts 5] [--installed] [--show 5]
+//   node scripts/bench-android.mjs [page …] --device <serial> [--starts 5] [--installed] [--show 5] [--warm zh-Hans,ja]
 //
 // Needs `npm run build:native -- --platform android` for the architecture and the Android export
 // templates of Godot. A release keystore comes from GODOT_ANDROID_KEYSTORE_RELEASE_PATH, _USER and _PASSWORD.
@@ -26,6 +26,7 @@ const { values, positionals } = parseArgs({
     rounds: { type: 'string', default: '15' },
     device: { type: 'string', default: process.env.ANDROID_SERIAL },
     show: { type: 'string' },
+    warm: { type: 'string', default: '' },
     html: { type: 'string' },
     css: { type: 'string' },
     name: { type: 'string', default: 'page' },
@@ -170,7 +171,7 @@ if (runs) {
     for (const name of pages) {
       const results = []
       for (let count = 0; count < Number(values.starts); count++) {
-        start({ pages: [name], rounds: Number(values.rounds), run: `${name}-${count}` })
+        start({ pages: [name], rounds: Number(values.rounds), warm: values.warm, run: `${name}-${count}` })
         let lines = []
         let pid = ''
         for (let i = 0; i < 300 && !lines.includes('end'); i++) {
@@ -197,7 +198,7 @@ if (runs) {
       const { elements, device } = results[0].about
       console.log(`\n## ${name}: ${elements} elements on ${model}, ${JSON.stringify(device)}`)
       const sum = (r) => r.first.apply + r.first.cascade + r.first.layout + r.first.paint
-      console.log(`first mount of each start: ${results.map((r) => sum(r).toFixed(1)).join(', ')} ms`)
+      console.log(`first mount of each start: ${results.map((r) => `${sum(r).toFixed(1)} (layout ${r.first.layout.toFixed(1)}, paint ${r.first.paint.toFixed(1)})`).join(', ')} ms`)
       // The middle start, by its first mount.
       results.sort((a, b) => sum(a) - sum(b))
       printBench(results[results.length >> 1], elements, values.rounds)

@@ -1308,6 +1308,13 @@ impl Engine {
         if style.layout.aspect_ratio.is_none() {
             style.layout.aspect_ratio = hints[2];
         }
+        if pseudo == 0 && self.element(node).is_some_and(|e| e.tag == self.names.progress) {
+            let looks = |d: &Decl| ["border", "background"].iter().any(|p| d.prop.name().starts_with(p));
+            let by_page = |index: usize| self.sheet.rules[rules[index] as usize].layer > 0;
+            // Browsers give up the look of the system also where the page sets the border to nothing, as Tailwind does.
+            style.plain |= inline.is_some_and(|l| l.iter().any(looks))
+                || decls.iter().enumerate().any(|(index, (list, _))| by_page(index) && list.iter().any(looks));
+        }
         style.layout.item_is_replaced = replaced;
         style.layout.item_is_compressible_replaced = replaced;
         let blockified = matches!(parent.layout.display, Display::Flex | Display::Grid) || is_root;

@@ -49,9 +49,8 @@ constexpr float PI = 3.14159265f;
 /// Chrome does not balance longer texts.
 constexpr size_t BALANCED_LINES = 6;
 
-/// `BOX` is an inline-level box, and `OPENING` and `CLOSING` are the edges of inline elements. No line ends before `STAYS`
-/// or after `HOLDS`, also where a box is next to it.
-enum Letter : uint8_t { SPACE = 1, NEWLINE = 2, LETTER = 4, BOX = 8, OPENING = 16, CLOSING = 32, STAYS = 64, HOLDS = 128 };
+/// `BOX` is an inline-level box, and `OPENING` and `CLOSING` are the edges of inline elements.
+enum Letter : uint8_t { SPACE = 1, NEWLINE = 2, LETTER = 4, BOX = 8, OPENING = 16, CLOSING = 32 };
 /// The numbers of `object` in core/src/host.rs.
 enum Object : uint32_t { OBJECT_BOX = 1, OBJECT_OPENING = 2 };
 
@@ -65,24 +64,7 @@ uint8_t letter_of(char32_t c) {
 	}
 	const auto in = [c](char32_t from, char32_t to) { return c >= from && c <= to; };
 	const bool letter = in('0', '9') || in('A', 'Z') || in('a', 'z') || in(0xC0, 0x1FFF) || in(0x3005, 0x3007) || in(0x3041, 0x309F) || in(0x30A1, 0x30FA) || in(0x30FC, 0x4DBF) || in(0x4E00, 0xA4CF) || in(0xAC00, 0xD7FF) || in(0xF900, 0xFAFF) || in(0xFF10, 0xFF19) || in(0xFF21, 0xFF3A) || in(0xFF41, 0xFF5A) || in(0xFF66, 0xFFDC) || in(0x20000, 0x3FFFF);
-	if (letter) {
-		return LETTER;
-	}
-	const auto one_of = [c](const char32_t *list) {
-		while (*list != 0 && *list != c) {
-			list++;
-		}
-		return *list != 0;
-	};
-	uint8_t out = 0;
-	if (one_of(U"\u00A0\u2007\u200D\u202F\u2060\uFEFF\"'")) {
-		out = STAYS | HOLDS;
-	} else if (one_of(U"!%),-./:;?]}»’”…、。，．！？：；）］｝〉》」』】〕％")) {
-		out = STAYS;
-	} else if (one_of(U"([{«‘“（［｛〈《「『【〔")) {
-		out = HOLDS;
-	}
-	return out;
+	return letter ? LETTER : 0;
 }
 
 double now() {
@@ -473,7 +455,7 @@ void CssSurface::find_stops(Paragraph &paragraph, uint32_t flags) const {
 		}
 		from = next;
 	}
-	// Godot breaks only at texts. A line can also end before and after a box.
+	// Godot breaks only at texts. A line can also end before and after a box, in browsers even next to a comma or a bracket.
 	int64_t left = -1;
 	for (int64_t right = 0; right < length; right++) {
 		const uint8_t after = letters[size_t(right)];
@@ -481,7 +463,7 @@ void CssSurface::find_stops(Paragraph &paragraph, uint32_t flags) const {
 			continue;
 		}
 		const uint8_t before = left < 0 ? uint8_t(NEWLINE) : letters[size_t(left)];
-		if (((before | after) & BOX) != 0 && (before & (NEWLINE | HOLDS)) == 0 && (after & (SPACE | NEWLINE | STAYS)) == 0) {
+		if (((before | after) & BOX) != 0 && (before & NEWLINE) == 0 && (after & (SPACE | NEWLINE)) == 0) {
 			int64_t at = left + 1;
 			while ((letters[size_t(at)] & CLOSING) != 0) {
 				at++;
