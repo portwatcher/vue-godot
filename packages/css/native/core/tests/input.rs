@@ -248,6 +248,16 @@ fn a_tap_has_the_order_of_a_browser_and_prevented_pointerdown_keeps_the_focus() 
     page.point(2, PointerKind::Touch, 10.0, 10.0);
     page.drain(&[]);
     assert_eq!(page.focused(), 4);
+    // The caller can also decide while the finger leaves, where browsers send `mousedown`.
+    for kind in ["pointerup", "pointerout"] {
+        page.engine.blur();
+        page.drain(&[]);
+        page.point(0, PointerKind::Touch, 10.0, 60.0);
+        page.point(2, PointerKind::Touch, 10.0, 60.0);
+        let events = page.drain(&[kind]);
+        assert!(events.contains(&"click:4".to_string()) && !events.contains(&"focusin:4".to_string()), "{events:?}");
+    }
+    assert!(page.tap(PointerKind::Touch, 10.0, 60.0).contains(&"focusin:4".to_string()));
 }
 
 #[test]

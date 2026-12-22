@@ -39,6 +39,7 @@ transform on that item, without JavaScript, cascade or layout.
 | `packages/css/native/core` | Rust core and its tests |
 | `packages/css/native/src` | `CssSurface`, the Godot shell |
 | `packages/css/addon/vuegodot_css` | The add-on that an app installs |
+| `packages/css/src/host.ts` | `SurfaceHost`: the element interface over the native control |
 | `packages/css/scripts` | Native build, benchmark, parity, coverage |
 
 ## Choice of the layout library: Taffy
@@ -77,8 +78,11 @@ Prototype status: **works** means built and tested, **planned** means that only 
 
 ### Writes: `ChangeBatch` (works)
 
-Operations run in the order of the calls. Nothing happens before `flush()`, or the
-next frame if nobody calls it.
+Operations run in the order of the calls. Nothing happens before `flush()`. If nobody calls it, `SurfaceHost`
+does it in a microtask, and after each event that a listener handled.
+
+A batch sends tags, attribute names, class lists and short values once, and then only their number. The engine keeps these
+strings. So a document has one `ChangeBatch`, and every result of `take()` must arrive, in order.
 
 | Call | Exact behaviour |
 |---|---|
@@ -105,8 +109,10 @@ Special attributes:
 - Event listeners and DOM properties (`value`, `innerHTML`, …) are not attributes. They
   belong to the caller.
 
-### Reads (work, except `getComputedValue` and `getLineRects`)
+### Reads (work, except `getComputedValue`)
 
+- **Every** call of the interface applies the batch first, not only the reads: also `listen`, `focus`, `showTopLayer`,
+  `scrollTo`, `setTextState` and the others. A caller never needs `flush()` before a call.
 - Every read first applies the batch and brings style and layout up to date. A read
   after a write is therefore exact, and costs a layout if the write changed one.
 - `getRect` is the border box after transforms, as `getBoundingClientRect()`. For an
@@ -148,7 +154,9 @@ Special attributes:
 - `prevented` on `pointerdown` stops the focus change, on `wheel` the scroll, on
   `keydown` the text input and Tab navigation, on `beforeinput` the insertion.
 - A listener may change the tree. The changes apply after the event has returned.
-- `resize` (for `ResizeObserver`) arrives after layout and before paint. If a listener
+- On touch, the focus changes when the finger goes up. `prevented` on `pointerup`, or on the `pointerout` that follows it,
+  stops that too. So a caller can send `mousedown` there, as browsers do.
+- `resize` (for `ResizeObserver`) arrives after layout and before paint. The first one arrives after `listen`, with the size at that time. If a listener
   changes the size again, there is one more layout in the same frame, never a loop.
 
 ### Focus (works)
@@ -180,7 +188,7 @@ Special attributes:
 |---|---|
 | `img`, `video`, `canvas` | A texture through `setTexture`. The caller loads it and calls `setNaturalSize`. Then the engine sends `load` |
 | `input`, `textarea` | A native text control that the engine makes itself: caret, selection, IME and screen keyboard come from Godot, the look comes from CSS |
-| `select` | Draws the option with the `selected` attribute, else the first one. Without `option` elements it draws its own text. The caller opens the list |
+| `select` | Draws the option with the `selected` attribute, else the first one. Without `option` elements it draws its own text: a caller that keeps the options to itself gives it one text node with the chosen label. The caller opens the list |
 | `svg` | Drawn by the engine from its own subtree, see below |
 | Every other Godot control, such as a 3D view | `setControl`: the engine keeps it on the content box, with the clip and visibility of the element |
 

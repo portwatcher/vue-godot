@@ -7,7 +7,7 @@ import { evaluateSupports } from './supports.js'
 import { TableWriter } from './writer.js'
 
 export { evaluateSupports } from './supports.js'
-export { PSEUDO_ELEMENTS, SEL, STATE_BITS } from './selectors.js'
+export { PSEUDO_ELEMENTS, SEL } from './selectors.js'
 
 export const TABLE_MAGIC = 'VGCS'
 export const TABLE_VERSION = 1

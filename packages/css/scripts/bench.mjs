@@ -3,7 +3,7 @@
 //   GODOT_BIN=… node scripts/bench.mjs [fixture …] [--html file --css file] [--rounds 15]
 import fs from 'node:fs'
 import { parseArgs } from 'node:util'
-import { compileCss } from '../dist/index.js'
+import { compileCss } from '../dist/compiler/index.js'
 import { benchChanges, printBench } from './bench-report.mjs'
 import { BENCH_CLASSES, preparePage, runGodot } from './lib.mjs'
 

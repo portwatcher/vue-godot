@@ -119,12 +119,16 @@ public:
 	void add_font(const String &family, const PackedByteArray &data);
 	bool load_table(const PackedByteArray &table, bool user_agent);
 	void set_environment(Vector2 viewport, bool dark, bool reduced_motion, bool hover);
+	/// Physical pixels for each CSS pixel, and the safe area: top, right, bottom, left.
+	void set_screen(double pixel_ratio, const Vector4 &safe_area);
 	/// Applies a batch of tree changes. Returns the number of operations, or -1.
 	int64_t apply(const PackedByteArray &batch);
 	void restyle();
 	void update_layout();
 	void paint();
 	Rect2 get_element_rect(int64_t id) const;
+	/// Four numbers for each line of inline content.
+	PackedFloat32Array get_line_rects(int64_t id) const;
 	Dictionary take_stats();
 
 	void _gui_input(const Ref<InputEvent> &event) override;

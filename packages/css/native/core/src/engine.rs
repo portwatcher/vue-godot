@@ -9,7 +9,7 @@ use crate::layout::{BoxState, Ifc};
 use crate::style::{self, CalcPool, Cx, Outer, Prop, Style, Vars};
 use crate::table::{media_matches, parse_inline, reach, Decl, MediaEnv, Sheet};
 use crate::scroll::Scrolling;
-use crate::value::{self, Rgba, Tok, Toks, Units};
+use crate::value::{self, Rgba, Tok, Toks, Unit, Units};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -68,8 +68,16 @@ pub struct Env {
     pub hover: bool,
 }
 
+/// An entry of the string table of the change batches.
+#[derive(Clone)]
+pub struct Shared {
+    pub text: Rc<str>,
+    pub atom: Atom,
+}
+
 pub struct Engine {
     pub atoms: Atoms,
+    strings: Vec<Shared>,
     pub sheet: Sheet,
     pub nodes: Vec<Node>,
     free: Vec<NodeId>,
@@ -77,6 +85,10 @@ pub struct Engine {
     pub ids: Vec<NodeId>,
     pub root: NodeId,
     pub env: Env,
+    /// Physical pixels for each CSS pixel.
+    pub pixel_ratio: f32,
+    /// `env(safe-area-inset-*)`: top, right, bottom, left.
+    safe_area: [f32; 4],
     pub calcs: Rc<RefCell<CalcPool>>,
     share: HashMap<ShareKey, (Rc<Style>, Rc<Style>)>,
     pub fonts: HashMap<(Rc<str>, u16, bool), u32>,
@@ -188,12 +200,15 @@ impl Engine {
         };
         Engine {
             atoms,
+            strings: Vec::new(),
             sheet: Sheet::default(),
             nodes: Vec::new(),
             free: Vec::new(),
             ids: Vec::new(),
             root: NONE,
             env: Env { width: 412.0, height: 915.0, dark: false, reduced_motion: false, hover: false },
+            pixel_ratio: 1.0,
+            safe_area: [0.0; 4],
             calcs: Rc::default(),
             share: HashMap::new(),
             fonts: HashMap::new(),
@@ -245,6 +260,30 @@ impl Engine {
         }
     }
 
+    pub fn set_screen(&mut self, pixel_ratio: f32, safe_area: [f32; 4]) {
+        self.pixel_ratio = pixel_ratio;
+        if self.safe_area != safe_area {
+            self.safe_area = safe_area;
+            self.update_media();
+        }
+    }
+
+    /// `None` when the number is not the next one or a known one.
+    pub fn define_string(&mut self, index: u32, text: &str) -> Option<()> {
+        let atom = self.atoms.intern(text);
+        let entry = Shared { text: self.atoms.name(atom).clone(), atom };
+        match (index as usize).cmp(&self.strings.len()) {
+            std::cmp::Ordering::Less => self.strings[index as usize] = entry,
+            std::cmp::Ordering::Equal => self.strings.push(entry),
+            std::cmp::Ordering::Greater => return None,
+        }
+        Some(())
+    }
+
+    pub fn string(&self, index: u32) -> Option<Shared> {
+        self.strings.get(index as usize).cloned()
+    }
+
     pub fn alloc(&mut self, kind: Kind) -> NodeId {
         let node = Node {
             public: 0,
@@ -289,6 +328,10 @@ impl Engine {
 
     pub fn create_element(&mut self, id: u32, tag: &str) {
         let tag = self.atoms.intern(tag);
+        self.create_element_of(id, tag);
+    }
+
+    pub fn create_element_of(&mut self, id: u32, tag: Atom) {
         let node = self.alloc(Kind::Element);
         if self.names.replaced.contains(&tag) {
             self.nodes[node as usize].flags |= flag::REPLACED;
@@ -449,11 +492,16 @@ impl Engine {
     }
 
     pub fn set_attribute(&mut self, id: u32, name: &str, value: Option<&str>) {
+        let name = self.atoms.intern(name);
+        self.set_attribute_of(id, name, value.map(Into::into));
+    }
+
+    pub fn set_attribute_of(&mut self, id: u32, name: Atom, shared: Option<Rc<str>>) {
+        let value = shared.as_deref();
         let node = self.node_of(id);
         if node == NONE || self.nodes[node as usize].element.is_none() {
             return;
         }
-        let name = self.atoms.intern(name);
         let mut reached = self.sheet.attr_reach.get(&name).copied().unwrap_or(0);
         if name == self.names.style {
             self.nodes[node as usize].inline =
@@ -489,8 +537,8 @@ impl Engine {
             reached |= reach::SELF | reach::DESCENDANTS;
         }
         element.attrs.retain(|(n, _)| *n != name);
-        if let Some(value) = value {
-            element.attrs.push((name, value.into()));
+        if let Some(value) = &shared {
+            element.attrs.push((name, value.clone()));
         }
         self.invalidate(node, reached);
         if name == self.names.kind && self.nodes[node as usize].control.is_some() {
@@ -1031,6 +1079,10 @@ impl Engine {
     }
 
     fn lookup(&self, node: NodeId, vars: Option<&Vars>, own_level: bool, function: &str, key: &str) -> Option<Toks> {
+        if function == "env" {
+            let side = ["safe-area-inset-top", "safe-area-inset-right", "safe-area-inset-bottom", "safe-area-inset-left"].iter().position(|n| *n == key)?;
+            return Some(Rc::new([Tok::Dim(self.safe_area[side], Unit::Px)]));
+        }
         let atom = self.atoms.get(key)?;
         if function == "attr" {
             let (_, value) = self.element(node)?.attrs.iter().find(|(n, _)| *n == atom)?;

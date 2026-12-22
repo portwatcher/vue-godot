@@ -238,10 +238,22 @@ impl Engine {
         if let Some(state) = &slot.layout {
             return Some(bounds(&self.to_viewport(node), [0.0, 0.0, state.layout.size.width, state.layout.size.height]));
         }
-        // Inline content: the union of its line fragments.
-        let owner = self.nodes.get(slot.box_parent as usize)?.layout.as_ref()?;
-        let ifc = owner.ifc.as_ref()?;
-        let mut found: Option<[f32; 4]> = None;
+        self.line_rects(node).into_iter().reduce(|a, b| {
+            let (x, y) = (a[0].min(b[0]), a[1].min(b[1]));
+            [x, y, (a[0] + a[2]).max(b[0] + b[2]) - x, (a[1] + a[3]).max(b[1] + b[3]) - y]
+        })
+    }
+
+    /// The rectangles of inline content in the viewport, one for each line. Any other box has one.
+    pub fn line_rects(&self, node: NodeId) -> Vec<[f32; 4]> {
+        let slot = &self.nodes[node as usize];
+        if slot.layout.is_some() {
+            return self.rect(node).into_iter().collect();
+        }
+        let owner = self.nodes.get(slot.box_parent as usize).and_then(|n| n.layout.as_ref());
+        let Some(ifc) = owner.and_then(|l| l.ifc.as_ref()) else { return Vec::new() };
+        // Left, top, right, bottom, and the baseline that tells the lines apart.
+        let mut lines: Vec<([f32; 4], f32)> = Vec::new();
         for placed in &ifc.placed {
             let Item::Text(text) = ifc.items[placed.item as usize] else { continue };
             let mut up = text;
@@ -253,12 +265,13 @@ impl Engine {
             }
             let (x0, y0) = (placed.x, placed.baseline - placed.ascent);
             let (x1, y1) = (x0 + placed.width, placed.baseline + placed.descent);
-            found = Some(match found {
-                None => [x0, y0, x1, y1],
-                Some(r) => [r[0].min(x0), r[1].min(y0), r[2].max(x1), r[3].max(y1)],
-            });
+            match lines.last_mut() {
+                Some((r, baseline)) if *baseline == placed.baseline => *r = [r[0].min(x0), r[1].min(y0), r[2].max(x1), r[3].max(y1)],
+                _ => lines.push(([x0, y0, x1, y1], placed.baseline)),
+            }
         }
-        found.map(|r| bounds(&self.to_viewport(slot.box_parent), r))
+        let matrix = self.to_viewport(slot.box_parent);
+        lines.into_iter().map(|(r, _)| bounds(&matrix, r)).collect()
     }
 }
 
