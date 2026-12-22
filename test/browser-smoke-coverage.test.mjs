@@ -13,6 +13,12 @@ const browserSmokeSource = fs.readFileSync(browserSmokePath, 'utf-8')
 const expectedSmokeNames = [
   'URL',
   'URLSearchParams',
+  'streams',
+  'structuredClone',
+  'AbortSignal',
+  'navigator.languages',
+  'window',
+  'Intl',
   'Blob',
   'File',
   'FormData',

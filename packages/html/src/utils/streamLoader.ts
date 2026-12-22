@@ -103,7 +103,10 @@ export async function fetchRemoteStream(
   url: string,
 ): Promise<VideoStream | null> {
   const res = await godotFetch(url)
-  if (!res.ok) return null
+  if (!res.ok) {
+    await res.body?.cancel()
+    return null
+  }
 
   const contentType = res.headers.get('content-type') ?? undefined
   const buffer = await res.arrayBuffer()

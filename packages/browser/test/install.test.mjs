@@ -156,6 +156,19 @@ test('installBrowserAPIs installs missing browser globals', async () => {
   })
 })
 
+test('installBrowserAPIs accepts the location object of an app', async () => {
+  for (const location of [{ href: 'https://app.test/a' }, { pathname: '/' }]) {
+    await withClearedGlobals(['location', 'history'], async () => {
+      globalThis.location = location
+      installBrowserAPIs()
+      assert.equal(typeof globalThis.history.pushState, 'function')
+      if (location.href) {
+        assert.equal(new GodotRequest('/x').url, 'https://app.test/x')
+      }
+    })
+  }
+})
+
 test('installBrowserAPIs replaces a partial host performance object', async () => {
   await withClearedGlobals(['performance'], async () => {
     globalThis.performance = { now: () => 1, timeOrigin: 0 }

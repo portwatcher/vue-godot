@@ -22,6 +22,7 @@
     "smoke:generated-godot": "node scripts/smoke-generated-godot.mjs",
     "smoke:editor-reload": "node scripts/smoke-editor-reload.mjs",
     "build:runtime-contract-fixture": "node scripts/runtime-contract-fixture.mjs --build",
+    "smoke:browser-runtime": "node scripts/smoke-browser-runtime.mjs",
     "smoke:runtime-contract": "node scripts/smoke-runtime-contract.mjs",
     "smoke:godot-js-runtime": "node packages/godot-js-runtime/scripts/smoke-stock-godot.mjs",
     "smoke:platform-exports": "node packages/godot-js-runtime/scripts/smoke-platform-exports.mjs",
