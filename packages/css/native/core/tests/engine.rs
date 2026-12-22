@@ -993,3 +993,21 @@ fn counters_follow_the_document() {
     page.engine.set_attribute(2, "style", Some("counter-reset: step 26"));
     assert_eq!(numbers(&mut page, &[4, 7]), ["27/xxvii", "28/xxviii"]);
 }
+
+#[test]
+fn padding_leaves_less_room_for_the_lines_of_a_flex_item() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", "display: flex; flex-direction: column; width: 100px"),
+        (3, 2, "div", "", "box-sizing: border-box; padding: 0 20px; font-size: 20px; line-height: 30px"),
+        (4, 1, "div", "", "width: 100px"),
+        (5, 4, "ul", "", "display: inline-grid; width: 100%; grid-auto-columns: 1fr; grid-auto-flow: column; margin: 0; padding: 0"),
+        (6, 5, "li", "", "display: block; height: 10px"),
+        (7, 5, "li", "", "display: block; height: 10px"),
+    ]);
+    // 80 px of text: they fit in 100 px, but not in the 60 px between the paddings.
+    page.engine.create_text(8, "abc defg");
+    page.engine.insert(8, 3, 0);
+    assert_eq!(page.rect(3)[2..], [100.0, 60.0]);
+    assert_eq!((page.rect(5)[2], page.rect(6)[2], page.rect(7)[0]), (100.0, 50.0, 50.0));
+}

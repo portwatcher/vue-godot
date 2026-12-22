@@ -76,6 +76,8 @@ pub struct Ifc {
     /// Atoms changed size: shape again.
     pub stale: bool,
     atoms: Vec<Size<f32>>,
+    /// The width that the sizes in `atoms` are for.
+    room: Option<AvailableSpace>,
     edges: Vec<f32>,
     outside: Vec<NodeId>,
     sizes: Vec<(u32, Size<f32>)>,
@@ -111,6 +113,7 @@ impl Engine {
     /// Collects the inline items of a block container.
     pub fn gather(&mut self, owner: NodeId, nodes: &[NodeId], boxes: &mut Vec<NodeId>) -> Ifc {
         let mut ifc = Ifc {
+            room: None,
             items: Vec::new(),
             texts: Vec::new(),
             paragraph: 0,
@@ -282,15 +285,27 @@ impl Engine {
         (above, height - above, ascent, descent)
     }
 
+    /// Shapes the text if something changed. The boxes in the lines depend on the width of the lines.
+    fn prepare(&mut self, node: NodeId, ifc: &mut Ifc, room: AvailableSpace) {
+        let mut again = ifc.stale || ifc.paragraph == 0;
+        if again || ifc.room != Some(room) {
+            ifc.room = Some(room);
+            for index in 0..ifc.items.len() {
+                if let Item::Atom(child) = ifc.items[index] {
+                    let size = self.atom_size(child, room);
+                    again |= size != ifc.atoms[index];
+                    ifc.atoms[index] = size;
+                }
+            }
+        }
+        if again {
+            self.shape(node, ifc);
+        }
+    }
+
     fn shape(&mut self, node: NodeId, ifc: &mut Ifc) {
         ifc.sizes.clear();
         ifc.stale = false;
-        for index in 0..ifc.items.len() {
-            if let Item::Atom(child) = ifc.items[index] {
-                let size = self.atom_size(child);
-                ifc.atoms[index] = size;
-            }
-        }
         let owner = self.nodes[node as usize].style.clone();
         let mut runs = Vec::with_capacity(ifc.items.len());
         for (index, item) in ifc.items.iter().enumerate() {
@@ -412,7 +427,7 @@ impl Engine {
     fn style_with_legend(&mut self, node: usize, legend: NodeId) -> TStyle<Ident> {
         let mut style = self.nodes[node].style.layout.clone();
         self.resolve_limit(legend as usize);
-        let height = self.atom_size(legend).height;
+        let height = self.atom_size(legend, AvailableSpace::MaxContent).height;
         let padding = LengthPercentageAuto::from(style.padding.top).resolve_to_option(0.0, |h, b| self.calcs.borrow().resolve(h, b));
         style.padding.top = LengthPercentage::length(padding.unwrap_or(0.0) + height);
         style
@@ -424,7 +439,7 @@ impl Engine {
         let (padding, border) = (&style.layout.padding, &style.layout.border);
         let (left, top) = (edge(padding.left) + edge(border.left), edge(border.top));
         let space = output.size.width - left - edge(padding.right) - edge(border.right);
-        let mut size = self.atom_size(legend);
+        let mut size = self.atom_size(legend, AvailableSpace::MaxContent);
         let own = &self.nodes[legend as usize].style.layout.size.width;
         if own.into_raw().is_length_percentage_or_calc() {
             let margins = self.margins(legend, space);
@@ -432,7 +447,7 @@ impl Engine {
             size.width = own.maybe_resolve(space, |h, b| calcs.resolve(h, b)).map_or(size.width, |w| w + margins.left + margins.right);
         }
         size.width = size.width.min(space.max(0.0));
-        let mut inner = self.place_atom(legend, size, left, top, 0);
+        let mut inner = self.place_atom(legend, size, left, top, 0, space);
         output.oof_candidates.append(&mut inner);
     }
 
@@ -442,23 +457,44 @@ impl Engine {
         state.cache.clear();
     }
 
-    fn atom_size(&mut self, child: NodeId) -> Size<f32> {
-        let output = taffy::LayoutPartialTree::compute_child_layout(
-            self,
-            TId::from(child as usize),
-            LayoutInput {
-                run_mode: RunMode::ComputeSize,
-                sizing_mode: SizingMode::InherentSize,
-                axis: RequestedAxis::Both,
-                known_dimensions: Size::NONE,
-                known_dimensions_are_definite: Size { width: false, height: false },
-                parent_size: Size::NONE,
-                available_space: Size { width: AvailableSpace::MaxContent, height: AvailableSpace::MaxContent },
-                vertical_margins_are_collapsible: taffy::geometry::Line::FALSE,
-            },
-        );
-        let margin = self.margins(child, 0.0);
-        Size { width: output.size.width + margin.left + margin.right, height: output.size.height + margin.top + margin.bottom }
+    /// Margin box of an inline-level box in lines of this width. Without a width of its own it is as wide as its content,
+    /// but not wider than the line as long as the content can wrap.
+    fn atom_size(&mut self, child: NodeId, room: AvailableSpace) -> Size<f32> {
+        let line = room.into_option();
+        let margin = self.margins(child, line.unwrap_or(0.0));
+        let inputs = |width: Option<f32>, space: AvailableSpace| LayoutInput {
+            run_mode: RunMode::ComputeSize,
+            sizing_mode: SizingMode::InherentSize,
+            axis: RequestedAxis::Both,
+            known_dimensions: Size { width, height: None },
+            known_dimensions_are_definite: Size { width: width.is_some(), height: false },
+            parent_size: Size { width: line, height: None },
+            available_space: Size { width: space, height: AvailableSpace::MaxContent },
+            vertical_margins_are_collapsible: taffy::geometry::Line::FALSE,
+        };
+        let id = TId::from(child as usize);
+        let mut size = |width, space| taffy::LayoutPartialTree::compute_child_layout(self, id, inputs(width, space)).size;
+        let most = size(None, AvailableSpace::MaxContent);
+        let space = match room {
+            AvailableSpace::Definite(line) => (line - margin.left - margin.right).max(0.0),
+            AvailableSpace::MinContent => 0.0,
+            AvailableSpace::MaxContent => f32::INFINITY,
+        };
+        let mut out = most;
+        if most.width > space {
+            let slot = &self.nodes[child as usize];
+            let own = slot.style.layout.size.width;
+            let wraps = slot.flags & flag::REPLACED == 0 && own.is_auto();
+            if wraps {
+                let mut size = |width, space| taffy::LayoutPartialTree::compute_child_layout(self, id, inputs(width, space)).size;
+                let least = size(None, AvailableSpace::MinContent);
+                let width = least.width.max(space);
+                if width < most.width {
+                    out = size(Some(width), AvailableSpace::Definite(width));
+                }
+            }
+        }
+        Size { width: out.width + margin.left + margin.right, height: out.height + margin.top + margin.bottom }
     }
 
     fn margins(&self, node: NodeId, basis: f32) -> Rect<f32> {
@@ -471,6 +507,7 @@ impl Engine {
     fn lines(&mut self, node: NodeId, ifc: &Ifc, limit: f32, commit: bool, smallest: bool) -> (Vec<Seg>, Vec<LineBox>) {
         let owner = self.nodes[node as usize].style.clone();
         let strut = self.text_extent(&owner);
+        let room = ifc.room.and_then(AvailableSpace::into_option).unwrap_or(0.0);
         let mut segs = Vec::new();
         let mut flags = if commit { wrap::COMMIT } else { 0 };
         flags |= match owner.text.breaks {
@@ -511,7 +548,7 @@ impl Engine {
                         let shift = self.inline_shift(text);
                         (above + shift, below - shift)
                     }
-                    Item::Atom(atom) => match self.atom_extent(atom, ifc.atoms[seg.run as usize], &owner) {
+                    Item::Atom(atom) => match self.atom_extent(atom, ifc.atoms[seg.run as usize], &owner, room) {
                         Some(extent) => extent,
                         None => {
                             tall = tall.max(ifc.atoms[seg.run as usize].height);
@@ -545,7 +582,7 @@ impl Engine {
     }
 
     /// Ascent and descent of an inline-level box around the baseline. `None` for `top` and `bottom`.
-    fn atom_extent(&mut self, atom: NodeId, size: Size<f32>, owner: &Style) -> Option<(f32, f32)> {
+    fn atom_extent(&mut self, atom: NodeId, size: Size<f32>, owner: &Style, line: f32) -> Option<(f32, f32)> {
         let style = self.nodes[atom as usize].style.clone();
         Some(match style.vertical_align {
             VAlign::Top | VAlign::Bottom => return None,
@@ -555,26 +592,26 @@ impl Engine {
                 (size.height / 2.0 + middle, size.height / 2.0 - middle)
             }
             align => {
-                let baseline = self.atom_baseline(atom, size);
+                let baseline = self.atom_baseline(atom, size, line);
                 let shift = if let VAlign::Shift(v) = align { v } else { 0.0 };
                 (baseline + shift, size.height - baseline - shift)
             }
         })
     }
 
-    fn atom_baseline(&mut self, atom: NodeId, size: Size<f32>) -> f32 {
+    fn atom_baseline(&mut self, atom: NodeId, size: Size<f32>, line: f32) -> f32 {
         let slot = &self.nodes[atom as usize];
         if slot.flags & flag::REPLACED != 0 || slot.style.clips && slot.style.layout.display == Display::FlowRoot {
             return size.height;
         }
         let last = slot.style.layout.display == Display::FlowRoot;
-        let margin = self.margins(atom, 0.0);
-        let output = self.perform(atom, Size { width: size.width - margin.left - margin.right, height: size.height - margin.top - margin.bottom });
+        let margin = self.margins(atom, line);
+        let output = self.perform(atom, Size { width: size.width - margin.left - margin.right, height: size.height - margin.top - margin.bottom }, line);
         let baseline = if last { output.baselines.last.or(output.baselines.first) } else { output.baselines.first };
         baseline.map_or(size.height, |b| b + margin.top)
     }
 
-    fn perform(&mut self, child: NodeId, size: Size<f32>) -> LayoutOutput {
+    fn perform(&mut self, child: NodeId, size: Size<f32>, line: f32) -> LayoutOutput {
         taffy::LayoutPartialTree::compute_child_layout(
             self,
             TId::from(child as usize),
@@ -584,7 +621,7 @@ impl Engine {
                 axis: RequestedAxis::Both,
                 known_dimensions: size.map(Some),
                 known_dimensions_are_definite: Size { width: true, height: true },
-                parent_size: Size::NONE,
+                parent_size: Size { width: Some(line), height: None },
                 available_space: size.map(AvailableSpace::Definite),
                 vertical_margins_are_collapsible: taffy::geometry::Line::FALSE,
             },
@@ -638,14 +675,13 @@ impl Engine {
     }
 
     fn measure_ifc(&mut self, node: NodeId, ifc: &mut Ifc, known: Size<Option<f32>>, space: Size<AvailableSpace>) -> Size<f32> {
-        if ifc.stale || ifc.paragraph == 0 {
-            self.shape(node, ifc);
-        }
-        let limit = known.width.unwrap_or(match space.width {
+        self.prepare(node, ifc, space.width);
+        // A known width counts padding and border. The space is without them, and it holds the known width too.
+        let limit = match space.width {
             AvailableSpace::Definite(w) => w.max(0.0),
             AvailableSpace::MinContent => 0.0,
             AvailableSpace::MaxContent => f32::INFINITY,
-        });
+        };
         // Every width that holds the whole text gives the same result.
         let limit = if limit >= ifc.natural { f32::INFINITY } else { limit };
         let smallest = known.width.is_none() && space.width == AvailableSpace::MinContent;
@@ -685,9 +721,6 @@ impl Engine {
     }
 
     fn place(&mut self, node: NodeId, style: &Style, ifc: &mut Ifc, parent_width: Option<f32>, output: &mut LayoutOutput) {
-        if ifc.stale || ifc.paragraph == 0 {
-            self.shape(node, ifc);
-        }
         let basis = parent_width.unwrap_or(0.0);
         let limited = self.box_style(node as usize).clone();
         let (left, mut top, right, bottom) = {
@@ -699,6 +732,7 @@ impl Engine {
             (side(p.left) + side(b.left), side(p.top) + side(b.top), side(p.right) + side(b.right), side(p.bottom) + side(b.bottom))
         };
         let content = (output.size.width - left - right).max(0.0);
+        self.prepare(node, ifc, AvailableSpace::Definite(content));
         // The box can be a rounding error narrower than the text it was sized for.
         let limit = if content + 0.02 >= ifc.natural { f32::INFINITY } else { content + 0.02 };
         let (segs, lines) = self.lines(node, ifc, limit, true, false);
@@ -755,9 +789,9 @@ impl Engine {
                         let above = match self.nodes[atom as usize].style.vertical_align {
                             VAlign::Top => line.ascent,
                             VAlign::Bottom => size.height - line.descent,
-                            _ => self.atom_extent(atom, size, style).map_or(0.0, |e| e.0),
+                            _ => self.atom_extent(atom, size, style, content).map_or(0.0, |e| e.0),
                         };
-                        let mut inner = self.place_atom(atom, size, x, baseline - above, seg.run);
+                        let mut inner = self.place_atom(atom, size, x, baseline - above, seg.run, content);
                         output.oof_candidates.append(&mut inner);
                     }
                     Item::Text(_) if width <= 0.0 && seg.width > 0.0 => {}
@@ -807,10 +841,10 @@ impl Engine {
         }
     }
 
-    fn place_atom(&mut self, atom: NodeId, size: Size<f32>, x: f32, y: f32, order: u32) -> OofCandidates {
-        let margin = self.margins(atom, 0.0);
+    fn place_atom(&mut self, atom: NodeId, size: Size<f32>, x: f32, y: f32, order: u32, line: f32) -> OofCandidates {
+        let margin = self.margins(atom, line);
         let inner = Size { width: size.width - margin.left - margin.right, height: size.height - margin.top - margin.bottom };
-        let mut output = self.perform(atom, inner);
+        let mut output = self.perform(atom, inner, line);
         let mut layout = Layout::with_order(order);
         layout.location = Point { x: x + margin.left, y: y + margin.top };
         layout.size = output.size;
@@ -1140,9 +1174,11 @@ impl taffy::LayoutPartialTree for Engine {
                 if style.layout.aspect_ratio.is_some() && inputs.sizing_mode == SizingMode::InherentSize {
                     natural = limit_picture(natural, &limited, inputs.parent_size, |h, b| calcs.borrow().resolve(h, b));
                 }
-                compute_leaf_layout(inputs, &limited, |h, b| calcs.borrow().resolve(h, b), |known, _| {
+                compute_leaf_layout(inputs, &limited, |h, b| calcs.borrow().resolve(h, b), |known, space| {
                     let ratio = style.layout.aspect_ratio;
-                    match (known.width, known.height) {
+                    // The known sides count padding and border, and the space does not.
+                    let inner = |known: Option<f32>, space: AvailableSpace| known.map(|v| space.into_option().unwrap_or(v).max(0.0));
+                    match (inner(known.width, space.width), inner(known.height, space.height)) {
                         (Some(width), Some(height)) => Size { width, height },
                         (Some(width), None) => Size { width, height: ratio.map_or(natural.height, |r| width / r) },
                         (None, Some(height)) => Size { width: ratio.map_or(natural.width, |r| height * r), height },
