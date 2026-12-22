@@ -1478,7 +1478,12 @@ Dictionary get_launch_info() {
 	return info;
 }
 
-Dictionary login_item_status() {
+// Windows only: Godot's own passthrough polygon does not cut the picture here,
+// and Godot gets the state of the buttons for the whole system.
+bool set_window_click_region(int64_t, bool, const PackedVector2Array &) { return false; }
+bool is_pointer_pressed_outside_app() { return false; }
+
+Dictionary login_item_status(const String &name, const String &executable) {
 	if (!g_active) {
 		return failure("unsupported");
 	}
@@ -1505,7 +1510,7 @@ Dictionary login_item_status() {
 	return failure("unsupported");
 }
 
-Dictionary login_item_set(bool enabled) {
+Dictionary login_item_set(bool enabled, const String &name, const String &executable) {
 	if (!g_active) {
 		return failure("unsupported");
 	}
@@ -1525,7 +1530,7 @@ Dictionary login_item_set(bool enabled) {
 			result["code"] = (int64_t)error.code;
 			return result;
 		}
-		return login_item_status();
+		return login_item_status(name, executable);
 	}
 	return failure("unsupported");
 }
@@ -2285,6 +2290,9 @@ int64_t screen_capture_async(const Dictionary &options) {
 	}
 	return 0;
 }
+
+// Windows only: macOS grants the whole screen (screen_capture_request).
+bool screen_capture_pick(int64_t) { return false; }
 
 void screen_capture_release() {
 	g_capture_generation++;

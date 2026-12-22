@@ -3,11 +3,23 @@ import type { DeviceCapabilityError, DeviceCapabilityErrorCode } from '@vue-godo
 import { nativeDesktop } from '../native/bridge.js'
 import { currentDesktopPlatform } from './os.js'
 
-/** The error for a feature the native add-on implements on macOS only. */
+/** Features that the add-on implements on Windows too. */
+const WINDOWS_FEATURES: ReadonlySet<string> = new Set([
+  'real-hide',
+  'global-hotkey',
+  'launch-at-login',
+  'microphone-permission',
+  'microphone-capture',
+  'screen-state',
+  'screen-capture',
+])
+
+/** The error for a feature of the native add-on that is not available. */
 export function nativeFeatureError(capability: string, code?: DeviceCapabilityErrorCode, message?: string): DeviceCapabilityError {
   if (code) return createDeviceCapabilityError(code, capability, message ? { message } : {})
   const platform = currentDesktopPlatform()
-  if (platform === 'macos' && !nativeDesktop.isAvailable()) {
+  const implemented = platform === 'macos' || (platform === 'windows' && WINDOWS_FEATURES.has(capability))
+  if (implemented && !nativeDesktop.isAvailable()) {
     return createDeviceCapabilityError('missing-plugin', capability, {
       message: `"${capability}" needs the vuegodot_desktop add-on (addons/vuegodot_desktop). Run \`vue-godot integrate --desktop\`.`,
     })

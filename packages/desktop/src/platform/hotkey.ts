@@ -1,6 +1,8 @@
 // System-wide hotkeys with press and release events (push-to-talk).
 // macOS: Carbon RegisterEventHotKey through the add-on, no Accessibility or
 // Input Monitoring permission. Since macOS 15 a hotkey needs Cmd or Ctrl.
+// Windows: RegisterHotKey through the add-on; it reports only the press, so
+// the add-on looks for the release every 20 ms while the hotkey is held.
 //
 // Carbon answers noErr for a combination that an enabled macOS keyboard
 // shortcut uses (Control+Space selects the previous input source when two or
@@ -30,8 +32,8 @@ export interface GlobalHotkey {
  * - `unknown-key`: the add-on has no key code for the key.
  * - `system-shortcut`: an enabled macOS keyboard shortcut uses the combination
  *   (System Settings › Keyboard › Keyboard Shortcuts); the system would take the key.
- * - `in-use`: Carbon refused it as registered already (eventHotKeyExistsErr).
- * - `failed`: any other refusal; `status` has the OSStatus.
+ * - `in-use`: the system refused it as registered already.
+ * - `failed`: any other refusal; `status` has the system's code.
  */
 export type GlobalHotkeyFailureReason = 'needs-cmd-or-ctrl' | 'unknown-key' | 'system-shortcut' | 'in-use' | 'failed'
 
@@ -42,7 +44,7 @@ export type GlobalHotkeyFailureReason = 'needs-cmd-or-ctrl' | 'unknown-key' | 's
 export class GlobalHotkeyError extends DeviceCapabilityError {
   readonly reason: GlobalHotkeyFailureReason
   readonly accelerator: string
-  /** The macOS OSStatus, 0 when there is none. */
+  /** The macOS OSStatus or the Windows error code, 0 when there is none. */
   readonly status: number
 
   constructor(reason: GlobalHotkeyFailureReason, accelerator: string, status: number, message: string) {
@@ -108,9 +110,10 @@ interface PreparedHotkey {
 }
 
 function prepare(accelerator: string): PreparedHotkey | GlobalHotkeyError {
-  const parsed = parseAccelerator(accelerator, currentDesktopPlatform() === 'macos')
+  const isMac = currentDesktopPlatform() === 'macos'
+  const parsed = parseAccelerator(accelerator, isMac)
   const mask = modifierMask(parsed.modifiers)
-  if ((mask & (2 | 8)) === 0) {
+  if (isMac && (mask & (2 | 8)) === 0) {
     return new GlobalHotkeyError('needs-cmd-or-ctrl', accelerator, 0, failureMessage(accelerator, 'needs-cmd-or-ctrl', '', 0))
   }
   return { key: parsed.key, mask }
@@ -144,7 +147,7 @@ export function checkGlobalHotkey(accelerator: string): GlobalHotkeyCheck {
 
 /**
  * Register a system-wide hotkey. Throws a GlobalHotkeyError (with `reason`)
- * when macOS would not deliver it, and a DeviceCapabilityError when the
+ * when the system would not deliver it, and a DeviceCapabilityError when the
  * platform has no global hotkeys.
  */
 export function registerGlobalHotkey(accelerator: string, hotkeyHandlers: GlobalHotkeyHandlers): GlobalHotkey {

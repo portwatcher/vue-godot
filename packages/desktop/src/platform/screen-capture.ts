@@ -6,8 +6,12 @@
 // to the requested size, and the brightness grid, the change measure and the
 // JPEG encoding run on the add-on's capture queue, never on the main thread.
 // The Screen Recording permission is read without a prompt; only
-// requestScreenCapturePermission() shows the system prompt. Elsewhere every
-// call reports `unsupported`.
+// requestScreenCapturePermission() shows the system prompt.
+//
+// Windows through the add-on: Windows.Graphics.Capture. The user selects a
+// window or a display in the system's picker (pickScreenCaptureSource()); the
+// selection is the permission until releaseScreenCapture(). `window` and
+// `screen` have no effect. Elsewhere every call reports `unsupported`.
 import { DeviceCapabilityError } from '@vue-godot/device'
 import { nativeDesktop } from '../native/bridge.js'
 import { readBoolean, readField, readNumber, readString } from '../utils/variant.js'
@@ -76,7 +80,7 @@ export interface ScreenCapture {
   /** Against `previous`; null without one (or another grid size). */
   change: number | null
   skipped: boolean
-  /** CGDirectDisplayID of the captured display. */
+  /** CGDirectDisplayID of the captured display; Windows: a number for the user's selection. */
   display: number
   timings: { captureMs: number; processMs: number; totalMs: number }
 }
@@ -85,9 +89,9 @@ export interface ScreenCapture {
  * - `not-granted`: no Screen Recording permission (nothing was captured, no prompt shown).
  * - `screen-unavailable`: the screen is locked, the screensaver runs, the
  *   displays sleep or another user's session is on the console (see getScreenState()); nothing was captured.
- * - `unsupported`: not macOS 14+ with the add-on.
+ * - `unsupported`: no add-on with the feature `screen-capture` (macOS 14+, Windows 10 2004+).
  * - `no-display`: the display is gone.
- * - `capture-failed`: ScreenCaptureKit failed (`status` has its error code).
+ * - `capture-failed`: the system's capture failed (`status` has its error code), or the selected window is minimized (Windows).
  * - `timeout`: no answer within `timeoutMs`.
  */
 export type ScreenCaptureFailureReason =
@@ -142,6 +146,26 @@ export function requestScreenCapturePermission(): ScreenCapturePermission {
   return permission(nativeDesktop.screenCaptureRequest())
 }
 
+/**
+ * Let the user allow the capture, and wait for the answer. Windows: opens the
+ * system's picker over `window`; an earlier selection ends. macOS: the same
+ * as requestScreenCapturePermission(), which cannot wait for its prompt.
+ */
+export function pickScreenCaptureSource(window: DesktopWindow): Promise<ScreenCapturePermissionState> {
+  if (!nativeDesktop.hasFeature('screen-capture-picker')) {
+    return Promise.resolve(requestScreenCapturePermission().state)
+  }
+  if (!nativeDesktop.screenCapturePick(window.handle)) return Promise.resolve('not-granted')
+  return new Promise((resolve) => {
+    const check = () => {
+      const status = nativeDesktop.screenCaptureStatus()
+      if (status.selecting) scheduler().after(200, check)
+      else resolve(permission(status).state)
+    }
+    check()
+  })
+}
+
 function bytesOf(value: unknown): Uint8Array {
   const packed = value as { to_array_buffer?: () => ArrayBuffer } | null | undefined
   if (packed && typeof packed.to_array_buffer === 'function') return new Uint8Array(packed.to_array_buffer())
@@ -164,11 +188,11 @@ function failureReason(error: string): ScreenCaptureFailureReason {
 function failureMessage(reason: ScreenCaptureFailureReason, status: number): string {
   switch (reason) {
     case 'not-granted':
-      return 'Screen capture needs the Screen Recording permission (requestScreenCapturePermission()).'
+      return 'Screen capture needs the permission (requestScreenCapturePermission(), pickScreenCaptureSource()).'
     case 'screen-unavailable':
       return 'The screen is locked, the screensaver runs or the displays sleep: no picture was taken.'
     case 'unsupported':
-      return 'Screen capture needs macOS 14 or newer and the vuegodot_desktop add-on.'
+      return 'Screen capture needs macOS 14 or newer, or Windows, and the vuegodot_desktop add-on.'
     case 'no-display':
       return 'The display to capture is gone.'
     case 'timeout':
@@ -269,7 +293,10 @@ export function captureScreen(options: ScreenCaptureOptions = {}): Promise<Scree
   })
 }
 
-/** Drop the add-on's cached screen content; the next picture fetches it again. */
+/**
+ * Drop the add-on's cached screen content; the next picture fetches it again.
+ * Windows: the user's selection ends, and a new capture needs a new one.
+ */
 export function releaseScreenCapture(): void {
   if (nativeDesktop.hasFeature('screen-capture')) nativeDesktop.screenCaptureRelease()
 }

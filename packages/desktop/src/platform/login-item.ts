@@ -7,9 +7,11 @@
 //   getLaunchAtLoginStatus() reads the cache, onLaunchAtLoginStatusChange()
 //   reports changes.
 // - Linux: an XDG autostart entry (~/.config/autostart/<id>.desktop).
-// - Windows: not implemented yet (typed unsupported-platform).
+// - Windows: a value of the user's Run key through the add-on, in an exported
+//   app. A value of the same name with another command is never changed.
 import { DirAccess, FileAccess, OS, ProjectSettings } from 'godot'
 import { loginStatus, nativeDesktop } from '../native/bridge.js'
+import type { NativeLoginEntry } from '../native/bridge.js'
 import { nativeFeatureError } from './errors.js'
 import { currentDesktopPlatform, isExportedApp } from './os.js'
 
@@ -21,8 +23,10 @@ export type LaunchAtLoginStatus =
   | 'unsupported'
 
 export interface LaunchAtLoginOptions {
-  /** Linux autostart file name and entry name. Default: the project name. */
+  /** Linux: autostart file name and entry name; Windows: name of the Run value. Default: the project name. */
   appId?: string
+  /** Windows: the program to start, for an app that a launcher starts. Default: this program. */
+  executable?: string
 }
 
 function projectName(): string {
@@ -48,11 +52,19 @@ function linuxAutostartPath(options: LaunchAtLoginOptions): string {
   return `${configHome}/autostart/${linuxAutostartFileName(options.appId ?? projectName())}`
 }
 
+function windowsEntry(options: LaunchAtLoginOptions): NativeLoginEntry {
+  return { name: options.appId ?? projectName(), executable: options.executable ?? '' }
+}
+
 export function getLaunchAtLoginStatus(options: LaunchAtLoginOptions = {}): LaunchAtLoginStatus {
   const platform = currentDesktopPlatform()
   if (platform === 'macos') {
     if (!nativeDesktop.isAvailable()) return 'unsupported'
     const result = nativeDesktop.loginItemStatus()
+    return result.ok ? result.status : 'unsupported'
+  }
+  if (platform === 'windows' && nativeDesktop.hasFeature('launch-at-login')) {
+    const result = nativeDesktop.loginItemStatus(windowsEntry(options))
     return result.ok ? result.status : 'unsupported'
   }
   if (platform === 'linux' && isExportedApp()) {
@@ -73,18 +85,18 @@ export function onLaunchAtLoginStatusChange(handler: (status: LaunchAtLoginStatu
 
 export async function setLaunchAtLogin(enabled: boolean, options: LaunchAtLoginOptions = {}): Promise<LaunchAtLoginStatus> {
   const platform = currentDesktopPlatform()
-  if (platform === 'macos') {
+  if (platform === 'macos' || platform === 'windows') {
     if (!nativeDesktop.hasFeature('launch-at-login')) throw nativeFeatureError('launch-at-login')
-    const result = nativeDesktop.setLoginItem(enabled)
+    const result = nativeDesktop.setLoginItem(enabled, platform === 'windows' ? windowsEntry(options) : undefined)
     if (!result.ok) {
       if (result.error === 'not-exported') {
         throw nativeFeatureError(
           'launch-at-login',
           'export-misconfiguration',
-          'Launch at login works only in an exported, signed macOS app, not in an editor run.',
+          'Launch at login works only in an exported app (macOS: also signed), not in an editor run.',
         )
       }
-      throw nativeFeatureError('launch-at-login', 'unsupported-platform', `SMAppService refused: ${result.error}`)
+      throw nativeFeatureError('launch-at-login', 'unsupported-platform', `The system refused: ${result.error}`)
     }
     return result.status
   }

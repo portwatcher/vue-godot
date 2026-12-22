@@ -69,7 +69,8 @@ async function ensureGodotCpp() {
   const archive = await downloadArchive(godotCpp, plan.cacheDir)
   const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'vgd-godot-cpp-'))
   try {
-    run('tar', ['-xzf', archive, '-C', staging])
+    // Windows: its own tar; the one of Git Bash reads C: as a host name.
+    run(process.platform === 'win32' ? 'C:\\Windows\\System32\\tar.exe' : 'tar', ['-xzf', archive, '-C', staging])
     const roots = fs.readdirSync(staging)
     if (roots.length !== 1) throw new Error(`Unexpected godot-cpp archive layout: ${roots.join(', ')}`)
     fs.rmSync(destination, { recursive: true, force: true })
@@ -101,10 +102,17 @@ export async function buildDesktopNative(options = {}) {
         `arch=${plan.arch}`,
         `target=${target}`,
         'build_profile=godot-cpp-profile.json',
+        // C++/WinRT reports errors with exceptions.
+        ...(plan.platform === 'windows' ? ['disable_exceptions=no'] : []),
         `-j${jobs}`,
       ],
       { cwd: nativeRoot, env: { ...process.env, ...scons.environment } },
     )
+  }
+  // The linker's by-products; nothing links to the add-on.
+  const bin = path.join(packageRoot, 'addon/vuegodot_desktop/bin')
+  for (const name of fs.readdirSync(bin)) {
+    if (/\.(?:lib|exp|pdb)$/.test(name)) fs.rmSync(path.join(bin, name))
   }
   return plan
 }
