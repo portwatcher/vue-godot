@@ -85,12 +85,14 @@ function equal(actual, expected, what) {
 
 /** The visible elements of the system's screens. */
 function elements() {
+  let xml
   try {
-    shell('uiautomator dump /sdcard/vuegodot-proof.xml >/dev/null 2>&1')
+    // uiautomator can report success without a file while the screen changes.
+    xml = shell('rm -f /sdcard/vuegodot-proof.xml; uiautomator dump /sdcard/vuegodot-proof.xml >/dev/null 2>&1; cat /sdcard/vuegodot-proof.xml')
   } catch {
     return []
   }
-  return [...shell('cat /sdcard/vuegodot-proof.xml').matchAll(/<node ([^>]*)>/g)].map(([, text]) => {
+  return [...xml.matchAll(/<node ([^>]*)>/g)].map(([, text]) => {
     const value = (name) => new RegExp(` ${name}="([^"]*)"`).exec(` ${text}`)?.[1] ?? ''
     const [left, top, right, bottom] = value('bounds').match(/\d+/g).map(Number)
     return { text: value('text'), label: value('content-desc'), id: value('resource-id'), x: (left + right) >> 1, y: (top + bottom) >> 1 }
