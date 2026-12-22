@@ -75,6 +75,17 @@ test('an integrated project with the add-on and the template has no problems', (
     assert.deepEqual(problems(diagnoseAndroidProject(root, 'await openBrowserSession({})', true, '')), [
       'error: The app uses links, but no link opens it',
     ])
+    const settings = path.join(root, 'project.godot')
+    assert.match(fs.readFileSync(settings, 'utf-8'), /window\/frame_pacing\/android\/swappy_mode=0/)
+    const recording = "startMicrophoneCapture({}); requestDevicePermission('notifications')"
+    assert.deepEqual(problems(diagnoseAndroidProject(root, recording, true, '')), [
+      'error: The app uses Android services that are off',
+    ])
+    fs.appendFileSync(settings, '\n[vue_godot_android]\n\nservices/microphone=true\nservices/notifications=true\n')
+    assert.deepEqual(problems(diagnoseAndroidProject(root, recording, true, '')), [])
+    assert.deepEqual(problems(diagnoseAndroidProject(root, '', true, '')), [
+      'warning: Android services are on, but the source does not use them',
+    ])
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
   }
@@ -97,6 +108,7 @@ test('doctor reports what is missing, and nothing for other projects', () => {
       'warning: Android export options to improve',
       'error: Android build template not installed',
       'warning: The back action quits the app',
+      'warning: Frame pacing can lock the app to 30 fps',
       'error: Link settings are not valid',
       'warning: JAVA_HOME is Java 21',
     ])

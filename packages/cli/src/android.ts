@@ -13,6 +13,14 @@ const ADDON = 'addons/vuegodot_android'
 const PLUGIN_PATH = `res://${ADDON}/plugin.cfg`
 const SCHEMES = 'vue_godot_android/deep_links/schemes'
 const HOSTS = 'vue_godot_android/deep_links/hosts'
+const FRAME_PACING = 'display/window/frame_pacing/android'
+
+/** Services that add a permission, and the calls that need them. */
+const SERVICES: ReadonlyArray<{ setting: string; calls: RegExp }> = [
+  { setting: 'vue_godot_android/services/microphone', calls: /\bstartMicrophoneCapture\b|requestDevicePermission\(\s*['"]microphone/ },
+  { setting: 'vue_godot_android/services/notifications', calls: /\bshowNativeNotification\b|\bnew Notification\(|requestDevicePermission\(\s*['"]notifications/ },
+  { setting: 'vue_godot_android/services/network_state', calls: /\b(getNetworkState|onNetworkChange)\b/ },
+]
 
 /**
  * Export options that an app with the add-on needs, with the reason.
@@ -54,6 +62,8 @@ export function addAndroidToProjectSettings(text: string): string {
     next = setGodotProjectSetting(next, 'editor_plugins', 'enabled', `PackedStringArray(${enabled})`)
   }
   next = setGodotProjectSetting(next, 'application', 'config/quit_on_go_back', 'false')
+  // The default ("auto") can lock the app to 30 fps after a slow frame.
+  next = setGodotProjectSetting(next, 'display', 'window/frame_pacing/android/swappy_mode', '0')
   // Godot refuses Android exports without it.
   return setGodotProjectSetting(next, 'rendering', 'textures/vram_compression/import_etc2_astc', 'true')
 }
@@ -181,6 +191,25 @@ export function diagnoseAndroidProject(
     add('ok', 'The back action does not quit the app')
   } else {
     add('warning', 'The back action quits the app', 'Set application/config/quit_on_go_back=false.')
+  }
+
+  if (settingIs(settings, `${FRAME_PACING}/swappy_mode`, '0') || settingIs(settings, `${FRAME_PACING}/enable_frame_pacing`, 'false')) {
+    add('ok', 'Frame pacing keeps the frame rate of the app')
+  } else {
+    add(
+      'warning',
+      'Frame pacing can lock the app to 30 fps',
+      `Set ${FRAME_PACING}/swappy_mode=0. The default lowers the rate after slow frames, for example while a scene loads, and may keep it there.`,
+    )
+  }
+
+  const off = SERVICES.filter(({ setting, calls }) => calls.test(source) && !settingIs(settings, setting, 'true'))
+  if (off.length > 0) {
+    add('error', 'The app uses Android services that are off', ...off.map(({ setting }) => `Set ${setting}=true: it adds the permission to the app.`))
+  }
+  const unused = SERVICES.filter(({ setting, calls }) => !calls.test(source) && settingIs(settings, setting, 'true'))
+  if (unused.length > 0) {
+    add('warning', 'Android services are on, but the source does not use them', ...unused.map(({ setting }) => `${setting} adds a permission that the user sees.`))
   }
 
   const schemes = parsePackedStrings(settings.get(SCHEMES))
