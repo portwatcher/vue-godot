@@ -192,6 +192,7 @@ const freedNode = new Node()
 freedNode.free()
 for (const [arguments_, expected] of [
   [[null, 'hide'], "argument 0 ('object') expected a Godot object"],
+  [[undefined, 'hide'], "argument 0 ('object') expected a Godot object"],
   [[{}, 'hide'], "argument 0 ('object') expected a Godot object"],
   [[new Dictionary(), 'hide'], "argument 0 ('object') expected a Godot object"],
   [[freedNode, 'hide'], 'already been freed'],

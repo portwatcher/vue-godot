@@ -3350,7 +3350,8 @@ struct GodotBinding::Impl {
 			JSValueConst method) {
 		godot::Variant converted;
 		std::string error;
-		if (JS_IsNull(object) ||
+		// to_variant takes both for a null object.
+		if (JS_IsNull(object) || JS_IsUndefined(object) ||
 				!to_variant(call_context, object, "Object", converted, error)) {
 			clear_exception(call_context);
 			return "Callable constructor argument 0 ('object') expected a Godot object; received " +
