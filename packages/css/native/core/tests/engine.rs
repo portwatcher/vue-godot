@@ -436,3 +436,39 @@ fn a_hosted_control_follows_the_content_box() {
     page.flush();
     assert!(page.engine.slot(2).is_none());
 }
+
+#[test]
+fn content_keywords_limit_the_width() {
+    let text = |style: &str, around: &str| {
+        let mut page = Page::new(&[(1, 0, "div", "", around), (2, 1, "div", "", style)]);
+        page.engine.create_text(3, "abc de");
+        page.engine.insert(3, 2, 0);
+        page
+    };
+    let natural = |keyword: &str| text(&format!("width: {keyword}"), "").rect(2)[2];
+    let (least, most) = (natural("min-content"), natural("max-content"));
+    assert!(least > 0.0 && least < most);
+    for (style, around, width) in [
+        ("width: 1px; min-width: min-content", "", least),
+        ("width: 1px; min-width: max-content", "", most),
+        ("width: 1px; min-width: fit-content", "", most),
+        ("width: 1px; min-width: fit-content", "width: 5px", least),
+        ("max-width: fit-content", "", most),
+        ("max-width: max-content; padding: 0 3px; box-sizing: border-box", "", most + 6.0),
+        ("max-width: max-content; padding: 0 3px; box-sizing: content-box", "", most + 6.0),
+        ("max-width: min-content", "display: flex", least),
+        ("display: flex; min-width: fit-content", "", 400.0),
+        ("display: flex; min-width: fit-content; flex: 0 1 0", "display: flex; width: 400px", most),
+        ("position: absolute; min-width: max-content; width: 0", "", most),
+        ("display: inline-block; width: 1px; min-width: max-content", "", most),
+        ("min-height: min-content; max-height: fit-content; min-width: stretch", "", 400.0),
+    ] {
+        let mut page = text(style, around);
+        assert!((page.rect(2)[2] - width).abs() < 0.05, "{style} in {around}: {} instead of {width}", page.rect(2)[2]);
+    }
+    // The limit follows the content.
+    let mut page = text("width: 1px; min-width: max-content", "");
+    page.rect(2);
+    page.engine.set_text(3, "a");
+    assert!(page.rect(2)[2] < least);
+}

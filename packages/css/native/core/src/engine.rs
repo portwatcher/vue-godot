@@ -869,7 +869,7 @@ impl Engine {
 
     fn forget_size(&mut self, node: NodeId) {
         if let Some(state) = self.nodes[node as usize].layout.as_mut() {
-            state.cache.clear();
+            state.forget();
             if let Some(ifc) = state.ifc.as_mut() {
                 ifc.stale = true;
             }
@@ -1278,7 +1278,7 @@ impl Engine {
                             slot.children = std::mem::take(run);
                             slot.flags |= flag::BOXES;
                             if let Some(state) = slot.layout.as_mut() {
-                                state.cache.clear();
+                                state.forget();
                             }
                             boxes.push(anonymous);
                         }
@@ -1328,7 +1328,7 @@ impl Engine {
             state.boxes = boxes;
             state.anonymous = used;
             state.ifc = ifc.map(Box::new);
-            state.cache.clear();
+            state.forget();
             state.version += 1;
         }
     }
