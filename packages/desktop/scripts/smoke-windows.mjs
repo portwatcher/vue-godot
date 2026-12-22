@@ -53,7 +53,8 @@ const showChecks = `${openWindow}
 `
 const inputChecks = `${openWindow}
 	var events := []
-	d.global_hotkey.connect(func(id, pressed): events.append([id, pressed]))
+	var on_hotkey := func(id, pressed): events.append([id, pressed])
+	d.global_hotkey.connect(on_hotkey)
 	var held: int = d.hotkey_register("F9", 6).id
 	var area := PackedVector2Array([Vector2(0, 0), Vector2(100, 0), Vector2(100, 100), Vector2(0, 100)])
 	check("click region", d.set_window_click_region(handle, true, area))
@@ -65,6 +66,10 @@ const inputChecks = `${openWindow}
 	var input := FileAccess.get_file_as_string(out).strip_edges()
 	check("click region follows the mouse: " + input, input == "inside=False outside=True")
 	check("window still shows", d.is_window_on_screen(handle))
+	# The hotkey stays for the shutdown to release. The lambda must not: the
+	# singleton lives longer than GDScript, and Godot crashes when it frees a
+	# lambda with captures after that (on macOS too).
+	d.global_hotkey.disconnect(on_hotkey)
 	check("click region off", d.set_window_click_region(handle, false, PackedVector2Array()))
 `
 
