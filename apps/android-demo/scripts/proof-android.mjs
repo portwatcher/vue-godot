@@ -1,6 +1,9 @@
 // Checks every service in an EXPORTED APK on an emulator and prints a table. A
 // check that did not run is "not run".
-//   node scripts/proof-android.mjs <apk> [--serial <id>] [--only <text>] [--repeat <n>]
+//   node scripts/proof-android.mjs <apk> [--serial <id>] [--only <text>] [--repeat <n>] [--grpc <port>]
+//
+// With --grpc, the port of an emulator that was started with `-grpc <port>`, it
+// plays a tone into the emulator's microphone and checks that the app hears it.
 //
 // The app does what a `vgdemo://run/<screen>/<action>` link says and writes
 // `[android-demo] {json}` lines to the log. The sign-in page is served by this
@@ -15,6 +18,7 @@ import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { aapt2, adb, adbBytes, isEmulator, selectDevice } from '../../../scripts/utils/adb.mjs'
+import { playTone } from './emulator-tone.mjs'
 
 const APP = 'org.vuegodot.androiddemo'
 const PORT = 8099
@@ -24,11 +28,11 @@ const OLD = 'vuegodot-demo-old.txt'
 const SECRETS = 'no_backup/vuegodot_secure'
 /** Start of the code after `#`; the app must get it and nobody may log it. */
 const SECRET = 'demo-secret-'
-const { positionals: [apk], values: { only, repeat, serial } } = parseArgs({
+const { positionals: [apk], values: { grpc, only, repeat, serial } } = parseArgs({
   allowPositionals: true,
-  options: { only: { type: 'string', default: '' }, repeat: { type: 'string', default: '1' }, serial: { type: 'string' } },
+  options: { grpc: { type: 'string' }, only: { type: 'string', default: '' }, repeat: { type: 'string', default: '1' }, serial: { type: 'string' } },
 })
-if (!apk) throw new Error('Usage: proof-android.mjs <apk> [--serial <id>] [--only <text>] [--repeat <n>]')
+if (!apk) throw new Error('Usage: proof-android.mjs <apk> [--serial <id>] [--only <text>] [--repeat <n>] [--grpc <port>]')
 selectDevice(serial)
 if (!isEmulator()) throw new Error('This script is only for an emulator; on a phone open "Test on a phone" in the app')
 
@@ -526,9 +530,6 @@ const checks = {
   },
   'microphone: ends when the user leaves the app': async () => {
     allow('RECORD_AUDIO')
-    // Android's own list of the starts and stops of the microphone.
-    const lastRecord = () => shell('dumpsys audio').split('\n')
-      .filter((line) => /\brec (start|update|stop|release)\b/.test(line) && line.includes(`pack:${APP}`)).at(-1) ?? ''
     const details = []
     for (const [action, reason, seconds] of [['record-on', 'inactive', 3], ['record-keep', 'background', 12]]) {
       await restart()
@@ -555,14 +556,27 @@ const checks = {
     await tapElement(/permission_allow_foreground_only_button/)
     const { sampleRate, channelCount } = await report('stream')
     equal([sampleRate, channelCount], [16000, 1], 'settings')
-    const { bytes, levels } = await report('stream-sound')
-    // One second of 16-bit sound; the emulator starts slowly.
-    if (bytes < 16000 || bytes > 36000 || levels < 10) throw new Error(`${bytes} bytes, ${levels} levels`)
+    // Bytes that a Godot object got, blocks and levels that JavaScript got in one second.
+    const { bytes, blocks, levels } = await report('stream-sound')
+    if (bytes < 16000 || bytes > 36000 || blocks < 25 || levels < 10) throw new Error(`${bytes} bytes, ${blocks} blocks, ${levels} levels`)
+    clearLog()
+    run('audio/stop')
+    await waitFor('microphone given back', () => /rec (stop|release)/.test(lastRecord()), 5)
+
+    let sound = 'the level was not checked: needs --grpc'
+    const tone = grpc && playTone(grpc)
+    run('audio/stream')
+    const { rms, peak, objectPeak } = await report('stream-sound')
+    tone?.stop()
+    if (tone) {
+      if (rms < 0.05 || objectPeak < 0.1) throw new Error(`tone: rms ${rms}, peak ${peak}, peak in the Godot object ${objectPeak}`)
+      sound = `tone with rms ${rms.toFixed(2)}, peak ${peak.toFixed(2)}, in the Godot object ${objectPeak.toFixed(2)}`
+    }
     shell('input keyevent 3')
     await sleep(1500)
     link('vgdemo://back')
     equal((await report('stream-ended')).active, false, 'active')
-    return `${bytes} bytes in 1 s, ${levels} levels`
+    return `${bytes} bytes, ${blocks} blocks, ${levels} levels in 1 s; ${sound}`
   },
   'audio: a phone call takes the focus and gives it back': async () => {
     await restart()
@@ -765,6 +779,10 @@ function noSecretInLog() {
 }
 
 const isNotified = () => new RegExp(`NotificationRecord\\(.*pkg=${APP}`).test(shell('dumpsys notification'))
+
+/** The last entry of the app in Android's own list of the starts and stops of the microphone. */
+const lastRecord = () => shell('dumpsys audio').split('\n')
+  .filter((line) => /\brec (start|update|stop|release)\b/.test(line) && line.includes(`pack:${APP}`)).at(-1) ?? ''
 
 class NotRun extends Error {}
 

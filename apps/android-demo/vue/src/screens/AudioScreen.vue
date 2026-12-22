@@ -50,20 +50,26 @@ async function openStream() {
   const [track] = stream.getAudioTracks()
   const collected = new StreamPeerBuffer()
   let levels = 0
+  let blocks = 0
+  let loudest = { rms: 0, peak: 0 }
   track.addEventListener('ended', () => report('stream-ended', { active: stream?.active }))
   report('stream', { ...track.getSettings(), label: track.label })
   const sound = track.connectAudio({
     // put_data() takes only the bytes, so the sample rate is cut off.
     target: new Callable(collected, 'put_data').unbind(1),
+    onBlock: () => void blocks++,
     onLevel(next) {
       levels++
+      if (next.rms > loudest.rms) loudest = next
       level.value = next.rms
     },
   })
   setTimeout(() => {
     sound.disconnect()
     const bytes = Number(collected.get_size())
-    report('stream-sound', { bytes, levels })
+    const samples = new Int16Array(collected.data_array.to_array_buffer())
+    const objectPeak = samples.reduce((most, sample) => Math.max(most, Math.abs(sample)), 0) / 32768
+    report('stream-sound', { bytes, blocks, levels, ...loudest, objectPeak })
   }, 1000)
 }
 
