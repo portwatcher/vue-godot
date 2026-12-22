@@ -192,10 +192,24 @@ function freeze(webSocket) {
 }
 
 /** What the plain WebSocket at `/ws` does for each text command. */
+let lastReceived = 0
+
 function handleWebSocket(webSocket, request) {
+  let counted = null
   webSocket.on('message', (data, isBinary) => {
     const text = isBinary ? '' : data.toString()
-    if (text === 'close') {
+    if (counted !== null) {
+      counted += data.length
+      lastReceived = counted
+      return
+    }
+    if (text.startsWith('pause ')) {
+      // From here on, the server only counts, and first it reads nothing.
+      counted = 0
+      webSocket._socket.pause()
+      setTimeout(() => webSocket._socket.resume(), Number(text.slice(6)))
+    } else if (text === 'last-received') webSocket.send(String(lastReceived))
+    else if (text === 'close') {
       webSocket.send('last message')
       webSocket.close(4001, 'server says 再見')
     } else if (text.startsWith('burst ')) {

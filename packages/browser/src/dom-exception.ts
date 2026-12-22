@@ -36,6 +36,10 @@ export class GodotDOMException extends Error {
     this.name = String(name)
   }
 
+  get [Symbol.toStringTag](): string {
+    return 'DOMException'
+  }
+
   get code(): number {
     return LEGACY_CODES[this.name] ?? 0
   }

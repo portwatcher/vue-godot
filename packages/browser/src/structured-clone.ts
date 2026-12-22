@@ -19,7 +19,31 @@ const ERROR_CONSTRUCTORS: Record<string, new (message?: string) => Error> = {
   URIError,
 }
 
-type TransferableBuffer = ArrayBuffer & { transfer?: () => ArrayBuffer }
+type TransferableBuffer = ArrayBuffer & { transfer: () => ArrayBuffer }
+
+function checkTransfer(list: readonly unknown[]): TransferableBuffer[] {
+  const buffers = [...list]
+  const isValid = buffers.every(
+    (buffer): buffer is TransferableBuffer =>
+      buffer instanceof ArrayBuffer &&
+      typeof (buffer as Partial<TransferableBuffer>).transfer === 'function',
+  )
+  if (!isValid || new Set(buffers).size !== buffers.length) {
+    throw createDOMException(
+      'The transfer list can hold only ArrayBuffers, each one once.',
+      'DataCloneError',
+    )
+  }
+  return buffers as TransferableBuffer[]
+}
+
+function defineHidden(target: Error, key: string, value: unknown): void {
+  Object.defineProperty(target, key, {
+    value,
+    writable: true,
+    configurable: true,
+  })
+}
 
 function cloneFailure(value: unknown): Error {
   let text: string
@@ -33,8 +57,6 @@ function cloneFailure(value: unknown): Error {
 
 class Cloner {
   private readonly _seen = new Map<object, unknown>()
-
-  constructor(private readonly _transfer: ReadonlySet<ArrayBuffer>) {}
 
   clone(value: unknown): unknown {
     if (typeof value === 'symbol' || typeof value === 'function') {
@@ -65,7 +87,7 @@ class Cloner {
       return copy
     }
     if (value instanceof ArrayBuffer) {
-      return this._remember(value, this._cloneBuffer(value))
+      return this._remember(value, value.slice(0))
     }
     if (ArrayBuffer.isView(value)) return this._cloneView(value)
     if (value instanceof Map) {
@@ -79,6 +101,12 @@ class Cloner {
       const copy = this._remember(value, new Set<unknown>())
       for (const item of [...value]) copy.add(this.clone(item))
       return copy
+    }
+    if (tag === 'DOMException') {
+      const { message, name, stack } = value as Error
+      const copy = createDOMException(message, name)
+      defineHidden(copy, 'stack', stack)
+      return this._remember(value, copy)
     }
     if (value instanceof Error) return this._cloneError(value)
     if (value instanceof Date) {
@@ -98,24 +126,21 @@ class Cloner {
 
     const copy = this._remember(value, {} as Record<string, unknown>)
     for (const key of Object.keys(value)) {
-      copy[key] = this.clone((value as Record<string, unknown>)[key])
+      const item = this.clone((value as Record<string, unknown>)[key])
+      // An assignment to this key would set the prototype of the copy.
+      if (key === '__proto__') {
+        Object.defineProperty(copy, key, {
+          value: item,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        })
+      } else copy[key] = item
     }
     return copy
   }
 
-  private _cloneBuffer(buffer: TransferableBuffer): ArrayBuffer {
-    if (!this._transfer.has(buffer)) return buffer.slice(0)
-    if (typeof buffer.transfer !== 'function') {
-      throw createDOMException(
-        'This runtime cannot transfer an ArrayBuffer.',
-        'DataCloneError',
-      )
-    }
-    return buffer.transfer()
-  }
-
   private _cloneView(view: ArrayBufferView): unknown {
-    // Read the geometry first: a transfer detaches the original buffer.
     const { byteOffset, byteLength } = view
     const length = (view as Uint8Array).length as number | undefined
     const buffer = this.clone(view.buffer)
@@ -138,15 +163,10 @@ class Cloner {
       ? ERROR_CONSTRUCTORS[error.name]
       : Error
     const copy = this._remember(error, new Constructor(error.message))
-    const define = (key: 'cause' | 'stack', value: unknown) =>
-      Object.defineProperty(copy, key, {
-        value,
-        writable: true,
-        configurable: true,
-      })
-    define('stack', error.stack)
+    defineHidden(copy, 'stack', error.stack)
     if ('cause' in error) {
-      define('cause', this.clone((error as { cause: unknown }).cause))
+      const cause = this.clone((error as { cause: unknown }).cause)
+      defineHidden(copy, 'cause', cause)
     }
     return copy
   }
@@ -161,7 +181,9 @@ export function structuredClone<T>(
   value: T,
   options?: GodotStructuredSerializeOptions,
 ): T {
-  const transfer = new Set(options?.transfer ?? [])
-  const copy = new Cloner(transfer).clone(value) as T
+  const transfer = checkTransfer(options?.transfer ?? [])
+  const copy = new Cloner().clone(value) as T
+  // Last, so that a value that cannot be cloned leaves the buffers intact.
+  for (const buffer of transfer) buffer.transfer()
   return copy
 }

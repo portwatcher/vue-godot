@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { register } from 'node:module'
 import test from 'node:test'
 import {
@@ -9,8 +10,13 @@ import {
 } from './intl-cases.mjs'
 
 register('./godot-loader.mjs', import.meta.url)
-const { GodotIntl, defaultTimeZone, installIntl, setDefaultTimeZone } =
-  await import('../dist/index.js')
+const {
+  GodotIntl,
+  defaultTimeZone,
+  installIntl,
+  registerLocales,
+  setDefaultTimeZone,
+} = await import('../dist/index.js')
 const locales = await Promise.all(
   TEST_LOCALES.map(
     async (locale) => (await import(`../dist/locales/${locale}.js`)).default,
@@ -23,7 +29,7 @@ installIntl({ locales, defaultLocale: 'en', timeZone: 'UTC' })
 const KNOWN_DIFFERENCES = {
   DateTimeFormat: 14,
   DateTimeFormatRange: 2,
-  Collator: 8,
+  Collator: 16,
 }
 
 const reference = JSON.parse(
@@ -168,6 +174,44 @@ test('finds the time zone of the device', () => {
   setDefaultTimeZone('europe/berlin')
   assert.equal(defaultTimeZone(), 'Europe/Berlin')
   setDefaultTimeZone('UTC')
+})
+
+test('toLocale methods follow a later zone or locale', async () => {
+  const date = new Date(Date.UTC(2026, 0, 5, 15))
+  assert.equal(date.toLocaleString('en'), '1/5/2026, 3:00:00 PM')
+  setDefaultTimeZone('Asia/Tokyo')
+  assert.equal(date.toLocaleString('en'), '1/6/2026, 12:00:00 AM')
+  setDefaultTimeZone('UTC')
+
+  const de = locales.find(({ locale }) => locale === 'de')
+  assert.equal((1234.5).toLocaleString('xx'), '1,234.5')
+  registerLocales([{ ...de, locale: 'xx' }])
+  assert.equal((1234.5).toLocaleString('xx'), '1.234,5')
+})
+
+test('guesses a zone with the clock changes of Date', () => {
+  const module = JSON.stringify(
+    new URL('../dist/time-zone.js', import.meta.url).href,
+  )
+  for (const zone of ['Asia/Jerusalem', 'Asia/Beirut', 'Pacific/Chatham']) {
+    const result = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '--eval',
+        `import { guessTimeZone, zoneOffset } from ${module}
+        const zone = guessTimeZone(['Europe/Athens', 'America/New_York'])
+        let wrong = 0
+        for (let hour = 0; hour < 2 * 365 * 24; hour++) {
+          const time = Date.now() - hour * 3600000
+          if (zoneOffset(zone, time).offset !== -new Date(time).getTimezoneOffset()) wrong++
+        }
+        console.log(wrong)`,
+      ],
+      { env: { ...process.env, TZ: zone }, encoding: 'utf-8' },
+    )
+    assert.equal(result.stdout.trim(), '0', `${zone} ${result.stderr}`)
+  }
 })
 
 test('formats ranges and keeps the source of each part', () => {

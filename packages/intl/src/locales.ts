@@ -1,3 +1,4 @@
+import { clearFormatters } from './formatter-cache.js'
 import type { LocaleData, LocaleSections } from './locale-data.js'
 
 /** The parsed data of one locale. A section is parsed when it is first used. */
@@ -29,6 +30,7 @@ export function registerLocales(locales: LocaleData[]): void {
   for (const data of locales) {
     registered.set(data.locale, new LocaleResources(data))
   }
+  clearFormatters()
 }
 
 export function registeredLocales(): string[] {
@@ -37,6 +39,7 @@ export function registeredLocales(): string[] {
 
 export function setDefaultLocale(tag: string | undefined): void {
   defaultLocale = tag
+  clearFormatters()
 }
 
 export interface ParsedLocale {

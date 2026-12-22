@@ -40,7 +40,7 @@ const LEVELS: Record<string, number> = {
   G: 0,
   y: 1,
   M: 2,
-  L: 3,
+  L: 2,
   E: 3,
   c: 3,
   d: 3,

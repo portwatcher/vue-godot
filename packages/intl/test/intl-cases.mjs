@@ -257,6 +257,27 @@ const SORT_WORDS = [
   '😀',
 ]
 
+/** Full-width, half-width, and decomposed forms. */
+const VARIANT_WORDS = [
+  '東京',
+  'カメラ',
+  'Ｂ社',
+  'Ａ社',
+  'A社',
+  'C社',
+  'ｱｲｽ',
+  'アイス',
+  'ｶﾞｽ',
+  'ガス',
+  'い',
+  '１０',
+  '9',
+  '한국',
+  '한국'.normalize('NFD'),
+  '학교',
+  '①',
+]
+
 const SEGMENT_TEXTS = [
   'a👩‍👩‍👧‍👦b🇯🇵🇩🇪e\u0301x\r\ny한국어नमस्ते👍🏽',
   'Hello, world! It’s 3.14 o’clock. Is it? Yes.',
@@ -306,6 +327,41 @@ export function runIntlCases(Intl, locales = TEST_LOCALES, only) {
       }
     }
 
+    for (const options of [
+      { style: 'unit', unit: 'kilometer', unitDisplay: 'long' },
+      { style: 'unit', unit: 'second', unitDisplay: 'long' },
+      { style: 'currency', currency: 'USD', currencyDisplay: 'name' },
+    ]) {
+      for (const notation of ['compact', 'scientific', 'engineering']) {
+        for (const compactDisplay of ['short', 'long']) {
+          const all = { ...options, notation, compactDisplay }
+          add('NumberFormat', locale, ['scaled', all], () => {
+            const format = new Intl.NumberFormat(locale, all)
+            return [0.01, 1, 10, 1000, 1200, 1e6, 2e6]
+              .map((value) => format.format(value))
+              .join('¦')
+          })
+        }
+      }
+    }
+
+    for (const dayPeriod of ['long', 'short', 'narrow']) {
+      for (const minute of [undefined, '2-digit']) {
+        add('DateTimeFormat', locale, ['period', dayPeriod, minute], () => {
+          const format = new Intl.DateTimeFormat(locale, {
+            hour: 'numeric',
+            minute,
+            hour12: true,
+            dayPeriod,
+            timeZone: 'UTC',
+          })
+          return Array.from({ length: 48 }, (_, half) =>
+            format.format(half * 1800000),
+          ).join('¦')
+        })
+      }
+    }
+
     for (const options of DATE_OPTIONS) {
       add('DateTimeFormat', locale, options, () => {
         const format = new Intl.DateTimeFormat(locale, {
@@ -345,6 +401,8 @@ export function runIntlCases(Intl, locales = TEST_LOCALES, only) {
       { dateStyle: 'long' },
       { year: 'numeric', month: 'short', day: 'numeric' },
       { hour: 'numeric', minute: '2-digit' },
+      { month: 'long' },
+      { month: 'short' },
     ]) {
       add('DateTimeFormatRange', locale, options, () => {
         const format = new Intl.DateTimeFormat(locale, {
@@ -439,6 +497,9 @@ export function runIntlCases(Intl, locales = TEST_LOCALES, only) {
           .join('¦'),
       )
     }
+    add('Collator', locale, 'variants', () =>
+      [...VARIANT_WORDS].sort(new Intl.Collator(locale).compare).join('¦'),
+    )
     for (const granularity of ['grapheme', 'word', 'sentence']) {
       add('Segmenter', locale, granularity, () => {
         const segmenter = new Intl.Segmenter(locale, { granularity })

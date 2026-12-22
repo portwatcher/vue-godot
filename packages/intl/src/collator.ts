@@ -30,6 +30,8 @@ const SCRIPT_RANGES: [string, number, number][] = [
 const SCRIPT_BASE = 0x1000000
 const SCRIPT_SIZE = 0x1000000
 const DIGIT_BASE = 0x800000
+/** Full-width and other compatible forms sort after the plain character. */
+const VARIANT_TERTIARY = 0x100
 
 interface Weight {
   primary: number
@@ -143,13 +145,26 @@ export class Collator {
 
   private buildKey(text: string): SortKey {
     const key: SortKey = { primary: [], secondary: [], tertiary: [] }
-    const expanded = text.replace(/[ßẞæÆœŒ]/g, (char) => EXPANSIONS[char])
-    const isExpanded = expanded !== text
-    // Hangul syllables are already in their order, so they stay composed.
-    const chars = Array.from(expanded, (char) =>
-      /[\uac00-\ud7a3]/.test(char) ? char : char.normalize('NFD'),
-    ).join('')
-    const list = Array.from(chars)
+    // Canonically equal texts have one key.
+    const composed = text.normalize('NFC')
+    const expanded = composed.replace(/[ßẞæÆœŒ]/g, (char) => EXPANSIONS[char])
+    const isExpanded = expanded !== composed
+    const list: string[] = []
+    /** Characters that stand for others, such as full-width letters. */
+    const variants = new Set<number>()
+    for (const char of expanded) {
+      // Hangul syllables are already in their order, so they stay composed.
+      if (/[\uac00-\ud7a3]/.test(char)) {
+        list.push(char)
+        continue
+      }
+      const canonical = char.normalize('NFD')
+      const plain = loadRoot().has(char) ? canonical : foldCompatible(char)
+      for (const part of plain) {
+        if (plain !== canonical) variants.add(list.length)
+        list.push(part)
+      }
+    }
     for (let index = 0; index < list.length; index++) {
       const char = list[index]
       if (this.numeric && /[0-9]/.test(char)) {
@@ -182,7 +197,8 @@ export class Collator {
       key.primary.push(primary)
       key.secondary.push(0)
       key.tertiary.push(
-        this.caseFirst === 'upper' && isUpper(char) ? -1 : tertiary,
+        (this.caseFirst === 'upper' && isUpper(char) ? -1 : tertiary) +
+          (variants.has(index) ? VARIANT_TERTIARY : 0),
       )
     }
     if (isExpanded) key.tertiary.push(1)
@@ -231,6 +247,13 @@ export class Collator {
   get [Symbol.toStringTag](): string {
     return 'Intl.Collator'
   }
+}
+
+/** `Ａ` → `A`, `ｱ` → `ア`; the parts of a Hangul syllable stay together. */
+function foldCompatible(char: string): string {
+  return Array.from(char.normalize('NFKC'), (part) =>
+    /[\uac00-\ud7a3]/.test(part) ? part : part.normalize('NFD'),
+  ).join('')
 }
 
 function isUpper(char: string): boolean {

@@ -12,7 +12,7 @@ import { compareIntlResults, runIntlCases } from '../intl-cases.mjs'
 const loadTime = performance.now() - startTime
 
 /** The number of values that differ on purpose; see the README. */
-const KNOWN_DIFFERENCES = 24
+const KNOWN_DIFFERENCES = 32
 
 function milliseconds(run: () => unknown): string {
   const start = performance.now()

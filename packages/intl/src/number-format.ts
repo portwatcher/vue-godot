@@ -332,20 +332,17 @@ export class NumberFormat {
       }
       parts.push({ type: 'exponentInteger', value: String(Math.abs(exponent)) })
     }
-    const category = selectPlural(
-      this.resources.get('plural').cardinal,
-      integer,
-      fraction,
-      compact === undefined ? 0 : exponent,
-    )
+    const rules = this.resources.get('plural').cardinal
+    const power = compact === undefined ? 0 : exponent
+    // `1 Million` follows the 1, but `Kilometer` follows the whole number.
+    const compactText =
+      compact &&
+      pluralText(compact, selectPlural(rules, integer, fraction, power))
+    const [wholeInteger, wholeFraction] = movePoint(integer, fraction, exponent)
+    const category = selectPlural(rules, wholeInteger, wholeFraction, power)
     const isZero = !/[1-9]/.test(integer + fraction)
     const sign = this.sign(value.negative, isZero)
-    return this.decorate(
-      parts,
-      sign,
-      category,
-      compact && pluralText(compact, category),
-    )
+    return this.decorate(parts, sign, category, compactText)
   }
 
   /** The power of ten to divide by, and the compact pattern for it. */
@@ -602,6 +599,22 @@ export class NumberFormat {
   get [Symbol.toStringTag](): string {
     return 'Intl.NumberFormat'
   }
+}
+
+/** The digits of a number times a power of ten. */
+function movePoint(
+  integer: string,
+  fraction: string,
+  power: number,
+): [integer: string, fraction: string] {
+  if (power >= 0) {
+    return [
+      integer + fraction.slice(0, power).padEnd(power, '0'),
+      fraction.slice(power),
+    ]
+  }
+  const digits = integer.padStart(1 - power, '0')
+  return [digits.slice(0, power), digits.slice(power) + fraction]
 }
 
 /** The primary and secondary group size of `#,##0.###` or `#,##,##0.###`. */

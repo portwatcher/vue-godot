@@ -566,15 +566,18 @@ function flexiblePeriod(
     items.some((item) => typeof item !== 'string' && item.letter === letter)
   const exact =
     (!shows('m') || date.minute === 0) && (!shows('s') || date.second === 0)
+  // Like ICU: noon has its own name, midnight has the name of its night.
+  if (exact && hour === 12 && data.periodRules.noon && data.periods.noon) {
+    return 'noon'
+  }
   for (const [name, [from, before]] of Object.entries(data.periodRules)) {
-    if (before === undefined) {
-      if (exact && hour === from && data.periods[name]) return name
-    } else if (
+    if (before === undefined || !data.periods[name]) continue
+    if (
       from < before
         ? hour >= from && hour < before
         : hour >= from || hour < before
     ) {
-      if (data.periods[name]) return name
+      return name
     }
   }
   return hour < 12 ? 'am' : 'pm'

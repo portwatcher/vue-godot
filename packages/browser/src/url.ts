@@ -7,6 +7,7 @@
 // ---------------------------------------------------------------------------
 
 import type { GodotBlob } from './blob.js'
+import { trimCodes } from './trim.js'
 import { parseHost } from './url-host.js'
 import { GodotURLSearchParams } from './url-search-params.js'
 import { encodeUtf8, percentEncodeByte } from './utf8.js'
@@ -91,7 +92,6 @@ const SPECIAL_QUERY_SET = /[^\x21\x24-\x26\x28-\x3b\x3d\x3f-\x7e]+/g
 const PATH_SET = /[^\x21\x24-\x3b\x3d\x40-\x5d\x5f\x61-\x7a\x7c\x7e]+/g
 const USERINFO_SET = /[^\x21\x24-\x2e\x30-\x39\x41-\x5a\x5f\x61-\x7a\x7e]+/g
 const TAB_OR_NEWLINE = /[\t\n\r]+/g
-const EDGE_CONTROL_OR_SPACE = /^[\0-\x20]+|[\0-\x20]+$/g
 /* eslint-enable no-control-regex */
 
 const WINDOWS_DRIVE = /^[a-z][:|]$/i
@@ -99,6 +99,10 @@ const NORMALIZED_WINDOWS_DRIVE = /^[a-z]:$/i
 const STARTS_WITH_WINDOWS_DRIVE = /^[a-z][:|](?:[/\\]|$)/i
 const SINGLE_DOT = /^(?:\.|%2e)$/i
 const DOUBLE_DOT = /^(?:\.|%2e){2}$/i
+
+function isControlOrSpace(code: number): boolean {
+  return code <= 0x20
+}
 
 function percentEncodeRun(run: string): string {
   const bytes = encodeUtf8(run)
@@ -330,9 +334,7 @@ function parseFileHost(record: UrlRecord, input: string): boolean {
 }
 
 function parseUrl(source: string, base: UrlRecord | null): UrlRecord | null {
-  let input = source
-    .replace(EDGE_CONTROL_OR_SPACE, '')
-    .replace(TAB_OR_NEWLINE, '')
+  let input = trimCodes(source, isControlOrSpace).replace(TAB_OR_NEWLINE, '')
 
   const schemeMatch = /^([a-z][a-z0-9+\-.]*):/i.exec(input)
   const record: UrlRecord = {
@@ -395,6 +397,11 @@ function parseUrl(source: string, base: UrlRecord | null): UrlRecord | null {
   return ok ? record : null
 }
 
+/** The query with its `?`, because `URLSearchParams` removes one. */
+function searchOf(record: UrlRecord): string {
+  return record.query ? `?${record.query}` : ''
+}
+
 function serializePath(record: UrlRecord): string {
   const path = record.path
   if (typeof path === 'string') return path
@@ -447,7 +454,7 @@ export class GodotURL {
       throw new TypeError(`Failed to construct 'URL': Invalid URL: ${url}`)
     }
     this._record = record
-    this.searchParams = new GodotURLSearchParams(record.query ?? '')
+    this.searchParams = new GodotURLSearchParams(searchOf(record))
     this.searchParams._setChangeCallback((query) => {
       this._record.query = query === '' ? null : query
     })
@@ -581,7 +588,7 @@ export class GodotURL {
   }
 
   get search(): string {
-    return this._record.query ? `?${this._record.query}` : ''
+    return searchOf(this._record)
   }
 
   set search(value: string) {
@@ -658,7 +665,7 @@ export class GodotURL {
   }
 
   private _syncSearchParams(): void {
-    this.searchParams._replaceFromString(this._record.query ?? '')
+    this.searchParams._replaceFromString(searchOf(this._record))
   }
 }
 

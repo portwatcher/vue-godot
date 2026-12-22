@@ -224,6 +224,7 @@ export const Svg = defineComponent({
             const { fetch: godotFetch } = await import('@vue-godot/browser')
             const res = await godotFetch(src)
             if (!res.ok) {
+              await res.body?.cancel()
               texture.value = null
               return
             }

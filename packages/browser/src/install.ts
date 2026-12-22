@@ -140,6 +140,14 @@ const CORE_GLOBALS: Record<string, unknown> = {
   structuredClone,
 }
 
+/** The URL of a `location` that the app made, when it is a valid one. */
+function readLocationUrl(location: unknown): string | undefined {
+  if (typeof location !== 'object' || location === null) return undefined
+  const { href } = location as { href?: unknown }
+  const url = typeof href === 'string' ? href : String(location)
+  return GodotURL.canParse(url) ? url : undefined
+}
+
 function hasPerformanceTimeline(value: unknown): boolean {
   if (typeof value !== 'object' || value === null) return false
   const candidate = value as Record<string, unknown>
@@ -229,11 +237,7 @@ export function installBrowserAPIs(): void {
     typeof g['history'] === 'undefined' ||
     typeof g['location'] === 'undefined'
   ) {
-    const pair = createHistoryAndLocation(
-      typeof g['location'] === 'object' && g['location'] !== null
-        ? String(g['location'])
-        : undefined,
-    )
+    const pair = createHistoryAndLocation(readLocationUrl(g['location']))
     polyfill('history', pair.history)
     polyfill('location', pair.location)
   }

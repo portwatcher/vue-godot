@@ -59,6 +59,12 @@ function extractBody(body: GodotBodyInit | null | undefined): ExtractedBody {
   }
 }
 
+/** The Fetch standard accepts only `Uint8Array` chunks. */
+export function checkBodyChunk(chunk: unknown): Uint8Array {
+  if (chunk instanceof Uint8Array) return chunk
+  throw new TypeError('A body stream must contain Uint8Array chunks.')
+}
+
 async function readStream(
   stream: ReadableStream<Uint8Array>,
 ): Promise<ArrayBuffer> {
@@ -67,10 +73,7 @@ async function readStream(
   while (true) {
     const { done, value } = await reader.read()
     if (done) return concatBytes(chunks)
-    if (!ArrayBuffer.isView(value)) {
-      throw new TypeError('A body stream must contain Uint8Array chunks.')
-    }
-    chunks.push(value)
+    chunks.push(checkBodyChunk(value))
   }
 }
 
@@ -112,9 +115,10 @@ export abstract class GodotBody {
 
   /** The body as a stream, or `null` when there is no body. */
   get body(): ReadableStream<Uint8Array> | null {
+    // The source stays: a request with a known body has a length, and it can
+    // follow a redirect, also after somebody looked at `body`.
     if (this._stream === null && this._source !== null) {
       this._stream = this._createSourceStream(this._source)
-      this._source = null
     }
     return this._stream
   }
@@ -170,6 +174,14 @@ export abstract class GodotBody {
     this._stream = own
     this._teed = true
     return copy
+  }
+
+  /** Take the body for another request. A stream moves, so it is used here. */
+  protected _takeBody(): GodotBodyInit | null {
+    this._assertUnused()
+    if (this._source !== null) return this._source
+    if (this._stream !== null) this._used = true
+    return this._stream
   }
 
   private _assertUnused(): void {

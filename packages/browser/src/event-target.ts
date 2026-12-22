@@ -63,6 +63,7 @@ export type GodotEventListener = ListenerFunction | GodotEventListenerObject
 interface AbortSignalLike {
   readonly aborted: boolean
   addEventListener(type: 'abort', listener: () => void): void
+  removeEventListener(type: 'abort', listener: () => void): void
 }
 
 export interface GodotAddEventListenerOptions {
@@ -75,6 +76,8 @@ export interface GodotAddEventListenerOptions {
 interface Registration {
   listener: GodotEventListener
   once: boolean
+  /** Stop listening to the `signal` option. */
+  detach?: () => void
 }
 
 /**
@@ -103,10 +106,15 @@ export class GodotEventTarget {
     // Prevent duplicate registrations (same-type same-listener)
     if (list.some((entry) => entry.listener === listener)) return
 
-    list.push({ listener, once: settings?.once ?? false })
-    settings?.signal?.addEventListener('abort', () => {
-      this.removeEventListener(type, listener)
-    })
+    const entry: Registration = { listener, once: settings?.once ?? false }
+    list.push(entry)
+    const signal = settings?.signal
+    if (signal) {
+      const onAbort = () => this._removeRegistration(type, entry)
+      signal.addEventListener('abort', onAbort)
+      entry.detach = () => signal.removeEventListener('abort', onAbort)
+    }
+    this._listenersChanged()
   }
 
   removeEventListener(
@@ -114,10 +122,26 @@ export class GodotEventTarget {
     listener: GodotEventListener | null,
     _options?: boolean | GodotAddEventListenerOptions,
   ): void {
+    const entry = this._listeners
+      .get(type)
+      ?.find((registration) => registration.listener === listener)
+    if (entry) this._removeRegistration(type, entry)
+  }
+
+  protected _hasListeners(type: string): boolean {
+    return (this._listeners.get(type)?.length ?? 0) > 0
+  }
+
+  /** For subclasses: a listener was added or removed. */
+  protected _listenersChanged(): void {}
+
+  private _removeRegistration(type: string, entry: Registration): void {
     const list = this._listeners.get(type)
-    if (!list) return
-    const idx = list.findIndex((entry) => entry.listener === listener)
-    if (idx !== -1) list.splice(idx, 1)
+    const index = list ? list.indexOf(entry) : -1
+    if (!list || index === -1) return
+    list.splice(index, 1)
+    entry.detach?.()
+    this._listenersChanged()
   }
 
   dispatchEvent(event: GodotEvent): boolean {
@@ -127,7 +151,7 @@ export class GodotEventTarget {
     // Iterate a snapshot so mutations during dispatch are safe
     for (const entry of list ? [...list] : []) {
       if (!list?.includes(entry)) continue
-      if (entry.once) this.removeEventListener(event.type, entry.listener)
+      if (entry.once) this._removeRegistration(event.type, entry)
       try {
         if (typeof entry.listener === 'function') {
           entry.listener.call(this, event)

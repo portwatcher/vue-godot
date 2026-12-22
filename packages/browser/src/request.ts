@@ -61,15 +61,16 @@ export class GodotRequest extends GodotBody {
     const method = NORMALIZED_METHODS.test(rawMethod)
       ? rawMethod.toUpperCase()
       : rawMethod
-    const body =
-      init.body !== undefined ? init.body : (source?._teeBody() ?? null)
-
-    if ((method === 'GET' || method === 'HEAD') && body !== null) {
+    const hasBody =
+      init.body !== undefined ? init.body !== null : !!source?.hasBody
+    if ((method === 'GET' || method === 'HEAD') && hasBody) {
       throw new TypeError('Request with GET/HEAD method cannot have a body.')
     }
+    const body =
+      init.body !== undefined ? init.body : (source?._takeBody() ?? null)
 
     super(new GodotHeaders(init.headers ?? source?.headers), body)
-    this._hasBody = body !== null
+    this._hasBody = hasBody
     this.method = method
     this.url = source?.url ?? resolveRequestUrl(String(input))
     this.signal =
@@ -86,6 +87,6 @@ export class GodotRequest extends GodotBody {
   }
 
   clone(): GodotRequest {
-    return new GodotRequest(this)
+    return new GodotRequest(this, { body: this._teeBody() })
   }
 }

@@ -1,3 +1,4 @@
+import { clearFormatters } from './formatter-cache.js'
 import { canonicalTimeZone, guessTimeZone, isTimeZone } from './time-zone.js'
 import { systemTimeZone } from './host.js'
 
@@ -31,6 +32,7 @@ const COMMON_ZONES = [
 
 export function setDefaultTimeZone(name: string | undefined): void {
   configured = name === undefined ? undefined : canonicalTimeZone(name)
+  clearFormatters()
 }
 
 /** The app's choice, the system's zone, or the one with the same offsets. */

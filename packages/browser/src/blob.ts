@@ -19,7 +19,9 @@ export class GodotBlob {
   private _type: string
 
   constructor(parts?: Iterable<GodotBlobPart>, options?: { type?: string }) {
-    this._type = String(options?.type ?? '')
+    const type = String(options?.type ?? '')
+    // A line break in the type would add headers to a multipart body.
+    this._type = /[^\x20-\x7e]/.test(type) ? '' : type
     const encoder = new GodotTextEncoder()
     this._buffer = concatBytes(
       Array.from(parts ?? [], (part) => {

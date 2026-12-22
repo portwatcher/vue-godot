@@ -261,8 +261,11 @@ for await (const text of response.body!.pipeThrough(new TextDecoderStream())) {
 - **Uploads.** Bodies above 16 KB go to the connection in parts with a time
   budget for each frame. A `ReadableStream` body uses chunked transfer encoding.
   An early answer, such as 413, stops the upload.
+- **Unread bodies.** A response keeps its connection until its body is read. Call
+  `response.body?.cancel()` when you do not need the body.
 - **Redirects.** A redirect to another origin drops `Authorization` and
-  `Cookie`. A `ReadableStream` body cannot follow a 307 or 308 redirect.
+  `Cookie`. A `ReadableStream` body cannot follow a 307 or 308 redirect. A
+  redirect to a `data:` or `blob:` URL is an error.
 - **`keepalive`** is accepted and has no extra effect: a request here does not
   depend on a page.
 
@@ -318,7 +321,7 @@ Text messages are delivered as strings. Binary messages are delivered as `Blob` 
 - Wrong arguments throw the same `DOMException` names as a browser. A connection that fails gives `error` and then `close` with code 1006.
 - An exception in a handler goes to `console.error` and does not close the socket.
 - Messages can have up to 16 MiB in each direction.
-- `close()` waits up to 3 seconds for the server. If the server does not answer, or still sends messages at that moment, the event has code 1006.
+- `close()` first sends the messages that are still in the queue, and gives up when nothing moves for 30 seconds. Then it waits up to 3 seconds for the server. If the server does not answer, or still sends messages at that moment, the event has code 1006.
 - As in a browser, a link that dies without a TCP close gives no event. Use a heartbeat, as `socket.io` does. After the device slept, `socket.io-client` finds the missed ping and connects again.
 - `wss:` trusts the certificates that Godot trusts. For a private certificate authority, set the project setting `network/tls/certificate_bundle_override`.
 
@@ -337,7 +340,7 @@ There is no `XMLHttpRequest`. To start with HTTP polling, pass the `Fetch` trans
 
 ## Request API
 
-`GodotRequest` mirrors the fetch `Request` shape used by common libraries: it stores `url`, normalized uppercase `method`, `headers`, `signal`, `redirect`, `bodyUsed`, and exposes `.text()`, `.json()`, `.arrayBuffer()`, `.blob()`, and `.clone()`.
+`GodotRequest` mirrors the fetch `Request` shape used by common libraries: it stores `url`, `method` (the common names in upper case, `patch` as written), `headers`, `signal`, `redirect`, `bodyUsed`, and exposes `.text()`, `.json()`, `.arrayBuffer()`, `.blob()`, and `.clone()`.
 
 ```ts
 import { GodotRequest, fetch } from '@vue-godot/browser'
@@ -351,7 +354,7 @@ const req = new GodotRequest('https://example.com/api', {
 const res = await fetch(req)
 ```
 
-As in browsers, `GET` and `HEAD` requests cannot have bodies, and body helper methods can only consume a request once.
+As in browsers, `GET` and `HEAD` requests cannot have bodies, and body helper methods can only consume a request once. `new Request(request)` takes over a stream body, so the first request is then used; `clone()` keeps both usable.
 
 ## File, FormData, And FileReader
 
@@ -377,6 +380,8 @@ reader.onload = () => {
 }
 reader.readAsText(new Blob(['hello']))
 ```
+
+`readAsText()` always reads UTF-8 and ignores its encoding argument. A `Blob` type with characters outside printable ASCII becomes an empty string.
 
 ## Web Storage
 

@@ -229,6 +229,43 @@ export default createSuite(() => [
     },
   ],
   [
+    'early answer to a Request with a stream',
+    async () => {
+      let cancelled = false
+      const body = new api.ReadableStream<Uint8Array>({
+        async pull(controller) {
+          await delay(5)
+          controller.enqueue(patternBytes(100_000))
+        },
+        cancel() {
+          cancelled = true
+          throw new Error('cancel failed')
+        },
+      })
+      const request = new api.GodotRequest(`${HTTP}/too-large`, {
+        method: 'POST',
+        body,
+      })
+      const response = await Promise.race([api.fetch(request), delay(5000)])
+      check(response instanceof api.GodotResponse, 'fetch() settles')
+      equal([response.status, cancelled], [413, true])
+      await response.body?.cancel()
+    },
+  ],
+  [
+    'uploads: lower-case patch, wrong chunks',
+    async () => {
+      equal((await echo({ method: 'patch', body: 'x' })).method, 'PATCH')
+      const body = new api.ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new ArrayBuffer(5) as unknown as Uint8Array)
+          controller.close()
+        },
+      })
+      equal((await rejection(echo({ body }))).name, 'TypeError')
+    },
+  ],
+  [
     'abort: before, while waiting, while reading, by timeout',
     async () => {
       const before = await rejection(
@@ -315,6 +352,23 @@ export default createSuite(() => [
       const post = (await moved.json()) as Echo
       equal([post.method, post.body], ['POST', 'data'])
       equal(post.headers.authorization ?? null, null, 'cross-origin')
+
+      for (const target of [
+        'data:text/html,x',
+        api.createObjectURL(new api.GodotBlob(['x'])),
+      ]) {
+        const error = await rejection(api.fetch(to(target, 302)))
+        equal(error.message, 'Failed to fetch', target)
+      }
+      const stream = await api.fetch(to(to('/echo', 302), 303), {
+        method: 'POST',
+        body: new api.GodotBlob(['data']).stream(),
+      })
+      equal(((await stream.json()) as Echo).method, 'GET')
+      const looked = new api.GodotRequest(to('/echo', 307), init)
+      check(looked.body !== null)
+      const kept = (await (await api.fetch(looked)).json()) as Echo
+      equal([kept.body, kept.headers['content-length']], ['data', '4'])
 
       const manual = await api.fetch(to('/json', 302), { redirect: 'manual' })
       equal(manual.status, 302)

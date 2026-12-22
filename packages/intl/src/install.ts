@@ -3,6 +3,7 @@ import type { DateInput } from './date-format.js'
 import { DateTimeFormat } from './date-format.js'
 import { setDefaultTimeZone } from './default-time-zone.js'
 import { DisplayNames } from './display-names.js'
+import { cached } from './formatter-cache.js'
 import { ListFormat } from './list-format.js'
 import type { LocaleData } from './locale-data.js'
 import { Locale } from './locale-class.js'
@@ -75,24 +76,6 @@ export interface InstallIntlOptions {
   defaultLocale?: string
   /** The IANA time zone for calls without one. The default is the device's zone. */
   timeZone?: string
-}
-
-const formatters = new Map<string, unknown>()
-
-/** `toLocaleString` often runs in lists, so its formatters are kept. */
-function cached<T>(
-  kind: string,
-  locales: unknown,
-  options: unknown,
-  create: () => T,
-): T {
-  const key = `${kind}|${String(locales)}|${options === undefined ? '' : JSON.stringify(options)}`
-  let value = formatters.get(key) as T | undefined
-  if (value === undefined) {
-    if (formatters.size >= 100) formatters.clear()
-    formatters.set(key, (value = create()))
-  }
-  return value
 }
 
 function define(
@@ -177,7 +160,6 @@ export function installIntl(options: InstallIntlOptions): void {
     canonicalizeLocales(options.defaultLocale ?? deviceLocale())[0],
   )
   setDefaultTimeZone(options.timeZone)
-  formatters.clear()
   Object.defineProperty(globalThis, 'Intl', {
     value: GodotIntl,
     writable: true,

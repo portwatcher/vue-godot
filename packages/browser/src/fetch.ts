@@ -12,6 +12,7 @@
 import { HTTPClient, TLSOptions } from 'godot'
 import { packedStringArrayToStrings } from '@vue-godot/device'
 import type { GodotAbortSignal } from './abort.js'
+import { checkBodyChunk } from './body.js'
 import { GodotTextEncoder } from './encoding.js'
 import { GodotHeaders } from './headers.js'
 import {
@@ -221,14 +222,10 @@ class HttpExchange {
   }
 
   async send(
-    method: string,
+    method: number,
     headers: GodotHeaders,
     body: Uint8Array | ReadableStream<Uint8Array> | null,
   ): Promise<void> {
-    const godotMethod = METHOD_MAP[method]
-    if (godotMethod === undefined) {
-      throw new TypeError(`fetch: unsupported method ${method}`)
-    }
     const path = (this._url.pathname || '/') + this._url.search
 
     if (
@@ -238,9 +235,9 @@ class HttpExchange {
       const lines = headers.toGodotArray()
       this._checkRequest(
         body === null
-          ? this._client.request(godotMethod, path, lines)
+          ? this._client.request(method, path, lines)
           : this._client.request_raw(
-              godotMethod,
+              method,
               path,
               lines,
               toExactArrayBuffer(body),
@@ -256,7 +253,7 @@ class HttpExchange {
       headers.set('transfer-encoding', 'chunked')
     }
     this._checkRequest(
-      this._client.request(godotMethod, path, headers.toGodotArray()),
+      this._client.request(method, path, headers.toGodotArray()),
     )
     this._poll() // Writes the request head.
 
@@ -383,11 +380,13 @@ class HttpExchange {
       while (true) {
         const { done, value } = await abortable(this._signal, reader.read())
         if (done) break
-        if (value.byteLength === 0) continue
-        const size = encoder.encode(`${value.byteLength.toString(16)}\r\n`)
-        const frame = new Uint8Array(concatBytes([size, value, lineEnd]))
+        const chunk = checkBodyChunk(value)
+        if (chunk.byteLength === 0) continue
+        const size = encoder.encode(`${chunk.byteLength.toString(16)}\r\n`)
+        const frame = new Uint8Array(concatBytes([size, chunk, lineEnd]))
         if (!(await this._write(frame))) {
-          await reader.cancel()
+          // The response does not wait for the app's stream to clean up.
+          reader.cancel().catch(() => undefined)
           return
         }
       }
@@ -492,6 +491,15 @@ const BODY_HEADERS = [
   'content-type',
 ]
 
+/** `patch` stays as written in `Request`, but Godot has only `PATCH`. */
+function toGodotMethod(method: string): number {
+  const name = method.toUpperCase()
+  if (!Object.prototype.hasOwnProperty.call(METHOD_MAP, name)) {
+    throw new TypeError(`fetch: unsupported method ${method}`)
+  }
+  return METHOD_MAP[name]
+}
+
 function redirectDropsBody(status: number, method: string): boolean {
   if (status === 303) return method !== 'GET' && method !== 'HEAD'
   return (status === 301 || status === 302) && method === 'POST'
@@ -502,15 +510,16 @@ async function fetchInternal(request: GodotRequest): Promise<GodotResponse> {
   const headers = new GodotHeaders(request.headers)
   let url = new GodotURL(request.url)
   let method = request.method
-  // A stream body has no replayable source, so it cannot follow a redirect.
-  const streamed = request._isStreamBody()
+  // A redirect must not reach these: a server has no access to local data.
+  if (url.protocol === 'blob:') return fetchBlobUrl(url)
+  if (url.protocol === 'data:') return fetchDataUrl(url)
+  toGodotMethod(method)
+
   let body: Uint8Array | ReadableStream<Uint8Array> | null = null
-  if (streamed) body = request.body
+  if (request._isStreamBody()) body = request.body
   else if (request.hasBody) body = await request.bytes()
 
   for (let redirects = 0; ; redirects++) {
-    if (url.protocol === 'blob:') return fetchBlobUrl(url)
-    if (url.protocol === 'data:') return fetchDataUrl(url)
     if (url.protocol !== 'http:' && url.protocol !== 'https:') {
       throw networkError(`unsupported scheme ${url.protocol}`)
     }
@@ -520,7 +529,7 @@ async function fetchInternal(request: GodotRequest): Promise<GodotResponse> {
       const sent = new GodotHeaders(headers)
       if (!sent.has('host')) sent.set('host', url.host)
       await exchange.connect()
-      await exchange.send(method, sent, body)
+      await exchange.send(toGodotMethod(method), sent, body)
       const head = await exchange.receiveHead()
       const location = head.headers.get('location')
 
@@ -548,7 +557,8 @@ async function fetchInternal(request: GodotRequest): Promise<GodotResponse> {
         method = 'GET'
         body = null
         BODY_HEADERS.forEach((name) => headers.delete(name))
-      } else if (streamed) {
+      } else if (body !== null && !(body instanceof Uint8Array)) {
+        // A stream cannot be read a second time.
         throw networkError('a stream body cannot follow a redirect')
       }
       if (next.origin !== url.origin) {

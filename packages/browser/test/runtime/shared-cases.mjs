@@ -433,6 +433,144 @@ export function createSharedCases(api, urlData) {
       },
     ],
     [
+      'structuredClone: DOMException, __proto__, transfer',
+      () => {
+        const error = structuredClone(new DOMException('m', 'AbortError'))
+        equal([error.name, error.message, error.code], ['AbortError', 'm', 20])
+
+        const data = JSON.parse('{"__proto__":{"admin":true},"b":1}')
+        const copy = structuredClone(data)
+        equal(Object.keys(copy), ['__proto__', 'b'])
+        check(copy.admin === undefined, 'the prototype is unchanged')
+
+        const buffer = new ArrayBuffer(4)
+        const clone = (value, transfer) =>
+          thrown(() => structuredClone(value, { transfer })).name
+        equal(clone([buffer, () => 1], [buffer]), 'DataCloneError')
+        equal(clone(1, [buffer, buffer]), 'DataCloneError')
+        equal(clone(1, [new Uint8Array(1)]), 'DataCloneError')
+        equal(buffer.byteLength, 4, 'a failed clone keeps the buffer')
+        structuredClone(1, { transfer: [buffer] })
+        equal(buffer.byteLength, 0, 'a listed buffer is always detached')
+      },
+    ],
+    [
+      'Long runs of spaces do not block',
+      () => {
+        const spaces = ' '.repeat(100_000)
+        const start = Date.now()
+        const headers = GodotHeaders.fromGodotArray([`x:  a${spaces}b `])
+        equal(headers.get('x').length, 100_002)
+        const url = new GodotURL(` data:text/plain,a${spaces}b `)
+        check(url.href.endsWith(' b'))
+        const elapsed = Date.now() - start
+        check(elapsed < 1000, `${elapsed} ms`)
+      },
+    ],
+    [
+      'URL: a query that starts with a question mark',
+      () => {
+        const url = new GodotURL('https://g.test/??a.js,b.js')
+        equal([...url.searchParams.keys()], ['?a.js,b.js'])
+        url.searchParams.append('t', '1')
+        equal(url.href, 'https://g.test/?%3Fa.js%2Cb.js=&t=1')
+        url.search = '??x'
+        equal([...url.searchParams.keys()], ['?x'])
+      },
+    ],
+    [
+      'EventTarget: a signal removes only its own registration',
+      () => {
+        const target = new api.GodotEventTarget()
+        const controller = new api.GodotAbortController()
+        const { signal } = controller
+        let calls = 0
+        const listener = () => calls++
+        target.addEventListener('x', listener, { signal })
+        target.removeEventListener('x', listener)
+        target.addEventListener('x', listener)
+        controller.abort()
+        target.dispatchEvent(new api.GodotEvent('x'))
+        equal(calls, 1)
+      },
+    ],
+    [
+      'AbortSignal.any: listens only while it is observed',
+      () => {
+        const added = []
+        const source = new api.GodotAbortController()
+        const add = source.signal.addEventListener.bind(source.signal)
+        const remove = source.signal.removeEventListener.bind(source.signal)
+        source.signal.addEventListener = (type, listener) => {
+          added.push(listener)
+          add(type, listener)
+        }
+        source.signal.removeEventListener = (type, listener) => {
+          added.splice(added.indexOf(listener), 1)
+          remove(type, listener)
+        }
+        const other = new api.GodotAbortController()
+        const any = api.GodotAbortSignal.any([source.signal, other.signal])
+        equal(added.length, 0)
+        const events = []
+        const listener = () => events.push(any.reason)
+        any.addEventListener('abort', listener)
+        equal(added.length, 1)
+        any.removeEventListener('abort', listener)
+        equal(added.length, 0)
+
+        const nested = api.GodotAbortSignal.any([any])
+        nested.onabort = listener
+        other.abort('first')
+        source.abort('second')
+        equal([any.aborted, any.reason], [true, 'first'])
+        equal(
+          [nested.aborted, nested.reason, events],
+          [true, 'first', ['first']],
+        )
+        equal(added.length, 0)
+      },
+    ],
+    [
+      'Request: body keeps its source, a stream moves',
+      async () => {
+        const init = { method: 'POST', body: 'data' }
+        const request = new GodotRequest('https://a.test/', init)
+        check(request.body instanceof ReadableStream)
+        check(!request._isStreamBody(), 'still a body with a length')
+        equal(await new GodotRequest(request).text(), 'data')
+
+        const body = new GodotResponse('x').body
+        const first = new GodotRequest('https://a.test/', { ...init, body })
+        const copy = first.clone()
+        const second = new GodotRequest(first)
+        check(first.bodyUsed && !second.bodyUsed)
+        equal([await second.text(), await copy.text()], ['x', 'x'])
+
+        const wrong = new ReadableStream({
+          start(controller) {
+            controller.enqueue(new ArrayBuffer(2))
+            controller.close()
+          },
+        })
+        equal(
+          (await rejection(new GodotResponse(wrong).text())).name,
+          'TypeError',
+        )
+      },
+    ],
+    [
+      'Blob types and FileReader labels',
+      async () => {
+        equal(new GodotBlob([], { type: 'text/plain\r\nX: 1' }).type, '')
+        const reader = new api.GodotFileReader()
+        const loaded = new Promise((resolve) => (reader.onloadend = resolve))
+        reader.readAsText(new GodotBlob(['hi']), 'ascii')
+        await loaded
+        equal(reader.result, 'hi')
+      },
+    ],
+    [
       'Locale names become language tags',
       () => {
         const cases = {

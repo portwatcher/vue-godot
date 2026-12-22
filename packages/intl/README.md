@@ -75,8 +75,8 @@ Then add the locale to `exports` in `package.json` and to `scripts/release-utils
 All IANA zones are included, with changes since 1970 and the rules for later
 years. The default zone comes from `TZ`, then from `/etc/localtime` on macOS, iOS,
 and Linux. Godot gives no IANA name on Android and Windows. There the package takes a
-common zone with the same offsets as `Date`, so the clock time is correct but the
-name may be that of another city. Pass `timeZone` when the app knows the name.
+common zone with the same offsets and clock changes as `Date`, so the clock time is
+correct but the name may be that of another city. Pass `timeZone` when the app knows the name.
 
 ## Size and Speed
 
@@ -97,12 +97,16 @@ currency values take 10 ms, and 1000 dates take 6 ms.
 
 ## Differences from Chrome
 
-The tests compare 13,655 values with Chrome 159, and 24 are different:
+The tests compare 15,860 values with Chrome 159, and 32 are different:
 
 - Two Korean time zone names and one Korean date range use the CLDR text, which
   Chromium changes in its own build.
 - `Intl.Collator('zh')` sorts `e` before `é`, and `Intl.Collator('ja')` sorts
   hiragana before katakana when the words are otherwise equal.
+- `Intl.Collator('ja')` sorts full-width and half-width forms after the plain
+  ones, where Chrome treats them as equal.
+- `Intl.Collator('ko')` sorts Hanja after all Hangul, and not between the
+  syllables with the same reading.
 
 Also:
 

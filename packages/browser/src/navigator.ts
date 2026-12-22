@@ -404,6 +404,8 @@ export async function checkNetworkReachability(
       method: resolvedOptions.method,
       signal: controller.signal,
     })
+    // An unread body would keep the connection open.
+    await response.body?.cancel()
     const online = isExpectedStatus(
       response.status,
       resolvedOptions.expectedStatus,

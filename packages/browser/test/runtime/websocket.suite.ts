@@ -211,6 +211,43 @@ export default createSuite(() => [
     },
   ],
   [
+    'WebSocket sends everything before it closes',
+    async () => {
+      const report = await open()
+      const socket = await open()
+      // The server reads nothing for longer than the closing timeout.
+      socket.send('pause 4000')
+      await delay(100)
+      const size = 8_000_000
+      socket.send(new Uint8Array(size))
+      socket.send(new Uint8Array(size))
+      socket.send('end')
+      const start = Date.now()
+      socket.close(1000, 'done')
+      equal(
+        describe(await next<api.GodotCloseEvent>(socket, 'close')),
+        '1000 done true',
+      )
+      equal(await reply(report, 'last-received'), `${2 * size + 3}`)
+      report.close()
+      return `${Date.now() - start} ms`
+    },
+  ],
+  [
+    'WebSocket closes once when a handler ends it',
+    async () => {
+      const socket = await open()
+      let closes = 0
+      socket.onclose = () => closes++
+      socket.onmessage = () => socket.send(new Uint8Array(20_000_000))
+      const close = next<api.GodotCloseEvent>(socket, 'close')
+      socket.send('hello')
+      equal((await close).code, 1006)
+      await delay(100)
+      equal(closes, 1)
+    },
+  ],
+  [
     'WebSocket closes when the server does not answer',
     async () => {
       const socket = await open()

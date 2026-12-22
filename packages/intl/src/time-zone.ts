@@ -193,6 +193,25 @@ export function metazone(name: string, time: number): string | undefined {
   return metazones.get(zone) || undefined
 }
 
+const dateOffset = (time: number) => -new Date(time).getTimezoneOffset()
+
+/** The times when `Date` changes its offset between two times, to the minute. */
+function dateChanges(from: number, to: number): number[] {
+  const changes: number[] = []
+  for (let time = from; time < to; time += 7 * DAY) {
+    let before = time
+    let after = time + 7 * DAY
+    if (dateOffset(before) === dateOffset(after)) continue
+    while (after - before > MINUTE) {
+      const middle = before + Math.floor((after - before) / 2)
+      if (dateOffset(middle) === dateOffset(before)) before = middle
+      else after = middle
+    }
+    changes.push(Math.floor(after / MINUTE) * MINUTE)
+  }
+  return changes
+}
+
 /**
  * The zone whose offsets are the same as those of `Date` on this device. Some
  * zones cannot be told apart, so the first match of `preferred` wins.
@@ -205,7 +224,11 @@ export function guessTimeZone(preferred: readonly string[]): string {
   for (const year of [2005, 2010, 2015, 2018, 2021]) {
     samples.push(Date.UTC(year, 0, 1), Date.UTC(year, 6, 1))
   }
-  const expected = samples.map((time) => -new Date(time).getTimezoneOffset())
+  // Zones with the same offsets can change them on another day or hour.
+  for (const change of dateChanges(now - 3 * 365 * DAY, now + 365 * DAY)) {
+    samples.push(change - MINUTE, change)
+  }
+  const expected = samples.map(dateOffset)
   const score = (name: string) =>
     samples.reduce(
       (count, time, index) =>

@@ -2,6 +2,8 @@
 // Minimal Headers implementation for the Godot JavaScript Runtime
 // ---------------------------------------------------------------------------
 
+import { trimCodes } from './trim.js'
+
 export type GodotHeadersInit =
   | Record<string, string>
   | Iterable<readonly [string, string]>
@@ -17,8 +19,12 @@ function normalizeName(name: string): string {
   return normalized
 }
 
+function isHttpWhitespace(code: number): boolean {
+  return code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d
+}
+
 function normalizeValue(value: string): string {
-  const normalized = String(value).replace(/^[\t\n\r ]+|[\t\n\r ]+$/g, '')
+  const normalized = trimCodes(String(value), isHttpWhitespace)
   // A line break would let a value add its own headers to the request.
   if (/[\0\n\r]/.test(normalized)) {
     throw new TypeError('Invalid header value.')
