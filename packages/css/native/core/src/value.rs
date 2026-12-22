@@ -553,6 +553,20 @@ impl Rgba {
     }
 }
 
+/// A colour between two others, mixed in Oklab with premultiplied alpha.
+pub fn mix_colors(a: Rgba, b: Rgba, t: f32) -> Rgba {
+    if a == b || t <= 0.0 {
+        return a;
+    }
+    if t >= 1.0 {
+        return b;
+    }
+    let alpha = a.a + (b.a - a.a) * t;
+    let (p, q) = (oklab_from(a), oklab_from(b));
+    let one = |i: usize| if alpha > 0.0 { (p[i] * a.a * (1.0 - t) + q[i] * b.a * t) / alpha } else { 0.0 };
+    oklab_to([one(0), one(1), one(2)], alpha)
+}
+
 fn to_linear(v: f32) -> f32 {
     let a = v.abs();
     if a <= 0.04045 { v / 12.92 } else { v.signum() * ((a + 0.055) / 1.055).powf(2.4) }

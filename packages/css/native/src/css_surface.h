@@ -7,11 +7,14 @@
 #include <godot_cpp/classes/input_event.hpp>
 #include <godot_cpp/classes/input_event_with_modifiers.hpp>
 #include <godot_cpp/classes/text_server.hpp>
+#include <godot_cpp/classes/texture2d.hpp>
 #include <godot_cpp/templates/hash_map.hpp>
 
 #include <vector>
 
 namespace godot {
+
+class CssSlot;
 
 /// Shows one CSS document. The Rust core decides, this class shapes and draws.
 class CssSurface : public Control {
@@ -76,6 +79,11 @@ class CssSurface : public Control {
 	/// Pressed mouse buttons, as `MouseEvent.buttons`.
 	uint32_t buttons = 0;
 	bool render_queued = false;
+	/// Pictures and controls of the elements, by their id.
+	HashMap<uint32_t, Ref<Texture2D>> pictures;
+	HashMap<uint32_t, CssSlot *> slots;
+	/// Removed elements. Their controls leave after the batch, because that can call a script.
+	std::vector<uint32_t> gone;
 
 	void pump();
 	void render();
@@ -106,6 +114,10 @@ class CssSurface : public Control {
 	void update_item(uint32_t id, const VgcssItemState &state);
 	void draw_box(uint32_t id, const VgcssBox &box);
 	void draw_text(uint32_t id, uint32_t segment, Vector2 position, Color color);
+	void draw_picture(uint32_t id, const Ref<Texture2D> &texture, const Rect2 &rect, const Rect2 &part, const float (*radius)[2]);
+	void place_slots();
+	void drop_slot(uint32_t id);
+	void let_go();
 
 protected:
 	static void _bind_methods();
@@ -155,6 +167,12 @@ public:
 	Array get_text_state(int64_t id);
 	void set_text_value(int64_t id, const String &value);
 	void set_text_selection(int64_t id, int64_t start, int64_t end);
+	/// Resolved value of a property. `pseudo` is 0 for the element, 1 for `::before`, 2 for `::after`.
+	String get_computed_value(int64_t id, const String &property, int64_t pseudo);
+	/// Shows a texture in the content box of an element; null takes it away.
+	void set_texture(int64_t id, const Ref<Texture2D> &texture);
+	/// Keeps a control on the content box of an element. The caller still owns it.
+	void set_control(int64_t id, Control *control);
 	int64_t get_heap_bytes() const;
 };
 

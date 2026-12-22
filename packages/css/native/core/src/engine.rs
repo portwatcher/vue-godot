@@ -6,6 +6,7 @@ use crate::edit::Control;
 use crate::host::Host;
 use crate::input::Input;
 use crate::layout::{BoxState, Ifc};
+use crate::motion::Effects;
 use crate::style::{self, CalcPool, Cx, Outer, Prop, Style, Vars};
 use crate::table::{media_matches, parse_inline, reach, Decl, MediaEnv, Sheet};
 use crate::scroll::Scrolling;
@@ -21,6 +22,8 @@ pub struct Node {
     /// Event types that this node wants, for itself and what is below it.
     pub listens: u64,
     pub natural: Option<taffy::geometry::Size<f32>>,
+    /// Bits of `hosted`.
+    pub hosted: u8,
     pub control: Option<Box<Control>>,
     pub kind: Kind,
     pub parent: NodeId,
@@ -29,6 +32,8 @@ pub struct Node {
     pub text: Option<Rc<str>>,
     pub inline: Option<Rc<[Decl]>>,
     pub style: Rc<Style>,
+    /// Running transitions and animations.
+    pub effects: Option<Box<Effects>>,
     /// `::before`, `::after`, `::backdrop`.
     pub pseudos: [NodeId; 3],
     /// The box this node is laid out in: its layout parent, or the owner of its inline context.
@@ -50,6 +55,12 @@ pub mod flag {
     pub const REPLACED: u8 = 32;
     /// In the top layer: a box of the root, above everything.
     pub const TOP: u8 = 64;
+}
+
+/// What the host shows in the content box of a node.
+pub mod hosted {
+    pub const PICTURE: u8 = 1;
+    pub const CONTROL: u8 = 2;
 }
 
 #[derive(PartialEq, Eq, Hash)]
@@ -100,6 +111,9 @@ pub struct Engine {
     pub canvas: [Rgba; 2],
     pub scroll: Scrolling,
     pub input: Input,
+    /// Elements with a running transition or animation, and the time of the last frame.
+    pub moving: Vec<NodeId>,
+    pub motion_now: f64,
     /// Every `<input>`, `<textarea>` and `<select>`.
     pub controls: Vec<NodeId>,
     pub layout_dirty: bool,
@@ -218,6 +232,8 @@ impl Engine {
             canvas: [Rgba::TRANSPARENT; 2],
             scroll: Scrolling::default(),
             input: Input::default(),
+            moving: Vec::new(),
+            motion_now: 0.0,
             controls: Vec::new(),
             layout_dirty: true,
             paint_dirty: true,
@@ -298,6 +314,7 @@ impl Engine {
             public: 0,
             listens: 0,
             natural: None,
+            hosted: 0,
             control: None,
             kind,
             parent: NONE,
@@ -306,6 +323,7 @@ impl Engine {
             text: None,
             inline: None,
             style: self.blank.clone(),
+            effects: None,
             pseudos: [NONE; 3],
             box_parent: NONE,
             layout: None,
@@ -464,10 +482,14 @@ impl Engine {
         self.release_control(node);
         let slot = &mut self.nodes[node as usize];
         let public = std::mem::take(&mut slot.public);
+        let holds = std::mem::take(&mut slot.hosted) != 0;
         let children = std::mem::take(&mut slot.children);
         let pseudos = slot.pseudos;
         if public != 0 {
             self.ids[public as usize] = NONE;
+        }
+        if holds {
+            self.host.let_go(public);
         }
         // A node that left this subtree a moment ago can still have its box in here.
         self.drop_box(node);
@@ -647,8 +669,7 @@ impl Engine {
             let next = self.compute(node, parent_style, 0).unwrap_or_else(|| self.blank.clone());
             let next = self.move_to_page(node, next);
             let next = if self.nodes[node as usize].flags & flag::TOP != 0 { Self::lifted(next) } else { next };
-            // An equal style keeps its address: nothing below it is computed or drawn again.
-            let next = if *old == *next { old.clone() } else { next };
+            let next = self.move_to(node, next);
             if !Rc::ptr_eq(&old, &next) {
                 let blockifies = |s: &Style| matches!(s.layout.display, Display::Flex | Display::Grid);
                 below |= old.text != next.text
@@ -717,7 +738,7 @@ impl Engine {
     }
 
     /// Anonymous boxes hold the inherited values of their owner.
-    fn restyle_anonymous(&mut self, node: NodeId, old: &Style, next: &Style) {
+    pub fn restyle_anonymous(&mut self, node: NodeId, old: &Style, next: &Style) {
         let anonymous = self.nodes[node as usize].layout.as_ref().map(|l| l.anonymous.clone()).unwrap_or_default();
         for child in anonymous {
             self.nodes[child as usize].style = Self::anonymous_style(next);
@@ -738,7 +759,7 @@ impl Engine {
         self.compute(node, &own, 3)
     }
 
-    fn restyle_pseudos(&mut self, node: NodeId) {
+    pub fn restyle_pseudos(&mut self, node: NodeId) {
         let host_style = self.nodes[node as usize].style.clone();
         let on_top = self.nodes[node as usize].flags & flag::TOP != 0 && host_style.outer != Outer::None;
         for slot in 0..3 {
@@ -761,8 +782,8 @@ impl Engine {
                 (Some(style), old) => {
                     let pseudo = if old == NONE { self.alloc(Kind::Pseudo) } else { old };
                     let before = self.nodes[pseudo as usize].style.clone();
-                    let style = if *before == *style { before.clone() } else { style };
                     self.nodes[pseudo as usize].parent = node;
+                    let style = self.move_to(pseudo, style);
                     self.nodes[pseudo as usize].text = if backdrop { Some("".into()) } else { style.content.clone() };
                     self.nodes[pseudo as usize].flags &= !(flag::STYLE | flag::SUBTREE);
                     if backdrop {
@@ -780,7 +801,7 @@ impl Engine {
         }
     }
 
-    fn changed(&mut self, node: NodeId, old: &Style, next: &Style) {
+    pub fn changed(&mut self, node: NodeId, old: &Style, next: &Style) {
         let change = if old.outer != next.outer
             || old.layout.display != next.layout.display
             || old.layout.position.is_out_of_flow() != next.layout.position.is_out_of_flow()
@@ -867,7 +888,7 @@ impl Engine {
         let inline = if pseudo == 0 { self.nodes[node as usize].inline.clone() } else { None };
         let replaced = self.nodes[node as usize].flags & flag::REPLACED != 0;
         let uses_attr = pseudo != 0;
-        let hints = if replaced { self.size_hints(node) } else { [None; 2] };
+        let hints = if replaced { self.size_hints(node) } else { [None; 3] };
         let key = ShareKey {
             parent: Rc::as_ptr(parent) as usize,
             rules: matched,
@@ -891,13 +912,22 @@ impl Engine {
         Some(style)
     }
 
-    /// `width` and `height` attributes act as presentational hints.
-    fn size_hints(&self, node: NodeId) -> [Option<f32>; 2] {
-        let Some(element) = self.element(node) else { return [None; 2] };
-        [self.names.width, self.names.height].map(|name| {
+    /// `width` and `height` attributes act as presentational hints. The third value is the ratio of the sides.
+    fn size_hints(&self, node: NodeId) -> [Option<f32>; 3] {
+        let Some(element) = self.element(node) else { return [None; 3] };
+        let [width, height] = [self.names.width, self.names.height].map(|name| {
             let (_, value) = element.attrs.iter().find(|(n, _)| *n == name)?;
-            value.trim_end_matches("px").parse().ok()
-        })
+            value.trim_end_matches("px").parse::<f32>().ok()
+        });
+        let ratio = |w: f32, h: f32| (w > 0.0 && h > 0.0).then(|| w / h);
+        let ratio = match (self.nodes[node as usize].natural, width, height) {
+            // The size of a text control does not come from a picture.
+            _ if self.nodes[node as usize].control.is_some() => None,
+            (Some(natural), ..) => ratio(natural.width, natural.height),
+            (None, Some(w), Some(h)) => ratio(w, h),
+            _ => None,
+        };
+        [width, height, ratio]
     }
 
     /// Rule ids in cascade order, lowest priority first.
@@ -942,7 +972,7 @@ impl Engine {
         inline: Option<&[Decl]>,
         pseudo: u8,
         replaced: bool,
-        hints: [Option<f32>; 2],
+        hints: [Option<f32>; 3],
     ) -> Style {
         // Normal declarations rise through the layers; important ones fall.
         let mut order: Vec<&Decl> = Vec::with_capacity(64);
@@ -1025,6 +1055,9 @@ impl Engine {
                 style.outline_color = style.text.color;
             }
         }
+        if style.layout.aspect_ratio.is_none() {
+            style.layout.aspect_ratio = hints[2];
+        }
         style.layout.item_is_replaced = replaced;
         style.layout.item_is_compressible_replaced = replaced;
         let blockified = matches!(parent.layout.display, Display::Flex | Display::Grid) || (pseudo == 0 && node == self.root);
@@ -1094,7 +1127,7 @@ impl Engine {
         value
     }
 
-    fn lookup(&self, node: NodeId, vars: Option<&Vars>, own_level: bool, function: &str, key: &str) -> Option<Toks> {
+    pub fn lookup(&self, node: NodeId, vars: Option<&Vars>, own_level: bool, function: &str, key: &str) -> Option<Toks> {
         if function == "env" {
             let side = ["safe-area-inset-top", "safe-area-inset-right", "safe-area-inset-bottom", "safe-area-inset-left"].iter().position(|n| *n == key)?;
             return Some(Rc::new([Tok::Dim(self.safe_area[side], Unit::Px)]));

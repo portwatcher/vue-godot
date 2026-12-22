@@ -114,6 +114,7 @@ export interface InputHostEvent {
 }
 
 export interface NodeHostEvent {
+  /** The engine does not send `load` and `error`: the caller loads the pictures. */
   type: 'scroll' | 'scrollend' | 'load' | 'error'
   target: NodeId
 }

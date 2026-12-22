@@ -45,6 +45,8 @@ pub struct Vtable {
     clipboard_get: extern "C" fn(*mut c_void, *mut u8, usize) -> usize,
     clipboard_set: extern "C" fn(*mut c_void, *const u8, usize),
     text_input: extern "C" fn(*mut c_void, *const CTextInput),
+    draw_picture: extern "C" fn(*mut c_void, u32, u32, *const f32, *const f32, *const [f32; 2]),
+    let_go: extern "C" fn(*mut c_void, u32),
 }
 
 #[repr(C)]
@@ -144,6 +146,12 @@ impl Host for ForeignHost {
     }
     fn draw_polygon(&mut self, item: u32, corners: &[[f32; 2]], color: Rgba) {
         (self.table.draw_polygon)(self.table.user, item, corners.as_ptr(), corners.len(), &color);
+    }
+    fn draw_picture(&mut self, item: u32, node: u32, rect: [f32; 4], part: [f32; 4], radius: &[[f32; 2]; 4]) {
+        (self.table.draw_picture)(self.table.user, item, node, rect.as_ptr(), part.as_ptr(), radius.as_ptr());
+    }
+    fn let_go(&mut self, node: u32) {
+        (self.table.let_go)(self.table.user, node);
     }
     fn caret_x(&mut self, seg: u32, character: u32) -> f32 {
         (self.table.caret_x)(self.table.user, seg, character)
@@ -695,6 +703,47 @@ pub unsafe extern "C" fn vgcss_set_text_state(engine: *mut Engine, id: u32, data
     }
     let value = if data.is_null() { None } else { std::str::from_utf8(bytes(data, length)).ok() };
     engine.set_text_state(node, value, (start >= 0).then_some((start as u32, end.max(start) as u32)));
+}
+
+/// `getComputedStyle`: `pseudo` is 0 for the element, 1 for `::before` and 2 for `::after`. The text lives until the next call.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_computed(engine: *mut Engine, id: u32, name: *const u8, name_length: usize, pseudo: u32, data: *mut *const u8, length: *mut usize) {
+    let engine = &mut *engine;
+    let name = std::str::from_utf8(bytes(name, name_length)).unwrap_or("");
+    engine.answer = engine.computed(id, name, pseudo.min(2) as u8);
+    *data = engine.answer.as_ptr();
+    *length = engine.answer.len();
+}
+
+/// The host has a picture of this size for the node, or none (`width` below 0).
+/// # Safety
+/// `engine` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_set_picture(engine: *mut Engine, id: u32, width: f32, height: f32) {
+    (*engine).set_picture(id, (width >= 0.0).then_some([width, height]));
+}
+
+/// The host has a control for the node, or none.
+/// # Safety
+/// `engine` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_set_control(engine: *mut Engine, id: u32, on: bool) {
+    (*engine).set_hosted(id, crate::engine::hosted::CONTROL, on);
+}
+
+/// Item of a node with a control, or 0 when it shows nothing. Writes x, y, width and height of the content box
+/// in the item, then the matrix from the item to the viewport.
+/// # Safety
+/// `engine` must be live and `out` must hold ten floats.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_slot(engine: *const Engine, id: u32, out: *mut f32) -> u32 {
+    let engine = &*engine;
+    let Some((item, rect, matrix)) = engine.slot(id) else { return 0 };
+    std::ptr::copy_nonoverlapping(rect.as_ptr(), out, 4);
+    std::ptr::copy_nonoverlapping(matrix.as_ptr(), out.add(4), 6);
+    item
 }
 
 #[no_mangle]

@@ -203,7 +203,7 @@ impl Engine {
         }
     }
 
-    fn wanted(&self, node: NodeId, kind: &str) -> bool {
+    pub fn wanted(&self, node: NodeId, kind: &str) -> bool {
         let Some(bit) = EVENTS.iter().position(|e| *e == kind) else { return false };
         let mut up = node;
         while up != NONE {
@@ -1102,6 +1102,7 @@ impl Engine {
         self.input.now = now;
         self.update();
         self.advance_scrolls(now);
+        self.advance_motions(now);
         self.blink();
         for index in 0..self.input.pointers.len() {
             let p = &mut self.input.pointers[index];

@@ -1,10 +1,10 @@
 //! Paint: one canvas item for each box, updated only where something changed.
 
 use crate::dom::{Kind, NodeId, NONE};
-use crate::engine::{flag, Engine};
+use crate::engine::{flag, hosted, Engine};
 use crate::host::{BoxPaint, ItemState};
 use crate::layout::Item;
-use crate::style::{Lp, Style};
+use crate::style::{Fit, Lp, Style};
 use crate::value::Rgba;
 use std::rc::Rc;
 use taffy::style::Position;
@@ -18,11 +18,28 @@ pub struct Painted {
     nudge: f32,
 }
 
+impl Painted {
+    /// The style changed in a way that needs no new drawing.
+    pub fn follow(&mut self, old: &Rc<Style>, next: &Rc<Style>) {
+        if Rc::ptr_eq(&self.style, old) {
+            self.style = next.clone();
+        }
+    }
+}
+
 impl Engine {
     /// Forgets what is on the screen, so that the next `paint` records every item again.
     pub fn repaint(&mut self) {
         self.paint_dirty = true;
         for painted in self.nodes.iter_mut().filter_map(|n| n.layout.as_deref_mut()?.painted.as_mut()) {
+            painted.size = [f32::NAN; 2];
+        }
+    }
+
+    /// Records the item of one node again.
+    pub fn redraw(&mut self, node: NodeId) {
+        self.paint_dirty = true;
+        if let Some(painted) = self.nodes[node as usize].layout.as_deref_mut().and_then(|l| l.painted.as_mut()) {
             painted.size = [f32::NAN; 2];
         }
     }
@@ -48,7 +65,7 @@ impl Engine {
         self.snap(y + baseline) - self.snap(y)
     }
 
-    fn snapped_size(&self, place: [f32; 2], size: [f32; 2]) -> [f32; 2] {
+    pub fn snapped_size(&self, place: [f32; 2], size: [f32; 2]) -> [f32; 2] {
         std::array::from_fn(|i| self.snap(place[i] + size[i]) - self.snap(place[i]))
     }
 
@@ -142,6 +159,9 @@ impl Engine {
             self.host.clear_item(item);
             if !anonymous && style.text.visible {
                 self.draw_decoration(node, item, &style, size);
+                if self.nodes[node as usize].hosted & hosted::PICTURE != 0 {
+                    self.draw_picture(node, item, &style, size);
+                }
             }
             self.draw_lines(node, item, place[1]);
             self.draw_control(node, item);
@@ -197,7 +217,7 @@ impl Engine {
         if node == self.root && canvas.a > 0.0 {
             self.host.draw_box(item, &BoxPaint { fill: canvas.clamped(), radius: [[0.0; 2]; 4], ..plain });
         }
-        for shadow in style.shadows.iter().rev().filter(|s| !s.inset) {
+        for shadow in style.shadows.iter().rev().filter(|s| !s.inset && s.is_visible()) {
             self.host.draw_box(
                 item,
                 &BoxPaint { x: shadow.x, y: shadow.y, fill: shadow.color.clamped(), blur: shadow.blur, spread: shadow.spread, shadow: true, ..plain },
@@ -217,7 +237,7 @@ impl Engine {
             self.host.draw_box(item, &BoxPaint { fill: style.background.clamped(), border, border_color, ..plain });
         }
         // An inset shadow without blur is a ring inside the box.
-        for shadow in style.shadows.iter().rev().filter(|s| s.inset && s.spread > 0.0) {
+        for shadow in style.shadows.iter().rev().filter(|s| s.inset && s.spread > 0.0 && s.is_visible()) {
             self.host.draw_box(
                 item,
                 &BoxPaint { border: [shadow.spread; 4], border_color: [shadow.color.clamped(); 4], ..plain },
@@ -239,6 +259,43 @@ impl Engine {
                 },
             );
         }
+    }
+
+    fn draw_picture(&mut self, node: NodeId, item: u32, style: &Style, size: [f32; 2]) {
+        let [x, y, w, h] = self.content_rect(node, size);
+        let natural = self.nodes[node as usize].natural.map_or([0.0; 2], |n| [n.width, n.height]);
+        if w <= 0.0 || h <= 0.0 || natural[0] <= 0.0 || natural[1] <= 0.0 {
+            return;
+        }
+        let (across, down) = (w / natural[0], h / natural[1]);
+        let whole = match style.fit {
+            Fit::Fill => [w, h],
+            Fit::Contain => natural.map(|v| v * across.min(down)),
+            Fit::Cover => natural.map(|v| v * across.max(down)),
+            Fit::None => natural,
+            Fit::ScaleDown => natural.map(|v| v * across.min(down).min(1.0)),
+        };
+        let at = |lp: Lp, free: f32| lp.px + lp.pct * 0.01 * free;
+        let from = [at(style.fit_at.0, w - whole[0]), at(style.fit_at.1, h - whole[1])];
+        // The part of the picture that the content box shows.
+        let (left, top) = (from[0].max(0.0), from[1].max(0.0));
+        let (right, bottom) = ((from[0] + whole[0]).min(w), (from[1] + whole[1]).min(h));
+        if right <= left || bottom <= top {
+            return;
+        }
+        let part = [(left - from[0]) / whole[0], (top - from[1]) / whole[1], (right - left) / whole[0], (bottom - top) / whole[1]];
+        // The corners of the content box are inside the border and the padding.
+        let inner = [x, y, size[0] - x - w, size[1] - y - h];
+        let edges = [[inner[0], inner[1]], [inner[2], inner[1]], [inner[2], inner[3]], [inner[0], inner[3]]];
+        let mut radius = radii(style, size);
+        for (corner, edge) in radius.iter_mut().zip(edges) {
+            *corner = [(corner[0] - edge[0]).max(0.0), (corner[1] - edge[1]).max(0.0)];
+        }
+        if right - left < w - 0.01 || bottom - top < h - 0.01 {
+            radius = [[0.0; 2]; 4];
+        }
+        let id = self.nodes[node as usize].public;
+        self.host.draw_picture(item, id, [x + left, y + top, right - left, bottom - top], part, &radius);
     }
 
     /// An inline element can change colour without a layout of its block.
@@ -276,9 +333,16 @@ impl Engine {
     pub fn content_box(&self, node: NodeId) -> [f32; 4] {
         let slot = &self.nodes[node as usize];
         let Some(l) = slot.layout.as_deref().map(|s| &s.layout) else { return [0.0; 4] };
+        self.content_rect(node, [l.size.width, l.size.height])
+    }
+
+    /// Content box for a border box of another size, such as the one that fits the pixels of the screen.
+    pub fn content_rect(&self, node: NodeId, size: [f32; 2]) -> [f32; 4] {
+        let slot = &self.nodes[node as usize];
+        let padding = slot.layout.as_deref().map(|s| s.layout.padding).unwrap_or(taffy::geometry::Rect::ZERO);
         let [top, right, bottom, left] = borders(&slot.style);
-        let (x, y) = (left + l.padding.left, top + l.padding.top);
-        [x, y, (l.size.width - x - right - l.padding.right).max(0.0), (l.size.height - y - bottom - l.padding.bottom).max(0.0)]
+        let (x, y) = (left + padding.left, top + padding.top);
+        [x, y, (size[0] - x - right - padding.right).max(0.0), (size[1] - y - bottom - padding.bottom).max(0.0)]
     }
 
     /// Bounding rectangle in the viewport: x, y, width, height.

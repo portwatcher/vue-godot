@@ -74,8 +74,6 @@ The engine gets the batch at the next read, or in a microtask. The user-agent ta
 | `@vue-godot/css/host` | `SurfaceHost` | `ElementHost` over `CssSurface`, with `control` (the Godot node) and `goBack()` (Android). Runs only in Godot |
 | `@vue-godot/css/compiler` | `compileCss(source, options?)` | Compiles final CSS. Returns `table` (bytes), `stats` and `warnings`. Runs only in Node.js |
 
-`getComputedValue`, `setTexture` and `setControl` of `SurfaceHost` do nothing yet and warn once.
-
 ### `CssSurface`
 
 The Godot class of the add-on, a `Control`.
@@ -92,6 +90,9 @@ The Godot class of the add-on, a `Control`.
 | `get_line_rects(id)` | x, y, width and height of each line of inline content |
 | `get_metrics(id)` | Client, scroll and offset sizes, and the scroll position |
 | `hit_test(position)` | The element at a point |
+| `get_computed_value(id, property, pseudo)` | The resolved value as text. `pseudo` is 0 for the element, 1 for `::before`, 2 for `::after` |
+| `set_texture(id, texture)` | Shows a `Texture2D` in the content box, with `object-fit` and rounded corners. `null` takes it away |
+| `set_control(id, control)` | Keeps a `Control` on the content box. `null`, removing the element or freeing the surface only takes it out of the tree: the caller frees it |
 | `set_event_listener(callable)` | Gets each event as JSON. Returns whether the default action is prevented |
 | `listen(id, type, on)`, `set_pointer_capture(id, pointer, on)` | Which events the caller wants |
 | `focus_element(id, focus_visible, prevent_scroll)`, `blur_element()`, `get_focused_element()` | Focus |

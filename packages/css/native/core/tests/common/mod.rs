@@ -13,6 +13,9 @@ pub struct Log {
     pub live_items: i32,
     pub live_paragraphs: i32,
     pub texts: usize,
+    /// Place and visible part of the last picture.
+    pub picture: Option<([f32; 4], [f32; 4])>,
+    pub let_go: Vec<u32>,
     pub clipboard: String,
     /// Active, text, and the place of the caret.
     pub input: Option<(bool, String, [f32; 4])>,
@@ -104,6 +107,12 @@ impl Host for Double {
     }
     fn draw_polygon(&mut self, _: u32, _: &[[f32; 2]], _: Rgba) {}
     fn draw_rect(&mut self, _: u32, _: [f32; 4], _: Rgba) {}
+    fn draw_picture(&mut self, _: u32, _: u32, rect: [f32; 4], part: [f32; 4], _: &[[f32; 2]; 4]) {
+        self.log.borrow_mut().picture = Some((rect, part));
+    }
+    fn let_go(&mut self, node: u32) {
+        self.log.borrow_mut().let_go.push(node);
+    }
     fn caret_x(&mut self, seg: u32, character: u32) -> f32 {
         self.parts[seg as usize - 1].iter().take(character as usize).sum()
     }

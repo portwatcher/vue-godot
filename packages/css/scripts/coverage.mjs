@@ -52,16 +52,17 @@ const FUNCTIONS = new Set([
   'var', 'calc', 'min', 'max', 'clamp', 'abs', 'sign', 'round', 'mod', 'rem', 'sin', 'cos', 'tan', 'sqrt', 'pow', 'color-mix', 'light-dark',
   'oklch', 'oklab', 'rgb', 'rgba', 'hsl', 'hsla', 'repeat', 'minmax', 'fit-content', 'translate', 'translatex', 'translatey', 'scale', 'scalex',
   'scaley', 'rotate', 'rotatez', 'env', 'attr',
+  'cubic-bezier', 'steps', 'linear',
 ].filter((name) => engineKnows(name)))
 const DEGRADED_FUNCTIONS = { env: 'always the fallback value; safe-area insets come from the host later', translate3d: 'z is ignored', scale3d: 'z is ignored' }
 const AT_RULES = {
   layer: ['supported', ''], media: ['supported', ''], supports: ['supported', 'evaluated at build time'], property: ['supported', ''],
-  container: ['degraded', 'condition is ignored'], keyframes: ['missing', 'stored in the table, not played'],
+  container: ['degraded', 'condition is ignored'], keyframes: ['supported', ''],
   'font-face': ['missing', 'stored in the table; fonts come from add_font()'], charset: ['not needed', ''],
 }
 
 function engineKnows(name) {
-  const text = ['value.rs', 'style.rs', 'engine.rs', 'table.rs'].map((f) => fs.readFileSync(path.join(packageRoot, 'native/core/src', f), 'utf8')).join('')
+  const text = ['value.rs', 'style.rs', 'motion.rs', 'engine.rs', 'table.rs'].map((f) => fs.readFileSync(path.join(packageRoot, 'native/core/src', f), 'utf8')).join('')
   return text.includes(`"${name}"`) || text.includes(`"${name}(`) || text.includes(`b"${name}`)
 }
 

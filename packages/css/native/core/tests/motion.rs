@@ -1,0 +1,172 @@
+//! Transitions, animations and computed values.
+
+mod common;
+
+use common::Page;
+
+impl Page {
+    fn frame(&mut self, now: f64) -> Vec<String> {
+        self.engine.frame(now);
+        let mut out = Vec::new();
+        while let Some(json) = self.engine.next_event() {
+            self.engine.answer(false);
+            out.push(json);
+        }
+        self.flush();
+        out
+    }
+    fn value(&mut self, id: u32, name: &str) -> String {
+        self.engine.computed(id, name, 0)
+    }
+    fn style(&mut self, id: u32, style: &str) {
+        self.engine.set_attribute(id, "style", Some(style));
+    }
+    fn listen(&mut self) {
+        for kind in vuegodot_css_core::input::EVENTS.iter().filter(|e| e.starts_with("trans") || e.starts_with("anim")) {
+            self.engine.listen(1, kind, true);
+        }
+    }
+}
+
+fn one(style: &str) -> Page {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", style)]);
+    page.listen();
+    page.frame(0.0);
+    page
+}
+
+/// Kind and name of each event.
+fn kinds(events: &[String]) -> Vec<String> {
+    let part = |e: &str, key: &str| e.split(&format!("\"{key}\":\"")).nth(1).and_then(|s| s.split('"').next()).unwrap_or("").to_string();
+    events.iter().map(|e| format!("{} {}", part(e, "type"), part(e, "name"))).collect()
+}
+
+#[test]
+fn an_opacity_transition_runs_without_drawing_and_sends_its_events() {
+    let mut page = one("opacity: 1; background: red; height: 9px; transition: opacity 100ms linear");
+    page.style(2, "opacity: 0; background: red; height: 9px; transition: opacity 100ms linear");
+    page.flush();
+    assert_eq!(page.value(2, "opacity"), "1");
+    page.engine.stats = Default::default();
+    assert_eq!(kinds(&page.frame(16.0)), ["transitionrun opacity", "transitionstart opacity"]);
+    page.frame(50.0);
+    let middle: f32 = page.value(2, "opacity").parse().unwrap();
+    assert!((middle - 0.5).abs() < 0.01, "{middle}");
+    assert_eq!((page.engine.stats.painted, page.engine.stats.measured), (0, 0));
+    assert_eq!(kinds(&page.frame(101.0)), ["transitionend opacity"]);
+    assert_eq!(page.value(2, "opacity"), "0");
+    assert!(page.engine.moving.is_empty());
+}
+
+#[test]
+fn a_new_element_does_not_move_and_a_change_back_takes_the_time_that_passed() {
+    let mut page = one("width: 100px; transition: width 100ms linear");
+    assert!(page.engine.moving.is_empty());
+    page.style(2, "width: 200px; transition: width 100ms linear");
+    page.flush();
+    page.frame(16.0);
+    page.frame(25.0);
+    assert_eq!(page.value(2, "width"), "125px");
+    page.style(2, "width: 100px; transition: width 100ms linear");
+    page.flush();
+    page.frame(41.0);
+    page.frame(51.0);
+    assert_eq!(page.value(2, "width"), "100px");
+}
+
+#[test]
+fn height_and_grid_rows_move_the_layout() {
+    let mut page = one("display: grid; height: 100px; grid-template-rows: 0fr 1fr; transition: grid-template-rows 100ms linear, height 100ms linear");
+    page.style(2, "display: grid; height: 300px; grid-template-rows: 1fr 1fr; transition: grid-template-rows 100ms linear, height 100ms linear");
+    page.flush();
+    page.frame(16.0);
+    page.frame(50.0);
+    assert_eq!(page.rect(2)[3], 200.0);
+    page.frame(200.0);
+    assert_eq!(page.rect(2)[3], 300.0);
+}
+
+#[test]
+fn a_moving_text_colour_reaches_the_elements_below() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", "color: black; transition: color 100ms linear"), (3, 2, "span", "", "")]);
+    page.frame(0.0);
+    page.style(2, "color: white; transition: color 100ms linear");
+    page.flush();
+    assert_eq!(page.value(3, "color"), "rgb(0, 0, 0)");
+    page.frame(16.0);
+    page.frame(50.0);
+    assert_eq!(page.value(3, "color"), page.value(2, "color"));
+    assert_ne!(page.value(3, "color"), "rgb(0, 0, 0)");
+    page.frame(100.0);
+    assert_eq!(page.value(3, "color"), "rgb(255, 255, 255)");
+}
+
+#[test]
+fn a_keyframe_animation_repeats_pauses_and_ends() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", "animation: fade 100ms linear 2")]);
+    page.listen();
+    assert_eq!(page.value(2, "animation-name"), "fade");
+    assert_eq!(kinds(&page.frame(0.0)), ["animationstart fade"]);
+    page.frame(50.0);
+    assert_eq!(page.value(2, "opacity"), "0.5");
+    assert_eq!(kinds(&page.frame(125.0)), ["animationiteration fade"]);
+    assert_eq!(page.value(2, "opacity"), "0.25");
+    page.style(2, "animation: fade 100ms linear 2 paused");
+    page.flush();
+    page.frame(400.0);
+    assert_eq!(page.value(2, "opacity"), "0.25");
+    page.style(2, "animation: fade 100ms linear 2");
+    page.flush();
+    assert_eq!(kinds(&page.frame(480.0)), ["animationend fade"]);
+    assert_eq!(page.value(2, "opacity"), "1");
+}
+
+#[test]
+fn a_hidden_element_cancels_and_an_animation_starts_again() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (3, 1, "div", "", ""), (2, 3, "div", "", "opacity: 1; transition: opacity 100ms linear")]);
+    page.listen();
+    page.frame(0.0);
+    page.style(2, "opacity: 0; transition: opacity 100ms linear");
+    page.flush();
+    page.frame(16.0);
+    page.style(2, "opacity: 0; display: none; transition: opacity 100ms linear");
+    page.flush();
+    assert_eq!(kinds(&page.frame(32.0)), ["transitioncancel opacity"]);
+    page.style(2, "animation: fade 100ms linear infinite");
+    page.flush();
+    page.frame(48.0);
+    page.style(3, "display: none");
+    page.flush();
+    page.frame(70.0);
+    page.style(3, "");
+    page.flush();
+    page.frame(1000.0);
+    page.frame(1010.0);
+    let value: f32 = page.value(2, "opacity").parse().unwrap();
+    assert!(value < 0.35, "{value}");
+}
+
+#[test]
+fn computed_values_have_the_form_of_a_browser() {
+    let mut page = one("--gap: 1px solid; margin: 1px 2px; padding: 5%; width: 50%; color: #ff000080; border-radius: 4px 8px; \
+        transform: translateX(50%) scale(2); transition: opacity .2s ease-in 50ms, width 1s; box-shadow: 0 1px 2px red");
+    for (name, value) in [
+        ("--gap", "1px solid"),
+        ("margin", "1px 2px"),
+        ("padding-left", "20px"),
+        ("width", "200px"),
+        ("color", "rgba(255, 0, 0, 0.502)"),
+        ("border-radius", "4px 8px"),
+        ("transform", "matrix(2, 0, 0, 2, 120, 0)"),
+        ("transition-property", "opacity, width"),
+        ("transition-duration", "0.2s, 1s"),
+        ("transition-delay", "0.05s, 0s"),
+        ("transition-timing-function", "ease-in, ease"),
+        ("animation-duration", "0s"),
+        ("box-shadow", "rgb(255, 0, 0) 0px 1px 2px 0px"),
+        ("display", "block"),
+        ("nonsense", ""),
+    ] {
+        assert_eq!(page.value(2, name), value, "{name}");
+    }
+}

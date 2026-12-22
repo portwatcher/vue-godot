@@ -18,6 +18,7 @@
     "TextServer",
     "TextServerExtension",
     "TextServerManager",
+    "Texture2D",
     "Window"
   ]
 }

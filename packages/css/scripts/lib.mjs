@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { crc32, deflateSync } from 'node:zlib'
 import { compile } from '@tailwindcss/node'
 import { compileCss } from '../dist/compiler/index.js'
 import { ChangeBatch } from '../dist/index.js'
@@ -18,12 +19,13 @@ export const FONT = {
 }
 
 /** The public pages, which every tool uses by default. */
-export const FIXTURES = ['login-card', 'layout-mix', 'controls', 'list']
+export const FIXTURES = ['login-card', 'layout-mix', 'controls', 'list', 'pictures']
 /** Tailwind only writes classes that it sees; these are the ones the benchmark adds. */
 export const BENCH_CLASSES = ['opacity-60', 'btn-active', 'w-full', 'bg-red-500']
 
 export function fixtureHtml(name) {
   if (name === 'list') return listHtml()
+  if (name === 'pictures') return picturesHtml()
   return fs.readFileSync(path.join(packageRoot, 'fixtures', `${name}.html`), 'utf8')
 }
 
@@ -37,6 +39,49 @@ function listHtml() {
     <button class="btn btn-ghost btn-xs">Open</button>
   </li>`)
   return `<ul class="list bg-base-100">${rows.join('')}</ul>`
+}
+
+/** A PNG of 96 x 64 pixels: soft colours, and a dark edge that shows what is cut off. */
+function testPicture() {
+  const [width, height] = [96, 64]
+  const rows = Buffer.alloc((width * 3 + 1) * height)
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const edge = x < 4 || y < 4 || x >= width - 4 || y >= height - 4
+      rows.set(edge ? [20, 30, 60] : [90 + x, 220 - y * 2, 140 + y], y * (width * 3 + 1) + 1 + x * 3)
+    }
+  }
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data])
+    const out = Buffer.alloc(body.length + 8)
+    out.writeUInt32BE(data.length, 0)
+    body.copy(out, 4)
+    out.writeUInt32BE(crc32(body), body.length + 4)
+    return out
+  }
+  const header = Buffer.alloc(13)
+  header.writeUInt32BE(width, 0)
+  header.writeUInt32BE(height, 4)
+  header.set([8, 2], 8)
+  const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  return Buffer.concat([signature, chunk('IHDR', header), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))])
+}
+
+const PNG_URL = 'data:image/png;base64,'
+
+/** Pictures with every `object-fit`, sizes from the ratio, a place for a Godot control, and things that move. */
+function picturesHtml() {
+  const image = (classes, more = '') => `<img class="${classes}" src="${PNG_URL}${testPicture().toString('base64')}" ${more}>`
+  const fits = ['object-fill', 'object-contain', 'object-cover', 'object-none', 'object-scale-down', 'object-cover object-left']
+  return `<main class="flex flex-col gap-4 p-4">
+  <div class="flex flex-wrap gap-3">${fits.map((fit) => image(`size-24 bg-base-300 ${fit}`)).join('')}</div>
+  <div class="flex items-start gap-3">${image('size-20 rounded-full object-cover')}${image('h-16 w-40 rounded-2xl object-cover')}${image('w-12 rounded')}</div>
+  <div class="flex items-start gap-3">${image('w-32')}${image('h-10')}${image('', 'width="60"')}</div>
+  <div class="w-60">${image('w-full rounded-box border border-base-300')}</div>
+  <div id="host" class="h-16 w-40 border border-base-300"></div>
+  <div id="fade" class="h-8 w-20 bg-primary transition-opacity duration-300">Fade</div>
+  <div id="grow" class="h-8 w-20 bg-secondary transition-all duration-200"></div>
+</main>`
 }
 
 /** Runs Tailwind over the class names of `html`. */
@@ -176,6 +221,9 @@ export async function preparePage(name, { css, html, extraClasses, viewport = [4
     return target
   }
   file('chrome.png', chrome.screenshot)
+  const pictures = chrome.nodes
+    .filter((node) => node.tag === 'img' && node.attributes.src?.startsWith(PNG_URL))
+    .map((node) => ({ id: node.id, file: file(`${node.id}.png`, Buffer.from(node.attributes.src.slice(PNG_URL.length), 'base64')) }))
   return {
     chrome,
     compiled,
@@ -189,6 +237,7 @@ export async function preparePage(name, { css, html, extraClasses, viewport = [4
       ua: file('ua.vgcss', ua.table),
       table: file('app.vgcss', compiled.table),
       batch: file('mount.bin', mountBatch(chrome.nodes)),
+      pictures,
       ids: chrome.nodes.length,
     },
   }
