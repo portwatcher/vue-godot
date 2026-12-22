@@ -67,14 +67,15 @@ async function ensureGodotCpp() {
     return { sconsWheel, godotCppDir: destination }
   }
   const archive = await downloadArchive(godotCpp, plan.cacheDir)
-  const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'vgd-godot-cpp-'))
+  // On the same drive as the destination: a rename cannot change the drive.
+  fs.mkdirSync(thirdPartyDir, { recursive: true })
+  const staging = fs.mkdtempSync(path.join(thirdPartyDir, 'staging-'))
   try {
     // Windows: its own tar; the one of Git Bash reads C: as a host name.
     run(process.platform === 'win32' ? 'C:\\Windows\\System32\\tar.exe' : 'tar', ['-xzf', archive, '-C', staging])
     const roots = fs.readdirSync(staging)
     if (roots.length !== 1) throw new Error(`Unexpected godot-cpp archive layout: ${roots.join(', ')}`)
     fs.rmSync(destination, { recursive: true, force: true })
-    fs.mkdirSync(thirdPartyDir, { recursive: true })
     fs.renameSync(path.join(staging, roots[0]), destination)
     for (const required of godotCpp.requiredFiles ?? []) {
       if (!fs.existsSync(path.join(destination, required))) {
