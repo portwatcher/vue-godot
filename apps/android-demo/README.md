@@ -14,4 +14,5 @@ for each service. How to build, export and check it is in the
   person. It says what to do, goes on after a restart and keeps the results in the app.
 - `scripts/proof-android.mjs` serves the sign-in page, drives the exported APK on an
   emulator and prints a table; `--serial <id>` chooses the emulator, `--only <text>` and
-  `--repeat <n>` choose checks. It uninstalls the demo app at the end.
+  `--repeat <n>` choose checks. `--grpc <port>` of an emulator started with
+  `-grpc <port>` plays a tone into its microphone. It uninstalls the demo app at the end.

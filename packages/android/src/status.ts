@@ -13,6 +13,7 @@ export const ANDROID_FEATURES = [
   'share',
   'permissions',
   'microphone-capture',
+  'media-devices',
   'audio-session',
   'system',
   'network',
@@ -26,6 +27,8 @@ export type AndroidFeature = (typeof ANDROID_FEATURES)[number]
 /** Services that add a permission to the app: off until the project turns them on. */
 const SERVICES: Partial<Record<AndroidFeature, { service: AndroidService; permission?: string }>> = {
   'microphone-capture': { service: 'microphone', permission: 'microphone' },
+  // getUserMedia() asks for the permission itself.
+  'media-devices': { service: 'microphone' },
   network: { service: 'network_state' },
   notifications: { service: 'notifications', permission: 'notifications' },
 }
