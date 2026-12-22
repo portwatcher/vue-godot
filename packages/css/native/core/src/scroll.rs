@@ -1,6 +1,6 @@
 //! Coordinates, scroll positions and scroll motion. Nothing here needs JavaScript.
 
-use crate::dom::{NodeId, NONE};
+use crate::dom::{Kind, NodeId, NONE};
 use crate::engine::{Engine, PAGE_VISIBLE};
 use crate::paint::{borders, matrix, multiply};
 use taffy::geometry::Point;
@@ -74,6 +74,11 @@ fn fling_curve(t: f64) -> f64 {
 
 fn ease(t: f64) -> f64 {
     if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 }
+}
+
+/// The nearest position in a range. Never panics, whatever a script or a style gives.
+fn within(at: [f32; 2], range: [f32; 2]) -> [f32; 2] {
+    std::array::from_fn(|i| at[i].max(0.0).min(range[i].max(0.0)))
 }
 
 impl Engine {
@@ -238,7 +243,7 @@ impl Engine {
         let (extent, port, o) = (self.content_extent(node), self.port(node), self.overflow(node));
         let one = |v: Overflow, extent: f32, port: f32| {
             // Less than half a pixel is a rounding rest, not content.
-            if matches!(v, Overflow::Visible | Overflow::Clip) || extent - port < 0.5 { 0.0 } else { extent - port }
+            if !matches!(v, Overflow::Visible | Overflow::Clip) && extent - port >= 0.5 { extent - port } else { 0.0 }
         };
         [one(o.x, extent[0], port[0]), one(o.y, extent[1], port[1])]
     }
@@ -326,7 +331,7 @@ impl Engine {
     /// Sets a scroll position inside the valid range. Returns whether it changed.
     pub fn scroll_to(&mut self, node: NodeId, to: [f32; 2]) -> bool {
         let range = self.scroll_range(node);
-        let next = [to[0].clamp(0.0, range[0]), to[1].clamp(0.0, range[1])];
+        let next = within(to, range);
         let Some(state) = self.nodes[node as usize].layout.as_deref_mut() else { return false };
         if state.scroll == next {
             return false;
@@ -353,7 +358,7 @@ impl Engine {
             return;
         }
         let range = self.scroll_range(node);
-        let to = [to[0].clamp(0.0, range[0]), to[1].clamp(0.0, range[1])];
+        let to = within(to, range);
         let from = self.scroll_of(node);
         if to != from {
             self.scroll.motions.push(Motion { node, from, start: now, kind: MotionKind::Smooth { to } });
@@ -370,6 +375,14 @@ impl Engine {
                 _ => None,
             })
             .unwrap_or_else(|| self.scroll_of(node))
+    }
+
+    /// The node goes away: nothing here may hold its number.
+    pub fn forget_scroll(&mut self, node: NodeId) {
+        self.scroll.motions.retain(|m| m.node != node);
+        for list in [&mut self.scroll.pinned, &mut self.scroll.moved, &mut self.scroll.ending] {
+            list.retain(|n| *n != node);
+        }
     }
 
     pub fn stop_motion(&mut self, node: NodeId) -> bool {
@@ -455,9 +468,12 @@ impl Engine {
 
     /// Next node on the way up: the paint parent of a box, else the parent element.
     fn up(&self, node: NodeId) -> NodeId {
-        match self.paint_parent(node) {
-            NONE => self.nodes[node as usize].parent,
-            up => up,
+        let slot = &self.nodes[node as usize];
+        if slot.kind == Kind::Anonymous {
+            return slot.box_parent;
         }
+        // Hidden elements can remember a box that is no longer around them. Only the way up the document has an end.
+        let up = self.paint_parent(node);
+        if up != NONE && self.is_inside(slot.parent, up) { up } else { slot.parent }
     }
 }

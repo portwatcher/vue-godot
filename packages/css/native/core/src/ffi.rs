@@ -462,6 +462,14 @@ pub unsafe extern "C" fn vgcss_pointer(engine: *mut Engine, phase: u32, id: i32,
     }
 }
 
+/// Cancels every pointer: the surface hides, or leaves the tree.
+/// # Safety
+/// `engine` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_cancel_pointers(engine: *mut Engine) {
+    (*engine).cancel_pointers();
+}
+
 /// Scrolls by pixels.
 /// # Safety
 /// `engine` must be live, and pointers must hold what their length says.
@@ -743,20 +751,20 @@ pub unsafe extern "C" fn vgcss_computed(engine: *mut Engine, id: u32, name: *con
     *length = engine.answer.len();
 }
 
-/// The host has a picture of this size for the node, or none (`width` below 0).
+/// The host has a picture of this size for the node, or none (`width` below 0). Returns whether the node exists.
 /// # Safety
 /// `engine` must be live.
 #[no_mangle]
-pub unsafe extern "C" fn vgcss_set_picture(engine: *mut Engine, id: u32, width: f32, height: f32) {
-    (*engine).set_picture(id, (width >= 0.0).then_some([width, height]));
+pub unsafe extern "C" fn vgcss_set_picture(engine: *mut Engine, id: u32, width: f32, height: f32) -> bool {
+    (*engine).set_picture(id, (width >= 0.0).then_some([width, height]))
 }
 
-/// The host has a control for the node, or none.
+/// The host has a control for the node, or none. Returns whether the node exists.
 /// # Safety
 /// `engine` must be live.
 #[no_mangle]
-pub unsafe extern "C" fn vgcss_set_control(engine: *mut Engine, id: u32, on: bool) {
-    (*engine).set_hosted(id, crate::engine::hosted::CONTROL, on);
+pub unsafe extern "C" fn vgcss_set_control(engine: *mut Engine, id: u32, on: bool) -> bool {
+    (*engine).set_hosted(id, crate::engine::hosted::CONTROL, on)
 }
 
 /// Item of a node with a control, or 0 when it shows nothing. Writes x, y, width and height of the content box

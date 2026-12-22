@@ -33,3 +33,14 @@
   from { opacity: 0; }
   to { opacity: 1; }
 }
+.badge { width: 40px; height: 10px; }
+.badge:empty { width: 7px; }
+.badge:empty + .after { width: 9px; }
+#open ~ .panel { width: 11px; }
+.wrap:has(#open) { height: 99px; }
+.wrap:has(.mark) .icon { width: 29px; }
+.label:has(+ .error) { width: 13px; }
+.label:has(~ .gone) { width: 17px; }
+.press:active { width: 31px; }
+.press:hover { height: 32px; }
+@keyframes grow { to { width: 50px; } }

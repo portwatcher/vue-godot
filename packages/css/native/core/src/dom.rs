@@ -109,14 +109,9 @@ fn match_from<T: Tree>(tree: &T, selector: &Selector, at: usize, node: NodeId, s
         }
         3 => previous(tree, node).is_some_and(|p| match_from(tree, selector, at + 1, p, scope)),
         4 => {
-            let mut at_node = node;
-            while let Some(p) = previous(tree, at_node) {
-                if match_from(tree, selector, at + 1, p, scope) {
-                    return true;
-                }
-                at_node = p;
-            }
-            false
+            let list = siblings(tree, node);
+            let before = list.iter().position(|n| *n == node).unwrap_or(0);
+            list[..before].iter().rev().any(|p| tree.element(*p).is_some() && match_from(tree, selector, at + 1, *p, scope))
         }
         _ => false,
     }
@@ -134,7 +129,8 @@ fn match_simple<T: Tree>(tree: &T, simple: &Simple, node: NodeId) -> bool {
         } else {
             list.iter().filter(counts).position(|n| *n == node).map_or(0, |p| p as i32 + 1)
         };
-        if a == 0 { position == b } else { (position - b) % a == 0 && (position - b) / a >= 0 }
+        let (a, past) = (i64::from(a), i64::from(position) - i64::from(b));
+        if a == 0 { past == 0 } else { past % a == 0 && past / a >= 0 }
     };
     match simple {
         Simple::Universal => true,
@@ -176,9 +172,18 @@ fn match_simple<T: Tree>(tree: &T, simple: &Simple, node: NodeId) -> bool {
 }
 
 fn any_below<T: Tree>(tree: &T, selector: &Selector, node: NodeId, scope: NodeId) -> bool {
-    tree.children(node)
-        .iter()
-        .any(|n| tree.element(*n).is_some() && (matches(tree, selector, *n, Some(scope)) || any_below(tree, selector, *n, scope)))
+    let mut open = vec![node];
+    while let Some(node) = open.pop() {
+        for &child in tree.children(node) {
+            if tree.element(child).is_some() {
+                if matches(tree, selector, child, Some(scope)) {
+                    return true;
+                }
+                open.push(child);
+            }
+        }
+    }
+    false
 }
 
 fn match_attr(op: u8, actual: &str, value: &str) -> bool {

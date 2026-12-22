@@ -794,13 +794,18 @@ void CssSurface::touch_clock() {
 void CssSurface::pump() {
 	const uint8_t *data;
 	size_t length;
+	follow_typing();
 	while (vgcss_next_event(engine, &data, &length)) {
+		// A listener can take itself off, so the call holds its own reference.
+		const Callable current = listener;
 		bool prevented = false;
-		if (listener.is_valid()) {
-			prevented = bool(listener.call(to_text(data, length)));
+		if (current.is_valid()) {
+			prevented = bool(current.call(to_text(data, length)));
 		}
 		vgcss_answer(engine, prevented);
+		follow_typing();
 	}
+	follow_typing();
 	queue_render();
 }
 
@@ -827,6 +832,7 @@ void CssSurface::render() {
 	pump();
 	vgcss_update(engine);
 	paint();
+	follow_typing();
 	render_queued = false;
 }
 
@@ -933,6 +939,16 @@ void CssSurface::_notification(int what) {
 				pump();
 			}
 			break;
+		case NOTIFICATION_VISIBILITY_CHANGED:
+			if (is_visible_in_tree()) {
+				break;
+			}
+			[[fallthrough]];
+		case NOTIFICATION_EXIT_TREE:
+			// The release will not come here. The events wait for the next frame, because this can be the middle of a call.
+			buttons = 0;
+			vgcss_cancel_pointers(engine);
+			break;
 		case NOTIFICATION_OS_IME_UPDATE:
 			if (has_focus()) {
 				const DisplayServer *display = DisplayServer::get_singleton();
@@ -965,9 +981,12 @@ String CssSurface::get_computed_value(int64_t id, const String &property, int64_
 
 void CssSurface::set_texture(int64_t id, const Ref<Texture2D> &texture) {
 	if (texture.is_valid()) {
-		pictures[uint32_t(id)] = texture;
 		const Vector2 size = texture->get_size();
-		vgcss_set_picture(engine, uint32_t(id), size.x, size.y);
+		// A picture can arrive after its element went.
+		if (!vgcss_set_picture(engine, uint32_t(id), size.x, size.y)) {
+			return;
+		}
+		pictures[uint32_t(id)] = texture;
 	} else {
 		pictures.erase(uint32_t(id));
 		vgcss_set_picture(engine, uint32_t(id), -1.0f, -1.0f);
@@ -977,8 +996,8 @@ void CssSurface::set_texture(int64_t id, const Ref<Texture2D> &texture) {
 
 void CssSurface::set_control(int64_t id, Control *control) {
 	const uint32_t element = uint32_t(id);
-	vgcss_set_control(engine, element, control != nullptr);
-	if (control == nullptr) {
+	const bool known_element = vgcss_set_control(engine, element, control != nullptr);
+	if (control == nullptr || !known_element) {
 		drop_slot(element);
 	} else {
 		CssSlot **known = slots.getptr(element);
@@ -1032,6 +1051,22 @@ void CssSurface::place_slots() {
 }
 
 void CssSurface::text_input(const VgcssTextInput &input) {
+	Typing next;
+	next.active = input.active;
+	next.restart = input.restart || (typing && typing->restart);
+	next.kind = input.kind;
+	next.text = to_text(input.text, input.length);
+	next.selection[0] = input.selection[0];
+	next.selection[1] = input.selection[1];
+	next.caret = Rect2(input.caret[0], input.caret[1], input.caret[2], input.caret[3]);
+	typing = next;
+}
+
+void CssSurface::follow_typing() {
+	if (!typing) {
+		return;
+	}
+	const Typing input = *std::exchange(typing, std::nullopt);
 	if (!is_inside_tree()) {
 		return;
 	}
@@ -1050,7 +1085,7 @@ void CssSurface::text_input(const VgcssTextInput &input) {
 	if (input.restart) {
 		grab_focus();
 	}
-	const Rect2 caret = get_screen_transform().xform(Rect2(input.caret[0], input.caret[1], input.caret[2], input.caret[3]));
+	const Rect2 caret = get_screen_transform().xform(input.caret);
 	if (display->has_feature(DisplayServer::FEATURE_IME)) {
 		if (input.restart) {
 			display->window_set_ime_active(true, window);
@@ -1058,7 +1093,7 @@ void CssSurface::text_input(const VgcssTextInput &input) {
 		display->window_set_ime_position(Vector2i(caret.position + Vector2(0, caret.size.y)), window);
 	}
 	if (keyboard && input.restart) {
-		display->virtual_keyboard_show(to_text(input.text, input.length), caret, DisplayServer::VirtualKeyboardType(input.kind), -1, int32_t(input.selection[0]), int32_t(input.selection[1]));
+		display->virtual_keyboard_show(input.text, caret, DisplayServer::VirtualKeyboardType(input.kind), -1, int32_t(input.selection[0]), int32_t(input.selection[1]));
 	}
 }
 

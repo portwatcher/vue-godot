@@ -444,6 +444,28 @@ const snapshot = captureCameraImage({ feedIndex: 0 })
 ></CameraView>
 ```
 
+Godot reports no feeds until `CameraServer` monitoring is on. A mounted
+`<CameraView>` and the camera helpers turn it on, and it stays on; an app that
+is done with cameras can set `CameraServer.monitoring_feeds = false` after it
+unmounts its views. Monitoring does not ask for the camera permission; an
+active feed does. `<CameraView>` picks up a feed that appears after the mount.
+On Linux feeds always arrive later, so list them again when
+`onCameraFeedsUpdated(listener)` reports an update (it returns a stop function,
+and on Linux it reports every second).
+
+On Android and Linux Godot activates a feed only after a format is selected.
+Do this before you render an active view, on Linux in an
+`onCameraFeedsUpdated` listener:
+
+```ts
+import { CameraServer } from 'godot'
+import { listCameraFeeds } from '@vue-godot/html'
+
+for (const { index } of listCameraFeeds()) {
+  CameraServer.get_feed(index).set_format(0, {})
+}
+```
+
 Camera permissions, export settings, and native camera plugins remain app
 responsibilities. Use `@vue-godot/device/media-devices` when an Android/iOS
 plugin needs to back `navigator.mediaDevices.getUserMedia()`. Snapshot helpers
@@ -571,7 +593,7 @@ HTML-like components are Godot nodes, not browser DOM elements. The current inpu
 | HTML-like components (`A`, `ActivityIndicator`, `Audio`, `Button`, `CameraView`, `Canvas`, `Dialog`, `Div`, `Form`, `Img`, `Input`, `KeyboardAvoidingView`, `Label`, `Modal`, `Option`, `Overlay`, `Pressable`, `Progress`, `SafeAreaView`, `Screen`, `ScreenStack`, `ScrollView`, `Select`, `Span`, `Svg`, `Switch`, `Textarea`, `Video`, `VirtualList`) | Vue components backed by Godot nodes                                                                                                                                          |
 | Shared focus props (`autoFocus`, `autofocus`, `focusNext`, `focusPrevious`, `focusNeighbor*`)                                                                                                                                                                                                                                                             | Mount-time focus and explicit Godot focus graph traversal for focusable controls                                                                                              |
 | Shared touch target prop (`minTouchTarget`)                                                                                                                                                                                                                                                                                                               | Minimum Godot Control hit size for focusable controls                                                                                                                         |
-| `listCameraFeeds`, `resolveCameraFeedId`, `createCameraTexture`, `deactivateCameraTexture`                                                                                                                                                                                                                                                                | Camera feed discovery, `CameraTexture` creation, and explicit feed teardown helpers for Godot `CameraServer`                                                                  |
+| `listCameraFeeds`, `onCameraFeedsUpdated`, `resolveCameraFeedId`, `createCameraTexture`, `deactivateCameraTexture`                                                                                                                                                                                                                                                                | Camera feed discovery, `CameraTexture` creation, and explicit feed teardown helpers for Godot `CameraServer`                                                                  |
 | `loadTexture`, `fetchRemoteTexture`, `createTextureFromBuffer`, `loadTextureFromBinary`, `computeBoundedDimensions`, `computeCoverCropPlan`, `configureRemoteTextureConcurrency`, `DEFAULT_MAX_CONCURRENT_REMOTE_LOADS` | Texture loading behind `<Img>` and `backgroundImage`: Godot paths, data and blob URIs, remote URLs (through the remote texture cache; `{ cacheKey, maxWidth, maxHeight, fit, cropPosition, mipmaps }`, bounded concurrency) |
 | `configureRemoteTextureCache`, `clearRemoteTextureCache`, `getRemoteTextureCacheStats`, `DEFAULT_REMOTE_TEXTURE_CACHE_LIMITS`                                                                                                                                                                                                                             | In-memory cache of decoded remote textures for one run: shared requests in flight, LRU bounds by count and bytes, clearing, counters                                          |
 | `htmlPlugin`                                                                                                                                                                                                                                                                                                                                              | Registers all HTML-like components globally in PascalCase and lowercase                                                                                                       |

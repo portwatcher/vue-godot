@@ -3,6 +3,8 @@
 //! A declaration is tokenised once, when the table loads. `var()` splices token
 //! lists, so the cascade never builds or parses a string.
 
+use std::collections::hash_map::DefaultHasher;
+use std::hash::Hasher;
 use std::rc::Rc;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -57,7 +59,7 @@ fn unit(name: &str) -> (Unit, f32) {
 pub type Toks = Rc<[Tok]>;
 
 pub fn tokenize(text: &str) -> Toks {
-    let mut parser = Lexer { src: text.as_bytes(), text, pos: 0 };
+    let mut parser = Lexer { src: text.as_bytes(), text, pos: 0, depth: 0 };
     parser.list().into()
 }
 
@@ -65,11 +67,28 @@ struct Lexer<'a> {
     src: &'a [u8],
     text: &'a str,
     pos: usize,
+    depth: usize,
 }
+
+/// Brackets inside brackets, and tokens in one value. More than this is no real style, and it would use up the stack or
+/// the memory.
+const DEEPEST: usize = 64;
+const LONGEST: usize = 1 << 16;
 
 impl Lexer<'_> {
     fn peek(&self, ahead: usize) -> u8 {
         self.src.get(self.pos + ahead).copied().unwrap_or(0)
+    }
+
+    fn inner(&mut self) -> Vec<Tok> {
+        if self.depth == DEEPEST {
+            self.pos = self.src.len();
+            return Vec::new();
+        }
+        self.depth += 1;
+        let list = self.list();
+        self.depth -= 1;
+        list
     }
 
     fn list(&mut self) -> Vec<Tok> {
@@ -92,7 +111,7 @@ impl Lexer<'_> {
                 }
                 b'(' => {
                     self.pos += 1;
-                    out.push(Tok::Paren(self.list().into()));
+                    out.push(Tok::Paren(self.inner().into()));
                 }
                 b'"' | b'\'' => out.push(self.string(c)),
                 b'#' => {
@@ -109,7 +128,7 @@ impl Lexer<'_> {
                         out.push(self.url());
                     } else {
                         self.pos += 1;
-                        let args = self.list();
+                        let args = self.inner();
                         out.push(Tok::Func(name.to_ascii_lowercase().into(), args.into()));
                     }
                 }
@@ -146,7 +165,7 @@ impl Lexer<'_> {
                 }
             }
         }
-        let value: f32 = self.text[start..self.pos].parse().unwrap_or(0.0);
+        let value = plain(self.text[start..self.pos].parse().unwrap_or(0.0));
         if self.peek(0) == b'%' {
             self.pos += 1;
             return Tok::Pct(value);
@@ -266,6 +285,10 @@ pub fn substitute(toks: &[Tok], lookup: &mut dyn FnMut(&str, &str) -> Option<Tok
             Tok::Paren(args) if has_var(args) => out.push(Tok::Paren(substitute(args, lookup)?.into())),
             _ => out.push(tok.clone()),
         }
+        // Variables that repeat each other double with every step.
+        if out.len() > LONGEST {
+            return None;
+        }
     }
     Some(out)
 }
@@ -294,6 +317,35 @@ pub enum Calc {
 }
 
 impl Calc {
+    pub fn hash(&self) -> u64 {
+        fn add(calc: &Calc, state: &mut impl Hasher) {
+            let (kind, numbers, inner): (u8, [f32; 2], &[Calc]) = match calc {
+                Calc::Lin { px, pct } => (0, [*px, *pct], &[]),
+                Calc::Sum(list) => (1, [0.0; 2], list),
+                Calc::Scale(inner, k) => (2, [*k, 0.0], std::slice::from_ref(inner)),
+                Calc::Min(list) => (3, [0.0; 2], list),
+                Calc::Max(list) => (4, [0.0; 2], list),
+            };
+            state.write_u8(kind);
+            state.write_usize(inner.len());
+            // 0 and -0 are equal.
+            numbers.iter().for_each(|n| state.write_u32((n + 0.0).to_bits()));
+            inner.iter().for_each(|c| add(c, state));
+        }
+        let mut state = DefaultHasher::new();
+        add(self, &mut state);
+        state.finish()
+    }
+
+    /// The number of its parts.
+    pub fn size(&self) -> usize {
+        match self {
+            Calc::Lin { .. } => 1,
+            Calc::Scale(inner, _) => 1 + inner.size(),
+            Calc::Sum(list) | Calc::Min(list) | Calc::Max(list) => 1 + list.iter().map(Calc::size).sum::<usize>(),
+        }
+    }
+
     pub fn resolve(&self, basis: f32) -> f32 {
         match self {
             Calc::Lin { px, pct } => px + pct * 0.01 * basis,
@@ -316,6 +368,11 @@ const HUGE: f32 = 3.0e7;
 
 fn finite(value: f32) -> f32 {
     if value.is_nan() { 0.0 } else { value.clamp(-HUGE, HUGE) }
+}
+
+/// A number that later steps can multiply without leaving what `f32` holds.
+fn plain(value: f32) -> f32 {
+    if value.is_nan() { 0.0 } else { value.clamp(-1.0e9, 1.0e9) }
 }
 
 pub fn dim_px(value: f32, unit: Unit, u: &Units) -> Option<f32> {
@@ -413,7 +470,7 @@ fn math_function(name: &str, args: &[Tok], u: &Units) -> Option<Term> {
         "sqrt" => a.sqrt(),
         _ => a.powf(b),
     };
-    Some(if length { Term::Len(Calc::Lin { px: result, pct: 0.0 }) } else { Term::Num(result) })
+    Some(if length { Term::Len(Calc::Lin { px: finite(result), pct: 0.0 }) } else { Term::Num(result) })
 }
 
 pub fn split_commas(toks: &[Tok]) -> impl Iterator<Item = &[Tok]> {
@@ -446,8 +503,8 @@ fn min_max(terms: Vec<Term>, min: bool) -> Option<Term> {
 fn scale(term: Term, k: f32) -> Term {
     match term {
         Term::Num(n) => Term::Num(n * k),
-        Term::Len(Calc::Lin { px, pct }) => Term::Len(Calc::Lin { px: finite(px * k), pct: pct * k }),
-        Term::Len(other) => Term::Len(Calc::Scale(Box::new(other), k)),
+        Term::Len(Calc::Lin { px, pct }) => Term::Len(Calc::Lin { px: finite(px * k), pct: finite(pct * k) }),
+        Term::Len(other) => Term::Len(Calc::Scale(Box::new(other), finite(k))),
     }
 }
 
@@ -455,7 +512,7 @@ fn plus(left: Term, right: Term) -> Option<Term> {
     Some(match (left, right) {
         (Term::Num(a), Term::Num(b)) => Term::Num(a + b),
         (Term::Len(a), Term::Len(b)) => Term::Len(match (a, b) {
-            (Calc::Lin { px: ax, pct: ap }, Calc::Lin { px: bx, pct: bp }) => Calc::Lin { px: ax + bx, pct: ap + bp },
+            (Calc::Lin { px: ax, pct: ap }, Calc::Lin { px: bx, pct: bp }) => Calc::Lin { px: finite(ax + bx), pct: finite(ap + bp) },
             (a, b) => Calc::Sum(vec![a, b]),
         }),
         (Term::Len(a), Term::Num(n)) | (Term::Num(n), Term::Len(a)) if n == 0.0 => Term::Len(a),
@@ -506,7 +563,7 @@ fn product(toks: &[Tok], index: &mut usize, u: &Units) -> Option<Term> {
 
 pub fn number(tok: &Tok, u: &Units) -> Option<f32> {
     match term(tok, u)? {
-        Term::Num(n) => Some(n),
+        Term::Num(n) => Some(plain(n)),
         _ => None,
     }
 }
@@ -514,7 +571,7 @@ pub fn number(tok: &Tok, u: &Units) -> Option<f32> {
 /// A number where a percentage counts as a fraction (opacity, scale, alpha).
 pub fn fraction(tok: &Tok, u: &Units) -> Option<f32> {
     match term(tok, u)? {
-        Term::Num(n) => Some(n),
+        Term::Num(n) => Some(plain(n)),
         Term::Len(Calc::Lin { px, pct }) if px == 0.0 => Some(pct * 0.01),
         _ => None,
     }
@@ -698,9 +755,10 @@ fn color_function(name: &str, args: &[Tok], current: Rgba, u: &Units) -> Option<
             }
             Tok::Ident(word) if &**word == "none" => {}
             _ => {
-                *channels.get_mut(index)? = match term(tok, u)? {
-                    Term::Num(n) => n,
-                    Term::Len(Calc::Lin { px, pct }) if px == 0.0 => pct * 0.01 * full[index],
+                let whole = full.get(index)?;
+                channels[index] = match term(tok, u)? {
+                    Term::Num(n) => plain(n),
+                    Term::Len(Calc::Lin { px, pct }) if px == 0.0 => pct * 0.01 * whole,
                     _ => return None,
                 };
             }

@@ -28,7 +28,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
 
     steps:
       - name: Checkout
@@ -49,6 +49,11 @@ jobs:
       - name: Engine tests
         working-directory: packages/css/native
         run: cargo test --locked --manifest-path core/Cargo.toml
+
+      # What the app gets: overflowing numbers wrap, and the nesting test runs with the stack of Android.
+      - name: Engine tests, optimised
+        working-directory: packages/css/native
+        run: cargo test --release --locked --manifest-path core/Cargo.toml
 
   android:
     runs-on: ubuntu-latest

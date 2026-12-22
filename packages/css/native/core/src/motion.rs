@@ -257,7 +257,7 @@ fn paused(tok: &Tok) -> Option<bool> {
 }
 
 fn count(tok: &Tok, u: &Units) -> Option<f32> {
-    if word(tok) == "infinite" { Some(f32::INFINITY) } else { value::number(tok, u) }
+    if word(tok) == "infinite" { Some(f32::INFINITY) } else { value::number(tok, u).filter(|n| *n >= 0.0) }
 }
 
 /// `transition`, `animation` and their long forms.
@@ -477,16 +477,22 @@ impl Mix for CompactLength {
         }
         // The pool keeps every value, so there is a limited number of steps.
         let t = (t * 128.0).round() / 128.0;
-        let one = |v: &CompactLength, k: f32, calcs: &CalcPool| {
-            let whole = match v.tag() {
-                CompactLength::LENGTH_TAG => Calc::Lin { px: v.value(), pct: 0.0 },
-                CompactLength::PERCENT_TAG => Calc::Lin { px: 0.0, pct: v.value() * 100.0 },
-                _ => calcs.get(v.calc_value()),
-            };
-            Calc::Scale(Box::new(whole), k)
+        let one = |v: &CompactLength, k: f32, calcs: &CalcPool| match v.tag() {
+            CompactLength::LENGTH_TAG => Calc::Lin { px: v.value() * k, pct: 0.0 },
+            CompactLength::PERCENT_TAG => Calc::Lin { px: 0.0, pct: v.value() * 100.0 * k },
+            _ => match calcs.get(v.calc_value()) {
+                Calc::Lin { px, pct } => Calc::Lin { px: px * k, pct: pct * k },
+                other => Calc::Scale(Box::new(other), k),
+            },
         };
-        let sum = Calc::Sum(vec![one(self, 1.0 - t, calcs), one(to, t, calcs)]);
-        CompactLength::calc(calcs.handle(sum))
+        let mixed = match (one(self, 1.0 - t, calcs), one(to, t, calcs)) {
+            // A chain of interrupted transitions stays one flat value.
+            (Calc::Lin { px: ax, pct: ap }, Calc::Lin { px: bx, pct: bp }) => Calc::Lin { px: ax + bx, pct: ap + bp },
+            // Transitions that interrupt each other for ever would make it longer and longer.
+            (a, b) if a.size() + b.size() > 64 => return *to,
+            (a, b) => Calc::Sum(vec![a, b]),
+        };
+        CompactLength::calc(calcs.handle(mixed))
     }
 }
 
@@ -503,7 +509,23 @@ macro_rules! lengths {
         }
     )*};
 }
-lengths!(Dimension, LengthPercentage, LengthPercentageAuto, MinTrackSizingFunction, MaxTrackSizingFunction);
+lengths!(Dimension, LengthPercentageAuto, MinTrackSizingFunction, MaxTrackSizingFunction);
+
+/// Paddings and gaps. A curve that goes beyond its ends does not make them negative.
+impl Mix for LengthPercentage {
+    fn mixes(&self, to: &Self) -> bool {
+        self.into_raw().mixes(&to.into_raw())
+    }
+    fn mix(&self, to: &Self, t: f32, calcs: &mut CalcPool) -> Self {
+        let raw = self.into_raw().mix(&to.into_raw(), t, calcs);
+        match raw.tag() {
+            CompactLength::LENGTH_TAG => LengthPercentage::length(raw.value().max(0.0)),
+            CompactLength::PERCENT_TAG => LengthPercentage::percent(raw.value().max(0.0)),
+            // SAFETY: a mix of two lengths, percentages or calcs is one of them too.
+            _ => unsafe { LengthPercentage::from_raw(self.into_raw().mix(&to.into_raw(), t.clamp(0.0, 1.0), calcs)) },
+        }
+    }
+}
 
 type Tracks = Vec<GridTemplateComponent<Ident>>;
 
@@ -700,7 +722,7 @@ impl Animation {
         self.held.unwrap_or_else(|| now - self.start.unwrap_or(now)) - f64::from(self.plan.wait)
     }
     fn total(&self) -> f64 {
-        if self.plan.length <= 0.0 { 0.0 } else { f64::from(self.plan.length) * f64::from(self.plan.count) }
+        if self.plan.length <= 0.0 { 0.0 } else { (f64::from(self.plan.length) * f64::from(self.plan.count)).max(0.0) }
     }
     /// Progress inside the current iteration, with the direction. `None` when the animation has no effect.
     fn progress(&self, now: f64) -> Option<f32> {
@@ -753,6 +775,15 @@ fn finish(out: &mut Style, channel: Channel, from: &Style, to: &Style) {
     }
 }
 
+impl Effects {
+    /// Every style that a movement goes from or to.
+    pub fn styles(&self) -> impl Iterator<Item = &Rc<Style>> {
+        let runs = self.transitions.iter().flat_map(|r| [&r.from, &r.to, &r.back]);
+        let stops = self.animations.iter().flat_map(|a| a.tracks.iter().flat_map(|(_, stops)| stops.iter().map(|(_, style, _)| style)));
+        std::iter::once(&self.base).chain(runs).chain(stops)
+    }
+}
+
 /// What moves on one element. `base` is its style without the movement.
 pub struct Effects {
     pub base: Rc<Style>,
@@ -793,9 +824,7 @@ impl Engine {
         }
         let next = self.moved_style(&effects);
         self.nodes[node as usize].effects = Some(effects);
-        if !self.moving.contains(&node) {
-            self.moving.push(node);
-        }
+        self.note_moving(node);
         if *shown == *next { shown } else { next }
     }
 
@@ -955,7 +984,17 @@ impl Engine {
             run.channel.mix(&mut out, &run.from, &run.to, run.progress(self.motion_now), &mut calcs);
             finish(&mut out, run.channel, &run.from, &run.to);
         }
+        style::bound(&mut out);
         Rc::new(out)
+    }
+
+    /// Puts a node on the list of what moves, once.
+    fn note_moving(&mut self, node: NodeId) {
+        let flags = &mut self.nodes[node as usize].flags;
+        if *flags & flag::MOVING == 0 {
+            *flags |= flag::MOVING;
+            self.moving.push(node);
+        }
     }
 
     /// Moves everything to the time of this frame.
@@ -964,7 +1003,11 @@ impl Engine {
         let begin = now - (now - self.motion_now).clamp(0.0, 1000.0 / 60.0);
         self.motion_now = now;
         let mut inherited = false;
-        for node in std::mem::take(&mut self.moving) {
+        let moving = std::mem::take(&mut self.moving);
+        for &node in &moving {
+            self.nodes[node as usize].flags &= !flag::MOVING;
+        }
+        for node in moving {
             if self.nodes[node as usize].flags & flag::LIVE == 0 {
                 continue;
             }
@@ -973,7 +1016,7 @@ impl Engine {
             if self.was_shown(node) && resting(&effects) {
                 // It stays in the list, because the animation starts again when the element is hidden and shown.
                 self.nodes[node as usize].effects = Some(effects);
-                self.moving.push(node);
+                self.note_moving(node);
                 continue;
             }
             if !self.was_shown(node) {
@@ -985,7 +1028,7 @@ impl Engine {
                 }
                 if !effects.animations.is_empty() {
                     self.nodes[node as usize].effects = Some(effects);
-                    self.moving.push(node);
+                    self.note_moving(node);
                 } else {
                     self.nodes[node as usize].style = effects.base;
                 }
@@ -1008,7 +1051,7 @@ impl Engine {
             let next = self.moved_style(&effects);
             if !effects.transitions.is_empty() || !effects.animations.is_empty() {
                 self.nodes[node as usize].effects = Some(effects);
-                self.moving.push(node);
+                self.note_moving(node);
             }
             inherited |= self.show(node, next);
         }

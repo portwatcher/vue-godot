@@ -2,7 +2,7 @@
 
 use crate::container::Containment;
 use crate::dom::{Tree, Kind, NodeId, NONE};
-use crate::engine::{flag, hosted, Engine};
+use crate::engine::{flag, hosted, Engine, LAYOUT_STACK};
 use crate::host::{wrap, Run, Seg};
 use crate::style::{Align, Case, Ident, LineHeight, OverflowWrap, Style, VAlign, WordBreak, WrapStyle};
 use crate::value::Calc;
@@ -804,21 +804,27 @@ impl Engine {
     }
 
     /// Shows a picture of the host in the content box, or takes it away. `size` is the natural size if nobody set one.
-    pub fn set_picture(&mut self, id: u32, size: Option<[f32; 2]>) {
-        self.set_hosted(id, hosted::PICTURE, size.is_some());
+    pub fn set_picture(&mut self, id: u32, size: Option<[f32; 2]>) -> bool {
+        if !self.set_hosted(id, hosted::PICTURE, size.is_some()) {
+            return false;
+        }
         let node = self.node_of(id);
-        if let Some([width, height]) = size.filter(|_| node != NONE && self.nodes[node as usize].natural.is_none()) {
+        if let Some([width, height]) = size.filter(|_| self.nodes[node as usize].natural.is_none()) {
             self.set_natural_size(id, width, height);
         }
+        true
     }
 
-    pub fn set_hosted(&mut self, id: u32, bit: u8, on: bool) {
+    /// Returns whether the node exists. The host keeps nothing for a node that is gone, because nobody would free it.
+    pub fn set_hosted(&mut self, id: u32, bit: u8, on: bool) -> bool {
         let node = self.node_of(id);
-        if node != NONE {
-            let bits = &mut self.nodes[node as usize].hosted;
-            *bits = if on { *bits | bit } else { *bits & !bit };
-            self.redraw(node);
+        if node == NONE {
+            return false;
         }
+        let bits = &mut self.nodes[node as usize].hosted;
+        *bits = if on { *bits | bit } else { *bits & !bit };
+        self.redraw(node);
+        true
     }
 
     /// Where a control of the host goes: the item it belongs to, its place in the item, and the matrix of the item in the viewport.
@@ -857,6 +863,7 @@ impl Engine {
     fn lay_out(&mut self) {
         self.layout_dirty = false;
         self.paint_dirty = true;
+        self.stack = stack_address();
         self.ensure_box(self.root, NONE);
         self.build_boxes(self.root);
         let space = Size { width: AvailableSpace::Definite(self.env.width), height: AvailableSpace::Definite(self.env.height) };
@@ -900,6 +907,13 @@ fn limit_picture(natural: Size<f32>, style: &TStyle<Ident>, parent: Size<Option<
     let size = natural.map(|v| v * k);
     let k = grow(size.width, min.width, edges.width).max(grow(size.height, min.height, edges.height));
     size.map(|v| v * k)
+}
+
+/// Where the stack is now. Two of these tell how much a call has used.
+#[inline(never)]
+fn stack_address() -> usize {
+    let here = 0u8;
+    std::ptr::from_ref(std::hint::black_box(&here)) as usize
 }
 
 fn collapse(raw: &str, style: &Rc<Style>, space: &mut bool) -> String {
@@ -1020,6 +1034,9 @@ impl taffy::LayoutPartialTree for Engine {
     }
 
     fn compute_child_layout(&mut self, node: TId, mut inputs: LayoutInput) -> LayoutOutput {
+        if self.stack.abs_diff(stack_address()) > LAYOUT_STACK {
+            return LayoutOutput::HIDDEN;
+        }
         // CSS has one content height, not a smallest and a largest one. For the smallest one Taffy gives no height
         // to the rows of clipped grid items.
         if inputs.available_space.height == AvailableSpace::MinContent {
