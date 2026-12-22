@@ -166,7 +166,19 @@ async function openPage(action = 'browser/sign-in') {
   await sleep(2500)
 }
 
-const tapHttps = () => shell(`input tap ${width / 2} ${Math.round(height * 0.3)}`)
+/** The answers of Android other than "approved"; see tapHttps(). */
+const lostApprovals = []
+/**
+ * Some seconds after the installation Android's own check of the host ends. It
+ * fails for this host and takes the approval back; the browser then opens the
+ * link itself. So approve again right before the tap.
+ */
+const tapHttps = () => {
+  const state = /app\.vuegodot\.test: (\S+)/.exec(shell(`pm get-app-links ${APP}`))?.[1]
+  if (state !== 'approved') lostApprovals.push(state)
+  approveHttpsLinks()
+  shell(`input tap ${width / 2} ${Math.round(height * 0.3)}`)
+}
 const tapScheme = () => shell(`input tap ${width / 2} ${Math.round(height * 0.72)}`)
 
 /** Close the browser; its first back may only close a tip of the browser. */
@@ -836,5 +848,6 @@ try {
   shell(`am clear-debug-app; rm -f ${CHROME_FLAGS}`)
   shell(`rm -f /sdcard/Download/${PICK} /sdcard/Download/vuegodot-demo*.txt /sdcard/Pictures/${PHOTO} /sdcard/vuegodot-proof.xml`)
 }
+if (lostApprovals.length > 0) console.log(`\nAndroid took the approval of the host back: state ${lostApprovals.join(', ')}`)
 console.log(`\n${failures} failed`)
 process.exitCode = failures > 0 ? 1 : 0
