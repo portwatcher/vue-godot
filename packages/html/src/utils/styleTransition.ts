@@ -40,6 +40,7 @@ interface GodotTweenLike {
 interface TweenableGodotNode {
   create_tween?: () => GodotTweenLike
   set?: (property: string, value: unknown) => void
+  set_indexed?: (path: string, value: unknown) => void
 }
 
 export interface ResolvedStyleTransition {
@@ -673,6 +674,12 @@ function applyTargetValue(
   property: string,
   value: unknown,
 ): void {
+  // Object.set() ignores a sub-path such as `position:y` without an error.
+  if (property.includes(':') && node.set_indexed) {
+    node.set_indexed(property, value)
+    return
+  }
+
   if (node.set) {
     node.set(property, value)
     return

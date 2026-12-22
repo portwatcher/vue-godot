@@ -14,6 +14,9 @@ import {
 } from '../utils/scrollContainer.js'
 import {
   normalizeHtmlStyle,
+  resolveBorderWidths,
+  resolveMargin,
+  resolvePadding,
   toNumericPixels,
   type HtmlStyle,
 } from '../utils/styleMapping.js'
@@ -64,7 +67,9 @@ interface VerticalScrollbarSource {
   get_v_scroll_bar: () => unknown
 }
 
-function hasScrollVertical(value: unknown): value is { scroll_vertical: number } {
+function hasScrollVertical(
+  value: unknown,
+): value is { scroll_vertical: number } {
   return (
     typeof value === 'object' &&
     value !== null &&
@@ -79,7 +84,9 @@ function hasVerticalScrollbarSource(
     return false
   }
 
-  return typeof (value as Record<string, unknown>).get_v_scroll_bar === 'function'
+  return (
+    typeof (value as Record<string, unknown>).get_v_scroll_bar === 'function'
+  )
 }
 
 function isGodotSignal(value: unknown): value is GodotSignalLike {
@@ -169,6 +176,28 @@ function resolveViewportHeight(
   }
 
   return itemHeight * 10
+}
+
+/**
+ * The style of one row. The spacers count `itemHeight` for each row, so the
+ * padding, border and margin of `itemStyle` are part of that height.
+ */
+function resolveRowStyle(
+  itemStyle: HtmlStyle | undefined,
+  itemHeight: number,
+): HtmlStyle {
+  const style = itemStyle ?? {}
+  const edges = [
+    resolvePadding(style),
+    resolveBorderWidths(style),
+    resolveMargin(style),
+  ]
+  const outside = edges.reduce(
+    (sum, edge) => sum + (edge ? edge.top + edge.bottom : 0),
+    0,
+  )
+
+  return { ...style, height: Math.max(0, itemHeight - outside) }
 }
 
 /**
@@ -294,7 +323,10 @@ export const VirtualList = defineComponent({
       const itemHeight = positiveFinite(props.itemHeight, 32)
       const style = resolveStyle(props.style).style
       const contentStyle = normalizeHtmlStyle(props.contentStyle)
-      const itemStyle = normalizeHtmlStyle(props.itemStyle)
+      const rowStyle = resolveRowStyle(
+        normalizeHtmlStyle(props.itemStyle),
+        itemHeight,
+      )
       const viewportHeight = resolveViewportHeight(
         props.height,
         style,
@@ -364,10 +396,7 @@ export const VirtualList = defineComponent({
             Div,
             {
               key,
-              style: {
-                ...(itemStyle ?? {}),
-                height: itemHeight,
-              },
+              style: rowStyle,
             },
             createDefaultSlot(() => rowChildren),
           ),
@@ -385,6 +414,8 @@ export const VirtualList = defineComponent({
             style: {
               ...(contentStyle ?? {}),
               flexDirection: 'column',
+              // A gap would move every row away from its computed offset.
+              gap: 0,
             },
           },
           createDefaultSlot(() => children),

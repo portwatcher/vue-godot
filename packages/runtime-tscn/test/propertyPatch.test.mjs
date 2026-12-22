@@ -91,3 +91,30 @@ test('warns when Godot rejects an unsupported prop update', () => {
   assert.match(warnings[0], /may be unsupported/)
   assert.match(warnings[0], /missingProp is not supported/)
 })
+
+/** Like Godot: set() ignores a sub-path, set_indexed() writes it. */
+function createIndexedTarget() {
+  const size = { x: 10, y: 20 }
+  return {
+    size,
+    target: {
+      has_method: () => true,
+      get: () => null,
+      set() {},
+      get_indexed: (path) => size[path.split(':')[1]],
+      set_indexed(path, value) {
+        size[path.split(':')[1]] = value
+      },
+    },
+  }
+}
+
+test('sets one part of a property and restores it on removal', () => {
+  const { size, target } = createIndexedTarget()
+
+  patchGodotProperty(target, 'custom_minimum_size:y', 56)
+  assert.deepEqual(size, { x: 10, y: 56 })
+
+  patchGodotProperty(target, 'custom_minimum_size:y', null)
+  assert.deepEqual(size, { x: 10, y: 20 })
+})
