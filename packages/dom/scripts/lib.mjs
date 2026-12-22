@@ -73,7 +73,7 @@ export async function createProject(entry, { platform = 'macos', arch = 'arm64',
     fs.writeFileSync(descriptor, fs.readFileSync(descriptor, 'utf8').replace(/^(macos|android)\.debug.*$/gm, (line) => line.replace(/template_debug/g, 'template_release')))
   }
   fs.writeFileSync(path.join(project, '.godot/extension_list.cfg'), 'res://addons/vuegodot_css/vuegodot_css.gdextension\nres://addons/godot_js_runtime/godot_js_runtime.gdextension\n')
-  fs.writeFileSync(path.join(project, 'project.godot'), `config_version=5\n[application]\nconfig/name="dom bench"\nrun/main_scene="res://main.tscn"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\nrenderer/rendering_method.mobile="gl_compatibility"\ntextures/vram_compression/import_etc2_astc=true\nenvironment/defaults/default_clear_color=Color(1, 1, 1, 1)\n${settings}`)
+  fs.writeFileSync(path.join(project, 'project.godot'), `config_version=5\n[application]\nconfig/name="dom bench"\nrun/main_scene="res://main.tscn"\n[internationalization]\nlocale/include_text_server_data=true\n[rendering]\nrenderer/rendering_method="gl_compatibility"\nrenderer/rendering_method.mobile="gl_compatibility"\ntextures/vram_compression/import_etc2_astc=true\nenvironment/defaults/default_clear_color=Color(1, 1, 1, 1)\n${settings}`)
   fs.writeFileSync(path.join(project, 'main.tscn'), '[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://dist/main.js" id="1"]\n[node name="Main" type="Control"]\nscript = ExtResource("1")\n')
   return fs.statSync(path.join(project, 'dist/main.js')).size
 }
