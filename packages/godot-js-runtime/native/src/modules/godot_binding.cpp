@@ -5675,32 +5675,36 @@ struct GodotBinding::Impl {
 		return true;
 	}
 
-	bool is_editor_runtime() {
-		if (editor_hint_cache.has_value()) {
-			return *editor_hint_cache;
-		}
+	// Calls an Engine query that returns bool; false when the call fails.
+	bool query_engine(const char *method, const godot::Variant *argument = nullptr) {
 		godot::StringName engine_name("Engine");
 		GDExtensionObjectPtr owner =
 				godot::gdextension_interface::global_get_singleton(
 						engine_name._native_ptr());
 		if (owner == nullptr) {
-			editor_hint_cache = false;
 			return false;
 		}
 		godot::Variant engine = object_variant(owner);
 		godot::Variant result;
 		GDExtensionCallError call_error{};
 		engine.callp(
-				godot::StringName("is_editor_hint"),
-				nullptr,
-				0,
+				godot::StringName(method),
+				argument == nullptr ? nullptr : &argument,
+				argument == nullptr ? 0 : 1,
 				result,
 				call_error);
-		editor_hint_cache = call_error.error == GDEXTENSION_CALL_OK &&
-				static_cast<bool>(result);
+		return call_error.error == GDEXTENSION_CALL_OK && static_cast<bool>(result);
+	}
+
+	bool is_editor_runtime() {
+		if (!editor_hint_cache.has_value()) {
+			editor_hint_cache = query_engine("is_editor_hint");
+		}
 		return *editor_hint_cache;
 	}
 
+	// null for a singleton that this engine does not have: an editor one outside
+	// the editor, or one that the platform lacks (TextureStreaming on Web).
 	JSValue singleton_object(std::uint32_t singleton_index) {
 		const generated::BindingSingleton &singleton = generated::SINGLETONS[singleton_index];
 		if (singleton.class_index >= 0 &&
@@ -5708,6 +5712,10 @@ struct GodotBinding::Impl {
 						generated::CLASSES[singleton.class_index].api_type,
 						"editor") == 0 &&
 				!is_editor_runtime()) {
+			return JS_NULL;
+		}
+		const godot::Variant name = godot::StringName(singleton.name);
+		if (!query_engine("has_singleton", &name)) {
 			return JS_NULL;
 		}
 		return named_singleton_object(singleton.name);

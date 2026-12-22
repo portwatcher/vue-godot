@@ -265,7 +265,9 @@ first lookup of a member that the constructor does not have yet (so static
 methods and constants exist before any instance). Singletons of such classes
 fill on their first property lookup; a singleton object carries the
 constants, enums and static methods of its class and of its ancestors (Godot's `IP`
-singleton is a platform subclass such as `IPUnix`). On the pinned Godot version
+singleton is a platform subclass such as `IPUnix`). A singleton that the
+running engine lacks is exported as `null`: an editor singleton outside the
+editor, or one that a platform does not have, such as `TextureStreaming` on Web. On the pinned Godot version
 nothing extra runs for generated classes.
 
 On a newer Godot, the static surface of the generated classes stays
