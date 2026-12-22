@@ -988,7 +988,8 @@ impl Engine {
         let output = self.layout_ifc(node, inputs);
         let style = self.nodes[node as usize].style.clone();
         let free = inputs.known_dimensions.height.is_none() && style.layout.size.height.is_auto() && style.layout.aspect_ratio.is_none();
-        if !free || !self.shows_alt(node) || style.outer == crate::style::Outer::Inline {
+        let inline = style.outer == crate::style::Outer::Inline && style.layout.display == Display::Block;
+        if !free || inline || !self.shows_alt(node) {
             return output;
         }
         let Some(ratio) = self.size_hints(node)[2] else { return output };

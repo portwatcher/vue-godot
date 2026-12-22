@@ -1142,6 +1142,10 @@ impl Engine {
         let mut style = self.cascade(node, parent, &key.rules, &decls, inline.as_deref(), pseudo, replaced && !alt, hints, container);
         // What does not fit into a picture is cut off, also when it is a text.
         style.clips |= alt;
+        if alt && style.outer == Outer::Inline && style.layout.display == Display::Block {
+            // An inline box has no size of its own, also not from the attributes.
+            style.layout.size = taffy::geometry::Size::auto();
+        }
         let style = Rc::new(style);
         self.uses_counters |= style.counters.is_some();
         if sharable {

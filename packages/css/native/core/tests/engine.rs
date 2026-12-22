@@ -1095,7 +1095,7 @@ fn a_failed_picture_shows_its_text() {
         (3, 1, "div", "", "display: flex"),
         (4, 3, "img", "", ""),
         (5, 1, "img", "", "display: block; max-width: 100%; height: auto"),
-        (6, 1, "img", "", "width: 100px; height: 50px"),
+        (6, 1, "img", "", "display: inline-block; width: 100px; height: 50px"),
     ]);
     let sizes = |page: &mut Page| [2, 4, 5, 6].map(|id| (page.rect(id)[2], page.rect(id)[3]));
     let before = sizes(&mut page);
@@ -1203,4 +1203,15 @@ fn a_failed_picture_keeps_the_ratio_of_its_attributes() {
     page.engine.set_attribute(2, "height", Some("80"));
     page.flush();
     assert_eq!(page.rect(2)[3], 80.0);
+    // An inline box is as large as its text, but for a smallest size.
+    for (style, size) in [
+        ("", (40.0, 24.0)),
+        ("width: 100px; height: 50px", (40.0, 24.0)),
+        ("min-width: 100px; min-height: 50px", (100.0, 50.0)),
+        ("display: inline-block; height: auto", (100.0, 80.0)),
+    ] {
+        page.engine.set_attribute(2, "style", Some(style));
+        page.flush();
+        assert_eq!((page.rect(2)[2], page.rect(2)[3]), size, "{style}");
+    }
 }
