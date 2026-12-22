@@ -749,6 +749,9 @@ impl Engine {
         }
         if self.nodes[node as usize].control.is_some() {
             self.refresh_control(node);
+            if matches!(&**self.atoms.name(name), "rows" | "cols" | "size") {
+                self.dirty_layout(node);
+            }
         }
     }
 

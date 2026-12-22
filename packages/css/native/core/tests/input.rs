@@ -716,3 +716,14 @@ fn the_empty_space_of_a_dialog_takes_the_focus() {
     page.engine.show_top_layer(2, TopKind::Modal);
     assert_eq!(page.focused(), 2, "nothing else is there");
 }
+
+#[test]
+fn the_size_attributes_of_a_control_change_its_box() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "textarea", "", "display: inline-block"), (3, 1, "input", "", "display: inline-block")]);
+    let (area, field) = (page.rect(2), page.rect(3));
+    page.engine.set_attribute(2, "rows", Some("4"));
+    page.engine.set_attribute(3, "size", Some("10"));
+    assert_eq!((page.rect(2)[3], page.rect(3)[2]), (area[3] * 2.0, field[2] / 2.0));
+    page.engine.set_attribute(2, "rows", None);
+    assert_eq!(page.rect(2), area);
+}
