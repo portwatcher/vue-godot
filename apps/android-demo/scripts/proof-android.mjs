@@ -203,7 +203,7 @@ const checks = {
     const { initialUrl } = await restart('vgdemo://hello?x=1')
     equal(initialUrl, 'vgdemo://hello?x=1', 'initial link')
     const installed = await report('installed')
-    equal(installed.states.length, 15, 'services')
+    equal(installed.states.length, 16, 'services')
     equal(installed.states.filter((state) => !state.endsWith(' supported')), ['microphone-capture permission-denied', 'notifications permission-denied'], 'states before the user allowed anything')
     return `add-on ${installed.version}`
   },
@@ -550,7 +550,7 @@ const checks = {
     await restart()
     run('audio/stream')
     await tapElement(/permission_deny_button/)
-    equal((await report('stream-refused')).name, 'NotAllowedError', 'refused')
+    equal((await report('stream-refused')).error, 'NotAllowedError', 'refused')
     run('audio/stream')
     await tapElement(/permission_allow_foreground_only_button/)
     const { sampleRate, channelCount } = await report('stream')
@@ -794,7 +794,7 @@ async function runCheck(check) {
     if (error instanceof NotRun) return { result: 'not run', detail: error.message }
     failures++
     // The whole log of the device, to look into the failure.
-    fs.writeFileSync(path.join(path.dirname(apk), `proof-failure-${failures}.log`), adb('logcat', '-d'))
+    fs.writeFileSync(path.join(path.dirname(apk), `proof-failure-${path.basename(apk, '.apk')}-${failures}.log`), adb('logcat', '-d'))
     const messages = adb('logcat', '-d', '-v', 'raw', '-s', 'VueGodotAndroid:D').split('\n').slice(-12).join('; ')
     return { result: 'FAIL', detail: `${error.message} [add-on: ${messages}]` }
   }

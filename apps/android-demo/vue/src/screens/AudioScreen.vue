@@ -45,7 +45,7 @@ async function openStream() {
     stream = (await navigator.mediaDevices.getUserMedia({ audio: true })) as unknown as GodotMediaStream
   } catch (error) {
     const { name, message } = error as Error
-    return report('stream-refused', { name, message })
+    return report('stream-refused', { error: name, message })
   }
   const [track] = stream.getAudioTracks()
   const collected = new StreamPeerBuffer()
