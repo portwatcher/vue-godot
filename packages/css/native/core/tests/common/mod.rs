@@ -2,6 +2,7 @@
 //! The engine with a test double instead of Godot: every character is half an em wide.
 
 use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use vuegodot_css_core::engine::{Engine, Env};
 use vuegodot_css_core::host::{wrap, BoxPaint, Host, ItemState, Run, Seg, TextInput};
@@ -30,10 +31,25 @@ pub struct Log {
 pub struct Double {
     pub log: Rc<RefCell<Log>>,
     /// Characters with the run they belong to and their width.
-    paragraphs: Vec<Vec<(char, u32, f32)>>,
-    items: u32,
+    paragraphs: HashMap<u32, Paragraph>,
+    last_paragraph: u32,
+    items: HashSet<u32>,
+    last_item: u32,
     /// Widths of the characters of each committed part.
-    parts: Vec<Vec<f32>>,
+    parts: HashMap<u32, Vec<f32>>,
+    last_part: u32,
+}
+
+#[derive(Default)]
+struct Paragraph {
+    text: Vec<(char, u32, f32)>,
+    parts: Vec<u32>,
+}
+
+impl Double {
+    fn item(&self, item: u32) {
+        assert!(self.items.contains(&item), "item {item} is gone");
+    }
 }
 
 impl Host for Double {
@@ -53,12 +69,17 @@ impl Host for Double {
             out.extend(run.text.chars().map(|c| (c, i as u32, run.size * 0.5 + run.letter_spacing)));
         }
         let width = out.iter().map(|c| c.2).sum();
-        self.paragraphs.push(out);
+        self.last_paragraph += 1;
+        self.paragraphs.insert(self.last_paragraph, Paragraph { text: out, parts: Vec::new() });
         self.log.borrow_mut().live_paragraphs += 1;
-        (self.paragraphs.len() as u32, width)
+        (self.last_paragraph, width)
     }
     fn wrap(&mut self, paragraph: u32, width: f32, flags: u32, out: &mut Vec<Seg>) {
-        let text = &self.paragraphs[paragraph as usize - 1];
+        let Paragraph { text, parts } = self.paragraphs.get_mut(&paragraph).expect("a paragraph");
+        // A new commit takes the place of the old one.
+        if flags & wrap::COMMIT != 0 {
+            parts.drain(..).for_each(|part| drop(self.parts.remove(&part)));
+        }
         let (mut line, mut x, mut start) = (0, 0.0, 0);
         while start < text.len() {
             let end = text[start..].iter().position(|c| c.0 == ' ').map_or(text.len(), |n| start + n + 1);
@@ -77,14 +98,15 @@ impl Host for Double {
                     last => {
                         let from = last.filter(|s| s.run == *run).map_or(0, |s| s.end);
                         if commit {
-                            self.parts.push(Vec::new());
+                            self.last_part += 1;
+                            parts.push(self.last_part);
                         }
-                        let handle = if commit { self.parts.len() as u32 } else { 0 };
+                        let handle = if commit { self.last_part } else { 0 };
                         out.push(Seg { line, run: *run, x, width: *w, handle, start: from, end: from + 1 });
                     }
                 }
                 if commit {
-                    self.parts.last_mut().unwrap().push(*w);
+                    self.parts.entry(self.last_part).or_default().push(*w);
                 }
                 x += w;
             }
@@ -93,22 +115,35 @@ impl Host for Double {
     }
     fn free_paragraph(&mut self, paragraph: u32) {
         // 0 is a paragraph that was never shaped.
-        self.log.borrow_mut().live_paragraphs -= i32::from(paragraph != 0);
+        if paragraph != 0 {
+            let gone = self.paragraphs.remove(&paragraph).expect("a paragraph that is freed once");
+            gone.parts.iter().for_each(|part| drop(self.parts.remove(part)));
+            self.log.borrow_mut().live_paragraphs -= 1;
+        }
     }
     fn new_item(&mut self) -> u32 {
         self.log.borrow_mut().live_items += 1;
-        self.items += 1;
-        self.items
+        self.last_item += 1;
+        self.items.insert(self.last_item);
+        self.last_item
     }
-    fn free_item(&mut self, _: u32) {
+    fn free_item(&mut self, item: u32) {
+        assert!(self.items.remove(&item), "item {item} is freed once");
         self.log.borrow_mut().live_items -= 1;
     }
-    fn update_item(&mut self, _: u32, _: &ItemState) {}
-    fn clear_item(&mut self, _: u32) {}
-    fn draw_box(&mut self, _: u32, _: &BoxPaint) {
+    fn update_item(&mut self, item: u32, _: &ItemState) {
+        self.item(item);
+    }
+    fn clear_item(&mut self, item: u32) {
+        self.item(item);
+    }
+    fn draw_box(&mut self, item: u32, _: &BoxPaint) {
+        self.item(item);
         self.log.borrow_mut().boxes += 1;
     }
-    fn draw_text(&mut self, _: u32, _: u32, _: f32, _: f32, _: Rgba) {
+    fn draw_text(&mut self, item: u32, part: u32, _: f32, _: f32, _: Rgba) {
+        self.item(item);
+        assert!(self.parts.contains_key(&part), "part {part} is gone");
         self.log.borrow_mut().texts += 1;
     }
     fn draw_polygon(&mut self, _: u32, _: &[[f32; 2]], _: Rgba) {}
@@ -126,10 +161,10 @@ impl Host for Double {
         self.log.borrow_mut().let_go.push(node);
     }
     fn caret_x(&mut self, seg: u32, character: u32) -> f32 {
-        self.parts[seg as usize - 1].iter().take(character as usize).sum()
+        self.parts[&seg].iter().take(character as usize).sum()
     }
     fn hit_char(&mut self, seg: u32, x: f32) -> u32 {
-        let widths = &self.parts[seg as usize - 1];
+        let widths = &self.parts[&seg];
         (x / widths[0]).round().clamp(0.0, widths.len() as f32) as u32
     }
     fn breaks(&mut self, text: &str, words: bool) -> Vec<u32> {

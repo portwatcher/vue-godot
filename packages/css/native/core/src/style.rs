@@ -6,6 +6,7 @@ use crate::background::{self, Layers};
 use crate::motion::Motion;
 use crate::value::*;
 use crate::vector::{Ink, Paint};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use taffy::geometry::{Line, MinMax, Rect, Size};
 use taffy::prelude::{FromLength, TaffyAuto, TaffyZero};
@@ -272,6 +273,39 @@ pub struct Style {
     pub vars: Option<Rc<Vars>>,
 }
 
+/// Calls `see` with every value of the pool that a layout style points at.
+pub fn calcs_of(style: &TStyle<Ident>, see: &mut impl FnMut(CalcHandle)) {
+    let mut one = |raw: CompactLength| {
+        if raw.has_calc() {
+            see(raw.calc_value());
+        }
+    };
+    for size in [style.size.width, style.size.height, style.flex_basis] {
+        one(size.into_raw());
+    }
+    for rect in [&style.inset, &style.margin] {
+        [rect.top, rect.right, rect.bottom, rect.left].into_iter().for_each(|v| one(v.into_raw()));
+    }
+    for limit in [&style.min_size, &style.max_size] {
+        [limit.width, limit.height].into_iter().for_each(|v| one(v.into_raw()));
+    }
+    for rect in [&style.padding, &style.border] {
+        [rect.top, rect.right, rect.bottom, rect.left].into_iter().for_each(|v| one(v.into_raw()));
+    }
+    [style.gap.width, style.gap.height].into_iter().for_each(|v| one(v.into_raw()));
+    let mut track = |t: &TrackSizingFunction| {
+        one(t.min.into_raw());
+        one(t.max.into_raw());
+    };
+    for part in style.grid_template_rows.iter().chain(&style.grid_template_columns) {
+        match part {
+            GridTemplateComponent::Single(t) => track(t),
+            GridTemplateComponent::Repeat(repeat) => repeat.tracks.iter().for_each(&mut track),
+        }
+    }
+    style.grid_auto_rows.iter().chain(&style.grid_auto_columns).for_each(track);
+}
+
 impl Style {
     /// Same boxes and same text shape: a change between the two needs paint only.
     pub fn same_layout(&self, other: &Style) -> bool {
@@ -402,24 +436,72 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
 /// Interned non-foldable `calc()` values, addressed by Taffy handles.
 #[derive(Default)]
 pub struct CalcPool {
-    items: Vec<Calc>,
+    items: Vec<Option<Calc>>,
+    free: Vec<usize>,
+    /// Place of a value by its hash. Two values with one hash only cost a second place.
+    places: HashMap<u64, usize>,
+    /// Number of values that asks for the next `sweep`.
+    limit: usize,
 }
 
 impl CalcPool {
+    fn find(&self, handle: CalcHandle) -> Option<&Calc> {
+        let found = self.items.get((handle.to_bits() >> 8) as usize - 1)?.as_ref();
+        debug_assert!(found.is_some(), "a style outside `Engine::sweep_calcs` holds this value");
+        found
+    }
+
     pub fn get(&self, handle: CalcHandle) -> Calc {
-        self.items[(handle.to_bits() >> 8) as usize - 1].clone()
+        self.find(handle).cloned().unwrap_or(Calc::Lin { px: 0.0, pct: 0.0 })
     }
 
     pub fn handle(&mut self, calc: Calc) -> CalcHandle {
-        let index = self.items.iter().position(|c| *c == calc).unwrap_or_else(|| {
-            self.items.push(calc);
-            self.items.len() - 1
-        });
+        let hash = calc.hash();
+        let index = match self.places.get(&hash) {
+            Some(&index) if self.items[index].as_ref() == Some(&calc) => index,
+            _ => {
+                let index = self.free.pop().unwrap_or_else(|| {
+                    self.items.push(None);
+                    self.items.len() - 1
+                });
+                self.items[index] = Some(calc);
+                self.places.insert(hash, index);
+                index
+            }
+        };
         CalcHandle::from_bits((index as u64 + 1) << 8)
     }
 
     pub fn resolve(&self, handle: CalcHandle, basis: f32) -> f32 {
-        self.items.get((handle.to_bits() >> 8) as usize - 1).map_or(0.0, |c| c.resolve(basis))
+        self.find(handle).map_or(0.0, |c| c.resolve(basis))
+    }
+
+    pub fn len(&self) -> usize {
+        self.items.len() - self.free.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn is_full(&self) -> bool {
+        self.len() > self.limit.max(256)
+    }
+
+    /// Forgets every value that is not in `used`.
+    pub fn sweep(&mut self, used: &HashSet<CalcHandle>) {
+        let mut used: Vec<usize> = used.iter().map(|h| (h.to_bits() >> 8) as usize - 1).collect();
+        used.sort_unstable();
+        self.free.clear();
+        for index in 0..self.items.len() {
+            if used.binary_search(&index).is_err() {
+                self.items[index] = None;
+                self.free.push(index);
+            }
+        }
+        let items = &self.items;
+        self.places.retain(|_, index| items[*index].is_some());
+        self.limit = self.len() * 2;
     }
 }
 
@@ -436,6 +518,24 @@ fn lp(cx: &mut Cx, tok: &Tok) -> Option<LengthPercentage> {
         Calc::Lin { px, pct } if pct == 0.0 => LengthPercentage::length(px),
         Calc::Lin { px, pct } if px == 0.0 => LengthPercentage::percent(pct * 0.01),
         calc => LengthPercentage::calc(cx.calcs.handle(calc)),
+    })
+}
+
+/// A value that cannot be negative: a negative number makes the declaration invalid, a negative result of `calc()` counts as 0.
+fn at_least_zero(tok: &Tok) -> Option<&Tok> {
+    match tok {
+        Tok::Num(n) | Tok::Pct(n) | Tok::Dim(n, _) if *n < 0.0 => None,
+        _ => Some(tok),
+    }
+}
+
+/// A padding or a gap.
+fn inner(cx: &mut Cx, tok: &Tok) -> Option<LengthPercentage> {
+    Some(match length(at_least_zero(tok)?, &cx.units)? {
+        Calc::Lin { px, pct } if pct == 0.0 => LengthPercentage::length(px.max(0.0)),
+        Calc::Lin { px, pct } if px == 0.0 => LengthPercentage::percent(pct.max(0.0) * 0.01),
+        calc @ Calc::Lin { px, pct } if px > 0.0 && pct > 0.0 => LengthPercentage::calc(cx.calcs.handle(calc)),
+        calc => LengthPercentage::calc(cx.calcs.handle(Calc::Max(vec![Calc::Lin { px: 0.0, pct: 0.0 }, calc]))),
     })
 }
 
@@ -457,7 +557,11 @@ fn dimension(cx: &mut Cx, tok: &Tok) -> Option<Dimension> {
             "content" => Dimension::content(),
             _ => return None,
         },
-        _ => lp(cx, tok)?.into(),
+        _ => match length(at_least_zero(tok)?, &cx.units)? {
+            // The layout keeps the result of a `calc()` at 0 or more.
+            Calc::Lin { px, pct } if px == 0.0 || pct == 0.0 => inner(cx, tok)?.into(),
+            _ => lp(cx, tok)?.into(),
+        },
     })
 }
 
@@ -573,7 +677,7 @@ fn line_width(tok: &Tok, u: &Units) -> Option<f32> {
         "medium" => Some(3.0),
         "thick" => Some(5.0),
         // Chrome snaps to whole device pixels, but never a visible line to zero.
-        _ => px(tok, u).map(|w| if w > 0.0 && w < 1.0 { 1.0 } else { w.floor() }),
+        _ => px(at_least_zero(tok)?, u).map(|w| if w > 0.0 && w < 1.0 { 1.0 } else { w.floor().max(0.0) }),
     }
 }
 
@@ -851,9 +955,9 @@ fn line_height(tok: &Tok, u: &Units) -> Option<LineHeight> {
     if word(Some(tok)) == "normal" {
         return Some(LineHeight::Normal);
     }
-    Some(match term(tok, u)? {
-        Term::Num(n) => LineHeight::Factor(n),
-        Term::Len(calc) => LineHeight::Px(calc.resolve(u.em)),
+    Some(match term(at_least_zero(tok)?, u)? {
+        Term::Num(n) => LineHeight::Factor(n.max(0.0)),
+        Term::Len(calc) => LineHeight::Px(calc.resolve(u.em).max(0.0)),
     })
 }
 
@@ -878,7 +982,7 @@ pub fn font_size(tok: &Tok, parent: f32, u: &Units) -> Option<f32> {
         "xx-large" => 32.0,
         "smaller" => parent / 1.2,
         "larger" => parent * 1.2,
-        _ => return Some(length(tok, &Units { em: parent, ..*u })?.resolve(parent)),
+        _ => return Some(length(at_least_zero(tok)?, &Units { em: parent, ..*u })?.resolve(parent).max(0.0)),
     };
     Some(keyword)
 }
@@ -1076,11 +1180,13 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         Prop::MaxHeight => s.layout.max_size.height = limit(cx, first, false)?,
         Prop::AspectRatio => {
             let numbers: Vec<f32> = toks.iter().filter_map(|t| number(t, &u)).collect();
-            s.layout.aspect_ratio = match numbers[..] {
+            let ratio = match numbers[..] {
                 [a] => Some(a),
-                [a, b] if b != 0.0 => Some(a / b),
+                [a, b] => Some(a / b),
                 _ => None,
-            }
+            };
+            // A side of nothing gives no ratio.
+            s.layout.aspect_ratio = ratio.filter(|r| r.is_finite() && *r > 0.0);
         }
         Prop::Inset => edges!(inset, lpa, all),
         Prop::InsetInline => edges!(inset, lpa, inline),
@@ -1100,15 +1206,15 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         Prop::MarginRight => edges!(margin, lpa, R),
         Prop::MarginInlineStart => edges!(margin, lpa, start),
         Prop::MarginInlineEnd => edges!(margin, lpa, end),
-        Prop::Padding => edges!(padding, lp, all),
-        Prop::PaddingInline => edges!(padding, lp, inline),
-        Prop::PaddingBlock => edges!(padding, lp, block),
-        Prop::PaddingTop => edges!(padding, lp, T),
-        Prop::PaddingBottom => edges!(padding, lp, B),
-        Prop::PaddingLeft => edges!(padding, lp, L),
-        Prop::PaddingRight => edges!(padding, lp, R),
-        Prop::PaddingInlineStart => edges!(padding, lp, start),
-        Prop::PaddingInlineEnd => edges!(padding, lp, end),
+        Prop::Padding => edges!(padding, inner, all),
+        Prop::PaddingInline => edges!(padding, inner, inline),
+        Prop::PaddingBlock => edges!(padding, inner, block),
+        Prop::PaddingTop => edges!(padding, inner, T),
+        Prop::PaddingBottom => edges!(padding, inner, B),
+        Prop::PaddingLeft => edges!(padding, inner, L),
+        Prop::PaddingRight => edges!(padding, inner, R),
+        Prop::PaddingInlineStart => edges!(padding, inner, start),
+        Prop::PaddingInlineEnd => edges!(padding, inner, end),
         Prop::Border => border(s, toks, &[T, R, B, L], &u)?,
         Prop::BorderInline => border(s, toks, &[L, R], &u)?,
         Prop::BorderBlock => border(s, toks, &[T, B], &u)?,
@@ -1182,9 +1288,9 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
                 _ => {
                     let mut numbers = 0;
                     for tok in toks {
-                        match (number(tok, &u), numbers) {
-                            (Some(n), 0) => (grow, numbers) = (n, 1),
-                            (Some(n), 1) => (shrink, numbers) = (n, 2),
+                        match (number(at_least_zero(tok)?, &u), numbers) {
+                            (Some(n), 0) => (grow, numbers) = (n.max(0.0), 1),
+                            (Some(n), 1) => (shrink, numbers) = (n.max(0.0), 2),
                             _ => basis = dimension(cx, tok)?,
                         }
                     }
@@ -1207,11 +1313,11 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
                 }
             }
         }
-        Prop::FlexGrow => s.layout.flex_grow = number(first, &u)?,
-        Prop::FlexShrink => s.layout.flex_shrink = number(first, &u)?,
+        Prop::FlexGrow => s.layout.flex_grow = number(at_least_zero(first)?, &u)?.max(0.0),
+        Prop::FlexShrink => s.layout.flex_shrink = number(at_least_zero(first)?, &u)?.max(0.0),
         Prop::FlexBasis => s.layout.flex_basis = dimension(cx, first)?,
         Prop::Gap | Prop::RowGap | Prop::ColumnGap => {
-            let one = |t: &Tok| if word(Some(t)) == "normal" { Some(LengthPercentage::ZERO) } else { lp(cx, t) };
+            let one = |t: &Tok| if word(Some(t)) == "normal" { Some(LengthPercentage::ZERO) } else { inner(cx, t) };
             let (row, column) = pair(toks, one)?;
             if prop != Prop::ColumnGap {
                 s.layout.gap.height = row;
@@ -1554,6 +1660,16 @@ fn flex_wrap(value: &str) -> Option<FlexWrap> {
 fn whole_pixels(v: f32, ratio: f32) -> f32 {
     // The small part keeps a value that is whole already.
     if v > 0.0 { (v * ratio + 0.001).floor().max(1.0) / ratio } else { v }
+}
+
+/// A curve can go beyond its ends. These values cannot.
+pub fn bound(s: &mut Style) {
+    for v in [&mut s.text.size, &mut s.layout.flex_grow, &mut s.layout.flex_shrink, &mut s.outline_width].into_iter().chain(&mut s.border_width) {
+        *v = v.max(0.0);
+    }
+    if let LineHeight::Factor(v) | LineHeight::Px(v) = &mut s.text.line_height {
+        *v = v.max(0.0);
+    }
 }
 
 /// Fixes values that depend on other properties, after every declaration. `ratio` is the number of screen pixels for a CSS pixel.

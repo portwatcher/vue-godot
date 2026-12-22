@@ -49,6 +49,9 @@ const steps = [
     assert.ok(!s.events.some((e) => e.startsWith('click')))
     assert.equal(s.events.filter((e) => e.startsWith('scrollend')).length, 1)
   }],
+  [{ do: 'hide', at: middle(name) }, (s) => assert.ok(s.events.includes(`pointercancel:${name.id}`))],
+  [{ do: 'tap', at: middle(name) }, (s) => assert.ok(s.events.includes(`pointerdown:${name.id}`), `a new press: ${s.events}`)],
+  [{ do: 'close', at: middle(save) }, (s) => assert.equal(s.closed, 1)],
 ]
 
 const listen = ['pointerover', 'pointerout', 'pointerdown', 'pointerup', 'pointercancel', 'click', 'focusin', 'focusout', 'input', 'change', 'scroll', 'scrollend']
@@ -85,6 +88,7 @@ const mediaSteps = [
   [addClass(host, 'hidden'), (s) => assert.equal(s.control.visible, false)],
   [addClass(host, ''), (s) => assert.equal(s.control.visible, true)],
   [apply((batch) => batch.remove(host.id)), (s) => assert.deepEqual([s.control, s.alive], [{}, true])],
+  [{ do: 'late', id: host.id }, (s) => assert.equal(s.holders, 1, 'only the test holds the picture')],
 ]
 const mediaJob = {
   ...media.job, mode: 'input', prevent: [], listen: ['transitionend', 'animationstart'], texts: [], scroller: 1,

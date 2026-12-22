@@ -306,7 +306,17 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
 
 A table of another format version is refused before anything changes, so build the app again. A malformed batch is refused
 at the broken operation: the operations before it are applied, and an error is printed. An
-operation that makes no sense, such as an unknown id, does nothing.
+operation that makes no sense, such as an unknown id, does nothing. That includes a picture or a control for an element
+that is gone, a child for a text, and the root or an element outside the document in the top layer.
+
+The core is built with `panic = "abort"`, so no style and no document may make it fail. Results of `calc()` stay finite, and
+values that CSS does not allow count as missing. A document can be 256 elements deep: what is deeper has no box. The
+layout also stops where it has used 640 KB of stack, because the drawing thread of Android has 1 MB.
+
+The root has nothing above it. When the caller takes it out, removes it or puts it into another element, the document
+has no root until the next `setRoot`.
+
+When the surface is hidden or leaves the tree, every pointer ends with `pointercancel`, because Godot sends no release.
 
 ## Parity with Chrome
 

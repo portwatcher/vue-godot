@@ -368,7 +368,7 @@ impl Engine {
         self.input.top.iter().rposition(|t| t.kind == TopKind::Modal)
     }
 
-    fn is_inside(&self, node: NodeId, ancestor: NodeId) -> bool {
+    pub fn is_inside(&self, node: NodeId, ancestor: NodeId) -> bool {
         let mut up = node;
         while up != NONE {
             if up == ancestor {
@@ -470,6 +470,10 @@ impl Engine {
 
     pub fn pointer_down(&mut self, input: PointerInput) {
         self.update();
+        // A finger that comes down again went up while nobody told us.
+        if input.kind != PointerKind::Mouse && self.input.pointers.iter().any(|p| p.input.id == input.id && p.down != 0) {
+            self.pointer_cancel(input.id);
+        }
         self.input.keyboard = false;
         let hit = self.hit_test(input.at);
         let index = self.pointer_index(&input);
@@ -595,6 +599,7 @@ impl Engine {
     fn drag_scroll(&mut self, index: usize, node: NodeId, axes: [bool; 2], delta: [f32; 2]) {
         if self.nodes[node as usize].layout.is_none() {
             self.input.pointers[index].gesture = Gesture::Spent;
+            self.scroll.held = false;
             return;
         }
         let at = self.scroll_of(node);
@@ -685,6 +690,51 @@ impl Engine {
         }
         self.move_over(index, 0);
         self.input.pointers.remove(index);
+    }
+
+    /// The surface hides or leaves the tree, so the end of what is pressed will not come here.
+    pub fn cancel_pointers(&mut self) {
+        while let Some(pointer) = self.input.pointers.last() {
+            self.pointer_cancel(pointer.input.id);
+        }
+    }
+
+    /// The node goes away: no gesture may hold its number.
+    pub fn forget_gestures(&mut self, node: NodeId) {
+        for pointer in &mut self.input.pointers {
+            match pointer.gesture {
+                Gesture::Scroll { node: held, .. } if held == node => {
+                    self.scroll.held = false;
+                    pointer.gesture = Gesture::Spent;
+                }
+                Gesture::Select { node: held } if held == node => pointer.gesture = Gesture::Spent,
+                _ => {}
+            }
+        }
+    }
+
+    /// A subtree leaves under a pointer: its parent takes its place, so the elements above it lose `:hover` and `:active`
+    /// when the pointer goes.
+    fn forget_pointers(&mut self, node: NodeId) {
+        let parent = self.public(self.nodes[node as usize].parent);
+        for index in 0..self.input.pointers.len() {
+            let p = &self.input.pointers[index];
+            for (id, is_press) in [(p.over, false), (p.down, true)] {
+                let mut up = self.node_of(id);
+                if up == NONE || !self.is_inside(up, node) {
+                    continue;
+                }
+                let p = &mut self.input.pointers[index];
+                *(if is_press { &mut p.down } else { &mut p.over }) = parent;
+                loop {
+                    self.set_state_of(up, state::HOVER | state::ACTIVE, false);
+                    if up == node {
+                        break;
+                    }
+                    up = self.nodes[up as usize].parent;
+                }
+            }
+        }
     }
 
     pub fn capture(&mut self, id: u32, pointer: i32, on: bool) {
@@ -919,6 +969,9 @@ impl Engine {
 
     fn focus_next(&mut self, back: bool) {
         self.update();
+        if self.root == NONE {
+            return;
+        }
         let mut stops = Vec::new();
         self.collect(self.root, &|n| self.is_tab_stop(n), &mut stops);
         if stops.is_empty() {
@@ -1007,6 +1060,7 @@ impl Engine {
 
     /// A subtree leaves the document: the focus and the top layer forget it without events.
     pub fn forget_subtree(&mut self, node: NodeId) {
+        self.forget_pointers(node);
         let focused = self.input.focused;
         if focused != NONE && self.is_inside(focused, node) {
             self.end_text_input(focused);
@@ -1026,6 +1080,10 @@ impl Engine {
     pub fn show_top_layer(&mut self, id: u32, kind: TopKind) {
         let node = self.node_of(id);
         if node == NONE || self.nodes[node as usize].element.is_none() || self.input.top.iter().any(|t| t.node == node) {
+            return;
+        }
+        // The root holds the top layer, so it cannot be in it. What is outside the document has no place to show.
+        if node == self.root || !self.is_inside(node, self.root) {
             return;
         }
         let before = self.public(self.input.focused);

@@ -111,8 +111,8 @@ The Godot class of the add-on, a `Control`.
 | Command | Description |
 |---|---|
 | `npm test` | Compiler and batch tests |
-| `npm run test:core` | Rust tests of the core, without Godot. One compares random incremental updates with a fresh build |
-| `npm run build:fixtures` | Compiles the table that the Rust tests load |
+| `npm run test:core` | Rust tests of the core, without Godot. `random.rs` changes documents at random: nothing may panic or go on for ever, every box has a place, and the result is that of a new document. `VGCSS_RANDOM_SECONDS=300` makes it longer, `VGCSS_RANDOM_SEED` starts at another document |
+| `npm run build:fixtures` | Compiles the tables that the Rust tests load: a small one, and one with Tailwind and daisyUI |
 | `npm run parity` | Compares every box with headless Chrome. `--picture` also compares the pixels. `--viewport 1000x700`, `--ratio 2.625`, `--html` with `--css`, `--font family=file` |
 | `npm run smoke` | Sends real input events to a page and checks events, focus, text and scrolling |
 | `npm run bench` | Compile, first mount, single changes, memory. Opens a window |

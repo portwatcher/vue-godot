@@ -9,6 +9,9 @@ var base := ""
 ## The control of the "control" step, and how often it was pressed.
 var control: Control
 var presses := 0
+## The picture of the "late" step, and how often the listener of the "close" step ran.
+var late: Texture2D
+var closed := 0
 
 
 func _initialize() -> void:
@@ -276,7 +279,7 @@ func input() -> Dictionary:
 		if is_instance_valid(control) and control.is_inside_tree():
 			var at := control.get_global_rect()
 			held = {"rect": [at.position.x, at.position.y, at.size.x, at.size.y], "visible": control.is_visible_in_tree(), "pressed": presses}
-		out.append({"values": values, "control": held, "alive": is_instance_valid(control), "events": seen.duplicate(), "focused": page.get_focused_element(), "texts": states, "scroll": page.get_metrics(int(job.scroller))[10]})
+		out.append({"holders": late.get_reference_count() if late else 0, "closed": closed, "values": values, "control": held, "alive": is_instance_valid(control), "events": seen.duplicate(), "focused": page.get_focused_element(), "texts": states, "scroll": page.get_metrics(int(job.scroller))[10]})
 	page.free()
 	if control:
 		# The surface must leave the control to its owner.
@@ -328,6 +331,25 @@ func perform(page: Control, step: Dictionary) -> void:
 			var up := InputEventScreenTouch.new()
 			send(up, [from.x + step.by[0], from.y + step.by[1]])
 			await create_timer(step.wait).timeout
+		"hide":
+			# The surface goes while a finger is on it, so Godot sends no release.
+			var event := InputEventScreenTouch.new()
+			event.pressed = true
+			send(event, step.at)
+			page.hide()
+			await process_frame
+			page.show()
+		"late":
+			# A picture that arrives after its element went.
+			late = ImageTexture.create_from_image(Image.create_empty(4, 4, false, Image.FORMAT_RGBA8))
+			page.set_texture(int(step.id), late)
+		"close":
+			# An app that closes its document inside an event.
+			page.set_event_listener(func(_json: String) -> bool:
+				closed += 1
+				page.set_event_listener(Callable())
+				return false)
+			await perform(page, {"do": "tap", "at": step.at})
 		"wheel":
 			var event := InputEventMouseButton.new()
 			event.button_index = MOUSE_BUTTON_WHEEL_DOWN

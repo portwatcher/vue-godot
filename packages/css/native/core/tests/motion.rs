@@ -204,3 +204,27 @@ fn the_tick_of_a_checkbox_can_move() {
         assert!(page.engine.moving.is_empty(), "{display}");
     }
 }
+
+#[test]
+fn a_moving_pseudo_element_is_on_the_list_once() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "tick", "color: red; transition: color 1s, font-size 1s")]);
+    page.frame(0.0);
+    page.engine.set_attribute(2, "class", Some("tick off"));
+    page.style(2, "color: blue; font-size: 40px; transition: color 1s, font-size 1s");
+    for time in 1..6 {
+        page.frame(f64::from(time) * 16.0);
+        assert_eq!(page.engine.moving.len(), 2, "frame {time}");
+    }
+}
+
+#[test]
+fn transitions_that_never_end_keep_one_flat_calc() {
+    let mut page = one("width: calc(100% - 20px); transition: width 100ms linear");
+    for turn in 0..2000 {
+        page.style(2, if turn % 2 == 0 { "width: 50%; transition: width 100ms linear" } else { "width: calc(100% - 20px); transition: width 100ms linear" });
+        page.frame(f64::from(turn) * 16.0);
+    }
+    assert!(page.engine.calcs.borrow().len() < 600, "{}", page.engine.calcs.borrow().len());
+    let width = page.rect(2)[2];
+    assert!((200.0..=380.0).contains(&width), "{width}");
+}
