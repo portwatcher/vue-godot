@@ -35,8 +35,8 @@ only encodes. A sampling profile hides most of the encoder, because QuickJS can 
 | Part | Mount | A frame of a virtual list that replaces rows |
 |---|---|---|
 | `ChangeBatch` of `packages/css` | 43 % | 15 % |
-| Vue | 33 % | 72 % |
-| This DOM | 23 % | 11 % |
+| Vue | 33 % | 73 % |
+| This DOM | 23 % | 12 % |
 
 Writing the texts byte by byte is 19 % of the mount alone. A prototype that collects numbers in an array and texts in one string needs 88 % fewer
 instructions for the encoding and makes the mount 18 % faster, before the cost of the native side. It needs a new format in the engine.
