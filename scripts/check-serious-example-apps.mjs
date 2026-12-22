@@ -163,7 +163,7 @@ function checkPackage(root, failures, app, appRoot) {
       'dev',
       /^npm run build:deps && vite build --watch -c vue\/vite\.config\.ts$/,
     ],
-    ['build:deps', /--workspace=@vue-godot\/runtime-tscn build/],
+    ['build:deps', /^node \.\.\/\.\.\/scripts\/build-app-deps\.mjs$/],
   ]) {
     const script = packageJson.scripts?.[scriptName] ?? ''
     if (!pattern.test(script)) {

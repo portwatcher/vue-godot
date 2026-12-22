@@ -6,7 +6,7 @@
   "type": "commonjs",
   "scripts": {
     "build": "npm run build:deps && vite build -c vue/vite.config.ts",
-    "build:deps": "npm run --workspace=@vue-godot/runtime-tscn build && npm run --workspace=@vue-godot/device build && npm run --workspace=@vue-godot/browser build && npm run --workspace=@vue-godot/desktop build",
+    "build:deps": "node ../../scripts/build-app-deps.mjs",
     "dev": "npm run build:deps && vite build --watch -c vue/vite.config.ts",
     "prepare:addons": "node scripts/prepare-addons.mjs",
     "smoke": "node scripts/smoke.mjs",

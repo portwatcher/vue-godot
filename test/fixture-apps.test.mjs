@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
@@ -352,6 +353,20 @@ test('workspace tests finish dependency tests before importing their build outpu
   assert.deepEqual(turboConfig.tasks?.test?.dependsOn, ['build', '^test'])
 })
 
+test('an app build in Turborepo does not build the shared packages again', () => {
+  const turboConfig = readJson(path.join(repoRoot, 'turbo.json'))
+  assert.deepEqual(turboConfig.tasks?.build?.dependsOn, ['^build'])
+  // No package name: the script would throw if it did not stop at TURBO_HASH.
+  const { npm_package_name: _name, ...env } = process.env
+  const result = spawnSync(
+    process.execPath,
+    [path.join(repoRoot, 'scripts/build-app-deps.mjs')],
+    { encoding: 'utf-8', env: { ...env, TURBO_HASH: 'test' } },
+  )
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(result.stdout, '')
+})
+
 test('generated-project Godot smokes model manual godot-js-runtime installation', () => {
   for (const script of [
     'scripts/smoke-generated-godot.mjs',
@@ -431,8 +446,8 @@ test('fixture app workspaces expose the regression build contract', () => {
     )
     assert.match(
       packageJson.scripts?.['build:deps'] ?? '',
-      /--workspace=@vue-godot\/runtime-tscn build/,
-      `${fixture.id} must build runtime-tscn before Vite`,
+      /^node \.\.\/\.\.\/scripts\/build-app-deps\.mjs$/,
+      `${fixture.id} must build its workspace packages before Vite`,
     )
     assert.equal(packageJson.scripts?.['gen:types'], 'vue-godot gen-types')
     for (const legacyScript of [
