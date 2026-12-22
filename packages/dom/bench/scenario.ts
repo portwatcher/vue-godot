@@ -66,6 +66,10 @@ export async function runScenario(document: Document, input: Input, page: PageNa
   const snapshot = async (step: string): Promise<void> => {
     // `close` of a dialog is an own task.
     await new Promise((done) => setTimeout(done, 100))
+    // The browser and the engine end a transition of Vue at different times. A class that never goes away still shows up.
+    for (let count = 0; count < 40 && document.querySelector('[class*="-enter-active"], [class*="-leave-active"]'); count++) {
+      await new Promise((done) => setTimeout(done, 50))
+    }
     await nextTick()
     const boxes = Array.from(document.querySelectorAll('body *'), (element, index): Snapshot['boxes'][number] => {
       const r = element.getBoundingClientRect()

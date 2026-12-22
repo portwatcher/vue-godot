@@ -86,7 +86,8 @@ async function runOnDevice() {
   const answers = []
   for (let start = 0; start < Number(values.starts); start++) {
     adb(['shell', 'am', 'force-stop', APP])
-    // The time of the device: only lines of this start count, and the log of others stays as it is.
+    // The time of the device in whole seconds: the lines of the last start must be older than this one.
+    await wait(1500)
     const since = adb(['shell', 'date', '+%m-%d\\ %H:%M:%S.000']).trim()
     adb(['shell', 'am', 'start', '-n', activity])
     let lines = []
@@ -96,7 +97,7 @@ async function runOnDevice() {
     }
     adb(['shell', 'am', 'force-stop', APP])
     const answer = Object.assign({}, ...lines.filter((line) => line !== 'end').map((line) => JSON.parse(line)))
-    if (!lines.includes('end') || answer.error) throw new Error(`The app gave no full result\n${lines.join('\n')}`)
+    if (!lines.includes('end') || !answer.device || answer.error) throw new Error(`The app gave no full result\n${lines.join('\n')}`)
     answers.push(answer)
   }
   return answers
