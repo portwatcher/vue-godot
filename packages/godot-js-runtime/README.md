@@ -341,6 +341,16 @@ application `extensions` ships both libraries on macOS, Windows, Linux,
 Android and Web (debug and release). iOS is not covered: the fixtures would
 need static XCFrameworks linked into the Xcode export.
 
+## Error handling
+
+Failures an application can recover from, such as an unavailable singleton, a
+class that cannot be instantiated, or a rejected signal connection, are thrown
+as ordinary `Error` or `TypeError` objects. QuickJS-ng does not let JavaScript
+catch `InternalError` or out-of-memory errors: they skip `catch` blocks and are
+reported by the runtime. Native code must therefore use
+`JS_ThrowInternalError` only for broken runtime invariants and
+`JS_ThrowPlainError` or `JS_ThrowTypeError` for everything else.
+
 ## Compatibility automation
 
 Godot 4.4.1 is the minimum ABI floor. The scheduled latest-stable workflow

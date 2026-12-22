@@ -306,7 +306,7 @@ if (
 ) {
   throw new Error('godot-jsb compatibility identity is incorrect')
 }
-if (quickJSVersion() !== '0.15.0') {
+if (quickJSVersion() !== '0.18.0') {
   throw new Error(`Unexpected QuickJS-ng version: ${quickJSVersion()}`)
 }
 if (!hasFeature('resource-modules') || !hasFeature('promise-jobs')) {

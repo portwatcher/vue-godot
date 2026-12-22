@@ -758,7 +758,7 @@ export async function smokeStockGodot(options) {
     'res://incompatible-base.mjs requires base Node2D but was attached to Node',
     'res://invalid-export.mjs: default export must be a JavaScript class',
     'res://missing-default.mjs: default export must be a JavaScript class',
-    'res://syntax-error.mjs:4:1',
+    'res://syntax-error.mjs:4:8',
     'res://src/source-map-probe.ts:10:5',
   ]) {
     if (!contractOutput.includes(expected)) {

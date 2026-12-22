@@ -15,7 +15,7 @@
     {
       "name": "QuickJS-ng",
       "repository": "https://github.com/quickjs-ng/quickjs",
-      "commit": "433941b99fb3c5e7f98b7ebd78727972bcf467ee",
+      "commit": "d7215b0ad3fc2c562e8317fd9bca058fd4863804",
       "license": "MIT"
     }
   ],

@@ -1199,7 +1199,7 @@ struct GodotBinding::Impl {
 		const std::size_t type_index = static_cast<std::size_t>(type);
 		if (type_index >= builtin_index_by_variant_type.size() ||
 				builtin_index_by_variant_type[type_index] < 0) {
-			return JS_ThrowInternalError(
+			return JS_ThrowPlainError(
 					context,
 					"Godot Variant type %d has no generated JavaScript wrapper",
 					static_cast<int>(type));
@@ -2554,7 +2554,7 @@ struct GodotBinding::Impl {
 						0,
 						&construct_error);
 				if (construct_error.error != GDEXTENSION_CALL_OK) {
-					return JS_ThrowInternalError(
+					return JS_ThrowPlainError(
 							call_context,
 							"Could not prepare the result of %s.%s",
 							method.owner_name,
@@ -2768,7 +2768,7 @@ struct GodotBinding::Impl {
 				class_call_static_name = godot::StringName("class_call_static");
 			}
 			if (class_db_singleton == nullptr) {
-				return JS_ThrowInternalError(
+				return JS_ThrowPlainError(
 						call_context,
 						"Godot ClassDB is unavailable for compatible static call %s.%s",
 						method.owner_name,
@@ -3164,7 +3164,7 @@ struct GodotBinding::Impl {
 			std::string error;
 			NativeCallScope native_call(binding->execution_budget, class_name, "new");
 			if (!binding->instantiate_class(class_name, object_value, error)) {
-				return JS_ThrowInternalError(call_context, "%s", error.c_str());
+				return JS_ThrowPlainError(call_context, "%s", error.c_str());
 			}
 			const std::uint64_t object_id =
 					godot::internal::gdextension_interface_variant_get_object_instance_id(
@@ -3174,7 +3174,7 @@ struct GodotBinding::Impl {
 			owns_constructed_object = owner != nullptr;
 		}
 		if (owner == nullptr) {
-			return JS_ThrowInternalError(
+			return JS_ThrowPlainError(
 					call_context,
 					"Godot ClassDB could not construct %s",
 					class_name);
@@ -3582,7 +3582,7 @@ struct GodotBinding::Impl {
 						{ payload->value, godot::StringName(name) },
 						signal_value,
 						error)) {
-			return JS_ThrowInternalError(
+			return JS_ThrowPlainError(
 					call_context,
 					"Could not construct Godot signal %s.%s: %s",
 					owner_name,
@@ -4269,7 +4269,7 @@ struct GodotBinding::Impl {
 				callable,
 				godot::Object::CONNECT_ONE_SHOT);
 		if (result != godot::OK) {
-			return JS_ThrowInternalError(
+			return JS_ThrowPlainError(
 					call_context,
 					"Signal.as_promise could not create a one-shot connection (error %lld)",
 					static_cast<long long>(result));
@@ -4443,7 +4443,7 @@ struct GodotBinding::Impl {
 			godot::Variant converted;
 			std::string error;
 			if (!construct_variant(godot::Variant::ARRAY, { value }, converted, error)) {
-				return JS_ThrowInternalError(call_context, "toPlain: %s", error.c_str());
+				return JS_ThrowPlainError(call_context, "toPlain: %s", error.c_str());
 			}
 			array = converted;
 		} else {
@@ -5722,7 +5722,7 @@ struct GodotBinding::Impl {
 				godot::internal::gdextension_interface_global_get_singleton(
 						singleton_name._native_ptr());
 		if (owner == nullptr) {
-			return JS_ThrowInternalError(context, "Godot singleton %s is unavailable", name);
+			return JS_ThrowPlainError(context, "Godot singleton %s is unavailable", name);
 		}
 		JSValue wrapper = wrap_object(object_variant(owner), JS_UNDEFINED, true);
 		WrapperPayload *payload = JS_IsException(wrapper) ? nullptr : wrapper_payload(wrapper);

@@ -42,7 +42,10 @@ editor version:
 Windows arm64, Linux arm64, Android arm32, consoles, and the Godot Web editor
 are outside the v1 artifact matrix. TypeScript is always compiled ahead of
 time; the runtime executes emitted JavaScript through QuickJS-ng and does not
-provide Node.js or browser DOM APIs.
+provide Node.js or browser DOM APIs. Since the QuickJS-ng 0.18.0 upgrade,
+JavaScript `catch` blocks cannot intercept `InternalError` or out-of-memory
+errors; the runtime reports them instead. Recoverable Godot binding failures
+remain catchable as `Error` or `TypeError`.
 
 The final 0.0.1 hardening gate ran this complete matrix twice from committed
 state: once from the in-tree add-on and once from a clean universal release
