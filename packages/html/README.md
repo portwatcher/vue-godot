@@ -465,9 +465,10 @@ regions, or an accessibility tree. Tooltip text is not a screen-reader semantic,
 so earlier tooltip-backed compatibility props were removed rather than presenting
 them as accessibility support.
 
-Adding real screen-reader metadata requires a supported stock-Godot API and
-generated bindings that expose portable native accessibility metadata.
-Platform support must then be implemented and validated separately. Godot focus
+Godot has native screen-reader metadata on every `Control`
+(`accessibility_name`, `accessibility_description`, `accessibility_live`), but
+these components do not map `aria-*` or `role` to it. Set the Godot properties
+on Godot nodes when an app needs them. Godot focus
 navigation below remains available, but it does not make controls discoverable to
 TalkBack, VoiceOver, or desktop screen readers by itself.
 
@@ -524,7 +525,7 @@ For controller fallback behavior, set `autoFocus` on the first interactive contr
 
 HTML-like components are Godot nodes, not browser DOM elements. The current input surface is intentionally limited to stable Godot-backed behavior:
 
-- Screen-reader labels, descriptions, roles, live regions, and accessibility-tree integration are unsupported by the supported stock-Godot API.
+- Screen-reader labels, descriptions, roles, live regions, and accessibility-tree integration are not mapped to Godot's native `accessibility_*` properties.
 - Focus management supports mount-time focus, explicit Godot focus graph props, and Godot-native focus containment/restoration for `<Overlay>`, `<Modal>`, and `<Dialog>`; browser DOM tab-order emulation is not implemented.
 - Keyboard, controller, and back behavior use Godot input actions such as `ui_accept` and `ui_cancel`; DOM keyboard events and document-level shortcut bubbling are not emulated.
 - `minTouchTarget` changes the Control minimum size; it does not create invisible hit slop outside the Godot Control rect.

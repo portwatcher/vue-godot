@@ -4,10 +4,10 @@ import test from 'node:test'
 import {
   compareStableGodotTags,
   createStableGodotReleaseMetadata,
-  mergeStableGodotReleaseMetadata,
   parseStableGodotTag,
   resolveLatestStableGodotRelease,
   stableCompatibilityReleaseTag,
+  stableGodotCatalogs,
   validateStableGodotReleaseMetadata,
 } from '../scripts/resolve-latest-godot-stable.mjs'
 import { editorPlatformKey } from '../scripts/utils/godot-release.mjs'
@@ -184,32 +184,14 @@ test('persisted stable metadata rejects incomplete or inconsistent catalogs', ()
   )
 })
 
-test('resolved metadata merges into sorted editor and template catalogs', () => {
+test('setup catalogs hold only the resolved release', () => {
   const { source, builds } = releaseFixtures()
   const metadata = createStableGodotReleaseMetadata(source, builds)
-  const merged = mergeStableGodotReleaseMetadata(
-    metadata,
-    {
-      '4.7.1-stable': { fixture: 'current' },
-      '4.4.1-stable': { fixture: 'minimum' },
-    },
-    {
-      '4.7.1-stable': { fixture: 'current' },
-      '4.4.1-stable': { fixture: 'minimum' },
-    },
-  )
 
-  assert.deepEqual(Object.keys(merged.editorCatalog), [
-    '4.4.1-stable',
-    '4.7.1-stable',
-    '4.8-stable',
-  ])
-  assert.deepEqual(Object.keys(merged.templateCatalog), [
-    '4.4.1-stable',
-    '4.7.1-stable',
-    '4.8-stable',
-  ])
-  assert.deepEqual(merged.editorCatalog['4.8-stable'], metadata.editors)
+  assert.deepEqual(stableGodotCatalogs(metadata), {
+    editorCatalog: { '4.8-stable': metadata.editors },
+    templateCatalog: { '4.8-stable': metadata.exportTemplates },
+  })
 })
 
 test('latest stable resolution uses the official source and build releases', async () => {

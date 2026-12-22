@@ -8,6 +8,7 @@ import {
   assertOfficialGodotExecutable,
   godotCommandArguments,
 } from './godot-command.mjs'
+import { pinnedExtensionApiFile } from './godot-version.mjs'
 
 const scriptPath = fileURLToPath(import.meta.url)
 const packageRoot = path.resolve(path.dirname(scriptPath), '..')
@@ -321,10 +322,11 @@ function prepareFixture() {
 // libraries come from `build-native --fixtures` (native/bin/fixtures).
 const pinnedApiPath = path.join(
   packageRoot,
-  'native/third_party/godot-cpp/gdextension/extension_api.json',
+  'native/third_party/godot-cpp/gdextension',
+  pinnedExtensionApiFile,
 )
 
-// The static surface of the generated (pinned 4.4.1) classes: every class
+// The static surface of the generated (pinned) classes: every class
 // enum with its values, every constant and every static method. godot-js-runtime
 // 0.0.1 exposed exactly this on the class exports; reflection on newer
 // engines must keep all of it.
@@ -758,7 +760,7 @@ export async function smokeStockGodot(options) {
     'res://incompatible-base.mjs requires base Node2D but was attached to Node',
     'res://invalid-export.mjs: default export must be a JavaScript class',
     'res://missing-default.mjs: default export must be a JavaScript class',
-    'res://syntax-error.mjs:4:1',
+    'res://syntax-error.mjs:4:8',
     'res://src/source-map-probe.ts:10:5',
   ]) {
     if (!contractOutput.includes(expected)) {

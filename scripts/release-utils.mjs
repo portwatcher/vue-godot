@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { minimumGodotVersion } from '../packages/godot-js-runtime/scripts/godot-version.mjs'
 import {
   defaultReleaseBaseUrl,
   findLegacyRuntimeIdentity,
@@ -358,8 +359,8 @@ export function runtimeReleaseManifestErrors(manifest, packageVersion) {
   if (!isFullCommitSha(manifest.gitCommit)) {
     errors.push('runtime manifest gitCommit must be a full commit SHA')
   }
-  if (manifest.godotMinimum !== '4.4') {
-    errors.push('runtime manifest godotMinimum must be 4.4')
+  if (manifest.godotMinimum !== minimumGodotVersion) {
+    errors.push(`runtime manifest godotMinimum must be ${minimumGodotVersion}`)
   }
 
   const dependencyNames = Array.isArray(manifest.dependencies)

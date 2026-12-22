@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { minimumGodotVersion } from '../packages/godot-js-runtime/scripts/godot-version.mjs'
 import {
   compareVersions,
   expectedRange,
@@ -225,7 +226,7 @@ function checkRuntimeReleaseManifest(packagesByName) {
     manifest.version,
     runtimePackage.version,
   )
-  assertEqual('godot-js-runtime minimum ABI', manifest.godotMinimum, '4.4')
+  assertEqual('godot-js-runtime minimum ABI', manifest.godotMinimum, minimumGodotVersion)
 
   if (typeof manifest.gitCommit === 'string') {
     const ancestor = run('git', [

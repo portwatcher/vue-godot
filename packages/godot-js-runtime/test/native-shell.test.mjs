@@ -58,7 +58,7 @@ test('extension and artifact manifests preserve canonical identities', () => {
     'utf-8',
   )
   assert.match(extension, /entry_symbol = "godot_js_runtime_library_init"/)
-  assert.match(extension, /compatibility_minimum = "4\.4"/)
+  assert.match(extension, /compatibility_minimum = "4\.8"/)
   assert.match(extension, /linux\.debug\.x86_64/)
   assert.match(extension, /macos\.debug/)
 })
@@ -180,9 +180,9 @@ test('native build plan is deterministic and targets the pinned source tree', ()
     arch: 'arm64',
     target: 'template_debug',
     jobs: 2,
-    androidApiLevel: 21,
+    androidApiLevel: 24,
   })
-  assert.equal(androidPlan.sconsArguments.at(-1), 'android_api_level=21')
+  assert.equal(androidPlan.sconsArguments.at(-1), 'android_api_level=24')
 
   const webPlan = resolveNativeBuildPlan({
     platform: 'web',
@@ -429,7 +429,7 @@ test('native version constants match the private build metadata', () => {
     'utf-8',
   )
   assert.ok(versionHeader.includes(`VERSION[] = "${packageJson.version}"`))
-  assert.ok(versionHeader.includes('MINIMUM_GODOT_VERSION[] = "4.4"'))
+  assert.ok(versionHeader.includes('MINIMUM_GODOT_VERSION[] = "4.8"'))
 })
 
 test('godot-js-runtime native source uses only public GDExtension and godot-cpp headers', () => {

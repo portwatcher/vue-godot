@@ -250,7 +250,7 @@ struct RuntimeHost::Impl {
 		interrupt_requested.store(false, std::memory_order_release);
 	}
 
-	static int interrupt_handler(JSRuntime *, void *opaque) {
+	static int interrupt_handler(JSContext *, void *opaque) {
 		Impl *host = static_cast<Impl *>(opaque);
 		if (host == nullptr) {
 			return 1;
@@ -533,7 +533,7 @@ struct RuntimeHost::Impl {
 			JSValueConst *arguments) {
 		Impl *host = static_cast<Impl *>(JS_GetContextOpaque(context));
 		if (host == nullptr || host->module_provider == nullptr) {
-			return JS_ThrowInternalError(
+			return JS_ThrowPlainError(
 					context,
 					"godot-jsb.callable requires the Godot binding module");
 		}
@@ -550,7 +550,7 @@ struct RuntimeHost::Impl {
 				context,
 				JS_GetPropertyStr(context, callable.get(), "create"));
 		if (!JS_IsFunction(context, create.get())) {
-			return JS_ThrowInternalError(
+			return JS_ThrowPlainError(
 					context,
 					"Godot Callable.create is unavailable");
 		}

@@ -20,14 +20,9 @@ permissions:
   contents: read
 
 jobs:
-  linux-debug-stock-4-4:
+  linux-debug-stock:
     runs-on: ubuntu-22.04
     timeout-minutes: 30
-
-    env:
-      GODOT_VERSION: 4.4.1-stable
-      GODOT_ARCHIVE_SHA256: d6e382fb531019f85630c1f485a561a0d20c4a2344b6c3847735cfee7da812aa
-      GODOT_BIN: ${{ github.workspace }}/.cache/godot/Godot_v4.4.1-stable_linux.x86_64
 
     steps:
       - name: Checkout
@@ -50,17 +45,8 @@ jobs:
       - name: Test godot-js-runtime build tooling
         run: npm run test:godot-js-runtime
 
-      - name: Download official Godot 4.4.1
-        run: |
-          mkdir -p .cache/godot
-          archive=".cache/godot/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
-          curl --fail --location --retry 3 \
-            --output "$archive" \
-            "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip"
-          echo "${GODOT_ARCHIVE_SHA256}  ${archive}" | sha256sum --check --strict
-          unzip -q "$archive" -d .cache/godot
-          chmod +x "$GODOT_BIN"
-          "$GODOT_BIN" --version
+      - name: Setup official Godot
+        uses: ./.github/actions/setup-godot
 
       - name: Build Linux debug extension and test GDExtensions
         run: >-
@@ -112,11 +98,11 @@ jobs:
           npm run smoke:native --workspace=packages/godot-js-runtime --
           --skip-build
 
-  # The generated tables are pinned to Godot 4.4.1; on newer engines godot-js-runtime
-  # fills members from ClassDB, and Godot moves members between classes
-  # (4.5 moved StreamPeerTCP.Status to the new StreamPeerSocket). Run the
-  # stock smoke, including the generated static surface check, on the latest
-  # official stable release as well.
+  # The generated tables follow the pinned stable Godot. Between a Godot
+  # release and the pin update, godot-js-runtime fills newer members from
+  # ClassDB, and Godot moves members between classes. Run the stock smoke,
+  # including the generated static surface check, on the newest official stable
+  # release as well.
   linux-debug-stock-latest:
     runs-on: ubuntu-22.04
     timeout-minutes: 30

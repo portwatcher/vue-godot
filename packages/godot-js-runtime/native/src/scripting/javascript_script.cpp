@@ -126,11 +126,11 @@ void *JavaScriptScript::_instance_create(godot::Object *for_object) const {
 void *JavaScriptScript::_placeholder_instance_create(godot::Object *for_object) const {
 	JavaScriptLanguage *language = JavaScriptLanguage::get_singleton();
 	if (language == nullptr || for_object == nullptr ||
-			godot::internal::gdextension_interface_placeholder_script_instance_create == nullptr) {
+			godot::gdextension_interface::placeholder_script_instance_create == nullptr) {
 		return nullptr;
 	}
 	void *placeholder =
-			godot::internal::gdextension_interface_placeholder_script_instance_create(
+			godot::gdextension_interface::placeholder_script_instance_create(
 					language->_owner,
 					_owner,
 					for_object->_owner);
@@ -321,7 +321,7 @@ void JavaScriptScript::mark_invalid(const godot::String &message) {
 }
 
 void JavaScriptScript::refresh_placeholders() const {
-	if (godot::internal::gdextension_interface_placeholder_script_instance_update == nullptr ||
+	if (godot::gdextension_interface::placeholder_script_instance_update == nullptr ||
 			placeholders.empty()) {
 		return;
 	}
@@ -334,7 +334,7 @@ void JavaScriptScript::refresh_placeholders() const {
 		}
 	}
 	for (void *placeholder : placeholders) {
-		godot::internal::gdextension_interface_placeholder_script_instance_update(
+		godot::gdextension_interface::placeholder_script_instance_update(
 				placeholder,
 				properties._native_ptr(),
 				defaults._native_ptr());

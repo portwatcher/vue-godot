@@ -216,7 +216,7 @@ reflects at run time. Variant built-ins, utility functions and global enums
 always come from the runtime's pinned surface
 (`templates/runtime-surface.json`), so the declarations never promise members
 that the runtime lacks. `typings/manifest.json` lists the GDExtension classes
-in `extensionClasses`. Without a Godot executable, the pinned Godot 4.4.1
+in `extensionClasses`. Without a Godot executable, the pinned Godot 4.8
 declarations are copied and project GDExtension classes are not declared.
 
 ```bash

@@ -196,7 +196,7 @@ Regenerate after Godot or runtime upgrades. For HTML-mode apps, ensure
 ### A Method Of A GDExtension Class Is `undefined`
 
 godot-js-runtime reflects classes of other GDExtensions (and engine API newer than
-4.4.1) at run time. If `character.configure` is `undefined`:
+the pinned 4.8) at run time. If `character.configure` is `undefined`:
 
 - Update godot-js-runtime: releases before run-time reflection only reached such
   members through `obj.call('configure', ...)`.
@@ -226,8 +226,7 @@ the new name godot-js-runtime contains the fix:
 - On Godot 4.5 and later, class enums that Godot moved to a new base class
   are `undefined` (`StreamPeerTCP.Status`, the `EditorFileDialog` enums).
 - Reading a member that a singleton does not have, as the first lookup on
-  that singleton, can crash Godot (signal 11). Reading `IP.ResolverStatus`
-  on Godot 4.4.1 does this.
+  that singleton, can crash Godot (signal 11).
 
 Until that release, use a build from `develop`. On 0.0.2, read such values
 from ClassDB:
