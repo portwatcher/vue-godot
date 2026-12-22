@@ -114,6 +114,36 @@ test('submit: validation, Enter, submitter and a disabled button', () => {
   assert.equal(input.value, '')
 })
 
+test('Enter tells the change before the submit, and only once', () => {
+  const form = mount('<form><input value="a"><button>Go</button></form>')
+  const input = form.firstChild
+  const log = []
+  form.addEventListener('change', () => log.push(`change ${input.value}`))
+  form.addEventListener('submit', (event) => {
+    event.preventDefault()
+    log.push('submit')
+  })
+  const change = () => host.send({ type: 'change', target: input._id, data: null, inputType: '' })
+  host.type(input._id, 'ab')
+  host.key(input._id, 'Enter')
+  change() // The engine sends its own one after the key.
+  assert.deepEqual(log, ['change ab', 'submit'])
+  host.type(input._id, 'abc')
+  change()
+  input.value = 'script'
+  host.key(input._id, 'Enter')
+  assert.deepEqual(log.slice(2), ['change abc', 'submit'])
+})
+
+test('a dismissed dialog forgets its earlier answer', () => {
+  const dialog = mount('<dialog></dialog>')
+  dialog.showModal()
+  dialog.close('yes')
+  dialog.showModal()
+  host.send({ type: 'dismiss', target: dialog._id, reason: 'escape' })
+  assert.deepEqual([dialog.open, dialog.returnValue], [false, ''])
+})
+
 test('dialog: modal, Back, cancel, close event and method=dialog', async () => {
   const dialog = mount('<dialog><form method="dialog"><button value="yes">ok</button></form></dialog>')
   const log = []

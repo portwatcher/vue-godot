@@ -663,6 +663,10 @@ export class Element extends ParentNode {
   }
   /** @internal The user changed the text of a native control. */
   _typed(): void {}
+  /** @internal Before a `change` event. False when the script already knows the value. */
+  _commit(): boolean {
+    return true
+  }
   /** @internal Default action of a key that no listener prevented. */
   _keyDefault(_key: string): void {}
   /** @internal Default action of a click, after all listeners. */

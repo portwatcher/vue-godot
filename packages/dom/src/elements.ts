@@ -144,6 +144,8 @@ export abstract class FormControl extends HTMLElement {
 abstract class TextControl extends FormControl {
   /** The value that script set or the user typed. `null` means that the markup decides. */
   protected own: string | null = null
+  /** The value that the last `change` event told, or that script set. `null` means the value of the markup. */
+  private committed: string | null = null
   abstract defaultValue: string
   /** The engine has a native text control for this element. */
   protected get native(): boolean {
@@ -157,7 +159,7 @@ abstract class TextControl extends FormControl {
     return this.own ?? this.clean(this.defaultValue)
   }
   set value(value: string) {
-    this.own = this.clean(value === null || value === undefined ? '' : String(value))
+    this.own = this.committed = this.clean(value === null || value === undefined ? '' : String(value))
     if (this.native) this.ownerDocument._bridge.defer(this)
   }
   override _settle(bridge: Bridge): void {
@@ -171,6 +173,13 @@ abstract class TextControl extends FormControl {
   }
   override _typed(): void {
     if (this.native) this.own = this.ownerDocument._bridge.host?.getTextState(this._id).value ?? this.own
+  }
+
+  override _commit(): boolean {
+    const { value } = this
+    if (value === (this.committed ?? this.clean(this.defaultValue))) return false
+    this.committed = value
+    return true
   }
 
   private selection(): { selectionStart: number; selectionEnd: number } {
@@ -393,6 +402,8 @@ export class HTMLInputElement extends TextControl {
   override _keyDefault(key: string): void {
     const { form } = this
     if (key !== 'Enter' || !form || (NOT_TEXT.has(this.type) && !this.checkable)) return
+    // `v-model.lazy` needs the `change` before the `submit`. The engine sends its own one too late.
+    if (!this.checkable && this._commit()) this.dispatchEvent(new Event('change', { bubbles: true }))
     const button = form.elements.find((control) => control.type === 'submit')
     if (button) button.click()
     else form.requestSubmit()
@@ -672,7 +683,8 @@ export class HTMLDialogElement extends HTMLElement {
   }
   /** Escape and the back button of Android. */
   override _dismiss(): void {
-    this.requestClose()
+    // As in Chrome: the answer of an earlier use does not stay.
+    this.requestClose('')
   }
   override _released(): void {
     this.layer = null

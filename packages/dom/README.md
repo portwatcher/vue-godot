@@ -39,6 +39,8 @@ createApp(App).mount(document.body)
 document.attach(host, environment) // an `ElementHost` of @vue-godot/css
 ```
 
+The DOM uses the `setTimeout` of `@vue-godot/browser`, for example for the `close` event of a dialog.
+
 `attach` can come before or after `mount`. Templates compile as for the web: tags stay plain
 elements, and `isNativeTag` and `isCustomElement` keep their defaults.
 
@@ -68,11 +70,12 @@ is every `on…` attribute. The parser does not repair broken markup, and it is 
 |---|---|
 | `npm test` | Unit tests on `FakeHost`. After each step the tree of the engine must equal the document |
 | `npm run test:vue -- <vuejs/core checkout>` | The unit tests of `@vue/runtime-dom` on this DOM. `--jsdom` runs them on jsdom, `--verbose` shows the reasons |
-| `npm run test:slice` | One Vue page in Chrome and on the engine: HTML and every box after each step |
+| `npm run test:slice` | One Vue page in Chrome and on the engine with real taps and keys: HTML, every box, events and focus after each step |
 | `npm run bench` | Cost of the renderers in `godot-js-runtime` |
 
 `test:slice` and `bench` need `GODOT_BIN`, `GODOT_JS_RUNTIME` (an unpacked `addons/godot_js_runtime` of a release) and
-the native build of `packages/css`. They run on macOS only for now.
+the native build of `packages/css`. `test:slice` also needs Google Chrome and the builds of `packages/device` and
+`packages/browser`. They run on macOS only for now.
 
 ## Requirements
 

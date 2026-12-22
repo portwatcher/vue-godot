@@ -25,6 +25,7 @@
     }
   },
   "sideEffects": [
+    "./bench/browser.ts",
     "./dist/install.js"
   ],
   "scripts": {

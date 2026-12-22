@@ -252,7 +252,7 @@ export class Bridge {
         this.send(target, new CompositionEvent(event.type, { bubbles: true, composed: true, data: event.data ?? '' }))
         return false
       case 'change':
-        this.send(target, new Event('change', { bubbles: true }))
+        if (target._commit()) this.send(target, new Event('change', { bubbles: true }))
         return false
       case 'selectionchange':
         this.send(target, new Event('selectionchange', { bubbles: true }))

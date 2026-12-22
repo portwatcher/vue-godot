@@ -9,7 +9,7 @@ function add(): void {
   state.rows.unshift(state.next++)
 }
 async function open(): Promise<void> {
-  dialog.value?.setAttribute('open', '')
+  dialog.value?.showModal()
   await nextTick()
   log.value = `dialog in ${dialog.value?.parentElement?.localName}`
 }
@@ -30,9 +30,9 @@ async function open(): Promise<void> {
       </li>
     </TransitionGroup>
     <form class="flex flex-col gap-3" @submit.prevent="state.wide = !state.wide">
-      <input v-model="state.name" class="input w-full" placeholder="Name" />
+      <input v-model="state.name" class="input w-full" @change="log = `changed to ${state.name}`" placeholder="Name">
       <select v-model="state.kind" class="select w-full"><option value="a">First kind</option><option value="b">Second kind</option></select>
-      <label class="flex items-center gap-2"><input v-model="state.agree" type="checkbox" class="checkbox" /> Agree</label>
+      <label class="flex items-center gap-2"><input v-model="state.agree" type="checkbox" class="checkbox"> Agree</label>
       <div class="flex gap-2">
         <button type="button" class="btn" data-step="add" @click="add">Add</button>
         <button type="button" class="btn" data-step="reverse" @click="state.rows.reverse()">Reverse</button>
@@ -44,6 +44,6 @@ async function open(): Promise<void> {
         <button class="btn btn-primary" data-step="submit">Send</button>
       </div>
     </form>
-    <Teleport to="body"><dialog ref="dialog" class="static m-4 w-fit rounded-box border p-4"><p class="font-bold">{{ state.name }}</p></dialog></Teleport>
+    <Teleport to="body"><dialog ref="dialog" class="m-auto w-fit rounded-box border p-4" @close="log = `closed with ${dialog?.returnValue}`"><p class="font-bold">{{ state.name }}</p><form method="dialog"><button class="btn btn-sm" value="yes">Close</button></form></dialog></Teleport>
   </main>
 </template>
