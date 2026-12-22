@@ -35,7 +35,8 @@ public:
 	/// Ascent and descent of a font of 1 px.
 	Vector2 metrics(uint32_t font) const { return Vector2(fonts[font].ascent, fonts[font].descent); }
 	const String &language(uint32_t font) const { return fonts[font].language; }
-	void split(uint32_t font, const String &text, std::vector<Part> &out);
+	/// `size` is in CSS pixels. Fonts with an optical size axis have another cut for each size.
+	void split(uint32_t font, float size, const String &text, std::vector<Part> &out);
 
 private:
 	using Ranges = std::vector<std::pair<char32_t, char32_t>>;
@@ -47,6 +48,10 @@ private:
 	struct Member {
 		RID rid;
 		Ranges ranges;
+		/// For a font with an optical size axis: the file, the ends of the axis, and the cuts by twice the size.
+		PackedByteArray data;
+		Vector2i optical;
+		HashMap<int, RID> sizes;
 	};
 	struct Font {
 		std::vector<Member> members;
@@ -68,7 +73,10 @@ private:
 	HashMap<String, PackedByteArray> files;
 	float pixel_ratio = 1.0f;
 
-	RID cut(const PackedByteArray &data, int weight, bool italic) const;
+	RID cut(const PackedByteArray &data, int weight, bool italic, float optical_size = 0.0f) const;
+	Member member_of(const Face &face, int weight, bool italic) const;
+	RID at_size(Member &member, const Font &font, float size);
+	RID open_named(const String &family, const Font &font);
 	RID open_system(const String &path, const String &name, const Font &font, char32_t sample);
 	void add_system(Font &font, char32_t sample);
 	void check_line_breaks();

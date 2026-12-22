@@ -8,6 +8,9 @@ use std::rc::Rc;
 
 const VERSION: u32 = 1;
 
+/// The element itself and the pseudo elements that a selector can name.
+pub const PSEUDOS: usize = 12;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Simple {
     Universal,
@@ -100,8 +103,8 @@ pub mod reach {
 #[derive(Default)]
 pub struct Sheet {
     pub rules: Vec<Rule>,
-    /// Indexed by pseudo element: 0 element, 1 before, 2 after, 3 placeholder.
-    pub buckets: [Buckets; 5],
+    /// Indexed by pseudo element: 0 element, 1 before, 2 after, 3 placeholder, 4 backdrop, then those of `parts`.
+    pub buckets: [Buckets; PSEUDOS],
     pub media: Vec<Rc<str>>,
     pub media_on: Vec<bool>,
     /// `@container` conditions.
@@ -353,7 +356,7 @@ impl Sheet {
     }
 
     fn index(&mut self, rule: u32, selector: Rc<Selector>) {
-        let bucket = &mut self.buckets[selector.pseudo.min(4) as usize];
+        let bucket = &mut self.buckets[usize::from(selector.pseudo).min(PSEUDOS - 1)];
         let entry = || IndexedSelector { rule, selector: selector.clone() };
         let mut keys = Vec::new();
         if selector.compounds.first().is_some_and(|c| compound_keys(c, &mut keys)) {

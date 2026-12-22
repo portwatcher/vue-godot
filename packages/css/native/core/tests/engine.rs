@@ -845,3 +845,285 @@ fn negative_paddings_are_refused_or_become_zero() {
     assert_eq!(page.rect(3), [5.0, 0.0, 395.0, 4.0]);
     assert_eq!(page.rect(2)[3], 4.0);
 }
+
+#[test]
+fn a_mask_over_a_colour_is_drawn_in_that_colour() {
+    let icon = "url(\"data:image/svg+xml,<svg viewBox='0 0 10 10'><circle r='5'/></svg>\")";
+    let moving = "url(\"data:image/svg+xml,<svg viewBox='0 0 10 10'><circle r='5'><animate attributeName='r' values='1;5' dur='1s' repeatCount='indefinite'/></circle></svg>\")";
+    let look = format!("width: 20px; height: 20px; background: red; -webkit-mask: {icon} center / contain no-repeat");
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", &look)]);
+    page.flush();
+    page.engine.paint();
+    let (_, rect, tone) = page.log.borrow_mut().vectors.pop().unwrap();
+    assert_eq!((rect, tone.unwrap().r, page.log.borrow().masks), ([0.0, 0.0, 20.0, 20.0], 1.0, 0));
+    // With something inside, the whole box needs the mask.
+    page.engine.create_element(3, "div");
+    page.engine.insert(3, 2, 0);
+    page.flush();
+    page.engine.paint();
+    let (_, _, tone) = page.log.borrow_mut().vectors.pop().unwrap();
+    assert_eq!((tone.unwrap().g, page.log.borrow().masks), (1.0, 1));
+    page.engine.remove(3);
+    // A document that moves is drawn again by itself, but not in every frame.
+    page.engine.set_attribute(2, "style", Some(&look.replace(icon, moving)));
+    page.log.borrow_mut().vectors.clear();
+    for frame in 0..10 {
+        page.engine.frame(f64::from(frame) * 16.0);
+        page.flush();
+        page.engine.paint();
+    }
+    let drawn = page.log.borrow().vectors.len();
+    assert!((4..=6).contains(&drawn), "{drawn} drawings");
+    // What cannot be read hides the element, as in browsers. `none` shows it.
+    page.engine.set_attribute(2, "style", Some(&look.replace(icon, "url(a.png)")));
+    page.flush();
+    page.log.borrow_mut().boxes = 0;
+    page.engine.paint();
+    assert_eq!(page.log.borrow().masks, 2);
+    page.engine.set_attribute(2, "style", Some("height: 20px; background: red; mask: none"));
+    page.flush();
+    page.engine.paint();
+    assert_eq!((page.log.borrow().masks, page.log.borrow().boxes), (2, 1));
+}
+
+/// Places and widths of the texts and lines that the next paint draws.
+fn drawn(page: &mut Page) -> (Vec<f32>, Vec<[f32; 4]>) {
+    page.engine.repaint();
+    {
+        let mut log = page.log.borrow_mut();
+        log.placed.clear();
+        log.rects.clear();
+    }
+    page.flush();
+    page.engine.paint();
+    let log = page.log.borrow();
+    (log.placed.iter().map(|p| p.1).collect(), log.rects.iter().map(|r| r.0).collect())
+}
+
+#[test]
+fn text_that_is_too_long_ends_with_an_ellipsis() {
+    let look = "width: 60px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; text-decoration: underline";
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", look), (4, 2, "b", "", "")]);
+    page.engine.create_text(3, "hello");
+    page.engine.insert(3, 2, 4);
+    page.engine.create_text(5, "world");
+    page.engine.insert(5, 4, 0);
+    // Each letter has 8 px: 40 for the first text, one letter of the second one, and the dots.
+    let (places, lines) = drawn(&mut page);
+    assert_eq!(places, [0.0, 40.0, 48.0]);
+    assert_eq!(lines.iter().map(|l| (l[0], l[2])).collect::<Vec<_>>(), [(0.0, 40.0), (40.0, 8.0), (48.0, 8.0)]);
+    // The box still knows how long its text is, and a wider one shows all of it.
+    assert_eq!(page.engine.metrics(page.engine.node_of(2)).1[10], 80.0);
+    page.engine.set_attribute(2, "style", Some(&look.replace("60px", "80px")));
+    assert_eq!(drawn(&mut page).0, [0.0, 40.0]);
+    // One letter always stays.
+    page.engine.set_attribute(2, "style", Some(&look.replace("60px", "4px")));
+    assert_eq!(drawn(&mut page).0, [0.0, 8.0]);
+    page.engine.set_attribute(2, "style", Some(&look.replace("ellipsis", "clip")));
+    assert_eq!(drawn(&mut page).0.len(), 2);
+}
+
+#[test]
+fn a_clamped_text_ends_with_an_ellipsis() {
+    let look = "width: 60px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2";
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", look)]);
+    page.engine.create_text(3, "one two three four");
+    page.engine.insert(3, 2, 0);
+    let (places, _) = drawn(&mut page);
+    assert_eq!(places.len(), 3, "{places:?}");
+    assert!(places[2] <= 52.0, "{places:?}");
+}
+
+#[test]
+fn lines_of_a_text_go_through_what_is_inside() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", "color: red; text-decoration: underline 2px; text-underline-offset: 3px"),
+        (3, 2, "span", "", "color: blue; text-decoration: line-through"),
+        (4, 2, "span", "", "display: inline-block"),
+    ]);
+    for (text, parent) in [(5, 3), (6, 4)] {
+        page.engine.create_text(text, "ab");
+        page.engine.insert(text, parent, 0);
+    }
+    let (_, lines) = drawn(&mut page);
+    // The red line under the blue text, the blue one through it, and none in the inline block.
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    assert_eq!((lines[0][3], lines[1][3]), (2.0, 2.0));
+    let colors: Vec<f32> = page.log.borrow().rects.iter().map(|r| r.1.r).collect();
+    assert_eq!(colors, [1.0, 0.0]);
+    // Only the look of the line changes: the text is drawn again.
+    page.log.borrow_mut().rects.clear();
+    page.engine.set_attribute(2, "style", Some("color: red; text-decoration: none"));
+    page.flush();
+    page.engine.paint();
+    assert_eq!(page.log.borrow().rects.len(), 1);
+}
+
+#[test]
+fn a_minimum_wins_over_a_maximum_of_0_and_keeps_the_ratio() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "img", "", "display: block; max-width: 0; min-width: 40px")]);
+    page.engine.set_natural_size(2, 200.0, 100.0);
+    assert_eq!(page.rect(2)[2..], [40.0, 20.0]);
+    page.engine.set_natural_size(2, f32::NAN, -5.0);
+    assert!(page.rect(2).iter().all(|v| v.is_finite()));
+}
+
+/// The text that a `::before` of each node shows.
+fn numbers(page: &mut Page, ids: &[u32]) -> Vec<String> {
+    page.flush();
+    let of = |id: &u32| page.engine.nodes[page.engine.node_of(*id) as usize].pseudos[0];
+    ids.iter().map(of).map(|p| if p == vuegodot_css_core::dom::NONE { "-".into() } else { page.engine.nodes[p as usize].text.as_deref().unwrap_or("").to_string() }).collect()
+}
+
+#[test]
+fn counters_follow_the_document() {
+    let list = "counter-reset: step";
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "ul", "", list), (3, 2, "li", "tick", ""), (4, 2, "li", "tick", ""), (5, 4, "ul", "", list), (6, 5, "li", "tick", ""), (7, 2, "li", "tick", "")]);
+    page.engine.load(include_bytes!("counters.vgcss"), false).unwrap();
+    assert_eq!(numbers(&mut page, &[3, 4, 6, 7]), ["1/i", "2/ii", "1/ii.i", "3/iii"]);
+    page.engine.create_element(8, "li");
+    page.engine.set_attribute(8, "class", Some("tick"));
+    page.engine.insert(8, 2, 3);
+    assert_eq!(numbers(&mut page, &[8, 3, 7]), ["1/i", "2/ii", "4/iv"]);
+    // An element without a box does not count.
+    page.engine.set_attribute(8, "style", Some("display: none"));
+    assert_eq!(numbers(&mut page, &[3, 7]), ["1/i", "3/iii"]);
+    page.engine.remove(3);
+    page.engine.set_attribute(2, "style", Some("counter-reset: step 26"));
+    assert_eq!(numbers(&mut page, &[4, 7]), ["27/xxvii", "28/xxviii"]);
+}
+
+#[test]
+fn padding_leaves_less_room_for_the_lines_of_a_flex_item() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", "display: flex; flex-direction: column; width: 100px"),
+        (3, 2, "div", "", "box-sizing: border-box; padding: 0 20px; font-size: 20px; line-height: 30px"),
+        (4, 1, "div", "", "width: 100px"),
+        (5, 4, "ul", "", "display: inline-grid; width: 100%; grid-auto-columns: 1fr; grid-auto-flow: column; margin: 0; padding: 0"),
+        (6, 5, "li", "", "display: block; height: 10px"),
+        (7, 5, "li", "", "display: block; height: 10px"),
+    ]);
+    // 80 px of text: they fit in 100 px, but not in the 60 px between the paddings.
+    page.engine.create_text(8, "abc defg");
+    page.engine.insert(8, 3, 0);
+    assert_eq!(page.rect(3)[2..], [100.0, 60.0]);
+    assert_eq!((page.rect(5)[2], page.rect(6)[2], page.rect(7)[0]), (100.0, 50.0, 50.0));
+}
+
+#[test]
+fn boxes_in_boxes_in_lines_do_not_take_forever() {
+    let mut nodes = vec![(1, 0, "div", "", "width: 300px")];
+    for id in 2..120 {
+        nodes.push((id, id - 1, "div", "", if id % 2 == 0 { "display: inline-block; padding: 0 1px" } else { "display: inline-flex; margin: 0 1%" }));
+    }
+    let start = std::time::Instant::now();
+    let mut page = Page::new(&nodes);
+    page.engine.create_text(200, &"word ".repeat(40));
+    page.engine.insert(200, 119, 0);
+    page.flush();
+    page.engine.set_attribute(1, "style", Some("width: 200px"));
+    page.flush();
+    assert!(start.elapsed().as_secs_f32() < 5.0, "{:?}", start.elapsed());
+}
+
+#[test]
+fn round_corners_cut_what_is_inside() {
+    let card = "width: 100px; height: 60px; border-radius: 12px; overflow: hidden";
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", card),
+        (3, 2, "div", "", "height: 60px; background: red"),
+    ]);
+    let cuts = |page: &mut Page, style: &str| {
+        page.engine.set_attribute(3, "style", Some(style));
+        page.log.borrow_mut().cuts = 0;
+        page.flush();
+        page.engine.paint();
+        page.log.borrow().cuts
+    };
+    // A box that fills the card, or that is away from the corners, needs no mask.
+    assert_eq!(cuts(&mut page, "height: 60px; background: red"), 0);
+    assert_eq!(cuts(&mut page, "height: 20px; margin: 0 14px; background: red"), 0);
+    assert_eq!(cuts(&mut page, "height: 20px; background: red; margin-left: 2px"), 1);
+    // What scrolls passes the corners.
+    page.engine.set_attribute(2, "style", Some(&format!("{card} auto")));
+    assert_eq!(cuts(&mut page, "height: 200px; background: red"), 1);
+}
+
+#[test]
+fn a_negative_level_is_between_the_background_and_the_text() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "p", "", "position: relative; z-index: 0; background: red"), (3, 2, "i", "", "position: absolute; inset: 0; background: blue; z-index: -1")]);
+    page.engine.create_text(4, "words");
+    page.engine.insert(4, 2, 0);
+    page.flush();
+    page.engine.paint();
+    let fronts = |page: &Page| {
+        let log = page.log.borrow();
+        log.states.values().filter(|s| s.parent != 0 && s.index == 1 && s.clip == 0).count()
+    };
+    assert_eq!(fronts(&page), 1);
+    let items = page.log.borrow().live_items;
+    page.engine.set_attribute(3, "style", Some("position: absolute; inset: 0; background: blue"));
+    page.flush();
+    page.engine.paint();
+    assert_eq!(page.log.borrow().live_items, items - 1);
+}
+
+#[test]
+fn dashed_borders_are_drawn_in_parts() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", "width: 100px; height: 40px; border: 2px solid red")]);
+    let boxes = |page: &mut Page, style: &str| {
+        page.engine.set_attribute(2, "style", Some(style));
+        page.log.borrow_mut().boxes = 0;
+        page.flush();
+        page.engine.paint();
+        page.log.borrow().boxes
+    };
+    assert_eq!(boxes(&mut page, "width: 100px; height: 41px; border: 2px solid red"), 1);
+    assert!(boxes(&mut page, "width: 100px; height: 40px; border: 2px dashed red") > 20);
+    assert!(boxes(&mut page, "width: 100px; height: 40px; border: 4px dotted red; border-radius: 9px") > 20);
+    assert_eq!(page.engine.computed(2, "border-top-style", 0), "dotted");
+}
+
+#[test]
+fn a_failed_picture_shows_its_text() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "width: 200px; font-size: 20px; line-height: 24px"),
+        (2, 1, "img", "", ""),
+        (3, 1, "div", "", "display: flex"),
+        (4, 3, "img", "", ""),
+        (5, 1, "img", "", "display: block; max-width: 100%; height: auto"),
+        (6, 1, "img", "", "width: 100px; height: 50px"),
+    ]);
+    let sizes = |page: &mut Page| [2, 4, 5, 6].map(|id| (page.rect(id)[2], page.rect(id)[3]));
+    let before = sizes(&mut page);
+    assert_eq!(before[..2], [(0.0, 0.0); 2]);
+    for id in [2, 4, 5, 6] {
+        page.engine.set_natural_size(id, 30.0, 10.0);
+        page.engine.set_natural_size(id, 0.0, 0.0);
+        page.engine.set_fallback_text(id, Some("gone"));
+    }
+    page.flush();
+    assert_eq!(sizes(&mut page), [(40.0, 24.0), (40.0, 24.0), (200.0, 24.0), (100.0, 50.0)]);
+    page.log.borrow_mut().texts = 0;
+    page.engine.paint();
+    assert_eq!(page.log.borrow().texts, 4);
+    // A long text wraps in itself, and the pointer finds the picture.
+    page.engine.set_fallback_text(2, Some("gone words that need lines"));
+    page.flush();
+    assert_eq!(page.rect(2)[3], 48.0);
+    let [x, y, ..] = page.rect(2);
+    let hit = page.engine.hit_test([x + 5.0, y + 5.0]);
+    assert_eq!(page.engine.public(hit), 2);
+    // Texts are for pictures only, and no text brings the picture back.
+    page.engine.set_fallback_text(1, Some("no"));
+    page.engine.set_text(2, "no");
+    for id in [2, 4, 5, 6] {
+        page.engine.set_fallback_text(id, None);
+    }
+    page.engine.set_natural_size(2, 30.0, 10.0);
+    page.flush();
+    assert_eq!((sizes(&mut page)[0], sizes(&mut page)[3]), ((30.0, 10.0), before[3]));
+}

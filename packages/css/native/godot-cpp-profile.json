@@ -1,5 +1,6 @@
 {
   "enabled_classes": [
+    "ColorPicker",
     "Control",
     "DisplayServer",
     "Engine",
@@ -14,6 +15,7 @@
     "InputEventScreenTouch",
     "InputEventWithModifiers",
     "OS",
+    "PopupPanel",
     "RenderingServer",
     "StyleBox",
     "TextServer",

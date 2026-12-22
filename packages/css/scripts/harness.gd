@@ -370,6 +370,13 @@ func perform(page: Control, step: Dictionary) -> void:
 				event.unicode = character.unicode_at(0)
 				event.pressed = true
 				send(event)
+		"pick":
+			# The colour picker is a window of its own, a child of the surface.
+			for popup: Node in page.get_children(true):
+				if popup is PopupPanel:
+					var picker: ColorPicker = popup.get_child(0)
+					picker.color_changed.emit(Color.html(step.color))
+					popup.hide()
 		"value":
 			page.set_text_value(int(step.id), step.text)
 	await process_frame
