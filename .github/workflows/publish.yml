@@ -3,7 +3,8 @@ name: Publish
 on:
   push:
     tags:
-      - 'v*'
+      # Not 'v*': it also matches the add-on tags 'vuegodot_desktop-v*'.
+      - 'v[0-9]*'
   workflow_dispatch:
     inputs:
       dist_tag:
