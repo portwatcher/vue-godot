@@ -4,7 +4,7 @@
 //! towards JavaScript. The *shown* text differs from the value: passwords show dots, and a running
 //! composition is shown at the caret but is not part of the value yet.
 
-use crate::dom::{state, NodeId, NONE};
+use crate::dom::{Tree, state, NodeId, NONE};
 use crate::engine::Engine;
 use crate::host::{wrap, Run, Seg, TextInput};
 use crate::input::{quoted, Act};
@@ -119,8 +119,23 @@ fn from_utf16(text: &str, units: u32) -> usize {
     text.len()
 }
 
+fn run_of<'a>(text: &'a str, font: u32, style: &Style) -> Run<'a> {
+    let t = &style.text;
+    Run { text, font, size: t.size, letter_spacing: t.letter_spacing, width: 0.0, features: t.features }
+}
+
 impl Engine {
+    /// A control that the user can type in.
     pub fn is_text_control(&self, node: NodeId) -> bool {
+        self.shows_value(node) && !self.is_select(node)
+    }
+
+    fn is_select(&self, node: NodeId) -> bool {
+        self.element(node).is_some_and(|e| e.tag == self.names.select)
+    }
+
+    /// A control that draws its value: text controls, and `<select>` with the chosen option.
+    fn shows_value(&self, node: NodeId) -> bool {
         self.nodes[node as usize].control.is_some()
             && !self.attribute(node, "type").is_some_and(|t| &*self.tag(node) == "input" && NOT_TEXT.contains(&&*t.to_ascii_lowercase()))
     }
@@ -149,11 +164,18 @@ impl Engine {
     // ------------------------------------------------------------- script
 
     /// Until somebody edits, the value is that of the document.
-    pub fn follow_document(&mut self, node: NodeId) {
+    pub fn follow_document(&mut self, mut node: NodeId) {
+        while node != NONE && self.element(node).is_some_and(|e| e.tag == self.names.option || e.tag == self.names.optgroup) {
+            node = self.nodes[node as usize].parent;
+        }
         if self.control(node).is_none_or(|c| c.dirty) {
             return;
         }
-        let value = if self.is_multiline(node) {
+        let value = if self.is_select(node) {
+            let options = self.options(node);
+            let chosen = options.iter().rev().find(|n| self.attribute(**n, "selected").is_some()).or(options.first());
+            chosen.map(|n| self.option_label(*n)).unwrap_or_default()
+        } else if self.is_multiline(node) {
             let children = &self.nodes[node as usize].children;
             let text: String = children.iter().filter_map(|n| self.nodes[*n as usize].text.as_deref()).collect();
             text.strip_prefix('\n').map(str::to_string).unwrap_or(text)
@@ -164,6 +186,36 @@ impl Engine {
             self.replace_value(node, value);
         }
         self.mark_empty(node);
+    }
+
+    fn options(&self, select: NodeId) -> Vec<NodeId> {
+        let mut out = Vec::new();
+        for &child in &self.nodes[select as usize].children {
+            match self.element(child).map(|e| e.tag) {
+                Some(tag) if tag == self.names.option => out.push(child),
+                Some(tag) if tag == self.names.optgroup => out.extend(self.options(child)),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    fn option_label(&self, option: NodeId) -> String {
+        self.attribute(option, "label").unwrap_or_else(|| {
+            let children = &self.nodes[option as usize].children;
+            let text: String = children.iter().filter_map(|n| self.nodes[*n as usize].text.as_deref()).collect();
+            text.split_whitespace().collect::<Vec<_>>().join(" ")
+        })
+    }
+
+    pub fn widest_option(&mut self, select: NodeId, style: &Rc<Style>) -> f32 {
+        let labels: Vec<String> = self.options(select).into_iter().map(|n| self.option_label(n)).filter(|l| !l.is_empty()).collect();
+        let font = self.font_of(style);
+        labels.iter().fold(0.0, |widest, label| {
+            let (paragraph, width) = self.host.shape(&[run_of(label, font, style)]);
+            self.host.free_paragraph(paragraph);
+            width.max(widest)
+        })
     }
 
     fn replace_value(&mut self, node: NodeId, value: String) {
@@ -698,7 +750,7 @@ impl Engine {
     pub fn layout_controls(&mut self) {
         for index in 0..self.controls.len() {
             let node = self.controls[index];
-            if self.nodes[node as usize].layout.is_none() || !self.is_text_control(node) {
+            if self.nodes[node as usize].layout.is_none() || !self.shows_value(node) {
                 continue;
             }
             let style = self.nodes[node as usize].style.clone();
@@ -746,8 +798,7 @@ impl Engine {
             if hard.is_empty() {
                 lines.push((Line { start: from, end: from, seg: 0, x: 0.0 }, 0.0));
             } else {
-                let run = Run { text: hard, font, size: t.size, letter_spacing: t.letter_spacing, width: 0.0 };
-                let (paragraph, _) = self.host.shape(&[run]);
+                let (paragraph, _) = self.host.shape(&[run_of(hard, font, style_now)]);
                 paragraphs.push(paragraph);
                 segs.clear();
                 self.host.wrap(paragraph, limit, flags, &mut segs);
@@ -828,7 +879,7 @@ impl Engine {
     }
 
     pub fn draw_control(&mut self, node: NodeId, item: u32) {
-        if !self.is_text_control(node) || !self.nodes[node as usize].style.text.visible {
+        if !self.shows_value(node) || !self.nodes[node as usize].style.text.visible {
             return;
         }
         self.layout_controls();

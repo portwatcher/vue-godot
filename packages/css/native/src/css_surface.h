@@ -28,6 +28,7 @@ class CssSurface : public Control {
 		std::vector<RID> chain;
 		float ascent = 0.0f;
 		float descent = 0.0f;
+		float space = 0.0f;
 	};
 	struct Paragraph {
 		struct RunInfo {
@@ -42,6 +43,9 @@ class CssSurface : public Control {
 		std::vector<RunInfo> runs;
 		std::vector<uint32_t> segments;
 		float natural = 0.0f;
+		/// Advance of a space before scaling, and where the spaces are.
+		float space = 0.0f;
+		std::vector<bool> spaces;
 		bool breaks = false;
 	};
 	struct Segment {
@@ -91,6 +95,8 @@ class CssSurface : public Control {
 	float advance(const RID &shaped) const;
 	uint32_t font(const String &family, int weight, bool italic);
 	RID cut(const Face &face, int weight, bool italic);
+	Dictionary opentype_features(uint32_t bits) const;
+	PackedInt32Array line_breaks(const Paragraph &paragraph, float limit, int64_t break_flags) const;
 	uint32_t shape(const VgcssRun *runs, size_t count, float *width);
 	size_t wrap(uint32_t id, float width, uint32_t flags, VgcssSeg *out, size_t capacity);
 	void free_paragraph(uint32_t id);

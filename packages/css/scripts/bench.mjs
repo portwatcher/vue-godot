@@ -75,5 +75,6 @@ for (const name of names) {
     )
   }
   console.log(`\nframe (CPU + GPU of the viewport): still ${ms(frames.still)} ms, scrolling ${ms(frames.scroll)} ms`)
+  console.log(`one scroll step on the main thread: ${(frames.scroll_step * 1000).toFixed(1)} µs (scrolled ${frames.scrolled} px)`)
   if (result.log.length) console.log(`\nGodot log: ${[...new Set(result.log)].slice(0, 5).join('\n')}`)
 }

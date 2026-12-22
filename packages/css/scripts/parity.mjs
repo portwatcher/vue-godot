@@ -1,6 +1,6 @@
 // Lays out the same page in headless Chrome and in the engine, and compares box by box.
 //
-//   GODOT_BIN=… node scripts/parity.mjs [fixture …] [--html file --css file] [--viewport 412x915] [--picture] [--limit 40]
+//   GODOT_BIN=… node scripts/parity.mjs [fixture …] [--html file --css file --name page] [--font family=file …] [--viewport 412x915] [--picture] [--limit 40]
 //
 // `--picture` also compares the two pictures and lists the elements that look different.
 // `--css` takes final CSS. Without it, Tailwind and daisyUI build the CSS of the fixture.
@@ -15,12 +15,14 @@ const { values, positionals } = parseArgs({
   options: {
     html: { type: 'string' },
     css: { type: 'string' },
+    name: { type: 'string', default: 'page' },
+    font: { type: 'string', multiple: true, default: [] },
     picture: { type: 'boolean', default: false },
     viewport: { type: 'string', default: '412x915' },
     limit: { type: 'string', default: '40' },
   },
 })
-const names = positionals.length ? positionals : values.html ? ['page'] : ['login-card', 'layout-mix', 'controls', 'list']
+const names = positionals.length ? positionals : values.html ? [values.name] : ['login-card', 'layout-mix', 'controls', 'list']
 const percent = (part, whole) => (whole ? ((100 * part) / whole).toFixed(1) : '0.0')
 const describe = (node, nodes) => {
   if (node.text !== undefined) return `"${node.text.trim().slice(0, 28)}"`
@@ -33,13 +35,19 @@ for (const name of names) {
     html: values.html && fs.readFileSync(values.html, 'utf8'),
     css: values.css && fs.readFileSync(values.css, 'utf8'),
     viewport: values.viewport.split('x').map(Number),
+    fonts: values.font.map((text) => {
+      const [family, file] = text.split('=')
+      return { family, file }
+    }),
   })
   const picture = path.join(artifacts, `${name}.godot.png`)
   const job = { ...page.job, mode: 'rects', ...(values.picture ? { picture } : {}) }
   const answer = runGodot(job, { window: values.picture })
   const elements = { all: 0, exact: 0, off: [] }
   const texts = { all: 0, exact: 0, widths: [], off: [] }
+  const shapes = page.chrome.nodes.filter((node) => node.shape).length
   for (const node of page.chrome.nodes) {
+    if (node.shape) continue
     const isText = node.text !== undefined
     if (isText ? node.rect[2] === 0 : node.hidden || (node.rect[2] === 0 && node.rect[3] === 0)) continue
     const mine = answer.rects[node.id - 1]
@@ -51,6 +59,7 @@ for (const name of names) {
     else group.off.push({ node, mine, delta, worst })
     if (isText && node.lines === 1 && mine[2] >= 0) group.widths.push(Math.abs(delta[2]) / node.rect[2])
   }
+  if (shapes) console.log(`\n${name}: ${shapes} nodes inside <svg> are not compared as boxes`)
   const widths = texts.widths.sort((a, b) => a - b)
   console.log(`\n## ${name} — Chrome ${page.chrome.version}, ${values.viewport}`)
   console.log(`elements within 1 px: ${elements.exact}/${elements.all} (${percent(elements.exact, elements.all)} %)`)

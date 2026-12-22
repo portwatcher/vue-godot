@@ -42,3 +42,9 @@ test('a batch grows past its first buffer', () => {
   for (let id = 1; id <= 3000; id++) batch.setAttribute(id, 'class', 'flex items-center')
   assert.equal(batch.take().length, 3000 * (1 + 4 + 4 + 5 + 4 + 17))
 })
+
+test('top layer selectors compile', () => {
+  const result = compileCss('dialog:modal { color: red } dialog::backdrop { color: red } [popover]:popover-open { color: red }')
+  assert.equal(result.stats.rules, 3)
+  assert.deepEqual(result.warnings, [])
+})

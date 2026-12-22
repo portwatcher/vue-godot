@@ -237,6 +237,18 @@ RID CssSurface::cut(const Face &face, int weight, bool italic) {
 	return font;
 }
 
+/// The order is that of the bits in `features` of core/src/host.rs.
+Dictionary CssSurface::opentype_features(uint32_t bits) const {
+	static const char *const TAGS[] = { "tnum", "pnum", "lnum", "onum", "zero", "frac", "afrc", "ordn" };
+	Dictionary out;
+	for (size_t i = 0; i < std::size(TAGS); i++) {
+		if (bits & (1u << i)) {
+			out[ts->name_to_tag(TAGS[i])] = 1;
+		}
+	}
+	return out;
+}
+
 uint32_t CssSurface::font(const String &family, int weight, bool italic) {
 	Font entry;
 	const PackedStringArray names = family.to_lower().split(",");
@@ -255,6 +267,8 @@ uint32_t CssSurface::font(const String &family, int weight, bool italic) {
 	} else {
 		entry.ascent = float(ts->font_get_ascent(entry.chain[0], METRICS_SIZE)) / METRICS_SIZE;
 		entry.descent = float(ts->font_get_descent(entry.chain[0], METRICS_SIZE)) / METRICS_SIZE;
+		const int64_t glyph = ts->font_get_glyph_index(entry.chain[0], METRICS_SIZE, ' ', 0);
+		entry.space = ts->font_get_glyph_advance(entry.chain[0], METRICS_SIZE, glyph).x / METRICS_SIZE;
 	}
 	fonts.push_back(entry);
 	return uint32_t(fonts.size() - 1);
@@ -303,6 +317,7 @@ uint32_t CssSurface::shape(const VgcssRun *runs, size_t count, float *width) {
 			info.object = true;
 			info.length = 1;
 			info.width = run.width;
+			paragraph.spaces.push_back(false);
 			ts->shaped_text_add_object(paragraph.shaped, int64_t(i), Vector2(run.width, 1.0), INLINE_ALIGNMENT_CENTER, 1);
 		} else {
 			const String text = String::utf8(reinterpret_cast<const char *>(run.text), int64_t(run.length));
@@ -312,10 +327,14 @@ uint32_t CssSurface::shape(const VgcssRun *runs, size_t count, float *width) {
 			}
 			const int pixels = font_pixels(run.size);
 			info.length = text.length();
+			for (int64_t c = 0; c < info.length; c++) {
+				paragraph.spaces.push_back(text[c] == ' ');
+			}
+			paragraph.space = MAX(paragraph.space, fonts[run.font].space * float(pixels));
 			info.scale = run.size / float(pixels);
 			info.letter_spacing = run.letter_spacing;
 			paragraph.breaks = paragraph.breaks || text.contains("\n");
-			ts->shaped_text_add_string(paragraph.shaped, text, chain, pixels);
+			ts->shaped_text_add_string(paragraph.shaped, text, chain, pixels, opentype_features(run.features));
 		}
 		at += info.length;
 		paragraph.runs.push_back(info);
@@ -337,6 +356,52 @@ uint32_t CssSurface::shape(const VgcssRun *runs, size_t count, float *width) {
 	}
 	*width = paragraph.natural;
 	return id;
+}
+
+/// Godot counts the space after the last word of a line, CSS lets it hang. So search with room for one
+/// more space, and go back to the exact width for a line that used the room for something else.
+PackedInt32Array CssSurface::line_breaks(const Paragraph &paragraph, float limit, int64_t break_flags) const {
+	const auto search = [&](float width, int64_t from) {
+		return ts->shaped_text_get_line_breaks(paragraph.shaped, width, from, break_flags);
+	};
+	if (limit <= paragraph.space) {
+		return search(limit, 0);
+	}
+	const auto width_of = [&](int64_t from, int64_t to) {
+		while (to > from && paragraph.spaces[size_t(to - 1)]) {
+			to--;
+		}
+		if (to <= from) {
+			return 0.0f;
+		}
+		const Vector2 end = ts->shaped_text_get_grapheme_bounds(paragraph.shaped, to);
+		const float right = to == int64_t(paragraph.spaces.size()) ? MAX(end.x, end.y) : end.x;
+		return right - ts->shaped_text_get_grapheme_bounds(paragraph.shaped, from).x;
+	};
+	PackedInt32Array out;
+	PackedInt32Array wide = search(limit + paragraph.space, 0);
+	int64_t at = 0;
+	while (at + 1 < wide.size()) {
+		const int64_t from = wide[at];
+		if (width_of(from, wide[at + 1]) <= limit + 0.01f) {
+			out.push_back(wide[at]);
+			out.push_back(wide[at + 1]);
+			at += 2;
+			continue;
+		}
+		const PackedInt32Array narrow = search(limit, from);
+		if (narrow.size() < 2) {
+			break;
+		}
+		out.push_back(narrow[0]);
+		out.push_back(narrow[1]);
+		if (narrow.size() < 4) {
+			break;
+		}
+		wide = search(limit + paragraph.space, narrow[2]);
+		at = 0;
+	}
+	return out;
 }
 
 size_t CssSurface::wrap(uint32_t id, float width, uint32_t flags, VgcssSeg *out, size_t capacity) {
@@ -383,7 +448,7 @@ size_t CssSurface::wrap(uint32_t id, float width, uint32_t flags, VgcssSeg *out,
 		break_flags |= TextServer::BREAK_GRAPHEME_BOUND | TextServer::BREAK_ADAPTIVE;
 	}
 	const float limit = std::isinf(width) ? 0.0f : MAX(width * ratio, 0.01f);
-	const PackedInt32Array ranges = ts->shaped_text_get_line_breaks(paragraph.shaped, limit, 0, break_flags);
+	const PackedInt32Array ranges = line_breaks(paragraph, limit, break_flags);
 	for (int64_t r = 0; r + 1 < ranges.size(); r += 2) {
 		float x = 0.0f;
 		for (size_t i = 0; i < paragraph.runs.size(); i++) {

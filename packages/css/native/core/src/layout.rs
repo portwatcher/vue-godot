@@ -1,6 +1,6 @@
 //! Taffy integration and inline layout.
 
-use crate::dom::{Kind, NodeId, NONE};
+use crate::dom::{Tree, Kind, NodeId, NONE};
 use crate::engine::{flag, Engine};
 use crate::host::{wrap, Run, Seg};
 use crate::style::{Align, Case, Ident, LineHeight, Style, VAlign};
@@ -11,6 +11,7 @@ use taffy::tree::{
     AxisStaticEdge, AxisStaticPosition, Cache, Layout, LayoutInput, LayoutOutput, NodeId as TId, OofCandidate, OofCandidates, OofPositioningArea, RequestedAxis,
     RunMode, SizingMode,
 };
+use taffy::style::Position;
 use taffy::{
     compute_block_layout, compute_cached_layout, compute_flexbox_layout, compute_grid_layout, compute_hidden_layout,
     compute_leaf_layout, compute_oof_layout, compute_root_layout,
@@ -238,6 +239,7 @@ impl Engine {
                 size: style.text.size,
                 letter_spacing: style.text.letter_spacing,
                 width: ifc.atoms[index].width + ifc.edges[index],
+                features: style.text.features,
             });
         }
         if ifc.paragraph != 0 {
@@ -381,6 +383,52 @@ impl Engine {
         )
     }
 
+    /// Taffy sizes a flex row by its items alone. A row without a width of its own must fit into the
+    /// available space as long as its items can shrink.
+    fn layout_flex(&mut self, node: TId, mut inputs: LayoutInput) -> LayoutOutput {
+        use taffy::style::{FlexDirection, FlexWrap};
+        let style = &self.nodes[usize::from(node)].style.layout;
+        let row = matches!(style.flex_direction, FlexDirection::Row | FlexDirection::RowReverse);
+        if !row || inputs.known_dimensions.width.is_some() || !style.size.width.is_auto() {
+            return compute_flexbox_layout(self, node, inputs);
+        }
+        let limit = |v: taffy::style::LengthPercentageAuto| {
+            let calcs = self.calcs.borrow();
+            // Without a basis a percentage has no value.
+            let basis = inputs.parent_size.width.unwrap_or(f32::NAN);
+            let v = v.resolve_to_option(basis, |h, b| calcs.resolve(h, b)).filter(|v| v.is_finite())?;
+            let part = |v| taffy::style::LengthPercentageAuto::from(v).resolve_to_option(basis, |h, b| calcs.resolve(h, b)).filter(|v| v.is_finite()).unwrap_or(0.0);
+            let edges = part(style.padding.left) + part(style.padding.right) + part(style.border.left) + part(style.border.right);
+            Some(if style.box_sizing == taffy::style::BoxSizing::ContentBox { v + edges } else { v })
+        };
+        let (least, most) = (limit(style.min_size.width).unwrap_or(0.0), limit(style.max_size.width));
+        if style.flex_wrap != FlexWrap::NoWrap {
+            // Lines that a maximum width breaks fill that width.
+            if let (AvailableSpace::MaxContent, Some(most)) = (inputs.available_space.width, most) {
+                inputs.available_space.width = AvailableSpace::Definite(most);
+            }
+            return compute_flexbox_layout(self, node, inputs);
+        }
+        let AvailableSpace::Definite(space) = inputs.available_space.width else {
+            return compute_flexbox_layout(self, node, inputs);
+        };
+        let probe = |width| LayoutInput {
+            run_mode: RunMode::ComputeSize,
+            axis: RequestedAxis::Horizontal,
+            available_space: Size { width, ..inputs.available_space },
+            ..inputs
+        };
+        let natural = compute_flexbox_layout(self, node, probe(AvailableSpace::MaxContent)).size.width;
+        if natural <= space + 0.01 {
+            return compute_flexbox_layout(self, node, inputs);
+        }
+        let smallest = compute_flexbox_layout(self, node, probe(AvailableSpace::MinContent)).size.width;
+        let width = space.max(smallest).min(most.unwrap_or(f32::INFINITY)).max(least);
+        inputs.known_dimensions.width = Some(width);
+        inputs.known_dimensions_are_definite.width = true;
+        compute_flexbox_layout(self, node, inputs)
+    }
+
     fn measure_ifc(&mut self, node: NodeId, ifc: &mut Ifc, known: Size<Option<f32>>, space: Size<AvailableSpace>) -> Size<f32> {
         if ifc.stale || ifc.paragraph == 0 {
             self.shape(node, ifc);
@@ -429,21 +477,26 @@ impl Engine {
             self.shape(node, ifc);
         }
         let basis = parent_width.unwrap_or(0.0);
-        let (left, top, right) = {
+        let (left, mut top, right, bottom) = {
             let calcs = self.calcs.borrow();
             let side = |v: taffy::style::LengthPercentage| {
                 taffy::style::LengthPercentageAuto::from(v).resolve_to_option(basis, |h, b| calcs.resolve(h, b)).unwrap_or(0.0)
             };
             let (p, b) = (&style.layout.padding, &style.layout.border);
-            (side(p.left) + side(b.left), side(p.top) + side(b.top), side(p.right) + side(b.right))
+            (side(p.left) + side(b.left), side(p.top) + side(b.top), side(p.right) + side(b.right), side(p.bottom) + side(b.bottom))
         };
         let content = (output.size.width - left - right).max(0.0);
         // The box can be a rounding error narrower than the text it was sized for.
         let limit = if content + 0.02 >= ifc.natural { f32::INFINITY } else { content + 0.02 };
         let (segs, lines) = self.lines(node, ifc, limit, true);
         ifc.placed.clear();
-        let mut y = top;
         let clamp = style.line_clamp as usize;
+        // A button centres its content, also when it is taller than that.
+        if self.element(node).is_some_and(|e| e.tag == self.names.button) {
+            let height: f32 = lines.iter().map(|l| l.ascent + l.descent).sum();
+            top += ((output.size.height - top - bottom - height) / 2.0).max(0.0);
+        }
+        let mut y = top;
         let (mut first_baseline, mut last_baseline) = (None, None);
         for (number, line) in lines.iter().enumerate() {
             if clamp > 0 && number >= clamp {
@@ -552,6 +605,10 @@ impl Engine {
                 let (above, below, ..) = self.text_extent(&style);
                 Size { width: (style.text.size * 0.6 * columns).round(), height: (above + below) * rows }
             }
+            "select" => {
+                let (above, below, ..) = self.text_extent(&style);
+                Size { width: self.widest_option(node, &style), height: above + below }
+            }
             "img" => Size::ZERO,
             _ => Size { width: 300.0, height: 150.0 },
         }
@@ -649,6 +706,46 @@ impl Iterator for Children<'_> {
     }
 }
 
+/// A layout style that also knows about transforms.
+pub struct Container<'a>(&'a Style);
+
+macro_rules! same {
+    ($($name:ident -> $type:ty),* $(,)?) => {
+        $(fn $name(&self) -> $type { taffy::CoreStyle::$name(&self.0.layout) })*
+    };
+}
+
+impl taffy::CoreStyle for Container<'_> {
+    type CustomIdent = Ident;
+    same! {
+        box_generation_mode -> taffy::style::BoxGenerationMode,
+        is_block -> bool,
+        is_compressible_replaced -> bool,
+        is_replaced -> bool,
+        box_sizing -> taffy::style::BoxSizing,
+        direction -> taffy::style::Direction,
+        overflow -> Point<taffy::style::Overflow>,
+        scrollbar_width -> f32,
+        position -> Position,
+        inset -> Rect<taffy::style::LengthPercentageAuto>,
+        size -> Size<taffy::style::Dimension>,
+        min_size -> Size<taffy::style::LengthPercentageAuto>,
+        max_size -> Size<taffy::style::LengthPercentageAuto>,
+        aspect_ratio -> Option<f32>,
+        margin -> Rect<taffy::style::LengthPercentageAuto>,
+        padding -> Rect<taffy::style::LengthPercentage>,
+        border -> Rect<taffy::style::LengthPercentage>,
+        contain -> taffy::style::Contain,
+    }
+    fn is_containing_block(&self) -> taffy::style::ContainingBlockClaims {
+        let transformed = self.0.transforms != 0;
+        taffy::style::ContainingBlockClaims {
+            absolute: transformed || self.0.layout.position != Position::Static,
+            fixed: transformed,
+        }
+    }
+}
+
 impl taffy::TraversePartialTree for Engine {
     type ChildIter<'a> = Children<'a>;
     fn child_ids(&self, node: TId) -> Children<'_> {
@@ -665,11 +762,11 @@ impl taffy::TraversePartialTree for Engine {
 impl taffy::TraverseTree for Engine {}
 
 impl taffy::LayoutPartialTree for Engine {
-    type CoreContainerStyle<'a> = &'a TStyle<Ident>;
+    type CoreContainerStyle<'a> = Container<'a>;
     type CustomIdent = Ident;
 
-    fn get_core_container_style(&self, node: TId) -> &TStyle<Ident> {
-        &self.nodes[usize::from(node)].style.layout
+    fn get_core_container_style(&self, node: TId) -> Container<'_> {
+        Container(&self.nodes[usize::from(node)].style)
     }
 
     fn resolve_calc_value(&self, handle: CalcHandle, basis: f32) -> f32 {
@@ -703,7 +800,7 @@ impl taffy::LayoutPartialTree for Engine {
                 tree.layout_ifc(usize::from(node) as NodeId, inputs)
             } else {
                 match slot.style.layout.display {
-                    Display::Flex => compute_flexbox_layout(tree, node, inputs),
+                    Display::Flex => tree.layout_flex(node, inputs),
                     Display::Grid => compute_grid_layout(tree, node, inputs),
                     _ => compute_block_layout(tree, node, inputs, None),
                 }

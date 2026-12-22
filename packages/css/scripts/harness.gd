@@ -145,11 +145,14 @@ func bench() -> Dictionary:
 			row[key] = median(parts[key])
 		changes[change.name] = row
 	var frames := {"still": await frame_time(page, 0.0), "scroll": await frame_time(page, 7.0)}
-	var scroll := []
-	for i in 200:
-		page.scroll_element_to(1, Vector2(NAN, i * 7.0), 1)
-		scroll.append(timed(func() -> void: page.paint()) + timed(func() -> void: page.scroll_element_to(1, Vector2(NAN, i * 7.0 + 3.0), 1)))
-	frames.scroll_call = median(scroll)
+	# One step is too short for the clock, so time many.
+	page.scroll_element_to(1, Vector2(NAN, 0.0), 1)
+	page.paint()
+	frames.scroll_step = timed(func() -> void:
+		for i in 1000:
+			page.scroll_element_to(1, Vector2(NAN, i + 1.0), 1)
+			page.paint()) / 1000.0
+	frames.scrolled = page.get_metrics(1)[10]
 	page.free()
 	return {"first": first, "mount": mount, "memory": memory, "stats": mount_stats, "changes": changes, "frames": frames}
 

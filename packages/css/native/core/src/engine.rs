@@ -88,7 +88,7 @@ pub struct Engine {
     pub canvas: [Rgba; 2],
     pub scroll: Scrolling,
     pub input: Input,
-    /// Every `<input>` and `<textarea>`.
+    /// Every `<input>`, `<textarea>` and `<select>`.
     pub controls: Vec<NodeId>,
     pub layout_dirty: bool,
     pub paint_dirty: bool,
@@ -96,7 +96,7 @@ pub struct Engine {
     pub stats: Stats,
     /// Text that the last call through the C ABI returned.
     pub answer: String,
-    names: Names,
+    pub names: Names,
 }
 
 #[derive(Default, Clone, Copy)]
@@ -113,12 +113,16 @@ pub struct Stats {
 pub const PAGE_VISIBLE: taffy::geometry::Point<taffy::style::Overflow> =
     taffy::geometry::Point { x: taffy::style::Overflow::Visible, y: taffy::style::Overflow::Visible };
 
-struct Names {
+pub struct Names {
     body: Atom,
     /// The `type` attribute.
     kind: Atom,
     input: Atom,
     textarea: Atom,
+    pub button: Atom,
+    pub select: Atom,
+    pub option: Atom,
+    pub optgroup: Atom,
     class: Atom,
     style: Atom,
     id: Atom,
@@ -169,6 +173,10 @@ impl Engine {
             kind: a("type"),
             input: a("input"),
             textarea: a("textarea"),
+            button: a("button"),
+            select: a("select"),
+            option: a("option"),
+            optgroup: a("optgroup"),
             state_attrs: vec![
                 (a("disabled"), state::DISABLED),
                 (a("checked"), state::CHECKED),
@@ -176,7 +184,7 @@ impl Engine {
                 (a("required"), state::REQUIRED),
                 (a("readonly"), state::READ_ONLY),
             ],
-            replaced: ["img", "svg", "canvas", "video", "input", "textarea", "godot-view"].iter().map(|s| a(s)).collect(),
+            replaced: ["img", "svg", "canvas", "video", "input", "textarea", "select", "godot-view"].iter().map(|s| a(s)).collect(),
         };
         Engine {
             atoms,
@@ -287,7 +295,7 @@ impl Engine {
         }
         self.nodes[node as usize].element =
             Some(Box::new(Element { tag, id: 0, classes: Vec::new(), attrs: Vec::new(), state: 0 }));
-        if tag == self.names.input || tag == self.names.textarea {
+        if [self.names.input, self.names.textarea, self.names.select].contains(&tag) {
             self.nodes[node as usize].control = Some(Box::default());
             self.controls.push(node);
         }
@@ -369,6 +377,7 @@ impl Engine {
         let at = list.iter().position(|n| *n == node).unwrap_or(0);
         list.remove(at);
         self.nodes[node as usize].parent = NONE;
+        self.follow_document(parent);
         self.structure_changed(parent, at);
         true
     }
@@ -492,8 +501,8 @@ impl Engine {
             self.mark(node, flag::STYLE);
             self.dirty_boxes(node);
         }
+        self.follow_document(node);
         if self.nodes[node as usize].control.is_some() {
-            self.follow_document(node);
             self.refresh_control(node);
         }
     }

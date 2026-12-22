@@ -85,7 +85,7 @@ props! {
     GridColumnStart = "grid-column-start", GridColumnEnd = "grid-column-end",
     GridRowStart = "grid-row-start", GridRowEnd = "grid-row-end",
     Color = "color", Font = "font", FontSize = "font-size", FontFamily = "font-family", FontWeight = "font-weight",
-    FontStyle = "font-style", LineHeight = "line-height", LetterSpacing = "letter-spacing",
+    FontStyle = "font-style", FontVariantNumeric = "font-variant-numeric", LineHeight = "line-height", LetterSpacing = "letter-spacing",
     TextAlign = "text-align", TextTransform = "text-transform", WhiteSpace = "white-space", TextWrap = "text-wrap",
     OverscrollBehavior = "overscroll-behavior", OverscrollBehaviorX = "overscroll-behavior-x" | "overscroll-behavior-inline",
     OverscrollBehaviorY = "overscroll-behavior-y" | "overscroll-behavior-block",
@@ -128,6 +128,8 @@ pub struct Text {
     pub italic: bool,
     pub line_height: LineHeight,
     pub letter_spacing: f32,
+    /// Bits of `host::features`.
+    pub features: u32,
     pub align: Align,
     pub case: Case,
     pub nowrap: bool,
@@ -146,6 +148,7 @@ impl Text {
             && self.italic == other.italic
             && self.line_height == other.line_height
             && self.letter_spacing == other.letter_spacing
+            && self.features == other.features
             && self.align == other.align
             && self.case == other.case
             && self.nowrap == other.nowrap
@@ -202,6 +205,8 @@ pub struct Style {
     /// Axes that a finger may scroll.
     pub pan: [bool; 2],
     pub smooth_scroll: bool,
+    /// One bit for each transform property that is not `none`: the box holds its fixed and absolute descendants.
+    pub transforms: u8,
     pub vars: Option<Rc<Vars>>,
 }
 
@@ -210,6 +215,7 @@ impl Style {
     pub fn same_layout(&self, other: &Style) -> bool {
         self.outer == other.outer
             && self.layout == other.layout
+            && (self.transforms != 0) == (other.transforms != 0)
             && self.order == other.order
             && self.text.same_layout(&other.text)
             && self.ellipsis == other.ellipsis
@@ -249,6 +255,7 @@ pub fn initial_text() -> Text {
         italic: false,
         line_height: LineHeight::Normal,
         letter_spacing: 0.0,
+        features: 0,
         align: Align::Start,
         case: Case::None,
         nowrap: false,
@@ -297,6 +304,7 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
         contain_scroll: [false; 2],
         pan: [true; 2],
         smooth_scroll: false,
+        transforms: 0,
         vars,
     }
 }
@@ -798,6 +806,7 @@ fn copy(s: &mut Style, from: &Style, prop: Prop) {
         Prop::FontFamily => fields!(text.family),
         Prop::FontWeight => fields!(text.weight),
         Prop::FontStyle => fields!(text.italic),
+        Prop::FontVariantNumeric => fields!(text.features),
         Prop::LineHeight => fields!(text.line_height),
         Prop::LetterSpacing => fields!(text.letter_spacing),
         Prop::TextAlign => fields!(text.align),
@@ -868,6 +877,9 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
     let (start, end) = (inline("start", rtl), inline("end", rtl));
     let paint = |t: &Tok| color(t, current, &u);
     let wide = |t: &Tok| line_width(t, &u);
+    let mark = |s: &mut Style, bit: u8| {
+        s.transforms = if word(Some(first)) == "none" { s.transforms & !bit } else { s.transforms | bit }
+    };
     match prop {
         Prop::Unknown | Prop::Custom | Prop::All => {}
         Prop::Display => {
@@ -1142,6 +1154,23 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         Prop::FontFamily => s.text.family = family(toks),
         Prop::FontWeight => s.text.weight = weight(first, cx.parent.text.weight, &u)?,
         Prop::FontStyle => s.text.italic = word(Some(first)) != "normal",
+        Prop::FontVariantNumeric => {
+            use crate::host::features as f;
+            s.text.features = toks.iter().try_fold(0, |bits, tok| {
+                Some(bits | match word(Some(tok)) {
+                    "normal" => 0,
+                    "tabular-nums" => f::TABULAR,
+                    "proportional-nums" => f::PROPORTIONAL,
+                    "lining-nums" => f::LINING,
+                    "oldstyle-nums" => f::OLDSTYLE,
+                    "slashed-zero" => f::SLASHED_ZERO,
+                    "diagonal-fractions" => f::FRACTIONS,
+                    "stacked-fractions" => f::STACKED_FRACTIONS,
+                    "ordinal" => f::ORDINAL,
+                    _ => return None,
+                })
+            })?;
+        }
         Prop::LineHeight => s.text.line_height = line_height(first, &u)?,
         Prop::LetterSpacing => s.text.letter_spacing = if word(Some(first)) == "normal" { 0.0 } else { px(first, &u)? },
         Prop::TextAlign => {
@@ -1223,8 +1252,12 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         Prop::OutlineStyle => s.outline_on = line_style(first)?,
         Prop::OutlineColor => s.outline_color = color(first, current, &u)?,
         Prop::OutlineOffset => s.outline_offset = px(first, &u)?,
-        Prop::Transform => s.transform = transform(toks, &u)?,
+        Prop::Transform => {
+            s.transform = transform(toks, &u)?;
+            mark(s, 1);
+        }
         Prop::Translate => {
+            mark(s, 2);
             s.translate = if word(Some(first)) == "none" {
                 (Lp::default(), Lp::default())
             } else {
@@ -1232,6 +1265,7 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
             }
         }
         Prop::Scale => {
+            mark(s, 4);
             s.scale = if word(Some(first)) == "none" {
                 (1.0, 1.0)
             } else {
@@ -1239,7 +1273,10 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
                 (x, toks.get(1).map_or(Some(x), |t| fraction(t, &u))?)
             }
         }
-        Prop::Rotate => s.rotate = if word(Some(first)) == "none" { 0.0 } else { angle(first, &u)? },
+        Prop::Rotate => {
+            s.rotate = if word(Some(first)) == "none" { 0.0 } else { angle(first, &u)? };
+            mark(s, 8);
+        }
         Prop::OverscrollBehavior | Prop::OverscrollBehaviorX | Prop::OverscrollBehaviorY => {
             let (x, y) = pair(toks, |t| Some(matches!(word(Some(t)), "contain" | "none")))?;
             if prop != Prop::OverscrollBehaviorY {
