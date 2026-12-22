@@ -61,24 +61,24 @@ function runtimeGodotImports() {
   return [...imports].sort()
 }
 
-test('generated binding manifest is pinned to the complete Godot 4.4.1 API', () => {
+test('generated binding manifest is pinned to the complete Godot 4.8 API', () => {
   assert.equal(exportsManifest.schemaVersion, 1)
-  assert.equal(exportsManifest.godotVersion, '4.4.1')
+  assert.equal(exportsManifest.godotVersion, '4.8.0')
   assert.equal(
     exportsManifest.godotCppCommit,
-    'e4b7c25e721ce3435a029087e3917a30aa73f06b',
+    '7d69bf214ce5f4bd2a75ce9047f606bdd536e679',
   )
   assert.match(exportsManifest.extensionApiSha256, /^[0-9a-f]{64}$/)
   assert.deepEqual(exportsManifest.counts, {
-    classes: 952,
+    classes: 1069,
     builtins: 38,
-    singletons: 37,
+    singletons: 42,
     utilities: 114,
     globalEnums: 22,
-    methods: 16324,
-    properties: 3843,
-    signals: 466,
-    exports: 1120,
+    methods: 18319,
+    properties: 4270,
+    signals: 518,
+    exports: 1237,
   })
 })
 
@@ -97,7 +97,7 @@ test('generated C++ metadata records the same source fingerprint', () => {
   for (const generated of [header, source]) {
     assert.ok(generated.includes(exportsManifest.godotCppCommit))
     assert.ok(generated.includes(exportsManifest.extensionApiSha256))
-    assert.ok(generated.includes('Godot 4.4.1'))
+    assert.ok(generated.includes('Godot 4.8.0'))
   }
 })
 

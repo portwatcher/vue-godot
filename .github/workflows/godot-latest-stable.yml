@@ -160,22 +160,21 @@ jobs:
             echo
             echo "> **Origin and credits.** godot-js-runtime is based on [GodotJS](https://github.com/godotjs/GodotJS), the TypeScript and JavaScript support for Godot 4 by huliangjie and the [GodotJS contributors](https://github.com/godotjs/GodotJS/graphs/contributors), published under the MIT licence. It is a modified, independent variant maintained in vue-godot: a GDExtension for unmodified Godot built on QuickJS-ng and godot-cpp. It is not the GodotJS project and is not endorsed by it. Versions 0.0.1 and 0.0.2 were released under the name GodotJS; they are not GodotJS versions. Thank you to the GodotJS authors and contributors. The GodotJS licence ships in addons/godot_js_runtime/licenses/GodotJS-MIT.txt; see the [third-party notices]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/packages/godot-js-runtime/THIRD_PARTY_NOTICES.md)."
             echo
-            if [ "$GODOT_JS_RUNTIME_VERSION" = 0.2.0 ]; then
+            if [ "$GODOT_JS_RUNTIME_VERSION" = 0.3.0 ]; then
               cat <<'RELEASE_NOTES'
-          ### Changes in 0.2.0
+          ### Changes in 0.3.0
 
-          - **Batch conversions for packed arrays (new API; nothing existing changed).** `fromTypedArray(values)` on `PackedByteArray`, `PackedInt32Array`, `PackedInt64Array`, `PackedFloat32Array`, `PackedFloat64Array`, `PackedVector2Array`, `PackedVector3Array`, `PackedVector4Array` and `PackedColorArray` (vectors and colors take flat components), and `toFloat32Array()` on `PackedFloat32Array`, `PackedVector2Array`, `PackedVector3Array`, `PackedVector4Array` and `PackedColorArray`. Packing a polygon no longer needs one `new Vector2` per point.
-          - **Faster calls into Godot.** Generated methods of engine classes and utility functions with known signatures are called through ptrcall, and method binds and names are resolved once. Release library on Godot 4.8: `godot.maxf` 150 to 46 ns, `node.has_meta('x')` 366 to 79 ns, `node.is_ancestor_of(other)` 326 to 72 ns, `node.name` 274 to 210 ns. Classes of other GDExtensions are called as before.
-          - **Changed: the execution limit counts JavaScript only.** Time spent inside native calls (Godot methods, property accessors, utility functions, `new` of Godot classes) is not counted. A call has the whole limit (`godot_js_runtime/runtime/execution_timeout_milliseconds`, default 5000 ms), and all the Promise jobs of one drain of the job queue share one limit of the same size. The error still starts with `interrupted` and now gives the JavaScript time, the number of Promise jobs, the native time that was not counted and the longest native call. An interrupted job does not continue: code after its `await` never runs. A loop that spends almost all of its time blocked in native calls is no longer stopped by the limit.
-          - **Changed:** when converting a later argument (for example a getter of a JavaScript object) frees a Godot object passed earlier in the same call, the call throws a `ReferenceError` instead of passing the freed object to Godot.
-          - **Fixed:** `toTypedArray()` made QuickJS-ng read past the end of its argument array. `toTypedArray()` and `to_array_buffer()` of an empty packed array no longer print an index error.
-          - QuickJS-ng 0.15.0 and godot-cpp stay pinned as before; no existing API of the `godot` module was changed or removed.
+          - **Breaking: Godot 4.8 is the minimum.** godot-js-runtime now follows the latest stable Godot minor release; older Godot versions are not supported. Stay on 0.2.0 for Godot 4.4 to 4.7.
+          - **Godot 4.8 API.** The generated bindings and the typings come from Godot 4.8 (godot-cpp 10.0.1) instead of Godot 4.4.1. Classes and singletons that Godot 4.8 added are typed. Run `npx vue-godot gen-types` with `@vue-godot/cli` 0.0.12 or newer to update a project.
+          - **Changed: a singleton that the running engine lacks is exported as `null`,** for example `TextureStreaming` on Web.
+          - **Changed: QuickJS-ng 0.18.0** (was 0.15.0). JavaScript can no longer catch `InternalError` or out-of-memory errors: they skip `catch` blocks and the runtime reports them. Failures an application can recover from, such as a class that cannot be instantiated, are ordinary `Error` or `TypeError` objects.
+          - **Changed: Android needs API level 24 or newer.** Release libraries are built with NDK 29 and Emscripten 6.0.12, as Godot 4.8 is.
           RELEASE_NOTES
               echo
             fi
             echo "Install by extracting the universal ZIP at the Godot project root; it creates addons/godot_js_runtime. godot-js-runtime is not distributed through npm."
             echo
-            echo "All stock-editor smoke tests and the macOS, Windows, Linux, Android, iOS, and Web debug/release export gates passed before publication. godot-js-runtime retains Godot 4.4.1 as its minimum compatibility floor."
+            echo "All stock-editor smoke tests and the macOS, Windows, Linux, Android, iOS, and Web debug/release export gates passed before publication. This add-on requires Godot $(jq --raw-output .godotMinimum godot-js-runtime-manifest.json) or newer."
             echo
             echo "The iOS gate covers unsigned device and simulator links. Applications still require signing and physical-device provisioning."
             if [ "$GODOT_VERSION" = 4.8-stable ]; then

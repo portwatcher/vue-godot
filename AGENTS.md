@@ -87,6 +87,14 @@ For **non-HTML apps** (pure Godot nodes), all uppercase tags are custom elements
 isCustomElement: (tag) => tag[0] === tag[0].toUpperCase(),
 ```
 
+## Godot Version
+
+Vue Godot always follows the **latest stable Godot minor release** (currently 4.8). That version is also the minimum: older Godot versions are not supported.
+
+- Do not add code, tests, CI jobs or docs for older Godot versions, and remove such code when you find it.
+- The single source of the version is `godotCpp.apiVersion` in `packages/godot-js-runtime/native/deps.lock.json`. Scripts read it through `minimumGodotVersion` in `packages/godot-js-runtime/scripts/godot-version.mjs`.
+- To move to a new Godot release, follow "Compatibility automation" in `packages/godot-js-runtime/README.md`. `npm run test:scripts` fails while any hard-coded version is left behind.
+
 ## Documentation
 
 ### Keep READMEs up to date

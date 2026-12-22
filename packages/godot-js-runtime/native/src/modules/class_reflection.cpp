@@ -375,11 +375,11 @@ const char *godot_call_error_name(GDExtensionCallErrorType error) {
 godot::Variant object_variant(GDExtensionObjectPtr object) {
 	alignas(godot::Variant) std::byte storage[sizeof(godot::Variant)]{};
 	GDExtensionVariantFromTypeConstructorFunc constructor =
-			godot::internal::gdextension_interface_get_variant_from_type_constructor(
+			godot::gdextension_interface::get_variant_from_type_constructor(
 					GDEXTENSION_VARIANT_TYPE_OBJECT);
 	constructor(storage, &object);
 	godot::Variant result(reinterpret_cast<GDExtensionConstVariantPtr>(storage));
-	godot::internal::gdextension_interface_variant_destroy(storage);
+	godot::gdextension_interface::variant_destroy(storage);
 	return result;
 }
 
@@ -391,7 +391,7 @@ bool call_engine_singleton(
 		std::string &error) {
 	const godot::StringName singleton_name(singleton);
 	GDExtensionObjectPtr owner =
-			godot::internal::gdextension_interface_global_get_singleton(
+			godot::gdextension_interface::global_get_singleton(
 					singleton_name._native_ptr());
 	if (owner == nullptr) {
 		error = std::string("Godot ") + singleton + " singleton is unavailable";

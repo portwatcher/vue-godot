@@ -1,36 +1,24 @@
 {
-  "4.4.1-stable": {
+  "4.8-stable": {
     "linux-x86_64": {
-      "filename": "Godot_v4.4.1-stable_linux.x86_64.zip",
-      "sha256": "d6e382fb531019f85630c1f485a561a0d20c4a2344b6c3847735cfee7da812aa",
-      "executable": "Godot_v4.4.1-stable_linux.x86_64"
-    },
-    "macos-universal": {
-      "filename": "Godot_v4.4.1-stable_macos.universal.zip",
-      "sha256": "6c670596d21afb7917c739d0b85b10b4ac6a44051ffa2a672f90bc7da5062864",
-      "executable": "Godot.app/Contents/MacOS/Godot"
+      "filename": "Godot_v4.8-stable_linux.x86_64.zip",
+      "executable": "Godot_v4.8-stable_linux.x86_64",
+      "sha256": "df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893"
     },
     "windows-x86_64": {
-      "filename": "Godot_v4.4.1-stable_win64.exe.zip",
-      "sha256": "1c729738f42e43036a7147838aa9fa56d62101cf90884f315e1ab525e8e69d61",
-      "executable": "Godot_v4.4.1-stable_win64_console.exe"
-    }
-  },
-  "4.7.1-stable": {
-    "linux-x86_64": {
-      "filename": "Godot_v4.7.1-stable_linux.x86_64.zip",
-      "sha256": "c7ff14fd28472c8d4f193043de30278dcf7e5241a1dcf7566b02e27addaa33ba",
-      "executable": "Godot_v4.7.1-stable_linux.x86_64"
+      "filename": "Godot_v4.8-stable_win64.exe.zip",
+      "executable": "Godot_v4.8-stable_win64_console.exe",
+      "sha256": "a7e86c1dcbf8a1846f5f26c3d35a2bdd222459b5fc74c52f13f4422941e38001"
     },
-    "macos-universal": {
-      "filename": "Godot_v4.7.1-stable_macos.universal.zip",
-      "sha256": "897cb7f9799796c717ae75f31446aed883dc92b1d6c3b33d893cc7843fff2fa9",
-      "executable": "Godot.app/Contents/MacOS/Godot"
+    "macos-arm64": {
+      "filename": "Godot_v4.8-stable_macos.arm64.zip",
+      "executable": "Godot.app/Contents/MacOS/Godot",
+      "sha256": "dfeed8673bc0795672fd895cec7ec0b0a7fe11185b1bff75cfe9883af6f1868a"
     },
-    "windows-x86_64": {
-      "filename": "Godot_v4.7.1-stable_win64.exe.zip",
-      "sha256": "c7a289051eaefb460b0106b60e9cd5bee0ef55fd102dcb2bed1eb356cf3d90a1",
-      "executable": "Godot_v4.7.1-stable_win64_console.exe"
+    "macos-x86_64": {
+      "filename": "Godot_v4.8-stable_macos.x86_64.zip",
+      "executable": "Godot.app/Contents/MacOS/Godot",
+      "sha256": "257f25b6b488a922db01ada7bb417284d77b8655cde27bb7f52a2835db39fdde"
     }
   }
 }

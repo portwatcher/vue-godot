@@ -231,15 +231,8 @@ test('html accessibility docs match the stock-Godot bindings', () => {
     'utf-8',
   )
 
-  assert.doesNotMatch(
-    generatedTypings,
-    /\b(?:get|set)\s+(?:accessibility_|accessible_|aria_)?role\b|\b(?:get|set)\s+accessibility_/i,
-    'If stock Godot exposes portable accessibility bindings, revisit the documented unsupported status.',
-  )
-  assert.match(
-    compatibility,
-    /accessibility-tree integration are not exposed by the\s+supported stock-Godot API/,
-  )
+  assert.match(generatedTypings, /\baccessibility_name: string\b/)
+  assert.match(compatibility, /have no `aria-\*` or\s+`role` props/)
   assert.match(htmlReadme, /does not expose ARIA-style labels/)
 })
 

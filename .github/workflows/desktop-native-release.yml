@@ -101,7 +101,7 @@ jobs:
             const lock = require('./packages/godot-js-runtime/native/deps.lock.json');
             fs.writeFileSync('.artifacts/desktop-native/manifest.json', JSON.stringify({
               name: 'vuegodot_desktop', version: '${version}', packageVersion: '${package_version}', gitCommit: process.env.GITHUB_SHA,
-              godotMinimum: '4.4', godotCpp: lock.dependencies.godotCpp.commit,
+              godotMinimum: lock.dependencies.godotCpp.apiVersion, godotCpp: lock.dependencies.godotCpp.commit,
               platforms: ['macos.universal', 'windows.x86_64'],
             }, null, 2));
           "

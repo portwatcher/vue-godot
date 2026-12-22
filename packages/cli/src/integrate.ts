@@ -61,10 +61,10 @@ const __dirname = path.dirname(__filename)
 
 const PACKAGE_SPECS = {
   '@vue-godot/browser': '^0.0.3',
-  '@vue-godot/cli': '^0.0.11',
-  '@vue-godot/desktop': '^0.0.7',
+  '@vue-godot/cli': '^0.0.12',
+  '@vue-godot/desktop': '^0.0.8',
   '@vue-godot/device': '^0.0.2',
-  '@vue-godot/html': '^0.0.5',
+  '@vue-godot/html': '^0.0.6',
   '@vue-godot/runtime-tscn': '^0.0.4',
   '@vue/runtime-core': '^3.5.14',
   'vue-router': '~4.5.1',
@@ -388,7 +388,7 @@ export function newPackageJson(
     version: '1.0.0',
     type: 'commonjs',
     scripts: applyProjectScripts({
-      dev: 'vite build --watch -c vue/vite.config.ts',
+      dev: 'vite build --watch --mode development -c vue/vite.config.ts',
       build: 'vite build -c vue/vite.config.ts',
       'check:exports': 'node scripts/check-export-settings.mjs',
       postinstall: 'npm run gen:types && npm run build',
@@ -418,7 +418,7 @@ import { defineConfig } from 'vite'
 // Listed here to avoid importing at config-load time (Node ESM resolution).
 const htmlTags = ${htmlTags}
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [
     // godot-js-runtime reads app.js as CommonJS only behind its format banner
     commonJsBundleFormat(),
@@ -439,6 +439,11 @@ export default defineConfig({
   ],
   define: {
     'process.env': {},
+    // Vue leaves its warnings out of the bundle in production mode.
+    'process.env.NODE_ENV': JSON.stringify(mode),
+    __VUE_OPTIONS_API__: 'true',
+    __VUE_PROD_DEVTOOLS__: 'false',
+    __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: 'false',
   },
   resolve: {
     alias: { vue: '@vue/runtime-core' },
@@ -461,7 +466,7 @@ export default defineConfig({
     target: 'es2020',
     minify: false,
   },
-})
+}))
 `
 }
 
@@ -1259,7 +1264,7 @@ export async function integrate(options: IntegrateOptions): Promise<void> {
   if (fs.existsSync(pkgJsonPath)) {
     const existing = JSON.parse(fs.readFileSync(pkgJsonPath, 'utf-8'))
     existing.scripts = applyProjectScripts(existing.scripts || {})
-    existing.scripts.dev ??= 'vite build --watch -c vue/vite.config.ts'
+    existing.scripts.dev ??= 'vite build --watch --mode development -c vue/vite.config.ts'
     existing.scripts.build ??= 'vite build -c vue/vite.config.ts'
     existing.scripts['check:exports'] ??=
       'node scripts/check-export-settings.mjs'

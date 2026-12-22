@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+
 export function parseGodotNumericVersion(version) {
   if (typeof version !== 'string') {
     throw new Error('Godot version must be a string')
@@ -31,5 +33,25 @@ export function compareStableGodotTags(left, right) {
   return compareGodotVersionParts(
     parseStableGodotTag(left),
     parseStableGodotTag(right),
+  )
+}
+
+// The Godot API that deps.lock.json pins godot-cpp to. It is also the oldest
+// Godot the runtime loads on: the project supports the latest stable minor only.
+export const minimumGodotVersion = JSON.parse(
+  fs.readFileSync(
+    new URL('../native/deps.lock.json', import.meta.url),
+    'utf-8',
+  ),
+).dependencies.godotCpp.apiVersion
+
+export const pinnedExtensionApiFile = `extension_api-${minimumGodotVersion.replace('.', '-')}.json`
+
+export function meetsMinimumGodotVersion(version) {
+  return (
+    compareGodotVersionParts(
+      parseGodotNumericVersion(version),
+      parseGodotNumericVersion(minimumGodotVersion),
+    ) >= 0
   )
 }

@@ -153,6 +153,9 @@ test('generateSource adds Node-derived GDExtension classes and signal events', (
     assert.doesNotMatch(source, /^\s+Node3D: new \(\)/m)
     assert.match(source, /type GodotEvents<T> =/)
     assert.match(source, /`on\$\{GodotEventName<K>\}`/)
+    // The renderer takes one handler, a list or null (signalEvents.test.mjs).
+    assert.match(source, /\| \(\(\.\.\.args: Arguments\) => void\)\[\]\n  \| null/)
+    assert.match(source, /\? GodotEventHandler<Arguments>/)
     assert.doesNotMatch(source, /\bany\b/)
 
     const explicit = generateSource({

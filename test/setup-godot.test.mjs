@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 
 import {
+  minimumGodotVersion,
+  parseGodotNumericVersion,
+} from '../packages/godot-js-runtime/scripts/godot-version.mjs'
+import {
   currentStableOfficialGodotVersion,
   officialGodotArtifactForPlatform,
-  pinnedOfficialGodotVersion,
   resolveOfficialGodotSetupPlan,
   resolveZipExtractionCommand,
   setupOfficialGodot,
@@ -19,35 +23,92 @@ import {
   setupOfficialGodotExportTemplates,
 } from '../scripts/setup-godot-export-templates.mjs'
 
-test('official Godot catalog pins minimum and current stable host editors', () => {
-  assert.equal(pinnedOfficialGodotVersion, '4.4.1-stable')
-  assert.equal(currentStableOfficialGodotVersion, '4.7.1-stable')
-
-  const minimumLinux = officialGodotArtifactForPlatform(
-    pinnedOfficialGodotVersion,
-    'linux',
-    'x64',
+test('official Godot catalogs hold one release, on the pinned godot-cpp API', () => {
+  const [version, ...others] = Object.keys(
+    JSON.parse(fs.readFileSync('scripts/official-godot-releases.json', 'utf-8')),
   )
-  const currentMac = officialGodotArtifactForPlatform(
-    currentStableOfficialGodotVersion,
-    'darwin',
-    'arm64',
+  assert.deepEqual(others, [])
+  assert.equal(currentStableOfficialGodotVersion, version)
+  assert.deepEqual(
+    Object.keys(
+      JSON.parse(
+        fs.readFileSync('scripts/official-godot-export-templates.json', 'utf-8'),
+      ),
+    ),
+    [version],
   )
-  assert.equal(minimumLinux.key, 'linux-x86_64')
-  assert.match(minimumLinux.sha256, /^[0-9a-f]{64}$/)
-  assert.equal(currentMac.key, 'macos-universal')
-  assert.match(currentMac.sha256, /^[0-9a-f]{64}$/)
-  const minimumWindows = officialGodotArtifactForPlatform(
-    pinnedOfficialGodotVersion,
-    'win32',
-    'x64',
-  )
-  assert.equal(minimumWindows.key, 'windows-x86_64')
   assert.equal(
-    minimumWindows.executable,
-    'Godot_v4.4.1-stable_win64_console.exe',
+    parseGodotNumericVersion(version).slice(0, 2).join('.'),
+    minimumGodotVersion,
   )
-  assert.match(minimumWindows.sha256, /^[0-9a-f]{64}$/)
+
+  for (const [platform, arch, key] of [
+    ['linux', 'x64', 'linux-x86_64'],
+    ['darwin', 'arm64', 'macos-arm64'],
+    ['darwin', 'x64', 'macos-x86_64'],
+    ['win32', 'x64', 'windows-x86_64'],
+  ]) {
+    const artifact = officialGodotArtifactForPlatform(version, platform, arch)
+    assert.equal(artifact.key, key)
+    assert.match(artifact.sha256, /^[0-9a-f]{64}$/)
+  }
+})
+
+// These files cannot read deps.lock.json: published packages, C++ and
+// Godot's own formats. Updating the pinned Godot has to update all of them.
+test('every hard-coded Godot version follows the pinned release', () => {
+  const files = spawnSync('git', ['ls-files'], { encoding: 'utf-8' })
+    .stdout.split('\n')
+    .filter((file) => fs.existsSync(file))
+  const versions = (selected, pattern) =>
+    selected.flatMap((file) =>
+      [...fs.readFileSync(file, 'utf-8').matchAll(pattern)].map((match) => [
+        file,
+        match[1],
+      ]),
+    )
+  const assertAll = (found, expected) => {
+    assert.ok(found.length > 0)
+    assert.deepEqual(
+      found.filter(([, version]) => version !== expected),
+      [],
+    )
+  }
+
+  assertAll(
+    versions(
+      files.filter((file) => /^\.github\/.*\.yml$/.test(file)),
+      /\b(\d+\.\d+(?:\.\d+)?-stable)\b/g,
+    ),
+    currentStableOfficialGodotVersion,
+  )
+  assertAll(
+    versions(
+      files.filter((file) => file.endsWith('project.godot')),
+      /config\/features=PackedStringArray\("([^"]+)"/g,
+    ),
+    minimumGodotVersion,
+  )
+  assertAll(
+    versions(
+      files.filter((file) => file.endsWith('.gdextension')),
+      /compatibility_minimum = "([^"]+)"/g,
+    ),
+    minimumGodotVersion,
+  )
+  for (const [file, pattern] of [
+    ['packages/cli/scripts/generate-types.mjs', /minimumGodotVersion = '(.+)'/g],
+    [
+      'packages/godot-js-runtime/src/manifest.ts',
+      /minimumGodotVersion = '(.+)' as const/g,
+    ],
+    [
+      'packages/godot-js-runtime/native/include/godot_js_runtime/version.hpp',
+      /MINIMUM_GODOT_VERSION\[\] = "(.+)"/g,
+    ],
+  ]) {
+    assertAll(versions([file], pattern), minimumGodotVersion)
+  }
 })
 
 test('official Godot setup plan is pinned, checksummed, and cache scoped', () => {
@@ -60,15 +121,15 @@ test('official Godot setup plan is pinned, checksummed, and cache scoped', () =>
   assert.equal(plan.version, currentStableOfficialGodotVersion)
   assert.equal(
     plan.url,
-    'https://github.com/godotengine/godot-builds/releases/download/4.7.1-stable/Godot_v4.7.1-stable_macos.universal.zip',
+    'https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_macos.x86_64.zip',
   )
   assert.equal(
     plan.executablePath,
     path.join(
       process.cwd(),
       '.tmp-official-godot',
-      '4.7.1-stable',
-      'macos-universal',
+      '4.8-stable',
+      'macos-x86_64',
       'Godot.app/Contents/MacOS/Godot',
     ),
   )
@@ -77,8 +138,8 @@ test('official Godot setup plan is pinned, checksummed, and cache scoped', () =>
 
 test('official Godot extraction passes Windows paths through scoped environment variables', () => {
   const plan = {
-    archivePath: 'D:\\cache with spaces\\Godot[v4.4.1].zip',
-    destinationPath: 'D:\\cache with spaces\\Godot 4.4.1',
+    archivePath: 'D:\\cache with spaces\\Godot[v4.8].zip',
+    destinationPath: 'D:\\cache with spaces\\Godot 4.8',
   }
   const command = resolveZipExtractionCommand(plan, 'win32')
 
@@ -106,7 +167,7 @@ test('official Godot setup accepts and exports an explicit official executable',
     const githubEnv = path.join(tempDir, 'github-env')
     fs.writeFileSync(
       executable,
-      "#!/bin/sh\nprintf '%s\\n' '4.4.1.stable.official.fixture'\n",
+      "#!/bin/sh\nprintf '%s\\n' '4.8.stable.official.fixture'\n",
     )
     fs.chmodSync(executable, 0o700)
     const original = fs.statSync(executable, { bigint: true })
@@ -136,19 +197,12 @@ test('official Godot setup accepts and exports an explicit official executable',
 })
 
 test('official Godot export templates use verified catalog checksums', () => {
-  const minimum = officialGodotTemplateArtifact(pinnedOfficialGodotVersion)
-  assert.equal(minimum.filename, 'Godot_v4.4.1-stable_export_templates.tpz')
-  assert.equal(minimum.installedVersion, '4.4.1.stable')
-  assert.equal(minimum.size, 1206040900)
-  assert.equal(minimum.checksumAlgorithm, 'sha512')
-  assert.match(minimum.checksum, /^[0-9a-f]{128}$/)
-
   const current = officialGodotTemplateArtifact(
     currentStableOfficialGodotVersion,
   )
-  assert.equal(current.filename, 'Godot_v4.7.1-stable_export_templates.tpz')
-  assert.equal(current.installedVersion, '4.7.1.stable')
-  assert.equal(current.size, 1280486955)
+  assert.equal(current.filename, 'Godot_v4.8-stable_export_templates.tpz')
+  assert.equal(current.installedVersion, '4.8.stable')
+  assert.equal(current.size, 1351038273)
   assert.equal(current.checksumAlgorithm, 'sha256')
   assert.match(current.checksum, /^[0-9a-f]{64}$/)
 })
@@ -187,11 +241,11 @@ test('official Godot export template plans use each platform data directory', ()
   assert.equal(plan.version, currentStableOfficialGodotVersion)
   assert.equal(
     plan.url,
-    'https://github.com/godotengine/godot-builds/releases/download/4.7.1-stable/Godot_v4.7.1-stable_export_templates.tpz',
+    'https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable_export_templates.tpz',
   )
   assert.equal(
     plan.installDir,
-    path.join(process.cwd(), '.tmp-export-templates', '4.7.1.stable'),
+    path.join(process.cwd(), '.tmp-export-templates', '4.8.stable'),
   )
 })
 
@@ -200,7 +254,7 @@ test('official template setup refuses to replace an unowned install', async () =
     path.join(os.tmpdir(), 'official-godot-templates-'),
   )
   const installRoot = path.join(tempDir, 'export_templates')
-  const installDir = path.join(installRoot, '4.4.1.stable')
+  const installDir = path.join(installRoot, '4.8.stable')
   fs.mkdirSync(installDir, { recursive: true })
   fs.writeFileSync(path.join(installDir, 'version.txt'), 'fixture')
   try {
@@ -208,7 +262,7 @@ test('official template setup refuses to replace an unowned install', async () =
       setupOfficialGodotExportTemplates({
         cacheDir: path.join(tempDir, 'cache'),
         installRoot,
-        version: pinnedOfficialGodotVersion,
+        version: currentStableOfficialGodotVersion,
       }),
       /not owned by this setup script/,
     )
@@ -277,7 +331,7 @@ test('stock Godot setup is exposed through npm and a checksum-only CI action', (
     fs.existsSync(rendererTypingsDir) ? fs.readdirSync(rendererTypingsDir) : [],
     [],
   )
-  assert.match(action, /default: 4\.7\.1-stable/)
+  assert.match(action, /default: 4\.8-stable/)
   assert.match(action, /actions\/cache@v5/)
   assert.match(action, /node scripts\/setup-godot\.mjs/)
   assert.match(action, /apt-cache show libasound2t64/)
@@ -306,16 +360,16 @@ test('stock Godot setup is exposed through npm and a checksum-only CI action', (
     /- label: macOS and iOS\s+artifact: apple\s+runner: macos-26/,
   )
   assert.match(releaseWorkflow, /--release-dir/)
-  assert.match(releaseWorkflow, /emscripten\/emsdk@sha256:/)
+  assert.match(releaseWorkflow, /emscripten\/emsdk:6\.0\.12@sha256:/)
   assert.match(
     releaseWorkflow,
     /android-actions\/setup-android@40fd30fb8d7440372e1316f5d1809ec01dcd3699/,
   )
   assert.match(releaseWorkflow, /cmdline-tools-version: '14742923'/)
-  assert.match(releaseWorkflow, /packages: 'ndk;23\.2\.8568313'/)
+  assert.match(releaseWorkflow, /packages: 'ndk;29\.0\.14206865'/)
   assert.match(
     releaseWorkflow,
-    /ANDROID_NDK_ROOT=\$\{ANDROID_SDK_ROOT\}\/ndk\/23\.2\.8568313/,
+    /ANDROID_NDK_ROOT=\$\{ANDROID_SDK_ROOT\}\/ndk\/29\.0\.14206865/,
   )
   assert.doesNotMatch(releaseWorkflow, /^\s*sdkmanager\s/m)
   assert.match(
@@ -328,13 +382,13 @@ test('stock Godot setup is exposed through npm and a checksum-only CI action', (
   )
   assert.match(releaseWorkflow, /Thread model: \/\/p'\)" = posix/)
   assert.match(releaseWorkflow, /workflow_call:/)
-  assert.match(releaseWorkflow, /default: 4\.7\.1-stable/)
+  assert.match(releaseWorkflow, /default: 4\.8-stable/)
   assert.match(releaseWorkflow, /--godot-version/)
   assert.match(releaseWorkflow, /release_base_url:/)
   assert.match(releaseWorkflow, /--base-url/)
   assert.match(releaseWorkflow, /outputs:\s+godot_js_runtime_version:/)
   assert.match(publishWorkflow, /godot-js-runtime-release\.yml/)
-  assert.match(publishWorkflow, /version: 4\.7\.1-stable/)
+  assert.match(publishWorkflow, /version: 4\.8-stable/)
   // The publish job neither installs the pre-0.0.1 godot-js-runtime npm
   // package nor downloads or compares runtime builds.
   assert.doesNotMatch(
@@ -351,8 +405,7 @@ test('stock Godot setup is exposed through npm and a checksum-only CI action', (
   assert.doesNotMatch(releaseWorkflow, /godot-js-runtime\/0\.0\.1/)
   assert.doesNotMatch(publishWorkflow, /godot-js-runtime\/0\.0\.1/)
   assert.doesNotMatch(smokeWorkflow, /setup-godotjs|legacy-parity-control/)
-  assert.match(smokeWorkflow, /4\.4\.1-stable/)
-  assert.match(smokeWorkflow, /4\.7\.1-stable/)
+  assert.match(smokeWorkflow, /4\.8-stable/)
   assert.match(latestStableWorkflow, /schedule:/)
   assert.match(latestStableWorkflow, /resolve-latest-godot-stable\.mjs/)
   assert.match(latestStableWorkflow, /godot-smoke\.yml/)

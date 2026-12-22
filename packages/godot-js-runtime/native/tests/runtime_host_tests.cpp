@@ -102,7 +102,7 @@ void test_evaluation_exceptions_console_and_features() {
 	expect(runtime.is_running(), "runtime did not start");
 	expect(RuntimeHost::live_runtime_count() == 1, "live runtime counter did not increment");
 	expect(!RuntimeHost::runtime_version().empty(), "runtime version is empty");
-	expect(RuntimeHost::quickjs_version() == "0.15.0", "unexpected QuickJS-ng version");
+	expect(RuntimeHost::quickjs_version() == "0.18.0", "unexpected QuickJS-ng version");
 	expect(runtime.memory_usage_bytes() > 0, "runtime memory usage was not reported");
 
 	const EvaluationResult arithmetic = runtime.evaluate_script(
@@ -220,6 +220,10 @@ void test_promises_interrupt_memory_and_job_limits() {
 			"new ArrayBuffer(32 * 1024 * 1024)",
 			"res://tests/memory-limit.js");
 	expect_failure(allocation, "allocator memory limit");
+	const EvaluationResult caught_allocation = memory_limited.evaluate_script(
+			"try { new ArrayBuffer(32 * 1024 * 1024) } catch {}",
+			"res://tests/memory-limit-catch.js");
+	expect_failure(caught_allocation, "uncatchable allocator memory limit");
 
 	RuntimeOptions job_options = leak_checked_options();
 	job_options.max_jobs_per_pump = 3;
@@ -321,7 +325,7 @@ export function readA() { return nameA + '-cycle' }
 					"\"runtime\":\"" + RuntimeHost::runtime_version() + "\"") !=
 					std::string::npos,
 			"godot-js runtime version failed");
-	expect(result.value.find("\"quickjs\":\"0.15.0\"") != std::string::npos, "godot-js QuickJS version failed");
+	expect(result.value.find("\"quickjs\":\"0.18.0\"") != std::string::npos, "godot-js QuickJS version failed");
 	expect(result.value.find("\"supported\":true") != std::string::npos, "godot-js feature probe failed");
 	expect(result.value.find("\"gc\":true") != std::string::npos, "godot-js garbage collection hook failed");
 
@@ -411,6 +415,13 @@ module.exports = { marker: 'once' }
 )JS" },
 		{ "res://chunks/chunk.js", "exports.asyncContractMarker = 'vite-relative-chunk'\n" },
 		{ "res://bad.cjs", "require('./missing')\n" },
+		{ "res://catchable.cjs", R"JS(
+try {
+  require('godot-jsb').callable(() => {})
+} catch (error) {
+  globalThis.caughtBindingError = String(error)
+}
+)JS" },
 	};
 
 	RuntimeHost runtime(resources, console, leak_checked_options());
@@ -421,8 +432,17 @@ module.exports = { marker: 'once' }
 	expect(result.value.find("b:a") != std::string::npos, "CommonJS circular dependency failed");
 	expect(result.value.find("\"same\":true") != std::string::npos, "CommonJS cache identity failed");
 	expect(result.value.find("\"loads\":1") != std::string::npos, "CommonJS module executed twice");
-	expect(result.value.find("\"version\":\"0.15.0\"") != std::string::npos, "godot-js CommonJS API failed");
+	expect(result.value.find("\"version\":\"0.18.0\"") != std::string::npos, "godot-js CommonJS API failed");
 	expect(result.value.find("\"gc\":true") != std::string::npos, "godot-js CommonJS garbage collection hook failed");
+
+	// QuickJS-ng 0.18 makes InternalError uncatchable, so binding failures that
+	// applications can handle must be thrown as ordinary errors.
+	expect_ok(runtime.evaluate_commonjs("res://catchable.cjs"), "catchable binding failure");
+	const EvaluationResult caught = runtime.evaluate_script("globalThis.caughtBindingError");
+	expect_ok(caught, "caught binding failure read");
+	expect(
+			caught.value.find("requires the Godot binding module") != std::string::npos,
+			"binding failure was not catchable by JavaScript");
 
 	const EvaluationResult jobs = runtime.pump_jobs();
 	expect_ok(jobs, "Vite-style CommonJS chunk Promise drain");

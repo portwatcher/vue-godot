@@ -12,5 +12,5 @@ config_version=5
 
 config/name="html-demo"
 run/main_scene="res://app.tscn"
-config/features=PackedStringArray("4.4", "Forward Plus")
+config/features=PackedStringArray("4.8", "Forward Plus")
 config/icon="res://icon.svg"

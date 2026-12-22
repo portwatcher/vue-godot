@@ -15,9 +15,13 @@ const packageRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '..',
 )
+// The oldest Godot that godot-js-runtime supports, as in its deps.lock.json
+// (not readable from the published CLI).
+const minimumGodotVersion = '4.8'
 const pinnedApiPath = path.join(
   packageRoot,
-  '../godot-js-runtime/native/third_party/godot-cpp/gdextension/extension_api.json',
+  '../godot-js-runtime/native/third_party/godot-cpp/gdextension',
+  `extension_api-${minimumGodotVersion.replace('.', '-')}.json`,
 )
 const defaultOutputDirectory = path.join(packageRoot, 'templates/typings')
 // The parts of the pinned API that the godot-js-runtime runtime cannot extend at run
@@ -997,12 +1001,14 @@ if (
 ) {
   fail('extension API is missing required stock Godot sections')
 }
+const [minimumMajor, minimumMinor] = minimumGodotVersion.split('.').map(Number)
 if (
-  api.header.version_major < 4 ||
-  (api.header.version_major === 4 && api.header.version_minor < 4)
+  api.header.version_major < minimumMajor ||
+  (api.header.version_major === minimumMajor &&
+    api.header.version_minor < minimumMinor)
 ) {
   fail(
-    `Godot ${api.header.version_major}.${api.header.version_minor} is below the 4.4 minimum`,
+    `Godot ${api.header.version_major}.${api.header.version_minor} is below the ${minimumGodotVersion} minimum`,
   )
 }
 
