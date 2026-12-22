@@ -19,6 +19,8 @@ pub struct Log {
     /// Place and visible part of the last picture.
     pub picture: Option<([f32; 4], [f32; 4])>,
     pub triangles: usize,
+    /// The last state of each item.
+    pub states: HashMap<u32, ItemState>,
     pub masks: usize,
     pub picking: Option<(u32, String)>,
     pub rects: Vec<([f32; 4], Rgba)>,
@@ -143,11 +145,13 @@ impl Host for Double {
         self.last_item
     }
     fn free_item(&mut self, item: u32) {
+        self.log.borrow_mut().states.remove(&item);
         assert!(self.items.remove(&item), "item {item} is freed once");
         self.log.borrow_mut().live_items -= 1;
     }
-    fn update_item(&mut self, item: u32, _: &ItemState) {
+    fn update_item(&mut self, item: u32, state: &ItemState) {
         self.item(item);
+        self.log.borrow_mut().states.insert(item, *state);
     }
     fn clear_item(&mut self, item: u32) {
         self.item(item);

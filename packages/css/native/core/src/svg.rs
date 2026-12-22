@@ -87,7 +87,7 @@ impl Tag {
 
 /// Numbers with anything between them, as in `viewBox`, `values` and `points`.
 pub fn numbers(text: &str) -> Vec<f32> {
-    text.split([' ', ',', '\n', '\t']).filter(|v| !v.is_empty()).filter_map(|v| v.parse().ok()).collect()
+    text.split([' ', ',', '\n', '\t']).filter(|v| !v.is_empty()).filter_map(|v| v.parse().ok()).filter(|v: &f32| v.is_finite()).collect()
 }
 
 /// How a view box lies in a box of `size`: the scale of each axis and the offset.

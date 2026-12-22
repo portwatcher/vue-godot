@@ -1133,6 +1133,10 @@ impl Engine {
             if let Some(painted) = self.nodes[node as usize].layout.as_deref_mut().and_then(|l| l.painted.as_deref_mut()) {
                 painted.follow(&old, &next);
             }
+            if old.lets_through() != next.lets_through() {
+                // Boxes inside with a `z-index` can get another place in the paint order.
+                self.paint_dirty = true;
+            }
             self.refresh_item(node);
             return false;
         }

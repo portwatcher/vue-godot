@@ -37,7 +37,7 @@ const DEGRADED = {
   'border-style': 'every style draws solid',
   'border-color': 'one colour for all four sides',
   float: 'boxes do not float; it only makes a legend a plain child',
-  'z-index': 'sorts inside the parent, not in the stacking context',
+  'z-index': 'a box that clips keeps the boxes inside; auto and 0 sort in the parent',
   'clip-path': 'polygon() cuts the own background only; other shapes are ignored',
   'text-wrap': 'nowrap only; balance and pretty break like wrap',
   transform: '2D only, origin always at the centre',

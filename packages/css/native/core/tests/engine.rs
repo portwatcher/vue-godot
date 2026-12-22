@@ -959,3 +959,12 @@ fn lines_of_a_text_go_through_what_is_inside() {
     page.engine.paint();
     assert_eq!(page.log.borrow().rects.len(), 1);
 }
+
+#[test]
+fn a_minimum_wins_over_a_maximum_of_0_and_keeps_the_ratio() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "img", "", "display: block; max-width: 0; min-width: 40px")]);
+    page.engine.set_natural_size(2, 200.0, 100.0);
+    assert_eq!(page.rect(2)[2..], [40.0, 20.0]);
+    page.engine.set_natural_size(2, f32::NAN, -5.0);
+    assert!(page.rect(2).iter().all(|v| v.is_finite()));
+}

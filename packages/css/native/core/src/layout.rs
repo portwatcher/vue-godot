@@ -869,7 +869,9 @@ impl Engine {
         if node == NONE {
             return;
         }
-        let size = Some(Size { width, height });
+        // A caller can send anything. `max` also turns "not a number" into 0.
+        let side = |v: f32| v.max(0.0).min(1.0e7);
+        let size = Some(Size { width: side(width), height: side(height) });
         if self.nodes[node as usize].natural == size {
             return;
         }
@@ -975,7 +977,8 @@ fn limit_picture(natural: Size<f32>, style: &TStyle<Ident>, parent: Size<Option<
     let edges = (style.padding.resolve_or_zero(parent.width, &calc) + style.border.resolve_or_zero(parent.width, &calc)).sum_axes();
     let edges = if style.box_sizing == BoxSizing::BorderBox { edges } else { Size::ZERO };
     let (min, max) = (style.min_size.maybe_resolve(parent, &calc), style.max_size.maybe_resolve(parent, &calc));
-    let shrink = |size: f32, max: Option<f32>, edge: f32| max.map_or(1.0, |m| if size > m - edge { (m - edge).max(0.0) / size } else { 1.0 });
+    // Never down to 0: a minimum could not bring the ratio back.
+    let shrink = |size: f32, max: Option<f32>, edge: f32| max.map_or(1.0, |m| if size > m - edge { (m - edge).max(1.0e-3) / size } else { 1.0 });
     let grow = |size: f32, min: Option<f32>, edge: f32| min.map_or(1.0, |m| if size < m - edge { (m - edge) / size } else { 1.0 });
     if natural.width <= 0.0 || natural.height <= 0.0 {
         return natural;

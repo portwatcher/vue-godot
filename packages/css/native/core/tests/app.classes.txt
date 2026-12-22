@@ -13,6 +13,7 @@
 [background-image:radial-gradient(circle_at_35%_30%,#fff,#06c)]
 [background-image:repeating-linear-gradient(-45deg,#fff,#fff_8px,#fa0_8px,#fa0_16px)]
 [background:linear-gradient(45deg,#ccc_50%,#eee_50%)_0_0/10px_10px]
+[font-family:'Inter_Optical']
 [font-family:'Inter_Variable','Apple_SD_Gothic_Neo',sans-serif]
 [font-family:'Inter_Variable','Hiragino_Sans',sans-serif]
 [font-family:'Inter_Variable','PingFang_SC',sans-serif]
@@ -20,7 +21,6 @@
 [mask-image:linear-gradient(to_bottom,#000_40%,transparent)]
 [mask-image:radial-gradient(circle,#000_50%,transparent_51%)]
 [mask:linear-gradient(to_right,#000,transparent)]
-[mask:url(&quot;data:image/svg+xml,%3Csvg_xmlns='http://www.w3.org/2000/svg'_viewBox='0_0_24_24'%3E%3Cpath_d='M12_2l10_20H2z'/%3E%3C/svg%3E&quot;)_center/contain_no-repeat]
 absolute
 active:scale-95
 after:absolute
@@ -273,6 +273,7 @@ skeleton
 space-y-4
 stack
 step
+step-primary
 steps
 sticky
 swap
@@ -283,6 +284,7 @@ tab-active
 tabs
 text-2xl
 text-4xl
+text-[28px]
 text-balance
 text-base-content
 text-base-content/60

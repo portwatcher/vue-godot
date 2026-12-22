@@ -447,7 +447,8 @@ the CPU cores of the Mac and translates every OpenGL call. There are no numbers 
   their hard stops are not sharp. The middle hint of a gradient (a length without a colour) counts as the default.
 - **Behaviour**: touch selection handles, the list of a `select`, cursor shapes.
 - **Cascade**: `@container` knows sizes only, not `style()` or `scroll-state()`. `@starting-style` and `@font-face` are not
-  read, and of the vendor pseudo elements only the parts of controls match. `z-index` sorts inside the parent only.
+  read, and of the vendor pseudo elements only the parts of controls match. `z-index` sorts in the stacking context, but a
+  box that clips or scrolls keeps the boxes inside, and `z-index: auto` and `0` sort in the parent.
 - **Text**: no bidirectional layout. `text-wrap: pretty` breaks like normal text, and `balance` works up to six lines.
 
 `node scripts/coverage.mjs <final.css>` counts what a stylesheet uses and gives the status of each item.

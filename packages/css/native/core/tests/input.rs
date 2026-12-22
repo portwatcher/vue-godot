@@ -727,3 +727,37 @@ fn the_size_attributes_of_a_control_change_its_box() {
     page.engine.set_attribute(2, "rows", None);
     assert_eq!(page.rect(2), area);
 }
+
+#[test]
+fn a_z_index_sorts_in_its_stacking_context() {
+    // Two steps in a row; the line of the second one goes back over the dot of the first one, which has a `z-index`.
+    let step = "position: relative; width: 100px; height: 50px";
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", "display: flex; padding-left: 10px"),
+        (3, 2, "div", "", step),
+        (4, 3, "div", "", "position: relative; z-index: 1; width: 40px; height: 40px; margin-left: 60px"),
+        (5, 2, "div", "", step),
+        (6, 5, "div", "", "position: absolute; left: -60px; top: 0; width: 60px; height: 20px"),
+        (7, 1, "div", "", "position: relative; height: 50px"),
+        (8, 7, "div", "", "position: absolute; inset: 0; z-index: -1"),
+    ]);
+    page.flush();
+    let at = |page: &Page, x: f32, y: f32| page.engine.public(page.engine.hit_test([x, y]));
+    let item = |page: &Page, id: u32| page.engine.item_of(page.engine.node_of(id));
+    let state = |page: &Page, id: u32| page.log.borrow().states[&item(page, id)];
+    assert_eq!([at(&page, 80.0, 10.0), at(&page, 55.0, 10.0), at(&page, 20.0, 70.0)], [4, 6, 7]);
+    assert_eq!((state(&page, 4).parent, state(&page, 8).parent), (item(&page, 1), item(&page, 1)));
+    assert_eq!(state(&page, 4).matrix[4..], [70.0, 0.0]);
+    // An opacity starts a stacking context, so the dot goes below the line.
+    page.engine.set_attribute(3, "style", Some(&format!("{step}; opacity: 0.5")));
+    page.flush();
+    assert_eq!((at(&page, 80.0, 10.0), state(&page, 4).parent), (6, item(&page, 3)));
+    assert_eq!(state(&page, 4).matrix[4..], [60.0, 0.0]);
+    page.engine.set_attribute(3, "style", Some(step));
+    page.flush();
+    assert_eq!(at(&page, 80.0, 10.0), 4);
+    page.engine.remove(3);
+    page.flush();
+    assert_eq!(at(&page, 20.0, 10.0), 5);
+}

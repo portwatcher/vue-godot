@@ -7,8 +7,9 @@ use crate::host::{BoxPaint, ItemState};
 use crate::layout::{Item, DOTS};
 use crate::style::{line, Fit, Style, TextLine};
 use crate::value::Rgba;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use taffy::style::Position;
+use taffy::style::{Display, Position};
 
 pub struct Painted {
     style: Rc<Style>,
@@ -25,6 +26,22 @@ impl Painted {
         if Rc::ptr_eq(&self.style, old) {
             self.style = next.clone();
         }
+    }
+}
+
+/// Boxes with a `z-index` that a box further out paints, because no box between them starts a stacking context.
+#[derive(Default)]
+pub struct Lifts {
+    all: HashSet<NodeId>,
+    /// By the box that paints them. The way down from it, as positions among the children, gives the order.
+    by: HashMap<NodeId, Vec<(Vec<u32>, NodeId)>>,
+}
+
+impl Style {
+    /// Whether the style leaves the boxes inside to the stacking context outside. A box that clips keeps them too, because
+    /// the engine clips with the item of the box.
+    pub fn lets_through(&self) -> bool {
+        self.opacity == 1.0 && self.transforms == 0 && self.mask.is_none() && !self.clips && !matches!(self.layout.position, Position::Fixed | Position::Sticky)
     }
 }
 
@@ -51,7 +68,8 @@ impl Engine {
         }
         self.paint_dirty = false;
         self.scroll.pinned.clear();
-        self.paint_box(self.root, 0, 0, [0.0; 2]);
+        let lifts = self.lifts();
+        self.paint_box(self.root, 0, 0, [0.0; 2], [0.0; 2], &lifts);
     }
 
     /// The nearest pixel of the screen, in CSS pixels. As in browsers, boxes and baselines start on whole pixels.
@@ -70,8 +88,9 @@ impl Engine {
         std::array::from_fn(|i| self.snap(place[i] + size[i]) - self.snap(place[i]))
     }
 
-    /// Where the box is in its parent item, and how it holds its content.
-    fn item_state(&self, node: NodeId, parent: u32, index: i32, from: [f32; 2]) -> ItemState {
+    /// Where the box is in its parent item, and how it holds its content. `from` is the place of the paint parent, and
+    /// `base` the place of the box that holds the item.
+    fn item_state(&self, node: NodeId, parent: u32, index: i32, from: [f32; 2], base: [f32; 2]) -> ItemState {
         let slot = &self.nodes[node as usize];
         let (scroll, size) = slot.layout.as_deref().map_or(([0.0; 2], [0.0; 2]), |s| (s.scroll, [s.layout.size.width, s.layout.size.height]));
         let [top, right, bottom, left] = borders(&slot.style);
@@ -79,7 +98,11 @@ impl Engine {
         if matrix[..4] == IDENTITY[..4] {
             let followed = self.followed_scroll(node);
             for i in 0..2 {
-                matrix[4 + i] = self.snap(from[i] + matrix[4 + i] - followed[i]) + self.snap(followed[i]) - self.snap(from[i]);
+                matrix[4 + i] = self.snap(from[i] + matrix[4 + i] - followed[i]) + self.snap(followed[i]) - self.snap(base[i]);
+            }
+        } else {
+            for i in 0..2 {
+                matrix[4 + i] += from[i] - base[i];
             }
         }
         let place = slot.layout.as_deref().map_or(from, |s| [from[0] + s.layout.location.x, from[1] + s.layout.location.y]);
@@ -162,6 +185,11 @@ impl Engine {
         }
     }
 
+    /// The canvas item of a box, or 0.
+    pub fn item_of(&self, node: NodeId) -> u32 {
+        self.nodes.get(node as usize).and_then(|n| n.layout.as_deref()).map_or(0, |l| l.item)
+    }
+
     /// Sends a new position to the host without a walk over the tree.
     pub fn refresh_item(&mut self, node: NodeId) {
         let Some((item, old)) = self.nodes[node as usize].layout.as_deref().and_then(|l| Some((l.item, l.painted.as_ref()?.state))) else {
@@ -169,7 +197,9 @@ impl Engine {
         };
         let parent = self.paint_parent(node);
         let from = if parent == NONE { [0.0; 2] } else { self.place_of(parent) };
-        let next = self.item_state(node, old.parent, old.index, from);
+        let holder = self.stack_parent(node);
+        let base = if holder == NONE { [0.0; 2] } else { self.place_of(holder) };
+        let next = self.item_state(node, old.parent, old.index, from, base);
         if next != old {
             self.host.update_item(item, &next);
             if let Some(painted) = self.nodes[node as usize].layout.as_deref_mut().and_then(|l| l.painted.as_mut()) {
@@ -178,14 +208,14 @@ impl Engine {
         }
     }
 
-    /// `from` is the place of the parent in the document, without transforms and scroll positions.
-    fn paint_box(&mut self, node: NodeId, parent_item: u32, index: i32, from: [f32; 2]) {
+    /// `from` and `base` are places in the document, without transforms and scroll positions, see `item_state`.
+    fn paint_box(&mut self, node: NodeId, parent_item: u32, index: i32, from: [f32; 2], base: [f32; 2], lifts: &Lifts) {
         let style = self.nodes[node as usize].style.clone();
         let anonymous = self.nodes[node as usize].kind == Kind::Anonymous;
         if style.layout.position == Position::Sticky || self.is_fixed_to_page(node) {
             self.scroll.pinned.push(node);
         }
-        let next = self.item_state(node, parent_item, index, from);
+        let next = self.item_state(node, parent_item, index, from, base);
         let Some(layout) = self.nodes[node as usize].layout.as_deref().map(|s| s.layout) else { return };
         let place = [from[0] + layout.location.x, from[1] + layout.location.y];
         let nudge = self.snap(place[1]) - place[1];
@@ -248,33 +278,100 @@ impl Engine {
         if let Some(state) = self.nodes[node as usize].layout.as_deref_mut() {
             state.painted = Some(Box::new(Painted { style, size, version, state: next, nudge }));
         }
-        for (index, child) in self.paint_order(node).into_iter().enumerate() {
-            self.paint_box(child, item, index as i32, place);
+        for (index, child) in self.paint_order(node, lifts).into_iter().enumerate() {
+            let from = if lifts.all.contains(&child) { self.place_of(self.paint_parent(child)) } else { place };
+            self.paint_box(child, item, index as i32, from, place, lifts);
         }
     }
 
-    /// Children in CSS paint order: negative z, in flow, positioned, positive z.
-    pub fn paint_order(&self, node: NodeId) -> Vec<NodeId> {
-        let Some(state) = self.nodes[node as usize].layout.as_deref() else { return Vec::new() };
-        let mut order: Vec<(i32, u32, NodeId)> = Vec::with_capacity(state.boxes.len() + state.hoisted.len());
-        let rank = |style: &Style| {
-            let positioned = style.layout.position.is_positioned();
-            match (style.z_index, positioned) {
-                (Some(z), _) if z != 0 => z.saturating_mul(2),
-                (Some(_), _) | (None, true) => 1,
-                _ => 0,
+    /// The `z-index` of a box that is not 0 or `auto`. It counts for positioned boxes and for flex and grid items.
+    fn depth_of(&self, node: NodeId) -> Option<i32> {
+        let slot = &self.nodes[node as usize];
+        let z = slot.style.z_index.filter(|z| *z != 0)?;
+        let is_item = || slot.box_parent != NONE && matches!(self.nodes[slot.box_parent as usize].style.layout.display, Display::Flex | Display::Grid);
+        (slot.style.layout.position.is_positioned() || is_item()).then_some(z)
+    }
+
+    /// Whether boxes inside with a `z-index` sort with the boxes outside.
+    fn lets_through(&self, node: NodeId) -> bool {
+        let slot = &self.nodes[node as usize];
+        node != self.root && slot.flags & flag::TOP == 0 && slot.style.lets_through() && self.depth_of(node).is_none()
+    }
+
+    /// The box whose item holds the item of `node`: the paint parent, or for a `z-index` the one that sorts it.
+    fn stack_parent(&self, node: NodeId) -> NodeId {
+        let mut up = self.paint_parent(node);
+        if self.nodes[node as usize].flags & flag::TOP == 0 && self.depth_of(node).is_some() {
+            while up != NONE && self.lets_through(up) {
+                up = self.paint_parent(up);
             }
-        };
-        let in_flow = state.boxes.iter().copied().filter(|n| !self.nodes[*n as usize].style.layout.position.is_out_of_flow());
-        for (index, child) in in_flow.chain(state.hoisted.iter().map(|n| usize::from(*n) as NodeId)).enumerate() {
+        }
+        up
+    }
+
+    /// Finds the boxes with a `z-index` that sort further out than in their own parent.
+    pub fn lifts(&self) -> Lifts {
+        let mut out = Lifts::default();
+        for node in 0..self.nodes.len() as NodeId {
+            let slot = &self.nodes[node as usize];
+            if slot.style.z_index.is_none_or(|z| z == 0) || slot.layout.is_none() || slot.flags & flag::TOP != 0 || self.depth_of(node).is_none() {
+                continue;
+            }
+            let mut way = vec![node];
+            let mut up = self.paint_parent(node);
+            while up != NONE && self.lets_through(up) {
+                way.push(up);
+                up = self.paint_parent(up);
+            }
+            if way.len() > 1 && up != NONE {
+                // The position of each step in its parent gives the order of the tree.
+                let mut place = Vec::with_capacity(way.len());
+                let mut above = up;
+                for step in way.iter().rev() {
+                    let Some(index) = self.painted_children(above).position(|child| child == *step) else { break };
+                    place.push(index as u32);
+                    above = *step;
+                }
+                if place.len() == way.len() {
+                    out.all.insert(node);
+                    out.by.entry(up).or_default().push((place, node));
+                }
+            }
+        }
+        out
+    }
+
+    /// The boxes that this box paints: those in flow, then those that it is the containing block of.
+    fn painted_children(&self, node: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+        let state = self.nodes[node as usize].layout.as_deref();
+        let (boxes, hoisted) = state.map_or((&[][..], &[][..]), |s| (&s.boxes[..], &s.hoisted[..]));
+        let in_flow = boxes.iter().copied().filter(|n| !self.nodes[*n as usize].style.layout.position.is_out_of_flow());
+        in_flow.chain(hoisted.iter().map(|n| usize::from(*n) as NodeId))
+    }
+
+    /// Children in CSS paint order: negative z, in flow, positioned, positive z.
+    pub fn paint_order(&self, node: NodeId, lifts: &Lifts) -> Vec<NodeId> {
+        let from_below = lifts.by.get(&node).map_or(&[][..], |list| &list[..]);
+        let mut order: Vec<(i32, u32, &[u32], NodeId)> = Vec::new();
+        for (index, child) in self.painted_children(node).enumerate() {
+            if lifts.all.contains(&child) {
+                continue;
+            }
             let slot = &self.nodes[child as usize];
-            let rank = if slot.flags & flag::TOP != 0 { i32::MAX } else { rank(&slot.style) };
-            order.push((rank, index as u32, child));
+            let rank = match self.depth_of(child) {
+                _ if slot.flags & flag::TOP != 0 => i32::MAX,
+                Some(z) => z.saturating_mul(2),
+                None => i32::from(slot.style.layout.position.is_positioned() || slot.style.z_index.is_some()),
+            };
+            order.push((rank, index as u32, &[], child));
+        }
+        for (place, child) in from_below {
+            order.push((self.depth_of(*child).unwrap_or(0).saturating_mul(2), place[0], &place[1..], *child));
         }
         if order.iter().any(|(rank, ..)| *rank != 0) {
             order.sort_unstable();
         }
-        order.into_iter().map(|(_, _, child)| child).collect()
+        order.into_iter().map(|(.., child)| child).collect()
     }
 
     /// The background, the borders and the shadows of a box that starts at `at`.

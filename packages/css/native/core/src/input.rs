@@ -9,7 +9,7 @@ use crate::engine::{flag, Engine};
 use crate::parts::Parts;
 use crate::keys;
 use crate::layout::Item;
-use crate::paint::radii;
+use crate::paint::{radii, Lifts};
 use crate::style::Outer;
 use std::collections::VecDeque;
 use std::fmt::Write;
@@ -309,7 +309,7 @@ impl Engine {
         NONE
     }
 
-    fn hit_box(&self, node: NodeId, point: [f32; 2]) -> NodeId {
+    fn hit_box(&self, node: NodeId, point: [f32; 2], lifts: &Lifts) -> NodeId {
         let slot = &self.nodes[node as usize];
         let Some(state) = slot.layout.as_deref() else { return NONE };
         let m = self.local_matrix(node);
@@ -325,8 +325,15 @@ impl Engine {
         let inside = |p: [f32; 2], at: [f32; 2], size: [f32; 2]| (0..2).all(|i| p[i] >= at[i] && p[i] < at[i] + size[i]);
         if is_root || !slot.style.clips || inside(p, [left, top], port) {
             let content = [p[0] + state.scroll[0], p[1] + state.scroll[1]];
-            for child in self.paint_order(node).into_iter().rev() {
-                let hit = self.hit_box(child, content);
+            for child in self.paint_order(node, lifts).into_iter().rev() {
+                let parent = self.paint_parent(child);
+                let point = if parent == node {
+                    content
+                } else {
+                    let (from, base) = (self.place_of(parent), self.place_of(node));
+                    [content[0] + base[0] - from[0], content[1] + base[1] - from[1]]
+                };
+                let hit = self.hit_box(child, point, lifts);
                 if hit != NONE {
                     return hit;
                 }
@@ -361,14 +368,14 @@ impl Engine {
         if self.root == NONE || self.nodes[self.root as usize].layout.is_none() {
             return NONE;
         }
-        let hit = self.element_of(self.hit_box(self.root, at));
+        let hit = self.element_of(self.hit_box(self.root, at, &self.lifts()));
         let hit = if hit == NONE { self.root } else { hit };
         if self.is_inert(hit) { self.modal().map_or(hit, |i| self.input.top[i].node) } else { hit }
     }
 
     /// Whether a press at this position belongs to the document, and not to what is behind it.
     pub fn covers(&self, at: [f32; 2]) -> bool {
-        self.modal().is_some() || (self.root != NONE && self.hit_box(self.root, at) != NONE)
+        self.modal().is_some() || (self.root != NONE && self.hit_box(self.root, at, &self.lifts()) != NONE)
     }
 
     fn modal(&self) -> Option<usize> {
