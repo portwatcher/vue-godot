@@ -1,0 +1,590 @@
+//! Scrolling, pointers, keys, focus, the top layer and text controls.
+
+mod common;
+
+use common::Page;
+use vuegodot_css_core::input::{Align, Modifiers, PointerInput, PointerKind, TopKind, EVENTS};
+use vuegodot_css_core::keys::Key;
+
+const SHIFT: Modifiers = Modifiers { alt: false, ctrl: false, meta: false, shift: true };
+const NAMED: [(&str, u32); 10] = [
+    ("Escape", 1), ("Tab", 2), ("Backspace", 4), ("Enter", 5), ("Delete", 8), ("ArrowLeft", 15), ("ArrowUp", 16), ("ArrowRight", 17),
+    ("ArrowDown", 18), ("End", 14),
+];
+
+/// Copy, paste and undo use another key on Apple systems.
+fn primary() -> Modifiers {
+    if cfg!(target_vendor = "apple") { Modifiers { meta: true, ..Default::default() } } else { Modifiers { ctrl: true, ..Default::default() } }
+}
+
+impl Page {
+    /// Sends the waiting events and returns `type:target`. Types in `prevented` are prevented.
+    fn drain(&mut self, prevented: &[&str]) -> Vec<String> {
+        let mut out = Vec::new();
+        while let Some(json) = self.engine.next_event() {
+            let part = |from: &str| json.split_once(from).unwrap().1.split([',', '"', '}']).next().unwrap().to_string();
+            let kind = part("\"type\":\"");
+            out.push(format!("{kind}:{}", part("\"target\":")));
+            self.engine.answer(prevented.contains(&&*kind));
+        }
+        out
+    }
+    fn listen_to_all(&mut self) {
+        for kind in EVENTS.iter().filter(|k| !k.is_empty()) {
+            self.engine.listen(1, kind, true);
+        }
+    }
+    fn point(&mut self, phase: u32, kind: PointerKind, x: f32, y: f32) {
+        let held = u32::from(phase == 0 || (phase == 1 && kind == PointerKind::Touch));
+        let input = PointerInput { id: 1, kind, at: [x, y], button: if phase == 1 { -1 } else { 0 }, buttons: held, modifiers: Modifiers::default() };
+        match phase {
+            0 => self.engine.pointer_down(input),
+            1 => self.engine.pointer_move(input),
+            _ => self.engine.pointer_up(input),
+        }
+    }
+    fn tap(&mut self, kind: PointerKind, x: f32, y: f32) -> Vec<String> {
+        self.point(0, kind, x, y);
+        let mut out = self.drain(&[]);
+        self.point(2, kind, x, y);
+        out.extend(self.drain(&[]));
+        out
+    }
+    fn press(&mut self, name: &str, modifiers: Modifiers) -> Vec<String> {
+        let code = NAMED.iter().find(|(n, _)| *n == name).map(|(_, c)| c + (1 << 22));
+        let typed = name.chars().next().unwrap() as u32;
+        let key = match code {
+            Some(code) => Key::new(code, code, 0, false, modifiers),
+            None => Key::new(typed.to_ascii_uppercase_code(), 0, typed, false, modifiers),
+        };
+        self.engine.key(key, true);
+        self.drain(&[])
+    }
+    fn type_text(&mut self, text: &str) {
+        for c in text.chars() {
+            self.press(&c.to_string(), Modifiers::default());
+        }
+    }
+    fn text(&mut self, id: u32) -> (String, u32, u32) {
+        let node = self.engine.node_of(id);
+        self.engine.text_state(node).unwrap()
+    }
+    fn scroll(&self, id: u32) -> [f32; 2] {
+        self.engine.scroll_of(self.engine.node_of(id))
+    }
+    fn frame(&mut self, now: f64) -> Vec<String> {
+        self.engine.frame(now);
+        let out = self.drain(&[]);
+        self.flush();
+        out
+    }
+    fn focused(&self) -> u32 {
+        self.engine.public(self.engine.input.focused)
+    }
+}
+
+trait Upper {
+    fn to_ascii_uppercase_code(self) -> u32;
+}
+impl Upper for u32 {
+    fn to_ascii_uppercase_code(self) -> u32 {
+        char::from_u32(self).map_or(self, |c| c.to_ascii_uppercase() as u32)
+    }
+}
+
+const SCROLLER: &str = "height: 100px; width: 100px; overflow: auto";
+
+fn scroll_page() -> Page {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", SCROLLER),
+        (3, 2, "div", "", "height: 400px; position: relative"),
+        (4, 3, "div", "", "height: 20px; position: sticky; top: 5px"),
+        (5, 1, "div", "", "height: 2000px"),
+    ]);
+    page.listen_to_all();
+    page.flush();
+    page
+}
+
+#[test]
+fn a_wheel_scrolls_the_inner_box_first_and_then_the_page() {
+    let mut page = scroll_page();
+    page.engine.wheel([50.0, 50.0], [0.0, 120.0], Modifiers::default());
+    assert_eq!(page.drain(&[]), ["wheel:4"].map(|_| "wheel:3".to_string()));
+    assert_eq!(page.scroll(2), [0.0, 120.0]);
+    page.engine.wheel([50.0, 50.0], [0.0, 900.0], Modifiers::default());
+    page.drain(&[]);
+    assert_eq!((page.scroll(2), page.scroll(1)), ([0.0, 300.0], [0.0, 0.0]));
+    page.engine.wheel([50.0, 50.0], [0.0, 50.0], Modifiers::default());
+    page.drain(&[]);
+    assert_eq!(page.scroll(1), [0.0, 50.0]);
+    page.engine.wheel([50.0, 10.0], [0.0, 50.0], Modifiers::default());
+    page.drain(&["wheel"]);
+    assert_eq!(page.scroll(1), [0.0, 50.0]);
+}
+
+#[test]
+fn scroll_events_come_once_a_frame_and_boxes_move_without_layout() {
+    let mut page = scroll_page();
+    let node = page.engine.node_of(2);
+    page.engine.stats = Default::default();
+    page.engine.scroll_to(node, [0.0, 30.0]);
+    page.engine.scroll_to(node, [0.0, 60.0]);
+    assert_eq!(page.frame(16.0), ["scroll:2", "scrollend:2"]);
+    assert_eq!(page.frame(32.0), [""; 0]);
+    assert_eq!((page.engine.stats.painted, page.engine.stats.measured), (0, 0));
+    assert_eq!(page.rect(3)[1], -60.0);
+    assert_eq!(page.rect(4)[1], 5.0, "sticky");
+    page.engine.scroll_to(node, [0.0, 1e9]);
+    assert_eq!(page.scroll(2), [0.0, 300.0]);
+    page.engine.set_attribute(3, "style", Some("height: 150px"));
+    page.flush();
+    assert_eq!(page.scroll(2), [0.0, 50.0], "shorter content");
+}
+
+#[test]
+fn a_finger_scrolls_and_throws_the_content_and_does_not_click() {
+    let mut page = scroll_page();
+    page.engine.input.now = 0.0;
+    page.point(0, PointerKind::Touch, 50.0, 90.0);
+    assert_eq!(page.drain(&[]), ["pointerover:3", "pointerdown:3"]);
+    for step in 1..=5 {
+        page.engine.input.now = f64::from(step) * 16.0;
+        page.point(1, PointerKind::Touch, 50.0, 90.0 - 10.0 * step as f32);
+    }
+    assert_eq!(page.drain(&[]), ["pointercancel:3", "pointerout:3"]);
+    assert_eq!(page.scroll(2), [0.0, 40.0]);
+    page.engine.input.now = 82.0;
+    page.point(2, PointerKind::Touch, 50.0, 40.0);
+    assert_eq!(page.drain(&[]), [""; 0]);
+    assert_eq!(page.frame(100.0), ["scroll:2"]);
+    let mut last = page.scroll(2)[1];
+    let mut ended = false;
+    for step in 1..200 {
+        let events = page.frame(100.0 + 16.0 * f64::from(step));
+        let next = page.scroll(2)[1];
+        assert!(next >= last);
+        last = next;
+        ended |= events.contains(&"scrollend:2".to_string());
+    }
+    assert!(last > 100.0 && ended, "{last}");
+}
+
+#[test]
+fn touch_action_none_gives_the_drag_to_the_listener() {
+    let mut page = scroll_page();
+    page.engine.set_attribute(3, "style", Some("height: 400px; touch-action: none"));
+    page.flush();
+    page.point(0, PointerKind::Touch, 50.0, 90.0);
+    page.point(1, PointerKind::Touch, 50.0, 40.0);
+    page.point(2, PointerKind::Touch, 50.0, 40.0);
+    assert_eq!(page.drain(&[]), ["pointerover:3", "pointerdown:3", "pointermove:3", "pointerup:3", "pointerout:3"]);
+    assert_eq!(page.scroll(2), [0.0, 0.0]);
+}
+
+#[test]
+fn scroll_into_view_moves_every_scroller() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", "height: 1000px"),
+        (3, 1, "div", "", "height: 100px; overflow: auto"),
+        (4, 3, "div", "", "height: 500px"),
+        (5, 3, "div", "", "height: 20px"),
+        (6, 1, "div", "", "height: 3000px"),
+    ]);
+    page.flush();
+    let node = page.engine.node_of(5);
+    page.engine.scroll_into_view(node, [Align::Nearest, Align::Nearest], false);
+    assert_eq!((page.scroll(3), page.scroll(1)), ([0.0, 420.0], [0.0, 300.0]));
+    page.engine.scroll_into_view(node, [Align::Nearest, Align::Start], false);
+    assert_eq!(page.rect(5)[1], 0.0);
+}
+
+fn button_page() -> Page {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "button", "", "display: block; height: 50px; width: 100px"),
+        (3, 2, "span", "", "display: block; height: 20px"),
+        (4, 1, "button", "", "display: block; height: 50px; width: 100px"),
+        (5, 1, "div", "", "height: 50px; width: 100px; border-radius: 25px"),
+        (6, 5, "div", "", "height: 50px; width: 50px; pointer-events: none"),
+    ]);
+    page.listen_to_all();
+    page.flush();
+    page
+}
+
+#[test]
+fn hit_tests_follow_radius_transform_and_pointer_events() {
+    let mut page = button_page();
+    let at = |page: &Page, x: f32, y: f32| page.engine.public(page.engine.hit_test([x, y]));
+    assert_eq!([at(&page, 10.0, 10.0), at(&page, 10.0, 40.0), at(&page, 10.0, 60.0)], [3, 2, 4]);
+    assert_eq!([at(&page, 1.0, 101.0), at(&page, 25.0, 125.0)], [1, 5]);
+    page.engine.set_attribute(4, "style", Some("display: block; height: 50px; width: 100px; transform: translate(200px, 0) scale(2)"));
+    page.flush();
+    assert_eq!([at(&page, 10.0, 60.0), at(&page, 160.0, 30.0)], [1, 4]);
+}
+
+#[test]
+fn a_click_goes_to_the_common_ancestor_and_moves_the_focus() {
+    let mut page = button_page();
+    let events = page.tap(PointerKind::Mouse, 10.0, 10.0);
+    assert_eq!(events, ["pointerover:3", "pointerdown:3", "focusin:2", "pointerup:3", "click:3"]);
+    page.point(0, PointerKind::Mouse, 10.0, 10.0);
+    page.point(2, PointerKind::Mouse, 10.0, 45.0);
+    assert_eq!(page.drain(&[]), ["pointerdown:3", "pointerout:3", "pointerover:2", "pointerup:2", "click:2"]);
+    page.engine.set_attribute(4, "disabled", Some(""));
+    assert_eq!(page.tap(PointerKind::Mouse, 10.0, 60.0), ["pointerout:2", "pointerover:4", "pointerdown:4", "focusout:2", "pointerup:4"]);
+}
+
+#[test]
+fn a_tap_has_the_order_of_a_browser_and_prevented_pointerdown_keeps_the_focus() {
+    let mut page = button_page();
+    let events = page.tap(PointerKind::Touch, 10.0, 60.0);
+    assert_eq!(events, ["pointerover:4", "pointerdown:4", "pointerup:4", "pointerout:4", "focusin:4", "click:4"]);
+    page.point(0, PointerKind::Touch, 10.0, 10.0);
+    page.drain(&["pointerdown"]);
+    page.point(2, PointerKind::Touch, 10.0, 10.0);
+    page.drain(&[]);
+    assert_eq!(page.focused(), 4);
+    // The caller can also decide while the finger leaves, where browsers send `mousedown`.
+    for kind in ["pointerup", "pointerout"] {
+        page.engine.blur();
+        page.drain(&[]);
+        page.point(0, PointerKind::Touch, 10.0, 60.0);
+        page.point(2, PointerKind::Touch, 10.0, 60.0);
+        let events = page.drain(&[kind]);
+        assert!(events.contains(&"click:4".to_string()) && !events.contains(&"focusin:4".to_string()), "{events:?}");
+    }
+    assert!(page.tap(PointerKind::Touch, 10.0, 60.0).contains(&"focusin:4".to_string()));
+}
+
+#[test]
+fn hover_and_active_are_set_before_the_event() {
+    let mut page = button_page();
+    page.point(0, PointerKind::Mouse, 10.0, 10.0);
+    let state = |page: &Page, id: u32| page.engine.nodes[page.engine.node_of(id) as usize].element.as_ref().unwrap().state & 3;
+    assert_eq!([state(&page, 1), state(&page, 2), state(&page, 3), state(&page, 4)], [3, 3, 3, 0]);
+    page.point(2, PointerKind::Mouse, 10.0, 60.0);
+    page.point(1, PointerKind::Mouse, 10.0, 60.0);
+    assert_eq!([state(&page, 1), state(&page, 2), state(&page, 4)], [1, 0, 1]);
+}
+
+#[test]
+fn pointer_capture_keeps_the_target() {
+    let mut page = button_page();
+    page.point(0, PointerKind::Mouse, 10.0, 10.0);
+    page.engine.capture(2, 1, true);
+    page.drain(&[]);
+    let input = PointerInput { id: 1, kind: PointerKind::Mouse, at: [10.0, 60.0], button: -1, buttons: 1, modifiers: Modifiers::default() };
+    page.engine.pointer_move(input);
+    assert_eq!(page.drain(&[]), ["pointerout:3", "pointerover:2", "pointermove:2"]);
+}
+
+#[test]
+fn tab_walks_through_the_document_and_keys_activate() {
+    let mut page = button_page();
+    page.engine.set_attribute(5, "tabindex", Some("0"));
+    page.engine.set_attribute(6, "tabindex", Some("-1"));
+    assert_eq!(page.press("Tab", Modifiers::default()), ["keydown:6", "focusin:2"].map(|e| e.replace(":6", ":5")));
+    assert_eq!(page.press("Tab", Modifiers::default()), ["keydown:2", "focusout:2", "focusin:4"]);
+    page.press("Tab", Modifiers::default());
+    assert_eq!(page.focused(), 5);
+    page.press("Tab", SHIFT);
+    assert_eq!(page.press("Enter", Modifiers::default()), ["keydown:4", "click:4"]);
+    assert_eq!(page.press(" ", Modifiers::default()), ["keydown:4"]);
+    page.engine.key(Key::new(32, 32, 32, false, Modifiers::default()), false);
+    assert_eq!(page.drain(&[]), ["keyup:4", "click:4"]);
+    page.engine.remove(4);
+    assert_eq!((page.focused(), page.drain(&[]).len()), (0, 0));
+}
+
+#[test]
+fn a_modal_dialog_is_above_everything_and_holds_the_focus() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "button", "", "display: block; height: 50px; width: 100px"),
+        (3, 1, "div", "", "overflow: hidden; height: 10px; transform: translate(5px, 5px)"),
+        (4, 3, "dialog", "", "display: block; top: 0; left: 0; width: 200px; height: 200px"),
+        (5, 4, "button", "", "display: block; height: 50px; width: 100px"),
+    ]);
+    page.listen_to_all();
+    page.engine.focus_by_script(page.engine.node_of(2), None, false);
+    page.engine.show_top_layer(4, TopKind::Modal);
+    page.flush();
+    assert_eq!(page.rect(4), [0.0, 0.0, 200.0, 200.0]);
+    assert_eq!(page.focused(), 5);
+    let at = |page: &Page, x: f32, y: f32| page.engine.public(page.engine.hit_test([x, y]));
+    assert_eq!([at(&page, 10.0, 10.0), at(&page, 10.0, 150.0), at(&page, 300.0, 300.0)], [5, 4, 4]);
+    page.drain(&[]);
+    page.press("Tab", Modifiers::default());
+    assert_eq!(page.focused(), 5, "the rest is inert");
+    assert_eq!(page.press("Escape", Modifiers::default()), ["keydown:5", "dismiss:4"]);
+    page.engine.hide_top_layer(4);
+    page.flush();
+    assert_eq!(page.focused(), 2);
+    assert_eq!(page.rect(4)[..2], [5.0, 55.0]);
+    page.engine.remove(3);
+    page.flush();
+    assert_eq!(page.log.borrow().live_items, 2);
+}
+
+#[test]
+fn a_popover_closes_when_the_user_presses_outside() {
+    let mut page = Page::new(&[(1, 0, "div", "", "height: 700px"), (2, 1, "div", "", "width: 50px; height: 50px")]);
+    page.listen_to_all();
+    page.engine.show_top_layer(2, TopKind::Auto);
+    page.flush();
+    assert!(!page.tap(PointerKind::Mouse, 10.0, 10.0).contains(&"dismiss:2".to_string()));
+    assert!(page.tap(PointerKind::Mouse, 200.0, 200.0).contains(&"dismiss:2".to_string()));
+}
+
+/// Characters are 10 px wide.
+fn text_page(tag: &str, style: &str) -> Page {
+    let base = "font-size: 20px; line-height: 30px; padding: 0; border: 0;";
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, tag, "", &format!("{base}{style}"))]);
+    page.listen_to_all();
+    page.flush();
+    let node = page.engine.node_of(2);
+    page.engine.focus_by_script(node, None, false);
+    page.drain(&[]);
+    page
+}
+
+#[test]
+fn typing_edits_the_value_and_sends_events() {
+    let mut page = text_page("input", "width: 100px");
+    assert_eq!(page.press("a", Modifiers::default()), ["keydown:2", "beforeinput:2", "input:2", "selectionchange:2"]);
+    page.type_text("b\u{1f600}d");
+    assert_eq!(page.text(2), ("ab\u{1f600}d".into(), 5, 5), "UTF-16 units");
+    page.press("ArrowLeft", Modifiers::default());
+    page.press("Backspace", Modifiers::default());
+    assert_eq!(page.text(2), ("abd".into(), 2, 2));
+    page.press("Delete", Modifiers::default());
+    assert_eq!(page.text(2), ("ab".into(), 2, 2));
+    assert_eq!(page.press("Enter", Modifiers::default()), ["keydown:2", "change:2"]);
+    page.type_text("c");
+    page.engine.blur();
+    assert_eq!(page.drain(&[]), ["change:2", "focusout:2"]);
+    assert_eq!(page.log.borrow().input.as_ref().unwrap().0, false);
+}
+
+#[test]
+fn a_prevented_beforeinput_or_keydown_changes_nothing() {
+    let mut page = text_page("input", "width: 100px");
+    for kind in ["keydown", "beforeinput"] {
+        page.engine.key(Key::new(65, 65, 97, false, Modifiers::default()), true);
+        page.drain(&[kind]);
+        assert_eq!(page.text(2).0, "");
+    }
+    page.engine.set_attribute(2, "readonly", Some(""));
+    page.type_text("x");
+    assert_eq!(page.text(2).0, "");
+}
+
+#[test]
+fn selection_clipboard_undo_and_words() {
+    let mut page = text_page("input", "width: 300px");
+    page.type_text("one two three");
+    page.press("ArrowLeft", SHIFT);
+    page.press("ArrowLeft", SHIFT);
+    assert_eq!(page.text(2), ("one two three".into(), 11, 13));
+    page.press("x", primary());
+    assert_eq!(page.text(2).0, "one two thr");
+    page.press("a", primary());
+    page.press("v", primary());
+    assert_eq!(page.text(2), ("ee".into(), 2, 2));
+    page.press("z", primary());
+    page.press("z", primary());
+    assert_eq!(page.text(2).0, "one two three");
+    let word = if cfg!(target_vendor = "apple") { Modifiers { alt: true, ..Default::default() } } else { primary() };
+    page.engine.set_text_state(page.engine.node_of(2), None, Some((13, 13)));
+    page.press("Backspace", word);
+    assert_eq!(page.text(2).0, "one two ");
+    page.press("ArrowLeft", word);
+    assert_eq!(page.text(2).1, 4);
+}
+
+#[test]
+fn a_long_value_scrolls_with_its_caret() {
+    let mut page = text_page("input", "width: 100px");
+    page.type_text("0123456789012345");
+    assert_eq!(page.scroll(2), [61.0, 0.0]);
+    page.press("ArrowUp", Modifiers::default());
+    assert_eq!(page.scroll(2), [0.0, 0.0]);
+    page.tap(PointerKind::Mouse, 42.0, 10.0);
+    assert_eq!(page.text(2).1, 4);
+}
+
+#[test]
+fn double_click_selects_a_word_and_drag_selects_a_range() {
+    let mut page = text_page("input", "width: 300px");
+    page.type_text("one two three");
+    page.tap(PointerKind::Mouse, 52.0, 10.0);
+    page.tap(PointerKind::Mouse, 52.0, 10.0);
+    assert_eq!((page.text(2).1, page.text(2).2), (4, 7));
+    page.engine.input.now = 5000.0;
+    page.point(0, PointerKind::Mouse, 10.0, 10.0);
+    page.drain(&[]);
+    let input = PointerInput { id: 1, kind: PointerKind::Mouse, at: [60.0, 10.0], button: -1, buttons: 1, modifiers: Modifiers::default() };
+    page.engine.pointer_move(input);
+    page.drain(&[]);
+    assert_eq!((page.text(2).1, page.text(2).2), (1, 6));
+}
+
+#[test]
+fn a_tap_in_a_text_places_the_caret() {
+    let mut page = text_page("input", "width: 300px");
+    page.type_text("one two three");
+    page.tap(PointerKind::Touch, 52.0, 10.0);
+    assert_eq!((page.text(2).1, page.text(2).2), (5, 5));
+}
+
+#[test]
+fn a_textarea_wraps_and_moves_by_lines() {
+    let mut page = text_page("textarea", "width: 100px; height: 60px; overflow: auto");
+    page.type_text("aaaa bbbb cccc");
+    page.press("Enter", Modifiers::default());
+    page.type_text("dd");
+    assert_eq!(page.text(2), ("aaaa bbbb cccc\ndd".into(), 17, 17));
+    assert_eq!(page.scroll(2), [0.0, 30.0]);
+    page.press("ArrowUp", Modifiers::default());
+    assert_eq!(page.text(2).1, 12);
+    page.press("ArrowUp", Modifiers::default());
+    assert_eq!((page.text(2).1, page.scroll(2)), (2, [0.0, 0.0]));
+    // The end of a wrapped line stays on that line.
+    page.press("End", Modifiers::default());
+    page.press("End", Modifiers::default());
+    assert_eq!(page.text(2).1, 10);
+    page.press("ArrowDown", Modifiers::default());
+    assert_eq!(page.text(2).1, 14);
+}
+
+#[test]
+fn a_composition_is_shown_and_becomes_text_when_it_ends() {
+    let mut page = text_page("input", "width: 300px");
+    page.type_text("ab");
+    page.engine.compose("ni".into(), 2);
+    assert_eq!(page.drain(&[]), ["compositionstart:2", "compositionupdate:2"]);
+    assert_eq!(page.text(2).0, "ab");
+    page.flush();
+    assert_eq!(page.log.borrow().input.as_ref().unwrap().2[0], 40.0, "the caret is after the composed text");
+    page.engine.compose(String::new(), 0);
+    assert_eq!(page.drain(&[]), ["compositionend:2"]);
+    page.type_text("\u{4f60}");
+    assert_eq!(page.text(2).0, "ab\u{4f60}");
+}
+
+#[test]
+fn values_from_the_document_and_from_script() {
+    let mut page = text_page("input", "width: 100px");
+    page.engine.set_attribute(2, "placeholder", Some("Name"));
+    page.log.borrow_mut().texts = 0;
+    page.flush();
+    assert_eq!(page.log.borrow().texts, 1, "the placeholder is drawn");
+    page.engine.set_attribute(2, "value", Some("first"));
+    assert_eq!(page.text(2).0, "first");
+    let node = page.engine.node_of(2);
+    page.engine.set_text_state(node, Some("script"), Some((1, 3)));
+    page.engine.set_attribute(2, "value", Some("ignored"));
+    assert_eq!(page.text(2), ("script".into(), 1, 3));
+    page.engine.set_attribute(2, "maxlength", Some("7"));
+    page.engine.set_text_state(node, None, Some((6, 6)));
+    page.type_text("123");
+    assert_eq!(page.text(2).0, "script1");
+    page.engine.remove(1);
+    assert_eq!((page.log.borrow().live_items, page.log.borrow().live_paragraphs), (0, 0));
+}
+
+#[test]
+fn resize_reports_the_first_size_and_every_change() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", "height: 10px")]);
+    page.engine.listen(2, "resize", true);
+    page.engine.observe();
+    assert_eq!(page.drain(&[]), ["resize:2"]);
+    page.engine.observe();
+    assert_eq!(page.drain(&[]), [""; 0]);
+    page.engine.set_attribute(2, "style", Some("height: 20px"));
+    page.engine.observe();
+    assert_eq!(page.drain(&[]), ["resize:2"]);
+}
+
+#[test]
+fn tab_without_a_document_does_nothing() {
+    let mut page = Page::new(&[(1, 0, "div", "", "")]);
+    page.engine.set_root(0);
+    page.press("Tab", Modifiers::default());
+    page.engine.remove(1);
+    page.press("Tab", Modifiers::default());
+    page.flush();
+}
+
+#[test]
+fn the_root_and_loose_elements_stay_out_of_the_top_layer() {
+    let mut page = button_page();
+    page.engine.create_element(90, "div");
+    page.engine.show_top_layer(1, TopKind::Modal);
+    page.engine.show_top_layer(90, TopKind::Auto);
+    assert!(page.engine.input.top.is_empty());
+    page.flush();
+}
+
+#[test]
+fn the_look_of_a_press_leaves_with_the_pointer_when_the_pressed_child_went() {
+    for (kind, leaves) in [(PointerKind::Mouse, true), (PointerKind::Touch, true), (PointerKind::Mouse, false)] {
+        let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "button", "press", "display: block; height: 30px"), (3, 2, "div", "", "height: 20px"), (4, 1, "div", "", "height: 100px")]);
+        page.listen_to_all();
+        let idle = page.rect(2);
+        let at = [idle[0] + 5.0, idle[1] + idle[3] / 2.0];
+        page.point(0, kind, at[0], at[1]);
+        assert_eq!(page.rect(2)[2], 31.0);
+        if leaves { page.engine.remove(3) } else { page.engine.take_out(3) }
+        page.drain(&[]);
+        assert_eq!(page.rect(2)[2], 31.0, "the button is still pressed");
+        page.point(2, kind, at[0], at[1]);
+        assert!(page.drain(&[]).contains(&"click:2".to_string()));
+        page.point(1, PointerKind::Mouse, 5.0, 700.0);
+        assert_ne!(page.rect(2)[2], 31.0);
+    }
+}
+
+#[test]
+fn a_hidden_surface_forgets_its_pointers() {
+    let mut page = button_page();
+    page.listen_to_all();
+    page.point(0, PointerKind::Touch, 20.0, 20.0);
+    page.drain(&[]);
+    page.engine.cancel_pointers();
+    assert!(page.drain(&[]).iter().any(|e| e.starts_with("pointercancel")));
+    assert!(page.tap(PointerKind::Touch, 20.0, 20.0).iter().any(|e| e.starts_with("pointerdown")));
+    // Without the cancel, a second press of the same finger starts again too.
+    page.point(0, PointerKind::Touch, 20.0, 20.0);
+    page.drain(&[]);
+    assert!(page.tap(PointerKind::Touch, 20.0, 20.0).iter().any(|e| e.starts_with("pointerdown")));
+}
+
+#[test]
+fn a_drag_ends_when_its_nodes_changed_places() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", ""), (3, 2, "span", "", ""), (4, 3, "div", "", "display: inline-block; height: 50px"), (5, 1, "div", "", "display: none")]);
+    page.flush();
+    page.point(0, PointerKind::Touch, 2.0, 2.0);
+    page.drain(&[]);
+    page.engine.insert(3, 5, 0);
+    page.engine.insert(2, 3, 0);
+    page.engine.insert(4, 2, 0);
+    page.point(1, PointerKind::Touch, 2.0, 90.0);
+    page.engine.wheel([2.0, 2.0], [0.0, 50.0], Modifiers::default());
+    page.drain(&[]);
+}
+
+#[test]
+fn the_size_attributes_of_a_control_change_its_box() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "textarea", "", "display: inline-block"), (3, 1, "input", "", "display: inline-block")]);
+    let (area, field) = (page.rect(2), page.rect(3));
+    page.engine.set_attribute(2, "rows", Some("4"));
+    page.engine.set_attribute(3, "size", Some("10"));
+    assert_eq!((page.rect(2)[3], page.rect(3)[2]), (area[3] * 2.0, field[2] / 2.0));
+    page.engine.set_attribute(2, "rows", None);
+    assert_eq!(page.rect(2), area);
+}

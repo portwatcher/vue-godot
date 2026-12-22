@@ -1,0 +1,196 @@
+#pragma once
+
+#include "core.h"
+#include "fonts.h"
+#include "shapes.h"
+
+#include <godot_cpp/classes/control.hpp>
+#include <godot_cpp/classes/input_event.hpp>
+#include <godot_cpp/classes/input_event_with_modifiers.hpp>
+#include <godot_cpp/classes/text_server.hpp>
+#include <godot_cpp/classes/texture2d.hpp>
+#include <godot_cpp/templates/hash_map.hpp>
+
+#include <memory>
+#include <optional>
+#include <utility>
+#include <vector>
+
+namespace godot {
+
+class CssSlot;
+
+/// Shows one CSS document. The Rust core decides, this class shapes and draws.
+class CssSurface : public Control {
+	GDCLASS(CssSurface, Control)
+
+	struct Paragraph {
+		struct RunInfo {
+			int64_t start = 0;
+			int64_t length = 0;
+			float scale = 1.0f;
+			float letter_spacing = 0.0f;
+			float width = 0.0f;
+			bool object = false;
+		};
+		/// A place where a line can end.
+		struct Stop {
+			/// The next line starts here, and this line without the white space at its end ends there.
+			int64_t next = 0;
+			int64_t end = 0;
+			/// Both places in CSS pixels from the start of the paragraph.
+			float next_x = 0.0f;
+			float end_x = 0.0f;
+			bool hard = false;
+		};
+		RID shaped;
+		std::vector<RunInfo> runs;
+		std::vector<uint32_t> segments;
+		float natural = 0.0f;
+		/// Bits of `Letter` for each character.
+		std::vector<uint8_t> letters;
+		bool breaks = false;
+		/// Found when the text first wraps, for the `word-break` in `stops_for`.
+		std::vector<Stop> stops;
+		uint32_t stops_for = UINT32_MAX;
+	};
+	struct Segment {
+		RID shaped;
+		float scale = 1.0f;
+		float letter_spacing = 0.0f;
+		bool owned = false;
+	};
+	struct Item {
+		RID rid;
+		/// Clipped child item that holds text and children when the box clips.
+		RID content;
+	};
+
+	VgcssEngine *engine = nullptr;
+	Ref<TextServer> ts;
+	std::unique_ptr<Fonts> fonts;
+	std::vector<Paragraph> paragraphs;
+	std::vector<uint32_t> free_paragraphs;
+	std::vector<Segment> segments;
+	std::vector<uint32_t> free_segments;
+	std::vector<Item> items;
+	std::vector<uint32_t> free_items;
+	Shapes shapes;
+	/// Physical pixels for each CSS pixel.
+	float pixel_ratio = 1.0f;
+	/// Takes an event as JSON and returns whether its default is prevented.
+	Callable listener;
+	/// What the engine last asked of the keyboard. It waits until the engine call returned, because the focus of Godot
+	/// calls scripts.
+	struct Typing {
+		bool active = false;
+		bool restart = false;
+		uint32_t kind = 0;
+		String text;
+		uint32_t selection[2] = {};
+		Rect2 caret;
+	};
+	std::optional<Typing> typing;
+	/// Pressed mouse buttons, as `MouseEvent.buttons`.
+	uint32_t buttons = 0;
+	bool render_queued = false;
+	/// Pictures and controls of the elements, by their id.
+	HashMap<uint32_t, Ref<Texture2D>> pictures;
+	HashMap<uint32_t, CssSlot *> slots;
+	/// Removed elements. Their controls leave after the batch, because that can call a script.
+	std::vector<uint32_t> gone;
+
+	void pump();
+	void render();
+	void queue_render();
+	void send_pointer(uint32_t phase, int32_t id, uint32_t kind, Vector2 at, int32_t button, uint32_t held, uint32_t modifiers);
+	void touch_clock();
+	void text_input(const VgcssTextInput &input);
+	void follow_typing();
+	template <typename F>
+	void nested(F &&call);
+
+	VgcssHost make_host();
+	uint32_t add_segment(const Segment &segment);
+	void drop_segments(Paragraph &paragraph);
+	RID canvas_of(uint32_t item) const;
+	void draw_square(RID canvas, const Rect2 &rect, const VgcssBox &box);
+	void draw_rounded(RID canvas, const Rect2 &rect, const VgcssBox &box);
+
+	float advance(const RID &shaped) const;
+	Dictionary opentype_features(uint32_t bits) const;
+	float place_in(const Paragraph &paragraph, int64_t at) const;
+	void find_stops(Paragraph &paragraph, uint32_t flags) const;
+	void greedy_lines(const Paragraph &paragraph, float limit, uint32_t flags, std::vector<std::pair<int64_t, int64_t>> &out) const;
+	void choose_lines(const Paragraph &paragraph, float limit, uint32_t flags, std::vector<std::pair<int64_t, int64_t>> &out) const;
+	uint32_t shape(const VgcssRun *runs, size_t count, float *width);
+	size_t wrap(uint32_t id, float width, uint32_t flags, VgcssSeg *out, size_t capacity);
+	void free_paragraph(uint32_t id);
+	float caret_x(uint32_t segment_id, uint32_t character) const;
+	uint32_t hit_char(uint32_t segment_id, float x) const;
+	void update_item(uint32_t id, const VgcssItemState &state);
+	void draw_box(uint32_t id, const VgcssBox &box);
+	void draw_text(uint32_t id, uint32_t segment, Vector2 position, Color color);
+	void draw_picture(uint32_t id, const Ref<Texture2D> &texture, const Rect2 &rect, const Rect2 &part, const float (*radius)[2]);
+	void place_slots();
+	void drop_slot(uint32_t id);
+	void let_go();
+
+protected:
+	static void _bind_methods();
+	void _notification(int what);
+
+public:
+	CssSurface();
+	~CssSurface() override;
+
+	/// Registers font data for a family. Variable fonts get a `wght` axis. `unicode_range` is empty for every character.
+	void add_font(const String &family, const PackedByteArray &data, const String &unicode_range);
+	bool load_table(const PackedByteArray &table, bool user_agent);
+	void set_environment(Vector2 viewport, bool dark, bool reduced_motion, bool hover);
+	/// Physical pixels for each CSS pixel, and the safe area: top, right, bottom, left.
+	void set_screen(double ratio, const Vector4 &safe_area);
+	/// Applies a batch of tree changes. Returns the number of operations, or -1.
+	int64_t apply(const PackedByteArray &numbers, const String &texts);
+	void restyle();
+	void update_layout();
+	void paint();
+	Rect2 get_element_rect(int64_t id) const;
+	/// Four numbers for each line of inline content.
+	PackedFloat32Array get_line_rects(int64_t id) const;
+	Dictionary take_stats();
+
+	void _gui_input(const Ref<InputEvent> &event) override;
+	bool _has_point(const Vector2 &point) const override;
+
+	void set_event_listener(const Callable &callable);
+	void listen(int64_t id, const String &type, bool on);
+	void set_pointer_capture(int64_t id, int64_t pointer, bool on);
+	/// `focus_visible` is 0 or 1, or -1 when the last input device decides.
+	bool focus_element(int64_t id, int64_t focus_visible, bool prevent_scroll);
+	void blur_element();
+	int64_t get_focused_element() const;
+	int64_t hit_test(Vector2 at) const;
+	/// NaN keeps an axis. `behavior` is 0 as in CSS, 1 instant, 2 smooth.
+	void scroll_element_to(int64_t id, Vector2 to, int64_t behavior);
+	void scroll_element_into_view(int64_t id, int64_t block, int64_t inline_axis, bool smooth);
+	/// `offsetParent`, then the 12 numbers of `BoxMetrics` in their order.
+	PackedFloat32Array get_metrics(int64_t id);
+	void show_top_layer(int64_t id, int64_t kind);
+	void hide_top_layer(int64_t id);
+	/// The back button or gesture. Returns false when the application should handle it.
+	bool go_back();
+	/// Value, selection start and selection end; empty for other elements.
+	Array get_text_state(int64_t id);
+	void set_text_value(int64_t id, const String &value);
+	void set_text_selection(int64_t id, int64_t start, int64_t end);
+	/// Resolved value of a property. `pseudo` is 0 for the element, 1 for `::before`, 2 for `::after`.
+	String get_computed_value(int64_t id, const String &property, int64_t pseudo);
+	/// Shows a texture in the content box of an element; null takes it away.
+	void set_texture(int64_t id, const Ref<Texture2D> &texture);
+	/// Keeps a control on the content box of an element. The caller still owns it.
+	void set_control(int64_t id, Control *control);
+	int64_t get_heap_bytes() const;
+};
+
+} // namespace godot

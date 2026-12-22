@@ -1,0 +1,154 @@
+// C ABI of the Rust core. Keep in step with core/src/ffi.rs and core/src/host.rs.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+extern "C" {
+
+struct VgcssRgba {
+	float r, g, b, a;
+};
+
+struct VgcssRun {
+	const uint8_t *text;
+	size_t length;
+	uint32_t font;
+	float size;
+	float letter_spacing;
+	float width;
+	uint32_t features;
+};
+
+struct VgcssSeg {
+	uint32_t line;
+	uint32_t run;
+	float x;
+	float width;
+	uint32_t handle;
+	uint32_t start;
+	uint32_t end;
+};
+
+struct VgcssBox {
+	float x, y, w, h;
+	/// x and y radius of each corner, clockwise from the top left one.
+	float radius[4][2];
+	VgcssRgba fill;
+	float border[4];
+	VgcssRgba border_color[4];
+	float blur;
+	float spread;
+	/// Only the shadow of the box, with the colour in `fill`.
+	bool shadow;
+};
+
+struct VgcssItemState {
+	uint32_t parent;
+	int32_t index;
+	float matrix[6];
+	float opacity;
+	uint32_t clip;
+	float clip_rect[4];
+	float scroll[2];
+};
+
+struct VgcssTextInput {
+	bool active;
+	bool restart;
+	uint32_t kind;
+	const uint8_t *text;
+	size_t length;
+	uint32_t selection[2];
+	float caret[4];
+};
+
+struct VgcssHost {
+	void *user;
+	uint32_t (*font)(void *, const uint8_t *, size_t, uint16_t, bool, const uint8_t *, size_t);
+	void (*font_metrics)(void *, uint32_t, float, float *);
+	uint32_t (*shape)(void *, const VgcssRun *, size_t, float *);
+	size_t (*wrap)(void *, uint32_t, float, uint32_t, VgcssSeg *, size_t);
+	void (*free_paragraph)(void *, uint32_t);
+	uint32_t (*new_item)(void *);
+	void (*free_item)(void *, uint32_t);
+	void (*update_item)(void *, uint32_t, const VgcssItemState *);
+	void (*clear_item)(void *, uint32_t);
+	void (*draw_box)(void *, uint32_t, const VgcssBox *);
+	void (*draw_text)(void *, uint32_t, uint32_t, float, float, const VgcssRgba *);
+	void (*draw_rect)(void *, uint32_t, const float *, const VgcssRgba *);
+	void (*draw_polygon)(void *, uint32_t, const float (*)[2], size_t, const VgcssRgba *);
+	float (*caret_x)(void *, uint32_t, uint32_t);
+	uint32_t (*hit_char)(void *, uint32_t, float);
+	size_t (*breaks)(void *, const uint8_t *, size_t, bool, uint32_t *, size_t);
+	size_t (*clipboard_get)(void *, uint8_t *, size_t);
+	void (*clipboard_set)(void *, const uint8_t *, size_t);
+	void (*text_input)(void *, const VgcssTextInput *);
+	void (*draw_picture)(void *, uint32_t, uint32_t, const float *, const float *, const float (*)[2]);
+	void (*let_go)(void *, uint32_t);
+	void (*draw_mesh)(void *, uint32_t, const float (*)[2], const VgcssRgba *, size_t);
+	void (*draw_vector)(void *, uint32_t, const uint8_t *, size_t, const float *, const VgcssRgba *);
+};
+
+struct VgcssStats {
+	uint32_t styled, shared, boxes_built, measured, painted, nodes;
+};
+
+struct VgcssEngine;
+
+VgcssEngine *vgcss_new(const VgcssHost *);
+void vgcss_free(VgcssEngine *);
+int32_t vgcss_load(VgcssEngine *, const uint8_t *, size_t, bool user_agent);
+void vgcss_set_env(VgcssEngine *, float width, float height, bool dark, bool reduced_motion, bool hover);
+void vgcss_set_screen(VgcssEngine *, float pixel_ratio, const float *safe_area);
+int32_t vgcss_apply(VgcssEngine *, const uint8_t *numbers, size_t length, const uint8_t *texts, size_t texts_length);
+void vgcss_restyle(VgcssEngine *);
+void vgcss_update(VgcssEngine *);
+void vgcss_paint(VgcssEngine *);
+void vgcss_repaint(VgcssEngine *);
+bool vgcss_rect(const VgcssEngine *, uint32_t id, float *out);
+size_t vgcss_line_rects(const VgcssEngine *, uint32_t id, float (*out)[4], size_t capacity);
+VgcssStats vgcss_stats(VgcssEngine *);
+void vgcss_time(VgcssEngine *, double now);
+void vgcss_pointer(VgcssEngine *, uint32_t phase, int32_t id, uint32_t kind, float x, float y, int32_t button, uint32_t buttons, uint32_t modifiers);
+void vgcss_cancel_pointers(VgcssEngine *);
+void vgcss_wheel(VgcssEngine *, float x, float y, float dx, float dy, uint32_t modifiers);
+void vgcss_key(VgcssEngine *, bool down, uint32_t keycode, uint32_t physical, uint32_t unicode, bool repeat, uint32_t modifiers);
+void vgcss_compose(VgcssEngine *, const uint8_t *data, size_t length, uint32_t caret);
+void vgcss_frame(VgcssEngine *, double now);
+void vgcss_observe(VgcssEngine *);
+bool vgcss_next_event(VgcssEngine *, const uint8_t **data, size_t *length);
+void vgcss_answer(VgcssEngine *, bool prevented);
+void vgcss_begin_events(VgcssEngine *);
+void vgcss_end_events(VgcssEngine *);
+void vgcss_listen(VgcssEngine *, uint32_t id, const uint8_t *kind, size_t length, bool on);
+void vgcss_capture(VgcssEngine *, uint32_t id, int32_t pointer, bool on);
+bool vgcss_focus(VgcssEngine *, uint32_t id, int32_t visible, bool prevent_scroll);
+void vgcss_blur(VgcssEngine *);
+uint32_t vgcss_focused(VgcssEngine *);
+uint32_t vgcss_hit_test(VgcssEngine *, float x, float y);
+bool vgcss_covers(VgcssEngine *, float x, float y);
+void vgcss_scroll_to(VgcssEngine *, uint32_t id, float x, float y, uint32_t behavior);
+void vgcss_scroll_into_view(VgcssEngine *, uint32_t id, uint32_t block, uint32_t inline_axis, bool smooth);
+uint32_t vgcss_metrics(VgcssEngine *, uint32_t id, float *out);
+void vgcss_show_top_layer(VgcssEngine *, uint32_t id, uint32_t kind);
+void vgcss_hide_top_layer(VgcssEngine *, uint32_t id);
+bool vgcss_go_back(VgcssEngine *);
+bool vgcss_text_state(VgcssEngine *, uint32_t id, const uint8_t **data, size_t *length, uint32_t *selection);
+void vgcss_set_text_state(VgcssEngine *, uint32_t id, const uint8_t *data, size_t length, int32_t start, int32_t end);
+void vgcss_computed(VgcssEngine *, uint32_t id, const uint8_t *name, size_t name_length, uint32_t pseudo, const uint8_t **data, size_t *length);
+bool vgcss_set_picture(VgcssEngine *, uint32_t id, float width, float height);
+bool vgcss_set_control(VgcssEngine *, uint32_t id, bool on);
+uint32_t vgcss_slot(const VgcssEngine *, uint32_t id, float *out);
+size_t vgcss_heap_bytes();
+}
+
+namespace vgcss {
+constexpr uint32_t WRAP_ANYWHERE = 1;
+constexpr uint32_t WRAP_COMMIT = 2;
+constexpr uint32_t WRAP_KEEP_SPACES = 4;
+constexpr uint32_t WRAP_BREAK_ALL = 8;
+constexpr uint32_t WRAP_KEEP_ALL = 16;
+constexpr uint32_t WRAP_BALANCE = 32;
+constexpr uint32_t WRAP_PRETTY = 64;
+} // namespace vgcss

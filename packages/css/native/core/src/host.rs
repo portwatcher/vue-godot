@@ -1,0 +1,146 @@
+//! What the engine needs from the host (Godot, or the test double).
+
+use crate::value::Rgba;
+
+pub struct Run<'a> {
+    /// Empty for an inline object, which has `width` instead.
+    pub text: &'a str,
+    pub font: u32,
+    pub size: f32,
+    pub letter_spacing: f32,
+    pub width: f32,
+    /// Bits of `features`.
+    pub features: u32,
+}
+
+/// OpenType features of `font-variant-numeric`.
+pub mod features {
+    pub const TABULAR: u32 = 1;
+    pub const PROPORTIONAL: u32 = 2;
+    pub const LINING: u32 = 4;
+    pub const OLDSTYLE: u32 = 8;
+    pub const SLASHED_ZERO: u32 = 16;
+    pub const FRACTIONS: u32 = 32;
+    pub const STACKED_FRACTIONS: u32 = 64;
+    pub const ORDINAL: u32 = 128;
+}
+
+/// A part of one line that belongs to one run.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[repr(C)]
+pub struct Seg {
+    pub line: u32,
+    pub run: u32,
+    /// Offset from the start of the line.
+    pub x: f32,
+    pub width: f32,
+    /// Host handle for `draw_text`; 0 while only measuring.
+    pub handle: u32,
+    /// Characters of the run in this part.
+    pub start: u32,
+    pub end: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[repr(C)]
+pub struct BoxPaint {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    /// Horizontal and vertical radius of each corner, clockwise from the top left one.
+    pub radius: [[f32; 2]; 4],
+    pub fill: Rgba,
+    pub border: [f32; 4],
+    pub border_color: [Rgba; 4],
+    /// Blur and spread of an outer shadow.
+    pub blur: f32,
+    pub spread: f32,
+    /// Only the shadow of the box, with the colour in `fill`.
+    pub shadow: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[repr(C)]
+pub struct ItemState {
+    pub parent: u32,
+    pub index: i32,
+    /// 2D matrix, column major: x axis, y axis, origin.
+    pub matrix: [f32; 6],
+    pub opacity: f32,
+    /// Clips the content to `clip_rect`, given in the coordinates of the box.
+    pub clip: u32,
+    pub clip_rect: [f32; 4],
+    /// The content moves by the negative of this.
+    pub scroll: [f32; 2],
+}
+
+pub mod wrap {
+    /// Break inside words when a word does not fit.
+    pub const ANYWHERE: u32 = 1;
+    /// Return handles that `draw_text` can use. They stay valid until the next committed wrap or `free_paragraph`.
+    pub const COMMIT: u32 = 2;
+    /// White space at the end of a line belongs to the part, for editable text.
+    pub const KEEP_SPACES: u32 = 4;
+    /// Break between any two letters.
+    pub const BREAK_ALL: u32 = 8;
+    /// Never break between two letters, also not in Chinese and Japanese.
+    pub const KEEP_ALL: u32 = 16;
+    /// Lines of about the same length.
+    pub const BALANCE: u32 = 32;
+    /// No short last line.
+    pub const PRETTY: u32 = 64;
+}
+
+/// The text control that has the focus, for the IME and the screen keyboard.
+pub struct TextInput<'a> {
+    pub active: bool,
+    /// The text changed behind the back of the keyboard: start it again.
+    pub restart: bool,
+    /// Numbers of Godot's `VirtualKeyboardType`.
+    pub kind: u32,
+    pub text: &'a str,
+    /// Selection in characters.
+    pub selection: [u32; 2],
+    /// The caret in the viewport.
+    pub caret: [f32; 4],
+}
+
+pub trait Host {
+    /// `language` is a BCP 47 tag or empty.
+    fn font(&mut self, family: &str, weight: u16, italic: bool, language: &str) -> u32;
+    /// Ascent and descent in pixels.
+    fn font_metrics(&mut self, font: u32, size: f32) -> (f32, f32);
+    /// Shapes a paragraph. Returns its handle and its width on one line.
+    fn shape(&mut self, runs: &[Run]) -> (u32, f32);
+    fn wrap(&mut self, paragraph: u32, width: f32, flags: u32, out: &mut Vec<Seg>);
+    fn free_paragraph(&mut self, paragraph: u32);
+    /// Position of the caret before a character of a committed part.
+    fn caret_x(&mut self, seg: u32, character: u32) -> f32;
+    /// The caret position nearest to `x`, in characters.
+    fn hit_char(&mut self, seg: u32, x: f32) -> u32;
+    /// Ends of the characters as the user sees them, or pairs of start and end of the words.
+    fn breaks(&mut self, text: &str, words: bool) -> Vec<u32>;
+    fn clipboard_get(&mut self) -> String;
+    fn clipboard_set(&mut self, text: &str);
+    fn text_input(&mut self, input: &TextInput);
+
+    fn new_item(&mut self) -> u32;
+    fn free_item(&mut self, item: u32);
+    fn update_item(&mut self, item: u32, state: &ItemState);
+    fn clear_item(&mut self, item: u32);
+    fn draw_box(&mut self, item: u32, paint: &BoxPaint);
+    /// A filled shape with straight edges: x and y of each corner.
+    fn draw_polygon(&mut self, item: u32, corners: &[[f32; 2]], color: Rgba);
+    /// Triangles: three corners each, with a colour for every corner.
+    fn draw_mesh(&mut self, item: u32, points: &[[f32; 2]], colors: &[Rgba]);
+    /// An SVG document. With a `tone` it is white and takes that colour. Its size is in pixels of the screen.
+    fn draw_vector(&mut self, item: u32, markup: &str, rect: [f32; 4], tone: Option<Rgba>);
+    /// A plain rectangle in the content, over what was drawn before.
+    fn draw_rect(&mut self, item: u32, rect: [f32; 4], color: Rgba);
+    /// A picture that the host has for a node. `part` is the visible part of it: x, y, width and height from 0 to 1.
+    fn draw_picture(&mut self, item: u32, node: u32, rect: [f32; 4], part: [f32; 4], radius: &[[f32; 2]; 4]);
+    /// The node is gone: the host forgets its picture and its control.
+    fn let_go(&mut self, node: u32);
+    fn draw_text(&mut self, item: u32, seg: u32, x: f32, baseline: f32, color: Rgba);
+}

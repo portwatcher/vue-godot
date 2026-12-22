@@ -1,0 +1,119 @@
+// Drives the controls page and the pictures page with real Godot input events and checks the answers.
+//
+//   GODOT_BIN=… node scripts/smoke.mjs
+import assert from 'node:assert/strict'
+import { ChangeBatch } from '../dist/index.js'
+import { packBatch, preparePage, runGodot } from './lib.mjs'
+
+const page = await preparePage('controls')
+const { nodes } = page.chrome
+const find = (test) => nodes.find((node) => node.tag && test(node)) ?? assert.fail('the fixture changed')
+const byAttribute = (name, value) => find((node) => node.attributes[name] === value)
+const name = byAttribute('placeholder', 'Your name')
+const mail = byAttribute('type', 'email')
+const area = find((node) => node.tag === 'textarea')
+const save = find((node) => node.tag === 'button')
+const scroller = find((node) => node.attributes.class?.includes('overflow-y-auto'))
+const middle = ({ rect: [x, y, w, h] }) => [x + w / 2, y + h / 2]
+
+/** Each step has an input and a check of the state after it. */
+const steps = [
+  [{ do: 'tap', at: middle(name) }, (s) => {
+    assert.deepEqual(s.events, ['pointerover', 'pointerdown', 'pointerup', 'pointerout', 'focusin', 'click'].map((e) => `${e}:${name.id}`))
+    assert.equal(s.focused, name.id)
+  }],
+  [{ do: 'type', text: 'Zoë 😀!' }, (s) => assert.deepEqual(s.texts[name.id], ['Zoë 😀!', 7, 7])],
+  [{ do: 'key', key: 'Backspace' }, (s) => assert.equal(s.texts[name.id][0], 'Zoë 😀')],
+  [{ do: 'key', key: 'Backspace' }, (s) => assert.equal(s.texts[name.id][0], 'Zoë ')],
+  [{ do: 'key', key: 'Home' }, (s) => assert.equal(s.texts[name.id][1], 0)],
+  [{ do: 'key', key: 'Right', shift: true }, (s) => assert.deepEqual(s.texts[name.id].slice(1), [0, 1])],
+  [{ do: 'key', key: 'Tab' }, (s) => {
+    assert.equal(s.focused, mail.id)
+    assert.ok(s.events.includes(`change:${name.id}`))
+    assert.deepEqual(s.texts[mail.id].slice(1), [0, 15])
+  }],
+  [{ do: 'type', text: 'x' }, (s) => assert.equal(s.texts[mail.id][0], 'x')],
+  [{ do: 'click', at: [area.rect[0] + 14, area.rect[1] + 12] }, (s) => assert.deepEqual([s.focused, s.texts[area.id][1]], [area.id, 0])],
+  [{ do: 'key', key: 'End' }, (s) => assert.equal(s.texts[area.id][1], 55)],
+  [{ do: 'key', key: 'Home' }, (s) => assert.equal(s.texts[area.id][1], 0)],
+  [{ do: 'key', key: 'Down' }, (s) => assert.equal(s.texts[area.id][1], nodes.find((n) => n.parent === area.id).text.indexOf('box.'))],
+  [{ do: 'value', id: area.id, text: 'new' }, (s) => assert.deepEqual(s.texts[area.id], ['new', 3, 3])],
+  [{ do: 'click', at: middle(save) }, (s) => {
+    assert.ok(s.events.some((e) => e.startsWith('click:')))
+    assert.equal(s.focused, save.id)
+  }],
+  [{ do: 'key', key: 'Enter' }, (s) => assert.ok(s.events.includes(`click:${save.id}`))],
+  [{ do: 'wheel', at: middle(scroller) }, (s) => assert.equal(s.scroll, 100)],
+  [{ do: 'drag', at: middle(scroller), by: [0, -60], wait: 2.5 }, (s) => {
+    assert.ok(s.scroll > 152, `a throw goes on after the finger: ${s.scroll}`)
+    assert.ok(!s.events.some((e) => e.startsWith('click')))
+    assert.equal(s.events.filter((e) => e.startsWith('scrollend')).length, 1)
+  }],
+  [{ do: 'hide', at: middle(name) }, (s) => assert.ok(s.events.includes(`pointercancel:${name.id}`))],
+  [{ do: 'tap', at: middle(name) }, (s) => assert.ok(s.events.includes(`pointerdown:${name.id}`), `a new press: ${s.events}`)],
+  [{ do: 'close', at: middle(save) }, (s) => assert.equal(s.closed, 1)],
+]
+
+const listen = ['pointerover', 'pointerout', 'pointerdown', 'pointerup', 'pointercancel', 'click', 'focusin', 'focusout', 'input', 'change', 'scroll', 'scrollend']
+const job = { ...page.job, mode: 'input', prevent: [], listen, texts: [name.id, mail.id, area.id], scroller: scroller.id }
+
+// ------------------------------------------------ pictures, controls, motion
+
+const media = await preparePage('pictures', { extraClasses: ['opacity-0', 'w-40', 'animate-pulse', 'hidden'] })
+const part = (id) => media.chrome.nodes.find((node) => node.attributes?.id === id) ?? assert.fail('the fixture changed')
+const [host, fade, grow] = ['host', 'fade', 'grow'].map(part)
+const apply = (write) => {
+  const batch = new ChangeBatch()
+  write(batch)
+  return { do: 'apply', data: packBatch(batch.take()).toString('base64') }
+}
+const addClass = (node, more) => apply((batch) => batch.setAttribute(node.id, 'class', `${node.attributes.class} ${more}`))
+const opacity = (s) => Number(s.values[`${fade.id} opacity`])
+const width = (s) => parseFloat(s.values[`${grow.id} width`])
+const inside = ([x, y, w, h]) => [x + 1, y + 1, w - 2, h - 2]
+const mediaSteps = [
+  [{ do: 'control', id: host.id }, (s) => {
+    assert.deepEqual([s.control.visible, s.control.pressed], [true, 0])
+    inside(host.rect).forEach((value, i) => assert.ok(Math.abs(value - s.control.rect[i]) < 1, `the control fills the content box: ${s.control.rect}`))
+  }],
+  [{ do: 'click', at: middle(host) }, (s) => assert.equal(s.control.pressed, 1)],
+  [addClass(fade, 'opacity-0'), (s) => assert.ok(opacity(s) > 0.5 && opacity(s) <= 1, `the fade has begun: ${opacity(s)}`)],
+  [{ do: 'wait', seconds: 0.45 }, (s) => {
+    assert.equal(opacity(s), 0)
+    assert.deepEqual(s.events, [`transitionend:${fade.id}`])
+  }],
+  [addClass(grow, 'w-40'), (s) => assert.ok(width(s) >= 80 && width(s) < 160, `the width has begun: ${width(s)}`)],
+  [{ do: 'wait', seconds: 0.35 }, (s) => assert.equal(width(s), 160)],
+  [addClass(fade, 'animate-pulse'), (s) => assert.deepEqual(s.events, [`animationstart:${fade.id}`])],
+  [addClass(host, 'hidden'), (s) => assert.equal(s.control.visible, false)],
+  [addClass(host, ''), (s) => assert.equal(s.control.visible, true)],
+  [apply((batch) => batch.remove(host.id)), (s) => assert.deepEqual([s.control, s.alive], [{}, true])],
+  [{ do: 'late', id: host.id }, (s) => assert.equal(s.holders, 1, 'only the test holds the picture')],
+]
+const mediaJob = {
+  ...media.job, mode: 'input', prevent: [], listen: ['transitionend', 'animationstart'], texts: [], scroller: 1,
+  values: [[fade.id, 'opacity'], [grow.id, 'width']],
+}
+
+let failed = 0
+let total = 0
+for (const [pageJob, list] of [[job, steps], [mediaJob, mediaSteps]]) {
+  const answer = runGodot({ ...pageJob, steps: list.map(([step]) => step) })
+  for (const [index, [step, check]] of list.entries()) {
+    total++
+    try {
+      check(answer.steps[index])
+      console.log(`ok   ${JSON.stringify(step)}`)
+    } catch (error) {
+      failed++
+      console.log(`FAIL ${JSON.stringify(step)}\n     ${error.message.split('\n').join('\n     ')}\n     ${JSON.stringify(answer.steps[index])}`)
+    }
+  }
+  if (pageJob === mediaJob) assert.ok(answer.steps.at(-1).alive, 'the control outlives the surface')
+  if (answer.log.length) {
+    failed++
+    console.log(`Godot log: ${[...new Set(answer.log)].slice(0, 8).join('\n')}`)
+  }
+}
+console.log(`${total - failed} of ${total} steps passed`)
+process.exitCode = failed ? 1 : 0

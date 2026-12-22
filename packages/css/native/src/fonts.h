@@ -1,0 +1,78 @@
+#pragma once
+
+#include <godot_cpp/classes/text_server.hpp>
+#include <godot_cpp/templates/hash_map.hpp>
+
+#include <utility>
+#include <vector>
+
+namespace godot {
+
+/// The fonts of a surface: the files that the application gave, and the system fonts for Chinese, Japanese and Korean.
+///
+/// Godot can look for system fonts by itself, but it knows neither the language of the text nor `font-family`. It then
+/// takes a serif font on Android and leaves the full-width punctuation next to Latin letters without a glyph.
+class Fonts {
+public:
+	/// Part of a text that uses one list of fonts.
+	struct Part {
+		int64_t start = 0;
+		int64_t length = 0;
+		TypedArray<RID> chain;
+	};
+
+	explicit Fonts(const Ref<TextServer> &server) :
+			ts(server) {}
+	~Fonts();
+	Fonts(const Fonts &) = delete;
+	Fonts &operator=(const Fonts &) = delete;
+
+	/// `ranges` is the value of `unicode-range`, or empty for every character.
+	void add_face(const String &family, const PackedByteArray &data, const String &ranges);
+	/// A family list at one weight, slant and language.
+	uint32_t open(const String &families, int weight, bool italic, const String &language);
+	void set_pixel_ratio(float ratio);
+	/// Ascent and descent of a font of 1 px.
+	Vector2 metrics(uint32_t font) const { return Vector2(fonts[font].ascent, fonts[font].descent); }
+	const String &language(uint32_t font) const { return fonts[font].language; }
+	void split(uint32_t font, const String &text, std::vector<Part> &out);
+
+private:
+	using Ranges = std::vector<std::pair<char32_t, char32_t>>;
+	struct Face {
+		String family;
+		PackedByteArray data;
+		Ranges ranges;
+	};
+	struct Member {
+		RID rid;
+		Ranges ranges;
+	};
+	struct Font {
+		std::vector<Member> members;
+		PackedStringArray families;
+		String language;
+		int weight = 400;
+		bool italic = false;
+		bool ranged = false;
+		/// Whether the system font for East Asian text was looked for.
+		bool complete = false;
+		float ascent = 0.0f;
+		float descent = 0.0f;
+	};
+
+	Ref<TextServer> ts;
+	std::vector<Face> faces;
+	std::vector<Font> fonts;
+	/// Contents of the system fonts by path. They are large, and every weight uses the same bytes.
+	HashMap<String, PackedByteArray> files;
+	float pixel_ratio = 1.0f;
+
+	RID cut(const PackedByteArray &data, int weight, bool italic) const;
+	RID open_system(const String &path, const String &name, const Font &font, char32_t sample);
+	void add_system(Font &font, char32_t sample);
+	void check_line_breaks();
+	bool checked_breaks = false;
+};
+
+} // namespace godot

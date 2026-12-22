@@ -1,0 +1,36 @@
+/* User-agent sheet: the parts of the HTML rendering section that components rely on. */
+html, body, div, p, h1, h2, h3, h4, h5, h6, ul, ol, li, dl, dt, dd, main, section, article, aside, header,
+footer, nav, form, fieldset, figure, figcaption, blockquote, pre, hr, address, details, summary, dialog, legend,
+hgroup, search, menu { display: block }
+head, script, style, template, title, meta, link, noscript, datalist, [hidden] { display: none }
+body { margin: 8px }
+p, dl, ul, ol, menu, blockquote, figure, pre { margin-block: 1em }
+h1 { font-size: 2em; margin-block: 0.67em; font-weight: bold }
+h2 { font-size: 1.5em; margin-block: 0.83em; font-weight: bold }
+h3 { font-size: 1.17em; margin-block: 1em; font-weight: bold }
+h4 { margin-block: 1.33em; font-weight: bold }
+ul, ol, menu { padding-inline-start: 40px }
+b, strong { font-weight: bolder }
+i, em, cite, address { font-style: italic }
+small { font-size: smaller }
+code, kbd, samp, pre { font-family: monospace }
+pre { white-space: pre }
+a[href] { color: #0000ee; text-decoration: underline }
+hr { border: 1px inset gray; margin: 0.5em auto }
+button, input, select, textarea { display: inline-block; font-size: 13.3333px; line-height: normal; text-align: start; letter-spacing: normal; text-transform: none }
+button { text-align: center; box-sizing: border-box; padding: 1px 6px; border: 2px outset #000; background-color: #efefef }
+input, textarea, select { border: 2px inset #767676; padding: 1px 2px; background-color: #fff }
+input[type='checkbox'], input[type='radio'] { width: 13px; height: 13px; box-sizing: border-box; padding: 0; margin: 3px 3px 3px 4px; border: 0 }
+input[type='hidden'] { display: none }
+textarea { white-space: pre-wrap; overflow: auto }
+img, svg, video, canvas { overflow: clip }
+sub { vertical-align: sub; font-size: smaller }
+sup { vertical-align: super; font-size: smaller }
+dialog { position: absolute; inset-inline: 0; width: fit-content; height: fit-content; margin: auto; padding: 1em; border: solid; color: #000; background-color: #fff }
+dialog:not([open]) { display: none }
+dialog:modal { position: fixed; inset-block: 0; max-width: calc(100% - 6px - 2em); max-height: calc(100% - 6px - 2em); overflow: auto }
+[popover] { position: fixed; inset: 0; width: fit-content; height: fit-content; margin: auto; padding: 0.25em; border: solid; overflow: auto; color: #000; background-color: #fff }
+[popover]:not(:popover-open):not(dialog[open]) { display: none }
+::backdrop { position: fixed; inset: 0 }
+dialog::backdrop { background: rgba(0, 0, 0, 0.1) }
+::placeholder { color: #757575 }
