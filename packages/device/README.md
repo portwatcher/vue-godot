@@ -72,7 +72,11 @@ unregister()
 | `@vue-godot/device/media-devices`                  | Backend-neutral bridge for Android/iOS/native camera and microphone plugins that implement the `MediaDevicesAdapter` contract.                                                                         |
 | `@vue-godot/device/microphone`                     | Godot-backed microphone and audio-bus capture helpers. Imported from a subpath so the root package stays backend-neutral outside Godot.                                                                |
 | `@vue-godot/device/permissions`                    | Godot-backed permission helpers for Android runtime requests, permission result events, and granted-permission lists. Imported from a subpath so the root package stays backend-neutral outside Godot. |
-| `@vue-godot/device/secure-storage`                 | Backend-neutral bridge for Android/iOS/native keychain or encrypted preference plugins that implement the `SecureStorageAdapter` contract.                                                             |
+| `@vue-godot/device/secure-storage` | `getSecureItem()`, `setSecureItem()`, `removeSecureItem()` on a registered `SecureStorageAdapter`, and `SecureStorageError` with a `reason` (`key-lost`, `locked`, `denied`, `cancelled`, `timeout`, `failed`, …). |
+| `@vue-godot/device/browser-session` | `openBrowserSession()` for sign-in and payment pages that come back with a link, `openInAppBrowser()`, `matchesRedirectPrefix()`. Needs a `BrowserSessionAdapter`. |
+| `@vue-godot/device/insets` | `readInsets()`, `onInsetsChange()`, `setSystemBars()`: system bars, cutout and keyboard in Control units. Without an adapter it gives the safe area and the keyboard height of Godot. |
+| `@vue-godot/device/back` | `onBack()` and `leaveApp()`: back button and back gesture. Without an adapter it uses the `back-request` window event. |
+| `@vue-godot/device/native` | Variant readers, signal connection and scheduler for packages that bridge a native add-on. Apps do not need it. |
 | `@vue-godot/device/sensors`                        | Godot-backed accelerometer, gravity, gyroscope, magnetometer, motion, and orientation snapshot helpers. Imported from a subpath so the root package stays backend-neutral outside Godot.               |
 | `@vue-godot/device/system`                         | Godot-backed platform, feature, URL open, window lifecycle, deep-link, share, and native-notification helpers. Imported from a subpath so the root package stays backend-neutral outside Godot.        |
 
@@ -212,6 +216,36 @@ installBrowserAPIs()
 permission, and missing export settings to typed capability states, and
 implements the `MediaDevicesAdapter` contract consumed by
 `navigator.mediaDevices.getUserMedia()`.
+
+## Browser Sessions, Insets And Back
+
+[`@vue-godot/android`](../android/README.md) implements these for Android.
+
+```ts
+import { onBack } from '@vue-godot/device/back'
+import { openBrowserSession } from '@vue-godot/device/browser-session'
+import { onInsetsChange } from '@vue-godot/device/insets'
+
+const result = await openBrowserSession({
+  url: 'https://example.com/login',
+  // One address or several: an https link, and a custom scheme as its fallback.
+  redirectPrefix: ['https://example.com/auth', 'myapp://auth'],
+})
+if (result.type === 'redirect') console.log(result.url)
+
+const insets = onInsetsChange(({ keyboard }) => console.log(keyboard.height))
+const back = onBack(() => closeDialog(), {
+  onProgress: ({ progress }) => previewClose(progress),
+  onCancel: () => previewClose(0),
+})
+
+insets.disconnect()
+back.disconnect()
+```
+
+The handler registered last is asked first; it returns `true` when it handled the
+action. The system may end the app while a page is open: the link then starts the app
+again and `readInitialOpenUrl()` returns it.
 
 ## Native Secure Storage Plugin Bridge
 

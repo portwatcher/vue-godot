@@ -2,6 +2,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import * as readline from 'node:readline/promises'
 import { fileURLToPath } from 'node:url'
+import { applyAndroidIntegration } from './android.js'
 import { applyDesktopIntegration } from './desktop.js'
 import { HTML_COMPONENT_TAGS } from './html-tags.js'
 import {
@@ -24,6 +25,8 @@ export interface IntegrateOptions {
   deviceApi?: boolean
   /** Add @vue-godot/desktop: desktop windows, tray, loopback sign-in, native add-on settings. */
   desktop?: boolean
+  /** Add @vue-godot/android: browser sign-in, links, Keystore storage, insets, back. */
+  android?: boolean
   /** Only migrate a GodotJS 0.0.x project to godot-js-runtime; no scaffold. */
   migrateRuntime?: boolean
   /** Delete the old add-on folder without asking. */
@@ -38,6 +41,7 @@ export interface ProjectFeatureOptions {
   network?: boolean
   deviceApi?: boolean
   desktop?: boolean
+  android?: boolean
 }
 
 export interface ResolvedProjectFeatures {
@@ -48,6 +52,7 @@ export interface ResolvedProjectFeatures {
   network: boolean
   deviceApi: boolean
   desktop: boolean
+  android: boolean
 }
 
 export type HtmlStarterProfile = 'default' | 'app' | 'game-ui'
@@ -60,6 +65,7 @@ const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 
 const PACKAGE_SPECS = {
+  '@vue-godot/android': '^0.0.1',
   '@vue-godot/browser': '^0.0.3',
   '@vue-godot/cli': '^0.0.11',
   '@vue-godot/desktop': '^0.0.7',
@@ -336,17 +342,19 @@ export function resolveProjectFeatures(
   const network = normalized.network === true
   const deviceApi = normalized.deviceApi === true
   const desktop = normalized.desktop === true
+  const android = normalized.android === true
   const usesFeatureStarter = router || storage || network || deviceApi
   const html = normalized.html === true || usesFeatureStarter
 
   return {
     html,
-    device: normalized.device === true || html || deviceApi || desktop,
+    device: normalized.device === true || html || deviceApi || desktop || android,
     router,
     storage,
     network,
     deviceApi,
     desktop,
+    android,
   }
 }
 
@@ -354,7 +362,7 @@ export function newPackageJson(
   name: string,
   options?: boolean | ProjectFeatureOptions,
 ): Record<string, unknown> {
-  const { html, device, router, desktop } = resolveProjectFeatures(options)
+  const { html, device, router, desktop, android } = resolveProjectFeatures(options)
   const packageOverrides = readPackageSpecOverrides()
   const deps: Record<string, string> = {
     '@vue-godot/runtime-tscn': packageSpec(
@@ -382,6 +390,9 @@ export function newPackageJson(
   if (desktop) {
     deps['@vue-godot/browser'] = packageSpec('@vue-godot/browser', packageOverrides)
     deps['@vue-godot/desktop'] = packageSpec('@vue-godot/desktop', packageOverrides)
+  }
+  if (android) {
+    deps['@vue-godot/android'] = packageSpec('@vue-godot/android', packageOverrides)
   }
   return {
     name,
@@ -1128,7 +1139,7 @@ export async function migrateRuntimeAddon(
 
 export async function integrate(options: IntegrateOptions): Promise<void> {
   const { targetDir, force } = options
-  const { html, device, router, storage, network, deviceApi, desktop } =
+  const { html, device, router, storage, network, deviceApi, desktop, android } =
     resolveProjectFeatures(options)
   const absTarget = path.resolve(targetDir)
   const vueDir = path.join(absTarget, 'vue')
@@ -1252,6 +1263,9 @@ export async function integrate(options: IntegrateOptions): Promise<void> {
   if (desktop) {
     applyDesktopIntegration(absTarget, vueDir, process.cwd())
   }
+  if (android) {
+    applyAndroidIntegration(absTarget, vueDir, process.cwd())
+  }
 
   /* --- package.json --- */
   const pkgJsonPath = path.join(absTarget, 'package.json')
@@ -1310,6 +1324,9 @@ export async function integrate(options: IntegrateOptions): Promise<void> {
       existing.dependencies['@vue-godot/browser'] ??= packageSpec('@vue-godot/browser', packageOverrides)
       existing.dependencies['@vue-godot/desktop'] ??= packageSpec('@vue-godot/desktop', packageOverrides)
     }
+    if (android) {
+      existing.dependencies['@vue-godot/android'] ??= packageSpec('@vue-godot/android', packageOverrides)
+    }
 
     fs.writeFileSync(pkgJsonPath, JSON.stringify(existing, null, 2) + '\n')
     console.log(`  updated ${path.relative(process.cwd(), pkgJsonPath)}`)
@@ -1326,6 +1343,7 @@ export async function integrate(options: IntegrateOptions): Promise<void> {
           network,
           deviceApi,
           desktop,
+          android,
         }),
         null,
         2,
@@ -1345,6 +1363,11 @@ export async function integrate(options: IntegrateOptions): Promise<void> {
   if (desktop) {
     console.log(
       `     and the vuegodot_desktop add-on (addons/vuegodot_desktop) for the macOS features; see docs/platforms/desktop.md`,
+    )
+  }
+  if (android) {
+    console.log(
+      `     and the vuegodot_android add-on (addons/vuegodot_android), then install the Android build template (Project > Install Android Build Template); see docs/platforms/android.md`,
     )
   }
   console.log(

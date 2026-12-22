@@ -53,6 +53,14 @@ Before changing the serious demo coverage:
 - update package READMEs or compatibility docs if the demos expose new public
   API behavior
 
+## Android Demo
+
+`apps/android-demo` is the reference app of `@vue-godot/android`: a sign-in that
+survives the end of the process, Keystore storage, live insets and the back gesture.
+A `vgdemo://run/<screen>/<action>` link does what a button does, and
+`npm run proof:android` uses that to check an exported APK. Its sign-in page is a
+local test page. See the [Android guide](platforms/android.md#android-layer).
+
 ## Desktop Companion Demo
 
 `apps/desktop-companion-demo` is the reference app of `@vue-godot/desktop` and

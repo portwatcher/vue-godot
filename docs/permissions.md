@@ -5,6 +5,9 @@ configuration. Browser-like APIs expose predictable JavaScript behavior, but
 platform permission prompts and native plugin setup remain owned by Godot, the
 standalone JavaScript runtime, or an explicit `@vue-godot/device` adapter.
 
+`@vue-godot/android` adds no Android permission: Custom Tabs, links, Keystore storage,
+insets and the back gesture need none.
+
 ## Rules
 
 - `navigator.permissions.query()` is query-only. It never calls

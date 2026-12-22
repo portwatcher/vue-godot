@@ -3,21 +3,12 @@
 // memory numbers. Usage:
 //   node scripts/bench-android.mjs [--runs 5] [--json out.json] <name=apk>...
 // ANDROID_HOME gives adb; the default is the usual SDK folder.
-import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { adb } from './utils/adb.mjs'
 
 const PACKAGE = 'org.vuegodot.baseline'
-const sdk =
-  process.env.ANDROID_HOME ?? path.join(os.homedir(), 'Library/Android/sdk')
-const adbPath = path.join(sdk, 'platform-tools/adb')
-const adb = (...args) =>
-  execFileSync(adbPath, args, {
-    encoding: 'utf-8',
-    maxBuffer: 64 * 1024 * 1024,
-  })
 
 const median = (values) =>
   [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]

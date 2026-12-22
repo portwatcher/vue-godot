@@ -136,6 +136,12 @@ Vue Godot chooses compatibility backends with these rules:
 | `MediaStream` subset                    | `browser` + `device` adapter | `partial`         | Adapter-provided audio/video tracks       | Depends on adapter                            | Same as getUserMedia                                      | Unit, html-demo smoke | Supports stream id/active/track lists and track stop; no browser codec, recorder, or constraint negotiation API yet.                                                     |
 | `Notification`                          | `browser` + `device` adapter | `requires-plugin` | `@vue-godot/device` `NotificationAdapter` | Android, iOS, desktop where an adapter exists | Android `POST_NOTIFICATIONS`; platform notification setup | Unit, html-demo smoke | Installed by `installBrowserAPIs()` only after an adapter is registered; native plugins still own delivery, prompts, and platform channels.                              |
 
+## Android Layer
+
+`@vue-godot/android` and its native add-on `vuegodot_android`: browser sessions,
+links, Keystore storage, window insets and the back gesture. Status per service is in
+the [Android guide](platforms/android.md#android-layer).
+
 ## Desktop Layer
 
 `@vue-godot/desktop` (windows, click passthrough, tray, loopback sign-in) and

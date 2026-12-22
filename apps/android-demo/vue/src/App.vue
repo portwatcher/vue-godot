@@ -1,0 +1,78 @@
+<script setup lang="ts">
+import { onBack } from '@vue-godot/device/back'
+import { readInitialOpenUrl, onOpenUrl } from '@vue-godot/device/system'
+import { onBeforeUnmount, onMounted, ref, shallowRef } from 'vue'
+import { reports, report } from './report'
+import { finishSignIn, isSignInReturn } from './sign-in'
+import BackScreen from './screens/BackScreen.vue'
+import BrowserScreen from './screens/BrowserScreen.vue'
+import InsetsScreen from './screens/InsetsScreen.vue'
+import StorageScreen from './screens/StorageScreen.vue'
+
+const screens = {
+  browser: { title: 'Browser and links', component: BrowserScreen },
+  storage: { title: 'Secure storage', component: StorageScreen },
+  insets: { title: 'Insets and keyboard', component: InsetsScreen },
+  back: { title: 'Back', component: BackScreen },
+}
+type ScreenName = keyof typeof screens
+
+const current = ref<ScreenName | null>(null)
+const command = shallowRef<{ name: string } | null>(null)
+
+function isScreen(name: string): name is ScreenName {
+  return name in screens
+}
+
+/** `vgdemo://run/<screen>/<action>` does what the screen's button does. */
+function openUrl(url: string, via: string) {
+  if (isSignInReturn(url)) {
+    void finishSignIn(url, via)
+    return
+  }
+  report('link', { url, via })
+  const run = /^vgdemo:\/\/run\/(\w+)(?:\/([\w-]+))?/.exec(url)
+  if (!run || !isScreen(run[1])) return
+  current.value = run[1]
+  command.value = run[2] ? { name: run[2] } : null
+}
+
+const links = onOpenUrl(({ url }) => openUrl(url, 'open'))
+const back = onBack(() => {
+  if (!current.value) return false
+  report('back', { from: current.value })
+  current.value = null
+  return true
+})
+
+onMounted(async () => {
+  const url = await readInitialOpenUrl()
+  report('ready', { initialUrl: url })
+  if (url) openUrl(url, 'start')
+})
+onBeforeUnmount(() => {
+  links?.disconnect()
+  back.disconnect()
+})
+</script>
+
+<template>
+  <SafeAreaView :style="{ width: '100%', height: '100%', backgroundColor: '#16181d' }">
+    <KeyboardAvoidingView :style="{ flex: 1, padding: 16 }">
+      <Div :style="{ flex: 1, gap: 12 }">
+        <Label :text="current ? screens[current].title : 'Android demo'"></Label>
+        <component :is="screens[current].component" v-if="current" :command="command"></component>
+        <template v-else>
+          <Button v-for="(screen, name) in screens" :key="name" @click="current = name">{{ screen.title }}</Button>
+        </template>
+        <Label
+          v-for="(line, index) in reports"
+          :key="index"
+          :text="line"
+          :autowrap_mode="1"
+          :theme_override_font_sizes_font_size="12"
+        ></Label>
+      </Div>
+    </KeyboardAvoidingView>
+  </SafeAreaView>
+</template>

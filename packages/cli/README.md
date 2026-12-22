@@ -151,6 +151,7 @@ vue-godot integrate [dir] [options]
 | `--network`    | Add a network reachability helper module                       |
 | `--device-api` | Add a native/device adapter status helper module               |
 | `--desktop`    | Add `@vue-godot/desktop` and its project settings              |
+| `--android`    | Add `@vue-godot/android`, its settings and export options      |
 
 This command:
 
@@ -170,6 +171,12 @@ This command:
    `[vue_godot_desktop]` options into `project.godot` (existing
    `vue_godot_desktop` values are kept). The native add-on
    `addons/vuegodot_desktop/` is copied by hand, like the godot-js-runtime add-on.
+9. With `--android`: adds `@vue-godot/android` and `@vue-godot/device`, calls
+   `installAndroid()` in `vue/src/main.ts`, enables the add-on and sets
+   `application/config/quit_on_go_back=false` in `project.godot`, and writes the
+   Gradle, edge-to-edge and compression options into the Android presets of
+   `export_presets.cfg` (it adds a preset when there is none). The native
+   add-on `addons/vuegodot_android/` is copied by hand.
 
 The copied `vue/` template and `node_modules/`, `gen/`, and `typings/` ignore
 markers keep Godot's asset scan focused on generated `dist/` output rather
@@ -265,6 +272,12 @@ source uses (error), the `vuegodot_desktop` add-on (warning), the Vite tags of
 windows (warning), and the macOS export keys for the microphone usage text,
 the `audio_input` entitlement and `LSUIElement` for accessory launches
 (warning).
+
+For projects that depend on `@vue-godot/android`, `doctor` also checks: the
+`vuegodot_android` add-on and that it is enabled, the Android build template,
+the export options the add-on needs, links that the source uses but no setting
+opens, link settings that are not valid (errors), native library compression,
+`quit_on_go_back` and the Java version of `JAVA_HOME` (warnings).
 
 `doctor` exits with a non-zero status only for errors. Missing export presets,
 missing `node_modules`, and adapter-backed API setup are warnings because they

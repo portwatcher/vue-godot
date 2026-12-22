@@ -67,6 +67,7 @@ test('project feature flags imply html starter mode', () => {
     network: false,
     deviceApi: false,
     desktop: false,
+    android: false,
   })
 })
 
@@ -79,6 +80,7 @@ test('create app profile enables html and device support', () => {
     network: false,
     deviceApi: false,
     desktop: false,
+    android: false,
     htmlStarter: 'app',
   })
 })
@@ -92,6 +94,7 @@ test('create game-ui profile enables html browser support', () => {
     network: false,
     deviceApi: false,
     desktop: false,
+    android: false,
     htmlStarter: 'game-ui',
   })
 })
@@ -105,6 +108,7 @@ test('create game-ui profile accepts explicit device support', () => {
     network: false,
     deviceApi: false,
     desktop: false,
+    android: false,
     htmlStarter: 'game-ui',
   })
 })
@@ -118,6 +122,7 @@ test('create profiles preserve starter feature flags', () => {
     network: false,
     deviceApi: false,
     desktop: false,
+    android: false,
     htmlStarter: 'app',
   })
 })

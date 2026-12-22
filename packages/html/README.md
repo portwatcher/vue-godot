@@ -978,6 +978,8 @@ It supports `disabled`, `longPressDelay`, `minTouchTarget`, `style`, and default
 
 It supports `edges`, `fallbackInsets`, `style`, and `contentStyle`. `style.padding*` values are added to the platform safe-area insets; `fallbackInsets` are used when safe-area metrics are unavailable or invalid.
 
+With a platform package that reports insets, such as `@vue-godot/android`, the component follows them while it is mounted instead. The bottom inset then shrinks while the keyboard covers the navigation bar.
+
 ### KeyboardAvoidingView layout scope
 
 `<KeyboardAvoidingView>` reads `DisplayServer.virtual_keyboard_get_height()` and adjusts its content when the on-screen keyboard is visible. The default `padding` behavior adds bottom padding, which works inside Godot container layouts:
@@ -993,6 +995,8 @@ It supports `edges`, `fallbackInsets`, `style`, and `contentStyle`. `style.paddi
   <Input v-model="name" placeholder="Name"></Input>
 </KeyboardAvoidingView>
 ```
+
+Without a platform package the height is read when the component renders. With one, such as `@vue-godot/android`, the component follows the keyboard in every frame of its animation. Install the platform package before the component is created.
 
 It supports `behavior` (`"padding"`, `"position"`, or `"height"`), `enabled`, `keyboardVerticalOffset`, `fallbackKeyboardHeight`, `style`, and `contentStyle`. `padding` adds the keyboard inset to `style.paddingBottom`; `position` shifts the view up with `position:y`; `height` subtracts the keyboard inset from an explicit `style.height` and falls back to padding when no height is set.
 

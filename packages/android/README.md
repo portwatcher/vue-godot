@@ -1,0 +1,144 @@
+# @vue-godot/android
+
+Android services for Vue Godot apps: sign-in and payment pages in a Custom Tab,
+links that open the app, secrets under an Android Keystore key, window insets
+with the moving keyboard, and the back gesture.
+
+The package is the Android side only. Apps use the interfaces of
+[`@vue-godot/device`](../device/README.md), so screens hold no Android code.
+
+## Installation
+
+```bash
+npx vue-godot integrate --android
+npm install
+```
+
+This adds the package, calls `installAndroid()` in `vue/src/main.ts`, enables the
+add-on in `project.godot` and writes the export options. Then:
+
+1. Copy the native add-on to `addons/vuegodot_android/`. In this repository
+   `npm run build:native --workspace=packages/android` builds it into
+   `packages/android/addon/vuegodot_android/` (JDK 17, Android SDK platform 36).
+2. In the Godot editor choose **Project > Install Android Build Template**. Android
+   plugins need a Gradle build.
+3. Run `npx vue-godot doctor`. It checks the add-on, the template, the export
+   options and the link settings.
+
+## Quick Start
+
+```ts
+import { installAndroid } from '@vue-godot/android'
+
+installAndroid() // once, before the app is mounted
+```
+
+```ts
+import { openBrowserSession } from '@vue-godot/device/browser-session'
+import { onOpenUrl, readInitialOpenUrl } from '@vue-godot/device/system'
+
+const result = await openBrowserSession({
+  url: 'https://example.com/login?state=…',
+  redirectPrefix: ['https://example.com/auth/done', 'myapp://auth/done'],
+})
+if (result.type === 'redirect') await finishSignIn(result.url)
+```
+
+## Provided APIs
+
+| API | Description |
+| --- | --- |
+| `installAndroid(options?)` | Registers the services with `@vue-godot/device`. Registers nothing on other platforms. Returns `{ nativeVersion, statuses(), uninstall() }`. Calling it again returns the same installation. |
+| `options.secureStorageName` | Keeps the items of several stores in one app apart. Default `"default"`. A changed name does not find the old items. |
+| `ANDROID_FEATURES`, `AndroidFeature` | `browser-session`, `deep-links`, `secure-storage`, `insets`, `back`. |
+| `readDeepLinkSettings()`, `isDeepLinkConfigured(prefix, settings)` | The exported link settings, and whether they cover an address. |
+| `ANDROID_PLUGIN_NAME` | `"vuegodot_android"`. |
+
+| Service | Import | Android implementation |
+| --- | --- | --- |
+| `openBrowserSession()`, `openInAppBrowser()` | `@vue-godot/device/browser-session` | Custom Tab; the browser app when no browser supports Custom Tabs |
+| `readInitialOpenUrl()`, `onOpenUrl()` | `@vue-godot/device/system` | Start intent and new intents |
+| `getSecureItem()`, `setSecureItem()`, `removeSecureItem()` | `@vue-godot/device/secure-storage` | AES-256-GCM files, key in the Android Keystore |
+| `readInsets()`, `onInsetsChange()`, `setSystemBars()` | `@vue-godot/device/insets` | `WindowInsets`, `WindowInsetsController` |
+| `onBack()`, `leaveApp()` | `@vue-godot/device/back` | `OnBackPressedCallback` with progress |
+
+Without the add-on in the APK each service reports `missing-plugin`.
+
+## Project Settings
+
+| Setting | Meaning |
+| --- | --- |
+| `vue_godot_android/deep_links/schemes` | Custom schemes that open the app, e.g. `myapp` |
+| `vue_godot_android/deep_links/hosts` | Hosts of https App Links with an optional path prefix, e.g. `example.com/auth` |
+
+The export plugin writes one intent filter for each entry and stops the export with
+an error when an entry is not valid. The add-on requests **no Android permission**.
+
+## Browser Sessions And Links
+
+- The page ends with the first link that matches a `redirectPrefix`, or with
+  `{ type: 'dismissed' }` when the user comes back without one. A prefix ends at a
+  boundary: `https://example.com/auth` matches `/auth/done`, not `/authority`.
+- A link that ends a session goes only to the session. Every other link goes to
+  `onOpenUrl()`, also when it arrives before the first handler.
+- **Android may end the app while the page is open.** The promise is then gone, and
+  the link starts the app again. Store what is needed to finish (PKCE verifier,
+  `state`) before the page opens, and handle the return address from
+  `openBrowserSession()`, `readInitialOpenUrl()` and `onOpenUrl()` in one function.
+  `apps/android-demo/vue/src/sign-in.ts` shows it.
+- Any app can register the same custom scheme. Use an https App Link first, a custom
+  scheme as its fallback, and always PKCE and `state`. An App Link needs
+  `https://<host>/.well-known/assetlinks.json` with the package name and the
+  fingerprint of the signing certificate.
+- JavaScript does not run while the page covers the app. An `AbortSignal` rejects the
+  promise; it cannot close the page.
+
+## Secure Storage
+
+- Each item is one encrypted file in the app's no-backup folder. Android leaves this
+  folder out of backups and of transfers to a new phone. The key cannot leave the
+  Keystore. Names and values are not readable in the files.
+- `SecureStorageError.reason === 'key-lost'`: the file is there and its key is not
+  (the Keystore was cleared, or a tool copied the files to another phone). The value
+  cannot be recovered: treat it as absent. Storing or removing the item works.
+- It protects the values at rest. Code that runs inside the app can read them.
+
+## Insets, Keyboard And Back
+
+- Values are in Control units, so they fit any stretch mode. `keyboard.height` follows
+  the keyboard in every frame; `keyboard.targetHeight` is where it will stop.
+- `<SafeAreaView>` and `<KeyboardAvoidingView>` of `@vue-godot/html` follow the
+  insets when `installAndroid()` ran before they are created.
+- The export preset needs `screen/edge_to_edge=true` and `screen/immersive_mode=false`.
+  In immersive mode a system message takes the focus and the back action.
+- `onBack()` asks the handler registered last first. When none returns `true`, the app
+  goes to the background. While no handler is registered Godot gets the back action;
+  set `application/config/quit_on_go_back=false`.
+- On Android 14 and 15, gesture progress also needs
+  `android:enableOnBackInvokedCallback="true"` in the manifest of the build template;
+  Android 16 has it on.
+
+## Native Events
+
+Android delivers events before the script runs and while Godot is paused. The add-on
+keeps up to 64 of them, in order; when it is full the oldest is dropped and a warning
+tells how many. Insets and gesture progress keep only the latest value. Answers to a
+request are never dropped.
+
+## Tests
+
+| Command | Checks |
+| --- | --- |
+| `npm test --workspace=packages/android` | TypeScript, against a fake add-on |
+| `npm run build:native --workspace=packages/android` | Kotlin unit tests (event queue, encrypted files), then both AARs |
+| `npm run proof:android --workspace=android-demo -- <apk>` | Every service in an exported APK on a device or emulator |
+
+## Requirements
+
+- Godot 4.8 with its Android build template (Gradle), Android 7.0 (API 24) or newer
+- godot-js-runtime 0.2.0 or newer
+- `@vue-godot/device`
+
+## License
+
+MIT
