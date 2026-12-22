@@ -181,17 +181,18 @@ one later. The track of `getUserMedia()` has the same as `track.connectAudio()`.
 
 | Receiver | For | What JavaScript does |
 | --- | --- | --- |
-| `target: new Callable(object, 'method')` | Speech in a native or GDScript object | Nothing for each block. Godot calls `method(pcm16: PackedByteArray, sample_rate: int)` on its main thread |
+| `target: object.get('method')` | Speech in a native or GDScript object | Nothing for each block. Godot calls `method(pcm16: PackedByteArray, sample_rate: int)` on its main thread |
 | `onBlock(block)` | Sending the sound over a `WebSocket` | One call for each block (50 a second). `block.pcm16` is one buffer to pass on; `block.samples()` makes a number of each sample, so do not use it in a running app |
 | `onLevel({ rms, peak })` | A level meter, or noticing speech | At most one call in a frame, without the sound |
 
 ```ts
-import { Callable } from 'godot'
+import type { Callable } from 'godot'
 
 const stream = await navigator.mediaDevices.getUserMedia({ audio: { sampleRate: 16000 } })
 const [track] = stream.getAudioTracks()
 const sound = track.connectAudio({
-  target: new Callable(recognizer, 'push_audio'),
+  // The method itself, as a Godot Callable. `new Callable(object, 'method')` does not work.
+  target: recognizer.get('push_audio') as Callable,
   onLevel: ({ rms }) => (level.value = rms),
 })
 track.addEventListener('ended', () => showMicrophoneOff())

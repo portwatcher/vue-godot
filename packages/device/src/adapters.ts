@@ -295,7 +295,7 @@ export interface NativeCallable {
 export interface MicrophoneOutput {
   /**
    * Godot calls it for each block with (pcm16: PackedByteArray, sample_rate: int).
-   * With `new Callable(object, 'method')` of a native or GDScript object the
+   * With `object.get('method')` of a native or GDScript object the
    * sound does not go through JavaScript.
    */
   target?: NativeCallable

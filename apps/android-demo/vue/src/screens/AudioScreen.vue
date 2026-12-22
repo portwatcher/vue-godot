@@ -56,7 +56,7 @@ async function openStream() {
   report('stream', { ...track.getSettings(), label: track.label })
   const sound = track.connectAudio({
     // put_data() takes only the bytes, so the sample rate is cut off.
-    target: new Callable(collected, 'put_data').unbind(1),
+    target: (collected.get('put_data') as Callable).unbind(1),
     onBlock: () => void blocks++,
     onLevel(next) {
       levels++
