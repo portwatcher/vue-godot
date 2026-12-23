@@ -319,6 +319,60 @@ export default createSuite(() => [
     },
   ],
   [
+    'WebSocket takes a smaller maxPayload',
+    async () => {
+      const maxPayload = 64 * 1024 - 1
+      const start = engineMegabytes()
+      const socket = new api.GodotWebSocket(WSS, [], { maxPayload })
+      socket.binaryType = 'arraybuffer'
+      await next(socket, 'open')
+      const used = engineMegabytes() - start
+      check(used < 2, `${used.toFixed(1)} MB for an open socket`)
+
+      // Together far more than fits in the buffer.
+      const sizes: number[] = []
+      const all = new Promise<void>((resolve) => {
+        socket.onmessage = (event) => {
+          sizes.push((event.data as ArrayBuffer).byteLength)
+          if (sizes.length === 20) resolve()
+        }
+      })
+      for (let i = 0; i < 20; i++) socket.send(`big ${maxPayload - i}`)
+      await within('20 messages', all)
+      sizes.forEach((size, i) => equal(size, maxPayload - i))
+      // It is no limit for sending.
+      socket.send(new Uint8Array(1_000_000))
+      const { code } = await next<api.GodotCloseEvent>(socket, 'close')
+      equal(sizes.length, 20)
+      equal(code, 1009)
+
+      // The longest close frame passes the smallest limit.
+      const least = new api.GodotWebSocket(WSS, [], { maxPayload: 125 })
+      await next(least, 'open')
+      const close = next<api.GodotCloseEvent>(least, 'close')
+      least.send('close-long')
+      equal(describe(await close), `4003 ${'x'.repeat(123)} true`)
+      return `${used.toFixed(1)} MB while open`
+    },
+  ],
+  [
+    'socket.io works with a smaller maxPayload',
+    () => {
+      let sockets = 0
+      class SmallWebSocket extends WebSocketTransport {
+        createSocket(uri: string, protocols?: string | string[]) {
+          sockets++
+          return new api.GodotWebSocket(uri, protocols, { maxPayload: 65535 })
+        }
+      }
+      return withClient({ transports: [SmallWebSocket] }, async (socket) => {
+        const text = '漢'.repeat(20_000)
+        equal(await echo(socket, text), text)
+        equal(sockets, 1)
+      })
+    },
+  ],
+  [
     'socket.io works over TLS',
     () =>
       withClient({ transports: ['websocket'] }, async (socket) => {

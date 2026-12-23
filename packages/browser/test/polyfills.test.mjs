@@ -1319,6 +1319,39 @@ test('a closed GodotWebSocket keeps its state without its peer', async () => {
   }
 })
 
+test('GodotWebSocket takes the largest message to receive', () => {
+  const { peers } = resetMockWebSocket()
+  const largest = 16 * 1024 * 1024 - 1
+  const url = 'ws://example.com/socket'
+  for (const [options, size] of [
+    [undefined, largest],
+    [{}, largest],
+    [{ maxPayload: undefined }, largest],
+    [{ maxPayload: largest }, largest],
+    [{ maxPayload: 1000 }, 1000],
+    [{ maxPayload: 125 }, 125],
+  ]) {
+    new GodotWebSocket(url, undefined, options).close()
+    assert.equal(peers.at(-1).inbound_buffer_size, size)
+    assert.equal(peers.at(-1).outbound_buffer_size, 16 * 1024 * 1024)
+  }
+  const { length } = peers
+  for (const maxPayload of [
+    0,
+    124,
+    -1,
+    1.5,
+    NaN,
+    Infinity,
+    largest + 1,
+    '9',
+    null,
+  ]) {
+    assert.throws(() => new GodotWebSocket(url, [], { maxPayload }), RangeError)
+  }
+  assert.equal(peers.length, length)
+})
+
 test('GodotWebSocket validates URLs and reports send errors', async () => {
   assert.throws(() => new GodotWebSocket('ftp://example.com'), {
     name: 'SyntaxError',
