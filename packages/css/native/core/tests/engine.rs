@@ -579,6 +579,25 @@ fn a_grid_item_finds_a_named_line() {
 }
 
 #[test]
+fn a_named_area_and_its_start_and_end_lines_name_each_other() {
+    let areas = format!("{NAMED_GRID}; grid-template-areas: 'a b c'");
+    let lines = format!("{NAMED_GRID}; grid-template-columns: [wide-start] 40px [mid-start] 40px [mid-end] 40px [wide-end]");
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", &areas),
+        (3, 2, "div", "", "grid-row: 1; grid-column: a-start / b-end"),
+        (4, 2, "div", "", "grid-row: 2; grid-column: a-end / c-end"),
+        (5, 1, "div", "", &lines),
+        (6, 5, "div", "", "grid-row: 1; grid-column: wide"),
+        (7, 5, "div", "", "grid-row: 2; grid-column: mid"),
+    ]);
+    assert_eq!(page.rect(3), [0.0, 0.0, 82.0, 40.0]);
+    assert_eq!(page.rect(4), [42.0, 42.0, 82.0, 40.0]);
+    assert_eq!(page.rect(6), [0.0, 0.0, 124.0, 40.0]);
+    assert_eq!(page.rect(7), [42.0, 42.0, 40.0, 40.0]);
+}
+
+#[test]
 fn a_grid_that_overflows_keeps_the_rows_of_clipped_items() {
     let mut page = Page::new(&[
         (1, 0, "div", "", "display: flex; flex-direction: column; height: 500px"),
