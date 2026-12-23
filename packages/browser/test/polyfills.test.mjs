@@ -1283,6 +1283,42 @@ test('GodotWebSocket opens, sends, receives, and closes', async () => {
   assert.equal(socket.readyState, socket.CLOSED)
 })
 
+test('a closed GodotWebSocket keeps its state without its peer', async () => {
+  const socketState = resetMockWebSocket()
+  const tick = () =>
+    new Promise((resolve) => globalThis.setTimeout(resolve, 20))
+  const state = (socket) => [
+    socket.readyState,
+    socket.protocol,
+    socket.bufferedAmount,
+  ]
+  for (const wasClean of [true, false]) {
+    const socket = new GodotWebSocket('ws://example.com/socket', ['chat'])
+    const seen = []
+    socket.onerror = () => seen.push('error')
+    socket.onclose = (event) =>
+      seen.push([event.code, event.reason, event.wasClean, ...state(socket)])
+    await tick()
+    const peer = socketState.peers.at(-1)
+    peer.closeCode = wasClean ? 4001 : -1
+    peer.closeReason = wasClean ? 'bye' : ''
+    peer.state = 3
+    await tick()
+    const closed = wasClean ? [4001, 'bye', true] : [1006, '', false]
+    assert.deepEqual(seen, [[...closed, socket.CLOSED, 'chat', 0]])
+
+    // Whatever the old peer does now, or the app: the socket stays closed.
+    peer.state = 1
+    peer.queueText('late')
+    socket.send('late')
+    socket.close()
+    await tick()
+    assert.equal(seen.length, 1)
+    assert.deepEqual(state(socket), [socket.CLOSED, 'chat', 0])
+    assert.deepEqual(peer.sent, [])
+  }
+})
+
 test('GodotWebSocket validates URLs and reports send errors', async () => {
   assert.throws(() => new GodotWebSocket('ftp://example.com'), {
     name: 'SyntaxError',
