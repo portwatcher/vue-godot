@@ -47,7 +47,7 @@ public:
 	///
 	/// Godot sends the whole texture of a font to the graphics card again after each new glyph that it draws, and a page
 	/// has up to a hundred of them. `prepare` makes the glyphs before the drawing, so that one time is enough. This only
-	/// finds glyphs with a whole number of pixels. On dense screens the text is therefore shaped at 64 px and scaled.
+	/// finds glyphs with a whole number of pixels. On dense screens the text is therefore shaped at 16 px and scaled.
 	struct Cut {
 		int shaped = 0;
 		/// Pixels of the screen, or 0 where `prepare` cannot help.
@@ -118,6 +118,7 @@ private:
 	std::vector<Glyph> missing;
 	bool drawing = false;
 	bool is_dense() const { return pixel_ratio >= 1.5f; }
+	int dense_pixels(float scale) const;
 
 	void read_ahead(const String &path);
 	const PackedByteArray &contents(const String &path);

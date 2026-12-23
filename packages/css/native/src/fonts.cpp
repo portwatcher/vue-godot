@@ -11,8 +11,9 @@ namespace godot {
 namespace {
 
 constexpr int METRICS_SIZE = 1000;
-/// A power of two, so that Godot can draw it with every whole number of pixels.
-constexpr int DENSE_SIZE = 64;
+/// A power of two, so that Godot can draw it with every whole number of pixels. Not a large one: Godot also makes a picture
+/// of each glyph at this size when it shapes.
+constexpr int DENSE_SIZE = 16;
 /// From this weight on, a font without a bold cut is drawn thicker.
 constexpr int BOLD = 600;
 /// Thickness that Godot adds to the outline of a glyph, as a part of the font size.
@@ -212,16 +213,22 @@ void Fonts::set_pixel_ratio(float ratio) {
 
 Fonts::Cut Fonts::cut_for(float size) const {
 	if (is_dense()) {
-		return { DENSE_SIZE, int(std::lround(density(size / DENSE_SIZE) * DENSE_SIZE)), true };
+		const int drawn = dense_pixels(size / DENSE_SIZE);
+		return { DENSE_SIZE, drawn == DENSE_SIZE ? 0 : drawn, true };
 	}
 	const int whole = MAX(1, int(std::lround(size)));
 	return { whole, pixel_ratio == 1.0f ? whole : 0, false };
 }
 
+int Fonts::dense_pixels(float scale) const {
+	// Godot takes no less than a tenth of the size.
+	return MAX(DENSE_SIZE / 10 + 1, int(std::lround(scale * DENSE_SIZE * pixel_ratio)));
+}
+
 float Fonts::density(float scale) const {
-	// Godot takes no less than a tenth of the size, and without any scale it rounds the places of the letters.
-	const int drawn = MAX(DENSE_SIZE / 10 + 1, int(std::lround(scale * DENSE_SIZE * pixel_ratio)));
-	return float(drawn == DENSE_SIZE ? drawn + 1 : drawn) / DENSE_SIZE;
+	const int drawn = dense_pixels(scale);
+	// Without any scale Godot rounds the places of the letters. This is the next scale that it knows.
+	return drawn == DENSE_SIZE ? 65.0f / 64.0f : float(drawn) / DENSE_SIZE;
 }
 
 void Fonts::expect(const Part &part, const String &text, const Cut &cut) {
