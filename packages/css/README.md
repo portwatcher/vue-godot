@@ -129,6 +129,12 @@ The Godot class of the add-on, a `Control`.
 `parity`, `smoke` and `bench` need `GODOT_BIN`, an installed Google Chrome and the native build. `bench:android` also needs the
 Android build, the Android export templates of Godot and a keystore in the `GODOT_ANDROID_KEYSTORE_RELEASE_*` variables.
 
+## Third-party software
+
+The native add-on contains Rust crates, the Rust standard library and godot-cpp. Their licenses are in
+`THIRD_PARTY_NOTICES.md` and `licenses/` of the add-on, also in the release archive. After a change of `Cargo.lock` or of the
+Rust version, update them: take `licenses/rust-standard-library.html` from `share/doc/rust/COPYRIGHT-library.html` of the toolchain.
+
 ## Requirements
 
 - Node.js 20 or later
