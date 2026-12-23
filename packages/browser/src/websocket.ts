@@ -311,14 +311,6 @@ export class GodotWebSocket extends GodotEventTarget {
   /** Start the closing handshake as soon as nothing is left to send or read. */
   private _continueClose(): void {
     if (!this._pendingClose) return
-    if (this._mayHaveMore) {
-      // Godot gives no more messages once the handshake has started.
-      this._closeDeadline = Math.min(
-        this._closeDeadline,
-        Date.now() + SEND_TIMEOUT_MS,
-      )
-      return
-    }
     const unsent = this.bufferedAmount
     if (unsent > 0) {
       // Godot counts a message until its last byte is out, so the amount can
@@ -327,6 +319,14 @@ export class GodotWebSocket extends GodotEventTarget {
         this._unsent = unsent
         this._closeDeadline = Date.now() + SEND_TIMEOUT_MS
       }
+      return
+    }
+    if (this._mayHaveMore) {
+      // Godot gives no more messages once the handshake has started.
+      this._closeDeadline = Math.min(
+        this._closeDeadline,
+        Date.now() + SEND_TIMEOUT_MS,
+      )
       return
     }
     const { code, reason } = this._pendingClose
