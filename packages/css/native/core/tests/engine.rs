@@ -153,6 +153,51 @@ fn a_tall_button_centres_its_text_and_a_select_is_as_wide_as_its_options() {
 }
 
 #[test]
+fn a_long_option_stays_in_the_content_box_of_its_select() {
+    let look = "font-size: 20px; line-height: 30px; width: 60px; padding: 5px 20px 5px 10px";
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "select", "", look),
+        (3, 1, "select", "", &format!("{look}; overflow: hidden; text-overflow: ellipsis")),
+        (4, 1, "select", "", &format!("{look}; overflow: hidden; text-overflow: ellipsis")),
+    ]);
+    for (text, parent, content) in [(5, 2, "aaaaaaaaaa"), (6, 3, "aaaaaaaaaa"), (7, 4, "aa")] {
+        page.engine.create_text(text, content);
+        page.engine.insert(text, parent, 0);
+    }
+    page.flush();
+    let state = |page: &Page, id: u32| page.log.borrow().states[&page.engine.item_of(page.engine.node_of(id))];
+    for id in [2, 3, 4] {
+        let state = state(&page, id);
+        assert_eq!((state.clip, state.clip_rect[0], state.clip_rect[2]), (1, 10.0, 60.0));
+    }
+    // Only the option that is too long gets an ellipsis, after the letters that leave room for it.
+    let at: Vec<f32> = page.log.borrow().placed.iter().map(|p| p.1).collect();
+    assert_eq!(at, [10.0, 10.0, 60.0, 10.0]);
+    // The three options, the ellipsis and the line that holds the controls.
+    assert_eq!(page.log.borrow().live_paragraphs, 5);
+    page.engine.set_text(6, "a");
+    page.flush();
+    assert_eq!(page.log.borrow().live_paragraphs, 4);
+}
+
+#[test]
+fn a_control_in_a_line_keeps_its_padding_and_stands_on_the_baseline() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "font-size: 20px; line-height: 20px"),
+        (2, 1, "input", "", "font-size: 20px; line-height: 20px; width: 60px; height: 40px; padding: 0 10%"),
+    ]);
+    page.engine.set_attribute(2, "value", Some("a"));
+    page.engine.create_text(3, "a");
+    page.engine.insert(3, 1, 0);
+    let (text, input) = (page.rect(3), page.rect(2));
+    assert_eq!(input, [0.0, 0.0, 140.0, 40.0]);
+    assert_eq!(text[1] + text[3] / 2.0, 20.0);
+    let at: Vec<f32> = page.log.borrow().placed.iter().map(|p| p.1.round()).collect();
+    assert_eq!(at, [140.0, 40.0]);
+}
+
+#[test]
 fn insert_moves_a_node_and_remove_frees_everything() {
     let mut page = Page::new(&[
         (1, 0, "div", "", ""),

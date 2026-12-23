@@ -58,6 +58,8 @@ pub struct Control {
     baseline: f32,
     text_size: [f32; 2],
     placeholder: bool,
+    /// The ellipsis after a chosen option that does not fit: its part and position in the line.
+    dots: Option<(u32, f32)>,
     color: Rgba,
     shown_for: Option<(Rc<Style>, [f32; 2])>,
     fresh: bool,
@@ -130,12 +132,12 @@ impl Engine {
         self.shows_value(node) && !self.is_select(node)
     }
 
-    fn is_select(&self, node: NodeId) -> bool {
+    pub fn is_select(&self, node: NodeId) -> bool {
         self.element(node).is_some_and(|e| e.tag == self.names.select)
     }
 
     /// A control that draws its value: text controls, and `<select>` with the chosen option.
-    fn shows_value(&self, node: NodeId) -> bool {
+    pub fn shows_value(&self, node: NodeId) -> bool {
         self.nodes[node as usize].control.is_some()
             && !self.attribute(node, "type").is_some_and(|t| &*self.tag(node) == "input" && NOT_TEXT.contains(&&*t.to_ascii_lowercase()))
     }
@@ -148,7 +150,7 @@ impl Engine {
         self.nodes.get_mut(node as usize)?.control.as_deref_mut()
     }
 
-    fn is_multiline(&self, node: NodeId) -> bool {
+    pub fn is_multiline(&self, node: NodeId) -> bool {
         &*self.tag(node) == "textarea"
     }
 
@@ -856,6 +858,18 @@ impl Engine {
             }
             from += length + 1;
         }
+        // The chosen option of a `<select>` has one line. Where it is too long, it ends with an ellipsis or is cut off.
+        let mut dots = None;
+        if self.is_select(node) && style.ellipsis && widest > room[0] + 0.5 {
+            if let Some((line, width)) = lines.first_mut().filter(|(line, _)| line.seg != 0) {
+                let paragraph = self.shape_dots(style);
+                paragraphs.push(paragraph);
+                let sign = self.place_dots(paragraph);
+                let kept = self.host.cut(line.seg, (room[0] - sign.width).max(0.0), true);
+                *width = kept + sign.width;
+                dots = Some((sign.handle, kept));
+            }
+        }
         for (line, width) in &mut lines {
             let free = (room[0] - *width).max(0.0);
             line.x = match t.align {
@@ -874,6 +888,7 @@ impl Engine {
         control.line_height = height;
         control.baseline = above;
         control.placeholder = placeholder;
+        control.dots = dots;
         control.color = color;
         control.shown_for = Some((style.clone(), room));
         control.fresh = true;
@@ -969,6 +984,10 @@ impl Engine {
                 let baseline = self.level(node, top + number as f32 * control.line_height + control.baseline);
                 self.host.draw_text(item, line.seg, left + line.x, baseline, control.color.clamped());
             }
+        }
+        if let (Some((seg, x)), Some(line)) = (control.dots, control.lines.first()) {
+            let baseline = self.level(node, top + control.baseline);
+            self.host.draw_text(item, seg, left + line.x + x, baseline, control.color.clamped());
         }
         if let Some(r) = caret.filter(|_| control.caret_on && from == to) {
             self.host.draw_rect(item, [left + r[0], top + r[1], 1.0, r[3]], tint.clamped());

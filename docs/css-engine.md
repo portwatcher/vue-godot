@@ -271,7 +271,7 @@ Special attributes:
 |---|---|
 | `img`, `video`, `canvas` | A texture through `setTexture`. The caller loads it and calls `setNaturalSize`; without that call the size of the texture counts. The caller also sends `load` and `error` |
 | `input`, `textarea` | A native text control that the engine makes itself: caret, selection, IME and screen keyboard come from Godot, the look comes from CSS |
-| `select` | Draws the option with the `selected` attribute, else the first one. Without `option` elements it draws its own text: a caller that keeps the options to itself gives it one text node with the chosen label. The caller opens the list |
+| `select` | Draws the option with the `selected` attribute, else the first one. Without `option` elements it draws its own text: a caller that keeps the options to itself gives it one text node with the chosen label. The caller opens the list An option that is too long ends at the content box, with an ellipsis for `text-overflow: ellipsis`. `appearance: base-select` has no effect: Chrome lets a long text run over the arrow there. |
 | `progress`, and `input` of the types `range`, `color` and `file` | Drawn from their parts, see below |
 | `svg` | Drawn by the engine from its own subtree, see below |
 | Every other Godot control, such as a 3D view | `setControl`: the engine keeps it on the content box, with the clip and visibility of the element |

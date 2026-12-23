@@ -261,18 +261,28 @@ impl Engine {
     /// Handle and width of an ellipsis in the font of the block.
     fn dots(&mut self, ifc: &mut Ifc, style: &Style) -> Seg {
         if ifc.dots == 0 {
-            let run = Run {
-                text: "…",
-                font: self.font_of(style),
-                size: style.text.size,
-                letter_spacing: style.text.letter_spacing,
-                width: 0.0,
-                features: 0,
-            };
-            ifc.dots = self.host.shape(&[run]).0;
+            ifc.dots = self.shape_dots(style);
         }
+        self.place_dots(ifc.dots)
+    }
+
+    /// The paragraph of an ellipsis. The caller has to free it.
+    pub fn shape_dots(&mut self, style: &Style) -> u32 {
+        let run = Run {
+            text: "…",
+            font: self.font_of(style),
+            size: style.text.size,
+            letter_spacing: style.text.letter_spacing,
+            width: 0.0,
+            features: 0,
+        };
+        self.host.shape(&[run]).0
+    }
+
+    /// Handle and width of the only part of an ellipsis.
+    pub fn place_dots(&mut self, paragraph: u32) -> Seg {
         let mut out = Vec::new();
-        self.host.wrap(ifc.dots, f32::INFINITY, wrap::COMMIT, &mut out);
+        self.host.wrap(paragraph, f32::INFINITY, wrap::COMMIT, &mut out);
         out.first().copied().unwrap_or_default()
     }
 
@@ -536,6 +546,12 @@ impl Engine {
         self.nodes[node as usize].style.layout.margin.map(|v| v.resolve_to_option(basis, |h, b| calcs.resolve(h, b)).unwrap_or(0.0))
     }
 
+    /// Padding or border in pixels.
+    pub fn side_widths(&self, sides: &Rect<LengthPercentage>, basis: f32) -> Rect<f32> {
+        let calcs = self.calcs.borrow();
+        sides.map(|v| LengthPercentageAuto::from(v).resolve_to_option(basis, |h, b| calcs.resolve(h, b)).unwrap_or(0.0))
+    }
+
     /// Breaks into lines and computes line boxes. Vertical alignment inside a line follows CSS 2.
     /// `smallest` asks for the narrowest lines, where `overflow-wrap: break-word` does not count.
     fn lines(&mut self, node: NodeId, ifc: &Ifc, limit: f32, commit: bool, smallest: bool) -> (Vec<Seg>, Vec<LineBox>) {
@@ -634,6 +650,14 @@ impl Engine {
     }
 
     fn atom_baseline(&mut self, atom: NodeId, size: Size<f32>, line: f32) -> f32 {
+        if self.shows_value(atom) && !self.is_multiline(atom) {
+            // The text of a control with one line stands on the line around it.
+            let style = self.nodes[atom as usize].style.clone();
+            let (above, below, ..) = self.text_extent(&style);
+            let (margin, edges) = (self.margins(atom, line), self.edges(&style, line));
+            let (top, bottom) = (margin.top + edges.top, margin.bottom + edges.bottom);
+            return top + ((size.height - top - bottom - above - below) / 2.0).round() + above;
+        }
         let slot = &self.nodes[atom as usize];
         if slot.flags & flag::REPLACED != 0 || slot.style.clips && slot.style.layout.display == Display::FlowRoot {
             return size.height;
@@ -943,6 +967,8 @@ impl Engine {
         layout.size = output.size;
         layout.scrollable_overflow_rect = output.scrollable_overflow_rect;
         layout.margin = margin;
+        let style = &self.nodes[atom as usize].style.layout;
+        (layout.padding, layout.border) = (self.side_widths(&style.padding, line), self.side_widths(&style.border, line));
         if let Some(state) = self.nodes[atom as usize].layout.as_mut() {
             state.layout = layout;
         }

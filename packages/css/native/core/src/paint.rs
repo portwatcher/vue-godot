@@ -114,16 +114,21 @@ impl Engine {
         let size = self.snapped_size(place, size);
         let is_root = node == self.root;
         let is_input = self.control_overflow(node).is_some();
+        // The chosen option must not cover the arrow, which is a background in the padding.
+        let is_select = !is_input && self.is_select(node);
         ItemState {
             parent,
             index,
             matrix,
             opacity: slot.style.opacity,
-            clip: u32::from(slot.style.clips || is_root || is_input),
+            clip: u32::from(slot.style.clips || is_root || is_input || is_select),
             clip_rect: if is_root {
                 [0.0, 0.0, self.env.width, self.env.height]
             } else if is_input {
                 self.content_box(node)
+            } else if is_select {
+                let [x, _, width, _] = self.content_box(node);
+                [x, top, width, (size[1] - top - bottom).max(0.0)]
             } else {
                 [left, top, (size[0] - left - right).max(0.0), (size[1] - top - bottom).max(0.0)]
             },
