@@ -145,6 +145,17 @@ test('HTML text: nothing that runs or loads survives', () => {
   assert.equal(box.querySelector('path').namespaceURI, 'http://www.w3.org/2000/svg')
 })
 
+test('innerHTML escapes text and attributes as Chrome does', () => {
+  const box = document.createElement('div')
+  const text = '<a> & " \u00a0'
+  const child = box.appendChild(document.createElement('p'))
+  child.setAttribute('title', text)
+  child.textContent = text
+  assert.equal(box.innerHTML, '<p title="&lt;a&gt; &amp; &quot; &nbsp;">&lt;a&gt; &amp; " &nbsp;</p>')
+  box.innerHTML = String(box.innerHTML)
+  assert.deepEqual([box.firstChild.getAttribute('title'), box.textContent], [text, text])
+})
+
 test('matchMedia and resize follow the environment', () => {
   const wide = globalThis.matchMedia('(min-width: 768px)')
   const dark = globalThis.matchMedia('(prefers-color-scheme: dark)')

@@ -71,6 +71,10 @@ export class HTMLImageElement extends HTMLElement {
   private size: Size | null = null
   /** The same address can be asked for again. */
   private failed = false
+  /** There is no picture, and none is on its way: the page shows the `alt`. */
+  private missing = false
+  /** The text that the engine has. */
+  private told: string | null = null
   /** The element came back and gets its picture from the cache. The page does not notice. */
   private quiet = false
   private density = 1
@@ -118,6 +122,7 @@ export class HTMLImageElement extends HTMLElement {
 
   override _attributeChanged(name: string): void {
     if (name === 'src' || name === 'srcset' || name === 'sizes' || name === 'loading') this.update()
+    else if (name === 'alt') this.tell()
   }
   /** Several attributes in a row cause one request. */
   private update(): void {
@@ -144,6 +149,7 @@ export class HTMLImageElement extends HTMLElement {
       this.request++
       this.busy = false
       this.currentSrc = ''
+      this.missing = true
       this.show(null, 1)
       return
     }
@@ -158,13 +164,18 @@ export class HTMLImageElement extends HTMLElement {
     if (!platform.loadImage) return warn('`document.platform.loadImage` is not set, so pictures stay empty')
     const request = ++this.request
     this.busy = true
+    // Another picture starts empty. A new try for the same one leaves the text alone.
+    if (url !== this.currentSrc) {
+      this.missing = false
+      this.tell()
+    }
     this.failed = false
     this.quiet = quiet
     this.currentSrc = url
     platform.loadImage(url, (source) => (request === this.request ? this.fit(source, choice.density) : null)).then(
       (picture) => {
         if (request !== this.request) return picture.release()
-        this.busy = false
+        this.busy = this.missing = false
         this.show(picture, choice.density)
         for (const { resolve } of this.waiting.splice(0)) resolve()
         if (!quiet) this.dispatchEvent(new Event('load'))
@@ -172,7 +183,7 @@ export class HTMLImageElement extends HTMLElement {
       (error: unknown) => {
         if (request !== this.request) return
         this.busy = false
-        this.failed = true
+        this.failed = this.missing = true
         this.show(null, 1)
         for (const { reject } of this.waiting.splice(0)) reject(broken())
         if (!this.dispatchEvent(new Event('error', { cancelable: true }))) return
@@ -202,7 +213,14 @@ export class HTMLImageElement extends HTMLElement {
     else picture?.release()
     old?.release()
   }
+  private tell(): void {
+    const text = (this.missing && this.getAttribute('alt')) || null
+    if (!this._id || text === this.told) return
+    this.told = text
+    this.ownerDocument._bridge.batch.setFallbackText(this._id, text)
+  }
   private write(bridge: Bridge): void {
+    this.tell()
     bridge.batch.setNaturalSize(this._id, this.naturalWidth, this.naturalHeight)
     bridge.defer(this)
   }
@@ -211,6 +229,8 @@ export class HTMLImageElement extends HTMLElement {
   }
   override _writeState(bridge: Bridge): void {
     this.ownerDocument._images.add(this)
+    this.told = null
+    this.tell()
     if (this.size) this.write(bridge)
     if (this.picture || this.busy) return
     if (this.size && !this.queued) this.load(this.choose(), true, true)

@@ -70,6 +70,12 @@ export async function runScenario(document: Document, input: Input, page: PageNa
     for (let count = 0; count < 40 && document.querySelector('[class*="-enter-active"], [class*="-leave-active"], .transition-opacity'); count++) {
       await new Promise((done) => setTimeout(done, 50))
     }
+    // Pictures take a while on a busy computer. A lazy one that is out of sight does not have to load.
+    const waits = (image: HTMLImageElement): boolean => {
+      const { top, bottom } = image.getBoundingClientRect()
+      return !image.complete && (image.loading !== 'lazy' || (bottom > 0 && top < innerHeight))
+    }
+    for (let count = 0; count < 100 && Array.from(document.querySelectorAll('img')).some(waits); count++) await new Promise((done) => setTimeout(done, 50))
     await nextTick()
     const boxes = Array.from(document.querySelectorAll('body *'), (element, index): Snapshot['boxes'][number] => {
       const r = element.getBoundingClientRect()

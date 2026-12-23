@@ -25,7 +25,7 @@ const vueFiles = {
   },
 }
 
-export function bundle(entry, outfile, format = 'cjs') {
+export function bundle(entry, outfile, format = 'cjs', alias = {}) {
   return build({
     entryPoints: [path.join(root, 'bench', entry)],
     outfile,
@@ -33,8 +33,11 @@ export function bundle(entry, outfile, format = 'cjs') {
     format,
     target: 'es2022',
     external: ['godot'],
-    alias: { vue: 'vue/dist/vue.runtime.esm-bundler.js' },
+    alias: { vue: 'vue/dist/vue.runtime.esm-bundler.js', ...alias },
     define: {
+      // Vite resolves the addresses of its chunks against this. A CommonJS file has none.
+      'import.meta.url': '"http://localhost/_nuxt/main.js"',
+      'import.meta.resolve': 'undefined',
       'process.env.NODE_ENV': '"production"',
       __VUE_OPTIONS_API__: 'true',
       __VUE_PROD_DEVTOOLS__: 'false',
@@ -52,7 +55,7 @@ const libraries = (platform) => new RegExp(`\\.${platform}\\.|^(?!lib)`)
  * A Godot project with the runtime, the engine and one script. Returns the size of the script.
  * Only the release libraries go in, also for a debug export: they are what the numbers are about.
  */
-export async function createProject(entry, { platform = 'macos', arch = 'arm64', settings = '' } = {}) {
+export async function createProject(entry, { platform = 'macos', arch = 'arm64', settings = '', alias } = {}) {
   const { GODOT_BIN, GODOT_JS_RUNTIME: runtime } = process.env
   if (!GODOT_BIN || !runtime) throw new Error('Set GODOT_BIN and GODOT_JS_RUNTIME')
   const engine = path.join(css, 'addon/vuegodot_css')
@@ -63,7 +66,7 @@ export async function createProject(entry, { platform = 'macos', arch = 'arm64',
   fs.rmSync(project, { recursive: true, force: true })
   fs.mkdirSync(path.join(project, 'dist'), { recursive: true })
   fs.mkdirSync(path.join(project, '.godot'), { recursive: true })
-  await bundle(entry, path.join(project, 'dist/main.js'))
+  await bundle(entry, path.join(project, 'dist/main.js'), 'cjs', alias)
   for (const [folder, name] of [[runtime, 'godot_js_runtime'], [engine, 'vuegodot_css']]) {
     const addon = path.join(project, 'addons', name)
     // An Android export starts the editor of this computer, which loads the add-ons too.

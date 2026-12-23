@@ -1,4 +1,4 @@
-import type { BoxMetrics, PointerHostEvent } from '@vue-godot/css'
+import type { BoxMetrics } from '@vue-godot/css'
 import type { Bridge } from './bridge.js'
 import type { Document } from './document.js'
 import { defineHandlers, type Event, EventTarget, PointerEvent } from './events.js'
@@ -694,8 +694,6 @@ export class Element extends ParentNode {
   }
   /** @internal Default action of a key that no listener prevented. */
   _keyDefault(_key: string): void {}
-  /** @internal Default action of a pointer event other than `click`. */
-  _pointerDefault(_event: PointerHostEvent): void {}
   /** @internal Default action of a click, after all listeners. */
   _activate(_event: Event): void {}
   /** @internal The user wants to close this entry of the top layer. */

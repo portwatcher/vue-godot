@@ -403,12 +403,12 @@ export class Bridge {
     if (type === 'click') {
       const click = new PointerEvent('click', init)
       click.isTrusted = true
-      const open = this.click(target, click)
+      this.click(target, click)
       if (event.detail === 2) this.send(target, new MouseEvent('dblclick', init))
-      return !open
+      // The defaults of a click are done here. The engine has one of its own, a color window, which would cover the palette.
+      return true
     }
     const open = this.send(target, new PointerEvent(type, init))
-    if (open && target._id) target._pointerDefault(event)
     const touch = event.pointerType === 'touch'
     const twin = MOUSE_TWIN[type]
     // `preventDefault()` on `pointerdown` stops the mouse events, but only `mousedown` can stop the focus change.
