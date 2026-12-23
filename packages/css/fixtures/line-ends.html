@@ -1,0 +1,21 @@
+<main class="flex w-full flex-col items-start gap-3 bg-base-100 p-4 text-sm text-base-content">
+  <p class="w-full whitespace-pre-wrap border">A long text whose last character is a line break still has to fit into the width of its box.
+</p>
+  <p class="w-full whitespace-pre-wrap border">Two line breaks at the end of a long text show one empty line below the text of the paragraph.
+
+</p>
+  <p class="w-full whitespace-pre-line border">The same without the spaces at the ends of the lines, which hang in the other cases.   
+</p>
+  <p class="w-full whitespace-pre-wrap border">First line
+  A second line with spaces in front of it, which is too long for one line of the box
+</p>
+  <div class="flex w-full justify-end"><p class="max-w-4/5 whitespace-pre-wrap break-words rounded-box bg-base-200 p-3">A message in a bubble that is as wide as its text and no wider than most of the page
+</p></div>
+  <p class="w-full whitespace-pre-wrap border">Some <b>bold words and the line break inside of them
+</b>and more text after that, which is also long enough for a second line
+</p>
+  <div class="w-full"><p class="w-min whitespace-pre-wrap border">as narrow as possible
+</p></div>
+  <ul class="menu w-full rounded-box bg-base-200"><li><div class="flex w-full flex-col items-start"><p class="w-full whitespace-pre-wrap break-words">Inside of a menu, where the lines are balanced and a column can wrap.
+</p></div></li></ul>
+</main>

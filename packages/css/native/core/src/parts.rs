@@ -11,7 +11,7 @@ use crate::style::{self, Outer, Style, LineLook, Lp};
 use crate::value::Rgba;
 use std::rc::Rc;
 use taffy::geometry::Rect;
-use taffy::style::{Direction, LengthPercentageAuto};
+use taffy::style::Direction;
 use taffy::MaybeResolve;
 
 /// Numbers of the pseudo elements in the table. Keep in step with `compiler/selectors.ts`.
@@ -233,16 +233,9 @@ impl Engine {
     }
 
     /// Padding and border together.
-    fn edges(&self, style: &Style, room: f32) -> Rect<f32> {
-        let calcs = self.calcs.borrow();
-        let one = |v: LengthPercentageAuto| v.resolve_to_option(room, |h, b| calcs.resolve(h, b)).unwrap_or(0.0);
-        let (p, b) = (&style.layout.padding, &style.layout.border);
-        Rect {
-            left: one(p.left.into()) + one(b.left.into()),
-            right: one(p.right.into()) + one(b.right.into()),
-            top: one(p.top.into()) + one(b.top.into()),
-            bottom: one(p.bottom.into()) + one(b.bottom.into()),
-        }
+    pub fn edges(&self, style: &Style, room: f32) -> Rect<f32> {
+        let (p, b) = (self.side_widths(&style.layout.padding, room), self.side_widths(&style.layout.border, room));
+        Rect { left: p.left + b.left, right: p.right + b.right, top: p.top + b.top, bottom: p.bottom + b.bottom }
     }
 
     /// The parts of a progress bar take over its corners. Other parts need a mask.

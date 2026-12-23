@@ -1,5 +1,7 @@
 #include "fonts.h"
 
+#include "system_fonts.h"
+
 #include <godot_cpp/classes/file_access.hpp>
 #include <godot_cpp/classes/os.hpp>
 
@@ -100,12 +102,11 @@ bool is_serif(const String &path) {
 }
 
 /// The files that the system names for a letter, best first.
-PackedStringArray system_fonts(const String &kind, char32_t sample, const String &language, const Script &script, int weight, bool italic) {
-	OS *os = OS::get_singleton();
-	PackedStringArray found = os->get_system_font_path_for_text(kind, String::chr(sample), language, script.code, weight, 100, italic);
+PackedStringArray files_for(const String &kind, char32_t sample, const String &language, const Script &script, int weight, bool italic) {
+	PackedStringArray found = system_fonts::paths_for_text(kind, String::chr(sample), language, script.code, weight, italic);
 	// Android names a script only for Chinese, so it does not find the sans-serif file for Japanese and Korean. That file
 	// holds all of these languages.
-	found.append_array(os->get_system_font_path_for_text(kind, String::chr(sample), "zh_Hans", "Hans", weight, 100, italic));
+	found.append_array(system_fonts::paths_for_text(kind, String::chr(sample), "zh_Hans", "Hans", weight, italic));
 	for (int64_t i = 0; i < found.size(); i++) {
 		found.set(i, found[i].get_slice("::", 0));
 	}
@@ -333,10 +334,10 @@ void Fonts::warm(const PackedStringArray &languages) {
 		const char32_t sample = code == "Jpan" ? U'あ' : (code == "Kore" ? U'한' : U'永');
 		for (const int weight : { 400, 700 }) {
 			if (os->get_name() == "macOS") {
-				read_ahead(os->get_system_font_path(script.mac, weight));
+				read_ahead(system_fonts::path_of(script.mac, weight, false));
 				continue;
 			}
-			const PackedStringArray found = system_fonts("sans-serif", sample, language, script, weight, false);
+			const PackedStringArray found = files_for("sans-serif", sample, language, script, weight, false);
 			for (int64_t f = 0; f < found.size(); f++) {
 				if (!is_serif(found[f])) {
 					read_ahead(found[f]);
@@ -390,7 +391,7 @@ RID Fonts::open_named(const String &family, const Font &font) {
 	if (family == "monospace") {
 		name = os->get_name() == "macOS" ? "menlo" : "monospace";
 	}
-	const String path = os->get_system_font_path(name, font.weight, 100, font.italic);
+	const String path = system_fonts::path_of(name, font.weight, font.italic);
 	if (path.is_empty()) {
 		return RID();
 	}
@@ -439,7 +440,7 @@ void Fonts::add_system(Font &font, char32_t sample) {
 	for (int64_t i = 0; i < font.families.size(); i++) {
 		const String &family = font.families[i];
 		const bool own = std::any_of(faces.begin(), faces.end(), [&](const Face &face) { return face.family == family; });
-		if (!own && !is_generic(family) && add(os->get_system_font_path(family, font.weight, 100, font.italic), family)) {
+		if (!own && !is_generic(family) && add(system_fonts::path_of(family, font.weight, font.italic), family)) {
 			return;
 		}
 	}
@@ -447,7 +448,7 @@ void Fonts::add_system(Font &font, char32_t sample) {
 	const char *kind = serif ? "serif" : "sans-serif";
 	if (!is_east_asian(sample)) {
 		// Symbols, emoji and other scripts. Godot would find them too, but it reads the file again for every weight.
-		const PackedStringArray found = os->get_system_font_path_for_text(kind, String::chr(sample), font.language, "", font.weight, 100, font.italic);
+		const PackedStringArray found = system_fonts::paths_for_text(kind, String::chr(sample), font.language, "", font.weight, font.italic);
 		for (int64_t i = 0; i < found.size(); i++) {
 			if (add(found[i].get_slice("::", 0), String())) {
 				return;
@@ -456,10 +457,10 @@ void Fonts::add_system(Font &font, char32_t sample) {
 		return;
 	}
 	const Script script = script_of(font.language, sample);
-	if (os->get_name() == "macOS" && add(os->get_system_font_path(script.mac, font.weight, 100, font.italic), String(script.mac).to_lower())) {
+	if (os->get_name() == "macOS" && add(system_fonts::path_of(script.mac, font.weight, font.italic), String(script.mac).to_lower())) {
 		return;
 	}
-	const PackedStringArray found = system_fonts(kind, sample, font.language, script, font.weight, font.italic);
+	const PackedStringArray found = files_for(kind, sample, font.language, script, font.weight, font.italic);
 	// The style that was asked for first. A serif font is better than an empty box.
 	for (const bool wanted : { true, false }) {
 		for (int64_t i = 0; i < found.size(); i++) {

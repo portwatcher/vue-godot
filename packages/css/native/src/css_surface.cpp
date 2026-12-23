@@ -98,8 +98,11 @@ float CssSurface::advance(const RID &shaped) const {
 		return 0.0f;
 	}
 	const Vector2 first = ts->shaped_text_get_grapheme_bounds(shaped, range.x);
-	// At a boundary Godot returns the glyph that ends there.
-	const Vector2 last = ts->shaped_text_get_grapheme_bounds(shaped, range.y);
+	// At a boundary Godot returns the glyph that ends there, but nothing for one without a picture, such as a line break.
+	Vector2 last;
+	for (int64_t end = range.y; end > range.x && last == Vector2(); end--) {
+		last = ts->shaped_text_get_grapheme_bounds(shaped, end);
+	}
 	return float(MAX(first.y, last.y));
 }
 
@@ -1232,6 +1235,7 @@ void CssSurface::follow_typing() {
 		}
 		return;
 	}
+	const bool focused = has_focus();
 	if (input.restart) {
 		grab_focus();
 	}
@@ -1244,7 +1248,8 @@ void CssSurface::follow_typing() {
 	}
 	if (keyboard && input.restart) {
 		int32_t ends[2] = { int32_t(input.selection[0]), int32_t(input.selection[1]) };
-		if (OS::get_singleton()->has_feature("android")) {
+		const bool android = OS::get_singleton()->has_feature("android");
+		if (android) {
 			// Android counts UTF-16 units.
 			for (int32_t &end : ends) {
 				int32_t pairs = 0;
@@ -1255,7 +1260,18 @@ void CssSurface::follow_typing() {
 			}
 		}
 		// Any end but -1 counts as a selection, also an empty one.
-		display->virtual_keyboard_show(input.text, caret, DisplayServer::VirtualKeyboardType(input.kind), -1, ends[0], ends[0] == ends[1] ? -1 : ends[1]);
+		const auto show = [&] {
+			display->virtual_keyboard_show(input.text, caret, DisplayServer::VirtualKeyboardType(input.kind), -1, ends[0], ends[0] == ends[1] ? -1 : ends[1]);
+		};
+		show();
+		// Godot for Android sets the type of the keyboard after the text. A change between one line, several lines and a
+		// password puts the text in again and the caret at its start, where Backspace finds nothing. The second call has
+		// the right type from the beginning. Another control can have used the keyboard while this one had no focus.
+		static int64_t last_kind = -1;
+		if (android && (!focused || last_kind != int64_t(input.kind)) && ends[1] > 0) {
+			show();
+		}
+		last_kind = input.kind;
 	}
 }
 
