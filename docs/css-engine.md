@@ -439,7 +439,7 @@ Godot 4.8 editor binary, 412x915 window. First run after start, middle of three 
 | Boxes, text shaping, layout | 5.5 ms | 12.3 ms |
 | Paint | 1.8 ms | 3.2 ms |
 | Mount without load | 7.6 ms | 17.8 ms |
-| Mount again (median of 15) | 8.7 ms | 16.0 ms |
+| Mount again (median of 15) | 5.0 ms | 14.7 ms |
 | One colour class (median) | 0.01 ms | 0.10 ms |
 | One size class (median) | 0.02 ms | 0.14 ms |
 
