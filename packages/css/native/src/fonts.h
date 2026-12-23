@@ -43,6 +43,26 @@ public:
 	const String &language(uint32_t font) const { return fonts[font].language; }
 	/// `size` is in CSS pixels. Fonts with an optical size axis have another cut for each size.
 	void split(uint32_t font, float size, const String &text, std::vector<Part> &out);
+	/// How to shape and draw text of `size` CSS pixels.
+	///
+	/// Godot sends the whole texture of a font to the graphics card again after each new glyph that it draws, and a page
+	/// has up to a hundred of them. `prepare` makes the glyphs before the drawing, so that one time is enough. This only
+	/// finds glyphs with a whole number of pixels. On dense screens the text is therefore shaped at 64 px and scaled.
+	struct Cut {
+		int shaped = 0;
+		/// Pixels of the screen, or 0 where `prepare` cannot help.
+		int drawn = 0;
+		bool dense = false;
+	};
+	Cut cut_for(float size) const;
+	/// Pixels of the screen for each pixel of a text that was shaped for a dense screen and has this scale.
+	float density(float scale) const;
+	/// Remembers the characters of a text for `prepare`.
+	void expect(const Part &part, const String &text, const Cut &cut);
+	/// Makes the glyphs of new characters. Call it before drawing.
+	void prepare();
+	/// Shaping needs widths with fractions of a pixel. Drawing at a scale must not move glyphs by such fractions.
+	void set_drawing(bool drawing);
 
 private:
 	using Ranges = std::vector<std::pair<char32_t, char32_t>>;
@@ -88,6 +108,16 @@ private:
 	/// All font objects, by their file and look. Font lists of several languages and sizes share them.
 	HashMap<String, RID> cuts;
 	float pixel_ratio = 1.0f;
+	/// Characters by the hash of their font list and size.
+	HashMap<uint64_t, HashSet<char32_t>> expected;
+	struct Glyph {
+		RID font;
+		int pixels = 0;
+		int64_t index = 0;
+	};
+	std::vector<Glyph> missing;
+	bool drawing = false;
+	bool is_dense() const { return pixel_ratio >= 1.5f; }
 
 	void read_ahead(const String &path);
 	const PackedByteArray &contents(const String &path);

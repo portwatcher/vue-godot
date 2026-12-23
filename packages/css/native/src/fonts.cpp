@@ -11,6 +11,8 @@ namespace godot {
 namespace {
 
 constexpr int METRICS_SIZE = 1000;
+/// A power of two, so that Godot can draw it with every whole number of pixels.
+constexpr int DENSE_SIZE = 64;
 /// From this weight on, a font without a bold cut is drawn thicker.
 constexpr int BOLD = 600;
 /// Thickness that Godot adds to the outline of a glyph, as a part of the font size.
@@ -198,9 +200,72 @@ RID Fonts::at_size(const Member &member, const Font &font, float size) {
 }
 
 void Fonts::set_pixel_ratio(float ratio) {
+	set_drawing(false);
 	pixel_ratio = ratio;
+	// Godot forgets the glyphs when this changes.
+	expected.clear();
+	missing.clear();
 	for (const KeyValue<String, RID> &entry : cuts) {
 		ts->font_set_oversampling(entry.value, ratio);
+	}
+}
+
+Fonts::Cut Fonts::cut_for(float size) const {
+	if (is_dense()) {
+		return { DENSE_SIZE, int(std::lround(density(size / DENSE_SIZE) * DENSE_SIZE)), true };
+	}
+	const int whole = MAX(1, int(std::lround(size)));
+	return { whole, pixel_ratio == 1.0f ? whole : 0, false };
+}
+
+float Fonts::density(float scale) const {
+	// Godot takes no less than a tenth of the size, and without any scale it rounds the places of the letters.
+	const int drawn = MAX(DENSE_SIZE / 10 + 1, int(std::lround(scale * DENSE_SIZE * pixel_ratio)));
+	return float(drawn == DENSE_SIZE ? drawn + 1 : drawn) / DENSE_SIZE;
+}
+
+void Fonts::expect(const Part &part, const String &text, const Cut &cut) {
+	if (part.chain.is_empty() || cut.drawn == 0) {
+		return;
+	}
+	const uint64_t list = uint64_t(RID(part.chain[0]).get_id()) * 0x9E3779B97F4A7C15ull ^ uint64_t(part.chain.size()) << 32 ^ uint64_t(cut.drawn);
+	HashSet<char32_t> *known = expected.getptr(list);
+	if (known == nullptr) {
+		known = &expected.insert(list, HashSet<char32_t>())->value;
+	}
+	for (int64_t i = part.start; i < part.start + part.length; i++) {
+		const char32_t c = text[i];
+		if (c <= ' ' || known->has(c)) {
+			continue;
+		}
+		known->insert(c);
+		for (int64_t f = 0; f < part.chain.size(); f++) {
+			const RID font = part.chain[f];
+			if (ts->font_has_char(font, c)) {
+				missing.push_back({ font, cut.drawn, ts->font_get_glyph_index(font, cut.shaped, c, 0) });
+				break;
+			}
+		}
+	}
+}
+
+void Fonts::prepare() {
+	for (const Glyph &glyph : missing) {
+		// Without a scale Godot draws a glyph at one of four places inside of a pixel, given by these bits.
+		for (int64_t place = 0; place < (is_dense() ? 1 : 4); place++) {
+			ts->font_get_glyph_texture_idx(glyph.font, Vector2i(glyph.pixels, 0), glyph.index | place << 27);
+		}
+	}
+	missing.clear();
+}
+
+void Fonts::set_drawing(bool now) {
+	if (drawing == now || !is_dense()) {
+		return;
+	}
+	drawing = now;
+	for (const KeyValue<String, RID> &entry : cuts) {
+		ts->font_set_subpixel_positioning(entry.value, now ? TextServer::SUBPIXEL_POSITIONING_DISABLED : TextServer::SUBPIXEL_POSITIONING_ONE_QUARTER);
 	}
 }
 

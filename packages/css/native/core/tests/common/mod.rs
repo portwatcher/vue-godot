@@ -11,6 +11,7 @@ use vuegodot_css_core::value::Rgba;
 #[derive(Default)]
 pub struct Log {
     pub boxes: usize,
+    pub last_box: [f32; 2],
     pub live_items: i32,
     pub live_paragraphs: i32,
     pub texts: usize,
@@ -158,9 +159,11 @@ impl Host for Double {
     fn clear_item(&mut self, item: u32) {
         self.item(item);
     }
-    fn draw_box(&mut self, item: u32, _: &BoxPaint) {
+    fn draw_box(&mut self, item: u32, paint: &BoxPaint) {
         self.item(item);
-        self.log.borrow_mut().boxes += 1;
+        let mut log = self.log.borrow_mut();
+        log.boxes += 1;
+        log.last_box = [paint.w, paint.h];
     }
     fn draw_text(&mut self, item: u32, part: u32, x: f32, _: f32, _: Rgba) {
         self.item(item);

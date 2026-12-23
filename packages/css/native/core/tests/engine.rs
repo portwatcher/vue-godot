@@ -1088,6 +1088,9 @@ fn dashed_borders_are_drawn_in_parts() {
     assert!(boxes(&mut page, "width: 100px; height: 40px; border: 2px dashed red") > 20);
     assert!(boxes(&mut page, "width: 100px; height: 40px; border: 4px dotted red; border-radius: 9px") > 20);
     assert_eq!(page.engine.computed(2, "border-top-style", 0), "dotted");
+    // The background comes first and does not cover the dashes.
+    assert!(boxes(&mut page, "width: 100px; height: 40px; border: 2px dashed red; background: blue") > 20);
+    assert!(page.log.borrow().last_box[0] < 10.0);
 }
 
 #[test]
