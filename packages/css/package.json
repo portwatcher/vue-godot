@@ -1,9 +1,13 @@
 {
   "name": "@vue-godot/css",
-  "version": "0.0.0",
-  "private": true,
+  "version": "0.0.1",
   "description": "CSS engine for Vue Godot: build-time CSS compiler and native cascade, layout and paint",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/portwatcher/vue-godot.git",
+    "directory": "packages/css"
+  },
   "license": "MIT",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -23,6 +27,13 @@
       "import": "./dist/compiler/index.js",
       "default": "./dist/compiler/index.js"
     }
+  },
+  "files": [
+    "dist",
+    "!**/*.uid"
+  ],
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "build": "npx tsc -p .",
