@@ -1,0 +1,30 @@
+<div style="padding: 16px">
+  <!-- Every item names an area. -->
+  <section style="display: grid; width: 124px; gap: 2px; grid-template-columns: repeat(3, 40px); grid-template-rows: repeat(3, 40px); grid-template-areas: '. up .' 'left center right' '. down .'">
+    <div style="grid-area: down; background: #fca5a5"></div>
+    <div style="grid-area: right; background: #fdba74"></div>
+    <div style="grid-row: center; grid-column: center; background: #fde047"></div>
+    <div style="grid-area: left; background: #86efac"></div>
+    <div style="grid-area: up; background: #93c5fd"></div>
+  </section>
+  <!-- Areas of several cells, and tracks that share the space. -->
+  <section style="display: grid; margin-top: 16px; gap: 8px; grid-template-columns: 80px 1fr 1fr; grid-template-areas: 'head head head' 'side main main' 'side foot .'">
+    <div style="grid-area: main; height: 60px; background: #93c5fd"></div>
+    <div style="grid-area: head; height: 24px; background: #fca5a5"></div>
+    <div style="grid-area: foot; height: 30px; background: #fde047"></div>
+    <div style="grid-area: side; background: #86efac"></div>
+  </section>
+  <!-- An area names the lines "x-start" and "x-end" around it. -->
+  <section style="display: grid; margin-top: 16px; gap: 2px; grid-template-columns: repeat(3, 40px); grid-template-rows: repeat(3, 20px); grid-template-areas: 'a b c'">
+    <div style="grid-row: 1; grid-column: a-start / b-end; background: #fca5a5"></div>
+    <div style="grid-row: 2; grid-column: a-end / c-end; background: #86efac"></div>
+    <div style="grid-row: 3; grid-column: b / c; background: #93c5fd"></div>
+  </section>
+  <!-- The lines "x-start" and "x-end" make an area, and a number picks one of the lines with the same name. -->
+  <section style="display: grid; margin-top: 16px; gap: 2px; grid-template-columns: [wide-start] 40px [mid-start col] 40px [mid-end col] 40px [wide-end]; grid-template-rows: repeat(4, 20px)">
+    <div style="grid-row: 1; grid-column: wide; background: #fca5a5"></div>
+    <div style="grid-row: 2; grid-column: mid; background: #86efac"></div>
+    <div style="grid-row: 3; grid-column: 2 col; background: #93c5fd"></div>
+    <div style="grid-row: 4; grid-column: 1 / col; background: #fde047"></div>
+  </section>
+</div>

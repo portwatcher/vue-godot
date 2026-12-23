@@ -537,6 +537,67 @@ fn a_keyword_can_limit_the_root() {
     assert_eq!(page.rect(2), [0.0, 0.0, 30.0, 5.0]);
 }
 
+const NAMED_GRID: &str = "display: grid; width: 124px; gap: 2px; grid-template-columns: repeat(3, 40px); grid-template-rows: repeat(3, 40px)";
+
+#[test]
+fn a_grid_item_finds_its_named_area() {
+    let grid = format!("{NAMED_GRID}; grid-template-areas: '. up .' 'left center right' '. down .'");
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", &grid),
+        (3, 2, "div", "", "grid-area: up"),
+        (4, 2, "div", "", "grid-area: left"),
+        (5, 2, "div", "", "grid-row: center; grid-column: center"),
+        (6, 2, "div", "", "grid-area: right"),
+        (7, 2, "div", "", "grid-row-start: down; grid-row-end: down; grid-column-start: down; grid-column-end: down"),
+        // From the left edge of one area to the right edge of another.
+        (8, 2, "div", "", "grid-row: up; grid-column: left / right"),
+    ]);
+    assert_eq!(page.rect(2)[2..], [124.0, 124.0]);
+    assert_eq!(page.rect(3), [42.0, 0.0, 40.0, 40.0]);
+    assert_eq!(page.rect(4), [0.0, 42.0, 40.0, 40.0]);
+    assert_eq!(page.rect(5), [42.0, 42.0, 40.0, 40.0]);
+    assert_eq!(page.rect(6), [84.0, 42.0, 40.0, 40.0]);
+    assert_eq!(page.rect(7), [42.0, 84.0, 40.0, 40.0]);
+    assert_eq!(page.rect(8), [0.0, 0.0, 124.0, 40.0]);
+}
+
+#[test]
+fn a_grid_item_finds_a_named_line() {
+    let grid = format!("{NAMED_GRID}; grid-template-columns: [a] 40px [a] 40px [b] 40px");
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", &grid),
+        (3, 2, "div", "", "grid-row: 1; grid-column: a / b"),
+        // A number picks the line of that name, and the end stays automatic.
+        (4, 2, "div", "", "grid-row: 2; grid-column: 2 a"),
+        (5, 2, "div", "", "grid-row: 3; grid-column: 1 a / 2 a"),
+    ]);
+    assert_eq!(page.rect(3), [0.0, 0.0, 82.0, 40.0]);
+    assert_eq!(page.rect(4), [42.0, 42.0, 40.0, 40.0]);
+    assert_eq!(page.rect(5), [0.0, 84.0, 40.0, 40.0]);
+}
+
+#[test]
+fn a_named_area_and_its_start_and_end_lines_name_each_other() {
+    let areas = format!("{NAMED_GRID}; grid-template-areas: 'a b c'");
+    let lines = format!("{NAMED_GRID}; grid-template-columns: [wide-start] 40px [mid-start] 40px [mid-end] 40px [wide-end]");
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", &areas),
+        (3, 2, "div", "", "grid-row: 1; grid-column: a-start / b-end"),
+        (4, 2, "div", "", "grid-row: 2; grid-column: a-end / c-end"),
+        (5, 1, "div", "", &lines),
+        (6, 5, "div", "", "grid-row: 1; grid-column: wide"),
+        (7, 5, "div", "", "grid-row: 2; grid-column: mid"),
+    ]);
+    assert_eq!(page.rect(3), [0.0, 0.0, 82.0, 40.0]);
+    assert_eq!(page.rect(4), [42.0, 42.0, 82.0, 40.0]);
+    // The second grid is below the first one.
+    assert_eq!(page.rect(6), [0.0, 124.0, 124.0, 40.0]);
+    assert_eq!(page.rect(7), [42.0, 166.0, 40.0, 40.0]);
+}
+
 #[test]
 fn a_grid_that_overflows_keeps_the_rows_of_clipped_items() {
     let mut page = Page::new(&[
