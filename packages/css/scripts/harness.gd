@@ -12,6 +12,8 @@ var presses := 0
 ## The picture of the "late" step, and how often the listener of the "close" step ran.
 var late: Texture2D
 var closed := 0
+## The first page of a benchmark with `warm`, which knows its fonts already.
+var warm: Control
 
 
 func _initialize() -> void:
@@ -35,7 +37,7 @@ func _initialize() -> void:
 
 ## The app of `bench-android.mjs`. It reads its options from a file, so a new measurement needs no new package:
 ## `pages` (all by default), `dir` (pages outside the package), `rounds`, `run` (comes back in the results), and `show`
-## (seconds; shows the first page and measures nothing).
+## (seconds; shows the first page and measures nothing), and `warm` (languages for `warm_fonts`, a second before the first page).
 func installed() -> void:
 	var config: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://bench/app.json"))
 	var options := {}
@@ -48,6 +50,9 @@ func installed() -> void:
 	var device := {"settled": ready, "window": str(DisplayServer.window_get_size()), "gpu": RenderingServer.get_video_adapter_name(), "debug": OS.is_debug_build(), "cpu": OS.get_processor_name()}
 	for name: String in options.get("pages", config.pages):
 		base = "%s/%s/" % [folder, name]
+		if not FileAccess.file_exists(base + "job.json"):
+			print("[css-bench] ", JSON.stringify({"about": {"page": name, "run": options.get("run", ""), "device": {}, "elements": 0}}))
+			continue
 		job = JSON.parse_string(FileAccess.get_file_as_string(base + "job.json"))
 		job.rounds = options.get("rounds", job.rounds)
 		device.ratio = ratio()
@@ -59,6 +64,11 @@ func installed() -> void:
 			page.paint()
 			await create_timer(options.show).timeout
 			break
+		if options.get("warm", ""):
+			warm = surface()
+			var call := timed(func() -> void: warm.warm_fonts(options.warm))
+			await create_timer(1.0).timeout
+			device.warm = "%s: %.1f ms" % [options.warm, call]
 		var answer := await bench()
 		# A log line has a limit, so each part is a line.
 		for key: String in answer:
@@ -192,7 +202,8 @@ func bench() -> Dictionary:
 	for round_index in int(job.rounds):
 		if page:
 			page.free()
-		page = surface()
+		page = warm if warm else surface()
+		warm = null
 		root.add_child(page)
 		var step := {}
 		var start := Time.get_ticks_usec()
@@ -370,6 +381,13 @@ func perform(page: Control, step: Dictionary) -> void:
 				event.unicode = character.unicode_at(0)
 				event.pressed = true
 				send(event)
+		"pick":
+			# The colour picker is a window of its own, a child of the surface.
+			for popup: Node in page.get_children(true):
+				if popup is PopupPanel:
+					var picker: ColorPicker = popup.get_child(0)
+					picker.color_changed.emit(Color.html(step.color))
+					popup.hide()
 		"value":
 			page.set_text_value(int(step.id), step.text)
 	await process_frame

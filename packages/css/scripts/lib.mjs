@@ -18,8 +18,13 @@ export const FONT = {
   file: require.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'),
 }
 
+/** The same typeface with an optical size axis, for the pages that ask for it. */
+const EXTRA_FONTS = {
+  'text-looks': [{ family: 'Inter Optical', file: require.resolve('@fontsource-variable/inter/files/inter-latin-opsz-normal.woff2') }],
+}
+
 /** The public pages, which every tool uses by default. */
-export const FIXTURES = ['login-card', 'layout-mix', 'controls', 'list', 'pictures', 'wrapping', 'languages', 'icons', 'gradients']
+export const FIXTURES = ['login-card', 'layout-mix', 'controls', 'list', 'pictures', 'wrapping', 'languages', 'icons', 'gradients', 'parts', 'text-looks', 'borders']
 /** Tailwind only writes classes that it sees; these are the ones the benchmark adds. */
 export const BENCH_CLASSES = ['opacity-60', 'btn-active', 'w-full', 'bg-red-500', 'transition-none']
 
@@ -218,10 +223,11 @@ export function runGodot(job, { window = false } = {}) {
 export async function preparePage(name, { css, html, extraClasses, viewport = [412, 915], ratio = 1, fonts = [] } = {}) {
   fs.mkdirSync(artifacts, { recursive: true })
   const source = html ?? fixtureHtml(name)
+  const loaded = [FONT, ...(EXTRA_FONTS[name] ?? []), ...fonts]
   const sheet = css ?? (await tailwind(source, extraClasses))
   const compiled = compileCss(sheet)
   const ua = compileCss(fs.readFileSync(path.join(packageRoot, 'src/ua.css'), 'utf8'))
-  const chrome = await readInChrome(pageDocument(source, sheet, [FONT, ...fonts]), { width: viewport[0], height: viewport[1], ratio })
+  const chrome = await readInChrome(pageDocument(source, sheet, loaded), { width: viewport[0], height: viewport[1], ratio })
   const file = (suffix, data) => {
     const target = path.join(artifacts, `${name}.${suffix}`)
     fs.writeFileSync(target, data)
@@ -240,7 +246,7 @@ export async function preparePage(name, { css, html, extraClasses, viewport = [4
       name,
       viewport,
       ratio,
-      fonts: [FONT, ...fonts],
+      fonts: loaded,
       ua: file('ua.vgcss', ua.table),
       table: file('app.vgcss', compiled.table),
       batch: file('mount.bin', mountBatch(chrome.nodes)),

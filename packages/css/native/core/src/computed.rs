@@ -3,7 +3,7 @@
 use crate::dom::{Kind, NONE};
 use crate::engine::Engine;
 use crate::motion::{Easing, Motion, Way};
-use crate::style::{Align, Case, Fit, LineHeight, Lp, Outer, Prop, Style, VAlign};
+use crate::style::{LineLook, line, Align, Case, Fit, LineHeight, Lp, Outer, Prop, Style, VAlign};
 use crate::value::{Calc, Rgba, Tok, Unit};
 use taffy::geometry::Rect;
 use taffy::style::{AlignContent, AlignItems, BoxSizing, CompactLength, Display, FlexDirection, FlexWrap, Overflow, Position};
@@ -222,7 +222,12 @@ impl Engine {
         let margin = used.map_or_else(|| [l.margin.top, l.margin.right, l.margin.bottom, l.margin.left].map(|v| self.length_text(v.into_raw())), |u| edge(u.margin));
         let inset = [l.inset.top, l.inset.right, l.inset.bottom, l.inset.left].map(|v| self.length_text(v.into_raw()));
         let border = crate::paint::borders(s).map(px);
-        let lines = s.border_on.map(|on| if on { "solid".to_string() } else { "none".to_string() });
+        let lines = s.border_look.map(|look| match look {
+            LineLook::None => "none".to_string(),
+            LineLook::Solid => "solid".into(),
+            LineLook::Dashed => "dashed".into(),
+            LineLook::Dotted => "dotted".into(),
+        });
         let radius = |i: usize| two(lp(s.radius[i][0]), lp(s.radius[i][1]));
         let side = |value: f32, padding: f32, border: f32| if l.box_sizing == BoxSizing::BorderBox { px(value) } else { px((value - padding - border).max(0.0)) };
         let limit = |v: CompactLength, none: &str| if v.is_auto() { none.to_string() } else { self.length_text(v) };
@@ -352,7 +357,12 @@ impl Engine {
             }
             .into(),
             Prop::TextOverflow => if s.ellipsis { "ellipsis".into() } else { "clip".into() },
-            Prop::TextDecorationLine => if s.underline { "underline".into() } else { "none".into() },
+            Prop::TextDecorationLine => {
+                let names = [(line::UNDER, "underline"), (line::OVER, "overline"), (line::THROUGH, "line-through")];
+                let on: Vec<&str> = names.iter().filter(|(bit, _)| s.decoration.lines & bit != 0).map(|(_, name)| *name).collect();
+                if on.is_empty() { "none".into() } else { on.join(" ") }
+            }
+            Prop::TextDecorationColor => rgb(s.decoration.color.unwrap_or(s.text.color)),
             Prop::VerticalAlign => match s.vertical_align {
                 VAlign::Baseline => "baseline".into(),
                 VAlign::Top => "top".into(),

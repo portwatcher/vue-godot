@@ -1,0 +1,2 @@
+.tick { display: block }
+.tick::before { counter-increment: step; content: counter(step) '/' counters(step, '.', lower-roman) }

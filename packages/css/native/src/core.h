@@ -50,6 +50,7 @@ struct VgcssItemState {
 	float opacity;
 	uint32_t clip;
 	float clip_rect[4];
+	uint32_t masked;
 	float scroll[2];
 };
 
@@ -87,7 +88,11 @@ struct VgcssHost {
 	void (*draw_picture)(void *, uint32_t, uint32_t, const float *, const float *, const float (*)[2]);
 	void (*let_go)(void *, uint32_t);
 	void (*draw_mesh)(void *, uint32_t, const float (*)[2], const VgcssRgba *, size_t);
-	void (*draw_vector)(void *, uint32_t, const uint8_t *, size_t, const float *, const VgcssRgba *);
+	void (*draw_vector)(void *, uint32_t, const uint8_t *, size_t, const float *, const VgcssRgba *, bool);
+	/// What the drawing that follows belongs to: 0 the item, 1 its mask, 2 the shape that cuts its content.
+	void (*mask)(void *, uint32_t, uint32_t);
+	void (*pick_color)(void *, uint32_t, const uint8_t *, size_t);
+	float (*cut)(void *, uint32_t, float, bool);
 };
 
 struct VgcssStats {
@@ -113,6 +118,7 @@ void vgcss_time(VgcssEngine *, double now);
 void vgcss_pointer(VgcssEngine *, uint32_t phase, int32_t id, uint32_t kind, float x, float y, int32_t button, uint32_t buttons, uint32_t modifiers);
 void vgcss_cancel_pointers(VgcssEngine *);
 void vgcss_wheel(VgcssEngine *, float x, float y, float dx, float dy, uint32_t modifiers);
+void vgcss_set_android_keyboard(VgcssEngine *, bool on);
 void vgcss_key(VgcssEngine *, bool down, uint32_t keycode, uint32_t physical, uint32_t unicode, bool repeat, uint32_t modifiers);
 void vgcss_compose(VgcssEngine *, const uint8_t *data, size_t length, uint32_t caret);
 void vgcss_frame(VgcssEngine *, double now);
@@ -135,6 +141,8 @@ void vgcss_show_top_layer(VgcssEngine *, uint32_t id, uint32_t kind);
 void vgcss_hide_top_layer(VgcssEngine *, uint32_t id);
 bool vgcss_go_back(VgcssEngine *);
 bool vgcss_text_state(VgcssEngine *, uint32_t id, const uint8_t **data, size_t *length, uint32_t *selection);
+/// A colour that the user chose, `#rrggbb`. `over` ends the choice; the text can then be empty.
+void vgcss_picked(VgcssEngine *, uint32_t id, const uint8_t *data, size_t length, bool over);
 void vgcss_set_text_state(VgcssEngine *, uint32_t id, const uint8_t *data, size_t length, int32_t start, int32_t end);
 void vgcss_computed(VgcssEngine *, uint32_t id, const uint8_t *name, size_t name_length, uint32_t pseudo, const uint8_t **data, size_t *length);
 bool vgcss_set_picture(VgcssEngine *, uint32_t id, float width, float height);

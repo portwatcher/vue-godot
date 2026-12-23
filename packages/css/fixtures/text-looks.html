@@ -1,0 +1,23 @@
+<main class="flex w-full flex-col gap-3 bg-base-100 p-4">
+  <p class="w-40 truncate border">One line that is too long for its box</p>
+  <p class="w-40 truncate border">Short</p>
+  <p class="line-clamp-2 w-48 border">Two lines are shown, and the rest of this text is cut off at the end of them.</p>
+  <div class="flex w-56 gap-2 border"><span class="min-w-0 flex-1 truncate">A <b>name with</b> parts of its own</span><span>12:30</span></div>
+  <p>A <a class="link">link</a>, a <a class="link link-primary" href="#">coloured link</a> and <span class="underline decoration-2 underline-offset-4">a lower line</span>.</p>
+  <p><span class="line-through">Old price</span> <span class="text-error underline decoration-dotted">new price</span> <s>gone <b>too</b></s></p>
+  <h2 class="text-[28px] font-bold [font-family:'Inter_Optical']">Optical size 28</h2>
+  <p class="text-sm [font-family:'Inter_Optical']">Optical size of a small text</p>
+  <p class="font-[monospace] text-sm">const answer = 42; iiii WWWW</p>
+  <pre class="rounded-box bg-base-200 p-3 text-xs [font-family:monospace]">if (ready) {
+  start()
+}</pre>
+  <div class="flex items-center gap-4">
+    <span class="loading loading-spinner"></span>
+    <span class="size-10 bg-primary [mask:linear-gradient(to_right,#000,transparent)]"></span>
+    <span class="size-10 rounded bg-linear-to-br from-red-500 to-blue-500 [mask-image:radial-gradient(circle,#000_50%,transparent_51%)]"></span>
+    <span class="size-10 bg-success" style="mask: url(&quot;data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2l10 20H2z'/%3E%3C/svg%3E&quot;) center / contain no-repeat"></span>
+    <span class="mask mask-hexagon size-12 bg-warning"></span>
+    <span class="mask mask-squircle size-12 bg-info"></span>
+  </div>
+  <div class="h-20 w-56 overflow-hidden [mask-image:linear-gradient(to_bottom,#000_40%,transparent)]"><p>Text that fades away at the bottom of its box, line after line, until there is nothing left of it to read.</p></div>
+</main>

@@ -64,6 +64,17 @@ class CssSurface : public Control {
 		RID rid;
 		/// Clipped child item that holds text and children when the box clips.
 		RID content;
+		/// Parent of `content` when the box has round corners: its drawing says where the content shows.
+		RID cut;
+		/// Parent of `rid` when the box has a mask: its drawing says with its alpha what of the box shows.
+		RID mask;
+		/// Where drawing goes now: 0 the box, 1 `mask`, 2 `cut`.
+		uint32_t part = 0;
+		/// Textures of drawings that move, in the order of the drawing, and how many are in use.
+		std::vector<std::pair<RID, Vector2i>> moving;
+		size_t moving_used = 0;
+
+		RID canvas() const { return part == 1 ? mask : (part == 2 ? cut : rid); }
 	};
 
 	VgcssEngine *engine = nullptr;
@@ -126,10 +137,15 @@ class CssSurface : public Control {
 	uint32_t shape(const VgcssRun *runs, size_t count, float *width);
 	size_t wrap(uint32_t id, float width, uint32_t flags, VgcssSeg *out, size_t capacity);
 	void free_paragraph(uint32_t id);
+	float cut_segment(uint32_t segment, float width, bool keep_one);
 	float caret_x(uint32_t segment_id, uint32_t character) const;
 	uint32_t hit_char(uint32_t segment_id, float x) const;
 	void update_item(uint32_t id, const VgcssItemState &state);
 	void draw_box(uint32_t id, const VgcssBox &box);
+	void pick_color(uint32_t element, const String &value);
+	void color_picked(const Color &color, uint32_t element);
+	void color_chosen(uint32_t element, Object *popup);
+	static void free_item_rids(const Item &item);
 	void draw_text(uint32_t id, uint32_t segment, Vector2 position, Color color);
 	void draw_picture(uint32_t id, const Ref<Texture2D> &texture, const Rect2 &rect, const Rect2 &part, const float (*radius)[2]);
 	void place_slots();
@@ -146,6 +162,7 @@ public:
 
 	/// Registers font data for a family. Variable fonts get a `wght` axis. `unicode_range` is empty for every character.
 	void add_font(const String &family, const PackedByteArray &data, const String &unicode_range);
+	void warm_fonts(const String &languages);
 	bool load_table(const PackedByteArray &table, bool user_agent);
 	void set_environment(Vector2 viewport, bool dark, bool reduced_motion, bool hover);
 	/// Physical pixels for each CSS pixel, and the safe area: top, right, bottom, left.

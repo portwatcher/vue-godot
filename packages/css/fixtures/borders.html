@@ -1,0 +1,23 @@
+<main class="flex w-full flex-col gap-4 bg-base-100 p-4">
+  <div class="w-64 overflow-hidden rounded-2xl border">
+    <div class="h-12 bg-primary"></div>
+    <p class="bg-base-200 p-2">The corners of this card cut both parts</p>
+  </div>
+  <div class="h-20 w-64 overflow-hidden rounded-3xl bg-base-200"><div class="ml-1 h-10 bg-secondary"></div></div>
+  <div class="h-24 w-64 overflow-y-auto rounded-2xl bg-base-200"><div class="h-16 bg-accent"></div><div class="h-16 bg-info"></div></div>
+  <div class="flex gap-4">
+    <div class="h-16 w-24 border-2 border-dashed border-primary"></div>
+    <div class="h-16 w-24 rounded-xl border-2 border-dashed border-primary"></div>
+    <div class="h-16 w-24 rounded-xl border-4 border-dotted border-error"></div>
+  </div>
+  <div class="flex gap-4"><p class="border-b border-dashed">Only below</p><p class="border-l-4 border-dotted pl-2">Only left</p></div>
+  <p class="relative isolate w-48 p-2 text-white">Text over a negative level<span class="absolute inset-0 -z-10 rounded-lg bg-neutral"></span></p>
+  <div class="grid w-72 place-items-center">
+    <form class="flex w-11/12 flex-col border"><h2 class="px-6 text-lg font-bold">A title that needs two lines in its column</h2><p>Text below the title</p></form>
+  </div>
+  <div class="w-72"><ul class="inline-grid w-full auto-cols-[1fr] grid-flow-col bg-base-200"><li class="border">One</li><li class="border">Second</li><li class="border">3</li></ul></div>
+  <p class="w-48 border">Line with <span class="inline-block border px-1">a box whose text is longer than the line</span> in it</p>
+  <p class="after:grid after:size-8 after:place-items-center after:rounded-full after:bg-primary after:text-white after:content-['7']">A number in a circle</p>
+  <progress value="0.4"></progress>
+  <progress class="h-2 w-48 appearance-none overflow-hidden rounded-full bg-base-300 text-primary [&::-webkit-progress-bar]:bg-transparent [&::-webkit-progress-value]:bg-current" value="0.4"></progress>
+</main>

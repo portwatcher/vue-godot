@@ -53,6 +53,32 @@ transform on that item, without JavaScript, cascade or layout.
 - `CssSurface` breaks lines itself. Godot gives the places where a line can break; `word-break`, `overflow-wrap`, `text-wrap` and
   the spaces at the end of a line follow CSS. `overflow-wrap: anywhere` makes the minimum width of the box smaller, `break-word`
   does not.
+- A font with an `opsz` axis gets the font size as its optical size, in steps of half a pixel (`font-optical-sizing: auto`).
+- `monospace` is the monospaced font of the system.
+- `text-overflow: ellipsis` and `line-clamp` cut a line between two letters and add the dots. The box keeps the scroll width of the
+  whole text.
+- A text line (`underline`, `overline`, `line-through`) belongs to the element that asks for it and goes through the inline
+  content inside, in the colour of that element. Its place and thickness come from the font, `text-decoration-thickness` and
+  `text-underline-offset`.
+
+### Counters
+
+- `counter()` and `counters()` in `content` work with `counter-reset`, `counter-increment` and `counter-set`. The styles are the
+  decimal, alphabetic and Roman ones; any other style shows digits. The numbers are written before each layout.
+
+### Masks and SVG pictures
+
+- `mask-image` and `background-image` take gradients and SVG documents in `data:` addresses. An address of a file draws nothing.
+- A box with only a background colour and one mask layer is a silhouette: the engine draws the shape in that colour, which costs
+  no more than an icon. Any other mask cuts the box and all that is inside with a canvas group of Godot.
+- `animate` and `animateTransform` in such a document run about 30 times each second while the box is on the screen.
+
+### Round corners with `overflow`
+
+- A box that clips cuts its content with a rectangle, which costs nothing. The corners need more only when something shows there.
+- A box inside that fills the corner takes over its radius: a picture or a header in a card needs no mask.
+- Anything else, and everything that scrolls, is cut with a canvas group of Godot. Godot cannot nest these groups. So the
+  outermost round clip wins, and a box that has something with a `mask` inside cuts with the rectangle.
 
 ### Containers, limits and legends
 
@@ -131,6 +157,7 @@ strings. So a document has one `ChangeBatch`, and every result of `take()` must 
 | `setState(id, bits, on)` | Sets or clears `STATE_BITS`, for states that script decides |
 | `setRoot(id)` | The element that fills the surface: `html` |
 | `setNaturalSize(id, width, height)` | Intrinsic size of a replaced element, in CSS pixels |
+| `setFallbackText(id, text)` | Shows the `alt` of an `img` that failed. `null` or an empty text makes it a picture again |
 
 Special attributes:
 
@@ -214,6 +241,7 @@ Special attributes:
   every element with `tabindex`. Tab order follows the tree; positive `tabindex` values are ignored.
 - `focus()` sends `focusout` to the old element, then `focusin` to the new one, and
   scrolls it into view unless `preventScroll` is set.
+- An open `dialog` takes the focus when the user presses its empty space, or when it has nothing else to focus. It is no Tab stop.
 - A destroyed or detached element loses the focus without `focusout`, as in browsers.
 
 ### Top layer (works)
@@ -238,10 +266,15 @@ Special attributes:
 | `img`, `video`, `canvas` | A texture through `setTexture`. The caller loads it and calls `setNaturalSize`; without that call the size of the texture counts. The caller also sends `load` and `error` |
 | `input`, `textarea` | A native text control that the engine makes itself: caret, selection, IME and screen keyboard come from Godot, the look comes from CSS |
 | `select` | Draws the option with the `selected` attribute, else the first one. Without `option` elements it draws its own text: a caller that keeps the options to itself gives it one text node with the chosen label. The caller opens the list |
+| `progress`, and `input` of the types `range`, `color` and `file` | Drawn from their parts, see below |
 | `svg` | Drawn by the engine from its own subtree, see below |
 | Every other Godot control, such as a 3D view | `setControl`: the engine keeps it on the content box, with the clip and visibility of the element |
 
 A replaced element has no child boxes. With one given size, the other follows from the ratio of the natural size.
+
+An `img` with a fallback text is an inline box with that text, in its own font and colour. It keeps the sizes that CSS or the
+`width` and `height` attributes give, and cuts off what does not fit. The text is no node: events have the `img` as target.
+Unlike browsers, the engine draws no icon of a broken picture, so without a given size the box is 16 px narrower than in Chrome.
 
 Rules for `setControl`:
 
@@ -257,7 +290,26 @@ Rules for text controls:
 - Running composition text is shown, but it is not part of the value. `compositionend` has no data and comes *before*
   the last `input`, because Godot delivers the final characters as typed text. Browsers differ here.
 - There are no selection handles for touch and no `::selection` colours yet.
+- On Android a keyboard sends Backspace once for each UTF-16 unit of the letter that it deletes. The engine deletes the letter
+  with the first key and ignores the rest of them for 30 ms.
+- On Android Godot parts the keyboard from the field after Enter. If the field keeps the focus, the engine joins them again.
 - When the screen keyboard opens, the caller gives the engine the smaller viewport. The engine does not move the page itself.
+
+Rules for the controls with parts:
+
+- The parts take their style from `::-webkit-slider-runnable-track`, `::-webkit-slider-thumb`, `::-webkit-progress-bar`,
+  `::-webkit-progress-value`, `::-webkit-color-swatch-wrapper`, `::-webkit-color-swatch` and `::file-selector-button`. They have
+  no boxes: the engine puts them where the control needs them, and reads their size, padding, border, corners, colours and shadows.
+  A `transform` on a part does nothing.
+- `range`: the value follows `min`, `max` and `step`, and `textValue` gives the corrected number. The thumb follows the pointer
+  and sends `input`; `change` comes at the end. A finger that moves up or down scrolls the page. The arrow keys, Page Up, Page
+  Down, Home and End work.
+- `color`: a click opens the colour picker of Godot, which sends `input` for each colour and `change` when it closes. The value is
+  always `#rrggbb`. `prevented` on the `click` keeps it closed.
+- `file`: the engine draws the button and the text. Opening the picker of the system on `click` is the job of the caller. Then
+  `setTextValue` with the name shows the file.
+- `progress` without `value` matches `:indeterminate`. It has the look of Chrome on a Mac until the page sets a background or a
+  border (also `border: 0`, as Tailwind does) or `appearance: none`. After that only the parts draw something.
 
 ### Inline SVG
 
@@ -301,6 +353,11 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
   (asked by the DOM layer). `ElementHost` is the same.
 - 2026-12-22: the DOM layer sends `load` and `error` of pictures itself. The engine does not send them.
 - 2026-12-23: `addFont` has an optional third argument, the `unicode-range` of the file. Calls with two arguments work as before.
+- 2026-12-23: `range`, `color`, `file` and `progress` are drawn by the engine. `textValue` of a `range` or `color` field gives the
+  corrected value. No call has changed.
+- 2026-12-23: `warmFonts(languages)` reads the system fonts for East Asian text ahead. Nobody has to call it.
+- 2026-12-23: `ChangeBatch.setFallbackText`, asked by the DOM layer. `focus()` and Tab put an element that was out of sight in the
+  middle of each scroll container, as Chrome does; one that shows in part moves by the shortest way.
 
 ### Errors
 
@@ -406,13 +463,16 @@ the CPU cores of the Mac and translates every OpenGL call. There are no numbers 
 
 ## Known gaps of the prototype
 
-- **Paint**: background pictures by address, ellipsis, underline, dashed borders, rounded clips, group opacity, inset
-  blur, `filter`, `backdrop-filter`, `clip-path` other than `polygon()`, masks and backgrounds of inline elements.
+- **Paint**: background pictures by address, double and 3D borders, group opacity, inset
+  blur, `filter`, `backdrop-filter`, `clip-path` other than `polygon()`, and backgrounds of inline elements.
+  Text lines are always solid and do not leave out the tails of letters. A mask inside a mask can be wrong, `mask-composite`
+  knows only the plain sum and `intersect` of layers that need no real cut, and an SVG background has no rounded corners.
   `background-clip: text` leaves the background out. Radial and conic gradients are sampled at small triangles, so
   their hard stops are not sharp. The middle hint of a gradient (a length without a colour) counts as the default.
-- **Behaviour**: touch selection handles, the list of a `select`, cursor shapes.
+- **Behaviour**: `scroll-margin` and `scroll-padding` do nothing. Touch selection handles, the list of a `select`, cursor shapes.
 - **Cascade**: `@container` knows sizes only, not `style()` or `scroll-state()`. `@starting-style` and `@font-face` are not
-  read, and vendor pseudo elements do not match. `z-index` sorts inside the parent only.
+  read, and of the vendor pseudo elements only the parts of controls match. `z-index` sorts in the stacking context, but a
+  box that clips or scrolls keeps the boxes inside, and `z-index: auto` and `0` sort in the parent.
 - **Text**: no bidirectional layout. `text-wrap: pretty` breaks like normal text, and `balance` works up to six lines.
 
 `node scripts/coverage.mjs <final.css>` counts what a stylesheet uses and gives the status of each item.

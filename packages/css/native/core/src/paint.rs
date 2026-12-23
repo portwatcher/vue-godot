@@ -1,18 +1,24 @@
 //! Paint: one canvas item for each box, updated only where something changed.
 
-use crate::background;
+use crate::background::{self, Layers, Piece};
 use crate::dom::{Kind, NodeId, NONE};
 use crate::engine::{flag, hosted, Engine};
-use crate::host::{BoxPaint, ItemState};
-use crate::layout::Item;
-use crate::style::{Fit, Style};
+use crate::dashes::{self, Mark};
+use crate::host::{mask, BoxPaint, ItemState};
+use crate::layout::{Item, DOTS};
+use crate::style::{line, Fit, LineLook, Lp, Style, TextLine};
 use crate::value::Rgba;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use taffy::style::Position;
+use taffy::style::{Display, Position};
+
+type Corners = [[f32; 2]; 4];
 
 pub struct Painted {
     style: Rc<Style>,
     size: [f32; 2],
+    /// Radii that a rounded box further out gives to the corners of this one.
+    cut: Corners,
     version: u32,
     state: ItemState,
     /// How far the box moved to reach a pixel of the screen, down. The baselines depend on it.
@@ -25,6 +31,22 @@ impl Painted {
         if Rc::ptr_eq(&self.style, old) {
             self.style = next.clone();
         }
+    }
+}
+
+/// Boxes with a `z-index` that a box further out paints, because no box between them starts a stacking context.
+#[derive(Default)]
+pub struct Lifts {
+    all: HashSet<NodeId>,
+    /// By the box that paints them. The way down from it, as positions among the children, gives the order.
+    by: HashMap<NodeId, Vec<(Vec<u32>, NodeId)>>,
+}
+
+impl Style {
+    /// Whether the style leaves the boxes inside to the stacking context outside. A box that clips keeps them too, because
+    /// the engine clips with the item of the box.
+    pub fn lets_through(&self) -> bool {
+        !self.isolates && self.opacity == 1.0 && self.transforms == 0 && self.mask.is_none() && !self.clips && !matches!(self.layout.position, Position::Fixed | Position::Sticky)
     }
 }
 
@@ -51,7 +73,8 @@ impl Engine {
         }
         self.paint_dirty = false;
         self.scroll.pinned.clear();
-        self.paint_box(self.root, 0, 0, [0.0; 2]);
+        let lifts = self.lifts();
+        self.paint_box(self.root, 0, 0, Place { from: [0.0; 2], base: [0.0; 2], cut: [[0.0; 2]; 4], masked: false }, &lifts);
     }
 
     /// The nearest pixel of the screen, in CSS pixels. As in browsers, boxes and baselines start on whole pixels.
@@ -70,8 +93,9 @@ impl Engine {
         std::array::from_fn(|i| self.snap(place[i] + size[i]) - self.snap(place[i]))
     }
 
-    /// Where the box is in its parent item, and how it holds its content.
-    fn item_state(&self, node: NodeId, parent: u32, index: i32, from: [f32; 2]) -> ItemState {
+    /// Where the box is in its parent item, and how it holds its content. `from` is the place of the paint parent, and
+    /// `base` the place of the box that holds the item.
+    fn item_state(&self, node: NodeId, parent: u32, index: i32, from: [f32; 2], base: [f32; 2]) -> ItemState {
         let slot = &self.nodes[node as usize];
         let (scroll, size) = slot.layout.as_deref().map_or(([0.0; 2], [0.0; 2]), |s| (s.scroll, [s.layout.size.width, s.layout.size.height]));
         let [top, right, bottom, left] = borders(&slot.style);
@@ -79,7 +103,11 @@ impl Engine {
         if matrix[..4] == IDENTITY[..4] {
             let followed = self.followed_scroll(node);
             for i in 0..2 {
-                matrix[4 + i] = self.snap(from[i] + matrix[4 + i] - followed[i]) + self.snap(followed[i]) - self.snap(from[i]);
+                matrix[4 + i] = self.snap(from[i] + matrix[4 + i] - followed[i]) + self.snap(followed[i]) - self.snap(base[i]);
+            }
+        } else {
+            for i in 0..2 {
+                matrix[4 + i] += from[i] - base[i];
             }
         }
         let place = slot.layout.as_deref().map_or(from, |s| [from[0] + s.layout.location.x, from[1] + s.layout.location.y]);
@@ -99,8 +127,72 @@ impl Engine {
             } else {
                 [left, top, (size[0] - left - right).max(0.0), (size[1] - top - bottom).max(0.0)]
             },
+            masked: u32::from(slot.style.mask.as_deref().is_some_and(Layers::masks) && !self.is_silhouette(node)),
             scroll: scroll.map(|v| self.snap(v)),
         }
+    }
+
+    /// A box with nothing but a background colour and a mask, such as an icon or a loading sign: the mask in that colour
+    /// looks the same and costs much less.
+    fn is_silhouette(&self, node: NodeId) -> bool {
+        let slot = &self.nodes[node as usize];
+        let style = &slot.style;
+        let bare = slot.layout.as_deref().is_some_and(|l| l.boxes.is_empty() && l.hoisted.is_empty() && l.ifc.is_none());
+        let plain = style.layers.is_none() && style.polygon.is_none() && style.shadows.is_empty() && !style.outline_on && borders(style) == [0.0; 4];
+        let shape = match style.mask.as_deref().and_then(Layers::single) {
+            Some(background::Image::Gradient(_)) => true,
+            Some(background::Image::Svg(_)) => radii(style, [1.0; 2]) == [[0.0; 2]; 4],
+            None => false,
+        };
+        bare && plain && shape && node != self.root && slot.hosted & hosted::PICTURE == 0 && !self.is_drawing(node) && slot.flags & flag::REPLACED == 0
+    }
+
+    /// Draws layers in their own colours, or their alpha in one colour.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_layers(&mut self, node: NodeId, item: u32, layers: &Layers, style: &Style, at: [f32; 2], size: [f32; 2], border: [f32; 4], tone: Option<Rgba>) {
+        let radius = radii(style, size);
+        for piece in background::draw(layers, size, &radius, border, 1.0 / self.pixel_ratio) {
+            match piece {
+                Piece::Mesh(mut mesh) => {
+                    for point in &mut mesh.points {
+                        *point = [point[0] + at[0], point[1] + at[1]];
+                    }
+                    if let Some(tone) = tone {
+                        for color in &mut mesh.colors {
+                            *color = Rgba { a: color.a * tone.a, ..tone };
+                        }
+                    }
+                    self.host.draw_mesh(item, &mesh.points, &mesh.colors);
+                }
+                Piece::Picture(picture) => {
+                    let moves = picture.svg.moves;
+                    let markup = picture.svg.markup(picture.size, picture.part, picture.texels, self.input.now / 1000.0);
+                    let [x, y, w, h] = picture.rect;
+                    self.host.draw_vector(item, &markup, [at[0] + x, at[1] + y, w, h], tone, moves);
+                    if moves && !self.moving_pictures.contains(&node) {
+                        self.moving_pictures.push(node);
+                    }
+                }
+            }
+        }
+    }
+
+    /// SVG documents that move by themselves are drawn again, about thirty times in a second.
+    pub fn advance_pictures(&mut self, now: f64) {
+        const PAUSE_MS: f64 = 30.0;
+        if self.moving_pictures.is_empty() || (0.0..PAUSE_MS).contains(&(now - self.pictures_at)) {
+            return;
+        }
+        self.pictures_at = now;
+        // The paint puts those back that still show one.
+        for node in std::mem::take(&mut self.moving_pictures) {
+            self.redraw(node);
+        }
+    }
+
+    /// The canvas item of a box, or 0.
+    pub fn item_of(&self, node: NodeId) -> u32 {
+        self.nodes.get(node as usize).and_then(|n| n.layout.as_deref()).map_or(0, |l| l.item)
     }
 
     /// Sends a new position to the host without a walk over the tree.
@@ -110,7 +202,11 @@ impl Engine {
         };
         let parent = self.paint_parent(node);
         let from = if parent == NONE { [0.0; 2] } else { self.place_of(parent) };
-        let next = self.item_state(node, old.parent, old.index, from);
+        let holder = self.stack_parent(node);
+        let base = if holder == NONE { [0.0; 2] } else { self.place_of(holder) };
+        let mut next = self.item_state(node, old.parent, old.index, from, base);
+        // Only a paint decides about round corners.
+        next.clip = next.clip.max(old.clip.min(next.clip * 2));
         if next != old {
             self.host.update_item(item, &next);
             if let Some(painted) = self.nodes[node as usize].layout.as_deref_mut().and_then(|l| l.painted.as_mut()) {
@@ -119,14 +215,14 @@ impl Engine {
         }
     }
 
-    /// `from` is the place of the parent in the document, without transforms and scroll positions.
-    fn paint_box(&mut self, node: NodeId, parent_item: u32, index: i32, from: [f32; 2]) {
+    /// `from` and `base` are places in the document, without transforms and scroll positions, see `item_state`.
+    fn paint_box(&mut self, node: NodeId, parent_item: u32, index: i32, Place { from, base, cut, masked }: Place, lifts: &Lifts) {
         let style = self.nodes[node as usize].style.clone();
         let anonymous = self.nodes[node as usize].kind == Kind::Anonymous;
         if style.layout.position == Position::Sticky || self.is_fixed_to_page(node) {
             self.scroll.pinned.push(node);
         }
-        let next = self.item_state(node, parent_item, index, from);
+        let mut next = self.item_state(node, parent_item, index, from, base);
         let Some(layout) = self.nodes[node as usize].layout.as_deref().map(|s| s.layout) else { return };
         let place = [from[0] + layout.location.x, from[1] + layout.location.y];
         let nudge = self.snap(place[1]) - place[1];
@@ -135,7 +231,15 @@ impl Engine {
         } else {
             self.snapped_size(place, [layout.size.width, layout.size.height])
         };
+        let inner = self.inner_corners(node, &style, size, cut);
+        if next.clip == 1 && !masked && next.masked == 0 && self.needs_cut(node, size, &inner) && !self.holds_mask(node) {
+            next.clip = 2;
+        }
+        let order = self.paint_order(node, lifts);
+        let behind = order.iter().filter(|(rank, _)| *rank < 0).count();
         let Some(state) = self.nodes[node as usize].layout.as_deref_mut() else { return };
+        let split = behind > 0 && (state.ifc.is_some() || state.parts != 0);
+        let had_front = state.front != 0;
         let holds_text = state.ifc.is_some();
         let version = state.version;
         let mut item = state.item;
@@ -147,78 +251,268 @@ impl Engine {
         let moved = old.as_deref().is_none_or(|p| p.state != next);
         let same = |p: &Painted| {
             let still = p.size.iter().zip(size).all(|(a, b)| (a - b).abs() < 0.01) && (!holds_text || (p.nudge - nudge).abs() < 0.01);
-            p.version == version && still && Rc::ptr_eq(&p.style, &style)
+            p.version == version && p.cut == cut && still && Rc::ptr_eq(&p.style, &style)
         };
-        let redraw = !old.as_deref().is_some_and(same);
+        let redraw = !old.as_deref().is_some_and(|p| same(p) && p.state.masked == next.masked && p.state.clip == next.clip) || had_front != split;
         if moved {
             self.host.update_item(item, &next);
+        }
+        let mut front = self.nodes[node as usize].layout.as_deref().map_or(0, |l| l.front);
+        if split {
+            if front == 0 {
+                front = self.host.new_item();
+            }
+            let state = ItemState { parent: item, index: behind as i32, matrix: IDENTITY, opacity: 1.0, clip: 0, clip_rect: [0.0; 4], masked: 0, scroll: [0.0; 2] };
+            self.host.update_item(front, &state);
+        } else if front != 0 {
+            self.host.free_item(std::mem::take(&mut front));
+        }
+        if let Some(layout) = self.nodes[node as usize].layout.as_deref_mut() {
+            layout.front = front;
         }
         // Always look: the first paint has to remember the colours.
         let recoloured = self.inline_colors_changed(node);
         if redraw || recoloured {
             self.stats.painted += 1;
             self.host.clear_item(item);
+            if split {
+                self.host.clear_item(front);
+            }
+            if next.clip == 2 {
+                let [x, y, w, h] = next.clip_rect;
+                self.host.mask(item, mask::CONTENT);
+                self.host.draw_box(item, &BoxPaint { x, y, radius: inner, fill: Rgba::WHITE, ..BoxPaint::plain([w, h]) });
+                self.host.mask(item, mask::END);
+            }
+            let style = cut_style(&style, size, cut);
             if !anonymous && style.text.visible {
-                self.draw_decoration(node, item, &style, size);
+                let cover = style.mask.clone().filter(|m| m.masks());
+                match cover {
+                    Some(cover) if next.masked == 0 => {
+                        self.draw_layers(node, item, &cover, &style, [0.0; 2], size, [0.0; 4], Some(style.background.clamped()));
+                    }
+                    cover => {
+                        if let Some(cover) = cover {
+                            self.host.mask(item, mask::ITEM);
+                            self.draw_layers(node, item, &cover, &style, [0.0; 2], size, [0.0; 4], Some(Rgba::WHITE));
+                            self.host.mask(item, mask::END);
+                        }
+                        self.draw_decoration(node, item, &style, [0.0; 2], size);
+                    }
+                }
                 if self.nodes[node as usize].hosted & hosted::PICTURE != 0 {
                     self.draw_picture(node, item, &style, size);
                 }
                 if self.is_drawing(node) {
                     if let Some(drawing) = self.drawing(node, self.content_rect(node, size)) {
-                        self.host.draw_vector(item, &drawing.markup, drawing.rect, drawing.tone.map(Rgba::clamped));
+                        self.host.draw_vector(item, &drawing.markup, drawing.rect, drawing.tone.map(Rgba::clamped), false);
                     }
                 }
             }
-            self.draw_lines(node, item, place[1]);
-            self.draw_control(node, item);
+            let over = if split { front } else { item };
+            self.draw_parts(node, over, size);
+            self.draw_lines(node, over, place[1]);
+            self.draw_control(node, over);
         }
         if let Some(state) = self.nodes[node as usize].layout.as_deref_mut() {
-            state.painted = Some(Box::new(Painted { style, size, version, state: next, nudge }));
+            state.painted = Some(Box::new(Painted { style: style.clone(), size, cut, version, state: next, nudge }));
         }
-        for (index, child) in self.paint_order(node).into_iter().enumerate() {
-            self.paint_box(child, item, index as i32, place);
+        for (index, (_, child)) in order.into_iter().enumerate() {
+            let lifted = lifts.all.contains(&child);
+            let from = if lifted { self.place_of(self.paint_parent(child)) } else { place };
+            let cut = if lifted { [[0.0; 2]; 4] } else { self.shared_corners(node, child, &style, size, &inner, cut) };
+            let index = index + usize::from(split && index >= behind);
+            self.paint_box(child, item, index as i32, Place { from, base: place, cut, masked: masked || next.masked != 0 || next.clip == 2 }, lifts);
         }
     }
 
-    /// Children in CSS paint order: negative z, in flow, positioned, positive z.
-    pub fn paint_order(&self, node: NodeId) -> Vec<NodeId> {
-        let Some(state) = self.nodes[node as usize].layout.as_deref() else { return Vec::new() };
-        let mut order: Vec<(i32, u32, NodeId)> = Vec::with_capacity(state.boxes.len() + state.hoisted.len());
-        let rank = |style: &Style| {
-            let positioned = style.layout.position.is_positioned();
-            match (style.z_index, positioned) {
-                (Some(z), _) if z != 0 => z.saturating_mul(2),
-                (Some(_), _) | (None, true) => 1,
-                _ => 0,
-            }
+    // -------------------------------------------------------- round corners
+
+    /// The corners that cut the content of a box that clips: those of its padding box.
+    fn inner_corners(&self, node: NodeId, style: &Style, size: [f32; 2], cut: Corners) -> Corners {
+        if !style.clips || node == self.root {
+            return [[0.0; 2]; 4];
+        }
+        let [top, right, bottom, left] = borders(style);
+        let outer = widest(&radii(style, size), &cut);
+        let edges = [[left, top], [right, top], [right, bottom], [left, bottom]];
+        std::array::from_fn(|i| {
+            let r: [f32; 2] = std::array::from_fn(|axis| (outer[i][axis] - edges[i][axis]).max(0.0));
+            if r[0] > 0.0 && r[1] > 0.0 { r } else { [0.0; 2] }
+        })
+    }
+
+    /// The radii for the corners of `child` that lie on round corners of its parent. A box that fills a round card then
+    /// needs no mask.
+    fn shared_corners(&self, node: NodeId, child: NodeId, style: &Style, size: [f32; 2], inner: &Corners, cut: Corners) -> Corners {
+        let none = [[0.0; 2]; 4];
+        let ([left, top, right, bottom], given) = if style.clips {
+            let [t, r, b, l] = borders(style);
+            ([l, t, size[0] - r, size[1] - b], *inner)
+        } else {
+            ([0.0, 0.0, size[0], size[1]], cut)
         };
-        let in_flow = state.boxes.iter().copied().filter(|n| !self.nodes[*n as usize].style.layout.position.is_out_of_flow());
-        for (index, child) in in_flow.chain(state.hoisted.iter().map(|n| usize::from(*n) as NodeId)).enumerate() {
+        if given == none || self.scroll_of(node) != [0.0; 2] {
+            return none;
+        }
+        let Some(layout) = self.nodes[child as usize].layout.as_deref().map(|l| l.layout) else { return none };
+        let m = self.local_matrix(child);
+        if m[..4] != IDENTITY[..4] {
+            return none;
+        }
+        let near = |a: f32, b: f32| (a - b).abs() < 0.6;
+        let (x0, y0, x1, y1) = (near(m[4], left), near(m[5], top), near(m[4] + layout.size.width, right), near(m[5] + layout.size.height, bottom));
+        let on = [x0 && y0, x1 && y0, x1 && y1, x0 && y1];
+        std::array::from_fn(|i| if on[i] { given[i] } else { [0.0; 2] })
+    }
+
+    /// Whether something inside would show outside of the round corners, so that only a mask can cut it.
+    fn needs_cut(&self, node: NodeId, size: [f32; 2], inner: &Corners) -> bool {
+        if *inner == [[0.0; 2]; 4] {
+            return false;
+        }
+        let style = &self.nodes[node as usize].style;
+        let [top, right, bottom, left] = borders(style);
+        let range = self.scroll_range(node);
+        let hole = Hole {
+            rect: [left, top, size[0] - right, size[1] - bottom],
+            radius: *inner,
+            // What scrolls passes the corners at some time.
+            moves: [range[0] > 0.5, range[1] > 0.5],
+        };
+        let still = !hole.moves[0] && !hole.moves[1];
+        self.painted_children(node).any(|child| {
+            let shared = if still { self.shared_corners(node, child, style, size, inner, [[0.0; 2]; 4]) } else { [[0.0; 2]; 4] };
+            self.leaves(child, [0.0; 2], &hole, shared)
+        })
+    }
+
+    /// Whether a box inside has a mask of its own, which is more important than the corners.
+    fn holds_mask(&self, node: NodeId) -> bool {
+        self.painted_children(node).any(|child| {
+            self.nodes[child as usize].style.mask.as_deref().is_some_and(Layers::masks) && !self.is_silhouette(child) || self.cuts_parts(child) || self.holds_mask(child)
+        })
+    }
+
+    fn leaves(&self, node: NodeId, from: [f32; 2], hole: &Hole, shared: Corners) -> bool {
+        let slot = &self.nodes[node as usize];
+        let Some(layout) = slot.layout.as_deref().map(|l| l.layout) else { return false };
+        let style = &slot.style;
+        let m = self.local_matrix(node);
+        let size = [layout.size.width, layout.size.height];
+        let turned = m[..4] != IDENTITY[..4];
+        let [x, y, w, h] = bounds(&[m[0], m[1], m[2], m[3], m[4] + from[0], m[5] + from[1]], [0.0, 0.0, size[0], size[1]]);
+        let out = hole.passes([x, y, x + w, y + h], &shared);
+        let shows = style.background.a > 0.0 || style.layers.is_some() || borders(style) != [0.0; 4] || !style.shadows.is_empty();
+        let shows = slot.kind != Kind::Anonymous && style.text.visible && (shows || slot.hosted != 0 || slot.flags & flag::REPLACED != 0);
+        if out && (shows || turned) {
+            return true;
+        }
+        if style.clips && !out {
+            // The box cuts what is inside, with the shared corners too.
+            return false;
+        }
+        let at = [x, y];
+        self.painted_children(node).any(|child| {
+            let next = self.shared_corners(node, child, style, size, &shared, shared);
+            self.leaves(child, at, hole, next)
+        })
+    }
+
+    /// The `z-index` of a box that is not 0 or `auto`. It counts for positioned boxes and for flex and grid items.
+    fn depth_of(&self, node: NodeId) -> Option<i32> {
+        let slot = &self.nodes[node as usize];
+        let z = slot.style.z_index.filter(|z| *z != 0)?;
+        let is_item = || slot.box_parent != NONE && matches!(self.nodes[slot.box_parent as usize].style.layout.display, Display::Flex | Display::Grid);
+        (slot.style.layout.position.is_positioned() || is_item()).then_some(z)
+    }
+
+    /// Whether boxes inside with a `z-index` sort with the boxes outside.
+    fn lets_through(&self, node: NodeId) -> bool {
+        let slot = &self.nodes[node as usize];
+        node != self.root && slot.flags & flag::TOP == 0 && slot.style.lets_through() && self.depth_of(node).is_none()
+    }
+
+    /// The box whose item holds the item of `node`: the paint parent, or for a `z-index` the one that sorts it.
+    fn stack_parent(&self, node: NodeId) -> NodeId {
+        let mut up = self.paint_parent(node);
+        if self.nodes[node as usize].flags & flag::TOP == 0 && self.depth_of(node).is_some() {
+            while up != NONE && self.lets_through(up) {
+                up = self.paint_parent(up);
+            }
+        }
+        up
+    }
+
+    /// Finds the boxes with a `z-index` that sort further out than in their own parent.
+    pub fn lifts(&self) -> Lifts {
+        let mut out = Lifts::default();
+        for node in 0..self.nodes.len() as NodeId {
+            let slot = &self.nodes[node as usize];
+            if slot.style.z_index.is_none_or(|z| z == 0) || slot.layout.is_none() || slot.flags & flag::TOP != 0 || self.depth_of(node).is_none() {
+                continue;
+            }
+            let mut way = vec![node];
+            let mut up = self.paint_parent(node);
+            while up != NONE && self.lets_through(up) {
+                way.push(up);
+                up = self.paint_parent(up);
+            }
+            if way.len() > 1 && up != NONE {
+                // The position of each step in its parent gives the order of the tree.
+                let mut place = Vec::with_capacity(way.len());
+                let mut above = up;
+                for step in way.iter().rev() {
+                    let Some(index) = self.painted_children(above).position(|child| child == *step) else { break };
+                    place.push(index as u32);
+                    above = *step;
+                }
+                if place.len() == way.len() {
+                    out.all.insert(node);
+                    out.by.entry(up).or_default().push((place, node));
+                }
+            }
+        }
+        out
+    }
+
+    /// The boxes that this box paints: those in flow, then those that it is the containing block of.
+    fn painted_children(&self, node: NodeId) -> impl Iterator<Item = NodeId> + '_ {
+        let state = self.nodes[node as usize].layout.as_deref();
+        let (boxes, hoisted) = state.map_or((&[][..], &[][..]), |s| (&s.boxes[..], &s.hoisted[..]));
+        let in_flow = boxes.iter().copied().filter(|n| !self.nodes[*n as usize].style.layout.position.is_out_of_flow());
+        in_flow.chain(hoisted.iter().map(|n| usize::from(*n) as NodeId))
+    }
+
+    /// Children in CSS paint order: negative z, in flow, positioned, positive z.
+    pub fn paint_order(&self, node: NodeId, lifts: &Lifts) -> Vec<(i32, NodeId)> {
+        let from_below = lifts.by.get(&node).map_or(&[][..], |list| &list[..]);
+        let mut order: Vec<(i32, u32, &[u32], NodeId)> = Vec::new();
+        for (index, child) in self.painted_children(node).enumerate() {
+            if lifts.all.contains(&child) {
+                continue;
+            }
             let slot = &self.nodes[child as usize];
-            let rank = if slot.flags & flag::TOP != 0 { i32::MAX } else { rank(&slot.style) };
-            order.push((rank, index as u32, child));
+            let rank = match self.depth_of(child) {
+                _ if slot.flags & flag::TOP != 0 => i32::MAX,
+                Some(z) => z.saturating_mul(2),
+                None => i32::from(slot.style.layout.position.is_positioned() || slot.style.z_index.is_some()),
+            };
+            order.push((rank, index as u32, &[], child));
+        }
+        for (place, child) in from_below {
+            order.push((self.depth_of(*child).unwrap_or(0).saturating_mul(2), place[0], &place[1..], *child));
         }
         if order.iter().any(|(rank, ..)| *rank != 0) {
             order.sort_unstable();
         }
-        order.into_iter().map(|(_, _, child)| child).collect()
+        order.into_iter().map(|(rank, .., child)| (rank, child)).collect()
     }
 
-    fn draw_decoration(&mut self, node: NodeId, item: u32, style: &Style, size: [f32; 2]) {
+    /// The background, the borders and the shadows of a box that starts at `at`.
+    pub fn draw_decoration(&mut self, node: NodeId, item: u32, style: &Style, at: [f32; 2], size: [f32; 2]) {
         let radius = radii(style, size);
-        let plain = BoxPaint {
-            x: 0.0,
-            y: 0.0,
-            w: size[0],
-            h: size[1],
-            radius,
-            fill: Rgba::TRANSPARENT,
-            border: [0.0; 4],
-            border_color: [Rgba::TRANSPARENT; 4],
-            blur: 0.0,
-            spread: 0.0,
-            shadow: false,
-        };
+        let plain = BoxPaint { x: at[0], y: at[1], radius, ..BoxPaint::plain(size) };
         let canvas = if self.canvas[0].a > 0.0 { self.canvas[0] } else { self.canvas[1] };
         if node == self.root && canvas.a > 0.0 {
             self.host.draw_box(item, &BoxPaint { fill: canvas.clamped(), radius: [[0.0; 2]; 4], ..plain });
@@ -226,18 +520,21 @@ impl Engine {
         for shadow in style.shadows.iter().rev().filter(|s| !s.inset && s.is_visible()) {
             self.host.draw_box(
                 item,
-                &BoxPaint { x: shadow.x, y: shadow.y, fill: shadow.color.clamped(), blur: shadow.blur, spread: shadow.spread, shadow: true, ..plain },
+                &BoxPaint { x: at[0] + shadow.x, y: at[1] + shadow.y, fill: shadow.color.clamped(), blur: shadow.blur, spread: shadow.spread, shadow: true, ..plain },
             );
         }
         if let Some(polygon) = &style.polygon {
-            let corners: Vec<[f32; 2]> = polygon.iter().map(|(x, y)| [x.at(size[0]), y.at(size[1])]).collect();
+            let corners: Vec<[f32; 2]> = polygon.iter().map(|(x, y)| [at[0] + x.at(size[0]), at[1] + y.at(size[1])]).collect();
             if style.background.a > 0.0 {
                 self.host.draw_polygon(item, &corners, style.background.clamped());
             }
             return;
         }
         let border = borders(style);
-        let border_color = style.border_color.map(Rgba::clamped);
+        let mut border_color = style.border_color.map(Rgba::clamped);
+        if style.border_look.iter().any(|l| matches!(l, LineLook::Dashed | LineLook::Dotted)) {
+            self.draw_dashes(item, style, at, size, &mut border_color);
+        }
         let has_border = border.iter().zip(&border_color).any(|(w, c)| *w > 0.0 && c.a > 0.0);
         let layers = style.layers.as_deref();
         // The background shows only through the letters, which is not possible here: leave it out.
@@ -246,10 +543,7 @@ impl Engine {
             if fill.a > 0.0 {
                 self.host.draw_box(item, &BoxPaint { fill, ..plain });
             }
-            let mesh = background::draw(layers, size, &radius, border, 1.0 / self.pixel_ratio);
-            if !mesh.points.is_empty() {
-                self.host.draw_mesh(item, &mesh.points, &mesh.colors);
-            }
+            self.draw_layers(node, item, layers, style, at, size, border, None);
             if has_border {
                 self.host.draw_box(item, &BoxPaint { border, border_color, ..plain });
             }
@@ -268,8 +562,8 @@ impl Engine {
             self.host.draw_box(
                 item,
                 &BoxPaint {
-                    x: -grow,
-                    y: -grow,
+                    x: at[0] - grow,
+                    y: at[1] - grow,
                     w: size[0] + 2.0 * grow,
                     h: size[1] + 2.0 * grow,
                     radius: radius.map(|corner| corner.map(|r| if r > 0.0 { r + grow } else { 0.0 })),
@@ -278,6 +572,44 @@ impl Engine {
                     ..plain
                 },
             );
+        }
+    }
+
+    /// Draws the sides that have a pattern, and takes their colour out of the solid border.
+    fn draw_dashes(&mut self, item: u32, style: &Style, at: [f32; 2], size: [f32; 2], colors: &mut [Rgba; 4]) {
+        let (border, looks) = (borders(style), style.border_look);
+        let radius = radii(style, size);
+        let even = (1..4).all(|i| border[i] == border[0] && looks[i] == looks[0] && colors[i] == colors[0]);
+        let sides = if even { 0..1 } else { 0..4 };
+        for side in sides {
+            let color = colors[side];
+            if !matches!(looks[side], LineLook::Dashed | LineLook::Dotted) || border[side] <= 0.0 || color.a <= 0.0 {
+                continue;
+            }
+            let marks = if even { dashes::ring(size, &radius, border[0], looks[0]) } else { dashes::edge(size, border, side, looks[side]) };
+            let Some(marks) = marks else { continue };
+            for mark in marks {
+                match mark {
+                    Mark::Rect([x, y, w, h]) => self.host.draw_box(item, &BoxPaint { x: at[0] + x, y: at[1] + y, fill: color, ..BoxPaint::plain([w, h]) }),
+                    Mark::Dot([x, y], width) => {
+                        let half = width / 2.0;
+                        let dot = BoxPaint { x: at[0] + x - half, y: at[1] + y - half, radius: [[half; 2]; 4], fill: color, ..BoxPaint::plain([width; 2]) };
+                        self.host.draw_box(item, &dot);
+                    }
+                    Mark::Strip(line) => {
+                        let (points, tones): (Vec<_>, Vec<_>) = dashes::strip(&line, border[side], 1.0 / self.pixel_ratio)
+                            .into_iter()
+                            .map(|(p, alpha)| ([at[0] + p[0], at[1] + p[1]], Rgba { a: color.a * alpha, ..color }))
+                            .unzip();
+                        self.host.draw_mesh(item, &points, &tones);
+                    }
+                }
+            }
+            if even {
+                *colors = [Rgba::TRANSPARENT; 4];
+            } else {
+                colors[side] = Rgba::TRANSPARENT;
+            }
         }
     }
 
@@ -322,8 +654,12 @@ impl Engine {
         let Some(ifc) = self.nodes[node as usize].layout.as_ref().and_then(|l| l.ifc.as_ref()) else { return false };
         let hash = ifc.items.iter().fold(0u64, |h, item| match item {
             Item::Text(text) => {
-                let c = self.nodes[*text as usize].style.text.color;
-                [c.r, c.g, c.b, c.a].iter().fold(h, |h, v| h.wrapping_mul(0x100_0000_01b3) ^ u64::from(v.to_bits()))
+                let style = &self.nodes[*text as usize].style.text;
+                let mix = |h: u64, v: f32| h.wrapping_mul(0x100_0000_01b3) ^ u64::from(v.to_bits());
+                let color = |h: u64, c: Rgba| [c.r, c.g, c.b, c.a].into_iter().fold(h, mix);
+                style.lines.iter().flat_map(|l| l.iter()).fold(color(h, style.color), |h, l| {
+                    [f32::from(l.lines), l.thickness, l.offset].into_iter().fold(color(h, l.color), mix)
+                })
             }
             _ => h,
         });
@@ -339,11 +675,32 @@ impl Engine {
         let level = |y: f32| ((top + y) * ratio + 0.501).floor() / ratio - from;
         let Some(ifc) = self.nodes[node as usize].layout.as_ref().and_then(|l| l.ifc.as_ref()) else { return };
         for placed in &ifc.placed {
-            if let Item::Text(text) = ifc.items[placed.item as usize] {
-                let style = &self.nodes[text as usize].style;
-                if style.text.visible && style.text.color.a > 0.0 {
-                    self.host.draw_text(item, placed.seg, placed.x, level(placed.baseline), style.text.color.clamped());
-                }
+            let owner = match ifc.items.get(placed.item as usize) {
+                Some(Item::Text(text)) => *text,
+                None if placed.item == DOTS => node,
+                _ => continue,
+            };
+            let text = &self.nodes[owner as usize].style.text;
+            if !text.visible {
+                continue;
+            }
+            let baseline = level(placed.baseline);
+            let rect = |line: &TextLine, y: f32| {
+                let thickness = (line.thickness * ratio).round().max(1.0) / ratio;
+                [placed.x, ((baseline + y) * ratio).round() / ratio, placed.width, thickness]
+            };
+            let with = |bit: u8| text.lines.iter().flat_map(|l| l.iter()).filter(move |l| l.lines & bit != 0 && l.color.a > 0.0);
+            for line in with(line::UNDER) {
+                self.host.draw_rect(item, rect(line, line.offset), line.color.clamped());
+            }
+            for line in with(line::OVER) {
+                self.host.draw_rect(item, rect(line, -placed.ascent), line.color.clamped());
+            }
+            if text.color.a > 0.0 {
+                self.host.draw_text(item, placed.seg, placed.x, baseline, text.color.clamped());
+            }
+            for line in with(line::THROUGH) {
+                self.host.draw_rect(item, rect(line, -placed.ascent / 3.0 - line.thickness / 2.0), line.color.clamped());
             }
         }
     }
@@ -387,7 +744,8 @@ impl Engine {
         // Left, top, right, bottom, and the baseline that tells the lines apart.
         let mut lines: Vec<([f32; 4], f32)> = Vec::new();
         for placed in &ifc.placed {
-            let Item::Text(text) = ifc.items[placed.item as usize] else { continue };
+            // The dots of a cut text belong to no item.
+            let Some(&Item::Text(text)) = ifc.items.get(placed.item as usize) else { continue };
             let mut up = text;
             while up != node && up != NONE {
                 up = self.nodes[up as usize].parent;
@@ -405,6 +763,64 @@ impl Engine {
         let matrix = self.to_viewport(slot.box_parent);
         lines.into_iter().map(|(r, _)| bounds(&matrix, r)).collect()
     }
+}
+
+/// Where a box is painted: the places of its paint parent and of the box that holds its item, and the corners that it shares
+/// with a round box further out.
+struct Place {
+    from: [f32; 2],
+    base: [f32; 2],
+    cut: Corners,
+    /// Inside a mask. Godot cannot draw a mask in a mask, so round corners in there cut nothing.
+    masked: bool,
+}
+
+/// The part of a round box that shows its content.
+struct Hole {
+    /// Left, top, right and bottom.
+    rect: [f32; 4],
+    radius: Corners,
+    moves: [bool; 2],
+}
+
+impl Hole {
+    /// Whether a rectangle covers a part of a corner that is cut off, other than the corners that it shares.
+    fn passes(&self, [x0, y0, x1, y1]: [f32; 4], shared: &Corners) -> bool {
+        let [left, top, right, bottom] = self.rect;
+        // Distances of the four sides, inwards.
+        let mut near = [x0 - left, y0 - top, right - x1, bottom - y1];
+        if x1 <= left || x0 >= right || y1 <= top || y0 >= bottom || x1 <= x0 || y1 <= y0 {
+            return false;
+        }
+        for axis in 0..2 {
+            if self.moves[axis] {
+                (near[axis], near[axis + 2]) = (0.0, 0.0);
+            }
+        }
+        [(0, 1), (2, 1), (2, 3), (0, 3)].iter().enumerate().any(|(i, &(side, end))| {
+            let r = self.radius[i];
+            if r[0] <= 0.0 || r[1] <= 0.0 || shared[i][0] > 0.0 {
+                return false;
+            }
+            let (dx, dy) = (r[0] - near[side].max(0.0), r[1] - near[end].max(0.0));
+            // Less than a quarter of a pixel is nothing that one can see.
+            dx > 0.0 && dy > 0.0 && (dx / r[0]).hypot(dy / r[1]) > 1.0 + 0.25 / r[0].min(r[1])
+        })
+    }
+}
+
+fn widest(a: &Corners, b: &Corners) -> Corners {
+    std::array::from_fn(|i| [a[i][0].max(b[i][0]), a[i][1].max(b[i][1])])
+}
+
+/// The style with the corners of a round box further out.
+fn cut_style(style: &Rc<Style>, size: [f32; 2], cut: Corners) -> Rc<Style> {
+    if cut == [[0.0; 2]; 4] {
+        return style.clone();
+    }
+    let mut next = (**style).clone();
+    next.radius = widest(&radii(style, size), &cut).map(|corner| corner.map(|px| Lp { px, pct: 0.0 }));
+    Rc::new(next)
 }
 
 pub const IDENTITY: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
@@ -432,7 +848,7 @@ pub fn bounds(m: &[f32; 6], r: [f32; 4]) -> [f32; 4] {
 
 /// Border widths: top, right, bottom, left.
 pub fn borders(style: &Style) -> [f32; 4] {
-    std::array::from_fn(|i| if style.border_on[i] { style.border_width[i] } else { 0.0 })
+    std::array::from_fn(|i| if style.border_look[i].shows() { style.border_width[i] } else { 0.0 })
 }
 
 /// Horizontal and vertical radius of each corner, clockwise from the top left one.
