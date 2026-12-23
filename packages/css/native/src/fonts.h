@@ -2,7 +2,11 @@
 
 #include <godot_cpp/classes/text_server.hpp>
 #include <godot_cpp/templates/hash_map.hpp>
+#include <godot_cpp/templates/hash_set.hpp>
 
+#include <cstdio>
+#include <memory>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -31,11 +35,14 @@ public:
 	void add_face(const String &family, const PackedByteArray &data, const String &ranges);
 	/// A family list at one weight, slant and language.
 	uint32_t open(const String &families, int weight, bool italic, const String &language);
+	/// Starts to read the system fonts for these languages in other threads. The first text then finds them in memory.
+	void warm(const PackedStringArray &languages);
 	void set_pixel_ratio(float ratio);
 	/// Ascent and descent of a font of 1 px.
 	Vector2 metrics(uint32_t font) const { return Vector2(fonts[font].ascent, fonts[font].descent); }
 	const String &language(uint32_t font) const { return fonts[font].language; }
-	void split(uint32_t font, const String &text, std::vector<Part> &out);
+	/// `size` is in CSS pixels. Fonts with an optical size axis have another cut for each size.
+	void split(uint32_t font, float size, const String &text, std::vector<Part> &out);
 
 private:
 	using Ranges = std::vector<std::pair<char32_t, char32_t>>;
@@ -47,6 +54,9 @@ private:
 	struct Member {
 		RID rid;
 		Ranges ranges;
+		/// For a font with an optical size axis: the file, and the ends of the axis.
+		int face = -1;
+		Vector2i optical;
 	};
 	struct Font {
 		std::vector<Member> members;
@@ -55,8 +65,8 @@ private:
 		int weight = 400;
 		bool italic = false;
 		bool ranged = false;
-		/// Whether the system font for East Asian text was looked for.
-		bool complete = false;
+		/// Characters outside of ASCII that are known: a file has them, or the system has none.
+		HashSet<char32_t> seen;
 		float ascent = 0.0f;
 		float descent = 0.0f;
 	};
@@ -66,9 +76,26 @@ private:
 	std::vector<Font> fonts;
 	/// Contents of the system fonts by path. They are large, and every weight uses the same bytes.
 	HashMap<String, PackedByteArray> files;
+	/// A file that another thread reads into `data`.
+	struct Reading {
+		String path;
+		PackedByteArray data;
+		FILE *file = nullptr;
+		bool whole = false;
+		std::thread thread;
+	};
+	std::vector<std::unique_ptr<Reading>> readings;
+	/// All font objects, by their file and look. Font lists of several languages and sizes share them.
+	HashMap<String, RID> cuts;
 	float pixel_ratio = 1.0f;
 
-	RID cut(const PackedByteArray &data, int weight, bool italic) const;
+	void read_ahead(const String &path);
+	const PackedByteArray &contents(const String &path);
+	RID cut(const PackedByteArray &data, int weight, bool italic, float optical_size = 0.0f) const;
+	RID cut_of(int face, int weight, bool italic, int twice_size = 0);
+	Member member_of(int face, int weight, bool italic);
+	RID at_size(const Member &member, const Font &font, float size);
+	RID open_named(const String &family, const Font &font);
 	RID open_system(const String &path, const String &name, const Font &font, char32_t sample);
 	void add_system(Font &font, char32_t sample);
 	void check_line_breaks();

@@ -578,6 +578,145 @@ fn a_drag_ends_when_its_nodes_changed_places() {
     page.drain(&[]);
 }
 
+/// A slider of 116 px with a thumb of 16 px: 1 px for each step from 0 to 100.
+fn slider_page() -> Page {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "input", "", ""), (3, 1, "div", "", "height: 2000px")]);
+    page.engine.load(include_bytes!("ua.vgcss"), true).unwrap();
+    page.engine.set_attribute(2, "type", Some("range"));
+    page.engine.set_attribute(2, "style", Some("display: block; width: 116px; height: 16px; margin: 0"));
+    page.listen_to_all();
+    page.flush();
+    page
+}
+
+#[test]
+fn a_slider_follows_the_pointer_and_the_keys() {
+    let mut page = slider_page();
+    assert_eq!(page.text(2).0, "50");
+    page.point(0, PointerKind::Mouse, 28.0, 8.0);
+    assert!(page.drain(&[]).contains(&"input:2".to_string()));
+    assert_eq!(page.text(2).0, "20");
+    page.point(1, PointerKind::Mouse, 500.0, 300.0);
+    assert_eq!(page.drain(&[]), ["input:2", "pointermove:2"]);
+    assert_eq!(page.text(2).0, "100");
+    page.point(2, PointerKind::Mouse, 500.0, 300.0);
+    assert!(page.drain(&[]).contains(&"change:2".to_string()));
+    assert_eq!((page.focused(), page.press("ArrowLeft", Modifiers::default())), (2, vec!["keydown:2".into(), "input:2".into(), "change:2".into()]));
+    page.engine.set_attribute(2, "min", Some("-1"));
+    page.engine.set_attribute(2, "max", Some("1"));
+    page.engine.set_attribute(2, "step", Some("0.05"));
+    assert_eq!(page.text(2).0, "1");
+    page.press("ArrowLeft", Modifiers::default());
+    assert_eq!(page.text(2).0, "0.95");
+    let node = page.engine.node_of(2);
+    page.engine.set_text_state(node, Some("0.123"), None);
+    assert_eq!(page.text(2).0, "0.1");
+    // A page that prevents the press keeps the value.
+    page.point(0, PointerKind::Mouse, 28.0, 8.0);
+    page.drain(&["pointerdown"]);
+    assert_eq!(page.text(2).0, "0.1");
+}
+
+#[test]
+fn a_finger_slides_sideways_and_scrolls_up_and_down() {
+    let mut page = slider_page();
+    page.point(0, PointerKind::Touch, 58.0, 8.0);
+    page.point(1, PointerKind::Touch, 78.0, 10.0);
+    page.point(1, PointerKind::Touch, 98.0, 200.0);
+    page.point(2, PointerKind::Touch, 98.0, 200.0);
+    let events = page.drain(&[]);
+    assert_eq!((page.text(2).0.as_str(), page.scroll(1)[1]), ("90", 0.0));
+    assert!(events.contains(&"change:2".to_string()) && !events.iter().any(|e| e.starts_with("pointercancel")), "{events:?}");
+    page.point(0, PointerKind::Touch, 20.0, 8.0);
+    page.point(1, PointerKind::Touch, 22.0, -10.0);
+    page.point(1, PointerKind::Touch, 22.0, -40.0);
+    page.point(2, PointerKind::Touch, 22.0, -40.0);
+    page.drain(&[]);
+    assert_eq!(page.text(2).0, "90");
+    assert!(page.scroll(1)[1] > 0.0);
+    let root = page.engine.node_of(1);
+    page.engine.scroll_to(root, [0.0; 2]);
+    assert!(page.tap(PointerKind::Touch, 28.0, 8.0).contains(&"change:2".to_string()));
+    assert_eq!(page.text(2).0, "20");
+    page.engine.set_attribute(2, "disabled", Some(""));
+    page.tap(PointerKind::Touch, 98.0, 8.0);
+    assert_eq!(page.text(2).0, "20");
+}
+
+#[test]
+fn a_colour_field_asks_the_host() {
+    let mut page = slider_page();
+    page.engine.set_attribute(2, "type", Some("color"));
+    assert_eq!(page.text(2).0, "#000000");
+    page.engine.set_attribute(2, "value", Some("#FF8800"));
+    page.flush();
+    page.tap(PointerKind::Mouse, 28.0, 8.0);
+    assert_eq!(page.log.borrow_mut().picking.take(), Some((2, "#ff8800".into())));
+    page.engine.picked(2, "#00FF00", false);
+    page.engine.picked(2, "", true);
+    assert_eq!(page.drain(&[]), ["input:2", "change:2"]);
+    assert_eq!(page.text(2).0, "#00ff00");
+    page.point(0, PointerKind::Mouse, 28.0, 8.0);
+    page.point(2, PointerKind::Mouse, 28.0, 8.0);
+    page.drain(&["click"]);
+    assert_eq!(page.log.borrow().picking, None);
+}
+
+#[test]
+fn the_parts_of_controls_are_drawn_and_leave_nothing() {
+    let mut page = slider_page();
+    let items = page.log.borrow().live_items;
+    for (kind, value) in [("range", "30"), ("color", "#123456"), ("file", "a/b/picture.png"), ("checkbox", ""), ("text", "a")] {
+        page.engine.set_attribute(2, "type", Some(kind));
+        page.engine.set_attribute(2, "value", Some(value));
+        page.flush();
+        page.engine.paint();
+        let parts = i32::from(!matches!(kind, "checkbox" | "text"));
+        assert_eq!(page.log.borrow().live_items, items - 1 + parts, "{kind}");
+    }
+    page.engine.create_element(4, "progress");
+    page.engine.insert(4, 1, 2);
+    page.flush();
+    page.engine.paint();
+    let node = page.engine.node_of(4);
+    assert!(page.engine.has_state(node, vuegodot_css_core::dom::state::INDETERMINATE));
+    page.engine.set_attribute(4, "value", Some("0.5"));
+    assert!(!page.engine.has_state(node, vuegodot_css_core::dom::state::INDETERMINATE));
+    page.log.borrow_mut().boxes = 0;
+    page.flush();
+    page.engine.paint();
+    // The bar with its two looks, and the value.
+    assert!(page.log.borrow().boxes >= 2);
+    page.engine.remove(4);
+    page.flush();
+    assert_eq!(page.log.borrow().live_items, items - 1);
+}
+
+#[test]
+fn the_empty_space_of_a_dialog_takes_the_focus() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "dialog", "", "display: block; top: 0; left: 0; width: 200px; height: 200px"),
+        (3, 2, "button", "", "display: block; height: 50px; width: 100px"),
+    ]);
+    page.listen_to_all();
+    page.engine.set_attribute(2, "open", Some(""));
+    page.engine.show_top_layer(2, TopKind::Modal);
+    page.flush();
+    assert_eq!(page.focused(), 3);
+    page.drain(&[]);
+    page.tap(PointerKind::Mouse, 150.0, 150.0);
+    assert_eq!(page.focused(), 2);
+    page.press("Tab", Modifiers::default());
+    assert_eq!(page.focused(), 3);
+    page.press("Tab", Modifiers::default());
+    assert_eq!(page.focused(), 3, "the dialog is no stop");
+    page.engine.hide_top_layer(2);
+    page.engine.remove(3);
+    page.engine.show_top_layer(2, TopKind::Modal);
+    assert_eq!(page.focused(), 2, "nothing else is there");
+}
+
 #[test]
 fn the_size_attributes_of_a_control_change_its_box() {
     let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "textarea", "", "display: inline-block"), (3, 1, "input", "", "display: inline-block")]);
@@ -587,4 +726,134 @@ fn the_size_attributes_of_a_control_change_its_box() {
     assert_eq!((page.rect(2)[3], page.rect(3)[2]), (area[3] * 2.0, field[2] / 2.0));
     page.engine.set_attribute(2, "rows", None);
     assert_eq!(page.rect(2), area);
+}
+
+#[test]
+fn a_z_index_sorts_in_its_stacking_context() {
+    // Two steps in a row; the line of the second one goes back over the dot of the first one, which has a `z-index`.
+    let step = "position: relative; width: 100px; height: 50px";
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", "display: flex; padding-left: 10px"),
+        (3, 2, "div", "", step),
+        (4, 3, "div", "", "position: relative; z-index: 1; width: 40px; height: 40px; margin-left: 60px"),
+        (5, 2, "div", "", step),
+        (6, 5, "div", "", "position: absolute; left: -60px; top: 0; width: 60px; height: 20px"),
+        (7, 1, "div", "", "position: relative; height: 50px"),
+        (8, 7, "div", "", "position: absolute; inset: 0; z-index: -1"),
+    ]);
+    page.flush();
+    let at = |page: &Page, x: f32, y: f32| page.engine.public(page.engine.hit_test([x, y]));
+    let item = |page: &Page, id: u32| page.engine.item_of(page.engine.node_of(id));
+    let state = |page: &Page, id: u32| page.log.borrow().states[&item(page, id)];
+    assert_eq!([at(&page, 80.0, 10.0), at(&page, 55.0, 10.0), at(&page, 20.0, 70.0)], [4, 6, 7]);
+    assert_eq!((state(&page, 4).parent, state(&page, 8).parent), (item(&page, 1), item(&page, 1)));
+    assert_eq!(state(&page, 4).matrix[4..], [70.0, 0.0]);
+    // An opacity starts a stacking context, so the dot goes below the line.
+    page.engine.set_attribute(3, "style", Some(&format!("{step}; opacity: 0.5")));
+    page.flush();
+    assert_eq!((at(&page, 80.0, 10.0), state(&page, 4).parent), (6, item(&page, 3)));
+    assert_eq!(state(&page, 4).matrix[4..], [60.0, 0.0]);
+    page.engine.set_attribute(3, "style", Some(step));
+    page.flush();
+    assert_eq!(at(&page, 80.0, 10.0), 4);
+    page.engine.remove(3);
+    page.flush();
+    assert_eq!(at(&page, 20.0, 10.0), 5);
+}
+
+#[test]
+fn the_focus_scrolls_as_in_a_browser() {
+    // Top and height of the field, the scroll position before, and the one that Chrome gives. The port is 916 high.
+    let cases = [
+        (2000, 40, 0.0, 1562.0),
+        (2000, 40, 2500.0, 1562.0),
+        (900, 40, 0.0, 24.0),
+        (2000, 40, 2020.0, 2000.0),
+        (876, 40, 0.0, 0.0),
+        (2000, 1200, 0.0, 2142.0),
+        (2000, 1200, 1500.0, 2000.0),
+        (2000, 1200, 2100.0, 2100.0),
+        (2000, 1200, 2800.0, 2284.0),
+    ];
+    for (top, height, from, to) in cases {
+        let field = format!("position: absolute; top: {top}px; height: {height}px; width: 50px");
+        let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", "position: relative; height: 5000px"), (3, 2, "button", "", &field)]);
+        page.engine.set_env(vuegodot_css_core::engine::Env { width: 400.0, height: 916.0, dark: false, reduced_motion: false, hover: true });
+        page.flush();
+        let root = page.engine.node_of(1);
+        page.engine.scroll_to(root, [0.0, from]);
+        let node = page.engine.node_of(3);
+        page.engine.focus_by_script(node, None, false);
+        assert_eq!(page.engine.scroll_of(root)[1], to, "{top} {height} {from}");
+    }
+}
+
+#[test]
+fn the_focus_scrolls_each_container_for_itself() {
+    // Top of the inner container, top of the field in it, and the positions of both that Chrome gives.
+    for (outer, inner, to) in [(1500, 800, [670.0, 1192.0]), (100, 800, [670.0, 0.0]), (1500, 100, [0.0, 1162.0])] {
+        let port = format!("position: absolute; top: {outer}px; height: 300px; width: 200px; overflow: auto");
+        let field = format!("position: absolute; top: {inner}px; height: 40px; width: 50px");
+        let mut page = Page::new(&[
+            (1, 0, "div", "", ""),
+            (2, 1, "div", "", "position: relative; height: 5000px"),
+            (3, 2, "div", "", &port),
+            (4, 3, "div", "", "position: relative; height: 2000px"),
+            (5, 4, "button", "", &field),
+        ]);
+        page.engine.set_env(vuegodot_css_core::engine::Env { width: 400.0, height: 916.0, dark: false, reduced_motion: false, hover: true });
+        page.flush();
+        let [root, port, node] = [1, 3, 5].map(|id| page.engine.node_of(id));
+        page.engine.focus_by_script(node, None, false);
+        assert_eq!([page.engine.scroll_of(port)[1], page.engine.scroll_of(root)[1]], to, "{outer} {inner}");
+    }
+}
+
+#[test]
+fn a_keyboard_that_counts_units_deletes_one_letter() {
+    let mut page = text_page("input", "width: 100px");
+    page.engine.input.android_keyboard = true;
+    page.type_text("hi,\u{1f600}\u{1f600}");
+    // The keyboard sends two keys for one emoji.
+    page.press("Backspace", Modifiers::default());
+    assert!(page.press("Backspace", Modifiers::default()).is_empty());
+    assert_eq!(page.text(2), ("hi,\u{1f600}".into(), 5, 5));
+    // The second key does not come, and the user presses again later.
+    page.press("Backspace", Modifiers::default());
+    page.engine.input.now += 200.0;
+    page.press("Backspace", Modifiers::default());
+    assert_eq!(page.text(2), ("hi".into(), 2, 2));
+    // A letter of one unit takes one key.
+    page.press("Backspace", Modifiers::default());
+    page.press("Backspace", Modifiers::default());
+    assert_eq!(page.text(2), (String::new(), 0, 0));
+    // Another key ends the wait.
+    page.type_text("a\u{1f600}");
+    page.press("Backspace", Modifiers::default());
+    page.type_text("b");
+    page.press("Backspace", Modifiers::default());
+    assert_eq!(page.text(2), ("a".into(), 1, 1));
+}
+
+#[test]
+fn a_progress_bar_with_a_border_of_the_page_is_plain() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "progress", "", ""), (3, 1, "progress", "", "border: 0 solid"), (4, 1, "progress", "", "color: red")]);
+    page.flush();
+    let plain = [2, 3, 4].map(|id| page.engine.nodes[page.engine.node_of(id) as usize].style.plain);
+    assert_eq!(plain, [false, true, false]);
+}
+
+#[test]
+fn enter_joins_the_keyboard_of_android_and_the_field_again() {
+    for android in [false, true] {
+        let mut page = text_page("input", "width: 100px");
+        page.engine.input.android_keyboard = android;
+        page.type_text("hi");
+        page.log.borrow_mut().input = None;
+        page.press("Enter", Modifiers::default());
+        page.flush();
+        let joined = page.log.borrow().input.as_ref().map(|(active, text, _)| (*active, text.clone()));
+        assert_eq!(joined, android.then(|| (true, "hi".to_string())));
+    }
 }

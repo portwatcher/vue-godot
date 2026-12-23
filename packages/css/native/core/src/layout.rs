@@ -3,7 +3,8 @@
 use crate::container::Containment;
 use crate::dom::{Tree, Kind, NodeId, NONE};
 use crate::engine::{flag, hosted, Engine, LAYOUT_STACK};
-use crate::host::{wrap, Run, Seg};
+use crate::host::{object, wrap, Run, Seg};
+use crate::parts::Parts;
 use crate::style::{Align, Case, Ident, LineHeight, OverflowWrap, Style, VAlign, WordBreak, WrapStyle};
 use crate::value::Calc;
 use std::rc::Rc;
@@ -29,12 +30,18 @@ pub struct BoxState {
     pub cache: Cache,
     /// The layout style with numbers in place of keywords such as `min-width: fit-content`. Only boxes that have one need it.
     pub limits: Option<Box<TStyle<Ident>>>,
+    /// Baselines of an inline-level box by its width, its height and the width of the line. To find one lays the box out.
+    pub baselines: Vec<([u32; 3], f32)>,
     /// The `<legend>` of a `<fieldset>`: the last one of `boxes`. It stands above the padding and is no flex or grid item.
     pub legend: NodeId,
     pub layout: Layout,
     pub ifc: Option<Box<Ifc>>,
     pub scroll: [f32; 2],
     pub item: u32,
+    /// The item of the inner parts of a control, or 0.
+    pub parts: u32,
+    /// The item of the text, when boxes with a negative `z-index` are between it and the background, or 0.
+    pub front: u32,
     /// The containing block that paints this out-of-flow box.
     pub hoisted_by: NodeId,
     pub painted: Option<Box<crate::paint::Painted>>,
@@ -46,6 +53,7 @@ impl BoxState {
     /// Drops everything that depends on the content.
     pub fn forget(&mut self) {
         self.cache.clear();
+        self.baselines.clear();
         self.limits = None;
     }
 }
@@ -56,8 +64,10 @@ pub enum Item {
     Text(NodeId),
     /// An inline-level box.
     Atom(NodeId),
-    /// Margin, border and padding at an edge of an inline element.
-    Edge,
+    /// Margin, border and padding where an inline element begins or ends.
+    Opening,
+    /// Also a text of which nothing is left.
+    Closing,
     Break,
 }
 
@@ -66,17 +76,29 @@ pub struct Ifc {
     pub items: Vec<Item>,
     texts: Vec<String>,
     pub paragraph: u32,
+    /// The paragraph with only an ellipsis, or 0.
+    dots: u32,
     /// Width without soft breaks.
     natural: f32,
     /// Atoms changed size: shape again.
     pub stale: bool,
     atoms: Vec<Size<f32>>,
+    /// The width that the sizes in `atoms` are for.
+    room: Option<AvailableSpace>,
+    /// The parts in `placed` belong to the paragraph.
+    set: bool,
     edges: Vec<f32>,
     outside: Vec<NodeId>,
     sizes: Vec<(u32, Size<f32>)>,
+    /// Sizes of a text with boxes by the space, and whether the smallest width was asked for. Without them, boxes in boxes
+    /// would take twice the time for each level.
+    measured: Vec<((AvailableSpace, bool), Size<f32>)>,
     pub placed: Vec<Placed>,
     pub color_key: u64,
 }
+
+/// The `item` of an ellipsis, which belongs to the block.
+pub const DOTS: u32 = u32::MAX;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Placed {
@@ -97,28 +119,42 @@ struct LineBox {
     width: f32,
 }
 
+/// Widths change without end while a window or an animation moves, so only some answers stay.
+fn remember<K, V>(list: &mut Vec<(K, V)>, key: K, value: V) {
+    if list.len() == 16 {
+        list.clear();
+    }
+    list.push((key, value));
+}
+
 impl Engine {
     // ------------------------------------------------------- inline content
 
     /// Collects the inline items of a block container.
     pub fn gather(&mut self, owner: NodeId, nodes: &[NodeId], boxes: &mut Vec<NodeId>) -> Ifc {
         let mut ifc = Ifc {
+            room: None,
+            set: false,
             items: Vec::new(),
             texts: Vec::new(),
             paragraph: 0,
+            dots: 0,
             natural: 0.0,
             stale: true,
             atoms: Vec::new(),
             edges: Vec::new(),
             outside: Vec::new(),
             sizes: Vec::new(),
+            measured: Vec::new(),
             placed: Vec::new(),
             color_key: 0,
         };
         // Collapsible white space at the start of a line disappears.
         let mut space = true;
         for &node in nodes {
-            self.gather_node(owner, node, node == owner, &mut ifc, boxes, &mut space);
+            // An element or pseudo element with a text of its own, in its box or in an anonymous one below.
+            let own_text = node == owner || node == self.nodes[owner as usize].box_parent;
+            self.gather_node(owner, node, own_text, &mut ifc, boxes, &mut space);
         }
         // And at the end of the block.
         for index in (0..ifc.items.len()).rev() {
@@ -132,8 +168,10 @@ impl Engine {
                     if kept > 0 {
                         break;
                     }
+                    // Nothing is left to draw.
+                    ifc.items[index] = Item::Closing;
                 }
-                Item::Edge => {}
+                Item::Opening | Item::Closing => {}
                 _ => break,
             }
         }
@@ -155,8 +193,9 @@ impl Engine {
             if !text.is_empty() {
                 push(ifc, Item::Text(node), text, 0.0);
             }
-            // A pseudo element is its own text. Its box can be the owner here, which must not become its own parent.
-            if self.nodes[node as usize].kind != Kind::Pseudo {
+            // A pseudo element or a picture that failed is its own text. Its box can be the owner here, which must not
+            // become its own parent.
+            if self.nodes[node as usize].kind == Kind::Text {
                 self.nodes[node as usize].box_parent = owner;
             }
             return;
@@ -173,6 +212,7 @@ impl Engine {
             return;
         }
         let is_atom = slot.flags & flag::REPLACED != 0
+            || self.shows_alt(node)
             || !matches!(style.layout.display, Display::Block)
             || style.outer == crate::style::Outer::Block;
         if is_atom {
@@ -194,7 +234,7 @@ impl Engine {
         };
         let (left, right) = (edge(true), edge(false));
         if left != 0.0 {
-            push(ifc, Item::Edge, String::new(), left);
+            push(ifc, Item::Opening, String::new(), left);
         }
         let mut flat = Vec::new();
         if pseudo {
@@ -206,8 +246,44 @@ impl Engine {
             self.gather_node(owner, child, false, ifc, boxes, space);
         }
         if right != 0.0 {
-            push(ifc, Item::Edge, String::new(), right);
+            push(ifc, Item::Closing, String::new(), right);
         }
+    }
+
+    pub fn free_text(&mut self, ifc: &Ifc) {
+        for paragraph in [ifc.paragraph, ifc.dots] {
+            if paragraph != 0 {
+                self.host.free_paragraph(paragraph);
+            }
+        }
+    }
+
+    /// Handle and width of an ellipsis in the font of the block.
+    fn dots(&mut self, ifc: &mut Ifc, style: &Style) -> Seg {
+        if ifc.dots == 0 {
+            let run = Run {
+                text: "…",
+                font: self.font_of(style),
+                size: style.text.size,
+                letter_spacing: style.text.letter_spacing,
+                width: 0.0,
+                features: 0,
+            };
+            ifc.dots = self.host.shape(&[run]).0;
+        }
+        let mut out = Vec::new();
+        self.host.wrap(ifc.dots, f32::INFINITY, wrap::COMMIT, &mut out);
+        out.first().copied().unwrap_or_default()
+    }
+
+    /// `text-overflow: ellipsis` of a block that cuts off what does not fit.
+    fn has_ellipsis(&self, node: NodeId) -> bool {
+        let slot = &self.nodes[node as usize];
+        let parent = slot.box_parent;
+        // The lines between the blocks inside of a block belong to it.
+        let owner = if slot.kind == Kind::Anonymous && parent != NONE && self.nodes[parent as usize].style.layout.display == Display::Block { parent } else { node };
+        let style = &self.nodes[owner as usize].style;
+        style.ellipsis && style.clips
     }
 
     pub fn font_of(&mut self, style: &Style) -> u32 {
@@ -237,15 +313,28 @@ impl Engine {
         (above, height - above, ascent, descent)
     }
 
+    /// Shapes the text if something changed. The boxes in the lines depend on the width of the lines.
+    fn prepare(&mut self, node: NodeId, ifc: &mut Ifc, room: AvailableSpace) {
+        let mut again = ifc.stale || ifc.paragraph == 0;
+        if again || ifc.room != Some(room) {
+            ifc.room = Some(room);
+            for index in 0..ifc.items.len() {
+                if let Item::Atom(child) = ifc.items[index] {
+                    let size = self.atom_size(child, room);
+                    again |= size != ifc.atoms[index];
+                    ifc.atoms[index] = size;
+                }
+            }
+        }
+        if again {
+            self.shape(node, ifc);
+        }
+    }
+
     fn shape(&mut self, node: NodeId, ifc: &mut Ifc) {
         ifc.sizes.clear();
         ifc.stale = false;
-        for index in 0..ifc.items.len() {
-            if let Item::Atom(child) = ifc.items[index] {
-                let size = self.atom_size(child);
-                ifc.atoms[index] = size;
-            }
-        }
+        ifc.set = false;
         let owner = self.nodes[node as usize].style.clone();
         let mut runs = Vec::with_capacity(ifc.items.len());
         for (index, item) in ifc.items.iter().enumerate() {
@@ -259,17 +348,20 @@ impl Engine {
                 size: style.text.size,
                 letter_spacing: style.text.letter_spacing,
                 width: ifc.atoms[index].width + ifc.edges[index],
-                features: style.text.features,
+                features: match item {
+                    Item::Atom(_) => object::BOX,
+                    Item::Opening => object::OPENING_EDGE,
+                    Item::Closing => object::CLOSING_EDGE,
+                    _ => style.text.features,
+                },
             });
         }
-        if ifc.paragraph != 0 {
-            self.host.free_paragraph(ifc.paragraph);
-        }
+        self.free_text(ifc);
+        ifc.dots = 0;
         (ifc.paragraph, ifc.natural) = self.host.shape(&runs);
         self.stats.measured += 1;
     }
 
-    /// Margin box of an inline-level box.
     /// The style that Taffy sees.
     fn box_style(&self, node: usize) -> &TStyle<Ident> {
         let slot = &self.nodes[node];
@@ -368,7 +460,7 @@ impl Engine {
     fn style_with_legend(&mut self, node: usize, legend: NodeId) -> TStyle<Ident> {
         let mut style = self.nodes[node].style.layout.clone();
         self.resolve_limit(legend as usize);
-        let height = self.atom_size(legend).height;
+        let height = self.atom_size(legend, AvailableSpace::MaxContent).height;
         let padding = LengthPercentageAuto::from(style.padding.top).resolve_to_option(0.0, |h, b| self.calcs.borrow().resolve(h, b));
         style.padding.top = LengthPercentage::length(padding.unwrap_or(0.0) + height);
         style
@@ -380,7 +472,7 @@ impl Engine {
         let (padding, border) = (&style.layout.padding, &style.layout.border);
         let (left, top) = (edge(padding.left) + edge(border.left), edge(border.top));
         let space = output.size.width - left - edge(padding.right) - edge(border.right);
-        let mut size = self.atom_size(legend);
+        let mut size = self.atom_size(legend, AvailableSpace::MaxContent);
         let own = &self.nodes[legend as usize].style.layout.size.width;
         if own.into_raw().is_length_percentage_or_calc() {
             let margins = self.margins(legend, space);
@@ -388,7 +480,7 @@ impl Engine {
             size.width = own.maybe_resolve(space, |h, b| calcs.resolve(h, b)).map_or(size.width, |w| w + margins.left + margins.right);
         }
         size.width = size.width.min(space.max(0.0));
-        let mut inner = self.place_atom(legend, size, left, top, 0);
+        let mut inner = self.place_atom(legend, size, left, top, 0, space);
         output.oof_candidates.append(&mut inner);
     }
 
@@ -396,25 +488,47 @@ impl Engine {
         let state = self.state_mut(TId::from(child));
         state.limits = Some(Box::new(style));
         state.cache.clear();
+        state.baselines.clear();
     }
 
-    fn atom_size(&mut self, child: NodeId) -> Size<f32> {
-        let output = taffy::LayoutPartialTree::compute_child_layout(
-            self,
-            TId::from(child as usize),
-            LayoutInput {
-                run_mode: RunMode::ComputeSize,
-                sizing_mode: SizingMode::InherentSize,
-                axis: RequestedAxis::Both,
-                known_dimensions: Size::NONE,
-                known_dimensions_are_definite: Size { width: false, height: false },
-                parent_size: Size::NONE,
-                available_space: Size { width: AvailableSpace::MaxContent, height: AvailableSpace::MaxContent },
-                vertical_margins_are_collapsible: taffy::geometry::Line::FALSE,
-            },
-        );
-        let margin = self.margins(child, 0.0);
-        Size { width: output.size.width + margin.left + margin.right, height: output.size.height + margin.top + margin.bottom }
+    /// Margin box of an inline-level box in lines of this width. Without a width of its own it is as wide as its content,
+    /// but not wider than the line as long as the content can wrap.
+    fn atom_size(&mut self, child: NodeId, room: AvailableSpace) -> Size<f32> {
+        let line = room.into_option();
+        let margin = self.margins(child, line.unwrap_or(0.0));
+        let inputs = |width: Option<f32>, space: AvailableSpace| LayoutInput {
+            run_mode: RunMode::ComputeSize,
+            sizing_mode: SizingMode::InherentSize,
+            axis: RequestedAxis::Both,
+            known_dimensions: Size { width, height: None },
+            known_dimensions_are_definite: Size { width: width.is_some(), height: false },
+            parent_size: Size { width: line, height: None },
+            available_space: Size { width: space, height: AvailableSpace::MaxContent },
+            vertical_margins_are_collapsible: taffy::geometry::Line::FALSE,
+        };
+        let id = TId::from(child as usize);
+        let mut size = |width, space| taffy::LayoutPartialTree::compute_child_layout(self, id, inputs(width, space)).size;
+        let most = size(None, AvailableSpace::MaxContent);
+        let space = match room {
+            AvailableSpace::Definite(line) => (line - margin.left - margin.right).max(0.0),
+            AvailableSpace::MinContent => 0.0,
+            AvailableSpace::MaxContent => f32::INFINITY,
+        };
+        let mut out = most;
+        if most.width > space {
+            let slot = &self.nodes[child as usize];
+            let own = slot.style.layout.size.width;
+            let wraps = slot.flags & flag::REPLACED == 0 && own.is_auto();
+            if wraps {
+                let mut size = |width, space| taffy::LayoutPartialTree::compute_child_layout(self, id, inputs(width, space)).size;
+                let least = size(None, AvailableSpace::MinContent);
+                let width = least.width.max(space);
+                if width < most.width {
+                    out = size(Some(width), AvailableSpace::Definite(width));
+                }
+            }
+        }
+        Size { width: out.width + margin.left + margin.right, height: out.height + margin.top + margin.bottom }
     }
 
     fn margins(&self, node: NodeId, basis: f32) -> Rect<f32> {
@@ -427,6 +541,7 @@ impl Engine {
     fn lines(&mut self, node: NodeId, ifc: &Ifc, limit: f32, commit: bool, smallest: bool) -> (Vec<Seg>, Vec<LineBox>) {
         let owner = self.nodes[node as usize].style.clone();
         let strut = self.text_extent(&owner);
+        let room = ifc.room.and_then(AvailableSpace::into_option).unwrap_or(0.0);
         let mut segs = Vec::new();
         let mut flags = if commit { wrap::COMMIT } else { 0 };
         flags |= match owner.text.breaks {
@@ -467,7 +582,7 @@ impl Engine {
                         let shift = self.inline_shift(text);
                         (above + shift, below - shift)
                     }
-                    Item::Atom(atom) => match self.atom_extent(atom, ifc.atoms[seg.run as usize], &owner) {
+                    Item::Atom(atom) => match self.atom_extent(atom, ifc.atoms[seg.run as usize], &owner, room) {
                         Some(extent) => extent,
                         None => {
                             tall = tall.max(ifc.atoms[seg.run as usize].height);
@@ -491,7 +606,7 @@ impl Engine {
     /// Baseline shift of the inline element around a text node (`sub`, `super`).
     fn inline_shift(&self, text: NodeId) -> f32 {
         let parent = self.nodes[text as usize].parent;
-        if parent == NONE || self.nodes[parent as usize].layout.is_some() {
+        if parent == NONE || self.shows_alt(text) || self.nodes[parent as usize].layout.is_some() {
             return 0.0;
         }
         match self.nodes[parent as usize].style.vertical_align {
@@ -501,7 +616,7 @@ impl Engine {
     }
 
     /// Ascent and descent of an inline-level box around the baseline. `None` for `top` and `bottom`.
-    fn atom_extent(&mut self, atom: NodeId, size: Size<f32>, owner: &Style) -> Option<(f32, f32)> {
+    fn atom_extent(&mut self, atom: NodeId, size: Size<f32>, owner: &Style, line: f32) -> Option<(f32, f32)> {
         let style = self.nodes[atom as usize].style.clone();
         Some(match style.vertical_align {
             VAlign::Top | VAlign::Bottom => return None,
@@ -511,26 +626,34 @@ impl Engine {
                 (size.height / 2.0 + middle, size.height / 2.0 - middle)
             }
             align => {
-                let baseline = self.atom_baseline(atom, size);
+                let baseline = self.atom_baseline(atom, size, line);
                 let shift = if let VAlign::Shift(v) = align { v } else { 0.0 };
                 (baseline + shift, size.height - baseline - shift)
             }
         })
     }
 
-    fn atom_baseline(&mut self, atom: NodeId, size: Size<f32>) -> f32 {
+    fn atom_baseline(&mut self, atom: NodeId, size: Size<f32>, line: f32) -> f32 {
         let slot = &self.nodes[atom as usize];
         if slot.flags & flag::REPLACED != 0 || slot.style.clips && slot.style.layout.display == Display::FlowRoot {
             return size.height;
         }
-        let last = slot.style.layout.display == Display::FlowRoot;
-        let margin = self.margins(atom, 0.0);
-        let output = self.perform(atom, Size { width: size.width - margin.left - margin.right, height: size.height - margin.top - margin.bottom });
+        let last = slot.style.layout.display == Display::FlowRoot || self.shows_alt(atom);
+        let margin = self.margins(atom, line);
+        let key = [size.width, size.height, line].map(f32::to_bits);
+        let known = self.state(TId::from(atom as usize)).baselines.iter().find(|(k, _)| *k == key);
+        if let Some((_, baseline)) = known {
+            return *baseline;
+        }
+        self.boxes_moved = true;
+        let output = self.perform(atom, Size { width: size.width - margin.left - margin.right, height: size.height - margin.top - margin.bottom }, line);
         let baseline = if last { output.baselines.last.or(output.baselines.first) } else { output.baselines.first };
-        baseline.map_or(size.height, |b| b + margin.top)
+        let baseline = baseline.map_or(size.height, |b| b + margin.top);
+        remember(&mut self.state_mut(TId::from(atom as usize)).baselines, key, baseline);
+        baseline
     }
 
-    fn perform(&mut self, child: NodeId, size: Size<f32>) -> LayoutOutput {
+    fn perform(&mut self, child: NodeId, size: Size<f32>, line: f32) -> LayoutOutput {
         taffy::LayoutPartialTree::compute_child_layout(
             self,
             TId::from(child as usize),
@@ -540,7 +663,7 @@ impl Engine {
                 axis: RequestedAxis::Both,
                 known_dimensions: size.map(Some),
                 known_dimensions_are_definite: Size { width: true, height: true },
-                parent_size: Size::NONE,
+                parent_size: Size { width: Some(line), height: None },
                 available_space: size.map(AvailableSpace::Definite),
                 vertical_margins_are_collapsible: taffy::geometry::Line::FALSE,
             },
@@ -593,15 +716,64 @@ impl Engine {
         compute_flexbox_layout(self, node, inputs)
     }
 
+    /// Measures the lines. The parent can ask for another width after the box has its place, and then use the place it knows:
+    /// what is placed must stay as it is.
     fn measure_ifc(&mut self, node: NodeId, ifc: &mut Ifc, known: Size<Option<f32>>, space: Size<AvailableSpace>) -> Size<f32> {
-        if ifc.stale || ifc.paragraph == 0 {
-            self.shape(node, ifc);
+        if !ifc.items.iter().any(|item| matches!(item, Item::Atom(_))) {
+            return self.measure_lines(node, ifc, known, space);
         }
-        let limit = known.width.unwrap_or(match space.width {
+        if ifc.stale {
+            ifc.measured.clear();
+        }
+        let key = (space.width, known.width.is_none() && space.width == AvailableSpace::MinContent);
+        if let Some((_, size)) = ifc.measured.iter().find(|(k, _)| *k == key) {
+            return *size;
+        }
+        let size = self.measure_boxes(node, ifc, known, space);
+        remember(&mut ifc.measured, key, size);
+        size
+    }
+
+    fn measure_boxes(&mut self, node: NodeId, ifc: &mut Ifc, known: Size<Option<f32>>, space: Size<AvailableSpace>) -> Size<f32> {
+        if !ifc.set || ifc.stale || ifc.room == Some(space.width) {
+            return self.measure_lines(node, ifc, known, space);
+        }
+        let moved = std::mem::replace(&mut self.boxes_moved, false);
+        let placed = (std::mem::take(&mut ifc.paragraph), std::mem::take(&mut ifc.dots), ifc.natural, ifc.room);
+        let (atoms, sizes) = (ifc.atoms.clone(), std::mem::take(&mut ifc.sizes));
+        let size = self.measure_lines(node, ifc, known, space);
+        self.free_text(ifc);
+        let tried = std::mem::replace(&mut ifc.atoms, atoms);
+        (ifc.paragraph, ifc.dots, ifc.natural, ifc.room) = placed;
+        (ifc.sizes, ifc.set) = (sizes, true);
+        // To find the baseline of a box lays it out.
+        if !std::mem::replace(&mut self.boxes_moved, moved) {
+            return size;
+        }
+        let line = ifc.room.and_then(AvailableSpace::into_option).unwrap_or(0.0);
+        for index in 0..ifc.items.len() {
+            if let Item::Atom(atom) = ifc.items[index] {
+                let (size, padding) = (ifc.atoms[index], &self.nodes[atom as usize].style.layout.padding);
+                let relative = [padding.left, padding.right, padding.top, padding.bottom].iter().any(|v| v.into_raw().uses_percentage());
+                if size != tried[index] || relative {
+                    let margin = self.margins(atom, line);
+                    self.perform(atom, Size { width: size.width - margin.left - margin.right, height: size.height - margin.top - margin.bottom }, line);
+                }
+            }
+        }
+        // Everything is back, so the box around this one has nothing to repair.
+        self.boxes_moved = moved;
+        size
+    }
+
+    fn measure_lines(&mut self, node: NodeId, ifc: &mut Ifc, known: Size<Option<f32>>, space: Size<AvailableSpace>) -> Size<f32> {
+        self.prepare(node, ifc, space.width);
+        // A known width counts padding and border. The space is without them, and it holds the known width too.
+        let limit = match space.width {
             AvailableSpace::Definite(w) => w.max(0.0),
             AvailableSpace::MinContent => 0.0,
             AvailableSpace::MaxContent => f32::INFINITY,
-        });
+        };
         // Every width that holds the whole text gives the same result.
         let limit = if limit >= ifc.natural { f32::INFINITY } else { limit };
         let smallest = known.width.is_none() && space.width == AvailableSpace::MinContent;
@@ -641,9 +813,6 @@ impl Engine {
     }
 
     fn place(&mut self, node: NodeId, style: &Style, ifc: &mut Ifc, parent_width: Option<f32>, output: &mut LayoutOutput) {
-        if ifc.stale || ifc.paragraph == 0 {
-            self.shape(node, ifc);
-        }
         let basis = parent_width.unwrap_or(0.0);
         let limited = self.box_style(node as usize).clone();
         let (left, mut top, right, bottom) = {
@@ -655,8 +824,10 @@ impl Engine {
             (side(p.left) + side(b.left), side(p.top) + side(b.top), side(p.right) + side(b.right), side(p.bottom) + side(b.bottom))
         };
         let content = (output.size.width - left - right).max(0.0);
+        self.prepare(node, ifc, AvailableSpace::Definite(content));
         // The box can be a rounding error narrower than the text it was sized for.
         let limit = if content + 0.02 >= ifc.natural { f32::INFINITY } else { content + 0.02 };
+        ifc.set = true;
         let (segs, lines) = self.lines(node, ifc, limit, true, false);
         ifc.placed.clear();
         let clamp = style.line_clamp as usize;
@@ -665,6 +836,8 @@ impl Engine {
             let height: f32 = lines.iter().map(|l| l.ascent + l.descent).sum();
             top += ((output.size.height - top - bottom - height) / 2.0).max(0.0);
         }
+        let ellipsis = self.has_ellipsis(node);
+        let mut dots = None;
         let mut y = top;
         let (mut first_baseline, mut last_baseline) = (None, None);
         for (number, line) in lines.iter().enumerate() {
@@ -674,33 +847,59 @@ impl Engine {
             let baseline = y + line.ascent;
             first_baseline = first_baseline.or(Some(baseline));
             last_baseline = Some(baseline);
-            let free = content - line.width;
+            // Too long, or the last line that `line-clamp` shows.
+            let cut = ellipsis && line.width > content + 0.5 || clamp > 0 && number + 1 == clamp && lines.len() > clamp;
+            if cut && dots.is_none() {
+                dots = Some(self.dots(ifc, style));
+            }
+            let dots = dots.filter(|_| cut);
+            let room = dots.map_or(f32::INFINITY, |d| (content - d.width).max(0.0) + 0.02);
+            // Where the ellipsis stands, as soon as something does not fit.
+            let (mut end, mut full, placed) = (0.0f32, false, ifc.placed.len());
+            let free = content - (line.width + dots.map_or(0.0, |d| d.width));
             let shift = match style.text.align {
                 Align::Center => (free / 2.0).max(0.0),
                 Align::End | Align::Right => free.max(0.0),
                 _ => 0.0,
             };
             for seg in &segs[line.first..line.last] {
-                let x = left + shift + seg.x;
+                let mut x = left + shift + seg.x;
+                let mut width = seg.width;
+                if full || seg.x + seg.width > room {
+                    if let Item::Text(_) = ifc.items[seg.run as usize] {
+                        width = if full { 0.0 } else { self.host.cut(seg.handle, (room - seg.x).max(0.0), ifc.placed.len() == placed) };
+                    } else if end > 0.0 {
+                        // A box that does not fit does not show: it goes where it is cut off.
+                        width = 0.0;
+                        x = left + content.max(seg.x + shift);
+                    }
+                    full = true;
+                }
+                end = end.max(if width > 0.0 { seg.x + width } else { 0.0 });
                 match ifc.items[seg.run as usize] {
                     Item::Atom(atom) => {
                         let size = ifc.atoms[seg.run as usize];
                         let above = match self.nodes[atom as usize].style.vertical_align {
                             VAlign::Top => line.ascent,
                             VAlign::Bottom => size.height - line.descent,
-                            _ => self.atom_extent(atom, size, style).map_or(0.0, |e| e.0),
+                            _ => self.atom_extent(atom, size, style, content).map_or(0.0, |e| e.0),
                         };
-                        let mut inner = self.place_atom(atom, size, x, baseline - above, seg.run);
+                        let mut inner = self.place_atom(atom, size, x, baseline - above, seg.run, content);
                         output.oof_candidates.append(&mut inner);
                     }
+                    Item::Text(_) if width <= 0.0 && seg.width > 0.0 => {}
                     Item::Text(text) => {
                         let text_style = self.nodes[text as usize].style.clone();
                         let (_, _, ascent, descent) = self.text_extent(&text_style);
                         let baseline = baseline - self.inline_shift(text);
-                        ifc.placed.push(Placed { item: seg.run, seg: seg.handle, x, width: seg.width, baseline, ascent, descent });
+                        ifc.placed.push(Placed { item: seg.run, seg: seg.handle, x, width, baseline, ascent, descent });
                     }
                     _ => {}
                 }
+            }
+            if let Some(dots) = dots {
+                let (_, _, ascent, descent) = self.text_extent(style);
+                ifc.placed.push(Placed { item: DOTS, seg: dots.handle, x: left + shift + end, width: dots.width, baseline, ascent, descent });
             }
             y += line.ascent + line.descent;
         }
@@ -735,10 +934,10 @@ impl Engine {
         }
     }
 
-    fn place_atom(&mut self, atom: NodeId, size: Size<f32>, x: f32, y: f32, order: u32) -> OofCandidates {
-        let margin = self.margins(atom, 0.0);
+    fn place_atom(&mut self, atom: NodeId, size: Size<f32>, x: f32, y: f32, order: u32, line: f32) -> OofCandidates {
+        let margin = self.margins(atom, line);
         let inner = Size { width: size.width - margin.left - margin.right, height: size.height - margin.top - margin.bottom };
-        let mut output = self.perform(atom, inner);
+        let mut output = self.perform(atom, inner, line);
         let mut layout = Layout::with_order(order);
         layout.location = Point { x: x + margin.left, y: y + margin.top };
         layout.size = output.size;
@@ -766,6 +965,11 @@ impl Engine {
         let (rows, columns) = (count("rows", 2.0), count("cols", 20.0));
         let letters = count("size", 20.0);
         match &**self.atoms.name(tag) {
+            "progress" => Size { width: style.text.size * 10.0, height: style.text.size },
+            "input" if self.parts_of(node) == Some(Parts::File) => {
+                let (above, below, ..) = self.text_extent(&style);
+                Size { width: (style.text.size * 19.0).round(), height: above + below + 6.0 }
+            }
             "input" => {
                 let (above, below, ..) = self.text_extent(&style);
                 Size { width: (style.text.size * 0.5 * letters).round(), height: above + below }
@@ -792,7 +996,9 @@ impl Engine {
         if node == NONE {
             return;
         }
-        let size = Some(Size { width, height });
+        // A caller can send anything. `max` also turns "not a number" into 0.
+        let side = |v: f32| v.max(0.0).min(1.0e7);
+        let size = Some(Size { width: side(width), height: side(height) });
         if self.nodes[node as usize].natural == size {
             return;
         }
@@ -801,6 +1007,60 @@ impl Engine {
         self.mark(node, flag::STYLE);
         self.dirty_layout(node);
         self.redraw(node);
+    }
+
+    /// Shows a text in place of a picture that failed, or takes it away. The element is then no replaced element, but a box
+    /// with this text.
+    pub fn set_fallback_text(&mut self, id: u32, text: Option<&str>) {
+        let node = self.node_of(id);
+        if node == NONE || self.element(node).is_none_or(|e| e.tag != self.names.img) {
+            return;
+        }
+        let text: Option<Rc<str>> = text.filter(|t| !t.is_empty()).map(Into::into);
+        let slot = &mut self.nodes[node as usize];
+        if slot.text == text {
+            return;
+        }
+        slot.flags = if text.is_some() { slot.flags & !flag::REPLACED } else { slot.flags | flag::REPLACED };
+        slot.text = text;
+        self.mark(node, flag::STYLE);
+        self.dirty_boxes(node);
+        self.redraw(node);
+    }
+
+    /// Text in a box. A failed picture keeps the ratio of its attributes, but it is never lower than its text.
+    fn layout_alt(&mut self, node: NodeId, inputs: LayoutInput) -> LayoutOutput {
+        let output = self.layout_ifc(node, inputs);
+        let style = self.nodes[node as usize].style.clone();
+        let free = inputs.known_dimensions.height.is_none() && style.layout.size.height.is_auto() && style.layout.aspect_ratio.is_none();
+        let inline = style.outer == crate::style::Outer::Inline && style.layout.display == Display::Block;
+        if !free || inline || !self.shows_alt(node) {
+            return output;
+        }
+        let Some(ratio) = self.size_hints(node)[2] else { return output };
+        let calcs = self.calcs.clone();
+        let resolve = |h, b| calcs.borrow().resolve(h, b);
+        let edges = |r: &Rect<LengthPercentage>| {
+            let room = inputs.parent_size.width.unwrap_or(0.0);
+            let side = |v: LengthPercentage| v.maybe_resolve(room, resolve).unwrap_or(0.0);
+            [side(r.left) + side(r.right), side(r.top) + side(r.bottom)]
+        };
+        let (padding, border) = (edges(&style.layout.padding), edges(&style.layout.border));
+        let mut height = (output.size.width - padding[0] - border[0]).max(0.0) / ratio + padding[1] + border[1];
+        if let Some(most) = style.layout.max_size.height.maybe_resolve(inputs.parent_size.height, resolve) {
+            height = height.min(most);
+        }
+        if height <= output.size.height {
+            return output;
+        }
+        let mut inputs = inputs;
+        inputs.known_dimensions.height = Some(height);
+        self.layout_ifc(node, inputs)
+    }
+
+    pub fn shows_alt(&self, node: NodeId) -> bool {
+        let slot = &self.nodes[node as usize];
+        slot.kind == Kind::Element && slot.text.is_some()
     }
 
     /// Shows a picture of the host in the content box, or takes it away. `size` is the natural size if nobody set one.
@@ -861,6 +1121,7 @@ impl Engine {
     }
 
     fn lay_out(&mut self) {
+        self.count();
         self.layout_dirty = false;
         self.paint_dirty = true;
         self.stack = stack_address();
@@ -898,7 +1159,8 @@ fn limit_picture(natural: Size<f32>, style: &TStyle<Ident>, parent: Size<Option<
     let edges = (style.padding.resolve_or_zero(parent.width, &calc) + style.border.resolve_or_zero(parent.width, &calc)).sum_axes();
     let edges = if style.box_sizing == BoxSizing::BorderBox { edges } else { Size::ZERO };
     let (min, max) = (style.min_size.maybe_resolve(parent, &calc), style.max_size.maybe_resolve(parent, &calc));
-    let shrink = |size: f32, max: Option<f32>, edge: f32| max.map_or(1.0, |m| if size > m - edge { (m - edge).max(0.0) / size } else { 1.0 });
+    // Never down to 0: a minimum could not bring the ratio back.
+    let shrink = |size: f32, max: Option<f32>, edge: f32| max.map_or(1.0, |m| if size > m - edge { (m - edge).max(1.0e-3) / size } else { 1.0 });
     let grow = |size: f32, min: Option<f32>, edge: f32| min.map_or(1.0, |m| if size < m - edge { (m - edge) / size } else { 1.0 });
     if natural.width <= 0.0 || natural.height <= 0.0 {
         return natural;
@@ -1045,6 +1307,8 @@ impl taffy::LayoutPartialTree for Engine {
         if inputs.run_mode == RunMode::PerformHiddenLayout {
             return compute_hidden_layout(self, node);
         }
+        // `calc(100% - 2rem)` can be below 0, and a size cannot.
+        inputs.known_dimensions = inputs.known_dimensions.map(|v| v.map(|v| v.max(0.0)));
         self.contain_width(usize::from(node), &mut inputs);
         compute_cached_layout(self, node, inputs, |tree, node, inputs| {
             tree.resolve_limits(node);
@@ -1057,9 +1321,11 @@ impl taffy::LayoutPartialTree for Engine {
                 if style.layout.aspect_ratio.is_some() && inputs.sizing_mode == SizingMode::InherentSize {
                     natural = limit_picture(natural, &limited, inputs.parent_size, |h, b| calcs.borrow().resolve(h, b));
                 }
-                compute_leaf_layout(inputs, &limited, |h, b| calcs.borrow().resolve(h, b), |known, _| {
+                compute_leaf_layout(inputs, &limited, |h, b| calcs.borrow().resolve(h, b), |known, space| {
                     let ratio = style.layout.aspect_ratio;
-                    match (known.width, known.height) {
+                    // The known sides count padding and border, and the space does not.
+                    let inner = |known: Option<f32>, space: AvailableSpace| known.map(|v| space.into_option().unwrap_or(v).max(0.0));
+                    match (inner(known.width, space.width), inner(known.height, space.height)) {
                         (Some(width), Some(height)) => Size { width, height },
                         (Some(width), None) => Size { width, height: ratio.map_or(natural.height, |r| width / r) },
                         (None, Some(height)) => Size { width: ratio.map_or(natural.width, |r| height * r), height },
@@ -1067,7 +1333,7 @@ impl taffy::LayoutPartialTree for Engine {
                     }
                 })
             } else if tree.state(node).ifc.is_some() {
-                tree.layout_ifc(usize::from(node) as NodeId, inputs)
+                tree.layout_alt(usize::from(node) as NodeId, inputs)
             } else {
                 match slot.style.layout.display {
                     Display::Flex => tree.layout_flex(node, inputs),

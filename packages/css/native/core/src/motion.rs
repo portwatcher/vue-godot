@@ -1,5 +1,6 @@
 //! Transitions and animations: what the style asks for, how values mix, and the clock that runs them.
 
+use crate::background::{LayerSize, Layers};
 use crate::dom::{Kind, NodeId, NONE};
 use crate::engine::{flag, Engine};
 use crate::input::{quoted, Act};
@@ -553,6 +554,33 @@ impl Mix for Tracks {
     }
 }
 
+/// Backgrounds move their places and sizes. Other images change at once.
+impl Mix for Option<Rc<Layers>> {
+    fn mixes(&self, to: &Self) -> bool {
+        matches!((self, to), (Some(a), Some(b)) if a.images == b.images && a.repeats == b.repeats)
+    }
+    fn mix(&self, to: &Self, t: f32, c: &mut CalcPool) -> Self {
+        let (Some(a), Some(b)) = (self, to) else { return flip(self, to, t) };
+        if !self.mixes(to) {
+            return flip(self, to, t);
+        }
+        let all = a.images.len().max(1);
+        fn at<T: Clone + Default>(list: &[T], index: usize) -> T {
+            if list.is_empty() { T::default() } else { list[index % list.len()].clone() }
+        }
+        let positions = (0..all).map(|i| at(&a.positions, i).mix(&at(&b.positions, i), t, c)).collect();
+        let one = |a: LayerSize, b: LayerSize, c: &mut CalcPool| match (a, b) {
+            (LayerSize::Sides(w, h), LayerSize::Sides(x, y)) => {
+                let mut side = |a: Option<Lp>, b: Option<Lp>| if let (Some(a), Some(b)) = (a, b) { Some(a.mix(&b, t, c)) } else { flip(&a, &b, t) };
+                LayerSize::Sides(side(w, x), side(h, y))
+            }
+            (a, b) => flip(&a, &b, t),
+        };
+        let sizes = (0..all).map(|i| one(at(&a.sizes, i), at(&b.sizes, i), c)).collect();
+        Some(Rc::new(Layers { positions, sizes, ..(**a).clone() }))
+    }
+}
+
 macro_rules! channels {
     ($($name:ident = $css:literal: $($part:ident).+ $([$index:literal])?),* $(,)?) => {
         /// One longhand property that can move.
@@ -583,6 +611,7 @@ channels! {
     Scale = "scale": scale,
     Rotate = "rotate": rotate,
     Color = "color": text.color,
+    BackgroundPosition = "background-position": layers,
     Background = "background-color": background,
     BorderTopColor = "border-top-color": border_color[0],
     BorderRightColor = "border-right-color": border_color[1],
@@ -642,7 +671,8 @@ fn channels_of(prop: Prop) -> &'static [Channel] {
     }
     map! {
         Opacity => [Opacity], Transform => [Transform], Translate => [Translate], Scale => [Scale], Rotate => [Rotate],
-        Color => [Color], Background | BackgroundColor => [Background], BoxShadow => [BoxShadow], Visibility => [Visibility],
+        Color => [Color], Background => [Background, BackgroundPosition], BackgroundColor => [Background], BackgroundImage | BackgroundPosition | BackgroundPositionX | BackgroundPositionY | BackgroundSize => [BackgroundPosition],
+        BoxShadow => [BoxShadow], Visibility => [Visibility],
         ObjectPosition => [ObjectPosition],
         BorderColor => [BorderTopColor, BorderRightColor, BorderBottomColor, BorderLeftColor],
         BorderWidth => [BorderTopWidth, BorderRightWidth, BorderBottomWidth, BorderLeftWidth],
@@ -985,6 +1015,7 @@ impl Engine {
             finish(&mut out, run.channel, &run.from, &run.to);
         }
         style::bound(&mut out);
+        style::recolour_lines(&mut out);
         Rc::new(out)
     }
 
@@ -1101,6 +1132,10 @@ impl Engine {
             // Only the canvas item changes: no layout, and nothing is drawn again.
             if let Some(painted) = self.nodes[node as usize].layout.as_deref_mut().and_then(|l| l.painted.as_deref_mut()) {
                 painted.follow(&old, &next);
+            }
+            if old.lets_through() != next.lets_through() {
+                // Boxes inside with a `z-index` can get another place in the paint order.
+                self.paint_dirty = true;
             }
             self.refresh_item(node);
             return false;

@@ -1,4 +1,4 @@
-// Compiles the tables that the Rust tests load: fixtures/cascade.css, the user-agent sheet, and an app with Tailwind and
+// Compiles the tables that the Rust tests load: fixtures/cascade.css, fixtures/counters.css, the user-agent sheet, and an app with Tailwind and
 // daisyUI for the random test, together with its class names.
 import fs from 'node:fs'
 import path from 'node:path'
@@ -36,6 +36,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const used = [...html.matchAll(/class="([^"]*)"/g)].flatMap((match) => match[1].split(/\s+/))
   const classes = [...new Set([...used, ...EXTRA.trim().split(/\s+/)])].filter(Boolean).sort()
   fs.writeFileSync(cascadeTable, buildCascadeTable())
+  fs.writeFileSync(path.join(tests, 'counters.vgcss'), compileFile('fixtures/counters.css'))
   fs.writeFileSync(path.join(tests, 'ua.vgcss'), compileFile('src/ua.css'))
   fs.writeFileSync(path.join(tests, 'app.vgcss'), compileCss(await tailwind('', classes)).table)
   fs.writeFileSync(path.join(tests, 'app.classes.txt'), `${classes.join('\n')}\n`)

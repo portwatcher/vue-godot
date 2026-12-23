@@ -1,6 +1,7 @@
 #include "css_surface.h"
 #include "slot.h"
 
+#include <godot_cpp/classes/color_picker.hpp>
 #include <godot_cpp/classes/display_server.hpp>
 #include <godot_cpp/classes/input_event_key.hpp>
 #include <godot_cpp/classes/input_event_mouse_button.hpp>
@@ -8,11 +9,14 @@
 #include <godot_cpp/classes/input_event_pan_gesture.hpp>
 #include <godot_cpp/classes/input_event_screen_drag.hpp>
 #include <godot_cpp/classes/input_event_screen_touch.hpp>
+#include <godot_cpp/classes/os.hpp>
+#include <godot_cpp/classes/popup_panel.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/classes/text_server_manager.hpp>
 #include <godot_cpp/classes/window.hpp>
 #include <godot_cpp/core/class_db.hpp>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -45,7 +49,10 @@ constexpr float PI = 3.14159265f;
 /// Chrome does not balance longer texts.
 constexpr size_t BALANCED_LINES = 6;
 
-enum Letter : uint8_t { SPACE = 1, NEWLINE = 2, LETTER = 4 };
+/// `BOX` is an inline-level box, and `OPENING` and `CLOSING` are the edges of inline elements.
+enum Letter : uint8_t { SPACE = 1, NEWLINE = 2, LETTER = 4, BOX = 8, OPENING = 16, CLOSING = 32 };
+/// The numbers of `object` in core/src/host.rs.
+enum Object : uint32_t { OBJECT_BOX = 1, OBJECT_OPENING = 2 };
 
 /// `LETTER` covers what `word-break` calls letters: also digits, ideographs, kana and Hangul.
 uint8_t letter_of(char32_t c) {
@@ -100,6 +107,20 @@ float CssSurface::advance(const RID &shaped) const {
 	return float(MAX(first.y, last.y));
 }
 
+void CssSurface::free_item_rids(const Item &item) {
+	RenderingServer *rs = RenderingServer::get_singleton();
+	for (const RID &rid : { item.content, item.cut, item.rid, item.mask }) {
+		if (rid.is_valid()) {
+			rs->free_rid(rid);
+		}
+	}
+	for (const auto &[texture, size] : item.moving) {
+		if (texture.is_valid()) {
+			rs->free_rid(texture);
+		}
+	}
+}
+
 VgcssHost CssSurface::make_host() {
 	VgcssHost host = {};
 	host.user = this;
@@ -133,11 +154,7 @@ VgcssHost CssSurface::make_host() {
 	};
 	host.free_item = [](void *u, uint32_t id) {
 		CssSurface *s = self(u);
-		RenderingServer *rs = RenderingServer::get_singleton();
-		if (s->items[id].content.is_valid()) {
-			rs->free_rid(s->items[id].content);
-		}
-		rs->free_rid(s->items[id].rid);
+		free_item_rids(s->items[id]);
 		s->items[id] = Item();
 		s->free_items.push_back(id);
 	};
@@ -151,6 +168,12 @@ VgcssHost CssSurface::make_host() {
 			// Clearing an item also switches its clip off.
 			rs->canvas_item_set_clip(s->items[id].content, true);
 		}
+		for (const RID &group : { s->items[id].mask, s->items[id].cut }) {
+			if (group.is_valid()) {
+				rs->canvas_item_clear(group);
+			}
+		}
+		s->items[id].moving_used = 0;
 	};
 	host.draw_box = [](void *u, uint32_t id, const VgcssBox *box) { self(u)->draw_box(id, *box); };
 	host.draw_text = [](void *u, uint32_t id, uint32_t segment, float x, float baseline, const VgcssRgba *color) {
@@ -207,11 +230,26 @@ VgcssHost CssSurface::make_host() {
 			tones.set(int64_t(i), to_color(colors[i]));
 			indices.set(int64_t(i), int32_t(i));
 		}
-		RenderingServer::get_singleton()->canvas_item_add_triangle_array(self(u)->items[id].rid, indices, places, tones);
+		RenderingServer::get_singleton()->canvas_item_add_triangle_array(self(u)->items[id].canvas(), indices, places, tones);
 	};
-	host.draw_vector = [](void *u, uint32_t id, const uint8_t *data, size_t length, const float *r, const VgcssRgba *tone) {
+	host.draw_vector = [](void *u, uint32_t id, const uint8_t *data, size_t length, const float *r, const VgcssRgba *tone, bool moves) {
 		const Color color = tone ? to_color(*tone) : Color();
-		self(u)->shapes.draw_vector(self(u)->items[id].rid, Rect2(r[0], r[1], r[2], r[3]), to_text(data, length), tone ? &color : nullptr);
+		const Rect2 rect(r[0], r[1], r[2], r[3]);
+		Item &item = self(u)->items[id];
+		if (!moves) {
+			self(u)->shapes.draw_vector(item.canvas(), rect, to_text(data, length), tone ? &color : nullptr);
+			return;
+		}
+		if (item.moving_used == item.moving.size()) {
+			item.moving.emplace_back();
+		}
+		self(u)->shapes.draw_moving(item.canvas(), rect, to_text(data, length), tone ? &color : nullptr, item.moving[item.moving_used++]);
+	};
+	host.pick_color = [](void *u, uint32_t element, const uint8_t *data, size_t length) { self(u)->pick_color(element, to_text(data, length)); };
+	host.cut = [](void *u, uint32_t segment, float width, bool keep_one) -> float { return self(u)->cut_segment(segment, width, keep_one); };
+	host.mask = [](void *u, uint32_t id, uint32_t part) {
+		Item &item = self(u)->items[id];
+		item.part = (part == 1 && item.mask.is_valid()) || (part == 2 && item.cut.is_valid()) ? part : 0;
 	};
 	host.let_go = [](void *u, uint32_t element) { self(u)->gone.push_back(element); };
 	return host;
@@ -226,23 +264,18 @@ CssSurface::CssSurface() {
 	items.resize(1);
 	const VgcssHost host = make_host();
 	engine = vgcss_new(&host);
+	vgcss_set_android_keyboard(engine, OS::get_singleton()->has_feature("android"));
 	set_focus_mode(FOCUS_ALL);
 }
 
 CssSurface::~CssSurface() {
-	RenderingServer *rs = RenderingServer::get_singleton();
 	for (uint32_t id = 1; id < paragraphs.size(); id++) {
 		if (paragraphs[id].shaped.is_valid()) {
 			free_paragraph(id);
 		}
 	}
 	for (const Item &item : items) {
-		if (item.content.is_valid()) {
-			rs->free_rid(item.content);
-		}
-		if (item.rid.is_valid()) {
-			rs->free_rid(item.rid);
-		}
+		free_item_rids(item);
 	}
 	vgcss_free(engine);
 }
@@ -251,6 +284,11 @@ CssSurface::~CssSurface() {
 
 void CssSurface::add_font(const String &family, const PackedByteArray &data, const String &unicode_range) {
 	fonts->add_face(family, data, unicode_range);
+}
+
+/// Languages with a comma between them.
+void CssSurface::warm_fonts(const String &languages) {
+	fonts->warm(languages.split(",", false));
 }
 
 /// The order is that of the bits in `features` of core/src/host.rs.
@@ -309,7 +347,7 @@ uint32_t CssSurface::shape(const VgcssRun *runs, size_t count, float *width) {
 			info.object = true;
 			info.length = 1;
 			info.width = run.width;
-			paragraph.letters.push_back(0);
+			paragraph.letters.push_back(run.features == OBJECT_BOX ? BOX : (run.features == OBJECT_OPENING ? OPENING : CLOSING));
 			ts->shaped_text_add_object(paragraph.shaped, int64_t(i), Vector2(run.width, 1.0), INLINE_ALIGNMENT_CENTER, 1);
 		} else {
 			const String text = String::utf8(reinterpret_cast<const char *>(run.text), int64_t(run.length));
@@ -322,7 +360,7 @@ uint32_t CssSurface::shape(const VgcssRun *runs, size_t count, float *width) {
 			info.letter_spacing = run.letter_spacing;
 			paragraph.breaks = paragraph.breaks || text.contains("\n");
 			parts.clear();
-			fonts->split(run.font, text, parts);
+			fonts->split(run.font, run.size, text, parts);
 			for (const Fonts::Part &part : parts) {
 				ts->shaped_text_add_string(paragraph.shaped, parts.size() == 1 ? text : text.substr(part.start, part.length), part.chain, pixels, opentype_features(run.features), fonts->language(run.font));
 			}
@@ -397,6 +435,7 @@ void CssSurface::find_stops(Paragraph &paragraph, uint32_t flags) const {
 		paragraph.stops.push_back(stop);
 	};
 	const PackedInt32Array ranges = ts->shaped_text_get_line_breaks(paragraph.shaped, 0.01, 0, TextServer::BREAK_MANDATORY | TextServer::BREAK_WORD_BOUND);
+	std::vector<int64_t> found;
 	int64_t from = 0;
 	for (int64_t r = 1; r < ranges.size(); r += 2) {
 		const int64_t next = ranges[r];
@@ -406,15 +445,37 @@ void CssSurface::find_stops(Paragraph &paragraph, uint32_t flags) const {
 		if (mode == vgcss::WRAP_BREAK_ALL) {
 			for (int64_t at = ts->shaped_text_next_character_pos(paragraph.shaped, from); at > from && at < next; at = ts->shaped_text_next_character_pos(paragraph.shaped, at)) {
 				if (inside_word(at)) {
-					add(at);
+					found.push_back(at);
 				}
 				from = at;
 			}
 		}
 		if (mode != vgcss::WRAP_KEEP_ALL || !inside_word(next)) {
-			add(next);
+			found.push_back(next);
 		}
 		from = next;
+	}
+	// Godot breaks only at texts. A line can also end before and after a box, in browsers even next to a comma or a bracket.
+	int64_t left = -1;
+	for (int64_t right = 0; right < length; right++) {
+		const uint8_t after = letters[size_t(right)];
+		if ((after & (OPENING | CLOSING)) != 0) {
+			continue;
+		}
+		const uint8_t before = left < 0 ? uint8_t(NEWLINE) : letters[size_t(left)];
+		if (((before | after) & BOX) != 0 && (before & NEWLINE) == 0 && (after & (SPACE | NEWLINE)) == 0) {
+			int64_t at = left + 1;
+			while ((letters[size_t(at)] & CLOSING) != 0) {
+				at++;
+			}
+			found.push_back(at);
+		}
+		left = right;
+	}
+	std::sort(found.begin(), found.end());
+	found.erase(std::unique(found.begin(), found.end()), found.end());
+	for (const int64_t at : found) {
+		add(at);
 	}
 	if (length > 0 && (paragraph.stops.empty() || paragraph.stops.back().next < length)) {
 		add(length);
@@ -587,15 +648,38 @@ RID CssSurface::canvas_of(uint32_t item) const {
 void CssSurface::update_item(uint32_t id, const VgcssItemState &state) {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	Item &item = items[id];
-	rs->canvas_item_set_parent(item.rid, state.parent == 0 ? get_canvas_item() : canvas_of(state.parent));
-	rs->canvas_item_set_draw_index(item.rid, state.index);
+	if (state.masked != 0 && !item.mask.is_valid()) {
+		item.mask = rs->canvas_item_create();
+		// Nothing of the mask shows itself, and its children show only where it has alpha.
+		rs->canvas_item_set_canvas_group_mode(item.mask, RenderingServer::CANVAS_GROUP_MODE_CLIP_ONLY);
+		rs->canvas_item_set_parent(item.rid, item.mask);
+		rs->canvas_item_set_draw_index(item.rid, 0);
+		rs->canvas_item_set_transform(item.rid, Transform2D());
+	} else if (state.masked == 0 && item.mask.is_valid()) {
+		rs->canvas_item_set_parent(item.rid, RID());
+		rs->free_rid(item.mask);
+		item.mask = RID();
+	}
+	const RID outer = item.mask.is_valid() ? item.mask : item.rid;
+	rs->canvas_item_set_parent(outer, state.parent == 0 ? get_canvas_item() : canvas_of(state.parent));
+	rs->canvas_item_set_draw_index(outer, state.index);
 	const float *m = state.matrix;
-	rs->canvas_item_set_transform(item.rid, Transform2D(m[0], m[1], m[2], m[3], m[4], m[5]));
+	rs->canvas_item_set_transform(outer, Transform2D(m[0], m[1], m[2], m[3], m[4], m[5]));
 	rs->canvas_item_set_modulate(item.rid, Color(1.0, 1.0, 1.0, state.opacity));
 	if (state.clip != 0 && !item.content.is_valid()) {
 		item.content = rs->canvas_item_create();
 		rs->canvas_item_set_parent(item.content, item.rid);
 		rs->canvas_item_set_clip(item.content, true);
+	}
+	if (state.clip == 2 && !item.cut.is_valid()) {
+		item.cut = rs->canvas_item_create();
+		rs->canvas_item_set_canvas_group_mode(item.cut, RenderingServer::CANVAS_GROUP_MODE_CLIP_ONLY);
+		rs->canvas_item_set_parent(item.cut, item.rid);
+		rs->canvas_item_set_parent(item.content, item.cut);
+	} else if (state.clip != 2 && item.cut.is_valid()) {
+		rs->canvas_item_set_parent(item.content, item.rid);
+		rs->free_rid(item.cut);
+		item.cut = RID();
 	}
 	if (item.content.is_valid()) {
 		// The clip rectangle moves with the content, so add the scroll position again.
@@ -669,7 +753,7 @@ void CssSurface::draw_rounded(RID canvas, const Rect2 &rect, const VgcssBox &box
 }
 
 void CssSurface::draw_box(uint32_t id, const VgcssBox &box) {
-	const RID canvas = items[id].rid;
+	const RID canvas = items[id].canvas();
 	const Rect2 rect(box.x, box.y, box.w, box.h);
 	if (box.shadow) {
 		Shapes::Look look;
@@ -759,6 +843,30 @@ void CssSurface::draw_picture(uint32_t id, const Ref<Texture2D> &texture, const 
 	RenderingServer::get_singleton()->canvas_item_add_triangle_array(canvas, indices, points, colors, uvs, PackedInt32Array(), PackedFloat32Array(), texture->get_rid());
 }
 
+/// Keeps the letters at the start of a part that fit into `width`. Letters of several characters stay whole.
+float CssSurface::cut_segment(uint32_t segment_id, float width, bool keep_one) {
+	Segment &segment = segments[segment_id];
+	const Vector2i range = ts->shaped_text_get_range(segment.shaped);
+	int64_t end = range.x + int64_t(hit_char(segment_id, width));
+	while (end > range.x && caret_x(segment_id, uint32_t(end - range.x)) > width) {
+		end = ts->shaped_text_prev_character_pos(segment.shaped, end);
+	}
+	if (end <= range.x) {
+		if (!keep_one) {
+			return 0.0f;
+		}
+		end = ts->shaped_text_next_character_pos(segment.shaped, range.x);
+	}
+	end = MIN(end, int64_t(range.y));
+	const RID part = ts->shaped_text_substr(segment.shaped, range.x, end - range.x);
+	if (segment.owned) {
+		ts->free_rid(segment.shaped);
+	}
+	segment.shaped = part;
+	segment.owned = true;
+	return advance(part) * segment.scale + segment.letter_spacing * float(end - range.x);
+}
+
 float CssSurface::caret_x(uint32_t segment_id, uint32_t character) const {
 	const Segment &segment = segments[segment_id];
 	const Vector2i range = ts->shaped_text_get_range(segment.shaped);
@@ -840,6 +948,10 @@ void CssSurface::send_pointer(uint32_t phase, int32_t id, uint32_t kind, Vector2
 	touch_clock();
 	vgcss_pointer(engine, phase, id, kind, at.x, at.y, button, held, modifiers);
 	pump();
+	// Keys arrive only where Godot has its focus. A finger or a control without text does not bring it here.
+	if ((phase == 0 || phase == 2) && vgcss_focused(engine) != 0 && is_inside_tree() && !has_focus()) {
+		grab_focus();
+	}
 }
 
 void CssSurface::_gui_input(const Ref<InputEvent> &event) {
@@ -916,6 +1028,37 @@ void CssSurface::_gui_input(const Ref<InputEvent> &event) {
 			send_pointer(button->is_pressed() ? 0 : 2, MOUSE_ID, 0, at, number, buttons, modifiers_of(button));
 		}
 		accept_event();
+	}
+}
+
+/// The colour picker of Godot in a window of its own. It lives until the user closes it.
+void CssSurface::pick_color(uint32_t element, const String &value) {
+	PopupPanel *popup = memnew(PopupPanel);
+	ColorPicker *picker = memnew(ColorPicker);
+	picker->set_edit_alpha(false);
+	picker->set_presets_visible(false);
+	picker->set_sampler_visible(false);
+	picker->set_modes_visible(false);
+	picker->set_pick_color(Color::html(value));
+	picker->connect("color_changed", callable_mp(this, &CssSurface::color_picked).bind(element));
+	popup->connect("popup_hide", callable_mp(this, &CssSurface::color_chosen).bind(element, popup));
+	popup->add_child(picker);
+	add_child(popup, false, INTERNAL_MODE_BACK);
+	popup->popup_centered();
+}
+
+void CssSurface::color_picked(const Color &color, uint32_t element) {
+	const CharString text = (String("#") + color.to_html(false)).utf8();
+	vgcss_picked(engine, element, utf8_of(text), size_t(text.length()), false);
+	pump();
+}
+
+void CssSurface::color_chosen(uint32_t element, Object *popup) {
+	vgcss_picked(engine, element, nullptr, 0, true);
+	pump();
+	Node *node = Object::cast_to<Node>(popup);
+	if (node) {
+		node->queue_free();
 	}
 }
 
@@ -1093,7 +1236,19 @@ void CssSurface::follow_typing() {
 		display->window_set_ime_position(Vector2i(caret.position + Vector2(0, caret.size.y)), window);
 	}
 	if (keyboard && input.restart) {
-		display->virtual_keyboard_show(input.text, caret, DisplayServer::VirtualKeyboardType(input.kind), -1, int32_t(input.selection[0]), int32_t(input.selection[1]));
+		int32_t ends[2] = { int32_t(input.selection[0]), int32_t(input.selection[1]) };
+		if (OS::get_singleton()->has_feature("android")) {
+			// Android counts UTF-16 units.
+			for (int32_t &end : ends) {
+				int32_t pairs = 0;
+				for (int32_t i = 0; i < end && i < input.text.length(); i++) {
+					pairs += input.text[i] > 0xFFFF ? 1 : 0;
+				}
+				end += pairs;
+			}
+		}
+		// Any end but -1 counts as a selection, also an empty one.
+		display->virtual_keyboard_show(input.text, caret, DisplayServer::VirtualKeyboardType(input.kind), -1, ends[0], ends[0] == ends[1] ? -1 : ends[1]);
 	}
 }
 
@@ -1283,6 +1438,7 @@ int64_t CssSurface::get_heap_bytes() const {
 
 void CssSurface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_font", "family", "data", "unicode_range"), &CssSurface::add_font, DEFVAL(String()));
+	ClassDB::bind_method(D_METHOD("warm_fonts", "languages"), &CssSurface::warm_fonts);
 	ClassDB::bind_method(D_METHOD("load_table", "table", "user_agent"), &CssSurface::load_table);
 	ClassDB::bind_method(D_METHOD("set_environment", "viewport", "dark", "reduced_motion", "hover"), &CssSurface::set_environment);
 	ClassDB::bind_method(D_METHOD("set_screen", "pixel_ratio", "safe_area"), &CssSurface::set_screen);

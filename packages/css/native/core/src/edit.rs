@@ -119,7 +119,7 @@ fn from_utf16(text: &str, units: u32) -> usize {
     text.len()
 }
 
-fn run_of<'a>(text: &'a str, font: u32, style: &Style) -> Run<'a> {
+pub fn run_of<'a>(text: &'a str, font: u32, style: &Style) -> Run<'a> {
     let t = &style.text;
     Run { text, font, size: t.size, letter_spacing: t.letter_spacing, width: 0.0, features: t.features }
 }
@@ -246,6 +246,9 @@ impl Engine {
     /// Value and selection in UTF-16 units.
     pub fn text_state(&mut self, node: NodeId) -> Option<(String, u32, u32)> {
         self.follow_document(node);
+        if let Some(value) = self.clean_value(node) {
+            return Some((value, 0, 0));
+        }
         let control = self.control(node)?;
         let (start, end) = control.range();
         Some((control.value.clone(), utf16(&control.value, start), utf16(&control.value, end)))
@@ -314,7 +317,38 @@ impl Engine {
         }
     }
 
-    fn send_change(&mut self, node: NodeId) {
+    pub fn control_value(&self, node: NodeId) -> &str {
+        self.control(node).map_or("", |c| &c.value)
+    }
+
+    /// The user chose another value without typing.
+    pub fn user_value(&mut self, node: NodeId, value: String) {
+        let Some(control) = self.control_mut(node).filter(|c| c.value != value) else { return };
+        if !control.edited {
+            control.settled.clone_from(&control.value);
+        }
+        control.value = value;
+        (control.dirty, control.edited) = (true, true);
+        self.bump(node);
+        let id = self.public(node);
+        self.push_event("input", id, "\"data\":null,\"inputType\":\"\"", Act::None);
+    }
+
+    /// The paragraphs that a control without editable text shows.
+    pub fn keep_control_text(&mut self, node: NodeId, paragraph: u32) {
+        match self.control_mut(node) {
+            Some(control) => control.paragraphs.push(paragraph),
+            None => self.host.free_paragraph(paragraph),
+        }
+    }
+
+    pub fn drop_control_text(&mut self, node: NodeId) {
+        for paragraph in self.control_mut(node).map(|c| std::mem::take(&mut c.paragraphs)).unwrap_or_default() {
+            self.host.free_paragraph(paragraph);
+        }
+    }
+
+    pub fn send_change(&mut self, node: NodeId) {
         let Some(control) = self.control_mut(node) else { return };
         let changed = std::mem::take(&mut control.edited) && control.settled != control.value;
         control.settled.clone_from(&control.value);
@@ -436,6 +470,10 @@ impl Engine {
                     let other = if line { self.line_edge(node, forward) } else { self.step(node, head, forward, word) };
                     (head.min(other), head.max(other))
                 };
+                if self.input.android_keyboard && kind == "deleteContentBackward" && start == end {
+                    let units = self.control_value(node).get(range.0..range.1).map_or(0, |t| t.encode_utf16().count());
+                    self.input.spare_keys = (units.saturating_sub(1), self.input.now);
+                }
                 if range.0 < range.1 {
                     self.request_edit(node, kind, range, String::new());
                 }
@@ -447,6 +485,9 @@ impl Engine {
                 } else {
                     // Sending the form is the job of the caller.
                     self.send_change(node);
+                    if self.input.android_keyboard {
+                        self.sync_text_input(node);
+                    }
                 }
                 return true;
             }

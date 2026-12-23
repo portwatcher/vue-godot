@@ -38,7 +38,22 @@ const NEVER_PSEUDOS = new Set([
   'user-valid', 'user-invalid', 'in-range', 'out-of-range', 'defined', 'host',
 ])
 
-export const PSEUDO_ELEMENTS = { none: 0, before: 1, after: 2, placeholder: 3, backdrop: 4 } as const
+/** The numbers from 5 on are the inner parts of controls. Keep in step with `native/core/src/parts.rs`. */
+export const PSEUDO_ELEMENTS = {
+  none: 0,
+  before: 1,
+  after: 2,
+  placeholder: 3,
+  backdrop: 4,
+  '-webkit-slider-runnable-track': 5,
+  '-webkit-slider-thumb': 6,
+  '-webkit-progress-bar': 7,
+  '-webkit-progress-value': 8,
+  '-webkit-color-swatch-wrapper': 9,
+  '-webkit-color-swatch': 10,
+  'file-selector-button': 11,
+  '-webkit-file-upload-button': 11,
+} as const
 const ATTRIBUTE_OPERATORS = ['', '=', '~=', '|=', '^=', '$=', '*=']
 const COMBINATORS: Record<string, number> = { ' ': 1, '>': 2, '+': 3, '~': 4 }
 

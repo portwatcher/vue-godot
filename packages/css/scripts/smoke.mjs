@@ -95,9 +95,35 @@ const mediaJob = {
   values: [[fade.id, 'opacity'], [grow.id, 'width']],
 }
 
+// ------------------------------------------------ controls with parts
+
+const parts = await preparePage('parts')
+const field = (test) => parts.chrome.nodes.find((node) => node.tag === 'input' && test(node.attributes)) ?? assert.fail('the fixture changed')
+const slider = field((a) => a.value === '40')
+const colour = field((a) => a.type === 'color')
+const partSteps = [
+  [{ do: 'click', at: middle(slider) }, (s) => {
+    assert.deepEqual(s.events, [`input:${slider.id}`, `change:${slider.id}`, `click:${slider.id}`])
+    assert.deepEqual([s.focused, s.texts[slider.id][0]], [slider.id, '50'])
+  }],
+  [{ do: 'key', key: 'Right' }, (s) => assert.equal(s.texts[slider.id][0], '51')],
+  [{ do: 'key', key: 'End' }, (s) => assert.equal(s.texts[slider.id][0], '100')],
+  [{ do: 'drag', at: middle(slider), by: [-200, 0], wait: 0.1 }, (s) => {
+    assert.equal(s.texts[slider.id][0], '0')
+    assert.equal(s.events.filter((e) => e.startsWith('change')).length, 1)
+  }],
+  [{ do: 'tap', at: middle(colour) }, (s) => assert.deepEqual([s.events, s.texts[colour.id][0]], [[`click:${colour.id}`], '#3366cc'])],
+  [{ do: 'pick', color: '#12ab34' }, (s) => {
+    assert.deepEqual(s.events, [`input:${colour.id}`, `change:${colour.id}`])
+    assert.equal(s.texts[colour.id][0], '#12ab34')
+  }],
+  [{ do: 'pick', color: '#ffffff' }, (s) => assert.deepEqual(s.events, [], 'the window is gone')],
+]
+const partJob = { ...parts.job, mode: 'input', prevent: [], listen: ['input', 'change', 'click'], texts: [slider.id, colour.id], scroller: 1 }
+
 let failed = 0
 let total = 0
-for (const [pageJob, list] of [[job, steps], [mediaJob, mediaSteps]]) {
+for (const [pageJob, list] of [[job, steps], [mediaJob, mediaSteps], [partJob, partSteps]]) {
   const answer = runGodot({ ...pageJob, steps: list.map(([step]) => step) })
   for (const [index, [step, check]] of list.entries()) {
     total++

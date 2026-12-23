@@ -2,6 +2,7 @@
 
 use crate::atoms::{Atom, Atoms};
 use crate::container::Containment;
+use crate::counters::{self, Counters};
 use crate::background::{self, Layers};
 use crate::motion::Motion;
 use crate::value::*;
@@ -27,6 +28,9 @@ macro_rules! props {
             pub fn parse(name: &str) -> Prop {
                 match name { $($name $(| $alias)* => Prop::$variant,)* _ => Prop::Unknown }
             }
+            pub fn name(self) -> &'static str {
+                match self { $(Prop::$variant => $name,)* _ => "" }
+            }
             /// Names of every property the engine reads.
             pub const NAMES: &'static [&'static str] = &[$($name $(, $alias)*),*];
         }
@@ -51,6 +55,7 @@ props! {
     PaddingTop = "padding-top" | "padding-block-start", PaddingBottom = "padding-bottom" | "padding-block-end",
     PaddingLeft = "padding-left", PaddingRight = "padding-right",
     PaddingInlineStart = "padding-inline-start", PaddingInlineEnd = "padding-inline-end",
+    Isolation = "isolation", Appearance = "appearance", WebkitAppearance = "-webkit-appearance",
     Border = "border", BorderWidth = "border-width", BorderStyle = "border-style", BorderColor = "border-color",
     BorderInline = "border-inline", BorderBlock = "border-block",
     BorderTop = "border-top" | "border-block-start", BorderBottom = "border-bottom" | "border-block-end",
@@ -97,10 +102,14 @@ props! {
     ClipPath = "clip-path", TouchAction = "touch-action", ScrollBehavior = "scroll-behavior", CaretColor = "caret-color",
     TextOverflow = "text-overflow", OverflowWrap = "overflow-wrap" | "word-wrap", WordBreak = "word-break",
     LineClamp = "-webkit-line-clamp" | "line-clamp", TextDecoration = "text-decoration",
-    TextDecorationLine = "text-decoration-line", VerticalAlign = "vertical-align", Content = "content",
+    TextDecorationLine = "text-decoration-line", TextDecorationColor = "text-decoration-color",
+    TextDecorationThickness = "text-decoration-thickness", UnderlineOffset = "text-underline-offset", VerticalAlign = "vertical-align", Content = "content",
+    CounterReset = "counter-reset", CounterIncrement = "counter-increment", CounterSet = "counter-set",
     Background = "background", BackgroundColor = "background-color", BackgroundImage = "background-image",
-    BackgroundPosition = "background-position", BackgroundSize = "background-size", BackgroundRepeat = "background-repeat",
+    BackgroundPosition = "background-position", BackgroundPositionX = "background-position-x", BackgroundPositionY = "background-position-y", BackgroundSize = "background-size", BackgroundRepeat = "background-repeat",
     BackgroundClip = "background-clip" | "-webkit-background-clip",
+    Mask = "mask" | "-webkit-mask", MaskImage = "mask-image" | "-webkit-mask-image", MaskPosition = "mask-position" | "-webkit-mask-position",
+    MaskSize = "mask-size" | "-webkit-mask-size", MaskRepeat = "mask-repeat" | "-webkit-mask-repeat", MaskComposite = "mask-composite",
     Float = "float", ContainerProp = "container", ContainerType = "container-type", ContainerName = "container-name",
     Fill = "fill", Stroke = "stroke", StrokeWidth = "stroke-width",
     BoxShadow = "box-shadow", Outline = "outline", OutlineWidth = "outline-width", OutlineStyle = "outline-style",
@@ -166,6 +175,35 @@ pub struct Text {
     pub pointer_events: bool,
     /// `None` is `auto`: the text colour.
     pub caret: Option<Rgba>,
+    /// `None` is `auto`.
+    pub underline_offset: Option<f32>,
+    /// The lines of this element and of those around it.
+    pub lines: Option<Rc<[TextLine]>>,
+}
+
+pub mod line {
+    pub const UNDER: u8 = 1;
+    pub const OVER: u8 = 2;
+    pub const THROUGH: u8 = 4;
+}
+
+/// `text-decoration` of one element, without its colour when that is `currentcolor`.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Decoration {
+    /// Bits of `line`.
+    pub lines: u8,
+    pub color: Option<Rgba>,
+    pub thickness: Option<f32>,
+}
+
+/// Lines that go through the text of an element and everything in it, as the element looks that asks for them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextLine {
+    pub lines: u8,
+    pub color: Rgba,
+    pub thickness: f32,
+    /// From the baseline to the top of an underline.
+    pub offset: f32,
 }
 
 /// `word-break`. `BreakWord` is the old name of `overflow-wrap: anywhere`.
@@ -202,6 +240,16 @@ impl Text {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Transform { pub tx: Lp, pub ty: Lp, pub sx: f32, pub sy: f32, pub rotate: f32 }
 
+/// How a border is drawn. The other styles of CSS count as solid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LineLook { None, Solid, Dashed, Dotted }
+
+impl LineLook {
+    pub fn shows(self) -> bool {
+        self != LineLook::None
+    }
+}
+
 /// Pixels plus a percentage of the box itself.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Lp { pub px: f32, pub pct: f32 }
@@ -229,6 +277,8 @@ pub struct Style {
     pub background: Rgba,
     /// Gradients. Most elements have none.
     pub layers: Option<Rc<Layers>>,
+    /// `mask`. It works when it has images, also when none of them can be drawn: the element is then invisible.
+    pub mask: Option<Rc<Layers>>,
     /// `fill` and `stroke` from CSS, for `<svg>` and its shapes.
     pub ink: Option<Rc<Ink>>,
     /// Boxes do not float yet, but a floating `<legend>` is a plain child of its `<fieldset>`.
@@ -238,7 +288,11 @@ pub struct Style {
     pub container_name: Option<Rc<str>>,
     pub border_color: [Rgba; 4],
     pub border_width: [f32; 4],
-    pub border_on: [bool; 4],
+    pub border_look: [LineLook; 4],
+    /// `isolation: isolate`.
+    pub isolates: bool,
+    /// Not drawn as the system does: `appearance: none`, or a progress bar whose background or border the page sets.
+    pub plain: bool,
     /// Horizontal and vertical radius of each corner, clockwise from the top left one.
     pub radius: [[Lp; 2]; 4],
     pub shadows: Rc<[Shadow]>,
@@ -252,9 +306,10 @@ pub struct Style {
     pub rotate: f32,
     pub ellipsis: bool,
     pub line_clamp: u32,
-    pub underline: bool,
+    pub decoration: Decoration,
     pub vertical_align: VAlign,
     pub content: Option<Rc<str>>,
+    pub counters: Option<Rc<Counters>>,
     pub clips: bool,
     /// Corners of `clip-path: polygon()`. It cuts the background only.
     pub polygon: Option<Rc<[(Lp, Lp)]>>,
@@ -320,6 +375,7 @@ impl Style {
             && self.line_clamp == other.line_clamp
             && self.vertical_align == other.vertical_align
             && self.content == other.content
+            && self.counters == other.counters
     }
 }
 
@@ -380,6 +436,8 @@ pub fn initial_text() -> Text {
         visible: true,
         pointer_events: true,
         caret: None,
+        underline_offset: None,
+        lines: None,
     }
 }
 
@@ -399,7 +457,9 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
         background: Rgba::TRANSPARENT,
         border_color: [current; 4],
         border_width: [3.0; 4],
-        border_on: [false; 4],
+        border_look: [LineLook::None; 4],
+        isolates: false,
+        plain: false,
         radius: [[Lp::default(); 2]; 4],
         shadows: Rc::new([]),
         outline_width: 3.0,
@@ -412,12 +472,14 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
         rotate: 0.0,
         ellipsis: false,
         line_clamp: 0,
-        underline: false,
+        decoration: Decoration::default(),
         vertical_align: VAlign::Baseline,
         content: None,
+        counters: None,
         clips: false,
         polygon: None,
         layers: None,
+        mask: None,
         ink: None,
         floats: false,
         container: Containment::Normal,
@@ -681,28 +743,30 @@ fn line_width(tok: &Tok, u: &Units) -> Option<f32> {
     }
 }
 
-fn line_style(tok: &Tok) -> Option<bool> {
+fn line_style(tok: &Tok) -> Option<LineLook> {
     match word(Some(tok)) {
-        "none" | "hidden" => Some(false),
-        "solid" | "dashed" | "dotted" | "double" | "groove" | "ridge" | "inset" | "outset" | "auto" => Some(true),
+        "none" | "hidden" => Some(LineLook::None),
+        "dashed" => Some(LineLook::Dashed),
+        "dotted" => Some(LineLook::Dotted),
+        "solid" | "double" | "groove" | "ridge" | "inset" | "outset" | "auto" => Some(LineLook::Solid),
         _ => None,
     }
 }
 
 fn border(style: &mut Style, toks: &[Tok], which: &[usize], u: &Units) -> Option<()> {
-    let (mut width, mut on, mut paint) = (3.0, false, style.text.color);
+    let (mut width, mut look, mut paint) = (3.0, LineLook::None, style.text.color);
     for tok in toks {
         if let Some(w) = line_width(tok, u) {
             width = w;
         } else if let Some(s) = line_style(tok) {
-            on = s;
+            look = s;
         } else {
             paint = color(tok, style.text.color, u)?;
         }
     }
     for &side in which {
         style.border_width[side] = width;
-        style.border_on[side] = on;
+        style.border_look[side] = look;
         style.border_color[side] = paint;
     }
     Some(())
@@ -1030,6 +1094,8 @@ fn copy(s: &mut Style, from: &Style, prop: Prop) {
         Prop::Visibility => fields!(text.visible),
         Prop::Opacity => fields!(opacity),
         Prop::ZIndex => fields!(z_index),
+        Prop::Isolation => fields!(isolates),
+        Prop::Appearance | Prop::WebkitAppearance => fields!(plain),
         Prop::Width => fields!(layout.size.width),
         Prop::Height => fields!(layout.size.height),
         Prop::MinWidth => fields!(layout.min_size.width),
@@ -1039,10 +1105,10 @@ fn copy(s: &mut Style, from: &Style, prop: Prop) {
         Prop::Inset => fields!(layout.inset),
         Prop::Margin => fields!(layout.margin),
         Prop::Padding => fields!(layout.padding),
-        Prop::Border => fields!(border_width, border_on, border_color),
+        Prop::Border => fields!(border_width, border_look, border_color),
         Prop::BorderColor => fields!(border_color),
         Prop::BorderWidth => fields!(border_width),
-        Prop::BorderStyle => fields!(border_on),
+        Prop::BorderStyle => fields!(border_look),
         Prop::BorderRadius => fields!(radius),
         Prop::Color => fields!(text.color),
         Prop::Font => fields!(text.size, text.family, text.weight, text.italic, text.line_height),
@@ -1056,12 +1122,29 @@ fn copy(s: &mut Style, from: &Style, prop: Prop) {
         Prop::TextAlign => fields!(text.align),
         Prop::TextTransform => fields!(text.case),
         Prop::WhiteSpace => fields!(text.nowrap, text.preserve),
-        Prop::TextDecoration | Prop::TextDecorationLine => fields!(underline),
+        Prop::TextDecoration => fields!(decoration),
+        Prop::TextDecorationLine => fields!(decoration.lines),
+        Prop::TextDecorationColor => fields!(decoration.color),
+        Prop::TextDecorationThickness => fields!(decoration.thickness),
+        Prop::UnderlineOffset => fields!(text.underline_offset),
         Prop::VerticalAlign => fields!(vertical_align),
-        Prop::Content => fields!(content),
+        Prop::Content => {
+            fields!(content);
+            let parts = from.counters.as_deref().map(|c| c.content.clone()).unwrap_or_default();
+            counters::change(&mut s.counters, |c| c.content = parts);
+        }
+        Prop::CounterReset | Prop::CounterIncrement | Prop::CounterSet => {
+            let from = from.counters.as_deref().cloned().unwrap_or_default();
+            counters::change(&mut s.counters, |c| match prop {
+                Prop::CounterReset => c.reset = from.reset,
+                Prop::CounterIncrement => c.increment = from.increment,
+                _ => c.set = from.set,
+            });
+        }
         Prop::Background => fields!(background, layers),
         Prop::BackgroundColor => fields!(background),
-        Prop::BackgroundImage | Prop::BackgroundPosition | Prop::BackgroundSize | Prop::BackgroundRepeat | Prop::BackgroundClip => fields!(layers),
+        Prop::BackgroundImage | Prop::BackgroundPosition | Prop::BackgroundPositionX | Prop::BackgroundPositionY | Prop::BackgroundSize | Prop::BackgroundRepeat | Prop::BackgroundClip => fields!(layers),
+        Prop::Mask | Prop::MaskImage | Prop::MaskPosition | Prop::MaskSize | Prop::MaskRepeat | Prop::MaskComposite => fields!(mask),
         Prop::Fill | Prop::Stroke | Prop::StrokeWidth => fields!(ink),
         Prop::TextWrap => fields!(text.nowrap),
         Prop::TextWrapStyle => fields!(text.wrap_style),
@@ -1088,7 +1171,7 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         let inherited = matches!(prop, Prop::Color | Prop::Font | Prop::FontSize | Prop::FontFamily | Prop::FontWeight
             | Prop::FontStyle | Prop::LineHeight | Prop::LetterSpacing | Prop::TextAlign | Prop::TextTransform
             | Prop::WhiteSpace | Prop::TextWrap | Prop::TextWrapStyle | Prop::OverflowWrap | Prop::WordBreak
-            | Prop::Visibility | Prop::PointerEvents | Prop::CaretColor);
+            | Prop::Visibility | Prop::PointerEvents | Prop::CaretColor | Prop::UnderlineOffset);
         match &**w {
             "inherit" => {
                 copy(s, cx.parent, prop);
@@ -1170,6 +1253,8 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         Prop::Visibility => s.text.visible = word(Some(first)) == "visible",
         Prop::Opacity => s.opacity = fraction(first, &u)?.clamp(0.0, 1.0),
         Prop::ZIndex => s.z_index = if word(Some(first)) == "auto" { None } else { Some(number(first, &u)? as i32) },
+        Prop::Isolation => s.isolates = word(Some(first)) == "isolate",
+        Prop::Appearance | Prop::WebkitAppearance => s.plain = word(Some(first)) == "none",
         Prop::Order => s.order = number(first, &u)? as i32,
         Prop::Direction => s.layout.direction = if word(Some(first)) == "rtl" { Direction::Rtl } else { Direction::Ltr },
         Prop::Width => s.layout.size.width = dimension(cx, first)?,
@@ -1225,12 +1310,12 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         Prop::BorderInlineStart => border(s, toks, &[start], &u)?,
         Prop::BorderInlineEnd => border(s, toks, &[end], &u)?,
         Prop::BorderWidth => s.border_width = sides(toks, wide)?,
-        Prop::BorderStyle => s.border_on = sides(toks, line_style)?,
+        Prop::BorderStyle => s.border_look = sides(toks, line_style)?,
         Prop::BorderColor => s.border_color = sides(toks, paint)?,
         Prop::BorderInlineWidth => two!(s.border_width, wide, start, end),
         Prop::BorderBlockWidth => two!(s.border_width, wide, T, B),
-        Prop::BorderInlineStyle => two!(s.border_on, line_style, start, end),
-        Prop::BorderBlockStyle => two!(s.border_on, line_style, T, B),
+        Prop::BorderInlineStyle => two!(s.border_look, line_style, start, end),
+        Prop::BorderBlockStyle => two!(s.border_look, line_style, T, B),
         Prop::BorderInlineColor => two!(s.border_color, paint, start, end),
         Prop::BorderBlockColor => two!(s.border_color, paint, T, B),
         Prop::BorderTopWidth => s.border_width[T] = wide(first)?,
@@ -1239,12 +1324,12 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         Prop::BorderRightWidth => s.border_width[R] = wide(first)?,
         Prop::BorderInlineStartWidth => s.border_width[start] = wide(first)?,
         Prop::BorderInlineEndWidth => s.border_width[end] = wide(first)?,
-        Prop::BorderTopStyle => s.border_on[T] = line_style(first)?,
-        Prop::BorderBottomStyle => s.border_on[B] = line_style(first)?,
-        Prop::BorderLeftStyle => s.border_on[L] = line_style(first)?,
-        Prop::BorderRightStyle => s.border_on[R] = line_style(first)?,
-        Prop::BorderInlineStartStyle => s.border_on[start] = line_style(first)?,
-        Prop::BorderInlineEndStyle => s.border_on[end] = line_style(first)?,
+        Prop::BorderTopStyle => s.border_look[T] = line_style(first)?,
+        Prop::BorderBottomStyle => s.border_look[B] = line_style(first)?,
+        Prop::BorderLeftStyle => s.border_look[L] = line_style(first)?,
+        Prop::BorderRightStyle => s.border_look[R] = line_style(first)?,
+        Prop::BorderInlineStartStyle => s.border_look[start] = line_style(first)?,
+        Prop::BorderInlineEndStyle => s.border_look[end] = line_style(first)?,
         Prop::BorderTopColor => s.border_color[T] = paint(first)?,
         Prop::BorderBottomColor => s.border_color[B] = paint(first)?,
         Prop::BorderLeftColor => s.border_color[L] = paint(first)?,
@@ -1481,7 +1566,26 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         }
         Prop::LineClamp => s.line_clamp = number(first, &u).unwrap_or(0.0) as u32,
         Prop::TextDecoration | Prop::TextDecorationLine => {
-            s.underline = toks.iter().any(|t| word(Some(t)) == "underline")
+            let mut next = if prop == Prop::TextDecoration { Decoration::default() } else { Decoration { lines: 0, ..s.decoration } };
+            for tok in toks {
+                match word(Some(tok)) {
+                    "underline" => next.lines |= line::UNDER,
+                    "overline" => next.lines |= line::OVER,
+                    "line-through" => next.lines |= line::THROUGH,
+                    "none" | "auto" | "from-font" | "blink" | "solid" | "double" | "dotted" | "dashed" | "wavy" => {}
+                    _ => match (color(tok, current, &u), small(tok, &u)) {
+                        (Some(color), _) => next.color = (word(Some(tok)) != "currentcolor").then_some(color),
+                        (_, Some(v)) => next.thickness = Some(v.at(u.em)),
+                        _ => return None,
+                    },
+                }
+            }
+            s.decoration = next;
+        }
+        Prop::TextDecorationColor => s.decoration.color = if word(Some(first)) == "currentcolor" { None } else { Some(color(first, current, &u)?) },
+        Prop::TextDecorationThickness | Prop::UnderlineOffset => {
+            let value = if matches!(word(Some(first)), "auto" | "from-font") { None } else { Some(small(first, &u)?.at(u.em)) };
+            *(if prop == Prop::UnderlineOffset { &mut s.text.underline_offset } else { &mut s.decoration.thickness }) = value;
         }
         Prop::VerticalAlign => {
             s.vertical_align = match word(Some(first)) {
@@ -1494,7 +1598,23 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
                 _ => VAlign::Shift(px(first, &u)?),
             }
         }
+        Prop::CounterReset => {
+            let list = counters::list(toks, 0)?;
+            counters::change(&mut s.counters, |c| c.reset = list);
+        }
+        Prop::CounterIncrement => {
+            let list = counters::list(toks, 1)?;
+            counters::change(&mut s.counters, |c| c.increment = list);
+        }
+        Prop::CounterSet => {
+            let list = counters::list(toks, 0)?;
+            counters::change(&mut s.counters, |c| c.set = list);
+        }
         Prop::Content => {
+            let parts = counters::content(toks);
+            if !parts.is_empty() || s.counters.is_some() {
+                counters::change(&mut s.counters, |c| c.content = parts);
+            }
             s.content = match first {
                 Tok::Ident(_) => None,
                 _ => {
@@ -1514,21 +1634,39 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
             s.layers = layers.shows().then(|| Rc::new(layers));
         }
         Prop::BackgroundColor => s.background = color(first, current, &u)?,
+        Prop::Mask => {
+            let layers = background::shorthand(toks, current, &u);
+            s.mask = (word(Some(first)) != "none").then(|| Rc::new(layers));
+        }
+        Prop::MaskImage => {
+            let images = if word(Some(first)) == "none" && toks.len() == 1 { Vec::new() } else { background::images(toks, current, &u)? };
+            background::change(&mut s.mask, |l| l.images = images);
+        }
+        Prop::MaskComposite => background::change(&mut s.mask, |l| l.intersect = word(Some(first)) == "intersect"),
         Prop::BackgroundImage => {
             let images = background::images(toks, current, &u)?;
             background::change(&mut s.layers, |l| l.images = if images.iter().any(Option::is_some) { images } else { Vec::new() });
         }
-        Prop::BackgroundPosition => {
+        Prop::BackgroundPositionX | Prop::BackgroundPositionY => {
             let list = background::positions(toks, &u)?;
-            background::change(&mut s.layers, |l| l.positions = list);
+            background::change(&mut s.layers, |l| {
+                let old = if l.positions.is_empty() { vec![Default::default()] } else { std::mem::take(&mut l.positions) };
+                let count = old.len().max(list.len());
+                // One value alone is always the first one of the pair.
+                l.positions = (0..count).map(|i| (old[i % old.len()], list[i % list.len()].0)).map(|(o, v)| if prop == Prop::BackgroundPositionX { (v, o.1) } else { (o.0, v) }).collect();
+            });
         }
-        Prop::BackgroundSize => {
+        Prop::BackgroundPosition | Prop::MaskPosition => {
+            let list = background::positions(toks, &u)?;
+            background::change(if prop == Prop::MaskPosition { &mut s.mask } else { &mut s.layers }, |l| l.positions = list);
+        }
+        Prop::BackgroundSize | Prop::MaskSize => {
             let list = background::sizes(toks, &u)?;
-            background::change(&mut s.layers, |l| l.sizes = list);
+            background::change(if prop == Prop::MaskSize { &mut s.mask } else { &mut s.layers }, |l| l.sizes = list);
         }
-        Prop::BackgroundRepeat => {
+        Prop::BackgroundRepeat | Prop::MaskRepeat => {
             let list = background::repeats(toks)?;
-            background::change(&mut s.layers, |l| l.repeats = list);
+            background::change(if prop == Prop::MaskRepeat { &mut s.mask } else { &mut s.layers }, |l| l.repeats = list);
         }
         Prop::Float => s.floats = word(Some(first)) != "none",
         Prop::ContainerType => s.container = containment(first)?,
@@ -1554,14 +1692,14 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
                 if let Some(w) = wide(tok) {
                     s.outline_width = w;
                 } else if let Some(on) = line_style(tok) {
-                    s.outline_on = on;
+                    s.outline_on = on.shows();
                 } else {
                     s.outline_color = color(tok, current, &u)?;
                 }
             }
         }
         Prop::OutlineWidth => s.outline_width = wide(first)?,
-        Prop::OutlineStyle => s.outline_on = line_style(first)?,
+        Prop::OutlineStyle => s.outline_on = line_style(first)?.shows(),
         Prop::OutlineColor => s.outline_color = color(first, current, &u)?,
         Prop::OutlineOffset => s.outline_offset = px(first, &u)?,
         Prop::Transform => {
@@ -1680,7 +1818,7 @@ pub fn finish(s: &mut Style, blockified: bool, ratio: f32) {
     if s.outer == Outer::Inline && (blockified || s.layout.position.is_out_of_flow()) {
         s.outer = Outer::Block;
     }
-    let border = |i: usize| if s.border_on[i] { s.border_width[i] } else { 0.0 };
+    let border = |i: usize| if s.border_look[i].shows() { s.border_width[i] } else { 0.0 };
     let from = LengthPercentage::from_length::<f32>;
     s.layout.border = Rect { top: from(border(T)), right: from(border(R)), bottom: from(border(B)), left: from(border(L)) };
     // `visible` computes to `auto` when the other axis scrolls.
@@ -1694,6 +1832,33 @@ pub fn finish(s: &mut Style, blockified: bool, ratio: f32) {
     }
     s.clips = o.x != Overflow::Visible || o.y != Overflow::Visible;
     s.layout.scrollbar_width = 0.0;
+    // Lines do not go into boxes inside of a line, nor into those out of the flow.
+    let atom = s.outer == Outer::Inline && !matches!(s.layout.display, TDisplay::Block);
+    if s.text.lines.is_some() && (atom || s.layout.position.is_out_of_flow()) {
+        s.text.lines = None;
+    }
+    if s.decoration.lines != 0 {
+        let own = own_line(s);
+        s.text.lines = Some(s.text.lines.iter().flat_map(|l| l.iter()).copied().chain([own]).collect());
+    }
+}
+
+fn own_line(s: &Style) -> TextLine {
+    // The automatic values of Chrome.
+    let thickness = s.decoration.thickness.unwrap_or(s.text.size / 10.0).clamp(1.0, 1.0e3);
+    let offset = s.text.underline_offset.map_or((thickness / 2.0).ceil().max(1.0), |v| v.clamp(-1.0e4, 1.0e4).round());
+    TextLine { lines: s.decoration.lines, color: s.decoration.color.unwrap_or(s.text.color), thickness, offset }
+}
+
+/// The colour of the text moved, and that of its lines with it.
+pub fn recolour_lines(s: &mut Style) {
+    if s.decoration.lines == 0 || s.decoration.color.is_some() {
+        return;
+    }
+    let own = own_line(s);
+    if let Some(last) = s.text.lines.as_mut().and_then(|lines| Rc::make_mut(lines).last_mut()) {
+        *last = own;
+    }
 }
 
 pub fn no_size() -> Size<Option<f32>> {

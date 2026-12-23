@@ -3,6 +3,7 @@
 use crate::dom::{NodeId, NONE};
 use crate::engine::{flag, Engine};
 use crate::style::Outer;
+use crate::svg::{fit, numbers};
 use crate::value::{color, tokenize, Rgba, Tok, Units};
 use std::fmt::Write;
 use std::rc::Rc;
@@ -37,7 +38,7 @@ impl Paint {
 }
 
 /// The largest side of a picture in texels.
-const MOST_TEXELS: f32 = 2048.0;
+pub const MOST_TEXELS: f32 = 2048.0;
 
 /// Attributes of `<svg>` that the box has already used.
 const OF_THE_BOX: [&str; 7] = ["width", "height", "viewBox", "preserveAspectRatio", "xmlns", "x", "y"];
@@ -95,10 +96,6 @@ fn escape(out: &mut String, text: &str) {
     }
 }
 
-fn numbers(text: &str) -> Vec<f32> {
-    text.split([' ', ',', '\n', '\t']).filter(|v| !v.is_empty()).filter_map(|v| v.parse().ok()).collect()
-}
-
 impl Engine {
     pub fn is_drawing(&self, node: NodeId) -> bool {
         self.nodes[node as usize].element.as_ref().is_some_and(|e| e.tag == self.names.svg)
@@ -138,16 +135,10 @@ impl Engine {
         }
         let ratio = self.pixel_ratio;
         let view = self.view_box(node).unwrap_or([0.0, 0.0, w, h]);
-        let fit = self.attribute(node, "preserveAspectRatio").unwrap_or_else(|| "xMidYMid".into());
-        let (mut across, mut down) = (w / view[2], h / view[3]);
-        if !fit.contains("none") {
-            across = across.min(down);
-            down = across;
-        }
-        let free = [w - view[2] * across, h - view[3] * down];
-        let part = |low: &str, high: &str| if fit.contains(low) { 0.0 } else if fit.contains(high) { 1.0 } else { 0.5 };
-        let left = self.snap(x + free[0] * part("xMin", "xMax"));
-        let top = self.snap(y + free[1] * part("YMin", "YMax"));
+        // `slice` would need a clip, so it counts as `meet`.
+        let aspect = self.attribute(node, "preserveAspectRatio").map(|v| v.replace("slice", "")).unwrap_or_default();
+        let ([across, down], offset) = fit(view, &aspect, [w, h]);
+        let (left, top) = (self.snap(x + offset[0]), self.snap(y + offset[1]));
         // Whole texels: the picture can show up to one more on the right and at the bottom.
         let shrink = (MOST_TEXELS / (view[2] * across * ratio).max(view[3] * down * ratio)).min(1.0);
         let scale = [across * ratio * shrink, down * ratio * shrink];

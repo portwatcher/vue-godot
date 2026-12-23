@@ -1,7 +1,9 @@
-//! Background layers: gradients, where they lie, and the triangles that show them.
+//! Layers of backgrounds and masks: gradients and SVG documents, where they lie, and what shows them.
 
 use crate::style::{position, small, word, Lp};
+use crate::svg::{self, Svg};
 use crate::value::*;
+use crate::vector::MOST_TEXELS;
 use std::rc::Rc;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -38,22 +40,45 @@ pub struct Gradient {
     pub oklab: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum LayerSize { Auto, Fill, Sides(Option<Lp>, Option<Lp>) }
+#[derive(Debug, Clone, PartialEq)]
+pub enum Image {
+    Gradient(Gradient),
+    Svg(Rc<Svg>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum LayerSize { #[default] Auto, Cover, Contain, Sides(Option<Lp>, Option<Lp>) }
 
 /// The lists repeat when there are more images than values.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Layers {
     /// `None` is a layer that shows nothing.
-    pub images: Vec<Option<Gradient>>,
+    pub images: Vec<Option<Image>>,
     pub positions: Vec<(Lp, Lp)>,
     pub sizes: Vec<LayerSize>,
     pub repeats: Vec<[bool; 2]>,
     /// `background-clip: text`.
     pub text_only: bool,
+    /// `mask-composite: intersect`.
+    pub intersect: bool,
 }
 
 impl Layers {
+    /// The only layer, if there is one.
+    pub fn single(&self) -> Option<&Image> {
+        if let [Some(image)] = &self.images[..] { Some(image) } else { None }
+    }
+
+    /// Whether these layers, used as a mask, can hide something.
+    pub fn masks(&self) -> bool {
+        self.images.iter().any(|i| i.as_ref().is_none_or(|i| !self.skips(i)))
+    }
+
+    /// A layer that is opaque everywhere changes nothing in an intersection.
+    fn skips(&self, image: &Image) -> bool {
+        self.intersect && matches!(image, Image::Gradient(g) if g.stops.iter().all(|s| s.color.a >= 1.0))
+    }
+
     pub fn shows(&self) -> bool {
         self.images.iter().any(Option::is_some)
     }
@@ -61,11 +86,16 @@ impl Layers {
 
 // ---------------------------------------------------------------- values
 
-pub fn images(toks: &[Tok], current: Rgba, u: &Units) -> Option<Vec<Option<Gradient>>> {
+/// SVG documents inside of the address. Other pictures by address are not drawn.
+fn document(args: &[Tok]) -> Option<Image> {
+    if let Some(Tok::Str(url)) = args.first() { svg::from_address(url).map(Image::Svg) } else { None }
+}
+
+pub fn images(toks: &[Tok], current: Rgba, u: &Units) -> Option<Vec<Option<Image>>> {
     split_commas(toks)
         .map(|layer| match layer {
-            [Tok::Func(name, args)] if name.contains("gradient") => gradient(name, args, current, u).map(Some),
-            // Pictures by address are not drawn.
+            [Tok::Func(name, args)] if name.contains("gradient") => gradient(name, args, current, u).map(|g| Some(Image::Gradient(g))),
+            [Tok::Func(name, args)] if &**name == "url" => Some(document(args)),
             [Tok::Func(..)] => Some(None),
             [tok] if word(Some(tok)) == "none" => Some(None),
             _ => None,
@@ -81,7 +111,8 @@ pub fn sizes(toks: &[Tok], u: &Units) -> Option<Vec<LayerSize>> {
     let side = |tok: &Tok| if word(Some(tok)) == "auto" { Some(None) } else { small(tok, u).map(Some) };
     split_commas(toks)
         .map(|layer| match layer {
-            [tok] if matches!(word(Some(tok)), "cover" | "contain") => Some(LayerSize::Fill),
+            [tok] if word(Some(tok)) == "cover" => Some(LayerSize::Cover),
+            [tok] if word(Some(tok)) == "contain" => Some(LayerSize::Contain),
             [tok] if word(Some(tok)) == "auto" => Some(LayerSize::Auto),
             [a] => Some(LayerSize::Sides(side(a)?, None)),
             [a, b] => Some(LayerSize::Sides(side(a)?, side(b)?)),
@@ -117,7 +148,8 @@ pub fn shorthand(toks: &[Tok], current: Rgba, u: &Units) -> Layers {
         for tok in layer {
             match tok {
                 Tok::Slash => after_slash = true,
-                Tok::Func(name, args) if name.contains("gradient") => image = gradient(name, args, current, u),
+                Tok::Func(name, args) if name.contains("gradient") => image = gradient(name, args, current, u).map(Image::Gradient),
+                Tok::Func(name, args) if &**name == "url" => image = document(args),
                 Tok::Ident(name) if name.contains("repeat") => repeat.push(tok.clone()),
                 _ if after_slash && (small(tok, u).is_some() || matches!(word(Some(tok)), "auto" | "cover" | "contain")) => size.push(tok.clone()),
                 _ if small(tok, u).is_some() || matches!(word(Some(tok)), "left" | "right" | "top" | "bottom" | "center") => place.push(tok.clone()),
@@ -542,26 +574,69 @@ fn outline([w, h]: [f32; 2], radius: &[[f32; 2]; 4], pixel: f32) -> Vec<Polygon>
     shapes
 }
 
+/// One tile of an SVG document, or the part of it that lies in the box.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Picture {
+    pub svg: Rc<Svg>,
+    pub size: [f32; 2],
+    pub part: [f32; 4],
+    pub texels: f32,
+    pub rect: [f32; 4],
+}
+
+pub enum Piece {
+    Mesh(Mesh),
+    Picture(Picture),
+}
+
+/// `width` and `height` where they are `auto`: from the document, or as large as the area allows.
+fn svg_size(svg: &Svg, wanted: LayerSize, area: [f32; 2]) -> [f32; 2] {
+    let ratio = svg.ratio();
+    let inside = |cover: bool| match ratio {
+        Some(ratio) if (area[0] / area[1] > ratio) != cover => [area[1] * ratio, area[1]],
+        Some(ratio) => [area[0], area[0] / ratio],
+        None => area,
+    };
+    match wanted {
+        LayerSize::Cover => inside(true),
+        LayerSize::Contain => inside(false),
+        LayerSize::Auto | LayerSize::Sides(None, None) => match (svg.size, ratio) {
+            ([Some(w), Some(h)], _) => [w, h],
+            ([Some(w), None], Some(ratio)) => [w, w / ratio],
+            ([None, Some(h)], Some(ratio)) => [h * ratio, h],
+            ([w, h], _) if w.is_some() || h.is_some() => [w.unwrap_or(area[0]), h.unwrap_or(area[1])],
+            _ => inside(false),
+        },
+        LayerSize::Sides(w, h) => match (w.map(|v| v.at(area[0])), h.map(|v| v.at(area[1]))) {
+            (Some(w), None) => [w, ratio.map_or(svg.size[1].unwrap_or(area[1]), |r| w / r)],
+            (None, Some(h)) => [ratio.map_or(svg.size[0].unwrap_or(area[0]), |r| h * r), h],
+            (w, h) => [w.unwrap_or(area[0]), h.unwrap_or(area[1])],
+        },
+    }
+}
+
 /// All layers of one box, the last one first. `border` holds the widths: top, right, bottom, left.
-pub fn draw(layers: &Layers, size: [f32; 2], radius: &[[f32; 2]; 4], border: [f32; 4], pixel: f32) -> Mesh {
+pub fn draw(layers: &Layers, size: [f32; 2], radius: &[[f32; 2]; 4], border: [f32; 4], pixel: f32) -> Vec<Piece> {
     const TILES: f32 = 4096.0;
+    let mut pieces = Vec::new();
     let mut mesh = Mesh::default();
     let shapes = outline(size, radius, pixel);
     // Images start in the padding box and show below the border too.
     let area = [border[3], border[0], size[0] - border[1] - border[3], size[1] - border[0] - border[2]];
     if area[2] <= 0.0 || area[3] <= 0.0 {
-        return mesh;
+        return pieces;
     }
     fn pick<T: Copy>(list: &[T], index: usize, default: T) -> T {
         if list.is_empty() { default } else { list[index % list.len()] }
     }
-    for (index, gradient) in layers.images.iter().enumerate().rev() {
-        let Some(gradient) = gradient else { continue };
-        let tile = match pick(&layers.sizes, index, LayerSize::Auto) {
-            LayerSize::Auto | LayerSize::Fill => [area[2], area[3]],
-            LayerSize::Sides(w, h) => [w.map_or(area[2], |v| v.at(area[2])), h.map_or(area[3], |v| v.at(area[3]))],
+    for (index, image) in layers.images.iter().enumerate().rev() {
+        let Some(image) = image.as_ref().filter(|i| !layers.skips(i)) else { continue };
+        let tile = match (image, pick(&layers.sizes, index, LayerSize::Auto)) {
+            (Image::Svg(svg), wanted) => svg_size(svg, wanted, [area[2], area[3]]),
+            (_, LayerSize::Sides(w, h)) => [w.map_or(area[2], |v| v.at(area[2])), h.map_or(area[3], |v| v.at(area[3]))],
+            _ => [area[2], area[3]],
         };
-        if tile[0] <= 0.0 || tile[1] <= 0.0 {
+        if !(tile[0] > 0.0 && tile[1] > 0.0 && tile[0].is_finite() && tile[1].is_finite()) {
             continue;
         }
         let at = pick(&layers.positions, index, Default::default());
@@ -578,6 +653,28 @@ pub fn draw(layers: &Layers, size: [f32; 2], radius: &[[f32; 2]; 4], border: [f3
         if row[0].1 * row[1].1 > TILES {
             continue;
         }
+        let gradient = match image {
+            Image::Gradient(gradient) => gradient,
+            Image::Svg(svg) => {
+                if !mesh.points.is_empty() {
+                    pieces.push(Piece::Mesh(std::mem::take(&mut mesh)));
+                }
+                let level = |v: f32| (v / pixel).round() * pixel;
+                for (i, j) in (0..row[1].1 as u32).flat_map(|j| (0..row[0].1 as u32).map(move |i| (i, j))) {
+                    let at = [level(row[0].0 + i as f32 * tile[0]), level(row[1].0 + j as f32 * tile[1])];
+                    let from: [f32; 2] = std::array::from_fn(|i| (-at[i]).max(0.0));
+                    let shown: [f32; 2] = std::array::from_fn(|i| (size[i] - at[i]).min(tile[i]) - from[i]);
+                    if shown[0] < 0.01 || shown[1] < 0.01 {
+                        continue;
+                    }
+                    let texels = (1.0 / pixel).min(MOST_TEXELS / shown[0].max(shown[1]));
+                    let whole = shown.map(|v| (v * texels - 0.01).ceil().max(1.0) / texels);
+                    let (part, rect) = ([from[0], from[1], shown[0], shown[1]], [at[0] + from[0], at[1] + from[1], whole[0], whole[1]]);
+                    pieces.push(Piece::Picture(Picture { svg: svg.clone(), size: tile, part, texels, rect }));
+                }
+                continue;
+            }
+        };
         // Whole tiles in the middle of the box look the same: one is made, the others are copies.
         let corner = radius.iter().flatten().fold(0.0f32, |most, r| most.max(*r));
         let mut model: Option<(Mesh, [f32; 2])> = None;
@@ -610,7 +707,10 @@ pub fn draw(layers: &Layers, size: [f32; 2], radius: &[[f32; 2]; 4], border: [f3
             mesh.paint(&parts, gradient, place, pixel);
         }
     }
-    mesh
+    if !mesh.points.is_empty() {
+        pieces.push(Piece::Mesh(mesh));
+    }
+    pieces
 }
 
 /// Changes the layers of a style and keeps none if there is nothing to keep.
@@ -627,8 +727,31 @@ mod tests {
     const UNITS: Units = Units { em: 16.0, rem: 16.0, lh: 19.2, vw: 400.0, vh: 800.0, cw: 400.0, ch: 800.0 };
     const RED: Rgba = Rgba { r: 1.0, g: 0.0, b: 0.0, a: 1.0 };
 
+    fn only(mut pieces: Vec<Piece>) -> Mesh {
+        assert_eq!(pieces.len(), 1);
+        match pieces.pop() {
+            Some(Piece::Mesh(mesh)) => mesh,
+            _ => panic!("no mesh"),
+        }
+    }
+
     fn mesh(css: &str, size: [f32; 2]) -> Mesh {
-        draw(&shorthand(&tokenize(css), RED, &UNITS), size, &[[0.0; 2]; 4], [0.0; 4], 1.0)
+        only(draw(&shorthand(&tokenize(css), RED, &UNITS), size, &[[0.0; 2]; 4], [0.0; 4], 1.0))
+    }
+
+    #[test]
+    fn documents_have_the_size_and_place_that_css_says() {
+        let rects = |css: &str| -> Vec<[f32; 4]> {
+            let css = format!("url(\"data:image/svg+xml,<svg viewBox='0 0 20 10'/>\") {css}");
+            let pieces = draw(&shorthand(&tokenize(&css), RED, &UNITS), [100.0, 40.0], &[[0.0; 2]; 4], [0.0; 4], 0.5);
+            pieces.iter().map(|p| if let Piece::Picture(p) = p { p.rect } else { panic!("no picture") }).collect()
+        };
+        assert_eq!(rects("center / contain no-repeat"), [[10.0, 0.0, 80.0, 40.0]]);
+        assert_eq!(rects("center / 100% 100% no-repeat"), [[0.0, 0.0, 100.0, 40.0]]);
+        assert_eq!(rects("center / cover no-repeat"), [[0.0, 0.0, 100.0, 40.0]]);
+        assert_eq!(rects("right bottom / 20px no-repeat"), [[80.0, 30.0, 20.0, 10.0]]);
+        assert_eq!(rects("0 0 / 50px 20px").len(), 4);
+        assert_eq!(rects("no-repeat"), [[0.0, 0.0, 80.0, 40.0]]);
     }
 
     fn surface(mesh: &Mesh) -> f32 {
@@ -656,7 +779,7 @@ mod tests {
     fn a_dotted_background_is_cheap() {
         let start = std::time::Instant::now();
         let layers = shorthand(&tokenize("radial-gradient(#ccc 1px, transparent 1px) 0 0 / 16px 16px"), RED, &UNITS);
-        let mesh = draw(&layers, [400.0, 800.0], &[[12.0; 2]; 4], [0.0; 4], 1.0 / 2.625);
+        let mesh = only(draw(&layers, [400.0, 800.0], &[[12.0; 2]; 4], [0.0; 4], 1.0 / 2.625));
         assert!(mesh.points.len() / 3 < 100 * 25 * 50, "{} triangles", mesh.points.len() / 3);
         assert!(start.elapsed().as_millis() < 500, "{:?}", start.elapsed());
         // Each dot is a circle with a radius of 1 px in the middle of its tile.
@@ -667,7 +790,7 @@ mod tests {
     #[test]
     fn copies_of_a_tile_cover_the_same_as_cut_ones() {
         let css = "radial-gradient(circle at 30% 60%, red, blue) 0 0 / 20px 20px";
-        let round = draw(&shorthand(&tokenize(css), RED, &UNITS), [100.0, 60.0], &[[8.0; 2]; 4], [0.0; 4], 1.0);
+        let round = only(draw(&shorthand(&tokenize(css), RED, &UNITS), [100.0, 60.0], &[[8.0; 2]; 4], [0.0; 4], 1.0));
         // The corners are cut off, and the fading edge adds a little.
         let corners = (4.0 - std::f32::consts::PI) * 64.0;
         assert!((surface(&round) - (6000.0 - corners)).abs() < 40.0, "{}", surface(&round));

@@ -19,6 +19,15 @@ pub struct Log {
     /// Place and visible part of the last picture.
     pub picture: Option<([f32; 4], [f32; 4])>,
     pub triangles: usize,
+    /// The last state of each item.
+    pub states: HashMap<u32, ItemState>,
+    pub masks: usize,
+    /// Shapes that cut the content of a round box.
+    pub cuts: usize,
+    pub picking: Option<(u32, String)>,
+    pub rects: Vec<([f32; 4], Rgba)>,
+    /// Parts and where they were drawn.
+    pub placed: Vec<(u32, f32)>,
     /// Markup, place and only colour of each drawing.
     pub vectors: Vec<(String, [f32; 4], Option<Rgba>)>,
     pub let_go: Vec<u32>,
@@ -121,6 +130,16 @@ impl Host for Double {
             self.log.borrow_mut().live_paragraphs -= 1;
         }
     }
+    fn pick_color(&mut self, node: u32, value: &str) {
+        self.log.borrow_mut().picking = Some((node, value.into()));
+    }
+    fn cut(&mut self, seg: u32, width: f32, keep_one: bool) -> f32 {
+        let widths = self.parts.get_mut(&seg).expect("a part that is there");
+        while widths.len() > usize::from(keep_one) && widths.iter().sum::<f32>() > width {
+            widths.pop();
+        }
+        widths.iter().sum()
+    }
     fn new_item(&mut self) -> u32 {
         self.log.borrow_mut().live_items += 1;
         self.last_item += 1;
@@ -128,11 +147,13 @@ impl Host for Double {
         self.last_item
     }
     fn free_item(&mut self, item: u32) {
+        self.log.borrow_mut().states.remove(&item);
         assert!(self.items.remove(&item), "item {item} is freed once");
         self.log.borrow_mut().live_items -= 1;
     }
-    fn update_item(&mut self, item: u32, _: &ItemState) {
+    fn update_item(&mut self, item: u32, state: &ItemState) {
         self.item(item);
+        self.log.borrow_mut().states.insert(item, *state);
     }
     fn clear_item(&mut self, item: u32) {
         self.item(item);
@@ -141,19 +162,29 @@ impl Host for Double {
         self.item(item);
         self.log.borrow_mut().boxes += 1;
     }
-    fn draw_text(&mut self, item: u32, part: u32, _: f32, _: f32, _: Rgba) {
+    fn draw_text(&mut self, item: u32, part: u32, x: f32, _: f32, _: Rgba) {
         self.item(item);
         assert!(self.parts.contains_key(&part), "part {part} is gone");
-        self.log.borrow_mut().texts += 1;
+        let mut log = self.log.borrow_mut();
+        log.texts += 1;
+        log.placed.push((part, x));
     }
     fn draw_polygon(&mut self, _: u32, _: &[[f32; 2]], _: Rgba) {}
     fn draw_mesh(&mut self, _: u32, points: &[[f32; 2]], _: &[Rgba]) {
         self.log.borrow_mut().triangles += points.len() / 3;
     }
-    fn draw_vector(&mut self, _: u32, markup: &str, rect: [f32; 4], tone: Option<Rgba>) {
+    fn mask(&mut self, item: u32, part: u32) {
+        self.item(item);
+        let mut log = self.log.borrow_mut();
+        log.masks += usize::from(part == 1);
+        log.cuts += usize::from(part == 2);
+    }
+    fn draw_vector(&mut self, _: u32, markup: &str, rect: [f32; 4], tone: Option<Rgba>, _: bool) {
         self.log.borrow_mut().vectors.push((markup.into(), rect, tone));
     }
-    fn draw_rect(&mut self, _: u32, _: [f32; 4], _: Rgba) {}
+    fn draw_rect(&mut self, _: u32, rect: [f32; 4], color: Rgba) {
+        self.log.borrow_mut().rects.push((rect, color));
+    }
     fn draw_picture(&mut self, _: u32, _: u32, rect: [f32; 4], part: [f32; 4], _: &[[f32; 2]; 4]) {
         self.log.borrow_mut().picture = Some((rect, part));
     }
