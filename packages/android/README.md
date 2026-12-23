@@ -63,7 +63,7 @@ if (result.type === 'redirect') await finishSignIn(result.url)
 | `readInitialOpenUrl()`, `onOpenUrl()` | `@vue-godot/device/system` | Start intent and new intents |
 | `getSecureItem()`, `setSecureItem()`, `removeSecureItem()` | `@vue-godot/device/secure-storage` | AES-256-GCM files, key in the Android Keystore |
 | `readInsets()`, `onInsetsChange()`, `setSystemBars()` | `@vue-godot/device/insets` | `WindowInsets`, `WindowInsetsController` |
-| `onBack()`, `leaveApp()` | `@vue-godot/device/back` | `OnBackPressedCallback` with progress |
+| `onBack()`, `leaveApp()` | `@vue-godot/device/back` | `OnBackPressedCallback` with progress; before Android 13 the back key that Godot gets |
 | `pickFiles()`, `saveFile()`, `readFileBytes()` | `@vue-godot/device/files` | Photo picker, document picker, `MediaStore` Downloads, create-document dialog |
 | `share()` | `@vue-godot/device/system` | Share sheet, files through a `FileProvider` |
 | `queryDevicePermission()`, `requestDevicePermission()`, `openAppSettings()` | `@vue-godot/device/permissions` | Runtime permissions `microphone` and `notifications` |
@@ -141,8 +141,10 @@ its setting. Permissions are asked for only when the app calls
 - The export preset needs `screen/edge_to_edge=true` and `screen/immersive_mode=false`.
   In immersive mode a system message takes the focus and the back action.
 - `onBack()` asks the handler registered last first. When none returns `true`, the app
-  goes to the background. While no handler is registered Godot gets the back action;
-  set `application/config/quit_on_go_back=false`.
+  goes to the background. While no handler is registered Godot gets the back action.
+- Set `application/config/quit_on_go_back=false`. Before Android 13, and on Android 13 to 15
+  without the manifest option below, Godot gets every back key, also while a handler is
+  registered. With the default `true` it then quits the app at the first press.
 - On Android 14 and 15, gesture progress also needs
   `android:enableOnBackInvokedCallback="true"` in the manifest of the build template;
   Android 16 has it on.

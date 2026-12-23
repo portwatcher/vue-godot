@@ -4,6 +4,7 @@
 // setTimeout where the runtime has it; canSchedule() says whether a
 // callback can run at all.
 import { Engine, SceneTree } from 'godot'
+import type { Window } from 'godot'
 import { connectSignal } from './signals.js'
 
 function sceneTree(): SceneTree | null {
@@ -105,4 +106,9 @@ export function setScheduler(next: Scheduler | null): void {
 
 export function getSceneTree(): SceneTree | null {
   return sceneTree()
+}
+
+export function getRootWindow(): Window | null {
+  // The root of a SceneTree is always a Window; the typings say Node.
+  return (sceneTree()?.root as Window | undefined) ?? null
 }

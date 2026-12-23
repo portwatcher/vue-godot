@@ -76,7 +76,7 @@ unregister()
 | `@vue-godot/device/secure-storage` | `getSecureItem()`, `setSecureItem()`, `removeSecureItem()` on a registered `SecureStorageAdapter`, and `SecureStorageError` with a `reason` (`key-lost`, `locked`, `denied`, `cancelled`, `timeout`, `failed`, …). |
 | `@vue-godot/device/browser-session` | `openBrowserSession()` for sign-in and payment pages that come back with a link, `openInAppBrowser()`, `matchesRedirectPrefix()`. Needs a `BrowserSessionAdapter`. |
 | `@vue-godot/device/insets` | `readInsets()`, `onInsetsChange()`, `setSystemBars()`: system bars, cutout and keyboard in Control units. Without an adapter it gives the safe area and the keyboard height of Godot. |
-| `@vue-godot/device/back` | `onBack()` and `leaveApp()`: back button and back gesture. Without an adapter it uses the `back-request` window event. |
+| `@vue-godot/device/back` | `onBack()` and `leaveApp()`: back button and back gesture, from the adapter and from the `go_back_requested` signal of the root window. Without an adapter it uses the `back-request` window event. |
 | `@vue-godot/device/files` | `pickFiles()`, `saveFile()` on a registered `FilesAdapter`, and `readFileBytes()`. Failures are a `FileExchangeError` with a `reason` (`too-large`, `wrong-type`, `unreadable`, `no-app`, `failed`). |
 | `@vue-godot/device/microphone-capture` | `startMicrophoneCapture({ sampleRate, blockMs, maxQueueMs, voiceProcessing, keepWhileInactive, target, onBlock, onLevel, onEnd })`: 16-bit mono blocks with a level, for speech recognition and voice chat. It ends when the app is not in front any more, unless `keepWhileInactive` is `true`. `target` hands the sound to a Godot object without JavaScript, `onLevel` gives only the level; `connect()` of the handle adds a receiver, `setMuted()` records silence. Needs a `MicrophoneCaptureAdapter`. |
 | `@vue-godot/device/audio-session` | `requestAudioFocus({ usage, mayDuck })` gives an `AudioFocus`, or `null` when the system refuses. `getAudioRoute()`, `onAudioRouteChange()`. |
@@ -262,7 +262,9 @@ back.disconnect()
 ```
 
 The handler registered last is asked first; it returns `true` when it handled the
-action. The system may end the app while a page is open: the link then starts the app
+action. With an adapter, `onBack()` also listens to the `go_back_requested` signal of
+the root window, because Android sends the back button there when Godot's view takes
+the key. A press that comes both ways, or a key that is held, counts once. The system may end the app while a page is open: the link then starts the app
 again and `readInitialOpenUrl()` returns it.
 
 ## Native Secure Storage Plugin Bridge

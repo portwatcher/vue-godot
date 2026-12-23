@@ -120,3 +120,112 @@ test('without the add-on, back comes from the window event', () => {
   engine().windowEvents.handler(5)
   assert.equal(count, 1)
 })
+
+// Before Android 13, and without the predictive back option also after it, the view of Godot takes the
+// key of the back button. The dispatcher of the activity never hears of it; the root window sends its signal.
+const KEY_BACK = 4194376
+
+function listenForBack() {
+  const native = installNative()
+  install()
+  const presses = []
+  subscriptions.push(device.onBack(() => (presses.push('back'), true)))
+  return {
+    presses,
+    adapter: () => native.push({ type: 'back', phase: 'back' }),
+    signal: () => engine().tree.root.go_back_requested.emit(),
+  }
+}
+
+test('takes a back key that only Godot gets', () => {
+  const { presses, signal } = listenForBack()
+  signal()
+  assert.equal(presses.length, 1)
+  assert.equal(engine().windowEvents, null, 'the root window keeps its event callback')
+})
+
+test('takes a back action that only the add-on gets', () => {
+  const { presses, adapter } = listenForBack()
+  adapter()
+  adapter()
+  assert.equal(presses.length, 2)
+})
+
+test('counts a press once when it comes both ways', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
+  const { presses, adapter, signal } = listenForBack()
+  signal()
+  adapter()
+  assert.equal(presses.length, 1)
+  adapter()
+  signal()
+  assert.equal(presses.length, 2)
+  // Long after the first one it is another press.
+  signal()
+  t.mock.timers.tick(5_000)
+  adapter()
+  assert.equal(presses.length, 4)
+})
+
+test('takes quick presses one by one, and a held key once', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
+  const { presses, signal } = listenForBack()
+  const { keys } = engine()
+  const press = () => (keys.add(KEY_BACK), signal(), frame())
+  const release = () => (keys.delete(KEY_BACK), frame())
+  press()
+  release()
+  t.mock.timers.tick(100)
+  press()
+  assert.equal(presses.length, 2)
+  // The key repeats while it is down.
+  for (const wait of [500, 50, 50]) {
+    t.mock.timers.tick(wait)
+    signal()
+    frame()
+  }
+  assert.equal(presses.length, 2)
+  release()
+  press()
+  assert.equal(presses.length, 3)
+  // The release got lost: the key must not be dead for good.
+  t.mock.timers.tick(3_000)
+  frame()
+  assert.equal(engine().tree.process_frame.listeners.length, 0)
+  signal()
+  assert.equal(presses.length, 4)
+})
+
+test('a held key counts once when its handler changes the screen', () => {
+  installNative()
+  install()
+  const log = []
+  const root = engine().tree.root
+  const first = device.onBack(() => {
+    log.push('first')
+    first.disconnect()
+    subscriptions.push(device.onBack(() => (log.push('second'), true)))
+    return true
+  })
+  engine().keys.add(KEY_BACK)
+  root.go_back_requested.emit()
+  frame()
+  root.go_back_requested.emit()
+  assert.deepEqual(log, ['first'])
+  engine().keys.clear()
+  frame()
+  root.go_back_requested.emit()
+  assert.deepEqual(log, ['first', 'second'])
+})
+
+test('stops listening on both ways', () => {
+  const { presses, adapter, signal } = listenForBack()
+  engine().keys.add(KEY_BACK)
+  signal()
+  subscriptions.pop().disconnect()
+  adapter()
+  signal()
+  assert.equal(presses.length, 1)
+  assert.equal(engine().tree.root.go_back_requested.listeners.length, 0)
+  assert.equal(engine().tree.process_frame.listeners.length, 0)
+})

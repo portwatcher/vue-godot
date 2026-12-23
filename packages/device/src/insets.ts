@@ -1,6 +1,5 @@
 // System bars, display cutout and keyboard, in the units of Control nodes.
 import { DisplayServer } from 'godot'
-import type { Window } from 'godot'
 import { isInsetsAdapter } from './adapterGuards.js'
 import type {
   InsetEdges,
@@ -9,7 +8,7 @@ import type {
   SystemBarsOptions,
 } from './adapters.js'
 import { deviceCapabilities } from './registry.js'
-import { getSceneTree, scheduler } from './utils/scheduler.js'
+import { getRootWindow, scheduler } from './utils/scheduler.js'
 import { connectSignal } from './utils/signals.js'
 
 export type { InsetEdges, SystemBarsOptions } from './adapters.js'
@@ -87,14 +86,9 @@ function readGodotInsets(): NativeWindowInsets {
   }
 }
 
-function rootWindow(): Window | null {
-  // The root of a SceneTree is always a Window; the typings say Node.
-  return (getSceneTree()?.root as Window | undefined) ?? null
-}
-
 /** Window pixels to Control units: undoes stretch scale and letterboxing. */
 function controlUnits(): (edges: InsetEdges) => InsetEdges {
-  const root = rootWindow()
+  const root = getRootWindow()
   if (!root) return (edges) => edges
   const transform = root.get_final_transform()
   const size = root.get_visible_rect().size
@@ -165,7 +159,7 @@ function watch(): () => void {
   }
   last = JSON.stringify(readInsets())
   const stopAdapter = getRegisteredInsetsAdapter()?.subscribeInsets(update)
-  const root = rootWindow()
+  const root = getRootWindow()
   const stopResize = root ? connectSignal(root.size_changed, update) : undefined
   return () => {
     stopFrame?.()

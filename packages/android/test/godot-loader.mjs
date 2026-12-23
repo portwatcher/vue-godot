@@ -26,6 +26,7 @@ export class SceneTree {
     scale: 1,
     margin: 0,
     size_changed: new FakeSignal(),
+    go_back_requested: new FakeSignal(),
     get_final_transform() {
       return { x: { x: this.scale, y: 0 }, y: { x: 0, y: this.scale }, origin: { x: 0, y: this.margin } }
     },
@@ -36,7 +37,7 @@ export class SceneTree {
 }
 export function resetGodot() {
   for (const key of Object.keys(state)) delete state[key]
-  Object.assign(state, { os: 'Android', singletons: {}, settings: {}, tree: new SceneTree(), keyboard: 0, windowEvents: null, files: {}, removed: [] })
+  Object.assign(state, { os: 'Android', singletons: {}, settings: {}, tree: new SceneTree(), keyboard: 0, keys: new Set(), windowEvents: null, files: {}, removed: [] })
 }
 resetGodot()
 
@@ -62,7 +63,10 @@ export class FileAccess {
     return { store_buffer: (data) => { state.files[path] = data; return true }, close() {} }
   }
 }
-export class Input {}
+export const Key = { KEY_BACK: 4194376 }
+export class Input {
+  static is_key_pressed(key) { return state.keys.has(key) }
+}
 export class DisplayServer {
   static WindowEvent = { WINDOW_EVENT_GO_BACK_REQUEST: 5 }
   static virtual_keyboard_get_height() { return state.keyboard }
