@@ -33,7 +33,7 @@ background lifecycle events need exported-device validation.
 | Links that open the app | `supported` | Start, running app, links during the start. The check of `assetlinks.json` by Android was not run: the test approves the link by hand |
 | Secure storage (Android Keystore) | `supported` | Restart, removed, key lost, Android backup and restore |
 | Window insets and keyboard | `supported` | Bars, keyboard in every frame, bar style and visibility |
-| Back button and gesture | `supported` | Dialog, screen, leaving the app, gesture progress, cancelled gesture |
+| Back button and gesture | `supported` | Dialog, screen, leaving the app, gesture progress, cancelled gesture. **Needs a phone:** Android 15 and older, where the back button is a key that Godot takes |
 | Files and share sheet | `supported` | Pick, size limit, closed picker, picture, Downloads, save as, share a text and a file |
 | Microphone | `supported` | Permission dialogs, 20 ms blocks, end when the user leaves the app. **Needs a phone:** echo cancellation, noise suppression, sound quality |
 | Audio focus and output | `supported` | Phone call takes and returns the focus. **Needs a phone:** headphones and Bluetooth |
