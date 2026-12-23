@@ -212,6 +212,7 @@ sanitizer in the runtime, and no switch for "trusted" HTML.
 | Chrome moves the focus between `mousedown` and `mouseup`, here it moves after `mouseup` | The engine learns the answer to `mousedown` with the end of the tap |
 | A tap on plain content of a dialog gives the dialog the focus in Chrome | The engine does not focus a dialog |
 | A tap on a range slider makes no mouse events and no focus in Chrome | Here a range is like the other controls |
+| `getBoundingClientRect()`, `getClientRects()` and `offsetWidth` of an element with `display: inline` cover its text only: no padding, no border, no box inside. With a box and no text (a link around a picture) all numbers are 0, and `IntersectionObserver` never reports it | The engine reports the lines of the text. What is drawn is right. Give an element that is measured `inline-block`, `inline-flex` or `block`; buttons, fields and items of a flex or grid box are right without it |
 | `IntersectionObserver` compares with its root only | A scroll container in between does not clip |
 | Chrome sends `focusout` when the focused element is removed | The contract of the engine leaves it out |
 | Chrome sends `beforeinput` for Enter in a field with one line | Left out by the engine |
