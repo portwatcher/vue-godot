@@ -102,6 +102,11 @@ edges and a Gaussian blur, at the resolution of the screen. Boxes with square co
 - Boxes, baselines and scroll positions are drawn on whole physical pixels. Rectangles that the engine reports are not rounded.
 - Glyphs are rendered at the physical size.
 
+Godot sends the whole glyph texture of a font to the graphics card again after each new glyph that it draws. `fonts.cpp` therefore
+makes the glyphs of new text before it draws any, so each texture goes once. Godot only offers this for whole pixel sizes. From a
+ratio of 1.5 on, text is shaped at 16 px and scaled, and its glyphs are rounded to a whole pixel size. At a ratio of 1, fractions
+of a font size are scaled as before.
+
 ## Choice of the layout library: Taffy
 
 | | Taffy 0.17.0 | Yoga 3.2.1 (last release) |
@@ -431,14 +436,14 @@ Godot 4.8 editor binary, 412x915 window. First run after start, middle of three 
 | Compile the CSS (build time) | 7.3 ms | 5.0 ms |
 | Load the table | 0.5 ms | 0.4 ms |
 | Cascade | 0.2 ms | 1.5 ms |
-| Boxes, text shaping, layout | 5.6 ms | 10.2 ms |
-| Paint | 5.8 ms | 7.7 ms |
-| Mount without load | 11.6 ms | 19.7 ms |
+| Boxes, text shaping, layout | 5.5 ms | 12.3 ms |
+| Paint | 1.8 ms | 3.2 ms |
+| Mount without load | 7.6 ms | 17.8 ms |
 | Mount again (median of 15) | 8.7 ms | 16.0 ms |
 | One colour class (median) | 0.01 ms | 0.10 ms |
 | One size class (median) | 0.02 ms | 0.14 ms |
 
-Most of the paint time is the first rendering of the glyphs. The bench loads its fonts again for each mount; in an app the second
+The bench loads its fonts again for each mount; in an app the second
 mount of the list paints in 1.9 ms.
 
 Memory for each element of the list: 2.6 KB in the core and 6.9 KB in Godot.
@@ -454,10 +459,10 @@ the CPU cores of the Mac and translates every OpenGL call. There are no numbers 
 | Step | Login card (33 elements) | List (1,004 elements) |
 |---|---|---|
 | Cascade | 0.6 ms | 2.3 ms |
-| Boxes, text shaping, layout | 10.5 ms | 15.3 ms |
-| Paint | 26.7 ms | 14.5 ms |
-| Mount without load | 37.9 ms (33 to 49) | 33.6 ms (28 to 49) |
-| Mount again (median of 15) | 22.9 ms | 23.3 ms |
+| Boxes, text shaping, layout | 7.7 ms | 15.6 ms |
+| Paint | 6.5 ms | 11.2 ms |
+| Mount without load | 14.6 ms (13 to 28) | 29.4 ms (26 to 40) |
+| Mount again (median of 15) | 6.9 ms | 17.1 ms |
 | One colour class (median) | 0.01 ms | 0.12 ms |
 | Theme on the root (median) | 0.37 ms | 3.3 ms |
 
