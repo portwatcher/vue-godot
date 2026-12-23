@@ -112,7 +112,7 @@ globals and can conflict with TypeScript's `lib.dom.d.ts`.
 | `TextDecoder`                                           | `GodotTextDecoder`                                  | UTF-8 `.decode()` with `stream`, `fatal`, and `ignoreBOM`; another encoding throws `RangeError`                                                                                                                                                           |
 | `AbortController`                                       | `GodotAbortController`                              | Signal-based; `.abort()`, `.signal`                                                                                                                                                                                                                       |
 | `AbortSignal`                                           | `GodotAbortSignal`                                  | `.aborted`, `.reason`, `.onabort`, `throwIfAborted()`; static `abort()`, `timeout()`, `any()`                                                                                                                                                             |
-| `setTimeout` / `clearTimeout`                           | Godot timing                                        | Uses `SceneTree.create_timer()` where available and never fires early; falls back to host timers in tests                                                                                                                                                                       |
+| `setTimeout` / `clearTimeout`                           | Godot timing                                        | Uses `SceneTree.create_timer()` where available and never fires early; falls back to host timers in tests                                                                                                                                                 |
 | `setInterval` / `clearInterval`                         | Godot timing                                        | Repeating timer built on the same scheduler as `setTimeout`                                                                                                                                                                                               |
 | `queueMicrotask`                                        | Promise microtask                                   | Schedules callbacks through the JS microtask queue                                                                                                                                                                                                        |
 | `requestAnimationFrame` / `cancelAnimationFrame`        | Godot frame timing                                  | Uses `SceneTree.process_frame` where available; falls back to a 16 ms timer before the scene tree exists                                                                                                                                                  |
@@ -321,7 +321,7 @@ Text messages are delivered as strings. Binary messages are delivered as `Blob` 
 - Wrong arguments throw the same `DOMException` names as a browser. A connection that fails gives `error` and then `close` with code 1006.
 - An exception in a handler goes to `console.error` and does not close the socket.
 - A message to the server can have up to 16 MiB, a message from the server up to one byte less. A larger one ends the connection.
-- An open socket holds about 32 MB for its receive buffers. They are free as soon as it closes, also when the app keeps the socket.
+- An open socket holds about 32 MB for its receive buffers. They are free as soon as it closes, also when the app keeps the socket. See [Memory of a connection](#memory-of-a-connection).
 - `close()` first sends the messages that are still in the queue, and gives up when nothing moves for 30 seconds. Then it waits up to 3 seconds for the server. If the server does not answer, or still sends messages at that moment, the event has code 1006.
 - As in a browser, a link that dies without a TCP close gives no event. Use a heartbeat, as `socket.io` does. After the device slept, `socket.io-client` finds the missed ping and connects again.
 - `wss:` trusts the certificates that Godot trusts. For a private certificate authority, set the project setting `network/tls/certificate_bundle_override`.
@@ -338,6 +338,41 @@ const socket = io('https://example.com', { transports: ['websocket'] })
 ```
 
 There is no `XMLHttpRequest`. To start with HTTP polling, pass the `Fetch` transport of `engine.io-client`: `transports: [Fetch, WebSocket]`.
+
+### Memory of a connection
+
+`WebSocket` takes a third argument that browsers do not have. `maxPayload` is the largest message to receive, in bytes: a whole number from 1 to 16777215 (16 MiB less one byte), which is the default. Another value throws a `RangeError`. A larger message ends the connection with code 1009.
+
+| `maxPayload`          | Memory of an open socket |
+| --------------------- | -----------------------: |
+| not set               |                    32 MB |
+| `4 * 1024 * 1024 - 1` |                     8 MB |
+| `1024 * 1024 - 1`     |                     2 MB |
+
+Use a power of two less one byte: an exact power of two takes three times its size, not twice. It has no effect on what the app can send.
+
+```ts
+import { GodotWebSocket } from '@vue-godot/browser'
+
+const socket = new GodotWebSocket('wss://example.com/realtime', [], {
+  maxPayload: 1024 * 1024 - 1,
+})
+```
+
+`socket.io-client` creates its sockets itself. Give it a transport that passes the option:
+
+```ts
+import { GodotWebSocket } from '@vue-godot/browser'
+import { WebSocket as WebSocketTransport } from 'engine.io-client'
+
+class SmallWebSocket extends WebSocketTransport {
+  createSocket(uri: string, protocols?: string | string[]) {
+    return new GodotWebSocket(uri, protocols, { maxPayload: 1024 * 1024 - 1 })
+  }
+}
+
+const socket = io('https://example.com', { transports: [SmallWebSocket] })
+```
 
 ## Request API
 

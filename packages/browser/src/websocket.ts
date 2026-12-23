@@ -33,6 +33,16 @@ export type GodotWebSocketMessageEventHandler = (
 ) => void
 export type GodotWebSocketCloseEventHandler = (event: GodotCloseEvent) => void
 
+/** Settings that a browser does not have. */
+export interface GodotWebSocketOptions {
+  /**
+   * The largest message to receive, in bytes: a whole number from 1 to
+   * 16777215, which is the default. A larger message ends the connection with
+   * code 1009. An open socket holds two to three times this much memory.
+   */
+  maxPayload?: number
+}
+
 const ReadyState = {
   CONNECTING: 0,
   OPEN: 1,
@@ -56,8 +66,9 @@ const POLL_INTERVAL_MS = 16
 /** Godot refuses larger messages, and its default is only 64 KiB. */
 const SEND_LIMIT = 16 * 1024 * 1024
 /**
- * Godot allocates this much for a message, and a ring buffer of the next larger
- * power of two. For 16 MiB exactly that would be 32 MiB.
+ * The default and the largest `maxPayload`. Godot allocates this much for a
+ * message, and a ring buffer of the next larger power of two. For 16 MiB
+ * exactly that would be 32 MiB.
  */
 const RECEIVE_LIMIT = 16 * 1024 * 1024 - 1
 const SEND_QUEUE_LENGTH = 65536
@@ -111,6 +122,15 @@ function normalizeProtocols(protocols: string | readonly string[]): string[] {
     )
   }
   return list
+}
+
+function normalizeMaxPayload(value: number = RECEIVE_LIMIT): number {
+  if (!Number.isInteger(value) || value < 1 || value > RECEIVE_LIMIT) {
+    throw new RangeError(
+      `maxPayload must be a whole number from 1 to ${RECEIVE_LIMIT}, not ${value}.`,
+    )
+  }
+  return value
 }
 
 function normalizeUrl(url: string | GodotURL): GodotURL {
@@ -172,6 +192,7 @@ export class GodotWebSocket extends GodotEventTarget {
   constructor(
     url: string | GodotURL,
     protocols: string | readonly string[] = [],
+    options: GodotWebSocketOptions = {},
   ) {
     super()
     const parsed = normalizeUrl(url)
@@ -180,7 +201,7 @@ export class GodotWebSocket extends GodotEventTarget {
 
     const names = normalizeProtocols(protocols)
     if (names.length > 0) this._peer.supported_protocols = names
-    this._peer.inbound_buffer_size = RECEIVE_LIMIT
+    this._peer.inbound_buffer_size = normalizeMaxPayload(options.maxPayload)
     this._peer.outbound_buffer_size = SEND_LIMIT
     // Godot drops unread messages when it handles the close frame. It reads
     // nothing more while its queue is full, so with a queue of one message the
@@ -372,8 +393,8 @@ export class GodotWebSocket extends GodotEventTarget {
     this._readyState = ReadyState.CLOSED
     // A negative code drops the connection without a closing handshake.
     if (!wasClean) this._peer.close(-1)
-    // A closed peer keeps the memory of its receive buffer (16 MB), and the
-    // app can hold a closed socket for a long time.
+    // A closed peer keeps the memory of its receive buffer (16 MB by default),
+    // and the app can hold a closed socket for a long time.
     this._finalProtocol = this._peer.get_selected_protocol()
     this._peer = new WebSocketPeer()
     this._emit(
