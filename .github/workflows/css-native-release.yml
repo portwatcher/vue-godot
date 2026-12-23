@@ -10,6 +10,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/css-native-release.yml'
+      - 'packages/css/addon/**'
       - 'scripts/package-addon.mjs'
   workflow_dispatch:
 
