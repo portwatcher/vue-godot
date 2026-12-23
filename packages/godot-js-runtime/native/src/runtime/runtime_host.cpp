@@ -7,6 +7,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstring>
+#include <iterator>
 #include <regex>
 #include <unordered_map>
 #include <utility>
@@ -124,6 +125,13 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 	// Jobs that already ran since the last pump_frame_jobs().
 	std::size_t frame_jobs = 0;
 	PromiseJobHooks job_hooks;
+	struct RejectedPromise {
+		JSValue promise;
+		std::string source;
+	};
+	// Rejected Promises that nothing handles yet. A job that still waits can
+	// handle them, so they are reported when the job queue is empty.
+	std::vector<RejectedPromise> rejected_promises;
 	std::size_t garbage_threshold = 0;
 	std::size_t heap_after_collection = 0;
 	std::uint64_t calls = 0;
@@ -331,22 +339,51 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 
 	static void promise_rejection_tracker(
 			JSContext *context,
+			JSValueConst promise,
 			JSValueConst,
-			JSValueConst reason,
 			bool is_handled,
 			void *opaque) {
-		if (is_handled) {
-			return;
-		}
 		Impl *host = static_cast<Impl *>(opaque);
 		if (host == nullptr) {
 			return;
 		}
-		const std::string message = host->value_to_string(context, reason);
-		host->emit(
-				ConsoleLevel::ERROR,
-				host->source_from_current_stack(context),
-				"Unhandled Promise rejection: " + message);
+		std::vector<RejectedPromise> &rejected = host->rejected_promises;
+		if (!is_handled) {
+			rejected.push_back({
+					JS_DupValue(context, promise),
+					host->source_from_current_stack(context),
+			});
+			return;
+		}
+		const auto handled = std::find_if(
+				rejected.rbegin(),
+				rejected.rend(),
+				[promise](const RejectedPromise &entry) {
+					return JS_VALUE_GET_PTR(entry.promise) == JS_VALUE_GET_PTR(promise);
+				});
+		if (handled != rejected.rend()) {
+			// The caller holds the Promise too, so this frees nothing yet.
+			JS_FreeValue(context, handled->promise);
+			rejected.erase(std::next(handled).base());
+		}
+	}
+
+	void report_rejected_promises() {
+		if (rejected_promises.empty()) {
+			return;
+		}
+		// Making the text can run JavaScript, which can reject more Promises.
+		ExecutionGuard execution_guard(*this);
+		std::vector<RejectedPromise> rejected;
+		rejected.swap(rejected_promises);
+		for (const RejectedPromise &entry : rejected) {
+			ScopedValue reason(context, JS_PromiseResult(context, entry.promise));
+			emit(
+					ConsoleLevel::ERROR,
+					entry.source,
+					"Unhandled Promise rejection: " + value_to_string(context, reason.get()));
+			JS_FreeValue(context, entry.promise);
+		}
 	}
 
 	static char *module_normalizer(
@@ -1666,7 +1703,7 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 
 	bool waiting_jobs_may_run() const {
 		return call_depth == 0 && !execution_active && runtime != nullptr &&
-				JS_IsJobPending(runtime) && frame_jobs < options.max_jobs_per_pump &&
+				(JS_IsJobPending(runtime) || !rejected_promises.empty()) && frame_jobs < options.max_jobs_per_pump &&
 				(!job_hooks.may_run || job_hooks.may_run());
 	}
 
@@ -1768,6 +1805,10 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 		}
 		EvaluationResult result = run_jobs(options.max_jobs_per_pump);
 		if (result.ok && JS_IsJobPending(runtime)) {
+			// A chain that never ends must not hide the rejections.
+			if (!execution_active && call_depth == 0) {
+				report_rejected_promises();
+			}
 			EvaluationResult failed = host_error(
 					"Promise job limit exceeded before the queue drained",
 					"RuntimeLimitError",
@@ -1806,6 +1847,10 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 			}
 			++result.jobs_executed;
 		}
+		// JavaScript that this pump is nested in can still handle them.
+		if (owner && call_depth == 0 && !JS_IsJobPending(runtime)) {
+			report_rejected_promises();
+		}
 		result.value = std::to_string(result.jobs_executed);
 		return result;
 	}
@@ -1815,6 +1860,12 @@ struct RuntimeHost::Impl final : JavaScriptCallBoundary {
 			return;
 		}
 		if (context != nullptr) {
+			report_rejected_promises();
+			for (const RejectedPromise &entry : rejected_promises) {
+				JS_FreeValue(context, entry.promise);
+			}
+			rejected_promises.clear();
+			JS_SetHostPromiseRejectionTracker(runtime, nullptr, nullptr);
 			if (module_provider != nullptr) {
 				module_provider->shutdown(context);
 			}
@@ -2050,7 +2101,12 @@ GarbageCollectionInfo RuntimeHost::garbage_collection_info() const {
 	}
 	GarbageCollectionInfo info = impl->garbage_info;
 	info.heap_bytes = godot_js_runtime_heap_size(impl->runtime);
-	info.threshold_bytes = impl->garbage_threshold;
+	// After a collection at the threshold the engine has set another one, and
+	// finish_forced_collection() counts it only in the next frame.
+	info.threshold_bytes = JS_GetGCThreshold(impl->runtime);
+	if (info.threshold_bytes != impl->garbage_threshold) {
+		++info.forced_collections;
+	}
 	return info;
 }
 
