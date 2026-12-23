@@ -152,7 +152,7 @@ export class GodotWebSocket extends GodotEventTarget {
   onerror: GodotWebSocketEventHandler | null = null
   onclose: GodotWebSocketCloseEventHandler | null = null
 
-  private readonly _peer = new WebSocketPeer()
+  private _peer = new WebSocketPeer()
   private readonly _origin: string
   private _readyState: number = ReadyState.CONNECTING
   private _pollIntervalId: number | null = null
@@ -161,6 +161,8 @@ export class GodotWebSocket extends GodotEventTarget {
   private _pendingClose: { code: number; reason: string } | null = null
   private _unsent = 0
   private _finished = false
+  /** The protocol of the connection, once its peer is gone. */
+  private _finalProtocol = ''
 
   constructor(
     url: string | GodotURL,
@@ -199,8 +201,9 @@ export class GodotWebSocket extends GodotEventTarget {
   }
 
   get protocol(): string {
-    return this._readyState === ReadyState.CONNECTING
-      ? ''
+    if (this._readyState === ReadyState.CONNECTING) return ''
+    return this._finished
+      ? this._finalProtocol
       : this._peer.get_selected_protocol()
   }
 
@@ -364,6 +367,10 @@ export class GodotWebSocket extends GodotEventTarget {
     this._readyState = ReadyState.CLOSED
     // A negative code drops the connection without a closing handshake.
     if (!wasClean) this._peer.close(-1)
+    // A closed peer keeps the memory of its receive buffer (32 MB), and the
+    // app can hold a closed socket for a long time.
+    this._finalProtocol = this._peer.get_selected_protocol()
+    this._peer = new WebSocketPeer()
     this._emit(
       this.onclose,
       new GodotCloseEvent('close', { code, reason, wasClean }),

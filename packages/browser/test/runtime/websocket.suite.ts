@@ -2,7 +2,7 @@
 import '@vue-godot/browser/register'
 import * as api from '@vue-godot/browser'
 import { Fetch, WebSocket as WebSocketTransport } from 'engine.io-client'
-import { OS } from 'godot'
+import { OS, Performance } from 'godot'
 import { io, type Socket } from 'socket.io-client'
 import { check, equal } from './shared-cases.mjs'
 import { createSuite } from './suite-runner'
@@ -58,6 +58,9 @@ async function reply(
   socket.send(data)
   return (await message).data
 }
+
+const engineMegabytes = () =>
+  Number(Performance.get_monitor(Performance.Monitor.MEMORY_STATIC)) / 2 ** 20
 
 const describe = ({ code, reason, wasClean }: api.GodotCloseEvent) =>
   `${code} ${reason} ${wasClean}`
@@ -260,6 +263,37 @@ export default createSuite(() => [
         '1006  false',
       )
       return `${Date.now() - start} ms`
+    },
+  ],
+  [
+    'WebSocket frees its buffers when it closes',
+    async () => {
+      const kept: api.GodotWebSocket[] = []
+      const start = engineMegabytes()
+      const ends: [string, (socket: api.GodotWebSocket) => void][] = [
+        ['1000  true', (socket) => socket.close()],
+        ['4001 server says 再見 true', (socket) => socket.send('close')],
+        ['1006  false', (socket) => socket.send('terminate')],
+      ]
+      let whileOpen = 0
+      for (const [expected, end] of ends) {
+        const socket = await open(WSS, ['chat'])
+        kept.push(socket)
+        whileOpen = Math.max(whileOpen, engineMegabytes() - start)
+        let closes = 0
+        socket.onclose = () => closes++
+        const close = next<api.GodotCloseEvent>(socket, 'close')
+        end(socket)
+        equal(describe(await close), expected)
+        await delay(100)
+        equal(closes, 1)
+        equal(socket.readyState, socket.CLOSED)
+        equal(socket.protocol, 'chat')
+        equal(socket.bufferedAmount, 0)
+      }
+      const left = engineMegabytes() - start
+      check(left < 8, `${left.toFixed(1)} MB left after ${kept.length} sockets`)
+      return `${whileOpen.toFixed(0)} MB while open, ${left.toFixed(1)} MB after`
     },
   ],
   [
