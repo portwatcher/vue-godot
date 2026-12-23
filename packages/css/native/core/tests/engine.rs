@@ -593,8 +593,9 @@ fn a_named_area_and_its_start_and_end_lines_name_each_other() {
     ]);
     assert_eq!(page.rect(3), [0.0, 0.0, 82.0, 40.0]);
     assert_eq!(page.rect(4), [42.0, 42.0, 82.0, 40.0]);
-    assert_eq!(page.rect(6), [0.0, 0.0, 124.0, 40.0]);
-    assert_eq!(page.rect(7), [42.0, 42.0, 40.0, 40.0]);
+    // The second grid is below the first one.
+    assert_eq!(page.rect(6), [0.0, 124.0, 124.0, 40.0]);
+    assert_eq!(page.rect(7), [42.0, 166.0, 40.0, 40.0]);
 }
 
 #[test]
