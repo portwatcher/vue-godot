@@ -233,6 +233,10 @@ Special attributes:
 - Enter and Space on a focused button or link make a `click` with `pointerId` -1 and `detail` 0.
 - Order of a tap: `pointerdown`, `pointerup`, `click`. When the engine starts to scroll, it sends
   `pointercancel` and no `click`. `touch-action` decides who gets the gesture.
+- A tap clicks the element that is under the finger when it goes up, as in Chrome, so a page can draw a button again during
+  the press. A mouse clicks the element that holds both the press and the release.
+- A finger that rests for 500 ms makes a `contextmenu` and no `click`. The engine decides this one frame later, because after a
+  slow frame the release can still wait in the queue of Godot.
 - `prevented` on `pointerdown` stops the focus change, on `wheel` the scroll, on
   `keydown` the text input and Tab navigation, on `beforeinput` the insertion.
 - A listener may change the tree. The changes apply after the event has returned.

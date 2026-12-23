@@ -43,6 +43,7 @@ const steps = [
     assert.equal(s.focused, save.id)
   }],
   [{ do: 'key', key: 'Enter' }, (s) => assert.ok(s.events.includes(`click:${save.id}`))],
+  [{ do: 'slow tap', at: middle(save) }, (s) => assert.ok(s.events.includes(`click:${save.id}`), `no long press: ${s.events}`)],
   [{ do: 'wheel', at: middle(scroller) }, (s) => assert.equal(s.scroll, 100)],
   [{ do: 'drag', at: middle(scroller), by: [0, -60], wait: 2.5 }, (s) => {
     assert.ok(s.scroll > 152, `a throw goes on after the finger: ${s.scroll}`)

@@ -101,6 +101,8 @@ pub struct Pointer {
     captured: u32,
     start: [f32; 2],
     since: f64,
+    /// The time of a long press is over.
+    due: bool,
     pub gesture: Gesture,
     keep_focus: bool,
     samples: Vec<(f64, [f32; 2])>,
@@ -481,6 +483,7 @@ impl Engine {
             captured: 0,
             start: input.at,
             since: self.input.now,
+            due: false,
             gesture: Gesture::Open,
             keep_focus: false,
             samples: Vec::new(),
@@ -523,6 +526,7 @@ impl Engine {
         p.down = target;
         p.start = input.at;
         p.since = now;
+        p.due = false;
         p.keep_focus = false;
         p.gesture = if stopped { Gesture::Spent } else { Gesture::Open };
         p.samples = vec![(now, input.at)];
@@ -686,8 +690,10 @@ impl Engine {
         if pressed != NONE && self.parts_of(pressed) == Some(Parts::Range) {
             self.send_change(pressed);
         }
-        // The click goes to the element that holds both the press and the release.
-        let mut common = pressed;
+        // The click goes to the element that holds both the press and the release. A tap is one point, so it goes to what is
+        // there now, as in Chrome: the page can change under the finger.
+        let tap = touch && down != 0 && gesture == Gesture::Open;
+        let mut common = if tap { hit } else { pressed };
         while common != NONE && !self.is_inside(hit, common) {
             common = self.nodes[common as usize].parent;
         }
@@ -1243,6 +1249,10 @@ impl Engine {
         for index in 0..self.input.pointers.len() {
             let p = &mut self.input.pointers[index];
             if p.input.kind == PointerKind::Touch && p.down != 0 && p.gesture == Gesture::Open && now - p.since >= LONG_PRESS_MS {
+                // After a slow frame the release can wait outside, so it gets one more frame to arrive.
+                if !std::mem::replace(&mut p.due, true) {
+                    continue;
+                }
                 p.gesture = Gesture::Spent;
                 let (target, input) = (p.down, p.input);
                 self.set_chain(self.node_of(target), state::ACTIVE, false);
