@@ -220,6 +220,10 @@ function handleWebSocket(webSocket, request) {
         webSocket.send('漢é😀x'.repeat(i) + '.'.repeat(length))
       webSocket.close(4002, `${'.'.repeat(length)}再見😀`)
       webSocket._socket.uncork()
+    } else if (text === 'burst-open' || text === 'burst-drop') {
+      for (let i = 0; i < 20; i++) webSocket.send(String(i))
+      // Ends the connection behind the messages, without a close frame.
+      if (text === 'burst-drop') webSocket._socket.end()
     } else if (text === 'close-long') webSocket.close(4003, 'x'.repeat(123))
     else if (text === 'close-without-code') webSocket.close()
     else if (text === 'terminate') webSocket.terminate()

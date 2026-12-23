@@ -15,6 +15,7 @@ import {
 } from './event-target.js'
 import {
   clearInterval as clearGodotInterval,
+  performance as godotPerformance,
   setInterval as setGodotInterval,
   setTimeout as setGodotTimeout,
 } from './timing.js'
@@ -63,6 +64,12 @@ const WriteMode = {
 } as const
 
 const POLL_INTERVAL_MS = 16
+/**
+ * How long one poll may go on to read messages, with the time of the app's
+ * handlers: a quarter of a frame at 60 frames per second. It reads at least one
+ * message, and the rest waits for the next poll.
+ */
+const READ_BUDGET_MS = 4
 /** Godot refuses larger messages, and its default is only 64 KiB. */
 const SEND_LIMIT = 16 * 1024 * 1024
 /**
@@ -191,6 +198,8 @@ export class GodotWebSocket extends GodotEventTarget {
   /** A close that waits until the messages before it are sent. */
   private _pendingClose: { code: number; reason: string } | null = null
   private _unsent = 0
+  /** The last poll used up its time, so messages may wait. */
+  private _mayHaveMore = false
   private _finished = false
   /** The protocol of the connection, once its peer is gone. */
   private _finalProtocol = ''
@@ -299,9 +308,17 @@ export class GodotWebSocket extends GodotEventTarget {
     if (error !== 0) this._fail(`send failed (${error})`)
   }
 
-  /** Start the closing handshake as soon as nothing is left to send. */
+  /** Start the closing handshake as soon as nothing is left to send or read. */
   private _continueClose(): void {
     if (!this._pendingClose) return
+    if (this._mayHaveMore) {
+      // Godot gives no more messages once the handshake has started.
+      this._closeDeadline = Math.min(
+        this._closeDeadline,
+        Date.now() + SEND_TIMEOUT_MS,
+      )
+      return
+    }
     const unsent = this.bufferedAmount
     if (unsent > 0) {
       // Godot counts a message until its last byte is out, so the amount can
@@ -324,6 +341,7 @@ export class GodotWebSocket extends GodotEventTarget {
 
   private _poll(): void {
     if (this._readyState === ReadyState.CLOSED) return
+    const readUntil = godotPerformance.now() + READ_BUDGET_MS
     this._peer.poll()
 
     let state = this._peer.get_ready_state()
@@ -336,9 +354,14 @@ export class GodotWebSocket extends GodotEventTarget {
       this._peer.max_queued_packets = SEND_QUEUE_LENGTH
       this._emit(this.onopen, new GodotEvent('open'))
     }
+    this._mayHaveMore = false
     // A handler can end the connection, for example when its send() fails.
     while (!this._finished && this._peer.get_available_packet_count() > 0) {
       this._readPacket()
+      // Stop before poll(), not after it: a message that waits in the peer is
+      // lost when the next poll() finds a broken connection.
+      this._mayHaveMore = godotPerformance.now() >= readUntil
+      if (this._mayHaveMore) break
       // The app can close the socket in its message handler.
       this._peer.poll()
     }
