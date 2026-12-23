@@ -123,13 +123,11 @@ or because no test on the engine uses them.
 | Observers | `ResizeObserver`, `IntersectionObserver`, `MutationObserver` | | |
 | Document | `title`, `URL`, `baseURI`, `location`, `cookie` (memory), `visibilityState`, `hidden`, `head`, `body`, `defaultView`, `matchMedia`, `innerWidth`, `devicePixelRatio` | `execCommand('copy')` | Frames, `document.open` |
 
-### What waits for the engine
+### Parts that the engine draws
 
-The DOM side is done and tested, but the screen does not show it yet:
-
-| Part | Missing in the engine |
-|---|---|
-| Thumb of `range`, color of `color`, text of `file`, bar of `<progress>` | A box or a drawing in these elements |
+The thumb of a slider, the color of a color field, the bar of a `<progress>` and the button of a file field. The engine also
+moves the thumb, with a pointer and with the keys, and tells the value like that of a text field. The name of a chosen file
+does not reach the engine, so the file field does not show it.
 
 ### Back
 

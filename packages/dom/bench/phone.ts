@@ -4,12 +4,13 @@ import './browser'
 import { document } from '../src/install'
 import { type CssSurface, SurfaceHost } from '@vue-godot/css/host'
 import type { BoxMetrics, ScrollTarget } from '@vue-godot/css'
-import { Control, DisplayServer, Engine, FileAccess, Input, InputEventKey, type Key, OS, Performance, Time, Vector2 } from 'godot'
+import { AudioServer, Camera3D, Control, DisplayServer, Engine, FileAccess, Image, Input, InputEventKey, type Key, Node3D, OS, Performance, Time, Vector2 } from 'godot'
 import { type App, type Component, createApp, h, nextTick, ref, shallowReactive, vModelText, withDirectives } from 'vue'
-import type { HTMLAudioElement, HTMLElement } from '../src/index'
+import type { GodotViewElement, HTMLAudioElement, HTMLElement, HTMLImageElement } from '../src/index'
 import { createNullRenderer } from './direct-renderer'
 import { createHost, type SurfaceJob } from './hosts'
-import { createAudioLoader } from '../src/godot'
+import { createAudioLoader, createImageLoader, SceneView } from '../src/godot'
+import { hummingPlayer } from './humming'
 import { silentMp3, silentWave } from './sounds'
 import List from './page.vue'
 import Page from './phone.vue'
@@ -200,6 +201,7 @@ export default class DomProof extends Control {
     for (const test of job.tests) {
       if (test === 'mount') await this.mount()
       else if (test === 'audio') await this.audio()
+      else if (test === 'media') await this.media()
       else if (test === 'ime') await this.ime()
       else await this.interact(test)
       await this.frames(5)
@@ -263,7 +265,10 @@ export default class DomProof extends Control {
     document.body.append(target)
     const app = createApp(() => h('div', { style: 'padding:24px;font-size:24px' }, [
       withDirectives(h('input', { style: field, 'onUpdate:modelValue': (value: string) => (line.value = value), onKeydown: (event: KeyboardEvent) => {
-        if (event.key === 'Enter' && !event.isComposing) sent.value = [...sent.value, line.value]
+        if (event.key !== 'Enter' || event.isComposing) return
+        sent.value = [...sent.value, line.value]
+        // As in a chat. A text that starts with `keep` stays, as in a search field.
+        if (!line.value.startsWith('keep')) line.value = ''
       } }), [[vModelText, line.value]]),
       withDirectives(h('textarea', { style: field, 'onUpdate:modelValue': (value: string) => (area.value = value) }), [[vModelText, area.value]]),
       h('p', `line: ${line.value}`), h('p', `area: ${area.value}`), h('p', `sent: ${sent.value.join(' / ')}`),
@@ -276,6 +281,41 @@ export default class DomProof extends Control {
     target.remove()
     this.host.flush()
     batch.onFirst = null
+  }
+
+  /** A large picture that a worker thread decodes, and a 3D sound in a `<godot-view>`. */
+  private async media(): Promise<void> {
+    const path = 'user://phone-test.png'
+    Image.create_empty(2048, 2048, false, Image.Format.FORMAT_RGBA8).save_png(path)
+    document.platform = { ...document.platform, loadImage: createImageLoader() }
+    const image = document.createElement('img') as HTMLImageElement
+    const view = document.createElement('godot-view') as GodotViewElement
+    image.setAttribute('style', 'display: block; width: 100px')
+    view.setAttribute('style', 'display: block; width: 100px; height: 100px')
+    document.body.append(image, view)
+    await this.frames(5)
+    let failed = false
+    image.addEventListener('error', () => (failed = true))
+    const start = now()
+    image.src = path
+    let [longest, last] = [0, start]
+    while (!image.complete && !failed && now() - start < 10000) {
+      await this.frame()
+      longest = Math.max(longest, now() - last)
+      last = now()
+    }
+    const picture = { size: [image.naturalWidth, image.naturalHeight], ms: Math.round(now() - start), longestFrame: Math.round(longest) }
+    const scene = new Node3D()
+    scene.add_child(new Camera3D())
+    scene.add_child(hummingPlayer())
+    const scenes = new SceneView(scene)
+    scenes.attach(view)
+    const loudness = (): number => Math.round(AudioServer.get_bus_peak_volume_left_db(0, 0))
+    for (let count = 0; count < 120 && loudness() < -60; count++) await this.frame()
+    this.say('media', { picture, sound: `${loudness()} dB` })
+    scenes.dispose()
+    image.remove()
+    view.remove()
   }
 
   /** Whole sounds from the start to `ended`, by each kind of address. */
