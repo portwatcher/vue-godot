@@ -496,12 +496,12 @@ pub unsafe extern "C" fn vgcss_wheel(engine: *mut Engine, x: f32, y: f32, dx: f3
     engine.wheel([x, y], [dx, dy], modifiers_of(modifiers));
 }
 
-/// Whether the screen keyboard sends Backspace once for each UTF-16 unit.
+/// Whether the screen keyboard is the one of Android, see `Input::android_keyboard`.
 /// # Safety
 /// `engine` must be live.
 #[no_mangle]
-pub unsafe extern "C" fn vgcss_set_unit_keys(engine: *mut Engine, on: bool) {
-    (*engine).input.unit_keys = on;
+pub unsafe extern "C" fn vgcss_set_android_keyboard(engine: *mut Engine, on: bool) {
+    (*engine).input.android_keyboard = on;
 }
 
 /// Codes as Godot gives them.

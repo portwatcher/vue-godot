@@ -813,7 +813,7 @@ fn the_focus_scrolls_each_container_for_itself() {
 #[test]
 fn a_keyboard_that_counts_units_deletes_one_letter() {
     let mut page = text_page("input", "width: 100px");
-    page.engine.input.unit_keys = true;
+    page.engine.input.android_keyboard = true;
     page.type_text("hi,\u{1f600}\u{1f600}");
     // The keyboard sends two keys for one emoji.
     page.press("Backspace", Modifiers::default());
@@ -842,4 +842,18 @@ fn a_progress_bar_with_a_border_of_the_page_is_plain() {
     page.flush();
     let plain = [2, 3, 4].map(|id| page.engine.nodes[page.engine.node_of(id) as usize].style.plain);
     assert_eq!(plain, [false, true, false]);
+}
+
+#[test]
+fn enter_joins_the_keyboard_of_android_and_the_field_again() {
+    for android in [false, true] {
+        let mut page = text_page("input", "width: 100px");
+        page.engine.input.android_keyboard = android;
+        page.type_text("hi");
+        page.log.borrow_mut().input = None;
+        page.press("Enter", Modifiers::default());
+        page.flush();
+        let joined = page.log.borrow().input.as_ref().map(|(active, text, _)| (*active, text.clone()));
+        assert_eq!(joined, android.then(|| (true, "hi".to_string())));
+    }
 }

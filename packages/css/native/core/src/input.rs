@@ -129,8 +129,9 @@ pub struct Input {
     pub focused: NodeId,
     pub top: Vec<TopEntry>,
     pub now: f64,
-    /// The screen keyboard sends Backspace once for each UTF-16 unit that it takes away, as on Android.
-    pub unit_keys: bool,
+    /// The screen keyboard of Android sends Backspace once for each UTF-16 unit that it takes away, and Godot parts it from the
+    /// field after Enter.
+    pub android_keyboard: bool,
     /// How many of these are for a letter that is gone already, and the time of the first one.
     pub spare_keys: (usize, f64),
     skipped_keys: usize,
@@ -152,7 +153,7 @@ impl Default for Input {
             focused: NONE,
             top: Vec::new(),
             now: 0.0,
-            unit_keys: false,
+            android_keyboard: false,
             spare_keys: (0, 0.0),
             skipped_keys: 0,
             clicked: (f64::MIN, [0.0; 2], 0),

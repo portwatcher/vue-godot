@@ -30,6 +30,8 @@ pub struct BoxState {
     pub cache: Cache,
     /// The layout style with numbers in place of keywords such as `min-width: fit-content`. Only boxes that have one need it.
     pub limits: Option<Box<TStyle<Ident>>>,
+    /// Baselines of an inline-level box by its width, its height and the width of the line. To find one lays the box out.
+    pub baselines: Vec<([u32; 3], f32)>,
     /// The `<legend>` of a `<fieldset>`: the last one of `boxes`. It stands above the padding and is no flex or grid item.
     pub legend: NodeId,
     pub layout: Layout,
@@ -51,6 +53,7 @@ impl BoxState {
     /// Drops everything that depends on the content.
     pub fn forget(&mut self) {
         self.cache.clear();
+        self.baselines.clear();
         self.limits = None;
     }
 }
@@ -87,6 +90,9 @@ pub struct Ifc {
     edges: Vec<f32>,
     outside: Vec<NodeId>,
     sizes: Vec<(u32, Size<f32>)>,
+    /// Sizes of a text with boxes by the space, and whether the smallest width was asked for. Without them, boxes in boxes
+    /// would take twice the time for each level.
+    measured: Vec<((AvailableSpace, bool), Size<f32>)>,
     pub placed: Vec<Placed>,
     pub color_key: u64,
 }
@@ -113,6 +119,14 @@ struct LineBox {
     width: f32,
 }
 
+/// Widths change without end while a window or an animation moves, so only some answers stay.
+fn remember<K, V>(list: &mut Vec<(K, V)>, key: K, value: V) {
+    if list.len() == 16 {
+        list.clear();
+    }
+    list.push((key, value));
+}
+
 impl Engine {
     // ------------------------------------------------------- inline content
 
@@ -131,6 +145,7 @@ impl Engine {
             edges: Vec::new(),
             outside: Vec::new(),
             sizes: Vec::new(),
+            measured: Vec::new(),
             placed: Vec::new(),
             color_key: 0,
         };
@@ -473,6 +488,7 @@ impl Engine {
         let state = self.state_mut(TId::from(child));
         state.limits = Some(Box::new(style));
         state.cache.clear();
+        state.baselines.clear();
     }
 
     /// Margin box of an inline-level box in lines of this width. Without a width of its own it is as wide as its content,
@@ -624,9 +640,17 @@ impl Engine {
         }
         let last = slot.style.layout.display == Display::FlowRoot || self.shows_alt(atom);
         let margin = self.margins(atom, line);
+        let key = [size.width, size.height, line].map(f32::to_bits);
+        let known = self.state(TId::from(atom as usize)).baselines.iter().find(|(k, _)| *k == key);
+        if let Some((_, baseline)) = known {
+            return *baseline;
+        }
+        self.boxes_moved = true;
         let output = self.perform(atom, Size { width: size.width - margin.left - margin.right, height: size.height - margin.top - margin.bottom }, line);
         let baseline = if last { output.baselines.last.or(output.baselines.first) } else { output.baselines.first };
-        baseline.map_or(size.height, |b| b + margin.top)
+        let baseline = baseline.map_or(size.height, |b| b + margin.top);
+        remember(&mut self.state_mut(TId::from(atom as usize)).baselines, key, baseline);
+        baseline
     }
 
     fn perform(&mut self, child: NodeId, size: Size<f32>, line: f32) -> LayoutOutput {
@@ -695,10 +719,26 @@ impl Engine {
     /// Measures the lines. The parent can ask for another width after the box has its place, and then use the place it knows:
     /// what is placed must stay as it is.
     fn measure_ifc(&mut self, node: NodeId, ifc: &mut Ifc, known: Size<Option<f32>>, space: Size<AvailableSpace>) -> Size<f32> {
-        let has_atoms = ifc.items.iter().any(|item| matches!(item, Item::Atom(_)));
-        if !ifc.set || ifc.stale || !has_atoms || ifc.room == Some(space.width) {
+        if !ifc.items.iter().any(|item| matches!(item, Item::Atom(_))) {
             return self.measure_lines(node, ifc, known, space);
         }
+        if ifc.stale {
+            ifc.measured.clear();
+        }
+        let key = (space.width, known.width.is_none() && space.width == AvailableSpace::MinContent);
+        if let Some((_, size)) = ifc.measured.iter().find(|(k, _)| *k == key) {
+            return *size;
+        }
+        let size = self.measure_boxes(node, ifc, known, space);
+        remember(&mut ifc.measured, key, size);
+        size
+    }
+
+    fn measure_boxes(&mut self, node: NodeId, ifc: &mut Ifc, known: Size<Option<f32>>, space: Size<AvailableSpace>) -> Size<f32> {
+        if !ifc.set || ifc.stale || ifc.room == Some(space.width) {
+            return self.measure_lines(node, ifc, known, space);
+        }
+        let moved = std::mem::replace(&mut self.boxes_moved, false);
         let placed = (std::mem::take(&mut ifc.paragraph), std::mem::take(&mut ifc.dots), ifc.natural, ifc.room);
         let (atoms, sizes) = (ifc.atoms.clone(), std::mem::take(&mut ifc.sizes));
         let size = self.measure_lines(node, ifc, known, space);
@@ -707,6 +747,9 @@ impl Engine {
         (ifc.paragraph, ifc.dots, ifc.natural, ifc.room) = placed;
         (ifc.sizes, ifc.set) = (sizes, true);
         // To find the baseline of a box lays it out.
+        if !std::mem::replace(&mut self.boxes_moved, moved) {
+            return size;
+        }
         let line = ifc.room.and_then(AvailableSpace::into_option).unwrap_or(0.0);
         for index in 0..ifc.items.len() {
             if let Item::Atom(atom) = ifc.items[index] {
@@ -718,6 +761,8 @@ impl Engine {
                 }
             }
         }
+        // Everything is back, so the box around this one has nothing to repair.
+        self.boxes_moved = moved;
         size
     }
 
