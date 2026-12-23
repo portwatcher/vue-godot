@@ -156,6 +156,8 @@ its setting. Permissions are asked for only when the app calls
 
 - Values are in Control units, so they fit any stretch mode. `keyboard.height` follows
   the keyboard in every frame; `keyboard.targetHeight` is where it will stop.
+- Read the keyboard here and not from `DisplayServer.virtual_keyboard_get_height()`. When the
+  app starts while the keyboard of another app is open, Godot can keep that height for good.
 - `<SafeAreaView>` and `<KeyboardAvoidingView>` of `@vue-godot/html` follow the
   insets when `installAndroid()` ran before they are created.
 - The export preset needs `screen/edge_to_edge=true` and `screen/immersive_mode=false`.
