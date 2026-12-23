@@ -194,6 +194,7 @@ builds, exports, and platform constraints.
 | [`@vue-godot/runtime-tscn`](./packages/runtime-tscn/README.md) | Render Vue components into the Godot scene tree             |
 | [`@vue-godot/html`](./packages/html/README.md)                 | Use HTML-like components backed by Godot nodes              |
 | [`@vue-godot/css`](./packages/css/README.md)                   | Style Godot apps with a native CSS engine (prototype)       |
+| [`@vue-godot/dom`](./packages/dom/README.md)                   | Run Vue web templates on the native CSS engine (prototype)  |
 | [`@vue-godot/browser`](./packages/browser/README.md)           | Use browser-like APIs such as `fetch`, `URL`, and `history` |
 | [`@vue-godot/intl`](./packages/intl/README.md)                 | Format numbers, dates, and lists with `Intl`                |
 | [`@vue-godot/device`](./packages/device/README.md)             | Register typed native capability adapters                   |
