@@ -115,13 +115,16 @@ function controlUnits(): (edges: InsetEdges) => InsetEdges {
 export function readInsets(): WindowInsets {
   const adapter = getRegisteredInsetsAdapter()
   const native = adapter ? adapter.readInsets() : readGodotInsets()
-  const height = adapter ? keyboardHeight() : native.keyboardTarget
+  const current = adapter ? keyboardHeight() : native.keyboardTarget
   const now = Date.now()
   if (native.keyboardTarget !== lastTarget) {
     lastTarget = native.keyboardTarget
     animationEnd = now + ANIMATION_LIMIT_MS
   }
-  const animating = height !== native.keyboardTarget && now < animationEnd
+  const animating = current !== native.keyboardTarget && now < animationEnd
+  // Godot changes its height only while the keyboard is visible or moves. The keyboard of another app that is
+  // open when this one starts goes without an animation here, and Godot keeps its height for good.
+  const height = animating || native.keyboardTarget > 0 ? current : 0
   const convert = controlUnits()
   const only = (edge: Partial<InsetEdges>) =>
     convert({ top: 0, right: 0, bottom: 0, left: 0, ...edge })

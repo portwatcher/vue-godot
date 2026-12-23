@@ -68,6 +68,45 @@ test('a keyboard that never arrives does not keep the frame loop', (t) => {
   assert.equal(engine().tree.process_frame.listeners.length, 0)
 })
 
+// Godot sets its height only while the keyboard is visible or moves. The keyboard of another app can be
+// open when the app starts and go without an animation in this window: Godot then keeps the old height.
+test('a keyboard that was open at the start and is gone takes no space', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
+  const native = installNative()
+  native.insets = PHONE
+  install()
+  engine().keyboard = 883
+  // A new app has seen no other keyboard; the tests before this one have.
+  device.readInsets()
+  t.mock.timers.tick(1_500)
+  const nothing = { height: 0, visible: false, animating: false, targetHeight: 0 }
+  assert.deepEqual(device.readInsets().keyboard, nothing)
+  let calls = 0
+  subscriptions.push(device.onInsetsChange(() => calls++))
+  frame()
+  assert.equal(calls, 0)
+  assert.equal(engine().tree.process_frame.listeners.length, 0)
+})
+
+test('a keyboard that goes without an animation gives its space back', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
+  const native = installNative()
+  native.insets = { ...PHONE, keyboard: 883, keyboardVisible: true }
+  install()
+  engine().keyboard = 883
+  let last
+  subscriptions.push(device.onInsetsChange((insets) => (last = insets)))
+  assert.equal(device.readInsets().keyboard.height, 883)
+  native.insets = PHONE
+  native.push({ type: 'insets' })
+  frame()
+  assert.equal(last.keyboard.animating, true)
+  t.mock.timers.setTime(1_001_500)
+  frame()
+  assert.deepEqual(last.keyboard, { height: 0, visible: false, animating: false, targetHeight: 0 })
+  assert.equal(engine().tree.process_frame.listeners.length, 0)
+})
+
 test('sets the system bars', () => {
   const native = installNative()
   install()
