@@ -1116,7 +1116,7 @@ fn copy(s: &mut Style, from: &Style, prop: Prop) {
         Prop::BorderStyle => fields!(border_look),
         Prop::BorderRadius => fields!(radius),
         Prop::Color => fields!(text.color),
-        Prop::Font => fields!(text.size, text.family, text.weight, text.italic, text.line_height),
+        Prop::Font => fields!(text.size, text.family, text.weight, text.italic, text.line_height, text.features),
         Prop::FontSize => fields!(text.size),
         Prop::FontFamily => fields!(text.family),
         Prop::FontWeight => fields!(text.weight),
@@ -1477,6 +1477,7 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         Prop::GridRowStart => s.layout.grid_row.start = placement(toks)?,
         Prop::GridRowEnd => s.layout.grid_row.end = placement(toks)?,
         Prop::Color => s.text.color = color(first, cx.parent.text.color, &u)?,
+        // `inherit` and `initial` never come here: `copy` has answered them.
         Prop::Font => {
             let (mut slanted, mut heavy, mut height) = (false, 400, LineHeight::Normal);
             for (index, tok) in toks.iter().enumerate() {

@@ -621,13 +621,18 @@ fn a_shorthand_resets_the_parts_that_it_leaves_out() {
         (1, 0, "div", "", ""),
         (2, 1, "div", "", "line-height: 50px; font: 20px Some"),
         (3, 1, "div", "", "line-height: 50px; font: bold"),
+        (6, 1, "div", "", "font: 30px/40px Some"),
+        (7, 6, "div", "", "font: 10px/12px Some; font: inherit"),
+        (8, 6, "div", "", "font: initial"),
     ]);
-    for (text, parent) in [(4, 2), (5, 3)] {
+    for (text, parent) in [(4, 2), (5, 3), (9, 7), (10, 8)] {
         page.engine.create_text(text, "a");
         page.engine.insert(text, parent, 0);
     }
     assert_eq!(page.rect(2)[3], 20.0);
     assert_eq!(page.rect(3)[3], 50.0);
+    assert_eq!(page.rect(7)[3], 40.0);
+    assert_eq!(page.rect(8)[3], 16.0);
 }
 
 #[test]
