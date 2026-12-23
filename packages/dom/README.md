@@ -3,12 +3,12 @@
 A DOM subset for Vue Godot. The templates of a web app and its small DOM code run on the
 native CSS engine of [`@vue-godot/css`](../css/README.md), with the stock `vue` package.
 
-> **Prototype.** The package is private and not published. The [design document](../../docs/dom.md)
+> **Prototype.** There is no release yet. The [design document](../../docs/dom.md)
 > has the decisions, the table of DOM members and the known gaps.
 
 ## Installation
 
-The package is not on npm. In this repository:
+The package is not on npm yet. In this repository:
 
 ```bash
 npm install
