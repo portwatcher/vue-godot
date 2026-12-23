@@ -64,7 +64,7 @@ elements, and `isNativeTag` and `isCustomElement` keep their defaults.
 | `<godot-view>` | An element that shows its `control`, a Godot `Control` |
 | `createImageLoader(options?)` from `@vue-godot/dom/godot` | `platform.loadImage`: worker decoding, sizes, memory and disk cache |
 | `createAudioLoader(parent, options?)` from `@vue-godot/dom/godot` | `platform.loadAudio`: MP3, Ogg Vorbis and WAV for `Audio` and `<audio>` |
-| `SceneView` from `@vue-godot/dom/godot` | A 3D scene for a `<godot-view>`. It renders only while it is on the screen |
+| `SceneView` from `@vue-godot/dom/godot` | A 3D scene for a `<godot-view>`. It renders only while it is on the screen. `AudioStreamPlayer3D` is heard from its camera |
 | `FakeHost` from `@vue-godot/dom/testing` | An `ElementHost` without an engine for unit tests: tree, focus, text, top layer, events |
 
 ### Pictures, sounds, files and Back
@@ -117,7 +117,7 @@ is every `on…` attribute. The parser does not repair broken markup, and it is 
 |---|---|
 | `npm test` | Unit tests on `FakeHost`. After each step the tree of the engine must equal the document |
 | `npm run test:vue -- <vuejs/core checkout>` | The unit tests of `@vue/runtime-dom` on this DOM. `--jsdom` runs them on jsdom, `--verbose` shows the reasons |
-| `npm run test:nuxt -- <folder with nuxt>` | A small Nuxt app with `<NuxtLink>` on this DOM, with the client bundle that `nuxt build` makes |
+| `npm run test:nuxt -- <folder with nuxt>` | A small Nuxt app with `<NuxtLink>` on this DOM, with the client bundle that `nuxt build` makes. `--godot` runs it on the engine with real taps |
 | `npm run test:slice` | Two Vue pages in Chrome and on the engine with real taps, drags and keys: HTML, every box, events and focus after each step. Then checks on the engine alone |
 | `npm run bench` | Cost of the renderers in `godot-js-runtime` |
 | `npm run test:phone` | One app that mounts 1,002 elements, scrolls a virtual list, types, counts the frames from a key to the update of Vue, opens a dialog and plays whole sounds from `http:`, `data:` and `blob:`, with the time of each part. `-- --export` makes the APK, `-- --run` runs it on the device in `ANDROID_SERIAL` |
@@ -130,7 +130,7 @@ The APK also needs the Android build of `packages/css`, the Android export templ
 ## Requirements
 
 - Vue 3.5
-- `godot-js-runtime` 0.2.0 or later, Godot 4.4 or later (tested with 4.8)
+- `godot-js-runtime` after 0.3.0, with `new Callable(object, name)`, and Godot 4.8 or later
 
 ## License
 

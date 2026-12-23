@@ -42,7 +42,7 @@ export interface Platform {
   loadImage?(url: string, fit: (source: Size) => Size | null): Promise<LoadedImage>
   /** Loads a sound for `Audio` and `<audio>`. `onEnd` runs when it reached its end. It rejects when it cannot be played. */
   loadAudio?(url: string, onEnd: () => void): Promise<LoadedAudio>
-  /** `<input type="file">`. An empty list or null means that the user picked nothing. */
+  /** `<input type="file">`. An empty list or null means that the user picked nothing. A picker that fails counts as cancelled. */
   pickFiles?(input: HTMLInputElement): Promise<readonly unknown[] | null>
   /** `date`, `time`, `datetime-local`, `month` and `week`, in the format of `value`. Null keeps the old value. */
   pickDate?(input: HTMLInputElement): Promise<string | null>

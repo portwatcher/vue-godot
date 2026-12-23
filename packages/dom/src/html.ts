@@ -114,8 +114,8 @@ export function parseHtml(document: Document, html: string, context: Element): D
 
 const escapeText = (text: string): string =>
   text.replace(/&/g, '&amp;').replace(/\u00a0/g, '&nbsp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-const escapeAttribute = (text: string): string =>
-  text.replace(/&/g, '&amp;').replace(/\u00a0/g, '&nbsp;').replace(/"/g, '&quot;')
+/** Chrome 138 and later also escape `<` and `>` in an attribute. */
+const escapeAttribute = (text: string): string => escapeText(text).replace(/"/g, '&quot;')
 
 export function serializeChildren(node: Node): string {
   let out = ''

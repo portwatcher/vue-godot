@@ -118,6 +118,7 @@ export type {
   GodotWebSocketData,
   GodotWebSocketEventHandler,
   GodotWebSocketMessageEventHandler,
+  GodotWebSocketOptions,
 } from './websocket.js'
 export {
   GodotHistory,

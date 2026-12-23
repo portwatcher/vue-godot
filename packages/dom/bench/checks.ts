@@ -1,9 +1,10 @@
 // What only the engine has, or what a headless Chrome cannot show: lists, Back, the picture loader, transitions, 3D.
-import { BoxMesh, Camera3D, Color, DirAccess, FileAccess, MeshInstance3D, Node3D, PackedByteArray, Performance, StandardMaterial3D, SubViewport, type Texture2D, Time, Vector3, type Viewport } from 'godot'
+import { AudioServer, BoxMesh, Camera3D, Color, DirAccess, FileAccess, MeshInstance3D, Node3D, PackedByteArray, Performance, StandardMaterial3D, SubViewport, Time, type Texture2D, type Viewport, Vector3 } from 'godot'
 import { createApp, h, ref, Teleport, Transition, type VNode } from 'vue'
 import type { Document } from '../src/document'
-import type { GodotViewElement, HTMLAudioElement, HTMLDialogElement, HTMLElement, HTMLImageElement, HTMLInputElement, HTMLSelectElement } from '../src/index'
+import type { GodotViewElement, HTMLAudioElement, HTMLDialogElement, HTMLFormElement, HTMLElement, HTMLImageElement, HTMLInputElement, HTMLSelectElement } from '../src/index'
 import { createAudioLoader, createImageLoader, SceneView } from '../src/godot'
+import { hummingPlayer } from './humming'
 import { silentWave } from './sounds'
 import type { Input } from './scenario'
 import type { TestHost } from './slice-godot'
@@ -120,6 +121,14 @@ export async function runChecks({ document, host, input, frames, viewport, addre
 
   equal('pictures: the cache removes its old file, not a file of the app', [FileAccess.file_exists(ownFile), FileAccess.file_exists(oldPicture)], [true, false])
 
+  // The sizes of Chrome with the reset of Tailwind, where a picture is a block. The engine draws no icon.
+  const missing = `src="${address}/pageGone.png" alt="gone"`
+  const [row] = await show(`<div><span>gone</span>${['', 'width="100" height="50"', 'style="display:inline"', 'style="display:inline-block;width:100px;height:50px"'].map((more) => `<img ${missing} ${more}>`).join('')}</div>`)
+  const [span, ...gone] = row.children as HTMLElement[]
+  await until(() => (gone as HTMLImageElement[]).every((entry) => entry.complete))
+  await frames(2)
+  equal('img: the alt text of a missing picture', gone.map((entry) => [entry.offsetWidth, entry.offsetHeight]), [[380, 24], [100, 50], [span.offsetWidth, 24], [100, 50]])
+
   // ------------------------------------------------------- 50 page changes
   const loader = createImageLoader({ directory: folder, maxBytes: 1 << 20 })
   document.platform = { loadImage: loader }
@@ -169,6 +178,31 @@ export async function runChecks({ document, host, input, frames, viewport, addre
   document.handleBack()
   await frames(3)
   equal('focus: the opener is gone', document.activeElement.localName, 'body')
+
+  // The rule of Chrome, for each scroller: a hidden field goes to the middle, one that is cut moves as little as it can.
+  const wide = '<input style="display:block;height:40px;width:200px;box-sizing:border-box">'
+  const gap = (height: number): string => `<div style="height:${height}px"></div>`
+  const scroller = (height: number, content: string): string => `<div style="height:${height}px;overflow:auto">${content}${gap(3000)}</div>`
+  const scrolled: number[][] = []
+  for (const [content, from] of [
+    [gap(2000) + wide, 0], [gap(2000) + wide, 2500], [gap(380) + wide, 0], [gap(360) + wide, 0], [gap(2000) + wide, 2020],
+    [gap(1500) + scroller(300, gap(800) + wide), 0], [gap(50) + scroller(300, gap(800) + wide), 0], [gap(1500) + scroller(300, gap(100) + wide), 0],
+  ] as const) {
+    const [outer] = await show(scroller(400, content))
+    document.documentElement.scrollTop = 0
+    outer.scrollTop = from
+    ;(outer.querySelector('input') as HTMLElement).focus()
+    await frames(2)
+    scrolled.push([outer.scrollTop, ...(outer.querySelectorAll('div') as HTMLElement[]).filter((entry) => entry.scrollTop).map((entry) => entry.scrollTop)].map(Math.round))
+  }
+  equal('focus: where a scroller stops', scrolled, [[1820], [1820], [20], [0], [2000], [1450, 670], [0, 670], [1420]])
+
+  // Chrome with the same page and a view of the same height: it scrolls as little as it can.
+  const [longForm] = await show('<form><div style="height:2000px"></div><input required style="display:block;height:40px"><div style="height:3000px"></div></form>')
+  const top = longForm.getBoundingClientRect().y + document.documentElement.scrollTop
+  ;(longForm as HTMLFormElement).requestSubmit()
+  await frames(2)
+  equal('focus: an invalid field comes to the edge of the view', [document.activeElement.localName, Math.round(document.documentElement.scrollTop - top)], ['input', 2040 - innerHeight])
 
   // ---------------------------------------------- computed values, transitions
   const [styled] = await show('<div class="w-1/2 p-4 text-sm" style="--gap: 3px; color: rgb(1 2 3)">x</div>')
@@ -247,6 +281,9 @@ export async function runChecks({ document, host, input, frames, viewport, addre
   camera.position = new Vector3(0, 0, 3)
   scene.add_child(cube)
   scene.add_child(camera)
+  const player = hummingPlayer()
+  scene.add_child(player)
+  const loudness = (): number => AudioServer.get_bus_peak_volume_left_db(0, 0)
   const controls = host.control.get_child_count()
   const scenes = new SceneView(scene, { transparent: false })
   await show('<godot-view style="display: block; width: 200px; height: 100px"></godot-view><div style="height: 3000px"></div>')
@@ -266,10 +303,14 @@ export async function runChecks({ document, host, input, frames, viewport, addre
   equal('godot-view: the scene is on the screen', [pixel.r > 0.9, pixel.g < 0.1], [true, true])
   await tap(view)
   equal('godot-view: a tap arrives at the element', taps, 1)
+  await until(() => loudness() > -60)
+  equal('godot-view: a sound in the scene is heard', loudness() > -60, true)
   equal('godot-view: renders while it is visible', updates(), true)
   document.documentElement.scrollTop = 1500
   await until(() => !updates())
   equal('godot-view: stops outside the screen', updates(), false)
+  await until(() => loudness() < -60)
+  equal('godot-view: its sound stops there too', loudness() < -60, true)
   document.documentElement.scrollTop = 0
   await until(updates)
   equal('godot-view: starts again', updates(), true)

@@ -221,3 +221,30 @@ test('img: the same address again after an error, and back from the cache withou
   await wait()
   assert.deepEqual([log.length, requests.length, host.textures.get(img._id) === requests[2].texture], [2, 3, true])
 })
+
+test('img: the alt text stands in for a picture that is missing', async () => {
+  const img = image('<img src="bad.png" alt="A cat">')
+  const shown = () => (host.flush(), host.batch.nodes.get(img._id).fallback ?? null)
+  // Not while it loads.
+  assert.equal(shown(), null)
+  await wait()
+  assert.equal(shown(), 'A cat')
+  img.alt = 'A dog'
+  assert.equal(shown(), 'A dog')
+  img.alt = ''
+  assert.equal(shown(), null)
+  img.alt = 'A dog'
+  // The node of the engine is a new one after this.
+  img.remove()
+  body.append(img)
+  assert.equal(shown(), 'A dog')
+  await wait()
+  assert.equal(shown(), 'A dog')
+  img.src = 'a.png'
+  await wait()
+  assert.deepEqual([shown(), img.naturalWidth], [null, 1200])
+  img.removeAttribute('src')
+  await wait()
+  assert.equal(shown(), 'A dog')
+  await inStep(assert)
+})

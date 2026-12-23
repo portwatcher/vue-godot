@@ -1,4 +1,4 @@
-import { DirAccess, Expression, FileAccess, Image, ImageTexture, PackedByteArray, ResourceLoader, Texture2D, WorkerThreadPool } from 'godot'
+import { Callable, DirAccess, FileAccess, Image, ImageTexture, PackedByteArray, ResourceLoader, Texture2D, WorkerThreadPool } from 'godot'
 import { digestSync, GodotTextEncoder } from '@vue-godot/browser'
 import { nextFrame } from '../env.js'
 import { download, hasBytes, localPath, readFile } from './files.js'
@@ -51,16 +51,10 @@ function svgSize(bytes: Uint8Array): Size {
   return { width: width || (height ? height * ratio : boxWidth || 300), height: height || (width ? width / ratio : boxHeight || 150) }
 }
 
-// A native task needs a `Callable` of a native method. JavaScript cannot make one, but an expression can.
-let expression: Expression | null = null
 /** Calls a method of `image` on a worker thread, so a large picture does not stop the frame. */
 async function onWorker(image: Image, method: string, ...values: unknown[]): Promise<void> {
-  if (!expression) {
-    expression = new Expression()
-    expression.parse('pool.add_task(Callable(image, method).bindv(values))', ['pool', 'image', 'method', 'values'])
-  }
-  const task = Number(expression.execute([WorkerThreadPool, image, method, values]))
-  if (expression.has_execute_failed()) throw new Error(expression.get_error_text())
+  // By name: another thread cannot call a JavaScript function.
+  const task = Number(WorkerThreadPool.add_task(new Callable(image, method).bindv(values)))
   while (!WorkerThreadPool.is_task_completed(task)) await new Promise<void>((done) => nextFrame(done))
   WorkerThreadPool.wait_for_task_completion(task)
 }

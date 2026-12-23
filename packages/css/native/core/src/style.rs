@@ -789,9 +789,16 @@ fn placement(toks: &[Tok]) -> Option<GridPlacement<Ident>> {
         (true, n, None) => GridPlacement::Span(n.unwrap_or(1.0) as u16),
         (true, n, Some(name)) => GridPlacement::NamedSpan(name, n.unwrap_or(1.0) as u16),
         (false, Some(n), None) => taffy::style_helpers::line(n as i16),
-        (false, n, Some(name)) => GridPlacement::NamedLine(name, n.unwrap_or(1.0) as i16),
+        (false, Some(n), Some(name)) if n as i16 != 0 => GridPlacement::NamedLine(name, n as i16),
+        // 0 means "no number": only then does taffy look for an area of that name before a line.
+        (false, None, Some(name)) => GridPlacement::NamedLine(name, 0),
         _ => return None,
     })
+}
+
+/// The end of a shorthand that leaves it out: a lone custom identifier names both edges, the rest is automatic.
+fn omitted_end(start: &GridPlacement<Ident>) -> GridPlacement<Ident> {
+    if matches!(start, GridPlacement::NamedLine(_, 0)) { start.clone() } else { GridPlacement::Auto }
 }
 
 fn placement_line(toks: &[Tok]) -> Option<Line<GridPlacement<Ident>>> {
@@ -799,9 +806,7 @@ fn placement_line(toks: &[Tok]) -> Option<Line<GridPlacement<Ident>>> {
     let start = placement(parts.next()?)?;
     let end = match parts.next() {
         Some(part) => placement(part)?,
-        // A lone custom identifier names both edges.
-        None if matches!(start, GridPlacement::NamedLine(..)) => start.clone(),
-        None => GridPlacement::Auto,
+        None => omitted_end(&start),
     };
     Some(Line { start, end })
 }
@@ -1457,13 +1462,10 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         Prop::GridRow => s.layout.grid_row = placement_line(toks)?,
         Prop::GridArea => {
             let parts: Vec<_> = toks.split(|t| *t == Tok::Slash).map(placement).collect::<Option<_>>()?;
-            let named = |p: &GridPlacement<Ident>| {
-                if matches!(p, GridPlacement::NamedLine(..)) { p.clone() } else { GridPlacement::Auto }
-            };
             let row = parts[0].clone();
-            let column = parts.get(1).cloned().unwrap_or_else(|| named(&row));
-            let row_end = parts.get(2).cloned().unwrap_or_else(|| named(&row));
-            let column_end = parts.get(3).cloned().unwrap_or_else(|| named(&column));
+            let column = parts.get(1).cloned().unwrap_or_else(|| omitted_end(&row));
+            let row_end = parts.get(2).cloned().unwrap_or_else(|| omitted_end(&row));
+            let column_end = parts.get(3).cloned().unwrap_or_else(|| omitted_end(&column));
             s.layout.grid_row = Line { start: row, end: row_end };
             s.layout.grid_column = Line { start: column, end: column_end };
         }
