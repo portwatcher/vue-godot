@@ -252,6 +252,13 @@ of the frame, which gets a new allowance and reports a chain that does not
 end. A loop such as `for (;;) await null` slows the frames down but does not
 stop them.
 
+A rejected Promise that nothing handles prints `Unhandled Promise rejection`.
+As in a browser, the runtime looks when all waiting jobs have run, so a
+`.catch()` later in the same chain counts as a handler. A handler that comes
+after that, for example after a timer, is too late: the message is already
+there. A chain that does not end delays the message to the end of the frame,
+and what is still unhandled when the project stops is printed then.
+
 ## Execution limit
 
 `godot_js_runtime/runtime/execution_timeout_milliseconds` (default 5000; 0
@@ -313,7 +320,9 @@ not matter, for example behind a loading screen.
 `GodotJavaScriptRuntimeInfo.get_garbage_collection_info()` returns a
 Dictionary with `heap_bytes`, `threshold_bytes` (where the next collection
 interrupts JavaScript), `idle_collections`, `longest_idle_usec` and
-`forced_collections`.
+`forced_collections`. The last one counts the collections at the limit; it
+includes one that just interrupted the JavaScript that asks. Several in one
+frame count as one.
 
 ## GDExtension classes and newer engine API
 

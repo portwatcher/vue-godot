@@ -55,7 +55,24 @@ async function waitFor(what, read, seconds = 20) {
     const value = read()
     if (value) return value
   }
-  throw new Error(`no ${what} after ${seconds} s; reports: ${JSON.stringify(reports()).slice(0, 600)}`)
+  throw new TimeoutError(`no ${what} after ${seconds} s; reports: ${JSON.stringify(reports()).slice(0, 600)}`, read, seconds)
+}
+
+class TimeoutError extends Error {
+  constructor(message, read, seconds) {
+    super(message)
+    this.read = read
+    this.seconds = seconds
+  }
+
+  /** The check has failed; this tells a slow device from an answer that never comes. */
+  async late(more = 60) {
+    const start = Date.now()
+    for (; Date.now() < start + more * 1000; await sleep(150)) {
+      if (this.read()) return `it came ${Math.round((Date.now() - start) / 1000)} s after the limit`
+    }
+    return `it did not come in ${more} s more either`
+  }
 }
 
 const report = (name, matches = () => true, seconds = 20) =>
@@ -85,12 +102,14 @@ function equal(actual, expected, what) {
 
 /** The visible elements of the system's screens. */
 function elements() {
+  let xml
   try {
-    shell('uiautomator dump /sdcard/vuegodot-proof.xml >/dev/null 2>&1')
+    // uiautomator can report success without a file while the screen changes.
+    xml = shell('rm -f /sdcard/vuegodot-proof.xml; uiautomator dump /sdcard/vuegodot-proof.xml >/dev/null 2>&1; cat /sdcard/vuegodot-proof.xml')
   } catch {
     return []
   }
-  return [...shell('cat /sdcard/vuegodot-proof.xml').matchAll(/<node ([^>]*)>/g)].map(([, text]) => {
+  return [...xml.matchAll(/<node ([^>]*)>/g)].map(([, text]) => {
     const value = (name) => new RegExp(` ${name}="([^"]*)"`).exec(` ${text}`)?.[1] ?? ''
     const [left, top, right, bottom] = value('bounds').match(/\d+/g).map(Number)
     return { text: value('text'), label: value('content-desc'), id: value('resource-id'), x: (left + right) >> 1, y: (top + bottom) >> 1 }
@@ -166,7 +185,7 @@ async function openPage(action = 'browser/sign-in') {
   await sleep(2500)
 }
 
-/** The answers of Android other than "approved"; see tapHttps(). */
+/** The answers of Android other than "verified"; see tapHttps(). */
 const lostApprovals = []
 /**
  * Some seconds after the installation Android's own check of the host ends. It
@@ -175,7 +194,7 @@ const lostApprovals = []
  */
 const tapHttps = () => {
   const state = /app\.vuegodot\.test: (\S+)/.exec(shell(`pm get-app-links ${APP}`))?.[1]
-  if (state !== 'approved') lostApprovals.push(state)
+  if (state !== 'verified') lostApprovals.push(state)
   approveHttpsLinks()
   shell(`input tap ${width / 2} ${Math.round(height * 0.3)}`)
 }
@@ -487,6 +506,15 @@ const checks = {
     await closePage()
     equal((await report('saved')).saved, false, 'saved after closing')
     return `${location}, ${second.location}`
+  },
+  'files: a second file keeps the extension, no unregistered type': async () => {
+    const names = ['vuegodot-demo-model.vrm', 'vuegodot-demo-model (1).vrm']
+    await restart()
+    run('files/save-model')
+    equal((await report('saved-twice')).locations, names.map((name) => `Download/${name}`), 'locations')
+    run('files/pick-model')
+    await tapElement(/^vuegodot-demo-model\.vrm$/)
+    equal((await report('picked')).files.map(({ name, type }) => [name, type]), [[names[0], '']], 'picked file')
   },
   'share: a text and a file': async () => {
     await restart()
@@ -828,7 +856,8 @@ async function runCheck(check) {
     // The whole log of the device, to look into the failure.
     fs.writeFileSync(path.join(path.dirname(apk), `proof-failure-${path.basename(apk, '.apk')}-${failures}.log`), adb('logcat', '-d'))
     const messages = adb('logcat', '-d', '-v', 'raw', '-s', 'VueGodotAndroid:D').split('\n').slice(-12).join('; ')
-    return { result: 'FAIL', detail: `${error.message} [add-on: ${messages}]` }
+    const late = error instanceof TimeoutError ? `; ${await error.late().catch((reason) => `then: ${reason.message}`)}` : ''
+    return { result: 'FAIL', detail: `${error.message.slice(0, 200)}${late} [add-on: ${messages}]` }
   }
 }
 
@@ -846,7 +875,7 @@ try {
   adb('uninstall', APP)
   adb('reverse', '--remove', `tcp:${PORT}`)
   shell(`am clear-debug-app; rm -f ${CHROME_FLAGS}`)
-  shell(`rm -f /sdcard/Download/${PICK} /sdcard/Download/vuegodot-demo*.txt /sdcard/Pictures/${PHOTO} /sdcard/vuegodot-proof.xml`)
+  shell(`rm -f /sdcard/Download/${PICK} /sdcard/Download/vuegodot-demo* /sdcard/Pictures/${PHOTO} /sdcard/vuegodot-proof.xml`)
 }
 if (lostApprovals.length > 0) console.log(`\nAndroid took the approval of the host back: state ${lostApprovals.join(', ')}`)
 console.log(`\n${failures} failed`)
