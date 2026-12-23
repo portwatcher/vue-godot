@@ -18,6 +18,7 @@ constexpr int DENSE_SIZE = 16;
 constexpr int BOLD = 600;
 /// Thickness that Godot adds to the outline of a glyph, as a part of the font size.
 constexpr double EMBOLDEN = 0.6;
+constexpr double SLANT = 0.25;
 
 bool in(char32_t c, char32_t from, char32_t to) {
 	return c >= from && c <= to;
@@ -167,7 +168,8 @@ RID Fonts::cut(const PackedByteArray &data, int weight, bool italic, float optic
 	}
 	ts->font_set_variation_coordinates(font, axes);
 	if (italic) {
-		ts->font_set_transform(font, Transform2D(1.0, 0.0, 0.2, 1.0, 0.0, 0.0));
+		// The slant of Chrome for a font without an italic cut. Godot wants this matrix by rows.
+		ts->font_set_transform(font, Transform2D(1.0, SLANT, 0.0, 1.0, 0.0, 0.0));
 	}
 	return font;
 }
