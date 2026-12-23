@@ -2,7 +2,7 @@
 import '@vue-godot/browser/register'
 import * as api from '@vue-godot/browser'
 import { Fetch, WebSocket as WebSocketTransport } from 'engine.io-client'
-import { OS } from 'godot'
+import { OS, Performance } from 'godot'
 import { io, type Socket } from 'socket.io-client'
 import { check, equal } from './shared-cases.mjs'
 import { createSuite } from './suite-runner'
@@ -58,6 +58,9 @@ async function reply(
   socket.send(data)
   return (await message).data
 }
+
+const engineMegabytes = () =>
+  Number(Performance.get_monitor(Performance.Monitor.MEMORY_STATIC)) / 2 ** 20
 
 const describe = ({ code, reason, wasClean }: api.GodotCloseEvent) =>
   `${code} ${reason} ${wasClean}`
@@ -150,11 +153,32 @@ export default createSuite(() => [
     async () => {
       const socket = await open()
       const start = Date.now()
-      equal(((await reply(socket, 'big')) as ArrayBuffer).byteLength, 5_000_000)
+      const big = (await reply(socket, 'big 5000000')) as ArrayBuffer
+      equal(big.byteLength, 5_000_000)
       const sent = new Uint8Array(3_000_000).fill(5)
       equal(((await reply(socket, sent)) as ArrayBuffer).byteLength, 3_000_000)
       socket.close()
       return `5 MB in, 3 MB both ways: ${Date.now() - start} ms`
+    },
+  ],
+  [
+    'WebSocket receives one byte less than 16 MiB',
+    async () => {
+      const socket = await open()
+      const size = 16 * 1024 * 1024
+      const data = (await reply(socket, `big ${size - 1}`)) as ArrayBuffer
+      equal(data.byteLength, size - 1)
+      check(
+        new Uint8Array(data).every((byte) => byte === 7),
+        'the content',
+      )
+      const close = next<api.GodotCloseEvent>(socket, 'close')
+      let messages = 0
+      socket.onmessage = () => messages++
+      socket.send(`big ${size}`)
+      const { code, reason } = await close
+      equal(messages, 0)
+      return `16 MiB: ${code} ${reason}`
     },
   ],
   [
@@ -260,6 +284,38 @@ export default createSuite(() => [
         '1006  false',
       )
       return `${Date.now() - start} ms`
+    },
+  ],
+  [
+    'WebSocket frees its buffers when it closes',
+    async () => {
+      const kept: api.GodotWebSocket[] = []
+      const start = engineMegabytes()
+      const ends: [string, (socket: api.GodotWebSocket) => void][] = [
+        ['1000  true', (socket) => socket.close()],
+        ['4001 server says 再見 true', (socket) => socket.send('close')],
+        ['1006  false', (socket) => socket.send('terminate')],
+      ]
+      let whileOpen = 0
+      for (const [expected, end] of ends) {
+        const socket = await open(WSS, ['chat'])
+        kept.push(socket)
+        whileOpen = Math.max(whileOpen, engineMegabytes() - start)
+        let closes = 0
+        socket.onclose = () => closes++
+        const close = next<api.GodotCloseEvent>(socket, 'close')
+        end(socket)
+        equal(describe(await close), expected)
+        await delay(100)
+        equal(closes, 1)
+        equal(socket.readyState, socket.CLOSED)
+        equal(socket.protocol, 'chat')
+        equal(socket.bufferedAmount, 0)
+      }
+      check(whileOpen < 40, `${whileOpen.toFixed(1)} MB for an open socket`)
+      const left = engineMegabytes() - start
+      check(left < 8, `${left.toFixed(1)} MB left after ${kept.length} sockets`)
+      return `${whileOpen.toFixed(0)} MB while open, ${left.toFixed(1)} MB after`
     },
   ],
   [
