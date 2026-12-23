@@ -341,7 +341,7 @@ There is no `XMLHttpRequest`. To start with HTTP polling, pass the `Fetch` trans
 
 ### Memory of a connection
 
-`WebSocket` takes a third argument that browsers do not have. `maxPayload` is the largest message to receive, in bytes: a whole number from 1 to 16777215 (16 MiB less one byte), which is the default. Another value throws a `RangeError`. A larger message ends the connection with code 1009.
+`WebSocket` takes a third argument that browsers do not have. `maxPayload` is the largest message to receive, in bytes: a whole number from 125 to 16777215 (16 MiB less one byte), which is the default. Another value throws a `RangeError`. A larger message ends the connection with code 1009.
 
 | `maxPayload`          | Memory of an open socket |
 | --------------------- | -----------------------: |

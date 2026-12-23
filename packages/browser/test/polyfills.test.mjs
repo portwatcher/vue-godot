@@ -1329,7 +1329,7 @@ test('GodotWebSocket takes the largest message to receive', () => {
     [{ maxPayload: undefined }, largest],
     [{ maxPayload: largest }, largest],
     [{ maxPayload: 1000 }, 1000],
-    [{ maxPayload: 1 }, 1],
+    [{ maxPayload: 125 }, 125],
   ]) {
     new GodotWebSocket(url, undefined, options).close()
     assert.equal(peers.at(-1).inbound_buffer_size, size)
@@ -1338,6 +1338,7 @@ test('GodotWebSocket takes the largest message to receive', () => {
   const { length } = peers
   for (const maxPayload of [
     0,
+    124,
     -1,
     1.5,
     NaN,

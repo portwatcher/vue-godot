@@ -36,7 +36,7 @@ export type GodotWebSocketCloseEventHandler = (event: GodotCloseEvent) => void
 /** Settings that a browser does not have. */
 export interface GodotWebSocketOptions {
   /**
-   * The largest message to receive, in bytes: a whole number from 1 to
+   * The largest message to receive, in bytes: a whole number from 125 to
    * 16777215, which is the default. A larger message ends the connection with
    * code 1009. An open socket holds two to three times this much memory.
    */
@@ -71,6 +71,8 @@ const SEND_LIMIT = 16 * 1024 * 1024
  * exactly that would be 32 MiB.
  */
 const RECEIVE_LIMIT = 16 * 1024 * 1024 - 1
+/** Godot applies the limit to a ping or close frame too: up to 125 bytes. */
+const MIN_RECEIVE_LIMIT = 125
 const SEND_QUEUE_LENGTH = 65536
 /** How long a server may take to answer the closing handshake. */
 const CLOSE_TIMEOUT_MS = 3000
@@ -125,9 +127,13 @@ function normalizeProtocols(protocols: string | readonly string[]): string[] {
 }
 
 function normalizeMaxPayload(value: number = RECEIVE_LIMIT): number {
-  if (!Number.isInteger(value) || value < 1 || value > RECEIVE_LIMIT) {
+  if (
+    !Number.isInteger(value) ||
+    value < MIN_RECEIVE_LIMIT ||
+    value > RECEIVE_LIMIT
+  ) {
     throw new RangeError(
-      `maxPayload must be a whole number from 1 to ${RECEIVE_LIMIT}, not ${value}.`,
+      `maxPayload must be a whole number from ${MIN_RECEIVE_LIMIT} to ${RECEIVE_LIMIT}, not ${value}.`,
     )
   }
   return value

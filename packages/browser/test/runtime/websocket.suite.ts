@@ -345,6 +345,13 @@ export default createSuite(() => [
       const { code } = await next<api.GodotCloseEvent>(socket, 'close')
       equal(sizes.length, 20)
       equal(code, 1009)
+
+      // The longest close frame passes the smallest limit.
+      const least = new api.GodotWebSocket(WSS, [], { maxPayload: 125 })
+      await next(least, 'open')
+      const close = next<api.GodotCloseEvent>(least, 'close')
+      least.send('close-long')
+      equal(describe(await close), `4003 ${'x'.repeat(123)} true`)
       return `${used.toFixed(1)} MB while open`
     },
   ],
