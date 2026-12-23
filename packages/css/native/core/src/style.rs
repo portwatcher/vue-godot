@@ -1395,13 +1395,16 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         Prop::FlexDirection => s.layout.flex_direction = flex_direction(word(Some(first)))?,
         Prop::FlexWrap => s.layout.flex_wrap = flex_wrap(word(Some(first)))?,
         Prop::FlexFlow => {
+            // As in every shorthand, a part that is left out goes back to its initial value.
+            let (mut direction, mut wrap) = (FlexDirection::Row, FlexWrap::NoWrap);
             for tok in toks {
                 match (flex_direction(word(Some(tok))), flex_wrap(word(Some(tok)))) {
-                    (Some(d), _) => s.layout.flex_direction = d,
-                    (_, Some(w)) => s.layout.flex_wrap = w,
+                    (Some(d), _) => direction = d,
+                    (_, Some(w)) => wrap = w,
                     _ => return None,
                 }
             }
+            (s.layout.flex_direction, s.layout.flex_wrap) = (direction, wrap);
         }
         Prop::FlexGrow => s.layout.flex_grow = number(at_least_zero(first)?, &u)?.max(0.0),
         Prop::FlexShrink => s.layout.flex_shrink = number(at_least_zero(first)?, &u)?.max(0.0),
@@ -1475,26 +1478,26 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         Prop::GridRowEnd => s.layout.grid_row.end = placement(toks)?,
         Prop::Color => s.text.color = color(first, cx.parent.text.color, &u)?,
         Prop::Font => {
+            let (mut slanted, mut heavy, mut height) = (false, 400, LineHeight::Normal);
             for (index, tok) in toks.iter().enumerate() {
                 if let Some(size) = font_size(tok, cx.parent.text.size, &u) {
-                    s.text.size = size;
                     let mut rest = index + 1;
                     if toks.get(rest) == Some(&Tok::Slash) {
-                        s.text.line_height = line_height(toks.get(rest + 1)?, &Units { em: size, ..u })?;
+                        height = line_height(toks.get(rest + 1)?, &Units { em: size, ..u })?;
                         rest += 2;
                     }
                     s.text.family = family(&toks[rest..]);
-                    break;
+                    (s.text.size, s.text.line_height, s.text.weight, s.text.italic, s.text.features) = (size, height, heavy, slanted, 0);
+                    return Some(());
                 }
                 match word(Some(tok)) {
-                    "italic" | "oblique" => s.text.italic = true,
-                    _ => {
-                        if let Some(w) = weight(tok, cx.parent.text.weight, &u) {
-                            s.text.weight = w;
-                        }
-                    }
+                    "italic" | "oblique" => slanted = true,
+                    // It stands for any of the parts before the size.
+                    "normal" => {}
+                    _ => heavy = weight(tok, cx.parent.text.weight, &u).unwrap_or(heavy),
                 }
             }
+            return None;
         }
         Prop::FontSize => s.text.size = font_size(first, cx.parent.text.size, &u)?,
         Prop::FontFamily => s.text.family = family(toks),
@@ -1690,15 +1693,17 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         }
         Prop::BoxShadow => s.shadows = shadows(toks, current, &u)?,
         Prop::Outline => {
+            let (mut width, mut on, mut paint) = (3.0, false, current);
             for tok in toks {
                 if let Some(w) = wide(tok) {
-                    s.outline_width = w;
-                } else if let Some(on) = line_style(tok) {
-                    s.outline_on = on.shows();
+                    width = w;
+                } else if let Some(look) = line_style(tok) {
+                    on = look.shows();
                 } else {
-                    s.outline_color = color(tok, current, &u)?;
+                    paint = color(tok, current, &u)?;
                 }
             }
+            (s.outline_width, s.outline_on, s.outline_color) = (width, on, paint);
         }
         Prop::OutlineWidth => s.outline_width = wide(first)?,
         Prop::OutlineStyle => s.outline_on = line_style(first)?.shows(),

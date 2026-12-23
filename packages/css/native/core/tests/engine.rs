@@ -599,6 +599,38 @@ fn a_named_area_and_its_start_and_end_lines_name_each_other() {
 }
 
 #[test]
+fn a_shorthand_resets_the_parts_that_it_leaves_out() {
+    let boxes = |style: &str| {
+        let mut page = Page::new(&[
+            (1, 0, "div", "", ""),
+            (2, 1, "div", "", &format!("display: flex; width: 100px; {style}")),
+            (3, 2, "div", "", "flex: none; width: 60px; height: 10px"),
+            (4, 2, "div", "", "flex: none; width: 60px; height: 10px"),
+        ]);
+        let [x, y, ..] = page.rect(4);
+        (x, y)
+    };
+    assert_eq!(boxes("flex-direction: column; flex-flow: wrap; align-content: flex-start"), (0.0, 10.0));
+    assert_eq!(boxes("flex-direction: column; flex-flow: nowrap"), (60.0, 0.0));
+    assert_eq!(boxes("flex-wrap: wrap; flex-flow: row"), (60.0, 0.0));
+    assert_eq!(boxes("flex-wrap: wrap; height: 15px; flex-flow: column"), (0.0, 10.0));
+    // A value that is not valid changes nothing.
+    assert_eq!(boxes("flex-direction: column; flex-flow: row nonsense"), (0.0, 10.0));
+
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", "line-height: 50px; font: 20px Some"),
+        (3, 1, "div", "", "line-height: 50px; font: bold"),
+    ]);
+    for (text, parent) in [(4, 2), (5, 3)] {
+        page.engine.create_text(text, "a");
+        page.engine.insert(text, parent, 0);
+    }
+    assert_eq!(page.rect(2)[3], 20.0);
+    assert_eq!(page.rect(3)[3], 50.0);
+}
+
+#[test]
 fn a_grid_that_overflows_keeps_the_rows_of_clipped_items() {
     let mut page = Page::new(&[
         (1, 0, "div", "", "display: flex; flex-direction: column; height: 500px"),
