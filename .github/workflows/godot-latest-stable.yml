@@ -160,15 +160,16 @@ jobs:
             echo
             echo "> **Origin and credits.** godot-js-runtime is based on [GodotJS](https://github.com/godotjs/GodotJS), the TypeScript and JavaScript support for Godot 4 by huliangjie and the [GodotJS contributors](https://github.com/godotjs/GodotJS/graphs/contributors), published under the MIT licence. It is a modified, independent variant maintained in vue-godot: a GDExtension for unmodified Godot built on QuickJS-ng and godot-cpp. It is not the GodotJS project and is not endorsed by it. Versions 0.0.1 and 0.0.2 were released under the name GodotJS; they are not GodotJS versions. Thank you to the GodotJS authors and contributors. The GodotJS licence ships in addons/godot_js_runtime/licenses/GodotJS-MIT.txt; see the [third-party notices]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/packages/godot-js-runtime/THIRD_PARTY_NOTICES.md)."
             echo
-            if [ "$GODOT_JS_RUNTIME_VERSION" = 0.3.0 ]; then
+            if [ "$GODOT_JS_RUNTIME_VERSION" = 0.4.0 ]; then
               cat <<'RELEASE_NOTES'
-          ### Changes in 0.3.0
+          ### Changes in 0.4.0
 
-          - **Breaking: Godot 4.8 is the minimum.** godot-js-runtime now follows the latest stable Godot minor release; older Godot versions are not supported. Stay on 0.2.0 for Godot 4.4 to 4.7.
-          - **Godot 4.8 API.** The generated bindings and the typings come from Godot 4.8 (godot-cpp 10.0.1) instead of Godot 4.4.1. Classes and singletons that Godot 4.8 added are typed. Run `npx vue-godot gen-types` with `@vue-godot/cli` 0.0.12 or newer to update a project.
-          - **Changed: a singleton that the running engine lacks is exported as `null`,** for example `TextureStreaming` on Web.
-          - **Changed: QuickJS-ng 0.18.0** (was 0.15.0). JavaScript can no longer catch `InternalError` or out-of-memory errors: they skip `catch` blocks and the runtime reports them. Failures an application can recover from, such as a class that cannot be instantiated, are ordinary `Error` or `TypeError` objects.
-          - **Changed: Android needs API level 24 or newer.** Release libraries are built with NDK 29 and Emscripten 6.0.12, as Godot 4.8 is.
+          - **Changed: Promise jobs run before the frame is drawn,** not once per frame after the drawing. After a timer they run at once; after any other signal, `Callable` or script method they run when Godot has finished its own work. A Vue update after a `pressed` signal is visible in the same frame. Code that relied on the frame between a signal and its `await` can see another order.
+          - **Changed: garbage is collected while the screen is still.** The heap may first grow by `godot_js_runtime/runtime/garbage_growth_mb` (new project setting, 32 MB), so an app can use more memory between two collections and stops less often in the middle of an animation. `GodotJavaScriptRuntimeInfo.get_garbage_collection_info()` returns the counters.
+          - **Precompiled bytecode (new).** The runtime starts a CommonJS bundle `app.js` from `app.js.qbc` without parsing the source. The build step is `precompiledBytecode()` of `@vue-godot/runtime-tscn/bytecode` 0.0.5. A file from another runtime version is not used: the runtime warns and compiles the source.
+          - **`new Callable(object, 'method')` works (new).** It threw before. A signal connected to such a Callable stays connected when the scripts are loaded again. `new Dictionary(dictionary)` works too.
+          - **Changed: `Unhandled Promise rejection` is printed when all waiting jobs have run,** as in browsers. A `.catch()` later in the same chain counts as a handler.
+          - **Fixed:** callbacks and wrappers of freed values were released only by an explicit `collectGarbage()`, so a long scroll could fill the heap up to its limit.
           RELEASE_NOTES
               echo
             fi
