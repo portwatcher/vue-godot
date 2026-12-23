@@ -166,7 +166,7 @@ if (runs) {
   }
   const pages = positionals.length ? positionals : FIXTURES
   if (values.show) {
-    start({ pages: [pages[0]], show: Number(values.show) })
+    start({ pages: [pages[0]], show: Number(values.show), warm: values.warm })
   } else {
     for (const name of pages) {
       const results = []

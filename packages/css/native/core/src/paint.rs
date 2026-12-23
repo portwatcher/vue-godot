@@ -532,8 +532,9 @@ impl Engine {
         }
         let border = borders(style);
         let mut border_color = style.border_color.map(Rgba::clamped);
+        let mut patterns = Vec::new();
         if style.border_look.iter().any(|l| matches!(l, LineLook::Dashed | LineLook::Dotted)) {
-            self.draw_dashes(item, style, at, size, &mut border_color);
+            patterns = take_dashes(style, size, &mut border_color);
         }
         let has_border = border.iter().zip(&border_color).any(|(w, c)| *w > 0.0 && c.a > 0.0);
         let layers = style.layers.as_deref();
@@ -549,6 +550,10 @@ impl Engine {
             }
         } else if fill.a > 0.0 || has_border {
             self.host.draw_box(item, &BoxPaint { fill, border, border_color, ..plain });
+        }
+        // The background reaches below the border, so the marks come after it.
+        for pattern in patterns {
+            self.draw_dashes(item, at, pattern);
         }
         // An inset shadow without blur is a ring inside the box.
         for shadow in style.shadows.iter().rev().filter(|s| s.inset && s.spread > 0.0 && s.is_visible()) {
@@ -575,40 +580,22 @@ impl Engine {
         }
     }
 
-    /// Draws the sides that have a pattern, and takes their colour out of the solid border.
-    fn draw_dashes(&mut self, item: u32, style: &Style, at: [f32; 2], size: [f32; 2], colors: &mut [Rgba; 4]) {
-        let (border, looks) = (borders(style), style.border_look);
-        let radius = radii(style, size);
-        let even = (1..4).all(|i| border[i] == border[0] && looks[i] == looks[0] && colors[i] == colors[0]);
-        let sides = if even { 0..1 } else { 0..4 };
-        for side in sides {
-            let color = colors[side];
-            if !matches!(looks[side], LineLook::Dashed | LineLook::Dotted) || border[side] <= 0.0 || color.a <= 0.0 {
-                continue;
-            }
-            let marks = if even { dashes::ring(size, &radius, border[0], looks[0]) } else { dashes::edge(size, border, side, looks[side]) };
-            let Some(marks) = marks else { continue };
-            for mark in marks {
-                match mark {
-                    Mark::Rect([x, y, w, h]) => self.host.draw_box(item, &BoxPaint { x: at[0] + x, y: at[1] + y, fill: color, ..BoxPaint::plain([w, h]) }),
-                    Mark::Dot([x, y], width) => {
-                        let half = width / 2.0;
-                        let dot = BoxPaint { x: at[0] + x - half, y: at[1] + y - half, radius: [[half; 2]; 4], fill: color, ..BoxPaint::plain([width; 2]) };
-                        self.host.draw_box(item, &dot);
-                    }
-                    Mark::Strip(line) => {
-                        let (points, tones): (Vec<_>, Vec<_>) = dashes::strip(&line, border[side], 1.0 / self.pixel_ratio)
-                            .into_iter()
-                            .map(|(p, alpha)| ([at[0] + p[0], at[1] + p[1]], Rgba { a: color.a * alpha, ..color }))
-                            .unzip();
-                        self.host.draw_mesh(item, &points, &tones);
-                    }
+    fn draw_dashes(&mut self, item: u32, at: [f32; 2], Pattern { marks, width, color }: Pattern) {
+        for mark in marks {
+            match mark {
+                Mark::Rect([x, y, w, h]) => self.host.draw_box(item, &BoxPaint { x: at[0] + x, y: at[1] + y, fill: color, ..BoxPaint::plain([w, h]) }),
+                Mark::Dot([x, y], width) => {
+                    let half = width / 2.0;
+                    let dot = BoxPaint { x: at[0] + x - half, y: at[1] + y - half, radius: [[half; 2]; 4], fill: color, ..BoxPaint::plain([width; 2]) };
+                    self.host.draw_box(item, &dot);
                 }
-            }
-            if even {
-                *colors = [Rgba::TRANSPARENT; 4];
-            } else {
-                colors[side] = Rgba::TRANSPARENT;
+                Mark::Strip(line) => {
+                    let (points, tones): (Vec<_>, Vec<_>) = dashes::strip(&line, width, 1.0 / self.pixel_ratio)
+                        .into_iter()
+                        .map(|(p, alpha)| ([at[0] + p[0], at[1] + p[1]], Rgba { a: color.a * alpha, ..color }))
+                        .unzip();
+                    self.host.draw_mesh(item, &points, &tones);
+                }
             }
         }
     }
@@ -844,6 +831,36 @@ pub fn bounds(m: &[f32; 6], r: [f32; 4]) -> [f32; 4] {
     let low = points.iter().fold((f32::MAX, f32::MAX), |a, p| (a.0.min(p.0), a.1.min(p.1)));
     let high = points.iter().fold((f32::MIN, f32::MIN), |a, p| (a.0.max(p.0), a.1.max(p.1)));
     [low.0, low.1, high.0 - low.0, high.1 - low.1]
+}
+
+/// The marks of one side, or of a whole border that looks the same all around.
+struct Pattern {
+    marks: Vec<Mark>,
+    width: f32,
+    color: Rgba,
+}
+
+/// The dashes and dots of a border. Takes the colour of their sides out of the solid border.
+fn take_dashes(style: &Style, size: [f32; 2], colors: &mut [Rgba; 4]) -> Vec<Pattern> {
+    let (border, looks) = (borders(style), style.border_look);
+    let radius = radii(style, size);
+    let even = (1..4).all(|i| border[i] == border[0] && looks[i] == looks[0] && colors[i] == colors[0]);
+    let mut out = Vec::new();
+    for side in if even { 0..1 } else { 0..4 } {
+        let color = colors[side];
+        if !matches!(looks[side], LineLook::Dashed | LineLook::Dotted) || border[side] <= 0.0 || color.a <= 0.0 {
+            continue;
+        }
+        let marks = if even { dashes::ring(size, &radius, border[0], looks[0]) } else { dashes::edge(size, border, side, looks[side]) };
+        let Some(marks) = marks else { continue };
+        out.push(Pattern { marks, width: border[side], color });
+        if even {
+            *colors = [Rgba::TRANSPARENT; 4];
+        } else {
+            colors[side] = Rgba::TRANSPARENT;
+        }
+    }
+    out
 }
 
 /// Border widths: top, right, bottom, left.

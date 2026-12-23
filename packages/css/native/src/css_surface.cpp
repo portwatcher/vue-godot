@@ -34,10 +34,6 @@ Color to_color(const VgcssRgba &c) {
 	return Color(c.r, c.g, c.b, c.a);
 }
 
-int font_pixels(float size) {
-	return MAX(1, int(std::lround(size)));
-}
-
 constexpr int32_t MOUSE_ID = 1;
 constexpr int32_t FIRST_TOUCH_ID = 2;
 /// Pixels for each notch of a mouse wheel, as in Chrome.
@@ -337,6 +333,7 @@ uint32_t CssSurface::shape(const VgcssRun *runs, size_t count, float *width) {
 	Paragraph &paragraph = paragraphs[id];
 	paragraph = Paragraph();
 	paragraph.shaped = ts->create_shaped_text();
+	fonts->set_drawing(false);
 	std::vector<Fonts::Part> parts;
 	int64_t at = 0;
 	for (size_t i = 0; i < count; i++) {
@@ -351,18 +348,20 @@ uint32_t CssSurface::shape(const VgcssRun *runs, size_t count, float *width) {
 			ts->shaped_text_add_object(paragraph.shaped, int64_t(i), Vector2(run.width, 1.0), INLINE_ALIGNMENT_CENTER, 1);
 		} else {
 			const String text = String::utf8(reinterpret_cast<const char *>(run.text), int64_t(run.length));
-			const int pixels = font_pixels(run.size);
+			const Fonts::Cut cut = fonts->cut_for(run.size);
 			info.length = text.length();
 			for (int64_t c = 0; c < info.length; c++) {
 				paragraph.letters.push_back(letter_of(text[c]));
 			}
-			info.scale = run.size / float(pixels);
+			info.scale = run.size / float(cut.shaped);
+			info.dense = cut.dense;
 			info.letter_spacing = run.letter_spacing;
 			paragraph.breaks = paragraph.breaks || text.contains("\n");
 			parts.clear();
 			fonts->split(run.font, run.size, text, parts);
 			for (const Fonts::Part &part : parts) {
-				ts->shaped_text_add_string(paragraph.shaped, parts.size() == 1 ? text : text.substr(part.start, part.length), part.chain, pixels, opentype_features(run.features), fonts->language(run.font));
+				ts->shaped_text_add_string(paragraph.shaped, parts.size() == 1 ? text : text.substr(part.start, part.length), part.chain, cut.shaped, opentype_features(run.features), fonts->language(run.font));
+				fonts->expect(part, text, cut);
 			}
 		}
 		at += info.length;
@@ -578,6 +577,7 @@ size_t CssSurface::wrap(uint32_t id, float width, uint32_t flags, VgcssSeg *out,
 				segment.shaped = single ? paragraph.shaped : ts->shaped_text_substr(paragraph.shaped, info.start, info.length);
 				segment.owned = !single;
 				segment.scale = info.scale;
+				segment.dense = info.dense;
 				segment.letter_spacing = info.letter_spacing;
 				handle = add_segment(segment);
 				paragraph.segments.push_back(handle);
@@ -615,6 +615,7 @@ size_t CssSurface::wrap(uint32_t id, float width, uint32_t flags, VgcssSeg *out,
 			segment.shaped = ts->shaped_text_substr(paragraph.shaped, from, to - from);
 			segment.owned = true;
 			segment.scale = info.scale;
+			segment.dense = info.dense;
 			segment.letter_spacing = info.letter_spacing;
 			const float w = advance(segment.shaped) * info.scale + info.letter_spacing * float(to - from);
 			uint32_t handle = 0;
@@ -778,19 +779,25 @@ void CssSurface::draw_text(uint32_t id, uint32_t segment_id, Vector2 position, C
 	const Segment &segment = segments[segment_id];
 	const RID canvas = canvas_of(id);
 	const bool scaled = std::abs(segment.scale - 1.0f) > 0.001f;
+	fonts->set_drawing(true);
+	fonts->prepare();
+	// The screen can have changed since the text was shaped.
+	const float density = segment.dense ? fonts->density(segment.scale) : 0.0f;
+	// Letters stand on whole pixels.
+	position.y = std::round(position.y * pixel_ratio) / pixel_ratio;
 	if (scaled) {
 		rs->canvas_item_add_set_transform(canvas, Transform2D(segment.scale, 0, 0, segment.scale, position.x, position.y));
 		position = Vector2();
 	}
 	if (segment.letter_spacing == 0.0f) {
-		ts->shaped_text_draw(segment.shaped, canvas, position, -1.0, -1.0, color);
+		ts->shaped_text_draw(segment.shaped, canvas, position, -1.0, -1.0, color, density);
 	} else {
 		const TypedArray<Dictionary> glyphs = ts->shaped_text_get_glyphs(segment.shaped);
 		for (int64_t i = 0; i < glyphs.size(); i++) {
 			const Dictionary glyph = glyphs[i];
 			const RID font_rid = glyph["font_rid"];
 			if (font_rid.is_valid()) {
-				ts->font_draw_glyph(font_rid, canvas, glyph["font_size"], position + Vector2(glyph["offset"]), glyph["index"], color);
+				ts->font_draw_glyph(font_rid, canvas, glyph["font_size"], position + Vector2(glyph["offset"]), glyph["index"], color, density);
 			}
 			position.x += float(double(glyph["advance"])) + segment.letter_spacing / segment.scale;
 		}
