@@ -1,6 +1,6 @@
 {
   "name": "@vue-godot/html",
-  "version": "0.0.7",
+  "version": "0.0.8",
   "description": "HTML-like Vue components built on Godot nodes",
   "type": "module",
   "repository": {
@@ -38,8 +38,8 @@
   },
   "dependencies": {
     "@vue/runtime-core": "^3.3.0",
-    "@vue-godot/browser": "^0.0.3",
-    "@vue-godot/device": "^0.0.2"
+    "@vue-godot/browser": "^0.0.4",
+    "@vue-godot/device": "^0.0.3"
   },
   "peerDependencies": {
     "@vue-godot/runtime-tscn": ">=0.0.1"

@@ -36,6 +36,7 @@ everything else works.
 | 0.0.6 | `desktop-native-v0.0.5` (built from `@vue-godot/desktop` 0.0.6) |
 | 0.0.7 | `vuegodot_desktop-v0.0.6` (built from `@vue-godot/desktop` 0.0.7; the first with Windows x64) |
 | 0.0.8 | `vuegodot_desktop-v0.0.7` (built from `@vue-godot/desktop` 0.0.8; needs Godot 4.8) |
+| 0.0.9 | `vuegodot_desktop-v0.0.7` (the same add-on) |
 
 The release tag has the add-on's name since 0.0.6; it was `desktop-native-v*` before.
 

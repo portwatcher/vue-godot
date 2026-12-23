@@ -1,6 +1,6 @@
 {
   "name": "@vue-godot/device",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "Device and native capability adapters for Vue Godot",
   "type": "module",
   "repository": {

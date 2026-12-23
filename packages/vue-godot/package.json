@@ -1,6 +1,6 @@
 {
   "name": "vue-godot",
-  "version": "0.0.13",
+  "version": "0.0.14",
   "description": "Unscoped npx alias for the Vue Godot CLI",
   "type": "module",
   "repository": {
@@ -33,7 +33,7 @@
     "test": "npm run build"
   },
   "dependencies": {
-    "@vue-godot/cli": "^0.0.13"
+    "@vue-godot/cli": "^0.0.14"
   },
   "devDependencies": {
     "typescript": "^5.8.2"

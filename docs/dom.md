@@ -1,6 +1,6 @@
 # DOM Subset
 
-Status: **prototype**, package `@vue-godot/dom` (private, not published). It lets the compiled templates of a web app
+Status: **prototype**, package `@vue-godot/dom` (on npm). It lets the compiled templates of a web app
 (`createElementVNode('div', …)`) and its small DOM code run on the [CSS engine](css-engine.md).
 
 ## Decision: the stock `@vue/runtime-dom`
