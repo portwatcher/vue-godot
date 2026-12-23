@@ -55,7 +55,24 @@ async function waitFor(what, read, seconds = 20) {
     const value = read()
     if (value) return value
   }
-  throw new Error(`no ${what} after ${seconds} s; reports: ${JSON.stringify(reports()).slice(0, 600)}`)
+  throw new TimeoutError(`no ${what} after ${seconds} s; reports: ${JSON.stringify(reports()).slice(0, 600)}`, read, seconds)
+}
+
+class TimeoutError extends Error {
+  constructor(message, read, seconds) {
+    super(message)
+    this.read = read
+    this.seconds = seconds
+  }
+
+  /** The check has failed; this tells a slow device from an answer that never comes. */
+  async late(more = 60) {
+    const start = Date.now()
+    for (; Date.now() < start + more * 1000; await sleep(150)) {
+      if (this.read()) return `it came ${Math.round((Date.now() - start) / 1000)} s after the limit`
+    }
+    return `it did not come in ${more} s more either`
+  }
 }
 
 const report = (name, matches = () => true, seconds = 20) =>
@@ -839,7 +856,8 @@ async function runCheck(check) {
     // The whole log of the device, to look into the failure.
     fs.writeFileSync(path.join(path.dirname(apk), `proof-failure-${path.basename(apk, '.apk')}-${failures}.log`), adb('logcat', '-d'))
     const messages = adb('logcat', '-d', '-v', 'raw', '-s', 'VueGodotAndroid:D').split('\n').slice(-12).join('; ')
-    return { result: 'FAIL', detail: `${error.message} [add-on: ${messages}]` }
+    const late = error instanceof TimeoutError ? `; ${await error.late().catch((reason) => `then: ${reason.message}`)}` : ''
+    return { result: 'FAIL', detail: `${error.message.slice(0, 200)}${late} [add-on: ${messages}]` }
   }
 }
 
