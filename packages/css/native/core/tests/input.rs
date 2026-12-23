@@ -239,6 +239,48 @@ fn a_click_goes_to_the_common_ancestor_and_moves_the_focus() {
 }
 
 #[test]
+fn a_tap_in_a_frame_that_takes_long_is_no_long_press() {
+    let mut page = button_page();
+    page.frame(0.0);
+    page.point(0, PointerKind::Touch, 10.0, 60.0);
+    page.drain(&[]);
+    // The release waits in the queue of the caller, who worked for 700 ms and could not hand it over yet.
+    assert_eq!(page.frame(700.0), [""; 0]);
+    page.point(2, PointerKind::Touch, 10.0, 60.0);
+    assert!(page.drain(&[]).contains(&"click:4".to_string()));
+    // A finger that stays is a long press, one frame after its time.
+    page.point(0, PointerKind::Touch, 10.0, 60.0);
+    page.drain(&[]);
+    assert_eq!(page.frame(1190.0), [""; 0]);
+    assert_eq!(page.frame(1206.0), [""; 0]);
+    assert_eq!(page.frame(1222.0), ["contextmenu:4"]);
+    page.point(2, PointerKind::Touch, 10.0, 60.0);
+    assert!(!page.drain(&[]).contains(&"click:4".to_string()));
+    // A release without its press clicks nothing.
+    page.point(2, PointerKind::Touch, 10.0, 60.0);
+    assert!(!page.drain(&[]).contains(&"click:4".to_string()));
+}
+
+#[test]
+fn a_tap_clicks_what_is_under_the_finger_when_it_leaves() {
+    for kind in [PointerKind::Touch, PointerKind::Mouse] {
+        let mut page = button_page();
+        page.point(0, kind, 10.0, 60.0);
+        page.drain(&[]);
+        // The page is drawn again while the finger is down: another button takes the place.
+        page.engine.remove(4);
+        page.engine.create_element(7, "button");
+        page.engine.insert(7, 1, 5);
+        page.engine.set_attribute(7, "style", Some("display: block; height: 50px; width: 100px"));
+        page.point(2, kind, 10.0, 60.0);
+        let events = page.drain(&[]);
+        // As in Chrome, a mouse clicks only what holds the press and the release.
+        let target = if kind == PointerKind::Touch { "click:7" } else { "click:1" };
+        assert!(events.contains(&target.to_string()), "{events:?}");
+    }
+}
+
+#[test]
 fn a_tap_has_the_order_of_a_browser_and_prevented_pointerdown_keeps_the_focus() {
     let mut page = button_page();
     let events = page.tap(PointerKind::Touch, 10.0, 60.0);

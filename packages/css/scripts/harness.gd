@@ -335,6 +335,16 @@ func perform(page: Control, step: Dictionary) -> void:
 				var event := InputEventScreenTouch.new()
 				event.pressed = pressed
 				send(event, step.at)
+		"slow tap":
+			# The release is in the queue of Godot while a script of the same frame works for longer than a long press.
+			for pressed: bool in [true, false]:
+				var event := InputEventScreenTouch.new()
+				event.pressed = pressed
+				event.position = Vector2(step.at[0], step.at[1])
+				Input.parse_input_event(event)
+				if not pressed:
+					OS.delay_msec(600)
+				await process_frame
 		"drag":
 			var from := Vector2(step.at[0], step.at[1])
 			var touch := InputEventScreenTouch.new()
