@@ -12,7 +12,7 @@ var presses := 0
 ## The picture of the "late" step, and how often the listener of the "close" step ran.
 var late: Texture2D
 var closed := 0
-## The first page of a benchmark with `warm`, which knows its fonts already.
+## The first page with `warm`, which knows its fonts already.
 var warm: Control
 
 
@@ -57,6 +57,11 @@ func installed() -> void:
 		job.rounds = options.get("rounds", job.rounds)
 		device.ratio = ratio()
 		var about := {"page": name, "run": options.get("run", ""), "device": device, "elements": job.elements}
+		if options.get("warm", ""):
+			warm = surface()
+			var call := timed(func() -> void: warm.warm_fonts(options.warm))
+			await create_timer(1.0).timeout
+			device.warm = "%s: %.1f ms" % [options.warm, call]
 		if options.has("show"):
 			root.add_child(ColorRect.new())
 			root.get_child(-1).size = root.get_visible_rect().size
@@ -64,11 +69,6 @@ func installed() -> void:
 			page.paint()
 			await create_timer(options.show).timeout
 			break
-		if options.get("warm", ""):
-			warm = surface()
-			var call := timed(func() -> void: warm.warm_fonts(options.warm))
-			await create_timer(1.0).timeout
-			device.warm = "%s: %.1f ms" % [options.warm, call]
 		var answer := await bench()
 		# A log line has a limit, so each part is a line.
 		for key: String in answer:
@@ -126,8 +126,15 @@ func ratio() -> float:
 	return job.ratio if job.has("ratio") else float(DisplayServer.window_get_size().x) / root.get_visible_rect().size.x
 
 
+## The surface that `warm` prepared, once, and then new ones.
+func first_surface() -> Control:
+	var out := warm if warm else surface()
+	warm = null
+	return out
+
+
 func open_page(parent: Node = root) -> Control:
-	var page := surface()
+	var page := first_surface()
 	parent.add_child(page)
 	page.load_table(bytes("ua"), true)
 	page.load_table(bytes("table"), false)
@@ -202,8 +209,7 @@ func bench() -> Dictionary:
 	for round_index in int(job.rounds):
 		if page:
 			page.free()
-		page = warm if warm else surface()
-		warm = null
+		page = first_surface()
 		root.add_child(page)
 		var step := {}
 		var start := Time.get_ticks_usec()

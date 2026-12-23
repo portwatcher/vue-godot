@@ -30,6 +30,8 @@ class CssSurface : public Control {
 			int64_t length = 0;
 			float scale = 1.0f;
 			float letter_spacing = 0.0f;
+			/// As in `Segment`.
+			bool dense = false;
 			float width = 0.0f;
 			bool object = false;
 		};
@@ -58,6 +60,8 @@ class CssSurface : public Control {
 		RID shaped;
 		float scale = 1.0f;
 		float letter_spacing = 0.0f;
+		/// Shaped for a dense screen: see `Fonts::Cut`.
+		bool dense = false;
 		bool owned = false;
 	};
 	struct Item {
