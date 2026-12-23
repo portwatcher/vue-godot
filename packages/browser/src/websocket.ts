@@ -54,7 +54,12 @@ const WriteMode = {
 
 const POLL_INTERVAL_MS = 16
 /** Godot refuses larger messages, and its default is only 64 KiB. */
-const BUFFER_SIZE = 16 * 1024 * 1024
+const SEND_LIMIT = 16 * 1024 * 1024
+/**
+ * Godot allocates this much for a message, and a ring buffer of the next larger
+ * power of two. For 16 MiB exactly that would be 32 MiB.
+ */
+const RECEIVE_LIMIT = 16 * 1024 * 1024 - 1
 const SEND_QUEUE_LENGTH = 65536
 /** How long a server may take to answer the closing handshake. */
 const CLOSE_TIMEOUT_MS = 3000
@@ -175,8 +180,8 @@ export class GodotWebSocket extends GodotEventTarget {
 
     const names = normalizeProtocols(protocols)
     if (names.length > 0) this._peer.supported_protocols = names
-    this._peer.inbound_buffer_size = BUFFER_SIZE
-    this._peer.outbound_buffer_size = BUFFER_SIZE
+    this._peer.inbound_buffer_size = RECEIVE_LIMIT
+    this._peer.outbound_buffer_size = SEND_LIMIT
     // Godot drops unread messages when it handles the close frame. It reads
     // nothing more while its queue is full, so with a queue of one message the
     // close frame waits until the last message is out.
@@ -367,7 +372,7 @@ export class GodotWebSocket extends GodotEventTarget {
     this._readyState = ReadyState.CLOSED
     // A negative code drops the connection without a closing handshake.
     if (!wasClean) this._peer.close(-1)
-    // A closed peer keeps the memory of its receive buffer (32 MB), and the
+    // A closed peer keeps the memory of its receive buffer (16 MB), and the
     // app can hold a closed socket for a long time.
     this._finalProtocol = this._peer.get_selected_protocol()
     this._peer = new WebSocketPeer()
