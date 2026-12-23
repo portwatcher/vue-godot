@@ -264,7 +264,7 @@ CssSurface::CssSurface() {
 	items.resize(1);
 	const VgcssHost host = make_host();
 	engine = vgcss_new(&host);
-	vgcss_set_unit_keys(engine, OS::get_singleton()->has_feature("android"));
+	vgcss_set_android_keyboard(engine, OS::get_singleton()->has_feature("android"));
 	set_focus_mode(FOCUS_ALL);
 }
 

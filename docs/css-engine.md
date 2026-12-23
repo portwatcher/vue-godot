@@ -292,6 +292,7 @@ Rules for text controls:
 - There are no selection handles for touch and no `::selection` colours yet.
 - On Android a keyboard sends Backspace once for each UTF-16 unit of the letter that it deletes. The engine deletes the letter
   with the first key and ignores the rest of them for 30 ms.
+- On Android Godot parts the keyboard from the field after Enter. If the field keeps the focus, the engine joins them again.
 - When the screen keyboard opens, the caller gives the engine the smaller viewport. The engine does not move the page itself.
 
 Rules for the controls with parts:
