@@ -108,6 +108,26 @@ its setting. Permissions are asked for only when the app calls
   `state`) before the page opens, and handle the return address from
   `openBrowserSession()`, `readInitialOpenUrl()` and `onOpenUrl()` in one function.
   `apps/android-demo/vue/src/sign-in.ts` shows it.
+- **Android 11 and older** do not know the launch mode `singleInstancePerTask`, which
+  Godot's export writes for the activity of the game. A link from the browser can then open
+  a second activity instead of returning to the running one. An app that supports these
+  versions should set `singleTask`. Put this file into the Gradle build template as
+  `android/build/src/standardRelease/AndroidManifest.xml`, and again below
+  `src/standardDebug/` for debug builds. Add both again after a new installation of the
+  template.
+
+  ```xml
+  <?xml version="1.0" encoding="utf-8"?>
+  <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+      xmlns:tools="http://schemas.android.com/tools">
+      <application>
+          <activity
+              android:name="com.godot.game.GodotApp"
+              android:launchMode="singleTask"
+              tools:replace="android:launchMode" />
+      </application>
+  </manifest>
+  ```
 - Any app can register the same custom scheme. Use an https App Link first, a custom
   scheme as its fallback, and always PKCE and `state`. An App Link needs
   `https://<host>/.well-known/assetlinks.json` with the package name and the
