@@ -311,7 +311,11 @@ export default class DomProof extends Control {
     const scenes = new SceneView(scene)
     scenes.attach(view)
     const loudness = (): number => Math.round(AudioServer.get_bus_peak_volume_left_db(0, 0))
-    for (let count = 0; count < 120 && loudness() < -60; count++) await this.frame()
+    const attached = now()
+    while (loudness() < -60) {
+      if (now() - attached > 5000) throw new Error('The sound of the scene is not heard')
+      await this.frame()
+    }
     this.say('media', { picture, sound: `${loudness()} dB` })
     scenes.dispose()
     image.remove()
