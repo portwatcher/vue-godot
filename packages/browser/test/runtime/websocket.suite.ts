@@ -249,6 +249,44 @@ export default createSuite(() => [
     },
   ],
   [
+    'WebSocket loses nothing when the app sends while messages wait',
+    async () => {
+      const results: string[] = []
+      for (const inHandler of [false, true]) {
+        for (const [command, expected] of [
+          ['burst-numbers', '4004 bye true'],
+          ['burst-drop', '1006  false'],
+        ]) {
+          const socket = await open()
+          const messages: string[] = []
+          let isSending = false
+          let nested = 0
+          socket.onmessage = (event) => {
+            if (isSending) nested++
+            messages.push(event.data as string)
+            OS.delay_msec(3)
+            if (inHandler) send()
+          }
+          const send = () => {
+            isSending = true
+            socket.send('hello')
+            isSending = false
+          }
+          const close = next<api.GodotCloseEvent>(socket, 'close')
+          socket.send(command)
+          const timer = inHandler ? null : api.setInterval(send, 16)
+          const end = describe(await close)
+          if (timer !== null) api.clearInterval(timer)
+          results.push(`${messages.length}`)
+          equal(messages.join(), Array.from({ length: 20 }, (_, i) => i).join())
+          equal(end, expected)
+          equal(nested, 0, 'events inside send()')
+        }
+      }
+      return results.join()
+    },
+  ],
+  [
     'WebSocket reads what waits when the app closes it',
     async () => {
       const socket = await open()
