@@ -14,7 +14,7 @@ class AcceptFilterTest {
         assertTrue(filter("image/*, .png").isVisualMedia)
         assertFalse(filter("image/*,.pdf").isVisualMedia)
         assertFalse(filter("").isVisualMedia)
-        assertEquals(listOf("image/*", "application/pdf"), filter("image/*,.pdf").mimeTypes)
+        assertEquals(listOf("image/*", "application/pdf"), filter("image/*,application/pdf").mimeTypes)
     }
 
     @Test
@@ -25,6 +25,25 @@ class AcceptFilterTest {
         assertTrue(filter.matches("a", "image/png"))
         assertFalse(filter.matches("a.zip", "application/zip"))
         assertTrue(filter("").matches("a.zip", ""))
+    }
+
+    @Test
+    fun jpegExtensionsThatAndroidDoesNotKnowArePictures() {
+        val filter = filter("image/png,.png,image/jpeg,.jfif")
+        assertTrue(filter.isVisualMedia)
+        assertEquals(listOf("image/png", "image/jpeg"), filter.mimeTypes)
+        assertTrue(filter(".jfif").matches("photo", "image/jpeg"))
+        assertTrue(filter(".jfif").matches("photo.jfif", "application/octet-stream"))
+    }
+
+    @Test
+    fun aFileWithAnotherTypeCanBePickedByItsExtension() {
+        val vrm = AcceptFilter(".vrm") { "x-world/x-vrml" }
+        assertEquals(listOf("*/*"), vrm.mimeTypes)
+        assertTrue(vrm.matches("a.vrm", "application/octet-stream"))
+        assertFalse(vrm.matches("a.xml", "text/xml"))
+        assertEquals(listOf("application/pdf", "application/octet-stream"), filter(".pdf").mimeTypes)
+        assertFalse(filter(".pdf").matches("a.zip", "application/octet-stream"))
     }
 
     @Test

@@ -155,6 +155,10 @@ its setting. Permissions are asked for only when the app calls
   `FileExchangeError.reason` `too-large` or `wrong-type`.
 - A picked file has an empty `type` when Android's type for it is not a registered one
   (`x-world/x-vrml` for `.vrm`), as in a browser.
+- `accept` with only pictures and videos opens the photo picker. With an extension of
+  another kind the document picker also shows files that their app gives as
+  `application/octet-stream`, and every file when Android has no registered type for the
+  extension (`.vrm`, `.vrma`). The name is checked after the choice.
 - `saveFile()` keeps the extension when the name exists: `a (1).vrm`. The type comes from
   the extension; `type` counts only for a name without one.
 - `saveFile()` writes to Downloads; `ask: true`, and Android 9 and older, show the

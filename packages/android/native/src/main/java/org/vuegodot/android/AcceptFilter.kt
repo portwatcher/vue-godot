@@ -4,17 +4,29 @@ package org.vuegodot.android
  * The `accept` list of an HTML file input: MIME types, `image` wildcards and
  * file name extensions, separated by commas.
  */
-class AcceptFilter(accept: String, private val typeOfExtension: (String) -> String?) {
+class AcceptFilter(accept: String, private val systemType: (String) -> String?) {
     private val entries = accept.split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
 
-    /** The types to ask the system for. An extension Android does not know needs every type. */
-    val mimeTypes: List<String> = entries
-        .map { if (it.startsWith('.')) typeOfExtension(it.drop(1)) ?: ANY else it }
-        .let { if (it.isEmpty() || ANY in it) listOf(ANY) else it.distinct() }
+    private val types = entries.map { if (it.startsWith('.')) typeToAskFor(it.drop(1)) else it }.distinct()
 
     /** Only pictures and videos: the photo picker can answer. */
-    val isVisualMedia: Boolean = entries.isNotEmpty() &&
-        mimeTypes.all { it.startsWith("image/") || it.startsWith("video/") }
+    val isVisualMedia: Boolean = types.isNotEmpty() && types.all { it.startsWith("image/") || it.startsWith("video/") }
+
+    /**
+     * The types to ask the system for. Another app can give a file of a known
+     * extension the type [UNKNOWN], so the document picker shows those too;
+     * [matches] checks the names afterwards.
+     */
+    val mimeTypes: List<String> = when {
+        types.isEmpty() || ANY in types -> listOf(ANY)
+        isVisualMedia || entries.none { it.startsWith('.') } -> types
+        else -> (types + UNKNOWN).distinct()
+    }
+
+    private fun typeOfExtension(extension: String): String? = systemType(extension) ?: MORE_EXTENSIONS[extension]
+
+    /** Apps do not agree on a type that is not registered, so it needs every type, as an unknown extension does. */
+    private fun typeToAskFor(extension: String): String = webType(typeOfExtension(extension).orEmpty()).ifEmpty { ANY }
 
     fun matches(name: String, type: String): Boolean = entries.isEmpty() || entries.any { entry ->
         when {
@@ -69,6 +81,9 @@ class AcceptFilter(accept: String, private val typeOfExtension: (String) -> Stri
             val extension = name.substringAfterLast('.', "").lowercase()
             return if (extension.isEmpty()) type.ifEmpty { UNKNOWN } else typeOfExtension(extension) ?: UNKNOWN
         }
+
+        /** Extensions that browsers know and Android may not. */
+        private val MORE_EXTENSIONS = mapOf("jfif" to "image/jpeg", "pjpeg" to "image/jpeg", "pjp" to "image/jpeg")
 
         /** The top-level types that IANA lists. */
         private val REGISTERED = setOf(

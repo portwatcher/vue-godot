@@ -20,7 +20,8 @@ const data = () => Uint8Array.from(TEXT, (letter) => letter.charCodeAt(0))
 const run = useActions(props, {
   pick: () => pick({ accept: 'text/plain', source: 'documents' }),
   'pick-small': () => pick({ accept: 'text/plain', source: 'documents', maxBytes: 4 }),
-  photo: () => pick({ accept: 'image/*' }),
+  // The photo picker has to open for this list, although Android may not know .jfif.
+  photo: () => pick({ accept: 'image/png,.png,image/jpeg,.jpg,.jpeg,.jfif,.webp' }),
   save: async () => report('saved', { ...(await saveFile({ name: 'vuegodot-demo.txt', data: data() })) }),
   // Android has the type x-world/x-vrml for this extension.
   'save-model': async () => {
