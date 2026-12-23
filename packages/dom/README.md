@@ -3,12 +3,16 @@
 A DOM subset for Vue Godot. The templates of a web app and its small DOM code run on the
 native CSS engine of [`@vue-godot/css`](../css/README.md), with the stock `vue` package.
 
-> **Prototype.** There is no release yet. The [design document](../../docs/dom.md)
-> has the decisions, the table of DOM members and the known gaps.
+> **Prototype.** The [design document](../../docs/dom.md) has the decisions, the table of DOM members and the known gaps.
 
 ## Installation
 
-The package is not on npm yet. In this repository:
+```bash
+npm install @vue-godot/dom vue
+```
+
+An app also needs the native add-on of [`@vue-godot/css`](../css/README.md#installation). To build the package in this
+repository:
 
 ```bash
 npm install
@@ -130,7 +134,7 @@ The APK also needs the Android build of `packages/css`, the Android export templ
 ## Requirements
 
 - Vue 3.5
-- `godot-js-runtime` after 0.3.0, with `new Callable(object, name)`, and Godot 4.8 or later
+- `godot-js-runtime` 0.4.0 or later, with `new Callable(object, name)`, and Godot 4.8 or later
 
 ## License
 

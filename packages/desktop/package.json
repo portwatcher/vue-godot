@@ -1,6 +1,6 @@
 {
   "name": "@vue-godot/desktop",
-  "version": "0.0.8",
+  "version": "0.0.9",
   "description": "Desktop windows, click passthrough, tray menus, loopback sign-in and native desktop integration for Vue Godot",
   "type": "module",
   "repository": {
@@ -43,8 +43,8 @@
     "smoke:windows": "node scripts/smoke-windows.mjs"
   },
   "dependencies": {
-    "@vue-godot/browser": "^0.0.3",
-    "@vue-godot/device": "^0.0.2",
+    "@vue-godot/browser": "^0.0.4",
+    "@vue-godot/device": "^0.0.3",
     "@vue/runtime-core": "^3.3.0"
   },
   "peerDependencies": {

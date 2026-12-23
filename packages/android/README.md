@@ -18,9 +18,9 @@ npm install
 This adds the package, calls `installAndroid()` in `vue/src/main.ts`, enables the
 add-on in `project.godot` and writes the export options. Then:
 
-1. Copy the native add-on to `addons/vuegodot_android/`: unpack `vuegodot-android-v<version>.zip`
-   of the GitHub release `vuegodot_android-v<version>` into `addons/` and check it against
-   `SHA256SUMS`. There is no such release yet. In this repository
+1. Copy the native add-on to `addons/vuegodot_android/`: unpack `vuegodot-android-v0.0.1.zip`
+   of the GitHub release [`vuegodot_android-v0.0.1`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_android-v0.0.1)
+   into `addons/` and check it against `SHA256SUMS`. In this repository
    `npm run build:native --workspace=packages/android` builds it into
    `packages/android/addon/vuegodot_android/` (JDK 17, Android SDK platform 36).
 2. In the Godot editor choose **Project > Install Android Build Template**. Android
@@ -201,7 +201,7 @@ import type { Callable } from 'godot'
 const stream = await navigator.mediaDevices.getUserMedia({ audio: { sampleRate: 16000 } })
 const [track] = stream.getAudioTracks()
 const sound = track.connectAudio({
-  // The method as a Godot Callable. `new Callable(object, 'method')` needs a runtime after 0.3.0.
+  // The method as a Godot Callable. `new Callable(object, 'method')` needs godot-js-runtime 0.4.0.
   target: recognizer.get('push_audio') as Callable,
   onLevel: ({ rms }) => (level.value = rms),
 })

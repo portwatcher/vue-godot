@@ -3,8 +3,7 @@
 A CSS engine for Vue Godot. CSS is compiled at build time to a rule table. A native
 Godot add-on does the cascade, the layout and the paint.
 
-> **Prototype.** The npm package is published; the native add-on has no release yet. The
-> [design document](../../docs/css-engine.md) has the architecture, the element interface and the known gaps.
+> **Prototype.** The [design document](../../docs/css-engine.md) has the architecture, the element interface and the known gaps.
 
 ## Installation
 
@@ -13,9 +12,9 @@ npm install @vue-godot/css
 ```
 
 The npm package has the compiler and the JavaScript host. At run time an app also needs the native add-on
-`vuegodot_css`. It will come as `vuegodot-css-v<version>.zip` of the GitHub release `vuegodot_css-v<version>`
-(Android arm64 and x86_64, macOS universal), to unpack into `addons/` and to check against `SHA256SUMS`. There is
-no such release yet. To build both in this repository:
+`vuegodot_css`. Unpack `vuegodot-css-v0.0.1.zip` of the GitHub release
+[`vuegodot_css-v0.0.1`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.1) (Android arm64
+and x86_64, macOS universal) into `addons/` and check it against `SHA256SUMS`. To build both in this repository:
 
 ```bash
 npm install
