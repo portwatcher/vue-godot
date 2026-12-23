@@ -98,8 +98,11 @@ float CssSurface::advance(const RID &shaped) const {
 		return 0.0f;
 	}
 	const Vector2 first = ts->shaped_text_get_grapheme_bounds(shaped, range.x);
-	// At a boundary Godot returns the glyph that ends there.
-	const Vector2 last = ts->shaped_text_get_grapheme_bounds(shaped, range.y);
+	// At a boundary Godot returns the glyph that ends there, but nothing for one without a picture, such as a line break.
+	Vector2 last;
+	for (int64_t end = range.y; end > range.x && last == Vector2(); end--) {
+		last = ts->shaped_text_get_grapheme_bounds(shaped, end);
+	}
 	return float(MAX(first.y, last.y));
 }
 
