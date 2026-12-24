@@ -1417,3 +1417,55 @@ fn a_failed_picture_keeps_the_ratio_of_its_attributes() {
         assert_eq!((page.rect(2)[2], page.rect(2)[3]), size, "{style}");
     }
 }
+
+#[test]
+fn an_inline_element_shows_its_background_and_its_border_in_every_line() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "font-size: 20px; line-height: 30px"),
+        (2, 1, "p", "", "display: block; width: 100px"),
+        (3, 2, "span", "", "background: red; padding: 2px 5px; border: 1px solid blue; margin: 0 3px"),
+        (4, 3, "b", "", ""),
+    ]);
+    page.engine.create_text(5, "aa");
+    page.engine.insert(5, 2, 3);
+    page.engine.create_text(6, "bb ");
+    page.engine.insert(6, 4, 0);
+    page.engine.create_text(7, "ccccccc");
+    page.engine.insert(7, 3, 0);
+    page.flush();
+    let span = page.engine.node_of(3);
+    // 20 px of text, then the margin. The letters are 20 px high: 2 px of padding and 1 px of border around them.
+    let lines = page.engine.line_rects(span);
+    assert_eq!(lines.len(), 2);
+    assert_eq!((lines[0][0], lines[0][1], lines[0][3]), (23.0, 2.0, 26.0));
+    assert_eq!(lines[1], [0.0, 32.0, 76.0, 26.0]);
+    assert_eq!(page.log.borrow().boxes, 2);
+    // The padding belongs to the element, and the margin does not.
+    assert_eq!(page.engine.hit_test([25.0, 15.0]), span);
+    assert_ne!(page.engine.hit_test([21.0, 15.0]), span);
+    // Another colour needs paint only, and no colour removes the box.
+    let measured = page.engine.stats.measured;
+    page.engine.set_attribute(3, "style", Some("background: lime; padding: 2px 5px; border: 1px solid blue; margin: 0 3px"));
+    page.flush();
+    assert_eq!((page.log.borrow().boxes, page.engine.stats.measured), (4, measured));
+    page.engine.set_attribute(3, "style", Some("visibility: hidden; background: lime; padding: 2px 5px; border: 1px solid blue; margin: 0 3px"));
+    page.flush();
+    assert_eq!(page.log.borrow().boxes, 4);
+}
+
+#[test]
+fn a_relative_position_moves_inline_content() {
+    let at = |style: &str| {
+        let mut page = Page::new(&[(1, 0, "div", "", "font-size: 20px; line-height: 30px"), (2, 1, "sup", "", style), (3, 1, "i", "", "")]);
+        page.engine.create_text(4, "aa");
+        page.engine.insert(4, 2, 0);
+        page.engine.create_text(5, "aa");
+        page.engine.insert(5, 3, 0);
+        (page.rect(2), page.rect(4), page.rect(3), page.rect(1)[3])
+    };
+    let (sup, text, next, height) = at("position: relative; top: -10px; left: 3px");
+    assert_eq!((sup, text), ([3.0, -5.0, 20.0, 20.0], [3.0, -5.0, 20.0, 20.0]));
+    // What comes after it stays, and so does the line.
+    assert_eq!((next, height), ([20.0, 5.0, 20.0, 20.0], 30.0));
+    assert_eq!(at("position: relative; display: inline-block; bottom: 10px").0[1], -10.0);
+}

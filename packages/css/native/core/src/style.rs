@@ -372,6 +372,15 @@ impl Style {
         self.transforms != 0 || self.blur > 0.0
     }
 
+    /// Whether a box with this style shows more than its content.
+    pub fn is_decorated(&self) -> bool {
+        self.background.a > 0.0
+            || self.layers.is_some()
+            || !self.shadows.is_empty()
+            || self.outline_on
+            || self.border_look.iter().zip(&self.border_width).any(|(look, width)| look.shows() && *width > 0.0)
+    }
+
     /// Same boxes and same text shape: a change between the two needs paint only.
     pub fn same_layout(&self, other: &Style) -> bool {
         self.outer == other.outer

@@ -52,6 +52,14 @@ class CssSurface : public Control {
 		float natural = 0.0f;
 		/// Bits of `Letter` for each character.
 		std::vector<uint8_t> letters;
+		/// The texts and boxes, for a paragraph with edges of inline elements: those have no say in where a line ends.
+		struct Piece {
+			String text;
+			TypedArray<RID> chain;
+			int64_t size = 0;
+			String language;
+		};
+		std::vector<Piece> pieces;
 		bool breaks = false;
 		/// Found when the text first wraps, for the `word-break` in `stops_for`.
 		std::vector<Stop> stops;
@@ -75,7 +83,7 @@ class CssSurface : public Control {
 		RID cut;
 		/// Parent of `rid` when the box has a mask: its drawing says with its alpha what of the box shows.
 		RID mask;
-		/// Where drawing goes now: 0 the box, 1 `mask`, 2 `cut`.
+		/// Where drawing goes now: 0 the box, 1 `mask`, 2 `cut`, 3 `content`.
 		uint32_t part = 0;
 		/// Textures of drawings that move, in the order of the drawing, and how many are in use.
 		std::vector<std::pair<RID, Vector2i>> moving;
@@ -83,7 +91,7 @@ class CssSurface : public Control {
 		/// Blurred pictures that it draws.
 		std::vector<std::shared_ptr<Blurs::Blurred>> blurred;
 
-		RID canvas() const { return part == 1 ? mask : (part == 2 ? cut : rid); }
+		RID canvas() const { return part == 1 ? mask : (part == 2 ? cut : (part == 3 ? content : rid)); }
 	};
 
 	VgcssEngine *engine = nullptr;
@@ -144,6 +152,7 @@ class CssSurface : public Control {
 	float advance(const RID &shaped) const;
 	Dictionary opentype_features(uint32_t bits) const;
 	float place_in(const Paragraph &paragraph, int64_t at) const;
+	PackedInt32Array line_ends(const Paragraph &paragraph) const;
 	void find_stops(Paragraph &paragraph, uint32_t flags) const;
 	int64_t place_for_mark(const Paragraph &paragraph, int64_t from, int64_t to) const;
 	void greedy_lines(const Paragraph &paragraph, float limit, uint32_t flags, std::vector<std::pair<int64_t, int64_t>> &out) const;

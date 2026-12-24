@@ -91,6 +91,12 @@ pub struct Ifc {
     set: bool,
     edges: Vec<f32>,
     outside: Vec<NodeId>,
+    /// The inline elements and pseudo elements, those further out first.
+    pub inlines: Vec<Inline>,
+    /// The innermost of them for each item, or `NONE`. Empty when there are none.
+    within: Vec<u32>,
+    /// The parts of their boxes, line by line.
+    pub slices: Vec<Slice>,
     sizes: Vec<(u32, Size<f32>)>,
     /// Sizes of a text with boxes by the space, and whether the smallest width was asked for. Without them, boxes in boxes
     /// would take twice the time for each level.
@@ -111,6 +117,39 @@ pub struct Placed {
     pub baseline: f32,
     pub ascent: f32,
     pub descent: f32,
+}
+
+/// An inline element with its place in `Ifc::inlines`.
+pub struct Inline {
+    pub node: NodeId,
+    /// The one around it, or `NONE`.
+    around: u32,
+    margin: [f32; 2],
+    /// What the block shows of it now.
+    pub shown: Option<Rc<Style>>,
+}
+
+/// The box of an inline element in one line.
+#[derive(Clone, Copy, Debug)]
+pub struct Slice {
+    pub inline: u32,
+    pub x: f32,
+    pub width: f32,
+    pub baseline: f32,
+    /// From the baseline to the outer edges of the border.
+    pub above: f32,
+    pub below: f32,
+    /// Whether the element begins and ends here. Only there it has a side.
+    pub ends: [bool; 2],
+    /// It is behind the parts of `Ifc::placed` from here on.
+    pub before: u32,
+}
+
+impl Slice {
+    /// Left, top, width and height in the box of the block.
+    pub fn rect(&self) -> [f32; 4] {
+        [self.x, self.baseline - self.above, self.width, self.above + self.below]
+    }
 }
 
 struct LineBox {
@@ -146,6 +185,9 @@ impl Engine {
             atoms: Vec::new(),
             edges: Vec::new(),
             outside: Vec::new(),
+            inlines: Vec::new(),
+            within: Vec::new(),
+            slices: Vec::new(),
             sizes: Vec::new(),
             measured: Vec::new(),
             placed: Vec::new(),
@@ -156,7 +198,7 @@ impl Engine {
         for &node in nodes {
             // An element or pseudo element with a text of its own, in its box or in an anonymous one below.
             let own_text = node == owner || node == self.nodes[owner as usize].box_parent;
-            self.gather_node(owner, node, own_text, &mut ifc, boxes, &mut space);
+            self.gather_node(owner, node, own_text, NONE, &mut ifc, boxes, &mut space);
         }
         // And at the end of the block.
         for index in (0..ifc.items.len()).rev() {
@@ -180,8 +222,13 @@ impl Engine {
         ifc
     }
 
-    fn gather_node(&mut self, owner: NodeId, node: NodeId, own_text: bool, ifc: &mut Ifc, boxes: &mut Vec<NodeId>, space: &mut bool) {
-        let push = |ifc: &mut Ifc, item: Item, text: String, edge: f32| {
+    fn gather_node(&mut self, owner: NodeId, node: NodeId, own_text: bool, within: u32, ifc: &mut Ifc, boxes: &mut Vec<NodeId>, space: &mut bool) {
+        let push = |ifc: &mut Ifc, within: u32, item: Item, text: String, edge: f32| {
+            if !ifc.inlines.is_empty() {
+                // The items from before the first inline element are in none.
+                ifc.within.resize(ifc.items.len(), NONE);
+                ifc.within.push(within);
+            }
             ifc.items.push(item);
             ifc.texts.push(text);
             ifc.atoms.push(Size::ZERO);
@@ -193,7 +240,7 @@ impl Engine {
             let raw = slot.text.clone().unwrap_or_else(|| "".into());
             let text = collapse(&raw, &style, space);
             if !text.is_empty() {
-                push(ifc, Item::Text(node), text, 0.0);
+                push(ifc, within, Item::Text(node), text, 0.0);
             }
             // A pseudo element or a picture that failed is its own text. Its box can be the owner here, which must not
             // become its own parent.
@@ -209,7 +256,7 @@ impl Engine {
             return;
         }
         if self.is_br(node) {
-            push(ifc, Item::Break, "\n".into(), 0.0);
+            push(ifc, within, Item::Break, "\n".into(), 0.0);
             *space = true;
             return;
         }
@@ -220,13 +267,16 @@ impl Engine {
         if is_atom {
             self.ensure_box(node, owner);
             boxes.push(node);
-            push(ifc, Item::Atom(node), String::new(), 0.0);
+            push(ifc, within, Item::Atom(node), String::new(), 0.0);
             *space = false;
             return;
         }
         let pseudo = slot.kind == Kind::Pseudo;
         self.drop_box(node);
         self.nodes[node as usize].box_parent = owner;
+        let margin = self.margins(node, 0.0);
+        ifc.inlines.push(Inline { node, around: within, margin: [margin.left, margin.right], shown: None });
+        let within = ifc.inlines.len() as u32 - 1;
         let edge = |left: bool| {
             let pick = |r: &Rect<LengthPercentage>| if left { r.left } else { r.right };
             let margin = if left { style.layout.margin.left } else { style.layout.margin.right };
@@ -235,20 +285,21 @@ impl Engine {
             resolve(pick(&style.layout.padding).into()) + resolve(pick(&style.layout.border).into()) + resolve(margin)
         };
         let (left, right) = (edge(true), edge(false));
-        if left != 0.0 {
-            push(ifc, Item::Opening, String::new(), left);
+        // A negative margin can take away as much as the padding adds.
+        if left != 0.0 || margin.left != 0.0 {
+            push(ifc, within, Item::Opening, String::new(), left);
         }
         let mut flat = Vec::new();
         if pseudo {
-            self.gather_node(owner, node, true, ifc, boxes, space);
+            self.gather_node(owner, node, true, within, ifc, boxes, space);
         } else {
             self.flat_children(node, &mut flat);
         }
         for child in flat {
-            self.gather_node(owner, child, false, ifc, boxes, space);
+            self.gather_node(owner, child, false, within, ifc, boxes, space);
         }
-        if right != 0.0 {
-            push(ifc, Item::Closing, String::new(), right);
+        if right != 0.0 || margin.right != 0.0 {
+            push(ifc, within, Item::Closing, String::new(), right);
         }
     }
 
@@ -621,16 +672,34 @@ impl Engine {
         (segs, lines)
     }
 
-    /// Baseline shift of the inline element around a text node (`sub`, `super`).
-    fn inline_shift(&self, text: NodeId) -> f32 {
-        let parent = self.nodes[text as usize].parent;
-        if parent == NONE || self.shows_alt(text) || self.nodes[parent as usize].layout.is_some() {
-            return 0.0;
+    /// Baseline shift of a text or an inline element, by all the inline elements around it (`sub`, `super`).
+    fn inline_shift(&self, node: NodeId) -> f32 {
+        let (mut up, mut shift) = (node, 0.0);
+        while up != NONE && self.nodes[up as usize].layout.is_none() {
+            let slot = &self.nodes[up as usize];
+            if let (true, VAlign::Shift(v)) = (slot.kind != Kind::Text, slot.style.vertical_align) {
+                shift += v;
+            }
+            up = slot.parent;
         }
-        match self.nodes[parent as usize].style.vertical_align {
-            VAlign::Shift(v) => v,
-            _ => 0.0,
+        shift
+    }
+
+    /// How far `position: relative` moves a text, an inline element or a box in a line, with all the inline elements around it.
+    fn relative_shift(&self, node: NodeId, line: f32) -> [f32; 2] {
+        let (mut up, mut shift) = (node, [0.0; 2]);
+        while up != NONE && (up == node || self.nodes[up as usize].layout.is_none()) {
+            let slot = &self.nodes[up as usize];
+            let inset = &slot.style.layout.inset;
+            if slot.kind != Kind::Text && slot.style.layout.position == Position::Relative {
+                let calcs = self.calcs.borrow();
+                let one = |v: LengthPercentageAuto, basis: f32| v.resolve_to_option(basis, |h, b| calcs.resolve(h, b));
+                shift[0] += one(inset.left, line).or(one(inset.right, line).map(|v| -v)).unwrap_or(0.0);
+                shift[1] += one(inset.top, 0.0).or(one(inset.bottom, 0.0).map(|v| -v)).unwrap_or(0.0);
+            }
+            up = slot.parent;
         }
+        shift
     }
 
     /// Ascent and descent of an inline-level box around the baseline. `None` for `top` and `bottom`.
@@ -856,6 +925,7 @@ impl Engine {
         ifc.set = true;
         let (segs, lines) = self.lines(node, ifc, limit, true, false);
         ifc.placed.clear();
+        ifc.slices.clear();
         let clamp = style.line_clamp as usize;
         // A button centres its content, also when it is taller than that.
         if self.element(node).is_some_and(|e| e.tag == self.names.button) {
@@ -888,6 +958,7 @@ impl Engine {
                 Align::End | Align::Right => free.max(0.0),
                 _ => 0.0,
             };
+            let slices = ifc.slices.len();
             for seg in &segs[line.first..line.last] {
                 let mut x = left + shift + seg.x;
                 let mut width = seg.width;
@@ -902,6 +973,9 @@ impl Engine {
                     full = true;
                 }
                 end = end.max(if width > 0.0 { seg.x + width } else { 0.0 });
+                // An ellipsis shortens only the text.
+                let start = left + shift + seg.x;
+                self.slice(ifc, slices, placed as u32, seg.run, [start, start + seg.width], baseline);
                 match ifc.items[seg.run as usize] {
                     Item::Atom(atom) => {
                         let size = ifc.atoms[seg.run as usize];
@@ -910,24 +984,45 @@ impl Engine {
                             VAlign::Bottom => size.height - line.descent,
                             _ => self.atom_extent(atom, size, style, content).map_or(0.0, |e| e.0),
                         };
-                        let mut inner = self.place_atom(atom, size, x, baseline - above, seg.run, content);
+                        let [dx, dy] = self.relative_shift(atom, content);
+                        let mut inner = self.place_atom(atom, size, x + dx, baseline - above + dy, seg.run, content);
                         output.oof_candidates.append(&mut inner);
                     }
                     Item::Text(_) if width <= 0.0 && seg.width > 0.0 => {}
                     Item::Text(text) => {
                         let text_style = self.nodes[text as usize].style.clone();
                         let (_, _, ascent, descent) = self.text_extent(&text_style);
-                        let baseline = baseline - self.inline_shift(text);
-                        ifc.placed.push(Placed { item: seg.run, seg: seg.handle, x, width, baseline, ascent, descent });
+                        let [dx, dy] = self.relative_shift(text, content);
+                        let baseline = baseline - self.inline_shift(text) + dy;
+                        ifc.placed.push(Placed { item: seg.run, seg: seg.handle, x: x + dx, width, baseline, ascent, descent });
                     }
                     _ => {}
                 }
+            }
+            // Those further out come first, because they are behind the others.
+            ifc.slices[slices..].sort_unstable_by_key(|s| s.inline);
+            for slice in &mut ifc.slices[slices..] {
+                let [dx, dy] = self.relative_shift(ifc.inlines[slice.inline as usize].node, content);
+                (slice.x, slice.baseline) = (slice.x + dx, slice.baseline + dy);
             }
             if let Some(dots) = dots {
                 let (_, _, ascent, descent) = self.text_extent(style);
                 ifc.placed.push(Placed { item: DOTS, seg: dots.handle, x: left + shift + end, width: dots.width, baseline, ascent, descent });
             }
             y += line.ascent + line.descent;
+        }
+        for inline in 0..ifc.inlines.len() as u32 {
+            if let Some(slice) = ifc.slices.iter_mut().find(|s| s.inline == inline) {
+                slice.ends[0] = true;
+            }
+            // With `line-clamp` the end can be in a line that does not show.
+            let after = |line: &LineBox| segs[line.first..].iter().any(|s| self.is_within(ifc, s.run, inline));
+            if clamp > 0 && lines.get(clamp).is_some_and(after) {
+                continue;
+            }
+            if let Some(slice) = ifc.slices.iter_mut().rfind(|s| s.inline == inline) {
+                slice.ends[1] = true;
+            }
         }
         // A leaf reports no positioning area, but an inline context can hold out-of-flow boxes.
         let border = {
@@ -957,6 +1052,49 @@ impl Engine {
         }
         if let Some(state) = self.nodes[node as usize].layout.as_mut() {
             state.version += 1;
+        }
+    }
+
+    /// Whether an item is in an inline element, also in one further out.
+    fn is_within(&self, ifc: &Ifc, run: u32, inline: u32) -> bool {
+        let mut up = ifc.within.get(run as usize).copied().unwrap_or(NONE);
+        while up != NONE && up > inline {
+            up = ifc.inlines[up as usize].around;
+        }
+        up == inline
+    }
+
+    /// Makes the boxes of the inline elements around a part of a line wider. `from` is the first slice of the line, and
+    /// `before` its first text.
+    fn slice(&mut self, ifc: &mut Ifc, from: usize, before: u32, run: u32, [x0, x1]: [f32; 2], baseline: f32) {
+        let innermost = ifc.within.get(run as usize).copied().unwrap_or(NONE);
+        let mut up = innermost;
+        while up != NONE {
+            let Inline { node, around, margin, .. } = ifc.inlines[up as usize];
+            let (mut x0, mut x1) = (x0, x1);
+            if up == innermost {
+                match ifc.items[run as usize] {
+                    Item::Opening => x0 += margin[0],
+                    Item::Closing => x1 -= margin[1],
+                    _ => {}
+                }
+            }
+            match ifc.slices[from..].iter_mut().find(|s| s.inline == up) {
+                Some(slice) => {
+                    let right = (slice.x + slice.width).max(x1);
+                    slice.x = slice.x.min(x0);
+                    slice.width = right - slice.x;
+                }
+                None => {
+                    let style = self.nodes[node as usize].style.clone();
+                    let (_, _, ascent, descent) = self.text_extent(&style);
+                    let (padding, border) = (self.side_widths(&style.layout.padding, 0.0), self.side_widths(&style.layout.border, 0.0));
+                    let (above, below) = (ascent + padding.top + border.top, descent + padding.bottom + border.bottom);
+                    let baseline = baseline - self.inline_shift(node);
+                    ifc.slices.push(Slice { inline: up, x: x0, width: (x1 - x0).max(0.0), baseline, above, below, ends: [false; 2], before });
+                }
+            }
+            up = around;
         }
     }
 

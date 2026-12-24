@@ -5,7 +5,7 @@ use crate::dom::{Kind, NodeId, NONE};
 use crate::engine::{flag, hosted, Engine};
 use crate::dashes::{self, Mark};
 use crate::host::{mask, BoxPaint, ItemState};
-use crate::layout::{Item, DOTS};
+use crate::layout::{Item, Slice, DOTS};
 use crate::style::{line, Fit, LineLook, Lp, Shadow, Style, TextLine};
 use crate::value::Rgba;
 use std::collections::{HashMap, HashSet};
@@ -70,6 +70,9 @@ impl Engine {
     /// Records the item of one node again.
     pub fn redraw(&mut self, node: NodeId) {
         self.paint_dirty = true;
+        // The block draws its inline elements.
+        let slot = &self.nodes[node as usize];
+        let node = if slot.layout.is_none() && slot.box_parent != NONE { slot.box_parent } else { node };
         if let Some(painted) = self.nodes[node as usize].layout.as_deref_mut().and_then(|l| l.painted.as_mut()) {
             painted.size = [f32::NAN; 2];
         }
@@ -329,7 +332,7 @@ impl Engine {
             }
             let over = if split { front } else { item };
             self.draw_parts(node, over, size);
-            self.draw_lines(node, over, place[1]);
+            self.draw_lines(node, over, place);
             self.draw_control(node, over);
         }
         if let Some(state) = self.nodes[node as usize].layout.as_deref_mut() {
@@ -834,18 +837,69 @@ impl Engine {
             }
             _ => h,
         });
-        let changed = ifc.color_key != hash;
+        let mut changed = ifc.color_key != hash;
+        if ifc.color_key == hash && ifc.inlines.iter().all(|i| i.shown.as_ref().is_some_and(|s| Rc::ptr_eq(s, &self.nodes[i.node as usize].style))) {
+            return false;
+        }
+        let styles: Vec<Rc<Style>> = ifc.inlines.iter().map(|i| self.nodes[i.node as usize].style.clone()).collect();
         if let Some(ifc) = self.nodes[node as usize].layout.as_mut().and_then(|l| l.ifc.as_mut()) {
             ifc.color_key = hash;
+            for (inline, style) in ifc.inlines.iter_mut().zip(styles) {
+                changed |= style.is_decorated() || inline.shown.as_ref().is_some_and(|s| s.is_decorated());
+                inline.shown = Some(style);
+            }
         }
         changed
     }
 
-    fn draw_lines(&mut self, node: NodeId, item: u32, top: f32) {
+    /// The backgrounds, borders and shadows of the inline elements in one line, which starts at the part `line`.
+    fn draw_slices(&mut self, slices: &[Slice], line: u32, node: NodeId, item: u32, place: [f32; 2]) {
+        for slice in slices.iter().filter(|s| s.before == line) {
+            let Some(ifc) = self.nodes[node as usize].layout.as_ref().and_then(|l| l.ifc.as_ref()) else { return };
+            let inline = ifc.inlines[slice.inline as usize].node;
+            let style = self.nodes[inline as usize].style.clone();
+            if !style.text.visible || !style.is_decorated() {
+                continue;
+            }
+            let [x, y, w, h] = slice.rect();
+            let at = [x, y];
+            let from: [f32; 2] = std::array::from_fn(|i| self.snap(place[i] + at[i]) - self.snap(place[i]));
+            let size = self.snapped_size([place[0] + x, place[1] + y], [w, h]);
+            if slice.ends == [true; 2] {
+                self.draw_decoration(inline, item, &style, from, size);
+                continue;
+            }
+            // The box is cut at the end of the line, and has no side there.
+            let mut style = (*style).clone();
+            for (ends, side, corners) in [(slice.ends[0], 3, [0, 3]), (slice.ends[1], 1, [1, 2])] {
+                if !ends {
+                    style.border_look[side] = LineLook::None;
+                    for corner in corners {
+                        style.radius[corner] = Default::default();
+                    }
+                }
+            }
+            self.draw_decoration(inline, item, &style, from, size);
+        }
+    }
+
+    fn draw_lines(&mut self, node: NodeId, item: u32, place: [f32; 2]) {
+        let top = place[1];
         let (ratio, from) = (self.pixel_ratio, self.snap(top));
         let level = |y: f32| ((top + y) * ratio + 0.501).floor() / ratio - from;
         let Some(ifc) = self.nodes[node as usize].layout.as_ref().and_then(|l| l.ifc.as_ref()) else { return };
-        for placed in &ifc.placed {
+        // Most texts have none, and then nothing has to change between the parts.
+        let shown = |s: &Slice| self.nodes[ifc.inlines[s.inline as usize].node as usize].style.is_decorated();
+        let slices = if ifc.slices.iter().any(shown) { ifc.slices.clone() } else { Vec::new() };
+        let count = ifc.placed.len();
+        for index in 0..=count {
+            if slices.iter().any(|s| s.before == index as u32) {
+                self.host.mask(item, mask::INSIDE);
+                self.draw_slices(&slices, index as u32, node, item, place);
+                self.host.mask(item, mask::END);
+            }
+            let Some(ifc) = self.nodes[node as usize].layout.as_ref().and_then(|l| l.ifc.as_ref()) else { return };
+            let Some(placed) = ifc.placed.get(index) else { return };
             let owner = match ifc.items.get(placed.item as usize) {
                 Some(Item::Text(text)) => *text,
                 None if placed.item == DOTS => node,
@@ -912,6 +966,11 @@ impl Engine {
         }
         let owner = self.nodes.get(slot.box_parent as usize).and_then(|n| n.layout.as_ref());
         let Some(ifc) = owner.and_then(|l| l.ifc.as_ref()) else { return Vec::new() };
+        if let Some(inline) = ifc.inlines.iter().position(|i| i.node == node) {
+            let matrix = self.to_viewport(slot.box_parent);
+            let corners = |[x, y, w, h]: [f32; 4]| [x, y, x + w, y + h];
+            return ifc.slices.iter().filter(|s| s.inline as usize == inline).map(|s| bounds(&matrix, corners(s.rect()))).collect();
+        }
         // Left, top, right, bottom, and the baseline that tells the lines apart.
         let mut lines: Vec<([f32; 4], f32)> = Vec::new();
         for placed in &ifc.placed {
