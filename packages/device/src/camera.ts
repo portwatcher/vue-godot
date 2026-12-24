@@ -1,5 +1,6 @@
 // A camera as a live Godot texture, for video calls and pictures.
 import type { ImageTexture } from 'godot'
+import type { AbortSignalLike } from './adapters.js'
 import type { PluginBackedDeviceAdapter } from './types.js'
 import { registeredAdapter, requireAdapter } from './utils/adapterAccess.js'
 
@@ -51,13 +52,27 @@ export interface CameraRequest extends CameraSize {
   onResize?: (size: CameraSize) => void
   /** The camera ended without stop(). */
   onEnd?: (end: CameraEnd) => void
+  /**
+   * Gives up while the camera opens, also behind the question for the
+   * permission; openCamera() rejects with the reason of the signal. After that
+   * it does nothing: use stop().
+   */
+  signal?: AbortSignalLike
 }
 
 export interface CameraJpegOptions {
-  /** Longest side in pixels. A larger picture gets smaller; the default keeps the size. */
-  maxSide?: number
+  /**
+   * The JPEG fits into this size, turned like the picture: 640 x 360 is
+   * 360 x 640 for an upright one. Only a larger picture changes its size.
+   */
+  maxWidth?: number
+  maxHeight?: number
   /** 0 to 1, default 0.8. */
   quality?: number
+}
+
+export interface CameraJpeg extends CameraSize {
+  bytes: Uint8Array
 }
 
 export interface CameraHandle extends Readonly<CameraSize> {
@@ -68,7 +83,7 @@ export interface CameraHandle extends Readonly<CameraSize> {
   /** Can openCamera() with the other facing show another picture? */
   readonly hasOtherFacing: boolean
   /** The current picture. Rejects when the camera has ended. */
-  takeJpeg(options?: CameraJpegOptions): Promise<Uint8Array>
+  takeJpeg(options?: CameraJpegOptions): Promise<CameraJpeg>
   /**
    * The picture on the screen in grey, as width x height averages of 0 to 255
    * in rows from the top. Empty when the camera has ended.
@@ -107,5 +122,6 @@ export async function openCamera(options: CameraOptions = {}): Promise<CameraHan
     height: options.height ?? 360,
     onResize: options.onResize,
     onEnd: options.onEnd,
+    signal: options.signal,
   })
 }

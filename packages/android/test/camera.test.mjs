@@ -54,13 +54,13 @@ test('camera: a JPEG, and the answer of a camera that has ended', async () => {
   const { native, camera, show } = await open()
   show(4, 4)
   const handle = await camera
-  const jpeg = handle.takeJpeg({ maxSide: 640, quality: 0.5 })
+  const jpeg = handle.takeJpeg({ maxWidth: 360, maxHeight: 640, quality: 0.5 })
   const [, reply, ...options] = native.named('takeCameraJpeg')[0]
-  assert.deepEqual(options, [640, 50])
-  native.push({ type: 'camera-jpeg', id: reply, jpeg: new Uint8Array([255, 216]), error: '' })
-  assert.deepEqual([...(await jpeg)], [255, 216])
+  assert.deepEqual(options, [640, 360, 50])
+  native.push({ type: 'camera-jpeg', id: reply, jpeg: new Uint8Array([255, 216]), width: 3, height: 4 })
+  assert.deepEqual(await jpeg, { bytes: new Uint8Array([255, 216]), width: 3, height: 4 })
   const late = handle.takeJpeg()
-  assert.deepEqual(native.named('takeCameraJpeg')[1].slice(2), [0, 80])
+  assert.deepEqual(native.named('takeCameraJpeg')[1].slice(2), [0x7fffffff, 0x7fffffff, 80])
   native.push({ type: 'camera-jpeg', id: native.named('takeCameraJpeg')[1][1], jpeg: new Uint8Array(0), error: 'The camera has ended.' })
   await assert.rejects(late, /has ended/)
 })
@@ -71,6 +71,8 @@ test('camera: stop() is quiet, and a new camera replaces', async () => {
   const first = await camera
   const second = device.openCamera({ facing: 'environment' })
   await settle()
+  // Before the answer of the user.
+  assert.deepEqual(native.named('closeCamera'), [[id]])
   native.push({ type: 'permission', id: native.named('requestPermission')[1][0], state: 'granted' })
   await settle()
   assert.deepEqual([events, first.running], [[{ reason: 'replaced' }], false])
@@ -80,10 +82,40 @@ test('camera: stop() is quiet, and a new camera replaces', async () => {
   const handle = await second
   first.stop()
   handle.stop()
-  assert.deepEqual(native.named('closeCamera'), [[secondId]])
+  assert.deepEqual(native.named('closeCamera'), [[id], [secondId]])
   show(4, 4)
   native.push({ type: 'camera', id: secondId, state: 'ended', reason: 'stopped', error: '' })
   assert.deepEqual([handle.texture.calls.length, handle.running, events.length], [1, false, 1])
+})
+
+test('camera: an abort during the question and during the opening', async () => {
+  const native = installNative()
+  install()
+  const asked = new AbortController()
+  const first = device.openCamera({ signal: asked.signal })
+  await settle()
+  asked.abort()
+  await assert.rejects(first, { name: 'AbortError' })
+  native.push({ type: 'permission', id: native.named('requestPermission')[0][0], state: 'granted' })
+  await settle()
+  assert.equal(native.named('openCamera').length, 0)
+  await assert.rejects(device.openCamera({ signal: asked.signal }), { name: 'AbortError' })
+
+  reset()
+  const opening = new AbortController()
+  const { native: later, camera, show, id } = await open({ signal: opening.signal })
+  opening.abort()
+  await assert.rejects(camera, { name: 'AbortError' })
+  assert.deepEqual(later.named('closeCamera').at(-1), [id])
+  show(4, 4)
+
+  const late = new AbortController()
+  reset()
+  const running = await open({ signal: late.signal })
+  running.show(4, 4)
+  const handle = await running.camera
+  late.abort()
+  assert.equal(handle.running, true)
 })
 
 test('camera: every reason why it does not open', async () => {

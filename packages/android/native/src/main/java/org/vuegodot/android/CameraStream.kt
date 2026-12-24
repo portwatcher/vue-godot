@@ -77,14 +77,15 @@ internal class CameraStream(
     fun grey(columns: Int, rows: Int): ByteArray = taken?.takeUnless { ended }?.grey(columns, rows) ?: ByteArray(0)
 
     /** Always answers; without a picture the bytes are empty. */
-    fun jpeg(maxSide: Int, quality: Int, reply: (ByteArray, String) -> Unit) {
+    fun jpeg(long: Int, short: Int, quality: Int, reply: (Map<String, Any>) -> Unit) {
         handler.post {
             val picture = newest
-            if (ended || picture == null) return@post reply(ByteArray(0), "The camera has ended.")
+            if (ended || picture == null) return@post reply(NO_JPEG)
             try {
-                reply(compress(picture, maxSide, quality), "")
+                val (width, height) = picture.fit(long, short)
+                reply(mapOf("jpeg" to compress(picture, width, height, quality), "width" to width, "height" to height))
             } catch (error: Exception) {
-                reply(ByteArray(0), error.toString())
+                reply(NO_JPEG + ("error" to error.toString()))
             }
         }
     }
@@ -197,15 +198,11 @@ internal class CameraStream(
         onFrame()
     }
 
-    private fun compress(picture: CameraPicture, maxSide: Int, quality: Int): ByteArray {
+    private fun compress(picture: CameraPicture, width: Int, height: Int, quality: Int): ByteArray {
         val full = Bitmap.createBitmap(picture.width, picture.height, Bitmap.Config.ARGB_8888)
         full.copyPixelsFromBuffer(ByteBuffer.wrap(picture.rgba))
-        val side = maxOf(picture.width, picture.height)
-        val scaled = if (maxSide in 1 until side) {
-            Bitmap.createScaledBitmap(full, maxOf(1, picture.width * maxSide / side), maxOf(1, picture.height * maxSide / side), true)
-        } else {
-            full
-        }
+        // Gives the same bitmap when the size is the same.
+        val scaled = Bitmap.createScaledBitmap(full, width, height, true)
         return ByteArrayOutputStream().also { scaled.compress(Bitmap.CompressFormat.JPEG, quality, it) }.toByteArray().also {
             scaled.recycle()
             full.recycle()
@@ -226,7 +223,8 @@ internal class CameraStream(
         onEvent(mapOf("id" to id, "state" to "ended", "reason" to reason, "error" to error))
     }
 
-    private companion object {
-        val IN_USE = setOf(CameraAccessException.CAMERA_IN_USE, CameraAccessException.MAX_CAMERAS_IN_USE)
+    companion object {
+        val NO_JPEG = mapOf<String, Any>("jpeg" to ByteArray(0), "error" to "The camera has ended.")
+        private val IN_USE = setOf(CameraAccessException.CAMERA_IN_USE, CameraAccessException.MAX_CAMERAS_IN_USE)
     }
 }

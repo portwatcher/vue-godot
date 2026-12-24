@@ -83,13 +83,13 @@ const run = useActions(props, {
   measure: () => measure(),
   jpeg: async () => {
     const start = Date.now()
-    const jpeg = await camera.value?.takeJpeg({ maxSide: 640 })
+    const jpeg = await camera.value?.takeJpeg({ maxWidth: 640, maxHeight: 360 })
     if (!jpeg) return
     const ms = Date.now() - start
     const image = new Image()
-    image.load_jpg_from_buffer(PackedByteArray.fromTypedArray(jpeg))
+    image.load_jpg_from_buffer(PackedByteArray.fromTypedArray(jpeg.bytes))
     photo.value = ImageTexture.create_from_image(image)
-    report('camera-jpeg', { ms, bytes: jpeg.byteLength, width: image.get_width(), height: image.get_height() })
+    report('camera-jpeg', { ms, bytes: jpeg.bytes.byteLength, wanted: [jpeg.width, jpeg.height], width: image.get_width(), height: image.get_height() })
   },
   grey: () => report('camera-grey', { grey: [...(camera.value?.readGrey(4, 4) ?? [])] }),
   stop: close,

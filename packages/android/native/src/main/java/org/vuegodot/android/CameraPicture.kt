@@ -1,5 +1,7 @@
 package org.vuegodot.android
 
+import kotlin.math.roundToInt
+
 /** An upright picture, 4 bytes for a pixel. */
 internal class CameraPicture(val width: Int, val height: Int) {
     val rgba = ByteArray(width * height * 4)
@@ -25,6 +27,12 @@ internal class CameraPicture(val width: Int, val height: Int) {
             }
             (sum / count shr 8).toInt().toByte()
         }
+    }
+
+    /** The size that fits into [long] x [short], in the direction of the picture and not larger than it. */
+    fun fit(long: Int, short: Int): Pair<Int, Int> {
+        val scale = minOf(1.0, long.toDouble() / maxOf(width, height), short.toDouble() / minOf(width, height))
+        return maxOf(1, (width * scale).roundToInt()) to maxOf(1, (height * scale).roundToInt())
     }
 
     companion object {

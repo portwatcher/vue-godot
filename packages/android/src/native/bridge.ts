@@ -262,8 +262,8 @@ export const nativeAndroid = {
   readCameraGrey(id: number, width: number, height: number): Uint8Array {
     return readBytes(call('readCameraGrey', id, width, height))
   },
-  takeCameraJpeg(id: number, reply: number, maxSide: number, quality: number): void {
-    call('takeCameraJpeg', id, reply, maxSide, quality)
+  takeCameraJpeg(id: number, reply: number, options: { long: number; short: number; quality: number }): void {
+    call('takeCameraJpeg', id, reply, options.long, options.short, options.quality)
   },
   readCameraJpeg(data: unknown): Uint8Array {
     return readBytes(readField(data, 'jpeg'))

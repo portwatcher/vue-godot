@@ -236,9 +236,13 @@ const checks = {
     equal(permissions, ['ACCESS_NETWORK_STATE', 'CAMERA', 'INTERNET', 'POST_NOTIFICATIONS', 'RECORD_AUDIO'], 'permissions')
     const manifest = aapt2('dump', 'xmltree', '--file', 'AndroidManifest.xml', apk)
     const values = (name) => [...new Set([...manifest.matchAll(new RegExp(`:${name}\\([^)]*\\)="([^"]*)"`, 'g'))].map((match) => match[1]))]
+    const features = [...aapt2('dump', 'badging', apk).matchAll(/^\s*uses-feature(-not-required)?: name='([^']+)'/gm)]
+    const optional = features.filter(([, not]) => not).map(([, , name]) => name)
+    equal(features.filter(([, not, name]) => !not && /camera|microphone/.test(name)).map(([, , name]) => name), [], 'required hardware')
+    equal(['camera', 'camera.autofocus', 'microphone'].filter((name) => !optional.includes(`android.hardware.${name}`)), [], 'hardware that is not optional')
     equal(values('scheme'), ['vgdemo', 'https'], 'schemes')
     equal(values('host'), ['app.vuegodot.test'], 'hosts')
-    return `${permissions.join(', ')}; ${values('scheme').join(', ')}`
+    return `${permissions.join(', ')}; ${values('scheme').join(', ')}; optional: ${optional.join(', ')}`
   },
   'manifest: no permission but the preset one when the services are off': () => {
     const plain = path.join(path.dirname(apk), 'android-demo-plain.apk')
@@ -659,9 +663,9 @@ const checks = {
       if (changes < 5) throw new Error(`only ${changes} new pictures a second`)
       run('camera/jpeg')
       const jpeg = await report('camera-jpeg')
-      equal([Math.max(jpeg.width, jpeg.height), jpeg.height > jpeg.width], [640, true], 'JPEG')
+      equal([jpeg.width, jpeg.height, jpeg.width <= 360, jpeg.height <= 640, jpeg.height > jpeg.width], [...jpeg.wanted, true, true, true], 'JPEG')
       picture(`camera-${facing}`)
-      details.push(`${facing}: ${camera.width} x ${camera.height}, first picture ${camera.ms} ms, app ${fps} fps, ${changes} pictures/s, grey ${greyMs} ms, JPEG ${jpeg.ms} ms ${jpeg.bytes} bytes`)
+      details.push(`${facing}: ${camera.width} x ${camera.height}, first picture ${camera.ms} ms, app ${fps} fps, ${changes} pictures/s, grey ${greyMs} ms, JPEG ${jpeg.width} x ${jpeg.height} ${jpeg.ms} ms ${jpeg.bytes} bytes`)
     }
     return details.join('; ')
   },

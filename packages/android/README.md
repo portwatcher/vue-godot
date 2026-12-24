@@ -296,7 +296,10 @@ onBeforeUnmount(() => camera.value?.stop())
   its own. `onEnd({ reason })` arrives when the script runs again.
 - One camera at a time: call `openCamera()` with the other `facing` to change it. A
   device without the wanted direction opens the other one; `facing` says which.
-- `takeJpeg({ maxSide, quality })` encodes the current picture away from Godot's thread.
+- `takeJpeg({ maxWidth, maxHeight, quality })` encodes the current picture away from
+  Godot's thread and gives `{ bytes, width, height }`. The limit turns with the picture.
+- `signal` takes an `AbortSignal` to give up while the camera opens, for example when the
+  user leaves the page behind the question for the permission.
 - `readGrey(32, 18)` gives a small grey picture to notice movement. The large picture
   never comes to JavaScript as bytes.
 - Nothing is stored. The texture shows its last picture after the end, so take it off

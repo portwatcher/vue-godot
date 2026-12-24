@@ -47,6 +47,15 @@ class CameraPictureTest {
     }
 
     @Test
+    fun aJpegFitsIntoTheTurnedLimit() {
+        assertEquals(360 to 480, CameraPicture(480, 640).fit(640, 360))
+        assertEquals(480 to 360, CameraPicture(640, 480).fit(640, 360))
+        assertEquals(360 to 640, CameraPicture(720, 1280).fit(640, 360))
+        assertEquals(320 to 240, CameraPicture(320, 240).fit(640, 360))
+        assertEquals(480 to 640, CameraPicture(480, 640).fit(Int.MAX_VALUE, Int.MAX_VALUE))
+    }
+
+    @Test
     fun greyAverages() {
         val picture = CameraPicture(8, 4)
         for (at in picture.rgba.indices) picture.rgba[at] = if (at / 4 % 8 < 4) 0 else -1

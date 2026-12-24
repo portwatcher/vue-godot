@@ -248,9 +248,9 @@ class VueGodotAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
     fun readCameraGrey(id: Int, width: Int, height: Int): ByteArray = camera?.takeIf { it.id == id }?.grey(width, height) ?: ByteArray(0)
 
     @UsedByGodot
-    fun takeCameraJpeg(id: Int, replyId: Int, maxSide: Int, quality: Int) {
-        val reply = { jpeg: ByteArray, error: String -> events.addReply("camera-jpeg", mapOf("id" to replyId, "jpeg" to jpeg, "error" to error)) }
-        camera?.takeIf { it.id == id }?.jpeg(maxSide, quality, reply) ?: reply(ByteArray(0), "The camera has ended.")
+    fun takeCameraJpeg(id: Int, replyId: Int, long: Int, short: Int, quality: Int) {
+        val reply = { data: Map<String, Any> -> events.addReply("camera-jpeg", data + ("id" to replyId)) }
+        camera?.takeIf { it.id == id }?.jpeg(long, short, quality, reply) ?: reply(CameraStream.NO_JPEG)
     }
 
     @UsedByGodot
