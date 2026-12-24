@@ -56,6 +56,8 @@ pub struct Control {
     lines: Vec<Line>,
     line_height: f32,
     baseline: f32,
+    /// Top and height of the letters in a line, which are the size of the caret too.
+    letters: [f32; 2],
     text_size: [f32; 2],
     placeholder: bool,
     /// The ellipsis after a chosen option that does not fit: its part and position in the line.
@@ -280,7 +282,7 @@ impl Engine {
         self.mark_empty(node);
         self.redraw_control(node);
         if self.input.focused == node {
-            self.reveal_caret(node);
+            self.reveal_caret(node, false);
             self.sync_text_input(node);
         }
     }
@@ -500,7 +502,7 @@ impl Engine {
             }
         };
         let anchor = if m.shift { self.control(node).map_or(target, |c| c.anchor) } else { target };
-        self.set_selection(node, anchor, target);
+        self.select(node, anchor, target, true);
         if key.key == "End" || (line && key.key == "ArrowRight") {
             if let Some(control) = self.control_mut(node) {
                 control.before_break = true;
@@ -634,7 +636,7 @@ impl Engine {
         control.goal = None;
         self.mark_empty(node);
         self.redraw_control(node);
-        self.reveal_caret(node);
+        self.reveal_caret(node, false);
         self.report_text_input(node, false);
         let id = self.public(node);
         self.push_event("input", id, &Self::input_fields(edit.input_type, &data), Act::None);
@@ -671,13 +673,18 @@ impl Engine {
         }
         self.mark_empty(node);
         self.redraw_control(node);
-        self.reveal_caret(node);
+        self.reveal_caret(node, false);
         self.report_text_input(node, false);
     }
 
     // ---------------------------------------------------------- selection
 
     pub fn set_selection(&mut self, node: NodeId, anchor: usize, head: usize) {
+        self.select(node, anchor, head, false);
+    }
+
+    /// `jumps` is for the keys that move the caret: see `reveal_caret`.
+    fn select(&mut self, node: NodeId, anchor: usize, head: usize, jumps: bool) {
         let Some(control) = self.control_mut(node) else { return };
         let changed = (control.anchor, control.head) != (anchor, head);
         control.anchor = anchor;
@@ -685,7 +692,7 @@ impl Engine {
         control.before_break = false;
         control.last_edit = "";
         self.redraw_control(node);
-        self.reveal_caret(node);
+        self.reveal_caret(node, jumps);
         if changed {
             let id = self.public(node);
             self.push_event("selectionchange", id, "\"data\":null,\"inputType\":\"\"", Act::None);
@@ -836,7 +843,7 @@ impl Engine {
         let style_now = if placeholder { &look } else { style };
         // The value stays as it is typed.
         let text = style_now.text.case.apply(text, !placeholder);
-        let (above, below, ..) = self.text_extent(style_now);
+        let (above, below, ascent, descent) = self.text_extent(style_now);
         let font = self.font_of(style_now);
         let t = &style_now.text;
         let flags = wrap::COMMIT | wrap::KEEP_SPACES | wrap::ANYWHERE;
@@ -889,6 +896,7 @@ impl Engine {
         control.paragraphs = paragraphs;
         control.line_height = height;
         control.baseline = above;
+        control.letters = [above - ascent, ascent + descent];
         control.placeholder = placeholder;
         control.dots = dots;
         control.color = color;
@@ -919,9 +927,9 @@ impl Engine {
         let caret = if control.placeholder { 0 } else { control.caret() };
         let number = control.line_of(caret);
         let line = control.lines.get(number)?;
-        let (start, seg, from, height) = (line.start, line.seg, line.x, control.line_height);
+        let (start, seg, from, height, [above, tall]) = (line.start, line.seg, line.x, control.line_height, control.letters);
         let inside = if seg == 0 || caret <= start { 0.0 } else { self.host.caret_x(seg, (caret - start) as u32) };
-        Some([from + inside, number as f32 * height, 1.0, height])
+        Some([from + inside, number as f32 * height + above, 1.0, tall])
     }
 
     fn map_rect(&self, node: NodeId, r: [f32; 4]) -> [f32; 4] {
@@ -930,13 +938,23 @@ impl Engine {
         crate::paint::bounds(&m, [x, y, x + r[2], y + r[3]])
     }
 
-    fn reveal_caret(&mut self, node: NodeId) {
+    /// Scrolls the caret into the control: as little as it takes, or with `jumps` to the middle when nothing of it shows.
+    fn reveal_caret(&mut self, node: NodeId, jumps: bool) {
         self.update();
         let Some(rect) = self.caret_rect(node) else { return };
         let c = self.content_box(node);
+        // Several lines show in the padding too, one line only between the paddings.
+        let (before, room) = if self.is_multiline(node) {
+            let ([top, _, _, left], port) = (crate::paint::borders(&self.nodes[node as usize].style), self.port(node));
+            ([c[0] - left, c[1] - top], port)
+        } else {
+            ([0.0; 2], [c[2], c[3]])
+        };
         let mut to = self.scroll_of(node);
         for i in 0..2 {
-            to[i] = to[i].min(rect[i]).max(rect[i] + rect[i + 2] - c[i + 2]);
+            let (start, size) = (rect[i] + before[i], rect[i + 2]);
+            let hidden = start + size <= to[i] || start >= to[i] + room[i];
+            to[i] = if jumps && hidden && i == 1 { start + (size - room[i]) / 2.0 } else { to[i].min(start).max(start + size - room[i]) };
         }
         self.scroll_to(node, to);
     }

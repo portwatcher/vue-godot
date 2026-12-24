@@ -138,7 +138,7 @@ impl Engine {
             clip: u32::from(slot.style.clips || is_root || is_input || is_select),
             clip_rect: if is_root {
                 [0.0, 0.0, self.env.width, self.env.height]
-            } else if is_input {
+            } else if is_input && !self.is_multiline(node) {
                 self.content_box(node)
             } else if is_select {
                 let [x, _, width, _] = self.content_box(node);
