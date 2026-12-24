@@ -83,6 +83,8 @@ interface ScheduledTimer {
   handler: GodotTimerHandler
   args: unknown[]
   nativeHandle: unknown
+  /** When a timer of Godot is due, on the clock of nowMilliseconds(). */
+  end: number
 }
 
 const g: Record<string, unknown> = globalThis
@@ -209,6 +211,7 @@ export function setTimeout(
     handler,
     args,
     nativeHandle: null,
+    end: 0,
   }
   scheduledTimers.set(id, timer)
   scheduleTimer(timer)
@@ -238,6 +241,7 @@ export function setInterval(
     handler,
     args,
     nativeHandle: null,
+    end: 0,
   }
   scheduledTimers.set(id, timer)
   scheduleTimer(timer)
@@ -280,8 +284,19 @@ async function runGodotTimer(id: number): Promise<void> {
   const timer = scheduledTimers.get(id)
   if (!timer) return
 
+  const end = nowMilliseconds() + timer.delay
+  timer.end = end
   await asyncDelay(timer.delay)
-  runTimer(id)
+  // Cleared, or a later timer has run it already.
+  if (scheduledTimers.get(id)?.end !== end) return
+
+  // After a slow frame Godot can end a later timer first: asyncDelay() may have
+  // started another one for the rest of this one. As in browsers, the order is
+  // the one of the ends.
+  const due = [...scheduledTimers.values()]
+    .filter((other) => other.end < end || (other.end === end && other.id <= id))
+    .sort((a, b) => a.end - b.end || a.id - b.id)
+  for (const other of due) runTimer(other.id)
 }
 
 function runTimer(id: number): void {
