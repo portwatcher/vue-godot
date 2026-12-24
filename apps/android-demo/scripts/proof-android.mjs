@@ -679,7 +679,7 @@ const checks = {
     for (const facing of ['environment', 'user']) {
       run(`camera/turn-${facing}`)
       for (const name of ['landscape', 'reverse-landscape', 'portrait']) {
-        const { width, height } = await report('camera-turned', (entry) => entry.name === name)
+        const { width, height } = await report('camera-turned', (entry) => entry.direction === name)
         picture(`camera-${facing}-${name}`)
         equal(width > height, name !== 'portrait', `${facing} ${name}: wide`)
         sizes.push(`${facing} ${name} ${width} x ${height}`)

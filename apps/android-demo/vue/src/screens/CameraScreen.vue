@@ -106,10 +106,10 @@ const TURNS = {
 
 async function turn(facing: CameraFacing) {
   await open(facing)
-  for (const [name, orientation] of Object.entries(TURNS)) {
+  for (const [direction, orientation] of Object.entries(TURNS)) {
     DisplayServer.screen_set_orientation(orientation)
     await pause(2000)
-    report('camera-turned', { name, width: camera.value?.width, height: camera.value?.height })
+    report('camera-turned', { direction, width: camera.value?.width, height: camera.value?.height })
     // Time for a picture of the screen.
     await pause(2500)
   }
