@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <functional>
 
 namespace godot {
 
@@ -49,10 +50,13 @@ bool is_joiner(char32_t c) {
 	return c == 0xA0 || c == 0xAD || in(c, 0x2000, 0x200F) || in(c, 0x2028, 0x202F) || in(c, 0x205F, 0x206F) || c == 0xFEFF || in(c, 0xFE00, 0xFE0F) || in(c, 0xE000, 0xF8FF) || c >= 0xE0000;
 }
 
-/// The weight that a font file says it has: `usWeightClass` in its `OS/2` table. Godot asks the names and the style bits, and
-/// gives 400 for bold files that have neither, such as the Japanese ones of macOS. 0 when there is no such table.
-int weight_in(const PackedByteArray &data, int64_t face) {
-	const auto number = [&](int64_t at, int bytes) -> int64_t {
+/// Reads a big-endian number of a font file at a place. 0 behind the end.
+using Reader = std::function<int64_t(int64_t at, int bytes)>;
+
+constexpr int64_t COLLECTION = 0x74746366, OS2 = 0x4F532F32, FVAR = 0x66766172;
+
+Reader reader_of(const PackedByteArray &data) {
+	return [&data](int64_t at, int bytes) -> int64_t {
 		if (at < 0 || at + bytes > data.size()) {
 			return 0;
 		}
@@ -62,16 +66,47 @@ int weight_in(const PackedByteArray &data, int64_t face) {
 		}
 		return out;
 	};
-	constexpr int64_t COLLECTION = 0x74746366, OS2 = 0x4F532F32;
+}
+
+/// Where a table of a face starts, or 0.
+int64_t table_in(const Reader &number, int64_t face, int64_t table) {
 	const int64_t start = number(0, 4) == COLLECTION ? number(12 + 4 * face, 4) : 0;
 	const int64_t tables = number(start + 4, 2);
 	for (int64_t i = 0; i < tables; i++) {
 		const int64_t entry = start + 12 + 16 * i;
-		if (number(entry, 4) == OS2) {
-			return int(number(number(entry + 8, 4) + 4, 2));
+		if (number(entry, 4) == table) {
+			return number(entry + 8, 4);
 		}
 	}
 	return 0;
+}
+
+/// The weight that a font file says it has: `usWeightClass` in its `OS/2` table. Godot asks the names and the style bits, and
+/// gives 400 for bold files that have neither, such as the Japanese ones of macOS. 0 when there is no such table.
+int weight_in(const Reader &number, int64_t face) {
+	const int64_t table = table_in(number, face, OS2);
+	return table > 0 ? int(number(table + 4, 2)) : 0;
+}
+
+/// Whether every face of a file says that it is not bold. Reads some bytes, not the whole file.
+bool is_light(const String &path) {
+	const Ref<FileAccess> file = FileAccess::open(path, FileAccess::READ);
+	if (file.is_null()) {
+		return false;
+	}
+	const Reader number = [&file](int64_t at, int bytes) -> int64_t {
+		file->seek(at);
+		const PackedByteArray data = file->get_buffer(bytes);
+		return data.size() == bytes ? reader_of(data)(0, bytes) : 0;
+	};
+	const int64_t faces = number(0, 4) == COLLECTION ? number(8, 4) : 1;
+	for (int64_t i = 0; i < faces; i++) {
+		const int weight = weight_in(number, i);
+		if (weight == 0 || weight >= BOLD || table_in(number, i, FVAR) > 0) {
+			return false;
+		}
+	}
+	return true;
 }
 
 struct Script {
@@ -388,13 +423,26 @@ RID Fonts::open_system(const String &path, const String &name, const Font &font,
 	if (known != nullptr) {
 		return ts->font_has_char(*known, sample) ? *known : RID();
 	}
+	if (font.weight >= BOLD && font.weight < 700 && !is_picture(sample) && is_light(path)) {
+		// macOS gives a medium cut for 600, where browsers take the next one that is bold.
+		const String bolder = system_fonts::path_of(name, 700, font.italic);
+		if (!bolder.is_empty() && bolder != path) {
+			Font next = font;
+			next.weight = 700;
+			const RID found = open_system(bolder, name, next, sample);
+			if (found.is_valid()) {
+				stand_ins.insert(key, found);
+				return found;
+			}
+		}
+	}
 	const PackedByteArray &data = contents(path);
 	if (data.is_empty()) {
 		return RID();
 	}
 	const RID rid = cut(data, font.weight, font.italic);
 	const auto weight_of = [&](int64_t face) -> int64_t {
-		const int written = weight_in(data, face);
+		const int written = weight_in(reader_of(data), face);
 		return written > 0 ? written : ts->font_get_weight(rid);
 	};
 	int64_t best = -1;
@@ -415,18 +463,6 @@ RID Fonts::open_system(const String &path, const String &name, const Font &font,
 	ts->font_set_face_index(rid, best);
 	const bool axis = ts->font_supported_variation_list(rid).has(ts->name_to_tag("wght"));
 	if (!axis && font.weight >= BOLD && weight_of(best) < BOLD && !is_picture(sample)) {
-		// macOS gives a medium cut for 600, where browsers take the next one that is bold.
-		const String bolder = system_fonts::path_of(name, 700, font.italic);
-		if (font.weight < 700 && !bolder.is_empty() && bolder != path) {
-			Font next = font;
-			next.weight = 700;
-			const RID found = open_system(bolder, name, next, sample);
-			if (found.is_valid()) {
-				ts->free_rid(rid);
-				stand_ins.insert(key, found);
-				return found;
-			}
-		}
 		ts->font_set_embolden(rid, EMBOLDEN);
 	}
 	cuts.insert(key, rid);
