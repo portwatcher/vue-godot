@@ -2,6 +2,7 @@ mod common;
 
 use common::Page;
 use vuegodot_css_core::engine::{flag, hosted, Env};
+use vuegodot_css_core::style::Case;
 use vuegodot_css_core::table::{media_matches, MediaEnv};
 
 #[test]
@@ -1145,7 +1146,7 @@ fn lines_of_a_text_go_through_what_is_inside() {
     let (_, lines) = drawn(&mut page);
     // The red line under the blue text, the blue one through it, and none in the inline block.
     assert_eq!(lines.len(), 2, "{lines:?}");
-    assert_eq!((lines[0][3], lines[1][3]), (2.0, 2.0));
+    assert_eq!((lines[0][3], lines[1][3]), (2.0, 1.0));
     let colors: Vec<f32> = page.log.borrow().rects.iter().map(|r| r.1.r).collect();
     assert_eq!(colors, [1.0, 0.0]);
     // Only the look of the line changes: the text is drawn again.
@@ -1468,4 +1469,114 @@ fn a_relative_position_moves_inline_content() {
     // What comes after it stays, and so does the line.
     assert_eq!((next, height), ([20.0, 5.0, 20.0, 20.0], 30.0));
     assert_eq!(at("position: relative; display: inline-block; bottom: 10px").0[1], -10.0);
+}
+
+#[test]
+fn list_items_show_markers() {
+    let item = "display: list-item";
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "font-size: 20px; line-height: 30px"),
+        (2, 1, "ul", "", "display: block; padding: 0 0 0 40px; margin: 0; list-style: disc"),
+        (3, 2, "li", "", item),
+        (4, 2, "li", "", item),
+    ]);
+    for (text, parent) in [(5, 3), (6, 4)] {
+        page.engine.create_text(text, "aa");
+        page.engine.insert(text, parent, 0);
+    }
+    page.flush();
+    // 15 px of ascent: a bullet of 5 px.
+    assert_eq!((page.log.borrow().boxes, page.log.borrow().last_box), (2, [5.0, 5.0]));
+    assert_eq!(page.rect(5)[0], 40.0);
+    // Inside, the text comes after the bullet: 5 px, one more, and one letter.
+    page.engine.set_attribute(2, "style", Some("display: block; padding: 0; margin: 0; list-style: inside"));
+    assert_eq!(page.rect(5)[0], 26.0);
+    page.engine.set_attribute(2, "style", Some("display: block; padding: 0; margin: 0; list-style: none"));
+    page.flush();
+    let before = page.log.borrow().boxes;
+    page.engine.repaint();
+    assert_eq!(page.rect(5)[0], 0.0);
+    assert_eq!(page.log.borrow().boxes, before);
+    assert_eq!(page.log.borrow().live_paragraphs, 2);
+}
+
+#[test]
+fn numbers_of_a_list_follow_the_items() {
+    let item = "display: list-item";
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "font-size: 20px; line-height: 30px"),
+        (2, 1, "ol", "", "display: block; padding: 0; margin: 0; list-style: decimal inside"),
+        (3, 2, "li", "", item),
+        (4, 2, "li", "", item),
+        (5, 4, "ol", "", "display: block; padding: 0; margin: 0; list-style: lower-roman inside"),
+        (6, 5, "li", "", item),
+        (7, 2, "li", "", item),
+    ]);
+    let marker = |page: &mut Page, id: u32| {
+        page.flush();
+        let node = page.engine.node_of(id);
+        page.engine.markers[&node].to_string()
+    };
+    let all = |page: &mut Page| [3, 4, 6, 7].map(|id| marker(page, id));
+    assert_eq!(all(&mut page), ["1. ", "2. ", "i. ", "3. "]);
+    page.engine.set_attribute(2, "start", Some("4"));
+    page.engine.set_attribute(4, "value", Some("9"));
+    assert_eq!(all(&mut page), ["4. ", "9. ", "i. ", "10. "]);
+    page.engine.set_attribute(4, "value", None);
+    page.engine.set_attribute(2, "start", None);
+    page.engine.set_attribute(2, "reversed", Some(""));
+    assert_eq!(all(&mut page), ["3. ", "2. ", "i. ", "1. "]);
+    page.engine.remove(3);
+    assert_eq!([4, 7].map(|id| marker(&mut page, id)), ["2. ", "1. "]);
+}
+
+#[test]
+fn a_marker_inside_stands_before_blocks() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "font-size: 20px; line-height: 30px"),
+        (2, 1, "li", "", "display: list-item; list-style: inside"),
+        (3, 2, "p", "", "display: block; margin: 0; height: 10px"),
+    ]);
+    assert_eq!(page.rect(3)[1], 30.0);
+    page.engine.set_attribute(2, "style", Some("display: list-item; list-style: none"));
+    assert_eq!(page.rect(3)[1], 0.0);
+}
+
+#[test]
+fn text_transform_changes_what_a_control_shows_and_not_its_value() {
+    let shown = |case: Case, text: &str, keeps: bool| case.apply(text.to_string(), keeps);
+    // One letter stays one letter in a control, because the caret counts them.
+    assert_eq!((&*shown(Case::Upper, "straße", false), &*shown(Case::Upper, "straße", true)), ("STRASSE", "STRAßE"));
+    assert_eq!(shown(Case::Lower, "AbC", true), "abc");
+    assert_eq!(shown(Case::Capitalize, "it's two words", true), "It's Two Words");
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "input", "", "text-transform: uppercase; width: 100px; font-size: 20px")]);
+    page.engine.set_attribute(2, "placeholder", Some("a hint"));
+    page.flush();
+    assert_eq!(page.log.borrow().shaped, "A HINT");
+    let node = page.engine.node_of(2);
+    page.engine.set_text_state(node, Some("typed"), None);
+    page.flush();
+    assert_eq!(page.log.borrow().shaped, "TYPED");
+    assert_eq!(page.engine.control_value(node), "typed");
+}
+
+#[test]
+fn underlines_are_whole_pixels_of_the_screen() {
+    let line = |ratio: f32, style: &str| {
+        let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "p", "", style)]);
+        page.engine.set_screen(ratio, [0.0; 4]);
+        page.engine.create_text(3, "aa");
+        page.engine.insert(3, 2, 0);
+        page.flush();
+        let node = page.engine.node_of(3);
+        let line = page.engine.nodes[node as usize].style.text.lines.as_ref().unwrap()[0];
+        [line.thickness * ratio, line.offset * ratio]
+    };
+    // Measured in Chrome: thickness, and from the baseline to the line.
+    assert_eq!(line(1.0, "font-size: 16px; text-decoration: underline"), [1.0, 1.0]);
+    assert_eq!(line(1.0, "font-size: 20px; text-decoration: underline"), [2.0, 1.0]);
+    assert_eq!(line(2.0, "font-size: 16px; text-decoration: underline"), [3.0, 2.0]);
+    assert_eq!(line(2.0, "font-size: 24px; text-decoration: underline"), [4.0, 3.0]);
+    assert_eq!(line(3.0, "font-size: 16px; text-decoration: underline; text-decoration-thickness: 1.5px"), [5.0, 3.0]);
+    assert_eq!(line(1.0, "font-size: 18px; text-decoration: underline; text-underline-offset: .15em"), [1.0, 3.0]);
 }

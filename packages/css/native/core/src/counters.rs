@@ -2,6 +2,7 @@
 
 use crate::dom::{Kind, NodeId, NONE};
 use crate::engine::{Engine, DEEPEST};
+use crate::lists;
 use crate::style::Outer;
 use crate::value::Tok;
 use std::rc::Rc;
@@ -66,7 +67,7 @@ pub fn content(toks: &[Tok]) -> Vec<Part> {
 }
 
 /// A number in a counter style. Those that are not here, or cannot show the number, use digits.
-fn number(value: i32, look: &str) -> String {
+pub(crate) fn number(value: i32, look: &str) -> String {
     let letters = |first: u8| {
         let (mut rest, mut out) = (value, Vec::new());
         while rest > 0 {
@@ -110,11 +111,11 @@ impl Engine {
     /// Writes the numbers into the pseudo elements. Runs before the boxes of a new layout are built.
     pub fn count(&mut self) {
         if self.uses_counters && self.root != NONE {
-            self.count_in(self.root, 0, &mut Vec::new());
+            self.count_in(self.root, 0, &mut Vec::new(), &mut lists::outermost());
         }
     }
 
-    fn count_in(&mut self, node: NodeId, depth: usize, live: &mut Vec<Live>) {
+    fn count_in(&mut self, node: NodeId, depth: usize, live: &mut Vec<Live>, items: &mut lists::Counting) {
         let slot = &self.nodes[node as usize];
         if slot.style.outer == Outer::None || depth > DEEPEST || !matches!(slot.kind, Kind::Element | Kind::Pseudo) {
             return;
@@ -142,15 +143,20 @@ impl Engine {
         if self.nodes[node as usize].kind != Kind::Element {
             return;
         }
+        if self.nodes[node as usize].style.list_item {
+            self.count_item(node, items);
+        }
+        let mut own = self.open_list(node);
+        let items = own.as_mut().unwrap_or(items);
         let [before, after, _] = self.nodes[node as usize].pseudos;
         if before != NONE {
-            self.count_in(before, depth + 1, live);
+            self.count_in(before, depth + 1, live, items);
         }
         for index in 0..self.nodes[node as usize].children.len() {
-            self.count_in(self.nodes[node as usize].children[index], depth + 1, live);
+            self.count_in(self.nodes[node as usize].children[index], depth + 1, live, items);
         }
         if after != NONE {
-            self.count_in(after, depth + 1, live);
+            self.count_in(after, depth + 1, live, items);
         }
         // What the children made ends here.
         live.retain(|c| c.depth <= depth);

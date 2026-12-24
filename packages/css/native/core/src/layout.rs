@@ -3,9 +3,9 @@
 use crate::container::Containment;
 use crate::dom::{Tree, Kind, NodeId, NONE};
 use crate::engine::{flag, hosted, Engine, LAYOUT_STACK};
-use crate::host::{object, wrap, Run, Seg};
+use crate::host::{features, object, wrap, Run, Seg};
 use crate::parts::Parts;
-use crate::style::{Align, Case, Ident, LineHeight, OverflowWrap, Style, VAlign, WordBreak, WrapStyle};
+use crate::style::{Align, Ident, LineHeight, OverflowWrap, Style, VAlign, WordBreak, WrapStyle};
 use crate::value::Calc;
 use std::rc::Rc;
 use taffy::geometry::{Point, Rect, Size};
@@ -66,6 +66,8 @@ pub enum Item {
     Text(NodeId),
     /// An inline-level box.
     Atom(NodeId),
+    /// The bullet of a list item, inside.
+    Bullet(NodeId),
     /// Margin, border and padding where an inline element begins or ends.
     Opening,
     /// Also a text of which nothing is left.
@@ -103,6 +105,8 @@ pub struct Ifc {
     measured: Vec<((AvailableSpace, bool), Size<f32>)>,
     pub placed: Vec<Placed>,
     pub color_key: u64,
+    /// Of the first line.
+    pub baseline: Option<f32>,
 }
 
 /// The `item` of an ellipsis, which belongs to the block.
@@ -192,6 +196,7 @@ impl Engine {
             measured: Vec::new(),
             placed: Vec::new(),
             color_key: 0,
+            baseline: None,
         };
         // Collapsible white space at the start of a line disappears.
         let mut space = true;
@@ -237,6 +242,16 @@ impl Engine {
         let slot = &self.nodes[node as usize];
         let style = slot.style.clone();
         if slot.kind == Kind::Text || own_text {
+            if slot.kind == Kind::Element && style.marker().is_some_and(|m| m.inside) && !self.shows_alt(node) {
+                match self.marker_text(node) {
+                    Some(text) => push(ifc, within, Item::Text(node), text.to_string(), 0.0),
+                    None => {
+                        let advance = self.bullet(&style).advance;
+                        push(ifc, within, Item::Bullet(node), String::new(), advance);
+                    }
+                }
+                return;
+            }
             let raw = slot.text.clone().unwrap_or_else(|| "".into());
             let text = collapse(&raw, &style, space);
             if !text.is_empty() {
@@ -412,7 +427,8 @@ impl Engine {
                 letter_spacing: style.text.letter_spacing,
                 width: ifc.atoms[index].width + ifc.edges[index],
                 features: match item {
-                    Item::Atom(_) => object::BOX,
+                    Item::Atom(_) | Item::Bullet(_) => object::BOX,
+                    Item::Text(node) if self.nodes[*node as usize].style.list_item && self.nodes[*node as usize].kind == Kind::Element => style.text.features | features::TABULAR,
                     Item::Opening => object::OPENING_EDGE,
                     Item::Closing => object::CLOSING_EDGE,
                     _ => style.text.features | style.text.line_break,
@@ -996,6 +1012,7 @@ impl Engine {
                         let baseline = baseline - self.inline_shift(text) + dy;
                         ifc.placed.push(Placed { item: seg.run, seg: seg.handle, x: x + dx, width, baseline, ascent, descent });
                     }
+                    Item::Bullet(_) => ifc.placed.push(Placed { item: seg.run, seg: 0, x, width, baseline, ascent: 0.0, descent: 0.0 }),
                     _ => {}
                 }
             }
@@ -1038,6 +1055,7 @@ impl Engine {
             offset: Point { x: border.left, y: border.top },
         });
         output.baselines.first = first_baseline;
+        ifc.baseline = first_baseline;
         output.baselines.last = last_baseline;
         for (order, &outside) in ifc.outside.iter().enumerate() {
             output.oof_candidates.push(OofCandidate {
@@ -1362,21 +1380,7 @@ fn collapse(raw: &str, style: &Rc<Style>, space: &mut bool) -> String {
             }
         }
     }
-    match style.text.case {
-        Case::None => out,
-        Case::Upper => out.to_uppercase(),
-        Case::Lower => out.to_lowercase(),
-        Case::Capitalize => {
-            let mut start = true;
-            out.chars()
-                .flat_map(|c| {
-                    let upper = start && c.is_alphabetic();
-                    start = !c.is_alphanumeric() && c != '\'';
-                    if upper { c.to_uppercase().collect::<Vec<_>>() } else { vec![c] }
-                })
-                .collect()
-        }
-    }
+    style.text.case.apply(out, false)
 }
 
 // ------------------------------------------------------------ Taffy traits

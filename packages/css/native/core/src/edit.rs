@@ -216,7 +216,7 @@ impl Engine {
         if shown.is_empty() {
             shown.push(select);
         }
-        let labels: Vec<String> = shown.into_iter().map(|n| self.option_label(n)).filter(|l| !l.is_empty()).collect();
+        let labels: Vec<String> = shown.into_iter().map(|n| style.text.case.apply(self.option_label(n), true)).filter(|l| !l.is_empty()).collect();
         let font = self.font_of(style);
         labels.iter().fold(0.0, |widest, label| {
             let (paragraph, width) = self.host.shape(&[run_of(label, font, style)]);
@@ -834,6 +834,8 @@ impl Engine {
             self.host.free_paragraph(paragraph);
         }
         let style_now = if placeholder { &look } else { style };
+        // The value stays as it is typed.
+        let text = style_now.text.case.apply(text, !placeholder);
         let (above, below, ..) = self.text_extent(style_now);
         let font = self.font_of(style_now);
         let t = &style_now.text;

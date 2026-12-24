@@ -23,6 +23,8 @@ pub struct Painted {
     state: ItemState,
     /// How far the box moved to reach a pixel of the screen, down. The baselines depend on it.
     nudge: f32,
+    /// The baseline of the marker outside of a list item.
+    marker: Option<f32>,
 }
 
 impl Painted {
@@ -254,6 +256,7 @@ impl Engine {
         }
         let order = self.paint_order(node, lifts);
         let behind = order.iter().filter(|(rank, _)| *rank < 0).count();
+        let marker = self.marker_place(node);
         let Some(state) = self.nodes[node as usize].layout.as_deref_mut() else { return };
         let split = behind > 0 && (state.ifc.is_some() || state.parts != 0);
         let had_front = state.front != 0;
@@ -268,7 +271,7 @@ impl Engine {
         let moved = old.as_deref().is_none_or(|p| p.state != next);
         let same = |p: &Painted| {
             let still = p.size.iter().zip(size).all(|(a, b)| (a - b).abs() < 0.01) && (!holds_text || (p.nudge - nudge).abs() < 0.01);
-            p.version == version && p.cut == cut && still && Rc::ptr_eq(&p.style, &style)
+            p.version == version && p.marker == marker && p.cut == cut && still && Rc::ptr_eq(&p.style, &style)
         };
         let redraw = !old.as_deref().is_some_and(|p| same(p) && p.state.masked == next.masked && p.state.clip == next.clip) || had_front != split;
         if moved {
@@ -331,12 +334,15 @@ impl Engine {
                 }
             }
             let over = if split { front } else { item };
+            if let Some(baseline) = marker {
+                self.draw_marker(node, over, baseline);
+            }
             self.draw_parts(node, over, size);
             self.draw_lines(node, over, place);
             self.draw_control(node, over);
         }
         if let Some(state) = self.nodes[node as usize].layout.as_deref_mut() {
-            state.painted = Some(Box::new(Painted { style: style.clone(), size, cut, version, state: next, nudge }));
+            state.painted = Some(Box::new(Painted { style: style.clone(), size, cut, version, state: next, nudge, marker }));
         }
         for (index, (_, child)) in order.into_iter().enumerate() {
             let lifted = lifts.all.contains(&child);
@@ -902,6 +908,13 @@ impl Engine {
             let Some(placed) = ifc.placed.get(index) else { return };
             let owner = match ifc.items.get(placed.item as usize) {
                 Some(Item::Text(text)) => *text,
+                Some(&Item::Bullet(owner)) => {
+                    // The bullet of a list item is in its box or in an anonymous one there.
+                    let at = [placed.x, placed.baseline];
+                    let style = self.nodes[owner as usize].style.clone();
+                    self.draw_bullet(&style, node, item, at);
+                    continue;
+                }
                 None if placed.item == DOTS => node,
                 _ => continue,
             };
@@ -925,7 +938,7 @@ impl Engine {
                 self.host.draw_text(item, placed.seg, placed.x, baseline, text.color.clamped());
             }
             for line in with(line::THROUGH) {
-                self.host.draw_rect(item, rect(line, -placed.ascent / 3.0 - line.thickness / 2.0), line.color.clamped());
+                self.host.draw_rect(item, rect(line, -placed.ascent / 3.0 - line.half), line.color.clamped());
             }
         }
     }

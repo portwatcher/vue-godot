@@ -141,6 +141,8 @@ pub struct Engine {
     pub paint_dirty: bool,
     /// A style with a counter was seen.
     pub uses_counters: bool,
+    /// The numbers of list items, as they show.
+    pub markers: HashMap<NodeId, Rc<str>>,
     /// Nodes that show an SVG document with animations, and when they were last drawn.
     pub moving_pictures: Vec<NodeId>,
     pub pictures_at: f64,
@@ -181,6 +183,9 @@ pub struct Names {
     pub legend: Atom,
     pub option: Atom,
     pub optgroup: Atom,
+    /// `<ol>`, `<ul>` and `<menu>`.
+    pub lists: [Atom; 3],
+    li: Atom,
     class: Atom,
     lang: Atom,
     style: Atom,
@@ -252,6 +257,8 @@ impl Engine {
             legend: a("legend"),
             option: a("option"),
             optgroup: a("optgroup"),
+            lists: [a("ol"), a("ul"), a("menu")],
+            li: a("li"),
             state_attrs: vec![
                 (a("disabled"), state::DISABLED),
                 (a("checked"), state::CHECKED),
@@ -292,6 +299,7 @@ impl Engine {
             layout_dirty: true,
             paint_dirty: true,
             uses_counters: false,
+            markers: HashMap::new(),
             moving_pictures: Vec::new(),
             pictures_at: 0.0,
             blank: Rc::new(style::initial(style::initial_text(), None)),
@@ -623,6 +631,7 @@ impl Engine {
             self.moving.retain(|n| *n != node);
         }
         self.containers.retain(|n| *n != node);
+        self.markers.remove(&node);
         self.forget_scroll(node);
         self.forget_gestures(node);
         if self.root == node {
@@ -726,6 +735,10 @@ impl Engine {
         if let Some((_, bit)) = self.names.state_attrs.iter().find(|(n, _)| *n == name) {
             let bit = *bit;
             self.set_state(id, bit, value.is_some());
+        }
+        // `start`, `reversed` and `value` give other numbers.
+        if self.uses_counters && self.element(node).is_some_and(|e| e.tag == self.names.li || self.names.lists.contains(&e.tag)) {
+            self.layout_dirty = true;
         }
         let is_id = name == self.names.id;
         let id_atom = if is_id { self.atoms.intern(value.unwrap_or("")) } else { 0 };
@@ -1030,6 +1043,7 @@ impl Engine {
             || old.order != next.order
             || old.text.case != next.text.case
             || old.text.preserve != next.text.preserve
+            || (old.list_item || next.list_item) && old.marker() != next.marker()
             // An anonymous box holds the text.
             || (matches!(next.layout.display, Display::Flex | Display::Grid)
                 && (self.nodes[node as usize].kind == Kind::Pseudo || self.shows_alt(node))
@@ -1150,7 +1164,7 @@ impl Engine {
             style.layout.size = taffy::geometry::Size::auto();
         }
         let style = Rc::new(style);
-        self.uses_counters |= style.counters.is_some();
+        self.uses_counters |= style.counters.is_some() || crate::lists::counts(&style);
         if sharable {
             self.share.insert(key, (parent.clone(), style.clone()));
         }
@@ -1522,6 +1536,10 @@ impl Engine {
                 legend = at.map_or(NONE, |at| flat.remove(at));
             }
             let style = self.nodes[node as usize].style.clone();
+            // A marker inside is the start of the first line.
+            if kind == Kind::Element && !self.shows_alt(node) && style.marker().is_some_and(|m| m.inside) {
+                flat.insert(0, node);
+            }
             let items = matches!(style.layout.display, Display::Flex | Display::Grid) && kind != Kind::Anonymous;
             let own_text = kind == Kind::Pseudo || self.shows_alt(node);
             // The text of a flex or grid box is an item, also where the text is no node.
