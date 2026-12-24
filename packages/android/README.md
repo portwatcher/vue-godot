@@ -316,7 +316,7 @@ onBeforeUnmount(() => camera.value?.stop())
 | App while the camera runs, in the demo | 53 to 57 frames a second |
 | `takeJpeg()` in 640 x 360 | 13 to 42 ms |
 | `readGrey(32, 18)` | 0.6 to 1.6 ms |
-| Memory of the app before the first camera, and after 60 cameras and `stop()` | 168 MB, 210 MB. The 40 MB were still there 3 s after `stop()`; they do not grow between the 20th and the 60th camera |
+| Memory of the app before the first camera, and after 60 cameras and `stop()` | 203 MB, 202 MB |
 
 - Godot's own `CameraServer` is not used. By its source, in Godot 4.8 it turns the front camera by 180°
   too much in landscape, and it does not say why a camera did not open or ended.
