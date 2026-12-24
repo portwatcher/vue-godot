@@ -89,6 +89,11 @@ beginning. A download goes on only while the app is on the screen.
   back to the last good version. An app can also be ended by the user or the system during a
   trial, so after one failure `accepts()` still says `ok` and `download()` uses the file that is
   there; after two the version is refused.
+- **A main scene that does not load** ends the trial at once. The first start of a new version loads
+  the main scene before Godot does. When a script of the scene is broken, the app starts again by
+  itself with the last good version; Godot alone would show "Unable to start engine!" and wait. There
+  is one such restart, and none when the failure cannot be saved. An error after the scene has loaded
+  is for the app to show.
 - **A newer app wins.** After the installation of an app with the same or a higher version, its
   older packs are deleted.
 - **User data is not touched.** The add-on writes only to `user://vue_godot_updater`.
@@ -113,7 +118,7 @@ It needs Node.js 20.15 or newer.
 ## Tests
 
 `npm test` needs only Node.js. `GODOT_BIN=<Godot> npm run smoke` runs the add-on in Godot: every
-refusal, a broken connection, a killed app, damaged files, and the way back.
+refusal, a broken connection, a killed app, damaged files, a broken main scene, and the way back.
 
 ## Requirements
 

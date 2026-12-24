@@ -6,7 +6,7 @@ extends Node
 ##   [autoload]
 ##   VueGodotUpdater="*res://addons/vuegodot_updater/updater.gd"
 ##
-## Everything happens in _init: Godot makes the autoloads, then loads the main
+## The mount happens in _init: Godot makes the autoloads, then loads the main
 ## scene with its scripts, and calls _ready only after that.
 ##
 ## A pack is code. Its manifest must have a valid signature of one of the public
@@ -36,6 +36,9 @@ var _running := { "version": 0, "name": "" }
 ## the user can try again without a download. failures: version (as text) -> count.
 var _state := _empty_state()
 var _boot_usec := 0
+## Of a trial start only: keeps the main scene until Godot takes it from the cache.
+var _main_scene: PackedScene
+var _is_broken := false
 
 var _request: HTTPRequest
 var _pending := {}
@@ -54,9 +57,15 @@ func _init() -> void:
 func _ready() -> void:
 	# Godot turns _process on right before this. A download can already run.
 	set_process(_request != null)
+	_main_scene = null
+	if _is_broken:
+		restart()
 
 
 func _notification(what: int) -> void:
+	# Now every autoload exists, as when Godot loads the main scene, which is its next step.
+	if what == NOTIFICATION_PARENTED and _state.trying:
+		_try_main_scene()
 	if what == NOTIFICATION_PREDELETE and Engine.has_singleton("VueGodotUpdater"):
 		Engine.unregister_singleton("VueGodotUpdater")
 
@@ -210,6 +219,29 @@ func _boot() -> void:
 	if JSON.stringify(_state) != before:
 		_save()
 	_clean()
+
+
+## Without a main scene Godot does not run the app: on Android it shows "Unable to start engine!" and
+## waits. So load the scene of a new pack first. When that fails, an empty scene takes its place, and
+## _ready starts the app again, with the last good version.
+func _try_main_scene() -> void:
+	var path := ResourceUID.ensure_path(ProjectSettings.get_setting_with_override("application/run/main_scene"))
+	_main_scene = ResourceLoader.load(path) as PackedScene
+	if _main_scene != null and _main_scene.can_instantiate():
+		return
+	push_error("Version %s does not start: %s does not load" % [_running.version, path])
+	var before := _state.duplicate(true)
+	_drop_next(true)
+	# Only a saved state makes sure that the next start does not try the same pack: no endless restarts.
+	if not _save():
+		_state = before
+		return
+	var root := Node.new()
+	_main_scene = PackedScene.new()
+	_main_scene.pack(root)
+	root.free()
+	_main_scene.take_over_path(path)
+	_is_broken = true
 
 
 func _drop_next(failed: bool) -> void:

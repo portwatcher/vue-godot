@@ -75,11 +75,11 @@ const serve = (body, { cutAt, status = 200, slow = false, once = false } = {}) =
 
 let userFolder
 /** Starts the app; the result has the value of each report. */
-function run(commands = [], { killOn, check = true } = {}) {
+function run(commands = [], { killOn, check = true, needsStart = true, lock = false } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(executable, [
       '--headless', '--audio-driver', 'Dummy', '--path', project, '--', ...commands.map((command) => JSON.stringify(command)),
-    ])
+    ], { env: { ...process.env, ...(lock && { SMOKE_LOCK: '1' }) } })
     let output = ''
     const timer = setTimeout(() => child.kill('SIGKILL'), 60_000)
     const read = (chunk) => {
@@ -95,12 +95,16 @@ function run(commands = [], { killOn, check = true } = {}) {
       const start = reports.find(([name]) => name === 'start')?.[1]
       // A release build crashes where the editor only prints this.
       if (check && output.includes('SCRIPT ERROR')) return reject(new Error(output))
+      const seen = {
+        loads: output.match(/^LOAD$/gm)?.length ?? 0, early: /^EARLY$/m.test(output), restarts: /^RESTART$/m.test(output),
+      }
+      if (!start && !needsStart) return resolve({ output, ...seen })
       if (!start) return reject(new Error(`The app did not start:\n${output}`))
       userFolder ??= start.user
       if (!killOn && reports.length !== commands.length + 1) {
         return reject(new Error(`A command has no report:\n${output}`))
       }
-      resolve({ start, results: reports.slice(1).map(([, value]) => value), output, running: check ? runningVersion(start) : undefined })
+      resolve({ start, ...seen, results: reports.slice(1).map(([, value]) => value), output, running: check ? runningVersion(start) : undefined })
     })
   })
 }
@@ -113,6 +117,16 @@ function runningVersion({ state, text, code }) {
   assert.equal(code, state.running.version)
   assert.equal(state.running.name, `v${state.running.version}`)
   return state.running.version
+}
+
+/** Starts the app, and again as often as it asks for that. */
+async function runAll() {
+  const starts = []
+  do {
+    assert.ok(starts.length < 5, 'The app restarts without an end')
+    starts.push(await run([], { needsStart: false }))
+  } while (starts.at(-1).restarts)
+  return starts
 }
 
 const signed = ({ manifest, signature }) => ({ manifest, signature })
@@ -213,6 +227,45 @@ const cases = {
     assert.equal(results[2], 'ok')
     await update(4)
     assert.equal((await run()).running, 4)
+  },
+  async 'a main scene that does not load: one restart, and the good version runs'() {
+    await update(2)
+    const broken = release(3, { files: [['main.tscn', 'not a scene']] })
+    await get(broken)
+    for (const [verdict, failed] of [['ok', []], ['failed-before', [3]]]) {
+      const starts = await runAll()
+      assert.deepEqual(starts.map(({ restarts }) => restarts), [true, false])
+      assert.equal(starts[1].running, 2)
+      assert.deepEqual(starts[1].start.state.failed, failed)
+      // The first time this uses the file that is there.
+      assert.deepEqual((await run([accepts(broken), download(broken)])).results.map((value) => value.result ?? value), [verdict, [failed.length ? verdict : '']])
+    }
+    assert.equal(files().length, 2)
+  },
+  async 'no restart when the failed start cannot be written down'() {
+    await update(2)
+    await get(release(3, { files: [['main.tscn', 'not a scene']] }))
+    // The disk is full after the note of the trial, and stays full.
+    const locked = await run([], { needsStart: false, lock: true })
+    try {
+      assert.equal(locked.start, undefined)
+      assert.equal(locked.restarts, false)
+      for (let i = 0; i < 2; i++) assert.equal((await run()).running, 2)
+    } finally {
+      fs.chmodSync(updaterFolder(), 0o700)
+    }
+    assert.deepEqual((await run()).start.state.failed, [])
+    // One failure is counted, not one for each start.
+    assert.equal(JSON.parse(fs.readFileSync(path.join(updaterFolder(), 'state.json'), 'utf-8')).failures['3'], 1)
+  },
+  async 'only a trial loads the main scene first, and Godot does not load it again'() {
+    const builtIn = await run()
+    assert.deepEqual([builtIn.loads, builtIn.early], [1, false])
+    await get(release(2))
+    const trial = await run([confirm])
+    assert.deepEqual([trial.running, trial.loads, trial.early], [2, 1, true])
+    const normal = await run()
+    assert.deepEqual([normal.running, normal.loads, normal.early], [2, 1, false])
   },
   async 'no other download while a version is on trial'() {
     await get(release(2))
@@ -385,6 +438,7 @@ const cases = {
 fs.mkdirSync(project)
 fs.cpSync(path.join(here, '../addon'), path.join(project, 'addons'), { recursive: true })
 fs.copyFileSync(path.join(here, 'smoke.gd'), path.join(project, 'main.gd'))
+fs.copyFileSync(path.join(here, 'probe.gd'), path.join(project, 'probe.gd'))
 fs.writeFileSync(path.join(project, 'main.tscn'), '[gd_scene load_steps=2 format=3]\n\n[ext_resource type="Script" path="res://main.gd" id="1"]\n\n[node name="Main" type="Node"]\nscript = ExtResource("1")\n')
 fs.writeFileSync(path.join(project, 'project.godot'), `config_version=5
 
@@ -398,6 +452,7 @@ config/custom_user_dir_name="${NAME}"
 [autoload]
 
 VueGodotUpdater="*res://addons/vuegodot_updater/updater.gd"
+Probe="*res://probe.gd"
 `)
 
 let failures = 0
