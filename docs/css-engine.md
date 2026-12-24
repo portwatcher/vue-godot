@@ -54,6 +54,9 @@ transform on that item, without JavaScript, cascade or layout.
 - `CssSurface` breaks lines itself. Godot gives the places where a line can break; `word-break`, `overflow-wrap`, `text-wrap` and
   the spaces at the end of a line follow CSS. `overflow-wrap: anywhere` makes the minimum width of the box smaller, `break-word`
   does not.
+- `word-break: keep-all` with `overflow-wrap: anywhere` breaks a long Chinese or Japanese text at any letter. Chrome then even begins a
+  line with `、` or ends one with `「`. Here such a line ends a letter or more earlier, where the rules of the language allow it. This is
+  on purpose: `@supports (word-break: auto-phrase)` is false, so pages that Chrome breaks by phrases come here with `keep-all`.
 - A font with an `opsz` axis gets the font size as its optical size, in steps of half a pixel (`font-optical-sizing: auto`).
 - `monospace` is the monospaced font of the system.
 - `text-overflow: ellipsis` and `line-clamp` cut a line between two letters and add the dots. The box keeps the scroll width of the
@@ -205,6 +208,8 @@ Special attributes:
 - A change back in the middle takes only the time that has passed, as in a browser.
 - Opacity and transforms change the canvas item only: no layout, and nothing is drawn again. Every other property computes the
   style of the element for each frame, and its layout when the property moves boxes.
+- `color-mix(in oklch, …)` uses the hue of a colour that is written in `oklch()` or comes from such a mix, even when it has no chroma, as
+  Chrome does. All other greys, and `none`, take the hue of the other side. `currentcolor` counts as one of the other greys.
 - Colours mix in Oklab. Chrome mixes older colour forms in sRGB, so the colours in the middle can differ a little.
 - An animation of a `transform` with several functions mixes the sum of the functions, not each function.
 

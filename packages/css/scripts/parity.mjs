@@ -59,7 +59,7 @@ for (const name of names) {
     group.all++
     if (worst <= 1) group.exact++
     else group.off.push({ node, mine, delta, worst })
-    if (isText && node.lines === 1 && mine[2] >= 0) group.widths.push(Math.abs(delta[2]) / node.rect[2])
+    if (isText && node.lines.length === 1 && mine[2] >= 0) group.widths.push(Math.abs(delta[2]) / node.rect[2])
   }
   if (shapes) console.log(`\n${name}: ${shapes} nodes inside <svg> are not compared as boxes`)
   const widths = texts.widths.sort((a, b) => a - b)

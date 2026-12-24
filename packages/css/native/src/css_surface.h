@@ -54,6 +54,8 @@ class CssSurface : public Control {
 		bool breaks = false;
 		/// Found when the text first wraps, for the `word-break` in `stops_for`.
 		std::vector<Stop> stops;
+		/// Where a line could also end, were it not for `keep-all`.
+		std::vector<int64_t> kept;
 		uint32_t stops_for = UINT32_MAX;
 	};
 	struct Segment {
@@ -136,6 +138,7 @@ class CssSurface : public Control {
 	Dictionary opentype_features(uint32_t bits) const;
 	float place_in(const Paragraph &paragraph, int64_t at) const;
 	void find_stops(Paragraph &paragraph, uint32_t flags) const;
+	int64_t place_for_mark(const Paragraph &paragraph, int64_t from, int64_t to) const;
 	void greedy_lines(const Paragraph &paragraph, float limit, uint32_t flags, std::vector<std::pair<int64_t, int64_t>> &out) const;
 	void choose_lines(const Paragraph &paragraph, float limit, uint32_t flags, std::vector<std::pair<int64_t, int64_t>> &out) const;
 	uint32_t shape(const VgcssRun *runs, size_t count, float *width);

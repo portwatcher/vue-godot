@@ -46,7 +46,8 @@ constexpr float PI = 3.14159265f;
 constexpr size_t BALANCED_LINES = 6;
 
 /// `BOX` is an inline-level box, and `OPENING` and `CLOSING` are the edges of inline elements.
-enum Letter : uint8_t { SPACE = 1, NEWLINE = 2, LETTER = 4, BOX = 8, OPENING = 16, CLOSING = 32 };
+/// `MARK` is a comma, a stop, a bracket or a quotation mark of Chinese and Japanese text.
+enum Letter : uint8_t { SPACE = 1, NEWLINE = 2, LETTER = 4, BOX = 8, OPENING = 16, CLOSING = 32, MARK = 64 };
 /// The numbers of `object` in core/src/host.rs.
 enum Object : uint32_t { OBJECT_BOX = 1, OBJECT_OPENING = 2 };
 
@@ -60,7 +61,17 @@ uint8_t letter_of(char32_t c) {
 	}
 	const auto in = [c](char32_t from, char32_t to) { return c >= from && c <= to; };
 	const bool letter = in('0', '9') || in('A', 'Z') || in('a', 'z') || in(0xC0, 0x1FFF) || in(0x3005, 0x3007) || in(0x3041, 0x309F) || in(0x30A1, 0x30FA) || in(0x30FC, 0x4DBF) || in(0x4E00, 0xA4CF) || in(0xAC00, 0xD7FF) || in(0xF900, 0xFAFF) || in(0xFF10, 0xFF19) || in(0xFF21, 0xFF3A) || in(0xFF41, 0xFF5A) || in(0xFF66, 0xFFDC) || in(0x20000, 0x3FFFF);
-	return letter ? LETTER : 0;
+	if (letter) {
+		return LETTER;
+	}
+	const bool mark = in(0x3001, 0x3003) || in(0x3008, 0x3011) || in(0x3014, 0x301F) || c == 0x30FB || in(0xFF01, 0xFF0F) || in(0xFF1A, 0xFF20) || in(0xFF3B, 0xFF40) || in(0xFF5B, 0xFF65);
+	return mark ? MARK : 0;
+}
+
+/// Chinese shares its quotation marks, dashes and dots with other languages. The letters next to one tell what it is.
+bool is_shared_mark(const String &text, int64_t at) {
+	const auto wide = [&](int64_t i) { return i >= 0 && i < text.length() && text[i] >= 0x2E80; };
+	return text[at] >= 0x2014 && text[at] <= 0x2026 && (wide(at - 1) || wide(at + 1));
 }
 
 double now() {
@@ -354,7 +365,7 @@ uint32_t CssSurface::shape(const VgcssRun *runs, size_t count, float *width) {
 			const Fonts::Cut cut = fonts->cut_for(run.size);
 			info.length = text.length();
 			for (int64_t c = 0; c < info.length; c++) {
-				paragraph.letters.push_back(letter_of(text[c]));
+				paragraph.letters.push_back(is_shared_mark(text, c) ? MARK : letter_of(text[c]));
 			}
 			info.scale = run.size / float(cut.shaped);
 			info.dense = cut.dense;
@@ -438,6 +449,7 @@ void CssSurface::find_stops(Paragraph &paragraph, uint32_t flags) const {
 	};
 	const PackedInt32Array ranges = ts->shaped_text_get_line_breaks(paragraph.shaped, 0.01, 0, TextServer::BREAK_MANDATORY | TextServer::BREAK_WORD_BOUND);
 	std::vector<int64_t> found;
+	paragraph.kept.clear();
 	int64_t from = 0;
 	for (int64_t r = 1; r < ranges.size(); r += 2) {
 		const int64_t next = ranges[r];
@@ -454,6 +466,8 @@ void CssSurface::find_stops(Paragraph &paragraph, uint32_t flags) const {
 		}
 		if (mode != vgcss::WRAP_KEEP_ALL || !inside_word(next)) {
 			found.push_back(next);
+		} else {
+			paragraph.kept.push_back(next);
 		}
 		from = next;
 	}
@@ -484,6 +498,24 @@ void CssSurface::find_stops(Paragraph &paragraph, uint32_t flags) const {
 	}
 }
 
+/// `keep-all` and `anywhere` together break a long text at any character. Browsers then even begin a line with a comma.
+/// Here such a line ends earlier, at a place where the rules of the language let it end without `keep-all`.
+int64_t CssSurface::place_for_mark(const Paragraph &paragraph, int64_t from, int64_t to) const {
+	const std::vector<uint8_t> &letters = paragraph.letters;
+	int64_t left = to - 1, right = to;
+	while (left > from && (letters[size_t(left)] & (OPENING | CLOSING)) != 0) {
+		left--;
+	}
+	while (right + 1 < int64_t(letters.size()) && (letters[size_t(right)] & (OPENING | CLOSING)) != 0) {
+		right++;
+	}
+	if (((letters[size_t(left)] | letters[size_t(right)]) & MARK) == 0) {
+		return to;
+	}
+	const auto next = std::upper_bound(paragraph.kept.begin(), paragraph.kept.end(), to);
+	return next != paragraph.kept.begin() && *(next - 1) > from ? *(next - 1) : to;
+}
+
 /// Fills each line as far as it goes. A line is its first character and the end without white space.
 void CssSurface::greedy_lines(const Paragraph &paragraph, float limit, uint32_t flags, std::vector<std::pair<int64_t, int64_t>> &out) const {
 	const std::vector<Paragraph::Stop> &stops = paragraph.stops;
@@ -510,6 +542,11 @@ void CssSurface::greedy_lines(const Paragraph &paragraph, float limit, uint32_t 
 					const int64_t after = ts->shaped_text_next_character_pos(paragraph.shaped, to);
 					const float after_x = after > to ? place_in(paragraph, after) : INFINITY;
 					if (after_x - from_x > room) {
+						const int64_t better = place_for_mark(paragraph, from, to);
+						if (better != to) {
+							to = better;
+							to_x = place_in(paragraph, to);
+						}
 						out.emplace_back(from, to);
 						from = to;
 						from_x = to_x;
