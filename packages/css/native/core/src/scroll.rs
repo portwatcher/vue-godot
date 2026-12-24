@@ -10,6 +10,8 @@ use taffy::style::{LengthPercentageAuto, Overflow, Position};
 pub struct Scrolling {
     /// `sticky` boxes, and `fixed` ones that stay in the viewport.
     pub pinned: Vec<NodeId>,
+    /// Boxes with a sleeve, which follows the scroll positions of the boxes that it stands for.
+    pub sleeved: Vec<NodeId>,
     pub motions: Vec<Motion>,
     /// Boxes that moved since the last frame.
     pub moved: Vec<NodeId>,
@@ -344,6 +346,9 @@ impl Engine {
                 self.refresh_item(pinned);
             }
         }
+        for index in 0..self.scroll.sleeved.len() {
+            self.refresh_sleeve(self.scroll.sleeved[index]);
+        }
         if !self.scroll.moved.contains(&node) {
             self.scroll.moved.push(node);
         }
@@ -380,7 +385,7 @@ impl Engine {
     /// The node goes away: nothing here may hold its number.
     pub fn forget_scroll(&mut self, node: NodeId) {
         self.scroll.motions.retain(|m| m.node != node);
-        for list in [&mut self.scroll.pinned, &mut self.scroll.moved, &mut self.scroll.ending] {
+        for list in [&mut self.scroll.pinned, &mut self.scroll.sleeved, &mut self.scroll.moved, &mut self.scroll.ending] {
             list.retain(|n| *n != node);
         }
     }

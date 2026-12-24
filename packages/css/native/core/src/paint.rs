@@ -34,6 +34,15 @@ impl Painted {
     }
 }
 
+/// An item around a box with a `z-index`. The box sorts further out than the boxes that clip and scroll it, so it is not in
+/// their items, and this one does their work.
+pub struct Sleeve {
+    pub item: u32,
+    state: ItemState,
+    /// The box with round corners that cut the content, and their radii. Only a paint decides about it.
+    round: Option<(NodeId, Corners)>,
+}
+
 /// Boxes with a `z-index` that a box further out paints, because no box between them starts a stacking context.
 #[derive(Default)]
 pub struct Lifts {
@@ -43,10 +52,9 @@ pub struct Lifts {
 }
 
 impl Style {
-    /// Whether the style leaves the boxes inside to the stacking context outside. A box that clips keeps them too, because
-    /// the engine clips with the item of the box.
+    /// Whether the style leaves the boxes inside to the stacking context outside.
     pub fn lets_through(&self) -> bool {
-        !self.isolates && self.opacity == 1.0 && !self.holds_fixed() && self.mask.is_none() && !self.clips && !matches!(self.layout.position, Position::Fixed | Position::Sticky)
+        !self.isolates && self.opacity == 1.0 && !self.holds_fixed() && self.mask.is_none() && !matches!(self.layout.position, Position::Fixed | Position::Sticky)
     }
 }
 
@@ -73,6 +81,7 @@ impl Engine {
         }
         self.paint_dirty = false;
         self.scroll.pinned.clear();
+        self.scroll.sleeved.clear();
         let lifts = self.lifts();
         self.paint_box(self.root, 0, 0, Place { from: [0.0; 2], base: [0.0; 2], cut: [[0.0; 2]; 4], masked: false }, &lifts);
     }
@@ -330,8 +339,140 @@ impl Engine {
             let lifted = lifts.all.contains(&child);
             let from = if lifted { self.place_of(self.paint_parent(child)) } else { place };
             let cut = if lifted { [[0.0; 2]; 4] } else { self.shared_corners(node, child, &style, size, &inner, cut) };
-            let index = index + usize::from(split && index >= behind);
-            self.paint_box(child, item, index as i32, Place { from, base: place, cut, masked: masked || next.masked != 0 || next.clip == 2 }, lifts);
+            let index = (index + usize::from(split && index >= behind)) as i32;
+            let masked = masked || next.masked != 0 || next.clip == 2;
+            let sleeve = if lifted { self.wear_sleeve(child, node, item, index, &inner, masked) } else { None };
+            let (parent, index, masked) = sleeve.map_or((item, index, masked), |(sleeve, cuts)| (sleeve, 0, masked || cuts));
+            self.paint_box(child, parent, index, Place { from, base: place, cut, masked }, lifts);
+            if sleeve.is_none() {
+                // After the paint, which took the item of the box out of it.
+                if let Some(old) = self.nodes[child as usize].layout.as_deref_mut().and_then(|l| l.sleeve.take()) {
+                    self.host.free_item(old.item);
+                }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------- sleeves
+
+    /// The boxes from `holder`, without it, down to the paint parent of `node`.
+    fn way_to(&self, holder: NodeId, node: NodeId) -> Vec<NodeId> {
+        let mut way = Vec::new();
+        let mut up = self.paint_parent(node);
+        while up != NONE && up != holder {
+            way.push(up);
+            up = self.paint_parent(up);
+        }
+        way.reverse();
+        way
+    }
+
+    /// The clips and the scroll positions of the boxes on the way, in the content of `holder`. Then the rectangle of
+    /// `round`, a box on the way.
+    fn sleeve_state(&self, holder: NodeId, way: &[NodeId], parent: u32, index: i32, round: Option<NodeId>) -> (ItemState, [f32; 4]) {
+        let base = self.place_of(holder);
+        let mut scroll = [0.0f32; 2];
+        let (mut from, mut to) = ([f32::NEG_INFINITY; 2], [f32::INFINITY; 2]);
+        let mut hole = [0.0; 4];
+        for &step in way {
+            let state = self.item_state(step, 0, 0, self.place_of(self.paint_parent(step)), base);
+            if state.clip != 0 {
+                let [x, y, w, h] = state.clip_rect;
+                let at = [state.matrix[4] + x - scroll[0], state.matrix[5] + y - scroll[1]];
+                for (i, size) in [w, h].into_iter().enumerate() {
+                    from[i] = from[i].max(at[i]);
+                    to[i] = to[i].min(at[i] + size);
+                }
+                if round == Some(step) {
+                    hole = [at[0], at[1], w, h];
+                }
+            }
+            scroll = [scroll[0] + state.scroll[0], scroll[1] + state.scroll[1]];
+        }
+        if round == Some(holder) {
+            hole = self.item_state(holder, 0, 0, base, base).clip_rect;
+        }
+        let clip_rect = [from[0], from[1], (to[0] - from[0]).max(0.0), (to[1] - from[1]).max(0.0)];
+        let clip = 1 + u32::from(round.is_some());
+        (ItemState { parent, index, matrix: IDENTITY, opacity: 1.0, clip, clip_rect, masked: 0, scroll }, hole)
+    }
+
+    /// The round corners that a box with a sleeve passes. The corners of `holder` count too: they did not look at boxes in
+    /// another one that clips.
+    fn sleeve_corners(&self, node: NodeId, holder: NodeId, way: &[NodeId], inner: &Corners) -> Option<(NodeId, Corners)> {
+        let none = [[0.0; 2]; 4];
+        let place = self.place_of(self.paint_parent(node));
+        for at in (0..=way.len()).rev() {
+            let step = if at == 0 { holder } else { way[at - 1] };
+            let slot = &self.nodes[step as usize];
+            let Some(layout) = slot.layout.as_deref().map(|l| l.layout) else { continue };
+            let size = [layout.size.width, layout.size.height];
+            let radius = if at == 0 { *inner } else { self.inner_corners(step, &slot.style, size, none) };
+            if radius == none {
+                continue;
+            }
+            let [top, right, bottom, left] = borders(&slot.style);
+            let mut moves = [false; 2];
+            for &scroller in std::iter::once(&step).chain(&way[at..]) {
+                let range = self.scroll_range(scroller);
+                moves = [moves[0] || range[0] > 0.5, moves[1] || range[1] > 0.5];
+            }
+            let hole = Hole { rect: [left, top, size[0] - right, size[1] - bottom], radius, moves };
+            let base = self.place_of(step);
+            if self.leaves(node, [place[0] - base[0], place[1] - base[1]], &hole, none) {
+                return Some((step, radius));
+            }
+        }
+        None
+    }
+
+    /// Gives a lifted box the sleeve that it needs. Returns its item, and whether it cuts round corners.
+    fn wear_sleeve(&mut self, node: NodeId, holder: NodeId, parent: u32, index: i32, inner: &Corners, masked: bool) -> Option<(u32, bool)> {
+        let way = self.way_to(holder, node);
+        if !way.iter().any(|n| self.nodes[*n as usize].style.clips) {
+            return None;
+        }
+        // A mask in a mask is not possible.
+        let own_mask = self.nodes[node as usize].style.mask.as_deref().is_some_and(Layers::masks) && !self.is_silhouette(node);
+        let round = if masked || own_mask || self.holds_mask(node) { None } else { self.sleeve_corners(node, holder, &way, inner) };
+        let (state, hole) = self.sleeve_state(holder, &way, parent, index, round.map(|r| r.0));
+        let item = match self.nodes[node as usize].layout.as_deref().and_then(|l| l.sleeve.as_ref()) {
+            Some(old) => old.item,
+            None => self.host.new_item(),
+        };
+        self.scroll.sleeved.push(node);
+        self.put_sleeve(node, Sleeve { item, state, round }, hole);
+        Some((item, round.is_some()))
+    }
+
+    fn put_sleeve(&mut self, node: NodeId, next: Sleeve, hole: [f32; 4]) {
+        let Some(layout) = self.nodes[node as usize].layout.as_deref_mut() else { return };
+        if layout.sleeve.as_deref().is_some_and(|old| old.state == next.state && old.round.is_none() && next.round.is_none()) {
+            return;
+        }
+        self.host.update_item(next.item, &next.state);
+        self.host.clear_item(next.item);
+        if let Some((_, radius)) = next.round {
+            let [x, y, w, h] = hole;
+            self.host.mask(next.item, mask::CONTENT);
+            self.host.draw_box(next.item, &BoxPaint { x, y, radius, fill: Rgba::WHITE, ..BoxPaint::plain([w, h]) });
+            self.host.mask(next.item, mask::END);
+        }
+        layout.sleeve = Some(Box::new(next));
+    }
+
+    /// Moves the content of a sleeve after a scroll.
+    pub fn refresh_sleeve(&mut self, node: NodeId) {
+        let Some((item, old, round)) = self.nodes[node as usize].layout.as_deref().and_then(|l| l.sleeve.as_deref()).map(|s| (s.item, s.state, s.round)) else {
+            return;
+        };
+        let holder = self.stack_parent(node);
+        if holder == NONE {
+            return;
+        }
+        let (state, hole) = self.sleeve_state(holder, &self.way_to(holder, node), old.parent, old.index, round.map(|r| r.0));
+        if state != old {
+            self.put_sleeve(node, Sleeve { item, state, round }, hole);
         }
     }
 
@@ -364,8 +505,8 @@ impl Engine {
         if given == none || self.scroll_of(node) != [0.0; 2] {
             return none;
         }
-        // A blur goes over the edges of its box, so only a mask can cut it.
-        if self.is_blurred(child) {
+        // A blur goes over the edges of its box, and a control draws itself, so only a mask can cut them.
+        if self.is_blurred(child) || self.nodes[child as usize].hosted & hosted::CONTROL != 0 {
             return none;
         }
         let Some(layout) = self.nodes[child as usize].layout.as_deref().map(|l| l.layout) else { return none };
@@ -461,6 +602,8 @@ impl Engine {
     /// Finds the boxes with a `z-index` that sort further out than in their own parent.
     pub fn lifts(&self) -> Lifts {
         let mut out = Lifts::default();
+        // Of the children of each box on a way, once: a list can hold many of these boxes.
+        let mut places: HashMap<NodeId, HashMap<NodeId, u32>> = HashMap::new();
         for node in 0..self.nodes.len() as NodeId {
             let slot = &self.nodes[node as usize];
             if slot.style.z_index.is_none_or(|z| z == 0) || slot.layout.is_none() || slot.flags & flag::TOP != 0 || self.depth_of(node).is_none() {
@@ -477,8 +620,9 @@ impl Engine {
                 let mut place = Vec::with_capacity(way.len());
                 let mut above = up;
                 for step in way.iter().rev() {
-                    let Some(index) = self.painted_children(above).position(|child| child == *step) else { break };
-                    place.push(index as u32);
+                    let children = places.entry(above).or_insert_with(|| self.painted_children(above).zip(0..).collect());
+                    let Some(index) = children.get(step) else { break };
+                    place.push(*index);
                     above = *step;
                 }
                 if place.len() == way.len() {

@@ -262,6 +262,10 @@ insets.disconnect()
 back.disconnect()
 ```
 
+`onInsetsChange()` also calls its handler within a second after the density of the screen changed, for example by
+the display size in the settings of Android: Godot has no signal for this. Read `DisplayServer.screen_get_dpi()`
+in the handler when your interface depends on it.
+
 The handler registered last is asked first; it returns `true` when it handled the
 action. With an adapter, `onBack()` also listens to the `go_back_requested` signal of
 the root window, because Android sends the back button there when Godot's view takes

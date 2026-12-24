@@ -1,7 +1,7 @@
 # CSS Engine
 
 Status: **prototype**, package `@vue-godot/css` (on npm; the native add-on is the
-GitHub release [`vuegodot_css-v0.0.5`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.5)). It gives
+GitHub release [`vuegodot_css-v0.0.6`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.6)). It gives
 Vue Godot apps the CSS that web apps already have: Tailwind, daisyUI, `<style scoped>`,
 custom properties, flex, grid, block and inline layout. CSS is compiled at build
 time. Cascade, layout and paint are native.
@@ -504,14 +504,16 @@ the CPU cores of the Mac and translates every OpenGL call. There are no numbers 
 
 - **Paint**: background pictures by address, double and 3D borders, group opacity, inset
   blur, `backdrop-filter`, `filter` other than `blur()` of a picture, `clip-path` other than `polygon()`, and backgrounds of inline elements.
+  `backdrop-filter` draws nothing on purpose: Godot has to copy the screen for each such element in every frame. On an
+  Android emulator one panel took about 0.5 ms and four took 2 to 4 ms of processor time (the graphics chip was not measured).
   Text lines are always solid and do not leave out the tails of letters. A mask inside a mask can be wrong, `mask-composite`
   knows only the plain sum and `intersect` of layers that need no real cut, and an SVG background has no rounded corners.
   `background-clip: text` leaves the background out. Radial and conic gradients are sampled at small triangles, so
   their hard stops are not sharp. The middle hint of a gradient (a length without a colour) counts as the default.
 - **Behaviour**: `scroll-margin` and `scroll-padding` do nothing. Touch selection handles, the list of a `select`, cursor shapes.
 - **Cascade**: `@container` knows sizes only, not `style()` or `scroll-state()`. `@starting-style` and `@font-face` are not
-  read, and of the vendor pseudo elements only the parts of controls match. `z-index` sorts in the stacking context, but a
-  box that clips or scrolls keeps the boxes inside, and `z-index: auto` and `0` sort in the parent.
+  read, and of the vendor pseudo elements only the parts of controls match. `z-index` sorts in the stacking context, also out
+  of a box that clips or scrolls, but `z-index: auto` and `0` sort in the parent.
 - **Text**: no bidirectional layout. `line-break: anywhere` counts as `auto`. Without a `line-break` a small kana starts no line in
   text that is not Japanese, and in Chrome it can. `text-wrap: pretty` breaks like normal text, and `balance` works up to six lines.
 

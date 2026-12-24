@@ -47,7 +47,7 @@ fn visits_do_not_add_up() {
         let half = round / 120;
         most[half] = most[half].max(heap::live());
         let mut log = page.log.borrow_mut();
-        (log.let_go, log.vectors, log.fonts, log.rects, log.placed) = Default::default();
+        (log.let_go, log.vectors, log.fonts, log.rects, log.placed, log.shadows) = Default::default();
         drop(log);
     }
     assert!(page.engine.nodes.len() < 1500, "{} nodes", page.engine.nodes.len());

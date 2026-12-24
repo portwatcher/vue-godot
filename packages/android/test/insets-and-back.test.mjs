@@ -107,6 +107,28 @@ test('a keyboard that goes without an animation gives its space back', (t) => {
   assert.equal(engine().tree.process_frame.listeners.length, 0)
 })
 
+test('a new density of the screen calls the handler when the pixels stay the same', () => {
+  const native = installNative()
+  native.insets = PHONE
+  install()
+  let calls = 0
+  subscriptions.push(device.onInsetsChange(() => calls++))
+  const second = () => {
+    const [timer] = engine().tree.timers.splice(0)
+    assert.equal(timer.seconds, 1)
+    timer.timeout.emit()
+  }
+  second()
+  assert.equal(calls, 0)
+  engine().dpi = 480
+  second()
+  second()
+  assert.equal(calls, 1)
+  subscriptions.pop().disconnect()
+  engine().dpi = 420
+  assert.equal(engine().tree.timers[0].timeout.listeners.length, 0)
+})
+
 test('sets the system bars', () => {
   const native = installNative()
   install()
