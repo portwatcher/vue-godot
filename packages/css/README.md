@@ -73,6 +73,10 @@ host.batch.setRoot(1)
 host.listen(1, 'click', true)
 ```
 
+Call `setEnvironment()` again when the size, the theme or the density of the screen changes. The host does not ask for them:
+read `DisplayServer.screen_get_dpi()` anew each time, because Android can change it while the app runs, and divide the pixels of
+the window by the new ratio.
+
 The engine gets the batch at the next read, or in a microtask. The user-agent table is `src/ua.css`, compiled like any other file.
 
 ## Provided APIs
@@ -121,7 +125,7 @@ The Godot class of the add-on, a `Control`.
 | `npm run test:core` | Rust tests of the core, without Godot. `random.rs` changes documents at random: nothing may panic or go on for ever, every box has a place, and the result is that of a new document. `VGCSS_RANDOM_SECONDS=300` makes it longer, `VGCSS_RANDOM_SEED` starts at another document |
 | `npm run build:fixtures` | Compiles the tables that the Rust tests load: a small one, and one with Tailwind and daisyUI |
 | `npm run parity` | Compares every box with headless Chrome. `--picture` also compares the pixels. `--viewport 1000x700`, `--ratio 2.625`, `--html` with `--css`, `--font family=file` |
-| `npm run smoke` | Sends real input events to a page and checks events, focus, text and scrolling |
+| `npm run smoke` | Sends real input events to a page and checks events, focus, text and scrolling, line ends and a change of the density |
 | `npm run bench` | Compile, first mount, single changes, memory. Opens a window |
 | `npm run bench:android` | The same in one exported release APK with all pages. `--export-only` writes it. `--device <serial>` runs it, `--installed` without a new install, `--show 5` only shows a page. The app reads its options from `/sdcard/Android/data/org.vuegodot.cssbench/files/options.json`: `pages`, `rounds`, `show`, and `dir` for pages outside the package |
 | `npm run coverage -- <final.css>` | Counts selectors, properties and functions with their status |

@@ -58,7 +58,7 @@ elements, and `isNativeTag` and `isCustomElement` keep their defaults.
 | `@vue-godot/dom/install` | A module that calls `installDom()` when it is imported. Exports `document` |
 | `document.attach(host, environment?)` | Shows the document in an engine surface |
 | `document.detach()` | Destroys the nodes in the engine. The document stays usable |
-| `document.setEnvironment(environment)` | Size, theme, motion, pointer: updates the engine, `matchMedia` and `resize` |
+| `document.setEnvironment(environment)` | Size, pixel ratio, theme, motion, pointer: updates the engine, `matchMedia` and `resize`. Call it at each change, with the density read anew |
 | `document.setVisibility(state)` | `visibilityState` and `visibilitychange` |
 | `document.onNavigate` | Receives a press on `<a href>` that no listener prevented, and `window.open`: `{ href, target, download }` |
 | `document.handleBack()`, `document.canHandleBack` | The Back button of Android: closes the topmost dialog or list. False when nothing is open |

@@ -131,7 +131,7 @@ export async function readInChrome(documentHtml, { width = 412, height = 915, ra
           range.selectNodeContents(node)
           const r = range.getBoundingClientRect()
           const host = node.parentElement
-          out.push({ id, parent, seen: isSeen(host), shape: isShape(host) || host instanceof SVGElement, text: node.data, rect: [r.x + scrollX, r.y + scrollY, r.width, r.height], lines: range.getClientRects().length })
+          out.push({ id, parent, seen: isSeen(host), shape: isShape(host) || host instanceof SVGElement, text: node.data, rect: [r.x + scrollX, r.y + scrollY, r.width, r.height], lines: [...range.getClientRects()].map((line) => [line.x + scrollX, line.y + scrollY, line.width, line.height]) })
           return
         }
         if (node.nodeType !== Node.ELEMENT_NODE || node.tagName === 'HEAD') return

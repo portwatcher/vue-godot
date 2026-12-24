@@ -138,8 +138,10 @@ func open_page(parent: Node = root) -> Control:
 	parent.add_child(page)
 	page.load_table(bytes("ua"), true)
 	page.load_table(bytes("table"), false)
-	page.set_environment(Vector2(job.viewport[0], job.viewport[1]), false, false, false)
-	page.set_screen(ratio(), Vector4())
+	# A screen that the page has before the one of the job.
+	var first: Dictionary = job.get("first", {"viewport": job.viewport, "ratio": ratio()})
+	page.set_environment(Vector2(first.viewport[0], first.viewport[1]), false, false, false)
+	page.set_screen(first.ratio, Vector4())
 	apply(page, unpack(bytes("batch")))
 	for picture: Dictionary in job.get("pictures", []):
 		var image := Image.new()
@@ -161,15 +163,25 @@ func rects() -> Dictionary:
 	page.scale = Vector2.ONE * ratio()
 	page.update_layout()
 	page.paint()
+	if job.has("first"):
+		await process_frame
+		# In the order of `SurfaceHost.setEnvironment()`.
+		page.set_screen(ratio(), Vector4())
+		page.set_environment(Vector2(job.viewport[0], job.viewport[1]), false, false, false)
+		await process_frame
+		page.update_layout()
+		page.paint()
 	var out := []
+	var lines := []
 	for id in range(1, int(job.ids) + 1):
 		var r: Rect2 = page.get_element_rect(id)
 		out.append([r.position.x, r.position.y, r.size.x, r.size.y])
+		lines.append(Array(page.get_line_rects(id)))
 	if job.has("picture"):
 		for i in 4:
 			await process_frame
 		screen.get_texture().get_image().save_png(job.picture)
-	var answer := {"rects": out, "stats": page.take_stats()}
+	var answer := {"rects": out, "lines": lines, "stats": page.take_stats()}
 	page.free()
 	return answer
 

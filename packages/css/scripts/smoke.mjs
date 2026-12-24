@@ -142,5 +142,60 @@ for (const [pageJob, list] of [[job, steps], [mediaJob, mediaSteps], [partJob, p
     console.log(`Godot log: ${[...new Set(answer.log)].slice(0, 8).join('\n')}`)
   }
 }
+
+// ------------------------------------------------ line ends, another screen
+
+/** Counts one more step. */
+const step = (label, check) => {
+  total++
+  try {
+    check()
+    console.log(`ok   ${label}`)
+  } catch (error) {
+    failed++
+    console.log(`FAIL ${label}\n     ${error.message.split('\n').join('\n     ')}`)
+  }
+}
+
+/** Texts in boxes of some letters, and how many letters each line has. Every letter is as wide as the font size. */
+const LINES = [
+  // The rules of the language move a letter to the next line, so that no line begins with a comma or ends with a bracket.
+  [4, '短い言葉をたくさん並べた長い文章、そして「とても長い言葉の例」です。', [4, 4, 4, 3, 2, 3, 4, 4, 3, 3]],
+  [4, '短い言葉をたくさん並べた長い文<b>章</b>、そして', [4, 4, 4, 3, 2, 3]],
+  // Not even two letters fit.
+  [1, '文章、', [1, 1, 1]],
+]
+const marks = await preparePage('marks', {
+  html: `<main>${LINES.map(([letters, text]) => `<p lang="ja" style="width: ${letters * 20}px">${text}</p>`).join('')}</main>`,
+  css: 'body { margin: 0 } b { font-weight: inherit } p { font: 20px / 30px "Hiragino Sans"; word-break: keep-all; overflow-wrap: anywhere; font-kerning: none; text-spacing-trim: space-all }',
+})
+const markLines = runGodot({ ...marks.job, mode: 'rects' }).lines
+const paragraphs = marks.chrome.nodes.filter((node) => node.tag === 'p')
+for (const [index, [letters, text, wanted]] of LINES.entries()) {
+  step(`lines of ${letters} letters: ${text}`, () => {
+    const inside = (node) => node && (node.parent === paragraphs[index].id || inside(marks.chrome.nodes[node.parent - 1]))
+    const widths = new Map()
+    for (const node of marks.chrome.nodes.filter((node) => node.text !== undefined && inside(node))) {
+      const numbers = markLines[node.id - 1]
+      for (let i = 0; i < numbers.length; i += 4) {
+        const line = Math.round(numbers[i + 1] / 30)
+        widths.set(line, (widths.get(line) ?? 0) + numbers[i + 2])
+      }
+    }
+    assert.deepEqual([...widths.values()].map((width) => Math.round(width / 20)), wanted)
+  })
+}
+
+const screen = (dpi) => ({ ratio: dpi / 160, viewport: [1080, 2400].map((pixels) => (pixels * 160) / dpi) })
+const dense = await preparePage('wrapping')
+for (const [from, to] of [[420, 480], [420, 320], [160, 420]]) {
+  step(`${from} dpi becomes ${to} dpi`, () => {
+    const page = { ...dense.job, ...screen(to), mode: 'rects' }
+    const fresh = runGodot(page).rects
+    const moved = runGodot({ ...page, first: screen(from) }).rects
+    assert.ok(Math.abs(moved[0][2] - screen(to).viewport[0]) < 0.01, `the page is as wide as the screen: ${moved[0]}`)
+    assert.deepEqual(moved, fresh)
+  })
+}
 console.log(`${total - failed} of ${total} steps passed`)
 process.exitCode = failed ? 1 : 0
