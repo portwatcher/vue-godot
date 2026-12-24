@@ -43,8 +43,9 @@ function install(settings) {
 }
 
 /** A release: the pack that the tool makes from an APK, and its signature. */
-function release(version, { key = oldKey, edit = (manifest) => manifest, ...more } = {}) {
-  const files = [...appFiles(config(version, more)), ['dist/filler.bin', FILLER]]
+function release(version, { key = oldKey, edit = (manifest) => manifest, files: extra = [], ...more } = {}) {
+  // A later file replaces an earlier one with the same name.
+  const files = [...new Map([...appFiles(config(version, more)), ['dist/filler.bin', FILLER], ...extra])]
   const apk = writeZip(files.map(([name, data]) => [`assets/${name}`, Buffer.from(data)]))
   const made = makePack(apk)
   const manifest = JSON.stringify(edit(JSON.parse(made.manifest)))
@@ -74,7 +75,7 @@ const serve = (body, { cutAt, status = 200, slow = false, once = false } = {}) =
 
 let userFolder
 /** Starts the app; the result has the value of each report. */
-function run(commands = [], { killOn } = {}) {
+function run(commands = [], { killOn, check = true } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(executable, [
       '--headless', '--audio-driver', 'Dummy', '--path', project, '--', ...commands.map((command) => JSON.stringify(command)),
@@ -97,7 +98,7 @@ function run(commands = [], { killOn } = {}) {
       if (!killOn && reports.length !== commands.length + 1) {
         return reject(new Error(`A command has no report:\n${output}`))
       }
-      resolve({ start, results: reports.slice(1).map(([, value]) => value), output, running: runningVersion(start) })
+      resolve({ start, results: reports.slice(1).map(([, value]) => value), output, running: check ? runningVersion(start) : undefined })
     })
   })
 }
@@ -240,6 +241,32 @@ const cases = {
     server.closeAllConnections()
     await get(made)
     assert.equal((await run([confirm])).running, 3)
+  },
+  async 'follows a redirect to another host'() {
+    const made = release(2)
+    const target = `http://localhost:${server.address().port}/signed?a=1&b=%2F`
+    answer = (request, response) => {
+      if (request.url === '/pack.zip') response.writeHead(302, { location: target }).end('moved '.repeat(100))
+      else if (request.url === '/signed?a=1&b=%2F' && request.headers.host.startsWith('localhost')) response.end(made.pack)
+      else response.writeHead(404).end()
+    }
+    const { results } = await run([download(made)])
+    assert.deepEqual(results[0].result, [''])
+    assert.equal((await run([confirm])).running, 2)
+  },
+  async 'a pack can add a class_name'() {
+    const list = 'list=[{\n"base": &"RefCounted",\n"class": &"AddedLater",\n"icon": "",\n"is_abstract": false,\n"is_tool": false,\n"language": &"GDScript",\n"path": "res://dist/added.gd"\n}]\n'
+    const files = [
+      ['dist/added.gd', 'class_name AddedLater\nconst NUMBER := 2\n'],
+      ['dist/code.gd', 'const VERSION := AddedLater.NUMBER\n'],
+    ]
+    for (const [cache, version] of [[[], undefined], [[['.godot/global_script_class_cache.cfg', list]], 2]]) {
+      await get(release(2, { files: [...files, ...cache] }))
+      const { start } = await run([], { check: false })
+      assert.equal(start.state.running.version, 2)
+      assert.equal(start.code ?? undefined, version)
+      fs.rmSync(updaterFolder(), { recursive: true, force: true })
+    }
   },
   async 'cancel ends the download and a new one works'() {
     const made = release(2)

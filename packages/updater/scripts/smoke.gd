@@ -3,10 +3,11 @@ extends Node
 
 func _ready() -> void:
 	var updater: Node = get_node("/root/VueGodotUpdater")
+	var code: Script = load("res://dist/code.gd")
 	report("start", {
 		"state": JSON.parse_string(updater.state()),
 		"text": FileAccess.get_file_as_string("res://dist/version.txt"),
-		"code": load("res://dist/code.gd").VERSION,
+		"code": code.get_script_constant_map().get("VERSION") if code != null else null,
 		"beforeMain": updater.is_inside_tree(),
 		"user": OS.get_user_data_dir(),
 	})
