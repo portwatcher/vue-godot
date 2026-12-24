@@ -364,8 +364,8 @@ impl Engine {
         if given == none || self.scroll_of(node) != [0.0; 2] {
             return none;
         }
-        // A blur goes over the edges of its box, so only a mask can cut it.
-        if self.is_blurred(child) {
+        // A blur goes over the edges of its box, and a control draws itself, so only a mask can cut them.
+        if self.is_blurred(child) || self.nodes[child as usize].hosted & hosted::CONTROL != 0 {
             return none;
         }
         let Some(layout) = self.nodes[child as usize].layout.as_deref().map(|l| l.layout) else { return none };

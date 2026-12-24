@@ -1,7 +1,7 @@
 mod common;
 
 use common::Page;
-use vuegodot_css_core::engine::{flag, Env};
+use vuegodot_css_core::engine::{flag, hosted, Env};
 use vuegodot_css_core::table::{media_matches, MediaEnv};
 
 #[test]
@@ -498,6 +498,20 @@ fn a_blurred_picture_is_never_drawn_sharp() {
 }
 
 #[test]
+fn a_mask_cuts_a_control_that_fills_a_round_box() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", "width: 100px; height: 100px; overflow: hidden; border-radius: 10px"),
+        (3, 2, "div", "", "height: 100px; background: red"),
+    ]);
+    page.flush();
+    assert_eq!(page.log.borrow().cuts, 0, "a background draws its own corners");
+    page.engine.set_hosted(3, hosted::CONTROL, true);
+    page.flush();
+    assert_eq!(page.log.borrow().cuts, 1);
+}
+
+#[test]
 fn width_and_height_attributes_reserve_the_ratio() {
     let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "img", "", "display: block; width: 100%; height: auto")]);
     page.engine.set_attribute(2, "width", Some("400"));
@@ -510,7 +524,7 @@ fn width_and_height_attributes_reserve_the_ratio() {
 #[test]
 fn a_hosted_control_follows_the_content_box() {
     let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "godot-view", "", "display: block; padding: 10px; height: 50px; margin-top: 5px")]);
-    page.engine.set_hosted(2, vuegodot_css_core::engine::hosted::CONTROL, true);
+    page.engine.set_hosted(2, hosted::CONTROL, true);
     page.flush();
     let (_, rect, matrix) = page.engine.slot(2).unwrap();
     assert_eq!(rect[..2], [10.0, 10.0]);
@@ -989,7 +1003,7 @@ fn a_picture_for_a_node_that_is_gone_is_refused() {
     page.engine.remove(2);
     assert_eq!(page.log.borrow().let_go, [2]);
     assert!(!page.engine.set_picture(2, Some([10.0, 10.0])));
-    assert!(!page.engine.set_hosted(2, vuegodot_css_core::engine::hosted::CONTROL, true));
+    assert!(!page.engine.set_hosted(2, hosted::CONTROL, true));
 }
 
 #[test]
