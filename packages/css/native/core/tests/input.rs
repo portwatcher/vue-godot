@@ -771,6 +771,45 @@ fn the_size_attributes_of_a_control_change_its_box() {
 }
 
 #[test]
+fn a_z_index_leaves_a_box_that_clips() {
+    let clips = "width: 100px; height: 60px; overflow: hidden";
+    let cover = "position: absolute; left: 0; top: 0; width: 300px; height: 40px; z-index: 1";
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", clips),
+        (3, 2, "div", "", "position: relative; z-index: 2; width: 200px; height: 200px; background: red"),
+        (4, 1, "div", "", cover),
+    ]);
+    page.flush();
+    let at = |page: &Page, x: f32, y: f32| page.engine.public(page.engine.hit_test([x, y]));
+    let item = |page: &Page, id: u32| page.engine.item_of(page.engine.node_of(id));
+    let state = |page: &Page, id: u32| page.log.borrow().states[&item(page, id)];
+    let sleeve = |page: &Page| page.log.borrow().states[&state(page, 3).parent];
+    // Over the cover, and cut by the box that clips.
+    assert_eq!([at(&page, 50.0, 10.0), at(&page, 150.0, 10.0), at(&page, 50.0, 50.0), at(&page, 50.0, 70.0)], [3, 4, 3, 1]);
+    assert_eq!((sleeve(&page).parent, sleeve(&page).clip, sleeve(&page).clip_rect), (item(&page, 1), 1, [0.0, 0.0, 100.0, 60.0]));
+    assert!(sleeve(&page).index > state(&page, 4).index);
+    // A scroll moves the content of the sleeve without a paint.
+    page.engine.scroll_to(page.engine.node_of(2), [0.0, 150.0]);
+    assert_eq!((sleeve(&page).scroll, sleeve(&page).clip_rect), ([0.0, 140.0], [0.0, 0.0, 100.0, 60.0]));
+    assert_eq!([at(&page, 50.0, 10.0), at(&page, 50.0, 59.0), at(&page, 50.0, 70.0)], [3, 3, 1]);
+    // Round corners need a mask.
+    page.engine.set_attribute(2, "style", Some(&format!("{clips}; border-radius: 10px")));
+    page.flush();
+    assert_eq!(sleeve(&page).clip, 2);
+    // Without a box that clips, the sleeve goes.
+    let items = page.log.borrow().live_items;
+    page.engine.set_attribute(2, "style", Some("width: 100px; height: 60px"));
+    page.flush();
+    assert_eq!((state(&page, 3).parent, at(&page, 150.0, 10.0)), (item(&page, 1), 3));
+    assert_eq!(page.log.borrow().live_items, items - 1);
+    // A stacking context keeps the box.
+    page.engine.set_attribute(2, "style", Some(&format!("{clips}; isolation: isolate")));
+    page.flush();
+    assert_eq!((state(&page, 3).parent, at(&page, 50.0, 10.0)), (item(&page, 2), 4));
+}
+
+#[test]
 fn a_z_index_sorts_in_its_stacking_context() {
     // Two steps in a row; the line of the second one goes back over the dot of the first one, which has a `z-index`.
     let step = "position: relative; width: 100px; height: 50px";

@@ -343,8 +343,8 @@ impl Engine {
                 let point = if parent == node {
                     content
                 } else {
-                    let (from, base) = (self.place_of(parent), self.place_of(node));
-                    [content[0] + base[0] - from[0], content[1] + base[1] - from[1]]
+                    let Some(point) = self.reach(content, node, parent) else { continue };
+                    point
                 };
                 let hit = self.hit_box(child, point, lifts);
                 if hit != NONE {
@@ -374,6 +374,31 @@ impl Engine {
             dx > 0.0 && dy > 0.0 && (dx / r[0]).hypot(dy / r[1]) > 1.0
         });
         if cut { NONE } else { node }
+    }
+
+    /// A point in the content of `holder`, seen from the content of a box inside. Nothing when a box between them cuts it
+    /// off. Only `lets_through` boxes are between them, so nothing there is transformed.
+    fn reach(&self, point: [f32; 2], holder: NodeId, inside: NodeId) -> Option<[f32; 2]> {
+        let mut way = Vec::new();
+        let mut up = inside;
+        while up != NONE && up != holder {
+            way.push(up);
+            up = self.paint_parent(up);
+        }
+        let mut p = point;
+        for node in way.into_iter().rev() {
+            let m = self.local_matrix(node);
+            p = [p[0] - m[4], p[1] - m[5]];
+            let style = &self.nodes[node as usize].style;
+            let [top, _, _, left] = crate::paint::borders(style);
+            let port = self.port(node);
+            if style.clips && !(p[0] >= left && p[1] >= top && p[0] < left + port[0] && p[1] < top + port[1]) {
+                return None;
+            }
+            let scroll = self.scroll_of(node);
+            p = [p[0] + scroll[0], p[1] + scroll[1]];
+        }
+        Some(p)
     }
 
     /// The topmost element at a viewport position. The page itself when nothing else is there.

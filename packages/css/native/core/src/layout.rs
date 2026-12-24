@@ -42,6 +42,8 @@ pub struct BoxState {
     pub parts: u32,
     /// The item of the text, when boxes with a negative `z-index` are between it and the background, or 0.
     pub front: u32,
+    /// Clips the box where a `z-index` takes it out of the item of a box that clips.
+    pub sleeve: Option<Box<crate::paint::Sleeve>>,
     /// The containing block that paints this out-of-flow box.
     pub hoisted_by: NodeId,
     pub painted: Option<Box<crate::paint::Painted>>,
