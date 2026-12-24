@@ -174,6 +174,9 @@ pub trait Host {
     fn draw_rect(&mut self, item: u32, rect: [f32; 4], color: Rgba);
     /// A picture that the host has for a node. `part` is the visible part of it: x, y, width and height from 0 to 1.
     fn draw_picture(&mut self, item: u32, node: u32, rect: [f32; 4], part: [f32; 4], radius: &[[f32; 2]; 4]);
+    /// The same picture over its own box, both blurred together. `blur` is the standard deviation. Without a picture to see,
+    /// `rect` is empty. The host never shows the sharp picture, also not while it prepares the other one.
+    fn draw_blurred(&mut self, item: u32, node: u32, blur: f32, plain: &BoxPaint, rect: [f32; 4], part: [f32; 4], radius: &[[f32; 2]; 4]);
     /// The node is gone: the host forgets its picture and its control.
     fn let_go(&mut self, node: u32);
     fn draw_text(&mut self, item: u32, seg: u32, x: f32, baseline: f32, color: Rgba);

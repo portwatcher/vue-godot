@@ -99,6 +99,23 @@ transform on that item, without JavaScript, cascade or layout.
 masks, tinted with the colour. `shapes.cpp` makes a mask on the CPU once for each combination of radii, widths and blur, with exact
 edges and a Gaussian blur, at the resolution of the screen. Boxes with square corners are plain rectangles.
 
+### Blurred pictures
+
+`filter: blur()` works on `<img>`. `blurs.cpp` blurs the picture once on the CPU, together with the background colour and the border of
+its element, into a small texture: the standard deviation is 4 texels. That texture is drawn like any picture, so scrolling and
+`opacity` cost nothing more, and it can be inside a round clip. Godot cannot put a canvas group with a blur of the screen inside
+another group, which such a clip needs.
+
+- The host gets `draw_blurred` in place of `draw_picture`. Until the texture is ready it draws nothing, also after a change of the
+  size or of the blur, so the sharp picture never shows. A picture whose pixels Godot cannot read stays empty.
+- One picture is made in each frame at least, and more until 3 ms passed. Godot reads the pixels back from the graphics card for it.
+- The same picture with the same look is made once. Looks that nobody shows are kept up to 4 MB.
+- It is the content of the texture at that time. A texture that changes later, such as the one of a viewport, stays as it was.
+- A blur does not animate: a transition of `filter` ends at once. On any element it starts a stacking context and holds `fixed` boxes,
+  but text, controls, drawings and the children of a box stay sharp. The gradient of a background is left out.
+
+`npm run blur` looks at every frame of a page of hidden pictures. `bench-android.mjs blur` does the same on a device.
+
 `set_screen` tells the engine the number of physical pixels for each CSS pixel. As in Chrome on a phone:
 
 - Border and outline widths, ascents and descents are whole physical pixels, also in the layout. At a ratio of 2.625, `1px` is
@@ -481,7 +498,7 @@ the CPU cores of the Mac and translates every OpenGL call. There are no numbers 
 ## Known gaps of the prototype
 
 - **Paint**: background pictures by address, double and 3D borders, group opacity, inset
-  blur, `filter`, `backdrop-filter`, `clip-path` other than `polygon()`, and backgrounds of inline elements.
+  blur, `backdrop-filter`, `filter` other than `blur()` of a picture, `clip-path` other than `polygon()`, and backgrounds of inline elements.
   Text lines are always solid and do not leave out the tails of letters. A mask inside a mask can be wrong, `mask-composite`
   knows only the plain sum and `intersect` of layers that need no real cut, and an SVG background has no rounded corners.
   `background-clip: text` leaves the background out. Radial and conic gradients are sampled at small triangles, so

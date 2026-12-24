@@ -1,4 +1,5 @@
 // The class changes and the tables that the desktop and the Android benchmark share.
+import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { ChangeBatch } from '../dist/index.js'
@@ -55,4 +56,16 @@ export function printBench({ mount, first, memory, stats, frames, changes }, ele
   }
   console.log(`\nframe (CPU + GPU of the viewport): still ${ms(frames.still)} ms, scrolling ${ms(frames.scroll)} ms`)
   console.log(`one scroll step on the main thread: ${(frames.scroll_step * 1000).toFixed(1)} µs (scrolled ${frames.scrolled} px)`)
+}
+
+/** The steps of `blur.mjs`: a picture that is hidden by a blur must not appear sharp in any frame. */
+export function printBlur({ steps, frames }, cards) {
+  const middle = (list) => list.toSorted((a, b) => a - b)[list.length >> 1]
+  for (const { name, sharp, times } of steps) {
+    const seen = sharp.filter((count) => count > 0).length
+    console.log(`${name}: sharp in ${seen} of ${sharp.length} frames; paint ${(times.reduce((sum, time) => sum + time, 0) / cards).toFixed(2)} ms for each picture, ${middle(times).toFixed(2)} ms in the middle frame, ${Math.max(...times).toFixed(2)} ms in the worst`)
+    if (name === 'show') assert.ok(sharp.at(-1) > 0, 'the check finds sharp pictures')
+    else assert.equal(seen, 0, `${name}: a sharp picture showed`)
+  }
+  console.log(`a frame of the finished page: ${frames.still.toFixed(2)} ms still, ${frames.scroll.toFixed(2)} ms while it scrolls`)
 }

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "blurs.h"
 #include "core.h"
 #include "fonts.h"
 #include "shapes.h"
@@ -79,6 +80,8 @@ class CssSurface : public Control {
 		/// Textures of drawings that move, in the order of the drawing, and how many are in use.
 		std::vector<std::pair<RID, Vector2i>> moving;
 		size_t moving_used = 0;
+		/// Blurred pictures that it draws.
+		std::vector<std::shared_ptr<Blurs::Blurred>> blurred;
 
 		RID canvas() const { return part == 1 ? mask : (part == 2 ? cut : rid); }
 	};
@@ -93,6 +96,9 @@ class CssSurface : public Control {
 	std::vector<Item> items;
 	std::vector<uint32_t> free_items;
 	Shapes shapes;
+	Blurs blurs;
+	/// The frame that last made blurred pictures.
+	uint64_t blurred_in = 0;
 	/// Physical pixels for each CSS pixel.
 	float pixel_ratio = 1.0f;
 	/// Takes an event as JSON and returns whether its default is prevented.
@@ -118,6 +124,7 @@ class CssSurface : public Control {
 	std::vector<uint32_t> gone;
 
 	void pump();
+	void make_blurs();
 	void render();
 	void queue_render();
 	void send_pointer(uint32_t phase, int32_t id, uint32_t kind, Vector2 at, int32_t button, uint32_t held, uint32_t modifiers);
@@ -154,6 +161,7 @@ class CssSurface : public Control {
 	void color_chosen(uint32_t element, Object *popup);
 	static void free_item_rids(const Item &item);
 	void draw_text(uint32_t id, uint32_t segment, Vector2 position, Color color);
+	void draw_blurred(uint32_t id, uint32_t element, const Blurs::Look &look);
 	void draw_picture(uint32_t id, const Ref<Texture2D> &texture, const Rect2 &rect, const Rect2 &part, const float (*radius)[2]);
 	void place_slots();
 	void drop_slot(uint32_t id);

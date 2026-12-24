@@ -93,6 +93,8 @@ struct VgcssHost {
 	void (*mask)(void *, uint32_t, uint32_t);
 	void (*pick_color)(void *, uint32_t, const uint8_t *, size_t);
 	float (*cut)(void *, uint32_t, float, bool);
+	/// Item, element, standard deviation, box, place and visible part of the picture, its corners.
+	void (*draw_blurred)(void *, uint32_t, uint32_t, float, const VgcssBox *, const float *, const float *, const float (*)[2]);
 };
 
 struct VgcssStats {

@@ -19,6 +19,8 @@ pub struct Log {
     pub fonts: Vec<String>,
     /// Place and visible part of the last picture.
     pub picture: Option<([f32; 4], [f32; 4])>,
+    /// Standard deviation and place of the last blurred picture.
+    pub blurred: Option<(f32, [f32; 4])>,
     pub triangles: usize,
     /// The last state of each item.
     pub states: HashMap<u32, ItemState>,
@@ -190,6 +192,9 @@ impl Host for Double {
     }
     fn draw_picture(&mut self, _: u32, _: u32, rect: [f32; 4], part: [f32; 4], _: &[[f32; 2]; 4]) {
         self.log.borrow_mut().picture = Some((rect, part));
+    }
+    fn draw_blurred(&mut self, _: u32, _: u32, blur: f32, _: &BoxPaint, rect: [f32; 4], _: [f32; 4], _: &[[f32; 2]; 4]) {
+        self.log.borrow_mut().blurred = Some((blur, rect));
     }
     fn let_go(&mut self, node: u32) {
         self.log.borrow_mut().let_go.push(node);

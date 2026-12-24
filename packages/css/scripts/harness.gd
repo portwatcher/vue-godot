@@ -1,4 +1,4 @@
-# Loads one page in the CSS engine. Modes: "rects" (boxes, optional picture), "bench" and "input".
+# Loads one page in the CSS engine. Modes: "rects" (boxes, optional picture), "bench", "blur" and "input".
 # An exported app has the job inside and prints the answer to the log.
 class_name CssHarness
 extends SceneTree
@@ -28,6 +28,7 @@ func _initialize() -> void:
 	match job.mode:
 		"bench": answer = await bench()
 		"input": answer = await input()
+		"blur": answer = await blur()
 		_: answer = await rects()
 	var file := FileAccess.open(job.out, FileAccess.WRITE)
 	file.store_string(JSON.stringify(answer))
@@ -69,7 +70,7 @@ func installed() -> void:
 			page.paint()
 			await create_timer(options.show).timeout
 			break
-		var answer := await bench()
+		var answer := await blur() if job.mode == "blur" else await bench()
 		# A log line has a limit, so each part is a line.
 		for key: String in answer:
 			print("[css-bench] ", JSON.stringify({key: answer[key]}))
@@ -281,6 +282,57 @@ func bench() -> Dictionary:
 	frames.scrolled = page.get_metrics(1)[10]
 	page.free()
 	return {"first": first, "mount": mount, "memory": memory, "stats": mount_stats, "changes": changes, "frames": frames}
+
+
+## Red and green squares of a size that no blur of the page leaves visible.
+func squares(size: Vector2i) -> ImageTexture:
+	var image := Image.create_empty(size.x, size.y, false, Image.FORMAT_RGB8)
+	image.fill(Color.RED)
+	for y in range(0, size.y, 32):
+		for x in range((y / 32 % 2) * 32, size.x, 64):
+			image.fill_rect(Rect2i(x, y, 32, 32), Color.GREEN)
+	return ImageTexture.create_from_image(image)
+
+
+## Pixels in the pure colours of the squares, on every seventh place.
+func sharp_pixels() -> int:
+	var image := root.get_texture().get_image()
+	var count := 0
+	for y in range(0, image.get_height(), 7):
+		for x in range(0, image.get_width(), 7):
+			var c := image.get_pixel(x, y)
+			count += int(c.b < 0.1 and maxf(c.r, c.g) > 0.9 and minf(c.r, c.g) < 0.1)
+	return count
+
+
+## Performs `job.steps` and looks at every frame after each: the sharp pixels, and the time that `paint` took.
+func blur() -> Dictionary:
+	var white := ColorRect.new()
+	white.size = root.get_visible_rect().size
+	root.add_child(white)
+	var page := open_page()
+	# Then only the calls below work, and the clock sees all of it.
+	page.set_process_internal(false)
+	for id: float in job.cards:
+		page.set_texture(int(id), squares(Vector2i(job.texture[0], job.texture[1])))
+	var out := []
+	for step: Dictionary in job.steps:
+		if step.has("data"):
+			apply(page, unpack(Marshalls.base64_to_raw(step.data)))
+		var sharp := []
+		var times := []
+		for i in job.cards.size() + 4:
+			times.append(timed(func() -> void:
+				page.update_layout()
+				page.paint()))
+			await RenderingServer.frame_post_draw
+			sharp.append(sharp_pixels())
+			await process_frame
+		out.append({"name": step.name, "sharp": sharp, "times": times})
+	var frames := {"still": await frame_time(page, 0.0), "scroll": await frame_time(page, 7.0)}
+	page.free()
+	white.free()
+	return {"steps": out, "frames": frames}
 
 
 ## Performs `job.steps` with real input events and returns the events and states after each step.

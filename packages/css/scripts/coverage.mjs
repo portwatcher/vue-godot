@@ -31,6 +31,7 @@ const DEGRADED = {
   'background-image': 'gradients only; pictures by address are ignored',
   'box-shadow': 'an inset blur is ignored',
   opacity: 'multiplies into each child, not as a group',
+  filter: 'blur() of pictures only; the other functions draw nothing',
   overflow: 'inside a mask or another round clip it ignores the radius',
   'overflow-x': 'inside a mask or another round clip it ignores the radius',
   'overflow-y': 'inside a mask or another round clip it ignores the radius',
@@ -48,7 +49,7 @@ const FUNCTIONS = new Set([
   'var', 'calc', 'min', 'max', 'clamp', 'abs', 'sign', 'round', 'mod', 'rem', 'sin', 'cos', 'tan', 'sqrt', 'pow', 'color-mix', 'light-dark',
   'oklch', 'oklab', 'rgb', 'rgba', 'hsl', 'hsla', 'repeat', 'minmax', 'fit-content', 'translate', 'translatex', 'translatey', 'scale', 'scalex',
   'scaley', 'rotate', 'rotatez', 'env', 'attr',
-  'cubic-bezier', 'steps', 'linear',
+  'cubic-bezier', 'steps', 'linear', 'blur',
 ].filter((name) => engineKnows(name)))
 const DEGRADED_FUNCTIONS = { env: 'always the fallback value; safe-area insets come from the host later', translate3d: 'z is ignored', scale3d: 'z is ignored' }
 const AT_RULES = {

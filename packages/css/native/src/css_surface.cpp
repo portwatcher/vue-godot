@@ -3,6 +3,7 @@
 
 #include <godot_cpp/classes/color_picker.hpp>
 #include <godot_cpp/classes/display_server.hpp>
+#include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/input_event_key.hpp>
 #include <godot_cpp/classes/input_event_mouse_button.hpp>
 #include <godot_cpp/classes/input_event_mouse_motion.hpp>
@@ -184,6 +185,7 @@ VgcssHost CssSurface::make_host() {
 			}
 		}
 		s->items[id].moving_used = 0;
+		s->items[id].blurred.clear();
 	};
 	host.draw_box = [](void *u, uint32_t id, const VgcssBox *box) { self(u)->draw_box(id, *box); };
 	host.draw_text = [](void *u, uint32_t id, uint32_t segment, float x, float baseline, const VgcssRgba *color) {
@@ -260,6 +262,16 @@ VgcssHost CssSurface::make_host() {
 	host.mask = [](void *u, uint32_t id, uint32_t part) {
 		Item &item = self(u)->items[id];
 		item.part = (part == 1 && item.mask.is_valid()) || (part == 2 && item.cut.is_valid()) ? part : 0;
+	};
+	host.draw_blurred = [](void *u, uint32_t id, uint32_t element, float blur, const VgcssBox *box, const float *r, const float *p, const float (*radius)[2]) {
+		Blurs::Look look;
+		look.blur = blur;
+		look.ratio = self(u)->pixel_ratio;
+		look.box = *box;
+		look.rect = Rect2(r[0], r[1], r[2], r[3]);
+		look.part = Rect2(p[0], p[1], p[2], p[3]);
+		std::copy_n(&radius[0][0], 8, &look.radius[0][0]);
+		self(u)->draw_blurred(id, element, look);
 	};
 	host.let_go = [](void *u, uint32_t element) { self(u)->gone.push_back(element); };
 	return host;
@@ -890,6 +902,14 @@ void CssSurface::draw_picture(uint32_t id, const Ref<Texture2D> &texture, const 
 	RenderingServer::get_singleton()->canvas_item_add_triangle_array(canvas, indices, points, colors, uvs, PackedInt32Array(), PackedFloat32Array(), texture->get_rid());
 }
 
+void CssSurface::draw_blurred(uint32_t id, uint32_t element, const Blurs::Look &look) {
+	if (const Ref<Texture2D> *texture = pictures.getptr(element)) {
+		const std::shared_ptr<Blurs::Blurred> blurred = blurs.get(*texture, look);
+		RenderingServer::get_singleton()->canvas_item_add_texture_rect(items[id].rid, blurred->rect, blurred->texture);
+		items[id].blurred.push_back(blurred);
+	}
+}
+
 /// Keeps the letters at the start of a part that fit into `width`. Letters of several characters stay whole.
 float CssSurface::cut_segment(uint32_t segment_id, float width, bool keep_one) {
 	Segment &segment = segments[segment_id];
@@ -1121,6 +1141,7 @@ void CssSurface::_notification(int what) {
 		case NOTIFICATION_INTERNAL_PROCESS:
 			vgcss_frame(engine, now());
 			pump();
+			make_blurs();
 			break;
 		case NOTIFICATION_MOUSE_EXIT:
 			if (buttons == 0) {
@@ -1447,6 +1468,15 @@ void CssSurface::update_layout() {
 	vgcss_update(engine);
 }
 
+/// Once in a frame, so that many new pictures do not stop one.
+void CssSurface::make_blurs() {
+	const uint64_t frame = Engine::get_singleton()->get_process_frames() + 1;
+	if (frame != blurred_in && blurs.work()) {
+		blurred_in = frame;
+		queue_redraw();
+	}
+}
+
 void CssSurface::paint() {
 	vgcss_paint(engine);
 	if (shapes.is_full()) {
@@ -1455,6 +1485,7 @@ void CssSurface::paint() {
 		vgcss_paint(engine);
 	}
 	shapes.flush();
+	make_blurs();
 	place_slots();
 }
 
