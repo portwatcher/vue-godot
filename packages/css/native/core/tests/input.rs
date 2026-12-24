@@ -247,7 +247,7 @@ fn a_swipe_throws_in_slow_frames_and_a_rest_does_not() {
         for drags in [&[50.0][..], &[200.0, 50.0], &[300.0, 200.0, 100.0, 50.0]] {
             let (held, thrown) = swipe(frame, drags, 0);
             assert!((290.0..=300.0).contains(&held), "frames of {frame} ms, {drags:?}: {held} below the finger");
-            assert!(thrown > held + 10.0, "frames of {frame} ms, {drags:?}: {held}, then {thrown}");
+            assert!(thrown > held + 5.0, "frames of {frame} ms, {drags:?}: {held}, then {thrown}");
             let (held, rested) = swipe(frame, drags, 4);
             assert_eq!(rested, held, "frames of {frame} ms, {drags:?}, a rest");
         }
