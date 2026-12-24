@@ -110,6 +110,9 @@ jobs:
       - name: Vue Godot smoke
         run: npm run smoke:godot
 
+      - name: Updater smoke
+        run: npm run smoke --workspace=packages/updater
+
       - name: Generated project smoke
         run: npm run smoke:generated-godot
 

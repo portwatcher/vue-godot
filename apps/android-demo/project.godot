@@ -16,6 +16,10 @@ config/features=PackedStringArray("4.8")
 config/icon="res://icon.svg"
 config/quit_on_go_back=false
 
+[autoload]
+
+VueGodotUpdater="*res://addons/vuegodot_updater/updater.gd"
+
 [display]
 
 window/size/viewport_width=412

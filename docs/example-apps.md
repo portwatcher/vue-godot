@@ -59,7 +59,8 @@ Before changing the serious demo coverage:
 survives the end of the process, Keystore storage, live insets and the back gesture.
 A `vgdemo://run/<screen>/<action>` link does what a button does, and
 `npm run proof:android` uses that to check an exported APK. Its sign-in page is a
-local test page. See the [Android guide](platforms/android.md#android-layer).
+local test page. See the [Android guide](platforms/android.md#android-layer). Its Update
+screen replaces the scripts of the app with a signed pack; see [In-app updates](in-app-updates.md).
 
 ## Desktop Companion Demo
 
