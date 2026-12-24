@@ -4,6 +4,7 @@ use crate::atoms::{Atom, Atoms};
 use crate::container::Containment;
 use crate::counters::{self, Counters};
 use crate::background::{self, Layers};
+use crate::lists::{self, List};
 use crate::motion::Motion;
 use crate::value::*;
 use crate::vector::{Ink, Paint};
@@ -105,6 +106,7 @@ props! {
     TextDecorationLine = "text-decoration-line", TextDecorationColor = "text-decoration-color",
     TextDecorationThickness = "text-decoration-thickness", UnderlineOffset = "text-underline-offset", VerticalAlign = "vertical-align", Content = "content",
     CounterReset = "counter-reset", CounterIncrement = "counter-increment", CounterSet = "counter-set",
+    ListStyle = "list-style", ListStyleType = "list-style-type", ListStylePosition = "list-style-position",
     Background = "background", BackgroundColor = "background-color", BackgroundImage = "background-image",
     BackgroundPosition = "background-position", BackgroundPositionX = "background-position-x", BackgroundPositionY = "background-position-y", BackgroundSize = "background-size", BackgroundRepeat = "background-repeat",
     BackgroundClip = "background-clip" | "-webkit-background-clip",
@@ -131,6 +133,33 @@ pub enum Align { Start, End, Center, Left, Right, Justify }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Case { None, Upper, Lower, Capitalize }
+
+impl Case {
+    /// `text-transform`. With `keeps_count` each letter stays one letter, because the caret of a text control counts them.
+    pub fn apply(self, text: String, keeps_count: bool) -> String {
+        let single = |c: char, mut out: std::char::ToUppercase| out.next().filter(|_| out.next().is_none()).unwrap_or(c);
+        match self {
+            Case::None => text,
+            Case::Upper if keeps_count => text.chars().map(|c| single(c, c.to_uppercase())).collect(),
+            Case::Upper => text.to_uppercase(),
+            Case::Lower if keeps_count => text.chars().map(|c| if c.to_lowercase().count() == 1 { c.to_lowercase().next().unwrap_or(c) } else { c }).collect(),
+            Case::Lower => text.to_lowercase(),
+            Case::Capitalize => {
+                let (mut start, mut out) = (true, String::with_capacity(text.len()));
+                for c in text.chars() {
+                    let upper = start && c.is_alphabetic();
+                    start = !c.is_alphanumeric() && c != '\'';
+                    match upper {
+                        true if keeps_count => out.push(single(c, c.to_uppercase())),
+                        true => out.extend(c.to_uppercase()),
+                        false => out.push(c),
+                    }
+                }
+                out
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum VAlign { Baseline, Top, Middle, Bottom, Shift(f32) }
@@ -181,6 +210,8 @@ pub struct Text {
     pub underline_offset: Option<f32>,
     /// The lines of this element and of those around it.
     pub lines: Option<Rc<[TextLine]>>,
+    /// `list-style`. None is a disc outside.
+    pub list: Option<Rc<List>>,
 }
 
 pub mod line {
@@ -206,6 +237,8 @@ pub struct TextLine {
     pub thickness: f32,
     /// From the baseline to the top of an underline.
     pub offset: f32,
+    /// Half of the thickness before it became whole pixels, which places a line through the text.
+    pub half: f32,
 }
 
 /// `word-break`. `BreakWord` is the old name of `overflow-wrap: anywhere`.
@@ -273,6 +306,8 @@ impl Transform {
 pub struct Style {
     pub text: Text,
     pub outer: Outer,
+    /// `display: list-item`.
+    pub list_item: bool,
     pub layout: TStyle<Ident>,
     pub order: i32,
     pub z_index: Option<i32>,
@@ -372,6 +407,15 @@ impl Style {
         self.transforms != 0 || self.blur > 0.0
     }
 
+    /// Whether a box with this style shows more than its content.
+    pub fn is_decorated(&self) -> bool {
+        self.background.a > 0.0
+            || self.layers.is_some()
+            || !self.shadows.is_empty()
+            || self.outline_on
+            || self.border_look.iter().zip(&self.border_width).any(|(look, width)| look.shows() && *width > 0.0)
+    }
+
     /// Same boxes and same text shape: a change between the two needs paint only.
     pub fn same_layout(&self, other: &Style) -> bool {
         self.outer == other.outer
@@ -449,6 +493,7 @@ pub fn initial_text() -> Text {
         caret: None,
         underline_offset: None,
         lines: None,
+        list: None,
     }
 }
 
@@ -461,6 +506,7 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
     Style {
         text,
         outer: Outer::Inline,
+        list_item: false,
         layout,
         order: 0,
         z_index: None,
@@ -1126,7 +1172,7 @@ fn set_white_space(text: &mut Text, value: &str) -> Option<()> {
 fn copy(s: &mut Style, from: &Style, prop: Prop) {
     macro_rules! fields { ($($($part:ident).+),*) => {{ $(s.$($part).+ = from.$($part).+.clone();)* }}; }
     match prop {
-        Prop::Display => fields!(outer, layout.display),
+        Prop::Display => fields!(outer, list_item, layout.display),
         Prop::Position => fields!(layout.position),
         Prop::BoxSizing => fields!(layout.box_sizing),
         Prop::Visibility => fields!(text.visible),
@@ -1180,6 +1226,11 @@ fn copy(s: &mut Style, from: &Style, prop: Prop) {
                 _ => c.set = from.set,
             });
         }
+        Prop::ListStyle => fields!(text.list),
+        Prop::ListStyleType | Prop::ListStylePosition => {
+            let from = from.text.list.as_deref().cloned().unwrap_or_default();
+            lists::change(&mut s.text.list, |l| if prop == Prop::ListStyleType { l.look = from.look } else { l.inside = from.inside });
+        }
         Prop::Background => fields!(background, layers),
         Prop::BackgroundColor => fields!(background),
         Prop::BackgroundImage | Prop::BackgroundPosition | Prop::BackgroundPositionX | Prop::BackgroundPositionY | Prop::BackgroundSize | Prop::BackgroundRepeat | Prop::BackgroundClip => fields!(layers),
@@ -1211,7 +1262,8 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         let inherited = matches!(prop, Prop::Color | Prop::Font | Prop::FontSize | Prop::FontFamily | Prop::FontWeight
             | Prop::FontStyle | Prop::LineHeight | Prop::LetterSpacing | Prop::TextAlign | Prop::TextTransform
             | Prop::WhiteSpace | Prop::TextWrap | Prop::TextWrapStyle | Prop::OverflowWrap | Prop::WordBreak | Prop::LineBreak
-            | Prop::Visibility | Prop::PointerEvents | Prop::CaretColor | Prop::UnderlineOffset);
+            | Prop::Visibility | Prop::PointerEvents | Prop::CaretColor | Prop::UnderlineOffset
+            | Prop::ListStyle | Prop::ListStyleType | Prop::ListStylePosition);
         match &**w {
             "inherit" => {
                 copy(s, cx.parent, prop);
@@ -1276,6 +1328,7 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
             };
             s.outer = outer;
             s.layout.display = inner;
+            s.list_item = word(Some(first)) == "list-item";
         }
         Prop::Position => {
             s.layout.position = match word(Some(first)) {
@@ -1651,6 +1704,18 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
                 _ => VAlign::Shift(px(first, &u)?),
             }
         }
+        Prop::ListStyle => {
+            let next = lists::list(toks);
+            lists::change(&mut s.text.list, |l| *l = next);
+        }
+        Prop::ListStyleType => {
+            let look = lists::look(first)?;
+            lists::change(&mut s.text.list, |l| l.look = look);
+        }
+        Prop::ListStylePosition => {
+            let inside = word(Some(first)) == "inside";
+            lists::change(&mut s.text.list, |l| l.inside = inside);
+        }
         Prop::CounterReset => {
             let list = counters::list(toks, 0)?;
             counters::change(&mut s.counters, |c| c.reset = list);
@@ -1893,16 +1958,20 @@ pub fn finish(s: &mut Style, blockified: bool, ratio: f32) {
         s.text.lines = None;
     }
     if s.decoration.lines != 0 {
-        let own = own_line(s);
+        let own = own_line(s, ratio);
         s.text.lines = Some(s.text.lines.iter().flat_map(|l| l.iter()).copied().chain([own]).collect());
     }
 }
 
-fn own_line(s: &Style) -> TextLine {
-    // The automatic values of Chrome.
-    let thickness = s.decoration.thickness.unwrap_or(s.text.size / 10.0).clamp(1.0, 1.0e3);
-    let offset = s.text.underline_offset.map_or((thickness / 2.0).ceil().max(1.0), |v| v.clamp(-1.0e4, 1.0e4).round());
-    TextLine { lines: s.decoration.lines, color: s.decoration.color.unwrap_or(s.text.color), thickness, offset }
+fn own_line(s: &Style, ratio: f32) -> TextLine {
+    // As in Chrome: whole pixels of the screen, and only the automatic thickness is rounded down. The small part keeps
+    // a value that is whole already.
+    let exact = (s.decoration.thickness.unwrap_or(s.text.size / 10.0) * ratio).clamp(1.0, 1.0e4);
+    let automatic = s.decoration.thickness.is_none();
+    let thickness = if automatic { (exact + 0.001).floor() } else { exact.round() };
+    let exact = if automatic { exact } else { thickness };
+    let offset = s.text.underline_offset.map_or((exact / 2.0 - 0.001).ceil(), |v| (v * ratio).clamp(-1.0e5, 1.0e5).round());
+    TextLine { lines: s.decoration.lines, color: s.decoration.color.unwrap_or(s.text.color), thickness: thickness / ratio, offset: offset / ratio, half: exact / 2.0 / ratio }
 }
 
 /// The colour of the text moved, and that of its lines with it.
@@ -1910,9 +1979,9 @@ pub fn recolour_lines(s: &mut Style) {
     if s.decoration.lines == 0 || s.decoration.color.is_some() {
         return;
     }
-    let own = own_line(s);
+    let color = s.text.color;
     if let Some(last) = s.text.lines.as_mut().and_then(|lines| Rc::make_mut(lines).last_mut()) {
-        *last = own;
+        last.color = color;
     }
 }
 

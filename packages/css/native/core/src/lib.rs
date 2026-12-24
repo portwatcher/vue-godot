@@ -12,6 +12,7 @@ pub mod ffi;
 pub mod heap;
 pub mod host;
 pub mod layout;
+pub mod lists;
 pub mod motion;
 pub mod edit;
 pub mod input;

@@ -276,7 +276,8 @@ VgcssHost CssSurface::make_host() {
 	host.cut = [](void *u, uint32_t segment, float width, bool keep_one) -> float { return self(u)->cut_segment(segment, width, keep_one); };
 	host.mask = [](void *u, uint32_t id, uint32_t part) {
 		Item &item = self(u)->items[id];
-		item.part = (part == 1 && item.mask.is_valid()) || (part == 2 && item.cut.is_valid()) ? part : 0;
+		const bool there = (part == 1 && item.mask.is_valid()) || (part == 2 && item.cut.is_valid()) || (part == 3 && item.content.is_valid());
+		item.part = there ? part : 0;
 	};
 	host.draw_blurred = [](void *u, uint32_t id, uint32_t element, float blur, const VgcssBox *box, const float *r, const float *p, const float (*radius)[2]) {
 		Blurs::Look look;
@@ -377,6 +378,7 @@ uint32_t CssSurface::shape(const VgcssRun *runs, size_t count, float *width) {
 	fonts->set_drawing(false);
 	std::vector<Fonts::Part> parts;
 	int64_t at = 0;
+	const bool edges = std::any_of(runs, runs + count, [](const VgcssRun &run) { return run.length == 0 && run.features != OBJECT_BOX; });
 	for (size_t i = 0; i < count; i++) {
 		const VgcssRun &run = runs[i];
 		Paragraph::RunInfo info;
@@ -387,6 +389,9 @@ uint32_t CssSurface::shape(const VgcssRun *runs, size_t count, float *width) {
 			info.width = run.width;
 			paragraph.letters.push_back(run.features == OBJECT_BOX ? BOX : (run.features == OBJECT_OPENING ? OPENING : CLOSING));
 			ts->shaped_text_add_object(paragraph.shaped, int64_t(i), Vector2(run.width, 1.0), INLINE_ALIGNMENT_CENTER, 1);
+			if (edges && run.features == OBJECT_BOX) {
+				paragraph.pieces.emplace_back();
+			}
 		} else {
 			const String text = String::utf8(reinterpret_cast<const char *>(run.text), int64_t(run.length));
 			const Fonts::Cut cut = fonts->cut_for(run.size);
@@ -402,7 +407,11 @@ uint32_t CssSurface::shape(const VgcssRun *runs, size_t count, float *width) {
 			parts.clear();
 			fonts->split(run.font, run.size, text, parts);
 			for (const Fonts::Part &part : parts) {
-				ts->shaped_text_add_string(paragraph.shaped, parts.size() == 1 ? text : text.substr(part.start, part.length), part.chain, cut.shaped, opentype_features(run.features), language);
+				const String own = parts.size() == 1 ? text : text.substr(part.start, part.length);
+				ts->shaped_text_add_string(paragraph.shaped, own, part.chain, cut.shaped, opentype_features(run.features), language);
+				if (edges) {
+					paragraph.pieces.push_back({ own, part.chain, cut.shaped, language });
+				}
 				fonts->expect(part, text, cut);
 			}
 		}
@@ -449,7 +458,42 @@ float CssSurface::place_in(const Paragraph &paragraph, int64_t at) const {
 }
 
 /// Godot knows the rules of the languages, so it gives the places where a line can end: with a width of almost
-/// nothing it breaks at each of them. Everything else about lines is decided here, in CSS pixels.
+/// nothing it breaks at each of them.
+PackedInt32Array CssSurface::line_ends(const Paragraph &paragraph) const {
+	const auto ask = [&](RID shaped) {
+		return ts->shaped_text_get_line_breaks(shaped, 0.01, 0, TextServer::BREAK_MANDATORY | TextServer::BREAK_WORD_BOUND);
+	};
+	if (paragraph.pieces.empty()) {
+		return ask(paragraph.shaped);
+	}
+	const RID plain = ts->create_shaped_text();
+	for (size_t i = 0; i < paragraph.pieces.size(); i++) {
+		const Paragraph::Piece &piece = paragraph.pieces[i];
+		if (piece.text.is_empty()) {
+			ts->shaped_text_add_object(plain, int64_t(i), Vector2(1.0, 1.0), INLINE_ALIGNMENT_CENTER, 1);
+		} else {
+			ts->shaped_text_add_string(plain, piece.text, piece.chain, piece.size, Dictionary(), piece.language);
+		}
+	}
+	PackedInt32Array ranges = ask(plain);
+	ts->free_rid(plain);
+	// Back to the places with the edges: a closing edge stays at the end of the line, and an opening one goes to the next.
+	const std::vector<uint8_t> &letters = paragraph.letters;
+	std::vector<int32_t> ends = { 0 };
+	for (size_t at = 0; at < letters.size(); at++) {
+		if ((letters[at] & CLOSING) != 0) {
+			ends.back() = int32_t(at) + 1;
+		} else if ((letters[at] & OPENING) == 0) {
+			ends.push_back(int32_t(at) + 1);
+		}
+	}
+	for (int64_t i = 0; i < ranges.size(); i++) {
+		ranges.set(i, ends[size_t(MIN(int64_t(ranges[i]), int64_t(ends.size()) - 1))]);
+	}
+	return ranges;
+}
+
+/// Everything else about lines is decided here, in CSS pixels.
 void CssSurface::find_stops(Paragraph &paragraph, uint32_t flags) const {
 	const uint32_t mode = flags & (vgcss::WRAP_BREAK_ALL | vgcss::WRAP_KEEP_ALL);
 	if (paragraph.stops_for == mode) {
@@ -475,7 +519,7 @@ void CssSurface::find_stops(Paragraph &paragraph, uint32_t flags) const {
 		stop.end_x = stop.end == next ? stop.next_x : place_in(paragraph, stop.end);
 		paragraph.stops.push_back(stop);
 	};
-	const PackedInt32Array ranges = ts->shaped_text_get_line_breaks(paragraph.shaped, 0.01, 0, TextServer::BREAK_MANDATORY | TextServer::BREAK_WORD_BOUND);
+	const PackedInt32Array ranges = line_ends(paragraph);
 	std::vector<int64_t> found;
 	paragraph.kept.clear();
 	int64_t from = 0;

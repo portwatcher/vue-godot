@@ -107,6 +107,8 @@ private:
 	std::vector<std::unique_ptr<Reading>> readings;
 	/// All font objects, by their file and look. Font lists of several languages and sizes share them.
 	HashMap<String, RID> cuts;
+	/// Faces in `cuts` that stand in for one that is not bold enough.
+	HashMap<String, RID> stand_ins;
 	float pixel_ratio = 1.0f;
 	/// Characters by the hash of their font list and size.
 	HashMap<uint64_t, HashSet<char32_t>> expected;

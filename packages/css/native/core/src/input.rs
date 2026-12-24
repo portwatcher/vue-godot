@@ -385,6 +385,15 @@ impl Engine {
                     return text;
                 }
             }
+            // The paddings and borders of the inline elements, those further in first.
+            for (ifc, slice) in state.ifc.iter().flat_map(|i| i.slices.iter().rev().map(move |s| (i, s))) {
+                let inline = ifc.inlines[slice.inline as usize].node;
+                let style = &self.nodes[inline as usize].style;
+                let [x, y, w, h] = slice.rect();
+                if style.text.pointer_events && style.text.visible && inside(content, [x, y], [w, h]) {
+                    return inline;
+                }
+            }
         }
         let size = [state.layout.size.width, state.layout.size.height];
         let own = slot.kind != Kind::Anonymous && slot.style.text.pointer_events && slot.style.text.visible;

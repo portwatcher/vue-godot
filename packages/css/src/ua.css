@@ -10,9 +10,16 @@ h2 { font-size: 1.5em; margin-block: 0.83em; font-weight: bold }
 h3 { font-size: 1.17em; margin-block: 1em; font-weight: bold }
 h4 { margin-block: 1.33em; font-weight: bold }
 ul, ol, menu { padding-inline-start: 40px }
+li { display: list-item }
+ul, menu { list-style-type: disc }
+ol { list-style-type: decimal }
+:is(ul, ol, menu, dl) :is(ul, ol, menu, dl) { margin-block: 0 }
+:is(ul, ol, menu) ul { list-style-type: circle }
+:is(ul, ol, menu) :is(ul, ol, menu) ul { list-style-type: square }
 b, strong { font-weight: bolder }
 i, em, cite, address { font-style: italic }
 small { font-size: smaller }
+mark { background-color: yellow; color: black }
 code, kbd, samp, pre { font-family: monospace }
 pre { white-space: pre }
 a[href] { color: #0000ee; text-decoration: underline }

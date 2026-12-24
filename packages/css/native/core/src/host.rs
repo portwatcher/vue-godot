@@ -110,6 +110,8 @@ pub mod mask {
     pub const ITEM: u32 = 1;
     /// The shape that cuts the content.
     pub const CONTENT: u32 = 2;
+    /// No mask, but the content itself: boxes that are cut off and scroll with the text.
+    pub const INSIDE: u32 = 3;
 }
 
 pub mod wrap {
@@ -178,7 +180,7 @@ pub trait Host {
     /// An SVG document. With a `tone` only its alpha counts, in that colour. Its size is in pixels of the screen.
     /// One that `moves` is another one in the next frame, so it is not worth keeping.
     fn draw_vector(&mut self, item: u32, markup: &str, rect: [f32; 4], tone: Option<Rgba>, moves: bool);
-    /// Starts and ends the drawing of the mask of an item with `masked`: boxes, meshes and SVG documents.
+    /// Says where the next boxes, meshes and SVG documents go: to a mask of an item with `masked`, or into its content.
     fn mask(&mut self, item: u32, part: u32);
     /// A plain rectangle in the content, over what was drawn before.
     fn draw_rect(&mut self, item: u32, rect: [f32; 4], color: Rgba);

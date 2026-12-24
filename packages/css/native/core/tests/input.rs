@@ -573,7 +573,7 @@ fn a_textarea_wraps_and_moves_by_lines() {
     page.press("Enter", Modifiers::default());
     page.type_text("dd");
     assert_eq!(page.text(2), ("aaaa bbbb cccc\ndd".into(), 17, 17));
-    assert_eq!(page.scroll(2), [0.0, 30.0]);
+    assert_eq!(page.scroll(2), [0.0, 25.0]);
     page.press("ArrowUp", Modifiers::default());
     assert_eq!(page.text(2).1, 12);
     page.press("ArrowUp", Modifiers::default());
@@ -1020,4 +1020,30 @@ fn enter_joins_the_keyboard_of_android_and_the_field_again() {
         let joined = page.log.borrow().input.as_ref().map(|(active, text, _)| (*active, text.clone()));
         assert_eq!(joined, android.then(|| (true, "hi".to_string())));
     }
+}
+
+#[test]
+fn a_textarea_scrolls_to_the_letters_of_the_caret_line() {
+    // Lines of 30 px with 20 px of letters, 80 px for them and 8 px of padding. As in Chrome, the padding shows lines too.
+    let mut page = text_page("textarea", "width: 100px; height: 96px; padding: 8px; box-sizing: border-box; overflow: auto; border: 0");
+    let mut typed = Vec::new();
+    for line in 1..=5 {
+        page.type_text("a");
+        page.flush();
+        typed.push(page.scroll(2)[1]);
+        if line < 5 {
+            page.press("Enter", Modifiers::default());
+        }
+    }
+    // The end of the letters is 5 px above the end of the line.
+    assert_eq!(typed, [0.0, 0.0, 0.0, 27.0, 57.0]);
+    let item = page.log.borrow().states.values().find(|s| s.clip != 0 && s.clip_rect[3] == 96.0).copied();
+    assert!(item.is_some(), "the lines show in the padding");
+    // A key scrolls to the next edge while a part of the line shows, and else brings it to the middle.
+    let mut at = |key: &str| {
+        page.press(key, Modifiers::default());
+        page.flush();
+        page.scroll(2)[1]
+    };
+    assert_eq!([at("ArrowUp"), at("ArrowUp"), at("ArrowUp"), at("ArrowUp")], [57.0, 57.0, 43.0, 0.0]);
 }

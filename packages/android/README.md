@@ -208,6 +208,8 @@ its setting. Permissions are asked for only when the app calls
   background 2 to 3 seconds after the user left, and it records until then.
 - `echoCancellation` and `noiseSuppression` of the handle say what the device turned on.
 - The microphone is one device: a new capture ends the running one with `replaced`.
+- The question for the permission does not start Godot's own microphone
+  (`AudioServer.set_input_device_active()`), which Godot does after its own questions.
 - Take the audio focus before the app plays speech, and stop at `paused` and `lost`.
 
 ### Where The Sound Goes
@@ -302,8 +304,8 @@ onBeforeUnmount(() => camera.value?.stop())
   user leaves the page behind the question for the permission.
 - `readGrey(32, 18)` gives a small grey picture to notice movement. The large picture
   never comes to JavaScript as bytes.
-- Nothing is stored. The texture shows its last picture after the end, so take it off
-  the screen.
+- Nothing is stored. When the camera ends on its own, the texture shows its last picture
+  until `stop()`. `stop()` empties the texture and gives its memory back, also after the end.
 - When the user switches all cameras off in Android's quick settings (Android 12 and
   newer), Android asks to switch them on and gives black pictures until then.
 - Measured with the virtual cameras of the Android 16 emulator, 640 x 480 and 640 x 360:
@@ -314,7 +316,7 @@ onBeforeUnmount(() => camera.value?.stop())
 | App while the camera runs, in the demo | 53 to 57 frames a second |
 | `takeJpeg()` in 640 x 360 | 13 to 42 ms |
 | `readGrey(32, 18)` | 0.6 to 1.6 ms |
-| Memory of the app before the first camera, and after 60 cameras and `stop()` | 168 MB, 210 MB. The 40 MB were still there 3 s after `stop()`; they do not grow between the 20th and the 60th camera |
+| Memory of the app before the first camera, and after 60 cameras and `stop()` | 203 MB, 202 MB |
 
 - Godot's own `CameraServer` is not used. By its source, in Godot 4.8 it turns the front camera by 180°
   too much in landscape, and it does not say why a camera did not open or ended.

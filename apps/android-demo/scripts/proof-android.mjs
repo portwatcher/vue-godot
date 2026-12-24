@@ -577,6 +577,9 @@ const checks = {
     run('audio/permission')
     await tapElement(/permission_allow_foreground_only_button/)
     equal((await report('permission')).state, 'granted', 'allowed')
+    // Godot starts its own microphone when its activity gets the answer, and warns because this project does not use it.
+    await sleep(1000)
+    equal(adb('logcat', '-d', '-v', 'raw', '-s', 'godot:V').includes('audio/driver/enable_input'), false, "Godot's own microphone was started")
   },
   'microphone: blocks of 20 ms': async () => {
     allow('RECORD_AUDIO')

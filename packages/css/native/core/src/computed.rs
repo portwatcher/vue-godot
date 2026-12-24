@@ -2,6 +2,7 @@
 
 use crate::dom::{Kind, NONE};
 use crate::engine::Engine;
+use crate::lists::Look;
 use crate::motion::{Easing, Motion, Way};
 use crate::style::{LineLook, line, Align, Case, Fit, LineHeight, Lp, Outer, Prop, Style, VAlign};
 use crate::value::{Calc, Rgba, Tok, Unit};
@@ -83,6 +84,7 @@ fn display(s: &Style) -> &'static str {
         (_, Display::Flex) => if inline { "inline-flex" } else { "flex" },
         (_, Display::Grid) => if inline { "inline-grid" } else { "grid" },
         (_, Display::FlowRoot) => if inline { "inline-block" } else { "flow-root" },
+        _ if s.list_item => "list-item",
         _ => if inline { "inline" } else { "block" },
     }
 }
@@ -364,6 +366,15 @@ impl Engine {
                 if on.is_empty() { "none".into() } else { on.join(" ") }
             }
             Prop::TextDecorationColor => rgb(s.decoration.color.unwrap_or(s.text.color)),
+            Prop::ListStyleType => match s.text.list.as_deref().map_or(&Look::Disc, |l| &l.look) {
+                Look::None => "none".into(),
+                Look::Disc => "disc".into(),
+                Look::Circle => "circle".into(),
+                Look::Square => "square".into(),
+                Look::Number(name) => name.to_string(),
+                Look::Text(text) => crate::input::quoted(text),
+            },
+            Prop::ListStylePosition => if s.text.list.as_deref().is_some_and(|l| l.inside) { "inside".into() } else { "outside".into() },
             Prop::VerticalAlign => match s.vertical_align {
                 VAlign::Baseline => "baseline".into(),
                 VAlign::Top => "top".into(),

@@ -16,6 +16,8 @@ pub struct Log {
     pub live_items: i32,
     pub live_paragraphs: i32,
     pub texts: usize,
+    /// The text that was shaped last.
+    pub shaped: String,
     /// Family and language of each font that the engine asked for.
     pub fonts: Vec<String>,
     /// Place and visible part of the last picture.
@@ -76,6 +78,7 @@ impl Host for Double {
     fn shape(&mut self, runs: &[Run]) -> (u32, f32) {
         let mut out = Vec::new();
         for (i, run) in runs.iter().enumerate() {
+            self.log.borrow_mut().shaped = run.text.to_string();
             if run.text.is_empty() {
                 out.push(('\u{fffc}', i as u32, run.width));
             }
