@@ -122,6 +122,10 @@ export const updater = {
 
   /** Without the add-on every pack is `other-native`: only a full app fits. */
   accepts({ manifest, signature }: SignedManifest): UpdateVerdict {
+    // It comes from a server.
+    if (typeof manifest !== 'string' || typeof signature !== 'string') {
+      return 'bad-manifest'
+    }
     const verdict = native()?.accepts(manifest, signature) ?? 'other-native'
     return verdict as UpdateVerdict
   },

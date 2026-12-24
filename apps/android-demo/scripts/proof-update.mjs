@@ -187,6 +187,8 @@ const checks = {
     await sleep(1500)
     equal(shell('dumpsys activity activities').match(/topResumedActivity=.*?\s(\S+)\//)?.[1], APP, 'app in front')
     shot('version-2')
+    act('storage/read')
+    equal((await report('read')).value, 'demo-value', 'secure storage')
     return `${steps} progress calls, ${((Date.now() - at - 1500) / 1000).toFixed(1)} s from the tap`
   },
   async 'version 2 stays, with the data of version 1'() {

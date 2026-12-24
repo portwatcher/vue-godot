@@ -31,9 +31,10 @@ const DOWNLOAD_CHUNK := 262144
 var _config := {}
 ## { version, name } of the scripts that run now.
 var _running := { "version": 0, "name": "" }
-## good and next are { manifest, signature } or null. trying: next was mounted
-## and has not confirmed yet. failures: version (as text) -> count.
-var _state := { "good": null, "next": null, "trying": false, "failures": {} }
+## good, next and retry are { manifest, signature } or null. trying: next was
+## mounted and has not confirmed yet. retry: failed once; its file stays, so that
+## the user can try again without a download. failures: version (as text) -> count.
+var _state := _empty_state()
 var _boot_usec := 0
 
 var _request: HTTPRequest
@@ -103,7 +104,11 @@ func download(url: String, manifest_text: String, signature: String, progress: C
 		return
 	var signed := { "manifest": manifest_text, "signature": signature }
 	var manifest := _parse_manifest(manifest_text)
-	if _state.next != null and _state.next.manifest == manifest_text and _file_matches(_path(manifest), manifest):
+	if _file_matches(_path(manifest), manifest):
+		if not _set_next(signed):
+			done.call("storage")
+			return
+		_clean()
 		progress.call(manifest.size, manifest.size)
 		done.call("")
 		return
@@ -182,6 +187,8 @@ func _boot() -> void:
 		_drop_next(false)
 	if _state.good != null and not _is_usable(_state.good):
 		_state.good = null
+	if _state.retry != null and not _is_usable(_state.retry):
+		_state.retry = null
 
 	if _state.next != null:
 		_state.trying = true
@@ -205,7 +212,9 @@ func _drop_next(failed: bool) -> void:
 	if failed and _state.next != null:
 		var manifest := _parse_manifest(_state.next.manifest)
 		if not manifest.is_empty():
-			_state.failures[str(manifest.version)] = _failures(manifest.version) + 1
+			var count := _failures(manifest.version) + 1
+			_state.failures[str(manifest.version)] = count
+			_state.retry = _state.next if count < MAX_FAILURES else null
 	_state.next = null
 	_state.trying = false
 
@@ -271,14 +280,21 @@ func _on_downloaded(result: int, code: int, _headers: PackedStringArray, _body: 
 	if DirAccess.rename_absolute(PART, _path(manifest)) != OK:
 		_finish("storage")
 		return
-	var before: Variant = _state.next
-	_state.next = _pending.signed
-	if not _save():
-		_state.next = before
+	if not _set_next(_pending.signed):
 		_finish("storage")
 		return
 	_pending.progress.call(manifest.size, manifest.size)
 	_finish("")
+
+
+func _set_next(signed: Dictionary) -> bool:
+	var before := _state.duplicate(true)
+	_state.next = signed
+	_state.retry = null
+	if _save():
+		return true
+	_state = before
+	return false
 
 
 func _finish(reason: String) -> void:
@@ -376,12 +392,16 @@ func _is_count(value: Variant) -> bool:
 
 # -------------------------------------------------------------------- the files
 
+func _empty_state() -> Dictionary:
+	return { "good": null, "next": null, "retry": null, "trying": false, "failures": {} }
+
+
 func _read_state() -> Dictionary:
-	var result := { "good": null, "next": null, "trying": false, "failures": {} }
+	var result := _empty_state()
 	var data: Variant = _parse_object(FileAccess.get_file_as_string(STATE)) if FileAccess.file_exists(STATE) else null
 	if data == null:
 		return result
-	for slot: String in ["good", "next"]:
+	for slot: String in ["good", "next", "retry"]:
 		var signed: Variant = data.get(slot)
 		if signed is Dictionary and signed.get("manifest") is String and signed.get("signature") is String:
 			result[slot] = { "manifest": signed.manifest, "signature": signed.signature }
@@ -408,7 +428,7 @@ func _save() -> bool:
 
 func _clean() -> void:
 	var keep: Array[String] = [STATE.get_file()]
-	for slot: String in ["good", "next"]:
+	for slot: String in ["good", "next", "retry"]:
 		if _state[slot] != null:
 			keep.append(_path(_parse_manifest(_state[slot].manifest)).get_file())
 	for file: String in DirAccess.get_files_at(DIRECTORY):

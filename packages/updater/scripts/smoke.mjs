@@ -58,11 +58,14 @@ let answer = (_request, response) => response.end()
 const server = http.createServer((request, response) => answer(request, response))
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 const url = `http://127.0.0.1:${server.address().port}/pack.zip`
-const serve = (body, { cutAt, status = 200, slow = false } = {}) => {
+const serve = (body, { cutAt, status = 200, slow = false, once = false } = {}) => {
   answer = (_request, response) => {
     response.writeHead(status, { 'content-length': body.length })
     if (cutAt !== undefined) response.write(body.subarray(0, cutAt), () => setTimeout(() => response.destroy(), 200))
-    else if (slow) response.write(body.subarray(0, body.length / 2))
+    else if (slow) {
+      response.write(body.subarray(0, body.length / 2))
+      if (once) slow = false
+    }
     else response.end(body)
   }
 }
@@ -192,11 +195,16 @@ const cases = {
     assert.equal(back.running, 2)
     assert.deepEqual(back.start.state.failed, [])
     assert.deepEqual(back.results, ['ok'])
-    await get(broken)
+    // The file is still there: no server is necessary.
+    serve(Buffer.alloc(0), { status: 500 })
+    assert.equal(files().length, 3)
+    const again = await run([download(broken)])
+    assert.deepEqual(again.results[0].result, [''])
     assert.equal((await run()).running, 3)
     const { results, running, start } = await run([accepts(broken), download(broken), accepts(release(4))])
     assert.equal(running, 2)
     assert.deepEqual(start.state.failed, [3])
+    assert.equal(files().length, 2)
     assert.equal(results[0], 'failed-before')
     assert.deepEqual(results[1].result, ['failed-before'])
     assert.equal(results[2], 'ok')
@@ -239,7 +247,12 @@ const cases = {
     const { results } = await run([download(made, { cancel: true })])
     assert.deepEqual(results[0].result, ['cancelled'])
     assert.deepEqual(files(), [])
-    await get(made)
+    assert.equal((await run()).running, 1)
+    // The same app: cancel, and at once again.
+    serve(made.pack, { slow: true, once: true })
+    const again = await run([download(made, { cancel: true }), download(made)])
+    assert.deepEqual(again.results.map(({ result }) => result), [['cancelled'], ['']])
+    assert.equal((await run([confirm])).running, 2)
   },
   async 'a silent server ends as "network"'() {
     const made = release(2)
@@ -316,6 +329,17 @@ const cases = {
     await update(2)
     install(config(1, { publicKeys: [newKey.publicKey] }))
     assert.equal((await run()).running, 1)
+  },
+  async 'only the keys of the installed app count'() {
+    await get(release(2, { publicKeys: [strangeKey.publicKey] }))
+    assert.equal((await run([confirm])).running, 2)
+    const { running, results } = await run([accepts(release(3, { key: strangeKey })), accepts(release(3))])
+    assert.equal(running, 2)
+    assert.deepEqual(results, ['bad-signature', 'ok'])
+    install(config(1, { publicKeys: [] }))
+    const none = await run([accepts(release(3))])
+    assert.equal(none.running, 1)
+    assert.deepEqual(none.results, ['bad-signature'])
   },
   async 'without a valid settings file updates are off'() {
     for (const text of ['{}', 'x', JSON.stringify({ ...config(1), nativeId: '' })]) {

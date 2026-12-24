@@ -71,6 +71,24 @@ test('the prefix is the one of the add-on', () => {
   assert.equal(JSON.parse(/^const SIGNED_PREFIX := (".*")$/m.exec(script)[1]), SIGNED_PREFIX)
 })
 
+test('nothing can switch the checks of the add-on off', () => {
+  const script = fs.readFileSync(new URL('../addon/vuegodot_updater/updater.gd', import.meta.url), 'utf-8')
+  const body = (name) => new RegExp(`^func ${name}\\(.*\\n((?:[\\t\\n].*\\n?|\\n)*)`, 'm').exec(script)[1]
+  const code = script.replace(body('restart'), '')
+  // No other place says how to run: a build type, a feature, a setting, an argument or the environment.
+  assert.doesNotMatch(code, /is_debug_build|has_feature|get_environment|get_cmdline|get_setting|EngineDebugger|get_meta/)
+  // One place mounts, and _boot() calls it only for packs that _is_usable() left.
+  assert.equal(script.match(/load_resource_pack\(/g).length, 1)
+  assert.match(body('_mount'), /load_resource_pack\(/)
+  assert.equal(script.match(/[^\w]_mount\(_/g).length, 2)
+  assert.match(body('_boot'), /if _state\.next != null and not _is_usable\(_state\.next\):[^]*if _state\.good != null and not _is_usable\(_state\.good\):[^]*_mount\(/)
+  assert.match(body('_is_usable'), /^\tif not _is_signed\(signed\.manifest, signed\.signature\):\n\t\treturn false\n/)
+  // The keys come from the app, and nothing changes them.
+  assert.equal(script.match(/_config = /g).length, 1)
+  assert.match(body('_boot'), /^\t_config = _read_config\(\)\n/)
+  assert.equal(script.match(/\treturn true\n/g).length, 3)
+})
+
 test('verifyPack finds a wrong key, manifest and pack', () => {
   const { pack, manifest } = makePack(apk())
   const signature = sign('sha256', signedBytes(manifest), key.privateKey)

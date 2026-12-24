@@ -87,7 +87,8 @@ beginning. A download goes on only while the app is on the screen.
   SHA-256 of the file. A pack that fails a check is deleted, and the version before it runs.
 - **A new version is on trial** until `confirm()`. A start that finds an unconfirmed trial goes
   back to the last good version. An app can also be ended by the user or the system during a
-  trial, so after one failure `accepts()` still says `ok`; after two the version is refused.
+  trial, so after one failure `accepts()` still says `ok` and `download()` uses the file that is
+  there; after two the version is refused.
 - **A newer app wins.** After the installation of an app with the same or a higher version, its
   older packs are deleted.
 - **User data is not touched.** The add-on writes only to `user://vue_godot_updater`.

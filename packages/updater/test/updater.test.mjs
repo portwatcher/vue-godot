@@ -49,6 +49,14 @@ test('state, accepts, confirm and restart reach the add-on', () => {
   assert.deepEqual(calls, [['accepts', signed.manifest, signed.signature], ['confirm'], ['restart']])
 })
 
+test('accepts() does not throw for a wrong answer of a server', () => {
+  const { calls } = install()
+  for (const wrong of [{}, { manifest: null, signature: 'x' }, { manifest: '{}', signature: 5 }]) {
+    assert.equal(updater.accepts(wrong), 'bad-manifest')
+  }
+  assert.deepEqual(calls, [])
+})
+
 test('a download reports its progress and ends', async () => {
   const addon = install()
   const progress = []
