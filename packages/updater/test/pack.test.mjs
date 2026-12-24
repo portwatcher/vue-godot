@@ -74,7 +74,11 @@ test('the prefix is the one of the add-on', () => {
 test('nothing can switch the checks of the add-on off', () => {
   const script = fs.readFileSync(new URL('../addon/vuegodot_updater/updater.gd', import.meta.url), 'utf-8')
   const body = (name) => new RegExp(`^func ${name}\\(.*\\n((?:[\\t\\n].*\\n?|\\n)*)`, 'm').exec(script)[1]
-  const code = script.replace(body('restart'), '')
+  // The one setting that it reads: which scene to load first in a trial.
+  const mainScene = 'ProjectSettings.get_setting_with_override("application/run/main_scene")'
+  assert.equal(script.split(mainScene).length, 2)
+  assert.ok(body('_try_main_scene').includes(mainScene))
+  const code = script.replace(body('restart'), '').replace(mainScene, '')
   // No other place says how to run: a build type, a feature, a setting, an argument or the environment.
   assert.doesNotMatch(code, /is_debug_build|has_feature|get_environment|get_cmdline|get_setting|EngineDebugger|get_meta/)
   // One place mounts, and _boot() calls it only for packs that _is_usable() left.
