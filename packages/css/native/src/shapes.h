@@ -33,9 +33,15 @@ public:
 		float blur = 0.0f;
 	};
 
+	/// A rounded box, in the coordinates of the item, in which a shape does not show.
+	struct Hole {
+		Rect2 rect;
+		float radius[4][2] = {};
+	};
+
 	~Shapes();
 	/// Draws a shape of `rect`, given in the coordinates of the item. `ratio` is the number of physical pixels for each unit.
-	void draw(RID item, const Rect2 &rect, float ratio, const Look &look, const Color &color);
+	void draw(RID item, const Rect2 &rect, float ratio, const Look &look, const Color &color, const Hole *hole = nullptr);
 	/// Draws an SVG document, made once at its own size. With a `tone` only its alpha counts.
 	void draw_vector(RID item, const Rect2 &rect, const String &markup, const Color *tone);
 	/// Draws one moment of an SVG document that moves into `slot`: the texture of the caller and its size.
@@ -51,6 +57,8 @@ private:
 	using Key = std::array<int32_t, 16>;
 	struct Mask {
 		RID texture;
+		/// Width and height of the texture.
+		float page = 0.0f;
 		Rect2 region;
 		/// What does not stretch, with the transparent edge.
 		Vector2 begin;

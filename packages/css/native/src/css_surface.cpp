@@ -818,7 +818,14 @@ void CssSurface::draw_box(uint32_t id, const VgcssBox &box) {
 				look.radius[i][axis] = radius > 0.0f ? MAX(0.0f, radius + box.spread) * pixel_ratio : 0.0f;
 			}
 		}
-		shapes.draw(canvas, rect.grow(box.spread), pixel_ratio, look, to_color(box.fill));
+		if (box.hollow) {
+			Shapes::Hole hole;
+			hole.rect = Rect2(box.from[0], box.from[1], box.w, box.h);
+			std::copy_n(&box.radius[0][0], 8, &hole.radius[0][0]);
+			shapes.draw(canvas, rect.grow(box.spread), pixel_ratio, look, to_color(box.fill), &hole);
+		} else {
+			shapes.draw(canvas, rect.grow(box.spread), pixel_ratio, look, to_color(box.fill));
+		}
 	} else if (std::all_of(std::begin(box.radius), std::end(box.radius), [](const float(&r)[2]) { return r[0] <= 0.0f || r[1] <= 0.0f; })) {
 		draw_square(canvas, rect, box);
 	} else {

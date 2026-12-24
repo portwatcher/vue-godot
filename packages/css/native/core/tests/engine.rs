@@ -459,6 +459,16 @@ fn a_picture_follows_its_ratio_and_object_fit() {
 }
 
 #[test]
+fn a_shadow_shows_through_no_transparent_box() {
+    let shadow = "width: 100px; height: 100px; box-shadow: 2px 4px 16px rgb(0 0 0 / 35%); background:";
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", &format!("{shadow} none")), (3, 1, "div", "", &format!("{shadow} white"))]);
+    page.flush();
+    let log = page.log.borrow();
+    let shadows: Vec<_> = log.shadows.iter().map(|b| (b.hollow, b.from, [b.x, b.y])).collect();
+    assert_eq!(shadows, [(true, [0.0; 2], [2.0, 4.0]), (false, [0.0; 2], [2.0, 4.0])]);
+}
+
+#[test]
 fn a_blurred_picture_is_never_drawn_sharp() {
     let blur = "display: block; width: 100px; height: 100px; filter: blur(8px)";
     let mut page = Page::new(&[

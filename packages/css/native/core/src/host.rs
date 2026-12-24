@@ -65,13 +65,16 @@ pub struct BoxPaint {
     pub spread: f32,
     /// Only the shadow of the box, with the colour in `fill`.
     pub shadow: bool,
+    /// The shadow does not show inside the box that throws it, whose top left corner is at `from`.
+    pub hollow: bool,
+    pub from: [f32; 2],
 }
 
 impl BoxPaint {
     /// A box that shows nothing yet.
     pub fn plain(size: [f32; 2]) -> BoxPaint {
         let none = Rgba::TRANSPARENT;
-        BoxPaint { x: 0.0, y: 0.0, w: size[0], h: size[1], radius: [[0.0; 2]; 4], fill: none, border: [0.0; 4], border_color: [none; 4], blur: 0.0, spread: 0.0, shadow: false }
+        BoxPaint { x: 0.0, y: 0.0, w: size[0], h: size[1], radius: [[0.0; 2]; 4], fill: none, border: [0.0; 4], border_color: [none; 4], blur: 0.0, spread: 0.0, shadow: false, hollow: false, from: [0.0; 2] }
     }
 }
 

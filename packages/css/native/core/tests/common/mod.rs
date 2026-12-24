@@ -11,6 +11,7 @@ use vuegodot_css_core::value::Rgba;
 #[derive(Default)]
 pub struct Log {
     pub boxes: usize,
+    pub shadows: Vec<BoxPaint>,
     pub last_box: [f32; 2],
     pub live_items: i32,
     pub live_paragraphs: i32,
@@ -162,6 +163,9 @@ impl Host for Double {
         self.item(item);
     }
     fn draw_box(&mut self, item: u32, paint: &BoxPaint) {
+        if paint.shadow {
+            self.log.borrow_mut().shadows.push(*paint);
+        }
         self.item(item);
         let mut log = self.log.borrow_mut();
         log.boxes += 1;

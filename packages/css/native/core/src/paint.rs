@@ -531,10 +531,12 @@ impl Engine {
         if node == self.root && canvas.a > 0.0 {
             self.host.draw_box(item, &BoxPaint { fill: canvas.clamped(), radius: [[0.0; 2]; 4], ..plain });
         }
+        // Below an opaque background nobody sees the difference.
+        let hollow = style.background.a < 1.0 && !self.is_blurred(node);
         for shadow in style.shadows.iter().rev().filter(|s| !s.inset && s.is_visible()) {
             self.host.draw_box(
                 item,
-                &BoxPaint { x: at[0] + shadow.x, y: at[1] + shadow.y, fill: shadow.color.clamped(), blur: shadow.blur, spread: shadow.spread, shadow: true, ..plain },
+                &BoxPaint { x: at[0] + shadow.x, y: at[1] + shadow.y, fill: shadow.color.clamped(), blur: shadow.blur, spread: shadow.spread, shadow: true, hollow, from: at, ..plain },
             );
         }
         if let Some(polygon) = &style.polygon {

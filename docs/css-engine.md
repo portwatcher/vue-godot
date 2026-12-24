@@ -99,6 +99,9 @@ transform on that item, without JavaScript, cascade or layout.
 masks, tinted with the colour. `shapes.cpp` makes a mask on the CPU once for each combination of radii, widths and blur, with exact
 edges and a Gaussian blur, at the resolution of the screen. Boxes with square corners are plain rectangles.
 
+An outer shadow does not show inside its box. Below an opaque background nobody sees that, so it stays a nine-patch; for every other box
+`shapes.cpp` draws the same texture as triangles around the box.
+
 ### Blurred pictures
 
 `filter: blur()` works on `<img>`. `blurs.cpp` blurs the picture once on the CPU, together with the background colour and the border of

@@ -41,6 +41,9 @@ struct VgcssBox {
 	float spread;
 	/// Only the shadow of the box, with the colour in `fill`.
 	bool shadow;
+	/// The shadow does not show inside the box that throws it, whose top left corner is at `from`.
+	bool hollow;
+	float from[2];
 };
 
 struct VgcssItemState {
