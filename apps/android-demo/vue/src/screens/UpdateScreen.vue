@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { updater, type SignedManifest } from '@vue-godot/updater'
+import { isUpdateError, updater, type SignedManifest } from '@vue-godot/updater'
 import { onBeforeUnmount, ref, shallowRef } from 'vue'
 import { type CommandProps, useActions } from '../command'
 import { report } from '../report'
@@ -39,9 +39,10 @@ const run = useActions(props, {
       message.value = 'Ready: restart to use it'
       report('update-ready', { steps, progress: progress.value })
     } catch (error) {
-      const { name, code } = error as { name: string; code?: string }
-      message.value = `Not downloaded: ${code ?? name}`
-      report('update-failed', { reason: code ?? name })
+      // An AbortError has a code too: a number.
+      const reason = isUpdateError(error) ? error.code : (error as Error).name
+      message.value = `Not downloaded: ${reason}`
+      report('update-failed', { reason })
     } finally {
       controller = null
     }

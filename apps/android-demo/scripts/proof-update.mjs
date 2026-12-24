@@ -204,7 +204,8 @@ const checks = {
   async 'a version that throws: one more start brings version 2 back'() {
     offer = broken
     for (const verdict of ['ok', 'failed-before']) {
-      await download()
+      const { steps } = await download()
+      if (verdict === 'failed-before') equal(steps, 1, 'steps with the file that is still there')
       await restart()
       await waitFor('the error of version 3', () => adb('logcat', '-d').includes('this version is broken'))
       equal((await start()).running.version, 2, 'version after the next start')

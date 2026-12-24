@@ -76,4 +76,15 @@ keys. The keys of the **installed app** count, not those in a pack.
 
 ## Why a ZIP
 
-Godot mounts `.pck` and `.zip` files. A `.pck` is not compressed.
+Godot mounts `.pck` and `.zip` files. A `.pck` is not compressed. Measured with 66 script files
+of 9.7 MB together, Godot 4.8, middle of the runs:
+
+|                             | Size   | SHA-256 | Mount | Read all files | Sum         |
+| --------------------------- | ------ | ------- | ----- | -------------- | ----------- |
+| Mac, `.pck`                 | 9.7 MB | 34 ms   | 1 ms  | 11 ms          | about 46 ms |
+| Mac, `.zip`                 | 2.1 MB | 8 ms    | 1 ms  | 36 ms          | about 45 ms |
+| Android 16 emulator, `.pck` | 9.7 MB | 55 ms   | 1 ms  | 11 ms          | 70 ms       |
+| Android 16 emulator, `.zip` | 2.1 MB | 13 ms   | 1 ms  | 50 ms          | 63 ms       |
+
+The start takes the same time, and the download is a fifth of the size. The check of an RSA or EC
+signature takes 0.2 to 4 ms.
