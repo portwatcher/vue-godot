@@ -331,6 +331,11 @@ void Fonts::warm(const PackedStringArray &languages) {
 		const String language = languages[i].strip_edges();
 		const Script script = script_of(language, 0);
 		const String code = script.code;
+		if (code == "Jpan" && !faces.empty()) {
+			// Japanese pages often have `line-break: strict`, which is a file of its own.
+			load_line_breaks(language);
+			load_line_breaks(language + String("-u-lb-strict"));
+		}
 		const char32_t sample = code == "Jpan" ? U'あ' : (code == "Kore" ? U'한' : U'永');
 		for (const int weight : { 400, 700 }) {
 			if (os->get_name() == "macOS") {
@@ -409,6 +414,12 @@ void Fonts::check_line_breaks() {
 		return;
 	}
 	checked_breaks = true;
+	if (!load_line_breaks("")) {
+		WARN_PRINT("CssSurface: Chinese, Japanese and other text without spaces cannot wrap. Turn on the project setting internationalization/locale/include_text_server_data.");
+	}
+}
+
+bool Fonts::load_line_breaks(const String &language) const {
 	// A font of its own: one of the page would make Godot read a system font of up to 80 MB for these letters.
 	const RID font = ts->create_font();
 	ts->font_set_data(font, faces[0].data);
@@ -416,12 +427,11 @@ void Fonts::check_line_breaks() {
 	const RID probe = ts->create_shaped_text();
 	TypedArray<RID> chain;
 	chain.push_back(font);
-	ts->shaped_text_add_string(probe, String::utf8("字字"), chain, 16);
-	if (ts->shaped_text_get_line_breaks(probe, 0.01, 0, TextServer::BREAK_MANDATORY | TextServer::BREAK_WORD_BOUND).size() < 4) {
-		WARN_PRINT("CssSurface: Chinese, Japanese and other text without spaces cannot wrap. Turn on the project setting internationalization/locale/include_text_server_data.");
-	}
+	ts->shaped_text_add_string(probe, String::utf8("字字"), chain, 16, Dictionary(), language);
+	const bool breaks = ts->shaped_text_get_line_breaks(probe, 0.01, 0, TextServer::BREAK_MANDATORY | TextServer::BREAK_WORD_BOUND).size() >= 4;
 	ts->free_rid(probe);
 	ts->free_rid(font);
+	return breaks;
 }
 
 /// Adds the first system font of the family list that has the letter, or else the one for the language.

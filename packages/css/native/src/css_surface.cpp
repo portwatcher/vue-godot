@@ -48,9 +48,18 @@ constexpr size_t BALANCED_LINES = 6;
 
 /// `BOX` is an inline-level box, and `OPENING` and `CLOSING` are the edges of inline elements.
 /// `MARK` is a comma, a stop, a bracket or a quotation mark of Chinese and Japanese text.
-enum Letter : uint8_t { SPACE = 1, NEWLINE = 2, LETTER = 4, BOX = 8, OPENING = 16, CLOSING = 32, MARK = 64 };
+/// `FOLLOWER` is a letter that belongs to the one before it: a small kana, a long vowel or an iteration mark.
+enum Letter : uint8_t { SPACE = 1, NEWLINE = 2, LETTER = 4, BOX = 8, OPENING = 16, CLOSING = 32, MARK = 64, FOLLOWER = 128 };
 /// The numbers of `object` in core/src/host.rs.
 enum Object : uint32_t { OBJECT_BOX = 1, OBJECT_OPENING = 2 };
+
+bool is_follower(char32_t c) {
+	if (c < 0x3005 || c > 0xFF70 || (c > 0x31FF && c < 0xFF67)) {
+		return false;
+	}
+	static constexpr char32_t SMALL[] = U"\u3005\u303B\u3041\u3043\u3045\u3047\u3049\u3063\u3083\u3085\u3087\u308E\u3095\u3096\u309D\u309E\u30A1\u30A3\u30A5\u30A7\u30A9\u30C3\u30E3\u30E5\u30E7\u30EE\u30F5\u30F6\u30FC\u30FD\u30FE";
+	return c >= 0x31F0 || std::binary_search(std::begin(SMALL), std::end(SMALL) - 1, c);
+}
 
 /// `LETTER` covers what `word-break` calls letters: also digits, ideographs, kana and Hangul.
 uint8_t letter_of(char32_t c) {
@@ -61,12 +70,18 @@ uint8_t letter_of(char32_t c) {
 		return SPACE;
 	}
 	const auto in = [c](char32_t from, char32_t to) { return c >= from && c <= to; };
-	const bool letter = in('0', '9') || in('A', 'Z') || in('a', 'z') || in(0xC0, 0x1FFF) || in(0x3005, 0x3007) || in(0x3041, 0x309F) || in(0x30A1, 0x30FA) || in(0x30FC, 0x4DBF) || in(0x4E00, 0xA4CF) || in(0xAC00, 0xD7FF) || in(0xF900, 0xFAFF) || in(0xFF10, 0xFF19) || in(0xFF21, 0xFF3A) || in(0xFF41, 0xFF5A) || in(0xFF66, 0xFFDC) || in(0x20000, 0x3FFFF);
+	const bool letter = in('0', '9') || in('A', 'Z') || in('a', 'z') || in(0xC0, 0x1FFF) || in(0x3005, 0x3007) || c == 0x303B || in(0x3041, 0x309F) || in(0x30A1, 0x30FA) || in(0x30FC, 0x4DBF) || in(0x4E00, 0xA4CF) || in(0xAC00, 0xD7FF) || in(0xF900, 0xFAFF) || in(0xFF10, 0xFF19) || in(0xFF21, 0xFF3A) || in(0xFF41, 0xFF5A) || in(0xFF66, 0xFFDC) || in(0x20000, 0x3FFFF);
 	if (letter) {
-		return LETTER;
+		return is_follower(c) ? LETTER | FOLLOWER : LETTER;
 	}
 	const bool mark = in(0x3001, 0x3003) || in(0x3008, 0x3011) || in(0x3014, 0x301F) || c == 0x30FB || in(0xFF01, 0xFF0F) || in(0xFF1A, 0xFF20) || in(0xFF3B, 0xFF40) || in(0xFF5B, 0xFF65);
 	return mark ? MARK : 0;
+}
+
+/// The rules of `line-break` are a part of the language for ICU, which gives the places where a line can end.
+String with_line_break(const String &language, uint32_t bits) {
+	const char *rule = (bits & 256) != 0 ? "loose" : ((bits & 512) != 0 ? "normal" : ((bits & 1024) != 0 ? "strict" : nullptr));
+	return rule == nullptr ? language : (language.is_empty() ? String("und") : language) + String("-u-lb-") + String(rule);
 }
 
 /// Chinese shares its quotation marks, dashes and dots with other languages. The letters next to one tell what it is.
@@ -383,10 +398,11 @@ uint32_t CssSurface::shape(const VgcssRun *runs, size_t count, float *width) {
 			info.dense = cut.dense;
 			info.letter_spacing = run.letter_spacing;
 			paragraph.breaks = paragraph.breaks || text.contains("\n");
+			const String language = with_line_break(fonts->language(run.font), run.features);
 			parts.clear();
 			fonts->split(run.font, run.size, text, parts);
 			for (const Fonts::Part &part : parts) {
-				ts->shaped_text_add_string(paragraph.shaped, parts.size() == 1 ? text : text.substr(part.start, part.length), part.chain, cut.shaped, opentype_features(run.features), fonts->language(run.font));
+				ts->shaped_text_add_string(paragraph.shaped, parts.size() == 1 ? text : text.substr(part.start, part.length), part.chain, cut.shaped, opentype_features(run.features), language);
 				fonts->expect(part, text, cut);
 			}
 		}
@@ -521,7 +537,7 @@ int64_t CssSurface::place_for_mark(const Paragraph &paragraph, int64_t from, int
 	while (right + 1 < int64_t(letters.size()) && (letters[size_t(right)] & (OPENING | CLOSING)) != 0) {
 		right++;
 	}
-	if (((letters[size_t(left)] | letters[size_t(right)]) & MARK) == 0) {
+	if (((letters[size_t(left)] | letters[size_t(right)]) & MARK) == 0 && (letters[size_t(right)] & FOLLOWER) == 0) {
 		return to;
 	}
 	const auto next = std::upper_bound(paragraph.kept.begin(), paragraph.kept.end(), to);

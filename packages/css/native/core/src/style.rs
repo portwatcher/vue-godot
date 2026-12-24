@@ -100,7 +100,7 @@ props! {
     OverscrollBehavior = "overscroll-behavior", OverscrollBehaviorX = "overscroll-behavior-x" | "overscroll-behavior-inline",
     OverscrollBehaviorY = "overscroll-behavior-y" | "overscroll-behavior-block",
     ClipPath = "clip-path", TouchAction = "touch-action", ScrollBehavior = "scroll-behavior", CaretColor = "caret-color",
-    TextOverflow = "text-overflow", OverflowWrap = "overflow-wrap" | "word-wrap", WordBreak = "word-break",
+    TextOverflow = "text-overflow", OverflowWrap = "overflow-wrap" | "word-wrap", WordBreak = "word-break", LineBreak = "line-break",
     LineClamp = "-webkit-line-clamp" | "line-clamp", TextDecoration = "text-decoration",
     TextDecorationLine = "text-decoration-line", TextDecorationColor = "text-decoration-color",
     TextDecorationThickness = "text-decoration-thickness", UnderlineOffset = "text-underline-offset", VerticalAlign = "vertical-align", Content = "content",
@@ -169,6 +169,8 @@ pub struct Text {
     pub nowrap: bool,
     pub preserve: bool,
     pub breaks: WordBreak,
+    /// Bits of `host::line_break`.
+    pub line_break: u32,
     pub overflow_wrap: OverflowWrap,
     pub wrap_style: WrapStyle,
     pub visible: bool,
@@ -230,6 +232,7 @@ impl Text {
             && self.nowrap == other.nowrap
             && self.preserve == other.preserve
             && self.breaks == other.breaks
+            && self.line_break == other.line_break
             && self.overflow_wrap == other.overflow_wrap
             && self.wrap_style == other.wrap_style
             && self.family == other.family
@@ -438,6 +441,7 @@ pub fn initial_text() -> Text {
         nowrap: false,
         preserve: false,
         breaks: WordBreak::Normal,
+        line_break: 0,
         overflow_wrap: OverflowWrap::Normal,
         wrap_style: WrapStyle::Auto,
         visible: true,
@@ -1185,6 +1189,7 @@ fn copy(s: &mut Style, from: &Style, prop: Prop) {
         Prop::TextWrapStyle => fields!(text.wrap_style),
         Prop::OverflowWrap => fields!(text.overflow_wrap),
         Prop::WordBreak => fields!(text.breaks),
+        Prop::LineBreak => fields!(text.line_break),
         Prop::BoxShadow => fields!(shadows),
         Prop::Outline => fields!(outline_width, outline_on, outline_color),
         Prop::PointerEvents => fields!(text.pointer_events),
@@ -1205,7 +1210,7 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
     if let (1, Tok::Ident(w)) = (toks.len(), first) {
         let inherited = matches!(prop, Prop::Color | Prop::Font | Prop::FontSize | Prop::FontFamily | Prop::FontWeight
             | Prop::FontStyle | Prop::LineHeight | Prop::LetterSpacing | Prop::TextAlign | Prop::TextTransform
-            | Prop::WhiteSpace | Prop::TextWrap | Prop::TextWrapStyle | Prop::OverflowWrap | Prop::WordBreak
+            | Prop::WhiteSpace | Prop::TextWrap | Prop::TextWrapStyle | Prop::OverflowWrap | Prop::WordBreak | Prop::LineBreak
             | Prop::Visibility | Prop::PointerEvents | Prop::CaretColor | Prop::UnderlineOffset);
         match &**w {
             "inherit" => {
@@ -1591,6 +1596,17 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
                 "anywhere" => OverflowWrap::Anywhere,
                 _ => return None,
             }
+        }
+        Prop::LineBreak => {
+            use crate::host::line_break as rule;
+            s.text.line_break = match word(Some(first)) {
+                // A break at any letter is not here yet.
+                "auto" | "anywhere" => 0,
+                "loose" => rule::LOOSE,
+                "normal" => rule::NORMAL,
+                "strict" => rule::STRICT,
+                _ => return None,
+            };
         }
         Prop::WordBreak => {
             s.text.breaks = match word(Some(first)) {

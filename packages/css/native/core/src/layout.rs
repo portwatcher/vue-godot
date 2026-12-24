@@ -362,7 +362,7 @@ impl Engine {
                     Item::Atom(_) => object::BOX,
                     Item::Opening => object::OPENING_EDGE,
                     Item::Closing => object::CLOSING_EDGE,
-                    _ => style.text.features,
+                    _ => style.text.features | style.text.line_break,
                 },
             });
         }

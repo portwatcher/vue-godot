@@ -9,7 +9,7 @@ pub struct Run<'a> {
     pub size: f32,
     pub letter_spacing: f32,
     pub width: f32,
-    /// Bits of `features`, or one of `object` for an inline object.
+    /// Bits of `features` and `line_break`, or one of `object` for an inline object.
     pub features: u32,
 }
 
@@ -30,6 +30,13 @@ pub mod features {
     pub const FRACTIONS: u32 = 32;
     pub const STACKED_FRACTIONS: u32 = 64;
     pub const ORDINAL: u32 = 128;
+}
+
+/// `line-break`, in the bits of `Run::features` after those of the font. None is `auto`.
+pub mod line_break {
+    pub const LOOSE: u32 = 256;
+    pub const NORMAL: u32 = 512;
+    pub const STRICT: u32 = 1024;
 }
 
 /// A part of one line that belongs to one run.

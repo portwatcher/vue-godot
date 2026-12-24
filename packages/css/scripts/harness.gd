@@ -212,6 +212,11 @@ func frame_time(page: Control, step: float) -> float:
 
 
 func bench() -> Dictionary:
+	if job.get("warm", ""):
+		warm = surface()
+		var call := timed(func() -> void: warm.warm_fonts(job.warm))
+		print("warm_fonts: %.1f ms" % call)
+		await create_timer(1.0).timeout
 	var ua := bytes("ua")
 	var table := bytes("table")
 	var batch := unpack(bytes("batch"))

@@ -164,15 +164,19 @@ const LINES = [
   [4, '短い言葉をたくさん並べた長い文<b>章</b>、そして', [4, 4, 4, 3, 2, 3]],
   // Not even two letters fit.
   [1, '文章、', [1, 1, 1]],
+  // Only with `strict` a long vowel stays with its letter. An iteration mark always does.
+  [3, 'タクシーで行く人々', [3, 3, 3], 'word-break: normal'],
+  [3, 'タクシーで行く人々', [2, 3, 2, 2], 'word-break: normal; line-break: strict'],
+  [3, 'タクシーで行く人々', [2, 3, 2, 2], 'line-break: strict'],
 ]
 const marks = await preparePage('marks', {
-  html: `<main>${LINES.map(([letters, text]) => `<p lang="ja" style="width: ${letters * 20}px">${text}</p>`).join('')}</main>`,
+  html: `<main>${LINES.map(([letters, text, , more = '']) => `<p lang="ja" style="width: ${letters * 20}px; ${more}">${text}</p>`).join('')}</main>`,
   css: 'body { margin: 0 } b { font-weight: inherit } p { font: 20px / 30px "Hiragino Sans"; word-break: keep-all; overflow-wrap: anywhere; font-kerning: none; text-spacing-trim: space-all }',
 })
 const markLines = runGodot({ ...marks.job, mode: 'rects' }).lines
 const paragraphs = marks.chrome.nodes.filter((node) => node.tag === 'p')
-for (const [index, [letters, text, wanted]] of LINES.entries()) {
-  step(`lines of ${letters} letters: ${text}`, () => {
+for (const [index, [letters, text, wanted, more = '']] of LINES.entries()) {
+  step(`lines of ${letters} letters: ${text} ${more}`, () => {
     const inside = (node) => node && (node.parent === paragraphs[index].id || inside(marks.chrome.nodes[node.parent - 1]))
     const widths = new Map()
     for (const node of marks.chrome.nodes.filter((node) => node.text !== undefined && inside(node))) {

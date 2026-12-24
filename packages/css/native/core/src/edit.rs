@@ -123,7 +123,7 @@ fn from_utf16(text: &str, units: u32) -> usize {
 
 pub fn run_of<'a>(text: &'a str, font: u32, style: &Style) -> Run<'a> {
     let t = &style.text;
-    Run { text, font, size: t.size, letter_spacing: t.letter_spacing, width: 0.0, features: t.features }
+    Run { text, font, size: t.size, letter_spacing: t.letter_spacing, width: 0.0, features: t.features | t.line_break }
 }
 
 impl Engine {
