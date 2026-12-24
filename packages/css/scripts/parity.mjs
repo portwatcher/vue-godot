@@ -44,7 +44,7 @@ for (const name of names) {
   })
   const picture = path.join(artifacts, `${name}.godot.png`)
   const job = { ...page.job, mode: 'rects', ...(values.picture ? { picture } : {}) }
-  const answer = runGodot(job, { window: values.picture })
+  const answer = runGodot(job, { draw: values.picture })
   const elements = { all: 0, exact: 0, off: [] }
   const texts = { all: 0, exact: 0, widths: [], off: [] }
   const shapes = page.chrome.nodes.filter((node) => node.shape).length
