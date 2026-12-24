@@ -2,8 +2,10 @@
 //
 //   GODOT_BIN=… node scripts/smoke.mjs
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import { ChangeBatch } from '../dist/index.js'
-import { packBatch, preparePage, runGodot } from './lib.mjs'
+import { artifacts, packBatch, preparePage, runGodot } from './lib.mjs'
 
 const page = await preparePage('controls')
 const { nodes } = page.chrome
@@ -201,5 +203,15 @@ for (const [from, to] of [[420, 480], [420, 320], [160, 420]]) {
     assert.deepEqual(moved, fresh)
   })
 }
+const hidden = await preparePage('blurs')
+step('a new density makes the blurred pictures again', () => {
+  const shot = (name, more) => {
+    const picture = path.join(artifacts, `density-${name}.png`)
+    fs.rmSync(picture, { force: true })
+    runGodot({ ...hidden.job, ratio: 2.625, mode: 'rects', picture, ...more }, { window: true })
+    return fs.readFileSync(picture)
+  }
+  assert.ok(shot('moved', { first: { viewport: hidden.job.viewport, ratio: 1 } }).equals(shot('fresh', {})), 'the same picture as after a start with this density')
+})
 console.log(`${total - failed} of ${total} steps passed`)
 process.exitCode = failed ? 1 : 0
