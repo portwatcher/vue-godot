@@ -1,6 +1,7 @@
 import { createDeviceCapabilityError, matchesRedirectPrefix } from '@vue-godot/device'
 import type { AbortSignalLike, BrowserSessionAdapter, BrowserSessionResult } from '@vue-godot/device'
 import { readNumber, readString } from '@vue-godot/device/native'
+import { abortReason } from '../native/abort.js'
 import { ANDROID_PLUGIN_NAME, nativeAndroid } from '../native/bridge.js'
 import { isDeepLinkConfigured, readDeepLinkSettings } from '../settings.js'
 import { androidStatus } from '../status.js'
@@ -16,13 +17,6 @@ interface OpenPage {
   redirectPrefixes: readonly string[]
   settle(result: BrowserSessionResult): void
   fail(error: unknown): void
-}
-
-function abortReason(signal: AbortSignalLike): unknown {
-  if (signal.reason !== undefined) return signal.reason
-  const error = new Error('The browser session was aborted.')
-  error.name = 'AbortError'
-  return error
 }
 
 export function createAndroidBrowser(): AndroidBrowser {

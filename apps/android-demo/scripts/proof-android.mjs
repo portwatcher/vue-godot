@@ -1,6 +1,6 @@
 // Checks every service in an EXPORTED APK on an emulator and prints a table. A
 // check that did not run is "not run".
-//   node scripts/proof-android.mjs <apk> [--serial <id>] [--only <text>] [--repeat <n>] [--grpc <port>]
+//   node scripts/proof-android.mjs <apk> [--serial <id>] [--only <text>] [--repeat <n>] [--grpc <port>] [--shots <folder>]
 //
 // With --grpc, the port of an emulator that was started with `-grpc <port>`, it
 // plays a tone into the emulator's microphone and checks that the app hears it.
@@ -28,11 +28,11 @@ const OLD = 'vuegodot-demo-old.txt'
 const SECRETS = 'no_backup/vuegodot_secure'
 /** Start of the code after `#`; the app must get it and nobody may log it. */
 const SECRET = 'demo-secret-'
-const { positionals: [apk], values: { grpc, only, repeat, serial } } = parseArgs({
+const { positionals: [apk], values: { grpc, only, repeat, serial, shots } } = parseArgs({
   allowPositionals: true,
-  options: { grpc: { type: 'string' }, only: { type: 'string', default: '' }, repeat: { type: 'string', default: '1' }, serial: { type: 'string' } },
+  options: { grpc: { type: 'string' }, only: { type: 'string', default: '' }, repeat: { type: 'string', default: '1' }, serial: { type: 'string' }, shots: { type: 'string' } },
 })
-if (!apk) throw new Error('Usage: proof-android.mjs <apk> [--serial <id>] [--only <text>] [--repeat <n>] [--grpc <port>]')
+if (!apk) throw new Error('Usage: proof-android.mjs <apk> [--serial <id>] [--only <text>] [--repeat <n>] [--grpc <port>] [--shots <folder>]')
 selectDevice(serial)
 if (!isEmulator()) throw new Error('This script is only for an emulator; on a phone open "Test on a phone" in the app')
 
@@ -217,17 +217,36 @@ async function killBehindPage() {
   return before
 }
 
+/** Does the app hold a camera? The rest of the dump names old clients too. */
+function cameraUser() {
+  const active = /Active Camera Clients:([\s\S]*?)Allowed user IDs/.exec(shell('dumpsys media.camera'))
+  if (!active) throw new Error('dumpsys media.camera has no list of clients')
+  return active[1].includes(APP)
+}
+/** Megabytes of the process. */
+const memory = () => Math.round(Number(/TOTAL PSS:\s+(\d+)/.exec(shell(`dumpsys meminfo ${APP}`))[1]) / 1024)
+/** With --shots a picture of the screen, to look at. */
+function picture(name) {
+  if (!shots) return
+  fs.mkdirSync(shots, { recursive: true })
+  fs.writeFileSync(path.join(shots, `${name}.png`), adbBytes(['exec-out', 'screencap', '-p']))
+}
+
 /* ----------------------------------------------------------------- checks */
 
 const checks = {
   'manifest: a permission for each service that is on, links only for the settings': () => {
     const permissions = permissionsOf(apk)
-    equal(permissions, ['ACCESS_NETWORK_STATE', 'INTERNET', 'POST_NOTIFICATIONS', 'RECORD_AUDIO'], 'permissions')
+    equal(permissions, ['ACCESS_NETWORK_STATE', 'CAMERA', 'INTERNET', 'POST_NOTIFICATIONS', 'RECORD_AUDIO'], 'permissions')
     const manifest = aapt2('dump', 'xmltree', '--file', 'AndroidManifest.xml', apk)
     const values = (name) => [...new Set([...manifest.matchAll(new RegExp(`:${name}\\([^)]*\\)="([^"]*)"`, 'g'))].map((match) => match[1]))]
+    const features = [...aapt2('dump', 'badging', apk).matchAll(/^\s*uses-feature(-not-required)?: name='([^']+)'/gm)]
+    const optional = features.filter(([, not]) => not).map(([, , name]) => name)
+    equal(features.filter(([, not, name]) => !not && /camera|microphone/.test(name)).map(([, , name]) => name), [], 'required hardware')
+    equal(['camera', 'camera.autofocus', 'microphone'].filter((name) => !optional.includes(`android.hardware.${name}`)), [], 'hardware that is not optional')
     equal(values('scheme'), ['vgdemo', 'https'], 'schemes')
     equal(values('host'), ['app.vuegodot.test'], 'hosts')
-    return `${permissions.join(', ')}; ${values('scheme').join(', ')}`
+    return `${permissions.join(', ')}; ${values('scheme').join(', ')}; optional: ${optional.join(', ')}`
   },
   'manifest: no permission but the preset one when the services are off': () => {
     const plain = path.join(path.dirname(apk), 'android-demo-plain.apk')
@@ -238,7 +257,7 @@ const checks = {
     const { initialUrl } = await restart('vgdemo://hello?x=1')
     equal(initialUrl, 'vgdemo://hello?x=1', 'initial link')
     const installed = await report('installed')
-    equal(installed.states.length, 16, 'services')
+    equal(installed.states.length, 17, 'services')
     equal(installed.states.filter((state) => !state.endsWith(' supported')), ['microphone-capture permission-denied', 'notifications permission-denied'], 'states before the user allowed anything')
     return `add-on ${installed.version}`
   },
@@ -619,6 +638,101 @@ const checks = {
     link('vgdemo://back')
     equal((await report('stream-ended')).active, false, 'active')
     return `${bytes} bytes, ${blocks} blocks, ${levels} levels in 1 s; ${sound}`
+  },
+  'camera: asks, a refusal says whether it can ask again': async () => {
+    forgetPermission('CAMERA')
+    await restart()
+    for (const canAskAgain of [true, false]) {
+      run('camera/environment')
+      await tapElement(/permission_deny.*_button/)
+      const { reason, canAskAgain: again } = await report('camera-refused')
+      equal([reason, again], ['refused', canAskAgain], 'refusal')
+    }
+    forgetPermission('CAMERA')
+    await restart()
+    run('camera/environment')
+    await tapElement(/permission_allow_foreground_only_button/)
+    await report('camera')
+  },
+  'camera: first picture, frames, JPEG, both directions': async () => {
+    allow('CAMERA')
+    await restart()
+    const details = []
+    for (const facing of ['environment', 'user']) {
+      run(`camera/check-${facing}`)
+      const camera = await report('camera')
+      equal([camera.facing, camera.hasOtherFacing, camera.height > camera.width], [facing, true, true], 'camera')
+      const { fps, changes, greyMs } = await report('camera-measured')
+      const jpeg = await report('camera-jpeg')
+      equal([jpeg.width, jpeg.height, jpeg.width <= 360, jpeg.height <= 640, jpeg.height > jpeg.width], [...jpeg.wanted, true, true, true], 'JPEG')
+      await report('camera-checked')
+      picture(`camera-${facing}`)
+      if (changes < 5) throw new Error(`${facing}: only ${changes} new pictures a second`)
+      details.push(`${facing}: ${camera.width} x ${camera.height}, first picture ${camera.ms} ms, app ${fps} fps, ${changes} pictures/s, grey ${greyMs} ms, JPEG ${jpeg.width} x ${jpeg.height} ${jpeg.ms} ms ${jpeg.bytes} bytes`)
+    }
+    return details.join('; ')
+  },
+  'camera: turns with the phone': async () => {
+    allow('CAMERA')
+    await restart()
+    const sizes = []
+    for (const facing of ['environment', 'user']) {
+      run(`camera/turn-${facing}`)
+      let size = await report('camera')
+      for (let turn = 1; turn <= 4; turn++) {
+        // Turns the virtual phone with its sensors, so the scene of the back camera turns too.
+        adb('emu', 'rotate')
+        await sleep(4000)
+        size = reports().findLast((entry) => entry.name === 'camera-size') ?? size
+        picture(`camera-${facing}-turn-${turn}`)
+        const rotation = /mCurrentRotation=(\w+)/.exec(shell('dumpsys window displays'))?.[1]
+        sizes.push(`${facing} ${rotation} ${size.width} x ${size.height}`)
+        const wide = /_(90|270)$/.test(rotation)
+        equal([wide, size.width > size.height], [turn % 2 === 1, turn % 2 === 1], `${facing}, turn ${turn}: screen and picture are wide`)
+      }
+      equal(cameraUser(), true, 'the camera is still open')
+    }
+    // A script cannot see whether the picture is upright.
+    return `${sizes.join(', ')}; look at the pictures of --shots`
+  },
+  'camera: closes when the user leaves, and opens again': async () => {
+    allow('CAMERA')
+    await restart()
+    run('camera/environment')
+    await report('camera')
+    equal(cameraUser(), true, 'camera in use')
+    shell('input keyevent 3')
+    const start = Date.now()
+    await waitFor('the end of the camera', () => !cameraUser(), 5)
+    const ms = Date.now() - start
+    link('vgdemo://back')
+    equal((await report('camera-ended')).reason, 'background', 'reason')
+    run('camera/environment')
+    await report('camera')
+    run('camera/stop')
+    await waitFor('the camera given back', () => !cameraUser(), 5)
+    return `closed within ${ms} ms`
+  },
+  'camera: memory before, with and after many cameras': async () => {
+    allow('CAMERA')
+    await restart()
+    const before = memory()
+    run('camera/environment')
+    await report('camera')
+    await sleep(3000)
+    const during = memory()
+    const later = []
+    for (let turn = 1; turn <= 60; turn++) {
+      run(`camera/${turn % 2 ? 'user' : 'environment'}`)
+      await report('camera')
+      if (turn % 20 === 0) {
+        await sleep(2000)
+        later.push(memory())
+      }
+    }
+    run('camera/stop')
+    await sleep(3000)
+    return `${before} MB, ${during} MB with a camera, ${later.join(' / ')} MB after 20 / 40 / 60 more, ${memory()} MB after the stop`
   },
   'audio: a phone call takes the focus and gives it back': async () => {
     await restart()

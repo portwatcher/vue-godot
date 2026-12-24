@@ -8,7 +8,7 @@ import { androidStatus } from '../status.js'
 import type { AndroidServicePart } from './part.js'
 
 function serviceOf(name: string): AndroidService | null {
-  return name === 'microphone' || name === 'notifications' ? name : null
+  return name === 'camera' || name === 'microphone' || name === 'notifications' ? name : null
 }
 
 export function createAndroidPermissions(): AndroidServicePart {

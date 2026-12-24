@@ -19,3 +19,7 @@ for each service. How to build, export and check it is in the
   emulator and prints a table; `--serial <id>` chooses the emulator, `--only <text>` and
   `--repeat <n>` choose checks. `--grpc <port>` of an emulator started with
   `-grpc <port>` plays a tone into its microphone. It uninstalls the demo app at the end.
+  The camera checks need an emulator with `-camera-back virtualscene` and a front camera.
+  `--shots <folder>` keeps pictures of the turned phone: look whether they are upright. The
+  scene of `-camera-front emulated` does not follow every turn of the phone; use
+  `-camera-front image360:<picture>` there.

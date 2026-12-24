@@ -62,6 +62,7 @@ internal class RuntimePermissions(private val activity: ComponentActivity, priva
     }
 
     private fun androidName(name: String): String? = when (name) {
+        "camera" -> Manifest.permission.CAMERA
         "microphone" -> Manifest.permission.RECORD_AUDIO
         "notifications" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Manifest.permission.POST_NOTIFICATIONS else null
         else -> null
@@ -70,7 +71,7 @@ internal class RuntimePermissions(private val activity: ComponentActivity, priva
     private fun unsure(name: String) = "$name.unsure"
 
     companion object {
-        private val NAMES = setOf("microphone", "notifications")
+        private val NAMES = setOf("camera", "microphone", "notifications")
 
         fun stateOf(granted: Boolean, mayExplain: Boolean, refusedBefore: Boolean): String = when {
             granted -> "granted"

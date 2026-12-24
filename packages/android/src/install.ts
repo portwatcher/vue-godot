@@ -7,6 +7,7 @@ import { createNativeEventSource } from './native/events.js'
 import { createAndroidAudioSession } from './services/audio-session.js'
 import { createAndroidBack } from './services/back.js'
 import { createAndroidBrowser } from './services/browser.js'
+import { createAndroidCamera } from './services/camera.js'
 import { createAndroidFiles } from './services/files.js'
 import { androidHaptics } from './services/haptics.js'
 import { createAndroidInsets } from './services/insets.js'
@@ -66,6 +67,7 @@ export function installAndroid(options: InstallAndroidOptions = {}): AndroidInst
       createAndroidPermissions(),
       ...createAndroidFiles(),
       createAndroidMicrophone(),
+      createAndroidCamera(),
       { adapter: createMicrophoneMediaDevicesAdapter(ANDROID_PLUGIN_NAME, () => androidStatus('media-devices')) },
       createAndroidAudioSession(),
       createAndroidSystem(),

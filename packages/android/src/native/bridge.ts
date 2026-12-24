@@ -4,6 +4,7 @@
 // The methods and signals of an Android plugin are not members of its
 // JavaScript object, so everything goes through call() and connect().
 import { Callable, Engine, OS } from 'godot'
+import type { PackedByteArray } from 'godot'
 import {
   readBoolean,
   readField,
@@ -112,6 +113,13 @@ function readBytes(value: unknown): Uint8Array {
   if (value instanceof Uint8Array) return value
   const packed = value as { to_array_buffer?: () => ArrayBuffer } | null | undefined
   return typeof packed?.to_array_buffer === 'function' ? new Uint8Array(packed.to_array_buffer()) : new Uint8Array(0)
+}
+
+export interface NativeCameraFrame {
+  width: number
+  height: number
+  /** Stays a Godot object: its bytes do not come to JavaScript. */
+  rgba: PackedByteArray
 }
 
 function readEdges(value: unknown, name: string): InsetEdges {
@@ -240,6 +248,28 @@ export const nativeAndroid = {
       peak: readNumber(block, 'peak'),
       droppedBefore: readNumber(block, 'droppedBefore'),
     }))
+  },
+  openCamera(id: number, options: { facing: string; width: number; height: number }): void {
+    call('openCamera', id, JSON.stringify(options))
+  },
+  /** The newest picture; null when it was taken already. */
+  takeCameraFrame(id: number): NativeCameraFrame | null {
+    const frame = call('takeCameraFrame', id)
+    const width = readNumber(frame, 'width')
+    if (width === 0) return null
+    return { width, height: readNumber(frame, 'height'), rgba: readField(frame, 'rgba') as PackedByteArray }
+  },
+  readCameraGrey(id: number, width: number, height: number): Uint8Array {
+    return readBytes(call('readCameraGrey', id, width, height))
+  },
+  takeCameraJpeg(id: number, reply: number, options: { long: number; short: number; quality: number }): void {
+    call('takeCameraJpeg', id, reply, options.long, options.short, options.quality)
+  },
+  readCameraJpeg(data: unknown): Uint8Array {
+    return readBytes(readField(data, 'jpeg'))
+  },
+  closeCamera(id: number): void {
+    call('closeCamera', id)
   },
   requestAudioFocus(id: number, voice: boolean, mayDuck: boolean): boolean {
     return ask('requestAudioFocus', id, voice, mayDuck)

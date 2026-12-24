@@ -63,6 +63,15 @@ export class FileAccess {
     return { store_buffer: (data) => { state.files[path] = data; return true }, close() {} }
   }
 }
+export class Image {
+  static Format = { FORMAT_RGBA8: 5 }
+  set_data(...args) { this.data = args }
+}
+export class ImageTexture {
+  calls = []
+  set_image(image) { this.calls.push(['set', ...image.data]) }
+  update(image) { this.calls.push(['update', ...image.data]) }
+}
 export const Key = { KEY_BACK: 4194376 }
 export class Input {
   static is_key_pressed(key) { return state.keys.has(key) }

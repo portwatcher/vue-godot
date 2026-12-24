@@ -14,6 +14,7 @@ export const ANDROID_FEATURES = [
   'permissions',
   'microphone-capture',
   'media-devices',
+  'camera',
   'audio-session',
   'system',
   'network',
@@ -29,6 +30,8 @@ const SERVICES: Partial<Record<AndroidFeature, { service: AndroidService; permis
   'microphone-capture': { service: 'microphone', permission: 'microphone' },
   // getUserMedia() asks for the permission itself.
   'media-devices': { service: 'microphone' },
+  // openCamera() too.
+  camera: { service: 'camera' },
   network: { service: 'network_state' },
   notifications: { service: 'notifications', permission: 'notifications' },
 }

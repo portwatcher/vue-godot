@@ -8,6 +8,7 @@ import { finishSignIn, isSignInReturn } from './sign-in'
 import AudioScreen from './screens/AudioScreen.vue'
 import BackScreen from './screens/BackScreen.vue'
 import BrowserScreen from './screens/BrowserScreen.vue'
+import CameraScreen from './screens/CameraScreen.vue'
 import DeviceScreen from './screens/DeviceScreen.vue'
 import FilesScreen from './screens/FilesScreen.vue'
 import InsetsScreen from './screens/InsetsScreen.vue'
@@ -24,6 +25,7 @@ const screens = {
   back: { title: 'Back', component: BackScreen },
   files: { title: 'Files and share', component: FilesScreen },
   audio: { title: 'Microphone and audio focus', component: AudioScreen },
+  camera: { title: 'Camera', component: CameraScreen },
   device: { title: 'System, network, sensors', component: DeviceScreen },
   notifications: { title: 'Notifications', component: NotificationsScreen },
   update: { title: 'Update', component: UpdateScreen },

@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.os.Build
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
 import android.os.Vibrator
 import android.view.HapticFeedbackConstants
@@ -41,6 +42,8 @@ class VueGodotAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
     private var files: FileExchange? = null
     private var permissions: RuntimePermissions? = null
     @Volatile private var microphone: MicrophoneCapture? = null
+    @Volatile private var camera: CameraStream? = null
+    private val cameraThread by lazy { Handler(HandlerThread("vuegodot-camera").apply { start() }.looper) }
     /** "active", "inactive" or "background". */
     @Volatile private var state = "inactive"
     private val audio by lazy {
@@ -88,7 +91,9 @@ class VueGodotAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
     }
 
     private fun endInactiveCapture() {
-        if (state != "active") microphone?.takeUnless { it.keepWhileInactive }?.stop("inactive")
+        if (state == "active") return
+        microphone?.takeUnless { it.keepWhileInactive }?.stop("inactive")
+        camera?.close("background")
     }
 
     private fun appState(state: String) {
@@ -208,6 +213,44 @@ class VueGodotAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
                 },
             ),
         )
+    }
+
+    @UsedByGodot
+    fun openCamera(id: Int, options: String) {
+        camera?.close("stopped")
+        val stream = CameraStream(
+            id, context!!, cameraThread, JSONObject(options),
+            { events.add("camera-frame", latestOnly = true) },
+            { events.addReply("camera", it) },
+        )
+        camera = stream
+        when (state) {
+            "background" -> return stream.close("background")
+            // The answer to a permission question comes just before the app is active again.
+            "inactive" -> handler.postDelayed({ if (camera === stream) endInactiveCapture() }, RESUME_WAIT_MS)
+        }
+        stream.open()
+    }
+
+    @UsedByGodot
+    fun closeCamera(id: Int) {
+        camera?.takeIf { it.id == id }?.close("stopped")
+    }
+
+    /** Empty when Godot has the newest picture already. */
+    @UsedByGodot
+    fun takeCameraFrame(id: Int): Dictionary {
+        val picture = camera?.takeIf { it.id == id }?.take() ?: return Dictionary()
+        return dictionary(mapOf("width" to picture.width, "height" to picture.height, "rgba" to picture.rgba))
+    }
+
+    @UsedByGodot
+    fun readCameraGrey(id: Int, width: Int, height: Int): ByteArray = camera?.takeIf { it.id == id }?.grey(width, height) ?: ByteArray(0)
+
+    @UsedByGodot
+    fun takeCameraJpeg(id: Int, replyId: Int, long: Int, short: Int, quality: Int) {
+        val reply = { data: Map<String, Any> -> events.addReply("camera-jpeg", data + ("id" to replyId)) }
+        camera?.takeIf { it.id == id }?.jpeg(long, short, quality, reply) ?: reply(CameraStream.NO_JPEG)
     }
 
     @UsedByGodot
