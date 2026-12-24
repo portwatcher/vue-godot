@@ -672,18 +672,25 @@ const checks = {
     }
     return details.join('; ')
   },
-  'camera: turns with the screen': async () => {
+  'camera: turns with the phone': async () => {
     allow('CAMERA')
     await restart()
     const sizes = []
     for (const facing of ['environment', 'user']) {
       run(`camera/turn-${facing}`)
-      for (const name of ['landscape', 'reverse-landscape', 'portrait']) {
-        const { width, height } = await report('camera-turned', (entry) => entry.direction === name)
-        picture(`camera-${facing}-${name}`)
-        equal(width > height, name !== 'portrait', `${facing} ${name}: wide`)
-        sizes.push(`${facing} ${name} ${width} x ${height}`)
+      let size = await report('camera')
+      for (let turn = 1; turn <= 4; turn++) {
+        // Turns the virtual phone with its sensors, so the scene of the back camera turns too.
+        adb('emu', 'rotate')
+        await sleep(4000)
+        size = reports().findLast((entry) => entry.name === 'camera-size') ?? size
+        picture(`camera-${facing}-turn-${turn}`)
+        const rotation = /mCurrentRotation=(\w+)/.exec(shell('dumpsys window displays'))?.[1]
+        sizes.push(`${facing} ${rotation} ${size.width} x ${size.height}`)
+        const wide = /_(90|270)$/.test(rotation)
+        equal([wide, size.width > size.height], [turn % 2 === 1, turn % 2 === 1], `${facing}, turn ${turn}: screen and picture are wide`)
       }
+      equal(cameraUser(), true, 'the camera is still open')
     }
     // A script cannot see whether the picture is upright.
     return `${sizes.join(', ')}; look at the pictures of --shots`

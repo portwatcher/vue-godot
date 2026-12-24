@@ -97,22 +97,11 @@ async function check(facing: CameraFacing) {
   report('camera-checked')
 }
 
-const { ScreenOrientation } = DisplayServer
-const TURNS = {
-  landscape: ScreenOrientation.SCREEN_LANDSCAPE,
-  'reverse-landscape': ScreenOrientation.SCREEN_REVERSE_LANDSCAPE,
-  portrait: ScreenOrientation.SCREEN_PORTRAIT,
-}
-
+/** The screen follows the phone from now on. */
 async function turn(facing: CameraFacing) {
+  DisplayServer.screen_set_orientation(DisplayServer.ScreenOrientation.SCREEN_SENSOR)
+  await pause(500)
   await open(facing)
-  for (const [direction, orientation] of Object.entries(TURNS)) {
-    DisplayServer.screen_set_orientation(orientation)
-    await pause(2000)
-    report('camera-turned', { direction, width: camera.value?.width, height: camera.value?.height })
-    // Time for a picture of the screen.
-    await pause(2500)
-  }
 }
 
 const run = useActions(props, {
