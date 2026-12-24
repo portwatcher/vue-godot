@@ -18,7 +18,7 @@ test('permissions: one question at a time, with the new state as the answer', as
   assert.deepEqual(await Promise.all(answers), ['denied', 'granted'])
   assert.equal(device.openAppSettings(), true)
   assert.equal(native.named('openAppSettings').length, 1)
-  assert.equal(await device.requestDevicePermission('camera'), 'unknown')
+  assert.equal(await device.requestDevicePermission('calendar'), 'unknown')
 })
 
 test('permissions: a service that is off says which setting to change', async () => {

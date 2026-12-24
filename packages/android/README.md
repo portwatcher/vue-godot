@@ -2,8 +2,8 @@
 
 Android services for Vue Godot apps: sign-in and payment pages in a Custom Tab,
 links that open the app, secrets under an Android Keystore key, window insets
-with the moving keyboard, the back gesture, files and sharing, the microphone and the
-audio focus, notifications, network state, motion sensors and haptics.
+with the moving keyboard, the back gesture, files and sharing, the camera, the microphone and
+the audio focus, notifications, network state, motion sensors and haptics.
 
 The package is the Android side only. Apps use the interfaces of
 [`@vue-godot/device`](../device/README.md), so screens hold no Android code.
@@ -66,7 +66,8 @@ if (result.type === 'redirect') await finishSignIn(result.url)
 | `onBack()`, `leaveApp()` | `@vue-godot/device/back` | `OnBackPressedCallback` with progress; before Android 13 the back key that Godot gets |
 | `pickFiles()`, `saveFile()`, `readFileBytes()` | `@vue-godot/device/files` | Photo picker, document picker, `MediaStore` Downloads, create-document dialog |
 | `share()` | `@vue-godot/device/system` | Share sheet, files through a `FileProvider` |
-| `queryDevicePermission()`, `requestDevicePermission()`, `openAppSettings()` | `@vue-godot/device/permissions` | Runtime permissions `microphone` and `notifications` |
+| `queryDevicePermission()`, `requestDevicePermission()`, `openAppSettings()` | `@vue-godot/device/permissions` | Runtime permissions `camera`, `microphone` and `notifications` |
+| `openCamera()` | `@vue-godot/device/camera` | Camera2, as a Godot texture; no CameraX and no Play Services |
 | `startMicrophoneCapture()` | `@vue-godot/device/microphone-capture` | `AudioRecord` with echo cancellation and noise suppression |
 | `navigator.mediaDevices.getUserMedia({ audio })` | `@vue-godot/browser` | The same capture as a `MediaStream` |
 | `requestAudioFocus()`, `getAudioRoute()`, `onAudioRouteChange()` | `@vue-godot/device/audio-session` | `AudioManager` |
@@ -84,16 +85,17 @@ Without the add-on in the APK each service reports `missing-plugin`.
 | --- | --- |
 | `vue_godot_android/deep_links/schemes` | Custom schemes that open the app, e.g. `myapp` |
 | `vue_godot_android/deep_links/hosts` | Hosts of https App Links with an optional path prefix, e.g. `example.com/auth` |
+| `vue_godot_android/services/camera` | Adds `CAMERA`. Default off |
 | `vue_godot_android/services/microphone` | Adds `RECORD_AUDIO`. Default off |
 | `vue_godot_android/services/notifications` | Adds `POST_NOTIFICATIONS`. Default off |
 | `vue_godot_android/services/network_state` | Adds `ACCESS_NETWORK_STATE`. Default off |
 | `vue_godot_android/notifications/icon` | A white PNG with transparency for the status bar. Default: a bell |
 
 The export plugin writes one intent filter for each entry and stops the export with
-an error when an entry is not valid. With the three services off the add-on adds **no
+an error when an entry is not valid. With all services off the add-on adds **no
 Android permission**. A service that is off reports `export-misconfiguration` and names
 its setting. Permissions are asked for only when the app calls
-`requestDevicePermission()`.
+`requestDevicePermission()`, `openCamera()` or `getUserMedia()`.
 
 ## Browser Sessions And Links
 
@@ -246,6 +248,63 @@ track.stop() // gives the microphone back
   `getUserMedia()` again after the return; use `startMicrophoneCapture()` for the reason
   of the end or for `keepWhileInactive`.
 - There is no `AudioContext` and no `MediaRecorder`.
+
+## Camera
+
+```vue
+<script setup lang="ts">
+import { isCameraError, openCamera, type CameraHandle } from '@vue-godot/device/camera'
+import { openAppSettings } from '@vue-godot/device/permissions'
+import { onBeforeUnmount, shallowRef } from 'vue'
+
+const camera = shallowRef<CameraHandle | null>(null)
+
+async function start() {
+  try {
+    camera.value = await openCamera({ facing: 'user', onEnd: () => (camera.value = null) })
+  } catch (error) {
+    if (!isCameraError(error)) throw error
+    if (error.reason === 'refused' && !error.canAskAgain) openAppSettings()
+  }
+}
+onBeforeUnmount(() => camera.value?.stop())
+</script>
+
+<template>
+  <!-- flip_h: people know their own face from a mirror. -->
+  <TextureRect v-if="camera" :texture="camera.texture" :flip_h="camera.facing === 'user'"></TextureRect>
+</template>
+```
+
+- The picture is upright in every direction of the screen and **not mirrored**. When the
+  phone is turned, `width` and `height` change places, and `onResize` says so.
+- `width` and `height` are a wish without a direction, 640 x 360 by default. You get the
+  smallest size of the camera that covers it, often 640 x 480: read them from the handle.
+- `openCamera()` asks for the permission, so call it after a tap. It resolves with the
+  first picture, or rejects with a `CameraError`:
+
+| `reason` | Meaning |
+| --- | --- |
+| `refused` | The user did not allow it. `canAskAgain: false`: only `openAppSettings()` helps |
+| `in-use` | Another app has the camera |
+| `no-camera` | The device has none |
+| `background` | The app is not in front |
+| `replaced` | `openCamera()` was called again |
+| `failed` | Anything else, with a `message` |
+
+- The camera closes when the app is not in front any more, and does not open again on
+  its own. `onEnd({ reason })` arrives when the script runs again.
+- One camera at a time: call `openCamera()` with the other `facing` to change it. A
+  device without the wanted direction opens the other one; `facing` says which.
+- `takeJpeg({ maxSide, quality })` encodes the current picture away from Godot's thread.
+- `readGrey(32, 18)` gives a small grey picture to notice movement. The large picture
+  never comes to JavaScript as bytes.
+- Nothing is stored. The texture shows its last picture after the end, so take it off
+  the screen.
+- When the user switches all cameras off in Android's quick settings (Android 12 and
+  newer), Android asks to switch them on and gives black pictures until then.
+- Godot's own `CameraServer` is not used. In Godot 4.8 it turns the front camera by 180°
+  too much in landscape, and it does not say why a camera did not open or ended.
 
 ## Notifications, Network And App State
 

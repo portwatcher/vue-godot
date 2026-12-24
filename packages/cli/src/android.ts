@@ -17,6 +17,7 @@ const FRAME_PACING = 'display/window/frame_pacing/android'
 
 /** Services that add a permission, and the calls that need them. */
 const SERVICES: ReadonlyArray<{ setting: string; calls: RegExp }> = [
+  { setting: 'vue_godot_android/services/camera', calls: /\bopenCamera\b|requestDevicePermission\(\s*['"]camera/ },
   { setting: 'vue_godot_android/services/microphone', calls: /\bstartMicrophoneCapture\b|requestDevicePermission\(\s*['"]microphone/ },
   { setting: 'vue_godot_android/services/notifications', calls: /\bshowNativeNotification\b|\bnew Notification\(|requestDevicePermission\(\s*['"]notifications/ },
   { setting: 'vue_godot_android/services/network_state', calls: /\b(getNetworkState|onNetworkChange)\b/ },

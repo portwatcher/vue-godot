@@ -81,6 +81,9 @@ test('an integrated project with the add-on and the template has no problems', (
     assert.deepEqual(problems(diagnoseAndroidProject(root, recording, true, '')), [
       'error: The app uses Android services that are off',
     ])
+    assert.deepEqual(problems(diagnoseAndroidProject(root, 'await openCamera()', true, '')), [
+      'error: The app uses Android services that are off',
+    ])
     fs.appendFileSync(settings, '\n[vue_godot_android]\n\nservices/microphone=true\nservices/notifications=true\n')
     assert.deepEqual(problems(diagnoseAndroidProject(root, recording, true, '')), [])
     assert.deepEqual(problems(diagnoseAndroidProject(root, '', true, '')), [

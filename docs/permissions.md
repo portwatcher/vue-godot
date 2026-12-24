@@ -102,9 +102,9 @@ Common Android permissions used by Vue Godot APIs:
 | `Notification`                                                              | `android.permission.POST_NOTIFICATIONS` on Android 13+                                 |
 
 With [`@vue-godot/android`](../packages/android/README.md) the settings
-`vue_godot_android/services/microphone`, `/notifications` and `/network_state` add the
-permissions `RECORD_AUDIO`, `POST_NOTIFICATIONS` and `ACCESS_NETWORK_STATE`. Leave the
-ones in the export preset off, and ask with `requestDevicePermission()`. Files, sharing
+`vue_godot_android/services/camera`, `/microphone`, `/notifications` and `/network_state` add the
+permissions `CAMERA`, `RECORD_AUDIO`, `POST_NOTIFICATIONS` and `ACCESS_NETWORK_STATE`. Leave the
+ones in the export preset off, and ask with `requestDevicePermission()`; `openCamera()` asks by itself. Files, sharing
 and `hapticFeedback()` need no permission.
 
 Runtime requests such as `OS.request_permission()` are not called by the browser

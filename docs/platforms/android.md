@@ -57,7 +57,7 @@ Set a project up with `vue-godot integrate --android`, then check it with
    does it.
 5. List your links in `vue_godot_android/deep_links/schemes` and
    `vue_godot_android/deep_links/hosts`.
-6. Turn on the services you use: `vue_godot_android/services/microphone`,
+6. Turn on the services you use: `vue_godot_android/services/camera`, `…/microphone`,
    `…/notifications`, `…/network_state`. Each adds one permission to the app.
 7. Set `display/window/frame_pacing/android/swappy_mode=0`. The default (automatic)
    lowers the frame rate after slow frames, for example while a scene loads, and can
@@ -89,7 +89,7 @@ log.
 | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `fetch()`, `WebSocket`, reachability probes                                         | `android.permission.INTERNET` where required by the export profile                                       |
 | Geolocation adapters / `navigator.geolocation`                                      | `android.permission.ACCESS_FINE_LOCATION` and/or `android.permission.ACCESS_COARSE_LOCATION`             |
-| Camera adapters / `getUserMedia({ video: true })` / `<CameraView>` fallback plugins | `android.permission.CAMERA`                                                                              |
+| `openCamera()`, camera adapters / `getUserMedia({ video: true })` / `<CameraView>` fallback plugins | `android.permission.CAMERA`                                                                              |
 | Microphone adapters, `startMicrophoneCapture()`                                     | `android.permission.RECORD_AUDIO`                                                                        |
 | Handheld vibration / `navigator.vibrate()`                                          | `android.permission.VIBRATE`                                                                             |
 | Native notifications                                                                | `android.permission.POST_NOTIFICATIONS` on Android versions that require runtime notification permission |
@@ -161,8 +161,8 @@ registerDeviceCapability({
 installBrowserAPIs()
 ```
 
-Camera fallback capture and geolocation are plugin-backed responsibilities; share
-sheets, microphone streaming and notifications are part of the
+`getUserMedia({ video })` and geolocation are plugin-backed responsibilities; the camera
+(`openCamera()`), share sheets, microphone streaming and notifications are part of the
 [Android layer](#android-layer). The first-party
 packages define the adapter contracts and browser-shaped wrappers; your Android
 plugin owns manifest entries, Gradle setup, activity/intent handling, and

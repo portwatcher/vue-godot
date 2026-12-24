@@ -92,6 +92,11 @@
       "import": "./dist/files.js",
       "default": "./dist/files.js"
     },
+    "./camera": {
+      "types": "./dist/camera.d.ts",
+      "import": "./dist/camera.js",
+      "default": "./dist/camera.js"
+    },
     "./microphone-capture": {
       "types": "./dist/microphoneCapture.d.ts",
       "import": "./dist/microphoneCapture.js",
