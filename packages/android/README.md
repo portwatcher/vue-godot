@@ -306,7 +306,17 @@ onBeforeUnmount(() => camera.value?.stop())
   the screen.
 - When the user switches all cameras off in Android's quick settings (Android 12 and
   newer), Android asks to switch them on and gives black pictures until then.
-- Godot's own `CameraServer` is not used. In Godot 4.8 it turns the front camera by 180°
+- Measured with the virtual cameras of the Android 16 emulator, 640 x 480 and 640 x 360:
+
+| | Value |
+| --- | --- |
+| First picture after `openCamera()` | 0.1 to 0.2 s |
+| App while the camera runs, in the demo | 53 to 57 frames a second |
+| `takeJpeg()` in 640 x 360 | 13 to 42 ms |
+| `readGrey(32, 18)` | 0.6 to 1.6 ms |
+| Memory of the app before, and after 60 cameras | 168 MB, 210 MB; it does not grow between the 20th and the 60th |
+
+- Godot's own `CameraServer` is not used. By its source, in Godot 4.8 it turns the front camera by 180°
   too much in landscape, and it does not say why a camera did not open or ended.
 
 ## Notifications, Network And App State
