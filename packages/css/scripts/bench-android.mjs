@@ -4,6 +4,7 @@
 //     [--arch arm64|x86_64] --export-only
 //   node scripts/bench-android.mjs [page …] --device <serial> [--starts 5] [--installed] [--show 5] [--warm zh-Hans,ja]
 //
+// The page `blur` is the one of `blur.mjs`.
 // Needs `npm run build:native -- --platform android` for the architecture and the Android export
 // templates of Godot. A release keystore comes from GODOT_ANDROID_KEYSTORE_RELEASE_PATH, _USER and _PASSWORD.
 // `--device`, or ANDROID_SERIAL, is required: another worker can use another device at the same time.
@@ -12,8 +13,8 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
-import { benchChanges, printBench } from './bench-report.mjs'
-import { artifacts, BENCH_CLASSES, FIXTURES, packageRoot, preparePage } from './lib.mjs'
+import { benchChanges, printBench, printBlur } from './bench-report.mjs'
+import { artifacts, BENCH_CLASSES, blurPage, FIXTURES, packageRoot, preparePage } from './lib.mjs'
 
 const APP = 'org.vuegodot.cssbench'
 const ABIS = { arm64: 'arm64-v8a', x86_64: 'x86_64' }
@@ -49,8 +50,9 @@ function run(command, args, options = {}) {
 
 /** Writes one page of the benchmark and its files into `folder`. */
 async function writePage(name, folder, source = {}) {
-  const page = await preparePage(name, { extraClasses: BENCH_CLASSES, ...source })
-  const elements = page.chrome.nodes.filter((n) => n.tag)
+  const blurs = name === 'blur'
+  const page = blurs ? { job: await blurPage() } : await preparePage(name, { extraClasses: BENCH_CLASSES, ...source })
+  const elements = blurs ? page.job.cards : page.chrome.nodes.filter((n) => n.tag)
   fs.mkdirSync(folder, { recursive: true })
   // Godot would import a font file and leave the original out, so every file gets a neutral name.
   const inside = (file) => {
@@ -61,8 +63,8 @@ async function writePage(name, folder, source = {}) {
   // The harness reads the ratio from the screen of the device.
   const { fonts, ua, table, batch, pictures, ratio, ...job } = page.job
   const bench = {
-    ...job,
     mode: 'bench',
+    ...job,
     elements: elements.length,
     rounds: Number(values.rounds),
     fonts: fonts.map((font) => ({ ...font, file: inside(font.file) })),
@@ -70,7 +72,7 @@ async function writePage(name, folder, source = {}) {
     table: inside(table),
     batch: inside(batch),
     pictures: pictures.map((picture) => ({ ...picture, file: inside(picture.file) })),
-    changes: benchChanges(name, elements).map((change) => ({ ...change, on: inside(change.on), off: inside(change.off) })),
+    changes: (blurs ? [] : benchChanges(name, elements)).map((change) => ({ ...change, on: inside(change.on), off: inside(change.off) })),
   }
   fs.writeFileSync(path.join(folder, 'job.json'), JSON.stringify(bench))
   return page.job.viewport
@@ -197,6 +199,10 @@ if (runs) {
       fs.writeFileSync(path.join(artifacts, `${name}.android.json`), JSON.stringify(results, null, 1))
       const { elements, device } = results[0].about
       console.log(`\n## ${name}: ${elements} elements on ${model}, ${JSON.stringify(device)}`)
+      if (name === 'blur') {
+        results.forEach((result) => printBlur(result, elements))
+        continue
+      }
       const sum = (r) => r.first.apply + r.first.cascade + r.first.layout + r.first.paint
       console.log(`first mount of each start: ${results.map((r) => `${sum(r).toFixed(1)} (layout ${r.first.layout.toFixed(1)}, paint ${r.first.paint.toFixed(1)})`).join(', ')} ms`)
       // The middle start, by its first mount.

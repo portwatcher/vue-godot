@@ -130,6 +130,8 @@ private:
 	RID open_system(const String &path, const String &name, const Font &font, char32_t sample);
 	void add_system(Font &font, char32_t sample);
 	void check_line_breaks();
+	/// Makes Godot load its line break rules for a language. Returns whether a line can end between two ideographs.
+	bool load_line_breaks(const String &language) const;
 	bool checked_breaks = false;
 };
 

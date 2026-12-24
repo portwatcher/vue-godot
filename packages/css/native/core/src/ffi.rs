@@ -53,6 +53,7 @@ pub struct Vtable {
     mask: extern "C" fn(*mut c_void, u32, u32),
     pick_color: extern "C" fn(*mut c_void, u32, *const u8, usize),
     cut: extern "C" fn(*mut c_void, u32, f32, bool) -> f32,
+    draw_blurred: extern "C" fn(*mut c_void, u32, u32, f32, *const BoxPaint, *const f32, *const f32, *const [f32; 2]),
 }
 
 #[repr(C)]
@@ -155,6 +156,9 @@ impl Host for ForeignHost {
     }
     fn draw_picture(&mut self, item: u32, node: u32, rect: [f32; 4], part: [f32; 4], radius: &[[f32; 2]; 4]) {
         (self.table.draw_picture)(self.table.user, item, node, rect.as_ptr(), part.as_ptr(), radius.as_ptr());
+    }
+    fn draw_blurred(&mut self, item: u32, node: u32, blur: f32, plain: &BoxPaint, rect: [f32; 4], part: [f32; 4], radius: &[[f32; 2]; 4]) {
+        (self.table.draw_blurred)(self.table.user, item, node, blur, plain, rect.as_ptr(), part.as_ptr(), radius.as_ptr());
     }
     fn draw_mesh(&mut self, item: u32, points: &[[f32; 2]], colors: &[Rgba]) {
         (self.table.draw_mesh)(self.table.user, item, points.as_ptr(), colors.as_ptr(), points.len().min(colors.len()));

@@ -9,7 +9,7 @@ pub struct Run<'a> {
     pub size: f32,
     pub letter_spacing: f32,
     pub width: f32,
-    /// Bits of `features`, or one of `object` for an inline object.
+    /// Bits of `features` and `line_break`, or one of `object` for an inline object.
     pub features: u32,
 }
 
@@ -30,6 +30,13 @@ pub mod features {
     pub const FRACTIONS: u32 = 32;
     pub const STACKED_FRACTIONS: u32 = 64;
     pub const ORDINAL: u32 = 128;
+}
+
+/// `line-break`, in the bits of `Run::features` after those of the font. None is `auto`.
+pub mod line_break {
+    pub const LOOSE: u32 = 256;
+    pub const NORMAL: u32 = 512;
+    pub const STRICT: u32 = 1024;
 }
 
 /// A part of one line that belongs to one run.
@@ -65,13 +72,16 @@ pub struct BoxPaint {
     pub spread: f32,
     /// Only the shadow of the box, with the colour in `fill`.
     pub shadow: bool,
+    /// The shadow does not show inside the box that throws it, whose top left corner is at `from`.
+    pub hollow: bool,
+    pub from: [f32; 2],
 }
 
 impl BoxPaint {
     /// A box that shows nothing yet.
     pub fn plain(size: [f32; 2]) -> BoxPaint {
         let none = Rgba::TRANSPARENT;
-        BoxPaint { x: 0.0, y: 0.0, w: size[0], h: size[1], radius: [[0.0; 2]; 4], fill: none, border: [0.0; 4], border_color: [none; 4], blur: 0.0, spread: 0.0, shadow: false }
+        BoxPaint { x: 0.0, y: 0.0, w: size[0], h: size[1], radius: [[0.0; 2]; 4], fill: none, border: [0.0; 4], border_color: [none; 4], blur: 0.0, spread: 0.0, shadow: false, hollow: false, from: [0.0; 2] }
     }
 }
 
@@ -174,6 +184,9 @@ pub trait Host {
     fn draw_rect(&mut self, item: u32, rect: [f32; 4], color: Rgba);
     /// A picture that the host has for a node. `part` is the visible part of it: x, y, width and height from 0 to 1.
     fn draw_picture(&mut self, item: u32, node: u32, rect: [f32; 4], part: [f32; 4], radius: &[[f32; 2]; 4]);
+    /// The same picture over its own box, both blurred together. `blur` is the standard deviation. Without a picture to see,
+    /// `rect` is empty. The host never shows the sharp picture, also not while it prepares the other one.
+    fn draw_blurred(&mut self, item: u32, node: u32, blur: f32, plain: &BoxPaint, rect: [f32; 4], part: [f32; 4], radius: &[[f32; 2]; 4]);
     /// The node is gone: the host forgets its picture and its control.
     fn let_go(&mut self, node: u32);
     fn draw_text(&mut self, item: u32, seg: u32, x: f32, baseline: f32, color: Rgba);

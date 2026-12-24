@@ -362,7 +362,7 @@ impl Engine {
                     Item::Atom(_) => object::BOX,
                     Item::Opening => object::OPENING_EDGE,
                     Item::Closing => object::CLOSING_EDGE,
-                    _ => style.text.features,
+                    _ => style.text.features | style.text.line_break,
                 },
             });
         }
@@ -1282,7 +1282,7 @@ impl taffy::CoreStyle for Container<'_> {
         contain -> taffy::style::Contain,
     }
     fn is_containing_block(&self) -> taffy::style::ContainingBlockClaims {
-        let transformed = self.0.transforms != 0;
+        let transformed = self.0.holds_fixed();
         taffy::style::ContainingBlockClaims {
             absolute: transformed || self.0.layout.position != Position::Static,
             fixed: transformed,

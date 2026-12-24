@@ -6,7 +6,7 @@ use crate::engine::{flag, hosted, Engine};
 use crate::dashes::{self, Mark};
 use crate::host::{mask, BoxPaint, ItemState};
 use crate::layout::{Item, DOTS};
-use crate::style::{line, Fit, LineLook, Lp, Style, TextLine};
+use crate::style::{line, Fit, LineLook, Lp, Shadow, Style, TextLine};
 use crate::value::Rgba;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -46,7 +46,7 @@ impl Style {
     /// Whether the style leaves the boxes inside to the stacking context outside. A box that clips keeps them too, because
     /// the engine clips with the item of the box.
     pub fn lets_through(&self) -> bool {
-        !self.isolates && self.opacity == 1.0 && self.transforms == 0 && self.mask.is_none() && !self.clips && !matches!(self.layout.position, Position::Fixed | Position::Sticky)
+        !self.isolates && self.opacity == 1.0 && !self.holds_fixed() && self.mask.is_none() && !self.clips && !matches!(self.layout.position, Position::Fixed | Position::Sticky)
     }
 }
 
@@ -302,7 +302,11 @@ impl Engine {
                             self.draw_layers(node, item, &cover, &style, [0.0; 2], size, [0.0; 4], Some(Rgba::WHITE));
                             self.host.mask(item, mask::END);
                         }
-                        self.draw_decoration(node, item, &style, [0.0; 2], size);
+                        if self.is_blurred(node) {
+                            self.draw_decoration(node, item, &shadows_only(&style), [0.0; 2], size);
+                        } else {
+                            self.draw_decoration(node, item, &style, [0.0; 2], size);
+                        }
                     }
                 }
                 if self.nodes[node as usize].hosted & hosted::PICTURE != 0 {
@@ -360,6 +364,10 @@ impl Engine {
         if given == none || self.scroll_of(node) != [0.0; 2] {
             return none;
         }
+        // A blur goes over the edges of its box, so only a mask can cut it.
+        if self.is_blurred(child) {
+            return none;
+        }
         let Some(layout) = self.nodes[child as usize].layout.as_deref().map(|l| l.layout) else { return none };
         let m = self.local_matrix(child);
         if m[..4] != IDENTITY[..4] {
@@ -406,7 +414,8 @@ impl Engine {
         let m = self.local_matrix(node);
         let size = [layout.size.width, layout.size.height];
         let turned = m[..4] != IDENTITY[..4];
-        let [x, y, w, h] = bounds(&[m[0], m[1], m[2], m[3], m[4] + from[0], m[5] + from[1]], [0.0, 0.0, size[0], size[1]]);
+        let over = if self.is_blurred(node) { 3.0 * style.blur } else { 0.0 };
+        let [x, y, w, h] = bounds(&[m[0], m[1], m[2], m[3], m[4] + from[0], m[5] + from[1]], [-over, -over, size[0] + 2.0 * over, size[1] + 2.0 * over]);
         let out = hole.passes([x, y, x + w, y + h], &shared);
         let shows = style.background.a > 0.0 || style.layers.is_some() || borders(style) != [0.0; 4] || !style.shadows.is_empty();
         let shows = slot.kind != Kind::Anonymous && style.text.visible && (shows || slot.hosted != 0 || slot.flags & flag::REPLACED != 0);
@@ -522,10 +531,12 @@ impl Engine {
         if node == self.root && canvas.a > 0.0 {
             self.host.draw_box(item, &BoxPaint { fill: canvas.clamped(), radius: [[0.0; 2]; 4], ..plain });
         }
+        // Below an opaque background nobody sees the difference.
+        let hollow = style.background.a < 1.0 && !self.is_blurred(node);
         for shadow in style.shadows.iter().rev().filter(|s| !s.inset && s.is_visible()) {
             self.host.draw_box(
                 item,
-                &BoxPaint { x: at[0] + shadow.x, y: at[1] + shadow.y, fill: shadow.color.clamped(), blur: shadow.blur, spread: shadow.spread, shadow: true, ..plain },
+                &BoxPaint { x: at[0] + shadow.x, y: at[1] + shadow.y, fill: shadow.color.clamped(), blur: shadow.blur, spread: shadow.spread, shadow: true, hollow, from: at, ..plain },
             );
         }
         if let Some(polygon) = &style.polygon {
@@ -605,11 +616,36 @@ impl Engine {
         }
     }
 
+    /// Whether the host draws the box and its picture blurred.
+    fn is_blurred(&self, node: NodeId) -> bool {
+        let slot = &self.nodes[node as usize];
+        slot.style.blur > 0.0 && slot.hosted & hosted::PICTURE != 0
+    }
+
     fn draw_picture(&mut self, node: NodeId, item: u32, style: &Style, size: [f32; 2]) {
+        let id = self.nodes[node as usize].public;
+        let place = self.picture_place(node, style, size);
+        if style.blur > 0.0 {
+            let plain = BoxPaint {
+                radius: radii(style, size),
+                fill: style.background.clamped(),
+                border: borders(style),
+                border_color: style.border_color.map(Rgba::clamped),
+                ..BoxPaint::plain(size)
+            };
+            let (rect, part, radius) = place.unwrap_or_default();
+            self.host.draw_blurred(item, id, style.blur, &plain, rect, part, &radius);
+        } else if let Some((rect, part, radius)) = place {
+            self.host.draw_picture(item, id, rect, part, &radius);
+        }
+    }
+
+    /// Where the picture is, which part of it shows, and the corners that cut it.
+    fn picture_place(&self, node: NodeId, style: &Style, size: [f32; 2]) -> Option<([f32; 4], [f32; 4], Corners)> {
         let [x, y, w, h] = self.content_rect(node, size);
         let natural = self.nodes[node as usize].natural.map_or([0.0; 2], |n| [n.width, n.height]);
         if w <= 0.0 || h <= 0.0 || natural[0] <= 0.0 || natural[1] <= 0.0 {
-            return;
+            return None;
         }
         let (across, down) = (w / natural[0], h / natural[1]);
         let whole = match style.fit {
@@ -624,7 +660,7 @@ impl Engine {
         let (left, top) = (from[0].max(0.0), from[1].max(0.0));
         let (right, bottom) = ((from[0] + whole[0]).min(w), (from[1] + whole[1]).min(h));
         if right <= left || bottom <= top {
-            return;
+            return None;
         }
         let part = [(left - from[0]) / whole[0], (top - from[1]) / whole[1], (right - left) / whole[0], (bottom - top) / whole[1]];
         // The corners of the content box are inside the border and the padding.
@@ -637,8 +673,7 @@ impl Engine {
         if right - left < w - 0.01 || bottom - top < h - 0.01 {
             radius = [[0.0; 2]; 4];
         }
-        let id = self.nodes[node as usize].public;
-        self.host.draw_picture(item, id, [x + left, y + top, right - left, bottom - top], part, &radius);
+        Some(([x + left, y + top, right - left, bottom - top], part, radius))
     }
 
     /// An inline element can change colour without a layout of its block.
@@ -813,6 +848,18 @@ fn cut_style(style: &Rc<Style>, size: [f32; 2], cut: Corners) -> Rc<Style> {
     let mut next = (**style).clone();
     next.radius = widest(&radii(style, size), &cut).map(|corner| corner.map(|px| Lp { px, pct: 0.0 }));
     Rc::new(next)
+}
+
+/// What is left to draw of a box when the host draws its background, its border and its picture in one blur.
+fn shadows_only(style: &Style) -> Style {
+    let mut next = style.clone();
+    next.background = Rgba::TRANSPARENT;
+    next.border_color = [Rgba::TRANSPARENT; 4];
+    next.layers = None;
+    next.outline_on = false;
+    // The radius of a shadow is twice its standard deviation.
+    next.shadows = style.shadows.iter().filter(|s| !s.inset).map(|s| Shadow { blur: s.blur.hypot(2.0 * style.blur), ..*s }).collect();
+    next
 }
 
 pub const IDENTITY: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];

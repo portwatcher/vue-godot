@@ -39,7 +39,7 @@ macro_rules! props {
 
 props! {
     All = "all", Display = "display", Position = "position", BoxSizing = "box-sizing", Visibility = "visibility",
-    Opacity = "opacity", ZIndex = "z-index", Order = "order", Direction = "direction",
+    Opacity = "opacity", Filter = "filter", ZIndex = "z-index", Order = "order", Direction = "direction",
     Width = "width" | "inline-size", Height = "height" | "block-size",
     MinWidth = "min-width" | "min-inline-size", MinHeight = "min-height" | "min-block-size",
     MaxWidth = "max-width" | "max-inline-size", MaxHeight = "max-height" | "max-block-size",
@@ -100,7 +100,7 @@ props! {
     OverscrollBehavior = "overscroll-behavior", OverscrollBehaviorX = "overscroll-behavior-x" | "overscroll-behavior-inline",
     OverscrollBehaviorY = "overscroll-behavior-y" | "overscroll-behavior-block",
     ClipPath = "clip-path", TouchAction = "touch-action", ScrollBehavior = "scroll-behavior", CaretColor = "caret-color",
-    TextOverflow = "text-overflow", OverflowWrap = "overflow-wrap" | "word-wrap", WordBreak = "word-break",
+    TextOverflow = "text-overflow", OverflowWrap = "overflow-wrap" | "word-wrap", WordBreak = "word-break", LineBreak = "line-break",
     LineClamp = "-webkit-line-clamp" | "line-clamp", TextDecoration = "text-decoration",
     TextDecorationLine = "text-decoration-line", TextDecorationColor = "text-decoration-color",
     TextDecorationThickness = "text-decoration-thickness", UnderlineOffset = "text-underline-offset", VerticalAlign = "vertical-align", Content = "content",
@@ -169,6 +169,8 @@ pub struct Text {
     pub nowrap: bool,
     pub preserve: bool,
     pub breaks: WordBreak,
+    /// Bits of `host::line_break`.
+    pub line_break: u32,
     pub overflow_wrap: OverflowWrap,
     pub wrap_style: WrapStyle,
     pub visible: bool,
@@ -230,6 +232,7 @@ impl Text {
             && self.nowrap == other.nowrap
             && self.preserve == other.preserve
             && self.breaks == other.breaks
+            && self.line_break == other.line_break
             && self.overflow_wrap == other.overflow_wrap
             && self.wrap_style == other.wrap_style
             && self.family == other.family
@@ -289,6 +292,8 @@ pub struct Style {
     pub border_color: [Rgba; 4],
     pub border_width: [f32; 4],
     pub border_look: [LineLook; 4],
+    /// Standard deviation of `filter: blur()`. Only pictures are drawn with it.
+    pub blur: f32,
     /// `isolation: isolate`.
     pub isolates: bool,
     /// Not drawn as the system does: `appearance: none`, or a progress bar whose background or border the page sets.
@@ -362,11 +367,16 @@ pub fn calcs_of(style: &TStyle<Ident>, see: &mut impl FnMut(CalcHandle)) {
 }
 
 impl Style {
+    /// Whether the box is the containing block of the fixed and absolute boxes inside.
+    pub fn holds_fixed(&self) -> bool {
+        self.transforms != 0 || self.blur > 0.0
+    }
+
     /// Same boxes and same text shape: a change between the two needs paint only.
     pub fn same_layout(&self, other: &Style) -> bool {
         self.outer == other.outer
             && self.layout == other.layout
-            && (self.transforms != 0) == (other.transforms != 0)
+            && self.holds_fixed() == other.holds_fixed()
             && self.order == other.order
             && self.text.same_layout(&other.text)
             && self.floats == other.floats
@@ -431,6 +441,7 @@ pub fn initial_text() -> Text {
         nowrap: false,
         preserve: false,
         breaks: WordBreak::Normal,
+        line_break: 0,
         overflow_wrap: OverflowWrap::Normal,
         wrap_style: WrapStyle::Auto,
         visible: true,
@@ -458,6 +469,7 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
         border_color: [current; 4],
         border_width: [3.0; 4],
         border_look: [LineLook::None; 4],
+        blur: 0.0,
         isolates: false,
         plain: false,
         radius: [[Lp::default(); 2]; 4],
@@ -922,6 +934,27 @@ fn areas(toks: &[Tok]) -> Option<GridTemplateAreas<Ident>> {
     Some(GridTemplateAreas { areas: found.into_iter().collect(), row_count: rows.len() as u16, column_count })
 }
 
+/// The blur of a `filter`. The other functions are valid, but nothing draws them.
+fn filter_blur(toks: &[Tok], u: &Units) -> Option<f32> {
+    if word(toks.first()) == "none" {
+        return Some(0.0);
+    }
+    // One blur after another is one with the sum of the variances.
+    let mut variance = 0.0;
+    for tok in toks {
+        let Tok::Func(name, args) = tok else { return None };
+        match &**name {
+            "blur" => {
+                let blur = args.first().map_or(Some(0.0), |t| px(t, u)).filter(|v| *v >= 0.0)?;
+                variance += blur * blur;
+            }
+            "brightness" | "contrast" | "drop-shadow" | "grayscale" | "hue-rotate" | "invert" | "opacity" | "saturate" | "sepia" => {}
+            _ => return None,
+        }
+    }
+    Some(variance.sqrt())
+}
+
 fn shadows(toks: &[Tok], current: Rgba, u: &Units) -> Option<Rc<[Shadow]>> {
     if word(toks.first()) == "none" {
         return Some(Rc::new([]));
@@ -1098,6 +1131,7 @@ fn copy(s: &mut Style, from: &Style, prop: Prop) {
         Prop::BoxSizing => fields!(layout.box_sizing),
         Prop::Visibility => fields!(text.visible),
         Prop::Opacity => fields!(opacity),
+        Prop::Filter => fields!(blur),
         Prop::ZIndex => fields!(z_index),
         Prop::Isolation => fields!(isolates),
         Prop::Appearance | Prop::WebkitAppearance => fields!(plain),
@@ -1155,6 +1189,7 @@ fn copy(s: &mut Style, from: &Style, prop: Prop) {
         Prop::TextWrapStyle => fields!(text.wrap_style),
         Prop::OverflowWrap => fields!(text.overflow_wrap),
         Prop::WordBreak => fields!(text.breaks),
+        Prop::LineBreak => fields!(text.line_break),
         Prop::BoxShadow => fields!(shadows),
         Prop::Outline => fields!(outline_width, outline_on, outline_color),
         Prop::PointerEvents => fields!(text.pointer_events),
@@ -1175,7 +1210,7 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
     if let (1, Tok::Ident(w)) = (toks.len(), first) {
         let inherited = matches!(prop, Prop::Color | Prop::Font | Prop::FontSize | Prop::FontFamily | Prop::FontWeight
             | Prop::FontStyle | Prop::LineHeight | Prop::LetterSpacing | Prop::TextAlign | Prop::TextTransform
-            | Prop::WhiteSpace | Prop::TextWrap | Prop::TextWrapStyle | Prop::OverflowWrap | Prop::WordBreak
+            | Prop::WhiteSpace | Prop::TextWrap | Prop::TextWrapStyle | Prop::OverflowWrap | Prop::WordBreak | Prop::LineBreak
             | Prop::Visibility | Prop::PointerEvents | Prop::CaretColor | Prop::UnderlineOffset);
         match &**w {
             "inherit" => {
@@ -1257,6 +1292,7 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         }
         Prop::Visibility => s.text.visible = word(Some(first)) == "visible",
         Prop::Opacity => s.opacity = fraction(first, &u)?.clamp(0.0, 1.0),
+        Prop::Filter => s.blur = filter_blur(toks, &u)?,
         Prop::ZIndex => s.z_index = if word(Some(first)) == "auto" { None } else { Some(number(first, &u)? as i32) },
         Prop::Isolation => s.isolates = word(Some(first)) == "isolate",
         Prop::Appearance | Prop::WebkitAppearance => s.plain = word(Some(first)) == "none",
@@ -1560,6 +1596,17 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
                 "anywhere" => OverflowWrap::Anywhere,
                 _ => return None,
             }
+        }
+        Prop::LineBreak => {
+            use crate::host::line_break as rule;
+            s.text.line_break = match word(Some(first)) {
+                // A break at any letter is not here yet.
+                "auto" | "anywhere" => 0,
+                "loose" => rule::LOOSE,
+                "normal" => rule::NORMAL,
+                "strict" => rule::STRICT,
+                _ => return None,
+            };
         }
         Prop::WordBreak => {
             s.text.breaks = match word(Some(first)) {

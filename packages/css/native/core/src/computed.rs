@@ -246,6 +246,7 @@ impl Engine {
             Prop::BoxSizing => if l.box_sizing == BoxSizing::BorderBox { "border-box".into() } else { "content-box".into() },
             Prop::Visibility => if s.text.visible { "visible".into() } else { "hidden".into() },
             Prop::Opacity => num(s.opacity),
+            Prop::Filter => if s.blur > 0.0 { format!("blur({})", px(s.blur)) } else { "none".into() },
             Prop::ZIndex => s.z_index.map_or("auto".into(), |z| z.to_string()),
             Prop::Order => s.order.to_string(),
             Prop::Direction => if l.direction == taffy::style::Direction::Rtl { "rtl".into() } else { "ltr".into() },

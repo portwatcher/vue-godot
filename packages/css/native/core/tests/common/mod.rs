@@ -11,6 +11,7 @@ use vuegodot_css_core::value::Rgba;
 #[derive(Default)]
 pub struct Log {
     pub boxes: usize,
+    pub shadows: Vec<BoxPaint>,
     pub last_box: [f32; 2],
     pub live_items: i32,
     pub live_paragraphs: i32,
@@ -19,6 +20,8 @@ pub struct Log {
     pub fonts: Vec<String>,
     /// Place and visible part of the last picture.
     pub picture: Option<([f32; 4], [f32; 4])>,
+    /// Standard deviation and place of the last blurred picture.
+    pub blurred: Option<(f32, [f32; 4])>,
     pub triangles: usize,
     /// The last state of each item.
     pub states: HashMap<u32, ItemState>,
@@ -160,6 +163,9 @@ impl Host for Double {
         self.item(item);
     }
     fn draw_box(&mut self, item: u32, paint: &BoxPaint) {
+        if paint.shadow {
+            self.log.borrow_mut().shadows.push(*paint);
+        }
         self.item(item);
         let mut log = self.log.borrow_mut();
         log.boxes += 1;
@@ -190,6 +196,9 @@ impl Host for Double {
     }
     fn draw_picture(&mut self, _: u32, _: u32, rect: [f32; 4], part: [f32; 4], _: &[[f32; 2]; 4]) {
         self.log.borrow_mut().picture = Some((rect, part));
+    }
+    fn draw_blurred(&mut self, _: u32, _: u32, blur: f32, _: &BoxPaint, rect: [f32; 4], _: [f32; 4], _: &[[f32; 2]; 4]) {
+        self.log.borrow_mut().blurred = Some((blur, rect));
     }
     fn let_go(&mut self, node: u32) {
         self.log.borrow_mut().let_go.push(node);

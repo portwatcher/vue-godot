@@ -1,7 +1,7 @@
 # CSS Engine
 
 Status: **prototype**, package `@vue-godot/css` (on npm; the native add-on is the
-GitHub release [`vuegodot_css-v0.0.1`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.1)). It gives
+GitHub release [`vuegodot_css-v0.0.5`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.5)). It gives
 Vue Godot apps the CSS that web apps already have: Tailwind, daisyUI, `<style scoped>`,
 custom properties, flex, grid, block and inline layout. CSS is compiled at build
 time. Cascade, layout and paint are native.
@@ -57,6 +57,8 @@ transform on that item, without JavaScript, cascade or layout.
 - `word-break: keep-all` with `overflow-wrap: anywhere` breaks a long Chinese or Japanese text at any letter. Chrome then even begins a
   line with `、` or ends one with `「`. Here such a line ends a letter or more earlier, where the rules of the language allow it. This is
   on purpose: `@supports (word-break: auto-phrase)` is false, so pages that Chrome breaks by phrases come here with `keep-all`.
+- `line-break` goes to ICU as a part of the language (`ja-u-lb-strict`), so `loose`, `normal` and `strict` give the places of Chrome. With
+  `strict` no line starts with a small kana or `ー`; `々` starts none by default.
 - A font with an `opsz` axis gets the font size as its optical size, in steps of half a pixel (`font-optical-sizing: auto`).
 - `monospace` is the monospaced font of the system.
 - `text-overflow: ellipsis` and `line-clamp` cut a line between two letters and add the dots. The box keeps the scroll width of the
@@ -98,6 +100,26 @@ transform on that item, without JavaScript, cascade or layout.
 `StyleBoxFlat` uploads GPU buffers for each box. So a rounded box, a ring or a shadow is a nine-patch from a shared texture of white
 masks, tinted with the colour. `shapes.cpp` makes a mask on the CPU once for each combination of radii, widths and blur, with exact
 edges and a Gaussian blur, at the resolution of the screen. Boxes with square corners are plain rectangles.
+
+An outer shadow does not show inside its box. Below an opaque background nobody sees that, so it stays a nine-patch; for every other box
+`shapes.cpp` draws the same texture as triangles around the box.
+
+### Blurred pictures
+
+`filter: blur()` works on `<img>`. `blurs.cpp` blurs the picture once on the CPU, together with the background colour and the border of
+its element, into a small texture: the standard deviation is 4 texels. That texture is drawn like any picture, so scrolling and
+`opacity` cost nothing more, and it can be inside a round clip. Godot cannot put a canvas group with a blur of the screen inside
+another group, which such a clip needs.
+
+- The host gets `draw_blurred` in place of `draw_picture`. Until the texture is ready it draws nothing, also after a change of the
+  size or of the blur, so the sharp picture never shows. A picture whose pixels Godot cannot read stays empty.
+- One picture is made in each frame at least, and more until 3 ms passed. Godot reads the pixels back from the graphics card for it.
+- The same picture with the same look is made once. Looks that nobody shows are kept up to 4 MB.
+- It is the content of the texture at that time. A texture that changes later, such as the one of a viewport, stays as it was.
+- A blur does not animate: a transition of `filter` ends at once. On any element it starts a stacking context and holds `fixed` boxes,
+  but text, controls, drawings and the children of a box stay sharp. The gradient of a background is left out.
+
+`npm run blur` looks at every frame of a page of hidden pictures. `bench-android.mjs blur` does the same on a device.
 
 `set_screen` tells the engine the number of physical pixels for each CSS pixel. As in Chrome on a phone:
 
@@ -481,7 +503,7 @@ the CPU cores of the Mac and translates every OpenGL call. There are no numbers 
 ## Known gaps of the prototype
 
 - **Paint**: background pictures by address, double and 3D borders, group opacity, inset
-  blur, `filter`, `backdrop-filter`, `clip-path` other than `polygon()`, and backgrounds of inline elements.
+  blur, `backdrop-filter`, `filter` other than `blur()` of a picture, `clip-path` other than `polygon()`, and backgrounds of inline elements.
   Text lines are always solid and do not leave out the tails of letters. A mask inside a mask can be wrong, `mask-composite`
   knows only the plain sum and `intersect` of layers that need no real cut, and an SVG background has no rounded corners.
   `background-clip: text` leaves the background out. Radial and conic gradients are sampled at small triangles, so
@@ -490,6 +512,7 @@ the CPU cores of the Mac and translates every OpenGL call. There are no numbers 
 - **Cascade**: `@container` knows sizes only, not `style()` or `scroll-state()`. `@starting-style` and `@font-face` are not
   read, and of the vendor pseudo elements only the parts of controls match. `z-index` sorts in the stacking context, but a
   box that clips or scrolls keeps the boxes inside, and `z-index: auto` and `0` sort in the parent.
-- **Text**: no bidirectional layout. `text-wrap: pretty` breaks like normal text, and `balance` works up to six lines.
+- **Text**: no bidirectional layout. `line-break: anywhere` counts as `auto`. Without a `line-break` a small kana starts no line in
+  text that is not Japanese, and in Chrome it can. `text-wrap: pretty` breaks like normal text, and `balance` works up to six lines.
 
 `node scripts/coverage.mjs <final.css>` counts what a stylesheet uses and gives the status of each item.

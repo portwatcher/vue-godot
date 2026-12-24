@@ -459,6 +459,45 @@ fn a_picture_follows_its_ratio_and_object_fit() {
 }
 
 #[test]
+fn a_shadow_shows_through_no_transparent_box() {
+    let shadow = "width: 100px; height: 100px; box-shadow: 2px 4px 16px rgb(0 0 0 / 35%); background:";
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", &format!("{shadow} none")), (3, 1, "div", "", &format!("{shadow} white"))]);
+    page.flush();
+    let log = page.log.borrow();
+    let shadows: Vec<_> = log.shadows.iter().map(|b| (b.hollow, b.from, [b.x, b.y])).collect();
+    assert_eq!(shadows, [(true, [0.0; 2], [2.0, 4.0]), (false, [0.0; 2], [2.0, 4.0])]);
+}
+
+#[test]
+fn a_blurred_picture_is_never_drawn_sharp() {
+    let blur = "display: block; width: 100px; height: 100px; filter: blur(8px)";
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", "width: 100px; height: 100px; overflow: hidden; border-radius: 10px"),
+        (3, 2, "img", "", blur),
+    ]);
+    page.engine.set_picture(3, Some([100.0, 100.0]));
+    page.flush();
+    assert_eq!(page.log.borrow_mut().picture.take(), None);
+    assert_eq!(page.log.borrow_mut().blurred.take(), Some((8.0, [0.0, 0.0, 100.0, 100.0])));
+    let read = |page: &mut Page, value: &str| {
+        page.engine.set_attribute(3, "style", Some(&format!("{blur}; filter: {value}")));
+        page.flush();
+        page.engine.computed(3, "filter", 0)
+    };
+    // Tailwind leaves gaps between the functions that are not set.
+    assert_eq!(read(&mut page, "blur(3px)  brightness(1.1) blur(4px)"), "blur(5px)");
+    assert_eq!(page.log.borrow_mut().blurred.take().map(|b| b.0), Some(5.0));
+    // Not valid: the value before it stays.
+    for bad in ["blur(-1px)", "blur(5)", "blur(10%)", "smear(4px)", "4px"] {
+        assert_eq!(read(&mut page, bad), "blur(8px)", "{bad}");
+    }
+    assert_eq!(page.log.borrow_mut().picture.take(), None);
+    assert_eq!(read(&mut page, "none"), "none");
+    assert_eq!(page.log.borrow_mut().picture.take(), Some(([0.0, 0.0, 100.0, 100.0], [0.0, 0.0, 1.0, 1.0])));
+}
+
+#[test]
 fn width_and_height_attributes_reserve_the_ratio() {
     let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "img", "", "display: block; width: 100%; height: auto")]);
     page.engine.set_attribute(2, "width", Some("400"));

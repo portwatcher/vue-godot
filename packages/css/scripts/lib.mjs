@@ -24,13 +24,14 @@ const EXTRA_FONTS = {
 }
 
 /** The public pages, which every tool uses by default. */
-export const FIXTURES = ['login-card', 'layout-mix', 'controls', 'list', 'pictures', 'wrapping', 'languages', 'icons', 'gradients', 'parts', 'text-looks', 'borders', 'grid-areas', 'shorthands', 'line-ends', 'long-options']
+export const FIXTURES = ['login-card', 'layout-mix', 'controls', 'list', 'pictures', 'blurs', 'shadows', 'wrapping', 'languages', 'icons', 'gradients', 'parts', 'text-looks', 'borders', 'grid-areas', 'shorthands', 'line-ends', 'long-options']
 /** Tailwind only writes classes that it sees; these are the ones the benchmark adds. */
 export const BENCH_CLASSES = ['opacity-60', 'btn-active', 'w-full', 'bg-red-500', 'transition-none']
 
 export function fixtureHtml(name) {
   if (name === 'list') return listHtml()
   if (name === 'pictures') return picturesHtml()
+  if (name === 'blurs') return blursHtml()
   return fs.readFileSync(path.join(packageRoot, 'fixtures', `${name}.html`), 'utf8')
 }
 
@@ -86,6 +87,19 @@ function picturesHtml() {
   <div id="host" class="h-16 w-40 border border-base-300"></div>
   <div id="fade" class="h-8 w-20 bg-primary transition-opacity duration-300">Fade</div>
   <div id="grow" class="h-8 w-20 bg-secondary transition-all duration-200"></div>
+</main>`
+}
+
+/** Blurred pictures alone, in clips with round corners, enlarged, with a border and a background, and of several strengths. */
+function blursHtml() {
+  const image = (classes) => `<img class="${classes}" src="${PNG_URL}${testPicture().toString('base64')}">`
+  const card = (outer, classes) => `<div class="overflow-hidden ${outer}">${image(`size-full object-cover ${classes}`)}</div>`
+  return `<main class="flex flex-col gap-8 p-6">
+  <div class="flex gap-6">${card('h-40 w-32 rounded-box', 'scale-110 blur-xl')}${card('h-40 w-32 rounded-box border border-base-300', 'scale-110 blur-md')}${card('size-20 rounded-full', 'blur-sm')}</div>
+  <div class="flex gap-10 px-4">${image('h-20 w-28 blur-xs')}${image('h-20 w-28 rounded-2xl blur-sm')}</div>
+  <div class="flex gap-10 px-4">${image('h-28 w-28 object-contain bg-warning blur-sm')}${image('h-28 w-28 rounded-box border-8 border-primary object-cover blur-[6px]')}</div>
+  <div class="rounded-box overflow-hidden p-3 bg-base-300"><div class="overflow-hidden rounded-xl h-24">${image('w-full h-full object-cover blur-2xl opacity-70')}</div></div>
+  <div class="flex gap-10 px-4">${image('h-20 w-28 object-cover shadow-xl blur-[1px]')}${image('h-20 w-28 blur-none')}</div>
 </main>`
 }
 
@@ -253,5 +267,34 @@ export async function preparePage(name, { css, html, extraClasses, viewport = [4
       pictures,
       ids: chrome.nodes.length,
     },
+  }
+}
+
+/** A list of cards whose pictures are hidden by a blur, and steps that change them. The harness makes the pictures. */
+export async function blurPage(cards = 12, texture = [960, 1280]) {
+  const [hidden, shown] = ['size-full object-cover scale-110 blur-xl', 'size-full object-cover']
+  const html = `<main class="grid grid-cols-2 gap-4 p-4">${`<div class="overflow-hidden rounded-box border border-base-300 h-60"><img class="${hidden}"></div>`.repeat(cards)}</main>`
+  const page = await preparePage('blur-cards', { html, extraClasses: ['grid-cols-3', 'blur-md'] })
+  const { nodes } = page.chrome
+  const pictures = nodes.filter((node) => node.tag === 'img').map((node) => node.id)
+  const grid = nodes.find((node) => node.tag === 'main')
+  const step = (name, write) => {
+    const batch = new ChangeBatch()
+    write(batch)
+    return { name, data: packBatch(batch.take()).toString('base64') }
+  }
+  const classes = (value) => (batch) => pictures.forEach((id) => batch.setAttribute(id, 'class', value))
+  return {
+    ...page.job,
+    mode: 'blur',
+    cards: pictures,
+    texture,
+    steps: [
+      { name: 'mount' },
+      step('other size', (batch) => batch.setAttribute(grid.id, 'class', 'grid grid-cols-3 gap-4 p-4')),
+      step('show', classes(shown)),
+      step('hide', classes(hidden)),
+      step('other blur', classes(`${shown} blur-md`)),
+    ],
   }
 }
