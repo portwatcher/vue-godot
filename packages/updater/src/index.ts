@@ -71,24 +71,14 @@ export interface DownloadOptions {
   signal?: UpdateAbortSignal
 }
 
-/** The methods of addon/vuegodot_updater/updater.gd. */
-interface NativeUpdater {
-  state(): string
-  accepts(manifest: string, signature: string): string
-  download(
-    url: string,
-    manifest: string,
-    signature: string,
-    progress: Callable,
-    done: Callable,
-  ): void
-  cancel(): void
-  confirm(): void
-  restart(): void
-}
-
 const SINGLETON = 'VueGodotUpdater'
 
+/** The methods of a GDScript object are reached only through call(). */
+interface NativeUpdater {
+  call(method: string, ...args: unknown[]): unknown
+}
+
+/** addon/vuegodot_updater/updater.gd */
 function native(): NativeUpdater | null {
   return Engine.has_singleton(SINGLETON)
     ? (Engine.get_singleton(SINGLETON) as unknown as NativeUpdater)
@@ -108,8 +98,8 @@ function abortReason(signal: UpdateAbortSignal): unknown {
 
 export const updater = {
   state(): UpdaterState {
-    const text = native()?.state()
-    if (text !== undefined) return JSON.parse(text) as UpdaterState
+    const text = native()?.call('state')
+    if (typeof text === 'string') return JSON.parse(text) as UpdaterState
     const none = { version: 0, name: '' }
     return {
       nativeId: '',
@@ -126,7 +116,8 @@ export const updater = {
     if (typeof manifest !== 'string' || typeof signature !== 'string') {
       return 'bad-manifest'
     }
-    const verdict = native()?.accepts(manifest, signature) ?? 'other-native'
+    const verdict =
+      native()?.call('accepts', manifest, signature) ?? 'other-native'
     return verdict as UpdateVerdict
   },
 
@@ -150,9 +141,10 @@ export const updater = {
         reject(abortReason(signal))
         return
       }
-      const abort = () => target.cancel()
+      const abort = () => target.call('cancel')
       signal?.addEventListener('abort', abort)
-      target.download(
+      target.call(
+        'download',
         url,
         manifest,
         signature,
@@ -172,7 +164,7 @@ export const updater = {
 
   /** Ends the app and starts it again, with the downloaded version. */
   restart(): void {
-    native()?.restart()
+    native()?.call('restart')
   },
 
   /**
@@ -180,6 +172,6 @@ export const updater = {
    * ends without it is not used again at the next start.
    */
   confirm(): void {
-    native()?.confirm()
+    native()?.call('confirm')
   },
 }

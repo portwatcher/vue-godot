@@ -45,11 +45,15 @@ var _stalled := 0.0
 
 func _init() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	set_process(false)
 	Engine.register_singleton("VueGodotUpdater", self)
 	var start := Time.get_ticks_usec()
 	_boot()
 	_boot_usec = Time.get_ticks_usec() - start
+
+
+func _ready() -> void:
+	# Godot turns _process on right before this. A download can already run.
+	set_process(_request != null)
 
 
 func _notification(what: int) -> void:

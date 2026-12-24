@@ -10,7 +10,8 @@ const signed = { manifest: '{"format":1}', signature: 'c2ln' }
 /** The add-on, with a download that the test ends. */
 function install(more = {}) {
   const calls = []
-  globalThis.__updater = {
+  // As in godot-js-runtime: a GDScript object has no methods of its own in JavaScript.
+  const addon = {
     calls,
     state: () => '{"nativeId":"aa","builtIn":{"version":1,"name":"a"},"running":{"version":2,"name":"b"},"failed":[3],"startMs":1.5}',
     accepts: (...args) => (calls.push(['accepts', ...args]), 'not-newer'),
@@ -27,7 +28,8 @@ function install(more = {}) {
     restart: () => calls.push(['restart']),
     ...more,
   }
-  return globalThis.__updater
+  globalThis.__updater = { call: (method, ...args) => addon[method](...args) }
+  return addon
 }
 afterEach(() => delete globalThis.__updater)
 

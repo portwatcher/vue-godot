@@ -93,6 +93,8 @@ function run(commands = [], { killOn, check = true } = {}) {
       clearTimeout(timer)
       const reports = [...output.matchAll(/^SMOKE (.*)$/gm)].map((match) => JSON.parse(match[1]))
       const start = reports.find(([name]) => name === 'start')?.[1]
+      // A release build crashes where the editor only prints this.
+      if (check && output.includes('SCRIPT ERROR')) return reject(new Error(output))
       if (!start) return reject(new Error(`The app did not start:\n${output}`))
       userFolder ??= start.user
       if (!killOn && reports.length !== commands.length + 1) {
