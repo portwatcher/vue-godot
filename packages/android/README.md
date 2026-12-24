@@ -18,8 +18,8 @@ npm install
 This adds the package, calls `installAndroid()` in `vue/src/main.ts`, enables the
 add-on in `project.godot` and writes the export options. Then:
 
-1. Copy the native add-on to `addons/vuegodot_android/`: unpack `vuegodot-android-v0.0.2.zip`
-   of the GitHub release [`vuegodot_android-v0.0.2`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_android-v0.0.2)
+1. Copy the native add-on to `addons/vuegodot_android/`: unpack `vuegodot-android-v0.0.3.zip`
+   of the GitHub release [`vuegodot_android-v0.0.3`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_android-v0.0.3)
    into `addons/` and check it against `SHA256SUMS`. In this repository
    `npm run build:native --workspace=packages/android` builds it into
    `packages/android/addon/vuegodot_android/` (JDK 17, Android SDK platform 36).
