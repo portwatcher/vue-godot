@@ -74,6 +74,9 @@ npm run export:android --workspace=android-demo -- debug plain
 npm run proof:android --workspace=android-demo -- build/android-demo-debug.apk
 ```
 
+`npm run export:updates` and `npm run proof:update` do the same for
+[in-app updates](../in-app-updates.md).
+
 On a real phone install the APK and open **Test on a phone**. It goes through every
 service step by step and says on the screen what to do. The
 results hold numbers and states, no file names, texts or sound. They are shown at the

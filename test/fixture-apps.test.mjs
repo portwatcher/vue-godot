@@ -36,6 +36,7 @@ const fixtureApps = [
       '@vue-godot/device',
       '@vue-godot/html',
       '@vue-godot/runtime-tscn',
+      '@vue-godot/updater',
     ],
     usesHtmlPlugin: true,
     sources: {
@@ -45,6 +46,7 @@ const fixtureApps = [
       'vue/src/screens/StorageScreen.vue': ['getSecureItem', 'removeSecureItem'],
       'vue/src/screens/InsetsScreen.vue': ['onInsetsChange', 'setSystemBars'],
       'vue/src/screens/BackScreen.vue': ['onProgress', 'leaveApp'],
+      'vue/src/screens/UpdateScreen.vue': ['updater.accepts', 'updater.download', 'updater.restart'],
     },
   },
   {

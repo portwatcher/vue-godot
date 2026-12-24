@@ -1,0 +1,49 @@
+{
+  "name": "@vue-godot/updater",
+  "version": "0.0.1",
+  "description": "In-app updates for Vue Godot: signed packs that replace the scripts of an installed app",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/portwatcher/vue-godot.git",
+    "directory": "packages/updater"
+  },
+  "license": "MIT",
+  "author": "Portwatcher",
+  "keywords": [
+    "vue",
+    "godot",
+    "update",
+    "android"
+  ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "vue-godot-update": "./bin/vue-godot-update.mjs"
+  },
+  "files": [
+    "dist",
+    "bin",
+    "addon",
+    "!**/*.uid"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "build": "npx tsc -p .",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "typescript": "^5.8.2"
+  }
+}

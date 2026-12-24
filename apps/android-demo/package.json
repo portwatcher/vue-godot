@@ -11,6 +11,8 @@
     "prepare:addons": "node scripts/prepare-addons.mjs",
     "export:android": "node scripts/export-android.mjs",
     "proof:android": "node scripts/proof-android.mjs",
+    "export:updates": "node scripts/export-updates.mjs",
+    "proof:update": "node scripts/proof-update.mjs",
     "gen:types": "vue-godot gen-types"
   },
   "devDependencies": {
@@ -25,6 +27,7 @@
     "@vue-godot/device": "*",
     "@vue-godot/html": "*",
     "@vue-godot/runtime-tscn": "*",
+    "@vue-godot/updater": "*",
     "@vue/runtime-core": "^3.5.14"
   }
 }

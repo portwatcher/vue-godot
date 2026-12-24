@@ -102,6 +102,17 @@ export const releasePackageConfigs = [
     expectedFiles: ['dist/index.js', 'dist/index.d.ts'],
   },
   {
+    name: '@vue-godot/updater',
+    dir: 'packages/updater',
+    expectedFiles: [
+      'dist/index.js',
+      'dist/index.d.ts',
+      'bin/vue-godot-update.mjs',
+      'bin/zip.mjs',
+      'addon/vuegodot_updater/updater.gd',
+    ],
+  },
+  {
     name: '@vue-godot/desktop',
     dir: 'packages/desktop',
     expectedFiles: [
@@ -125,6 +136,7 @@ const publishOrder = [
   '@vue-godot/device',
   '@vue-godot/browser',
   '@vue-godot/android',
+  '@vue-godot/updater',
   '@vue-godot/intl',
   '@vue-godot/css',
   '@vue-godot/dom',
