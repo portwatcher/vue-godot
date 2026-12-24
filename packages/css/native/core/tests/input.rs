@@ -154,7 +154,7 @@ fn a_finger_scrolls_and_throws_the_content_and_does_not_click() {
         page.point(1, PointerKind::Touch, 50.0, 90.0 - 10.0 * step as f32);
     }
     assert_eq!(page.drain(&[]), ["pointercancel:3", "pointerout:3"]);
-    assert_eq!(page.scroll(2), [0.0, 40.0]);
+    assert_eq!(page.scroll(2), [0.0, 42.0]);
     page.engine.input.now = 82.0;
     page.point(2, PointerKind::Touch, 50.0, 40.0);
     assert_eq!(page.drain(&[]), [""; 0]);
@@ -169,6 +169,89 @@ fn a_finger_scrolls_and_throws_the_content_and_does_not_click() {
         ended |= events.contains(&"scrollend:2".to_string());
     }
     assert!(last > 100.0 && ended, "{last}");
+}
+
+#[test]
+fn a_short_swipe_moves_the_page_when_the_frames_are_slow() {
+    // Godot joins the drags of one frame and gives them out with that frame, so the times here are the times of the frames.
+    let swipe = |frame: f64, drags: &[f32], leaves_with_last: bool| {
+        let mut page = Page::new(&[(1, 0, "div", "", "height: 400px; overflow-y: auto"), (2, 1, "div", "", "height: 9000px")]);
+        page.engine.frame(1000.0);
+        let mut now = 1000.0;
+        page.point(0, PointerKind::Touch, 50.0, 350.0);
+        for (index, y) in drags.iter().enumerate() {
+            now += frame;
+            page.engine.input.now = now;
+            page.point(1, PointerKind::Touch, 50.0, *y);
+            if leaves_with_last && index + 1 == drags.len() {
+                page.engine.input.now = now + 0.1;
+                page.point(2, PointerKind::Touch, 50.0, *y);
+            }
+            page.engine.frame(now + 1.0);
+        }
+        if !leaves_with_last {
+            now += frame;
+            page.engine.input.now = now;
+            page.point(2, PointerKind::Touch, 50.0, *drags.last().unwrap());
+            page.engine.frame(now + 1.0);
+        }
+        for step in 1..=200 {
+            page.engine.frame(now + f64::from(step) * 16.0);
+        }
+        page.engine.scroll_of(page.engine.node_of(1))[1]
+    };
+    let mut short = Vec::new();
+    for frame in [16.0, 33.0, 60.0, 90.0] {
+        for drags in [&[50.0][..], &[200.0, 50.0]] {
+            for with_last in [true, false] {
+                let moved = swipe(frame, drags, with_last);
+                // The content follows the finger at least, without the part that tells a drag from a tap.
+                if moved < 290.0 {
+                    short.push(format!("frames of {frame} ms, drags to {drags:?}, up with the last drag {with_last}: moved {moved}"));
+                }
+            }
+        }
+    }
+    assert!(short.is_empty(), "{short:#?}");
+}
+
+#[test]
+fn a_swipe_throws_in_slow_frames_and_a_rest_does_not() {
+    // Drags to y = 50 in `drags`, then frames without a move, then the release.
+    let swipe = |frame: f64, drags: &[f32], rests: u32| {
+        let mut page = Page::new(&[(1, 0, "div", "", "height: 400px; overflow-y: auto"), (2, 1, "div", "", "height: 9000px")]);
+        let mut now = 1000.0;
+        page.engine.frame(now);
+        page.point(0, PointerKind::Touch, 50.0, 350.0);
+        page.engine.frame(now);
+        for y in drags {
+            now += frame;
+            page.engine.input.now = now;
+            page.point(1, PointerKind::Touch, 50.0, *y);
+            page.engine.frame(now);
+        }
+        let held = page.scroll(1)[1];
+        for _ in 0..rests {
+            now += frame;
+            page.engine.frame(now);
+        }
+        now += frame;
+        page.engine.input.now = now;
+        page.point(2, PointerKind::Touch, 50.0, 50.0);
+        for step in 0..200 {
+            page.engine.frame(now + f64::from(step) * 16.0);
+        }
+        (held, page.scroll(1)[1])
+    };
+    for frame in [16.0, 33.0, 60.0, 90.0, 150.0] {
+        for drags in [&[50.0][..], &[200.0, 50.0], &[300.0, 200.0, 100.0, 50.0]] {
+            let (held, thrown) = swipe(frame, drags, 0);
+            assert!((290.0..=300.0).contains(&held), "frames of {frame} ms, {drags:?}: {held} below the finger");
+            assert!(thrown > held + 10.0, "frames of {frame} ms, {drags:?}: {held}, then {thrown}");
+            let (held, rested) = swipe(frame, drags, 4);
+            assert_eq!(rested, held, "frames of {frame} ms, {drags:?}, a rest");
+        }
+    }
 }
 
 #[test]

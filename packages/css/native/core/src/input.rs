@@ -106,6 +106,31 @@ pub struct Pointer {
     pub gesture: Gesture,
     keep_focus: bool,
     samples: Vec<(f64, [f32; 2])>,
+    /// Frames since the last move.
+    still: u32,
+}
+
+/// The moves in this time before the release give the speed of a throw.
+const THROW_MS: f64 = 100.0;
+
+impl Pointer {
+    /// Keeps the last three places too when frames are so slow that they are old.
+    fn remember(&mut self, now: f64) {
+        self.samples.push((now, self.input.at));
+        while self.samples.len() > 3 && now - self.samples[0].0 > THROW_MS {
+            self.samples.remove(0);
+        }
+    }
+
+    /// Pixels in a second at the release, which is the last sample. The host joins the moves of one frame, and their time is
+    /// the time of the frame.
+    fn velocity(&self) -> [f32; 2] {
+        let last = self.samples[self.samples.len() - 1];
+        let recent = self.samples.iter().position(|(t, _)| last.0 - t <= THROW_MS).unwrap_or(0);
+        let first = if self.samples[recent].1 == last.1 { self.samples[0] } else { self.samples[recent] };
+        let time = (last.0 - first.0) as f32 / 1000.0;
+        std::array::from_fn(|i| if time > 0.0 { (first.1[i] - last.1[i]) / time } else { 0.0 })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -512,6 +537,7 @@ impl Engine {
             gesture: Gesture::Open,
             keep_focus: false,
             samples: Vec::new(),
+            still: 0,
         });
         self.input.pointers.len() - 1
     }
@@ -555,6 +581,7 @@ impl Engine {
         p.keep_focus = false;
         p.gesture = if stopped { Gesture::Spent } else { Gesture::Open };
         p.samples = vec![(now, input.at)];
+        p.still = 0;
         if input.button == 0 {
             self.set_chain(hit, state::ACTIVE, true);
         }
@@ -570,8 +597,8 @@ impl Engine {
         let index = self.pointer_index(&input);
         let now = self.input.now;
         let p = &mut self.input.pointers[index];
-        p.samples.push((now, input.at));
-        p.samples.retain(|(t, _)| now - t <= 100.0);
+        p.remember(now);
+        p.still = 0;
         let (start, down, gesture) = (p.start, p.down, p.gesture);
         match gesture {
             Gesture::Scroll { node, axes } => {
@@ -591,6 +618,11 @@ impl Engine {
                 if moved[0].abs() >= moved[1].abs() && self.start_slide(index, self.node_of(down)) {
                     self.slide_to(self.node_of(down), input.at);
                 } else if self.start_scroll(index, moved) {
+                    // One slow frame can bring the whole swipe as one move.
+                    if let Gesture::Scroll { node, axes } = self.input.pointers[index].gesture {
+                        let part = 1.0 - SLOP / moved[0].hypot(moved[1]);
+                        self.drag_scroll(index, node, axes, moved.map(|v| v * part));
+                    }
                     return;
                 }
                 if !matches!(self.input.pointers[index].gesture, Gesture::Slide { .. }) {
@@ -677,21 +709,20 @@ impl Engine {
         }
         let now = self.input.now;
         let p = &mut self.input.pointers[index];
-        p.samples.push((now, input.at));
-        p.samples.retain(|(t, _)| now - t <= 100.0);
+        p.remember(now);
         let (down, gesture, keep_focus) = (p.down, p.gesture, p.keep_focus);
         p.down = 0;
         let touch = input.kind != PointerKind::Mouse;
         if let Gesture::Scroll { node, axes } = gesture {
             self.scroll.held = false;
-            let samples = &self.input.pointers[index].samples;
-            let (first, last) = (samples[0], samples[samples.len() - 1]);
-            // A finger that rests before it goes up does not throw the content.
-            let previous = samples.iter().rev().nth(1).map_or(first.0, |s| s.0);
-            let time = (last.0 - first.0) as f32 / 1000.0;
-            if time > 0.0 && last.0 - previous < 50.0 && self.nodes[node as usize].layout.is_some() {
-                let velocity = std::array::from_fn(|i| if axes[i] { (first.1[i] - last.1[i]) / time } else { 0.0 });
-                self.fling(node, velocity, now);
+            let p = &self.input.pointers[index];
+            // A finger that rests before it goes up does not throw the content. In slow frames the release comes late, so
+            // only a whole frame without a move is a rest.
+            let previous = p.samples.iter().rev().nth(1).map_or(now, |s| s.0);
+            let rested = now - previous >= 50.0 && p.still > 1;
+            if !rested && self.nodes[node as usize].layout.is_some() {
+                let velocity = p.velocity();
+                self.fling(node, std::array::from_fn(|i| if axes[i] { velocity[i] } else { 0.0 }), now);
             }
             self.input.pointers.remove(index);
             return;
@@ -1273,6 +1304,7 @@ impl Engine {
         self.blink();
         for index in 0..self.input.pointers.len() {
             let p = &mut self.input.pointers[index];
+            p.still = p.still.saturating_add(1);
             if p.input.kind == PointerKind::Touch && p.down != 0 && p.gesture == Gesture::Open && now - p.since >= LONG_PRESS_MS {
                 // After a slow frame the release can wait outside, so it gets one more frame to arrive.
                 if !std::mem::replace(&mut p.due, true) {
