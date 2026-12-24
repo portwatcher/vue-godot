@@ -179,7 +179,8 @@ func rects() -> Dictionary:
 		out.append([r.position.x, r.position.y, r.size.x, r.size.y])
 		lines.append(Array(page.get_line_rects(id)))
 	if job.has("picture"):
-		for i in 4:
+		# A slow computer blurs one picture in a frame.
+		for i in 30:
 			await process_frame
 		screen.get_texture().get_image().save_png(job.picture)
 	var answer := {"rects": out, "lines": lines, "stats": page.take_stats()}
