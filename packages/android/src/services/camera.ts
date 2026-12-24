@@ -11,6 +11,11 @@ import type { AndroidServicePart } from './part.js'
 
 const REASONS = ['background', 'in-use', 'no-camera', 'refused'] as const
 
+/** Puts one clear pixel in place of a picture, which has some megabytes. */
+function clearImage(image: Image) {
+  image.copy_from(Image.create_empty(1, 1, false, Image.Format.FORMAT_RGBA8))
+}
+
 /** Android reads 32-bit numbers. */
 const limit = (pixels: number) => Math.round(Math.min(0x7fffffff, Math.max(1, pixels)))
 
@@ -43,6 +48,7 @@ export function createAndroidCamera(): AndroidServicePart {
       let facing: CameraFacing = request.facing
       let hasOtherFacing = false
       let running = false
+      let holds = false
 
       const handle: CameraHandle = {
         get running() {
@@ -77,10 +83,16 @@ export function createAndroidCamera(): AndroidServicePart {
           return running ? nativeAndroid.readCameraGrey(id, width, height) : new Uint8Array(0)
         },
         stop() {
-          if (current !== session) return
-          current = null
-          running = false
-          nativeAndroid.closeCamera(id)
+          if (current === session) {
+            current = null
+            running = false
+            nativeAndroid.closeCamera(id)
+          }
+          if (!holds) return
+          // Now, and not when JavaScript collects this handle.
+          holds = false
+          clearImage(image)
+          texture.set_image(image)
         },
       }
       const session: Session = {
@@ -96,6 +108,7 @@ export function createAndroidCamera(): AndroidServicePart {
           image.set_data(width, height, false, Image.Format.FORMAT_RGBA8, rgba)
           const resized = width !== size.width || height !== size.height
           size = { width, height }
+          holds = true
           if (resized) texture.set_image(image)
           else texture.update(image)
           if (!running) {
@@ -111,6 +124,8 @@ export function createAndroidCamera(): AndroidServicePart {
           signal?.removeEventListener('abort', abort)
           const wasRunning = running
           running = false
+          // The texture has its own copy and keeps showing the last picture until stop().
+          if (wasRunning) clearImage(image)
           if (!wasRunning) {
             reject(new CameraError(reason, message || undefined, canAskAgain))
             return

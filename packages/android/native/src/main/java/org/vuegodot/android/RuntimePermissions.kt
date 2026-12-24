@@ -1,6 +1,7 @@
 package org.vuegodot.android
 
 import android.Manifest
+import android.app.Fragment
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -8,7 +9,6 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.ComponentActivity
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -26,8 +26,8 @@ internal class RuntimePermissions(private val activity: ComponentActivity, priva
     private val refusals = activity.getSharedPreferences("vuegodot_permissions", Context.MODE_PRIVATE)
     private var waiting: Pair<Int, String>? = null
 
-    private val dialog = activity.activityResultRegistry.register("vuegodot.permission", ActivityResultContracts.RequestPermission()) {
-        val (id, name) = waiting ?: return@register
+    private fun answered() {
+        val (id, name) = waiting ?: return
         waiting = null
         if (refusals.getBoolean(unsure(name), false)) refusals.edit().remove(unsure(name)).putBoolean(name, true).apply()
         reply(mapOf("id" to id, "state" to query(name)))
@@ -51,7 +51,7 @@ internal class RuntimePermissions(private val activity: ComponentActivity, priva
         val state = query(name)
         if (permission == null || state == "granted" || waiting != null) return reply(mapOf("id" to id, "state" to state))
         waiting = id to name
-        dialog.launch(permission)
+        Question.ask(activity, permission, ::answered)
     }
 
     fun openSettings() {
@@ -77,6 +77,33 @@ internal class RuntimePermissions(private val activity: ComponentActivity, priva
             granted -> "granted"
             refusedBefore && !mayExplain -> "denied"
             else -> "prompt"
+        }
+    }
+}
+
+/**
+ * One question to the user. The answer comes to this fragment and not to the
+ * activity: Godot's activity would start Godot's own microphone when the user
+ * allows the microphone, or write a warning when the project does not use it.
+ * Only a fragment of the platform keeps the answer to itself.
+ */
+@Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+class Question : Fragment() {
+    private var answered: (() -> Unit)? = null
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
+        // Android can make the activity and this fragment again, and then nobody waits.
+        fragmentManager?.beginTransaction()?.remove(this)?.commitAllowingStateLoss()
+        answered?.invoke()
+    }
+
+    companion object {
+        fun ask(activity: ComponentActivity, permission: String, answered: () -> Unit) {
+            val question = Question()
+            question.answered = answered
+            activity.fragmentManager.beginTransaction().add(question, "vuegodot.permission").commitAllowingStateLoss()
+            activity.fragmentManager.executePendingTransactions()
+            question.requestPermissions(arrayOf(permission), 1)
         }
     }
 }

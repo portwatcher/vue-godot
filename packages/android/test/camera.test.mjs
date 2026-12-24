@@ -48,6 +48,11 @@ test('camera: asks, opens with the first picture, and draws into one texture', a
   native.push({ type: 'camera', id, state: 'ended', reason: 'background', error: '' })
   assert.deepEqual([events.at(-1), handle.running, handle.readGrey(2, 1).length], [{ reason: 'background' }, false, 0])
   await assert.rejects(handle.takeJpeg(), { reason: 'failed' })
+  // The last picture stays on the screen until the app stops the camera.
+  assert.equal(handle.texture.calls.length, 3)
+  handle.stop()
+  assert.deepEqual(handle.texture.calls.at(-1), ['set', 1, 1, false, 5])
+  assert.equal(native.named('closeCamera').length, 0)
 })
 
 test('camera: a JPEG, and the answer of a camera that has ended', async () => {
@@ -85,7 +90,9 @@ test('camera: stop() is quiet, and a new camera replaces', async () => {
   assert.deepEqual(native.named('closeCamera'), [[id], [secondId]])
   show(4, 4)
   native.push({ type: 'camera', id: secondId, state: 'ended', reason: 'stopped', error: '' })
-  assert.deepEqual([handle.texture.calls.length, handle.running, events.length], [1, false, 1])
+  // The last call empties the texture, and a second stop() does nothing.
+  handle.stop()
+  assert.deepEqual([handle.texture.calls.slice(1), handle.running, events.length], [[['set', 1, 1, false, 5]], false, 1])
 })
 
 test('camera: an abort during the question and during the opening', async () => {

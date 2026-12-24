@@ -72,7 +72,9 @@ export class FileAccess {
 }
 export class Image {
   static Format = { FORMAT_RGBA8: 5 }
+  static create_empty(...args) { return Object.assign(new Image(), { data: args }) }
   set_data(...args) { this.data = args }
+  copy_from(image) { this.data = image.data }
 }
 export class ImageTexture {
   calls = []

@@ -89,6 +89,7 @@ export interface CameraHandle extends Readonly<CameraSize> {
    * in rows from the top. Empty when the camera has ended.
    */
   readGrey(width: number, height: number): Uint8Array
+  /** Ends the camera and empties the texture, also when the camera has ended already. */
   stop(): void
 }
 
