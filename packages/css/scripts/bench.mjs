@@ -27,7 +27,7 @@ for (const name of names) {
   })
   const first = compiles[0]
   const elements = page.chrome.nodes.filter((n) => n.tag)
-  const result = runGodot({ ...page.job, mode: 'bench', rounds: Number(values.rounds), changes: benchChanges(name, elements) }, { window: true })
+  const result = runGodot({ ...page.job, mode: 'bench', rounds: Number(values.rounds), changes: benchChanges(name, elements) }, { draw: true })
   compiles.sort((a, b) => a - b)
   console.log(`\n## ${name}: ${elements.length} elements, ${page.chrome.nodes.length} nodes`)
   console.log(`CSS ${page.cssBytes} bytes -> table ${page.compiled.stats.bytes} bytes, ${page.compiled.stats.rules} rules`)

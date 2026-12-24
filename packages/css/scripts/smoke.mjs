@@ -208,7 +208,7 @@ step('a new density makes the blurred pictures again', () => {
   const shot = (name, more) => {
     const picture = path.join(artifacts, `density-${name}.png`)
     fs.rmSync(picture, { force: true })
-    runGodot({ ...hidden.job, ratio: 2.625, mode: 'rects', picture, ...more }, { window: true })
+    runGodot({ ...hidden.job, ratio: 2.625, mode: 'rects', picture, ...more }, { draw: true })
     return fs.readFileSync(picture)
   }
   assert.ok(shot('moved', { first: { viewport: hidden.job.viewport, ratio: 1 } }).equals(shot('fresh', {})), 'the same picture as after a start with this density')

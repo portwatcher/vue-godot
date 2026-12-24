@@ -6,6 +6,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { crc32, deflateSync } from 'node:zlib'
 import { compile } from '@tailwindcss/node'
+import { windowless } from './windowless.mjs'
 import { compileCss } from '../dist/compiler/index.js'
 import { ChangeBatch } from '../dist/index.js'
 
@@ -212,8 +213,8 @@ export function godotProject() {
   return project
 }
 
-/** Runs the harness and returns its JSON answer. `window` opens a real window to draw. */
-export function runGodot(job, { window = false } = {}) {
+/** Runs the harness and returns its JSON answer. `draw` renders pictures, without a window on a Mac. */
+export function runGodot(job, { draw = false } = {}) {
   const godot = process.env.GODOT_BIN
   if (!godot) throw new Error('Set GODOT_BIN to a Godot 4.8 or later binary')
   const project = godotProject()
@@ -222,8 +223,9 @@ export function runGodot(job, { window = false } = {}) {
   const outFile = `${base}.out.json`
   fs.rmSync(outFile, { force: true })
   fs.writeFileSync(jobFile, JSON.stringify({ ...job, out: outFile }))
-  const args = ['--path', project, '--audio-driver', 'Dummy', ...(window ? ['--resolution', job.viewport.join('x'), '--disable-vsync'] : ['--headless']), '--script', 'res://harness.gd', '--', jobFile]
-  const result = spawnSync(godot, args, { encoding: 'utf8', timeout: 90_000 })
+  const args = ['--path', project, '--audio-driver', 'Dummy', draw ? '--disable-vsync' : '--headless', '--script', 'res://harness.gd', '--', jobFile]
+  const command = draw ? windowless(godot, args, job.viewport) : [godot, args]
+  const result = spawnSync(...command, { encoding: 'utf8', timeout: 90_000 })
   if (!fs.existsSync(outFile)) {
     throw new Error(`Godot gave no answer (${result.status ?? result.signal})\n${result.stdout}\n${result.stderr}`)
   }
