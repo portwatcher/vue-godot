@@ -217,8 +217,12 @@ async function killBehindPage() {
   return before
 }
 
-/** Does the app hold a camera? */
-const cameraUser = () => /Client package: (\S+)/.exec(shell('dumpsys media.camera').replaceAll('Client Package', 'Client package'))?.[1] === APP
+/** Does the app hold a camera? The rest of the dump names old clients too. */
+function cameraUser() {
+  const active = /Active Camera Clients:([\s\S]*?)Allowed user IDs/.exec(shell('dumpsys media.camera'))
+  if (!active) throw new Error('dumpsys media.camera has no list of clients')
+  return active[1].includes(APP)
+}
 /** Megabytes of the process. */
 const memory = () => Math.round(Number(/TOTAL PSS:\s+(\d+)/.exec(shell(`dumpsys meminfo ${APP}`))[1]) / 1024)
 /** With --shots a picture of the screen, to look at. */
@@ -655,41 +659,34 @@ const checks = {
     await restart()
     const details = []
     for (const facing of ['environment', 'user']) {
-      run(`camera/${facing}`)
+      run(`camera/check-${facing}`)
       const camera = await report('camera')
       equal([camera.facing, camera.hasOtherFacing, camera.height > camera.width], [facing, true, true], 'camera')
-      run('camera/measure')
       const { fps, changes, greyMs } = await report('camera-measured')
-      if (changes < 5) throw new Error(`only ${changes} new pictures a second`)
-      run('camera/jpeg')
       const jpeg = await report('camera-jpeg')
       equal([jpeg.width, jpeg.height, jpeg.width <= 360, jpeg.height <= 640, jpeg.height > jpeg.width], [...jpeg.wanted, true, true, true], 'JPEG')
+      await report('camera-checked')
       picture(`camera-${facing}`)
+      if (changes < 5) throw new Error(`${facing}: only ${changes} new pictures a second`)
       details.push(`${facing}: ${camera.width} x ${camera.height}, first picture ${camera.ms} ms, app ${fps} fps, ${changes} pictures/s, grey ${greyMs} ms, JPEG ${jpeg.width} x ${jpeg.height} ${jpeg.ms} ms ${jpeg.bytes} bytes`)
     }
     return details.join('; ')
   },
-  'camera: upright after a turn of the screen': async () => {
+  'camera: turns with the screen': async () => {
     allow('CAMERA')
-    shell('settings put system accelerometer_rotation 0; settings put system user_rotation 0')
-    try {
-      await restart()
-      const sizes = []
-      for (const facing of ['environment', 'user']) {
-        run(`camera/${facing}`)
-        await report('camera')
-        for (const turn of [1, 2, 3, 0]) {
-          clearLog()
-          shell(`settings put system user_rotation ${turn}`)
-          await sleep(2500)
-          picture(`camera-${facing}-${turn}`)
-          sizes.push(reports().filter(({ name }) => name === 'camera-size').map(({ width, height }) => `${width} x ${height}`).join('/') || '-')
-        }
+    await restart()
+    const sizes = []
+    for (const facing of ['environment', 'user']) {
+      run(`camera/turn-${facing}`)
+      for (const name of ['landscape', 'reverse-landscape', 'portrait']) {
+        const { width, height } = await report('camera-turned', (entry) => entry.name === name)
+        picture(`camera-${facing}-${name}`)
+        equal(width > height, name !== 'portrait', `${facing} ${name}: wide`)
+        sizes.push(`${facing} ${name} ${width} x ${height}`)
       }
-      return `new sizes: ${sizes.join(', ')}`
-    } finally {
-      shell('settings put system user_rotation 0')
     }
+    // A script cannot see whether the picture is upright.
+    return `${sizes.join(', ')}; look at the pictures of --shots`
   },
   'camera: closes when the user leaves, and opens again': async () => {
     allow('CAMERA')
@@ -709,7 +706,7 @@ const checks = {
     await waitFor('the camera given back', () => !cameraUser(), 5)
     return `closed within ${ms} ms`
   },
-  'camera: memory before, with and after 20 cameras': async () => {
+  'camera: memory before, with and after many cameras': async () => {
     allow('CAMERA')
     await restart()
     const before = memory()
@@ -717,15 +714,18 @@ const checks = {
     await report('camera')
     await sleep(3000)
     const during = memory()
-    for (let turn = 0; turn < 20; turn++) {
-      run(`camera/${turn % 2 ? 'environment' : 'user'}`)
+    const later = []
+    for (let turn = 1; turn <= 60; turn++) {
+      run(`camera/${turn % 2 ? 'user' : 'environment'}`)
       await report('camera')
+      if (turn % 20 === 0) {
+        await sleep(2000)
+        later.push(memory())
+      }
     }
-    await sleep(2000)
-    const later = memory()
     run('camera/stop')
     await sleep(3000)
-    return `${before} MB, ${during} MB with a camera, ${later} MB after 20 more, ${memory()} MB after the stop`
+    return `${before} MB, ${during} MB with a camera, ${later.join(' / ')} MB after 20 / 40 / 60 more, ${memory()} MB after the stop`
   },
   'audio: a phone call takes the focus and gives it back': async () => {
     await restart()
