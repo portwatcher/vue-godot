@@ -65,7 +65,18 @@ transform on that item, without JavaScript, cascade or layout.
   whole text.
 - A text line (`underline`, `overline`, `line-through`) belongs to the element that asks for it and goes through the inline
   content inside, in the colour of that element. Its place and thickness come from the font, `text-decoration-thickness` and
-  `text-underline-offset`.
+  `text-underline-offset`. It has whole pixels of the screen, by the rules of Chrome.
+- When the file for a weight is bold already, the engine draws no second bold over it. For a weight without a file of its own it takes
+  the bold file, as Chrome does.
+- The background, border and padding of an inline element belong to its lines: the first line has the left edge and the last one has the
+  right edge (`box-decoration-break: slice`). `position: relative` moves its content without a new layout.
+
+### Lists
+
+- `list-style-type` knows `none`, `disc`, `circle`, `square` and the number styles of the counters; `list-style-position` is `outside` or
+  `inside`. The marker has the font and the colour of the item.
+- Numbers follow `start` and `reversed` of `ol` and `value` of `li`.
+- There are no pictures as markers, no `::marker` rules, no `type` attribute and no `counter(list-item)`.
 
 ### Counters
 
@@ -326,6 +337,9 @@ Rules for text controls:
 - Enter in an `input` sends `change`. Submitting the form, toggling a check box and the click on a `label` are the job of the caller.
 - Running composition text is shown, but it is not part of the value. `compositionend` has no data and comes *before*
   the last `input`, because Godot delivers the final characters as typed text. Browsers differ here.
+- `text-transform` changes the shown text and the placeholder. The value stays as typed.
+- A `textarea` shows its lines in the padding too, and typing scrolls only until the letters of the caret's line show, as in Chrome.
+  A key that moves the caret out of sight brings it to the middle.
 - There are no selection handles for touch and no `::selection` colours yet.
 - On Android a keyboard sends Backspace once for each UTF-16 unit of the letter that it deletes. The engine deletes the letter
   with the first key and ignores the rest of them for 30 ms.
@@ -457,6 +471,17 @@ nodes with the most differences. This finds what box positions cannot show, such
 | SVG icons and select arrows | 0.01 % | 0.03 % | 0.01 % | 0.01 % |
 | Gradients | 0.00 % | 0.00 % | 0.00 % | 0.00 % |
 
+Pages that were added on 2026-12-25, at 412x915:
+
+| Page | Elements within 1 px | Texts within 1 px | Pixels, ratio 1 | Pixels, ratio 2.625 |
+|---|---|---|---|---|
+| Inline elements with background, border and padding | 26 of 26 | 33 of 34 | 0.08 % | 0.17 % |
+| List markers | 37 of 37 | 21 of 21 | 0.07 % | 0.30 % |
+| `text-transform` in controls | 9 of 9 | no text | 0.04 % | 0.02 % |
+| Text lines | 63 of 63 | 83 of 83 | 0.23 % | 0.21 % |
+| Bold faces | 13 of 13 | 10 of 10 | 0.28 % | 0.06 % |
+| Text areas | 6 of 6 | no text | 0.02 % | 0.02 % |
+
 `npm run smoke` sends real Godot input events to the controls page and checks events, focus, text and scroll position. On the
 pictures page it checks a hosted control, a transition and an animation.
 
@@ -503,7 +528,7 @@ the CPU cores of the Mac and translates every OpenGL call. There are no numbers 
 ## Known gaps of the prototype
 
 - **Paint**: background pictures by address, double and 3D borders, group opacity, inset
-  blur, `backdrop-filter`, `filter` other than `blur()` of a picture, `clip-path` other than `polygon()`, and backgrounds of inline elements.
+  blur, `backdrop-filter`, `filter` other than `blur()` of a picture, and `clip-path` other than `polygon()`.
   `backdrop-filter` draws nothing on purpose: Godot has to copy the screen for each such element in every frame. On an
   Android emulator one panel took about 0.5 ms and four took 2 to 4 ms of processor time (the graphics chip was not measured).
   Text lines are always solid and do not leave out the tails of letters. A mask inside a mask can be wrong, `mask-composite`
