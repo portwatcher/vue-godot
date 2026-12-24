@@ -37,6 +37,8 @@ export interface InsetsSubscription {
 
 /** A keyboard animation that has not arrived after this time counts as ended. */
 const ANIMATION_LIMIT_MS = 1000
+/** Godot has no signal for a new density of the screen, and the pixels of the window and the insets can stay the same. */
+const DENSITY_CHECK_MS = 1000
 
 const handlers = new Set<(insets: WindowInsets) => void>()
 let stopWatching: (() => void) | null = null
@@ -51,6 +53,14 @@ export function getRegisteredInsetsAdapter(): InsetsAdapter | null {
 function keyboardHeight(): number {
   try {
     return Math.max(0, Number(DisplayServer.virtual_keyboard_get_height()) || 0)
+  } catch {
+    return 0
+  }
+}
+
+function screenDensity(): number {
+  try {
+    return Number(DisplayServer.screen_get_dpi()) || 0
   } catch {
     return 0
   }
@@ -146,11 +156,12 @@ export function readInsets(): WindowInsets {
 function watch(): () => void {
   let stopFrame: (() => void) | null = null
   let last = ''
+  const describe = (insets: WindowInsets) => `${screenDensity()} ${JSON.stringify(insets)}`
   const update = () => {
     stopFrame?.()
     stopFrame = null
     const insets = readInsets()
-    const text = JSON.stringify(insets)
+    const text = describe(insets)
     if (text !== last) {
       last = text
       for (const handler of [...handlers]) handler(insets)
@@ -160,20 +171,29 @@ function watch(): () => void {
       stopFrame = scheduler().nextFrame(update)
     }
   }
-  last = JSON.stringify(readInsets())
+  last = describe(readInsets())
+  let density = screenDensity()
+  const stopDensity = scheduler().every(DENSITY_CHECK_MS, () => {
+    const now = screenDensity()
+    if (now === density) return
+    density = now
+    update()
+  })
   const stopAdapter = getRegisteredInsetsAdapter()?.subscribeInsets(update)
   const root = getRootWindow()
   const stopResize = root ? connectSignal(root.size_changed, update) : undefined
   return () => {
     stopFrame?.()
+    stopDensity()
     stopAdapter?.()
     stopResize?.()
   }
 }
 
 /**
- * Called when the insets change, and once per frame while the keyboard moves.
- * Without a platform package it is called only when the window size changes.
+ * Called when the insets change, and once per frame while the keyboard moves. Also called when the density of the
+ * screen changes (within a second), so that an app can read `DisplayServer.screen_get_dpi()` again.
+ * Without a platform package it is called only when the window size or the density changes.
  */
 export function onInsetsChange(
   handler: (insets: WindowInsets) => void,

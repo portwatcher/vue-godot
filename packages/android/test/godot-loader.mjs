@@ -21,6 +21,13 @@ export class Callable {
 }
 export class SceneTree {
   process_frame = new FakeSignal()
+  /** The timers that run; a test ends them itself. */
+  timers = []
+  create_timer(seconds) {
+    const timer = { seconds, timeout: new FakeSignal() }
+    this.timers.push(timer)
+    return timer
+  }
   root = {
     size: { x: 1080, y: 2400 },
     scale: 1,
@@ -37,7 +44,7 @@ export class SceneTree {
 }
 export function resetGodot() {
   for (const key of Object.keys(state)) delete state[key]
-  Object.assign(state, { os: 'Android', singletons: {}, settings: {}, tree: new SceneTree(), keyboard: 0, keys: new Set(), windowEvents: null, files: {}, removed: [] })
+  Object.assign(state, { os: 'Android', singletons: {}, settings: {}, tree: new SceneTree(), keyboard: 0, dpi: 420, keys: new Set(), windowEvents: null, files: {}, removed: [] })
 }
 resetGodot()
 
@@ -78,6 +85,7 @@ export class Input {
 }
 export class DisplayServer {
   static WindowEvent = { WINDOW_EVENT_GO_BACK_REQUEST: 5 }
+  static screen_get_dpi() { return state.dpi }
   static virtual_keyboard_get_height() { return state.keyboard }
   static get_display_safe_area() { return { position: { x: 0, y: 100 }, size: { x: 1080, y: 2250 } } }
   static window_get_size() { return { x: 1080, y: 2400 } }
