@@ -252,7 +252,7 @@ track.stop() // gives the microphone back
   of the end or for `keepWhileInactive`.
 - `navigator.mediaDevices.enumerateDevices()` lists the microphones without a question to the user. The
   built-in ones are one entry. The first entry is the one that Android normally takes: a headset with a
-  cable or USB before the built-in one, Bluetooth last. Needs an add-on newer than 0.0.2; there is no
+  cable or USB before the built-in one, Bluetooth last. Needs an add-on newer than 0.0.3; there is no
   `devicechange`, see [the limits](../browser/README.md#listing-the-devices).
 - There is no `AudioContext` and no `MediaRecorder`.
 
