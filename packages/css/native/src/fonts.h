@@ -1,5 +1,7 @@
 #pragma once
 
+#include "font_collection.h"
+
 #include <godot_cpp/classes/text_server.hpp>
 #include <godot_cpp/templates/hash_map.hpp>
 #include <godot_cpp/templates/hash_set.hpp>
@@ -94,14 +96,25 @@ private:
 	Ref<TextServer> ts;
 	std::vector<Face> faces;
 	std::vector<Font> fonts;
-	/// Contents of the system fonts by path. They are large, and every weight uses the same bytes.
+	/// Where the bytes of a system font come from.
+	struct Source {
+		/// The path, and the number of a face when it is a part of the file.
+		String key;
+		font_collection::Part part;
+		/// See `font_collection::Collection::cost`.
+		int64_t cost = 0;
+	};
+	/// Contents of the system fonts by `Source::key`. They are large, and several weights use the same bytes.
 	HashMap<String, PackedByteArray> files;
-	/// A file that another thread reads into `data`.
+	/// The faces of each system font by path. Null for a file that is read as a whole.
+	HashMap<String, std::shared_ptr<const font_collection::Collection>> collections;
+	/// A font that another thread reads into `data`.
 	struct Reading {
-		String path;
+		String key;
+		font_collection::Part part;
 		PackedByteArray data;
 		FILE *file = nullptr;
-		bool whole = false;
+		bool complete = false;
 		std::thread thread;
 	};
 	std::vector<std::unique_ptr<Reading>> readings;
@@ -122,8 +135,9 @@ private:
 	bool is_dense() const { return pixel_ratio >= 1.5f; }
 	int dense_pixels(float scale) const;
 
-	void read_ahead(const String &path);
-	const PackedByteArray &contents(const String &path);
+	Source source_of(const String &path, const String &name, int weight);
+	void read_ahead(const String &path, const String &name, int weight);
+	const PackedByteArray &contents(const String &path, const Source &source);
 	RID cut(const PackedByteArray &data, int weight, bool italic, float optical_size = 0.0f) const;
 	RID cut_of(int face, int weight, bool italic, int twice_size = 0);
 	Member member_of(int face, int weight, bool italic);

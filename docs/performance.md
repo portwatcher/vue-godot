@@ -521,8 +521,12 @@ Two things are not in this page and can cost more than all of it:
 - **The renderer.** The same empty app takes 245 MB with Compatibility, 532 MB
   with Mobile and 529 MB with Forward+, or 124, 336 and 362 MB when it draws only
   what changed (median of three processes, macOS). See [The Renderer](#the-renderer).
-- **Chinese text.** The first Chinese character adds 75 MB. The engine reads the
-  whole font file of the system, which has 24 faces, and uses one of them.
+- **Chinese text.** On macOS the first Chinese character adds 14 MB, and each other
+  weight 14 MB more. The font file of the system has 75 MB for four languages in
+  six weights, and the engine reads the weights that a page uses. A page with all
+  six needs 85 MB, more than the file, because the weights share small tables. On
+  Android the letters of all languages are the same bytes, and the engine reads
+  the whole file, 32 MB.
 
 ### On Android
 
