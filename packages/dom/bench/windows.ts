@@ -3,7 +3,7 @@ import './browser'
 import { document } from '../src/install'
 import { SurfaceHost } from '@vue-godot/css/host'
 import { ColorRect, Control, FileAccess, ImageTexture, Image as Picture, type InputEvent, InputEventKey, InputEventMouseButton, InputEventMouseMotion, Key, OS, Vector2, Vector2i, type Viewport, Window } from 'godot'
-import { createApp, defineComponent, h, nextTick, onMounted, reactive, ref, Teleport, vModelText, withDirectives } from 'vue'
+import { createApp, defineComponent, h, nextTick, onMounted, reactive, ref, Teleport, Transition, vModelText, withDirectives } from 'vue'
 import { Document, type GodotViewElement, type HTMLDialogElement, type HTMLElement, type HTMLInputElement } from '../src/index'
 import { createWindowApp, useWindow } from '../src/vue'
 import { createHost, type SurfaceJob } from './hosts'
@@ -154,6 +154,51 @@ export default class Windows extends Control {
     await key('second', Key.KEY_ESCAPE)
     equal('Escape closes the dialog of its window', [open(), log.splice(0)], [[true, false], ['second closed']])
     equal('Back of the first window', [document.handleBack(), open()], [true, [false, false]])
+
+    // --------------------------------- what other components need there
+    const shown = ref(true)
+    const steps: string[] = []
+    const guarded: string[] = []
+    const Extra = defineComponent({
+      setup() {
+        const element = ref<HTMLElement | null>(null)
+        const stop = (event: { stopPropagation(): void }): void => (event.stopPropagation(), void guarded.push('stopped'))
+        onMounted(() => element.value!.ownerDocument.defaultView.addEventListener('click', stop, { capture: true }))
+        return () => h('div', { ref: element }, [
+          h('select', { class: 'select w-full' }, ['a', 'b'].map((value) => h('option', { value }, value))),
+          h(Transition, { name: 'fade', onAfterLeave: () => steps.push('left') }, () => (shown.value ? h('p', { class: 'extra' }, 'Text') : undefined)),
+        ])
+      },
+    })
+    const place = pages.second.createElement('div')
+    pages.second.body.append(place)
+    const extra = createWindowApp(pages.second, Extra)
+    extra.config.globalProperties.$own = 1
+    const instance = extra.mount(place) as unknown as { $own: number }
+    await this.frames(3)
+    equal('globalProperties before the mount', instance.$own, 1)
+    const lists = (): number[] => [pages.first, pages.second].map((page) => page._bridge.overlays.size)
+    log.length = 0
+    await press('second', find('second', '.btn-primary'))
+    await press('first', find('first', '.btn-primary'))
+    equal('a guard on the window of an element stops only that window', [guarded.length, log.splice(0)], [1, ['first']])
+    ;(find('second', 'select') as HTMLElement & { showPicker(): void }).showPicker()
+    await this.frames(3)
+    equal('the list of a select opens in its window', [lists(), pages.second.handleBack(), lists()], [[0, 1], true, [0, 0]])
+    shown.value = false
+    await this.frames(2)
+    const leaving = pages.second.querySelector('.extra')?.className ?? 'gone'
+    for (let count = 0; count < 200 && !steps.length; count++) await this.frames(1)
+    equal('Transition waits for the engine of its window', [leaving, steps, pages.second.querySelector('.extra')], ['extra fade-leave-active fade-leave-to', ['left'], null])
+    const seen: [string, number][] = []
+    const shared = new IntersectionObserver((entries) => entries.forEach((entry) => seen.push([(entry.target as unknown as HTMLElement).localName, entry.rootBounds!.width])))
+    shared.observe(find('first', 'h1') as never)
+    shared.observe(place as never)
+    await this.frames(4)
+    equal('one IntersectionObserver for both windows', seen.sort(), [['div', SIZES.second[0]], ['h1', SIZES.first[0]]])
+    shared.disconnect()
+    extra.unmount()
+    place.remove()
 
     // ------------------------------------------------------------ resize
     window.size = new Vector2i(500, 500)
