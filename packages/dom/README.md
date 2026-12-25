@@ -68,6 +68,7 @@ elements, and `isNativeTag` and `isCustomElement` keep their defaults.
 | `document.handleBack()`, `document.canHandleBack` | The Back button of Android: closes the topmost dialog or list. False when nothing is open |
 | `document.platform` | What the platform provides: `loadImage`, `loadAudio`, `pickFiles`, `pickDate`, `pickColor` |
 | `document.validationMessage` | `(reason, control) => string \| null`: own or translated texts for form validation |
+| `document.menuText` | `(command) => string \| null`: words for `cut`, `copy`, `paste` and `selectAll` in the context menu of a text field |
 | `Element`, `HTMLDialogElement`, `PointerEvent`, … | The classes that `installDom` makes global |
 | `<godot-view>` | An element that shows its `control`, a Godot `Control` |
 | `createImageLoader(options?)` from `@vue-godot/dom/godot` | `platform.loadImage`: worker decoding, sizes, memory and disk cache |
@@ -102,6 +103,13 @@ if (!document.handleBack()) router.back()
 Where `hover` of the environment is true, the DOM does what a desktop browser does itself:
 
 - **`title`** shows its text below a mouse that rests. Class: `vg-tooltip`.
+- **The right button in a text field** opens Cut, Copy, Paste and Select all. Classes: `vg-menu`, `vg-menu-item`. A page with its own menu
+  calls `preventDefault()` on `contextmenu`. The entries need `navigator.clipboard` of `@vue-godot/browser`. Without `menuText` they are English:
+
+```ts
+const words = { cut: 'Ausschneiden', copy: 'Kopieren', paste: 'Einfügen', selectAll: 'Alles auswählen' }
+document.menuText = (command) => words[command]
+```
 
 ### Cookies
 

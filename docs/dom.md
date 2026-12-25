@@ -85,7 +85,13 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
   Alt with an arrow or a click beside the list change nothing. Chrome on macOS opens the list of the system instead.
 - **`title`**: where `Environment.hover` is true, the text comes below the mouse when it rests for half a second. A press, a key, the wheel or
   ten seconds hide it. A `title` that changes meanwhile shows the new text the next time. Class for the app: `vg-tooltip`.
-- **What the page does not see** — the list of a `<select>`, the palette of a color field, a validation message, a `title` — is a small
+- **The context menu of a text field** has Cut, Copy, Paste and Select all. It opens where `Environment.hover` is true, with the right button, the menu
+  key or Shift+F10, when no listener prevents `contextmenu`: a page that has its own menu calls `preventDefault()` as in a browser. A press in a
+  selection keeps it. The field keeps the focus, and until the menu closes the keys belong to the menu: arrows, Home, End, Enter, Space, Escape. A
+  press beside it only closes it. Cut and Paste send `beforeinput` and `input` (`deleteByCut`, `insertFromPaste`) and keep to `maxlength`. The
+  text goes through `navigator.clipboard` of `@vue-godot/browser`; without it, and where there is nothing to do, an entry is grey. A
+  password cannot be cut or copied. Other words: `document.menuText`. Classes: `vg-menu`, `vg-menu-item`. A touch screen has no such menu.
+- **What the page does not see** — the list of a `<select>`, the palette of a color field, a validation message, a `title`, a context menu — is a small
   tree outside the document. The engine gets it as a part of `<html>` in the top layer. Queries and `activeElement` do not show it.
 - **The DOM has no Godot code.** What needs the platform comes through `document.platform`: pictures, file, date and
   color pickers. `@vue-godot/dom/godot` has the picture loader and the 3D view.
@@ -101,6 +107,7 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 | `src/elements.ts` | Elements with behaviour: form controls, `<dialog>`, `<details>`, `<label>`, `<a>`, `<template>` |
 | `src/overlay.ts`, `src/pickers.ts`, `src/rows.ts`, `src/validation.ts` | What is outside the document: select list, palette, validation message; `rows.ts` has the keys of a list |
 | `src/tooltip.ts` | The text of a `title` below the mouse |
+| `src/menu.ts` | The context menu of a text field |
 | `src/image.ts`, `src/audio.ts`, `src/view.ts` | `<img>`, `<audio>` and `<godot-view>` |
 | `src/observers.ts`, `src/mutations.ts` | `ResizeObserver`, `IntersectionObserver`, `MutationObserver` |
 | `src/platform.ts`, `src/godot` | What the platform provides, and its Godot part: loaders for pictures and sounds, `SceneView` |
@@ -178,7 +185,7 @@ or because no test on the engine uses them.
 | Focus | `focus`, `blur`, `activeElement`, focus events | `autofocus` outside a dialog | |
 | `<dialog>` | `showModal`, `show`, `close`, `requestClose`, `returnValue`, `cancel`, `close`, dialogs in dialogs, a press on the backdrop, Back, `method="dialog"` | Popover attributes | |
 | Forms | `<form>`: `submit`, `requestSubmit`, `reset`, `elements`, Enter; `<label for>`; `<button type>`; validation with `validity`, `invalid`, `setCustomValidity`, `validationMessage`, the message on the screen and `:invalid` | `:user-invalid` in the engine, `FormData(form)` | Submit to a server by the page |
-| Controls | `value`, `checked`, `indeterminate`, `selectionStart`, `setSelectionRange`, `select()`; checkbox, radio, number, range and color (the engine draws them and moves the thumb), select with its list; file and date through `document.platform` | A date picker of our own | |
+| Controls | `value`, `checked`, `indeterminate`, `selectionStart`, `setSelectionRange`, `select()`; checkbox, radio, number, range and color (the engine draws them and moves the thumb), select with its list; the context menu of a text field; file and date through `document.platform` | A date picker of our own | |
 | `<img>` | `src`, `srcset`, `sizes`, `loading`, `currentSrc`, `complete`, `naturalWidth`, `decode()`, `load`, `error`, `new Image()` | | `<picture>`, animated pictures |
 | `<a>` | `href` and its parts, `target`, `download`, `#fragment`; everything else goes to `document.onNavigate`, `window.open` too | | |
 | `<audio>`, `Audio` | `play`, `pause`, `load`, `currentTime`, `duration`, `ended`, `volume`, `muted`, `playbackRate`, `loop`, `autoplay`, `preload`, `<source>`, `canPlayType`, `error`, events | | Built-in controls, `buffered`, Media Source, Web Audio |
@@ -265,7 +272,9 @@ sanitizer in the runtime, and no switch for "trusted" HTML.
   decoded size and caches of pictures, computed values, a transition and a `<Transition>` that waits for it, 50 page changes with pictures and dialogs, the focus after a dialog, a sound from start to end, and a 3D scene in `<godot-view>` that stops outside the screen, with its sound.
 
 - `npm run test:desktop`: one page with a mouse and a keyboard. `bench/desktop-page.ts` runs in Chrome too, with the input of Playwright, and
-  every answer has to be the same: the order of `scroll` and frame callbacks after each way in which a script scrolls, `:hover` and `:active`. `bench/desktop.ts` runs on the engine alone: the lists of `<select>`, the text of a `title`, and that the first picture after a jump in a long list has its rows.
+  every answer has to be the same: the order of `scroll` and frame callbacks after each way in which a script scrolls, `:hover` and `:active`, and a press of the right button
+  in a selection. `bench/desktop.ts` runs on the engine alone: the lists of `<select>`, the text of a `title`, the context menu with a clipboard of its
+  own, and that the first picture after a jump in a long list has its rows.
 
 - `npm run test:nuxt -- <folder with nuxt>`: the client bundle of a small Nuxt app (`bench/nuxt`) runs unchanged on `FakeHost`,
   and with `--godot` on the engine with real taps. A CommonJS bundle has to define `import.meta.url`, because Vite resolves its chunks against it.
@@ -287,6 +296,8 @@ sanitizer in the runtime, and no switch for "trusted" HTML.
 | When the user scrolls, Chrome runs `requestAnimationFrame` after `scroll`, in the same frame. Here it is the next frame | Godot runs the callbacks at the start of a frame |
 | `matches(':active')` is true while any button is down, as in Chrome. In CSS `:active` is only for the main button | The engine sets its state itself |
 | When the mouse goes to another element, Chrome sends the pointer events of both elements and then the mouse events. Here one element comes after the other | The engine sends one event for each element |
+| After Cut or Paste of the context menu, undo does not go back before it | The engine starts a new history when a script writes the text |
+| Paste sends no `paste` event, Cut no `cut` | There is no `ClipboardEvent` |
 | `close` of a dialog and `toggle` need `setTimeout` | `@vue-godot/browser` has to be installed before the DOM |
 
 The end-to-end tests of `Transition` in vuejs/core need a real browser and did not run. A unit test covers one leave transition.

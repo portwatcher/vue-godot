@@ -135,6 +135,60 @@ export default class Desktop extends Control {
     await mouse.key('Escape')
     for (const type of ['mousedown', 'mouseup', 'click', 'blur', 'change'] as const) document.removeEventListener(type, listener, true)
 
+    // -------------------------------------------------------- context menu
+    // A clipboard of the check: it must not touch the one of the computer.
+    let board = ''
+    Object.defineProperty(globalThis.navigator, 'clipboard', { configurable: true, value: { readText: async () => board, writeText: async (text: string) => void (board = text) } })
+    const [field] = (await show('<input class="input m-4 w-60" value="first second"><textarea class="textarea m-4">long text</textarea>')) as HTMLInputElement[]
+    const menu = (): HTMLElement => overlay()!.firstElementChild as HTMLElement
+    const items = (): string => (overlay()?.firstElementChild!.children ?? []).map((row) => (row.hasAttribute('aria-disabled') ? `(${row.textContent})` : row.textContent)).join(' ')
+    const item = (index: number): HTMLElement => menu().children[index] as HTMLElement
+    const range = (): unknown[] => [field.value, field.selectionStart, field.selectionEnd]
+    const left = (): [number, number] => {
+      const { x, y, height } = field.getBoundingClientRect()
+      return [x + 30, y + height / 2]
+    }
+    const told: string[] = []
+    const tell = (event: { type: string }): void => void told.push(`${event.type} ${(event as { inputType?: string }).inputType ?? ''}`.trim())
+    for (const type of ['input', 'change', 'blur', 'focus']) field.addEventListener(type, tell)
+    await mouse.click(left(), 'right')
+    equal('menu: a press in a field without a selection', [items(), document.activeElement === field, range()[1] === range()[2]], ['(Cut) (Copy) Paste Select all', true, true])
+    const [menuX, menuY] = round(menu().getBoundingClientRect())
+    equal('menu: at the mouse', [menuX, menuY], left().map(Math.round))
+    await mouse.click(item(3))
+    equal('menu: Select all', [range(), overlay() === undefined, document.activeElement === field], [['first second', 0, 12], true, true])
+    await mouse.key('Home')
+    for (let count = 0; count < 5; count++) await mouse.key('ArrowRight', { shift: true })
+    await mouse.click(left(), 'right')
+    equal('menu: a press in the selection keeps it', [items(), range()], ['Cut Copy Paste Select all', ['first second', 0, 5]])
+    if (draws) save('menu')
+    await mouse.over(item(1))
+    await mouse.click(item(1))
+    equal('menu: Copy', [board, range()], ['first', ['first second', 0, 5]])
+    await mouse.click(left(), 'right')
+    await mouse.key('ArrowDown')
+    await mouse.key('Enter')
+    equal('menu: Cut by the keyboard', [range(), told.splice(0)], [[' second', 0, 0], ['focus', 'input deleteByCut']])
+    await mouse.key('End')
+    await mouse.key('ContextMenu')
+    await mouse.key('p')
+    await mouse.click(item(2))
+    equal('menu: Paste', [range(), told.splice(0)], [[' secondfirst', 12, 12], ['input insertFromPaste']])
+    await mouse.key('x')
+    equal('menu: typing goes on', [range(), told.splice(0)], [[' secondfirstx', 13, 13], ['input insertText']])
+    await mouse.click(left(), 'right')
+    await mouse.click([300, 700])
+    equal('menu: a press elsewhere only closes it', [overlay() === undefined, document.activeElement === field, told.splice(0)], [true, true, []])
+    await mouse.click([WIDTH - 5, HEIGHT - 5], 'right')
+    equal('menu: none on the page', overlay() === undefined, true)
+    field.style.cssText = 'position:fixed;right:4px;bottom:4px;margin:0'
+    await this.frames(2)
+    await mouse.click(field, 'right')
+    const menuBox = menu().getBoundingClientRect()
+    equal('menu: stays in the window', [menuBox.right <= WIDTH - 8, menuBox.bottom <= HEIGHT - 8], [true, true])
+    await mouse.key('Escape')
+    equal('menu: Escape', [overlay() === undefined, document.activeElement === field], [true, true])
+
     // --------------------------------------------------------------- title
     const tips = (): string[] => [...document._bridge.overlays].map(({ root }) => root.textContent!)
     const rest = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms))

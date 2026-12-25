@@ -24,8 +24,9 @@ import {
   TransitionEvent,
   WheelEvent,
 } from './events.js'
+import type { Menu } from './menu.js'
 import { checkIntersections, deliverSize } from './observers.js'
-import type { Overlay } from './overlay.js'
+import { opensBeside, type Overlay } from './overlay.js'
 import { Tooltip } from './tooltip.js'
 import { Element, Node } from './tree.js'
 
@@ -80,6 +81,8 @@ export class Bridge {
   /** What Escape and Back close, topmost last: modal dialogs and the sheets of the DOM itself. */
   readonly layers: Element[] = []
   readonly overlays = new Set<Overlay>()
+  /** The open context menu. It gets the keys, but not the focus. */
+  menu: Menu | null = null
   /** Called once after something was written, until it is set again. */
   onWrite: (() => void) | null = null
 
@@ -99,6 +102,8 @@ export class Bridge {
   /** The element that a button or a finger holds down, for `:active`. */
   private pressed: Element | null = null
   private readonly tooltip = new Tooltip()
+  /** Brings back the selection of a text field after a press of the right button in it. */
+  private keep: (() => void) | null = null
   /** The element that the mouse events of a finger touched last. */
   private hovered: Element | null = null
   /** Boxes that a script scrolled in this frame: where each one stood when its `scroll` event went out, or null before that. */
@@ -393,12 +398,20 @@ export class Bridge {
         const { key, code, repeat } = event
         const isComposing = this.composing === target
         this.tooltip.leave()
+        if (this.menu && !isComposing) {
+          if (event.type === 'keydown') this.menu.key(event)
+          return true
+        }
         const pressed = new KeyboardEvent(event.type, {
           bubbles: true, cancelable: true, composed: true, key, code, repeat, isComposing, ...modifiers(event),
         })
         const open = this.send(target, pressed)
-        if (open && event.type === 'keydown' && !isComposing && target._id) return target._keyDefault(key, pressed)
-        return !open
+        if (!open || event.type === 'keyup' || isComposing || !target._id) return !open
+        if (opensBeside(target) && (key === 'ContextMenu' || (key === 'F10' && event.shift))) {
+          this.menuByKey(target, modifiers(event))
+          return true
+        }
+        return target._keyDefault(key, pressed)
       }
       case 'focusin':
       case 'focusout': {
@@ -422,6 +435,7 @@ export class Bridge {
       case 'compositionstart':
       case 'compositionupdate':
       case 'compositionend':
+        this.menu?.close()
         this.composing = event.type === 'compositionend' ? null : target
         target._typed()
         this.send(target, new CompositionEvent(event.type, { bubbles: true, composed: true, data: event.data ?? '' }))
@@ -509,7 +523,13 @@ export class Bridge {
       // The defaults of a click are done here. The engine has one of its own, a color window, which would cover the palette.
       return true
     }
+    if (type === 'pointerdown' && event.button === 2) this.keep = target._keepSelection()
+    else if (type === 'contextmenu') {
+      this.keep?.()
+      this.keep = null
+    }
     const open = this.send(target, new PointerEvent(type, init))
+    if (type === 'contextmenu' && open && opensBeside(target)) target._contextMenu(event.x, event.y)
     const touch = event.pointerType === 'touch'
     const twin = MOUSE_TWIN[type]
     // `preventDefault()` on `pointerdown` stops the mouse events, but only `mousedown` can stop the focus change.
@@ -519,6 +539,12 @@ export class Bridge {
     else if (type === 'pointerup' || type === 'pointercancel') this.endCapture(event.pointerId)
     if (touch) return this.touch(event, target, init, open)
     return type === 'pointerdown' ? !twinOpen : !open || !twinOpen
+  }
+
+  /** As Chrome on Windows and Linux: at the field with the focus. */
+  private menuByKey(target: Element, held: ReturnType<typeof modifiers>): void {
+    const { left: x, bottom: y } = target.getBoundingClientRect()
+    if (this.send(target, new PointerEvent('contextmenu', { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, pointerId: -1, ...held }))) target._contextMenu(x, y)
   }
 
   /**

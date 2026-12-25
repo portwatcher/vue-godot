@@ -109,6 +109,16 @@ export async function runDesktopPage(document: Document, input: DesktopInput): P
   document.removeEventListener('scroll', listener, true)
   document.removeEventListener('scrollend', listener, true)
 
+  // ------------------------------------------ right button in a selection
+  const [text] = show('<input id="text" value="first second" style="display:block;width:300px;height:40px;padding:0;font-size:20px">') as HTMLInputElement[]
+  text.focus()
+  text.setSelectionRange(0, 5)
+  text.addEventListener('contextmenu', (event) => event.preventDefault())
+  await input.move(text.getBoundingClientRect().x + 20, middle(text)[1])
+  await input.down('right')
+  await input.up('right')
+  found['right button in a selection: it stays'] = [text.selectionStart, text.selectionEnd, name(document.activeElement)]
+
   // --------------------------------------------------- :hover and :active
   const names = (selector: string): string => Array.from(document.querySelectorAll(selector), name).join(' ')
   const states = (): string[] => [names(':hover'), names(':active')]

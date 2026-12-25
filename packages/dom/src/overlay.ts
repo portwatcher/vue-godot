@@ -76,19 +76,17 @@ export function opensBeside(owner: Element): boolean {
   return owner.ownerDocument._window.environment.hover
 }
 
-/** The event is not on the box of the root. What is outside a modal entry has the entry as its target. */
-function isBeside(root: HTMLElement, event: Event): boolean {
-  if (event.target !== root) return false
-  const { clientX: x, clientY: y } = event as Event & { clientX: number; clientY: number }
-  const box = root.getBoundingClientRect()
-  return x < box.left || x > box.right || y < box.top || y > box.bottom
-}
-
 /** Not when the button goes down: the page would get the release without the press. */
-function closeBeside(root: HTMLElement, overlay: Overlay): void {
-  root.addEventListener('click', (event: Event) => {
-    if (isBeside(root, event)) overlay.close()
-  })
+function closeBeside(overlay: Overlay, box: HTMLElement, ...types: string[]): void {
+  const { root } = overlay
+  const listener = (event: Event): void => {
+    // What is outside a modal entry has the entry as its target.
+    if (event.target !== root && event.target !== box) return
+    const { clientX: x, clientY: y } = event as Event & { clientX: number; clientY: number }
+    const { left, right, top, bottom } = box.getBoundingClientRect()
+    if (x < left || x > right || y < top || y > bottom) overlay.close()
+  }
+  for (const type of types) root.addEventListener(type, listener)
 }
 
 function name(root: HTMLElement, owner: HTMLElement): void {
@@ -116,31 +114,31 @@ export function place(root: HTMLElement, anchor: Edges, gap: number): void {
   if (tall < box.height) root.style.setProperty('max-height', `${tall}px`)
 }
 
-/** A box beside `anchor`. Everything else waits, and a press there closes it. */
-export function popup(owner: HTMLElement, className: string, styles: Styles, content: HTMLElement[], anchor: Edges, gap: number, closed: () => void): Overlay {
+/** A box beside `anchor`. A press outside only closes it. Without `focus` the owner keeps the focus, also for the engine. */
+export function popup(owner: HTMLElement, className: string, styles: Styles, content: HTMLElement[], anchor: Edges, gap: number, closed: () => void, focus = true): Overlay {
   const colors = palette(owner)
   // Not a `<dialog>`: its backdrop is dark.
-  const root = make(owner, 'div', className, {
-    position: 'fixed', inset: 'auto', left: '0', top: '0', margin: '0', 'box-sizing': 'border-box', padding: '4px', border: '1px solid rgba(128, 128, 128, 0.4)',
+  const box = make(owner, 'div', className, {
+    // The engine paints a fixed box inside another entry of the top layer below that entry.
+    position: focus ? 'fixed' : 'absolute', inset: 'auto', left: '0', top: '0', margin: '0', 'box-sizing': 'border-box', padding: '4px', border: '1px solid rgba(128, 128, 128, 0.4)',
     'border-radius': '8px', 'box-shadow': '0 4px 16px rgba(0, 0, 0, 0.2)', 'max-width': `calc(100% - ${2 * EDGE}px)`, 'max-height': `calc(100% - ${2 * EDGE}px)`,
     'overflow-y': 'auto', background: colors.back, color: colors.text, ...styles,
   }, content)
-  name(root, owner)
+  name(box, owner)
+  // Only a modal entry takes the focus and every press. Otherwise a clear layer below the box takes the presses.
+  const root = focus ? box : make(owner, 'div', '', { position: 'fixed', inset: '0', width: '100%', height: '100%', margin: '0', padding: '0', border: '0', background: 'transparent' }, [box])
   const view = owner.ownerDocument.defaultView
   const close = (): void => overlay.close()
-  const overlay: Overlay = new Overlay(root, owner, 'modal', () => {
+  const overlay: Overlay = new Overlay(root, owner, focus ? 'modal' : 'auto', () => {
     view.removeEventListener('resize', close)
     closed()
   })
   overlay.onShow = () => {
     view.addEventListener('resize', close)
-    place(root, anchor, gap)
+    place(box, anchor, gap)
   }
-  closeBeside(root, overlay)
   // The other button of the mouse too.
-  root.addEventListener('contextmenu', (event: Event) => {
-    if (isBeside(root, event)) close()
-  })
+  closeBeside(overlay, box, 'click', 'contextmenu')
   return overlay
 }
 
@@ -154,6 +152,6 @@ export function sheet(owner: HTMLElement, className: string, styles: Styles, con
   root.setAttribute('open', '')
   name(root, owner)
   const overlay = new Overlay(root, owner, 'modal', closed)
-  closeBeside(root, overlay)
+  closeBeside(overlay, root, 'click')
   return overlay
 }

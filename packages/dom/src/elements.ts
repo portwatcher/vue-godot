@@ -1,10 +1,11 @@
-import type { NodeId } from '@vue-godot/css'
+import type { NodeId, TextControlState } from '@vue-godot/css'
 import { HTMLAudioElement } from './audio.js'
 import type { Bridge } from './bridge.js'
 import type { Document } from './document.js'
-import { type ParsedUrl, queueTask, resolveUrl, warn } from './env.js'
+import { clipboard, type ParsedUrl, queueTask, resolveUrl, warn } from './env.js'
 import { Event, InputEvent, type KeyboardEvent, SubmitEvent } from './events.js'
 import { HTMLImageElement } from './image.js'
+import { Menu } from './menu.js'
 import type { Overlay } from './overlay.js'
 import { openColors, openOptions, tellChange } from './pickers.js'
 import { reflect, type Prototype } from './reflect.js'
@@ -211,6 +212,54 @@ abstract class TextControl extends FormControl {
   select(): void {
     this.focus()
     this.setSelectionRange(0, this.value.length)
+  }
+
+  /** The user can write into it, so it has the context menu of a text field. */
+  private get isText(): boolean {
+    return this.native && /^(textarea|text|search|tel|url|password|email|number)$/.test(this.type) && !this._matchesState('disabled')
+  }
+  override _keepSelection(): (() => void) | null {
+    const { _bridge: bridge } = this.ownerDocument
+    const old = this.isText && this.ownerDocument.activeElement === this ? bridge.read()?.getTextState(this._id) : null
+    if (!old || old.selectionStart === old.selectionEnd) return null
+    return () => {
+      const now = this._id ? bridge.read()?.getTextState(this._id) : null
+      if (!now || now.selectionStart !== now.selectionEnd || now.selectionStart < old.selectionStart || now.selectionStart > old.selectionEnd) return
+      bridge.host?.setTextState(this._id, { selectionStart: old.selectionStart, selectionEnd: old.selectionEnd })
+    }
+  }
+  override _contextMenu(x: number, y: number): void {
+    const state = this.isText ? this.ownerDocument._bridge.read()?.getTextState(this._id) : null
+    if (!state) return
+    const board = clipboard()
+    const fixed = this.hasAttribute('readonly')
+    const chosen = this.type === 'password' ? '' : state.value.slice(state.selectionStart, state.selectionEnd)
+    const failed = (error: unknown): void => warn(`The clipboard refused: ${error instanceof Error ? error.message : String(error)}`)
+    const copy = (): void => void board?.writeText(chosen).catch(failed)
+    new Menu(this, {
+      cut: board && chosen && !fixed ? () => (copy(), this.edit('deleteByCut', '')) : null,
+      copy: board && chosen ? copy : null,
+      paste: board && !fixed ? () => void board.readText().then((text) => this.edit('insertFromPaste', text), failed) : null,
+      selectAll: state.value ? () => this.setSelectionRange(0, state.value.length) : null,
+    }, x, y)
+  }
+  /** Writes `text` over the selection, with the events of an edit by the user. The engine starts a new history for undo. */
+  private edit(inputType: 'deleteByCut' | 'insertFromPaste', text: string): void {
+    const now = (): TextControlState | null => (this.isText ? (this.ownerDocument._bridge.read()?.getTextState(this._id) ?? null) : null)
+    const lines = this.localName === 'textarea' ? text.replace(/\r\n?/g, '\n') : text.replace(/[\r\n]/g, '')
+    const data = this.type === 'number' ? lines.replace(/[^\d.eE+-]/g, '') : lines
+    if (!now() || (!data && inputType !== 'deleteByCut')) return
+    const init = { bubbles: true, composed: true, data: data || null, inputType }
+    if (!this.dispatchEvent(new InputEvent('beforeinput', { ...init, cancelable: true }))) return
+    const state = now()
+    if (!state) return
+    const { value, selectionStart: start, selectionEnd: end } = state
+    const limit = Number(this.getAttribute('maxlength') ?? Infinity)
+    const fits = data.slice(0, Math.max(0, limit - value.length + end - start))
+    if (!fits && start === end) return
+    this.ownerDocument._bridge.host?.setTextState(this._id, { value: value.slice(0, start) + fits + value.slice(end), selectionStart: start + fits.length, selectionEnd: start + fits.length })
+    this._typed()
+    this.dispatchEvent(new InputEvent('input', init))
   }
 
   protected override constrain(state: ValidityState): void {
@@ -799,9 +848,6 @@ export class HTMLFormElement extends HTMLElement {
 
 export class HTMLLabelElement extends HTMLElement {
   declare htmlFor: string
-  override get _labels(): Element | null {
-    return this.control
-  }
   override get _labels(): Element | null {
     return this.control
   }

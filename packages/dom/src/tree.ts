@@ -725,6 +725,12 @@ export class Element extends ParentNode {
   get _labels(): Element | null {
     return null
   }
+  /** @internal Default action of `contextmenu` with a mouse or a key, at a place of the window. */
+  _contextMenu(_x: number, _y: number): void {}
+  /** @internal Before the right button goes down: gives the function that brings back a selection below it. */
+  _keepSelection(): (() => void) | null {
+    return null
+  }
   /** @internal Default action of a key that no listener prevented. True when the engine must not scroll or move the focus with it. */
   _keyDefault(_key: string, _event: KeyboardEvent): boolean {
     return false
