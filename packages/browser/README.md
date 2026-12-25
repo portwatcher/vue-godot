@@ -96,6 +96,8 @@ globals and can conflict with TypeScript's `lib.dom.d.ts`.
 | `navigator.permissions.query()`                         | `GodotPermissions`                                  | Query-only Permissions API subset that asks a registered `PermissionAdapter` first, then falls back to mapped Godot/Android permissions and local capabilities                                                                                            |
 | `navigator.geolocation`                                 | `GodotGeolocation`                                  | Browser Geolocation API callback subset exposed only when a `@vue-godot/device` `GeolocationAdapter` is registered                                                                                                                                        |
 | `navigator.mediaDevices.getUserMedia()`                 | `GodotMediaDevices`                                 | Browser media capture subset exposed only when a `@vue-godot/device` `MediaDevicesAdapter` is registered                                                                                                                                                  |
+| `navigator.mediaDevices.enumerateDevices()`, `MediaDeviceInfo` | `GodotMediaDevices`, `GodotMediaDeviceInfo` | The microphones and cameras that the adapter knows. No question to the user and no open device; names and ids are empty until the user has allowed the device |
+| `OverconstrainedError` | `GodotOverconstrainedError` | A `DOMException` with a `constraint`, from `getUserMedia()` with an exact `deviceId` that cannot be opened |
 | `MediaStream` / `MediaStreamTrack` / `MediaStreamTrackEvent` | `GodotMediaStream`                                  | A set of tracks: `new MediaStream(tracks)`, `addTrack()`, `removeTrack()`, `getTracks()` and the lists by kind, `addtrack` / `removetrack` when the platform changes it. Tracks have `muted` with `mute` / `unmute`, `enabled`, `ended` and `stop()`      |
 | `Notification`                                          | `GodotNotification`                                 | Native notification subset exposed by `installBrowserAPIs()` only when a `@vue-godot/device` `NotificationAdapter` is registered                                                                                                                          |
 | `navigator.clipboard.readText()` / `writeText()`        | `GodotClipboard`                                    | Async text clipboard subset backed by `DisplayServer.clipboard_get()` / `clipboard_set()` when the display server supports clipboard access                                                                                                               |
@@ -602,10 +604,38 @@ AudioStream of Godot, or `null` when the source has none or the track has ended.
 of the first shows the ways to use the sound.
 Permission failures reject with `NotAllowedError`; missing adapters or
 unsupported platforms reject with `NotFoundError`; export misconfiguration
-and a microphone that is in use reject with `NotReadableError`. Use
+and a microphone that is in use reject with `NotReadableError`; an exact `deviceId` that cannot be
+opened rejects with `OverconstrainedError`. Use
 `@vue-godot/device/media-devices` to bridge native camera/microphone plugins;
-plugins still own device enumeration, permission prompts, platform entitlements,
+plugins still own the list of their devices, permission prompts, platform entitlements,
 and capture implementation.
+
+### Listing the devices
+
+```ts
+const devices = await navigator.mediaDevices?.enumerateDevices()
+const names = devices?.filter(({ kind }) => kind === 'audioinput').map(({ label }) => label)
+```
+
+The list never asks the user and never opens a device. As in a browser, there is at most one entry
+of a kind with an empty `label` and `deviceId` before the user has allowed this kind of device, and
+all devices with both after that. Without a device the list is empty. The first entry of a kind is
+the standard one of the system. The adapter for the permissions (`@vue-godot/android`,
+`@vue-godot/desktop` or your own) says what the user has allowed.
+
+Limits:
+
+- There is no `devicechange` event, and `navigator.mediaDevices` is no `EventTarget`: the add-ons do
+  not tell of a device that comes or goes. Call `enumerateDevices()` again when you show the list.
+- `@vue-godot/android` and `@vue-godot/desktop` list only `audioinput`: no cameras and no `audiooutput`.
+- They open only the standard microphone. `getUserMedia()` with `deviceId: { exact }` of another one, or
+  with a list that lacks the standard one, rejects with an `OverconstrainedError` whose `constraint` is
+  `deviceId`, before any question to the user. A browser does that only for a microphone that is not
+  there. Other forms of `deviceId` are only a wish.
+- `getSettings().deviceId` of a track is the first microphone of the list at that moment. An add-on that
+  cannot list has no `deviceId` there, and opens the standard microphone for each `exact`.
+- `groupId` is always empty.
+- An adapter that cannot list, such as an add-on from before this method, rejects with `NotSupportedError`.
 
 ### Playing a MediaStream
 

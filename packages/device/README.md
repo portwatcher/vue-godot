@@ -64,6 +64,7 @@ unregister()
 | `DeviceCapabilityError`                            | Typed error with `code` and `capability` fields.                                                                                                                                                       |
 | `createDeviceCapabilityError()`                    | Constructs a typed capability error.                                                                                                                                                                   |
 | `normalizeDeviceCapabilityError()`                 | Preserves typed errors and wraps unknown errors.                                                                                                                                                       |
+| `DeviceConstraintError`, `isDeviceConstraintError()` | What the `getUserMedia()` of an adapter throws when no device fits, e.g. an exact `deviceId`. It has the name of the `constraint`, and becomes an `OverconstrainedError` in `navigator.mediaDevices`. |
 | Adapter interfaces                                 | `AudioSessionAdapter`, `DeepLinkAdapter`, `FilesAdapter`, `GeolocationAdapter`, `HapticsAdapter`, `MediaDevicesAdapter`, `MicrophoneCaptureAdapter`, `MotionSensorsAdapter`, `NetworkAdapter`, `SystemAdapter`, `NotificationAdapter`, `PermissionAdapter`, `ShareAdapter`, and generic `DeviceCapabilityAdapter`.                                     |
 | Adapter type guards                                | One `is…Adapter()` for each adapter except geolocation and media devices, e.g. `isFilesAdapter()`, for safely narrowing registry adapters.                                                                                       |
 | `packedStringArrayToStrings()`                     | Normalizes stock-runtime indexed `PackedStringArray` values and compatible array-like values into JavaScript strings.                                                                                  |
@@ -81,7 +82,7 @@ unregister()
 | `@vue-godot/device/camera` | `openCamera({ facing, width, height, onResize, onEnd, signal })`: a live, upright Godot texture with `takeJpeg({ maxWidth, maxHeight, quality })`, `readGrey(width, height)`, `facing`, `hasOtherFacing` and `stop()`. It asks for the permission. Failures are a `CameraError` with a `reason` (`refused`, `in-use`, `no-camera`, `background`, `replaced`, `failed`). Needs a `CameraAdapter`. |
 | `@vue-godot/device/microphone-capture` | `startMicrophoneCapture({ sampleRate, blockMs, maxQueueMs, voiceProcessing, keepWhileInactive, target, onBlock, onLevel, onEnd })`: 16-bit mono blocks with a level, for speech recognition and voice chat. It ends when the app is not in front any more, unless `keepWhileInactive` is `true`. `target` hands the sound to a Godot object without JavaScript, `onLevel` gives only the level; `connect()` of the handle adds a receiver, `setMuted()` records silence. `@vue-godot/desktop` gives the sample rate of the device, goes on while the app is not in front, and has no voice processing: `sampleRate`, `echoCancellation` and `noiseSuppression` of the handle say what it is. Needs a `MicrophoneCaptureAdapter`. |
 | `@vue-godot/device/audio-session` | `requestAudioFocus({ usage, mayDuck })` gives an `AudioFocus`, or `null` when the system refuses. `getAudioRoute()`, `onAudioRouteChange()`. |
-| `@vue-godot/device/microphone-stream` | `createMicrophoneMediaDevicesAdapter(pluginName, getStatus)`: `getUserMedia({ audio })` over the registered microphone capture and permission adapters, for platform packages. |
+| `@vue-godot/device/microphone-stream` | `createMicrophoneMediaDevicesAdapter(pluginName, getStatus, listMicrophones?)`: `getUserMedia({ audio })` over the registered microphone capture and permission adapters, for platform packages. `listMicrophones` returns `{ id, name }` of each microphone, the standard one first, for `enumerateDevices()`; `null` from an add-on that is too old. |
 | `@vue-godot/device/network` | `getNetworkState()` and `onNetworkChange()`: online, validated, type, metered. `null` without an adapter. |
 | `@vue-godot/device/native` | Variant readers, signal connection and scheduler for packages that bridge a native add-on. Apps do not need it. |
 | `@vue-godot/device/sensors`                        | Godot-backed accelerometer, gravity, gyroscope, magnetometer, motion, and orientation snapshot helpers. Imported from a subpath so the root package stays backend-neutral outside Godot.               |
@@ -235,6 +236,11 @@ installBrowserAPIs()
 permission, and missing export settings to typed capability states, and
 implements the `MediaDevicesAdapter` contract consumed by
 `navigator.mediaDevices.getUserMedia()`.
+
+A plugin that knows its devices can also have `enumerateDevices()`. It returns `{ deviceId, kind, label }`
+of each one, the standard one of a kind first, always with the names. It must not ask for a permission
+and must not open a device. `navigator.mediaDevices.enumerateDevices()` takes the names away until the
+registered `PermissionAdapter` says `granted` for `microphone` or `camera`.
 
 A track of a source that comes from the network or from a native plugin can have two optional
 methods for its media: `openVideo()` returns a `DeviceVideoOutput` (`texture`, `width`, `height`,

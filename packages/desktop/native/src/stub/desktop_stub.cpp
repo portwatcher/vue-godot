@@ -31,6 +31,7 @@ Dictionary microphone_capture_state() {
 	result["running"] = false;
 	return result;
 }
+Array microphone_devices() { return Array(); }
 Dictionary get_screen_state() {
 	Dictionary result = unsupported();
 	result["locked"] = false;

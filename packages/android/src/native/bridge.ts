@@ -30,6 +30,7 @@ import type {
   SaveFileRequest,
   SecureStorageOperation,
 } from '@vue-godot/device'
+import type { MicrophoneDescription } from '@vue-godot/device/microphone-stream'
 
 export const ANDROID_PLUGIN_NAME = 'vuegodot_android'
 const SINGLETON = 'VueGodotAndroid'
@@ -282,6 +283,12 @@ export const nativeAndroid = {
   },
   readAudioOutput(): AudioOutput {
     return word(call('readAudioOutput'), OUTPUTS, 'other')
+  },
+  /** The one that Android takes first is the first; null from an older add-on. */
+  readMicrophones(): MicrophoneDescription[] | null {
+    const reply = call('readMicrophones')
+    if (typeof reply !== 'object' || reply === null) return null
+    return readList(readField(reply, 'devices')).map((device) => ({ id: readString(device, 'id'), name: readString(device, 'name') }))
   },
   watchAudioRoute(on: boolean): void {
     call('watchAudioRoute', on)
