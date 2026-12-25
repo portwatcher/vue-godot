@@ -193,15 +193,16 @@ networking.
 `@vue-godot/css` and `@vue-godot/dom` are **prototypes**. They are separate from
 `@vue-godot/browser` and `@vue-godot/html`: an app chooses them instead of the
 HTML components. Both need the native add-on `vuegodot_css`, which exists for
-macOS and Android (arm64 and x86_64).
+macOS, Windows (x86_64) and Android (arm64 and x86_64). Releases up to
+`vuegodot_css-v0.0.7` have no Windows library.
 
 | API | Owner | Status | Godot backend | Platforms | Permissions/export | Tests | Caveats |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `document`, elements, events, forms, observers | `dom` | `partial` | DOM subset in JavaScript over the CSS engine | macOS, Android | None | Unit, unit tests of `@vue/runtime-dom`, two pages compared with Chrome | A subset, see the [table of members](./dom.md#dom-members). No shadow DOM, custom elements, `<canvas>` contexts, or frames. |
-| CSS cascade, layout, and paint | `css` | `partial` | GDExtension `CssSurface`, one `Control`: Rust core with Taffy, text by `TextServer`, drawing by `RenderingServer` | macOS, Android | Project setting `include_text_server_data` | Rust and unit tests, boxes and pixels compared with Chrome, input smoke | CSS is compiled at build time: a `<style>` element or a rule that script adds at run time does nothing. See the [known gaps](./css-engine.md#known-gaps-of-the-prototype). |
+| `document`, elements, events, forms, observers | `dom` | `partial` | DOM subset in JavaScript over the CSS engine | macOS, Windows, Android | None | Unit, unit tests of `@vue/runtime-dom`, two pages compared with Chrome | A subset, see the [table of members](./dom.md#dom-members). No shadow DOM, custom elements, `<canvas>` contexts, or frames. |
+| CSS cascade, layout, and paint | `css` | `partial` | GDExtension `CssSurface`, one `Control`: Rust core with Taffy, text by `TextServer`, drawing by `RenderingServer` | macOS, Windows, Android | Project setting `include_text_server_data` | Rust and unit tests, boxes and pixels compared with Chrome, input smoke | CSS is compiled at build time: a `<style>` element or a rule that script adds at run time does nothing. See the [known gaps](./css-engine.md#known-gaps-of-the-prototype). |
 | `document.cookie` | `dom` | `partial` | Memory; with `keepCookies()` also a JSON file under `user://` | macOS, Android | None | Unit, restarts of Godot on macOS and on an Android emulator | Cookies with `Max-Age` or `Expires` stay for the next start. No path, domain or flags, and `fetch()` sends none. The file is not encrypted. |
-| `getComputedStyle()`, `matchMedia()` | `dom` | `partial` | CSS engine | macOS, Android | None | Unit, checks on the engine | Reads only. No CSSOM: `document.styleSheets` and rule objects do not exist. |
-| Screen-reader semantics of the page | `css` | `planned` | Godot accessibility properties | macOS, Android | None | N/A | Designed only; `role` and `aria-*` are kept as attributes and match selectors. |
+| `getComputedStyle()`, `matchMedia()` | `dom` | `partial` | CSS engine | macOS, Windows, Android | None | Unit, checks on the engine | Reads only. No CSSOM: `document.styleSheets` and rule objects do not exist. |
+| Screen-reader semantics of the page | `css` | `planned` | Godot accessibility properties | macOS, Windows, Android | None | N/A | Designed only; `role` and `aria-*` are kept as attributes and match selectors. |
 
 ## Skipped Browser APIs
 
