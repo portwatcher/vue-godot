@@ -325,7 +325,7 @@ Special attributes:
 ### Scroll bars for a mouse (work)
 
 - They look and act like the ones that Chrome shows on a Mac by default, on every system: they lie over the content and take no room, so
-  they change no layout. `scripts/scrollbars.mjs` compares both. The bar of an axis shows when the content moves on that axis, by a
+  they change no layout. `npm run scrollbars` compares both. The bar of an axis shows when the content moves on that axis, by a
   wheel, a key or a script, and goes away half a second later. It stays and gets wide below the mouse.
 - A device without a mouse (`hover: false`) has none, and `host.setScrollbars('none')` turns them off. A bar exists only while it
   shows, so a page at rest does no work for them. A step of a scroll only moves the item of the thumb.

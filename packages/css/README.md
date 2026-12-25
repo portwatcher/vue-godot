@@ -135,6 +135,7 @@ The Godot class of the add-on, a `Control`.
 | `npm run fonts` | Checks the reader of font collections with the fonts of this computer: the names, every table, and with `--letters PingFang` every letter in Godot |
 | `npm run smoke` | Sends real input events to a page and checks events, focus, text and scrolling, line ends, a change of the density and the cache of shaped texts |
 | `npm run selection` | Selects text with the mouse at random places in headless Chrome and in the engine, and compares the ends, the copied text and the boxes, on a page with many kinds of boxes and one with hard texts. `-- --page letters --count 400 --seed 1` |
+| `npm run scrollbars` | Shows, drags and presses the scroll bars of many kinds of boxes in headless Chrome and in the engine, and compares the pictures and the scroll positions. Needs a Mac, because Chrome has bars over the content only there. `--seed 1`, `--count 60`, `--ratio 2` |
 | `npm run blur` | Checks in every frame that a picture with `filter: blur()` never shows sharp; prints what it costs |
 | `npm run bench` | Compile, first mount, single changes, memory |
 | `npm run reuse` | What it costs to give a cell of a long list another item, and to mount a page again. `-- --count` also counts instructions, on a Mac only |
