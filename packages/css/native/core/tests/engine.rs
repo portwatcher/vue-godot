@@ -103,6 +103,37 @@ fn grid_absolute_and_transform() {
 }
 
 #[test]
+fn a_transform_turns_around_its_origin() {
+    let turned = "transform: rotate(90deg) scale(1.5, 0.5)";
+    // The border box is 120 x 80 pixels and starts at 100, 100. Its place after the transform is that of Chrome.
+    for (origin, transform, place) in [
+        ("50%", turned, [140.0, 50.0, 40.0, 180.0]),
+        ("top left", turned, [60.0, 100.0, 40.0, 180.0]),
+        ("right", turned, [200.0, -40.0, 40.0, 180.0]),
+        ("bottom", turned, [160.0, 90.0, 40.0, 180.0]),
+        ("10px 25%", turned, [80.0, 105.0, 40.0, 180.0]),
+        ("calc(100% + 10px) -20px", turned, [180.0, -115.0, 40.0, 180.0]),
+        ("left top", "translate: 10px 20px; scale: 2 1", [110.0, 120.0, 240.0, 80.0]),
+        ("100% 0", "scale: 0.5; rotate: 180deg", [220.0, 60.0, 60.0, 40.0]),
+        ("0 0 9px", "transform: translate(50%, 10px) rotate(90deg)", [80.0, 110.0, 80.0, 120.0]),
+        ("0 0", "color: red", [100.0, 100.0, 120.0, 80.0]),
+    ] {
+        let style = format!("box-sizing: content-box; width: 100px; height: 60px; border: 10px solid; {transform}; transform-origin: {origin}");
+        let mut page = Page::new(&[(1, 0, "div", "", "padding: 100px"), (2, 1, "div", "", &style)]);
+        let found = page.rect(2);
+        assert!(found.iter().zip(place).all(|(a, b)| (a - b).abs() < 0.01), "{origin}, {transform}: {found:?}");
+        // The mouse finds it there.
+        let hit = |page: &Page, x: f32, y: f32| page.engine.public(page.engine.hit_test([x, y]));
+        let [x, y, w, h] = place;
+        assert_eq!([hit(&page, x + w - 2.0, y.max(0.0) + 2.0), hit(&page, x + w / 2.0, y + h - 2.0), hit(&page, x + w / 2.0, y + h + 2.0)], [2, 2, 1], "{origin}, {transform}");
+        // A percentage follows the size of the box.
+        page.engine.set_attribute(2, "style", Some(&style.replace("100px", "200px")));
+        let mut wide = Page::new(&[(1, 0, "div", "", "padding: 100px"), (2, 1, "div", "", &style.replace("100px", "200px"))]);
+        assert_eq!(page.rect(2), wide.rect(2), "{origin}, {transform}, a wider box");
+    }
+}
+
+#[test]
 fn a_transformed_box_holds_fixed_and_absolute_descendants() {
     let mut page = Page::new(&[
         (1, 0, "div", "", ""),
@@ -1868,7 +1899,8 @@ fn missing_rows(page: &mut Page) -> Vec<u32> {
 
 #[test]
 fn a_root_that_is_moved_shows_its_rows() {
-    for root in ["translate: 0 -2000px", "transform: translateY(-2000px)", "scale: 0.2", "scale: 1 -1", "rotate: 90deg", "transform: rotate(180deg)", "translate: 0 0"] {
+    for root in ["translate: 0 -2000px", "transform: translateY(-2000px)", "scale: 0.2", "scale: 1 -1", "rotate: 90deg", "transform: rotate(180deg)", "translate: 0 0",
+        "scale: 0.2; transform-origin: 0 0", "scale: 1 -1; transform-origin: top", "rotate: 180deg; transform-origin: 50% 1500px"] {
         for scrolled in [0.0, 900.0] {
             let mut nodes = vec![(1, 0, "div", "", root)];
             nodes.extend((10..50).map(|id| (id, 1, "div", "", "height: 100px; background: red")));
@@ -1884,7 +1916,8 @@ fn a_root_that_is_moved_shows_its_rows() {
 #[test]
 fn a_box_that_moves_by_itself_shows_the_rows_in_it() {
     for (parent, id) in [(0, 1), (1, 2)] {
-        for (from, to) in [("translate: 0 0", "translate: 0 -2000px"), ("transform: scale(1)", "transform: scale(0.2)")] {
+        for (from, to) in [("translate: 0 0", "translate: 0 -2000px"), ("transform: scale(1)", "transform: scale(0.2)"),
+            ("rotate: 180deg; transform-origin: 50% 2000px", "rotate: 180deg; transform-origin: 50% 300px")] {
             let moves = |look: &str| format!("{look}; transition: all 100ms linear");
             let first = moves(from);
             let mut nodes = if parent == 0 { vec![] } else { vec![(1, 0, "div", "", "")] };

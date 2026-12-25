@@ -120,6 +120,17 @@ library through the shipped `.gdextension`, and sends real input events.
 - The first `<legend>` of a `<fieldset>` stands above the padding and is no flex or grid item. It does not lie over the border. A
   legend with `float` or an absolute position is a plain child, as in browsers. Boxes do not float yet.
 
+### Transforms
+
+`transform`, `translate`, `rotate` and `scale` make one matrix, `matrix()` in `core/src/paint.rs`. The canvas item, `getRect`, hit testing
+and the rows that a list hides all use it.
+
+- `transform-origin` is the point that stays in its place for all four. It takes one or two keywords, lengths and percentages of the
+  border box, and the middle is the default. A third value, the depth, is read and has no effect. Chrome shows it in the
+  computed value, and the engine does not. `-webkit-transform-origin` is the same property.
+- A percentage follows the size of the box. The computed value is in pixels, as in Chrome.
+- Without a transform it changes nothing. It starts no stacking context and holds no `fixed` boxes.
+
 ### Rounded boxes and pixels of the screen
 
 `StyleBoxFlat` uploads GPU buffers for each box. So a rounded box, a ring or a shadow is a nine-patch from a shared texture of white
@@ -278,14 +289,14 @@ Special attributes:
 
 ### Transitions and animations (work)
 
-- `transition` runs for the properties of the list in `core/src/motion.rs`: opacity, transforms, colours, shadows, sizes, insets,
+- `transition` runs for the properties of the list in `core/src/motion.rs`: opacity, transforms and `transform-origin`, colours, shadows, sizes, insets,
   margins, padding, borders, radii, gaps, flex factors, grid tracks of the same number, font size, line height, letter spacing
   and `visibility`. `auto` and other keywords change at once, and other properties do not animate.
 - `@keyframes` run with every `animation-*` property except `animation-composition` and `animation-timeline`.
 - The events are `transitionrun`, `transitionstart`, `transitionend`, `transitioncancel`, `animationstart`,
   `animationiteration`, `animationend` and `animationcancel`. The property name is the long form, such as `border-top-color`.
 - A change back in the middle takes only the time that has passed, as in a browser.
-- Opacity and transforms change the canvas item only: no layout, and nothing is drawn again. Every other property computes the
+- Opacity, transforms and `transform-origin` change the canvas item only: no layout, and nothing is drawn again. Every other property computes the
   style of the element for each frame, and its layout when the property moves boxes.
 - `color-mix(in oklch, …)` uses the hue of a colour that is written in `oklch()` or comes from such a mix, even when it has no chroma, as
   Chrome does. All other greys, and `none`, take the hue of the other side. `currentcolor` counts as one of the other greys.
@@ -560,7 +571,7 @@ nodes with the most differences. This finds what box positions cannot show, such
 | SVG icons and select arrows | 0.01 % | 0.03 % | 0.01 % | 0.01 % |
 | Gradients | 0.00 % | 0.00 % | 0.00 % | 0.00 % |
 
-Pages that were added on 2026-12-25, at 412x915:
+Pages that were added on 2026-12-25 and 2026-12-26, at 412x915:
 
 | Page | Elements within 1 px | Texts within 1 px | Pixels, ratio 1 | Pixels, ratio 2.625 |
 |---|---|---|---|---|
@@ -573,6 +584,7 @@ Pages that were added on 2026-12-25, at 412x915:
 | Closing brackets at the end of a line | 58 of 58 | 61 of 61 | 0.23 % | 0.53 % |
 | `summary` and `::marker` | 33 of 33 | 17 of 17 | 0.09 % | 0.17 % |
 | Text areas | 6 of 6 | no text | 0.02 % | 0.02 % |
+| `transform-origin` | 135 of 135 | 1 of 1 | 1.03 % | 0.53 % |
 
 `npm run smoke` sends real Godot input events to the controls page and checks events, focus, text and scroll position. On the
 pictures page it checks a hosted control, a transition and an animation. It also checks that texts from the cache look as new ones, in
@@ -628,6 +640,10 @@ the CPU cores of the Mac and translates every OpenGL call. There are no numbers 
   knows only the plain sum and `intersect` of layers that need no real cut, and an SVG background has no rounded corners.
   `background-clip: text` leaves the background out. Radial and conic gradients are sampled at small triangles, so
   their hard stops are not sharp. The middle hint of a gradient (a length without a colour) counts as the default.
+- **Transforms**: the order of the functions of a `transform` does not count, and a second translation replaces the first. That is
+  right for one translation, then the rotations, then the scales. `rotate(90deg) translateX(10px)` moves to the right here and
+  down in a browser. `skew()`, `matrix()` and functions of the third dimension do nothing. A transform or an opacity without a
+  `position` does not lift a box above the plain boxes that come after it.
 - **Behaviour**: `scroll-margin` and `scroll-padding` do nothing. Touch selection handles, the list of a `select`.
   `cursor: none` shows an arrow, `cursor: auto` does so over text too (Chrome shows the shape of text there, and here it comes with the
   selection of text on a page), and a `cursor` of a pseudo element is not used.
