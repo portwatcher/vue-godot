@@ -15,6 +15,7 @@ import {
 } from './event-target.js'
 import {
   clearInterval as clearGodotInterval,
+  performance as godotPerformance,
   setInterval as setGodotInterval,
   setTimeout as setGodotTimeout,
 } from './timing.js'
@@ -64,6 +65,12 @@ const WriteMode = {
 } as const
 
 const POLL_INTERVAL_MS = 16
+/**
+ * How long one poll may go on to read messages, with the time of the app's
+ * handlers: a quarter of a frame at 60 frames per second. It reads at least one
+ * message, and the rest waits for the next poll.
+ */
+const READ_BUDGET_MS = 4
 /** Godot refuses larger messages, and its default is only 64 KiB. */
 const SEND_LIMIT = 16 * 1024 * 1024
 /**
@@ -177,6 +184,13 @@ export class GodotWebSocket extends GodotEventTarget {
   /** A close that waits until the messages before it are sent. */
   private _pendingClose: { code: number; reason: string } | null = null
   private _unsent = 0
+  /** Messages that are read, but whose events are still to come. */
+  private readonly _inbox: { body: ArrayBuffer; isText: boolean }[] = []
+  /** The last poll used up its time, so messages may wait. */
+  private _mayHaveMore = false
+  private _inMessageHandler = false
+  /** An error that is reported after the events of the inbox. */
+  private _failure: string | null = null
   private _finished = false
   /** The protocol of the connection, once its peer is gone. */
   private _finalProtocol = ''
@@ -273,6 +287,12 @@ export class GodotWebSocket extends GodotEventTarget {
       )
     }
     if (this._readyState !== ReadyState.OPEN) return
+    if (this._mayHaveMore || this._inMessageHandler) {
+      // When a write fails, Godot drops everything that is still unread.
+      while (this._receive());
+      // The end of the connection was behind the messages.
+      if (this._peer.get_ready_state() !== GodotPeerState.STATE_OPEN) return
+    }
 
     let error: number
     if (data instanceof GodotBlob) {
@@ -282,10 +302,18 @@ export class GodotWebSocket extends GodotEventTarget {
     } else {
       error = this._peer.send_text(String(data))
     }
-    if (error !== 0) this._fail(`send failed (${error})`)
+    if (error === 0) return
+    const message = `send failed (${error})`
+    if (this._inbox.length === 0) this._fail(message)
+    else {
+      // The messages that came before the failure still give their events.
+      this._readyState = ReadyState.CLOSING
+      this._failure = message
+      this._peer.close(-1)
+    }
   }
 
-  /** Start the closing handshake as soon as nothing is left to send. */
+  /** Start the closing handshake as soon as nothing is left to send or read. */
   private _continueClose(): void {
     if (!this._pendingClose) return
     const unsent = this.bufferedAmount
@@ -296,6 +324,14 @@ export class GodotWebSocket extends GodotEventTarget {
         this._unsent = unsent
         this._closeDeadline = Date.now() + SEND_TIMEOUT_MS
       }
+      return
+    }
+    if (this._mayHaveMore) {
+      // Godot gives no more messages once the handshake has started.
+      this._closeDeadline = Math.min(
+        this._closeDeadline,
+        Date.now() + SEND_TIMEOUT_MS,
+      )
       return
     }
     const { code, reason } = this._pendingClose
@@ -310,7 +346,8 @@ export class GodotWebSocket extends GodotEventTarget {
 
   private _poll(): void {
     if (this._readyState === ReadyState.CLOSED) return
-    this._peer.poll()
+    const readUntil = godotPerformance.now() + READ_BUDGET_MS
+    this._receive()
 
     let state = this._peer.get_ready_state()
     if (
@@ -322,19 +359,21 @@ export class GodotWebSocket extends GodotEventTarget {
       this._peer.max_queued_packets = SEND_QUEUE_LENGTH
       this._emit(this.onopen, new GodotEvent('open'))
     }
+    this._mayHaveMore = false
     // A handler can end the connection, for example when its send() fails.
-    while (!this._finished && this._peer.get_available_packet_count() > 0) {
-      this._readPacket()
-      // The app can close the socket in its message handler.
-      this._peer.poll()
+    while (!this._finished && this._inbox.length > 0) {
+      this._emitMessage()
+      this._mayHaveMore = godotPerformance.now() >= readUntil
+      if (this._mayHaveMore) break
+      if (this._inbox.length === 0) this._receive()
     }
     if (this._finished) return
     state = this._peer.get_ready_state()
     if (state === GodotPeerState.STATE_OPEN) this._continueClose()
-
-    if (state === GodotPeerState.STATE_CLOSED) this._handleClosed()
-    else if (state === GodotPeerState.STATE_CLOSING) {
-      if (this._readyState === ReadyState.OPEN) {
+    else if (this._inbox.length === 0) {
+      if (this._failure !== null) this._fail(this._failure)
+      else if (state === GodotPeerState.STATE_CLOSED) this._handleClosed()
+      else if (this._readyState === ReadyState.OPEN) {
         this._readyState = ReadyState.CLOSING
         this._closeDeadline = Date.now() + CLOSE_TIMEOUT_MS
       }
@@ -345,17 +384,33 @@ export class GodotWebSocket extends GodotEventTarget {
     }
   }
 
-  private _readPacket(): void {
-    const buffer = this._peer.get_packet().to_array_buffer()
-    const data = this._peer.was_string_packet()
-      ? decodeUtf8(new Uint8Array(buffer))
+  /**
+   * Read at most one message. It never stays in the peer, which drops it when a
+   * later poll() finds a broken connection.
+   */
+  private _receive(): boolean {
+    this._peer.poll()
+    if (this._peer.get_available_packet_count() === 0) return false
+    const body = this._peer.get_packet().to_array_buffer()
+    this._inbox.push({ body, isText: this._peer.was_string_packet() })
+    return true
+  }
+
+  private _emitMessage(): void {
+    const message = this._inbox.shift()
+    if (!message) return
+    const { body, isText } = message
+    const data = isText
+      ? decodeUtf8(new Uint8Array(body))
       : this.binaryType === 'arraybuffer'
-        ? buffer
-        : GodotBlob._fromBuffer(buffer, '')
+        ? body
+        : GodotBlob._fromBuffer(body, '')
+    this._inMessageHandler = true
     this._emit(
       this.onmessage,
       new GodotMessageEvent('message', { data, origin: this._origin }),
     )
+    this._inMessageHandler = false
   }
 
   private _handleClosed(): void {

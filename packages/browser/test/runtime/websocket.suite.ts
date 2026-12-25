@@ -2,7 +2,7 @@
 import '@vue-godot/browser/register'
 import * as api from '@vue-godot/browser'
 import { Fetch, WebSocket as WebSocketTransport } from 'engine.io-client'
-import { OS, Performance } from 'godot'
+import { Engine, OS, Performance } from 'godot'
 import { io, type Socket } from 'socket.io-client'
 import { check, equal } from './shared-cases.mjs'
 import { createSuite } from './suite-runner'
@@ -216,6 +216,95 @@ export default createSuite(() => [
           equal(message, '漢é😀x'.repeat(i) + tail),
         )
       }
+    },
+  ],
+  [
+    'WebSocket reads for a limited time in each frame',
+    async () => {
+      const ends = {
+        'burst 0': '4002 再見😀 true',
+        'burst-drop': '1006  false',
+      }
+      let most = 0
+      for (const [command, expected] of Object.entries(ends)) {
+        const socket = await open()
+        const frames = new Map<number, number>()
+        socket.onmessage = () => {
+          OS.delay_msec(3)
+          const frame = Engine.get_process_frames()
+          frames.set(frame, (frames.get(frame) ?? 0) + 1)
+        }
+        const close = next<api.GodotCloseEvent>(socket, 'close')
+        socket.send(command)
+        equal(describe(await close), expected)
+        const counts = [...frames.values()]
+        equal(
+          counts.reduce((sum, count) => sum + count),
+          20,
+          command,
+        )
+        most = Math.max(most, ...counts)
+      }
+      check(most <= 2, `${most} messages of 3 ms in one frame`)
+    },
+  ],
+  [
+    'WebSocket loses nothing when the app sends while messages wait',
+    async () => {
+      const results: string[] = []
+      for (const inHandler of [false, true]) {
+        for (const [command, expected] of [
+          ['burst-numbers', '4004 bye true'],
+          ['burst-drop', '1006  false'],
+        ]) {
+          const socket = await open()
+          const messages: string[] = []
+          let isSending = false
+          let nested = 0
+          socket.onmessage = (event) => {
+            if (isSending) nested++
+            messages.push(event.data as string)
+            OS.delay_msec(3)
+            if (inHandler) send()
+          }
+          const send = () => {
+            isSending = true
+            socket.send('hello')
+            isSending = false
+          }
+          const close = next<api.GodotCloseEvent>(socket, 'close')
+          socket.send(command)
+          const timer = inHandler ? null : api.setInterval(send, 16)
+          const end = describe(await close)
+          if (timer !== null) api.clearInterval(timer)
+          results.push(`${messages.length}`)
+          equal(messages.join(), Array.from({ length: 20 }, (_, i) => i).join())
+          equal(end, expected)
+          equal(nested, 0, 'events inside send()')
+        }
+      }
+      return results.join()
+    },
+  ],
+  [
+    'WebSocket reads what waits when the app closes it',
+    async () => {
+      const socket = await open()
+      let messages = 0
+      socket.onmessage = () => {
+        messages++
+        OS.delay_msec(3)
+      }
+      const first = next(socket, 'message')
+      const close = next<api.GodotCloseEvent>(socket, 'close')
+      socket.send('burst-open')
+      await first
+      await delay(0)
+      const before = messages
+      socket.close(1000, 'done')
+      equal(describe(await close), '1000 done true')
+      equal(messages, 20)
+      return `${before} of ${messages} before close()`
     },
   ],
   [
