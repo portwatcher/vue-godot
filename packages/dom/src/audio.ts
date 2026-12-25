@@ -8,8 +8,8 @@ const TICK = 250
 const aborted = (): DOMException => new DOMException('play() was interrupted by pause() or a new source', 'AbortError')
 const unsupported = (reason: string): DOMException => new DOMException(`The sound cannot be played: ${reason}`, 'NotSupportedError')
 
-/** `<audio>` and `new Audio(url)`. The page never shows it: there are no built-in controls. */
-export class HTMLAudioElement extends HTMLElement {
+/** What `<audio>` and `<video>` have in common. */
+export class HTMLMediaElement extends HTMLElement {
   declare autoplay: boolean
   declare loop: boolean
   declare controls: boolean
@@ -250,5 +250,8 @@ export class HTMLAudioElement extends HTMLElement {
     })
   }
 }
-reflect('boolean', [HTMLAudioElement], 'autoplay loop controls')
-reflect('string', [HTMLAudioElement], 'preload crossOrigin')
+reflect('boolean', [HTMLMediaElement], 'autoplay loop controls')
+reflect('string', [HTMLMediaElement], 'preload crossOrigin')
+
+/** `<audio>` and `new Audio(url)`. The page never shows it: there are no built-in controls. */
+export class HTMLAudioElement extends HTMLMediaElement {}
