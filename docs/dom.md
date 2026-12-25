@@ -168,7 +168,7 @@ or because no test on the engine uses them.
 | `<video>` | | The same members | Media Source |
 | 3D | `<godot-view>` with `control` | | `<canvas>` contexts |
 | Observers | `ResizeObserver`, `IntersectionObserver`, `MutationObserver` | | |
-| Document | `title`, `URL`, `baseURI`, `location`, `cookie` (memory), `visibilityState`, `hidden`, `head`, `body`, `defaultView`, `adoptNode`, `importNode`, `matchMedia`, `innerWidth`, `devicePixelRatio` | `execCommand('copy')` | Frames, `document.open` |
+| Document | `title`, `URL`, `baseURI`, `location`, `cookie` (memory; `keepCookies(createCookieFile())` keeps those with `Max-Age` or `Expires` for the next start), `visibilityState`, `hidden`, `head`, `body`, `defaultView`, `adoptNode`, `importNode`, `matchMedia`, `innerWidth`, `devicePixelRatio` | `execCommand('copy')` | Frames, `document.open` |
 
 ### Parts that the engine draws
 
