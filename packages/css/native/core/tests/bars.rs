@@ -616,6 +616,19 @@ fn a_box_can_go_while_the_mouse_holds_its_bar() {
     page.engine.cancel_pointers();
     page.wait(1000.0);
     assert!(page.bars().is_empty() && !page.engine.scroll.held);
+    // The whole page goes for a while, and so does the release.
+    let mut page = list(LIST, &[]);
+    page.wake(2);
+    page.down(195.0, 40.0);
+    page.go(195.0, 50.0);
+    page.engine.set_root(0);
+    page.wait(1000.0);
+    page.engine.set_root(1);
+    page.wait(16.0);
+    page.down(100.0, 40.0);
+    assert!(!page.engine.scroll.held);
+    page.go(100.0, 90.0);
+    assert_eq!(page.top(2), 0.0);
 }
 
 #[test]

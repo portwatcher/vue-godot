@@ -704,7 +704,10 @@ impl Engine {
         }
         let now = self.input.now;
         let mut stopped = false;
-        if input.kind != PointerKind::Mouse {
+        if input.kind == PointerKind::Mouse {
+            // The page can have gone below a mouse that held a bar, and its release was not told.
+            self.release_bar();
+        } else {
             let mut up = hit;
             while up != NONE {
                 stopped |= self.stop_motion(up);
