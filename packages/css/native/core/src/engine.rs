@@ -99,6 +99,9 @@ pub struct Shared {
     pub atom: Atom,
 }
 
+/// Family, weight, italic and language.
+pub type FontKey = (Rc<str>, u16, bool, Rc<str>);
+
 pub struct Engine {
     pub atoms: Atoms,
     strings: Vec<Shared>,
@@ -117,7 +120,9 @@ pub struct Engine {
     share: HashMap<ShareKey, (Rc<Style>, Rc<Style>)>,
     /// Elements with a change in them since the last restyle, for `:has()`.
     changed_in: Vec<NodeId>,
-    pub fonts: HashMap<(Rc<str>, u16, bool, Rc<str>), u32>,
+    pub fonts: HashMap<FontKey, u32>,
+    /// The fonts of the last texts, see `font_of`.
+    pub(crate) last_fonts: Vec<(FontKey, u32)>,
     pub host: Box<dyn Host>,
     pub rem: f32,
     /// `overflow` of `html` and `body`: the first that is set belongs to the page.
@@ -150,6 +155,8 @@ pub struct Engine {
     pub pictures_at: f64,
     blank: Rc<Style>,
     pub stats: Stats,
+    /// Memory for lines, see `Engine::keep_lines`. As many as boxes with text were in each other.
+    pub(crate) spare_lines: Vec<crate::layout::Lines>,
     /// The search for a baseline laid out a box again.
     pub(crate) boxes_moved: bool,
     /// Text that the last call through the C ABI returned.
@@ -286,6 +293,8 @@ impl Engine {
             share: HashMap::new(),
             changed_in: Vec::new(),
             fonts: HashMap::new(),
+            last_fonts: Vec::new(),
+            spare_lines: Vec::new(),
             host,
             rem: 16.0,
             page_overflow: [PAGE_VISIBLE; 2],

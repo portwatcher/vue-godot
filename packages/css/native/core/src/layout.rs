@@ -5,7 +5,7 @@ use crate::dom::{Tree, Kind, NodeId, NONE};
 use crate::engine::{flag, hosted, Engine, LAYOUT_STACK};
 use crate::host::{features, hold, object, wrap, Run, Seg};
 use crate::parts::Parts;
-use crate::style::{Align, Ident, LineHeight, OverflowWrap, Style, VAlign, WordBreak, WrapStyle};
+use crate::style::{Align, Case, Ident, LineHeight, OverflowWrap, Style, VAlign, WordBreak, WrapStyle};
 use crate::value::Calc;
 use std::rc::Rc;
 use taffy::geometry::{Point, Rect, Size};
@@ -82,7 +82,9 @@ pub enum Item {
 /// An inline formatting context.
 pub struct Ifc {
     pub items: Vec<Item>,
-    texts: Vec<String>,
+    /// The texts of all items in one, and where each ends. Most have none.
+    text: String,
+    ends: Vec<usize>,
     pub paragraph: u32,
     /// The paragraph with only an ellipsis, or 0.
     dots: u32,
@@ -113,6 +115,13 @@ pub struct Ifc {
     pub color_key: u64,
     /// Of the first line.
     pub baseline: Option<f32>,
+}
+
+impl Ifc {
+    fn text_of(&self, item: usize) -> &str {
+        let start = if item == 0 { 0 } else { self.ends[item - 1] };
+        &self.text[start..self.ends[item]]
+    }
 }
 
 /// The `item` of an ellipsis, which belongs to the block.
@@ -162,6 +171,13 @@ impl Slice {
     }
 }
 
+/// Parts of text and the lines they are in.
+#[derive(Default)]
+pub struct Lines {
+    segs: Vec<Seg>,
+    boxes: Vec<LineBox>,
+}
+
 struct LineBox {
     first: usize,
     last: usize,
@@ -192,7 +208,8 @@ impl Engine {
             room: None,
             set: false,
             items: Vec::new(),
-            texts: Vec::new(),
+            text: String::new(),
+            ends: Vec::new(),
             paragraph: 0,
             dots: 0,
             natural: 0.0,
@@ -224,8 +241,11 @@ impl Engine {
                     if self.nodes[node as usize].style.text.preserve {
                         break;
                     }
-                    let kept = ifc.texts[index].trim_end_matches(' ').len();
-                    ifc.texts[index].truncate(kept);
+                    let kept = ifc.text_of(index).trim_end_matches(' ').len();
+                    // The items after this one have no text.
+                    let end = if index == 0 { 0 } else { ifc.ends[index - 1] } + kept;
+                    ifc.text.truncate(end);
+                    ifc.ends[index..].fill(end);
                     if kept > 0 {
                         break;
                     }
@@ -240,14 +260,15 @@ impl Engine {
     }
 
     fn gather_node(&mut self, owner: NodeId, node: NodeId, own_text: bool, within: u32, ifc: &mut Ifc, boxes: &mut Vec<NodeId>, space: &mut bool) {
-        let push = |ifc: &mut Ifc, within: u32, item: Item, text: String, edge: f32| {
+        // The text of the item is already at the end of `ifc.text`.
+        let push = |ifc: &mut Ifc, within: u32, item: Item, edge: f32| {
             if !ifc.inlines.is_empty() {
                 // The items from before the first inline element are in none.
                 ifc.within.resize(ifc.items.len(), NONE);
                 ifc.within.push(within);
             }
             ifc.items.push(item);
-            ifc.texts.push(text);
+            ifc.ends.push(ifc.text.len());
             ifc.atoms.push(Size::ZERO);
             ifc.edges.push(edge);
         };
@@ -256,19 +277,22 @@ impl Engine {
         if slot.kind == Kind::Text || own_text {
             if slot.kind == Kind::Element && style.marker().is_some_and(|m| m.inside) && !self.shows_alt(node) {
                 match self.marker_text(node) {
-                    Some(text) => push(ifc, within, Item::Text(node), text.to_string(), 0.0),
+                    Some(text) => {
+                        ifc.text.push_str(&text);
+                        push(ifc, within, Item::Text(node), 0.0);
+                    }
                     None => {
                         let style = self.marker_style(node).clone();
                         let advance = self.bullet(&style).advance;
-                        push(ifc, within, Item::Bullet(node), String::new(), advance);
+                        push(ifc, within, Item::Bullet(node), advance);
                     }
                 }
                 return;
             }
-            let raw = slot.text.clone().unwrap_or_else(|| "".into());
-            let text = collapse(&raw, &style, space);
-            if !text.is_empty() {
-                push(ifc, within, Item::Text(node), text, 0.0);
+            let start = ifc.text.len();
+            collapse(slot.text.as_deref().unwrap_or_default(), &style, space, &mut ifc.text);
+            if ifc.text.len() > start {
+                push(ifc, within, Item::Text(node), 0.0);
             }
             // A pseudo element or a picture that failed is its own text. Its box can be the owner here, which must not
             // become its own parent.
@@ -284,7 +308,8 @@ impl Engine {
             return;
         }
         if self.is_br(node) {
-            push(ifc, within, Item::Break, "\n".into(), 0.0);
+            ifc.text.push('\n');
+            push(ifc, within, Item::Break, 0.0);
             *space = true;
             return;
         }
@@ -295,7 +320,7 @@ impl Engine {
         if is_atom {
             self.ensure_box(node, owner);
             boxes.push(node);
-            push(ifc, within, Item::Atom(node), String::new(), 0.0);
+            push(ifc, within, Item::Atom(node), 0.0);
             *space = false;
             return;
         }
@@ -315,7 +340,7 @@ impl Engine {
         let (left, right) = (edge(true), edge(false));
         // A negative margin can take away as much as the padding adds.
         if left != 0.0 || margin.left != 0.0 {
-            push(ifc, within, Item::Opening, String::new(), left);
+            push(ifc, within, Item::Opening, left);
         }
         let mut flat = Vec::new();
         if pseudo {
@@ -327,7 +352,7 @@ impl Engine {
             self.gather_node(owner, child, false, within, ifc, boxes, space);
         }
         if right != 0.0 || margin.right != 0.0 {
-            push(ifc, within, Item::Closing, String::new(), right);
+            push(ifc, within, Item::Closing, right);
         }
     }
 
@@ -362,9 +387,11 @@ impl Engine {
 
     /// Handle and width of the only part of an ellipsis.
     pub fn place_dots(&mut self, paragraph: u32) -> Seg {
-        let mut out = Vec::new();
-        self.host.wrap(paragraph, f32::INFINITY, wrap::COMMIT, &mut out);
-        out.first().copied().unwrap_or_default()
+        let mut out = self.spare_lines.pop().unwrap_or_default();
+        self.host.wrap(paragraph, f32::INFINITY, wrap::COMMIT, &mut out.segs);
+        let first = out.segs.first().copied().unwrap_or_default();
+        self.keep_lines(out);
+        first
     }
 
     /// `text-overflow: ellipsis` of a block that cuts off what does not fit.
@@ -378,12 +405,29 @@ impl Engine {
     }
 
     pub fn font_of(&mut self, style: &Style) -> u32 {
-        let key = (style.text.family.clone(), style.text.weight, style.text.italic, style.text.lang.clone());
-        if let Some(&font) = self.fonts.get(&key) {
-            return font;
+        /// A page has few fonts, and `fonts` needs a hash of the names.
+        const LAST: usize = 8;
+        let text = &style.text;
+        let same = |a: &Rc<str>, b: &Rc<str>| Rc::ptr_eq(a, b) || a == b;
+        let known = self.last_fonts.iter().find(|((family, weight, italic, lang), _)| {
+            *weight == text.weight && *italic == text.italic && same(family, &text.family) && same(lang, &text.lang)
+        });
+        if let Some((_, font)) = known {
+            return *font;
         }
-        let font = self.host.font(&key.0, key.1, key.2, &key.3);
-        self.fonts.insert(key, font);
+        let key = (text.family.clone(), text.weight, text.italic, text.lang.clone());
+        let font = match self.fonts.get(&key) {
+            Some(&font) => font,
+            None => {
+                let font = self.host.font(&key.0, key.1, key.2, &key.3);
+                self.fonts.insert(key.clone(), font);
+                font
+            }
+        };
+        if self.last_fonts.len() == LAST {
+            self.last_fonts.remove(0);
+        }
+        self.last_fonts.push((key, font));
         font
     }
 
@@ -436,7 +480,7 @@ impl Engine {
                 _ => owner.clone(),
             };
             runs.push(Run {
-                text: &ifc.texts[index],
+                text: ifc.text_of(index),
                 font: self.font_of(&style),
                 size: style.text.size,
                 letter_spacing: style.text.letter_spacing,
@@ -451,8 +495,8 @@ impl Engine {
             });
         }
         self.free_text(ifc);
-        ifc.dots = 0;
         (ifc.paragraph, ifc.natural) = self.host.shape(&runs);
+        ifc.dots = 0;
         self.stats.measured += 1;
     }
 
@@ -485,7 +529,7 @@ impl Engine {
                     }
                 }
                 // The line would end before a space at the start of an element, so this element decides.
-                if ifc.texts[index].starts_with(' ') && scope(index) != from {
+                if ifc.text_of(index).starts_with(' ') && scope(index) != from {
                     held = inside && (held || matches!(ifc.items[last], Item::Text(_)));
                 }
                 held
@@ -498,6 +542,12 @@ impl Engine {
     fn box_style(&self, node: usize) -> &TStyle<Ident> {
         let slot = &self.nodes[node];
         slot.layout.as_deref().and_then(|l| l.limits.as_deref()).unwrap_or(&slot.style.layout)
+    }
+
+    /// The same for a layout that changes the engine meanwhile: the own limits of the box if it has some, or else those of
+    /// `style`. A copy of a whole style is large.
+    fn own_limits(&self, node: usize) -> Option<Box<TStyle<Ident>>> {
+        self.nodes[node].layout.as_deref().and_then(|l| l.limits.clone())
     }
 
     fn resolve_limits(&mut self, node: TId) {
@@ -676,11 +726,13 @@ impl Engine {
 
     /// Breaks into lines and computes line boxes. Vertical alignment inside a line follows CSS 2.
     /// `smallest` asks for the narrowest lines, where `overflow-wrap: break-word` does not count.
-    fn lines(&mut self, node: NodeId, ifc: &Ifc, limit: f32, commit: bool, smallest: bool) -> (Vec<Seg>, Vec<LineBox>) {
+    /// The caller gives the lines back with `keep_lines`.
+    fn lines(&mut self, node: NodeId, ifc: &Ifc, limit: f32, commit: bool, smallest: bool) -> Lines {
         let owner = self.nodes[node as usize].style.clone();
         let strut = self.text_extent(&owner);
         let room = ifc.room.and_then(AvailableSpace::into_option).unwrap_or(0.0);
-        let mut segs = Vec::new();
+        // A list, because a box in a line has lines of its own.
+        let Lines { mut segs, boxes: mut lines } = self.spare_lines.pop().unwrap_or_default();
         let mut flags = if commit { wrap::COMMIT } else { 0 };
         flags |= match owner.text.breaks {
             WordBreak::Normal => 0,
@@ -702,7 +754,6 @@ impl Engine {
         }
         let width = if owner.text.nowrap && !ifc.rewraps { f32::INFINITY } else { limit };
         self.host.wrap(ifc.paragraph, width, flags, &mut segs);
-        let mut lines: Vec<LineBox> = Vec::new();
         let mut index = 0;
         while index < segs.len() {
             let first = index;
@@ -742,7 +793,18 @@ impl Engine {
             }
             lines.push(LineBox { first, last: index, ascent, descent, width });
         }
-        (segs, lines)
+        Lines { segs, boxes: lines }
+    }
+
+    /// Takes the memory of lines that nobody needs any more for the next ones.
+    fn keep_lines(&mut self, mut lines: Lines) {
+        /// More parts than a long paragraph has.
+        const MOST: usize = 256;
+        if lines.segs.capacity() <= MOST && lines.boxes.capacity() <= MOST {
+            lines.segs.clear();
+            lines.boxes.clear();
+            self.spare_lines.push(lines);
+        }
     }
 
     /// Baseline shift of a text or an inline element, by all the inline elements around it (`sub`, `super`).
@@ -951,7 +1013,8 @@ impl Engine {
         }
         let clamp = self.nodes[node as usize].style.line_clamp as usize;
         // The same width as in `place`: the box is as tall as its lines, and the text is broken into lines only once.
-        let (_, lines) = self.lines(node, ifc, if limit > 0.0 { with_slack(limit) } else { limit }, false, smallest);
+        let all = self.lines(node, ifc, if limit > 0.0 { with_slack(limit) } else { limit }, false, smallest);
+        let lines = &all.boxes;
         let longest = lines.iter().map(|l| l.width).fold(0.0, f32::max);
         let shown = if clamp > 0 { lines.len().min(clamp) } else { lines.len() };
         let height = lines[..shown].iter().map(|l| l.ascent + l.descent).sum();
@@ -959,6 +1022,7 @@ impl Engine {
         let width = if lines.len() > 1 && limit > longest && limit.is_finite() { limit } else { longest };
         let size = Size { width, height };
         ifc.sizes.push((key, size));
+        self.keep_lines(all);
         size
     }
 
@@ -967,12 +1031,13 @@ impl Engine {
         let style = self.nodes[node as usize].style.clone();
         let calcs = self.calcs.clone();
         let resolve = |handle: CalcHandle, basis: f32| calcs.borrow().resolve(handle, basis);
-        let limited = self.box_style(node as usize).clone();
-        let mut output = compute_leaf_layout(inputs, &limited, resolve, |known, space| {
+        let limits = self.own_limits(node as usize);
+        let limited = limits.as_deref().unwrap_or(&style.layout);
+        let mut output = compute_leaf_layout(inputs, limited, resolve, |known, space| {
             self.measure_ifc(node, &mut ifc, known, space)
         });
         if inputs.run_mode == RunMode::PerformLayout {
-            self.place(node, &style, &mut ifc, inputs.parent_size.width, &mut output);
+            self.place(node, &style, limited, &mut ifc, inputs.parent_size.width, &mut output);
         }
         if let Some(state) = self.nodes[node as usize].layout.as_mut() {
             state.ifc = Some(ifc);
@@ -980,9 +1045,8 @@ impl Engine {
         output
     }
 
-    fn place(&mut self, node: NodeId, style: &Style, ifc: &mut Ifc, parent_width: Option<f32>, output: &mut LayoutOutput) {
+    fn place(&mut self, node: NodeId, style: &Style, limited: &TStyle<Ident>, ifc: &mut Ifc, parent_width: Option<f32>, output: &mut LayoutOutput) {
         let basis = parent_width.unwrap_or(0.0);
-        let limited = self.box_style(node as usize).clone();
         let (left, mut top, right, bottom) = {
             let calcs = self.calcs.borrow();
             let side = |v: LengthPercentage| {
@@ -996,7 +1060,8 @@ impl Engine {
         // Every width that holds the whole text gives the same result.
         let limit = if with_slack(content) >= ifc.natural { f32::INFINITY } else { with_slack(content) };
         ifc.set = true;
-        let (segs, lines) = self.lines(node, ifc, limit, true, false);
+        let all = self.lines(node, ifc, limit, true, false);
+        let (segs, lines) = (&all.segs, &all.boxes);
         ifc.placed.clear();
         ifc.slices.clear();
         let clamp = style.line_clamp as usize;
@@ -1098,6 +1163,7 @@ impl Engine {
                 slice.ends[1] = true;
             }
         }
+        self.keep_lines(all);
         // A leaf reports no positioning area, but an inline context can hold out-of-flow boxes.
         let border = {
             let b = &style.layout.border;
@@ -1442,8 +1508,10 @@ fn stack_address() -> usize {
     std::ptr::from_ref(std::hint::black_box(&here)) as usize
 }
 
-fn collapse(raw: &str, style: &Rc<Style>, space: &mut bool) -> String {
-    let mut out = String::with_capacity(raw.len());
+/// Appends a text as it shows, with one space for each group of them.
+fn collapse(raw: &str, style: &Style, space: &mut bool, out: &mut String) {
+    let start = out.len();
+    out.reserve(raw.len());
     if style.text.preserve {
         out.push_str(raw);
         *space = false;
@@ -1460,7 +1528,10 @@ fn collapse(raw: &str, style: &Rc<Style>, space: &mut bool) -> String {
             }
         }
     }
-    style.text.case.apply(out, false)
+    if style.text.case != Case::None {
+        let text = out.split_off(start);
+        out.push_str(&style.text.case.apply(text, false));
+    }
 }
 
 // ------------------------------------------------------------ Taffy traits
@@ -1566,12 +1637,13 @@ impl taffy::LayoutPartialTree for Engine {
             let mut output = if slot.flags & flag::REPLACED != 0 {
                 let mut natural = tree.natural_size(usize::from(node) as NodeId);
                 let style = tree.nodes[usize::from(node)].style.clone();
-                let limited = tree.box_style(usize::from(node)).clone();
+                let limits = tree.own_limits(usize::from(node));
+                let limited = limits.as_deref().unwrap_or(&style.layout);
                 let calcs = tree.calcs.clone();
                 if style.layout.aspect_ratio.is_some() && inputs.sizing_mode == SizingMode::InherentSize {
-                    natural = limit_picture(natural, &limited, inputs.parent_size, |h, b| calcs.borrow().resolve(h, b));
+                    natural = limit_picture(natural, limited, inputs.parent_size, |h, b| calcs.borrow().resolve(h, b));
                 }
-                compute_leaf_layout(inputs, &limited, |h, b| calcs.borrow().resolve(h, b), |known, space| {
+                compute_leaf_layout(inputs, limited, |h, b| calcs.borrow().resolve(h, b), |known, space| {
                     let ratio = style.layout.aspect_ratio;
                     // The known sides count padding and border, and the space does not.
                     let inner = |known: Option<f32>, space: AvailableSpace| known.map(|v| space.into_option().unwrap_or(v).max(0.0));

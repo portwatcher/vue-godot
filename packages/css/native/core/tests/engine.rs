@@ -1742,3 +1742,58 @@ fn a_picture_with_a_size_of_its_own_loads_without_a_layout() {
         assert_eq!(page.rect(3)[2..], [48.0, 96.0], "{parent} | {picture}");
     }
 }
+
+#[test]
+fn each_text_has_its_font_and_each_font_comes_once() {
+    let mut page = Page::new(&[(1, 0, "div", "", "")]);
+    // More fonts than the engine keeps at hand, and each of them again after all the others.
+    let families = 20;
+    for id in 0..60 {
+        page.engine.create_element(100 + id, "div");
+        page.engine.set_attribute(100 + id, "style", Some(&format!("font-family: f{}; font-weight: {}", id % families, if id % 2 == 0 { 400 } else { 700 })));
+        page.engine.insert(100 + id, 1, 0);
+        page.engine.create_text(200 + id, &format!("f{}", id % families));
+        page.engine.insert(200 + id, 100 + id, 0);
+    }
+    page.flush();
+    let log = page.log.borrow();
+    let words: Vec<_> = log.words.iter().filter(|(text, _)| text.starts_with('f')).collect();
+    assert_eq!(words.len(), 60);
+    for (text, font) in words {
+        assert!(log.fonts[*font as usize].starts_with(&format!("{text}|")), "{text}: {}", log.fonts[*font as usize]);
+    }
+    for family in 0..families {
+        assert_eq!(log.fonts.iter().filter(|f| f.starts_with(&format!("f{family}|"))).count(), 1, "f{family}");
+    }
+}
+
+#[test]
+fn the_texts_of_a_line_share_their_spaces() {
+    let shaped = |style: &str, parts: &[(&str, &str)]| {
+        let mut page = Page::new(&[(1, 0, "div", "", style)]);
+        for (index, (tag, text)) in parts.iter().enumerate() {
+            let (id, mut parent) = (10 + index as u32, 1);
+            if !tag.is_empty() {
+                page.engine.create_element(100 + id, tag);
+                page.engine.set_attribute(100 + id, "style", Some(if *tag == "u" { "padding: 0 3px" } else { "" }));
+                page.engine.insert(100 + id, 1, 0);
+                parent = 100 + id;
+            }
+            page.engine.create_text(id, text);
+            page.engine.insert(id, parent, 0);
+        }
+        page.flush();
+        page.log.borrow_mut().words.clear();
+        // Again from the start, without the lines of the first time.
+        page.engine.set_text(10, &format!("{} ", parts[0].1));
+        page.flush();
+        let words: Vec<String> = page.log.borrow().words.iter().map(|w| w.0.clone()).collect();
+        words
+    };
+    assert_eq!(shaped("", &[("", "  a  b"), ("b", " c "), ("", "  d "), ("i", "  ")]), ["a b ", "c ", "d"]);
+    // The sides of an element are items without a text.
+    assert_eq!(shaped("", &[("", "a"), ("u", " b "), ("b", " "), ("i", " ")]), ["a ", "", "b", ""]);
+    assert_eq!(shaped("text-transform: uppercase", &[("", "stra\u{df}e"), ("b", "x\n y"), ("", " ")]), ["STRASSE ", "X Y", ""]);
+    assert_eq!(shaped("white-space: pre", &[("", " a "), ("b", "  "), ("", "b  ")]), [" a  ", "  ", "b  "]);
+    assert_eq!(shaped("", &[("", " "), ("b", "  ")]), Vec::<String>::new());
+}
