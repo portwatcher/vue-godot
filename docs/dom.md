@@ -173,6 +173,7 @@ or because no test on the engine uses them.
 | `<video>` | | The same members | Media Source |
 | 3D | `<godot-view>` with `control` | | `<canvas>` contexts |
 | Observers | `ResizeObserver`, `IntersectionObserver`, `MutationObserver` | | |
+| Classes for `instanceof` | Those of the elements in this table, `HTMLDivElement`, `HTMLSpanElement`, `HTMLParagraphElement`, the lists and `HTMLHeadingElement`; `ShadowRoot`, which nothing is an instance of | | The classes of other elements |
 | Document | `title`, `URL`, `baseURI`, `location`, `cookie` (memory; `keepCookies(createCookieFile())` keeps those with `Max-Age` or `Expires` for the next start), `visibilityState`, `hidden`, `head`, `body`, `defaultView`, `adoptNode`, `importNode`, `matchMedia`, `innerWidth`, `devicePixelRatio` | `execCommand('copy')` | Frames, `document.open` |
 
 ### Parts that the engine draws
@@ -219,21 +220,137 @@ Godot has no decoder for AAC and Opus. `playbackRate` changes the pitch too. `lo
 into a script. Links in the HTML go to `document.onNavigate`, where the app decides. This is the whole proposal: no second
 sanitizer in the runtime, and no switch for "trusted" HTML.
 
+A `<template>` element keeps every element and attribute. Vue puts hoisted static content and all templates of Vapor through one,
+and counts their nodes. The elements that are left out elsewhere do nothing here: a `<style>` has no effect, and an `<iframe>` is an empty box.
+
+## Vapor
+
+Vapor is the compile mode of Vue 3.6 without a virtual DOM. A template becomes HTML text that is cloned, and one effect for each
+binding. `runtime-vapor` works on `document` directly, so it runs on this DOM without a renderer of ours. Tested with 3.6.0-rc.20.
+
+**Decision: an option of the build, off by default.** [`vaporCompiler`](../packages/dom/README.md#vapor) compiles a whole app to Vapor
+without a change in its `.vue` files. The default stays the virtual DOM of Vue 3.5, for three reasons: 3.6 is a release candidate, Vue itself
+recommends Vapor for parts of an app or small new ones, and a page that mixes both modes in each row becomes slower.
+Look at the default again when Vue 3.6 is stable, Vue Router accepts it as a peer, and a phone has shown the gain. Nothing here was measured on a phone.
+
+### What it costs and saves
+
+`npm run bench:vapor`: the same templates, `godot-js-runtime` 0.4.0, release library, production mode of Vue.
+7 starts of 15 rounds. Each start is a new process, the variants take turns, and a cell has the median of the starts, with the lowest and the highest.
+Other programs were running on the MacBook (system load 7 to 11 on 12 cores), so compare the columns and not the single numbers.
+
+| JavaScript, ms | VDOM 3.5 | VDOM 3.6 | Vapor | Vapor with `vaporInteropPlugin` |
+|---|---|---|---|---|
+| **1,002 elements in one template** | | | | |
+| Mount | 5.65 (5.33–6.05) | 5.81 (5.31–6.39), +3 % | 3.78 (3.55–4.01), −33 % | 3.74 (3.59–4.62), −34 % |
+| One class | 2.34 (2.13–2.50) | 2.35 (2.14–2.46), +1 % | 0.023 (0.015–0.030), −99 % | 0.030 (0.023–0.073), −99 % |
+| 50 texts | 2.28 (2.07–2.41) | 2.27 (2.07–2.46), −0 % | 0.26 (0.23–0.30), −88 % | 0.26 (0.24–0.40), −88 % |
+| Reverse | 2.43 (2.25–2.64) | 2.54 (2.24–2.69), +5 % | 0.28 (0.26–0.30), −88 % | 0.28 (0.27–0.33), −88 % |
+| Unmount | 0.75 (0.67–0.82) | 0.76 (0.67–0.80), +2 % | 0.60 (0.56–0.66), −20 % | 0.65 (0.60–0.83), −13 % |
+| **The same page, 3 components in each row** | | | | |
+| Mount | 26.3 (24.3–35.8) | 26.7 (24.1–33.1), +2 % | 18.4 (17.7–33.0), −30 % | 20.3 (18.2–25.9), −23 % |
+| One class | 0.85 (0.78–1.21) | 0.91 (0.79–1.11), +7 % | 0.70 (0.62–0.80), −18 % | 0.76 (0.64–0.89), −11 % |
+| 50 texts | 3.68 (3.39–4.54) | 3.72 (3.43–4.59), +1 % | 1.00 (0.87–1.33), −73 % | 1.09 (0.89–1.27), −70 % |
+| Reverse | 1.03 (0.94–1.21) | 1.10 (0.96–1.30), +7 % | 0.37 (0.32–0.52), −64 % | 0.37 (0.32–0.49), −64 % |
+| Unmount | 2.19 (1.89–3.17) | 2.29 (1.91–2.90), +4 % | 1.76 (1.56–1.97), −20 % | 2.41 (1.75–2.84), +10 % |
+| **A virtual list** | | | | |
+| Mount | 0.78 (0.71–0.86) | 0.75 (0.71–0.81), −4 % | 0.60 (0.53–0.65), −23 % | 0.65 (0.58–0.81), −17 % |
+| Frame, 1 row | 0.33 (0.30–0.37) | 0.32 (0.30–0.39), −2 % | 0.15 (0.14–0.16), −54 % | 0.16 (0.15–0.21), −51 % |
+| Frame, 4 rows | 0.46 (0.44–0.57) | 0.46 (0.45–0.59), +0 % | 0.28 (0.26–0.31), −40 % | 0.29 (0.27–0.37), −37 % |
+| Heap of the first page, KB | 1,302 | 1,301 (−0 %) | 927 (−29 %) | 934 (−28 %) |
+| Heap of the second page, KB | 5,009 | 4,684 (−6 %) | 2,794 (−44 %) | 2,971 (−41 %) |
+| Heap at the start, KB | 9,021 | 9,012 | 9,142 | 10,232 |
+| Bundle, minified KB (gzip) | 175 (61) | 180 (63) | 199 (69) | 300 (108) |
+
+- The mount takes a quarter to a third less JavaScript. More than half of what is left is this DOM, which clones the rows and writes them to the batch. Vapor does not change that part.
+- An update costs what changes, not what the page has. Most of them take a half to a hundredth of the time.
+- Two gain less. "One class" on the second page gives a new `chosen` to each of the 143 rows, so 143 effects run. In "4 rows" the building of the rows counts as well.
+- Vue 3.6 with the virtual DOM is as fast as 3.5.
+
+The engine does the same work for both, so a frame becomes shorter by its script only (5 starts, system load 7 to 13):
+
+| ms | JavaScript, VDOM 3.5 | JavaScript, Vapor | Native call, layout and paint, VDOM 3.5 | The same, Vapor |
+|---|---|---|---|---|
+| Mount, first page | 5.79 (5.68–6.05) | 4.00 (3.69–6.64), −31 % | 13.9 (12.9–14.3) | 13.3 (12.1–23.2) |
+| Mount, second page | 25.9 (25.2–67.1) | 18.4 (17.2–56.2), −29 % | 13.7 (12.7–25.2) | 13.3 (12.2–27.8) |
+| One class, first page | 2.40 (2.36–2.58) | 0.047 (0.033–0.056), −98 % | 0.33 (0.29–0.35) | 0.25 (0.20–0.32) |
+| 50 texts, first page | 2.31 (2.23–2.44) | 0.32 (0.31–0.37), −86 % | 0.98 (0.87–1.16) | 0.75 (0.66–1.27) |
+| Reverse, first page | 2.64 (2.46–3.20) | 0.31 (0.28–0.37), −88 % | 2.43 (2.40–2.69) | 2.31 (2.04–3.82) |
+| A frame of the virtual list, 1 row | 0.31 (0.31–0.43) | 0.15 (0.15–0.28), −50 % | 0.29 (0.29–0.44) | 0.30 (0.28–0.42) |
+
+### Where the modes meet
+
+An app that has a VDOM component anywhere, such as `<RouterView>`, needs `vaporInteropPlugin`. It adds 101 KB to the bundle (39 KB with gzip) and 1.1 MB to
+the heap at the start. After that it matters how often the mode changes, not that it changes:
+
+| 143 rows of 3 components, ms | All VDOM 3.5 | All Vapor | Vapor page and rows, 2 VDOM components in each row | VDOM page, Vapor rows |
+|---|---|---|---|---|
+| Mount | 26.3 (24.3–35.8) | 20.3 (18.2–25.9), −23 % | 43.2 (36.7–94.3), +64 % | 21.2 (18.8–26.3), −20 % |
+| One class | 0.85 (0.78–1.21) | 0.76 (0.64–0.89), −11 % | 0.89 (0.67–2.22), +5 % | 1.04 (0.83–1.45), +22 % |
+| 50 texts | 3.68 (3.39–4.54) | 1.09 (0.89–1.27), −70 % | 3.62 (2.93–7.63), −2 % | 2.24 (1.79–3.05), −39 % |
+| Reverse | 1.03 (0.94–1.21) | 0.37 (0.32–0.49), −64 % | 0.44 (0.33–0.58), −57 % | 1.30 (1.11–1.64), +26 % |
+| Heap of the page, KB | 5,009 | 2,971 | 8,484 | 3,113 |
+
+"All Vapor" here is a Vapor page in an app made with `createApp`, so a VDOM frame around a Vapor page costs the plugin and little else. A VDOM component in every
+row of a long list costs more than Vapor saves: exclude the whole list, or give the row Vapor components.
+An icon library and `<RouterLink>` count as such components. In a trial with 24 rows of one link and two icons, the mount took 48 % more time than with the virtual DOM of
+3.5, and 21 % less when the link and the icons were Vapor too. So look at the rows of an app before the switch.
+
+### What was tested
+
+- `npm run test:slice -- --vapor`: both pages compiled to Vapor, in Chrome and on the engine. HTML, focus, scroll and values are equal in all 52 snapshots,
+  2,376 of 2,376 boxes are within 1 px, and the events differ only in the ways of the table [below](#known-differences-to-chrome).
+- `test/vapor.test.mjs`: one app in five builds: the virtual DOM of 3.5, all Vapor in `createApp` and in `createVaporApp`, VDOM children in Vapor pages, Vapor children in VDOM pages. It has
+  Vue Router with `<RouterLink>`, `<RouterView>` and `custom`, `<KeepAlive>`, `<Transition>`, `<TransitionGroup>`, `<Teleport>`, `<Suspense>` and async components, `v-model` on
+  every control and on a component, template refs, scoped styles, slots, fallthrough attributes and event modifiers. After each of 40 steps the document is the same.
+  One difference comes from Vue and is the same in jsdom: `onActivated` does not run at the first mount when a `<KeepAlive>` in a Vapor component gets its child from `<RouterView>`.
+- The unit tests of `@vue/runtime-vapor`, without its end-to-end and garbage collection tests: 5,224 of 5,283 pass here. `customElement.spec.ts` with 107 more does not load without `customElements`. All of them pass on jsdom.
+
+| The 59 others | Reason |
+|---|---|
+| 12 with `customElements` or a shadow root, 7 with MathML | Out |
+| 9 with `onclick` as a text | Out: text is never run as code |
+| 9 that continue HTML of a server | They need live lists of nodes, `style[0]` or the repair of broken HTML. There is no server HTML here |
+| 5 with `FormData(form)`, 5 with properties of `<video>`, 8 with `defaultChecked`, `valueAsNumber` or `ariaLabel` | Members that this DOM does not have |
+| 2 with `0` and `border` in `style` | As in the tests of `runtime-dom` |
+| 2 with the `error` event of the window and the name `[object HTMLLIElement]` | Members that this DOM does not have |
+
+### What Vapor does not have
+
+These are limits of Vue, not of this DOM. `vaporCompiler` finds the first group and leaves the component with the virtual DOM:
+
+- Components without `<script setup>`, `getCurrentInstance()`, custom directives with the interface of today, `@vue:mounted` on elements, and
+  `app.config.globalProperties` in templates (`$route`, `$t`). The compiler of Vue accepts such a template, and it fails when it runs.
+- A ref to a component has no `$el`, `$props` or `$refs`. `v-memo` is ignored.
+- `getCurrentInstance()` is null in the composables of a Vapor component too, and no compiler of single files can see that. `tryOnMounted()` of VueUse then runs
+  its function at once. Vue Router's `<RouterLink>` and `<RouterView>` are VDOM components, and they work through the plugin.
+
+### Templates of Godot nodes
+
+`@vue-godot/runtime-tscn` cannot use Vapor. Its renderer comes from `createRenderer` of `@vue/runtime-core`, and `runtime-vapor` has nothing like it: its node
+operations are functions of the module that call `document.createElement`, `document.createTextNode` and `template.innerHTML`, and the rest of the runtime reads
+`parentNode`, `nextSibling` and `instanceof Element` from the nodes in more than 200 places. The compiler is no obstacle: with `isCustomElement` a `<Label>` becomes `createCustomElement('Label', …)`.
+
+Two ways would work, and neither is worth it now. A copy of `runtime-vapor` with other node operations has to follow each release of 11,700 lines that still change
+every week. Or a `document` whose elements own Godot nodes, as this package does for the engine: one more JavaScript object for each node, and properties that take a
+`Vector2` or a `Resource` instead of text. Look at it again when Vue gives Vapor an interface for renderers.
+
 ## Tests
 
-- `npm test`: 70 tests on `FakeHost`. One makes 6,000 random changes, one 60 random orders of a keyed list. The tree in
+- `npm test`: 81 tests on `FakeHost`. One makes 6,000 random changes, one 60 random orders of a keyed list. The tree in
   the engine must equal the document, every operation must name a known node, and no id may stay behind. `test/pages.test.mjs` changes the page 50 times and
   asks the garbage collector for the old elements; it also has teleported dialogs, removal during an event and composition.
-- `npm run test:vue`: the unit tests of `@vue/runtime-dom` 3.5.29. All of them pass on jsdom (219 of 219).
+- `npm run test:vue`: the unit tests of `@vue/runtime-dom` 3.5.48. All of them pass on jsdom (302 of 302).
 
 | Tests | This DOM |
 |---|---|
-| All files but custom elements | 144 of 151 |
-| `customElement.spec.ts` | 0 of 68, there are no custom elements |
+| All files but custom elements | 207 of 218 |
+| `customElement.spec.ts` | 0 of 84, there are no custom elements |
 
-| The 7 others | Reason |
+| The 11 others | Reason |
 |---|---|
-| 3 tests with `customElements` | Out |
+| 6 tests with `customElements` or a shadow root | Out |
+| An error in a listener as an `error` event of the window | It goes to `console.error` |
 | `onclick` as a text | Out: text is never run as code |
 | `0` becomes `0px`, `border` fills `border-bottom` | `style` keeps what was written. The engine reads it by the rules of CSS |
 | `display` is `block` by default | Needs the cascade, so the engine, not `FakeHost` |

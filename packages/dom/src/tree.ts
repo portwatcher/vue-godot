@@ -3,7 +3,7 @@ import type { Bridge } from './bridge.js'
 import type { Document } from './document.js'
 import { defineHandlers, type Event, EventTarget, PointerEvent } from './events.js'
 import { parseHtml, serializeChildren, serializeNode } from './html.js'
-import { createDataset, DOMTokenList } from './lists.js'
+import { createDataset, DOMTokenList, words } from './lists.js'
 import { mutations } from './mutations.js'
 import { moveIntersections } from './observers.js'
 import { DOMRect } from './rect.js'
@@ -400,7 +400,7 @@ export abstract class ParentNode extends Node {
     return this.querySelectorAll(name)
   }
   getElementsByClassName(names: string): Element[] {
-    return this.querySelectorAll(names.trim().split(/\s+/).map((name) => `.${escapeCss(name)}`).join(''))
+    return this.querySelectorAll(words(names).map((name) => `.${escapeCss(name)}`).join(''))
   }
 
   /** @internal */
@@ -410,8 +410,19 @@ export abstract class ParentNode extends Node {
       else child._materialize(bridge, this._id, 0)
     }
   }
+  /** `into` is new: in no tree and unknown to the engine and to observers. So this only sets the links. */
   protected cloneChildren(into: ParentNode): void {
-    for (let child = this.firstChild; child; child = child.nextSibling) into.insertBefore(child.cloneNode(true), null)
+    let last: Node | null = null
+    for (let child = this.firstChild; child; child = child.nextSibling) {
+      const clone = child.cloneNode(true)
+      clone.parentNode = into
+      clone.previousSibling = last
+      if (last) last.nextSibling = clone
+      else into.firstChild = clone
+      last = clone
+    }
+    into.lastChild = last
+    if (last) into._childrenChanged?.()
   }
 }
 
@@ -440,6 +451,9 @@ export class DocumentFragment extends ParentNode {
   }
   _materialize(): void {}
 }
+
+/** For `instanceof` in libraries, such as `v-model` of Vue. There are no shadow trees, so nothing makes one. */
+export class ShadowRoot extends DocumentFragment {}
 
 setNodeType(DocumentFragment, FRAGMENT)
 
@@ -675,7 +689,7 @@ export class Element extends ParentNode {
   cloneNode(deep = false): Element {
     if (this._styleDirty) this._writeStyle()
     const clone = this.ownerDocument.createElementNS(this.namespaceURI, this.localName)
-    clone._attributes = this._attributes.slice()
+    if (this._attributes !== NONE) clone._attributes = this._attributes.slice()
     this._cloneInto(clone)
     if (deep) this.cloneChildren(clone)
     return clone

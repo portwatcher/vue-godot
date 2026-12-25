@@ -2,14 +2,18 @@
 // compares the HTML, every box, the events, the focus and the scroll position after each step.
 // Then the engine runs `bench/checks.ts` alone.
 // Both get real touch and key input. Needs what `bench.mjs` needs and Google Chrome.
+// `--vapor` compiles the same pages with Vue 3.6 to Vapor components, for Chrome and for the engine.
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import zlib from 'node:zlib'
 import { chromium } from 'playwright-core'
 import { pageDocument } from '../../css/scripts/lib.mjs'
-import { artifacts, bundle, createProject, root, runProject, surfaceJob, VIEWPORT } from './lib.mjs'
+import { appAlias, bundle, VUE_VAPOR } from './bundle.mjs'
+import { firstDifference } from './difference.mjs'
+import { artifacts, createProject, project, root, runProject, surfaceJob, VIEWPORT } from './lib.mjs'
 
+const mode = process.argv.includes('--vapor') ? { vue: VUE_VAPOR, vapor: {}, app: 'vapor' } : {}
 const pages = ['slice', 'controls', 'tab'].map((name) => fs.readFileSync(path.join(root, `bench/${name}.vue`), 'utf8'))
 const { sheet, job } = await surfaceJob([...pages, fs.readFileSync(path.join(root, 'bench/checks.ts'), 'utf8')].join('\n'), ['badge-primary', 'transition-opacity', 'duration-200', 'ease-linear'])
 const script = path.join(artifacts, 'slice-browser.js')
@@ -43,7 +47,7 @@ const origin = `http://127.0.0.1:${server.address().port}`
 const address = (who) => `${origin}/${who}`
 
 async function inChrome() {
-  await bundle('slice-browser.ts', script, 'iife')
+  await bundle('bench/slice-browser.ts', script, { format: 'iife', ...mode })
   const browser = await chromium.launch({ channel: 'chrome', headless: true })
   try {
     const context = await browser.newContext({ viewport: { width: VIEWPORT[0], height: VIEWPORT[1] }, isMobile: true, hasTouch: true })
@@ -77,7 +81,8 @@ async function inChrome() {
   }
 }
 async function inGodot() {
-  await createProject('slice-godot.ts')
+  await createProject('slice-godot.ts', { alias: appAlias() })
+  await bundle('bench/slice-godot.ts', path.join(project, 'dist/main.js'), mode)
   return runProject('slice', { ...job, picture: path.join(artifacts, 'slice.godot.png'), address: address('godot') }, { window: true })
 }
 
@@ -97,10 +102,6 @@ function comparable(events, step) {
   return [...others, '|', ...mouse].join(' ')
 }
 /** The part of `text` around the first character that `other` does not have. */
-function firstDifference(text, other) {
-  const at = [...text].findIndex((character, index) => character !== other[index])
-  return text.slice(Math.max(0, at - 60), at + 160).replaceAll('\n', ' ')
-}
 let failed = false
 let exact = 0
 let count = 0
