@@ -1671,3 +1671,23 @@ fn underlines_are_whole_pixels_of_the_screen() {
     assert_eq!(line(3.0, "font-size: 16px; text-decoration: underline; text-decoration-thickness: 1.5px"), [5.0, 3.0]);
     assert_eq!(line(1.0, "font-size: 18px; text-decoration: underline; text-underline-offset: .15em"), [1.0, 3.0]);
 }
+
+#[test]
+fn a_width_from_the_content_is_the_same_for_every_kind_of_box() {
+    let words = "These words are longer than the box that holds them.";
+    let width = |display: &str, width: &str, room: &str| {
+        let style = format!("display: {display}; width: {width}");
+        let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", room), (3, 2, "div", "", &style), (4, 3, "div", "", "")]);
+        page.engine.create_text(5, words);
+        page.engine.insert(5, 4, 0);
+        page.rect(3)[2]
+    };
+    for display in ["block", "flex", "grid", "inline-block", "inline-flex", "inline-grid"] {
+        let of = |value: &str, room: &str| width(display, value, room);
+        assert_eq!(of("fit-content", "width: 200px"), 200.0, "{display} in a narrow box");
+        assert_eq!(of("fit-content", "width: 1000px"), 416.0, "{display} in a wide box");
+        assert_eq!(of("fit-content", "width: 20px"), 56.0, "{display} in a box that is narrower than a word");
+        assert_eq!([of("min-content", "width: 200px"), of("min-content", "width: 1000px")], [56.0; 2], "{display}, the smallest width");
+        assert_eq!(of("max-content", "width: 200px"), 416.0, "{display}, the largest width");
+    }
+}

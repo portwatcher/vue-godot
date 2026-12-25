@@ -638,14 +638,14 @@ impl Engine {
             AvailableSpace::MaxContent => f32::INFINITY,
         };
         let mut out = most;
-        if most.width > space {
-            let slot = &self.nodes[child as usize];
-            let own = slot.style.layout.size.width;
-            let wraps = slot.flags & flag::REPLACED == 0 && own.is_auto();
-            if wraps {
+        let slot = &self.nodes[child as usize];
+        let own = slot.style.layout.size.width;
+        let smallest = own.into_raw().tag() == CompactLength::MIN_CONTENT_TAG;
+        if most.width > space || smallest {
+            if slot.flags & flag::REPLACED == 0 && (smallest || fits_content(own)) {
                 let mut size = |width, space| taffy::LayoutPartialTree::compute_child_layout(self, id, inputs(width, space)).size;
                 let least = size(None, AvailableSpace::MinContent);
-                let width = least.width.max(space);
+                let width = if smallest { least.width } else { least.width.max(space) };
                 if width < most.width {
                     out = size(Some(width), AvailableSpace::Definite(width));
                 }
@@ -835,7 +835,7 @@ impl Engine {
         use taffy::style::{FlexDirection, FlexWrap};
         let style = self.box_style(usize::from(node));
         let row = matches!(style.flex_direction, FlexDirection::Row | FlexDirection::RowReverse);
-        if !row || inputs.known_dimensions.width.is_some() || !style.size.width.is_auto() {
+        if !row || inputs.known_dimensions.width.is_some() || !fits_content(style.size.width) {
             return compute_flexbox_layout(self, node, inputs);
         }
         let limit = |v: LengthPercentageAuto| {
@@ -1384,6 +1384,11 @@ impl Engine {
             None => unreachable!("Taffy visits only nodes with a box"),
         }
     }
+}
+
+/// Whether a box with this width is as wide as its content, but not wider than the space when the content can wrap.
+fn fits_content(width: Dimension) -> bool {
+    width.is_auto() || width.into_raw().tag() == CompactLength::FIT_CONTENT_KEYWORD_TAG
 }
 
 /// Minimum and maximum sizes change both sides of a picture, so that it keeps its ratio.
