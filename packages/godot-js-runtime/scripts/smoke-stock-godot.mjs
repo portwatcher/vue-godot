@@ -779,6 +779,46 @@ export async function smokeStockGodot(options) {
   }
   verifyProjectRuntimeBalance(contractOutput, contractDescription)
 
+  const threadOutput = [
+    'free_nodes',
+    'free_scripts',
+    'free_callables',
+    'call_methods',
+    'read_errors',
+  ]
+    .map((part) => {
+      const description = `other-threads probe ${part}`
+      const output = runGodot(
+        options.godot,
+        [
+          '--headless',
+          '--path',
+          sceneStagingRoot,
+          'res://thread-probe.tscn',
+          '--quit-after',
+          '600',
+          '--',
+          part,
+        ],
+        description,
+      )
+      assertCount(
+        output,
+        `[godot-js-runtime] OTHER_THREADS PASS ${part}`,
+        1,
+        description,
+      )
+      assertCount(
+        output,
+        "ERROR: JavaScript method 'touch' failed for res://thread-probe.mjs: JavaScript runs only on the thread that started the runtime",
+        part === 'call_methods' ? 1 : 0,
+        description,
+      )
+      verifyProjectRuntimeBalance(output, description)
+      return output
+    })
+    .join('')
+
   const runReloadScene = (runNumber) => {
     fs.copyFileSync(
       path.join(fixtureRoot, 'reload-probe.mjs'),
@@ -846,13 +886,14 @@ export async function smokeStockGodot(options) {
     process.stdout.write(firstRun)
     process.stdout.write(secondRun)
     process.stdout.write(contractOutput)
+    process.stdout.write(threadOutput)
     process.stdout.write(firstReload)
     process.stdout.write(secondReload)
     process.stdout.write(firstExtension)
     process.stdout.write(secondExtension)
   }
   console.log(`[stock-smoke] PASS ${version}`)
-  const allOutput = `${shellOutput}${editorPlayOutput}${firstRun}${secondRun}${contractOutput}${firstReload}${secondReload}${firstExtension}${secondExtension}`
+  const allOutput = `${shellOutput}${editorPlayOutput}${firstRun}${secondRun}${contractOutput}${threadOutput}${firstReload}${secondReload}${firstExtension}${secondExtension}`
   const extensionCycles = countOccurrences(
     allOutput,
     '[godot-js-runtime] TERMINATED',
