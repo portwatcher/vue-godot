@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { ChangeBatch } from '../dist/index.js'
+import { caretSteps } from './carets.mjs'
 import { artifacts, packBatch, preparePage, runGodot } from './lib.mjs'
 
 const page = await preparePage('controls')
@@ -54,6 +55,7 @@ const steps = [
   }],
   [{ do: 'hide', at: middle(name) }, (s) => assert.ok(s.events.includes(`pointercancel:${name.id}`))],
   [{ do: 'tap', at: middle(name) }, (s) => assert.ok(s.events.includes(`pointerdown:${name.id}`), `a new press: ${s.events}`)],
+  ...caretSteps(name.id),
   [{ do: 'close', at: middle(save) }, (s) => assert.equal(s.closed, 1)],
 ]
 
