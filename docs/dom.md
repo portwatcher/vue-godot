@@ -122,7 +122,7 @@ or because no test on the engine uses them.
 | 3D | `<godot-view>` with `control` | | `<canvas>` contexts |
 | Observers | `ResizeObserver`, `IntersectionObserver`, `MutationObserver` | | |
 | Classes for `instanceof` | Those of the elements in this table, `HTMLDivElement`, `HTMLSpanElement`, `HTMLParagraphElement`, the lists and `HTMLHeadingElement`; `ShadowRoot`, which nothing is an instance of | | The classes of other elements |
-| Document | `title`, `URL`, `baseURI`, `location`, `cookie` (memory), `visibilityState`, `hidden`, `head`, `body`, `defaultView`, `matchMedia`, `innerWidth`, `devicePixelRatio` | `execCommand('copy')` | Frames, `document.open` |
+| Document | `title`, `URL`, `baseURI`, `location`, `cookie` (memory; `keepCookies(createCookieFile())` keeps those with `Max-Age` or `Expires` for the next start), `visibilityState`, `hidden`, `head`, `body`, `defaultView`, `matchMedia`, `innerWidth`, `devicePixelRatio` | `execCommand('copy')` | Frames, `document.open` |
 
 ### Parts that the engine draws
 

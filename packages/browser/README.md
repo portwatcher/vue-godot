@@ -79,11 +79,13 @@ globals and can conflict with TypeScript's `lib.dom.d.ts`.
 | `ReadableStream` / `WritableStream` / `TransformStream` | `web-streams-polyfill`                              | The maintained WHATWG reference implementation, with the queuing strategies                                                                                                                                                                               |
 | `TextDecoderStream` / `TextEncoderStream`               | `GodotTextDecoderStream` / `GodotTextEncoderStream` | UTF-8 text streams for `pipeThrough()`                                                                                                                                                                                                                    |
 | `structuredClone()`                                     | Pure JS                                             | Cycles, `Map`, `Set`, `Date`, `RegExp`, typed arrays, errors, `transfer` of `ArrayBuffer`                                                                                                                                                                 |
+| `MessageChannel` / `MessagePort`                        | `GodotMessageChannel` / `GodotMessagePort`          | Structured clones, `transfer` of `ArrayBuffer`; inside the app only                                                                                                                                                                                       |
+| `BroadcastChannel`                                      | `GodotBroadcastChannel`                             | Reaches the other channels of the same app that have the same name                                                                                                                                                                                        |
 | `window` / `self`                                       | `globalThis`                                        | Aliases only; there is no `document` in this package                                                                                                                                                                                                      |
 | `DOMException`                                          | `GodotDOMException`                                 | Used only when the host has no `DOMException`                                                                                                                                                                                                             |
 | `Blob`                                                  | `GodotBlob`                                         | ArrayBuffer-backed; `.slice()`, `.text()`, `.arrayBuffer()`, `.bytes()`, `.stream()`, `.size`, `.type`                                                                                                                                                    |
 | `File`                                                  | `GodotFile`                                         | Blob-backed file metadata; `.name`, `.lastModified`, `.webkitRelativePath`                                                                                                                                                                                |
-| `FormData`                                              | `GodotFormData`                                     | Ordered duplicate keys, string/file values, multipart serialization for `fetch()` bodies                                                                                                                                                                  |
+| `FormData`                                              | `GodotFormData`                                     | Ordered duplicate keys, string/file values, `new FormData(form, submitter)`, multipart serialization for `fetch()` bodies                                                                                                                                 |
 | `FileReader`                                            | `GodotFileReader`                                   | Async `readAsText()`, `readAsArrayBuffer()`, `readAsDataURL()`, `readAsBinaryString()` for Blob/File values                                                                                                                                               |
 | `WebSocket`                                             | `GodotWebSocket`                                    | Browser WebSocket subset backed by `WebSocketPeer`; supports open/message/error/close, text/binary send, `binaryType`, protocols, and close codes; checked with `socket.io-client` 4 over TLS                                                             |
 | `Storage`                                               | `GodotStorage`                                      | Web Storage API shape; `.length`, `.key()`, `.getItem()`, `.setItem()`, `.removeItem()`, `.clear()`                                                                                                                                                       |
@@ -407,6 +409,18 @@ await fetch('https://example.com/upload', {
 })
 ```
 
+`new FormData(form, submitter)` reads a form of `@vue-godot/dom` as a browser does: controls with a name, in the order of the document, without disabled ones; checkboxes and radio buttons only when they are checked, and of the buttons only the `submitter`. There is no `formdata` event.
+
+```vue
+<form @submit.prevent="save">…</form>
+```
+
+```ts
+function save(event: SubmitEvent) {
+  const data = new FormData(event.target, event.submitter)
+}
+```
+
 `FileReader` provides event-compatible async reads for Blob/File values:
 
 ```ts
@@ -418,6 +432,20 @@ reader.readAsText(new Blob(['hello']))
 ```
 
 `readAsText()` always reads UTF-8 and ignores its encoding argument. A `Blob` type with characters outside printable ASCII becomes an empty string.
+
+## MessageChannel And BroadcastChannel
+
+Both send structured clones, and a message arrives in a later task: with the next frame of Godot. A value that cannot be cloned throws a `DataCloneError` in `postMessage()`.
+
+```ts
+const { port1, port2 } = new MessageChannel()
+port1.onmessage = (event) => console.log(event.data)
+port2.postMessage({ hello: 'world' })
+```
+
+- A port with only `addEventListener('message', …)` needs `start()`; `onmessage` starts it.
+- `postMessage(value, [buffer])` moves an `ArrayBuffer`. A port cannot be transferred, because there are no workers to send it to.
+- An app has one JavaScript context. `BroadcastChannel` reaches the other channels with the same name in this app, and no other process.
 
 ## Web Storage
 

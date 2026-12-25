@@ -48,12 +48,14 @@ import {
   getRegisteredGeolocationAdapter,
 } from './geolocation.js'
 import { GodotHeaders } from './headers.js'
-import { GodotRequest } from './request.js'
+import { GodotMessageEvent } from './message-event.js'
 import {
-  GodotCloseEvent,
-  GodotMessageEvent,
-  GodotWebSocket,
-} from './websocket.js'
+  GodotBroadcastChannel,
+  GodotMessageChannel,
+  GodotMessagePort,
+} from './messaging.js'
+import { GodotRequest } from './request.js'
+import { GodotCloseEvent, GodotWebSocket } from './websocket.js'
 import {
   createHistoryAndLocation,
   getGlobalEventTarget,
@@ -139,6 +141,9 @@ const CORE_GLOBALS: Record<string, unknown> = {
   TextDecoderStream: GodotTextDecoderStream,
   TextEncoderStream: GodotTextEncoderStream,
   structuredClone,
+  MessageChannel: GodotMessageChannel,
+  MessagePort: GodotMessagePort,
+  BroadcastChannel: GodotBroadcastChannel,
 }
 
 /** The URL of a `location` that the app made, when it is a valid one. */
