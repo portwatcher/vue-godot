@@ -554,8 +554,17 @@ Vapor, not medians:
 | memory (PSS) after the first content of `list`     | 158 to 171 MB | 139 to 149 MB         |
 | memory after all steps of `mixed`                  | 184 to 209 MB | 232 to 334 MB         |
 
-The starts are the ones of a calm emulator, eight for each side: vue-godot starts
-several times slower. In the busy rounds a start of either side took up to 37 s.
+The starts are the ones of a calm emulator, eight for each side. In the busy rounds
+a start of either side took up to 37 s.
+
+About 1.9 s of a start of vue-godot is the emulator: Godot keeps its compiled
+shaders for the next start, but the graphics driver of the emulator gives it
+nothing to keep. Godot then warns `Failed to load cached shader, recompiling`, and
+an app without any page needs the same 1.9 s. The rest is about 0.5 s, as long as
+the WebView needs. A phone compiles the shaders at the first start of an
+installation. How long that takes, and how long the later starts take, was not
+measured on a phone.
+
 vue-godot needs a little more memory at first, and less than the WebView after
 some work.
 
