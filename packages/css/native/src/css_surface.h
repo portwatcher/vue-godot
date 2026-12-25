@@ -253,6 +253,7 @@ public:
 	void warm_fonts(const String &languages);
 	bool load_table(const PackedByteArray &table, bool user_agent);
 	void set_environment(Vector2 viewport, bool dark, bool reduced_motion, bool hover);
+	void set_scrollbars(bool shows);
 	/// Physical pixels for each CSS pixel, and the safe area: top, right, bottom, left.
 	void set_screen(double ratio, const Vector4 &safe_area);
 	/// Applies a batch of tree changes. Returns the number of operations, or -1.

@@ -9,7 +9,7 @@ use std::rc::Rc;
 const VERSION: u32 = 1;
 
 /// The element itself and the pseudo elements that a selector can name.
-pub const PSEUDOS: usize = 13;
+pub const PSEUDOS: usize = 14;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Simple {

@@ -14,6 +14,7 @@ import type {
   PageSelection,
   Rect,
   ScrollIntoViewOptions,
+  Scrollbars,
   ScrollTarget,
   TextControlState,
   TextPlace,
@@ -27,6 +28,7 @@ export interface CssSurface extends Control {
   warm_fonts(languages: string): void
   load_table(table: PackedByteArray, userAgent: boolean): boolean
   set_environment(viewport: Vector2, dark: boolean, reducedMotion: boolean, hover: boolean): void
+  set_scrollbars(shows: boolean): void
   set_screen(pixelRatio: number, safeArea: Vector4): void
   apply(numbers: PackedByteArray, texts: string): number
   update_layout(): void
@@ -137,6 +139,9 @@ export class SurfaceHost implements ElementHost {
     surface.size = size
     surface.set_screen(pixelRatio, new Vector4(...safeArea))
     surface.set_environment(size, dark, reducedMotion, hover)
+  }
+  setScrollbars(kind: Scrollbars): void {
+    this.ready().set_scrollbars(kind !== 'none')
   }
 
   // ------------------------------------------------------------------ tree

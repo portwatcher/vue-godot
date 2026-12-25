@@ -6,12 +6,12 @@
 
 mod common;
 
-use common::Page;
+use common::{Page, LOST};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 use vuegodot_css_core::dom::NONE;
 use vuegodot_css_core::engine::{flag, hosted, Env};
-use vuegodot_css_core::input::{Align, Modifiers, PointerInput, PointerKind, TopKind, EVENTS};
+use vuegodot_css_core::input::{Align, Gesture, Modifiers, PointerInput, PointerKind, TopKind, EVENTS};
 use vuegodot_css_core::keys::Key;
 use vuegodot_css_core::style::Prop;
 
@@ -216,10 +216,13 @@ impl Run {
     fn act(&mut self) {
         let id = self.node();
         let node = self.page.engine.node_of(id);
-        let at = [self.random.below(420) as f32, self.random.below(820) as f32];
+        let mut at = [self.random.below(420) as f32, self.random.below(820) as f32];
         let modifiers =
             Modifiers { alt: self.random.one_in(6), ctrl: self.random.one_in(6), meta: self.random.one_in(6), shift: self.random.one_in(4) };
         let other = self.node();
+        if self.random.one_in(3) {
+            at = self.place_on_a_bar().unwrap_or(at);
+        }
         let engine = &mut self.page.engine;
         match self.random.below(18) {
             0..=4 => {
@@ -310,6 +313,26 @@ impl Run {
         }
     }
 
+    /// A point on the thumb or the track of a scroll bar that shows.
+    fn place_on_a_bar(&mut self) -> Option<[f32; 2]> {
+        let log = self.page.log.borrow();
+        let mut items: Vec<u32> = log.states.iter().filter(|(_, s)| s.above != 0).map(|(item, _)| *item).collect();
+        items.sort_unstable();
+        let item = *items.get(self.random.below(items.len().max(1)))?;
+        let [x, y, w, h] = log.states[&item].clip_rect;
+        let (m, way) = (log.matrix_of(item), self.random.below(100) as f32 / 100.0);
+        let p = if w > h { [x + w * way, y + h / 2.0] } else { [x + w / 2.0, y + h * way] };
+        Some([m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]])
+    }
+
+    /// Every item is in one that is there, and only the mouse holds a bar.
+    fn check_items(&self) {
+        let log = self.page.log.borrow();
+        assert_eq!(log.states.values().filter(|s| s.above != 0).count(), self.page.engine.bar_count());
+        assert!(log.states.values().all(|s| s.parent != LOST), "an item without a place");
+        assert_eq!(self.page.engine.scroll.grip.is_some(), self.page.engine.input.pointers.iter().any(|p| p.gesture == Gesture::Bar));
+    }
+
     fn frame(&mut self) {
         self.now += self.random.below(300) as f64;
         self.say(format!("frame {}", self.now));
@@ -330,6 +353,7 @@ impl Run {
         }
         self.keep_a_root(self.live[0]);
         self.page.flush();
+        self.check_items();
         self.check_selection();
     }
 

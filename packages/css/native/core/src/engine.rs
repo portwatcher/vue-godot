@@ -181,7 +181,7 @@ pub const PAGE_VISIBLE: taffy::geometry::Point<taffy::style::Overflow> =
     taffy::geometry::Point { x: taffy::style::Overflow::Visible, y: taffy::style::Overflow::Visible };
 
 pub struct Names {
-    body: Atom,
+    pub body: Atom,
     /// The `type` attribute.
     pub kind: Atom,
     pub input: Atom,
@@ -959,6 +959,13 @@ impl Engine {
             }
             self.restyle_node(child, &style, below, depth + 1);
         }
+    }
+
+    /// The `body` of the page, if it has one.
+    pub fn body(&self) -> NodeId {
+        let is_body = |n: &&NodeId| self.nodes[**n as usize].element.as_ref().is_some_and(|e| e.tag == self.names.body);
+        let children = self.nodes.get(self.root as usize).map_or(&[][..], |root| &root.children);
+        children.iter().find(is_body).copied().unwrap_or(NONE)
     }
 
     /// `overflow` and the background of `html`, or else of `body`, belong to the whole page.

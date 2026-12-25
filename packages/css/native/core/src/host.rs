@@ -110,6 +110,8 @@ pub struct ItemState {
     pub masked: u32,
     /// The content moves by the negative of this.
     pub scroll: [f32; 2],
+    /// 1 for an item that is in the box of `parent` and not in its content: above all of it, not moved and not cut with it.
+    pub above: u32,
 }
 
 /// What the drawing that follows belongs to.

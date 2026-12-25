@@ -1,5 +1,6 @@
 //! Coordinates, scroll positions and scroll motion. Nothing here needs JavaScript.
 
+use crate::bars::{Bar, Grip};
 use crate::dom::{Kind, NodeId, NONE};
 use crate::engine::{Engine, PAGE_VISIBLE};
 use crate::motion::Easing;
@@ -85,8 +86,12 @@ pub struct Scrolling {
     pub adrift: bool,
     /// Boxes that moved and wait for `scrollend`.
     pub ending: Vec<NodeId>,
-    /// A finger holds the content: `scrollend` has to wait.
+    /// A finger or a scroll bar holds the content: `scrollend` has to wait.
     pub held: bool,
+    pub bars: Vec<Bar>,
+    pub grip: Option<Grip>,
+    /// The host wants no scroll bars.
+    pub no_bars: bool,
 }
 
 pub struct Motion {
@@ -426,6 +431,7 @@ impl Engine {
             self.refresh_sleeve(self.scroll.sleeved[index]);
         }
         self.hide_rows(Some(node));
+        self.wake_bars(node, before);
         if !self.scroll.moved.iter().any(|(n, _)| *n == node) {
             self.scroll.moved.push((node, before));
         }
@@ -509,8 +515,15 @@ impl Engine {
             .unwrap_or_else(|| self.scroll_of(node))
     }
 
+    /// Where a turning wheel or a scroll bar takes the box, or where it is.
+    pub fn wheel_goal(&self, node: NodeId) -> [f32; 2] {
+        let to = |m: &Motion| if let MotionKind::Wheel { to, .. } = m.kind { Some(to) } else { None };
+        self.scroll.motions.iter().filter(|m| m.node == node).find_map(to).unwrap_or_else(|| self.scroll_of(node))
+    }
+
     /// The node goes away: nothing here may hold its number.
     pub fn forget_scroll(&mut self, node: NodeId) {
+        self.forget_bars(node);
         self.scroll.motions.retain(|m| m.node != node);
         for list in [&mut self.scroll.pinned, &mut self.scroll.sleeved, &mut self.scroll.ending] {
             list.retain(|n| *n != node);

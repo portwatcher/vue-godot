@@ -124,10 +124,10 @@ export function pageDocument(html, css, fonts = [FONT]) {
 <style>${css}</style></head><body>${html}</body></html>`
 }
 
-/** Headless Chrome: the one of `CHROME_BIN`, or the installed one. */
-export async function launchChrome(args = []) {
+/** Headless Chrome: the one of `CHROME_BIN`, or the installed one. Playwright hides its scroll bars unless told not to. */
+export async function launchChrome(args = [], { scrollbars = false } = {}) {
   const { chromium } = await import('playwright-core')
-  return chromium.launch({ ...(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: 'chrome' }), headless: true, args })
+  return chromium.launch({ ...(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: 'chrome' }), headless: true, args, ignoreDefaultArgs: scrollbars ? ['--hide-scrollbars'] : [] })
 }
 
 /** Opens the page in headless Chrome and returns its source tree and its boxes. */

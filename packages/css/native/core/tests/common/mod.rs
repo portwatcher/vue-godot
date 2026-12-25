@@ -9,6 +9,9 @@ use vuegodot_css_core::host::{wrap, BoxPaint, Host, ItemState, Run, Seg, TextInp
 use vuegodot_css_core::paint::{bounds, multiply, IDENTITY};
 use vuegodot_css_core::value::Rgba;
 
+/// The parent of an item that lost its parent.
+pub const LOST: u32 = u32::MAX;
+
 #[derive(Default)]
 pub struct Log {
     pub boxes: usize,
@@ -38,6 +41,8 @@ pub struct Log {
     pub states: HashMap<u32, ItemState>,
     /// The texts and plain rectangles that each item holds: where, and what it is.
     pub content: HashMap<u32, Vec<([f32; 4], String)>>,
+    /// The boxes that each item holds.
+    pub boxes_in: HashMap<u32, Vec<BoxPaint>>,
     pub masks: usize,
     /// Shapes that cut the content of a round box.
     pub cuts: usize,
@@ -61,6 +66,8 @@ pub struct Double {
     last_paragraph: u32,
     items: HashSet<u32>,
     last_item: u32,
+    /// The renderer gives the numbers of items that are gone to new ones.
+    free_items: Vec<u32>,
     /// Widths of the characters of each committed part.
     parts: HashMap<u32, Vec<f32>>,
     /// And the characters themselves. An ellipsis cuts off the widths only.
@@ -102,6 +109,14 @@ impl Log {
         self.look(0, &inside, IDENTITY, corners([0.0, 0.0, size[0], size[1]]), &mut out);
         out
     }
+    /// Where an item is in the window.
+    pub fn matrix_of(&self, item: u32) -> [f32; 6] {
+        let state = &self.states[&item];
+        let Some(parent) = self.states.get(&state.parent) else { return state.matrix };
+        let scroll = if state.above != 0 { [0.0; 2] } else { parent.scroll };
+        multiply(&self.matrix_of(state.parent), &multiply(&[1.0, 0.0, 0.0, 1.0, -scroll[0], -scroll[1]], &state.matrix))
+    }
+
     fn look<'a>(&'a self, item: u32, inside: &HashMap<u32, Vec<(i32, u32)>>, at: [f32; 6], clip: [f32; 4], out: &mut Vec<([f32; 4], &'a str)>) {
         for (_, child) in inside.get(&item).into_iter().flatten().filter(|(_, child)| !self.hidden.contains(child)) {
             let state = &self.states[child];
@@ -208,15 +223,22 @@ impl Host for Double {
     }
     fn new_item(&mut self) -> u32 {
         self.log.borrow_mut().live_items += 1;
-        self.last_item += 1;
-        self.items.insert(self.last_item);
-        self.last_item
+        let item = self.free_items.pop().unwrap_or_else(|| {
+            self.last_item += 1;
+            self.last_item
+        });
+        self.items.insert(item);
+        item
     }
     fn free_item(&mut self, item: u32) {
         self.log.borrow_mut().states.remove(&item);
         self.log.borrow_mut().hidden.remove(&item);
         self.log.borrow_mut().content.remove(&item);
+        self.log.borrow_mut().boxes_in.remove(&item);
         assert!(self.items.remove(&item), "item {item} is freed once");
+        self.free_items.push(item);
+        // What is in it stays without a place until it gets another one.
+        self.log.borrow_mut().states.values_mut().filter(|s| s.parent == item).for_each(|s| s.parent = LOST);
         self.log.borrow_mut().live_items -= 1;
     }
     fn show_item(&mut self, item: u32, shows: bool) {
@@ -226,11 +248,15 @@ impl Host for Double {
     }
     fn update_item(&mut self, item: u32, state: &ItemState) {
         self.item(item);
+        if state.above != 0 {
+            self.item(state.parent);
+        }
         self.log.borrow_mut().states.insert(item, *state);
     }
     fn clear_item(&mut self, item: u32) {
         self.item(item);
         self.log.borrow_mut().content.remove(&item);
+        self.log.borrow_mut().boxes_in.remove(&item);
     }
     fn draw_box(&mut self, item: u32, paint: &BoxPaint) {
         if paint.shadow {
@@ -239,6 +265,7 @@ impl Host for Double {
         self.item(item);
         let mut log = self.log.borrow_mut();
         log.boxes += 1;
+        log.boxes_in.entry(item).or_default().push(*paint);
         log.last_box = [paint.w, paint.h];
     }
     fn draw_text(&mut self, item: u32, part: u32, x: f32, baseline: f32, ink: Rgba) {
