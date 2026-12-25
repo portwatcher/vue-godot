@@ -42,7 +42,7 @@ editor version:
 Windows arm64, Linux arm64, Android arm32, consoles, and the Godot Web editor
 are outside the v1 artifact matrix. TypeScript is always compiled ahead of
 time; the runtime executes emitted JavaScript through QuickJS-ng and does not
-provide Node.js or browser DOM APIs. Since the QuickJS-ng 0.18.0 upgrade,
+provide Node.js or browser DOM APIs by itself. Since the QuickJS-ng 0.18.0 upgrade,
 JavaScript `catch` blocks cannot intercept `InternalError` or out-of-memory
 errors; the runtime reports them instead. Recoverable Godot binding failures
 remain catchable as `Error` or `TypeError`.
@@ -186,11 +186,24 @@ networking.
 | `@vue-godot/device/camera`, `/microphone-capture`, `/audio-session` | `device` | `requires-plugin` | Registered adapters | Android with `@vue-godot/android` | `RECORD_AUDIO` for the microphone | Unit, exported APK on the emulator | Echo cancellation and Bluetooth need a check on a phone. |
 | `@vue-godot/device/network` | `device` | `requires-plugin` | Registered `NetworkAdapter` | Android with `@vue-godot/android` | `ACCESS_NETWORK_STATE` | Unit, exported APK on the emulator | `validated` can be false where the internet works. |
 
+## CSS Engine And DOM Subset
+
+`@vue-godot/css` and `@vue-godot/dom` are **prototypes**. They are separate from
+`@vue-godot/browser` and `@vue-godot/html`: an app chooses them instead of the
+HTML components. Both need the native add-on `vuegodot_css`, which exists for
+macOS and Android (arm64 and x86_64).
+
+| API | Owner | Status | Godot backend | Platforms | Permissions/export | Tests | Caveats |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `document`, elements, events, forms, observers | `dom` | `partial` | DOM subset in JavaScript over the CSS engine | macOS, Android | None | Unit, unit tests of `@vue/runtime-dom`, two pages compared with Chrome | A subset, see the [table of members](./dom.md#dom-members). No shadow DOM, custom elements, `<canvas>` contexts, or frames. |
+| CSS cascade, layout, and paint | `css` | `partial` | GDExtension `CssSurface`, one `Control`: Rust core with Taffy, text by `TextServer`, drawing by `RenderingServer` | macOS, Android | Project setting `include_text_server_data` | Rust and unit tests, boxes and pixels compared with Chrome, input smoke | CSS is compiled at build time: a `<style>` element or a rule that script adds at run time does nothing. See the [known gaps](./css-engine.md#known-gaps-of-the-prototype). |
+| `getComputedStyle()`, `matchMedia()` | `dom` | `partial` | CSS engine | macOS, Android | None | Unit, checks on the engine | Reads only. No CSSOM: `document.styleSheets` and rule objects do not exist. |
+| Screen-reader semantics of the page | `css` | `planned` | Godot accessibility properties | macOS, Android | None | N/A | Designed only; `role` and `aria-*` are kept as attributes and match selectors. |
+
 ## Skipped Browser APIs
 
 | API                                  | Owner     | Status    | Godot backend                                 | Platforms | Permissions/export             | Tests | Caveats                                                                                                        |
 | ------------------------------------ | --------- | --------- | --------------------------------------------- | --------- | ------------------------------ | ----- | -------------------------------------------------------------------------------------------------------------- |
-| DOM `document` and real element tree | `browser` | `skipped` | None                                          | All       | None                           | N/A   | Godot is not a browser. HTML-like components are Vue components, not DOM nodes.                                |
 | Service workers                      | `browser` | `skipped` | None                                          | All       | None                           | N/A   | No browser worker, cache, fetch interception, or lifecycle backend exists.                                     |
 | Web workers                          | `browser` | `skipped` | No project-facing isolated worker API         | All       | None                           | N/A   | The threaded Web export uses an engine worker internally; project JavaScript does not expose browser `Worker`. |
 | IndexedDB                            | `browser` | `skipped` | None                                          | All       | None                           | N/A   | Use explicit storage APIs until a real transactional storage engine is added.                                  |
@@ -221,8 +234,10 @@ transitions for opacity, transform, width, and height run through bound Godot
 subset. The CSS-like theme layer supports opt-in browser/native-app presets,
 structured component defaults, explicit registered stylesheets, global `:root`
 tokens, type/class/compound/group selectors, and the documented state
-pseudo-class subset. Media queries, scoped SFC style collection, CSSOM, computed
-style reads, and full browser cascade/layout behavior remain unsupported.
+pseudo-class subset, with limited size and orientation media queries. Scoped SFC
+style collection, CSSOM, computed style reads, and full browser cascade/layout
+behavior remain unsupported in this package; the
+[CSS engine](#css-engine-and-dom-subset) is the way to real CSS.
 
 | Component/API                                                                                                  | Owner  | Status      | Godot backend                                                                                                               | Platforms                                                                                                     | Permissions/export                                                                    | Tests                                 | Caveats                                                                                                                                                                                                                                                                                                                                                           |
 | -------------------------------------------------------------------------------------------------------------- | ------ | ----------- | --------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
