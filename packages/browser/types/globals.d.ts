@@ -26,6 +26,8 @@ declare global {
   type History = import('../dist/history.js').GodotHistory
   type Location = import('../dist/history.js').GodotLocation
   type MediaDevices = import('../dist/media-devices.js').GodotMediaDevices
+  type MediaDeviceInfo = import('../dist/media-devices.js').GodotMediaDeviceInfo
+  type MediaDeviceKind = import('../dist/media-devices.js').GodotMediaDeviceKind
   type MediaStream = import('../dist/media-devices.js').GodotMediaStream
   type MediaStreamTrack =
     import('../dist/media-devices.js').GodotMediaStreamTrack
@@ -46,6 +48,8 @@ declare global {
     import('../dist/navigator.js').GodotPermissionDescriptor
   type PermissionName = import('../dist/navigator.js').GodotPermissionName
   type PermissionState = import('../dist/navigator.js').GodotPermissionState
+  type OverconstrainedError =
+    import('../dist/media-devices.js').GodotOverconstrainedError
   type PermissionStatus = import('../dist/navigator.js').GodotPermissionStatus
   type Permissions = import('../dist/navigator.js').GodotPermissions
   type PopStateEvent = import('../dist/history.js').PopStateEvent
@@ -98,6 +102,7 @@ declare global {
   var History: typeof import('../dist/history.js').GodotHistory
   var Location: typeof import('../dist/history.js').GodotLocation
   var MediaDevices: typeof import('../dist/media-devices.js').GodotMediaDevices
+  var MediaDeviceInfo: typeof import('../dist/media-devices.js').GodotMediaDeviceInfo
   var MediaStream: typeof import('../dist/media-devices.js').GodotMediaStream
   var MediaStreamTrack: typeof import('../dist/media-devices.js').GodotMediaStreamTrack
   var MediaStreamTrackEvent: typeof import('../dist/media-devices.js').GodotMediaStreamTrackEvent
@@ -107,6 +112,7 @@ declare global {
   var BroadcastChannel: typeof import('../dist/messaging.js').GodotBroadcastChannel
   var Navigator: typeof import('../dist/navigator.js').GodotNavigator
   var Notification: typeof import('../dist/notifications.js').GodotNotification
+  var OverconstrainedError: typeof import('../dist/media-devices.js').GodotOverconstrainedError
   var PermissionStatus: typeof import('../dist/navigator.js').GodotPermissionStatus
   var Permissions: typeof import('../dist/navigator.js').GodotPermissions
   var PopStateEvent: typeof import('../dist/history.js').PopStateEvent

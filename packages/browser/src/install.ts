@@ -64,11 +64,13 @@ import {
   PopStateEvent,
 } from './history.js'
 import {
+  GodotMediaDeviceInfo,
   GodotMediaDevices,
   GodotMediaDevicesError,
   GodotMediaStream,
   GodotMediaStreamTrack,
   GodotMediaStreamTrackEvent,
+  GodotOverconstrainedError,
   getRegisteredMediaDevicesAdapter,
   mediaDevices,
 } from './media-devices.js'
@@ -145,9 +147,11 @@ const CORE_GLOBALS: Record<string, unknown> = {
   MessageChannel: GodotMessageChannel,
   MessagePort: GodotMessagePort,
   BroadcastChannel: GodotBroadcastChannel,
+  MediaDeviceInfo: GodotMediaDeviceInfo,
   MediaStream: GodotMediaStream,
   MediaStreamTrack: GodotMediaStreamTrack,
   MediaStreamTrackEvent: GodotMediaStreamTrackEvent,
+  OverconstrainedError: GodotOverconstrainedError,
 }
 
 /** The URL of a `location` that the app made, when it is a valid one. */

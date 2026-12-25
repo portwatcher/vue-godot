@@ -404,6 +404,10 @@ impl Engine {
                 let m = [cos * t.sx, sin * t.sx, -sin * t.sy, cos * t.sy, at(t.tx, size[0]), at(t.ty, size[1])];
                 format!("matrix({})", m.map(num).join(", "))
             }
+            Prop::TransformOrigin => match used {
+                Some(u) => format!("{} {}", px(s.origin.0.at(u.size.width)), px(s.origin.1.at(u.size.height))),
+                None => format!("{} {}", lp(s.origin.0), lp(s.origin.1)),
+            },
             Prop::Translate if s.transforms & 2 == 0 => "none".into(),
             Prop::Translate => if s.translate.1 == Lp::default() { lp(s.translate.0) } else { format!("{} {}", lp(s.translate.0), lp(s.translate.1)) },
             Prop::Scale if s.transforms & 4 == 0 => "none".into(),

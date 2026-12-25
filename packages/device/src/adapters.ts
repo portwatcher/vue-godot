@@ -111,6 +111,8 @@ export interface DeviceMediaTrackSettings {
   channelCount?: number
   echoCancellation?: boolean
   noiseSuppression?: boolean
+  /** The open device in the list of `enumerateDevices()`. */
+  deviceId?: string
 }
 
 export interface DeviceMediaStream {
@@ -123,9 +125,23 @@ export interface DeviceMediaConstraints {
   video?: boolean | Record<string, unknown>
 }
 
+/** A device that `getUserMedia()` can open, with the names of `MediaDeviceInfo`. */
+export interface DeviceMediaDevice {
+  /** The same each time, also after a restart. */
+  deviceId: string
+  kind: 'audioinput' | 'videoinput'
+  label: string
+}
+
 export interface MediaDevicesAdapter
   extends PluginBackedDeviceAdapter<'media-devices'> {
   getUserMedia: (constraints: DeviceMediaConstraints) => Promise<DeviceMediaStream>
+  /**
+   * All devices, the standard one of each kind first. It must not ask for a
+   * permission and must not open a device. Without the permission it gives the
+   * names too: `navigator.mediaDevices` hides them from the app.
+   */
+  enumerateDevices?: () => Promise<readonly DeviceMediaDevice[]>
 }
 
 export interface NativeNotificationOptions {

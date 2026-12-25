@@ -149,6 +149,9 @@ godot::Dictionary microphone_capture_start(const godot::Dictionary &options);
 bool microphone_capture_stop();
 godot::Dictionary microphone_capture_drain(int64_t session);
 godot::Dictionary microphone_capture_state();
+// The input devices, the system's default first: id (the same after a restart)
+// and name. Opens none of them and asks for no permission.
+godot::Array microphone_devices();
 
 // What the screen shows the user now, without polling: ok, locked,
 // screensaver, displays_asleep, session_active (this user's session is on

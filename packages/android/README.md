@@ -70,6 +70,7 @@ if (result.type === 'redirect') await finishSignIn(result.url)
 | `openCamera()` | `@vue-godot/device/camera` | Camera2, as a Godot texture; no CameraX and no Play Services |
 | `startMicrophoneCapture()` | `@vue-godot/device/microphone-capture` | `AudioRecord` with echo cancellation and noise suppression |
 | `navigator.mediaDevices.getUserMedia({ audio })` | `@vue-godot/browser` | The same capture as a `MediaStream` |
+| `navigator.mediaDevices.enumerateDevices()` | `@vue-godot/browser` | `AudioManager.getDevices()`: the microphones, with names after the user has allowed them |
 | `requestAudioFocus()`, `getAudioRoute()`, `onAudioRouteChange()` | `@vue-godot/device/audio-session` | `AudioManager` |
 | `getPreferredLocales()`, `onAppStateChange()` | `@vue-godot/device/system` | Languages of the app or the phone, activity states |
 | `getNetworkState()`, `onNetworkChange()` | `@vue-godot/device/network` | `ConnectivityManager` |
@@ -249,6 +250,10 @@ track.stop() // gives the microphone back
 - A track ends when the user leaves the app or a call takes the microphone. Call
   `getUserMedia()` again after the return; use `startMicrophoneCapture()` for the reason
   of the end or for `keepWhileInactive`.
+- `navigator.mediaDevices.enumerateDevices()` lists the microphones without a question to the user. The
+  built-in ones are one entry. The first entry is the one that Android normally takes: a headset with a
+  cable or USB before the built-in one, Bluetooth last. Needs an add-on newer than 0.0.3; there is no
+  `devicechange`, see [the limits](../browser/README.md#listing-the-devices).
 - There is no `AudioContext` and no `MediaRecorder`.
 
 ## Camera
