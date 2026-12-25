@@ -7,7 +7,7 @@
   const canvas = document.getElementById('canvas')
   const context = canvas.getContext('2d', { alpha: false })
   const FRAMES = 30
-  let pc, channel, sound, picture, events, audio, hearing, greeting
+  let pc, channel, sound, picture, events, audio, hearing, greeting, flooded
 
   /**
    * On top, black and white fields with the milliseconds of the second, so each picture tells when it was drawn: ten bits
@@ -137,6 +137,22 @@
     sendBytes(count) {
       channel.send(new Uint8Array(count).fill(3))
     },
+    /** Sends so many messages of 64 KiB, each with its number in front, as an app sends a file. */
+    flood(count) {
+      flooded = 0
+      const next = () => {
+        while (flooded < count && channel.bufferedAmount < 1 << 20) {
+          const message = new Uint32Array(1 << 14)
+          message[0] = flooded++
+          channel.send(message)
+        }
+      }
+      channel.bufferedAmountLowThreshold = 1 << 19
+      channel.onbufferedamountlow = next
+      next()
+    },
+    /** How many bytes of these have left Chrome. */
+    flooded: () => flooded * (1 << 16) - channel.bufferedAmount,
     closeChannel() {
       channel.close()
     },

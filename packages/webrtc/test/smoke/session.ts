@@ -21,6 +21,7 @@ type ChromeEvent =
 export const { performance } = browser
 const URL = OS.get_environment('VG_CHROME')
 export const TURN = JSON.parse(OS.get_environment('VG_TURN')) as {
+  host: string
   udp: number
   tcp: number
   tls: number
@@ -215,7 +216,7 @@ export const turn = (transport: Transport, credential = TURN.credential) => ({
       urls:
         transport === 'tls'
           ? `turns:localhost:${TURN.tls}?transport=tcp`
-          : `turn:127.0.0.1:${TURN[transport]}?transport=${transport === 'tcp' ? 'tcp' : 'udp'}`,
+          : `turn:${TURN.host}:${TURN[transport]}?transport=${transport === 'tcp' ? 'tcp' : 'udp'}`,
       username: TURN.username,
       credential,
     },

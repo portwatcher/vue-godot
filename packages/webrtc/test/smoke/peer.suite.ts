@@ -243,7 +243,7 @@ export default createSuite(() => [
         const types = [...(await pc.getStats()).values()].filter(({ type }) => type === 'local-candidate')
         return `connected in ${ms} ms, ${await session.path()}, ${types.length} candidates`
       },
-      { iceServers: [{ urls: `stun:127.0.0.1:${TURN.udp}` }] },
+      { iceServers: [{ urls: `stun:${TURN.host}:${TURN.udp}` }] },
       true,
     ),
   ],
