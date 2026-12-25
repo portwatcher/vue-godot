@@ -1,4 +1,4 @@
-import { reportError } from './env.js'
+import { globalPage, type Page, reportError } from './env.js'
 
 export interface EventInit {
   bubbles?: boolean
@@ -123,9 +123,6 @@ class ModifierEvent extends UIEvent {
   }
 }
 
-/** Offsets of the scrolled document, set by the window. */
-export const pageOffset = { read: (): { x: number; y: number } => ({ x: 0, y: 0 }) }
-
 export interface MouseEventInit extends ModifierInit {
   clientX?: number
   clientY?: number
@@ -160,16 +157,21 @@ export class MouseEvent extends ModifierEvent {
     return this.clientY
   }
   get pageX(): number {
-    return this.clientX + pageOffset.read().x
+    return this.clientX + (this.page()?.scrollLeft ?? 0)
   }
   get pageY(): number {
-    return this.clientY + pageOffset.read().y
+    return this.clientY + (this.page()?.scrollTop ?? 0)
   }
   get offsetX(): number {
     return this.clientX - this.targetRect().x
   }
   get offsetY(): number {
     return this.clientY - this.targetRect().y
+  }
+  /** The root element of the document in which it happened. The target is a node, a document or a window. */
+  private page(): Page['documentElement'] | undefined {
+    const target = this.target as (Partial<Page> & { ownerDocument?: Page | null; document?: Page }) | null
+    return (target?.ownerDocument ?? target?.document ?? target)?.documentElement ?? globalPage()?.documentElement
   }
   private targetRect(): { x: number; y: number } {
     const target = this.target as { getBoundingClientRect?(): { x: number; y: number } } | null

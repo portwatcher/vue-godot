@@ -59,6 +59,8 @@ elements, and `isNativeTag` and `isCustomElement` keep their defaults.
 | `document.attach(host, environment?)` | Shows the document in an engine surface |
 | `document.detach()` | Destroys the nodes in the engine. The document stays usable |
 | `document.setEnvironment(environment)` | Size, pixel ratio, theme, motion, pointer: updates the engine, `matchMedia` and `resize`. Call it at each change, with the density read anew |
+| `new Document()` | A document for a further window. A node that is inserted there moves with its listeners, its text, its pictures and its observers |
+| `document.defaultView` | `window` of the document: `innerWidth`, `matchMedia`, `resize` and the other members that depend on it. The rest is `globalThis` |
 | `document.setVisibility(state)` | `visibilityState` and `visibilitychange` |
 | `document.onNavigate` | Receives a press on `<a href>` that no listener prevented, and `window.open`: `{ href, target, download }` |
 | `document.handleBack()`, `document.canHandleBack` | The Back button of Android: closes the topmost dialog or list. False when nothing is open |
@@ -108,6 +110,22 @@ onBeforeUnmount(() => view.dispose())
 
 Set `isCustomElement: (tag) => tag === 'godot-view'` in the options of the Vue compiler. Pointer events arrive at the element.
 The scene and its `_process` stop while the element is outside the screen or the app is in the background.
+
+### Several windows
+
+The windows of an app share one script. Each one has its own `Document`, on its own `SurfaceHost`:
+
+```ts
+import { Document } from '@vue-godot/dom'
+
+const second = new Document()
+second.platform = document.platform
+second.attach(host, environment) // the `SurfaceHost` in the other Godot `Window`
+```
+
+Nodes move between documents as in a browser, so `<Teleport :to="second.body">` and `createApp(App).mount(element)` with an
+element of `second` show their content there. `innerWidth`, `matchMedia` and `document` without anything before them mean the first
+window. In another one take `element.ownerDocument.defaultView`. The [design document](../../docs/dom.md#several-windows) has the details.
 
 ### HTML text
 

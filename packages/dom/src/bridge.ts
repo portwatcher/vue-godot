@@ -23,7 +23,7 @@ import {
   TransitionEvent,
   WheelEvent,
 } from './events.js'
-import { checkIntersections } from './observers.js'
+import { checkIntersections, deliverSize } from './observers.js'
 import type { Overlay } from './overlay.js'
 import { Element, Node } from './tree.js'
 
@@ -78,8 +78,6 @@ export class Bridge {
   readonly overlays = new Set<Overlay>()
   /** Called once after something was written, until it is set again. */
   onWrite: (() => void) | null = null
-  /** Called for every observed element with a new size. */
-  onResize: ((event: Extract<HostEvent, { type: 'resize' }>, target: Element) => void) | null = null
 
   private readonly nodes: (Node | null)[] = [null]
   private readonly free: NodeId[] = []
@@ -129,6 +127,12 @@ export class Bridge {
     if (!host) return
     for (const overlay of [...this.overlays]) overlay.close()
     this.destroy(this.document.documentElement)
+    // What left the document but was kept, as `<KeepAlive>` does.
+    for (const node of this.nodes) {
+      let top = node
+      while (top?.parentNode?._id) top = top.parentNode
+      if (top?._id) this.destroy(top)
+    }
     host.flush()
     host.onEvent = null
     this.host = null
@@ -231,7 +235,8 @@ export class Bridge {
     this.deferred.clear()
     for (const element of list) {
       const unwatched = this.unwatched.delete(element)
-      if (!element._id) continue
+      // Gone, or in another document by now.
+      if (!element._id || element.ownerDocument !== this.document) continue
       element._writeStyle()
       element._settle(this)
       if (unwatched && element._observed) this.host?.listen(element._id, 'resize', true)
@@ -363,7 +368,7 @@ export class Bridge {
         }))
         return false
       case 'resize':
-        this.onResize?.(event, target)
+        deliverSize(event, target)
         return false
       case 'dismiss':
         target._dismiss(event.reason)

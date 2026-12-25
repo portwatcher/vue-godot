@@ -98,8 +98,7 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 
 ## Several windows
 
-Status: **design**, not built. Today a second `Document` can be made and shown, but Vue creates its elements for the first one,
-where they have no size, and `innerWidth` and `matchMedia` read the first one too.
+Status: points 1 and 2 are built, points 3 and 4 are design. `packages/dom/test/windows.test.mjs` has the tests.
 
 A desktop app has more than one window, and they share one script: one `globalThis`, one copy of Vue, one store. In a browser each
 window has its own globals, so the web gives no complete answer. The rule here: **a node always knows its window, and a
@@ -119,11 +118,11 @@ app.mount(second.body)
 
 1. **Nodes move between documents, as in the DOM standard.** An insert into the tree of another document adopts the node with
    everything below it: `ownerDocument`, the event types that its listeners need, its pictures and its observers. A node that the
-   first engine knows is destroyed there first. `document.adoptNode()` does the same alone. So content of plain `createApp()` or
+   first engine knows is destroyed there first. `document.adoptNode()` does the same alone, and `importNode()` with a copy. So content of plain `createApp()` or
    `<Teleport :to="second.body">` works as well.
 2. **Each document has a window.** `second.defaultView` is an object whose prototype is `globalThis`. Its own members are the ones that
    depend on the document: `document`, `window`, `self`, `innerWidth`, `innerHeight`, `devicePixelRatio`, `scrollX`, `scrollY`,
-   `matchMedia`, `scrollTo`, `scrollBy`, `open` and the event methods. Classes are the same in all windows, so
+   `matchMedia`, `getComputedStyle`, `scrollTo`, `scrollBy`, `open`, `Image`, `Audio` and the event methods. Classes are the same in all windows, so
    `instanceof` holds. For the first document it stays `globalThis`. `getComputedStyle(element)` and `event.pageX` follow the element.
 3. **One Vue renderer for each window.** `createWindowApp` calls `createRenderer` with Vue's own `nodeOps` and `patchProp`, and with the `create…`
    and `querySelector` of the given document. Vue reads `document` once when it loads, so this is the only way to reach
@@ -179,7 +178,7 @@ or because no test on the engine uses them.
 | `<video>` | | The same members | Media Source |
 | 3D | `<godot-view>` with `control` | | `<canvas>` contexts |
 | Observers | `ResizeObserver`, `IntersectionObserver`, `MutationObserver` | | |
-| Document | `title`, `URL`, `baseURI`, `location`, `cookie` (memory), `visibilityState`, `hidden`, `head`, `body`, `defaultView`, `matchMedia`, `innerWidth`, `devicePixelRatio` | `execCommand('copy')` | Frames, `document.open` |
+| Document | `title`, `URL`, `baseURI`, `location`, `cookie` (memory), `visibilityState`, `hidden`, `head`, `body`, `defaultView`, `adoptNode`, `importNode`, `matchMedia`, `innerWidth`, `devicePixelRatio` | `execCommand('copy')` | Frames, `document.open` |
 
 ### Parts that the engine draws
 

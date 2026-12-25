@@ -2,12 +2,12 @@ import type { ElementHost, Environment } from '@vue-godot/css'
 import { Bridge } from './bridge.js'
 import { appLocation, warn } from './env.js'
 import { createHtmlElement, type FormControl } from './elements.js'
-import { Event, type EventTarget, pageOffset } from './events.js'
+import { Event, type EventTarget } from './events.js'
 import type { HTMLImageElement } from './image.js'
-import { Comment, DocumentFragment, Element, HTML_NS, HTMLElement, Node, ParentNode, setNodeType, SVG_NS, SVGElement, Text } from './tree.js'
+import { adopt, Comment, DocumentFragment, DOMException, Element, HTML_NS, HTMLElement, Node, ParentNode, setNodeType, SVG_NS, SVGElement, Text } from './tree.js'
 import type { Platform } from './platform.js'
 import type { ValidityReason } from './validation.js'
-import { WindowTarget } from './window.js'
+import { type DocumentWindow, WindowTarget } from './window.js'
 
 export interface Navigation {
   href: string
@@ -44,15 +44,15 @@ export class Document extends ParentNode {
     this.body = this.createElement('body')
     this.documentElement.append(this.head, this.body)
     this.insertBefore(this.documentElement, null)
-    pageOffset.read = () => ({ x: this.documentElement.scrollLeft, y: this.documentElement.scrollTop })
   }
 
   declare readonly nodeType: number
   get nodeName(): string {
     return '#document'
   }
-  get defaultView(): unknown {
-    return globalThis
+  /** `globalThis` for the document of `installDom()`. Another one has an object that differs only in what belongs to the document. */
+  get defaultView(): DocumentWindow {
+    return this._window._eventFace()
   }
   get location(): { href?: string } | undefined {
     return appLocation()
@@ -147,7 +147,17 @@ export class Document extends ParentNode {
     return new DocumentFragment(this)
   }
   importNode<T extends Node>(node: T, deep = false): T {
-    return node.cloneNode(deep) as T
+    return this.adoptNode(node.cloneNode(deep) as T)
+  }
+  /** Takes a node out of its place, and makes it a node of this document. An insert does the same alone. */
+  adoptNode<T extends Node>(node: T): T {
+    if (node instanceof Document) throw new DOMException('A document cannot be adopted', 'NotSupportedError')
+    node.remove()
+    if (node.ownerDocument !== this) adopt(node, this)
+    return node
+  }
+  override _takeOver(child: Node): void {
+    if (child.ownerDocument !== this) adopt(child, this)
   }
   cloneNode(): never {
     throw new Error('A document cannot be cloned')
