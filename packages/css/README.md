@@ -14,7 +14,7 @@ npm install @vue-godot/css
 The npm package has the compiler and the JavaScript host. At run time an app also needs the native add-on
 `vuegodot_css`. Unpack `vuegodot-css-v0.0.1.zip` of the GitHub release
 [`vuegodot_css-v0.0.6`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.6) (Android arm64
-and x86_64, macOS universal) into `addons/` and check it against `SHA256SUMS`. To build both in this repository:
+and x86_64, macOS universal; Windows x64 comes with the first release after `v0.0.7`) into `addons/` and check it against `SHA256SUMS`. To build both in this repository:
 
 ```bash
 npm install
@@ -23,7 +23,8 @@ npm run build:native --workspace=packages/css
 ```
 
 The native build needs Rust and Python 3. On a Mac with the Xcode command line tools it builds for macOS and Android, on Linux
-for Android only.
+for Android only. On Windows x64 it needs Visual Studio 2022 with the x64 C++ tools and the Windows SDK, and builds for Windows. The
+library has the C++ runtime inside.
 
 For Android, install the NDK of `packages/godot-js-runtime/native/deps.lock.json` in the Android SDK (or set `ANDROID_NDK_ROOT`;
 a local build also accepts 27.1.12297006) and the Rust targets, then build each architecture:
@@ -34,7 +35,7 @@ npm run build:native --workspace=packages/css -- --platform android --arch arm64
 npm run build:native --workspace=packages/css -- --platform android --arch x86_64
 ```
 
-An app that you export in debug mode also needs the libraries of `--target template_debug`.
+An app that you export in debug mode also needs the libraries of `--target template_debug`. So does the editor. `--target all` builds both.
 
 Turn on the project setting `internationalization/locale/include_text_server_data`. Without it, exported apps cannot wrap Chinese,
 Japanese and other text without spaces.
@@ -124,7 +125,7 @@ The Godot class of the add-on, a `Control`.
 | `npm test` | Compiler and batch tests |
 | `npm run test:core` | Rust tests of the core, without Godot. `random.rs` changes documents at random: nothing may panic or go on for ever, every box has a place, and the result is that of a new document. `VGCSS_RANDOM_SECONDS=300` makes it longer, `VGCSS_RANDOM_SEED` starts at another document |
 | `npm run build:fixtures` | Compiles the tables that the Rust tests load: a small one, and one with Tailwind and daisyUI |
-| `npm run parity` | Compares every box with headless Chrome. `--picture` also compares the pixels. `--viewport 1000x700`, `--ratio 2.625`, `--html` with `--css`, `--font family=file` |
+| `npm run parity` | Compares every box with headless Chrome. `--picture` also compares the pixels. `--viewport 1000x700`, `--ratio 2.625`, `--html` with `--css`, `--font family=file`. `--min 95` makes it a test that fails below 95 %, `--shipped` loads the add-on as an app does |
 | `npm run smoke` | Sends real input events to a page and checks events, focus, text and scrolling, line ends and a change of the density |
 | `npm run blur` | Checks in every frame that a picture with `filter: blur()` never shows sharp; prints what it costs |
 | `npm run bench` | Compile, first mount, single changes, memory |
@@ -134,7 +135,7 @@ The Godot class of the add-on, a `Control`.
 On a Mac these scripts show no window, no icon in the Dock, and do not come to the front: `scripts/windowless.mjs` runs an
 editor build of Godot in the mode of the game view, from a copy of the app in `~/Library/Caches/vue-godot`.
 
-`parity`, `smoke` and `bench` need `GODOT_BIN`, an installed Google Chrome and the native build. `bench:android` also needs the
+`parity`, `smoke` and `bench` need `GODOT_BIN`, an installed Google Chrome and the native build. They run on macOS and Windows; on Windows Godot opens a window for `--picture`. `bench:android` also needs the
 Android build, the Android export templates of Godot and a keystore in the `GODOT_ANDROID_KEYSTORE_RELEASE_*` variables.
 
 ## Third-party software
