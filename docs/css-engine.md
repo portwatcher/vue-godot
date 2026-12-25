@@ -339,7 +339,7 @@ Special attributes:
 - The mouse drags the thumb, and a press on the track turns pages as long as it lasts. With Alt on macOS, or Shift elsewhere, the thumb
   comes to the mouse. The scroller gets `pointerdown` and `pointerup`, but no `pointermove` and no `click`, and `preventDefault()` does not
   stop the scroll. A bar that does not show leaves the mouse to the content.
-- A page is 87.5 % of what shows, on macOS at least all but 40 px. Page Up and Page Down go as far.
+- A page is 87.5 % of what shows, on macOS at least all but 40 px. Page Up, Page Down and the space bar go as far.
 - A bar is above all boxes in its scroller, also those with a `z-index`, and below the boxes around it that cover the scroller. That of
   the page is above everything. A Godot control of the app (`setControl`) is above the whole page, so it covers a bar.
 - Not there: bars that take room, as Chrome has them on Windows, with `scrollbar-gutter`, and the parts and sizes of `::-webkit-scrollbar`.
@@ -556,8 +556,10 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
 
 ### Errors
 
-A table of another format version is refused before anything changes, so build the app again. A malformed batch is refused
-at the broken operation: the operations before it are applied, and an error is printed. An
+A table of another format version is refused before anything changes, so build the app again. Build the tables with the
+package of the same commit as the native library: the format can stay the same while the compiler learns a new pseudo
+element. A library skips the selectors of one that it does not know. 0.0.9 to 0.0.11 take them for `::marker`. A
+malformed batch is refused at the broken operation: the operations before it are applied, and an error is printed. An
 operation that makes no sense, such as an unknown id, does nothing. That includes a picture or a control for an element
 that is gone, a child for a text, and the root or an element outside the document in the top layer.
 

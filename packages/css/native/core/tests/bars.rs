@@ -252,6 +252,27 @@ fn some_boxes_have_no_bar() {
 }
 
 #[test]
+fn a_rule_for_a_pseudo_element_that_nobody_knows_changes_nothing() {
+    // `::-webkit-scrollbar` is the last one that this engine knows, so a newer compiler numbers its own from 14.
+    let table: &[u8] = include_bytes!("scrollbars.vgcss");
+    // The number, four bytes of specificity, then one compound with one part.
+    let is_known = |part: &[u8]| part[0] == 13 && part[5..] == [1, 0, 1];
+    for number in [14, 255] {
+        let mut newer = table.to_vec();
+        let places: Vec<usize> = table.windows(8).enumerate().filter(|(_, part)| is_known(part)).map(|(at, _)| at).collect();
+        assert_eq!(places.len(), 3);
+        for at in places {
+            newer[at] = number;
+        }
+        let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "hide", LIST), (3, 2, "div", "", "height: 1200px")]);
+        page.engine.load(&newer, false).unwrap();
+        page.at(1000.0);
+        page.wake(2);
+        assert_eq!(page.bars().len(), 1, "{number}");
+    }
+}
+
+#[test]
 fn the_colour_comes_from_the_background_or_the_theme() {
     let fill = |style: &str, dark: bool| {
         let style = format!("{LIST}; {style}");
