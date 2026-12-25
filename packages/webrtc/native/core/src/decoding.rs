@@ -9,6 +9,7 @@ use crate::video::{Decoder, OpenDecoder, Output};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{SyncSender, sync_channel};
+use std::thread::JoinHandle;
 use std::time::Instant;
 
 /// Two seconds of pictures. A decoder that is further behind does not catch up.
@@ -17,6 +18,7 @@ const MAX_UNITS: usize = 60;
 struct Threaded {
     units: SyncSender<(Vec<u8>, i64)>,
     closed: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
 }
 
 /// Opens and uses the decoders of `open` on threads of their own. A unit that cannot be decoded gives no picture.
@@ -37,8 +39,8 @@ pub fn on_threads(open: impl Fn(Arc<Output>) -> Option<Box<dyn Decoder>> + Send 
                 }
             }
         };
-        finish_later(std::thread::Builder::new().name("webrtc-video".into()).spawn(work).ok()?);
-        Some(Box::new(Threaded { units, closed }))
+        let thread = std::thread::Builder::new().name("webrtc-video".into()).spawn(work).ok()?;
+        Some(Box::new(Threaded { units, closed, thread: Some(thread) }))
     })
 }
 
@@ -51,6 +53,8 @@ impl Decoder for Threaded {
 impl Drop for Threaded {
     fn drop(&mut self) {
         self.closed.store(true, Ordering::Relaxed);
+        // It waits for units, so it ends when `units` is gone, right after this.
+        self.thread.take().into_iter().for_each(finish_later);
     }
 }
 

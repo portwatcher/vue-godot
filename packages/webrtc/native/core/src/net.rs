@@ -73,12 +73,17 @@ pub struct Handle {
     input: Sender<Message>,
     waker: Arc<Waker>,
     events: Events,
-    worker: Option<JoinHandle<()>>,
 }
 
-/// The threads of closed connections, and those of decoders. They end within milliseconds, and the library must not go
-/// away before that.
-static CLOSING: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
+struct Running {
+    thread: JoinHandle<()>,
+    /// To end the thread of a connection that nobody has closed. The others end without that.
+    connection: Option<(Sender<Message>, Arc<Waker>)>,
+}
+
+/// The threads of connections and of closed decoders. They need some milliseconds to end, and the library must not go away
+/// before that.
+static RUNNING: Mutex<Vec<Running>> = Mutex::new(Vec::new());
 
 fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -101,8 +106,9 @@ impl Handle {
             waker: waker.clone(),
             events: events.clone(),
         };
-        let worker = std::thread::Builder::new().name("webrtc".into()).spawn(move || worker.run())?;
-        Ok(Handle { input, waker, events, worker: Some(worker) })
+        let thread = std::thread::Builder::new().name("webrtc".into()).spawn(move || worker.run())?;
+        remember(Running { thread, connection: Some((input.clone(), waker.clone())) });
+        Ok(Handle { input, waker, events })
     }
 
     fn tell(&self, message: Message) {
@@ -143,24 +149,35 @@ impl Handle {
 impl Drop for Handle {
     fn drop(&mut self) {
         self.tell(Message::Close);
-        if let Some(worker) = self.worker.take() {
-            finish_later(worker);
-        }
     }
+}
+
+fn remember(running: Running) {
+    let mut all = locked(&RUNNING);
+    all.retain(|one| !one.thread.is_finished());
+    all.push(running);
 }
 
 /// For a thread that ends without `finish`, but not at once.
 pub fn finish_later(thread: JoinHandle<()>) {
-    let mut closing = locked(&CLOSING);
-    closing.retain(|thread| !thread.is_finished());
-    closing.push(thread);
+    remember(Running { thread, connection: None });
 }
 
-/// Waits for the threads of closed connections.
+/// Ends all connections and waits for the threads. No other connection may start meanwhile.
 pub fn finish() {
     loop {
-        let Some(thread) = locked(&CLOSING).pop() else { return };
-        let _ = thread.join();
+        // The end of a connection can add the thread of its decoder.
+        let all = std::mem::take(&mut *locked(&RUNNING));
+        if all.is_empty() {
+            return;
+        }
+        for (input, waker) in all.iter().filter_map(|one| one.connection.as_ref()) {
+            let _ = input.send(Message::Close);
+            let _ = waker.wake();
+        }
+        for one in all {
+            let _ = one.thread.join();
+        }
     }
 }
 
@@ -507,7 +524,13 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clock::StreamClock;
+    use crate::decoding::on_threads;
+    use crate::video::{Decoder, Unit, VideoTrack};
     use serde_json::{Value, json};
+
+    /// `finish()` ends the connections of the other tests too.
+    static ALONE: Mutex<()> = Mutex::new(());
 
     fn wait(handle: &Handle, what: impl Fn(&Value) -> bool) -> Value {
         let end = Instant::now() + Duration::from_secs(20);
@@ -523,6 +546,7 @@ mod tests {
 
     #[test]
     fn a_panic_ends_one_connection() {
+        let _alone = locked(&ALONE);
         let stats = |id| Command::Stats { id };
         let open = || Handle::new(Arc::new(|_| None)).unwrap();
         let (broken, other) = (open(), open());
@@ -536,6 +560,34 @@ mod tests {
         other.command(stats(3));
         assert!(wait(&other, |event| event["id"] == 3)["value"].is_object());
         drop((broken, other));
+        finish();
+    }
+
+    struct Nothing;
+
+    impl Decoder for Nothing {
+        fn decode(&mut self, _: &[u8], _: i64) -> bool {
+            true
+        }
+    }
+
+    /// The app ends, and somebody still holds a connection and its picture.
+    #[test]
+    fn the_library_goes_first() {
+        let _alone = locked(&ALONE);
+        let connection = Handle::new(Arc::new(|_| None)).unwrap();
+        let mut track = VideoTrack::new(on_threads(|_| Some(Box::new(Nothing))));
+        track.add(Arc::default());
+        let unit = Unit { data: [0; 9].into(), ticks: 0, is_key: true, is_next: true };
+        track.receive(unit, StreamClock::new(90_000), Instant::now());
+        let (done, ended) = channel();
+        std::thread::spawn(move || {
+            finish();
+            done.send(())
+        });
+        assert!(ended.recv_timeout(Duration::from_secs(5)).is_ok());
+        connection.command(Command::Gather);
+        drop((connection, track));
         finish();
     }
 
