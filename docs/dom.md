@@ -184,26 +184,26 @@ Look at the default again when Vue 3.6 is stable, Vue Router accepts it as a pee
 
 `npm run bench:vapor`: the same templates, `godot-js-runtime` 0.4.0, release library, production mode of Vue.
 7 starts of 15 rounds. Each start is a new process, the variants take turns, and a cell has the median of the starts, with the lowest and the highest.
-Other programs were running on the MacBook (system load 12 to 15 on 12 cores), so compare the columns and not the single numbers.
+Other programs were running on the MacBook (system load 7 to 11 on 12 cores), so compare the columns and not the single numbers.
 
 | JavaScript, ms | VDOM 3.5 | VDOM 3.6 | Vapor | Vapor with `vaporInteropPlugin` |
 |---|---|---|---|---|
 | **1,002 elements in one template** | | | | |
-| Mount | 6.37 (5.73–16.2) | 6.13 (5.86–8.70), −4 % | 4.83 (3.86–8.59), −24 % | 5.01 (4.43–6.16), −21 % |
-| One class | 2.47 (2.32–6.26) | 2.47 (2.37–3.68), +0 % | 0.042 (0.023–0.064), −98 % | 0.066 (0.050–0.11), −97 % |
-| 50 texts | 2.42 (2.25–5.90) | 2.35 (2.28–3.56), −3 % | 0.34 (0.27–0.84), −86 % | 0.37 (0.31–0.52), −85 % |
-| Reverse | 2.58 (2.48–5.77) | 2.58 (2.49–4.51), −0 % | 0.31 (0.28–0.61), −88 % | 0.32 (0.30–0.38), −88 % |
-| Unmount | 0.78 (0.74–1.97) | 0.79 (0.76–1.40), +2 % | 0.72 (0.60–1.53), −7 % | 0.87 (0.72–1.06), +11 % |
+| Mount | 5.65 (5.33–6.05) | 5.81 (5.31–6.39), +3 % | 3.78 (3.55–4.01), −33 % | 3.74 (3.59–4.62), −34 % |
+| One class | 2.34 (2.13–2.50) | 2.35 (2.14–2.46), +1 % | 0.023 (0.015–0.030), −99 % | 0.030 (0.023–0.073), −99 % |
+| 50 texts | 2.28 (2.07–2.41) | 2.27 (2.07–2.46), −0 % | 0.26 (0.23–0.30), −88 % | 0.26 (0.24–0.40), −88 % |
+| Reverse | 2.43 (2.25–2.64) | 2.54 (2.24–2.69), +5 % | 0.28 (0.26–0.30), −88 % | 0.28 (0.27–0.33), −88 % |
+| Unmount | 0.75 (0.67–0.82) | 0.76 (0.67–0.80), +2 % | 0.60 (0.56–0.66), −20 % | 0.65 (0.60–0.83), −13 % |
 | **The same page, 3 components in each row** | | | | |
-| Mount | 29.9 (26.8–34.0) | 28.6 (26.9–37.3), −4 % | 19.5 (18.4–27.2), −35 % | 21.3 (19.5–26.0), −29 % |
-| One class | 0.94 (0.87–0.98) | 0.96 (0.93–1.12), +1 % | 0.73 (0.67–0.85), −22 % | 0.85 (0.70–1.77), −10 % |
-| 50 texts | 4.18 (3.67–5.04) | 4.00 (3.83–5.29), −4 % | 1.05 (0.93–1.36), −75 % | 1.14 (0.97–1.45), −73 % |
-| Reverse | 1.09 (1.02–1.36) | 1.20 (1.07–1.36), +10 % | 0.37 (0.34–0.43), −66 % | 0.38 (0.34–0.47), −65 % |
-| Unmount | 2.37 (2.15–3.04) | 2.50 (2.15–2.82), +5 % | 1.84 (1.66–2.69), −22 % | 2.31 (1.96–3.38), −3 % |
+| Mount | 26.3 (24.3–35.8) | 26.7 (24.1–33.1), +2 % | 18.4 (17.7–33.0), −30 % | 20.3 (18.2–25.9), −23 % |
+| One class | 0.85 (0.78–1.21) | 0.91 (0.79–1.11), +7 % | 0.70 (0.62–0.80), −18 % | 0.76 (0.64–0.89), −11 % |
+| 50 texts | 3.68 (3.39–4.54) | 3.72 (3.43–4.59), +1 % | 1.00 (0.87–1.33), −73 % | 1.09 (0.89–1.27), −70 % |
+| Reverse | 1.03 (0.94–1.21) | 1.10 (0.96–1.30), +7 % | 0.37 (0.32–0.52), −64 % | 0.37 (0.32–0.49), −64 % |
+| Unmount | 2.19 (1.89–3.17) | 2.29 (1.91–2.90), +4 % | 1.76 (1.56–1.97), −20 % | 2.41 (1.75–2.84), +10 % |
 | **A virtual list** | | | | |
-| Mount | 0.82 (0.76–0.94) | 0.79 (0.76–0.88), −4 % | 0.62 (0.58–0.68), −25 % | 0.67 (0.64–1.82), −19 % |
-| Frame, 1 row | 0.34 (0.32–0.42) | 0.33 (0.32–0.45), −3 % | 0.16 (0.15–0.19), −54 % | 0.17 (0.16–0.91), −51 % |
-| Frame, 4 rows | 0.53 (0.47–0.58) | 0.50 (0.47–0.72), −5 % | 0.29 (0.28–0.33), −45 % | 0.30 (0.29–1.62), −43 % |
+| Mount | 0.78 (0.71–0.86) | 0.75 (0.71–0.81), −4 % | 0.60 (0.53–0.65), −23 % | 0.65 (0.58–0.81), −17 % |
+| Frame, 1 row | 0.33 (0.30–0.37) | 0.32 (0.30–0.39), −2 % | 0.15 (0.14–0.16), −54 % | 0.16 (0.15–0.21), −51 % |
+| Frame, 4 rows | 0.46 (0.44–0.57) | 0.46 (0.45–0.59), +0 % | 0.28 (0.26–0.31), −40 % | 0.29 (0.27–0.37), −37 % |
 | Heap of the first page, KB | 1,302 | 1,301 (−0 %) | 927 (−29 %) | 934 (−28 %) |
 | Heap of the second page, KB | 5,009 | 4,684 (−6 %) | 2,794 (−44 %) | 2,971 (−41 %) |
 | Heap at the start, KB | 9,021 | 9,012 | 9,142 | 10,232 |
@@ -211,19 +211,19 @@ Other programs were running on the MacBook (system load 12 to 15 on 12 cores), s
 
 - The mount takes a quarter to a third less JavaScript. More than half of what is left is this DOM, which clones the rows and writes them to the batch. Vapor does not change that part.
 - An update costs what changes, not what the page has. Most of them take a half to a hundredth of the time.
-- Two gain less. "One class" on the second page gives a new `chosen` to each of the 143 rows, so 143 effects run. In "4 rows" the building of the rows counts, and that gains as much as a mount.
+- Two gain less. "One class" on the second page gives a new `chosen` to each of the 143 rows, so 143 effects run. In "4 rows" the building of the rows counts as well.
 - Vue 3.6 with the virtual DOM is as fast as 3.5.
 
-The engine does the same work for both, so a frame becomes shorter by its script only (3 starts, system load 18 to 20):
+The engine does the same work for both, so a frame becomes shorter by its script only (5 starts, system load 7 to 13):
 
 | ms | JavaScript, VDOM 3.5 | JavaScript, Vapor | Native call, layout and paint, VDOM 3.5 | The same, Vapor |
 |---|---|---|---|---|
-| Mount, first page | 6.77 (6.19–10.6) | 4.39 (4.23–4.69), −35 % | 15.3 (13.7–24.8) | 17.6 (15.6–17.9) |
-| Mount, second page | 30.8 (28.3–31.1) | 19.6 (18.5–25.6), −37 % | 14.0 (14.0–15.7) | 15.0 (13.4–19.7) |
-| One class, first page | 2.48 (2.45–3.40) | 0.058 (0.056–0.060), −98 % | 0.37 (0.36–0.47) | 0.38 (0.28–0.39) |
-| 50 texts, first page | 2.96 (2.31–4.36) | 0.38 (0.35–0.42), −87 % | 1.14 (0.95–1.96) | 1.04 (0.86–1.18) |
-| Reverse, first page | 2.99 (2.59–5.06) | 0.39 (0.34–0.40), −87 % | 2.60 (2.41–4.94) | 2.76 (2.65–3.05) |
-| A frame of the virtual list, 1 row | 0.40 (0.32–0.52) | 0.21 (0.16–0.28), −48 % | 0.42 (0.31–0.62) | 0.41 (0.33–0.52) |
+| Mount, first page | 5.79 (5.68–6.05) | 4.00 (3.69–6.64), −31 % | 13.9 (12.9–14.3) | 13.3 (12.1–23.2) |
+| Mount, second page | 25.9 (25.2–67.1) | 18.4 (17.2–56.2), −29 % | 13.7 (12.7–25.2) | 13.3 (12.2–27.8) |
+| One class, first page | 2.40 (2.36–2.58) | 0.047 (0.033–0.056), −98 % | 0.33 (0.29–0.35) | 0.25 (0.20–0.32) |
+| 50 texts, first page | 2.31 (2.23–2.44) | 0.32 (0.31–0.37), −86 % | 0.98 (0.87–1.16) | 0.75 (0.66–1.27) |
+| Reverse, first page | 2.64 (2.46–3.20) | 0.31 (0.28–0.37), −88 % | 2.43 (2.40–2.69) | 2.31 (2.04–3.82) |
+| A frame of the virtual list, 1 row | 0.31 (0.31–0.43) | 0.15 (0.15–0.28), −50 % | 0.29 (0.29–0.44) | 0.30 (0.28–0.42) |
 
 ### Where the modes meet
 
@@ -232,10 +232,10 @@ the heap at the start. After that it matters how often the mode changes, not tha
 
 | 143 rows of 3 components, ms | All VDOM 3.5 | All Vapor | Vapor page and rows, 2 VDOM components in each row | VDOM page, Vapor rows |
 |---|---|---|---|---|
-| Mount | 29.9 (26.8–34.0) | 21.3 (19.5–26.0), −29 % | 47.8 (39.2–77.3), +60 % | 23.9 (20.2–31.1), −20 % |
-| One class | 0.94 (0.87–0.98) | 0.85 (0.70–1.77), −10 % | 0.89 (0.78–1.56), −5 % | 1.18 (0.96–1.31), +26 % |
-| 50 texts | 4.18 (3.67–5.04) | 1.14 (0.97–1.45), −73 % | 3.95 (3.32–5.00), −5 % | 2.56 (1.96–2.92), −39 % |
-| Reverse | 1.09 (1.02–1.36) | 0.38 (0.34–0.47), −65 % | 0.50 (0.41–0.62), −54 % | 1.42 (1.19–2.15), +30 % |
+| Mount | 26.3 (24.3–35.8) | 20.3 (18.2–25.9), −23 % | 43.2 (36.7–94.3), +64 % | 21.2 (18.8–26.3), −20 % |
+| One class | 0.85 (0.78–1.21) | 0.76 (0.64–0.89), −11 % | 0.89 (0.67–2.22), +5 % | 1.04 (0.83–1.45), +22 % |
+| 50 texts | 3.68 (3.39–4.54) | 1.09 (0.89–1.27), −70 % | 3.62 (2.93–7.63), −2 % | 2.24 (1.79–3.05), −39 % |
+| Reverse | 1.03 (0.94–1.21) | 0.37 (0.32–0.49), −64 % | 0.44 (0.33–0.58), −57 % | 1.30 (1.11–1.64), +26 % |
 | Heap of the page, KB | 5,009 | 2,971 | 8,484 | 3,113 |
 
 "All Vapor" here is a Vapor page in an app made with `createApp`, so a VDOM frame around a Vapor page costs the plugin and little else. A VDOM component in every
