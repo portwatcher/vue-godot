@@ -100,12 +100,15 @@ export function createSharedCases(api, urlData) {
     GodotAbortController,
     GodotAbortSignal,
     GodotBlob,
+    GodotBroadcastChannel,
     GodotDOMException,
     GodotEvent,
     GodotEventTarget,
     GodotFile,
     GodotFormData,
     GodotHeaders,
+    GodotMessageChannel,
+    GodotMessageEvent,
     GodotRequest,
     GodotResponse,
     GodotTextDecoder,
@@ -117,6 +120,12 @@ export function createSharedCases(api, urlData) {
     ReadableStream,
     structuredClone,
   } = api
+
+  const tick = () => new Promise((resolve) => api.setTimeout(resolve, 20))
+  const until = async (done) => {
+    for (let round = 0; round < 100 && !done(); round++) await tick()
+    check(done(), 'nothing arrived within two seconds')
+  }
 
   return [
     ['URL: web-platform-tests data', () => runUrlData(api, urlData)],
@@ -452,6 +461,76 @@ export function createSharedCases(api, urlData) {
         equal(buffer.byteLength, 4, 'a failed clone keeps the buffer')
         structuredClone(1, { transfer: [buffer] })
         equal(buffer.byteLength, 0, 'a listed buffer is always detached')
+      },
+    ],
+    [
+      'MessageChannel: order, start, clone, close',
+      async () => {
+        const { port1, port2 } = new GodotMessageChannel()
+        const got = []
+        const next = (count) => until(() => got.length === count)
+        const sent = { list: [1] }
+        port1.postMessage(sent)
+        sent.list.push(2)
+        port1.postMessage('b')
+        port2.addEventListener('message', (event) => got.push(event.data))
+        await tick()
+        equal(got.length, 0, 'a listener does not start the port')
+        port2.start()
+        equal(got.length, 0, 'a message arrives in a later task')
+        await next(2)
+        equal(JSON.stringify(got), '[{"list":[1]},"b"]')
+
+        let event
+        port1.onmessage = (message) => {
+          event = message
+          got.push(message.data)
+        }
+        const buffer = new Uint8Array([7]).buffer
+        port2.postMessage(buffer, [buffer])
+        equal(buffer.byteLength, 0, 'the buffer moved')
+        await next(3)
+        equal([...new Uint8Array(got[2])], [7])
+        check(event instanceof GodotMessageEvent && event.target === port1)
+        equal(thrown(() => port1.postMessage(() => 1)).name, 'DataCloneError')
+
+        port1.postMessage('sent before the close')
+        port1.close()
+        port1.postMessage('lost')
+        port2.postMessage('lost')
+        await next(4)
+        await tick()
+        equal(got.slice(3), ['sent before the close'])
+      },
+    ],
+    [
+      'BroadcastChannel: same name, not itself, closed',
+      async () => {
+        const [a, b, c, other] = ['x', 'x', 'x', 'y'].map(
+          (name) => new GodotBroadcastChannel(name),
+        )
+        const got = []
+        const listen = (channel, label) => {
+          channel.onmessage = ({ data }) => got.push([label, data])
+        }
+        listen(a, 'a')
+        listen(b, 'b')
+        listen(c, 'c')
+        listen(other, 'other')
+        a.postMessage({ n: 1 })
+        c.close()
+        b.postMessage(2)
+        await until(() => got.length === 2)
+        await tick()
+        equal(JSON.stringify(got), '[["b",{"n":1}],["a",2]]')
+        equal(
+          thrown(() => c.postMessage(1)).name,
+          'InvalidStateError',
+          'a closed channel cannot send',
+        )
+        check(thrown(() => new GodotBroadcastChannel()) instanceof TypeError)
+        equal(thrown(() => a.postMessage(Symbol('s'))).name, 'DataCloneError')
+        for (const channel of [a, b, other]) channel.close()
       },
     ],
     [

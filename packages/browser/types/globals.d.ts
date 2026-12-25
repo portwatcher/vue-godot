@@ -29,7 +29,11 @@ declare global {
   type MediaStream = import('../dist/media-devices.js').GodotMediaStream
   type MediaStreamTrack =
     import('../dist/media-devices.js').GodotMediaStreamTrack
-  type MessageEvent = import('../dist/websocket.js').GodotMessageEvent
+  type MessageEvent<Data = string | ArrayBuffer | Blob> =
+    import('../dist/message-event.js').GodotMessageEvent<Data>
+  type MessageChannel = import('../dist/messaging.js').GodotMessageChannel
+  type MessagePort = import('../dist/messaging.js').GodotMessagePort
+  type BroadcastChannel = import('../dist/messaging.js').GodotBroadcastChannel
   type Navigator = import('../dist/navigator.js').GodotNavigator
   type Notification = import('../dist/notifications.js').GodotNotification
   type NotificationOptions =
@@ -94,7 +98,10 @@ declare global {
   var MediaDevices: typeof import('../dist/media-devices.js').GodotMediaDevices
   var MediaStream: typeof import('../dist/media-devices.js').GodotMediaStream
   var MediaStreamTrack: typeof import('../dist/media-devices.js').GodotMediaStreamTrack
-  var MessageEvent: typeof import('../dist/websocket.js').GodotMessageEvent
+  var MessageEvent: typeof import('../dist/message-event.js').GodotMessageEvent
+  var MessageChannel: typeof import('../dist/messaging.js').GodotMessageChannel
+  var MessagePort: typeof import('../dist/messaging.js').GodotMessagePort
+  var BroadcastChannel: typeof import('../dist/messaging.js').GodotBroadcastChannel
   var Navigator: typeof import('../dist/navigator.js').GodotNavigator
   var Notification: typeof import('../dist/notifications.js').GodotNotification
   var PermissionStatus: typeof import('../dist/navigator.js').GodotPermissionStatus

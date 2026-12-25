@@ -55,6 +55,8 @@ export const requiredBrowserSmokeNames = [
   'URLSearchParams',
   'streams',
   'structuredClone',
+  'MessageChannel',
+  'BroadcastChannel',
   'AbortSignal',
   'navigator.languages',
   'window',
@@ -196,6 +198,42 @@ export async function runBrowserSmokeTests(
     )
   } catch (error) {
     results.push(failFromError('structuredClone', error))
+  }
+
+  try {
+    const { port1, port2 } = new MessageChannel()
+    const answer = new Promise<unknown>((resolve) => {
+      port1.onmessage = (event) => resolve(event.data)
+    })
+    port2.postMessage('hello')
+    const data = await answer
+    port1.close()
+    results.push(
+      data === 'hello'
+        ? pass('MessageChannel', 'ok')
+        : fail('MessageChannel', String(data)),
+    )
+  } catch (error) {
+    results.push(failFromError('MessageChannel', error))
+  }
+
+  try {
+    const sender = new BroadcastChannel('smoke')
+    const receiver = new BroadcastChannel('smoke')
+    const answer = new Promise<unknown>((resolve) => {
+      receiver.onmessage = (event) => resolve(event.data)
+    })
+    sender.postMessage('hello')
+    const data = await answer
+    sender.close()
+    receiver.close()
+    results.push(
+      data === 'hello'
+        ? pass('BroadcastChannel', 'ok')
+        : fail('BroadcastChannel', String(data)),
+    )
+  } catch (error) {
+    results.push(failFromError('BroadcastChannel', error))
   }
 
   try {
