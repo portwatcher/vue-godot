@@ -1,4 +1,5 @@
 // Shared steps of the fixture build, the benchmark and the parity tool.
+import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
@@ -139,14 +140,22 @@ export async function readInChrome(documentHtml, { width = 412, height = 915, ra
       const out = []
       const isSeen = (node) => node.checkVisibility({ visibilityProperty: true, opacityProperty: true })
       const isShape = (node) => node instanceof SVGElement && node.ownerSVGElement !== null
+      const union = (rects) => {
+        const [x, y] = [Math.min(...rects.map((r) => r.left)), Math.min(...rects.map((r) => r.top))]
+        return new DOMRect(x, y, Math.max(...rects.map((r) => r.right)) - x, Math.max(...rects.map((r) => r.bottom)) - y)
+      }
       const visit = (node, parent) => {
         const id = out.length + 1
         if (node.nodeType === Node.TEXT_NODE) {
           const range = document.createRange()
           range.selectNodeContents(node)
-          const r = range.getBoundingClientRect()
+          const all = [...range.getClientRects()]
+          // A line that ends with an ellipsis comes twice: the whole text, and then the part that shows.
+          const isWhole = (line, next) => next && next.x === line.x && next.y === line.y && next.height === line.height && next.width < line.width
+          const lines = all.filter((line, index) => !isWhole(line, all[index + 1]))
+          const r = lines.length === all.length ? range.getBoundingClientRect() : union(lines)
           const host = node.parentElement
-          out.push({ id, parent, seen: isSeen(host), shape: isShape(host) || host instanceof SVGElement, text: node.data, rect: [r.x + scrollX, r.y + scrollY, r.width, r.height], lines: [...range.getClientRects()].map((line) => [line.x + scrollX, line.y + scrollY, line.width, line.height]) })
+          out.push({ id, parent, seen: isSeen(host), shape: isShape(host) || host instanceof SVGElement, text: node.data, rect: [r.x + scrollX, r.y + scrollY, r.width, r.height], lines: lines.map((line) => [line.x + scrollX, line.y + scrollY, line.width, line.height]) })
           return
         }
         if (node.nodeType !== Node.ELEMENT_NODE || node.tagName === 'HEAD') return
@@ -197,33 +206,50 @@ export function mountBatch(nodes) {
   return packBatch(batch.take())
 }
 
-/** A Godot project that loads the built add-on. */
-export function godotProject() {
-  const project = path.join(artifacts, 'project')
-  const library = path.join(packageRoot, 'addon/vuegodot_css/bin/libvuegodot_css.macos.template_release.dylib')
+const ADDON = path.join(packageRoot, 'addon/vuegodot_css')
+const LIBRARIES = {
+  darwin: ['macos', 'libvuegodot_css.macos.template_release.dylib'],
+  win32: ['windows', 'libvuegodot_css.windows.template_release.x86_64.dll'],
+}
+
+/**
+ * A Godot project that loads the built release library. With `shipped` it has the add-on as an app installs it, whose
+ * `.gdextension` gives an editor the debug library.
+ */
+export function godotProject({ shipped = false } = {}) {
+  const project = path.join(artifacts, shipped ? 'project-shipped' : 'project')
+  const [platform, name] = LIBRARIES[process.platform] ?? assert.fail(`There is no library for ${process.platform}`)
+  // Godot reads a backslash in a string as an escape.
+  const library = path.join(ADDON, 'bin', name).replaceAll('\\', '/')
   if (!fs.existsSync(library)) throw new Error('Run `npm run build:native --workspace=packages/css` first')
   fs.mkdirSync(path.join(project, '.godot'), { recursive: true })
   fs.writeFileSync(path.join(project, 'project.godot'), 'config_version=5\n[application]\nconfig/name="css harness"\n[rendering]\nrenderer/rendering_method="gl_compatibility"\n')
-  fs.writeFileSync(
-    path.join(project, 'css.gdextension'),
-    `[configuration]\nentry_symbol = "vuegodot_css_library_init"\ncompatibility_minimum = "4.8"\n[libraries]\nmacos = "${library}"\n`,
-  )
-  fs.writeFileSync(path.join(project, '.godot/extension_list.cfg'), 'res://css.gdextension\n')
+  if (shipped) {
+    fs.cpSync(ADDON, path.join(project, 'addons/vuegodot_css'), { recursive: true })
+  } else {
+    fs.writeFileSync(
+      path.join(project, 'css.gdextension'),
+      `[configuration]\nentry_symbol = "vuegodot_css_library_init"\ncompatibility_minimum = "4.8"\n[libraries]\n${platform} = "${library}"\n`,
+    )
+  }
+  fs.writeFileSync(path.join(project, '.godot/extension_list.cfg'), `res://${shipped ? 'addons/vuegodot_css/vuegodot_css' : 'css'}.gdextension\n`)
   fs.copyFileSync(path.join(packageRoot, 'scripts/harness.gd'), path.join(project, 'harness.gd'))
   return project
 }
 
 /** Runs the harness and returns its JSON answer. `draw` renders pictures, without a window on a Mac. */
-export function runGodot(job, { draw = false } = {}) {
+export function runGodot(job, { draw = false, shipped = false } = {}) {
   const godot = process.env.GODOT_BIN
   if (!godot) throw new Error('Set GODOT_BIN to a Godot 4.8 or later binary')
-  const project = godotProject()
+  const project = godotProject({ shipped })
   const base = path.join(artifacts, `${job.name}.${job.mode}`)
   const jobFile = `${base}.job.json`
   const outFile = `${base}.out.json`
   fs.rmSync(outFile, { force: true })
   fs.writeFileSync(jobFile, JSON.stringify({ ...job, out: outFile }))
-  const args = ['--path', project, '--audio-driver', 'Dummy', draw ? '--disable-vsync' : '--headless', '--script', 'res://harness.gd', '--', jobFile]
+  // ANGLE draws with Direct3D, also on a computer without an OpenGL driver.
+  const drawing = ['--disable-vsync', ...(process.platform === 'win32' ? ['--rendering-driver', 'opengl3_angle'] : [])]
+  const args = ['--path', project, '--audio-driver', 'Dummy', ...(draw ? drawing : ['--headless']), '--script', 'res://harness.gd', '--', jobFile]
   const command = draw ? windowless(godot, args, job.viewport) : [godot, args]
   const result = spawnSync(...command, { encoding: 'utf8', timeout: 90_000 })
   if (!fs.existsSync(outFile)) {

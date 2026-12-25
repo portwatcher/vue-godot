@@ -8,7 +8,7 @@ EnsureSConsVersion(4, 0)
 env = SConscript("third_party/godot-cpp/SConstruct")
 core = ARGUMENTS.get("core")
 if not core:
-    raise SystemExit("core=<path of libvuegodot_css_core.a> is required")
+    raise SystemExit("core=<path of the Rust core, a static library> is required")
 
 # Objects of several platforms live side by side.
 env["SHOBJSUFFIX"] = ".%s.%s.%s.os" % (env["platform"], env["target"], env["arch"])
@@ -17,6 +17,14 @@ if env["platform"] == "android":
     name.append(env["arch"])
     # Devices with 16 KB pages refuse a library with 4 KB segments.
     env.Append(LINKFLAGS=["-static-libstdc++", "-Wl,-z,max-page-size=16384"])
+elif env["platform"] == "windows":
+    name.append(env["arch"])
+    # The sources have letters of other scripts. By the standard, a template of godot-cpp does not see names of the file
+    # that uses it; without /permissive- it does.
+    env.Append(CCFLAGS=["/utf-8", "/permissive-"])
+    # What the Rust standard library calls (`cargo rustc -- --print native-static-libs`).
+    env.Append(LIBS=["kernel32", "ntdll", "userenv", "ws2_32", "dbghelp"])
+    env["no_import_lib"] = True
 
 sources = Glob("src/*.cpp")
 target = env.File("../addon/vuegodot_css/bin/libvuegodot_css.%s%s" % (".".join(name), env["SHLIBSUFFIX"]))
