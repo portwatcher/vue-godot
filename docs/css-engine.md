@@ -437,7 +437,9 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
 - 2026-12-25: `getRects(ids)`, and `distance` in the `scroll` event: how many pixels of the viewport the content can have moved at
   most. It is missing when a transition or animation can have moved something too. Both are for `IntersectionObserver`, which
   asks only for the boxes that can have crossed an edge. No call has changed.
-- 2026-12-25: the side buttons of a mouse arrive, and `:active` is also for the middle, the right and the side buttons.
+- 2026-12-25: `editText(id, inputType, text)`, for the Cut and Paste of a menu that the page draws (asked by the DOM layer).
+  `setTextState` ends the undo history. A host of your own needs the method too. The side buttons of a mouse arrive now, and `:active` is also
+  for the middle, the right and the side buttons.
 
 ### Errors
 

@@ -56,6 +56,7 @@ export class NullHost implements ElementHost {
     return { value: '', selectionStart: 0, selectionEnd: 0 }
   }
   setTextState(_id: number, _state: Partial<TextControlState>): void {}
+  editText(): void {}
   dispose(): void {}
 }
 

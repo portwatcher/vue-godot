@@ -1519,6 +1519,14 @@ void CssSurface::set_text_selection(int64_t id, int64_t start, int64_t end) {
 	queue_render();
 }
 
+void CssSurface::edit_text(int64_t id, const String &input_type, const String &text) {
+	const CharString kind = input_type.utf8();
+	const CharString data = text.utf8();
+	bool known = false;
+	nested([&] { known = vgcss_edit_text(engine, uint32_t(id), utf8_of(kind), size_t(kind.length()), utf8_of(data), size_t(data.length())); });
+	ERR_FAIL_COND_MSG(!known, vformat("edit_text() does not know the input type \"%s\".", input_type));
+}
+
 // ----------------------------------------------------------------- public API
 
 bool CssSurface::load_table(const PackedByteArray &table, bool user_agent) {
@@ -1659,6 +1667,7 @@ void CssSurface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_text_state", "id"), &CssSurface::get_text_state);
 	ClassDB::bind_method(D_METHOD("set_text_value", "id", "value"), &CssSurface::set_text_value);
 	ClassDB::bind_method(D_METHOD("set_text_selection", "id", "start", "end"), &CssSurface::set_text_selection);
+	ClassDB::bind_method(D_METHOD("edit_text", "id", "input_type", "text"), &CssSurface::edit_text);
 	ClassDB::bind_method(D_METHOD("get_computed_value", "id", "property", "pseudo"), &CssSurface::get_computed_value, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("set_texture", "id", "texture"), &CssSurface::set_texture);
 	ClassDB::bind_method(D_METHOD("set_control", "id", "control"), &CssSurface::set_control);

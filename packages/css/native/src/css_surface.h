@@ -227,6 +227,7 @@ public:
 	Array get_text_state(int64_t id);
 	void set_text_value(int64_t id, const String &value);
 	void set_text_selection(int64_t id, int64_t start, int64_t end);
+	void edit_text(int64_t id, const String &input_type, const String &text);
 	/// Resolved value of a property. `pseudo` is 0 for the element, 1 for `::before`, 2 for `::after`.
 	String get_computed_value(int64_t id, const String &property, int64_t pseudo);
 	/// Shows a texture in the content box of an element; null takes it away.

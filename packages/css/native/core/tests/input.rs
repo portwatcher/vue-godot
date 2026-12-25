@@ -58,6 +58,12 @@ impl Page {
     fn select(&mut self, id: u32, start: u32, end: u32) {
         self.engine.set_text_state(self.engine.node_of(id), None, Some((start, end)));
     }
+    /// An edit of a menu of the page. Gives the events, or nothing for an unknown type.
+    fn edit(&mut self, kind: &str, text: &str, prevented: &[&str]) -> Option<Vec<String>> {
+        let known = self.engine.edit_text(self.engine.node_of(2), kind, text);
+        let events = self.drain(prevented);
+        known.then_some(events)
+    }
     fn tap(&mut self, kind: PointerKind, x: f32, y: f32) -> Vec<String> {
         self.point(0, kind, x, y);
         let mut out = self.drain(&[]);
@@ -874,6 +880,68 @@ fn a_long_press_leaves_the_text_alone() {
         page.drain(&[]);
         assert_eq!(page.range(2), (4, 7));
     }
+}
+
+#[test]
+fn an_edit_of_a_menu_is_one_of_the_user() {
+    let edited = ["beforeinput:2", "input:2", "selectionchange:2"].map(String::from).to_vec();
+    let mut page = text_page("input", "width: 300px");
+    page.type_text("one two three");
+    page.select(2, 4, 8);
+    assert_eq!(page.edit("deleteByCut", "not used", &[]), Some(edited.clone()));
+    assert_eq!(page.text(2), ("one three".into(), 4, 4));
+    // Nothing is selected, so there is nothing to cut, and an empty clipboard pastes nothing.
+    assert_eq!([page.edit("deleteByCut", "", &[]), page.edit("insertFromPaste", "", &[])], [Some(vec![]), Some(vec![])]);
+    page.select(2, 0, 3);
+    assert_eq!(page.edit("insertFromPaste", "li\r\nne", &[]), Some(edited.clone()));
+    assert_eq!(page.text(2), ("line three".into(), 4, 4), "a field with one line has no line breaks");
+
+    // Each one is a step to undo and to do again, and the typing before it too.
+    let mut values = vec![];
+    for (key, more) in [("z", Modifiers::default()), ("z", Modifiers::default()), ("z", SHIFT), ("z", SHIFT)] {
+        page.press(key, Modifiers { shift: more.shift, ..primary() });
+        values.push(page.text(2).0);
+    }
+    assert_eq!(values, ["one three", "one two three", "one three", "line three"]);
+
+    // A listener can stop it.
+    page.select(2, 0, 4);
+    assert_eq!(page.edit("deleteByCut", "", &["beforeinput"]), Some(vec!["beforeinput:2".into()]));
+    assert_eq!(page.edit("insertFromPaste", "x", &["beforeinput"]), Some(vec!["beforeinput:2".into()]));
+    assert_eq!(page.text(2), ("line three".into(), 0, 4));
+
+    // The limits of the field.
+    page.engine.set_attribute(2, "maxlength", Some("12"));
+    page.edit("insertFromPaste", "123456789", &[]);
+    assert_eq!(page.text(2), ("123456 three".into(), 6, 6));
+    page.select(2, 0, 6);
+    for name in ["readonly", "disabled"] {
+        page.engine.set_attribute(2, name, Some(""));
+        assert_eq!([page.edit("deleteByCut", "", &[]), page.edit("insertFromPaste", "x", &[])], [Some(vec![]), Some(vec![])], "{name}");
+        page.engine.set_attribute(2, name, None);
+    }
+    // An unknown type changes nothing. `insertText` is what a keyboard sends.
+    for kind in ["", "insertText", "historyUndo", "deleteByCut "] {
+        assert_eq!(page.edit(kind, "x", &[]), None, "{kind}");
+    }
+    assert_eq!((page.text(2), page.log.borrow().clipboard.clone()), (("123456 three".into(), 0, 6), String::new()));
+    let button = page.engine.node_of(1);
+    assert!(page.engine.edit_text(button, "insertFromPaste", "x") && page.drain(&[]).is_empty(), "no text control");
+
+    let mut page = text_page("textarea", "width: 300px; height: 60px");
+    page.edit("insertFromPaste", "a\r\nb", &[]);
+    assert_eq!(page.text(2), ("a\nb".into(), 3, 3));
+    let mut page = text_page("input", "width: 300px");
+    page.engine.set_attribute(2, "type", Some("number"));
+    page.edit("insertFromPaste", "EUR 12.5", &[]);
+    assert_eq!(page.text(2).0, "E12.5");
+    // Nobody but the page writes to the clipboard.
+    let mut page = text_page("input", "width: 300px");
+    page.engine.set_attribute(2, "type", Some("password"));
+    page.type_text("secret");
+    page.select(2, 0, 6);
+    page.edit("deleteByCut", "", &[]);
+    assert_eq!((page.text(2).0, page.log.borrow().clipboard.clone()), (String::new(), String::new()));
 }
 
 #[test]

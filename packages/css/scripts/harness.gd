@@ -482,6 +482,8 @@ func perform(page: Control, step: Dictionary) -> void:
 				event.unicode = character.unicode_at(0)
 				event.pressed = true
 				send(event)
+		"edit":
+			page.edit_text(int(step.id), step.type, step.text)
 		"pick":
 			# The colour picker is a window of its own, a child of the surface.
 			for popup: Node in page.get_children(true):

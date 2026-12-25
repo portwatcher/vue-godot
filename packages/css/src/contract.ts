@@ -182,6 +182,9 @@ export interface EventAnswer {
  */
 export type TopLayerKind = 'modal' | 'auto' | 'manual'
 
+/** What a menu of the page can do to a text control. The names are those of `InputEvent.inputType`. */
+export type MenuEdit = 'deleteByCut' | 'insertFromPaste'
+
 export interface TextControlState {
   value: string
   selectionStart: number
@@ -263,6 +266,11 @@ export interface ElementHost {
   /** Text and selection of `<input>` and `<textarea>`. */
   getTextState(id: NodeId): TextControlState
   setTextState(id: NodeId, state: Partial<TextControlState>): void
+  /**
+   * Replaces the selection as an edit of the user: `beforeinput`, `input`, `maxlength`, `readonly` and `disabled` count, and it can be
+   * undone. For the menu of a page. `text` has no meaning for `deleteByCut`. The caller reads and writes the clipboard.
+   */
+  editText(id: NodeId, inputType: MenuEdit, text: string): void
 
   dispose(): void
 }
