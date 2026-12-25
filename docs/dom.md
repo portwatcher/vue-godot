@@ -227,7 +227,9 @@ A picture that failed, or has no `src`, shows its `alt` text. Chrome also draws 
 
 `createImageLoader()` of `@vue-godot/dom/godot` downloads with `fetch`, decodes and shrinks on a worker thread, keeps decoded
 pictures in memory (64 MiB that nobody shows) and files on the disk as long as `Cache-Control: max-age` allows. A PNG of 1536 x 2048
-takes 85 ms on a MacBook from `src` to `load`, and the longest frame meanwhile is 2.5 ms. `@vue-godot/html` has its own
+takes 85 ms on a MacBook from `src` to `load`, and the longest frame meanwhile is 2.5 ms. A picture that shows in several sizes
+is decoded for each: drawn much smaller than it is, it has jagged edges. When only the network has the file, a small place uses the large
+picture and no second download starts. An imported picture of Godot always has its full size. `@vue-godot/html` has its own
 loader; that one decodes on the main thread and does not know the size on the screen.
 
 ### Sounds
