@@ -62,7 +62,7 @@ pub struct PointerInput {
 /// What the engine does when nobody prevents it.
 pub enum Act {
     None,
-    PointerDown { pointer: i32, node: u32 },
+    PointerDown { pointer: i32, node: u32, on_bar: bool },
     /// The listeners can keep the focus until the finger has left.
     TapEnd,
     TapFocus { node: u32, at: [f32; 2] },
@@ -365,12 +365,13 @@ impl Engine {
     fn run(&mut self, act: Act, prevented: bool) {
         match act {
             Act::None => {}
-            Act::PointerDown { pointer, node } => {
+            Act::PointerDown { pointer, node, on_bar } => {
                 let Some(p) = self.input.pointers.iter_mut().find(|p| p.input.id == pointer) else { return };
                 p.keep_focus = prevented;
                 if !prevented && p.input.kind != PointerKind::Touch {
                     let PointerInput { at, button, kind, modifiers: Modifiers { shift, .. }, .. } = p.input;
-                    if p.bar.is_some() {
+                    // Another press can have come before the answer.
+                    if on_bar || p.gesture == Gesture::Bar {
                         self.focus_around(node);
                         return;
                     }
@@ -727,7 +728,8 @@ impl Engine {
         p.still = 0;
         self.set_chain(hit, state::ACTIVE, true);
         self.dismiss_outside(hit);
-        self.send_pointer("pointerdown", target, &input, 0, 0, Act::PointerDown { pointer: input.id, node: target });
+        let on_bar = self.input.pointers[index].bar.is_some();
+        self.send_pointer("pointerdown", target, &input, 0, 0, Act::PointerDown { pointer: input.id, node: target, on_bar });
         if input.kind == PointerKind::Mouse && input.button == 2 {
             self.send_pointer("contextmenu", target, &input, 0, 0, Act::None);
         } else if let Some(bar) = self.input.pointers[index].bar {

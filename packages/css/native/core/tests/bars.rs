@@ -632,6 +632,23 @@ fn a_box_can_go_while_the_mouse_holds_its_bar() {
 }
 
 #[test]
+fn a_late_answer_does_not_take_the_bar_from_the_mouse() {
+    let mut page = list(LIST, &[]);
+    page.wake(2);
+    let press = |x: f32, buttons| PointerInput { id: 1, kind: PointerKind::Mouse, at: [x, 40.0], button: 0, buttons, modifiers: Modifiers::default() };
+    // Nobody answers the first press before the second one, which is on the bar, and that one not before the next button.
+    page.engine.pointer_down(press(100.0, 1));
+    page.engine.pointer_up(press(100.0, 0));
+    page.engine.pointer_down(press(195.0, 1));
+    page.engine.pointer_down(press(100.0, 3));
+    page.events();
+    page.go(195.0, 50.0);
+    assert!(page.top(2) > 0.0);
+    page.up(195.0, 50.0);
+    assert!(page.engine.scroll.grip.is_none() && !page.engine.scroll.held);
+}
+
+#[test]
 fn a_text_field_with_lines_has_a_bar() {
     let mut page = list(LIST, &[(4, 1, "textarea", "", "display: block; border: 0; padding: 0; width: 200px; height: 100px; font-size: 20px; overflow: auto"), (5, 1, "input", "", "border: 0; padding: 0; width: 100px; font-size: 20px")]);
     let (area, line) = (page.engine.node_of(4), page.engine.node_of(5));
