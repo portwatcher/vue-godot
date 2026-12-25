@@ -6,7 +6,8 @@ const { installDesktop, startMicrophoneCapture } = await import('../dist/index.j
 const { deviceCapabilities, registerDeviceCapability } = await import('@vue-godot/device')
 const { mediaDevices } = await import('@vue-godot/browser')
 
-const FEATURES = [...ALL_NATIVE_FEATURES, 'microphone-capture']
+const FEATURES = [...ALL_NATIVE_FEATURES, 'microphone-capture', 'microphone-list']
+const DEVICES = [{ id: 'a1', name: 'Built-in' }, { id: 'b2', name: 'Headphones' }]
 const DEVICE = { device: 'A microphone', sample_rate: 48000, channels: 1, block_frames: 960 }
 const block = (mono, extra = {}) => ({
   kind: 'block',
@@ -20,7 +21,7 @@ const block = (mono, extra = {}) => ({
 })
 
 /** The add-on with a microphone. `status` is the permission, and `answer` the one of the user to the question. */
-function install(t, { status = 'granted', answer = 'granted', start = { ok: true, ...DEVICE }, options } = {}) {
+function install(t, { status = 'granted', answer = 'granted', start = { ok: true, ...DEVICE }, devices = DEVICES, features = FEATURES, options } = {}) {
   resetAll()
   installManualScheduler()
   let [session, permission, items] = [0, status, []]
@@ -39,8 +40,9 @@ function install(t, { status = 'granted', answer = 'granted', start = { ok: true
       },
       microphone_capture_stop: () => true,
       microphone_capture_drain: () => ({ ok: true, items: items.splice(0), dropped: 0 }),
+      microphone_devices: () => devices,
     },
-    FEATURES,
+    features,
   )
   const installation = installDesktop(options)
   t.after(() => installation.uninstall())
@@ -96,6 +98,45 @@ test('no permission is a NotAllowedError, and the device stays closed', async (t
     assert.deepEqual([microphone.native.called('microphone_request').length, microphone.opened()], [status === 'prompt' ? 1 : 0, 0])
     installDesktop().uninstall()
   }
+})
+
+const HIDDEN = [{ deviceId: '', kind: 'audioinput', label: '', groupId: '' }]
+const list = async () => (await mediaDevices.enumerateDevices()).map((device) => device.toJSON())
+
+test('enumerateDevices() asks the user nothing and opens no microphone', async (t) => {
+  for (const [status, expected] of [['prompt', HIDDEN], ['denied', HIDDEN], ['granted', DEVICES.map(({ id, name }) => ({ ...HIDDEN[0], deviceId: id, label: name }))]]) {
+    const { native } = install(t, { status })
+    const before = native.calls.length
+    assert.deepEqual(await list(), expected, status)
+    assert.deepEqual([...new Set(native.calls.slice(before).map(([method]) => method))].sort(), ['microphone_devices', 'microphone_status'])
+    installDesktop().uninstall()
+  }
+})
+
+test('enumerateDevices() has the names as soon as the user has allowed the microphone', async (t) => {
+  install(t, { status: 'prompt' })
+  assert.deepEqual(await list(), HIDDEN)
+  await mediaDevices.getUserMedia({ audio: true })
+  assert.deepEqual((await list()).map(({ label }) => label), ['Built-in', 'Headphones'])
+})
+
+test('enumerateDevices() is empty without a device, and an old add-on says that it cannot', async (t) => {
+  for (const status of ['prompt', 'granted']) {
+    install(t, { status, devices: [] })
+    assert.deepEqual(await list(), [])
+    installDesktop().uninstall()
+  }
+  const { native } = install(t, { features: FEATURES.filter((feature) => feature !== 'microphone-list') })
+  await assert.rejects(mediaDevices.enumerateDevices(), { name: 'NotSupportedError' })
+  assert.equal(native.called('microphone_devices').length, 0)
+})
+
+test('getUserMedia() opens only the standard microphone, and says so for another exact one', async (t) => {
+  const { opened } = install(t)
+  await assert.rejects(mediaDevices.getUserMedia({ audio: { deviceId: { exact: 'b2' } } }), { name: 'NotFoundError' })
+  assert.equal(opened(), 0)
+  for (const deviceId of [{ exact: 'a1' }, { ideal: 'b2' }, 'b2']) await mediaDevices.getUserMedia({ audio: { deviceId } })
+  assert.equal(opened(), 3)
 })
 
 test('no device is a NotFoundError, one that does not start a NotReadableError', async (t) => {

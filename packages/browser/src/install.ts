@@ -64,6 +64,7 @@ import {
   PopStateEvent,
 } from './history.js'
 import {
+  GodotMediaDeviceInfo,
   GodotMediaDevices,
   GodotMediaDevicesError,
   GodotMediaStream,
@@ -145,6 +146,7 @@ const CORE_GLOBALS: Record<string, unknown> = {
   MessageChannel: GodotMessageChannel,
   MessagePort: GodotMessagePort,
   BroadcastChannel: GodotBroadcastChannel,
+  MediaDeviceInfo: GodotMediaDeviceInfo,
   MediaStream: GodotMediaStream,
   MediaStreamTrack: GodotMediaStreamTrack,
   MediaStreamTrackEvent: GodotMediaStreamTrackEvent,

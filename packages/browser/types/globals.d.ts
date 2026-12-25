@@ -26,6 +26,8 @@ declare global {
   type History = import('../dist/history.js').GodotHistory
   type Location = import('../dist/history.js').GodotLocation
   type MediaDevices = import('../dist/media-devices.js').GodotMediaDevices
+  type MediaDeviceInfo = import('../dist/media-devices.js').GodotMediaDeviceInfo
+  type MediaDeviceKind = import('../dist/media-devices.js').GodotMediaDeviceKind
   type MediaStream = import('../dist/media-devices.js').GodotMediaStream
   type MediaStreamTrack =
     import('../dist/media-devices.js').GodotMediaStreamTrack
@@ -98,6 +100,7 @@ declare global {
   var History: typeof import('../dist/history.js').GodotHistory
   var Location: typeof import('../dist/history.js').GodotLocation
   var MediaDevices: typeof import('../dist/media-devices.js').GodotMediaDevices
+  var MediaDeviceInfo: typeof import('../dist/media-devices.js').GodotMediaDeviceInfo
   var MediaStream: typeof import('../dist/media-devices.js').GodotMediaStream
   var MediaStreamTrack: typeof import('../dist/media-devices.js').GodotMediaStreamTrack
   var MediaStreamTrackEvent: typeof import('../dist/media-devices.js').GodotMediaStreamTrackEvent

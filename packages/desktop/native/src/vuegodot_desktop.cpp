@@ -68,6 +68,7 @@ void VueGodotDesktop::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("microphone_capture_stop"), &VueGodotDesktop::microphone_capture_stop);
 	ClassDB::bind_method(D_METHOD("microphone_capture_drain", "session"), &VueGodotDesktop::microphone_capture_drain);
 	ClassDB::bind_method(D_METHOD("microphone_capture_state"), &VueGodotDesktop::microphone_capture_state);
+	ClassDB::bind_method(D_METHOD("microphone_devices"), &VueGodotDesktop::microphone_devices);
 	ClassDB::bind_method(D_METHOD("get_screen_state"), &VueGodotDesktop::get_screen_state);
 	ClassDB::bind_method(D_METHOD("screen_capture_status"), &VueGodotDesktop::screen_capture_status);
 	ClassDB::bind_method(D_METHOD("screen_capture_request"), &VueGodotDesktop::screen_capture_request);
@@ -153,6 +154,7 @@ Dictionary VueGodotDesktop::microphone_capture_start(const Dictionary &options) 
 bool VueGodotDesktop::microphone_capture_stop() { return vgd::microphone_capture_stop(); }
 Dictionary VueGodotDesktop::microphone_capture_drain(int64_t session) { return vgd::microphone_capture_drain(session); }
 Dictionary VueGodotDesktop::microphone_capture_state() const { return vgd::microphone_capture_state(); }
+Array VueGodotDesktop::microphone_devices() const { return vgd::microphone_devices(); }
 Dictionary VueGodotDesktop::get_screen_state() const { return vgd::get_screen_state(); }
 Dictionary VueGodotDesktop::screen_capture_status() const { return vgd::screen_capture_status(); }
 Dictionary VueGodotDesktop::screen_capture_request() { return vgd::screen_capture_request(); }

@@ -5,6 +5,7 @@ import {
 } from './errors.js'
 import type {
   DeviceMediaConstraints,
+  DeviceMediaDevice,
   DeviceMediaStream,
   DeviceMediaTrack,
   MediaDevicesAdapter,
@@ -33,6 +34,8 @@ export interface NativeMediaDevicesPlugin {
   getUserMedia: (
     constraints: DeviceMediaConstraints,
   ) => NativeMediaDeviceStream | Promise<NativeMediaDeviceStream>
+  /** See `MediaDevicesAdapter.enumerateDevices`: no question to the user and no open device. */
+  enumerateDevices?: () => readonly DeviceMediaDevice[] | Promise<readonly DeviceMediaDevice[]>
 }
 
 export interface NativeMediaDevicesAdapterOptions {
@@ -195,7 +198,7 @@ export function createMediaDevicesAdapter(
   const pluginName =
     options.pluginName ?? plugin.pluginName ?? 'native-media-devices-plugin'
 
-  return {
+  const adapter: NativeMediaDevicesAdapter = {
     capability: 'media-devices',
     pluginName,
     getStatus() {
@@ -210,4 +213,8 @@ export function createMediaDevicesAdapter(
       }
     },
   }
+  if (plugin.enumerateDevices) {
+    adapter.enumerateDevices = async () => (await plugin.enumerateDevices?.()) ?? []
+  }
+  return adapter
 }

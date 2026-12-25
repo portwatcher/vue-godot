@@ -130,6 +130,7 @@ export {
   getGlobalEventTarget,
 } from './history.js'
 export {
+  GodotMediaDeviceInfo,
   GodotMediaDevices,
   GodotMediaDevicesError,
   GodotMediaStream,
@@ -139,6 +140,7 @@ export {
   mediaDevices,
 } from './media-devices.js'
 export type {
+  GodotMediaDeviceKind,
   GodotMediaDevicesErrorName,
   GodotMediaStreamConstraints,
   GodotMediaStreamTrackKind,

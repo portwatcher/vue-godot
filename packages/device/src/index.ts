@@ -118,6 +118,7 @@ export type {
   HapticsAdapter,
   InsetEdges,
   InsetsAdapter,
+  DeviceMediaDevice,
   MediaDevicesAdapter,
   MicrophoneBlock,
   MicrophoneCaptureAdapter,

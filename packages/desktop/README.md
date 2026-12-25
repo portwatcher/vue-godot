@@ -168,6 +168,7 @@ as macOS for these features. It needs Windows 10 version 2004 or newer.
 | `launch-at-login` | A value of the user's Run key. `appId` is its name (default: the project name) and `executable` the program to start (default: this program), for an app that a launcher starts. If the name has another command, the status is `unsupported` and the add-on does not change it. |
 | `microphone-permission` | Windows has no prompt for desktop programs. The status is `denied` when the system's switch is off, else `granted`. An app that wants the user's consent must ask for it. |
 | `microphone-capture` | Wave input, 16 kHz mono. `voiceProcessing` has no effect. |
+| `microphone-list` | The active capture endpoints of the Core Audio API, for `navigator.mediaDevices.enumerateDevices()`. |
 | `screen-state` | The display power and the suspend are events. The lock screen and the screensaver are compared once per second after the first read. |
 | `screen-capture` | Windows.Graphics.Capture. `pickScreenCaptureSource(window)` opens the system's picker; the selection is the permission until `releaseScreenCapture()` or `ScreenWatch.stop()`. The app's own windows are left out. A minimized window gives `capture-failed`. |
 
@@ -877,6 +878,14 @@ capture.stop() // the device is released and the microphone indicator goes off
   `navigator.mediaDevices.getUserMedia({ audio: true })` is the same capture:
   its track ends when the app calls `startMicrophoneCapture()`, and the other
   way around.
+- **The list of the microphones** is `navigator.mediaDevices.enumerateDevices()`
+  (add-on newer than 0.0.7, feature `microphone-list`). It opens no device,
+  asks for no permission, and has names only after the permission. The first
+  entry is the default input device, which is the only one that the capture
+  opens. `deviceId` is a hash of the system's own id, the same after a restart.
+  On a Mac the first call in a process that has not used CoreAudio took 45 to
+  73 ms, later ones less than 1 ms. There is no `devicechange`: see
+  [the limits](../browser/README.md#listing-the-devices).
 
 **Start delay.** From the start to the first block took 1.09 s the first
 time in a process and 0.35–0.46 s after that on a MacBook Pro (see below).

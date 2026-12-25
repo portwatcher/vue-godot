@@ -39,8 +39,13 @@ export default createSuite(() => [
       const installation = installDesktop()
       try {
         const before = getMicrophonePermission()
-        const asked = performance.now()
         const devices = new GodotMediaDevices()
+        const microphones = await devices.enumerateDevices()
+        check(!isOpen(), 'opened by the list')
+        equal(getMicrophonePermission(), before)
+        const isKnown = before === 'granted'
+        check(microphones.every(({ kind, label, deviceId }) => kind === 'audioinput' && (label !== '') === isKnown && (deviceId !== '') === isKnown), 'the list')
+        const asked = performance.now()
         const stream = await devices.getUserMedia({ audio: true }).catch((error: Error) => {
           if (!isManual || error.name !== 'NotAllowedError') throw error
           check(!isOpen(), 'open without a permission')
@@ -71,7 +76,7 @@ export default createSuite(() => [
         await until('no sound', isSilent)
         // Time to see that the sign of the system is gone while the app still runs.
         if (isManual) await delay(8000)
-        return `the permission was "${before}", getUserMedia() took ${waited} ms, ${String(track.getSettings().sampleRate)} Hz, heard after ${first} ms, at most ${Math.round(loudest)} dB, closed ${closed} ms after stop()`
+        return `${microphones.length} microphones, the permission was "${before}", getUserMedia() took ${waited} ms, ${String(track.getSettings().sampleRate)} Hz, heard after ${first} ms, at most ${Math.round(loudest)} dB, closed ${closed} ms after stop()`
       } finally {
         installation.uninstall()
       }

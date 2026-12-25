@@ -5,6 +5,7 @@ import {
   requireCapability,
   type DeviceAudioOutput,
   type DeviceMediaConstraints,
+  type DeviceMediaDevice,
   type DeviceMediaStream,
   type DeviceMediaTrack,
   type DeviceMediaTrackSettings,
@@ -13,6 +14,7 @@ import {
   type MediaDevicesAdapter,
   type MicrophoneOutput,
 } from '@vue-godot/device'
+import { queryDevicePermission } from '@vue-godot/device/permissions'
 import { randomUUID } from './crypto.js'
 import { fireEvent, GodotEvent, GodotEventTarget } from './event-target.js'
 
@@ -23,6 +25,7 @@ export type GodotMediaDevicesErrorName =
   | 'NotAllowedError'
   | 'NotFoundError'
   | 'NotReadableError'
+  | 'NotSupportedError'
 
 export class GodotMediaDevicesError extends Error {
   readonly cause?: unknown
@@ -313,7 +316,68 @@ function toMediaDevicesError(error: unknown): GodotMediaDevicesError {
   )
 }
 
+export type GodotMediaDeviceKind = DeviceMediaDevice['kind']
+
+/** As in a browser, only `kind` has a value before the user allows the devices of that kind. */
+export class GodotMediaDeviceInfo {
+  readonly deviceId: string
+  readonly kind: GodotMediaDeviceKind
+  readonly label: string
+  /** Always empty: no platform package knows which devices belong together. */
+  readonly groupId = ''
+
+  constructor({ deviceId, kind, label }: DeviceMediaDevice) {
+    this.deviceId = deviceId
+    this.kind = kind
+    this.label = label
+  }
+
+  toJSON(): DeviceMediaDevice & { groupId: string } {
+    const { deviceId, kind, label, groupId } = this
+    return { deviceId, kind, label, groupId }
+  }
+
+  get [Symbol.toStringTag](): string {
+    return 'MediaDeviceInfo'
+  }
+}
+
+const PERMISSIONS: Record<GodotMediaDeviceKind, string> = {
+  audioinput: 'microphone',
+  videoinput: 'camera',
+}
+
+async function listDevices(adapter: MediaDevicesAdapter): Promise<readonly DeviceMediaDevice[]> {
+  try {
+    if (!adapter.enumerateDevices) {
+      throw new Error(`${adapter.pluginName ?? 'The media devices adapter'} cannot list its devices.`)
+    }
+    return await adapter.enumerateDevices()
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : 'The devices cannot be listed.'
+    throw new GodotMediaDevicesError('NotSupportedError', message, { cause })
+  }
+}
+
 export class GodotMediaDevices {
+  /**
+   * The devices that the platform package knows, the standard one first. It asks
+   * the user nothing and opens no device. Without the permission it gives one
+   * empty entry for each kind that is there.
+   */
+  async enumerateDevices(): Promise<GodotMediaDeviceInfo[]> {
+    const adapter = getRegisteredMediaDevicesAdapter()
+    if (!adapter) return []
+    const devices = await listDevices(adapter)
+    const lists = (['audioinput', 'videoinput'] as const).map(async (kind) => {
+      const ofKind = devices.filter((device) => device.kind === kind)
+      if (ofKind.length === 0) return []
+      const isAllowed = (await queryDevicePermission(PERMISSIONS[kind])) === 'granted'
+      return isAllowed ? ofKind : [{ deviceId: '', kind, label: '' }]
+    })
+    return (await Promise.all(lists)).flat().map((device) => new GodotMediaDeviceInfo(device))
+  }
+
   async getUserMedia(
     constraints: GodotMediaStreamConstraints,
   ): Promise<GodotMediaStream> {
