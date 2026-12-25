@@ -2,7 +2,8 @@
 import './browser'
 import { document } from '../src/install'
 import { SurfaceHost } from '@vue-godot/css/host'
-import { Control, DisplayServer, Engine, FileAccess, OS, RenderingServer, Vector2, Vector2i } from 'godot'
+import { Callable, Control, DisplayServer, Engine, FileAccess, OS, RenderingServer, Vector2, Vector2i } from 'godot'
+import { createApp, h, reactive, vModelText, withDirectives } from 'vue'
 import type { HTMLDialogElement, HTMLElement, HTMLInputElement, HTMLSelectElement } from '../src/index'
 import { runDesktopPage } from './desktop-page'
 import { createHost, type SurfaceJob } from './hosts'
@@ -14,6 +15,86 @@ interface Check {
   found: string
 }
 const [WIDTH, HEIGHT] = [412, 915]
+
+/** Cut and Paste of the context menu in fields with `v-model` and `v-model.lazy`, and undo after them. */
+async function checkMenuEdits(root: HTMLElement, mouse: Mouse, frames: (count: number) => Promise<void>, equal: (name: string, found: unknown, expected: unknown) => void): Promise<void> {
+  // Nor does this one touch the clipboard of the computer.
+  let board = ''
+  Object.assign(globalThis.navigator.clipboard, { readText: async () => board, writeText: async (text: string) => void (board = text) })
+  const item = (index: number): HTMLElement => [...document._bridge.overlays].at(-1)!.root.firstElementChild!.children[index] as HTMLElement
+  // The engine makes the edit, so the user can take it back. `v-model` hears each step, and `v-model.lazy` when the focus leaves.
+  const model = reactive({ now: 'one two', lazy: 'one two' })
+  const keys = ['now', 'lazy'] as const
+  const app = createApp(() => keys.map((key) => withDirectives(
+    h('input', { class: 'input m-4 w-60', maxlength: 12, 'onUpdate:modelValue': (value: string) => (model[key] = value) }),
+    [[vModelText, model[key], '', { lazy: key === 'lazy' }] as const],
+  )))
+  app.mount(root as unknown as Parameters<typeof app.mount>[0])
+  await frames(3)
+  const fields = root.querySelectorAll('input') as HTMLInputElement[]
+  const edits: string[] = []
+  const tellEdit = (event: { type: string }): void => void edits.push(`${event.type} ${(event as { inputType?: string }).inputType ?? ''}`.trim())
+  for (const type of ['beforeinput', 'input', 'change']) root.addEventListener(type, tellEdit)
+  const pick = async (index: number): Promise<void> => {
+    await mouse.key('ContextMenu')
+    await mouse.click(item(index))
+  }
+  const undo = (again = false): Promise<void> => mouse.key('z', { command: true, shift: again })
+  const both = (type: string): string[] => [`beforeinput ${type}`, `input ${type}`]
+  for (const [index, key] of keys.entries()) {
+    const edited = fields[index]
+    const state = (): unknown[] => [edited.value, edited.selectionStart, edited.selectionEnd, model[key], edits.splice(0)]
+    const told = (value: string): string => (key === 'lazy' ? 'one two' : value)
+    await mouse.click(edited)
+    await pick(3)
+    await pick(0)
+    equal(`menu, ${key}: Cut`, [board, state()], ['one two', ['', 0, 0, told(''), both('deleteByCut')]])
+    await undo()
+    equal(`menu, ${key}: undo after Cut`, state(), ['one two', 0, 7, told('one two'), both('historyUndo')])
+    await mouse.key('End')
+    board = 'abc\ndefgh'
+    await pick(2)
+    equal(`menu, ${key}: Paste keeps to one line and to \`maxlength\``, state(), ['one twoabcde', 12, 12, told('one twoabcde'), both('insertFromPaste')])
+    await undo()
+    equal(`menu, ${key}: undo after Paste`, state(), ['one two', 7, 7, told('one two'), both('historyUndo')])
+    await undo(true)
+    equal(`menu, ${key}: redo after Paste`, state(), ['one twoabcde', 12, 12, told('one twoabcde'), both('historyRedo')])
+    await undo()
+    edits.length = 0
+    edited.addEventListener('beforeinput', (event) => event.preventDefault(), { once: true })
+    await pick(2)
+    equal(`menu, ${key}: a prevented \`beforeinput\``, state(), ['one two', 7, 7, told('one two'), ['beforeinput insertFromPaste']])
+    board = '!'
+    await pick(2)
+    edits.length = 0
+    await mouse.click(fields[1 - index])
+    equal(`menu, ${key}: the focus leaves`, state(), ['one two!', 8, 8, 'one two!', ['change']])
+  }
+  // The clipboard answers when the focus is somewhere else.
+  const [first, last] = fields
+  let answer = (): void => {}
+  Object.assign(globalThis.navigator.clipboard, { readText: () => new Promise<string>((done) => (answer = () => done('?'))) })
+  await mouse.click(last)
+  await mouse.key('End')
+  await pick(2)
+  await mouse.click(first)
+  edits.length = 0
+  answer()
+  await frames(3)
+  equal('menu: a late clipboard brings the focus back', [document.activeElement === last, last.value, model.lazy, edits.splice(0)], [true, 'one two!?', 'one two!', both('insertFromPaste')])
+  await undo()
+  equal('menu: undo after a late Paste', [last.value, edits.splice(0)], ['one two!', both('historyUndo')])
+  // An edit goes into the value that a listener of `beforeinput` wrote, from the menu as from the keyboard.
+  Object.assign(globalThis.navigator.clipboard, { readText: async () => 'b' })
+  await mouse.click(first)
+  first.addEventListener('beforeinput', () => (first.value = 'a'), { once: true })
+  await pick(2)
+  const pasted = first.value
+  first.addEventListener('beforeinput', () => (first.value = 'c'), { once: true })
+  await mouse.key('d')
+  equal('menu: a listener writes the value first', [pasted, first.value], ['ab', 'cd'])
+  app.unmount()
+}
 
 export default class Desktop extends Control {
   private waiting: { frames: number; done: () => void }[] = []
@@ -30,6 +111,25 @@ export default class Desktop extends Control {
     for (const { frames, done } of waiting) if (frames <= 0) done()
   }
   private readonly frames = (frames: number): Promise<void> => new Promise((done) => this.waiting.push({ frames, done }))
+  /** What the page makes until `end`. */
+  private async count(end: Promise<void>): Promise<Record<'timers' | 'frames' | 'promises', number>> {
+    const made = { timers: 0, frames: 0, promises: 0 }
+    const { setTimeout, requestAnimationFrame, Promise: Native } = globalThis
+    globalThis.setTimeout = ((...values: Parameters<typeof setTimeout>) => (made.timers++, setTimeout(...values))) as typeof setTimeout
+    globalThis.requestAnimationFrame = (callback) => (made.frames++, requestAnimationFrame(callback))
+    globalThis.Promise = class<T> extends Native<T> {
+      constructor(run: ConstructorParameters<typeof Native<T>>[0]) {
+        super(run)
+        made.promises++
+      }
+    }
+    try {
+      await end
+    } finally {
+      Object.assign(globalThis, { setTimeout, requestAnimationFrame, Promise: Native })
+    }
+    return made
+  }
 
   private async run(): Promise<void> {
     // The checks wait for a number of frames. Without a display nothing else limits them.
@@ -281,6 +381,12 @@ export default class Desktop extends Control {
     const [other] = page.querySelectorAll('textarea')
     await mouse.click(other)
     equal('menu: `change` after Paste, when the focus leaves', [field.value, told.splice(0)], ['first', ['input insertFromPaste', 'change', 'blur']])
+    const [holder] = await show('<div></div>')
+    await checkMenuEdits(holder, mouse, this.frames, equal)
+    Object.assign(globalThis.navigator.clipboard, { readText: async () => board })
+    page.replaceChildren(field, other)
+    await this.frames(3)
+
     await mouse.click(field)
     await mouse.key('End')
     told.length = 0
@@ -339,6 +445,55 @@ export default class Desktop extends Control {
     }
     if (draws) save('jump')
     equal('scroll by a script: the first picture has the rows', pictures, [[0, '1200', '00ff00'], [0, '400', '00ff00']])
+
+    // The scroll of the engine and one of a timer in the same frame: the second one must not wait for the next frame.
+    // Each picture after the jump of the timer must have its rows. The start of the next frame shows what it had.
+    const jumps: number[] = []
+    let [jumped, empty] = [false, 0]
+    const pictured = new Callable(() => {
+      if (jumped && view.querySelector('p')!.textContent !== String(Math.floor(view.scrollTop / 50))) empty++
+    })
+    tree.process_frame.connect(pictured)
+    for (const top of [70_000, 30_000, 80_000]) {
+      view.addEventListener('scroll', () => {
+        const now = Engine.get_process_frames()
+        setTimeout(() => {
+          view.scrollTop = top
+          jumped = true
+          jumps.push(Number(Engine.get_process_frames() - now))
+        }, 0)
+      }, { once: true })
+      jumped = false
+      await mouse.over(view)
+      await mouse.wheel()
+      await this.frames(3)
+    }
+    equal('scroll by a timer after the wheel: the first picture has the rows', [jumps, empty, Math.floor(view.scrollTop / 1000)], [[0, 0, 0], 0, 80])
+
+    // What the DOM makes in each frame in which the engine scrolls. The listener of the page makes nothing.
+    view.removeEventListener('scroll', fill)
+    tree.process_frame.disconnect(pictured)
+    let events = 0
+    view.addEventListener('scroll', () => events++)
+    view.scrollTo({ top: 0, behavior: 'smooth' })
+    const made = await this.count(this.frames(40))
+    equal('scroll by the engine: timers, frame callbacks and promises', [events > 10, made], [true, { timers: 0, frames: 0, promises: 0 }])
+
+    // `<KeepAlive>` takes a box away in the frame in which a script scrolled it. The engine sends no event for that any more.
+    const heard: number[] = []
+    view.addEventListener('scroll', () => heard.push(view.scrollTop))
+    const scrolled = async (top: number): Promise<number[]> => {
+      await this.frames(6)
+      heard.length = 0
+      view.scrollTop = top
+      await Promise.resolve()
+      return heard.slice()
+    }
+    const first = await scrolled(500)
+    document.createElement('div').append(view)
+    await this.frames(6)
+    page.append(view)
+    equal('scroll by a script: at once, also when the box was away', [first, await scrolled(900)], [[500], [900]])
 
     page.remove()
     const found = await runDesktopPage(document as unknown as Parameters<typeof runDesktopPage>[0], mouse)

@@ -131,18 +131,180 @@ fn scroll_page() -> Page {
 #[test]
 fn a_wheel_scrolls_the_inner_box_first_and_then_the_page() {
     let mut page = scroll_page();
-    page.engine.wheel([50.0, 50.0], [0.0, 120.0], Modifiers::default());
+    page.engine.wheel([50.0, 50.0], [0.0, 120.0], false, Modifiers::default());
     assert_eq!(page.drain(&[]), ["wheel:4"].map(|_| "wheel:3".to_string()));
     assert_eq!(page.scroll(2), [0.0, 120.0]);
-    page.engine.wheel([50.0, 50.0], [0.0, 900.0], Modifiers::default());
+    page.engine.wheel([50.0, 50.0], [0.0, 900.0], false, Modifiers::default());
     page.drain(&[]);
     assert_eq!((page.scroll(2), page.scroll(1)), ([0.0, 300.0], [0.0, 0.0]));
-    page.engine.wheel([50.0, 50.0], [0.0, 50.0], Modifiers::default());
+    page.engine.wheel([50.0, 50.0], [0.0, 50.0], false, Modifiers::default());
     page.drain(&[]);
     assert_eq!(page.scroll(1), [0.0, 50.0]);
-    page.engine.wheel([50.0, 10.0], [0.0, 50.0], Modifiers::default());
+    page.engine.wheel([50.0, 10.0], [0.0, 50.0], false, Modifiers::default());
     page.drain(&["wheel"]);
     assert_eq!(page.scroll(1), [0.0, 50.0]);
+}
+
+/// A box of 300 px with content of 3000 px in a long page, and the time of the last frame.
+fn wheel_page() -> (Page, f64) {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", "height: 300px; width: 400px; overflow: auto"),
+        (3, 2, "div", "", "height: 3000px; width: 3000px"),
+        (4, 1, "div", "", "height: 9000px"),
+    ]);
+    page.listen_to_all();
+    page.flush();
+    page.frame(1000.0);
+    page.frame(1000.0 + CHROME_FRAME);
+    page.drain(&[]);
+    (page, 1000.0 + CHROME_FRAME)
+}
+
+/// Milliseconds between the pictures of Chrome when it gave the numbers in these tests.
+const CHROME_FRAME: f64 = 17.5;
+
+impl Page {
+    fn notch(&mut self, delta: [f32; 2], modifiers: Modifiers) -> Vec<String> {
+        self.engine.wheel([100.0, 100.0], delta, true, modifiers);
+        self.drain(&[])
+    }
+    /// The places of a box in the next frames.
+    fn way(&mut self, id: u32, axis: usize, now: &mut f64, frames: usize) -> Vec<f32> {
+        (0..frames)
+            .map(|_| {
+                *now += CHROME_FRAME;
+                self.engine.input.now = *now;
+                self.frame(*now);
+                self.scroll(id)[axis]
+            })
+            .collect()
+    }
+}
+
+fn near(way: &[f32], chrome: &[f32], off: f32) {
+    assert_eq!(way.len(), chrome.len());
+    assert!(way.iter().zip(chrome).all(|(a, b)| (a - b).abs() <= off), "{way:?}\nChrome {chrome:?}");
+}
+
+#[test]
+fn a_notch_of_the_wheel_moves_the_content_as_in_chrome() {
+    let none = Modifiers::default();
+    let (mut page, mut now) = wheel_page();
+    page.notch([0.0, 100.0], none);
+    assert_eq!(page.scroll(2), [0.0, 0.0]);
+    near(&page.way(2, 1, &mut now, 12), &[1.0, 6.0, 14.0, 25.0, 39.0, 54.0, 68.0, 81.0, 91.0, 97.0, 100.0, 100.0], 1.0);
+    assert_eq!((page.scroll(2)[1], page.way(2, 1, &mut now, 1)[0]), (100.0, 100.0), "exactly");
+    // A longer way takes less time.
+    let (mut page, mut now) = wheel_page();
+    page.notch([0.0, 300.0], none);
+    near(&page.way(2, 1, &mut now, 9), &[8.0, 33.0, 75.0, 132.0, 192.0, 243.0, 279.0, 297.0, 300.0], 4.0);
+    // A second notch goes on with the speed.
+    let (mut page, mut now) = wheel_page();
+    page.notch([0.0, 100.0], none);
+    page.way(2, 1, &mut now, 6);
+    page.notch([0.0, 100.0], none);
+    near(&page.way(2, 1, &mut now, 11), &[70.0, 87.0, 106.0, 125.0, 144.0, 161.0, 175.0, 186.0, 194.0, 198.0, 200.0], 3.0);
+    // And back: it gets slower first. The largest difference is 5 ms of time at 3.6 px each.
+    let (mut page, mut now) = wheel_page();
+    page.notch([0.0, 300.0], none);
+    page.way(2, 1, &mut now, 6);
+    page.notch([0.0, -300.0], none);
+    near(&page.way(2, 1, &mut now, 10), &[278.0, 288.0, 274.0, 237.0, 185.0, 126.0, 74.0, 34.0, 11.0, 3.0], 18.0);
+    page.way(2, 1, &mut now, 3);
+    assert_eq!(page.scroll(2), [0.0, 0.0]);
+    // Two notches before the first frame.
+    page.notch([0.0, 100.0], none);
+    page.notch([0.0, 100.0], none);
+    page.way(2, 1, &mut now, 13);
+    assert_eq!(page.scroll(2), [0.0, 200.0]);
+}
+
+#[test]
+fn a_notch_stays_with_its_box_and_never_skips_content() {
+    let none = Modifiers::default();
+    let (mut page, mut now) = wheel_page();
+    // No more than what shows.
+    page.notch([0.0, 900.0], none);
+    page.way(2, 1, &mut now, 13);
+    assert_eq!(page.scroll(2), [0.0, 300.0]);
+    // While the box moves it keeps the wheel, also when it gets to its end. The next one is for the page.
+    page.engine.scroll_to(page.engine.node_of(2), [0.0, 2550.0]);
+    page.notch([0.0, 200.0], none);
+    page.way(2, 1, &mut now, 3);
+    page.notch([0.0, 200.0], none);
+    page.way(2, 1, &mut now, 13);
+    assert_eq!((page.scroll(2), page.scroll(1)), ([0.0, 2700.0], [0.0, 0.0]));
+    page.notch([0.0, 200.0], none);
+    page.way(2, 1, &mut now, 13);
+    assert_eq!((page.scroll(2), page.scroll(1)), ([0.0, 2700.0], [0.0, 200.0]));
+}
+
+#[test]
+fn a_script_moves_the_content_below_a_turning_wheel() {
+    let none = Modifiers::default();
+    let (mut page, mut now) = wheel_page();
+    page.notch([0.0, 300.0], none);
+    page.way(2, 1, &mut now, 5);
+    let (node, before) = (page.engine.node_of(2), page.scroll(2)[1]);
+    page.engine.scroll_toward(node, [0.0, before + 500.0], false, now);
+    let next = page.way(2, 1, &mut now, 1)[0];
+    assert!(next > before + 520.0 && next < before + 600.0, "it goes on from there: {before} {next}");
+    page.way(2, 1, &mut now, 13);
+    assert_eq!(page.scroll(2), [0.0, 800.0], "as in Chrome");
+    // A smooth scroll of the page takes over.
+    page.notch([0.0, 300.0], none);
+    page.way(2, 1, &mut now, 3);
+    page.engine.scroll_toward(node, [0.0, 0.0], true, now);
+    page.way(2, 1, &mut now, 20);
+    assert_eq!(page.scroll(2), [0.0, 0.0]);
+}
+
+#[test]
+fn a_notch_ends_in_a_box_that_the_user_cannot_scroll_any_more() {
+    let none = Modifiers::default();
+    let (mut page, mut now) = wheel_page();
+    page.notch([0.0, 100.0], none);
+    page.way(2, 1, &mut now, 4);
+    page.engine.set_attribute(2, "style", Some("height: 300px; width: 400px; overflow: hidden"));
+    page.flush();
+    let half = page.scroll(2)[1];
+    assert!(half > 10.0 && half < 60.0, "{half}");
+    // The next one is for the page.
+    page.notch([0.0, 100.0], none);
+    page.way(2, 1, &mut now, 14);
+    assert_eq!([page.scroll(2), page.scroll(1)], [[0.0, 100.0]; 2], "as in Chrome");
+}
+
+#[test]
+fn shift_turns_the_wheel_sideways_and_a_touch_pad_moves_at_once() {
+    let (mut page, mut now) = wheel_page();
+    page.engine.wheel([100.0, 100.0], [0.0, 100.0], true, SHIFT);
+    let event = page.engine.next_event().unwrap();
+    assert!(event.contains("\"deltaX\":100,\"deltaY\":0") && event.contains("\"shift\":true"), "{event}");
+    page.engine.answer(false);
+    page.way(2, 0, &mut now, 13);
+    assert_eq!(page.scroll(2), [100.0, 0.0]);
+    // macOS turns it itself.
+    page.notch([-100.0, 0.0], SHIFT);
+    let mut events = Vec::new();
+    for _ in 0..14 {
+        now += CHROME_FRAME;
+        events.extend(page.frame(now));
+    }
+    assert_eq!(page.scroll(2), [0.0, 0.0]);
+    assert_eq!(events.iter().filter(|e| *e == "scrollend:2").count(), 1, "{events:?}");
+    page.engine.wheel([100.0, 100.0], [0.0, 30.0], false, SHIFT);
+    page.drain(&[]);
+    assert_eq!(page.scroll(2), [0.0, 30.0]);
+    // Nothing moves when a listener keeps the wheel, and all at once for a user who wants no motion.
+    page.engine.wheel([100.0, 100.0], [0.0, 100.0], true, Modifiers::default());
+    page.drain(&["wheel"]);
+    page.way(2, 1, &mut now, 3);
+    assert_eq!(page.scroll(2), [0.0, 30.0]);
+    page.engine.set_env(Env { width: 400.0, height: 800.0, dark: false, reduced_motion: true, hover: true });
+    page.notch([0.0, 100.0], Modifiers::default());
+    assert_eq!(page.scroll(2), [0.0, 130.0]);
 }
 
 #[test]
@@ -395,6 +557,25 @@ fn rows_far_from_the_screen_are_not_drawn() {
 }
 
 #[test]
+fn a_row_that_moved_in_is_found_before_the_next_paint() {
+    let mut nodes = vec![(1, 0, "div", "", ""), (2, 1, "div", "", "height: 700px; overflow-y: auto"), (3, 2, "div", "", "height: 5000px")];
+    nodes.extend((10..110).map(|id| (id, 2, "div", "", "height: 100px")));
+    let mut page = Page::new(&nodes);
+    page.listen_to_all();
+    page.flush();
+    let below = |page: &Page| page.engine.public(page.engine.hit_test([50.0, 150.0]));
+    assert_eq!(below(&page), 3);
+    page.engine.set_attribute(3, "style", Some("height: 0px"));
+    // `elementFromPoint` and a press ask after the layout, and nothing is painted yet.
+    page.engine.update();
+    assert_eq!(below(&page), 11);
+    page.point(0, PointerKind::Mouse, 50.0, 150.0);
+    assert_eq!(page.drain(&[]), ["pointerover:11", "pointerdown:11"]);
+    page.flush();
+    assert_eq!(below(&page), 11);
+}
+
+#[test]
 fn nothing_stands_still_between_the_finger_and_the_throw() {
     let period = 1000.0 / 60.0;
     // The finger leaves with its last move, and one frame later.
@@ -503,6 +684,55 @@ fn a_finger_elsewhere_leaves_the_smooth_scroll_of_a_script() {
         page.engine.frame(f64::from(frame) * 16.0);
     }
     assert_eq!(page.scroll(2)[1], 5000.0);
+}
+
+#[test]
+fn a_throw_ends_where_the_user_cannot_scroll() {
+    // As in Chrome, where a page can end a throw like this. The box can scroll again later, but the throw is over.
+    const WIDE: &str = "height: 800px; width: 400px; overflow: auto";
+    let run = |hidden: &str, frames: i32| {
+        let mut page = Page::new(&[(1, 0, "main", "", ""), (2, 1, "div", "", WIDE), (3, 2, "div", "", "width: 90000px; height: 90000px")]);
+        page.listen_to_all();
+        page.flush();
+        let node = page.engine.node_of(2);
+        page.engine.fling(node, [2000.0, 2000.0], 0.0, false);
+        for frame in 0..10 {
+            page.frame(f64::from(frame) * 16.0);
+        }
+        let before = page.scroll(2);
+        let mut ends = Vec::new();
+        page.engine.set_attribute(2, "style", Some(&format!("{WIDE}; {hidden}")));
+        for frame in 10..60 {
+            if frame == 10 + frames {
+                page.engine.set_attribute(2, "style", Some(WIDE));
+            }
+            ends.extend(page.frame(f64::from(frame) * 16.0).into_iter().filter(|e| e.starts_with("scrollend")).map(|_| frame));
+        }
+        let after = page.scroll(2);
+        // One `scrollend`: at once when the whole throw ends, and not yet when an axis goes on.
+        let over = hidden == "overflow: hidden" && frames > 0;
+        assert_eq!(ends, if over { vec![10] } else { vec![] }, "{hidden} for {frames} frames");
+        [after[0] - before[0] > 100.0, after[1] - before[1] > 100.0]
+    };
+    for frames in [1, 100] {
+        assert_eq!(run("overflow: hidden", frames), [false, false], "hidden for {frames} frames");
+        assert_eq!(run("overflow-y: hidden", frames), [true, false], "hidden for {frames} frames");
+        assert_eq!(run("overflow-x: hidden", frames), [false, true], "hidden for {frames} frames");
+    }
+    assert_eq!(run("overflow: hidden", 0), [true, true], "no frame has seen it");
+    assert_eq!(run("touch-action: none", 100), [true, true]);
+}
+
+#[test]
+fn a_script_scrolls_smoothly_where_the_user_cannot() {
+    let mut page = Page::new(&[(1, 0, "div", "", "height: 800px; overflow: hidden"), (2, 1, "div", "", "height: 90000px")]);
+    page.flush();
+    let node = page.engine.node_of(1);
+    page.engine.scroll_toward(node, [0.0, 5000.0], true, 0.0);
+    for frame in 0..40 {
+        page.frame(f64::from(frame) * 16.0);
+    }
+    assert_eq!(page.scroll(1)[1], 5000.0);
 }
 
 #[test]
@@ -715,6 +945,110 @@ fn hover_and_active_are_set_before_the_event() {
     page.point(2, PointerKind::Mouse, 10.0, 60.0);
     page.point(1, PointerKind::Mouse, 10.0, 60.0);
     assert_eq!([state(&page, 1), state(&page, 2), state(&page, 4)], [1, 0, 1]);
+}
+
+/// Two boxes in a scroller of 100 px, each with its own cursor.
+fn cursor_page() -> Page {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "cursor: wait"),
+        (2, 1, "div", "", SCROLLER),
+        (3, 2, "div", "", "height: 100px; cursor: pointer"),
+        (4, 2, "div", "", "height: 400px; cursor: url(a.png) 2 3, col-resize"),
+        (5, 1, "div", "", "height: 50px; cursor: wrong"),
+    ]);
+    page.listen_to_all();
+    page.flush();
+    page.frame(0.0);
+    page
+}
+
+#[test]
+fn the_cursor_is_that_of_the_element_below_the_mouse() {
+    let mut page = cursor_page();
+    assert_eq!(page.engine.cursor(), 0, "no mouse");
+    page.point(1, PointerKind::Touch, 50.0, 50.0);
+    assert_eq!(page.engine.cursor(), 0, "a finger");
+    page.point(2, PointerKind::Touch, 50.0, 50.0);
+    for (x, y, shape) in [(50.0, 50.0, 2), (150.0, 50.0, 4), (50.0, 120.0, 4)] {
+        page.point(1, PointerKind::Mouse, x, y);
+        assert_eq!(page.engine.cursor(), shape, "{x} {y}");
+    }
+    let computed = |page: &mut Page, id: u32| page.engine.computed(id, "cursor", 0);
+    assert_eq!([3, 4, 5].map(|id| computed(&mut page, id)), ["pointer", "col-resize", "wait"]);
+    for (value, wanted) in [("url(a.png)", "wait"), ("pointer, url(a.png)", "wait"), ("grab, help", "wait"), ("initial", "auto"), ("unset", "wait"), ("url(a.png), url(b.png) 1 1, move", "move")] {
+        page.engine.set_attribute(5, "style", Some(&format!("height: 50px; cursor: {value}")));
+        page.flush();
+        assert_eq!(computed(&mut page, 5), wanted, "{value}");
+    }
+}
+
+#[test]
+fn a_mouse_at_rest_follows_what_moves_below_it() {
+    let mut page = cursor_page();
+    page.point(1, PointerKind::Mouse, 50.0, 50.0);
+    assert_eq!(page.drain(&[]), ["pointerover:3", "pointermove:3"]);
+    page.frame(16.0);
+    let mut now = 16.0;
+    let mut after = |page: &mut Page| {
+        now += 16.0;
+        let mut events = page.frame(now);
+        now += 16.0;
+        events.extend(page.frame(now));
+        events.retain(|e| !e.starts_with("scroll"));
+        (events, page.engine.cursor())
+    };
+    let moved = |list: &[&str], shape: u8| (list.iter().map(|e| e.to_string()).collect::<Vec<_>>(), shape);
+    assert_eq!(after(&mut page), moved(&[], 2));
+    // The content scrolls.
+    let scroller = page.engine.node_of(2);
+    page.engine.scroll_to(scroller, [0.0, 80.0]);
+    assert_eq!(after(&mut page), moved(&["pointerout:3", "pointerover:4"], 15));
+    assert_eq!([2, 3, 4].map(|id| page.engine.nodes[page.engine.node_of(id) as usize].element.as_ref().unwrap().state & 1), [1, 0, 1]);
+    page.engine.scroll_to(scroller, [0.0, 0.0]);
+    assert_eq!(after(&mut page), moved(&["pointerout:4", "pointerover:3"], 2));
+    // The style changes.
+    page.engine.set_attribute(3, "style", Some("height: 100px; cursor: help"));
+    assert_eq!(after(&mut page), moved(&[], 16));
+    // The element goes away, and comes back.
+    page.engine.set_attribute(2, "style", Some("display: none"));
+    assert_eq!(after(&mut page), moved(&["pointerout:3", "pointerover:1"], 4));
+    page.engine.set_attribute(2, "style", Some(SCROLLER));
+    assert_eq!(after(&mut page), moved(&["pointerout:1", "pointerover:3"], 16));
+    // A transition moves it, without a paint.
+    page.engine.set_attribute(2, "style", Some(&format!("{SCROLLER}; transition: transform 100ms linear; transform: translateX(0)")));
+    after(&mut page);
+    page.engine.set_attribute(2, "style", Some(&format!("{SCROLLER}; transition: transform 100ms linear; transform: translateX(200px)")));
+    let mut events = Vec::new();
+    for _ in 0..8 {
+        events.extend(after(&mut page).0.into_iter().filter(|e| e.starts_with("pointer")));
+    }
+    assert_eq!((events, page.engine.cursor()), moved(&["pointerout:3", "pointerover:1"], 4));
+    // Not while a button is down, and then with the release.
+    page.engine.set_attribute(2, "style", Some(SCROLLER));
+    after(&mut page);
+    page.point(0, PointerKind::Mouse, 50.0, 50.0);
+    page.drain(&[]);
+    page.engine.scroll_to(scroller, [0.0, 80.0]);
+    assert_eq!(after(&mut page), moved(&[], 16));
+    page.point(2, PointerKind::Mouse, 50.0, 50.0);
+    assert_eq!(page.drain(&[])[..2], ["pointerout:3", "pointerover:4"]);
+}
+
+#[test]
+fn a_drag_that_selects_keeps_the_cursor_of_text() {
+    let mut page = text_page("input", "width: 100px; height: 20px");
+    page.engine.set_text_state(page.engine.node_of(2), Some("some words"), None);
+    page.flush();
+    page.point(1, PointerKind::Mouse, 5.0, 10.0);
+    let over = page.engine.cursor();
+    page.point(0, PointerKind::Mouse, 5.0, 10.0);
+    page.drain(&[]);
+    let input = PointerInput { id: 1, kind: PointerKind::Mouse, at: [300.0, 300.0], button: -1, buttons: 1, modifiers: Modifiers::default() };
+    page.engine.pointer_move(input);
+    assert_eq!((over, page.engine.cursor()), (0, 1), "the page has no default styles here");
+    page.point(2, PointerKind::Mouse, 300.0, 300.0);
+    page.drain(&[]);
+    assert_eq!(page.engine.cursor(), 0);
 }
 
 #[test]
@@ -1146,7 +1480,7 @@ fn a_drag_ends_when_its_nodes_changed_places() {
     page.engine.insert(2, 3, 0);
     page.engine.insert(4, 2, 0);
     page.point(1, PointerKind::Touch, 2.0, 90.0);
-    page.engine.wheel([2.0, 2.0], [0.0, 50.0], Modifiers::default());
+    page.engine.wheel([2.0, 2.0], [0.0, 50.0], false, Modifiers::default());
     page.drain(&[]);
 }
 

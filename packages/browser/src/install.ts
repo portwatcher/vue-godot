@@ -68,6 +68,7 @@ import {
   GodotMediaDevicesError,
   GodotMediaStream,
   GodotMediaStreamTrack,
+  GodotMediaStreamTrackEvent,
   getRegisteredMediaDevicesAdapter,
   mediaDevices,
 } from './media-devices.js'
@@ -144,6 +145,9 @@ const CORE_GLOBALS: Record<string, unknown> = {
   MessageChannel: GodotMessageChannel,
   MessagePort: GodotMessagePort,
   BroadcastChannel: GodotBroadcastChannel,
+  MediaStream: GodotMediaStream,
+  MediaStreamTrack: GodotMediaStreamTrack,
+  MediaStreamTrackEvent: GodotMediaStreamTrackEvent,
 }
 
 /** The URL of a `location` that the app made, when it is a valid one. */
@@ -295,8 +299,6 @@ export function installPolyfill(...names: string[]): void {
     getRegisteredGeolocationAdapter,
     MediaDevices: GodotMediaDevices,
     MediaDevicesError: GodotMediaDevicesError,
-    MediaStream: GodotMediaStream,
-    MediaStreamTrack: GodotMediaStreamTrack,
     mediaDevices,
     getRegisteredMediaDevicesAdapter,
     Clipboard: GodotClipboard,

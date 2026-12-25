@@ -11,7 +11,7 @@ use crate::style::{self, CalcPool, Cx, Outer, Prop, Style, Vars};
 use crate::table::{media_matches, parse_inline, reach, Decl, HasSubject, MediaEnv, Sheet};
 use crate::scroll::Scrolling;
 use crate::value::{self, Rgba, Tok, Toks, Unit};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use taffy::style::Display;
@@ -80,6 +80,7 @@ struct ShareKey {
     rules: Vec<u32>,
     /// Bits of the size of the container, for the `cq*` units.
     container: [u32; 2],
+    pseudo: u8,
     /// Tag kind and size hints that change the result without a rule.
     extra: u64,
 }
@@ -99,6 +100,9 @@ pub struct Shared {
     pub atom: Atom,
 }
 
+/// Family, weight, italic and language.
+pub type FontKey = (Rc<str>, u16, bool, Rc<str>);
+
 pub struct Engine {
     pub atoms: Atoms,
     strings: Vec<Shared>,
@@ -115,9 +119,15 @@ pub struct Engine {
     safe_area: [f32; 4],
     pub calcs: Rc<RefCell<CalcPool>>,
     share: HashMap<ShareKey, (Rc<Style>, Rc<Style>)>,
+    /// The style that `cascade` makes asked for an attribute, so it is only for this element.
+    asked_attr: Cell<bool>,
+    /// The names in every `attr()` that a style used so far.
+    attrs_asked: RefCell<HashSet<Rc<str>>>,
     /// Elements with a change in them since the last restyle, for `:has()`.
     changed_in: Vec<NodeId>,
-    pub fonts: HashMap<(Rc<str>, u16, bool, Rc<str>), u32>,
+    pub fonts: HashMap<FontKey, u32>,
+    /// The fonts of the last texts, see `font_of`. Who takes something out of `fonts` has to empty this too.
+    pub(crate) last_fonts: Vec<(FontKey, u32)>,
     pub host: Box<dyn Host>,
     pub rem: f32,
     /// `overflow` of `html` and `body`: the first that is set belongs to the page.
@@ -150,6 +160,8 @@ pub struct Engine {
     pub pictures_at: f64,
     blank: Rc<Style>,
     pub stats: Stats,
+    /// Memory for lines, see `Engine::keep_lines`. As many as boxes with text were in each other.
+    pub(crate) spare_lines: Vec<crate::layout::Lines>,
     /// The search for a baseline laid out a box again.
     pub(crate) boxes_moved: bool,
     /// Text that the last call through the C ABI returned.
@@ -182,6 +194,8 @@ pub struct Names {
     pub select: Atom,
     pub svg: Atom,
     pub fieldset: Atom,
+    details: Atom,
+    summary: Atom,
     pub legend: Atom,
     pub option: Atom,
     pub optgroup: Atom,
@@ -256,6 +270,8 @@ impl Engine {
             select: a("select"),
             svg: a("svg"),
             fieldset: a("fieldset"),
+            details: a("details"),
+            summary: a("summary"),
             legend: a("legend"),
             option: a("option"),
             optgroup: a("optgroup"),
@@ -283,9 +299,13 @@ impl Engine {
             pixel_ratio: 1.0,
             safe_area: [0.0; 4],
             calcs: Rc::default(),
+            asked_attr: Cell::new(false),
+            attrs_asked: RefCell::default(),
             share: HashMap::new(),
             changed_in: Vec::new(),
             fonts: HashMap::new(),
+            last_fonts: Vec::new(),
+            spare_lines: Vec::new(),
             host,
             rem: 16.0,
             page_overflow: [PAGE_VISIBLE; 2],
@@ -708,6 +728,9 @@ impl Engine {
             return;
         }
         let mut reached = self.sheet.attr_reach.get(&name).copied().unwrap_or(0);
+        if self.attrs_asked.borrow().contains(&**self.atoms.name(name)) {
+            reached |= reach::SELF;
+        }
         if name == self.names.style {
             self.nodes[node as usize].inline =
                 value.filter(|v| !v.trim().is_empty()).map(|v| parse_inline(v, &mut self.atoms));
@@ -715,7 +738,7 @@ impl Engine {
         }
         if name == self.names.class {
             let mut next: Vec<Atom> = Vec::new();
-            for word in value.unwrap_or("").split_whitespace() {
+            for word in value.unwrap_or("").split_ascii_whitespace() {
                 let atom = self.atoms.intern(word);
                 if !next.contains(&atom) {
                     next.push(atom);
@@ -740,6 +763,9 @@ impl Engine {
         if let Some((_, bit)) = self.names.state_attrs.iter().find(|(n, _)| *n == name) {
             let bit = *bit;
             self.set_state(id, bit, value.is_some());
+            if bit == state::OPEN && self.element(node).is_some_and(|e| e.tag == self.names.details) {
+                self.dirty_boxes(node);
+            }
         }
         // `start`, `reversed` and `value` give other numbers.
         if self.uses_counters && self.element(node).is_some_and(|e| e.tag == self.names.li || self.names.lists.contains(&e.tag)) {
@@ -1135,10 +1161,13 @@ impl Engine {
         if pseudo != 0 && matched.is_empty() {
             return None;
         }
+        // `::before` and `::after` make no box without a `content`, and a reset gives every element rules for them.
+        if matches!(pseudo, 1 | 2) && !matched.iter().any(|r| self.sheet.rules[*r as usize].has_content) {
+            return None;
+        }
         let inline = if pseudo == 0 { self.nodes[node as usize].inline.clone() } else { None };
         let alt = pseudo == 0 && self.shows_alt(node);
         let replaced = pseudo == 0 && (alt || self.nodes[node as usize].flags & flag::REPLACED != 0);
-        let uses_attr = pseudo != 0;
         let mut hints = if replaced { self.size_hints(node) } else { [None; 3] };
         if alt {
             // `layout_alt` uses the ratio: the text can need more room than it gives.
@@ -1149,13 +1178,12 @@ impl Engine {
             container: container.map(f32::to_bits),
             parent: Rc::as_ptr(parent) as usize,
             rules: matched,
-            extra: u64::from(replaced)
-                | (u64::from(pseudo) << 1)
-                | hints.iter().fold(0u64, |h, v| h.wrapping_mul(1_000_003) ^ u64::from(v.map_or(1, f32::to_bits))) << 4,
+            pseudo,
+            extra: u64::from(replaced) | hints.iter().fold(0u64, |h, v| h.wrapping_mul(1_000_003) ^ u64::from(v.map_or(1, f32::to_bits))) << 1,
         };
         let own_language = pseudo == 0 && self.nodes[node as usize].element.as_ref().is_some_and(|e| e.attrs.iter().any(|(name, _)| *name == self.names.lang));
         // The root is a block without a word in the style sheet, unlike its children with the same style.
-        let sharable = inline.is_none() && !uses_attr && !alt && !own_language && node != self.root;
+        let sharable = inline.is_none() && !alt && !own_language && node != self.root;
         if sharable {
             if let Some((_, style)) = self.share.get(&key) {
                 self.stats.shared += 1;
@@ -1164,6 +1192,7 @@ impl Engine {
         }
         let decls: Vec<(Rc<[Decl]>, bool)> =
             key.rules.iter().map(|r| &self.sheet.rules[*r as usize]).map(|r| (r.decls.clone(), r.has_important)).collect();
+        self.asked_attr.set(false);
         let mut style = self.cascade(node, parent, &key.rules, &decls, inline.as_deref(), pseudo, replaced && !alt, hints, container);
         // What does not fit into a picture is cut off, also when it is a text.
         style.clips |= alt;
@@ -1173,7 +1202,8 @@ impl Engine {
         }
         let style = Rc::new(style);
         self.uses_counters |= style.counters.is_some() || crate::lists::counts(&style);
-        if sharable {
+        // Every element with this key asks for the same attributes, so none of them finds a style here.
+        if sharable && !self.asked_attr.get() {
             self.share.insert(key, (parent.clone(), style.clone()));
         }
         Some(style)
@@ -1414,6 +1444,12 @@ impl Engine {
             let side = ["safe-area-inset-top", "safe-area-inset-right", "safe-area-inset-bottom", "safe-area-inset-left"].iter().position(|n| *n == key)?;
             return Some(Rc::new([Tok::Dim(self.safe_area[side], Unit::Px)]));
         }
+        if function == "attr" {
+            self.asked_attr.set(true);
+            if !self.attrs_asked.borrow().contains(key) {
+                self.attrs_asked.borrow_mut().insert(key.into());
+            }
+        }
         let atom = self.atoms.get(key)?;
         if function == "attr" {
             let (_, value) = self.element(node)?.attrs.iter().find(|(n, _)| *n == atom)?;
@@ -1443,16 +1479,28 @@ impl Engine {
         self.element(node).is_some_and(|e| e.tag == self.names.br)
     }
 
+    /// The only child of a closed `<details>` that shows, its first `<summary>`, or `NONE` when it has none. A rule cannot hide a
+    /// text, and one with `:first-of-type` would look at the siblings of every new node of a document.
+    pub fn only_child(&self, node: NodeId) -> Option<NodeId> {
+        let has_tag = |node: NodeId, tag: Atom| self.element(node).is_some_and(|e| e.tag == tag);
+        if !has_tag(node, self.names.details) || self.has_state(node, state::OPEN) {
+            return None;
+        }
+        Some(self.nodes[node as usize].children.iter().copied().find(|n| has_tag(*n, self.names.summary)).unwrap_or(NONE))
+    }
+
     /// Flat list of the nodes that make boxes or inline content under `node`.
     pub fn flat_children(&self, node: NodeId, out: &mut Vec<NodeId>) {
         let slot = &self.nodes[node as usize];
         if slot.pseudos[0] != NONE {
             out.push(slot.pseudos[0]);
         }
+        let only = self.only_child(node);
         for &child in &slot.children {
             let child_slot = &self.nodes[child as usize];
             match child_slot.kind {
                 Kind::Comment => {}
+                _ if only.is_some_and(|only| only != child) => {}
                 Kind::Text => out.push(child),
                 // The root collects the top layer.
                 _ if child_slot.flags & flag::TOP != 0 => {}
@@ -1507,7 +1555,11 @@ impl Engine {
             self.stats.boxes_built += 1;
             self.collect_boxes(node);
         }
-        let count = self.nodes[node as usize].layout.as_ref().map_or(0, |l| l.boxes.len());
+        let count = match self.nodes[node as usize].layout.as_deref() {
+            // A change drops the sizes of every box around it, so nothing changed in a box that still knows its size.
+            Some(state) if state.cache.is_empty() => state.boxes.len(),
+            _ => 0,
+        };
         for index in 0..count {
             let child = self.nodes[node as usize].layout.as_ref().map_or(NONE, |l| l.boxes[index]);
             if child != NONE {

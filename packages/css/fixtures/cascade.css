@@ -48,3 +48,10 @@
 /* Markers of list items. */
 .mark::marker { color: red; font-size: 2em }
 .late .sign::marker { font: bold 12px/3 serif }
+
+/* Styles that elements share, and `attr()`, which gives each element its own. */
+.told { --told: attr(data-told, "nothing"); }
+.told::before { content: attr(data-told); }
+.told::after { content: var(--told); }
+.star::before { content: "*"; width: 5px; }
+.spare::before, .spare::after { box-sizing: border-box; }

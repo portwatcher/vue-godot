@@ -21,6 +21,7 @@ async function inChrome() {
       const { mouse, keyboard } = page
       if (kind === 'move') return mouse.move(...values)
       if (kind === 'down' || kind === 'up') return mouse[kind]({ button: values[0] })
+      if (kind === 'wheel') return mouse.wheel(0, 100)
       const [name, held] = values
       const keys = Object.entries({ alt: 'Alt', ctrl: 'Control', shift: 'Shift' }).filter(([key]) => held[key]).map(([, key]) => key)
       return keyboard.press([...keys, name].join('+'))

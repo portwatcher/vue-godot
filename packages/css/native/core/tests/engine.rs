@@ -1593,6 +1593,62 @@ fn a_summary_has_a_triangle_that_turns() {
 }
 
 #[test]
+fn a_closed_details_hides_its_own_text() {
+    let page = |display: &str, inside: &[&str], open: bool| {
+        let mut page = Page::new(&[(1, 0, "div", "", "font-size: 20px; line-height: 30px"), (2, 1, "details", "", display)]);
+        page.engine.load(include_bytes!("ua.vgcss"), true).unwrap();
+        for (index, what) in inside.iter().enumerate() {
+            let id = 10 + index as u32;
+            match *what {
+                "summary" | "p" => {
+                    page.engine.create_element(id, what);
+                    page.engine.create_text(id + 10, "words");
+                    page.engine.insert(id + 10, id, 0);
+                    page.engine.set_attribute(id, "style", Some("margin: 0"));
+                }
+                text => page.engine.create_text(id, text),
+            }
+            page.engine.insert(id, 2, index as u32);
+        }
+        page.engine.set_attribute(2, "open", open.then_some(""));
+        page
+    };
+    let shown = |page: &mut Page| {
+        page.flush();
+        let texts: Vec<f32> = page.log.borrow_mut().placed.drain(..).map(|part| part.1).collect();
+        (page.rect(1)[3], texts)
+    };
+    // How high Chrome makes the closed one.
+    for (display, inside, height) in [
+        ("", &["summary", "text"][..], 30.0),
+        ("", &["summary", "text", "p", "text"], 30.0),
+        ("", &["text", "summary", "text"], 30.0),
+        ("", &["summary", "summary", "text"], 30.0),
+        ("display: flex", &["summary", "text"], 30.0),
+        ("display: grid", &["summary", "text"], 30.0),
+        ("display: inline", &["summary", "text"], 30.0),
+        ("display: contents", &["summary", "text"], 30.0),
+        ("display: contents", &["text", "p"], 0.0),
+    ] {
+        let case = format!("{display} {inside:?}");
+        let [mut one, mut closed, mut open] = [false, false, true].map(|open| page(display, inside, open));
+        let [hidden, all] = [shown(&mut closed), shown(&mut open)];
+        assert_eq!((hidden.0, hidden.1.len()), (height, (height / 30.0) as usize), "{case}");
+        assert!(all.1.len() > hidden.1.len(), "{case}");
+        // The same when it opens and closes, and when its text comes later.
+        for (open, expected) in [(false, &hidden), (true, &all), (false, &hidden)] {
+            one.engine.set_attribute(2, "open", open.then_some(""));
+            one.engine.repaint();
+            one.log.borrow_mut().placed.clear();
+            assert_eq!(&shown(&mut one), expected, "{case}, open: {open}");
+        }
+        one.engine.create_text(40, "more");
+        one.engine.insert(40, 2, 0);
+        assert_eq!(shown(&mut one).0, height, "{case}");
+    }
+}
+
+#[test]
 fn rules_for_a_marker_change_only_the_marker() {
     let mut page = Page::new(&[
         (1, 0, "ol", "", "display: block; padding: 0; margin: 0; list-style: decimal inside; font-size: 20px; line-height: 30px"),
@@ -1762,4 +1818,176 @@ fn a_picture_with_a_size_of_its_own_loads_without_a_layout() {
         page.engine.set_attribute(3, "style", Some("height: 96px"));
         assert_eq!(page.rect(3)[2..], [48.0, 96.0], "{parent} | {picture}");
     }
+}
+
+#[test]
+fn each_text_has_its_font_and_each_font_comes_once() {
+    let mut page = Page::new(&[(1, 0, "div", "", "")]);
+    // More fonts than the engine keeps at hand, and each of them again after all the others.
+    let families = 20;
+    for id in 0..60 {
+        page.engine.create_element(100 + id, "div");
+        page.engine.set_attribute(100 + id, "style", Some(&format!("font-family: f{}; font-weight: {}", id % families, if id % 2 == 0 { 400 } else { 700 })));
+        page.engine.insert(100 + id, 1, 0);
+        page.engine.create_text(200 + id, &format!("f{}", id % families));
+        page.engine.insert(200 + id, 100 + id, 0);
+    }
+    page.flush();
+    let log = page.log.borrow();
+    let words: Vec<_> = log.words.iter().filter(|(text, _)| text.starts_with('f')).collect();
+    assert_eq!(words.len(), 60);
+    for (text, font) in words {
+        assert!(log.fonts[*font as usize].starts_with(&format!("{text}|")), "{text}: {}", log.fonts[*font as usize]);
+    }
+    for family in 0..families {
+        assert_eq!(log.fonts.iter().filter(|f| f.starts_with(&format!("f{family}|"))).count(), 1, "f{family}");
+    }
+}
+
+#[test]
+fn the_texts_of_a_line_share_their_spaces() {
+    let shaped = |style: &str, parts: &[(&str, &str)]| {
+        let mut page = Page::new(&[(1, 0, "div", "", style)]);
+        for (index, (tag, text)) in parts.iter().enumerate() {
+            let (id, mut parent) = (10 + index as u32, 1);
+            if !tag.is_empty() {
+                page.engine.create_element(100 + id, tag);
+                page.engine.set_attribute(100 + id, "style", Some(if *tag == "u" { "padding: 0 3px" } else { "" }));
+                page.engine.insert(100 + id, 1, 0);
+                parent = 100 + id;
+            }
+            page.engine.create_text(id, text);
+            page.engine.insert(id, parent, 0);
+        }
+        page.flush();
+        page.log.borrow_mut().words.clear();
+        // Again from the start, without the lines of the first time.
+        page.engine.set_text(10, &format!("{} ", parts[0].1));
+        page.flush();
+        let words: Vec<String> = page.log.borrow().words.iter().map(|w| w.0.clone()).collect();
+        words
+    };
+    assert_eq!(shaped("", &[("", "  a  b"), ("b", " c "), ("", "  d "), ("i", "  ")]), ["a b ", "c ", "d"]);
+    // The sides of an element are items without a text.
+    assert_eq!(shaped("", &[("", "a"), ("u", " b "), ("b", " "), ("i", " ")]), ["a ", "", "b", ""]);
+    assert_eq!(shaped("text-transform: uppercase", &[("", "stra\u{df}e"), ("b", "x\n y"), ("", " ")]), ["STRASSE ", "X Y", ""]);
+    assert_eq!(shaped("white-space: pre", &[("", " a "), ("b", "  "), ("", "b  ")]), [" a  ", "  ", "b  "]);
+    assert_eq!(shaped("", &[("", " "), ("b", "  ")]), Vec::<String>::new());
+}
+
+/// Rows of the list with the numbers from 10 to 49 that stand in the window and do not show.
+fn missing_rows(page: &mut Page) -> Vec<u32> {
+    let [width, height] = [page.engine.env.width, page.engine.env.height];
+    (10..50)
+        .filter(|id| {
+            let [x, y, w, h] = page.rect(*id);
+            let node = page.engine.node_of(*id);
+            x < width && y < height && x + w > 0.0 && y + h > 0.0 && page.engine.nodes[node as usize].layout.as_deref().is_none_or(|l| l.hidden)
+        })
+        .collect()
+}
+
+#[test]
+fn a_root_that_is_moved_shows_its_rows() {
+    for root in ["translate: 0 -2000px", "transform: translateY(-2000px)", "scale: 0.2", "scale: 1 -1", "rotate: 90deg", "transform: rotate(180deg)", "translate: 0 0"] {
+        for scrolled in [0.0, 900.0] {
+            let mut nodes = vec![(1, 0, "div", "", root)];
+            nodes.extend((10..50).map(|id| (id, 1, "div", "", "height: 100px; background: red")));
+            let mut page = Page::new(&nodes);
+            page.flush();
+            page.engine.scroll_to(page.engine.node_of(1), [0.0, scrolled]);
+            page.flush();
+            assert_eq!(missing_rows(&mut page), [], "{root}, scrolled to {scrolled}");
+        }
+    }
+}
+
+#[test]
+fn a_box_that_moves_by_itself_shows_the_rows_in_it() {
+    for (parent, id) in [(0, 1), (1, 2)] {
+        for (from, to) in [("translate: 0 0", "translate: 0 -2000px"), ("transform: scale(1)", "transform: scale(0.2)")] {
+            let moves = |look: &str| format!("{look}; transition: all 100ms linear");
+            let first = moves(from);
+            let mut nodes = if parent == 0 { vec![] } else { vec![(1, 0, "div", "", "")] };
+            nodes.push((id, parent, "div", "", first.as_str()));
+            nodes.extend((10..50).map(|row| (row, id, "div", "", "height: 100px; background: red")));
+            let mut page = Page::new(&nodes);
+            page.flush();
+            page.engine.frame(0.0);
+            page.engine.set_attribute(id, "style", Some(&moves(to)));
+            page.flush();
+            for frame in 0..=10 {
+                page.engine.frame(f64::from(frame) * 16.0);
+                page.flush();
+                assert_eq!(missing_rows(&mut page), [], "{to} on {id}, frame {frame}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_box_that_sticks_shows_the_rows_in_it() {
+    for bar in ["position: sticky; top: 0", "position: fixed; top: 0; left: 0; right: 0"] {
+        for scroller in ["", "height: 400px; overflow-y: auto"] {
+            let mut nodes = vec![(1, 0, "div", "", ""), (2, 1, "div", "", scroller), (3, 2, "div", "", bar), (4, 2, "div", "", "height: 9000px")];
+            nodes.extend((10..50).map(|id| (id, 3, "div", "", "height: 5px; background: red")));
+            let mut page = Page::new(&nodes);
+            page.flush();
+            let target = if scroller.is_empty() { 1 } else { 2 };
+            for to in [100.0, 900.0, 5000.0, 0.0] {
+                page.engine.scroll_to(page.engine.node_of(target), [0.0, to]);
+                page.flush();
+                assert_eq!(missing_rows(&mut page), [], "{bar} in {scroller:?}, scrolled to {to}");
+            }
+        }
+    }
+}
+
+#[test]
+fn attr_gives_each_element_its_own_value() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "p", "told", ""), (3, 1, "p", "told", ""), (4, 1, "p", "told", "")]);
+    page.engine.set_attribute(2, "data-told", Some("one"));
+    page.engine.set_attribute(3, "data-told", Some("two"));
+    let shown = |page: &mut Page, slot: usize| {
+        page.flush();
+        let text = |id: u32| {
+            let pseudo = page.engine.nodes[page.engine.node_of(id) as usize].pseudos[slot];
+            if pseudo == vuegodot_css_core::dom::NONE { "-".into() } else { page.engine.nodes[pseudo as usize].text.as_deref().unwrap_or("").to_string() }
+        };
+        [2, 3, 4].map(text)
+    };
+    assert_eq!(shown(&mut page, 0), ["one", "two", "-"]);
+    assert_eq!(shown(&mut page, 1), ["one", "two", "nothing"], "through a custom property of the element");
+    page.engine.set_attribute(3, "data-told", Some("three"));
+    assert_eq!(shown(&mut page, 0), ["one", "three", "-"]);
+    assert_eq!(shown(&mut page, 1), ["one", "three", "nothing"]);
+}
+
+#[test]
+fn pseudo_elements_of_equal_elements_share_a_style() {
+    let mut nodes = vec![(1, 0, "div", "", "")];
+    nodes.extend((2..102).map(|id| (id, 1, "p", if id % 2 == 0 { "star" } else { "spare" }, "")));
+    let mut page = Page::new(&nodes);
+    page.flush();
+    let style = |page: &Page, id: u32| {
+        let pseudo = page.engine.nodes[page.engine.node_of(id) as usize].pseudos[0];
+        (pseudo != vuegodot_css_core::dom::NONE).then(|| page.engine.nodes[pseudo as usize].style.clone())
+    };
+    let (first, last) = (style(&page, 2).unwrap(), style(&page, 100).unwrap());
+    assert!(std::rc::Rc::ptr_eq(&first, &last));
+    // Without `content` there is no box.
+    assert!(style(&page, 3).is_none());
+    // Another parent style is another style.
+    page.engine.set_attribute(100, "style", Some("color: red"));
+    page.flush();
+    assert_ne!(style(&page, 100).unwrap().text.color, first.text.color);
+    assert!(std::rc::Rc::ptr_eq(&first, &style(&page, 98).unwrap()));
+}
+
+#[test]
+fn only_the_white_space_of_html_divides_classes() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "p", "a\u{a0}star", ""), (3, 1, "p", "a\t\nstar\u{c}b", ""), (4, 1, "p", "", "")]);
+    page.flush();
+    let has = |page: &Page, id: u32| page.engine.nodes[page.engine.node_of(id) as usize].pseudos[0] != vuegodot_css_core::dom::NONE;
+    assert_eq!([has(&page, 2), has(&page, 3), has(&page, 4)], [false, true, false]);
 }

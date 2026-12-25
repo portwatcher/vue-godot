@@ -1,0 +1,59 @@
+{
+  "name": "@vue-godot/webrtc",
+  "version": "0.0.1",
+  "description": "RTCPeerConnection for the Godot JavaScript Runtime: ICE, TURN and data channels in a native add-on",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/portwatcher/vue-godot.git",
+    "directory": "packages/webrtc"
+  },
+  "license": "MIT",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./register": {
+      "types": "./dist/register.d.ts",
+      "import": "./dist/register.js",
+      "default": "./dist/register.js"
+    },
+    "./globals": {
+      "types": "./dist/globals.d.ts",
+      "import": "./dist/globals.js",
+      "default": "./dist/globals.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!**/*.uid"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "sideEffects": [
+    "./dist/register.js"
+  ],
+  "scripts": {
+    "build": "npx tsc -p .",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "test:core": "node scripts/patched-crates.mjs && cargo test --locked --manifest-path native/core/Cargo.toml",
+    "test:decoder": "node scripts/test-decoder.mjs",
+    "build:native": "node scripts/build-native.mjs",
+    "smoke": "node scripts/smoke.mjs"
+  },
+  "dependencies": {
+    "@vue-godot/browser": "^0.0.4",
+    "@vue-godot/device": "^0.0.3"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "esbuild": "^0.25.0",
+    "playwright-core": "^1.60.0",
+    "typescript": "^5.8.2"
+  }
+}

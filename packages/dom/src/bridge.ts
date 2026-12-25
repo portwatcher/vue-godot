@@ -9,7 +9,6 @@ import type {
   PointerHostEvent,
 } from '@vue-godot/css'
 import type { Document } from './document.js'
-import { queueTask } from './env.js'
 import {
   AnimationEvent,
   CompositionEvent,
@@ -164,6 +163,7 @@ export class Bridge {
     host.onEvent = null
     this.host = null
     this.captures.clear()
+    this.heard.clear()
   }
 
   allocate(node: Node): NodeId {
@@ -200,7 +200,8 @@ export class Bridge {
     if (pressed && !this.pressed) this.pressed = parent
   }
   private forget(node: Node): void {
-    if (node._id) {
+    const known = node._id
+    if (known) {
       this.nodes[node._id] = null
       this.recycle(node._id)
       node._id = 0
@@ -215,7 +216,11 @@ export class Bridge {
         node._released()
       }
     }
-    for (let child = node.firstChild; child; child = child.nextSibling) this.forget(child)
+    for (let child = node.firstChild; child; child = child.nextSibling) {
+      // Kept below a node that the engine does not know, for example `<option>`: it is no part of the tree that goes.
+      if (!known && child._id) this.batch.remove(child._id)
+      this.forget(child)
+    }
   }
 
   // ----------------------------------------------------------- top layer
@@ -228,8 +233,9 @@ export class Bridge {
     this.batch.detach(node._id)
     if (this.over && node.contains(this.over)) this.moveOver(parent)
     if (this.pressed && node.contains(this.pressed)) this.pressed = parent
-    // The engine drops both without an event.
+    // The engine drops these without an event.
     if (this.active && node.contains(this.active)) this.active = null
+    for (const box of [...this.scrolled.keys()]) if (node.contains(box)) this.scrolled.delete(box)
     const { composing } = this
     if (composing && node.contains(composing)) void Promise.resolve().then(() => this.endComposition(composing))
     for (const layer of [...this.layers]) {
@@ -316,6 +322,15 @@ export class Bridge {
       this.scrolled.set(box, host.getMetrics(box._id))
       this.sendScroll('scroll', box)
     }
+  }
+  private hear(box: Element): void {
+    const { host } = this
+    if (!host) return
+    // The document can have another host when the task runs.
+    if (!this.heard.size) host.queueTask(() => {
+      if (this.host === host) this.heard.clear()
+    })
+    this.heard.add(box)
   }
   private sendScroll(type: 'scroll' | 'scrollend', target: Element): void {
     // Only the scroll of the page bubbles.
@@ -440,19 +455,22 @@ export class Bridge {
         // For the page, the focus stays on the `<select>` while its list is open.
         if (this.overlays.size && (this.inOverlay(target) || this.inOverlay(relatedTarget))) return false
         if (gained && this.active === target) return false
-        if (!gained) target._left()
         this.active = gained ? target : null
         this.send(target, new FocusEvent(gained ? 'focus' : 'blur', { composed: true, relatedTarget }))
         this.send(target, new FocusEvent(event.type, { bubbles: true, composed: true, relatedTarget }))
         return false
       }
       case 'beforeinput':
-      case 'input':
+      case 'input': {
         if (event.type === 'input') target._typed()
-        return !this.send(target, new InputEvent(event.type, {
+        const open = this.send(target, new InputEvent(event.type, {
           bubbles: true, cancelable: event.type === 'beforeinput', composed: true, data: event.data, inputType: event.inputType,
           isComposing: this.composing === target,
         }))
+        // The edit goes into the value that a listener wrote.
+        if (event.type === 'beforeinput') this.settle()
+        return !open
+      }
       case 'compositionstart':
       case 'compositionupdate':
       case 'compositionend':
@@ -472,8 +490,7 @@ export class Bridge {
         const told = this.scrolled.get(target)
         this.scrolled.delete(target)
         if (told && this.host && samePlace(told, this.host.getMetrics(target._id))) return false
-        if (!this.heard.size) queueTask(() => this.heard.clear())
-        this.heard.add(target)
+        this.hear(target)
         this.sendScroll('scroll', target)
         return false
       }

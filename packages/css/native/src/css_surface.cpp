@@ -52,11 +52,11 @@ bool is_plain(char32_t c) {
 }
 
 /// Memory for shaped texts that no element shows.
-constexpr size_t IDLE_TEXT_BYTES = 4 << 20;
+constexpr size_t IDLE_TEXT_BYTES = 2 << 20;
 /// Widths that a text remembers its lines for. The layout asks for the narrowest lines, and then once or twice for the real ones.
 constexpr size_t REMEMBERED_WRAPS = 4;
-/// What Godot needs for a shaped text and for each of its characters.
-constexpr size_t TEXT_BYTES = 1024, CHARACTER_BYTES = 128;
+/// What the process needs for a shaped text and for each of its characters. Godot itself counts only about half of it.
+constexpr size_t TEXT_BYTES = 1840, CHARACTER_BYTES = 230;
 
 /// `BOX` is an inline-level box, and `OPENING` and `CLOSING` are the edges of inline elements.
 /// `MARK` is a comma, a stop, a bracket or a quotation mark of Chinese and Japanese text.
@@ -1333,6 +1333,9 @@ void CssSurface::render() {
 	paint();
 	follow_typing();
 	render_queued = false;
+	// The mouse can rest while the content below it moves or changes its style, so this is not only for its events. Godot
+	// looks again at what is below the mouse, which can send events, so it is the last step.
+	set_default_cursor_shape(CursorShape(vgcss_cursor(engine)));
 }
 
 void CssSurface::send_pointer(uint32_t phase, int32_t id, uint32_t kind, Vector2 at, int32_t button, uint32_t held, uint32_t modifiers) {
@@ -1375,7 +1378,7 @@ void CssSurface::_gui_input(const Ref<InputEvent> &event) {
 	if (pan.is_valid()) {
 		touch_clock();
 		const Vector2 delta = pan->get_delta() / PAN_SCALE;
-		vgcss_wheel(engine, pan->get_position().x, pan->get_position().y, delta.x, delta.y, modifiers_of(pan));
+		vgcss_wheel(engine, pan->get_position().x, pan->get_position().y, delta.x, delta.y, false, modifiers_of(pan));
 		pump();
 		accept_event();
 		return;
@@ -1412,7 +1415,7 @@ void CssSurface::_gui_input(const Ref<InputEvent> &event) {
 				const float factor = button->get_factor() > 0.0f ? button->get_factor() : 1.0f;
 				wheel *= WHEEL_STEP * factor;
 				touch_clock();
-				vgcss_wheel(engine, at.x, at.y, wheel.x, wheel.y, modifiers_of(button));
+				vgcss_wheel(engine, at.x, at.y, wheel.x, wheel.y, true, modifiers_of(button));
 				pump();
 			}
 		} else {

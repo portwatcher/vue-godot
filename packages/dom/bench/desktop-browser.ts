@@ -7,6 +7,7 @@ const input: DesktopInput = {
   move: (x, y) => sendInput('move', x, y),
   down: (button = 'left') => sendInput('down', button),
   up: (button = 'left') => sendInput('up', button),
+  wheel: () => sendInput('wheel'),
   key: (name, held = {}) => sendInput('key', name, held),
 }
 Object.assign(globalThis, { runDesktop: () => runDesktopPage(document, input) })
