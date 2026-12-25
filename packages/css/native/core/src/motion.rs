@@ -607,6 +607,7 @@ macro_rules! channels {
 channels! {
     Opacity = "opacity": opacity,
     Transform = "transform": transform,
+    TransformOrigin = "transform-origin": origin,
     Translate = "translate": translate,
     Scale = "scale": scale,
     Rotate = "rotate": rotate,
@@ -670,7 +671,7 @@ fn channels_of(prop: Prop) -> &'static [Channel] {
         };
     }
     map! {
-        Opacity => [Opacity], Transform => [Transform], Translate => [Translate], Scale => [Scale], Rotate => [Rotate],
+        Opacity => [Opacity], Transform => [Transform], TransformOrigin => [TransformOrigin], Translate => [Translate], Scale => [Scale], Rotate => [Rotate],
         Color => [Color], Background => [Background, BackgroundPosition], BackgroundColor => [Background], BackgroundImage | BackgroundPosition | BackgroundPositionX | BackgroundPositionY | BackgroundSize => [BackgroundPosition],
         BoxShadow => [BoxShadow], Visibility => [Visibility],
         ObjectPosition => [ObjectPosition],
@@ -706,7 +707,7 @@ fn channels_of(prop: Prop) -> &'static [Channel] {
 }
 
 /// Properties that change the canvas item and nothing that is drawn in it.
-const LIGHT: [Channel; 5] = [Channel::Opacity, Channel::Transform, Channel::Translate, Channel::Scale, Channel::Rotate];
+const LIGHT: [Channel; 6] = [Channel::Opacity, Channel::Transform, Channel::TransformOrigin, Channel::Translate, Channel::Scale, Channel::Rotate];
 
 // ---------------------------------------------------------------- running
 

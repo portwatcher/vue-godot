@@ -322,6 +322,12 @@ export function readPlatformInfo(
 
 export { getDisplayServerName, hasDisplayServerFeature }
 
+/**
+ * Opens an address with the program that the system has for it.
+ *
+ * Nothing is checked. `OS.shell_open()` also opens `file:` addresses and paths of programs, so look at the scheme of an
+ * address that does not come from your own code.
+ */
 export function openExternalUrl(uri: string): boolean {
   try {
     return Number(OS.shell_open(String(uri))) === GODOT_OK

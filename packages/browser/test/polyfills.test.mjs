@@ -18,6 +18,7 @@ const {
   GodotGeolocationPosition,
   GodotGeolocationPositionError,
   GodotHeaders,
+  GodotMediaDeviceInfo,
   GodotMediaDevices,
   GodotMediaDevicesError,
   GodotMediaStream,
@@ -808,6 +809,37 @@ test('navigator.mediaDevices.getUserMedia wraps adapter streams and tracks', asy
     assert.equal(stream.active, false)
   } finally {
     unregister()
+    deviceCapabilities.clear()
+  }
+})
+
+test('enumerateDevices() hides what the user has not allowed, for each kind of device', async () => {
+  deviceCapabilities.clear()
+  assert.deepEqual(await godotMediaDevices.enumerateDevices(), [], 'no platform package')
+  const devices = [
+    { deviceId: 'c1', kind: 'videoinput', label: 'Front' },
+    { deviceId: 'm1', kind: 'audioinput', label: 'Built-in' },
+    { deviceId: 'c2', kind: 'videoinput', label: 'Back' },
+  ]
+  const asked = []
+  const media = { capability: 'media-devices', pluginName: 'mock-media', getUserMedia: async () => assert.fail('opened') }
+  registerDeviceCapability({ ...media, enumerateDevices: async () => devices })
+  try {
+    const list = async () => (await godotMediaDevices.enumerateDevices()).map(({ kind, deviceId, label }) => [kind, deviceId, label])
+    assert.deepEqual(await list(), [['audioinput', '', ''], ['videoinput', '', '']], 'nobody knows the permissions')
+    registerDeviceCapability({
+      capability: 'permissions',
+      queryPermission: async ({ name }) => (name === 'camera' ? 'granted' : 'prompt'),
+      requestPermission: async ({ name }) => asked.push(name),
+    })
+    assert.deepEqual(await list(), [['audioinput', '', ''], ['videoinput', 'c1', 'Front'], ['videoinput', 'c2', 'Back']])
+    assert.deepEqual(asked, [])
+    const [device] = await godotMediaDevices.enumerateDevices()
+    assert.ok(device instanceof GodotMediaDeviceInfo)
+    assert.equal(JSON.stringify(device), '{"deviceId":"","kind":"audioinput","label":"","groupId":""}')
+    registerDeviceCapability(media)
+    await assert.rejects(godotMediaDevices.enumerateDevices(), { name: 'NotSupportedError', message: 'mock-media cannot list its devices.' })
+  } finally {
     deviceCapabilities.clear()
   }
 })

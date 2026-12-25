@@ -12,7 +12,7 @@ use crate::table::{media_matches, parse_inline, reach, Decl, HasSubject, MediaEn
 use crate::scroll::Scrolling;
 use crate::select::Selection;
 use crate::value::{self, Rgba, Tok, Toks, Unit};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use taffy::style::Display;
@@ -81,6 +81,7 @@ struct ShareKey {
     rules: Vec<u32>,
     /// Bits of the size of the container, for the `cq*` units.
     container: [u32; 2],
+    pseudo: u8,
     /// Tag kind and size hints that change the result without a rule.
     extra: u64,
 }
@@ -119,6 +120,10 @@ pub struct Engine {
     safe_area: [f32; 4],
     pub calcs: Rc<RefCell<CalcPool>>,
     share: HashMap<ShareKey, (Rc<Style>, Rc<Style>)>,
+    /// The style that `cascade` makes asked for an attribute, so it is only for this element.
+    asked_attr: Cell<bool>,
+    /// The names in every `attr()` that a style used so far.
+    attrs_asked: RefCell<HashSet<Rc<str>>>,
     /// Elements with a change in them since the last restyle, for `:has()`.
     changed_in: Vec<NodeId>,
     pub fonts: HashMap<FontKey, u32>,
@@ -296,6 +301,8 @@ impl Engine {
             pixel_ratio: 1.0,
             safe_area: [0.0; 4],
             calcs: Rc::default(),
+            asked_attr: Cell::new(false),
+            attrs_asked: RefCell::default(),
             share: HashMap::new(),
             changed_in: Vec::new(),
             fonts: HashMap::new(),
@@ -729,6 +736,9 @@ impl Engine {
             return;
         }
         let mut reached = self.sheet.attr_reach.get(&name).copied().unwrap_or(0);
+        if self.attrs_asked.borrow().contains(&**self.atoms.name(name)) {
+            reached |= reach::SELF;
+        }
         if name == self.names.style {
             self.nodes[node as usize].inline =
                 value.filter(|v| !v.trim().is_empty()).map(|v| parse_inline(v, &mut self.atoms));
@@ -736,7 +746,7 @@ impl Engine {
         }
         if name == self.names.class {
             let mut next: Vec<Atom> = Vec::new();
-            for word in value.unwrap_or("").split_whitespace() {
+            for word in value.unwrap_or("").split_ascii_whitespace() {
                 let atom = self.atoms.intern(word);
                 if !next.contains(&atom) {
                     next.push(atom);
@@ -1162,10 +1172,13 @@ impl Engine {
         if pseudo != 0 && matched.is_empty() {
             return None;
         }
+        // `::before` and `::after` make no box without a `content`, and a reset gives every element rules for them.
+        if matches!(pseudo, 1 | 2) && !matched.iter().any(|r| self.sheet.rules[*r as usize].has_content) {
+            return None;
+        }
         let inline = if pseudo == 0 { self.nodes[node as usize].inline.clone() } else { None };
         let alt = pseudo == 0 && self.shows_alt(node);
         let replaced = pseudo == 0 && (alt || self.nodes[node as usize].flags & flag::REPLACED != 0);
-        let uses_attr = pseudo != 0;
         let mut hints = if replaced { self.size_hints(node) } else { [None; 3] };
         if alt {
             // `layout_alt` uses the ratio: the text can need more room than it gives.
@@ -1176,13 +1189,12 @@ impl Engine {
             container: container.map(f32::to_bits),
             parent: Rc::as_ptr(parent) as usize,
             rules: matched,
-            extra: u64::from(replaced)
-                | (u64::from(pseudo) << 1)
-                | hints.iter().fold(0u64, |h, v| h.wrapping_mul(1_000_003) ^ u64::from(v.map_or(1, f32::to_bits))) << 4,
+            pseudo,
+            extra: u64::from(replaced) | hints.iter().fold(0u64, |h, v| h.wrapping_mul(1_000_003) ^ u64::from(v.map_or(1, f32::to_bits))) << 1,
         };
         let own_language = pseudo == 0 && self.nodes[node as usize].element.as_ref().is_some_and(|e| e.attrs.iter().any(|(name, _)| *name == self.names.lang));
         // The root is a block without a word in the style sheet, unlike its children with the same style.
-        let sharable = inline.is_none() && !uses_attr && !alt && !own_language && node != self.root;
+        let sharable = inline.is_none() && !alt && !own_language && node != self.root;
         if sharable {
             if let Some((_, style)) = self.share.get(&key) {
                 self.stats.shared += 1;
@@ -1191,6 +1203,7 @@ impl Engine {
         }
         let decls: Vec<(Rc<[Decl]>, bool)> =
             key.rules.iter().map(|r| &self.sheet.rules[*r as usize]).map(|r| (r.decls.clone(), r.has_important)).collect();
+        self.asked_attr.set(false);
         let mut style = self.cascade(node, parent, &key.rules, &decls, inline.as_deref(), pseudo, replaced && !alt, hints, container);
         // What does not fit into a picture is cut off, also when it is a text.
         style.clips |= alt;
@@ -1200,7 +1213,8 @@ impl Engine {
         }
         let style = Rc::new(style);
         self.uses_counters |= style.counters.is_some() || crate::lists::counts(&style);
-        if sharable {
+        // Every element with this key asks for the same attributes, so none of them finds a style here.
+        if sharable && !self.asked_attr.get() {
             self.share.insert(key, (parent.clone(), style.clone()));
         }
         Some(style)
@@ -1440,6 +1454,12 @@ impl Engine {
         if function == "env" {
             let side = ["safe-area-inset-top", "safe-area-inset-right", "safe-area-inset-bottom", "safe-area-inset-left"].iter().position(|n| *n == key)?;
             return Some(Rc::new([Tok::Dim(self.safe_area[side], Unit::Px)]));
+        }
+        if function == "attr" {
+            self.asked_attr.set(true);
+            if !self.attrs_asked.borrow().contains(key) {
+                self.attrs_asked.borrow_mut().insert(key.into());
+            }
         }
         let atom = self.atoms.get(key)?;
         if function == "attr" {

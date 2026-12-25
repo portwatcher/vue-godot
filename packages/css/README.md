@@ -121,7 +121,7 @@ The Godot class of the add-on, a `Control`.
 | `get_selection()`, `set_selection(anchor, anchor_offset, focus, focus_offset)` | Both ends of the text of the page that is selected, as in the DOM: a node, and UTF-16 units in a text or child nodes in an element. Empty without one; 0 for the nodes takes it away |
 | `get_selected_text()` | The selected text as it goes to the clipboard |
 | `get_text_rects(start, start_offset, end, end_offset)` | x, y, width and height of each line of the text between two such places |
-| `take_stats()`, `get_heap_bytes()` | Counters for the benchmark. `texts` is the number of shaped texts, `idle_text_bytes` the memory of those that no element shows, at most 2 MiB |
+| `take_stats()`, `get_heap_bytes()` | Counters for the benchmark. `texts` is the number of shaped texts, `idle_text_bytes` the memory of those that no element shows, at most 4 MiB |
 
 ## Tests and tools
 
