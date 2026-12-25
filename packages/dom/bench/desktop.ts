@@ -359,23 +359,24 @@ export default class Desktop extends Control {
     if (draws) save('jump')
     equal('scroll by a script: the first picture has the rows', pictures, [[0, '1200', '00ff00'], [0, '400', '00ff00']])
 
-    // The rows that a picture shows, at the start of the next frame.
-    let empty = 0
-    const compare = (): void => {
-      if (view.querySelector('p')!.textContent !== String(Math.floor(view.scrollTop / 50))) empty++
-    }
-    const pictured = new Callable(compare)
-    tree.process_frame.connect(pictured)
     // The scroll of the engine and one of a timer in the same frame: the second one must not wait for the next frame.
+    // Each picture after the jump of the timer must have its rows. The start of the next frame shows what it had.
     const jumps: number[] = []
+    let [jumped, empty] = [false, 0]
+    const pictured = new Callable(() => {
+      if (jumped && view.querySelector('p')!.textContent !== String(Math.floor(view.scrollTop / 50))) empty++
+    })
+    tree.process_frame.connect(pictured)
     for (const top of [70_000, 30_000, 80_000]) {
       view.addEventListener('scroll', () => {
         const now = Engine.get_process_frames()
         setTimeout(() => {
           view.scrollTop = top
+          jumped = true
           jumps.push(Number(Engine.get_process_frames() - now))
         }, 0)
       }, { once: true })
+      jumped = false
       await mouse.over(view)
       await mouse.wheel()
       await this.frames(3)
