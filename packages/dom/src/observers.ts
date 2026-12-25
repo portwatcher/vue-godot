@@ -97,9 +97,15 @@ function parseMargins(text: string): Margin[] {
 const watching = new Map<Bridge, Set<IntersectionObserver>>()
 const scheduled = new Set<Bridge>()
 
-/** Looks again in the next frame. Nothing runs while the page neither changes nor scrolls. */
-export function checkIntersections(bridge: Bridge): void {
-  if (!watching.has(bridge) || scheduled.has(bridge)) return
+/**
+ * Looks again in the next frame. Nothing runs while the page neither changes nor scrolls. A scroll gives the longest way
+ * that anything went, so only the targets that can have reached the root or left it are measured.
+ */
+export function checkIntersections(bridge: Bridge, distance = Infinity): void {
+  const set = watching.get(bridge)
+  if (!set) return
+  for (const observer of set) observer._moved(distance)
+  if (scheduled.has(bridge)) return
   scheduled.add(bridge)
   nextFrame(() => {
     scheduled.delete(bridge)
@@ -113,13 +119,25 @@ export function checkIntersections(bridge: Bridge): void {
   })
 }
 
+interface Watched {
+  /** 0 outside of the root, else 1 more than the thresholds that are reached. */
+  level: number
+  /** Until the content went this far, the level stays the same. */
+  due: number
+}
+
+const NO_BOX = Float32Array.of(-1, -1, -1, -1)
+
 /** Compares with the root only. A scroll container between target and root does not clip. */
 export class IntersectionObserver {
   readonly root: Element | null
   readonly rootMargin: string
   readonly thresholds: number[]
   private readonly margins: Margin[]
-  private readonly targets = new Map<Element, number>()
+  private readonly targets = new Map<Element, Watched>()
+  /** How far the content went, and the smallest `due` of a target. */
+  private way = 0
+  private due = 0
 
   constructor(
     private readonly callback: (entries: IntersectionObserverEntry[], observer: IntersectionObserver) => void,
@@ -133,7 +151,8 @@ export class IntersectionObserver {
   }
   observe(target: Element): void {
     if (this.targets.has(target)) return
-    this.targets.set(target, -1)
+    this.targets.set(target, { level: -1, due: 0 })
+    this.due = 0
     const bridge = target.ownerDocument._bridge
     const set = watching.get(bridge) ?? new Set()
     watching.set(bridge, set.add(this))
@@ -163,29 +182,58 @@ export class IntersectionObserver {
     const [top, right, bottom, left] = this.margins.map(({ value, percent }, side) => (percent ? (value / 100) * (side % 2 ? box.width : box.height) : value))
     return new DOMRect(box.x - left, box.y - top, box.width + left + right, box.height + top + bottom)
   }
+  /** @internal Everything can be this many pixels away from its last place. */
+  _moved(distance: number): void {
+    this.way += distance
+  }
   /** @internal The targets whose state is another one than last time. */
   _measure(): IntersectionObserverEntry[] {
     const out: IntersectionObserverEntry[] = []
-    let rootBounds: DOMRect | null = null
-    for (const [target, before] of this.targets) {
-      rootBounds ??= this.bounds(target)
-      const box = (target._id ? target.ownerDocument._bridge.read()?.getRect(target._id) : null) ?? null
-      const boundingClientRect = box ? new DOMRect(box.x, box.y, box.width, box.height) : new DOMRect()
-      const [x, y] = [Math.max(boundingClientRect.left, rootBounds.left), Math.max(boundingClientRect.top, rootBounds.top)]
-      const width = Math.min(boundingClientRect.right, rootBounds.right) - x
-      const height = Math.min(boundingClientRect.bottom, rootBounds.bottom) - y
-      const isIntersecting = box !== null && width >= 0 && height >= 0
-      const area = boundingClientRect.width * boundingClientRect.height
-      const intersectionRatio = !isIntersecting ? 0 : area > 0 ? (width * height) / area : 1
-      const level = isIntersecting ? 1 + this.thresholds.filter((entry) => intersectionRatio >= entry).length : 0
-      if (level === before) continue
-      this.targets.set(target, level)
-      out.push({
-        target, boundingClientRect, rootBounds, intersectionRatio, isIntersecting, time: Date.now(),
-        intersectionRect: isIntersecting ? new DOMRect(x, y, width, height) : new DOMRect(),
+    if (this.way < this.due) return out
+    const all = this.way === Infinity
+    const near = [...this.targets].filter(([, { due }]) => all || due <= this.way)
+    this.way = all ? 0 : this.way
+    if (near.length) {
+      const [first] = near[0]
+      const rects = first.ownerDocument._bridge.read()?.getRects(near.map(([target]) => target._id))
+      const rootBounds = this.bounds(first)
+      near.forEach(([target, watched], index) => {
+        const box = rects?.subarray(index * 4, index * 4 + 4) ?? NO_BOX
+        const before = watched.level
+        const entry = this.compare(target, watched, box, rootBounds)
+        if (watched.level !== before) out.push(entry())
       })
     }
+    this.due = Infinity
+    for (const { due } of this.targets.values()) this.due = Math.min(this.due, due)
     return out
+  }
+  /** Sets the level and how far the content may go before the next look. The entry costs more, and few need one. */
+  private compare(target: Element, watched: Watched, [left, top, boxWidth, boxHeight]: Float32Array, rootBounds: DOMRect): () => IntersectionObserverEntry {
+    const exists = boxWidth >= 0
+    const [x, y] = [Math.max(left, rootBounds.left), Math.max(top, rootBounds.top)]
+    const width = Math.min(left + boxWidth, rootBounds.right) - x
+    const height = Math.min(top + boxHeight, rootBounds.bottom) - y
+    const isIntersecting = exists && width >= 0 && height >= 0
+    const area = boxWidth * boxHeight
+    const intersectionRatio = !isIntersecting ? 0 : area > 0 ? (width * height) / area : 1
+    watched.level = isIntersecting ? 1 + this.thresholds.filter((entry) => intersectionRatio >= entry).length : 0
+    let free = 0
+    // A scroll cannot give a box to an element that has none.
+    if (!exists) free = Infinity
+    // Both gaps have to close.
+    else if (!isIntersecting) free = Math.max(0, -width) + Math.max(0, -height)
+    // Without other thresholds, nothing changes until it is out on one side.
+    else if (this.thresholds.every((entry) => entry === 0)) {
+      free = Math.min(left + boxWidth - rootBounds.left, rootBounds.right - left, top + boxHeight - rootBounds.top, rootBounds.bottom - top)
+    }
+    // A pixel for the rounding of the numbers.
+    watched.due = this.way + Math.max(0, free - 1)
+    return () => ({
+      target, rootBounds, intersectionRatio, isIntersecting, time: Date.now(),
+      boundingClientRect: exists ? new DOMRect(left, top, boxWidth, boxHeight) : new DOMRect(),
+      intersectionRect: isIntersecting ? new DOMRect(x, y, width, height) : new DOMRect(),
+    })
   }
   /** @internal */
   _deliver(entries: IntersectionObserverEntry[]): void {

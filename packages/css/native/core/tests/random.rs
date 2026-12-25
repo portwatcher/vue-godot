@@ -261,7 +261,7 @@ impl Run {
                 self.log.lock().unwrap().push(format!("scroll {id} {at:?}"));
                 engine.update();
                 engine.scroll_toward(node, at, at[0] > 200.0, self.now);
-                engine.fling(node, [at[1], -at[0]], self.now);
+                engine.fling(node, [at[1], -at[0]], self.now, at[0] > 0.0);
             }
             12 => {
                 self.log.lock().unwrap().push(format!("show {id}"));
@@ -335,6 +335,42 @@ impl Run {
         }
     }
 
+    /// A row that the engine hides must have nothing on the screen.
+    fn check_hidden(&self) {
+        let (engine, log) = (&self.page.engine, self.page.log.borrow());
+        for slot in &engine.nodes {
+            let Some(state) = slot.layout.as_deref().filter(|s| s.item != 0 && !log.hidden.is_empty()) else { continue };
+            // The item and those around it, from the inside out.
+            let mut way = vec![state.item];
+            while let Some(up) = log.states.get(&way[way.len() - 1]).map(|s| s.parent).filter(|p| *p != 0) {
+                way.push(up);
+            }
+            if !way.iter().any(|item| log.hidden.contains(item)) {
+                continue;
+            }
+            // From, to on each axis, in the item, and then in each one around it.
+            let mut shows = [[0.0, state.layout.size.width], [0.0, state.layout.size.height]];
+            for (index, item) in way.iter().enumerate() {
+                let next = &log.states[item];
+                if index > 0 && next.clip != 0 {
+                    let [x, y, w, h] = next.clip_rect;
+                    let clip = [[x, x + w], [y, y + h]];
+                    shows = [0, 1].map(|i| [0, 1].map(|end| shows[i][end] - next.scroll[i]));
+                    shows = [0, 1].map(|i| [shows[i][0].max(clip[i][0]), shows[i][1].min(clip[i][1])]);
+                }
+                if shows.iter().any(|[from, to]| to <= from) {
+                    break;
+                }
+                let [x, y] = shows;
+                let points = [[x[0], y[0]], [x[1], y[0]], [x[0], y[1]], [x[1], y[1]]];
+                let m = next.matrix;
+                let points = points.map(|[x, y]| [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]);
+                shows = [0, 1].map(|i| [points.iter().map(|p| p[i]).fold(f32::INFINITY, f32::min), points.iter().map(|p| p[i]).fold(f32::NEG_INFINITY, f32::max)]);
+            }
+            assert!(shows.iter().any(|[from, to]| to <= from), "{} is hidden and shows at {shows:?}", slot.public);
+        }
+    }
+
     /// What the changes left has to look like the same document styled from the start.
     fn check_styles(&mut self) {
         self.page.engine.input.now = self.now;
@@ -380,6 +416,7 @@ fn any(seed: u64, log: Arc<Mutex<Vec<String>>>) {
         if run.random.one_in(4) {
             run.frame();
             run.check_places();
+            run.check_hidden();
         }
     }
     run.close();

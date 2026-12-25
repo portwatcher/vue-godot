@@ -180,6 +180,8 @@ pub trait Host {
     fn new_item(&mut self) -> u32;
     fn free_item(&mut self, item: u32);
     fn update_item(&mut self, item: u32, state: &ItemState);
+    /// Draws the item with all that is in it, or not. A new item shows.
+    fn show_item(&mut self, item: u32, shows: bool);
     fn clear_item(&mut self, item: u32);
     fn draw_box(&mut self, item: u32, paint: &BoxPaint);
     /// A filled shape with straight edges: x and y of each corner.

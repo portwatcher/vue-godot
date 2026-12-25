@@ -1,6 +1,6 @@
 import { Callable, DirAccess, FileAccess, Image, ImageTexture, PackedByteArray, ResourceLoader, Texture2D, WorkerThreadPool } from 'godot'
 import { digestSync, GodotTextEncoder } from '@vue-godot/browser'
-import { nextFrame } from '../env.js'
+import { nextFrame, perFrame } from '../env.js'
 import { download, hasBytes, localPath, readFile } from './files.js'
 import type { LoadedImage, Platform, Size } from '../platform.js'
 
@@ -23,6 +23,9 @@ interface Entry {
   bytes: number
   users: number
 }
+
+/** Bytes of new textures in one frame: one picture of 512 x 512 pixels with alpha. */
+const UPLOAD_BYTES = 1 << 20
 
 /** The files of the disk cache: hash of the address, end of the life, size. */
 const CACHED = /^[\da-f]{64}-(\d+)-(\d+)$/
@@ -138,6 +141,7 @@ export function createImageLoader(options: ImageLoaderOptions = {}): NonNullable
   const cache = new Map<string, Map<number, Entry>>()
   const running = new Map<string, Promise<unknown>>()
   const queue: (() => void)[] = []
+  const upload = perFrame(UPLOAD_BYTES)
   let [active, total] = [0, 0]
 
   const trim = (limit: number): void => {
@@ -219,7 +223,9 @@ export function createImageLoader(options: ImageLoaderOptions = {}): NonNullable
       level = levelFor(source, fit(source), false)
       for (let step = 0; step < level; step++) await onWorker(image, 'shrink_x2')
     }
-    return [level, { texture: ImageTexture.create_from_image(image), source, bytes: Number(image.get_data_size()), users: 0 }]
+    const size = Number(image.get_data_size())
+    await upload(size)
+    return [level, { texture: ImageTexture.create_from_image(image), source, bytes: size, users: 0 }]
   }
 
   const load = async (url: string, fit: (source: Size) => Size | null): Promise<LoadedImage> => {

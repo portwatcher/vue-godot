@@ -955,7 +955,7 @@ fn nothing_holds_the_number_of_a_node_that_is_gone() {
     let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", "height: 100px; overflow: scroll"), (3, 2, "div", "", "height: 900px; position: sticky; top: 0"), (4, 1, "div", "", "container-type: inline-size")]);
     page.flush();
     let list = page.engine.node_of(2);
-    page.engine.fling(list, [0.0, 3000.0], 0.0);
+    page.engine.fling(list, [0.0, 3000.0], 0.0, false);
     page.engine.frame(16.0);
     page.flush();
     for id in 2..=4 {
@@ -1702,4 +1702,34 @@ fn a_video_shows_its_whole_picture() {
     page.engine.set_picture(3, Some([200.0, 100.0]));
     page.flush();
     assert_eq!(page.log.borrow_mut().picture.take(), Some(([0.0, 25.0, 100.0, 50.0], [0.0, 0.0, 1.0, 1.0])));
+}
+
+#[test]
+fn a_picture_with_a_size_of_its_own_loads_without_a_layout() {
+    let own = "width: 72px; height: 96px";
+    // The style of the parent, that of the picture, and whether the page has to be laid out again.
+    for (parent, picture, lays_out) in [
+        ("", own.to_string(), false),
+        ("display: flex", format!("{own}; flex-shrink: 0"), false),
+        ("display: flex; width: 40px", own.to_string(), true),
+        ("display: grid", own.to_string(), true),
+        ("", "width: 72px".to_string(), true),
+        ("", "width: 100%; height: 96px".to_string(), true),
+    ] {
+        let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", parent), (3, 2, "img", "", &picture), (4, 1, "div", "", "height: 10px")]);
+        page.flush();
+        page.engine.stats = Default::default();
+        page.engine.set_picture(3, Some([30.0, 60.0]));
+        assert_eq!(page.engine.layout_dirty, lays_out, "{parent} | {picture}");
+        page.flush();
+        assert!(page.engine.stats.painted > 0, "{parent} | {picture}");
+        let lazy: Vec<_> = [2, 3, 4].map(|id| page.rect(id)).into();
+        // The same as in a page that knew the size from the start.
+        let mut whole = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", parent), (3, 2, "img", "", &picture), (4, 1, "div", "", "height: 10px")]);
+        whole.engine.set_natural_size(3, 30.0, 60.0);
+        assert_eq!(lazy, [2, 3, 4].map(|id| whole.rect(id)), "{parent} | {picture}");
+        // A side that the style no longer gives comes from the picture.
+        page.engine.set_attribute(3, "style", Some("height: 96px"));
+        assert_eq!(page.rect(3)[2..], [48.0, 96.0], "{parent} | {picture}");
+    }
 }

@@ -93,6 +93,7 @@ class CssSurface : public Control {
 		RID cut;
 		/// Parent of `rid` when the box has a mask: its drawing says with its alpha what of the box shows.
 		RID mask;
+		bool hidden = false;
 		/// Where drawing goes now: 0 the box, 1 `mask`, 2 `cut`, 3 `content`.
 		uint32_t part = 0;
 		/// Textures of drawings that move, in the order of the drawing, and how many are in use.
@@ -210,6 +211,7 @@ public:
 	void paint();
 	Rect2 get_element_rect(int64_t id) const;
 	/// Four numbers for each line of inline content.
+	PackedFloat32Array get_element_rects(const PackedInt32Array &ids) const;
 	PackedFloat32Array get_line_rects(int64_t id) const;
 	Dictionary take_stats();
 
