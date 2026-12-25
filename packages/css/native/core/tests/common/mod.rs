@@ -14,6 +14,8 @@ pub struct Log {
     pub shadows: Vec<BoxPaint>,
     pub last_box: [f32; 2],
     pub live_items: i32,
+    /// Items that are not drawn now.
+    pub hidden: HashSet<u32>,
     pub live_paragraphs: i32,
     pub texts: usize,
     /// The text that was shaped last.
@@ -155,8 +157,14 @@ impl Host for Double {
     }
     fn free_item(&mut self, item: u32) {
         self.log.borrow_mut().states.remove(&item);
+        self.log.borrow_mut().hidden.remove(&item);
         assert!(self.items.remove(&item), "item {item} is freed once");
         self.log.borrow_mut().live_items -= 1;
+    }
+    fn show_item(&mut self, item: u32, shows: bool) {
+        self.item(item);
+        let hidden = &mut self.log.borrow_mut().hidden;
+        assert!(if shows { hidden.remove(&item) } else { hidden.insert(item) }, "item {item} was so already");
     }
     fn update_item(&mut self, item: u32, state: &ItemState) {
         self.item(item);

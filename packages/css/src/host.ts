@@ -2,7 +2,7 @@
  * `ElementHost` over the `CssSurface` of the add-on. This file runs only inside
  * Godot, so it has its own entry: `@vue-godot/css/host`.
  */
-import { Callable, ClassDB, type Control, PackedByteArray, type PackedFloat32Array, type Rect2, type Texture2D, Vector2, Vector4 } from 'godot'
+import { Callable, ClassDB, type Control, PackedByteArray, type PackedFloat32Array, PackedInt32Array, type Rect2, type Texture2D, Vector2, Vector4 } from 'godot'
 import type {
   BoxMetrics,
   ElementHost,
@@ -29,6 +29,7 @@ export interface CssSurface extends Control {
   update_layout(): void
   paint(): void
   get_element_rect(id: number): Rect2
+  get_element_rects(ids: PackedInt32Array): PackedFloat32Array
   get_line_rects(id: number): PackedFloat32Array
   get_metrics(id: number): PackedFloat32Array
   hit_test(at: Vector2): number
@@ -126,22 +127,28 @@ export class SurfaceHost implements ElementHost {
     const { position, size } = surface.get_element_rect(id)
     return size.x < 0 ? null : { x: position.x, y: position.y, width: size.x, height: size.y }
   }
+  getRects(ids: readonly NodeId[]): Float32Array {
+    const surface = this.ready()
+    surface.update_layout()
+    return surface.get_element_rects(PackedInt32Array.fromTypedArray(Int32Array.from(ids))).toTypedArray()
+  }
   getLineRects(id: NodeId): Rect[] {
     const surface = this.ready()
     surface.update_layout()
-    const numbers = surface.get_line_rects(id)
-    return Array.from({ length: Number(numbers.size()) / 4 }, (_, line) => rectAt(numbers, line * 4))
+    const numbers = surface.get_line_rects(id).toTypedArray()
+    return Array.from({ length: numbers.length / 4 }, (_, line) => rectAt(numbers, line * 4))
   }
   getMetrics(id: NodeId): BoxMetrics {
-    const m = this.ready().get_metrics(id)
+    // One call for all numbers: a page reads `scrollTop` in each frame of a scroll.
+    const m = this.ready().get_metrics(id).toTypedArray()
     return {
-      offsetParent: m.get(0),
+      offsetParent: m[0],
       offset: rectAt(m, 1),
       client: rectAt(m, 5),
-      scrollLeft: m.get(9),
-      scrollTop: m.get(10),
-      scrollWidth: m.get(11),
-      scrollHeight: m.get(12),
+      scrollLeft: m[9],
+      scrollTop: m[10],
+      scrollWidth: m[11],
+      scrollHeight: m[12],
     }
   }
   getComputedValue(id: NodeId, property: string, pseudoElement?: '::before' | '::after'): string {
@@ -224,6 +231,6 @@ export class SurfaceHost implements ElementHost {
   }
 }
 
-function rectAt(numbers: PackedFloat32Array, at: number): Rect {
-  return { x: numbers.get(at), y: numbers.get(at + 1), width: numbers.get(at + 2), height: numbers.get(at + 3) }
+function rectAt(numbers: Float32Array, at: number): Rect {
+  return { x: numbers[at], y: numbers[at + 1], width: numbers[at + 2], height: numbers[at + 3] }
 }

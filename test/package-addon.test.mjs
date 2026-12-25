@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { addonVersion, packageAddon } from '../scripts/package-addon.mjs'
+import { addonVersion, packageAddon, platformMismatch } from '../scripts/package-addon.mjs'
 import { zipEntries } from '../scripts/utils/zip.mjs'
 
 function fixture(context, { plugin }) {
@@ -38,4 +38,16 @@ test('a missing library stops the release', { skip: process.platform === 'win32'
   assert.deepEqual(zipEntries(archive).filter((entry) => !entry.endsWith('/')).sort(), ['vuegodot_test/bin/a.so', 'vuegodot_test/test.gdextension'])
   assert.equal(fs.readFileSync(path.join(out, 'SHA256SUMS'), 'utf-8'), `${hash}  vuegodot-test-v0.0.9.zip\n`)
   assert.deepEqual([manifest.version, manifest.gitCommit, manifest.platforms], ['0.0.9', 'abc', ['android.arm64']])
+})
+
+test('the platforms of the release are the ones of the .gdextension', (context) => {
+  const { addon } = fixture(context, {})
+  const library = (key) => `${key} = "res://addons/vuegodot_test/bin/a"\n`
+  const keys = ['macos.debug', 'macos.release', 'windows.debug.x86_64', 'windows.release.x86_64']
+  fs.writeFileSync(path.join(addon, 'test.gdextension'), `[configuration]\ncompatibility_minimum = "4.8"\n[libraries]\n${keys.map(library).join('')}`)
+  assert.deepEqual(platformMismatch(addon, ['macos.universal', 'windows.x86_64']), [])
+  assert.deepEqual(platformMismatch(addon, ['macos.universal']), ['windows.x86_64'])
+  assert.deepEqual(platformMismatch(addon, ['macos.universal', 'windows.x86_64', 'linux.x86_64']), ['linux.x86_64'])
+  fs.rmSync(path.join(addon, 'test.gdextension'))
+  assert.deepEqual(platformMismatch(addon, ['android']), [])
 })

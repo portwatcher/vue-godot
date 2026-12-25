@@ -1,6 +1,7 @@
 import type { Element } from './tree.js'
 
-const words = (text: string | null): string[] => (text ? text.split(/\s+/).filter(Boolean) : [])
+/** Splits at the white space of HTML. A non-breaking space is a part of the name. */
+export const words = (text: string | null): string[] => (text ? text.split(/[\t\n\f\r ]+/).filter(Boolean) : [])
 
 /** `classList` */
 export class DOMTokenList {

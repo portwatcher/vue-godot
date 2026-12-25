@@ -337,7 +337,7 @@ export class Bridge {
         return false
       case 'scroll':
       case 'scrollend':
-        checkIntersections(this)
+        if (event.type === 'scroll') checkIntersections(this, event.distance)
         // Only the scroll of the page bubbles.
         this.send(target, new Event(event.type, { bubbles: target === this.document.documentElement }))
         return false

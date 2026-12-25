@@ -49,6 +49,10 @@ pub struct BoxState {
     pub painted: Option<Box<crate::paint::Painted>>,
     /// Grows when the inline content is placed again.
     pub version: u32,
+    /// The paint that put this box into a list whose hidden part costs nothing, see `Rows`. 0 for a box that always shows.
+    pub row_of: u32,
+    /// The host does not draw the item now.
+    pub hidden: bool,
 }
 
 impl BoxState {
@@ -1187,10 +1191,28 @@ impl Engine {
             return;
         }
         self.nodes[node as usize].natural = size;
-        // The ratio of the sides is a part of the style.
-        self.mark(node, flag::STYLE);
-        self.dirty_layout(node);
         self.redraw(node);
+        if !self.has_own_size(node) {
+            // The ratio of the sides is a part of the style.
+            self.mark(node, flag::STYLE);
+            self.dirty_layout(node);
+        }
+    }
+
+    /// Whether the style gives both sides in pixels, so that the natural size cannot change the layout.
+    fn has_own_size(&self, node: NodeId) -> bool {
+        let slot = &self.nodes[node as usize];
+        let style = &slot.style.layout;
+        let fixed = |d: Dimension| d.into_raw().tag() == CompactLength::LENGTH_TAG;
+        if slot.layout.is_none() || self.shows_alt(node) || !fixed(style.size.width) || !fixed(style.size.height) {
+            return false;
+        }
+        match self.nodes.get(slot.box_parent as usize).map(|p| p.style.layout.display) {
+            // The smallest size of a flex item is that of its content, when that is smaller than its own.
+            Some(Display::Flex) => style.flex_shrink == 0.0 && style.flex_basis.is_auto(),
+            Some(Display::Grid) | None => false,
+            _ => true,
+        }
     }
 
     /// Shows a text in place of a picture that failed, or takes it away. The element is then no replaced element, but a box

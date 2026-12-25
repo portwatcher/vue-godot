@@ -63,6 +63,23 @@ test('extension and artifact manifests preserve canonical identities', () => {
   assert.match(extension, /macos\.debug/)
 })
 
+// Godot keeps a list of the objects that a reloadable GDExtension touched and
+// changes it on every thread without a lock. An import saves resources on many
+// threads, and each one passes through the resource saver of the runtime, so
+// "reloadable = true" corrupts the memory of the editor.
+test('the editor does not track the objects of the runtime for a reload', () => {
+  for (const file of [
+    'native/godot_js_runtime.gdextension.in',
+    'addon/godot_js_runtime/godot_js_runtime.gdextension',
+  ]) {
+    assert.match(
+      fs.readFileSync(path.join(packageRoot, file), 'utf-8'),
+      /^reloadable = false$/m,
+      file,
+    )
+  }
+})
+
 test('host builds preserve a packaged release manifest by default', () => {
   assert.equal(shouldWriteNativeManifest(undefined), true)
   assert.equal(shouldWriteNativeManifest({ archives: [] }), true)

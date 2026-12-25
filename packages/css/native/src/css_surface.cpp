@@ -176,6 +176,7 @@ VgcssHost CssSurface::make_host() {
 			s->free_items.pop_back();
 		}
 		s->items[id].rid = RenderingServer::get_singleton()->canvas_item_create();
+		s->items[id].hidden = false;
 		return id;
 	};
 	host.free_item = [](void *u, uint32_t id) {
@@ -185,6 +186,15 @@ VgcssHost CssSurface::make_host() {
 		s->free_items.push_back(id);
 	};
 	host.update_item = [](void *u, uint32_t id, const VgcssItemState *state) { self(u)->update_item(id, *state); };
+	host.show_item = [](void *u, uint32_t id, bool shows) {
+		Item &item = self(u)->items[id];
+		item.hidden = !shows;
+		for (const RID &rid : { item.rid, item.mask }) {
+			if (rid.is_valid()) {
+				RenderingServer::get_singleton()->canvas_item_set_visible(rid, shows);
+			}
+		}
+	};
 	host.clear_item = [](void *u, uint32_t id) {
 		CssSurface *s = self(u);
 		RenderingServer *rs = RenderingServer::get_singleton();
@@ -765,6 +775,7 @@ void CssSurface::update_item(uint32_t id, const VgcssItemState &state) {
 		item.mask = rs->canvas_item_create();
 		// Nothing of the mask shows itself, and its children show only where it has alpha.
 		rs->canvas_item_set_canvas_group_mode(item.mask, RenderingServer::CANVAS_GROUP_MODE_CLIP_ONLY);
+		rs->canvas_item_set_visible(item.mask, !item.hidden);
 		rs->canvas_item_set_parent(item.rid, item.mask);
 		rs->canvas_item_set_draw_index(item.rid, 0);
 		rs->canvas_item_set_transform(item.rid, Transform2D());
@@ -1008,10 +1019,14 @@ float CssSurface::caret_x(uint32_t segment_id, uint32_t character) const {
 	if (position <= range.x) {
 		return 0.0f;
 	}
-	const Vector2 bounds = ts->shaped_text_get_grapheme_bounds(segment.shaped, position);
-	// At the end of the text Godot returns the last glyph, elsewhere the glyph that starts there.
-	const float x = position == range.y ? MAX(bounds.x, bounds.y) : bounds.x;
-	return x * segment.scale + segment.letter_spacing * float(character);
+	// After the last letter it is on the right of the text, also of one that is written from right to left.
+	if (position == range.y) {
+		return advance(segment.shaped) * segment.scale + segment.letter_spacing * float(character);
+	}
+	// The caret after the character before this place. It is on the left of a letter that is written from right to left, and
+	// inside of a glyph that stands for several letters.
+	const Rect2 caret = ts->shaped_text_get_carets(segment.shaped, position)["leading_rect"];
+	return caret.position.x * segment.scale + segment.letter_spacing * float(character);
 }
 
 uint32_t CssSurface::hit_char(uint32_t segment_id, float x) const {
@@ -1561,6 +1576,19 @@ Rect2 CssSurface::get_element_rect(int64_t id) const {
 	return vgcss_rect(engine, uint32_t(id), r) ? Rect2(r[0], r[1], r[2], r[3]) : Rect2(0, 0, -1, -1);
 }
 
+PackedFloat32Array CssSurface::get_element_rects(const PackedInt32Array &ids) const {
+	PackedFloat32Array out;
+	out.resize(ids.size() * 4);
+	float *rect = out.ptrw();
+	for (const int32_t id : ids) {
+		if (!vgcss_rect(engine, uint32_t(id), rect)) {
+			std::fill_n(rect, 4, -1.0f);
+		}
+		rect += 4;
+	}
+	return out;
+}
+
 PackedFloat32Array CssSurface::get_line_rects(int64_t id) const {
 	std::vector<std::array<float, 4>> rects(16);
 	const auto read = [&] { return vgcss_line_rects(engine, uint32_t(id), reinterpret_cast<float(*)[4]>(rects.data()), rects.size()); };
@@ -1605,6 +1633,7 @@ void CssSurface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("update_layout"), &CssSurface::update_layout);
 	ClassDB::bind_method(D_METHOD("paint"), &CssSurface::paint);
 	ClassDB::bind_method(D_METHOD("get_element_rect", "id"), &CssSurface::get_element_rect);
+	ClassDB::bind_method(D_METHOD("get_element_rects", "ids"), &CssSurface::get_element_rects);
 	ClassDB::bind_method(D_METHOD("get_line_rects", "id"), &CssSurface::get_line_rects);
 	ClassDB::bind_method(D_METHOD("take_stats"), &CssSurface::take_stats);
 	ClassDB::bind_method(D_METHOD("set_event_listener", "callable"), &CssSurface::set_event_listener);

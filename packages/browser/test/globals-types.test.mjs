@@ -95,6 +95,14 @@ const socket: WebSocket = new WebSocket('wss://example.com')
 const bytes: Uint8Array = new TextEncoder().encode('ok')
 const text: string = new TextDecoder().decode(bytes)
 const form = new FormData()
+const ports: MessageChannel = new MessageChannel()
+ports.port1.onmessage = (event) => {
+  const data: unknown = event.data
+  void data
+}
+ports.port2.postMessage({ ok: true })
+const channel: BroadcastChannel = new BroadcastChannel('name')
+channel.close()
 const reader = new FileReader()
 const controller = new AbortController()
 const historyState: unknown = history.state
