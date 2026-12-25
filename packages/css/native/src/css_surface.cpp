@@ -105,6 +105,11 @@ double now() {
 	return std::chrono::duration<double, std::milli>(time).count();
 }
 
+/// `MouseEvent.buttons` from the mask of Godot, which has the side buttons four places further.
+uint32_t buttons_of(int64_t mask) {
+	return uint32_t((mask & 7) | (mask >> 4 & 24));
+}
+
 uint32_t modifiers_of(const Ref<InputEventWithModifiers> &event) {
 	return (event->is_alt_pressed() ? 1 : 0) | (event->is_ctrl_pressed() ? 2 : 0) | (event->is_meta_pressed() ? 4 : 0) | (event->is_shift_pressed() ? 8 : 0);
 }
@@ -1241,7 +1246,7 @@ void CssSurface::_gui_input(const Ref<InputEvent> &event) {
 	}
 	const Ref<InputEventMouseMotion> motion = event;
 	if (motion.is_valid()) {
-		buttons = uint32_t(int64_t(motion->get_button_mask())) & 7;
+		buttons = buttons_of(int64_t(motion->get_button_mask()));
 		send_pointer(1, MOUSE_ID, 0, motion->get_position(), -1, buttons, modifiers_of(motion));
 		return;
 	}
@@ -1250,11 +1255,12 @@ void CssSurface::_gui_input(const Ref<InputEvent> &event) {
 		const Vector2 at = button->get_position();
 		Vector2 wheel;
 		int32_t number = -1;
-		uint32_t bit = 0;
 		switch (button->get_button_index()) {
-			case MOUSE_BUTTON_LEFT: number = 0; bit = 1; break;
-			case MOUSE_BUTTON_MIDDLE: number = 1; bit = 4; break;
-			case MOUSE_BUTTON_RIGHT: number = 2; bit = 2; break;
+			case MOUSE_BUTTON_LEFT: number = 0; break;
+			case MOUSE_BUTTON_MIDDLE: number = 1; break;
+			case MOUSE_BUTTON_RIGHT: number = 2; break;
+			case MOUSE_BUTTON_XBUTTON1: number = 3; break;
+			case MOUSE_BUTTON_XBUTTON2: number = 4; break;
 			case MOUSE_BUTTON_WHEEL_UP: wheel.y = -1; break;
 			case MOUSE_BUTTON_WHEEL_DOWN: wheel.y = 1; break;
 			case MOUSE_BUTTON_WHEEL_LEFT: wheel.x = -1; break;
@@ -1270,6 +1276,7 @@ void CssSurface::_gui_input(const Ref<InputEvent> &event) {
 				pump();
 			}
 		} else {
+			const uint32_t bit = buttons_of(int64_t(1) << (int64_t(button->get_button_index()) - 1));
 			buttons = button->is_pressed() ? buttons | bit : buttons & ~bit;
 			send_pointer(button->is_pressed() ? 0 : 2, MOUSE_ID, 0, at, number, buttons, modifiers_of(button));
 		}
@@ -1609,6 +1616,14 @@ void CssSurface::set_text_selection(int64_t id, int64_t start, int64_t end) {
 	queue_render();
 }
 
+void CssSurface::edit_text(int64_t id, const String &input_type, const String &text) {
+	const CharString kind = input_type.utf8();
+	const CharString data = text.utf8();
+	bool known = false;
+	nested([&] { known = vgcss_edit_text(engine, uint32_t(id), utf8_of(kind), size_t(kind.length()), utf8_of(data), size_t(data.length())); });
+	ERR_FAIL_COND_MSG(!known, vformat("edit_text() does not know the input type \"%s\".", input_type));
+}
+
 // ----------------------------------------------------------------- public API
 
 bool CssSurface::load_table(const PackedByteArray &table, bool user_agent) {
@@ -1749,6 +1764,7 @@ void CssSurface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_text_state", "id"), &CssSurface::get_text_state);
 	ClassDB::bind_method(D_METHOD("set_text_value", "id", "value"), &CssSurface::set_text_value);
 	ClassDB::bind_method(D_METHOD("set_text_selection", "id", "start", "end"), &CssSurface::set_text_selection);
+	ClassDB::bind_method(D_METHOD("edit_text", "id", "input_type", "text"), &CssSurface::edit_text);
 	ClassDB::bind_method(D_METHOD("get_computed_value", "id", "property", "pseudo"), &CssSurface::get_computed_value, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("set_texture", "id", "texture"), &CssSurface::set_texture);
 	ClassDB::bind_method(D_METHOD("set_control", "id", "control"), &CssSurface::set_control);

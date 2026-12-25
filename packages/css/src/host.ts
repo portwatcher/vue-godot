@@ -10,6 +10,7 @@ import type {
   EventAnswer,
   HostEvent,
   HostEventType,
+  MenuEdit,
   Rect,
   ScrollIntoViewOptions,
   ScrollTarget,
@@ -47,6 +48,7 @@ export interface CssSurface extends Control {
   get_text_state(id: number): { size(): number; get(index: number): unknown }
   set_text_value(id: number, value: string): void
   set_text_selection(id: number, start: number, end: number): void
+  edit_text(id: number, inputType: string, text: string): void
   get_computed_value(id: number, property: string, pseudo: number): string
   set_texture(id: number, texture: Texture2D | null): void
   set_control(id: number, control: Control | null): void
@@ -218,6 +220,9 @@ export class SurfaceHost implements ElementHost {
     if (selectionStart === undefined && selectionEnd === undefined) return
     const now = this.getTextState(id)
     surface.set_text_selection(id, selectionStart ?? now.selectionStart, selectionEnd ?? now.selectionEnd)
+  }
+  editText(id: NodeId, inputType: MenuEdit, text: string): void {
+    this.ready().edit_text(id, inputType, text)
   }
 
   dispose(): void {

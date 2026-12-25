@@ -292,6 +292,10 @@ Special attributes:
 - `pointerout` and then `pointerover` arrive when the pointer moves to another node, with the
   other node in `related`. The caller makes `pointerenter`, `pointerleave` and the mouse and touch
   events from them. On touch, `pointerover` comes before `pointerdown` and `pointerout` after `pointerup`.
+- `button` and `buttons` are those of the DOM, with the side buttons of a mouse: 3 and 4, and the bits 8 and 16. `click` is for the main
+  button; the caller makes `auxclick`. `:active` is for each of them.
+- The right button keeps the selection of a text field below it, as in Chrome, for the menu that `contextmenu` opens. Elsewhere it
+  places the caret, as in Chrome when the page prevents `contextmenu`. With the menu of the system, Chrome on macOS selects the word there.
 - Enter and Space on a focused button or link make a `click` with `pointerId` -1 and `detail` 0.
 - Order of a tap: `pointerdown`, `pointerup`, `click`. When the engine starts to scroll, it sends
   `pointercancel` and no `click`. `touch-action` decides who gets the gesture.
@@ -438,6 +442,10 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
 - 2026-12-25: `getRects(ids)`, and `distance` in the `scroll` event: how many pixels of the viewport the content can have moved at
   most. It is missing when a transition or animation can have moved something too. Both are for `IntersectionObserver`, which
   asks only for the boxes that can have crossed an edge. No call has changed.
+- 2026-12-25: `editText(id, inputType, text)`, for the Cut and Paste of a menu that the page draws (asked by the DOM layer).
+  `setTextState` ends the undo history. The control needs the focus before the call, or no `change` follows. A host of your own needs the
+  method too. The side buttons of a mouse arrive now, and `:active` is also
+  for the middle, the right and the side buttons.
 
 ### Errors
 

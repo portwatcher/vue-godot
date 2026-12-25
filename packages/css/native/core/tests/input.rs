@@ -44,6 +44,26 @@ impl Page {
             _ => self.engine.pointer_up(input),
         }
     }
+    /// A button of the mouse goes down or up, by its number in `MouseEvent.button`.
+    fn button(&mut self, button: i32, pressed: bool, x: f32, y: f32) -> Vec<String> {
+        let bit = [1, 4, 2, 8, 16][button as usize];
+        let input = PointerInput { id: 1, kind: PointerKind::Mouse, at: [x, y], button, buttons: if pressed { bit } else { 0 }, modifiers: Modifiers::default() };
+        if pressed { self.engine.pointer_down(input) } else { self.engine.pointer_up(input) }
+        self.drain(&[])
+    }
+    fn range(&mut self, id: u32) -> (u32, u32) {
+        let (_, start, end) = self.text(id);
+        (start, end)
+    }
+    fn select(&mut self, id: u32, start: u32, end: u32) {
+        self.engine.set_text_state(self.engine.node_of(id), None, Some((start, end)));
+    }
+    /// An edit of a menu of the page. Gives the events, or nothing for an unknown type.
+    fn edit(&mut self, kind: &str, text: &str, prevented: &[&str]) -> Option<Vec<String>> {
+        let known = self.engine.edit_text(self.engine.node_of(2), kind, text);
+        let events = self.drain(prevented);
+        known.then_some(events)
+    }
     fn tap(&mut self, kind: PointerKind, x: f32, y: f32) -> Vec<String> {
         self.point(0, kind, x, y);
         let mut out = self.drain(&[]);
@@ -640,6 +660,22 @@ fn hover_and_active_are_set_before_the_event() {
 }
 
 #[test]
+fn every_button_of_the_mouse_makes_active() {
+    let mut page = button_page();
+    let state = |page: &Page, id: u32| page.engine.nodes[page.engine.node_of(id) as usize].element.as_ref().unwrap().state & 2;
+    for button in 0..5 {
+        page.button(button, true, 10.0, 60.0);
+        assert_eq!([state(&page, 1), state(&page, 2), state(&page, 4)], [2, 0, 2], "button {button}");
+        // Pulled away, it stays with the element that was pressed.
+        page.point(1, PointerKind::Mouse, 10.0, 10.0);
+        assert_eq!([state(&page, 2), state(&page, 4)], [0, 2], "button {button}");
+        let events = page.button(button, false, 10.0, 60.0);
+        assert_eq!([state(&page, 1), state(&page, 4)], [0, 0], "button {button}");
+        assert_eq!(events.contains(&"click:4".to_string()), button == 0);
+    }
+}
+
+#[test]
 fn pointer_capture_keeps_the_target() {
     let mut page = button_page();
     page.point(0, PointerKind::Mouse, 10.0, 10.0);
@@ -799,6 +835,116 @@ fn double_click_selects_a_word_and_drag_selects_a_range() {
     page.engine.pointer_move(input);
     page.drain(&[]);
     assert_eq!((page.text(2).1, page.text(2).2), (1, 6));
+}
+
+#[test]
+fn the_right_button_keeps_the_selection_below_it() {
+    let mut page = text_page("input", "width: 300px");
+    page.type_text("one two three");
+    let mut press = |start: u32, end: u32, x: f32| {
+        page.select(2, start, end);
+        let events = page.button(2, true, x, 10.0);
+        assert!(events.contains(&"contextmenu:2".to_string()));
+        page.button(2, false, x, 10.0);
+        page.range(2)
+    };
+    // A letter is 10 wide. In the selection, at its edges, and beside a text that is all selected, as in Chrome.
+    assert_eq!([press(4, 7, 52.0), press(4, 7, 41.0), press(4, 7, 73.0), press(0, 13, 250.0)], [(4, 7), (4, 7), (4, 7), (0, 13)]);
+    // Outside of it, and without one, the caret goes to the mouse.
+    assert_eq!([press(4, 7, 102.0), press(4, 7, 250.0), press(2, 2, 102.0)], [(10, 10), (13, 13), (10, 10)]);
+    // The other buttons end the selection.
+    page.select(2, 4, 7);
+    page.button(0, true, 52.0, 10.0);
+    page.button(0, false, 52.0, 10.0);
+    assert_eq!(page.range(2), (5, 5));
+    // A field that gets the focus with the press shows no old selection.
+    page.select(2, 4, 7);
+    page.engine.blur();
+    page.drain(&[]);
+    page.button(2, true, 52.0, 10.0);
+    assert_eq!((page.focused(), page.range(2)), (2, (5, 5)));
+}
+
+#[test]
+fn a_long_press_leaves_the_text_alone() {
+    let mut page = text_page("input", "width: 300px");
+    page.type_text("one two three");
+    page.select(2, 4, 7);
+    page.frame(0.0);
+    for x in [52.0, 102.0] {
+        page.point(0, PointerKind::Touch, x, 10.0);
+        page.drain(&[]);
+        let events: Vec<_> = [600.0, 616.0, 632.0].map(|now| page.frame(page.engine.input.now + now)).concat();
+        assert!(events.contains(&"contextmenu:2".to_string()), "{events:?}");
+        page.point(2, PointerKind::Touch, x, 10.0);
+        page.drain(&[]);
+        assert_eq!(page.range(2), (4, 7));
+    }
+}
+
+#[test]
+fn an_edit_of_a_menu_is_one_of_the_user() {
+    let edited = ["beforeinput:2", "input:2", "selectionchange:2"].map(String::from).to_vec();
+    let mut page = text_page("input", "width: 300px");
+    page.type_text("one two three");
+    page.select(2, 4, 8);
+    assert_eq!(page.edit("deleteByCut", "not used", &[]), Some(edited.clone()));
+    assert_eq!(page.text(2), ("one three".into(), 4, 4));
+    // Nothing is selected, so there is nothing to cut, and an empty clipboard pastes nothing.
+    assert_eq!([page.edit("deleteByCut", "", &[]), page.edit("insertFromPaste", "", &[])], [Some(vec![]), Some(vec![])]);
+    page.select(2, 0, 3);
+    assert_eq!(page.edit("insertFromPaste", "li\r\nne", &[]), Some(edited.clone()));
+    assert_eq!(page.text(2), ("line three".into(), 4, 4), "a field with one line has no line breaks");
+
+    // Each one is a step to undo and to do again, and the typing before it too.
+    let mut values = vec![];
+    for (key, more) in [("z", Modifiers::default()), ("z", Modifiers::default()), ("z", SHIFT), ("z", SHIFT)] {
+        page.press(key, Modifiers { shift: more.shift, ..primary() });
+        values.push(page.text(2).0);
+    }
+    assert_eq!(values, ["one three", "one two three", "one three", "line three"]);
+
+    // A listener can stop it.
+    page.select(2, 0, 4);
+    assert_eq!(page.edit("deleteByCut", "", &["beforeinput"]), Some(vec!["beforeinput:2".into()]));
+    assert_eq!(page.edit("insertFromPaste", "x", &["beforeinput"]), Some(vec!["beforeinput:2".into()]));
+    assert_eq!(page.text(2), ("line three".into(), 0, 4));
+
+    // The limits of the field.
+    page.engine.set_attribute(2, "maxlength", Some("12"));
+    page.edit("insertFromPaste", "123456789", &[]);
+    assert_eq!(page.text(2), ("123456 three".into(), 6, 6));
+    page.select(2, 0, 6);
+    for name in ["readonly", "disabled"] {
+        page.engine.set_attribute(2, name, Some(""));
+        assert_eq!([page.edit("deleteByCut", "", &[]), page.edit("insertFromPaste", "x", &[])], [Some(vec![]), Some(vec![])], "{name}");
+        page.engine.set_attribute(2, name, None);
+    }
+    // An unknown type changes nothing. `insertText` is what a keyboard sends.
+    for kind in ["", "insertText", "historyUndo", "deleteByCut "] {
+        assert_eq!(page.edit(kind, "x", &[]), None, "{kind}");
+    }
+    assert_eq!((page.text(2), page.log.borrow().clipboard.clone()), (("123456 three".into(), 0, 6), String::new()));
+    let button = page.engine.node_of(1);
+    assert!(page.engine.edit_text(button, "insertFromPaste", "x") && page.drain(&[]).is_empty(), "no text control");
+
+    let mut page = text_page("textarea", "width: 300px; height: 60px");
+    page.edit("insertFromPaste", "a\r\nb", &[]);
+    assert_eq!(page.text(2), ("a\nb".into(), 3, 3));
+    let mut page = text_page("input", "width: 300px");
+    page.engine.set_attribute(2, "type", Some("number"));
+    page.edit("insertFromPaste", "EUR 12.5", &[]);
+    assert_eq!(page.text(2).0, "E12.5");
+    // `change` comes when the focus leaves. Without the focus nobody would tell of it.
+    page.engine.blur();
+    assert_eq!(page.drain(&[]), ["change:2", "focusout:2"]);
+    // Nobody but the page writes to the clipboard.
+    let mut page = text_page("input", "width: 300px");
+    page.engine.set_attribute(2, "type", Some("password"));
+    page.type_text("secret");
+    page.select(2, 0, 6);
+    page.edit("deleteByCut", "", &[]);
+    assert_eq!((page.text(2).0, page.log.borrow().clipboard.clone()), (String::new(), String::new()));
 }
 
 #[test]

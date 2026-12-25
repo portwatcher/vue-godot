@@ -780,6 +780,17 @@ pub unsafe extern "C" fn vgcss_set_text_state(engine: *mut Engine, id: u32, data
     engine.set_text_state(node, value, (start >= 0).then_some((start as u32, end.max(start) as u32)));
 }
 
+/// Cut or paste from a menu of the page, as an edit of the user. Returns false for an unknown type.
+/// # Safety
+/// `engine` must be live, and pointers must hold what their length says.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_edit_text(engine: *mut Engine, id: u32, kind: *const u8, kind_length: usize, data: *const u8, length: usize) -> bool {
+    let engine = &mut *engine;
+    let node = engine.node_of(id);
+    let [kind, text] = [(kind, kind_length), (data, length)].map(|(data, length)| std::str::from_utf8(bytes(data, length)).unwrap_or(""));
+    engine.edit_text(node, kind, text)
+}
+
 /// `getComputedStyle`: `pseudo` is 0 for the element, 1 for `::before` and 2 for `::after`. The text lives until the next call.
 /// # Safety
 /// `engine` must be live, and pointers must hold what their length says.

@@ -354,6 +354,8 @@ func input() -> Dictionary:
 	page.set_event_listener(func(json: String) -> bool:
 		var event: Dictionary = JSON.parse_string(json)
 		seen.append("%s:%d" % [event.type, event.target])
+		if job.get("buttons", false) and event.has("buttons"):
+			seen[-1] += " %d %d" % [event.button, event.buttons]
 		return event.type in job.prevent)
 	for type: String in job.listen:
 		page.listen(1, type, true)
@@ -400,12 +402,19 @@ func perform(page: Control, step: Dictionary) -> void:
 			control.gui_input.connect(func(event: InputEvent) -> void: presses += int(event is InputEventMouseButton and event.pressed))
 			page.set_control(int(step.id), control)
 		"click":
+			# A move between press and release: Godot gives the buttons there as a mask, too.
+			var index := int(step.get("button", MOUSE_BUTTON_LEFT)) as MouseButton
+			var mask := 1 << (index - 1)
 			for pressed: bool in [true, false]:
 				var event := InputEventMouseButton.new()
-				event.button_index = MOUSE_BUTTON_LEFT
-				event.button_mask = MOUSE_BUTTON_MASK_LEFT if pressed else 0
+				event.button_index = index
+				event.button_mask = mask if pressed else 0
 				event.pressed = pressed
 				send(event, step.at)
+				if pressed and step.has("button"):
+					var move := InputEventMouseMotion.new()
+					move.button_mask = mask
+					send(move, step.at)
 		"tap":
 			for pressed: bool in [true, false]:
 				var event := InputEventScreenTouch.new()
@@ -473,6 +482,8 @@ func perform(page: Control, step: Dictionary) -> void:
 				event.unicode = character.unicode_at(0)
 				event.pressed = true
 				send(event)
+		"edit":
+			page.edit_text(int(step.id), step.type, step.text)
 		"pick":
 			# The colour picker is a window of its own, a child of the surface.
 			for popup: Node in page.get_children(true):
