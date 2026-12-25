@@ -7,6 +7,7 @@ use crate::host::Host;
 use crate::input::Input;
 use crate::layout::{BoxState, Ifc};
 use crate::motion::Effects;
+use crate::places::{Places, RuleSet};
 use crate::style::{self, CalcPool, Cx, Outer, Prop, Style, Vars};
 use crate::table::{media_matches, parse_inline, reach, Decl, HasSubject, MediaEnv, Sheet};
 use crate::scroll::Scrolling;
@@ -42,6 +43,8 @@ pub struct Node {
     pub box_parent: NodeId,
     pub layout: Option<Box<BoxState>>,
     pub flags: u8,
+    /// See `places.rs`. 0 is not known.
+    pub place_below: u64,
 }
 
 /// Elements inside elements. What is deeper has no box, because style and paint call themselves for each level. Chrome
@@ -77,7 +80,7 @@ pub mod hosted {
 #[derive(PartialEq, Eq, Hash)]
 struct ShareKey {
     parent: usize,
-    rules: Vec<u32>,
+    rules: RuleSet,
     /// Bits of the size of the container, for the `cq*` units.
     container: [u32; 2],
     pseudo: u8,
@@ -119,6 +122,7 @@ pub struct Engine {
     safe_area: [f32; 4],
     pub calcs: Rc<RefCell<CalcPool>>,
     share: HashMap<ShareKey, (Rc<Style>, Rc<Style>)>,
+    pub places: Places,
     /// The style that `cascade` makes asked for an attribute, so it is only for this element.
     asked_attr: Cell<bool>,
     /// The names in every `attr()` that a style used so far.
@@ -302,6 +306,7 @@ impl Engine {
             asked_attr: Cell::new(false),
             attrs_asked: RefCell::default(),
             share: HashMap::new(),
+            places: Places::default(),
             changed_in: Vec::new(),
             fonts: HashMap::new(),
             last_fonts: Vec::new(),
@@ -350,7 +355,8 @@ impl Engine {
             hover: self.env.hover,
         };
         self.sheet.media_on = self.sheet.media.iter().map(|m| media_matches(m, &env)).collect();
-        self.share.clear();
+        self.places.clear();
+        self.forget_shared();
         if self.root != NONE {
             self.mark(self.root, flag::SUBTREE);
         }
@@ -418,6 +424,7 @@ impl Engine {
             box_parent: NONE,
             layout: None,
             flags: flag::LIVE | flag::SUBTREE | flag::BOXES,
+            place_below: 0,
         };
         match self.free.pop() {
             Some(slot) => {
@@ -865,12 +872,18 @@ impl Engine {
         }
         self.mark_subjects();
         // Most of the shared styles belong to a page that is gone.
-        if self.share.len() > 4096.max(2 * (self.nodes.len() - self.free.len())) {
-            self.share.clear();
+        if self.share.len().max(self.places.set_count()) > 4096.max(2 * (self.nodes.len() - self.free.len())) {
+            self.forget_shared();
         }
         self.sweep_calcs();
         let blank = self.blank.clone();
         self.restyle_node(self.root, &blank, false, 0);
+    }
+
+    /// The key of a shared style is the address of its rules, so both go together.
+    fn forget_shared(&mut self) {
+        self.share.clear();
+        self.places.forget_rules();
     }
 
     /// Forgets the `calc()` values that no style has. Movements and changing styles make new ones all the time.
@@ -879,7 +892,7 @@ impl Engine {
         if !calcs.borrow().is_full() {
             return;
         }
-        self.share.clear();
+        self.forget_shared();
         let mut seen: HashSet<*const Style> = HashSet::new();
         let mut used = HashSet::new();
         for node in &self.nodes {
@@ -915,6 +928,7 @@ impl Engine {
         let mut below = deep;
         if force || flags & (flag::STYLE | flag::SUBTREE) != 0 {
             let old = self.nodes[node as usize].style.clone();
+            self.enter_place(node);
             let next = self.compute(node, parent_style, 0).unwrap_or_else(|| self.blank.clone());
             let next = self.move_to_page(node, next);
             let next = if self.nodes[node as usize].flags & flag::TOP != 0 { Self::lifted(next) } else { next };
@@ -936,7 +950,7 @@ impl Engine {
                 let rem = self.nodes[node as usize].style.text.size;
                 if rem != self.rem {
                     self.rem = rem;
-                    self.share.clear();
+                    self.forget_shared();
                     below = true;
                 }
             }
@@ -944,6 +958,7 @@ impl Engine {
             if self.nodes[node as usize].style.list_item || !self.marker_styles.is_empty() {
                 self.restyle_marker(node);
             }
+            self.leave_place();
             // The rules of the parts can change without the style of the control.
             if self.parts_of(node).is_some() {
                 self.redraw(node);
@@ -1156,12 +1171,12 @@ impl Engine {
     /// Computed style of an element (`pseudo` 0) or one of its pseudo elements.
     pub fn compute(&mut self, node: NodeId, parent: &Rc<Style>, pseudo: u8) -> Option<Rc<Style>> {
         self.stats.styled += 1;
-        let matched = self.match_rules(node, pseudo);
-        if pseudo != 0 && matched.is_empty() {
+        let matched = self.rules_of(node, pseudo);
+        if pseudo != 0 && matched.ids().is_empty() {
             return None;
         }
         // `::before` and `::after` make no box without a `content`, and a reset gives every element rules for them.
-        if matches!(pseudo, 1 | 2) && !matched.iter().any(|r| self.sheet.rules[*r as usize].has_content) {
+        if matches!(pseudo, 1 | 2) && !matched.ids().iter().any(|r| self.sheet.rules[*r as usize].has_content) {
             return None;
         }
         let inline = if pseudo == 0 { self.nodes[node as usize].inline.clone() } else { None };
@@ -1190,9 +1205,9 @@ impl Engine {
             }
         }
         let decls: Vec<(Rc<[Decl]>, bool)> =
-            key.rules.iter().map(|r| &self.sheet.rules[*r as usize]).map(|r| (r.decls.clone(), r.has_important)).collect();
+            key.rules.ids().iter().map(|r| &self.sheet.rules[*r as usize]).map(|r| (r.decls.clone(), r.has_important)).collect();
         self.asked_attr.set(false);
-        let mut style = self.cascade(node, parent, &key.rules, &decls, inline.as_deref(), pseudo, replaced && !alt, hints, container);
+        let mut style = self.cascade(node, parent, key.rules.ids(), &decls, inline.as_deref(), pseudo, replaced && !alt, hints, container);
         // What does not fit into a picture is cut off, also when it is a text.
         style.clips |= alt;
         if alt && style.outer == Outer::Inline && style.layout.display == Display::Block {
@@ -1226,41 +1241,6 @@ impl Engine {
             _ => None,
         };
         [width, height, ratio]
-    }
-
-    /// Rule ids in cascade order, lowest priority first.
-    fn match_rules(&self, node: NodeId, pseudo: u8) -> Vec<u32> {
-        let Some(element) = self.element(node) else { return Vec::new() };
-        let buckets = &self.sheet.buckets[pseudo as usize];
-        let mut found: Vec<(u32, u32, u32)> = Vec::with_capacity(32);
-        let mut check = |list: &[crate::table::IndexedSelector]| {
-            for entry in list {
-                let rule = &self.sheet.rules[entry.rule as usize];
-                if self.sheet.media_on[rule.media as usize]
-                    && matches(self, &entry.selector, node, None)
-                    && (rule.container == 0 || self.container_holds(rule.container, node, pseudo))
-                {
-                    found.push((rule.layer, entry.selector.specificity, entry.rule));
-                }
-            }
-        };
-        if element.id != 0 {
-            buckets.ids.get(&element.id).map(|l| check(l));
-        }
-        for class in &element.classes {
-            buckets.classes.get(class).map(|l| check(l));
-        }
-        buckets.types.get(&element.tag).map(|l| check(l));
-        check(&buckets.other);
-        found.sort_unstable();
-        // One rule can match through several of its selectors: the most specific one counts.
-        let mut out: Vec<u32> = Vec::with_capacity(found.len());
-        for (index, (_, _, rule)) in found.iter().enumerate() {
-            if !found[index + 1..].iter().any(|(_, _, later)| later == rule) {
-                out.push(*rule);
-            }
-        }
-        out
     }
 
     #[allow(clippy::too_many_arguments)]

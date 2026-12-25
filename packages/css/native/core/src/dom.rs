@@ -77,48 +77,72 @@ fn previous<T: Tree>(tree: &T, node: NodeId) -> Option<NodeId> {
 }
 
 pub fn matches<T: Tree>(tree: &T, selector: &Selector, node: NodeId, scope: Option<NodeId>) -> bool {
-    match_from(tree, selector, 0, node, scope)
+    match_from::<T, false>(tree, selector, 0, node, scope) == Some(true)
 }
 
-fn match_from<T: Tree>(tree: &T, selector: &Selector, at: usize, node: NodeId, scope: Option<NodeId>) -> bool {
+/// The answer that holds for every element in the same place, see `places.rs`. `None` when it depends on more: on
+/// siblings, on children or on the language.
+pub fn matches_place<T: Tree>(tree: &T, selector: &Selector, node: NodeId) -> Option<bool> {
+    match_from::<T, true>(tree, selector, 0, node, None)
+}
+
+/// Whether one of the answers is yes. `None` when nobody says yes, but somebody does not know.
+fn any(answers: impl Iterator<Item = Option<bool>>) -> Option<bool> {
+    let mut found = Some(false);
+    for answer in answers {
+        match answer {
+            Some(true) => return answer,
+            Some(false) => {}
+            None => found = None,
+        }
+    }
+    found
+}
+
+/// With `PLACE`, `None` is the answer to everything that elements in the same place can have different.
+fn match_from<T: Tree, const PLACE: bool>(tree: &T, selector: &Selector, at: usize, node: NodeId, scope: Option<NodeId>) -> Option<bool> {
     let compound = &selector.compounds[at];
     let last = at + 1 == selector.compounds.len();
     if last && scope.is_some() {
-        return scope == Some(node);
+        return Some(scope == Some(node));
     }
-    if !compound.simples.iter().all(|simple| match_simple(tree, simple, node)) {
-        return false;
-    }
-    if last {
-        return true;
-    }
-    match compound.combinator {
-        1 => {
-            let mut up = tree.parent(node);
-            while up != NONE {
-                if match_from(tree, selector, at + 1, up, scope) {
-                    return true;
-                }
-                up = tree.parent(up);
-            }
-            false
+    let mut sure = true;
+    for simple in &compound.simples {
+        match match_simple::<T, PLACE>(tree, simple, node) {
+            Some(true) => {}
+            Some(false) => return Some(false),
+            None => sure = false,
         }
-        2 => {
-            let up = tree.parent(node);
-            up != NONE && match_from(tree, selector, at + 1, up, scope)
-        }
-        3 => previous(tree, node).is_some_and(|p| match_from(tree, selector, at + 1, p, scope)),
+    }
+    let above = |node: NodeId| Some(tree.parent(node)).filter(|up| *up != NONE);
+    let next = |other: NodeId| match_from::<T, PLACE>(tree, selector, at + 1, other, scope);
+    let rest = match compound.combinator {
+        _ if last => Some(true),
+        1 => any(std::iter::successors(above(node), |up| above(*up)).map(next)),
+        2 => above(node).map_or(Some(false), next),
+        3 | 4 if PLACE => None,
+        3 => previous(tree, node).map_or(Some(false), next),
         4 => {
             let list = siblings(tree, node);
             let before = list.iter().position(|n| *n == node).unwrap_or(0);
-            list[..before].iter().rev().any(|p| tree.element(*p).is_some() && match_from(tree, selector, at + 1, *p, scope))
+            any(list[..before].iter().rev().filter(|p| tree.element(**p).is_some()).map(|p| next(*p)))
         }
-        _ => false,
-    }
+        _ => Some(false),
+    };
+    if sure || rest == Some(false) { rest } else { None }
 }
 
-fn match_simple<T: Tree>(tree: &T, simple: &Simple, node: NodeId) -> bool {
-    let Some(element) = tree.element(node) else { return false };
+/// Whether the place of an element answers this, see `places.rs`. What is not in this list is asked again for each element.
+fn is_of_place(simple: &Simple) -> bool {
+    use Simple::*;
+    matches!(simple, Universal | Type(_) | Id(_) | Class(_) | Attr { .. } | State(_) | Is(_) | Not(_) | Root | Never | Dir(_))
+}
+
+pub(crate) fn match_simple<T: Tree, const PLACE: bool>(tree: &T, simple: &Simple, node: NodeId) -> Option<bool> {
+    if PLACE && !is_of_place(simple) {
+        return None;
+    }
+    let Some(element) = tree.element(node) else { return Some(false) };
     let nth = |a: i32, b: i32, same_type: bool, from_end: bool| {
         let counts = |n: &&NodeId| tree.element(**n).is_some_and(|e| !same_type || e.tag == element.tag);
         let list = siblings(tree, node);
@@ -132,22 +156,23 @@ fn match_simple<T: Tree>(tree: &T, simple: &Simple, node: NodeId) -> bool {
         let (a, past) = (i64::from(a), i64::from(position) - i64::from(b));
         if a == 0 { past == 0 } else { past % a == 0 && past / a >= 0 }
     };
-    match simple {
+    let one_of = |list: &[Selector]| any(list.iter().map(|s| match_from::<T, PLACE>(tree, s, 0, node, None)));
+    Some(match simple {
         Simple::Universal => true,
         Simple::Type(tag) => element.tag == *tag,
         Simple::Id(id) => element.id == *id,
         Simple::Class(class) => element.classes.contains(class),
         Simple::State(bits) => element.state & bits != 0,
         Simple::Attr { name, op, ignore_case, value } => {
-            let Some((_, actual)) = element.attrs.iter().find(|(n, _)| n == name) else { return false };
+            let Some((_, actual)) = element.attrs.iter().find(|(n, _)| n == name) else { return Some(false) };
             if *ignore_case {
                 match_attr(*op, &actual.to_lowercase(), &value.to_lowercase())
             } else {
                 match_attr(*op, actual, value)
             }
         }
-        Simple::Is(list) => list.iter().any(|s| matches(tree, s, node, None)),
-        Simple::Not(list) => !list.iter().any(|s| matches(tree, s, node, None)),
+        Simple::Is(list) => return one_of(list),
+        Simple::Not(list) => return one_of(list).map(|found| !found),
         Simple::Has(list) => list.iter().any(|s| {
             // `+` and `~` look at later siblings, the others at descendants.
             let first = s.compounds.len().checked_sub(2).map_or(0, |i| s.compounds[i].combinator);
@@ -168,7 +193,7 @@ fn match_simple<T: Tree>(tree: &T, simple: &Simple, node: NodeId) -> bool {
         Simple::Never => false,
         Simple::Dir(dir) => &**dir == "ltr",
         Simple::Lang(ranges) => tree.language(node).is_some_and(|language| speaks(language, ranges)),
-    }
+    })
 }
 
 fn any_below<T: Tree>(tree: &T, selector: &Selector, node: NodeId, scope: NodeId) -> bool {

@@ -116,6 +116,8 @@ pub struct Sheet {
     pub class_reach: HashMap<Atom, u8>,
     pub id_reach: HashMap<Atom, u8>,
     pub attr_reach: HashMap<Atom, u8>,
+    /// The different `Simple::Attr` about each attribute.
+    pub attr_questions: HashMap<Atom, Vec<Simple>>,
     pub state_reach: [u8; 32],
     /// Reach of a change of an element's children (`:nth-child`, sibling combinators, `:has()`).
     pub structure_reach: u8,
@@ -357,6 +359,11 @@ impl Sheet {
         Ok(())
     }
 
+    /// The states whose change has this reach.
+    pub fn states_with(&self, wanted: u8) -> u32 {
+        (0..32).filter(|bit| self.state_reach[*bit] & wanted != 0).fold(0, |bits, bit| bits | 1 << bit)
+    }
+
     fn index(&mut self, rule: u32, selector: Rc<Selector>) {
         let bucket = &mut self.buckets[usize::from(selector.pseudo).min(PSEUDOS - 1)];
         let entry = || IndexedSelector { rule, selector: selector.clone() };
@@ -400,7 +407,13 @@ impl Sheet {
                 match simple {
                     Simple::Class(a) => *self.class_reach.entry(*a).or_insert(0) |= reached,
                     Simple::Id(a) => *self.id_reach.entry(*a).or_insert(0) |= reached,
-                    Simple::Attr { name, .. } => *self.attr_reach.entry(*name).or_insert(0) |= reached,
+                    Simple::Attr { name, .. } => {
+                        *self.attr_reach.entry(*name).or_insert(0) |= reached;
+                        let questions = self.attr_questions.entry(*name).or_default();
+                        if !questions.contains(simple) {
+                            questions.push(simple.clone());
+                        }
+                    }
                     Simple::State(bits) => {
                         for bit in 0..32 {
                             if bits & (1 << bit) != 0 {
