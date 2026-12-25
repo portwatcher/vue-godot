@@ -12,5 +12,6 @@ config_version=5
 
 config/name="template-ref demo"
 run/main_scene="uid://75hgd8tc3add"
+run/low_processor_mode=true
 config/features=PackedStringArray("4.8", "Forward Plus")
 config/icon="res://icon.svg"
