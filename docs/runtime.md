@@ -8,6 +8,10 @@ Use this document to decide whether a Vue feature is supported by the renderer
 itself, partially supported through Godot-specific behavior, or unsupported
 because it assumes browser elements.
 
+It does not describe [`@vue-godot/dom`](./dom.md), the prototype that runs Vue's
+own `@vue/runtime-dom` on a DOM subset and a native CSS engine. The two are
+separate renderers, and what this document calls unsupported can exist there.
+
 ## Supported Vue Features
 
 | Feature                                        | Support                     | Notes                                                                                                                                                                                                                                           |
@@ -64,8 +68,9 @@ Keep the values that the template shows in Vue state (as in
 
 ## Unsupported Browser And DOM Assumptions
 
-Godot does not provide browser-native elements. The renderer intentionally does
-not emulate a real DOM.
+Godot does not provide browser-native elements. This renderer intentionally does
+not emulate a real DOM. For templates and code that need one, see
+[`@vue-godot/dom`](./dom.md#dom-members) (prototype, macOS and Android).
 
 | Assumption                                                          | Status                                             | What to use instead                                                                                                                                                                                                           |
 | ------------------------------------------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
