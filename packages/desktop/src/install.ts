@@ -7,6 +7,7 @@ import type { DesktopFeature } from './features.js'
 import { nativeDesktop } from './native/bridge.js'
 import { finishBackgroundLaunch } from './platform/app.js'
 import { unregisterAllGlobalHotkeys } from './platform/hotkey.js'
+import { createDesktopMediaDevicesAdapter, createMicrophoneCaptureAdapter } from './platform/microphone-adapter.js'
 import { createMicrophonePermissionAdapter } from './platform/permissions.js'
 import { createFileSecureStorageAdapter } from './platform/file-secure-storage.js'
 import type { FileSecureStorageOptions } from './platform/file-secure-storage.js'
@@ -35,6 +36,12 @@ export interface InstallDesktopOptions {
   secureStorageAllowPrompt?: boolean
   /** Register the microphone permission adapter. Default true where supported. */
   microphonePermission?: boolean
+  /**
+   * Register the microphone for `startMicrophoneCapture()` of `@vue-godot/device` and for
+   * `navigator.mediaDevices.getUserMedia({ audio: true })`. A media adapter that the app
+   * registered before stays. Default true where supported.
+   */
+  microphoneCapture?: boolean
 }
 
 export interface DesktopInstallation {
@@ -89,6 +96,12 @@ export function installDesktop(options: InstallDesktopOptions = {}): DesktopInst
       unregister()
       if (previous) registerDeviceCapability(previous)
     })
+  }
+  if (options.microphoneCapture !== false && nativeDesktop.hasFeature('microphone-capture')) {
+    cleanups.push(registerDeviceCapability(createMicrophoneCaptureAdapter()))
+    if (!deviceCapabilities.getAdapter('media-devices')) {
+      cleanups.push(registerDeviceCapability(createDesktopMediaDevicesAdapter()))
+    }
   }
   // End a background launch once the first frames are drawn.
   if (nativeDesktop.hasFeature('launch-in-background')) {

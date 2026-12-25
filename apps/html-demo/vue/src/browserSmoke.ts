@@ -18,6 +18,7 @@ import {
   startDeviceSensorEvents,
   stopDeviceSensorEvents,
 } from '@vue-godot/browser'
+import { GodotMediaStreamPlayer } from '@vue-godot/browser/media-player'
 import {
   DeviceCapabilityError,
   DeviceCapabilityRegistry,
@@ -209,8 +210,14 @@ export async function runBrowserSmokeTests(
     stream.addTrack(event.track)
     const copy = new MediaStream(stream)
     stream.removeTrack(event.track)
+    // Not in browsers. This track has nothing to play, so the player stays empty.
+    const player = new GodotMediaStreamPlayer(copy)
+    const isEmpty = player.texture === null && player.frames === 0
+    player.close()
     results.push(
-      stream.getTracks().length === 0 && copy.getAudioTracks().length === 1
+      stream.getTracks().length === 0 &&
+        copy.getAudioTracks().length === 1 &&
+        isEmpty
         ? pass('MediaStream', 'ok')
         : fail('MediaStream', 'wrong tracks'),
     )

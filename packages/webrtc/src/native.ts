@@ -3,6 +3,12 @@
  * surroundings. `native/core/src/protocol.rs` has the same types.
  */
 
+import type {
+  DeviceAudioOutput,
+  DeviceVideoOutput,
+  NativeCallable,
+} from '@vue-godot/device'
+
 export type MediaKind = 'audio' | 'video'
 export type Direction = 'sendrecv' | 'sendonly' | 'recvonly' | 'inactive'
 
@@ -95,6 +101,8 @@ export type NativeEvent =
   | { type: 'closed' }
   /** The first packet of a media line. */
   | { type: 'media'; mid: string }
+  /** The other side wants a whole picture. Only for video that goes out. */
+  | { type: 'keyFrameWanted'; mid: string }
   /** A channel that the other side opened. */
   | {
       type: 'channel'
@@ -132,6 +140,25 @@ export interface NativeMediaStats {
   /** Only for media that comes in, in units of the RTP clock. */
   jitter?: number
   roundTripTime?: number | null
+  /** What became of the pictures. Null when nobody looks at them. */
+  video?: {
+    decoded: number
+    keyFrames: number
+    width: number
+    height: number
+    shown: number
+    dropped: number
+  } | null
+  /** What became of the sound, in samples at 48 kHz. Null when nobody plays it. */
+  audio?: {
+    samples: number
+    concealed: number
+    concealments: number
+    /** The seconds that all samples waited, together. */
+    delay: number
+    emitted: number
+    level: number
+  } | null
 }
 
 export interface NativeStats {
@@ -161,6 +188,15 @@ export interface NativeStats {
   }[]
 }
 
+/** Where received pictures and sound go. The numbers are in milliseconds. */
+export interface NativeScreen extends DeviceVideoOutput {
+  /** The shortest wait for late packets. */
+  setDelay(delay: number): void
+}
+export interface NativeSpeaker extends DeviceAudioOutput {
+  setDelay(delay: number): void
+}
+
 export type NativeMessage = { key: number; data: string | Uint8Array<ArrayBuffer> }
 
 /** One native connection. It has a thread of its own, and `take()` collects what it did. */
@@ -168,6 +204,11 @@ export interface NativeConnection {
   command(command: NativeCommand | (NativeRequest & { id: number })): void
   send(key: number, binary: boolean, data: Uint8Array): void
   take(): (NativeEvent | NativeMessage)[]
+  /** Gives the media of a line to an output, also before its first packet. */
+  show(mid: string, screen: NativeScreen): void
+  play(mid: string, speaker: NativeSpeaker): void
+  /** Takes the blocks of a microphone for a line: `(pcm16, sampleRate)`. */
+  speak(mid: string): NativeCallable
   close(): void
 }
 
@@ -180,6 +221,8 @@ export interface Frames {
 /** Godot, or a stand-in for it in the unit tests. */
 export interface Host {
   open(): NativeConnection
+  openScreen(): NativeScreen
+  openSpeaker(): NativeSpeaker
   /** Calls `callback` once for each frame. */
   everyFrame(callback: () => void): Frames
   /** The certificate authorities as PEM text. */

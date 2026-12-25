@@ -33,6 +33,9 @@ class FakeCore {
   messageSize = 1000
   /** Not when the last answer refused the line for channels. */
   takesChannels = true
+  /** The outputs of the lines, and the microphones that a line has asked for. */
+  outputs = []
+  microphones = []
   constructor() {
     cores.set(this.name, this)
     opened.push(this)
@@ -176,6 +179,20 @@ class FakeCore {
     if (this.numbers !== 'later') this.reply(id, this.numbers)
   }
 
+  show(mid, output) {
+    this.outputs.push([mid, output])
+  }
+
+  play(mid, output) {
+    this.outputs.push([mid, output])
+  }
+
+  speak(mid) {
+    const target = { mid }
+    this.microphones.push(target)
+    return target
+  }
+
   close() {
     this.closed = true
     if (this.peer && !this.peer.closed) {
@@ -186,9 +203,24 @@ class FakeCore {
   }
 }
 
+/** A texture or an AudioStream of the add-on. */
+const output = (values) => ({
+  delays: [],
+  closed: 0,
+  setDelay(delay) {
+    this.delays.push(delay)
+  },
+  close() {
+    this.closed++
+  },
+  ...values,
+})
+
 const frames = new Set()
 setHost({
   open: () => new FakeCore(),
+  openScreen: () => output({ texture: {}, width: 0, height: 0, update: () => false, follow() {} }),
+  openSpeaker: () => output({ stream: {} }),
   everyFrame(callback) {
     frames.add(callback)
     return { again: () => setImmediate(callback), stop: () => frames.delete(callback) }

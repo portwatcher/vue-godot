@@ -871,8 +871,12 @@ capture.stop() // the device is released and the microphone indicator goes off
   right after. A stop during a start ends with the device closed.
   `microphone_capture_state()` reports `starting` meanwhile, and a stopped
   capture at once (no device values).
-- One capture at a time: a new start stops the running one; a start still
-  waiting for its answer rejects with `superseded` and its device is closed.
+- One capture at a time: a new start stops the running one, whose `onError`
+  gets `superseded`; a start still waiting for its answer rejects with
+  `superseded` and its device is closed. The microphone of
+  `navigator.mediaDevices.getUserMedia({ audio: true })` is the same capture:
+  its track ends when the app calls `startMicrophoneCapture()`, and the other
+  way around.
 
 **Start delay.** From the start to the first block took 1.09 s the first
 time in a process and 0.35–0.46 s after that on a MacBook Pro (see below).

@@ -22,6 +22,11 @@
       "import": "./dist/register.js",
       "default": "./dist/register.js"
     },
+    "./media-player": {
+      "types": "./dist/media-player.d.ts",
+      "import": "./dist/media-player.js",
+      "default": "./dist/media-player.js"
+    },
     "./globals": {
       "types": "./dist/globals.d.ts",
       "import": "./dist/globals.js",

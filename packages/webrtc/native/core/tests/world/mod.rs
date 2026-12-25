@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 mod certificates;
+pub mod pictures;
 
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
@@ -64,6 +65,9 @@ struct Turn {
     sockets: Vec<SocketAddr>,
 }
 
+/// How long a packet takes. None for one that gets lost.
+pub type Fate = Box<dyn FnMut(&[u8]) -> Option<Duration>>;
+
 pub struct World {
     start: Instant,
     pub now: Instant,
@@ -77,6 +81,8 @@ pub struct World {
     /// Packets arrive only at multiples of this time, all that are due together.
     pub batch: Duration,
     pub cut: bool,
+    /// Decides about each RTP packet: how much later it comes, or None for never. RTCP does not count.
+    pub fate: Option<Fate>,
     seed: u64,
     next_port: u16,
     pub certificates: String,
@@ -95,7 +101,7 @@ impl World {
     pub fn new() -> World {
         let start = Instant::now();
         let side = |n: u8| Side {
-            peer: Peer::new(start),
+            peer: Peer::new(start, pictures::decoder()),
             links: HashMap::new(),
             events: VecDeque::new(),
             seen: vec![],
@@ -114,6 +120,7 @@ impl World {
             loss: 0,
             batch: Duration::ZERO,
             cut: false,
+            fate: None,
             seed: 7,
             next_port: 40000,
             certificates: String::new(),
@@ -231,6 +238,11 @@ impl World {
         }
         let data = if self.damage > 0 && to != address(STUN) && self.random() < self.damage { self.damaged(data) } else { data };
         let mut at = self.now + LATENCY;
+        // The first byte tells RTP, and the second one RTCP.
+        if way == Way::Udp && data.len() > 12 && (128..192).contains(&data[0]) && !(192..224).contains(&data[1]) && let Some(fate) = &mut self.fate {
+            let Some(more) = fate(&data) else { return };
+            at += more;
+        }
         if !self.batch.is_zero() {
             let time = (at - self.start).as_nanos().next_multiple_of(self.batch.as_nanos());
             at = self.start + Duration::from_nanos(time as u64);
@@ -393,6 +405,7 @@ impl World {
             }
             next = self.packets.iter().map(|packet| packet.at).fold(next, Instant::min);
             self.now = self.now.max(next);
+            pictures::NOW.set(Some(self.now));
             let now = self.now;
             // Packets keep their order, as the vector does.
             let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.packets).into_iter().partition(|packet| packet.at <= now);

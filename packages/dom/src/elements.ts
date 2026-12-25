@@ -12,6 +12,7 @@ import { reflect, type Prototype } from './reflect.js'
 import { isLetter, stepTo, TypeAhead } from './rows.js'
 import { DocumentFragment, DOMException, Element, HTMLElement, type ParentNode } from './tree.js'
 import { defaultMessage, EMAIL, firstReason, hideMessage, noProblems, showMessage, URL_TEXT, type ValidityState } from './validation.js'
+import { HTMLVideoElement } from './video.js'
 import { GodotViewElement } from './view.js'
 
 /** The bits of `STATE_BITS` in `@vue-godot/css` that script decides. A test compares them. */
@@ -1087,6 +1088,7 @@ const CLASSES = new Map<string, HTMLElementClass>([
   ['summary', HTMLSummaryElement],
   ['template', HTMLTemplateElement],
   ['textarea', HTMLTextAreaElement],
+  ['video', HTMLVideoElement],
 ])
 
 export function createHtmlElement(document: Document, tag: string): HTMLElement {

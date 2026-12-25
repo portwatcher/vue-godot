@@ -1,4 +1,5 @@
 #include "rtc_connection.h"
+#include "video_decoder.h"
 
 #include <gdextension_interface.h>
 #include <godot_cpp/core/class_db.hpp>
@@ -8,6 +9,13 @@ using namespace godot;
 
 static void initialize(ModuleInitializationLevel level) {
 	if (level == MODULE_INITIALIZATION_LEVEL_SCENE) {
+		if (const VgwDecoder *decoder = system_decoder()) {
+			vgw_set_decoder(decoder);
+		}
+		GDREGISTER_INTERNAL_CLASS(RtcFrames);
+		GDREGISTER_INTERNAL_CLASS(RtcPlayback);
+		GDREGISTER_CLASS(RtcScreen);
+		GDREGISTER_CLASS(RtcSpeaker);
 		GDREGISTER_CLASS(RtcConnection);
 	}
 }

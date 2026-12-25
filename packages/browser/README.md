@@ -597,14 +597,41 @@ The returned stream supports `id`, `active`, `getTracks()`,
 `id`, `kind`, `label`, `enabled`, `muted`, `readyState`, `getSettings()`, `stop()`, and
 the `ended` event. `connectAudio({ target, onBlock, onLevel })` is not in browsers: it
 hands the sound of an audio track to a Godot object, to JavaScript in blocks, or only its
-level. `@vue-godot/android` provides `getUserMedia({ audio })`; its README shows the ways
-to use the sound.
+level. `openVideo()` and `openAudio()` are not in browsers either: they give a texture and an
+AudioStream of Godot, or `null` when the source has none or the track has ended. `@vue-godot/android` and `@vue-godot/desktop` provide `getUserMedia({ audio })`; the README
+of the first shows the ways to use the sound.
 Permission failures reject with `NotAllowedError`; missing adapters or
 unsupported platforms reject with `NotFoundError`; export misconfiguration
 and a microphone that is in use reject with `NotReadableError`. Use
 `@vue-godot/device/media-devices` to bridge native camera/microphone plugins;
 plugins still own device enumeration, permission prompts, platform entitlements,
 and capture implementation.
+
+### Playing a MediaStream
+
+```ts
+import { GodotMediaStreamPlayer } from '@vue-godot/browser/media-player'
+
+const player = new GodotMediaStreamPlayer(stream, {
+  bus: 'Calls',
+  onFrame: () => (textureRect.texture = player.texture),
+  onEnded: () => player.close(),
+})
+```
+
+It shows the first video track and plays all audio tracks, for streams such as the ones of
+[`@vue-godot/webrtc`](../webrtc/README.md), and follows the stream when its tracks change.
+
+| Member | Description |
+|---|---|
+| `new GodotMediaStreamPlayer(stream, { parent, bus, video, onFrame, onEnded })` | `parent` is the node for the audio players, by default the root of the scene tree. `video: false` plays only the sound. `onFrame` runs after each new picture, and when `texture` comes or goes |
+| `texture`, `width`, `height` | The `Texture2D`, or `null` while there is no picture. It stays the same when the picture changes |
+| `frames` | How many pictures there were |
+| `ready` | A promise: there is a picture, or sound for a stream without one |
+| `volume`, `muted`, `paused` | A paused player keeps its picture and is silent. The stream goes on meanwhile |
+| `close()` | Frees the decoder, the texture and the audio players. The tracks stay as they are |
+
+It has a path of its own, because its types need those of Godot.
 
 ## Notifications
 

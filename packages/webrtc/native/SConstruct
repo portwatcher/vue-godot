@@ -18,7 +18,14 @@ if env["platform"] == "android":
     # Devices with 16 KB pages refuse a library with 4 KB segments.
     env.Append(LINKFLAGS=["-static-libstdc++", "-Wl,-z,max-page-size=16384"])
 
-sources = Glob("src/*.cpp")
+if env["platform"] == "macos":
+    env.Append(CXXFLAGS=["-fobjc-arc"])
+    for framework in ["Accelerate", "CoreMedia", "CoreVideo", "Foundation", "Metal", "VideoToolbox"]:
+        env.Append(LINKFLAGS=["-framework", framework])
+
+# Each system decodes video in its own way.
+system = env["platform"] if env["platform"] in ["macos"] else "none"
+sources = Glob("src/*.cpp") + Glob("src/%s/*.cpp" % system) + Glob("src/%s/*.mm" % system)
 target = env.File("../addon/vuegodot_webrtc/bin/libvuegodot_webrtc.%s%s" % (".".join(name), env["SHLIBSUFFIX"]))
 library = env.SharedLibrary(target, source=sources, LIBS=env.get("LIBS", []) + [env.File(core)])
 Depends(library, core)

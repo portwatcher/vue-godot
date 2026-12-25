@@ -1,4 +1,4 @@
-import { HTMLAudioElement } from './audio.js'
+import { HTMLAudioElement, HTMLMediaElement } from './audio.js'
 import { Document } from './document.js'
 import * as elements from './elements.js'
 import * as events from './events.js'
@@ -9,6 +9,7 @@ import { DOMRect } from './rect.js'
 import { escapeCss } from './selectors.js'
 import { CSSStyleDeclaration } from './style.js'
 import * as tree from './tree.js'
+import { HTMLVideoElement } from './video.js'
 import { followOuterEvents, MediaQueryList } from './window.js'
 
 type Globals = Record<string, unknown>
@@ -38,7 +39,7 @@ export function installDom(target: object = globalThis): Document {
     Node, CharacterData, Text, Comment, DocumentFragment, ShadowRoot, Document, Element, HTMLElement, SVGElement, DOMException,
     HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, HTMLOptionElement, HTMLButtonElement,
     HTMLFormElement, HTMLLabelElement, HTMLDialogElement, HTMLDetailsElement, HTMLAnchorElement,
-    HTMLImageElement, HTMLProgressElement, HTMLTemplateElement, HTMLAudioElement, HTMLMediaElement: HTMLAudioElement,
+    HTMLImageElement, HTMLProgressElement, HTMLTemplateElement, HTMLAudioElement, HTMLMediaElement, HTMLVideoElement,
     DOMRect, DOMTokenList, CSSStyleDeclaration, MediaQueryList, MutationObserver, ResizeObserver, IntersectionObserver,
   }
   // As in browsers. Bundlers can shorten the names of the classes, so these are text.
