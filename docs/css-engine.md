@@ -42,6 +42,14 @@ transform on that item, without JavaScript, cascade or layout.
 | `packages/css/addon/vuegodot_css` | The add-on that an app installs |
 | `packages/css/src/host.ts` | `SurfaceHost`: the element interface over the native control |
 | `packages/css/scripts` | Native build, benchmark, parity, coverage |
+| `scripts/utils/native-addon.mjs` | The steps of the native build that `vuegodot_desktop` has too |
+
+### Platforms
+
+macOS (arm64 and x86_64), Windows x64 and Android (arm64 and x86_64). The core has no code for one system. The shell has
+one part for Android, the choice of a system font. On Windows both link the C++ runtime statically, and the build fails when the library
+asks for its DLL. CI draws pages on Windows with the release library, compares the boxes and the pictures with Chrome, loads the debug
+library through the shipped `.gdextension`, and sends real input events.
 
 ### Fonts and lines
 
