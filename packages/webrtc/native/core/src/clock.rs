@@ -47,9 +47,11 @@ impl StreamClock {
         self.fastest.into_iter().flatten().min()
     }
 
-    pub fn arrived(&mut self, ticks: i64, at: i64) {
+    /// Whether the line begins anew with this packet.
+    pub fn arrived(&mut self, ticks: i64, at: i64) -> bool {
         let offset = at - self.length(ticks);
-        if self.arrival().is_some_and(|old| (old - offset).abs() > JUMP) {
+        let is_new = self.arrival().is_none_or(|old| (old - offset).abs() > JUMP);
+        if is_new {
             *self = StreamClock::new(self.rate as u32);
         }
         if at - self.window > WINDOW {
@@ -57,6 +59,7 @@ impl StreamClock {
             self.window = at;
         }
         self.fastest[0] = Some(self.fastest[0].map_or(offset, |old| old.min(offset)));
+        is_new
     }
 
     /// The report has only the low 32 bits of the RTP time. `near` is a full one from about the same time.

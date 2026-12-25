@@ -11,7 +11,7 @@ use crate::protocol::{ChannelInit, Command, Event, Failure, Kind, MediaLine, Req
 use crate::relay::{Change, Refusal, Relay};
 use crate::servers::{Server, Transport, parse_all};
 use crate::stun::Query;
-use crate::video::{self, OpenDecoder, VideoSink, VideoTrack};
+use crate::video::{self, OpenDecoder, Unit, VideoSink, VideoTrack};
 use rustls::pki_types::{CertificateDer, pem::PemObject};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -44,6 +44,8 @@ const USUAL_TRIP: Duration = Duration::from_millis(100);
 /// How many addresses of the other side to remember.
 const KNOWN_ADDRESSES: usize = 16;
 const IDLE: Duration = Duration::from_secs(3600);
+/// Between two questions for a key frame that the app hears of.
+const KEY_FRAME_PAUSE: Duration = Duration::from_millis(100);
 
 /// What the owner of the sockets has to do.
 #[derive(Debug, PartialEq)]
@@ -113,6 +115,10 @@ struct Inbound {
     mid: String,
     /// None until the first packet.
     clock: Option<StreamClock>,
+    /// The number that the sender gives its packets. A new one means that it counts anew.
+    source: Option<u32>,
+    /// JavaScript knows that something comes.
+    told: bool,
     sounds: Vec<Arc<AudioSink>>,
     /// None for sound, and for a line that nobody has looked at yet.
     video: Option<VideoTrack>,
@@ -169,6 +175,8 @@ pub struct Peer {
     stats: Stats,
     inbound: Vec<Inbound>,
     microphones: HashMap<String, Microphone>,
+    /// When the app heard that the other side wants a key frame.
+    wanted: HashMap<String, Instant>,
     decoder: Arc<OpenDecoder>,
     /// DTLS that came before the answer to our own check. str0m would drop it, and the other side sends it again only
     /// after a second or more.
@@ -261,6 +269,7 @@ impl Peer {
             stats: Stats::default(),
             inbound: vec![],
             microphones: HashMap::new(),
+            wanted: HashMap::new(),
             decoder,
             early: vec![],
             known: vec![],
@@ -534,6 +543,10 @@ impl Peer {
                 }
                 self.has_channels = takes_channels;
                 self.has_line = true;
+            }
+            for line in &mut self.inbound {
+                let media = self.rtc.media(self.names.inside(&line.mid).as_str().into());
+                line.told &= media.is_some_and(|media| media.direction().is_receiving());
             }
             self.open_waiting(true);
             for candidate in candidates {
@@ -1047,8 +1060,11 @@ impl Peer {
             E::ChannelOpen(id, label) => self.channels.opened(&mut self.rtc, id, label, &mut self.events),
             E::ChannelData(data) => self.channels.received(&mut self.rtc, data, &mut self.events),
             E::ChannelClose(id) => self.channels.closed(id, &mut self.events),
-            E::MediaData(data) => self.media(&data),
-            E::KeyframeRequest(request) => self.say(json!({ "type": "keyFrameWanted", "mid": self.names.outside(&request.mid) })),
+            E::MediaData(data) => self.media(&data, now),
+            // The other side can ask for them on a line of sound too.
+            E::KeyframeRequest(request) if self.rtc.media(request.mid).is_some_and(|media| media.kind() == MediaKind::Video) => {
+                self.key_frame_wanted(self.names.outside(&request.mid), now);
+            }
             E::PeerStats(stats) => self.stats.peer = Some(stats),
             E::MediaIngressStats(stats) => {
                 self.stats.inbound.insert(self.names.outside(&stats.mid), stats);
@@ -1065,7 +1081,7 @@ impl Peer {
     /// By the name that the other side knows. The one inside of str0m changes with an offer that has to be made again.
     fn inbound(&mut self, mid: &str) -> &mut Inbound {
         let at = self.inbound.iter().position(|line| line.mid == mid).unwrap_or_else(|| {
-            self.inbound.push(Inbound { mid: mid.into(), clock: None, sounds: vec![], video: None });
+            self.inbound.push(Inbound { mid: mid.into(), clock: None, source: None, told: false, sounds: vec![], video: None });
             self.inbound.len() - 1
         });
         &mut self.inbound[at]
@@ -1082,14 +1098,18 @@ impl Peer {
         self.inbound(mid).sounds.push(sink);
     }
 
-    fn media(&mut self, data: &MediaData) {
+    fn media(&mut self, data: &MediaData, now: Instant) {
         let is_audio = data.params.spec().codec.is_audio();
         let ticks = data.time.numer() as i64;
         let mid = self.names.outside(&data.mid);
+        let source = self.rtc.direct_api().stream_rx_by_mid(data.mid, data.rid).map(|stream| *stream.ssrc());
         let line = self.inbound(&mid);
-        let is_first = line.clock.is_none();
+        if line.source != source {
+            line.source = source;
+            line.clock = None;
+        }
         let clock = line.clock.get_or_insert_with(|| StreamClock::new(if is_audio { audio::RATE } else { video::RATE }));
-        clock.arrived(ticks, micros(data.network_time));
+        let is_new = clock.arrived(ticks, micros(data.network_time));
         if let Some(report) = data.last_sender_info {
             clock.reported(report.rtp_time.numer(), ticks, report.ntp_time);
         }
@@ -1097,13 +1117,22 @@ impl Peer {
         if is_audio {
             line.sounds.retain(|sink| !sink.is_closed());
             for sink in &line.sounds {
-                sink.receive(**data.seq_range.start() as u16, ticks, data.data.clone(), clock);
+                sink.receive(**data.seq_range.start() as u16, ticks, data.data.clone(), clock, is_new);
             }
         } else if let Some(video) = &mut line.video {
-            video.receive(&data.data, ticks, data.is_keyframe(), data.contiguous, clock);
+            let unit = Unit { data: data.data.clone(), ticks, is_key: data.is_keyframe(), is_next: data.contiguous };
+            video.receive(unit, clock, now);
         }
-        if is_first {
+        if !std::mem::replace(&mut line.told, true) {
             self.say(json!({ "type": "media", "mid": mid }));
+        }
+    }
+
+    /// The other side asks as often as it likes. The app gets one question for a while.
+    fn key_frame_wanted(&mut self, mid: String, now: Instant) {
+        if self.wanted.get(&mid).is_none_or(|last| now - *last >= KEY_FRAME_PAUSE) {
+            self.wanted.insert(mid.clone(), now);
+            self.say(json!({ "type": "keyFrameWanted", "mid": mid }));
         }
     }
 
@@ -1222,5 +1251,25 @@ impl Peer {
             })).collect::<Vec<_>>(),
             "channels": self.channels.stats(&self.waiting),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn many_questions_for_key_frames() {
+        let now = Instant::now();
+        let mut peer = Peer::new(now, Arc::new(|_| None));
+        for n in 0..2000 {
+            peer.key_frame_wanted("0".into(), now + Duration::from_millis(n));
+            peer.key_frame_wanted("1".into(), now + Duration::from_millis(n));
+        }
+        assert_eq!(peer.events.len(), 2 * 20);
+        // A line that is not known, or not one of pictures.
+        let request = str0m::media::KeyframeRequest { mid: "7".into(), rid: None, kind: KeyframeRequestKind::Pli };
+        peer.event(str0m::Event::KeyframeRequest(request), now);
+        assert_eq!(peer.events.len(), 2 * 20);
     }
 }

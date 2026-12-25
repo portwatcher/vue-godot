@@ -11,6 +11,8 @@ thread_local! {
     pub static IMAGES: Cell<usize> = const { Cell::new(0) };
     /// What the decoder makes from now on.
     pub static SIZE: Cell<(u32, u32)> = const { Cell::new((1280, 720)) };
+    /// The decoder makes no picture from the next unit, and tells it later.
+    pub static BROKEN: Cell<bool> = const { Cell::new(false) };
     /// The time in the world, for the decoder.
     pub static NOW: Cell<Option<Instant>> = const { Cell::new(None) };
 }
@@ -47,6 +49,10 @@ impl Decoder for Checker {
         let (is_key, count) = (unit[slice + 4] == 0x65, unit[slice + 6]);
         assert!(is_key || self.last.is_some_and(|last| last + 1 == count), "picture {count} after {:?}", self.last);
         self.last = Some(count);
+        if BROKEN.take() {
+            self.output.picture(None, NOW.get().unwrap());
+            return true;
+        }
         IMAGES.set(IMAGES.get() + 1);
         let image = Arc::new(Image::new(std::ptr::null_mut(), release));
         let (width, height) = SIZE.get();

@@ -58,7 +58,7 @@ impl Drop for Threaded {
 mod tests {
     use super::*;
     use crate::clock::StreamClock;
-    use crate::video::{Image, Picture, VideoSink, VideoTrack};
+    use crate::video::{Image, Picture, Unit, VideoSink, VideoTrack};
     use std::thread::sleep;
     use std::time::Duration;
 
@@ -77,6 +77,10 @@ mod tests {
         }
     }
 
+    fn unit(data: &[u8], ticks: i64, is_key: bool) -> Unit {
+        Unit { data: data.into(), ticks, is_key, is_next: true }
+    }
+
     #[test]
     fn a_slow_decoder_holds_nothing_up() {
         let open = on_threads(|output| {
@@ -91,7 +95,7 @@ mod tests {
         let start = Instant::now();
         let ask = |track: &mut VideoTrack| track.poll(Instant::now(), Some(0), Duration::from_millis(10)).0;
         for count in 0..5 {
-            track.receive(&[0; 9], count * 3_000, count == 0, true, clock);
+            track.receive(unit(&[0; 9], count * 3_000, count == 0), clock, Instant::now());
         }
         assert!(start.elapsed() < Duration::from_millis(100));
         assert!(!ask(&mut track));
@@ -100,12 +104,12 @@ mod tests {
             sleep(Duration::from_millis(5));
         }
         // A broken one is known only later. The next one asks for a new start.
-        track.receive(&[0], 15_000, false, true, clock);
+        track.receive(unit(&[0], 15_000, false), clock, Instant::now());
         sleep(Duration::from_millis(100));
-        track.receive(&[0; 9], 18_000, false, true, clock);
+        track.receive(unit(&[0; 9], 18_000, false), clock, Instant::now());
         assert!(ask(&mut track));
         assert!(!ask(&mut track), "once is enough");
-        track.receive(&[0; 9], 21_000, true, true, clock);
+        track.receive(unit(&[0; 9], 21_000, true), clock, Instant::now());
         while track.stats()["decoded"] != 6 {
             assert!(start.elapsed() < Duration::from_secs(5));
             sleep(Duration::from_millis(5));
