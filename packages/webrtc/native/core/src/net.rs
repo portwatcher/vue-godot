@@ -143,7 +143,9 @@ impl Handle {
 impl Drop for Handle {
     fn drop(&mut self) {
         self.tell(Message::Close);
-        self.worker.take().map(finish_later);
+        if let Some(worker) = self.worker.take() {
+            finish_later(worker);
+        }
     }
 }
 

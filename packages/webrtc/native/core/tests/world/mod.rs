@@ -65,6 +65,9 @@ struct Turn {
     sockets: Vec<SocketAddr>,
 }
 
+/// How long a packet takes. None for one that gets lost.
+pub type Fate = Box<dyn FnMut(&[u8]) -> Option<Duration>>;
+
 pub struct World {
     start: Instant,
     pub now: Instant,
@@ -79,7 +82,7 @@ pub struct World {
     pub batch: Duration,
     pub cut: bool,
     /// Decides about each RTP packet: how much later it comes, or None for never. RTCP does not count.
-    pub fate: Option<Box<dyn FnMut(&[u8]) -> Option<Duration>>>,
+    pub fate: Option<Fate>,
     seed: u64,
     next_port: u16,
     pub certificates: String,

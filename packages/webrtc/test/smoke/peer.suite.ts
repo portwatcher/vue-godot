@@ -1,7 +1,11 @@
 /** Runs in Godot with the add-on. scripts/smoke.mjs has Chrome, the servers and the way to it. */
 import { check, equal } from '../../../browser/test/runtime/shared-cases.mjs'
 import { createSuite } from '../../../browser/test/runtime/suite-runner'
-import { GodotRTCPeerConnection, type GodotRTCDataChannel } from '@vue-godot/webrtc'
+import {
+  GodotRTCPeerConnection,
+  type GodotRTCDataChannel,
+  type GodotRTCSessionDescriptionInit,
+} from '@vue-godot/webrtc'
 import { chrome, delay, performance, TURN, turn, until, withChrome, type Kind } from './session'
 
 /** Two connections in this app, each with the candidates of the other. */

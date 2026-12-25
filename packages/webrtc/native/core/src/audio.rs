@@ -266,3 +266,41 @@ impl AudioSink {
         locked(&self.shared).clock
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn sound_after_a_panic() {
+        let mut encoder = ropus::Encoder::builder(RATE, ropus::Channels::Mono, ropus::Application::Voip).build().unwrap();
+        let sink = AudioSink::default();
+        sink.play(true);
+        let (mut now, clock) = (Instant::now(), StreamClock::new(RATE));
+        let mut hear = |count: u16| {
+            let mut level = 0.0f32;
+            for index in 0..count {
+                let tone: Vec<i16> = (0..960).map(|n| ((n as f32 / 24.0 * std::f32::consts::TAU).sin() * 12_000.0) as i16).collect();
+                let mut data = vec![0; 1500];
+                let length = encoder.encode(&tone, &mut data).unwrap();
+                sink.receive(index, i64::from(index) * 960, data[..length].into(), clock);
+                let mut out = [[0.0; 2]; 960];
+                now += Duration::from_millis(20);
+                sink.pull(&mut out, now);
+                level = out.iter().fold(0.0, |level, sample| level.max(sample[0].abs()));
+            }
+            level
+        };
+        assert!(hear(50) > 0.2);
+        // As from a mistake in a library: the lock is poisoned too.
+        let broken = catch_unwind(AssertUnwindSafe(|| {
+            let mut player = sink.player.lock().unwrap();
+            player.taken = usize::MAX;
+            panic!("wanted");
+        }));
+        assert!(broken.is_err() && sink.player.is_poisoned());
+        assert_eq!(hear(1), 0.0, "silence in place of the panic");
+        assert!(hear(50) > 0.2);
+    }
+}

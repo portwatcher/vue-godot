@@ -9,6 +9,8 @@ use vuegodot_webrtc_core::{Decoder, Image, OpenDecoder, Output, Picture};
 thread_local! {
     /// Images that nobody has released. Each test has its own thread.
     pub static IMAGES: Cell<usize> = const { Cell::new(0) };
+    /// What the decoder makes from now on.
+    pub static SIZE: Cell<(u32, u32)> = const { Cell::new((1280, 720)) };
     /// The time in the world, for the decoder.
     pub static NOW: Cell<Option<Instant>> = const { Cell::new(None) };
 }
@@ -47,7 +49,8 @@ impl Decoder for Checker {
         self.last = Some(count);
         IMAGES.set(IMAGES.get() + 1);
         let image = Arc::new(Image::new(std::ptr::null_mut(), release));
-        self.output.picture(Some(Picture { ticks, width: 1280, height: 720, image }), NOW.get().unwrap());
+        let (width, height) = SIZE.get();
+        self.output.picture(Some(Picture { ticks, width, height, image }), NOW.get().unwrap());
         true
     }
 }

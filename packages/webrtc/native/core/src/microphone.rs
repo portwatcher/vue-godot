@@ -4,6 +4,8 @@ use crate::audio::RATE;
 use ropus::{Application, Bitrate, Channels, Encoder, InbandFec};
 use std::time::Instant;
 
+/// What a microphone can have. From a rate of 1 a short block would become hours of sound.
+const RATES: std::ops::RangeInclusive<u32> = 8_000..=384_000;
 const OPUS_RATES: [u32; 5] = [8_000, 12_000, 16_000, 24_000, 48_000];
 /// Packets of 20 ms, as browsers send them.
 const PACKETS: u32 = 50;
@@ -76,7 +78,7 @@ fn level(samples: &[i16]) -> i8 {
 impl Microphone {
     /// Takes a block of mono samples and gives the packets that are full.
     pub fn push(&mut self, samples: &[i16], rate: u32, now: Instant) -> Vec<Packet> {
-        if rate == 0 || rate > 384_000 {
+        if !RATES.contains(&rate) {
             return vec![];
         }
         if self.voice.as_ref().is_none_or(|voice| voice.from != rate) {
@@ -129,6 +131,14 @@ mod tests {
             assert!(packets.iter().enumerate().all(|(n, packet)| packet.ticks == n as u64 * 960));
             assert!((-16..=-14).contains(&packets[20].level), "{rate}: {}", packets[20].level);
         }
+    }
+
+    #[test]
+    fn not_the_rate_of_a_microphone() {
+        for rate in [0, 1, 7_999, 384_001] {
+            assert!(Microphone::default().push(&tone(48_000, 4800), rate, Instant::now()).is_empty(), "{rate}");
+        }
+        assert_eq!(Microphone::default().push(&tone(384_000, 38_400), 384_000, Instant::now()).len(), 5);
     }
 
     #[test]

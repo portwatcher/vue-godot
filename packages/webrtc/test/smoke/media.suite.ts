@@ -6,6 +6,7 @@ import {
   AudioServer,
   Callable,
   ClassDB,
+  Control,
   Engine,
   FileAccess,
   OS,
@@ -16,6 +17,8 @@ import {
   TextureRect,
   Vector2,
   Vector2i,
+  type Color,
+  type Image,
 } from 'godot'
 import { check, equal } from '../../../browser/test/runtime/shared-cases.mjs'
 import { createSuite } from '../../../browser/test/runtime/suite-runner'
@@ -104,6 +107,18 @@ class Ear {
 
 const [WIDTH, HEIGHT] = [128, 72]
 
+type Pixel = (x: number, y: number) => Color
+
+/** Reads an image by the share of its width and of its height. */
+const reader = (image: Image): Pixel => (x, y) =>
+  image.get_pixel(Math.floor(x * Number(image.get_width())), Math.floor(y * Number(image.get_height())))
+
+/** The milliseconds of the second in which Chrome drew this picture, or null for something else. */
+function readMark(pixel: Pixel): number | null {
+  const bits = Array.from({ length: 11 }, (_, index) => Number(pixel((index + 0.5) / 11, 0.08).g > 0.5))
+  return bits.reduce((sum, bit) => sum ^ bit, 0) === 1 ? bits.slice(0, 10).reduce((sum, bit, index) => sum + (bit << index), 0) : null
+}
+
 /** Shows a stream, and notes when Godot has drawn each picture, and when Chrome had. */
 class Eye {
   /** `sent` is in milliseconds of the second on the clock of the sound. */
@@ -128,7 +143,7 @@ class Eye {
     this.player = new GodotMediaStreamPlayer(stream, {
       bus: BUS,
       onFrame: () => {
-        this.rect.texture = this.player.texture
+        this.rect.texture = this.player.texture!
         this.isNew = true
       },
     })
@@ -144,10 +159,9 @@ class Eye {
     if (this.sizes.at(-1) !== size) this.sizes.push(size)
     const image = this.view.get_texture().get_image()
     if (!image) return
-    const pixel = (x: number, y: number) => image.get_pixel(Math.floor(x * WIDTH), Math.floor(y * HEIGHT))
-    const bits = Array.from({ length: 11 }, (_, index) => Number(pixel((index + 0.5) / 11, 0.08).g > 0.5))
-    const parity = bits.reduce((sum, bit) => sum ^ bit, 1)
-    if (parity === 0) this.marks.push({ at: now, sent: bits.slice(0, 10).reduce((sum, bit, index) => sum + (bit << index), 0) })
+    const pixel = reader(image)
+    const sent = readMark(pixel)
+    if (sent !== null) this.marks.push({ at: now, sent })
     if (this.bars.length === 0) this.bars = [0.125, 0.375, 0.625, 0.875].map((x) => {
       const { r8, g8, b8 } = pixel(x, 0.93)
       return [r8, g8, b8].map(Number)
@@ -348,6 +362,77 @@ const all: [string, () => Promise<unknown>][] = [
     },
   ],
 ]
+
+all.splice(-1, 0, [
+  'the size changes in the middle',
+  withChrome(async (session) => {
+    await chrome('sendMedia', ['video'])
+    await session.accept()
+    const eye = new Eye(session.stream!)
+    const { player, marks, sizes } = eye
+    try {
+      await player.ready
+      const { texture } = player
+      const times: number[] = []
+      for (const [width, height] of [[640, 360], [960, 540], [1280, 720]]) {
+        await chrome('resize', width, height)
+        times.push(await until(`pictures with ${width} pixels`, () => player.width === width))
+        // The texture stays the same object, and an app learns the new size with the picture.
+        equal([player.height, player.texture === texture, Number(texture!.get_width()), Number(texture!.get_height())], [height, true, width, height])
+        const count = marks.length
+        await until('pictures that can be read', () => marks.length > count + 20)
+      }
+      const longest = Math.round(Math.max(...eye.times.slice(1).map((time, index) => time - eye.times[index])))
+      equal(sizes, ['1280x720', '640x360', '960x540', '1280x720'])
+      return `${sizes.join(', ')}; a new one shows after ${times.join(', ')} ms, longest gap ${longest} ms`
+    } finally {
+      eye.end()
+    }
+  }),
+], [
+  'Godot draws a new picture, and nothing without one',
+  withChrome(async (session) => {
+    await chrome('sendMedia', ['video', 'audio'])
+    await session.accept()
+    const { root } = Engine.get_main_loop() as SceneTree
+    const rect = new TextureRect()
+    rect.expand_mode = TextureRect.ExpandMode.EXPAND_IGNORE_SIZE
+    root.add_child(rect)
+    rect.set_anchors_and_offsets_preset(Control.LayoutPreset.PRESET_FULL_RECT)
+    // The texture stays the same object, so only its content is new.
+    const player = new GodotMediaStreamPlayer(session.stream!, { onFrame: () => (rect.texture ??= player.texture!) })
+    const marks: (number | null)[] = []
+    let drawn = 0
+    const draw = new Callable(() => {
+      drawn++
+      const image = root.get_viewport()!.get_texture().get_image()
+      marks.push(image && readMark(reader(image)))
+    })
+    try {
+      await player.ready
+      await delay(500)
+      RenderingServer.frame_post_draw.connect(draw)
+      OS.low_processor_usage_mode = true
+      const [before, start] = [player.frames, performance.now()]
+      await delay(3000)
+      const [pictures, seconds] = [player.frames - before, (performance.now() - start) / 1000]
+      const different = marks.filter((mark, index) => mark !== null && mark !== marks[index - 1]).length
+      const moving = drawn
+      session.pc.close()
+      await delay(300)
+      drawn = 0
+      await delay(2000)
+      const text = `${round(pictures / seconds)} pictures/s, ${round(moving / seconds)} frames/s drawn, ${round(different / seconds)} of them with another picture; ${drawn} frames in 2 s after the end`
+      check(pictures > seconds * 20 && different >= pictures * 0.95 && moving <= pictures + 3 && drawn <= 1, text)
+      return text
+    } finally {
+      OS.low_processor_usage_mode = false
+      RenderingServer.frame_post_draw.disconnect(draw)
+      player.close()
+      rect.queue_free()
+    }
+  }),
+])
 
 const wanted = new RegExp(OS.get_environment('VG_CASES'))
 export default createSuite(() => all.filter(([name]) => wanted.test(name)))

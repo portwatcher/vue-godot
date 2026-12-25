@@ -6,8 +6,8 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use vuegodot_webrtc_core::{AudioSink, VideoSink};
-use world::World;
-use world::pictures::{IMAGES, unit};
+use world::{Fate, World};
+use world::pictures::{IMAGES, SIZE, unit};
 
 const FRAME: Duration = Duration::from_micros(33_333);
 const BLOCK: Duration = Duration::from_millis(10);
@@ -31,6 +31,7 @@ struct Call {
     refreshed: Instant,
     /// What was on the screen: the time and the time in the picture, in seconds from the start.
     shown: Vec<(f64, f64)>,
+    sizes: Vec<(u32, u32)>,
     /// The start of each beep.
     beeps: Vec<f64>,
     quiet: u32,
@@ -38,7 +39,10 @@ struct Call {
 
 impl Call {
     fn new(loss: u64) -> Call {
-        let mut world = World::new();
+        Call::with(World::new(), loss)
+    }
+
+    fn with(mut world: World, loss: u64) -> Call {
         world.loss = loss;
         let line = |kind: &str| json!({ "mid": null, "kind": kind, "direction": "sendonly", "stream": "s", "track": kind });
         let done = world.negotiate(0, json!([line("video"), line("audio")]), false);
@@ -65,6 +69,7 @@ impl Call {
             pulled: start,
             refreshed: start,
             shown: vec![],
+            sizes: vec![],
             beeps: vec![],
             quiet: 100,
         }
@@ -113,6 +118,10 @@ impl Call {
         while self.refreshed <= now {
             if let Some(picture) = self.screen.take(now) {
                 self.shown.push((time(self.refreshed), picture.ticks as f64 / 90_000.0));
+                let size = (picture.width, picture.height);
+                if self.sizes.last() != Some(&size) {
+                    self.sizes.push(size);
+                }
             }
             self.refreshed += SCREEN;
         }
@@ -152,7 +161,7 @@ impl Call {
     }
 }
 
-fn lose_first(count: usize) -> Option<Box<dyn FnMut(&[u8]) -> Option<Duration>>> {
+fn lose_first(count: usize) -> Option<Fate> {
     let mut left = count;
     Some(Box::new(move |data| {
         // Sound has small packets.
@@ -216,4 +225,22 @@ fn late_and_closed_screens() {
     call.loudspeaker.play(true);
     call.run(3.0);
     assert!(call.beeps.len() >= 2);
+}
+
+/// The sender changes the size with the bandwidth, and a hostile one could take all the memory with it.
+#[test]
+fn sizes_of_the_pictures() {
+    let mut call = Call::new(0);
+    call.run(1.0);
+    SIZE.set((640, 360));
+    call.run(1.0);
+    assert_eq!(call.sizes, [(1280, 720), (640, 360)]);
+    let before = call.shown.len();
+    SIZE.set((16_384, 16_384));
+    call.run(1.0);
+    assert!(call.shown.len() <= before + 5, "{} after {before}", call.shown.len());
+    assert!(IMAGES.get() < 10);
+    SIZE.set((4096, 2304));
+    call.run(2.0);
+    assert_eq!(call.sizes, [(1280, 720), (640, 360), (4096, 2304)]);
 }
