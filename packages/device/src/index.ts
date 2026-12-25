@@ -2,6 +2,8 @@ export {
   DeviceCapabilityError,
   createDeviceCapabilityError,
   isDeviceCapabilityError,
+  DeviceConstraintError,
+  isDeviceConstraintError,
 } from './errors.js'
 export type {
   DeviceCapabilityErrorCode,

@@ -2,6 +2,7 @@ import {
   createDeviceCapabilityError,
   deviceCapabilities,
   isDeviceCapabilityError,
+  isDeviceConstraintError,
   requireCapability,
   type DeviceAudioOutput,
   type DeviceMediaConstraints,
@@ -16,6 +17,7 @@ import {
 } from '@vue-godot/device'
 import { queryDevicePermission } from '@vue-godot/device/permissions'
 import { randomUUID } from './crypto.js'
+import { GodotDOMException } from './dom-exception.js'
 import { fireEvent, GodotEvent, GodotEventTarget } from './event-target.js'
 
 export type GodotMediaStreamConstraints = DeviceMediaConstraints
@@ -39,6 +41,16 @@ export class GodotMediaDevicesError extends Error {
     this.name = name
     this.cause = options.cause
     Object.setPrototypeOf(this, GodotMediaDevicesError.prototype)
+  }
+}
+
+/** No device fits a constraint that has to be fulfilled, such as `deviceId: { exact }`. */
+export class GodotOverconstrainedError extends GodotDOMException {
+  readonly constraint: string
+
+  constructor(constraint: string, message = '') {
+    super(message, 'OverconstrainedError')
+    this.constraint = String(constraint)
   }
 }
 
@@ -288,9 +300,15 @@ function normalizeConstraints(
   return constraints
 }
 
-function toMediaDevicesError(error: unknown): GodotMediaDevicesError {
+function toMediaDevicesError(
+  error: unknown,
+): GodotMediaDevicesError | GodotOverconstrainedError {
   if (error instanceof GodotMediaDevicesError) {
     return error
+  }
+
+  if (isDeviceConstraintError(error)) {
+    return new GodotOverconstrainedError(error.constraint, error.message)
   }
 
   const deviceError = isDeviceCapabilityError(error) ? error : null

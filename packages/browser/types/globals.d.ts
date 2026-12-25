@@ -48,6 +48,8 @@ declare global {
     import('../dist/navigator.js').GodotPermissionDescriptor
   type PermissionName = import('../dist/navigator.js').GodotPermissionName
   type PermissionState = import('../dist/navigator.js').GodotPermissionState
+  type OverconstrainedError =
+    import('../dist/media-devices.js').GodotOverconstrainedError
   type PermissionStatus = import('../dist/navigator.js').GodotPermissionStatus
   type Permissions = import('../dist/navigator.js').GodotPermissions
   type PopStateEvent = import('../dist/history.js').PopStateEvent
@@ -110,6 +112,7 @@ declare global {
   var BroadcastChannel: typeof import('../dist/messaging.js').GodotBroadcastChannel
   var Navigator: typeof import('../dist/navigator.js').GodotNavigator
   var Notification: typeof import('../dist/notifications.js').GodotNotification
+  var OverconstrainedError: typeof import('../dist/media-devices.js').GodotOverconstrainedError
   var PermissionStatus: typeof import('../dist/navigator.js').GodotPermissionStatus
   var Permissions: typeof import('../dist/navigator.js').GodotPermissions
   var PopStateEvent: typeof import('../dist/history.js').PopStateEvent

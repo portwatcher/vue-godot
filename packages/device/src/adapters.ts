@@ -111,6 +111,8 @@ export interface DeviceMediaTrackSettings {
   channelCount?: number
   echoCancellation?: boolean
   noiseSuppression?: boolean
+  /** The open device in the list of `enumerateDevices()`. */
+  deviceId?: string
 }
 
 export interface DeviceMediaStream {

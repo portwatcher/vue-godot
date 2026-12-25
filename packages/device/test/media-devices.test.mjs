@@ -3,6 +3,7 @@ import test from 'node:test'
 
 import {
   DeviceCapabilityError,
+  DeviceConstraintError,
   createMediaDevicesAdapter,
   normalizeMediaDeviceStream,
   normalizeMediaDeviceTrack,
@@ -57,6 +58,12 @@ test('createMediaDevicesAdapter has the list of a plugin only when the plugin ha
   const plugin = { cameras: devices, getUserMedia: () => assert.fail('opened'), enumerateDevices() { return this.cameras } }
   assert.deepEqual(await createMediaDevicesAdapter(plugin).enumerateDevices(), devices)
   assert.equal(createMediaDevicesAdapter({ getUserMedia: plugin.getUserMedia }).enumerateDevices, undefined)
+})
+
+test('createMediaDevicesAdapter leaves the error for a constraint as it is', async () => {
+  const error = new DeviceConstraintError('deviceId', 'That camera is gone')
+  const adapter = createMediaDevicesAdapter({ getUserMedia: () => Promise.reject(error) })
+  await assert.rejects(adapter.getUserMedia({ video: true }), (reason) => reason === error && reason.constraint === 'deviceId')
 })
 
 test('media devices adapter reports platform, export, plugin, and permission states', async () => {

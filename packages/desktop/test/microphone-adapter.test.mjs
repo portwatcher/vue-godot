@@ -4,7 +4,7 @@ import { ALL_NATIVE_FEATURES, installManualScheduler, installNative, resetAll } 
 
 const { installDesktop, startMicrophoneCapture } = await import('../dist/index.js')
 const { deviceCapabilities, registerDeviceCapability } = await import('@vue-godot/device')
-const { mediaDevices } = await import('@vue-godot/browser')
+const { GodotDOMException, GodotOverconstrainedError, mediaDevices } = await import('@vue-godot/browser')
 
 const FEATURES = [...ALL_NATIVE_FEATURES, 'microphone-capture', 'microphone-list']
 const DEVICES = [{ id: 'a1', name: 'Built-in' }, { id: 'b2', name: 'Headphones' }]
@@ -70,7 +70,7 @@ test('getUserMedia() asks for the permission once, and gives the sound of the de
   assert.equal(microphone.native.called('microphone_request').length, 1)
   const [track] = stream.getAudioTracks()
   assert.deepEqual([track.kind, track.readyState], ['audio', 'live'])
-  assert.deepEqual(track.getSettings(), { sampleRate: 48000, channelCount: 1, echoCancellation: false, noiseSuppression: false })
+  assert.deepEqual(track.getSettings(), { sampleRate: 48000, channelCount: 1, echoCancellation: false, noiseSuppression: false, deviceId: 'a1' })
   const { blocks, levels, connection } = listen(track)
   microphone.send(block([0, 0.5, -1, 1.5]), block([0.25], { rms: 0.1, dropped_before: 3 }))
   await Promise.resolve()
@@ -131,12 +131,44 @@ test('enumerateDevices() is empty without a device, and an old add-on says that 
   assert.equal(native.called('microphone_devices').length, 0)
 })
 
-test('getUserMedia() opens only the standard microphone, and says so for another exact one', async (t) => {
+// The answers are those of Chrome 159 with its fake devices.
+test('getUserMedia() with an exact deviceId of another microphone is an OverconstrainedError', async (t) => {
+  for (const status of ['prompt', 'denied', 'granted']) {
+    const { native, opened } = install(t, { status })
+    for (const exact of ['b2', 'gone', '', null, 5, ['b2', 'gone']]) {
+      const error = await mediaDevices.getUserMedia({ audio: { deviceId: { exact } } }).catch((reason) => reason)
+      assert.ok(error instanceof GodotOverconstrainedError && error instanceof GodotDOMException)
+      assert.deepEqual([error.name, error.constraint, error.code], ['OverconstrainedError', 'deviceId', 0])
+    }
+    assert.deepEqual([opened(), native.called('microphone_request').length], [0, 0], 'the user is not asked')
+    installDesktop().uninstall()
+  }
+})
+
+test('getUserMedia() opens the standard microphone when a deviceId allows it', async (t) => {
   const { opened } = install(t)
+  const all = [{ exact: 'a1' }, { exact: ['b2', 'a1'] }, { exact: [] }, { exact: undefined }, { ideal: 'b2' }, { ideal: ['b2'] }, 'b2', ['b2']]
+  for (const deviceId of all) await mediaDevices.getUserMedia({ audio: { deviceId } })
+  assert.equal(opened(), all.length)
+})
+
+test('an exact deviceId without any microphone is a NotFoundError, and an old add-on does not look at it', async (t) => {
+  install(t, { devices: [], start: { ok: false, error: 'no-device' } })
   await assert.rejects(mediaDevices.getUserMedia({ audio: { deviceId: { exact: 'b2' } } }), { name: 'NotFoundError' })
-  assert.equal(opened(), 0)
-  for (const deviceId of [{ exact: 'a1' }, { ideal: 'b2' }, 'b2']) await mediaDevices.getUserMedia({ audio: { deviceId } })
-  assert.equal(opened(), 3)
+  installDesktop().uninstall()
+  install(t, { features: FEATURES.filter((feature) => feature !== 'microphone-list') })
+  const [track] = (await mediaDevices.getUserMedia({ audio: { deviceId: { exact: 'b2' } } })).getTracks()
+  assert.equal('deviceId' in track.getSettings(), false)
+})
+
+test('getSettings() has the deviceId of the microphone that is the standard one now', async (t) => {
+  const devices = [...DEVICES]
+  install(t, { devices })
+  const [track] = (await mediaDevices.getUserMedia({ audio: true })).getTracks()
+  assert.equal(track.getSettings().deviceId, 'a1')
+  devices.reverse()
+  assert.equal(track.getSettings().deviceId, (await list())[0].deviceId)
+  assert.equal(track.getSettings().deviceId, 'b2')
 })
 
 test('no device is a NotFoundError, one that does not start a NotReadableError', async (t) => {

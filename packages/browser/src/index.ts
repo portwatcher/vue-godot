@@ -136,6 +136,7 @@ export {
   GodotMediaStream,
   GodotMediaStreamTrack,
   GodotMediaStreamTrackEvent,
+  GodotOverconstrainedError,
   getRegisteredMediaDevicesAdapter,
   mediaDevices,
 } from './media-devices.js'

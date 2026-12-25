@@ -1,6 +1,7 @@
 import {
   createDeviceCapabilityError,
   isDeviceCapabilityError,
+  isDeviceConstraintError,
   type DeviceCapabilityError,
 } from './errors.js'
 import type {
@@ -209,6 +210,7 @@ export function createMediaDevicesAdapter(
         assertSupported(await readStatus(plugin, options, pluginName))
         return normalizeMediaDeviceStream(await plugin.getUserMedia(constraints))
       } catch (error) {
+        if (isDeviceConstraintError(error)) throw error
         throw normalizeUnknownPluginError(error)
       }
     },

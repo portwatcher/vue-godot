@@ -117,9 +117,16 @@ test('enumerateDevices: the names of the add-on, without a question and without 
 })
 
 test('enumerateDevices: an add-on from before the list says that it is too old', async () => {
-  installNative()
+  const native = installNative()
+  native.permissions.microphone = 'granted'
   install()
-  await assert.rejects(device.deviceCapabilities.getAdapter('media-devices').enumerateDevices(), /newer version of the add-on vuegodot_android/)
+  const adapter = device.deviceCapabilities.getAdapter('media-devices')
+  await assert.rejects(adapter.enumerateDevices(), /newer version of the add-on vuegodot_android/)
+  // It does not know which one is the first, so it opens the only one it can.
+  const request = adapter.getUserMedia({ audio: { deviceId: { exact: 'built-in' } } })
+  await settle()
+  native.push({ type: 'microphone', id: native.named('startMicrophone')[0][0], state: 'started', echoCancellation: true, noiseSuppression: true })
+  assert.equal('deviceId' in (await request).getTracks()[0].getSettings(), false)
 })
 
 test('getUserMedia: a refusal, a camera and a service that is off reject', async () => {

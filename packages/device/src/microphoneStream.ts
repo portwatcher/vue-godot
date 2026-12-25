@@ -5,7 +5,7 @@ import type {
   DeviceMediaStream,
   MediaDevicesAdapter,
 } from './adapters.js'
-import { createDeviceCapabilityError } from './errors.js'
+import { createDeviceCapabilityError, DeviceConstraintError } from './errors.js'
 import { startMicrophoneCapture } from './microphoneCapture.js'
 import { queryDevicePermission, requestDevicePermission } from './permissions.js'
 import type { DeviceCapabilityStatus } from './types.js'
@@ -28,6 +28,14 @@ function wanted(constraint: unknown): unknown {
   return exact ?? ideal
 }
 
+/** Whether the app takes only microphones that are not the first one. An empty list asks for nothing, as in Chrome. */
+function isForAnother(deviceId: unknown, standard: string): boolean {
+  if (typeof deviceId !== 'object' || deviceId === null) return false
+  const { exact } = deviceId as { exact?: unknown }
+  if (exact === undefined) return false
+  return Array.isArray(exact) ? exact.length > 0 && !exact.includes(standard) : exact !== standard
+}
+
 function firstBoolean(...values: unknown[]): boolean | undefined {
   return values.find((value): value is boolean => typeof value === 'boolean')
 }
@@ -41,6 +49,16 @@ async function openMicrophone(
       message: 'Only { audio } is supported here, not a camera.',
     })
   }
+  const constraints = typeof audio === 'object' ? audio : {}
+  // The one that the capture opens. Another one can take its place while a track runs.
+  const standard = () => listMicrophones?.()?.[0]?.id
+  if (constraints.deviceId !== undefined) {
+    const id = standard()
+    // Before the question to the user, as in Chrome.
+    if (id !== undefined && isForAnother(constraints.deviceId, id)) {
+      throw new DeviceConstraintError('deviceId', 'Only the standard microphone of the system can be opened, and it has another deviceId.')
+    }
+  }
   // As in a browser, the user is asked now if necessary.
   let permission = await queryDevicePermission('microphone')
   if (permission === 'prompt') permission = await requestDevicePermission('microphone')
@@ -50,14 +68,6 @@ async function openMicrophone(
     })
   }
 
-  const constraints = typeof audio === 'object' ? audio : {}
-  const { deviceId } = constraints
-  const exact = typeof deviceId === 'object' && deviceId !== null ? (deviceId as { exact?: unknown }).exact : undefined
-  if (exact !== undefined && listMicrophones && exact !== listMicrophones()?.[0]?.id) {
-    throw createDeviceCapabilityError('unsupported-platform', 'media-devices', {
-      message: 'Only the standard microphone of the system can be opened, and this deviceId is not the one of it.',
-    })
-  }
   const sampleRate = wanted(constraints.sampleRate)
   const ended = new Set<() => void>()
   const capture = await startMicrophoneCapture({
@@ -78,12 +88,16 @@ async function openMicrophone(
       ended.add(handler)
       return { disconnect: () => void ended.delete(handler) }
     },
-    getSettings: () => ({
-      sampleRate: capture.sampleRate,
-      channelCount: 1,
-      echoCancellation: capture.echoCancellation,
-      noiseSuppression: capture.noiseSuppression,
-    }),
+    getSettings() {
+      const deviceId = standard()
+      return {
+        sampleRate: capture.sampleRate,
+        channelCount: 1,
+        echoCancellation: capture.echoCancellation,
+        noiseSuppression: capture.noiseSuppression,
+        ...(deviceId === undefined ? {} : { deviceId }),
+      }
+    },
     connectAudio: capture.connect,
   }
   return { id: `microphone-stream-${id}`, getTracks: () => [track] }
