@@ -283,9 +283,20 @@ test('runtime and CLI compatibility rows cover shipped integration commands', ()
   }
 })
 
+test('the CSS engine and the DOM subset are documented as prototypes', () => {
+  for (const [api, owner] of [
+    ['document, elements', 'dom'],
+    ['CSS cascade, layout, and paint', 'css'],
+  ]) {
+    const row = findRow(api, owner)
+    assert.ok(row, `Expected a row for ${api}`)
+    assert.equal(normalize(row.status), 'partial')
+  }
+  assert.match(compatibility, /`@vue-godot\/dom` are \*\*prototypes\*\*/)
+})
+
 test('skipped browser APIs stay explicitly documented as skipped', () => {
   for (const api of [
-    'DOM document',
     'Service workers',
     'Web workers',
     'IndexedDB',
