@@ -3,6 +3,8 @@
 //! str0m finds some errors only after it has changed the connection, and one of them ends the process. So a description
 //! is checked before str0m sees it.
 
+use std::collections::{HashMap, HashSet};
+
 /// A packet for ICE has the names of both sides, and str0m takes 128 bytes for them. Its own name has 16.
 const MAX_ICE_NAME: usize = 111;
 /// RFC 8839.
@@ -10,6 +12,9 @@ const MAX_ICE_PASSWORD: usize = 256;
 /// The part of a name that str0m keeps.
 const NAME_LENGTH: usize = 16;
 const NAME_IN_PACKETS: &str = "urn:ietf:params:rtp-hdrext:sdes:mid";
+
+/// Each line costs time in every search, and nobody needs so many.
+const MAX_LINES: usize = 1000;
 
 /// The session part, or an `m=` line with what follows it.
 struct Part<'a>(Vec<&'a str>);
@@ -64,11 +69,15 @@ pub fn check(sdp: &str) -> Result<(), String> {
     if media.is_empty() {
         return Err("The description has no m= line".into());
     }
+    if media.len() > MAX_LINES {
+        return Err(format!("The description has more than {MAX_LINES} m= lines"));
+    }
+    let mut names = HashSet::new();
     for (at, part) in media.iter().enumerate() {
         if part.values("mid").count() != 1 {
             return Err(format!("The m= line {at} has not one a=mid"));
         }
-        if media[..at].iter().any(|other| other.mid() == part.mid()) {
+        if !names.insert(part.mid()) {
             return Err(format!("Two m= lines have the name {}", part.mid()));
         }
     }
@@ -113,30 +122,46 @@ fn as_read(name: &str) -> String {
 /// Whether the description has a line for data channels that is in use.
 pub fn has_channels(sdp: &str) -> bool {
     let (session, media) = split(sdp);
-    media.iter().any(|part| part.kind() == "m=application" && is_used(part, bundle(&session).as_deref()))
+    let group = bundle(&session);
+    media.iter().any(|part| part.kind() == "m=application" && is_used(part, group.as_deref()))
+}
+
+/// Whether the description has a line for data channels, in use or not.
+pub fn has_line(sdp: &str) -> bool {
+    sdp.lines().any(|line| line.starts_with("m=application "))
 }
 
 /// The names of the lines, outside and inside of str0m. str0m keeps 16 letters and digits of a name, and it takes no name
 /// for a line of its own. Only names that differ are here.
 #[derive(Default)]
-pub struct Names(Vec<(String, String)>);
+pub struct Names {
+    to_inside: HashMap<String, String>,
+    to_outside: HashMap<String, String>,
+}
 
 impl Names {
     pub fn inside(&self, name: &str) -> String {
-        self.0.iter().find(|(outside, _)| outside == name).map_or(name, |(_, inside)| inside).into()
+        self.to_inside.get(name).map_or(name, String::as_str).into()
     }
 
     pub fn outside(&self, name: &str) -> String {
-        self.0.iter().find(|(_, inside)| inside == name).map_or(name, |(outside, _)| outside).into()
+        self.to_outside.get(name).map_or(name, String::as_str).into()
+    }
+
+    fn insert(&mut self, outside: &str, inside: &str) {
+        self.to_inside.insert(outside.into(), inside.into());
+        self.to_outside.insert(inside.into(), outside.into());
     }
 
     /// The lines of `inside` get the names that the same lines have in `outside`.
     pub fn pair(&mut self, outside: &str, inside: &str) {
         for (outside, inside) in split(outside).1.iter().zip(split(inside).1) {
             let (outside, inside) = (outside.mid(), inside.mid());
-            self.0.retain(|(name, _)| name != outside);
+            if let Some(before) = self.to_inside.remove(outside) {
+                self.to_outside.remove(&before);
+            }
             if outside != inside {
-                self.0.push((outside.into(), inside.into()));
+                self.insert(outside, inside);
             }
         }
     }
@@ -144,17 +169,19 @@ impl Names {
     /// A description of the other side, as str0m takes it.
     pub fn import(&mut self, sdp: &str) -> String {
         let (_, media) = split(sdp);
+        let names: HashSet<&str> = media.iter().map(Part::mid).collect();
+        // One count for all lines: nothing looks at a name that is taken again.
+        let mut more = (0..).map(|n| format!("line{n}"));
         for part in &media {
             let name = part.mid();
-            let known = self.0.iter().any(|(outside, _)| outside == name);
-            let taken = |inside: &str| self.0.iter().any(|(_, other)| other == inside) || media.iter().any(|other| other.mid() == inside);
-            let fits = !name.is_empty() && as_read(name) == name;
-            if known || fits && !self.0.iter().any(|(_, inside)| inside == name) {
+            let read = as_read(name);
+            let fits = !name.is_empty() && read == name;
+            if self.to_inside.contains_key(name) || fits && !self.to_outside.contains_key(name) {
                 continue;
             }
             // Two long names can be the same for str0m.
-            let free = std::iter::once(as_read(name)).chain((0..).map(|n| format!("line{n}"))).find(|inside| !inside.is_empty() && !taken(inside));
-            self.0.push((name.into(), free.unwrap_or_default()));
+            let free = std::iter::once(read).chain(&mut more).find(|inside| !inside.is_empty() && !names.contains(inside.as_str()) && !self.to_outside.contains_key(inside));
+            self.insert(name, &free.unwrap_or_default());
         }
         self.rename(sdp, |name| self.inside(name), true)
     }

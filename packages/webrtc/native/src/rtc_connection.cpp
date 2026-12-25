@@ -37,8 +37,10 @@ Array RtcConnection::take_events() {
 			events.push_back(event.key);
 			events.push_back(event.kind == 2);
 		}
-		// A String ends at a NUL, so text with one goes as bytes too.
-		if (event.kind == 2 || (event.length > 0 && std::memchr(event.data, 0, event.length))) {
+		// A String ends at a NUL and drops a byte order mark at its start, so such texts go as bytes too.
+		bool special = event.length > 0 && std::memchr(event.data, 0, event.length);
+		special = special || (event.length > 2 && std::memcmp(event.data, "\xef\xbb\xbf", 3) == 0);
+		if (event.kind == 2 || special) {
 			PackedByteArray bytes;
 			bytes.resize(event.length);
 			if (event.length > 0) {

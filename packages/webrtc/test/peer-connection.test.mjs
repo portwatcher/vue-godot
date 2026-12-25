@@ -422,17 +422,18 @@ test('two channels cannot have the same id', async (t) => {
 test('the numbers of a channel are integers of 16 bits, as in a browser', async (t) => {
   const [a] = pair(t)
   const needed = record(a, 'negotiationneeded')
-  for (const init of [{ maxRetransmits: 70000 }, { maxRetransmits: -1 }, { maxRetransmits: 'x' }, { maxPacketLifeTime: 65536 }, { id: 70000 }, { negotiated: true, id: NaN }, { negotiated: true }, { negotiated: true, id: 65535 }]) {
+  for (const init of [{ maxRetransmits: 70000 }, { maxRetransmits: -1 }, { maxRetransmits: 'x' }, { maxPacketLifeTime: 65536 }, { id: 70000 }, { negotiated: true, id: NaN }, { negotiated: true }, { negotiated: true, id: 65535 }, { negotiated: true, id: 64512 }]) {
     assert.equal(channelError(a, init), 'TypeError', JSON.stringify(init))
   }
   // A channel that failed is not there.
   await wait()
   assert.deepEqual(needed, [])
+  assert.equal(channelError(a, { negotiated: true, id: 64511 }), null)
   assert.equal(a.createDataChannel('x', { negotiated: true, id: 1.5 }).id, 1)
   assert.equal(a.createDataChannel('x', { maxRetransmits: null }).maxRetransmits, 0)
   assert.equal(a.createDataChannel('x', { maxRetransmits: 2.9 }).maxRetransmits, 2)
   assert.equal(a.createDataChannel('x', { id: 65535 }).id, null)
-  assert.deepEqual(opened.at(-1).commands.filter(({ op }) => op === 'openChannel').map(({ maxRetransmits, negotiated }) => [maxRetransmits, negotiated]), [[undefined, 1], [0, undefined], [2, undefined], [undefined, undefined]])
+  assert.deepEqual(opened.at(-1).commands.filter(({ op }) => op === 'openChannel').map(({ maxRetransmits, negotiated }) => [maxRetransmits, negotiated]), [[undefined, 64511], [undefined, 1], [0, undefined], [2, undefined], [undefined, undefined]])
 })
 
 test('the names of a channel', (t) => {
@@ -443,6 +444,7 @@ test('the names of a channel', (t) => {
   assert.equal(channelError(a, {}, 'ü'.repeat(745)), 'TypeError')
   // JSON cannot carry half of a pair.
   assert.equal(a.createDataChannel('a\ud800b').label, 'a\ufffdb')
+  assert.equal(a.createDataChannel('\ufeffa', { protocol: '\ufeffb' }).label, '\ufeffa', 'not a mark of a file')
 })
 
 test('code that waits for an event sees the next one', async (t) => {

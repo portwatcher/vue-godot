@@ -6,7 +6,7 @@
   // the sound an oscillator, so no camera, microphone or speaker is in use.
   const canvas = document.getElementById('canvas')
   const context = canvas.getContext('2d', { alpha: false })
-  let pc, channel, sound, picture, events
+  let pc, channel, sound, picture, events, greeting
 
   function draw() {
     const now = Date.now()
@@ -32,7 +32,10 @@
   function listen(target) {
     channel = target
     channel.binaryType = 'arraybuffer'
-    channel.onopen = () => events.push(['open', channel.label])
+    channel.onopen = () => {
+      events.push(['open', target.label])
+      for (const text of greeting) target.send(text)
+    }
     channel.onclose = () => events.push(['close', channel.label])
     // Text comes back as it is, bytes as their number and their sum.
     channel.onmessage = ({ data }) => {
@@ -46,6 +49,7 @@
     open() {
       pc?.close()
       events = []
+      greeting = []
       pc = new RTCPeerConnection()
       pc.onicecandidate = ({ candidate }) => candidate && events.push(['candidate', candidate.toJSON()])
       pc.onconnectionstatechange = () => events.push(['state', pc.connectionState])
@@ -60,6 +64,10 @@
     },
     openChannel(label, options) {
       listen(pc.createDataChannel(label, options))
+    },
+    /** What each channel sends as soon as it can. */
+    greet(texts) {
+      greeting = texts
     },
     sendText(text) {
       channel.send(text)

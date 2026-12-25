@@ -4,7 +4,11 @@
 mod world;
 
 use serde_json::{Value, json};
+use vuegodot_webrtc_core::Event;
 use world::{STUN, World, channel};
+
+/// The last number that the JavaScript part takes for a negotiated channel.
+const LAST_STREAM: u16 = 64511;
 
 fn negotiated(key: u32, stream: u16) -> Value {
     let mut init = channel(key, "known");
@@ -559,4 +563,195 @@ fn lines_without_a_port() {
     world.connect().expect("a connection");
     world.run(1.0, |_| false);
     assert_eq!((opened(&world, 0).len(), opened(&world, 1).len()), (1, 1));
+}
+
+/// What came in, in its order: channels that opened, and messages.
+fn story(world: &World, side: usize) -> Vec<String> {
+    let tell = |event: &Event| match event {
+        Event::Json(value) if value["type"] == "channelOpen" => Some(format!("{} opens", value["key"])),
+        Event::Data { key, data, .. } => Some(format!("{key} gets {}", String::from_utf8_lossy(data))),
+        _ => None,
+    };
+    world.sides[side].events.iter().filter_map(tell).collect()
+}
+
+/// The answer to a new channel and the first messages are in packets that come together.
+#[test]
+fn messages_right_after_a_channel_opens() {
+    let mut world = World::new();
+    connected(&mut world);
+    world.take(0, |_| true);
+    world.tell(0, channel(2, "later"));
+    let mut key = None;
+    world.run(1.0, |world| {
+        key = world.take(1, |event| event["type"] == "channel" && event["label"] == "later").pop();
+        key.is_some()
+    });
+    let key = key.unwrap()["key"].as_u64().unwrap() as u32;
+    for text in ["one", "two"] {
+        world.sides[1].peer.send(key, false, text.into());
+    }
+    world.run(1.0, |_| false);
+    assert_eq!(story(&world, 0), ["2 opens", "2 gets one", "2 gets two"]);
+}
+
+/// One side of such a channel is always ready before the other.
+#[test]
+fn messages_before_a_negotiated_channel_opens() {
+    for first in 0..2 {
+        let mut world = World::new();
+        for side in 0..2 {
+            world.tell(side, negotiated(0, 3));
+        }
+        world.negotiate(0, json!([]), false);
+        let mut sent = false;
+        for _ in 0..200 {
+            for side in 0..2 {
+                for event in world.take_type(side, "candidate") {
+                    let _ = world.ask(1 - side, json!({ "op": "addCandidate", "candidate": event["candidate"] }));
+                }
+            }
+            world.run(0.01, |_| false);
+            if !sent && !opened(&world, first).is_empty() {
+                sent = true;
+                world.sides[first].peer.send(0, false, "early".into());
+            }
+        }
+        assert_eq!(story(&world, 1 - first), ["0 opens", "0 gets early"], "side {first} sends");
+    }
+}
+
+/// The numbers that the app names itself are not for the other channels, whatever the order.
+#[test]
+fn a_negotiated_channel_after_others() {
+    for side in 0..2 {
+        for later in [false, true] {
+            let mut world = World::new();
+            if later {
+                connected(&mut world);
+            }
+            for at in 0..2 {
+                if at == side {
+                    world.tell(at, channel(10, "chat"));
+                    world.tell(at, channel(12, "more"));
+                }
+                for stream in [0, 1] {
+                    // The first channel of `connected()` has one of these.
+                    let stream = if later { stream + 2 } else { stream };
+                    world.tell(at, negotiated(20 + 2 * stream as u32, stream));
+                }
+            }
+            if !later {
+                world.negotiate(0, json!([]), false);
+                world.connect().expect("a connection");
+            }
+            world.run(1.0, |_| false);
+            let what = format!("side {side}, later {later}");
+            assert_eq!(world.take_type(side, "channelClosed"), [] as [Value; 0], "{what}");
+            let mut keys: Vec<u64> = opened(&world, side).iter().map(|one| one[0].as_u64().unwrap()).filter(|key| *key >= 10).collect();
+            keys.sort();
+            assert_eq!(keys, if later { [10, 12, 24, 26] } else { [10, 12, 20, 22] }, "{what}");
+        }
+    }
+}
+
+/// The other side takes no data channels at first. The next offer asks again.
+#[test]
+fn a_refused_line_for_channels() {
+    for media in [json!([]), json!([{ "mid": null, "kind": "audio", "direction": "recvonly" }])] {
+        let mut world = World::new();
+        world.tell(0, channel(0, "chat"));
+        let offer = world.ask(0, json!({ "op": "createOffer", "media": media, "iceRestart": false })).unwrap();
+        world.tell(0, json!({ "op": "useOffer" }));
+        world.tell(0, json!({ "op": "gather" }));
+        let answer = world.ask(1, json!({ "op": "acceptOffer", "sdp": offer["sdp"] })).unwrap();
+        world.tell(1, json!({ "op": "gather" }));
+        let refused = refuse_channels(answer["sdp"].as_str().unwrap());
+        world.ask(0, json!({ "op": "acceptAnswer", "sdp": refused })).unwrap();
+        let mids = offer["mids"].as_array().unwrap();
+        let known = match media.as_array().unwrap().first() {
+            Some(line) => json!([{ "kind": line["kind"], "direction": line["direction"], "mid": mids[0] }]),
+            None => json!([]),
+        };
+        world.negotiate(0, known, false);
+        world.connect().expect("a connection");
+        world.run(1.0, |_| false);
+        assert_eq!(opened(&world, 0).len(), 1, "{media}");
+    }
+}
+
+/// The line of the other side has nothing in it from the start.
+#[test]
+fn an_offer_with_an_empty_line_for_channels() {
+    let mut world = World::new();
+    world.tell(1, channel(0, "theirs"));
+    let media = json!([{ "mid": null, "kind": "audio", "direction": "sendonly", "stream": "s", "track": "t" }]);
+    let offer = world.ask(1, json!({ "op": "createOffer", "media": media, "iceRestart": false })).unwrap();
+    world.tell(1, json!({ "op": "useOffer" }));
+    world.tell(1, json!({ "op": "gather" }));
+    let answer = world.ask(0, json!({ "op": "acceptOffer", "sdp": refuse_channels(offer["sdp"].as_str().unwrap()) })).unwrap();
+    world.tell(0, json!({ "op": "gather" }));
+    world.ask(1, json!({ "op": "acceptAnswer", "sdp": answer["sdp"] })).unwrap();
+    world.tell(0, channel(2, "ours"));
+    let known = json!([{ "kind": "audio", "direction": "recvonly", "mid": offer["mids"][0] }]);
+    world.negotiate(0, known, false);
+    world.connect().expect("a connection");
+    world.run(1.0, |_| false);
+    assert_eq!((opened(&world, 0).len(), opened(&world, 1).len()), (1, 1));
+}
+
+/// Port 0, and not in the group.
+fn refuse_channels(sdp: &str) -> String {
+    let mid = sdp.split("m=application").nth(1).unwrap().split("a=mid:").nth(1).unwrap().lines().next().unwrap();
+    let lines = sdp.lines().map(|line| match line.strip_prefix("a=group:BUNDLE") {
+        Some(mids) => mids.split_whitespace().filter(|one| *one != mid).fold("a=group:BUNDLE".into(), |line, mid| line + " " + mid),
+        None => line.replace("m=application 9 ", "m=application 0 "),
+    });
+    lines.collect::<Vec<_>>().join("\r\n") + "\r\n"
+}
+
+#[test]
+fn many_offers_that_nobody_answers() {
+    let mut world = World::new();
+    for side in 0..2 {
+        world.tell(side, channel(0, "first"));
+    }
+    for _ in 0..1000 {
+        sdp_of(&mut world, 0);
+        world.tell(0, json!({ "op": "useOffer" }));
+        world.tell(0, json!({ "op": "rollback" }));
+    }
+    for side in 0..2 {
+        world.tell(side, negotiated(2, LAST_STREAM));
+    }
+    world.negotiate(0, json!([]), false);
+    world.connect().expect("a connection");
+    world.run(1.0, |_| false);
+    for side in 0..2 {
+        assert!(opened(&world, side).contains(&json!([2, LAST_STREAM])), "side {side}");
+    }
+}
+
+/// All of them are the same name for str0m, and each one needs a name of its own.
+#[test]
+fn very_many_lines_with_similar_names() {
+    let mut world = World::new();
+    let media = json!([{ "mid": null, "kind": "audio", "direction": "sendonly", "stream": "s", "track": "t" }]);
+    let offer = world.ask(1, json!({ "op": "createOffer", "media": media, "iceRestart": false })).unwrap();
+    let (sdp, mid) = (offer["sdp"].as_str().unwrap(), offer["mids"][0].as_str().unwrap());
+    let (session, line) = sdp.split_at(sdp.find("m=").unwrap());
+    let mut ask = |count: usize| {
+        let names: Vec<String> = (0..count).map(|at| format!("the-same-16-letters-{at}")).collect();
+        let lines: String = names.iter().map(|name| line.replace(&format!("a=mid:{mid}"), &format!("a=mid:{name}"))).collect();
+        let session = session.replace(&format!("BUNDLE {mid}"), &format!("BUNDLE {}", names.join(" ")));
+        let answer = world.ask(0, json!({ "op": "checkOffer", "sdp": format!("{session}{lines}") }));
+        if answer.is_ok() {
+            let answer = world.ask(0, json!({ "op": "acceptOffer", "sdp": format!("{session}{lines}") })).unwrap();
+            assert_eq!(answer["sdp"].as_str().unwrap().split("a=mid:").skip(1).map(|part| part.lines().next().unwrap()).collect::<Vec<_>>(), names);
+        }
+        answer.map(|_| ())
+    };
+    assert_eq!(ask(1001), Err("InvalidAccessError".into()));
+    assert_eq!(ask(100_000), Err("InvalidAccessError".into()));
+    assert_eq!(ask(1000), Ok(()));
 }

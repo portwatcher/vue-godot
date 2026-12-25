@@ -139,9 +139,13 @@ pub struct Peer {
     local_offer: Option<Offer>,
     names: Names,
     channels: Channels,
-    /// Channels that wait for the `m=application` line.
+    /// Channels that wait for the `m=application` line, or for the end of the DTLS handshake.
     waiting: Vec<ChannelInit>,
+    /// There is an `m=application` line, and both sides use it.
     has_channels: bool,
+    /// There is one, but the other side may have refused it.
+    has_line: bool,
+    secure: bool,
     ice: &'static str,
     was_connected: bool,
     /// When to report `failed`.
@@ -215,6 +219,8 @@ impl Peer {
             channels: Channels::new(),
             waiting: vec![],
             has_channels: false,
+            has_line: false,
+            secure: false,
             ice: "new",
             was_connected: false,
             gives_up: None,
@@ -281,7 +287,7 @@ impl Peer {
             }
             Command::OpenChannel(init) => {
                 self.waiting.push(init);
-                self.open_waiting();
+                self.open_waiting(true);
             }
             Command::CloseChannel { key } => {
                 let count = self.waiting.len();
@@ -365,8 +371,8 @@ impl Peer {
             line.mid = line.mid.take().filter(|mid| self.rtc.media(self.names.inside(mid).as_str().into()).is_some());
         }
         let before = self.local_offer.as_ref().and_then(|offer| offer.plan.application);
-        let application = before.or((!self.has_channels && !self.waiting.is_empty()).then_some(media.len()));
-        if media.is_empty() && !self.has_channels && application.is_none() {
+        let application = before.or((!self.has_line && !self.waiting.is_empty()).then_some(media.len()));
+        if media.is_empty() && !self.has_line && application.is_none() {
             return Err(Failure("OperationError", "There is nothing to offer: add a track, a transceiver or a data channel first".into()));
         }
         let plan = Plan { media, application, ice_restart };
@@ -490,7 +496,8 @@ impl Peer {
                 self.remote_name = name;
             }
             self.has_channels |= description::has_channels(sdp);
-            self.open_waiting();
+            self.has_line |= description::has_line(sdp);
+            self.open_waiting(true);
             for candidate in candidates {
                 let _ = self.add_candidate(&candidate, now);
             }
@@ -498,9 +505,17 @@ impl Peer {
         self.events.push_back(Event::reply(id, result));
     }
 
-    fn open_waiting(&mut self) {
-        if self.has_channels {
-            for init in std::mem::take(&mut self.waiting) {
+    /// Whether channels without a number of their own can open, and some wait for it.
+    fn can_open(&self) -> bool {
+        self.has_channels && self.secure && !self.waiting.is_empty()
+    }
+
+    /// str0m gives a channel the first free number, and it does not look for the ones that the app names itself. So those
+    /// open first. The others get their numbers after the handshake, as in a browser, and not before `poll()`: the app can
+    /// make both kinds at one time.
+    fn open_waiting(&mut self, negotiated: bool) {
+        if negotiated && self.has_channels || self.can_open() {
+            for init in self.waiting.extract_if(.., |init| init.negotiated.is_some() == negotiated) {
                 self.channels.open(&mut self.rtc, &init, &mut self.events);
             }
         }
@@ -919,6 +934,7 @@ impl Peer {
             if self.dead {
                 return now + IDLE;
             }
+            self.open_waiting(false);
             // str0m looks at new candidates and descriptions only when it hears the time.
             if let Err(error) = self.rtc.handle_input(Input::Timeout(now)) {
                 self.die(&error.to_string());
@@ -933,7 +949,7 @@ impl Peer {
             if let Some(at) = self.gives_up {
                 next = next.min(at);
             }
-            if next > now && !moved {
+            if next > now && !moved && !self.can_open() {
                 return next;
             }
         }
@@ -971,7 +987,10 @@ impl Peer {
                 };
                 self.set_ice(name);
             }
-            E::Connected => self.say(json!({ "type": "secure" })),
+            E::Connected => {
+                self.secure = true;
+                self.say(json!({ "type": "secure" }));
+            }
             E::Closed => {
                 self.channels.close_all(&mut self.events);
                 self.say(json!({ "type": "closed" }));
@@ -979,7 +998,7 @@ impl Peer {
                 self.gives_up = Some(now + DISCONNECTED_TIMEOUT);
             }
             E::ChannelOpen(id, label) => self.channels.opened(&mut self.rtc, id, label, &mut self.events),
-            E::ChannelData(data) => self.channels.received(data, &mut self.events),
+            E::ChannelData(data) => self.channels.received(&mut self.rtc, data, &mut self.events),
             E::ChannelClose(id) => self.channels.closed(id, &mut self.events),
             E::MediaData(data) => {
                 if !self.flowing.contains(&data.mid) {

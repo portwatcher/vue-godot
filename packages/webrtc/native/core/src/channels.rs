@@ -43,6 +43,15 @@ impl Channel {
         Channel { key, id, label, protocol, negotiated, state, closing: false, queue: VecDeque::new(), buffered: 0, sent: (0, 0), received: (0, 0) }
     }
 
+    /// Says that the channel is open, once.
+    fn start(&mut self, rtc: &mut Rtc, events: &mut VecDeque<Event>) {
+        if self.state == State::Opening {
+            self.state = State::Open;
+            let stream = rtc.direct_api().sctp_stream_id_by_channel_id(self.id);
+            events.push_back(Event::Json(json!({ "type": "channelOpen", "key": self.key, "stream": stream })));
+        }
+    }
+
     fn queued(&self) -> usize {
         self.queue.iter().map(|(_, data)| data.len()).sum()
     }
@@ -86,7 +95,8 @@ impl Channels {
 
     /// Asks for the `m=application` line. str0m has it only together with a channel, and it keeps the channel when nobody
     /// answers the offer. So this channel is none of the app: nothing uses it, and its number is one that an app cannot
-    /// ask for. The next offers count down from there. False when there is no number left.
+    /// ask for. The next offers count down from there. The JavaScript part leaves the last 1024 numbers to them. False when
+    /// there is no number left.
     pub fn add_line(&mut self, api: &mut SdpApi) -> bool {
         if self.unused == 0 {
             return false;
@@ -136,8 +146,10 @@ impl Channels {
         })));
     }
 
-    pub fn received(&mut self, data: ChannelData, events: &mut VecDeque<Event>) {
+    pub fn received(&mut self, rtc: &mut Rtc, data: ChannelData, events: &mut VecDeque<Event>) {
         if let Some(channel) = self.list.iter_mut().find(|channel| channel.id == data.id) {
+            // The other side can send as soon as it knows the channel, and `flush()` comes only after many packets.
+            channel.start(rtc, events);
             channel.received.0 += 1;
             channel.received.1 += data.data.len() as u64;
             events.push_back(Event::Data { key: channel.key, binary: data.binary, data: data.data });
@@ -175,13 +187,11 @@ impl Channels {
     pub fn flush(&mut self, rtc: &mut Rtc, events: &mut VecDeque<Event>) -> bool {
         let mut moved = false;
         for channel in self.list.iter_mut().filter(|channel| channel.state != State::Ending) {
-            let stream = rtc.direct_api().sctp_stream_id_by_channel_id(channel.id);
-            let Some(mut out) = rtc.channel(channel.id) else { continue };
-            if channel.state == State::Opening {
+            if rtc.channel(channel.id).is_some() {
                 // str0m has an event for this, but not when the other side used the stream first.
-                channel.state = State::Open;
-                events.push_back(Event::Json(json!({ "type": "channelOpen", "key": channel.key, "stream": stream })));
+                channel.start(rtc, events);
             }
+            let Some(mut out) = rtc.channel(channel.id) else { continue };
             while let Some((binary, data)) = channel.queue.front() {
                 match out.write(*binary, data) {
                     Ok(true) => {

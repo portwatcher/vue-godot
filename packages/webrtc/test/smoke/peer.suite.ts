@@ -293,7 +293,7 @@ export default createSuite(() => [
     'code that waits for one event at a time',
     withPair(async (a, b) => {
       const main = a.createDataChannel('main')
-      const texts = ['a\0b', '\0', 'three', 'x'.repeat(100_000)]
+      const texts = ['a\0b', '\0', '\ufeffthree', 'x'.repeat(100_000)]
       main.onopen = () => {
         for (const text of texts) main.send(text)
         main.send(new Uint8Array([0, 1, 0]))
@@ -396,6 +396,37 @@ export default createSuite(() => [
       { iceServers: [{ urls: `stun:127.0.0.1:${TURN.udp}` }] },
       true,
     ),
+  ],
+  [
+    'Chrome sends at once on each new channel',
+    withChrome(async (session) => {
+      const { pc } = session
+      const order: string[] = []
+      const listen = (channel: GodotRTCDataChannel) => {
+        const { label } = channel
+        channel.onopen = () => order.push(`${label} opens`)
+        channel.onmessage = ({ data }) => order.push(`${label} ${String(data)}`)
+      }
+      const told = (label: string) => [`${label} opens`, `${label} one`, `${label} two`]
+      await chrome('greet', ['one', 'two'])
+      // Without a number yet, so the next one can have 0.
+      listen(pc.createDataChannel('chat'))
+      const options = { negotiated: true, id: 0 }
+      listen(pc.createDataChannel('known', options))
+      await chrome('openChannel', 'known', options)
+      await session.offer()
+      await session.connected()
+      await until('the first messages', () => order.length === 6)
+      for (const label of ['chat', 'known']) {
+        equal(order.filter((line) => line.startsWith(label)), told(label))
+      }
+      for (let count = 0; count < 20; count++) {
+        order.length = 0
+        listen(pc.createDataChannel(`new ${count}`))
+        await until('the first messages', () => order.length === 3)
+        equal(order, told(`new ${count}`))
+      }
+    }),
   ],
   relayed('udp'),
   relayed('tcp'),

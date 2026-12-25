@@ -92,6 +92,12 @@ A message can have 256 KiB, or less if the other side says so in its first descr
 one. The label and the protocol of a channel can have 1,488 bytes together, less than the 65,535 for each in a browser:
 `createDataChannel()` throws a `TypeError` for longer ones.
 
+A negotiated channel can have an `id` from 0 to 64,511, where a browser takes numbers up to 65,534: the last ones are for the package
+itself, and `createDataChannel()` throws a `TypeError` for them. Any other channel gets its `id` when it opens, and it takes none
+that the app has given to a negotiated channel before the connection is there.
+
+Messages that were on their way when the app calls `close()` still arrive, as in Chrome. The standard drops them.
+
 ### Statistics
 
 `getStats()` has the entries `peer-connection`, `transport`, `candidate-pair`, `local-candidate`, `remote-candidate`, `inbound-rtp`,
@@ -106,7 +112,7 @@ The Godot class of the add-on, a `RefCounted`. The package is its only caller.
 |---|---|
 | `command(json)` | One command. `native/core/src/protocol.rs` has the list. Returns false for one that it does not know |
 | `send(key, binary, data)` | A message for a data channel |
-| `take_events()` | What happened since the last call: a `String` with JSON, or for a message the key of a channel, whether it is binary, and a `String` or a `PackedByteArray`. A text with a NUL character comes as bytes in UTF-8, because a `String` cannot have one |
+| `take_events()` | What happened since the last call: a `String` with JSON, or for a message the key of a channel, whether it is binary, and a `String` or a `PackedByteArray`. A text with a NUL character, or with U+FEFF at its start, comes as bytes in UTF-8, because a `String` cannot have them |
 | `close()` | Tells the other side and ends the thread. Freeing the object does the same |
 
 ## Limits
@@ -114,6 +120,7 @@ The Godot class of the add-on, a `RefCounted`. The package is its only caller.
 - Received video and sound are not decoded, and nothing is sent for a track. `addTrack()` with a video track throws a
   `NotSupportedError`: sending video is not planned for the first version.
 - The descriptions have H.264 and Opus. There is no VP8, VP9 or AV1.
+- A description can have 1,000 media lines. `setRemoteDescription()` refuses a longer one.
 - A data channel cannot send an empty message: the library below drops it. The connection writes a warning.
 - `setLocalDescription()` takes only what `createOffer()` or `createAnswer()` returned, without changes.
 - There are no provisional answers (`pranswer`), no DTMF, no `RTCDtlsTransport` and `RTCIceTransport` objects, and no ICE over TCP

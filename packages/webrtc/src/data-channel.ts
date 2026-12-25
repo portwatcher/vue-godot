@@ -20,7 +20,8 @@ export interface GodotRTCDataChannelInit {
 
 /** For the label and the protocol of a channel, which share its first packet. */
 const MAX_NAME_BYTES = 1488
-const LAST_STREAM = 65534
+/** The native part needs the numbers after this one. A browser has 65534. */
+const LAST_STREAM = 64511
 
 /** `[EnforceRange] unsigned short` of Web IDL. */
 function readShort(value: unknown, name: string): number | undefined {
@@ -210,7 +211,7 @@ export class GodotRTCDataChannel extends TypedEventTarget<{
 
   /** @internal */
   _receive(data: string | Uint8Array<ArrayBuffer>): void {
-    // Messages that were on their way when this side closed the channel still arrive.
+    // Messages that were on their way when this side closed the channel still arrive, as in Chrome. The standard drops them.
     if (this.state !== 'open' && this.state !== 'closing') return
     fireEvent(
       this,

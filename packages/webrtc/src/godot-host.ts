@@ -1,5 +1,4 @@
 /** The native part inside Godot: the class `RtcConnection` of the add-on. */
-import { GodotTextDecoder } from '@vue-godot/browser'
 import {
   Callable,
   ClassDB,
@@ -18,6 +17,7 @@ import type {
   NativeEvent,
   NativeMessage,
 } from './native.js'
+import { textDecoder } from './text.js'
 
 const CLASS_NAME = 'RtcConnection'
 const CERTIFICATES_SETTING = 'network/tls/certificate_bundle_override'
@@ -43,7 +43,6 @@ export function hasNativePart(): boolean {
 function open(): NativeConnection {
   // SAFETY: the class comes from the add-on, so the typings of Godot do not know it.
   const native = ClassDB.instantiate(CLASS_NAME) as unknown as RtcConnection
-  const decoder = new GodotTextDecoder()
   return {
     command(command) {
       if (!native.command(JSON.stringify(command))) {
@@ -68,8 +67,8 @@ function open(): NativeConnection {
         const bytes = () => new Uint8Array((data as PackedByteArray).to_array_buffer())
         result.push({
           key: Number(event),
-          // A String of Godot ends at a NUL, so text with one comes as bytes.
-          data: typeof data === 'string' ? data : binary ? bytes() : decoder.decode(bytes()),
+          // A String of Godot ends at a NUL and drops U+FEFF at its start, so such texts come as bytes.
+          data: typeof data === 'string' ? data : binary ? bytes() : textDecoder.decode(bytes()),
         })
       }
       return result
