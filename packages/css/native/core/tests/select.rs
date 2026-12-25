@@ -676,7 +676,8 @@ fn the_mouse_at_the_edge_scrolls_and_selects() {
     // Not before the mouse moved.
     frames(&mut page, 5);
     assert_eq!(scroll(&page), 0.0);
-    page.go(1.0, 109.0);
+    // Right of the texts: below the last line, only macOS goes to its end from any column.
+    page.go(100.0, 109.0);
     frames(&mut page, 1);
     // 9 pixels outside of the box are 29 from where it begins.
     let first = scroll(&page);
@@ -688,10 +689,10 @@ fn the_mouse_at_the_edge_scrolls_and_selects() {
     assert_eq!(scroll(&page), 900.0);
     assert!(page.copied().ends_with("row 49"));
     // Back inside it stands still.
-    page.go(1.0, 50.0);
+    page.go(100.0, 50.0);
     frames(&mut page, 5);
     assert_eq!(scroll(&page), 900.0);
-    page.up(1.0, 50.0);
+    page.up(100.0, 50.0);
 }
 
 #[test]
