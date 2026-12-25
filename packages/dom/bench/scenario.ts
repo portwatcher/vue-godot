@@ -1,5 +1,6 @@
 // The same steps in a browser and on the engine, on two pages.
-import { type Component, createApp, nextTick } from 'vue'
+import { createPage } from 'bench-app'
+import { type Component, nextTick } from 'vue'
 import Controls from './controls.vue'
 import Slice from './slice.vue'
 
@@ -52,7 +53,7 @@ const EVENTS = [
 export async function runScenario(document: Document, input: Input, page: PageName, props: Record<string, unknown> = {}): Promise<Snapshot[]> {
   const target = document.createElement('div')
   document.body.appendChild(target)
-  const app = createApp(PAGES[page].component, props)
+  const app = createPage(PAGES[page].component, props)
   app.mount(target)
   const events: string[] = []
   const name = (element: Element): string => `${element.localName}${element.getAttribute('data-step') ?? ''}`

@@ -145,6 +145,47 @@ test('HTML text: nothing that runs or loads survives', () => {
   assert.equal(box.querySelector('path').namespaceURI, 'http://www.w3.org/2000/svg')
 })
 
+test('HTML text: comments, short tags and white space as in a browser', () => {
+  const box = document.createElement('div')
+  const parsed = (html) => {
+    box.innerHTML = html
+    return box.innerHTML
+  }
+  assert.equal(parsed('<i></i><!><!-->a<!--->b<!---->c<!--d--!>'), '<i></i><!----><!---->a<!---->b<!---->c<!--d-->')
+  assert.equal(parsed('<!DOCTYPE html><?xml 1></><!x></ y>a < b <3 &amp;'), '<!--?xml 1--><!--x--><!-- y-->a &lt; b &lt;3 &amp;')
+  assert.equal(parsed('<p>1<b>2</p>3'), '<p>1<b>2</b></p>3')
+  assert.equal(parsed('<a id=foo class=bar alt=`<="foo href=/a/>x'), '<a id="foo" class="bar" alt="`&lt;=&quot;foo" href="/a/">x</a>')
+  assert.equal(parsed('<p id="a>b"class="c d"id=e hidden/>'), '<p id="a&gt;b" class="c d" hidden=""></p>')
+  assert.equal(parsed('<pre>\n\nx</pre><textarea>\n\n&lt;b></textarea>a<b class="c'), '<pre>\nx</pre><textarea>\n&lt;b&gt;</textarea>a')
+  assert.equal(parsed('<p>a\r\nb\rc</p>'), '<p>a\nb\nc</p>')
+  assert.equal(parsed('<svg><path d=M0 /><g/><foreignObject><P></P></foreignObject></svg>'), '<svg><path d="M0"></path><g></g><foreignObject><p></p></foreignObject></svg>')
+})
+
+test('instanceof knows the classes of plain elements', () => {
+  const [div, title] = ['div', 'h2'].map((tag) => document.createElement(tag))
+  assert.deepEqual([div instanceof HTMLDivElement, title instanceof HTMLDivElement, title instanceof HTMLHeadingElement, {} instanceof HTMLDivElement], [true, false, true, false])
+  assert.equal(document instanceof ShadowRoot, false)
+})
+
+test('a template keeps every node, and its clones are in step with the engine', async () => {
+  const template = document.createElement('template')
+  template.innerHTML = '<div><style>a > b { c: "&amp;" }</style><iframe src=x><p></iframe><link><!><b only=1>x</b><select><option>1<option selected>2</select>'
+  const source = template.content.firstChild
+  assert.deepEqual(source.childNodes.map((node) => node.nodeName), ['STYLE', 'IFRAME', 'LINK', '#comment', 'B', 'SELECT'])
+  assert.equal(source.firstChild.textContent, 'a > b { c: "&amp;" }')
+  assert.equal(source.childNodes[1].textContent, '<p>')
+  const clone = source.cloneNode(true)
+  assert.equal(clone.outerHTML, source.outerHTML)
+  assert.deepEqual([clone.parentNode, clone.lastChild.nextSibling, clone.lastChild.previousSibling.localName], [null, null, 'b'])
+  clone.childNodes[4].firstChild.data = 'y'
+  clone.childNodes[4].setAttribute('only', 2)
+  assert.equal(source.childNodes[4].outerHTML, '<b only="1">x</b>')
+  body.append(clone)
+  await inStep(assert)
+  clone.remove()
+  await inStep(assert)
+})
+
 test('innerHTML escapes text and attributes as Chrome does', () => {
   const box = document.createElement('div')
   const text = '<a> & " \u00a0'
@@ -171,4 +212,8 @@ test('matchMedia and resize follow the environment', () => {
 test('getElementsByClassName takes any class name', () => {
   body.innerHTML = '<p class="w-1/2 md:flex"></p>'
   assert.equal(body.getElementsByClassName('w-1/2 md:flex').length, 1)
+  const { firstChild } = body
+  firstChild.className = 'a\u00a0b\n\tc'
+  assert.deepEqual([...firstChild.classList], ['a\u00a0b', 'c'])
+  assert.equal(firstChild.matches('[class~="b"]'), false)
 })
