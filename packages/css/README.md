@@ -96,7 +96,7 @@ The Godot class of the add-on, a `Control`.
 
 | Method | Description |
 |---|---|
-| `warm_fonts(languages)` | Reads the system fonts for East Asian languages ahead, in other threads: `"zh-Hans,ja"`. They have up to 80 MB and stay in memory. On Android the engine reads `/system/etc/fonts.xml` itself, because the first question to Godot takes 0.2 s on a phone For Japanese it also loads the rules of `line-break: strict` |
+| `warm_fonts(languages)` | Reads the system fonts for East Asian languages ahead, in other threads: `"zh-Hans,ja"`. They stay in memory. Of a font collection (`.ttc`, `.otc`) the engine reads only the faces that share the letters of the wanted one: 14 of the 75 MB of PingFang on macOS for each weight that is used. All faces of the font of Android share their letters, so the engine reads all of its 32 MB. On Android the engine reads `/system/etc/fonts.xml` itself, because the first question to Godot takes 0.2 s on a phone. For Japanese it also loads the rules of `line-break: strict` |
 | `add_font(family, data, unicode_range)` | Adds a font file. A variable font covers every weight. `unicode_range` is the CSS descriptor and can be empty; the files of one family then share the text |
 | `load_table(table, user_agent)` | Loads a compiled table: one user-agent table and one for the app |
 | `set_environment(viewport, dark, reduced_motion, hover)` | Values for media queries and viewport units |
@@ -124,10 +124,11 @@ The Godot class of the add-on, a `Control`.
 
 | Command | Description |
 |---|---|
-| `npm test` | Compiler and batch tests |
+| `npm test` | Compiler, batch and font collection tests. The last ones need a C++ compiler |
 | `npm run test:core` | Rust tests of the core, without Godot. `random.rs` changes documents at random: nothing may panic or go on for ever, every box has a place, and the result is that of a new document. `VGCSS_RANDOM_SECONDS=300` makes it longer, `VGCSS_RANDOM_SEED` starts at another document |
 | `npm run build:fixtures` | Compiles the tables that the Rust tests load: a small one, and one with Tailwind and daisyUI |
 | `npm run parity` | Compares every box with headless Chrome. `--picture` also compares the pixels. `--viewport 1000x700`, `--ratio 2.625`, `--html` with `--css`, `--font family=file`. `--min 95` makes it a test that fails below 95 %, `--shipped` loads the add-on as an app does |
+| `npm run fonts` | Checks the reader of font collections with the fonts of this computer: the names, every table, and with `--letters PingFang` every letter in Godot |
 | `npm run smoke` | Sends real input events to a page and checks events, focus, text and scrolling, line ends, a change of the density and the cache of shaped texts |
 | `npm run blur` | Checks in every frame that a picture with `filter: blur()` never shows sharp; prints what it costs |
 | `npm run bench` | Compile, first mount, single changes, memory |

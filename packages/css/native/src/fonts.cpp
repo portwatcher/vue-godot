@@ -183,6 +183,17 @@ PackedStringArray files_for(const String &kind, char32_t sample, const String &l
 	return found;
 }
 
+/// Reads any part of a file. The file stays open for as long as this is used.
+font_collection::Read parts_of(FILE *file) {
+	return [file](uint64_t at, uint8_t *into, size_t size) {
+		return std::fseek(file, long(at), SEEK_SET) == 0 && std::fread(into, 1, size, file) == size;
+	};
+}
+
+long size_of(FILE *file) {
+	return std::fseek(file, 0, SEEK_END) == 0 ? std::ftell(file) : 0;
+}
+
 /// `U+0-FF, U+4??`
 std::vector<std::pair<char32_t, char32_t>> parse_ranges(const String &text) {
 	std::vector<std::pair<char32_t, char32_t>> out;
@@ -349,48 +360,89 @@ void Fonts::set_drawing(bool now) {
 	}
 }
 
-/// The files have up to 80 MB, and to read one takes longer than all the rest of a first layout.
-void Fonts::read_ahead(const String &path) {
-	const bool known = files.has(path) || std::any_of(readings.begin(), readings.end(), [&](const auto &reading) { return reading->path == path; });
-	FILE *file = known || path.is_empty() ? nullptr : std::fopen(path.utf8().get_data(), "rb");
+/// Which bytes of a file have the face that `open_system` will take.
+Fonts::Source Fonts::source_of(const String &path, const String &name, int weight) {
+	if (!collections.has(path)) {
+		std::shared_ptr<const font_collection::Collection> known;
+		if (FILE *file = std::fopen(path.utf8().get_data(), "rb")) {
+			const long size = size_of(file);
+			if (std::optional<font_collection::Collection> found = font_collection::Collection::open(parts_of(file), uint64_t(MAX(size, 0L)))) {
+				known = std::make_shared<const font_collection::Collection>(std::move(*found));
+			}
+			std::fclose(file);
+		}
+		collections[path] = known;
+	}
+	Source out;
+	out.key = path;
+	if (const auto &collection = collections[path]) {
+		const std::string wanted = name.utf8().get_data();
+		const int face = collection->best(wanted, weight);
+		out.part = collection->part_with(face);
+		if (out.part.size > 0) {
+			out.cost = collection->cost(face, wanted, weight);
+			out.key += vformat("#%d", out.part.first);
+		}
+	}
+	return out;
+}
+
+/// To read a large font takes longer than all the rest of a first layout.
+void Fonts::read_ahead(const String &path, const String &name, int weight) {
+	if (path.is_empty()) {
+		return;
+	}
+	const Source source = source_of(path, name, weight);
+	const bool known = files.has(source.key) || std::any_of(readings.begin(), readings.end(), [&](const auto &reading) { return reading->key == source.key; });
+	FILE *file = known ? nullptr : std::fopen(path.utf8().get_data(), "rb");
 	if (file == nullptr) {
 		return;
 	}
-	std::fseek(file, 0, SEEK_END);
-	const long size = std::ftell(file);
-	std::rewind(file);
+	const long size = source.part.size > 0 ? long(source.part.size) : size_of(file);
 	if (size <= 0) {
 		std::fclose(file);
 		return;
 	}
 	readings.push_back(std::make_unique<Reading>());
 	Reading *reading = readings.back().get();
-	reading->path = path;
+	reading->key = source.key;
+	reading->part = source.part;
 	reading->file = file;
 	reading->data.resize(size);
 	// The thread sees only this memory and the file, and nothing of Godot.
 	uint8_t *into = reading->data.ptrw();
 	reading->thread = std::thread([reading, into, size] {
-		reading->whole = std::fread(into, 1, size_t(size), reading->file) == size_t(size);
+		const font_collection::Read read = parts_of(reading->file);
+		reading->complete = reading->part.size > 0 ? reading->part.fill(read, into) : read(0, into, size_t(size));
 		std::fclose(reading->file);
 	});
 }
 
-const PackedByteArray &Fonts::contents(const String &path) {
+const PackedByteArray &Fonts::contents(const String &path, const Source &source) {
 	for (size_t i = 0; i < readings.size(); i++) {
-		if (readings[i]->path == path) {
+		if (readings[i]->key == source.key) {
 			readings[i]->thread.join();
-			if (readings[i]->whole) {
-				files[path] = readings[i]->data;
+			if (readings[i]->complete) {
+				files[source.key] = readings[i]->data;
 			}
 			readings.erase(readings.begin() + int64_t(i));
 			break;
 		}
 	}
-	if (!files.has(path)) {
-		files[path] = FileAccess::get_file_as_bytes(path);
+	if (!files.has(source.key)) {
+		PackedByteArray data;
+		if (source.part.size == 0) {
+			data = FileAccess::get_file_as_bytes(path);
+		} else if (FILE *file = std::fopen(path.utf8().get_data(), "rb")) {
+			data.resize(source.part.size);
+			if (!source.part.fill(parts_of(file), data.ptrw())) {
+				data.clear();
+			}
+			std::fclose(file);
+		}
+		files[source.key] = data;
 	}
-	return files[path];
+	return files[source.key];
 }
 
 void Fonts::warm(const PackedStringArray &languages) {
@@ -409,13 +461,13 @@ void Fonts::warm(const PackedStringArray &languages) {
 		const char32_t sample = code == "Jpan" ? U'あ' : (code == "Kore" ? U'한' : U'永');
 		for (const int weight : { 400, 700 }) {
 			if (os->get_name() == "macOS") {
-				read_ahead(system_fonts::path_of(script.mac, weight, false));
+				read_ahead(system_fonts::path_of(script.mac, weight, false), String(script.mac).to_lower(), weight);
 				continue;
 			}
 			const PackedStringArray found = files_for("sans-serif", sample, language, script, weight, false);
 			for (int64_t f = 0; f < found.size(); f++) {
 				if (!is_serif(found[f])) {
-					read_ahead(found[f]);
+					read_ahead(found[f], script.suffix, weight);
 					break;
 				}
 			}
@@ -446,9 +498,15 @@ RID Fonts::open_system(const String &path, const String &name, const Font &font,
 			}
 		}
 	}
-	const PackedByteArray &data = contents(path);
+	const Source source = source_of(path, name, font.weight);
+	const auto open_whole = [&]() {
+		files.erase(source.key);
+		collections[path] = nullptr;
+		return open_system(path, name, font, sample);
+	};
+	const PackedByteArray data = contents(path, source);
 	if (data.is_empty()) {
-		return RID();
+		return source.part.size > 0 ? open_whole() : RID();
 	}
 	const RID rid = cut(data, font.weight, font.italic);
 	const auto weight_of = [&](int64_t face) -> int64_t {
@@ -465,6 +523,11 @@ RID Fonts::open_system(const String &path, const String &name, const Font &font,
 			best = i;
 			best_cost = cost;
 		}
+	}
+	if (source.part.size > 0 && best_cost != source.cost) {
+		// Godot cannot read the part, or tells other names than the ones that chose it.
+		ts->free_rid(rid);
+		return open_whole();
 	}
 	if (best < 0) {
 		ts->free_rid(rid);
