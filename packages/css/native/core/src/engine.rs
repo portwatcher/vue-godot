@@ -1515,7 +1515,11 @@ impl Engine {
             self.stats.boxes_built += 1;
             self.collect_boxes(node);
         }
-        let count = self.nodes[node as usize].layout.as_ref().map_or(0, |l| l.boxes.len());
+        let count = match self.nodes[node as usize].layout.as_deref() {
+            // A change drops the sizes of every box around it, so nothing changed in a box that still knows its size.
+            Some(state) if state.cache.is_empty() => state.boxes.len(),
+            _ => 0,
+        };
         for index in 0..count {
             let child = self.nodes[node as usize].layout.as_ref().map_or(NONE, |l| l.boxes[index]);
             if child != NONE {
