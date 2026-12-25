@@ -1921,3 +1921,52 @@ fn a_box_that_sticks_shows_the_rows_in_it() {
         }
     }
 }
+
+#[test]
+fn attr_gives_each_element_its_own_value() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "p", "told", ""), (3, 1, "p", "told", ""), (4, 1, "p", "told", "")]);
+    page.engine.set_attribute(2, "data-told", Some("one"));
+    page.engine.set_attribute(3, "data-told", Some("two"));
+    let shown = |page: &mut Page, slot: usize| {
+        page.flush();
+        let text = |id: u32| {
+            let pseudo = page.engine.nodes[page.engine.node_of(id) as usize].pseudos[slot];
+            if pseudo == vuegodot_css_core::dom::NONE { "-".into() } else { page.engine.nodes[pseudo as usize].text.as_deref().unwrap_or("").to_string() }
+        };
+        [2, 3, 4].map(text)
+    };
+    assert_eq!(shown(&mut page, 0), ["one", "two", "-"]);
+    assert_eq!(shown(&mut page, 1), ["one", "two", "nothing"], "through a custom property of the element");
+    page.engine.set_attribute(3, "data-told", Some("three"));
+    assert_eq!(shown(&mut page, 0), ["one", "three", "-"]);
+    assert_eq!(shown(&mut page, 1), ["one", "three", "nothing"]);
+}
+
+#[test]
+fn pseudo_elements_of_equal_elements_share_a_style() {
+    let mut nodes = vec![(1, 0, "div", "", "")];
+    nodes.extend((2..102).map(|id| (id, 1, "p", if id % 2 == 0 { "star" } else { "spare" }, "")));
+    let mut page = Page::new(&nodes);
+    page.flush();
+    let style = |page: &Page, id: u32| {
+        let pseudo = page.engine.nodes[page.engine.node_of(id) as usize].pseudos[0];
+        (pseudo != vuegodot_css_core::dom::NONE).then(|| page.engine.nodes[pseudo as usize].style.clone())
+    };
+    let (first, last) = (style(&page, 2).unwrap(), style(&page, 100).unwrap());
+    assert!(std::rc::Rc::ptr_eq(&first, &last));
+    // Without `content` there is no box.
+    assert!(style(&page, 3).is_none());
+    // Another parent style is another style.
+    page.engine.set_attribute(100, "style", Some("color: red"));
+    page.flush();
+    assert_ne!(style(&page, 100).unwrap().text.color, first.text.color);
+    assert!(std::rc::Rc::ptr_eq(&first, &style(&page, 98).unwrap()));
+}
+
+#[test]
+fn only_the_white_space_of_html_divides_classes() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "p", "a\u{a0}star", ""), (3, 1, "p", "a\t\nstar\u{c}b", ""), (4, 1, "p", "", "")]);
+    page.flush();
+    let has = |page: &Page, id: u32| page.engine.nodes[page.engine.node_of(id) as usize].pseudos[0] != vuegodot_css_core::dom::NONE;
+    assert_eq!([has(&page, 2), has(&page, 3), has(&page, 4)], [false, true, false]);
+}

@@ -23,7 +23,7 @@ run     Vue renderer / DOM subset (JavaScript)
 
 The path of one element: `createElement` adds an operation to the batch. The flush
 sends the buffer in one native call. The core matches the element against an index of
-the rules by id, class, tag and attribute, and shares the computed style with equal siblings. It then
+the rules by id, class, tag and attribute, and shares the computed style with equal elements, also for pseudo elements. It then
 builds a box, and Taffy lays it out. The box gets one canvas item in Godot. A class change marks only the
 elements that a rule with this class can reach, and only changed items are recorded
 again. A clipped box has a second canvas item for its content. Scrolling will be a
