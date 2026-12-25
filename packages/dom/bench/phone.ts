@@ -2,13 +2,13 @@
 // `res://bench/job.json` has the options. `user://dom-proof.json` changes them without another export.
 import './browser'
 import { document } from '../src/install'
-import { type CssSurface, SurfaceHost } from '@vue-godot/css/host'
-import type { BoxMetrics, ScrollTarget } from '@vue-godot/css'
-import { AudioServer, Camera3D, Control, DisplayServer, Engine, FileAccess, Image, Input, InputEventKey, type Key, Node3D, OS, Performance, Time, Vector2 } from 'godot'
+import type { CssSurface } from '@vue-godot/css/host'
+import { AudioServer, Camera3D, Control, DisplayServer, Engine, FileAccess, Image, Input, InputEventKey, type Key, Node3D, OS, Performance, Vector2 } from 'godot'
 import { type App, type Component, createApp, h, nextTick, ref, shallowReactive, vModelText, withDirectives } from 'vue'
 import type { GodotViewElement, HTMLAudioElement, HTMLElement, HTMLImageElement } from '../src/index'
 import { createNullRenderer } from './direct-renderer'
 import { createHost, type SurfaceJob } from './hosts'
+import { now, readJson, summary, TimedHost, watchEvents } from './measure'
 import { createAudioLoader, createImageLoader, SceneView } from '../src/godot'
 import { hummingPlayer } from './humming'
 import { silentMp3, silentWave } from './sounds'
@@ -34,62 +34,12 @@ interface Exposed {
   text: string
 }
 
-const now = (): number => Number(Time.get_ticks_usec()) / 1000
-const at = (values: number[], part: number): number => {
-  const sorted = [...values].sort((a, b) => a - b)
-  return Number((sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * part))] ?? 0).toFixed(2))
-}
-const summary = (values: number[]) => ({ median: at(values, 0.5), p95: at(values, 0.95), max: at(values, 1), first: Number((values[0] ?? 0).toFixed(2)) })
-const readJson = (path: string): Partial<Job> => (FileAccess.file_exists(path) ? (JSON.parse(FileAccess.get_file_as_string(path)) as Partial<Job>) : {})
-
 function keyPress(character: string): InputEventKey {
   const event = new InputEventKey()
   event.keycode = character.toUpperCase().codePointAt(0) as Key
   event.unicode = character.codePointAt(0)!
   event.pressed = true
   return event
-}
-
-/** Splits the time between the script and the engine, also when an event runs inside a native call. */
-class Clock {
-  script = 0
-  native = 0
-  private side: 'script' | 'native' | null = null
-  private since = 0
-
-  /** Charges the time so far and goes to the other side. Returns the side to go back to. */
-  to(side: 'script' | 'native' | null): 'script' | 'native' | null {
-    const time = now()
-    const before = this.side
-    if (before) this[before] += time - this.since
-    this.since = time
-    this.side = side
-    return before
-  }
-  inside<T>(side: 'script' | 'native', work: () => T): T {
-    const before = this.to(side)
-    try {
-      return work()
-    } finally {
-      this.to(before)
-    }
-  }
-  reset(): void {
-    this.script = this.native = 0
-  }
-}
-
-class TimedHost extends SurfaceHost {
-  readonly clock = new Clock()
-  override flush(): void {
-    this.clock.inside('native', () => super.flush())
-  }
-  override getMetrics(id: number): BoxMetrics {
-    return this.clock.inside('native', () => super.getMetrics(id))
-  }
-  override scrollTo(id: number, target: ScrollTarget): void {
-    this.clock.inside('native', () => super.scrollTo(id, target))
-  }
 }
 
 export default class DomProof extends Control {
@@ -148,35 +98,6 @@ export default class DomProof extends Control {
     clock.to(null)
     return [clock.script, clock.native]
   }
-  /** Counts the events of the engine and the updates of Vue after them, but not the wait between the two. */
-  private watchEvents(): void {
-    const { host } = this
-    const { clock } = host
-    const receive = host.onEvent!
-    let waiting = false
-    host.onEvent = (event) => {
-      if (!waiting) {
-        waiting = true
-        const seen = now()
-        // Runs before Vue's update, which the listener asks for later.
-        void Promise.resolve().then(() => {
-          this.waits.push(now() - seen)
-          clock.to('script')
-        })
-      }
-      const answer = clock.inside('script', () => receive(event))
-      if (waiting) {
-        waiting = false
-        void nextTick().then(() => {
-          document._bridge.settle()
-          host.flush()
-          clock.to(null)
-        })
-      }
-      return answer
-    }
-  }
-
   /** On a Mac the script gives the path of a job file. */
   private argument(): string {
     const list = OS.get_cmdline_user_args()
@@ -184,7 +105,7 @@ export default class DomProof extends Control {
   }
 
   private async run(): Promise<void> {
-    this.job = { ...(readJson('res://bench/job.json') as Job), ...readJson('user://dom-proof.json'), ...readJson(this.argument()) }
+    this.job = { ...(readJson<Job>('res://bench/job.json') as Job), ...readJson<Job>('user://dom-proof.json'), ...readJson<Job>(this.argument()) }
     const { job } = this
     const window = DisplayServer.window_get_size()
     const [screenWidth, screenHeight] = [Number(window.x), Number(window.y)]
@@ -395,8 +316,8 @@ export default class DomProof extends Control {
       return
     }
     const receive = this.host.onEvent
-    this.watchEvents()
     this.waits = []
+    watchEvents(this.host, document, (wait) => this.waits.push(wait))
     await this.frames(5)
     const [script, native, frame]: number[][] = [[], [], []]
     /** One frame with a change in it. */

@@ -198,6 +198,7 @@ public:
 	void paint();
 	Rect2 get_element_rect(int64_t id) const;
 	/// Four numbers for each line of inline content.
+	PackedFloat32Array get_element_rects(const PackedInt32Array &ids) const;
 	PackedFloat32Array get_line_rects(int64_t id) const;
 	Dictionary take_stats();
 

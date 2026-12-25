@@ -1561,6 +1561,19 @@ Rect2 CssSurface::get_element_rect(int64_t id) const {
 	return vgcss_rect(engine, uint32_t(id), r) ? Rect2(r[0], r[1], r[2], r[3]) : Rect2(0, 0, -1, -1);
 }
 
+PackedFloat32Array CssSurface::get_element_rects(const PackedInt32Array &ids) const {
+	PackedFloat32Array out;
+	out.resize(ids.size() * 4);
+	float *rect = out.ptrw();
+	for (const int32_t id : ids) {
+		if (!vgcss_rect(engine, uint32_t(id), rect)) {
+			std::fill_n(rect, 4, -1.0f);
+		}
+		rect += 4;
+	}
+	return out;
+}
+
 PackedFloat32Array CssSurface::get_line_rects(int64_t id) const {
 	std::vector<std::array<float, 4>> rects(16);
 	const auto read = [&] { return vgcss_line_rects(engine, uint32_t(id), reinterpret_cast<float(*)[4]>(rects.data()), rects.size()); };
@@ -1605,6 +1618,7 @@ void CssSurface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("update_layout"), &CssSurface::update_layout);
 	ClassDB::bind_method(D_METHOD("paint"), &CssSurface::paint);
 	ClassDB::bind_method(D_METHOD("get_element_rect", "id"), &CssSurface::get_element_rect);
+	ClassDB::bind_method(D_METHOD("get_element_rects", "ids"), &CssSurface::get_element_rects);
 	ClassDB::bind_method(D_METHOD("get_line_rects", "id"), &CssSurface::get_line_rects);
 	ClassDB::bind_method(D_METHOD("take_stats"), &CssSurface::take_stats);
 	ClassDB::bind_method(D_METHOD("set_event_listener", "callable"), &CssSurface::set_event_listener);

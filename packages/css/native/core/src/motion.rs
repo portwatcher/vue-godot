@@ -1065,6 +1065,7 @@ impl Engine {
                 }
                 continue;
             }
+            self.scroll.adrift = true;
             self.step_animations(node, &mut effects, now, begin);
             let mut runs = std::mem::take(&mut effects.transitions);
             for run in &mut runs {

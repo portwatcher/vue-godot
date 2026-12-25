@@ -147,6 +147,43 @@ test('IntersectionObserver: thresholds, root, and no work while nothing changes'
   host.getRect = getRect
 })
 
+test('IntersectionObserver: a scroll measures only what can have come or gone', async () => {
+  body.innerHTML = '<div></div>'.repeat(200)
+  host.flush()
+  const targets = [...body.children]
+  const place = (scrolled) => targets.forEach((target, index) => box(target, 0, index * 100 - scrolled, 100, 100))
+  place(0)
+  const shown = new Map()
+  const observer = new globalThis.IntersectionObserver((entries) => entries.forEach((e) => shown.set(e.target, e.isIntersecting)))
+  for (const target of targets) observer.observe(target)
+  await wait()
+  let reads = 0
+  const { getRect } = host
+  host.getRect = (id) => (reads++, getRect.call(host, id))
+  const { height } = document._window.environment
+  let scrolled = 0
+  const scroll = async (by, distance = Math.abs(by)) => {
+    place((scrolled += by))
+    host.send({ type: 'scroll', target: document.documentElement._id, distance })
+    await wait()
+    targets.forEach((target, index) => {
+      const y = index * 100 - scrolled
+      assert.equal(shown.get(target), y <= height && y + 100 >= 0, `${index} at ${y}`)
+    })
+  }
+  await scroll(20)
+  assert.ok(reads < 6, `${reads} of 200 were measured`)
+  for (let step = 0; step < 40; step++) await scroll(20)
+  assert.ok(reads < 300, `${reads} reads in 41 frames`)
+  await scroll(-scrolled)
+  // Something else moved too, so no distance is known.
+  reads = 0
+  await scroll(0, Infinity)
+  assert.equal(reads, 200)
+  observer.disconnect()
+  host.getRect = getRect
+})
+
 test('ResizeObserver: an element that is inserted later, and again', async () => {
   const element = document.createElement('div')
   const seen = []

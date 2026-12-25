@@ -125,6 +125,41 @@ fn a_wheel_scrolls_the_inner_box_first_and_then_the_page() {
 }
 
 #[test]
+fn a_scroll_tells_how_far_the_content_went() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", "height: 100px; width: 100px; overflow: auto; transform: scale(2)"),
+        (3, 2, "div", "", "height: 400px"),
+        (4, 1, "div", "", "height: 20px; transition: opacity 200ms linear"),
+    ]);
+    page.listen_to_all();
+    page.flush();
+    page.frame(0.0);
+    let distance = |page: &mut Page, y: f32, now: f64| {
+        let node = page.engine.node_of(2);
+        page.engine.scroll_to(node, [0.0, y]);
+        page.engine.frame(now);
+        let mut out = None;
+        while let Some(json) = page.engine.next_event() {
+            if json.contains("\"scroll\"") {
+                out = json.split_once("\"distance\":").map(|(_, rest)| rest.trim_end_matches('}').parse::<f32>().unwrap());
+            }
+            page.engine.answer(false);
+        }
+        out
+    };
+    assert_eq!(distance(&mut page, 30.0, 16.0), Some(60.0));
+    assert_eq!(distance(&mut page, 10.0, 32.0), Some(40.0));
+    // A transition can have moved something, also when it is over by now.
+    page.engine.set_attribute(4, "style", Some("height: 20px; transition: opacity 200ms linear; opacity: 0"));
+    for frame in 3..30 {
+        page.frame(f64::from(frame) * 16.0);
+    }
+    assert_eq!(distance(&mut page, 20.0, 500.0), None);
+    assert_eq!(distance(&mut page, 25.0, 516.0), Some(10.0));
+}
+
+#[test]
 fn scroll_events_come_once_a_frame_and_boxes_move_without_layout() {
     let mut page = scroll_page();
     let node = page.engine.node_of(2);
@@ -252,6 +287,81 @@ fn a_swipe_throws_in_slow_frames_and_a_rest_does_not() {
             assert_eq!(rested, held, "frames of {frame} ms, {drags:?}, a rest");
         }
     }
+}
+
+/// A list of 90,000 pixels, a finger that moves by `path(ms)` until `leaves`, and frames whose work starts up to `shake` ms late.
+/// Returns the scroll position after each frame, from the first move on.
+fn throw(period: f64, shake: f64, leaves: f64, frames: usize, path: impl Fn(f64) -> f64) -> Vec<f32> {
+    let mut page = Page::new(&[(1, 0, "div", "", "height: 800px; overflow-y: auto"), (2, 1, "div", "", "height: 90000px")]);
+    let mut random = 7u32;
+    let (mut down, mut out) = (false, Vec::new());
+    for frame in 0..frames {
+        random = random.wrapping_mul(1_103_515_245).wrapping_add(12345);
+        let now = 1000.0 + frame as f64 * period + shake * f64::from(random >> 16 & 0x7fff) / 32768.0;
+        let since = frame as f64 * period - 20.0 * period;
+        page.engine.input.now = now;
+        if since >= 0.0 && !down && since < leaves {
+            page.point(0, PointerKind::Touch, 50.0, 700.0);
+            down = true;
+        } else if down && since < leaves + period {
+            page.point(1, PointerKind::Touch, 50.0, 700.0 - path(since.min(leaves)) as f32);
+        }
+        if down && since >= leaves {
+            page.point(2, PointerKind::Touch, 50.0, 700.0 - path(leaves) as f32);
+            down = false;
+        }
+        page.engine.frame(now);
+        if since > 0.0 {
+            out.push(page.scroll(1)[1]);
+        }
+    }
+    out
+}
+
+#[test]
+fn a_throw_goes_evenly_when_the_frames_start_unevenly() {
+    for period in [1000.0 / 60.0, 1000.0 / 90.0, 1000.0 / 120.0] {
+        let at = throw(period, 0.45 * period, 100.0, 90, |t| 3.0 * t);
+        let steps: Vec<f32> = at.windows(2).map(|w| w[1] - w[0]).skip((100.0 / period) as usize + 2).collect();
+        // Without a shake each step is a little shorter than the one before.
+        let worst = steps.windows(2).map(|w| (w[1] - w[0]).abs() / w[0]).fold(0.0, f32::max);
+        assert!(steps[0] > 10.0 && worst < 0.15, "frames of {period:.1} ms: two steps differ by {:.0} %: {:?}", 100.0 * worst, &steps[..12]);
+    }
+}
+
+#[test]
+fn nothing_stands_still_between_the_finger_and_the_throw() {
+    let period = 1000.0 / 60.0;
+    // The finger leaves with its last move, and one frame later.
+    for later in [0, 1] {
+        let mut page = Page::new(&[(1, 0, "div", "", "height: 800px; overflow-y: auto"), (2, 1, "div", "", "height: 90000px")]);
+        let mut at = Vec::new();
+        for frame in 0..14 {
+            let now = 1000.0 + f64::from(frame) * period;
+            page.engine.input.now = now;
+            let y = |frame: i32| 700.0 - 50.0 * frame as f32;
+            match frame {
+                0 => page.point(0, PointerKind::Touch, 50.0, y(0)),
+                1..=6 => page.point(1, PointerKind::Touch, 50.0, y(frame)),
+                _ => {}
+            }
+            if frame == 6 + later {
+                page.point(2, PointerKind::Touch, 50.0, y(6));
+            }
+            page.engine.frame(now);
+            at.push(page.scroll(1)[1]);
+        }
+        let steps: Vec<f32> = at.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!(steps[2..9].iter().all(|s| (40.0..56.0).contains(s)), "released {later} frames after the last move: {steps:?}");
+    }
+}
+
+#[test]
+fn a_finger_that_gets_faster_throws_with_its_last_speed() {
+    // 3000 px in a second at the end of 80 ms, 1500 on the way. Android throws such a list 1,300 px far.
+    let at = throw(1000.0 / 60.0, 0.0, 83.0, 400, |t| 3.0 * t * t / 83.0 / 2.0);
+    let far = at[at.len() - 1] - 125.0;
+    assert!((850.0..1400.0).contains(&far), "thrown {far} px");
 }
 
 #[test]

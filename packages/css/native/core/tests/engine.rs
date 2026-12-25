@@ -954,7 +954,7 @@ fn nothing_holds_the_number_of_a_node_that_is_gone() {
     let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", "height: 100px; overflow: scroll"), (3, 2, "div", "", "height: 900px; position: sticky; top: 0"), (4, 1, "div", "", "container-type: inline-size")]);
     page.flush();
     let list = page.engine.node_of(2);
-    page.engine.fling(list, [0.0, 3000.0], 0.0);
+    page.engine.fling(list, [0.0, 3000.0], 0.0, false);
     page.engine.frame(16.0);
     page.flush();
     for id in 2..=4 {

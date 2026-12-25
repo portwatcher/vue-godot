@@ -261,7 +261,7 @@ impl Run {
                 self.log.lock().unwrap().push(format!("scroll {id} {at:?}"));
                 engine.update();
                 engine.scroll_toward(node, at, at[0] > 200.0, self.now);
-                engine.fling(node, [at[1], -at[0]], self.now);
+                engine.fling(node, [at[1], -at[0]], self.now, at[0] > 0.0);
             }
             12 => {
                 self.log.lock().unwrap().push(format!("show {id}"));
