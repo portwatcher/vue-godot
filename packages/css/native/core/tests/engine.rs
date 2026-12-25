@@ -1572,6 +1572,62 @@ fn a_summary_has_a_triangle_that_turns() {
 }
 
 #[test]
+fn a_closed_details_hides_its_own_text() {
+    let page = |display: &str, inside: &[&str], open: bool| {
+        let mut page = Page::new(&[(1, 0, "div", "", "font-size: 20px; line-height: 30px"), (2, 1, "details", "", display)]);
+        page.engine.load(include_bytes!("ua.vgcss"), true).unwrap();
+        for (index, what) in inside.iter().enumerate() {
+            let id = 10 + index as u32;
+            match *what {
+                "summary" | "p" => {
+                    page.engine.create_element(id, what);
+                    page.engine.create_text(id + 10, "words");
+                    page.engine.insert(id + 10, id, 0);
+                    page.engine.set_attribute(id, "style", Some("margin: 0"));
+                }
+                text => page.engine.create_text(id, text),
+            }
+            page.engine.insert(id, 2, index as u32);
+        }
+        page.engine.set_attribute(2, "open", open.then_some(""));
+        page
+    };
+    let shown = |page: &mut Page| {
+        page.flush();
+        let texts: Vec<f32> = page.log.borrow_mut().placed.drain(..).map(|part| part.1).collect();
+        (page.rect(1)[3], texts)
+    };
+    // How high Chrome makes the closed one.
+    for (display, inside, height) in [
+        ("", &["summary", "text"][..], 30.0),
+        ("", &["summary", "text", "p", "text"], 30.0),
+        ("", &["text", "summary", "text"], 30.0),
+        ("", &["summary", "summary", "text"], 30.0),
+        ("display: flex", &["summary", "text"], 30.0),
+        ("display: grid", &["summary", "text"], 30.0),
+        ("display: inline", &["summary", "text"], 30.0),
+        ("display: contents", &["summary", "text"], 30.0),
+        ("display: contents", &["text", "p"], 0.0),
+    ] {
+        let case = format!("{display} {inside:?}");
+        let [mut one, mut closed, mut open] = [false, false, true].map(|open| page(display, inside, open));
+        let [hidden, all] = [shown(&mut closed), shown(&mut open)];
+        assert_eq!((hidden.0, hidden.1.len()), (height, (height / 30.0) as usize), "{case}");
+        assert!(all.1.len() > hidden.1.len(), "{case}");
+        // The same when it opens and closes, and when its text comes later.
+        for (open, expected) in [(false, &hidden), (true, &all), (false, &hidden)] {
+            one.engine.set_attribute(2, "open", open.then_some(""));
+            one.engine.repaint();
+            one.log.borrow_mut().placed.clear();
+            assert_eq!(&shown(&mut one), expected, "{case}, open: {open}");
+        }
+        one.engine.create_text(40, "more");
+        one.engine.insert(40, 2, 0);
+        assert_eq!(shown(&mut one).0, height, "{case}");
+    }
+}
+
+#[test]
 fn rules_for_a_marker_change_only_the_marker() {
     let mut page = Page::new(&[
         (1, 0, "ol", "", "display: block; padding: 0; margin: 0; list-style: decimal inside; font-size: 20px; line-height: 30px"),
