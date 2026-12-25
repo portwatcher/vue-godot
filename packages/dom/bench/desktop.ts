@@ -2,7 +2,7 @@
 import './browser'
 import { document } from '../src/install'
 import { SurfaceHost } from '@vue-godot/css/host'
-import { Control, DisplayServer, Engine, FileAccess, OS, RenderingServer, Vector2, Vector2i } from 'godot'
+import { Callable, Control, DisplayServer, Engine, FileAccess, OS, RenderingServer, Vector2, Vector2i } from 'godot'
 import type { HTMLDialogElement, HTMLElement, HTMLInputElement, HTMLSelectElement } from '../src/index'
 import { runDesktopPage } from './desktop-page'
 import { createHost, type SurfaceJob } from './hosts'
@@ -30,6 +30,25 @@ export default class Desktop extends Control {
     for (const { frames, done } of waiting) if (frames <= 0) done()
   }
   private readonly frames = (frames: number): Promise<void> => new Promise((done) => this.waiting.push({ frames, done }))
+  /** What the page makes until `end`. */
+  private async count(end: Promise<void>): Promise<Record<'timers' | 'frames' | 'promises', number>> {
+    const made = { timers: 0, frames: 0, promises: 0 }
+    const { setTimeout, requestAnimationFrame, Promise: Native } = globalThis
+    globalThis.setTimeout = ((...values: Parameters<typeof setTimeout>) => (made.timers++, setTimeout(...values))) as typeof setTimeout
+    globalThis.requestAnimationFrame = (callback) => (made.frames++, requestAnimationFrame(callback))
+    globalThis.Promise = class<T> extends Native<T> {
+      constructor(run: ConstructorParameters<typeof Native<T>>[0]) {
+        super(run)
+        made.promises++
+      }
+    }
+    try {
+      await end
+    } finally {
+      Object.assign(globalThis, { setTimeout, requestAnimationFrame, Promise: Native })
+    }
+    return made
+  }
 
   private async run(): Promise<void> {
     // The checks wait for a number of frames. Without a display nothing else limits them.
@@ -339,6 +358,55 @@ export default class Desktop extends Control {
     }
     if (draws) save('jump')
     equal('scroll by a script: the first picture has the rows', pictures, [[0, '1200', '00ff00'], [0, '400', '00ff00']])
+
+    // The scroll of the engine and one of a timer in the same frame: the second one must not wait for the next frame.
+    // Each picture after the jump of the timer must have its rows. The start of the next frame shows what it had.
+    const jumps: number[] = []
+    let [jumped, empty] = [false, 0]
+    const pictured = new Callable(() => {
+      if (jumped && view.querySelector('p')!.textContent !== String(Math.floor(view.scrollTop / 50))) empty++
+    })
+    tree.process_frame.connect(pictured)
+    for (const top of [70_000, 30_000, 80_000]) {
+      view.addEventListener('scroll', () => {
+        const now = Engine.get_process_frames()
+        setTimeout(() => {
+          view.scrollTop = top
+          jumped = true
+          jumps.push(Number(Engine.get_process_frames() - now))
+        }, 0)
+      }, { once: true })
+      jumped = false
+      await mouse.over(view)
+      await mouse.wheel()
+      await this.frames(3)
+    }
+    equal('scroll by a timer after the wheel: the first picture has the rows', [jumps, empty, Math.floor(view.scrollTop / 1000)], [[0, 0, 0], 0, 80])
+
+    // What the DOM makes in each frame in which the engine scrolls. The listener of the page makes nothing.
+    view.removeEventListener('scroll', fill)
+    tree.process_frame.disconnect(pictured)
+    let events = 0
+    view.addEventListener('scroll', () => events++)
+    view.scrollTo({ top: 0, behavior: 'smooth' })
+    const made = await this.count(this.frames(40))
+    equal('scroll by the engine: timers, frame callbacks and promises', [events > 10, made], [true, { timers: 0, frames: 0, promises: 0 }])
+
+    // `<KeepAlive>` takes a box away in the frame in which a script scrolled it. The engine sends no event for that any more.
+    const heard: number[] = []
+    view.addEventListener('scroll', () => heard.push(view.scrollTop))
+    const scrolled = async (top: number): Promise<number[]> => {
+      await this.frames(6)
+      heard.length = 0
+      view.scrollTop = top
+      await Promise.resolve()
+      return heard.slice()
+    }
+    const first = await scrolled(500)
+    document.createElement('div').append(view)
+    await this.frames(6)
+    page.append(view)
+    equal('scroll by a script: at once, also when the box was away', [first, await scrolled(900)], [[500], [900]])
 
     page.remove()
     const found = await runDesktopPage(document as unknown as Parameters<typeof runDesktopPage>[0], mouse)

@@ -164,11 +164,12 @@ letter spacing, OpenType features and the widths of boxes in the lines.
 
 - Elements with the same text share it, and each text remembers its lines for the last four widths. The layout asks for the
   narrowest lines first and then for the real ones, and both `measure` and `place` use the same width.
-- A text that no element shows stays until such texts need more than **4 MiB**, then the oldest go first. That is about 180 cells of a
-  list with a name, a description of two lines and some labels. A text of more than 256 KiB, about 1,000 characters, does not stay.
-  The sizes are estimates: 1 KiB for each text and 128 bytes for each character, for the text and for its lines.
-  Measured in a list with 480, 2,000 and 6,000 items: Godot counts 3.9 MiB more than without the cache, and the peak of the whole
-  process on a Mac is 7 to 8 MiB higher. It does not grow with the list.
+- A text that no element shows stays until such texts need more than **2 MiB**, then the oldest go first. That is about 50 cells of a
+  list with a name, a description of two lines and some labels. A text of more than 256 KiB, about 500 characters, does not stay.
+  The sizes are estimates: 1,840 bytes for each text and 230 for each character, for the text and for its lines. Measured with 480
+  items on a Mac, the process has 2.1 MiB more in use than without the cache. Godot counts only about half of that.
+- 2 MiB are enough for a page that goes and comes back. More would only help on the way back in a long list: with twice as much and
+  more, a cell that gets its old item back takes 1.7 instead of 1.9 million instructions, and 2.1 without the cache.
 - `add_font` and another density forget all of them. What shows keeps its text until the engine shapes it again.
 - Godot adds glyphs to a text when it looks for the ends of lines, such as the hyphen of a soft hyphen. An element that does not wrap
   must not see them, so a text with letters of other scripts than Latin, Chinese and Japanese keeps a second copy from before.
@@ -481,6 +482,8 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
   `setTextState` ends the undo history. The control needs the focus before the call, or no `change` follows. A host of your own needs the
   method too. The side buttons of a mouse arrive now, and `:active` is also
   for the middle, the right and the side buttons.
+- 2026-12-25: `queueTask(callback)` on the host, asked by the DOM layer: work after an event and the promises of its listeners, still in
+  the same frame, without a timer. A host of your own needs the method too. It is only TypeScript, so the library stays as it is.
 
 ### Errors
 
