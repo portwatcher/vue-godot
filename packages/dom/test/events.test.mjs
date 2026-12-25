@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { document, host, inStep, task } from './setup.mjs'
+import { Document } from '../dist/index.js'
+import { FakeHost } from '../dist/testing.js'
+import { document, ENVIRONMENT, host, inStep, task } from './setup.mjs'
 
 const { body } = document
 const mount = (html) => {
@@ -241,6 +243,203 @@ test('details and links', async () => {
   assert.deepEqual(seen, [{ href: '/x', target: '_blank', download: null }])
 })
 
+test('a script that scrolls gets one `scroll` at the end of its turn', async () => {
+  mount('<section><p><b></b></p></section>')
+  const [outer, inner] = [body.querySelector('section'), body.querySelector('p')]
+  const long = { client: { x: 0, y: 0, width: 100, height: 100 }, scrollWidth: 100, scrollHeight: 1000 }
+  for (const box of [outer, inner]) host.metrics.set(box._id, long)
+  const engine = (box) => host.send({ type: 'scroll', target: box._id })
+  const log = []
+  const [stop, page] = [new AbortController(), new AbortController()]
+  document.addEventListener('scroll', (event) => log.push(event.target.localName), { capture: true, signal: page.signal })
+  globalThis.addEventListener('scroll', () => log.push('bubbles'), { signal: page.signal })
+
+  inner.scrollTop = 5
+  outer.scrollTop = 6
+  inner.scrollTop = 7
+  assert.deepEqual(log, [])
+  await Promise.resolve()
+  assert.deepEqual(log.splice(0), ['p', 'section'])
+  // The engine sends its own in the next frame. It only counts when the box went on since then.
+  engine(inner)
+  host.metrics.set(outer._id, { ...long, scrollTop: 60 })
+  engine(outer)
+  assert.deepEqual(log.splice(0), ['section'])
+  engine(inner)
+  assert.deepEqual(log.splice(0), ['p'])
+
+  inner.scrollTop = 7
+  await Promise.resolve()
+  assert.deepEqual(log, [])
+
+  await task()
+  // A listener that always scrolls gets one event in a frame, as in browsers. The next one comes with the next frame.
+  inner.addEventListener('scroll', () => inner.scrollTop++, { signal: stop.signal })
+  inner.scrollTop = 20
+  await task()
+  assert.deepEqual([log.splice(0), inner.scrollTop], [['p'], 21])
+  engine(inner)
+  await task()
+  assert.deepEqual([log.splice(0), inner.scrollTop], [['p'], 22])
+  stop.abort()
+  // Also when it scrolls after a promise, as Vue does.
+  const late = new AbortController()
+  inner.addEventListener('scroll', () => void Promise.resolve().then(() => inner.scrollTop++), { signal: late.signal })
+  engine(inner)
+  await task()
+  assert.deepEqual([log.splice(0), inner.scrollTop], [['p'], 23])
+  late.abort()
+  engine(inner)
+  assert.deepEqual(log.splice(0), ['p'])
+  // Another task of the same frame does not wait.
+  await task()
+  inner.scrollTop = 40
+  await Promise.resolve()
+  assert.deepEqual(log.splice(0), ['p'])
+  engine(inner)
+  assert.deepEqual(log, [])
+
+  // `scrollIntoView` and `focus` can scroll each box around the element.
+  host.scrollIntoView = () => [outer, inner].forEach((box) => host.metrics.set(box._id, { ...long, scrollTop: 300 }))
+  body.querySelector('b').scrollIntoView()
+  await Promise.resolve()
+  assert.deepEqual(log.splice(0), ['p', 'section'])
+  delete host.scrollIntoView
+  for (const box of [outer, inner]) engine(box)
+
+  // A box that goes away takes its event with it, and the next one with its number gets none.
+  inner.scrollTop = 1
+  inner.remove()
+  await task()
+  assert.deepEqual(log, [])
+  host.metrics.set(document.documentElement._id, long)
+  document.documentElement.scrollTop = 9
+  await task()
+  assert.deepEqual(log.splice(0), ['html', 'bubbles'])
+  engine(document.documentElement)
+  assert.deepEqual(log, [])
+  host.metrics.clear()
+  page.abort()
+})
+
+test(':hover and :active follow the mouse, and only the press of a finger', () => {
+  mount('<section id="s"><p id="p"><b id="b"></b></p><i id="i"></i></section>')
+  const [section, p, b, i] = [body.firstChild, ...body.querySelectorAll('p, b, i')]
+  const ids = (selector) => section.querySelectorAll(selector).map(({ id }) => id).join('')
+  const mouse = (type, element, init) => host.pointer(type, element._id, { pointerType: 'mouse', ...init })
+
+  // A touch screen only listens when a script asks.
+  const [other, touch] = [new FakeHost(), new Document()]
+  touch.attach(other, ENVIRONMENT)
+  const listens = () => other.listened.has(`${touch.documentElement._id} pointerout`)
+  assert.equal(listens(), false)
+  touch.body.matches(':hover')
+  assert.equal(listens(), true)
+  touch.detach()
+
+  assert.equal(ids(':hover') + ids(':active'), '')
+  host.pointer('pointerover', b._id)
+  host.pointer('pointerdown', b._id)
+  assert.deepEqual([ids(':hover'), ids(':active')], ['', 'pb'])
+  host.pointer('pointercancel', b._id)
+  host.pointer('pointerout', b._id)
+  assert.deepEqual([ids(':hover'), ids(':active')], ['', ''])
+
+  mouse('pointerover', b)
+  assert.deepEqual([ids(':hover'), section.matches(':hover'), b.closest('p:hover'), ids(':not(:hover)')], ['pb', true, p, 'i'])
+  const log = []
+  b.addEventListener('pointerout', () => log.push(b.matches(':hover'), i.matches(':hover')), { once: true })
+  mouse('pointerout', b, { related: i._id })
+  mouse('pointerover', i, { related: b._id })
+  assert.deepEqual([log, ids(':hover')], [[false, true], 'i'])
+  mouse('pointerdown', i, { button: 2, buttons: 2 })
+  assert.equal(ids(':active'), 'i')
+  mouse('pointerup', i, { button: 2 })
+  assert.equal(ids(':active'), '')
+
+  // The parent takes the place of what goes away, also of what the document keeps.
+  mouse('pointerout', i, { related: b._id })
+  mouse('pointerover', b, { related: i._id })
+  mouse('pointerdown', b, { buttons: 1 })
+  b.remove()
+  assert.deepEqual([ids(':hover'), ids(':active')], ['p', 'p'])
+  document.createElement('div').append(p)
+  assert.deepEqual([ids(':hover'), section.matches(':hover:active'), p.matches(':hover')], ['', true, false])
+  mouse('pointerup', section)
+  mouse('pointerout', section)
+  assert.equal(document.querySelector(':hover, :active'), null)
+
+  const label = mount('<label><i>Name</i><input></label>')
+  mouse('pointerover', label.firstChild)
+  assert.equal(document.querySelector('input:hover'), label.lastChild)
+  mouse('pointerout', label.firstChild)
+})
+
+test('title: a mouse that rests shows it, a press, a key or another element hides it', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  mount('<section title="Outer"><button title="Save">S</button><i title=""></i></section><p></p>')
+  const [section, p] = body.children
+  const [button, none] = section.children
+  const tips = () => [...document._bridge.overlays].map(({ root }) => root.textContent)
+  let old = null
+  const move = (to) => {
+    host.pointer('pointerout', (old ?? p)._id, { pointerType: 'mouse', related: to._id })
+    host.pointer('pointerover', to._id, { pointerType: 'mouse', x: 50, y: 60, related: old?._id ?? 0 })
+    old = to
+  }
+  const after = (element, ms) => (t.mock.timers.tick(ms), tips())
+  // Not on a touch screen.
+  move(button)
+  assert.deepEqual(after(button, 1000), [])
+  move(p)
+  document.setEnvironment({ ...ENVIRONMENT, hover: true })
+
+  move(button)
+  assert.deepEqual([after(button, 400), host.listened.has(`${button._id} pointermove`)], [[], true])
+  // The time starts again with each move.
+  host.pointer('pointermove', button._id, { pointerType: 'mouse', x: 70, y: 80 })
+  assert.deepEqual([after(button, 400), after(button, 100)], [[], ['Save']])
+  const [{ root }] = document._bridge.overlays
+  assert.deepEqual([root.style.left, root.style.top, root.getAttribute('role')], ['70px', '102px', 'tooltip'])
+  assert.deepEqual([document.querySelector('.vg-tooltip'), document.handleBack()], [null, false])
+  move(section)
+  assert.deepEqual([tips(), after(section, 500)], [[], ['Outer']])
+  move(none)
+  assert.deepEqual([after(none, 1000), host.listened.has(`${section._id} pointermove`)], [[], false])
+
+  // After a press it only comes back with another text, or after a way round.
+  move(button)
+  after(button, 500)
+  host.tap(button._id, { pointerType: 'mouse' })
+  assert.deepEqual(tips(), [])
+  const rest = () => {
+    host.pointer('pointermove', button._id, { pointerType: 'mouse', x: 70, y: 80 })
+    return after(button, 500)
+  }
+  assert.deepEqual(rest(), [])
+  button.title = 'Saved'
+  assert.deepEqual(rest(), ['Saved'])
+  host.key(button._id, 'a')
+  assert.deepEqual(tips(), [])
+  move(p)
+  move(button)
+  assert.deepEqual([after(button, 500), after(button, 10_000)], [['Saved'], []])
+
+  // It goes with its element, and the parent takes the place.
+  move(p)
+  move(button)
+  after(button, 500)
+  button.remove()
+  await Promise.resolve()
+  assert.deepEqual([tips(), after(section, 500)], [[], ['Outer']])
+  section.remove()
+  await Promise.resolve()
+  assert.deepEqual([tips(), after(body, 1000)], [[], []])
+  document.setEnvironment(ENVIRONMENT)
+  t.mock.timers.reset()
+  await inStep(assert)
+})
+
 test('events of another library reach window', async () => {
   const { installDom } = await import('../dist/index.js')
   const listeners = {}
@@ -259,4 +458,38 @@ test('a closed dialog does not keep the focus when its opener is gone', () => {
   dialog.firstElementChild.focus()
   dialog.close()
   assert.equal(document.activeElement, document.body)
+})
+
+test('auxclick: the other buttons of the mouse', () => {
+  const [first, second] = mount('<section><b></b><i></i></section>').children
+  const section = first.parentElement
+  const log = []
+  const types = ['mousedown', 'mouseup', 'auxclick', 'click', 'dblclick']
+  const listener = ({ type, target, button, buttons, detail }) => log.push(`${type} ${target.localName} ${button} ${buttons} ${detail}`)
+  for (const type of types) section.addEventListener(type, listener)
+  const press = (from, to, init) => {
+    host.pointer('pointerdown', from._id, { pointerType: 'mouse', buttons: 1 << init.button, ...init })
+    host.pointer('pointerup', to._id, { pointerType: 'mouse', buttons: 0, ...init })
+    return log.splice(0)
+  }
+  // The fourth button of a mouse, for "back".
+  assert.deepEqual(press(first, first, { button: 3 }), ['mousedown b 3 8 1', 'mouseup b 3 0 1', 'auxclick b 3 0 1'])
+  assert.deepEqual(press(first, first, { button: 3 }), ['mousedown b 3 8 2', 'mouseup b 3 0 2', 'auxclick b 3 0 2'])
+  assert.deepEqual(press(first, second, { button: 1 }), ['mousedown b 1 2 1', 'mouseup i 1 0 1', 'auxclick section 1 0 1'])
+  // Too far away for a double click. The main button and a finger have `click`.
+  assert.equal(press(first, first, { button: 1, x: 90 })[0], 'mousedown b 1 2 1')
+  assert.deepEqual(press(first, first, { button: 0 }), ['mousedown b 0 1 1', 'mouseup b 0 0 1'])
+  assert.deepEqual(press(first, first, { button: 0, pointerType: 'touch' }), [])
+  // What goes away while the button is down leaves the press to its parent.
+  host.pointer('pointerdown', second._id, { pointerType: 'mouse', button: 2, buttons: 2 })
+  second.remove()
+  host.pointer('pointerup', section._id, { pointerType: 'mouse', button: 2 })
+  assert.deepEqual(log.splice(0).slice(-1), ['auxclick section 2 0 1'])
+
+  // A disabled control gets only the pointer events of a mouse.
+  const button = mount('<button disabled><b></b></button>')
+  const all = [...types, 'pointerdown', 'pointerup']
+  for (const type of all) body.addEventListener(type, listener)
+  assert.deepEqual(press(button.firstChild, button.firstChild, { button: 0 }), ['pointerdown b 0 1 0', 'pointerup b 0 0 0'])
+  for (const type of all) body.removeEventListener(type, listener)
 })

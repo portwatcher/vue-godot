@@ -1,6 +1,7 @@
 import type { HTMLInputElement, HTMLOptionElement, HTMLSelectElement } from './elements.js'
 import { Event, type KeyboardEvent } from './events.js'
-import { make, type Overlay, palette, sheet } from './overlay.js'
+import { make, opensBeside, type Overlay, palette, popup, sheet } from './overlay.js'
+import { markRows, moveByKeys } from './rows.js'
 import { Element, type HTMLElement } from './tree.js'
 
 /** `input` and `change`, as after a choice of the user. */
@@ -9,21 +10,33 @@ export function tellChange(control: Element): void {
   control.dispatchEvent(new Event('change', { bubbles: true }))
 }
 
+/** The background and the text of the control, so that its list has the colors of the page. */
+function ownColors(control: HTMLElement): Record<string, string> {
+  const look = control.ownerDocument.defaultView.getComputedStyle(control)
+  const back = look.getPropertyValue('background-color')
+  // Below a transparent control the engine does not say what the user sees.
+  return back.startsWith('rgb(') ? { background: back, color: look.getPropertyValue('color') } : {}
+}
+
 /** The list of a `<select>`. Class names for the app: `vg-picker`, `vg-picker-group`, `vg-picker-option`. */
 export function openOptions(select: HTMLSelectElement, closed: () => void): Overlay {
   const colors = palette(select)
+  const beside = opensBeside(select)
   const rows = new Map<HTMLElement, HTMLOptionElement>()
   const content: HTMLElement[] = []
   const mark = (): void => {
     for (const [row, option] of rows) {
       row.setAttribute('aria-selected', String(option.selected))
-      row.style.setProperty('background', option.selected ? colors.chosen : 'transparent')
+      if (beside) row.style.setProperty('border-left-color', option.selected ? 'currentColor' : 'transparent')
+      else row.style.setProperty('background', option.selected ? colors.chosen : 'transparent')
     }
   }
+  const size: Record<string, string> = beside
+    ? { padding: '4px 12px 4px 9px', border: '0 solid transparent', 'border-left-width': '3px', 'border-radius': '4px', outline: 'none', background: 'transparent', 'white-space': 'nowrap' }
+    : { 'min-height': '48px', padding: '12px 24px', border: '0', 'font-size': '16px', 'line-height': '24px' }
   const add = (option: HTMLOptionElement, off: boolean): void => {
     const row = make(select, 'button', 'vg-picker-option', {
-      display: 'block', width: '100%', 'min-height': '48px', padding: '12px 24px', border: '0', 'text-align': 'start',
-      font: 'inherit', 'font-size': '16px', 'line-height': '24px', color: 'inherit', opacity: off ? '0.4' : '1',
+      display: 'block', width: '100%', 'text-align': 'start', font: 'inherit', color: 'inherit', opacity: off ? '0.4' : '1', ...size,
     }, option.label)
     row.setAttribute('type', 'button')
     row.setAttribute('role', 'option')
@@ -31,20 +44,27 @@ export function openOptions(select: HTMLSelectElement, closed: () => void): Over
     rows.set(row, option)
     content.push(row)
   }
+  const title: Record<string, string> = beside ? { padding: '6px 12px 2px', 'font-size': '0.85em', 'white-space': 'nowrap' } : { padding: '12px 24px 4px', 'font-size': '14px' }
   for (const child of select.children) {
     if (child.localName !== 'optgroup') {
       const option = select.options.find((entry) => entry === child)
       if (option && !option.hasAttribute('hidden')) add(option, option.disabled)
       continue
     }
-    content.push(make(select, 'div', 'vg-picker-group', { padding: '12px 24px 4px', 'font-size': '14px', 'font-weight': '600' }, child.getAttribute('label') ?? ''))
+    content.push(make(select, 'div', 'vg-picker-group', { ...title, 'font-weight': '600' }, child.getAttribute('label') ?? ''))
     for (const option of select.options) if (option.parentElement === child) add(option, option.disabled || child.hasAttribute('disabled'))
   }
   mark()
-  const first = [...rows].find(([, option]) => option.selected)?.[0]
+  const first = [...rows].find(([, option]) => option.selected)?.[0] ?? [...rows.keys()].find((row) => !row.hasAttribute('disabled'))
   first?.setAttribute('autofocus', '')
 
-  const overlay = sheet(select, 'vg-picker', { width: '320px' }, content, closed)
+  const box = select.getBoundingClientRect()
+  const look = select.ownerDocument.defaultView.getComputedStyle(select)
+  const overlay = beside
+    ? popup(select, 'vg-picker', {
+        'min-width': `${box.width}px`, 'font-family': look.getPropertyValue('font-family'), 'font-size': look.getPropertyValue('font-size') || '16px', 'line-height': '1.5', ...ownColors(select),
+      }, content, null, 4, closed)
+    : sheet(select, 'vg-picker', { width: '320px' }, content, closed)
   const { root } = overlay
   root.setAttribute('role', 'listbox')
   root.addEventListener('click', (event) => {
@@ -61,18 +81,24 @@ export function openOptions(select: HTMLSelectElement, closed: () => void): Over
     overlay.close()
     if (changed) tellChange(select)
   })
+  if (!beside) {
+    moveByKeys(root, [...rows.keys()], (row) => row.focus())
+    return overlay
+  }
+  const go = markRows(root, [...rows.keys()])
+  const { onShow } = overlay
+  overlay.onShow = () => {
+    onShow?.()
+    if (first) go(first)
+  }
   root.addEventListener('keydown', (event) => {
-    const { key } = event as KeyboardEvent
-    const list = [...rows.keys()].filter((row) => !row.hasAttribute('disabled'))
-    const at = list.findIndex((row) => row === event.target)
-    const next = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: list.length - 1 }[key]
-    if (next !== undefined) {
-      event.preventDefault()
-      list[Math.max(0, Math.min(list.length - 1, next))]?.focus()
-    } else if (key.length === 1 && key !== ' ') {
-      const after = [...list.slice(at + 1), ...list.slice(0, at + 1)]
-      after.find((row) => row.textContent?.toLowerCase().startsWith(key.toLowerCase()))?.focus()
-    }
+    const { key, altKey } = event as KeyboardEvent
+    const leaves = altKey && (key === 'ArrowDown' || key === 'ArrowUp')
+    if (key !== 'Tab' && !leaves) return
+    event.preventDefault()
+    // As in Chrome, Tab takes the marked entry.
+    if (key === 'Tab' && !select.multiple && rows.has(event.target as HTMLElement)) (event.target as HTMLElement).click()
+    overlay.close()
   })
   return overlay
 }
@@ -108,7 +134,9 @@ export function openColors(input: HTMLInputElement, closed: () => void): Overlay
   field.setAttribute('aria-label', '#rrggbb')
   field.value = input.value
 
-  const overlay = sheet(input, 'vg-picker', { width: '320px' }, [grid, field], closed)
+  const overlay = opensBeside(input)
+    ? popup(input, 'vg-picker', { width: '320px' }, [grid, field], null, 4, closed)
+    : sheet(input, 'vg-picker', { width: '320px' }, [grid, field], closed)
   const choose = (value: string): void => {
     const changed = value !== input.value
     input.value = value

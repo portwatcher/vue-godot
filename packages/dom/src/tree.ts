@@ -1,7 +1,7 @@
 import type { BoxMetrics } from '@vue-godot/css'
 import type { Bridge } from './bridge.js'
 import type { Document } from './document.js'
-import { defineHandlers, type Event, EventTarget, PointerEvent } from './events.js'
+import { defineHandlers, type Event, EventTarget, type KeyboardEvent, PointerEvent } from './events.js'
 import { parseHtml, serializeChildren, serializeNode } from './html.js'
 import { createDataset, DOMTokenList, words } from './lists.js'
 import { mutations } from './mutations.js'
@@ -288,8 +288,9 @@ export abstract class ParentNode extends Node {
       else child._materialize(bridge, this._id, following ? following._id : 0)
     } else if (child._id) {
       // Moved out of the document but kept, as `<KeepAlive>` does.
-      if (this._leaf) this.ownerDocument._bridge.destroy(child)
-      else this.ownerDocument._bridge.detachNode(child)
+      const above = old instanceof Element ? old : null
+      if (this._leaf) this.ownerDocument._bridge.destroy(child, above)
+      else this.ownerDocument._bridge.detachNode(child, above)
     }
     if (mutations.active) {
       if (old) mutations.record({ type: 'childList', target: old, removedNodes: [child] })
@@ -302,7 +303,7 @@ export abstract class ParentNode extends Node {
   override removeChild<T extends Node>(child: T): T {
     if (child.parentNode !== this) throw new DOMException('The node is not a child of this node', 'NotFoundError')
     unlink(this, child)
-    if (child._id) this.ownerDocument._bridge.destroy(child)
+    if (child._id) this.ownerDocument._bridge.destroy(child, this instanceof Element ? this : null)
     if (mutations.active) mutations.record({ type: 'childList', target: this, removedNodes: [child] })
     this._childrenChanged?.()
     return child
@@ -686,6 +687,8 @@ export class Element extends ParentNode {
     if (name === 'focus') return active === this
     if (name === 'focus-within') return this.contains(active)
     if (name === 'open') return this.hasAttribute('open')
+    if (name === 'hover') return this.ownerDocument._bridge.isOver(this)
+    if (name === 'active') return this.ownerDocument._bridge.isPressed(this)
     return false
   }
 
@@ -735,8 +738,22 @@ export class Element extends ParentNode {
   _commit(): boolean {
     return true
   }
-  /** @internal Default action of a key that no listener prevented. */
-  _keyDefault(_key: string): void {}
+  /** @internal The focus leaves. */
+  _left(): void {}
+  /** @internal The control of a `<label>`. */
+  get _labels(): Element | null {
+    return null
+  }
+  /** @internal Default action of `contextmenu` with a mouse or a key, at a place of the window. */
+  _contextMenu(_x: number, _y: number): void {}
+  /** @internal Before the right button goes down: gives the function that brings back a selection below it. */
+  _keepSelection(): (() => void) | null {
+    return null
+  }
+  /** @internal Default action of a key that no listener prevented. True when the engine must not scroll or move the focus with it. */
+  _keyDefault(_key: string, _event: KeyboardEvent): boolean {
+    return false
+  }
   /** @internal Default action of a click, after all listeners. */
   _activate(_event: Event): void {}
   /** @internal The user wants to close this entry of the top layer. */
@@ -804,11 +821,8 @@ export class Element extends ParentNode {
   scrollTo(target: ScrollOptions | number, top?: number): void {
     if (!this._id) return
     const options = typeof target === 'number' ? { left: target, top } : target
-    this.ownerDocument._bridge.read()?.scrollTo(this._id, {
-      left: options.left,
-      top: options.top,
-      behavior: options.behavior === 'smooth' ? 'smooth' : 'instant',
-    })
+    const { left, behavior } = options
+    this.ownerDocument._bridge.scroll([this], (host) => host.scrollTo(this._id, { left, top: options.top, behavior: behavior === 'smooth' ? 'smooth' : 'instant' }))
   }
   scrollBy(target: ScrollOptions | number, top?: number): void {
     const options = typeof target === 'number' ? { left: target, top } : target
@@ -818,11 +832,18 @@ export class Element extends ParentNode {
   scrollIntoView(options?: boolean | { block?: 'start' | 'center' | 'end' | 'nearest'; inline?: 'start' | 'center' | 'end' | 'nearest'; behavior?: string }): void {
     if (!this._id) return
     const own = typeof options === 'object' ? options : { block: options === false ? ('end' as const) : ('start' as const) }
-    this.ownerDocument._bridge.read()?.scrollIntoView(this._id, {
+    this.ownerDocument._bridge.scroll(this._ancestors(), (host) => host.scrollIntoView(this._id, {
       block: own.block ?? 'start',
       inline: own.inline ?? 'nearest',
       behavior: own.behavior === 'smooth' ? 'smooth' : 'instant',
-    })
+    }))
+  }
+
+  /** @internal The boxes that can scroll to show this one. */
+  _ancestors(): Element[] {
+    const list: Element[] = []
+    for (let up = this.parentElement; up; up = up.parentElement) list.push(up)
+    return list
   }
 
   // ------------------------------------------------------------- pointer
@@ -875,7 +896,7 @@ export class HTMLElement extends Element {
     this.textContent = value
   }
   focus(options: { preventScroll?: boolean; focusVisible?: boolean } = {}): void {
-    if (this._id) this.ownerDocument._bridge.read()?.focus(this._id, options)
+    if (this._id) this.ownerDocument._bridge.scroll(options.preventScroll ? [] : this._ancestors(), (host) => host.focus(this._id, options))
   }
   blur(): void {
     if (this.ownerDocument.activeElement === this) this.ownerDocument._bridge.read()?.blur()
