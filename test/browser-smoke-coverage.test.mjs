@@ -15,6 +15,8 @@ const expectedSmokeNames = [
   'URLSearchParams',
   'streams',
   'structuredClone',
+  'MessageChannel',
+  'BroadcastChannel',
   'AbortSignal',
   'navigator.languages',
   'window',

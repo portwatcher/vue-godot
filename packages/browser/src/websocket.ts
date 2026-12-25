@@ -18,6 +18,7 @@ import {
   setInterval as setGodotInterval,
   setTimeout as setGodotTimeout,
 } from './timing.js'
+import { GodotMessageEvent } from './message-event.js'
 import { GodotURL } from './url.js'
 import { decodeUtf8, encodeUtf8 } from './utf8.js'
 
@@ -82,21 +83,6 @@ const MAX_REASON_BYTES = 123
 /** RFC 6455 codes that never travel on the wire. */
 const NO_STATUS = 1005
 const ABNORMAL_CLOSURE = 1006
-
-export class GodotMessageEvent extends GodotEvent {
-  readonly data: string | ArrayBuffer | GodotBlob
-  readonly origin: string
-  readonly lastEventId = ''
-
-  constructor(
-    type: 'message',
-    init: { data: string | ArrayBuffer | GodotBlob; origin?: string },
-  ) {
-    super(type)
-    this.data = init.data
-    this.origin = init.origin ?? ''
-  }
-}
 
 export class GodotCloseEvent extends GodotEvent {
   readonly code: number
