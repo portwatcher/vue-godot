@@ -251,6 +251,10 @@ abstract class TextControl extends FormControl {
     const lines = this.localName === 'textarea' ? text.replace(/\r\n?/g, '\n') : text.replace(/[\r\n]/g, '')
     const data = this.type === 'number' ? lines.replace(/[^\d.eE+-]/g, '') : lines
     if (!now() || (!data && inputType !== 'deleteByCut')) return
+    // An edit of the user is where the focus is, and `change` comes when it leaves. The clipboard can answer after that.
+    const { _bridge: bridge } = this.ownerDocument
+    if (bridge.active !== this) this.focus({ preventScroll: true })
+    if (bridge.active !== this) return
     const init = { bubbles: true, composed: true, data: data || null, inputType }
     if (!this.dispatchEvent(new InputEvent('beforeinput', { ...init, cancelable: true }))) return
     const state = now()
@@ -259,12 +263,10 @@ abstract class TextControl extends FormControl {
     const limit = Number(this.getAttribute('maxlength') ?? Infinity)
     const fits = data.slice(0, Math.max(0, limit - value.length + end - start))
     if (!fits && start === end) return
-    this.ownerDocument._bridge.host?.setTextState(this._id, { value: value.slice(0, start) + fits + value.slice(end), selectionStart: start + fits.length, selectionEnd: start + fits.length })
+    bridge.host?.setTextState(this._id, { value: value.slice(0, start) + fits + value.slice(end), selectionStart: start + fits.length, selectionEnd: start + fits.length })
     this._typed()
     this.owes = true
     this.dispatchEvent(new InputEvent('input', init))
-    // The clipboard can answer late.
-    if (this.ownerDocument._bridge.active !== this) this._left()
   }
   /** The engine tells of a change only for what it wrote itself. */
   override _left(): void {

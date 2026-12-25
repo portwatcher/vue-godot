@@ -275,19 +275,6 @@ test('links: address, fragment, download and window.open', () => {
   document.setEnvironment(ENVIRONMENT)
 })
 
-test('an untouched control follows its markup, and a broken pattern counts as absent', async () => {
-  body.innerHTML = '<input value="a"><textarea>a</textarea><input pattern="[\\w-.]+" value="b">'
-  const [input, area, field] = body.children
-  await inStep(assert)
-  input.setAttribute('value', 'b')
-  area.defaultValue = 'b'
-  await inStep(assert)
-  assert.deepEqual([input.value, area.value, host.getTextState(area._id).value, field.validity.valid], ['b', 'b', 'b', true])
-  host.type(input._id, 'typed')
-  input.setAttribute('value', 'c')
-  assert.equal(input.value, 'typed')
-})
-
 // ------------------------------------------------------- with a mouse
 const withMouse = async (run, size = {}) => {
   document.setEnvironment({ ...ENVIRONMENT, hover: true, ...size })
@@ -453,8 +440,8 @@ test('context menu of a text field', async () => {
     await task()
     assert.equal(field.value, ' twoabcde')
 
-    // `v-model.lazy` waits for the `change`: with Enter, when the focus leaves, or at once when the clipboard answers later than that.
-    const told = record(field, 'input', 'change', 'blur')
+    // `v-model.lazy` waits for the `change`: with Enter, or when the focus leaves. It comes back when the clipboard answers later than that.
+    const told = record(field, 'focus', 'input', 'change', 'blur')
     const paste = (text) => {
       board.text = text
       field.focus()
@@ -465,16 +452,18 @@ test('context menu of a text field', async () => {
     field.blur()
     field.focus()
     field.blur()
-    assert.deepEqual(told.splice(0), ['change', 'blur', 'blur'])
+    assert.deepEqual(told.splice(0), ['change', 'blur', 'focus', 'blur'])
     paste('b')
     await task()
     host.key(field._id, 'Enter')
     field.blur()
-    assert.deepEqual(told.splice(0), ['input', 'change', 'blur'])
+    assert.deepEqual(told.splice(0), ['focus', 'input', 'change', 'blur'])
     paste('c')
     field.blur()
     await task()
-    assert.deepEqual([told.splice(0), field.value], [['blur', 'input', 'change'], 'c'])
+    assert.deepEqual([told.splice(0), field.value, document.activeElement === field], [['focus', 'blur', 'focus', 'input'], 'c', true])
+    field.blur()
+    assert.deepEqual(told.splice(0), ['change', 'blur'])
     field.value = ' twoabcde'
     field.focus()
 
@@ -543,4 +532,17 @@ test('context menu of a text field', async () => {
     if (had) Object.defineProperty(globalThis, 'navigator', had)
   }
   await inStep(assert)
+})
+
+test('an untouched control follows its markup, and a broken pattern counts as absent', async () => {
+  body.innerHTML = '<input value="a"><textarea>a</textarea><input pattern="[\\w-.]+" value="b">'
+  const [input, area, field] = body.children
+  await inStep(assert)
+  input.setAttribute('value', 'b')
+  area.defaultValue = 'b'
+  await inStep(assert)
+  assert.deepEqual([input.value, area.value, host.getTextState(area._id).value, field.validity.valid], ['b', 'b', 'b', true])
+  host.type(input._id, 'typed')
+  input.setAttribute('value', 'c')
+  assert.equal(input.value, 'typed')
 })
