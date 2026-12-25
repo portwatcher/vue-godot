@@ -230,6 +230,7 @@ impl Engine {
             let slot = &self.nodes[child as usize];
             let ends = around.contains(&child);
             let goes_on = match slot.kind {
+                _ if self.only_child(node).is_some_and(|only| only != child) => !ends,
                 Kind::Text => each(Step::Enter(child)) && !ends,
                 Kind::Element if slot.style.outer == Outer::None => !ends,
                 Kind::Element if self.is_object(child) => each(Step::Closed(child)) && !ends,
@@ -468,7 +469,7 @@ impl Engine {
     /// The nearest place that does not cut a letter of several characters.
     fn whole_letter(&mut self, block: NodeId, item: usize, [from, to]: [u32; 2], letter: u32) -> u32 {
         let Some(ifc) = self.lines_of(block) else { return letter };
-        let text: String = ifc.text(item).chars().skip(from as usize).take((to - from) as usize).collect();
+        let text: String = ifc.text_of(item).chars().skip(from as usize).take((to - from) as usize).collect();
         if text.is_ascii() || letter <= from {
             return letter;
         }
@@ -482,7 +483,7 @@ impl Engine {
     fn paragraph_of(&self, block: NodeId, item: usize, own: usize) -> Option<Paragraph> {
         let ifc = self.lines_of(block)?;
         let text_of = |item: usize| match ifc.items[item] {
-            Item::Text(node) if self.nodes[node as usize].kind == Kind::Text => Some((node, ifc.text(item))),
+            Item::Text(node) if self.nodes[node as usize].kind == Kind::Text => Some((node, ifc.text_of(item))),
             _ => None,
         };
         // Back to the line break before it.
@@ -804,7 +805,7 @@ impl Engine {
         let mut out = 0;
         self.texts(from, Some(to), |node, block, item| {
             let [start, end] = self.letters_between(node, block, item, from, to);
-            let count = self.lines_of(block).map_or(0, |ifc| ifc.text(item).chars().count());
+            let count = self.lines_of(block).map_or(0, |ifc| ifc.text_of(item).chars().count());
             out += (end as usize).min(count).saturating_sub(start as usize);
             true
         });
@@ -969,7 +970,7 @@ impl Engine {
                     copy.started = true;
                     if self.is_selectable(node) {
                         let [start, end] = self.letters_between(node, block, item, from, to);
-                        let text = self.lines_of(block).map_or("", |ifc| ifc.text(item));
+                        let text = self.lines_of(block).map_or("", |ifc| ifc.text_of(item));
                         let part = text.chars().skip(start as usize).take(end.saturating_sub(start) as usize);
                         copy.text(part, !self.nodes[node as usize].style.text.preserve);
                     }
@@ -1090,7 +1091,7 @@ impl Engine {
         }
         let item = placed.item as usize;
         let next = ifc.items[item + 1..].iter().find(|i| !matches!(i, Item::Opening | Item::Closing));
-        !matches!(next, Some(Item::Atom(_))) || (placed.letters[1] as usize) < ifc.text(item).chars().count()
+        !matches!(next, Some(Item::Atom(_))) || (placed.letters[1] as usize) < ifc.text_of(item).chars().count()
     }
 
     /// A line ends in front of this letter, which is a space that does not show.

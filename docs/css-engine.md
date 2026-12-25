@@ -87,7 +87,8 @@ library through the shipped `.gdextension`, and sends real input events.
 
 - `list-style-type` knows `none`, `disc`, `circle`, `square` and the number styles of the counters; `list-style-position` is `outside` or
   `inside`. The marker has the font and the colour of the item, or those of the rules for `::marker` (`color`, `font`, `line-height`).
-- `summary` has the triangle of Chrome (`disclosure-closed`, `disclosure-open`). A closed `details` shows only its `summary`.
+- `summary` has the triangle of Chrome (`disclosure-closed`, `disclosure-open`). A closed `details` shows only its first `summary`
+  and hides its own text too. Chrome moves this `summary` to the top, and writes "Details" where there is none. Both are missing here.
 - Numbers follow `start` and `reversed` of `ol` and `value` of `li`.
 - There are no pictures as markers, no `content` in `::marker`, no `type` attribute and no `counter(list-item)`.
 
@@ -553,7 +554,8 @@ npm run parity --workspace=packages/css
 
 The tool lays out the same page in headless Chrome and in Godot and lists every box
 that differs by more than 1 px. The fixtures are public pages: a login card, a mix of
-layouts, form controls, and a list of 1,004 elements. `--ratio 2.625` compares at the pixel ratio of a phone; Chrome then really runs
+layouts, form controls, and a list of 1,004 elements. The page `scrolled` is compared after a scroll:
+`data-scroll-top` on a box of a fixture says how far. `--ratio 2.625` compares at the pixel ratio of a phone; Chrome then really runs
 at this ratio, because the emulated ratio of the developer tools does not put boxes on physical pixels. Results of 2026-12-22
 (Chrome 159, Godot 4.8, macOS), equal at 412x915 and 1000x700, and at the ratios 1 and 2.625:
 
@@ -662,6 +664,7 @@ the CPU cores of the Mac and translates every OpenGL call. There are no numbers 
 - **Selected text**: Shift with the arrow keys does not move an end, selected text cannot be dragged away, `user-select: all` and `contain`
   count as `text`, an empty line has no mark, and pictures and SVG drawings are never marked. Text in an SVG drawing cannot be selected.
   A press on an empty line sets the place at the start of the line behind it, so a copy from there has one line break less than in Chrome.
+  When the end of a selection gets hidden and nothing follows in the page, the copied text keeps a line break that Chrome leaves out.
 - **Cascade**: `@container` knows sizes only, not `style()` or `scroll-state()`. `@starting-style` and `@font-face` are not
   read, and of the vendor pseudo elements only the parts of controls match. `z-index` sorts in the stacking context, also out
   of a box that clips or scrolls, but `z-index: auto` and `0` sort in the parent.

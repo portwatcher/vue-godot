@@ -21,6 +21,8 @@ pub struct Log {
     pub texts: usize,
     /// The text that was shaped last.
     pub shaped: String,
+    /// Each text with its font, in the order of `fonts`, since a test cleared them.
+    pub words: Vec<(String, u32)>,
     /// Size and features of each run of the last paragraph.
     pub runs: Vec<(f32, u32)>,
     /// Colours of the texts that were drawn.
@@ -122,8 +124,9 @@ impl Log {
 
 impl Host for Double {
     fn font(&mut self, family: &str, _: u16, _: bool, language: &str) -> u32 {
-        self.log.borrow_mut().fonts.push(format!("{family}|{language}"));
-        0
+        let mut log = self.log.borrow_mut();
+        log.fonts.push(format!("{family}|{language}"));
+        log.fonts.len() as u32 - 1
     }
     fn font_metrics(&mut self, _: u32, size: f32) -> (f32, f32) {
         (size * 0.75, size * 0.25)
@@ -133,6 +136,7 @@ impl Host for Double {
         self.log.borrow_mut().runs = runs.iter().map(|run| (run.size, run.features)).collect();
         for (i, run) in runs.iter().enumerate() {
             self.log.borrow_mut().shaped = run.text.to_string();
+            self.log.borrow_mut().words.push((run.text.to_string(), run.font));
             if run.text.is_empty() {
                 out.push(('\u{fffc}', i as u32, run.width));
             }

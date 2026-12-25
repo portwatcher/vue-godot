@@ -448,6 +448,31 @@ fn the_text_around_a_table_a_list_and_a_picture() {
 }
 
 #[test]
+fn a_closed_details_has_only_its_summary_to_select() {
+    let mut page = page(&[
+        (2, 1, El("p", "")), (3, 2, Text("before")), (4, 1, El("details", "")), (5, 4, Text("loose")), (6, 4, El("summary", "")), (7, 6, Text("head")),
+        (8, 4, El("p", "")), (9, 8, Text("block")), (10, 4, El("summary", "")), (11, 10, Text("second")), (12, 4, Text("tail")), (13, 1, El("p", "")), (14, 13, Text("after")),
+    ]);
+    // As in Chrome.
+    page.key('a', primary());
+    assert_eq!(page.copied(), "before\n\nhead\nafter");
+    page.engine.set_attribute(4, "open", Some(""));
+    page.flush();
+    page.key('a', primary());
+    assert_eq!(page.copied(), "before\n\nloose\nhead\nblock\n\nsecond\ntail\nafter");
+    // It closes around an end of a selection.
+    for (from, to, open, closed) in [([5, 2], [12, 2], "ose\nhead\nblock\n\nsecond\nta", "head\n"), ([5, 2], [14, 2], "ose\nhead\nblock\n\nsecond\ntail\naf", "head\naf"), ([7, 2], [12, 2], "ad\nblock\n\nsecond\nta", "ad\n")] {
+        page.engine.set_attribute(4, "open", Some(""));
+        page.flush();
+        page.engine.set_page_selection([from[0], from[1], to[0], to[1]]);
+        assert_eq!(page.copied(), open);
+        page.engine.set_attribute(4, "open", None);
+        page.flush();
+        assert_eq!(page.copied(), closed);
+    }
+}
+
+#[test]
 fn keys_select_and_copy_the_page_or_the_dialog() {
     let mut page = page(&[
         (2, 1, El("div", "")), (3, 2, Text("one two")), (4, 1, El("div", "display: none")), (5, 4, Text("away")),
