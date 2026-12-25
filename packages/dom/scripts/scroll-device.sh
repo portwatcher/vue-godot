@@ -48,7 +48,7 @@ grep -q '^\[scroll\] end' "$OUT/app.log" || echo "The app did not end"
 if [ -n "$HTML" ]; then
   (cd "$(dirname "$HTML")" && exec python3 -m http.server 8917 --bind 127.0.0.1 > /dev/null 2>&1) & server=$!
   adb reverse tcp:8917 tcp:8917 > /dev/null
-  for mode in all cells; do
+  for mode in all rows cells; do
     adb shell am start -a android.intent.action.VIEW -d "http://127.0.0.1:8917/$(basename "$HTML")?mode=$mode" com.android.chrome > /dev/null
     sleep 14
     fingers "chrome-$mode" 'com.android.chrome.*ChildSurface'

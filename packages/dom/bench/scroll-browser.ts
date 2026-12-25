@@ -1,4 +1,4 @@
-// The page of `scroll.ts` in a browser, for a comparison on the same device: `?mode=all`, `?mode=cells` or `?mode=grid`.
+// The page of `scroll.ts` in a browser, for a comparison on the same device: `?mode=all`, `cells`, `grid` or `rows`.
 import { type Component, createApp } from 'vue'
 import Page from './scroll.vue'
 

@@ -13,8 +13,9 @@ pub struct Pace {
     /// The time of the last frame. Nothing before the first one.
     clock: Option<f64>,
     real: f64,
-    /// The usual length of a frame.
-    period: f64,
+    /// The lengths of the last frames, and how many there were in all.
+    lengths: [f64; 12],
+    count: usize,
 }
 
 impl Pace {
@@ -26,21 +27,25 @@ impl Pace {
         };
         let length = real - self.real;
         self.real = real;
-        if self.period == 0.0 {
-            self.period = length;
-        } else if length > 0.6 * self.period && length < 1.6 * self.period {
-            self.period += 0.1 * (length - self.period);
-        } else if length <= 0.6 * self.period {
-            // One frame that comes soon makes up for a late one. Many of them are a faster display.
-            self.period += 0.02 * (length - self.period);
-        }
+        self.lengths[self.count % self.lengths.len()] = length;
+        self.count += 1;
+        let period = self.period();
         // Whole frames. One that is late by less than most of a frame is shown at the next chance all the same.
-        let frames = ((real - clock) / self.period + 0.3).floor().max(1.0);
-        let even = clock + frames * self.period;
+        let frames = ((real - clock) / period + 0.3).floor().max(1.0);
+        let even = clock + frames * period;
         let off = real - even;
-        let next = if self.period > 0.0 && off.abs() < self.period && frames < 6.0 { even + 0.05 * off } else { real };
+        let next = if off.abs() < period && frames < 6.0 { even + 0.05 * off } else { real };
         self.clock = Some(next.max(clock));
         next.max(clock)
+    }
+    /// The usual length of a frame. An app starts with long ones, and a display can change its rate, so only the last few
+    /// count: the average of their middle half.
+    fn period(&self) -> f64 {
+        let count = self.count.min(self.lengths.len());
+        let mut sorted = self.lengths;
+        sorted[..count].sort_by(f64::total_cmp);
+        let middle = if count < 5 { &sorted[..1] } else { &sorted[count / 4..count - count / 4] };
+        (middle.iter().sum::<f64>() / middle.len() as f64).max(1.0)
     }
     /// The time that the last frame showed, when there was one just now.
     fn last(&self, now: f64) -> Option<f64> {

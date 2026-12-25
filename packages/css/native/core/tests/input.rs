@@ -428,6 +428,38 @@ fn a_throw_goes_on_from_where_a_script_puts_the_content() {
 }
 
 #[test]
+fn a_throw_is_even_soon_after_a_long_frame_or_another_display_rate() {
+    let (slow, fast) = (1000.0 / 60.0, 1000.0 / 120.0);
+    for (name, before) in [
+        ("the first frame of an app", vec![400.0]),
+        ("two of them", vec![400.0, 90.0]),
+        ("60 Hz before", vec![slow; 90]),
+        ("a very short frame", vec![1.0]),
+        ("a break", [vec![fast; 60], vec![5000.0]].concat()),
+    ] {
+        let mut page = Page::new(&[(1, 0, "div", "", "height: 800px; overflow-y: auto"), (2, 1, "div", "", "height: 90000px")]);
+        page.flush();
+        let node = page.engine.node_of(1);
+        let mut now = 0.0;
+        page.engine.frame(now);
+        for length in before.into_iter().chain([fast; 10]) {
+            now += length;
+            page.engine.frame(now);
+        }
+        page.engine.fling(node, [0.0, 4000.0], now, true);
+        let mut at = Vec::new();
+        for frame in 0..60 {
+            // The work of a frame starts up to 2 ms late.
+            page.engine.frame(now + f64::from(frame + 1) * fast + f64::from(frame * 7 % 5) * 0.5);
+            at.push(page.scroll(1)[1]);
+        }
+        let steps: Vec<f32> = at.windows(2).map(|w| w[1] - w[0]).collect();
+        let even = steps.windows(2).all(|w| (0.85..1.12).contains(&(w[1] / w[0])));
+        assert!(even, "{name}: {steps:.1?}");
+    }
+}
+
+#[test]
 fn a_finger_that_gets_faster_throws_with_its_last_speed() {
     // 3000 px in a second at the end of 80 ms, 1500 on the way. Android throws such a list 1,300 px far.
     let at = throw(1000.0 / 60.0, 0.0, 83.0, 400, |t| 3.0 * t * t / 83.0 / 2.0);
