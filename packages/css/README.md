@@ -68,8 +68,7 @@ host.onEvent = (event) => ({ prevented: false })
 
 host.batch.createElement(1, 'button')
 host.batch.setAttribute(1, 'class', 'btn btn-primary')
-host.batch.createText(2, 'Save')
-host.batch.insert(2, 1)
+host.batch.addText(2, 'Save', 1)
 host.batch.setRoot(1)
 host.listen(1, 'click', true)
 ```

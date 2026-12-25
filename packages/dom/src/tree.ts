@@ -222,9 +222,7 @@ export class Text extends CharacterData {
   }
   _materialize(bridge: Bridge, parent: number, before: number): void {
     const id = bridge.allocate(this)
-    const { batch } = bridge
-    batch.createText(id, this._data)
-    batch.insert(id, parent, before)
+    bridge.batch.addText(id, this._data, parent, before)
   }
 }
 
@@ -721,11 +719,7 @@ export class Element extends ParentNode {
     if (this._styleDirty) this._writeStyle()
     const id = bridge.allocate(this)
     const { batch } = bridge
-    batch.createElement(id, this.localName)
-    const list = this._attributes
-    for (let index = 0; index < list.length; index += 2) batch.setAttribute(id, list[index], list[index + 1])
-    // `<html>` has no parent in the engine.
-    if (parent) batch.insert(id, parent, before)
+    batch.addElement(id, this.localName, this._attributes, parent, before)
     if (this._hasState) this._writeState(bridge)
     if (this._observed) bridge.watchSize(this)
     // An empty `<select>` has its line of text too.
