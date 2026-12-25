@@ -860,6 +860,28 @@ fn a_legend_is_no_item_of_its_fieldset() {
 }
 
 #[test]
+fn the_margins_of_a_legend_never_pull_its_fieldset_up() {
+    // Margins above and below, and where the text begins below a legend with 20 pixels. All as in Chrome.
+    let cases = [
+        ([0, 0], 20.0), ([-10, 0], 20.0), ([-60, 0], 20.0), ([10, 0], 20.0), ([0, -10], 10.0), ([0, -20], 0.0), ([0, -60], 0.0),
+        ([-60, 30], 50.0), ([10, -60], 0.0), ([10, 10], 30.0),
+    ];
+    for (padding, ([above, below], text)) in [0.0, 10.0].into_iter().flat_map(|p| cases.map(|c| (p, c))) {
+        let (around, legend) = (format!("display: block; padding: {padding}px"), format!("display: block; height: 20px; margin: {above}px 0 {below}px"));
+        let mut page = Page::new(&[(1, 0, "div", "", "display: block"), (2, 1, "fieldset", "", &around), (3, 2, "legend", "", &legend), (4, 2, "div", "", "display: block; height: 16px")]);
+        assert_eq!((page.rect(2)[1], page.rect(2)[3]), (0.0, text + 16.0 + 2.0 * padding), "{around}, {legend}");
+        assert_eq!((page.rect(3)[1], page.rect(3)[3], page.rect(4)[1]), (0.0, 20.0, text + padding), "{around}, {legend}");
+        // Text of the fieldset itself, in a flex container too.
+        page.engine.remove(4);
+        page.engine.create_text(5, "x");
+        page.engine.insert(5, 2, 0);
+        let line = page.rect(2)[3] - text - 2.0 * padding;
+        page.engine.set_attribute(2, "style", Some(&format!("display: flex; padding: {padding}px")));
+        assert_eq!((page.rect(2)[3], line > 0.0), (text + line + 2.0 * padding, true), "{around}, {legend}");
+    }
+}
+
+#[test]
 fn a_floating_legend_is_an_item() {
     for around in ["display: grid; gap: 6px", "display: flex; flex-direction: column; gap: 6px"] {
         let mut page = Page::new(&[
