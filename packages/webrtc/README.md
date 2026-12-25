@@ -147,7 +147,9 @@ The add-on contains Rust crates, the Rust standard library and godot-cpp. Their 
 
 `str0m` 0.26.0 drops empty messages of data channels, so the build changes it with `native/patches/str0m-empty-messages.patch`. The
 npm scripts take its archive from crates.io, check the SHA-256 and put the changed copy into `native/third_party`. Before you call
-`cargo` by hand, run `node scripts/patched-crates.mjs`. The patch can go when a release of `str0m` sends these messages.
+`cargo` by hand, run `node scripts/patched-crates.mjs`. The folder has a digest of the archive and the patch in its name. After a
+change of one of them the script stops and prints the new line for `native/core/Cargo.toml`. The patch can go when a release of
+`str0m` sends these messages.
 
 ## Requirements
 

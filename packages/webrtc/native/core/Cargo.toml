@@ -24,7 +24,7 @@ turn-server-proto = "=0.8.0"
 
 # With a change that is not in a release yet. `node scripts/patched-crates.mjs` puts it there.
 [patch.crates-io]
-str0m = { path = "../third_party/str0m" }
+str0m = { path = "../third_party/str0m-5783eb17a07d" }
 
 # Cryptography without optimisation is too slow for the tests.
 [profile.dev.package."*"]
