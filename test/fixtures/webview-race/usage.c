@@ -1,4 +1,4 @@
-// Prints processor time and memory of processes as JSON: `usage <pid> [<pid> ...]`.
+// Prints processor time, instructions and memory of processes as JSON: `usage <pid> [<pid> ...]`.
 #include <libproc.h>
 #include <mach/mach_time.h>
 #include <stdio.h>
@@ -16,8 +16,8 @@ int main(int count, char **pids) {
 			continue;
 		}
 		const double ticks = (double)(info.ri_user_time + info.ri_system_time);
-		printf("%s{\"pid\":%d,\"cpuMs\":%.3f,\"footprintMb\":%.2f}", printed++ ? "," : "", pid,
-				ticks * base.numer / base.denom / 1e6, (double)info.ri_phys_footprint / 1048576);
+		printf("%s{\"pid\":%d,\"cpuMs\":%.3f,\"instructions\":%llu,\"footprintMb\":%.2f}", printed++ ? "," : "", pid,
+				ticks * base.numer / base.denom / 1e6, info.ri_instructions, (double)info.ri_phys_footprint / 1048576);
 	}
 	printf("]\n");
 	return 0;

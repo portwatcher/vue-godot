@@ -138,7 +138,7 @@ async function steps(first: Shown, mounted: Times): Promise<void> {
   })
 }
 
-/** The processor time of all threads and processes: the same steps at a fixed pace, so that the rest is idle time. */
+/** The processor time and the instructions of all threads and processes: the same steps at a fixed pace, so that the rest is idle time. */
 async function cost(): Promise<void> {
   const paced = async (
     name: string,
@@ -162,13 +162,13 @@ async function cost(): Promise<void> {
   shown.mount()
   await wait(500)
   const { state } = shown
-  await paced('class', 60, (index) => (state.chosen = (index * 7) % COUNT))
-  await paced('theme', 40, (index) => theme(index % 2 ? 'light' : 'dark'))
-  await paced('texts', 60, (index) => renamed(state, `Changed ${index}`))
-  await paced('reverse', 40, () => reversed(state))
+  await paced('class', 40, (index) => (state.chosen = (index * 7) % COUNT))
+  await paced('theme', 30, (index) => theme(index % 2 ? 'light' : 'dark'))
+  await paced('texts', 40, (index) => renamed(state, `Changed ${index}`))
+  await paced('reverse', 30, () => reversed(state))
   shown.unmount()
   let there = false
-  await paced('mount and unmount', 60, () => {
+  await paced('mount and unmount', 40, () => {
     if (there) shown.unmount()
     else (shown = new Shown()).mount()
     there = !there
@@ -191,66 +191,6 @@ const manyRows = (): Row[] =>
   Array.from({ length: 4 }, createRows)
     .flat()
     .map((row, id) => ({ ...row, id, title: `Conversation number ${id + 1}` }))
-
-/** Scrolls by script, the same distance in each frame. */
-async function scroll(
-  name: string,
-  element: Element,
-  distance: number,
-): Promise<void> {
-  await wait(500)
-  let direction = 1
-  await usage(`${name}:start`)
-  const { work, starts } = await host.frames(config.frames, () => {
-    const before = element.scrollTop
-    element.scrollTop = before + distance * direction
-    if (element.scrollTop === before) direction = -direction
-  })
-  await usage(`${name}:end:${config.frames}`)
-  answer[name] = {
-    work,
-    intervals: starts.slice(1).map((start, index) => start - starts[index]),
-  }
-}
-
-/** A window of 14 rows over 572, which Vue moves. */
-async function virtual(): Promise<void> {
-  const target = document.createElement('div')
-  document.body.append(target)
-  const app = createApp(Virtual as Component, { rows: manyRows() })
-  const { list } = app.mount(target) as unknown as { list: Element }
-  for (const distance of [24, 120])
-    await scroll(`virtual ${distance}`, list, distance)
-  app.unmount()
-  target.remove()
-}
-
-/** All 572 rows are elements, 4,005 in all. The page scrolls. */
-async function long(): Promise<void> {
-  const shown = new Shown(List as Component, manyRows())
-  answer.longMount = await measure(() => shown.mount())
-  for (const distance of [24, 120])
-    await scroll(`long ${distance}`, document.documentElement, distance)
-  document.documentElement.scrollTop = 0
-  shown.unmount()
-}
-
-/** A finger throws the lists. The script moves it and asks the system for the frames, so the page only waits. */
-async function swipe(): Promise<void> {
-  const shown = new Shown(List as Component, manyRows())
-  shown.mount()
-  await wait(1500)
-  await call('swipe?label=long')
-  shown.unmount()
-  const target = document.createElement('div')
-  document.body.append(target)
-  const app = createApp(Virtual as Component, { rows: manyRows() })
-  app.mount(target)
-  await wait(1500)
-  await call('swipe?label=virtual')
-  app.unmount()
-  target.remove()
-}
 
 /** Types into a field with `v-model` that filters the list. */
 async function type(): Promise<void> {
@@ -378,7 +318,7 @@ async function run(): Promise<void> {
   await usage('mounted')
   if (config.phases.includes('steps')) await steps(first, mounted)
   else first.unmount()
-  const phases = { cost, idle, virtual, long, type, swipe, profile }
+  const phases = { cost, idle, type, profile }
   for (const [name, phase] of Object.entries(phases)) {
     if (!config.phases.includes(name as keyof typeof phases)) continue
     // One test that fails must not take the others away.

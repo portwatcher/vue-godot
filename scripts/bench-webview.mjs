@@ -2,12 +2,12 @@
 //
 //   GODOT_BIN=… GODOT_JS_RUNTIME=<addons/godot_js_runtime of a release> CHROME_BIN=… node scripts/bench-webview.mjs
 //     [--engines godot,blink,webkit] [--pages list,mixed] [--starts 5] [--warm 20] [--rounds 30] [--quick]
-//     [--phases steps,cost,idle,virtual,long,type] [--out file.json] [--report file.json …] [--skip-build] [--picture]
+//     [--phases steps,cost,idle,type] [--out file.json] [--report file.json …] [--skip-build] [--picture]
 //
 // `--profile mount` (or class, theme, texts, reverse, idle) repeats one step and writes what the page process does into
 // `.artifacts/profile-<engine>-<page>-<step>.txt`, instead of the comparison.
 //
-// More engines for single questions: blink-jitless, godot-low (only with --phases idle), godot-free, blink-free.
+// More engines for single questions: blink-jitless, godot-low (only with --phases idle).
 //
 // CHROME_BIN is Chrome for Testing, never the browser of the user. Needs Xcode for the host of WKWebView, and
 // `npm run build:native --workspace=packages/css`. No engine shows a window that somebody would notice.
@@ -30,7 +30,7 @@ import {
 import { printReport } from './bench-webview-report.mjs'
 import { startServer } from './bench-webview-server.mjs'
 
-const PHASES = ['steps', 'cost', 'idle', 'virtual', 'long', 'type']
+const PHASES = ['steps', 'cost', 'idle', 'type']
 const RATIO = 2
 const { values } = parseArgs({
   options: {
@@ -40,7 +40,6 @@ const { values } = parseArgs({
     starts: { type: 'string', default: '5' },
     warm: { type: 'string', default: '20' },
     rounds: { type: 'string', default: '30' },
-    frames: { type: 'string', default: '180' },
     idle: { type: 'string', default: '5' },
     quick: { type: 'boolean', default: false },
     picture: { type: 'boolean', default: false },
@@ -66,7 +65,6 @@ if (values.quick)
     warm: '5',
     rounds: '5',
     idle: '2',
-    frames: '60',
   })
 
 if (values.profile) Object.assign(values, { starts: '1', phases: 'profile' })
@@ -294,12 +292,6 @@ const variants = {
   'blink-jitless': [engines.blink, { flags: ['--js-flags=--jitless'] }],
   // Godot draws only when something changed. The tests of single changes wait for each frame, so only `idle` works.
   'godot-low': [engines.godot, { lowProcessor: true }],
-  // No limit of 60 frames: how many pictures each engine can make.
-  'godot-free': [engines.godot, { fps: 0 }],
-  'blink-free': [
-    engines.blink,
-    { flags: ['--disable-gpu-vsync', '--disable-frame-rate-limit'] },
-  ],
 }
 const create = (name, server, config) => {
   const [make, options] = variants[name] ?? [engines[name]]
@@ -332,14 +324,13 @@ try {
           run: `${name}-${page}-${round}`,
           warm: Number(values.warm),
           rounds: Number(values.rounds),
-          frames: Number(values.frames),
           idleSeconds: Number(values.idle),
           // The other tests do not depend on the page.
           phases: values.phases
             .split(',')
             .filter(
               (phase) =>
-                page === 'list' || ['steps', 'profile'].includes(phase),
+                page === 'list' || ['steps', 'cost', 'profile'].includes(phase),
             ),
           step: values.profile,
         }

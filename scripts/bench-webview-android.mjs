@@ -2,7 +2,7 @@
 //
 //   GODOT_BIN=… GODOT_JS_RUNTIME=… node scripts/bench-webview-android.mjs --build-only
 //   node scripts/bench-webview-android.mjs --serial <id> [--installed] [--starts 5] [--pages list,mixed] [--cold 8]
-//     [--phases steps,cost,idle,virtual,long,type,swipe] [--quick] [--out file.json]
+//     [--phases steps,cost,idle,type] [--quick] [--out file.json]
 //
 // Without `--installed` it installs both apps, and removes them at the end. It touches nothing else on the device.
 // Needs the Android build of `packages/css` and the export templates of Godot. An emulator is not a phone.
@@ -31,13 +31,12 @@ const { values } = parseArgs({
     pages: { type: 'string', default: 'list,mixed' },
     phases: {
       type: 'string',
-      default: 'steps,cost,idle,virtual,long,type,swipe',
+      default: 'steps,cost,idle,type',
     },
     starts: { type: 'string', default: '5' },
     cold: { type: 'string', default: '8' },
     warm: { type: 'string', default: '20' },
     rounds: { type: 'string', default: '30' },
-    frames: { type: 'string', default: '180' },
     idle: { type: 'string', default: '5' },
     quick: { type: 'boolean', default: false },
     out: { type: 'string', default: path.join(artifacts, 'android.json') },
@@ -50,7 +49,6 @@ if (values.quick)
     warm: '5',
     rounds: '5',
     idle: '2',
-    frames: '60',
   })
 
 const apks = {
@@ -107,32 +105,6 @@ const [width, height] = /(\d+)x(\d+)/
   .slice(1)
   .map(Number)
 
-/** The frames of the app as the compositor of the system counts them, so both apps are measured from outside. */
-function readFrames(text, app) {
-  const layers = text
-    .split(/(?=layerName = )/)
-    .filter((part) => part.startsWith('layerName') && part.includes(app))
-  const best = layers
-    .map((part) => ({
-      layer: /layerName = (.*)/.exec(part)[1],
-      frames: Number(/totalFrames = (\d+)/.exec(part)?.[1] ?? 0),
-      dropped: Number(/droppedFrames = (\d+)/.exec(part)?.[1] ?? 0),
-      fps: Number(/averageFPS = ([\d.]+)/.exec(part)?.[1] ?? 0),
-      // The time from one picture on the screen to the next, in whole milliseconds, and how often.
-      intervals: Object.fromEntries(
-        [
-          ...(/(?:^|\n)present2present histogram is as below:\n([^\n]*)/
-            .exec(part)?.[1]
-            .matchAll(/(\d+)ms=(\d+)/g) ?? []),
-        ]
-          .map(([, time, count]) => [time, Number(count)])
-          .filter(([, count]) => count),
-      ),
-    }))
-    .sort((a, b) => b.frames - a.frames)
-  return best[0] ?? null
-}
-
 function engine(name) {
   const app = packages[name]
   let pids = []
@@ -188,28 +160,6 @@ function engine(name) {
       })
     },
     key: (text) => void shell('input', 'text', text === ' ' ? '%s' : text),
-    async swipe() {
-      shell('dumpsys SurfaceFlinger --timestats -clear -enable')
-      const x = Math.round(width / 2)
-      const [low, high] = [0.75, 0.3].map((part) => Math.round(height * part))
-      for (const [from, to] of [
-        [low, high],
-        [low, high],
-        [low, high],
-        [high, low],
-        [high, low],
-        [high, low],
-      ]) {
-        shell('input', 'swipe', ...[x, from, x, to, 120].map(String))
-        await sleep(600)
-      }
-      const frames = readFrames(
-        shell('dumpsys SurfaceFlinger --timestats -dump'),
-        app,
-      )
-      shell('dumpsys SurfaceFlinger --timestats -disable')
-      return frames
-    },
     stop: () => void shell('am', 'force-stop', app),
     log: () =>
       name === 'godot'
@@ -246,7 +196,6 @@ async function race(name, page, round, phases) {
     run: `${name}-${page}-${round}`,
     warm: Number(values.warm),
     rounds: Number(values.rounds),
-    frames: Number(values.frames),
     idleSeconds: Number(values.idle),
     phases,
   }
@@ -293,7 +242,7 @@ try {
     for (const page of values.pages.split(',')) {
       const phases = values.phases
         .split(',')
-        .filter((phase) => page === 'list' || phase === 'steps')
+        .filter((phase) => page === 'list' || ['steps', 'cost'].includes(phase))
       for (const name of order(round)) await race(name, page, round, phases)
     }
   }

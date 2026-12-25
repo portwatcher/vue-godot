@@ -42,7 +42,7 @@ function verdict(ours, theirs) {
   return `${digits(ratio)}x${clear ? (ratio > 1 ? ' win' : ' lose') : ' even'}`
 }
 
-/** Processor time and memory between two labels, summed over all processes. */
+/** Processor time, instructions and memory between two labels, summed over all processes. */
 export function used({ usage }, name) {
   const start = usage?.[`${name}:start`]
   const [label, end] =
@@ -50,14 +50,21 @@ export function used({ usage }, name) {
       key.startsWith(`${name}:end:`),
     ) ?? []
   if (!start || !end) return null
-  const before = new Map(start.processes.map(({ pid, cpuMs }) => [pid, cpuMs]))
+  const before = new Map(
+    start.processes.map((process) => [process.pid, process]),
+  )
+  const spent = (key) =>
+    end.processes.reduce(
+      (sum, process) =>
+        sum + process[key] - (before.get(process.pid)?.[key] ?? 0),
+      0,
+    )
   return {
     count: Number(label.split(':').at(-1)),
     wall: end.time - start.time,
-    cpu: end.processes.reduce(
-      (sum, { pid, cpuMs }) => sum + cpuMs - (before.get(pid) ?? 0),
-      0,
-    ),
+    cpu: spent('cpuMs'),
+    // Only macOS tells them. They hardly depend on the load of the computer.
+    instructions: spent('instructions') / 1e6,
     memory: end.processes.reduce(
       (sum, { footprintMb }) => sum + footprintMb,
       0,
@@ -158,58 +165,61 @@ export function printReport(all) {
     'theme',
     'texts',
     'reverse',
-    'virtual 24',
-    'virtual 120',
-    'long 24',
-    'long 120',
     'type',
   ]
-  const rate = (run) => {
+  /** What the engine uses in a millisecond of rest. */
+  const rate = (run, key = 'cpu') => {
     const idle = used(run, 'idle')
-    return idle ? idle.cpu / idle.wall : 0
+    return idle ? idle[key] / idle.wall : NaN
   }
-  const idleOf = (name) =>
+  const restOf = (name, key) =>
     median(
       of(name)
-        .filter((run) => used(run, 'idle'))
-        .map(rate),
+        .map((run) => rate(run, key))
+        .filter(Number.isFinite),
     ) || 0
-  const list = runs.some((run) => used(run, 'class'))
-  if (list) {
-    for (const page of pages) {
-      const rows = (base) =>
-        costs
-          .filter((name) =>
-            runs.some((run) => run.page === page && used(run, name)),
-          )
-          .map((name) =>
-            row(
-              name,
-              (run) => {
-                const use = used(run, name)
-                return use
-                  ? (use.cpu - base(run.name) * use.wall) / use.count
-                  : NaN
-              },
-              page,
-            ),
-          )
+  const units = {
+    instructions: 'million instructions',
+    cpu: 'processor time, ms',
+  }
+  for (const page of pages) {
+    const done = costs.filter((name) =>
+      runs.some((run) => run.page === page && used(run, name)),
+    )
+    for (const [key, unit] of Object.entries(units)) {
+      if (!done.some((name) => runs.some((run) => used(run, name)?.[key] > 0)))
+        continue
+      const rows = (rest) =>
+        done.map((name) =>
+          row(
+            name,
+            (run) => {
+              const use = used(run, name)
+              return use
+                ? (use[key] - rest(run.name, key) * use.wall) / use.count
+                : NaN
+            },
+            page,
+          ),
+        )
       console.log(
-        `\n### ${page}: processor time of all threads and processes for one change or one frame, ms`,
+        `\n### ${page}: ${unit} of all threads and processes for one change`,
       )
       table(
-        head('everything'),
+        head('with the frames between the changes'),
         rows(() => 0),
       )
       if (runs.some((run) => used(run, 'idle')))
-        table(head('without what the engine uses at rest'), rows(idleOf))
+        table(head('without what the engine uses at rest'), rows(restOf))
     }
   }
   if (runs.some((run) => used(run, 'idle'))) {
     console.log('\n### At rest')
     table(head(''), [
-      row('processor, % of one core', (run) =>
-        used(run, 'idle') ? rate(run) * 100 : NaN,
+      row('processor, % of one core', (run) => rate(run) * 100),
+      row(
+        'million instructions in a second',
+        (run) => rate(run, 'instructions') * 1000,
       ),
       row('memory after the first content, MB', (run) =>
         memoryAt(run, 'mounted'),
@@ -217,40 +227,6 @@ export function printReport(all) {
       row('memory at rest, MB', (run) => used(run, 'idle')?.memory),
       row('memory at the end, MB', (run) => memoryAt(run, 'end')),
     ])
-  }
-  const scrolls = costs.filter((name) => runs.some((run) => run[name]?.work))
-  if (scrolls.length) {
-    console.log('\n### Scrolling, ms')
-    const part = (name, key, p) => (run) =>
-      run[name] ? at(run[name][key].slice(5), p) : NaN
-    table(
-      head('test'),
-      scrolls
-        .flatMap((name) => [
-          row(
-            `**${name}**: work of the main thread, median`,
-            part(name, 'work', 0.5),
-          ),
-          row(`${name}: work, 95 %`, part(name, 'work', 0.95)),
-          row(`${name}: work, slowest`, part(name, 'work', 1)),
-          row(
-            `${name}: frame to frame, median`,
-            part(name, 'intervals', 0.5),
-          ).slice(0, names.length + 1),
-          row(`${name}: late frames (over 25 ms), %`, (run) =>
-            run[name]
-              ? (100 *
-                  run[name].intervals.slice(5).filter((time) => time > 25)
-                    .length) /
-                (run[name].intervals.length - 5)
-              : NaN,
-          ).slice(0, names.length + 1),
-        ])
-        .map((line) => [
-          ...line,
-          ...Array(head('').length - line.length).fill(''),
-        ]),
-    )
   }
   if (runs.some((run) => run.keys)) {
     console.log('\n### One key into a field with v-model, ms')

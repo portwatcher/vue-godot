@@ -26,7 +26,6 @@ export async function startServer(site) {
     origin: '',
     runner: null,
     usage: {},
-    swipes: {},
     done: null,
     result: null,
   }
@@ -43,8 +42,6 @@ export async function startServer(site) {
       }
     } else if (name === 'key')
       await server.runner.key(url.searchParams.get('text'))
-    else if (name === 'swipe')
-      server.swipes[url.searchParams.get('label')] = await server.runner.swipe()
     else if (name === 'profile') await server.runner.profile()
     else if (name === 'hello')
       await server.runner.hello?.(Number(url.searchParams.get('pid')))
@@ -82,7 +79,6 @@ export async function startServer(site) {
   server.race = async (runner, launch, timeout = 240_000) => {
     server.runner = runner
     server.usage = {}
-    server.swipes = {}
     const result = new Promise((done, fail) => {
       server.done = done
       runner.failed = fail
@@ -100,7 +96,6 @@ export async function startServer(site) {
       return {
         ...(await Promise.race([result, late])),
         usage: server.usage,
-        swipes: server.swipes,
       }
     } finally {
       clearTimeout(timer)

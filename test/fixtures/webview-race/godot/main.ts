@@ -43,11 +43,9 @@ const readJson = (path: string): Partial<Job> =>
 
 export default class Race extends Control {
   private surface!: CssSurface
-  private started = 0
   private drawing = 0
   private painted = 0
   private waiting: ((work: FrameWork) => void) | null = null
-  private record: ((start: number, end: number) => void) | null = null
 
   /** Without a window, Godot learns its size from the script that started it, some frames later. */
   _process(): void {
@@ -86,7 +84,6 @@ export default class Race extends Control {
       safeArea: [0, 0, 0, 0],
     })
 
-    this.get_tree().process_frame.connect(() => (this.started = now()))
     RenderingServer.frame_pre_draw.connect(() => (this.drawing = now()))
     RenderingServer.frame_post_draw.connect(() => this.drawn())
     const raceShown = (): void => {
@@ -103,7 +100,6 @@ export default class Race extends Control {
 
   private drawn(): void {
     const end = now()
-    this.record?.(this.started, end)
     const { waiting } = this
     this.waiting = null
     waiting?.({ paint: this.painted, draw: end - this.drawing })
@@ -121,24 +117,6 @@ export default class Race extends Control {
           this.surface.paint()
           this.painted = now() - start
           this.waiting = done
-        }),
-      frames: (count, tick) =>
-        new Promise((done) => {
-          const [work, starts]: number[][] = [[], []]
-          const step = (): void => {
-            tick()
-            if (starts.length + 1 < count) requestAnimationFrame(step)
-          }
-          requestAnimationFrame(() => {
-            this.record = (start, end) => {
-              starts.push(start)
-              work.push(end - start)
-              if (work.length < count) return
-              this.record = null
-              done({ work, starts })
-            }
-            step()
-          })
         }),
       key: async (character) => {
         for (const pressed of [true, false]) {
