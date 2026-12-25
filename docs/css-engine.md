@@ -303,6 +303,9 @@ Special attributes:
   last 100 ms of the finger, weighted to its end as on Android.
 - A finger ends every throw, wherever it comes down, as in Chrome. On the content that moves, the tap does nothing else. Elsewhere, such
   as on a tab bar, it also clicks. A mouse button, a `click()` of a script and the back button of the system end no throw.
+- A script ends a throw with `overflow: hidden`, as in Chrome: the first frame that shows it ends the throw, for each axis by itself, and it
+  does not go on when the box can scroll again. So set it, wait for two `requestAnimationFrame`, and take it away. Styles that change and
+  come back before a frame do nothing. The smooth scroll of a script goes on in such a box.
 - A script that sets the scroll position does not end a throw: it goes on from there with the way that is left, as in Chrome. A
   list can correct its position while it moves. `behavior: 'smooth'` and a new finger end it.
 - A notch of a mouse wheel scrolls 100 px in 200 ms with the curve of Chrome, a longer way in less time, and at most by what
