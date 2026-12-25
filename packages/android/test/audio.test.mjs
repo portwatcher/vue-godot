@@ -104,6 +104,31 @@ test('getUserMedia: asks for the permission, gives a track, and ends it', async 
   assert.equal(ended, 1)
 })
 
+test('enumerateDevices: the names of the add-on, without a question and without a capture', async () => {
+  const devices = [{ id: 'built-in', name: 'Microphone' }]
+  const native = installNative({ readMicrophones: () => dictionary({ devices: godotArray(devices.map(dictionary)) }) })
+  native.permissions.microphone = 'prompt'
+  install()
+  const adapter = device.deviceCapabilities.getAdapter('media-devices')
+  assert.deepEqual(await adapter.enumerateDevices(), [{ deviceId: 'built-in', kind: 'audioinput', label: 'Microphone' }])
+  assert.equal(native.named('startMicrophone').length + native.named('requestPermission').length, 0)
+  devices.pop()
+  assert.deepEqual(await adapter.enumerateDevices(), [])
+})
+
+test('enumerateDevices: an add-on from before the list says that it is too old', async () => {
+  const native = installNative()
+  native.permissions.microphone = 'granted'
+  install()
+  const adapter = device.deviceCapabilities.getAdapter('media-devices')
+  await assert.rejects(adapter.enumerateDevices(), /newer version of the add-on vuegodot_android/)
+  // It does not know which one is the first, so it opens the only one it can.
+  const request = adapter.getUserMedia({ audio: { deviceId: { exact: 'built-in' } } })
+  await settle()
+  native.push({ type: 'microphone', id: native.named('startMicrophone')[0][0], state: 'started', echoCancellation: true, noiseSuppression: true })
+  assert.equal('deviceId' in (await request).getTracks()[0].getSettings(), false)
+})
+
 test('getUserMedia: a refusal, a camera and a service that is off reject', async () => {
   const native = installNative()
   native.permissions.microphone = 'denied'

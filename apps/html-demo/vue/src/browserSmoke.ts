@@ -12,6 +12,7 @@ import {
   getRegisteredNotificationAdapter,
   isClipboardSupported,
   isVibrationSupported,
+  mediaDevices,
   readDeviceMotion,
   readDeviceOrientation,
   setNavigatorOnline,
@@ -92,6 +93,7 @@ export const requiredBrowserSmokeNames = [
   'device adapter guards',
   'device geolocation adapter',
   'device media devices adapter',
+  'navigator.mediaDevices.enumerateDevices',
   'localStorage',
   'sessionStorage',
   'queueMicrotask',
@@ -922,6 +924,41 @@ export async function runBrowserSmokeTests(
     )
   } catch (error) {
     results.push(failFromError('device media devices adapter', error))
+  }
+
+  try {
+    // The adapter of a platform package stays. Without one, two made-up devices show what the app sees.
+    const own = getRegisteredMediaDevicesAdapter()
+      ? null
+      : createMediaDevicesAdapter({
+          pluginName: 'html-demo-list',
+          getUserMedia() {
+            throw new Error('The list must not open a device')
+          },
+          enumerateDevices: () => [
+            { deviceId: 'demo-1', kind: 'audioinput', label: 'Demo one' },
+            { deviceId: 'demo-2', kind: 'audioinput', label: 'Demo two' },
+          ],
+        })
+    const unregister = own ? registerDeviceCapability(own) : null
+    try {
+      const devices = await mediaDevices.enumerateDevices()
+      // Nobody has allowed the made-up ones, so the app sees one entry without a name.
+      const isHidden = devices.length === 1 && devices[0]?.label === ''
+      results.push(
+        devices.every((device) => device instanceof MediaDeviceInfo) &&
+          (!own || isHidden)
+          ? pass('navigator.mediaDevices.enumerateDevices', 'ok')
+          : fail(
+              'navigator.mediaDevices.enumerateDevices',
+              JSON.stringify(devices),
+            ),
+      )
+    } finally {
+      unregister?.()
+    }
+  } catch (error) {
+    results.push(failFromError('navigator.mediaDevices.enumerateDevices', error))
   }
 
   try {

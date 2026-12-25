@@ -36,4 +36,14 @@ class AudioTest {
         assertEquals("bluetooth", AudioSession.outputOf(listOf(2, 26)))
         assertEquals("other", AudioSession.outputOf(emptyList()))
     }
+
+    @Test
+    fun microphonesWithoutOtherInputs() {
+        // 7 Bluetooth for calls, 15 built-in, 16 FM radio, 18 telephony, 22 USB headset, 25 the sound of other apps.
+        val inputs = listOf(15 to "Phone", 7 to "Headphones", 18 to "Phone", 15 to "Phone", 16 to "Phone", 22 to "USB Audio", 25 to "Phone")
+        val microphones = AudioSession.microphonesOf(inputs)
+        assertEquals(listOf("USB Audio", "Microphone", "Headphones"), microphones.map { it["name"] })
+        assertEquals(listOf("22:USB Audio", "built-in", "7:Headphones"), microphones.map { it["id"] })
+        assertEquals(emptyList<Map<String, String>>(), AudioSession.microphonesOf(listOf(18 to "Phone")))
+    }
 }

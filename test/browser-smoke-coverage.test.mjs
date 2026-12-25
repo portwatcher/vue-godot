@@ -51,6 +51,7 @@ const expectedSmokeNames = [
   'device adapter guards',
   'device geolocation adapter',
   'device media devices adapter',
+  'navigator.mediaDevices.enumerateDevices',
   'localStorage',
   'sessionStorage',
   'queueMicrotask',
