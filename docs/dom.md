@@ -142,17 +142,16 @@ app.mount(second.body)
    `element.ownerDocument.defaultView`. The alternative, the window of the last event, would be right more often, but
    then a press in one window could change what running code of another one reads.
 
-**Cost for one window.** `document` stays a plain value on `globalThis` and the timers stay as they are until a second document is attached.
-Before that, an insert compares two references, and an event reads one flag. `npm run bench` before and after has to
-show no difference beyond its noise.
+**Cost for one window.** An insert compares two references. With point 4, `document` would stay a plain value on `globalThis`, and the timers
+would stay as they are, until a second document is attached.
 
 **Not part of this:** `location`, `history`, storage and cookies are the ones of the app, so a router in a second window needs
 `createMemoryHistory()`. The app closes a window itself: `app.unmount()`, `second.detach()`, `host.dispose()`. `window.open()` still goes to
 `document.onNavigate`. Each `SurfaceHost` loads its tables and fonts again. `hasFocus()` does not know which window is in front.
 
-**Steps**, each a commit: adoption and `defaultView`; the globals; `@vue-godot/dom/vue` (`vue` as an optional peer dependency). **Tests:**
-two documents on two `FakeHost`s, with components of both in one flush, a node that moves from one to the other, and no id left behind;
-then a Godot `Window` with its own `SurfaceHost`, real input events in both windows, and the boxes of the same component in both.
+**Tests.** `packages/dom/test/windows.test.mjs`: two documents on two `FakeHost`s, components of both, nodes that move from one to the
+other, and no id left behind. `npm run test:windows`: a Godot `Window` with its own `SurfaceHost`, real input events in both windows, and
+the boxes of the same component in both. It runs without a display, where Godot draws the second window inside the first one.
 
 ## DOM members
 
