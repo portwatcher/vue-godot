@@ -3,7 +3,7 @@
 //   GODOT_BIN=<godot> CHROME_BIN=<chrome> [GODOT_JS_RUNTIME_ADDON=<addon dir>] npm run smoke
 //
 // It needs `npm run build:native` and a Rust toolchain. CHROME_BIN is a Chrome for tests, not the one of your desktop.
-// SUITES=peer,media,copy,desktop runs only some of the suites, CASES='TCP|TLS' only some cases of the pictures. SUITES=microphone
+// SUITES=peer,media,copy,page,pageCopy,desktop runs only some of the suites, CASES='TCP|TLS' only some cases of the pictures. SUITES=microphone
 // opens the real microphone and needs a person. For pictures Godot draws, but shows no window on a Mac.
 // There is no sound: Chrome is muted, and Godot uses its silent driver.
 import { execFileSync, spawn } from 'node:child_process'
@@ -17,6 +17,7 @@ import { createInterface } from 'node:readline'
 import { text } from 'node:stream/consumers'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
+import { compileCss } from '../../css/dist/compiler/index.js'
 import { resolveGodotCommand } from '../../../scripts/smoke-utils.mjs'
 import { Batches } from '../test/smoke/batches.mjs'
 import { runSuite } from '../../../scripts/utils/runtime-suite.mjs'
@@ -24,23 +25,28 @@ import { preparePatchedCrates } from './patched-crates.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const desktop = { file: 'desktop.suite.ts', addon: process.env.VUEGODOT_DESKTOP_ADDON ?? path.join(root, '../desktop/addon/vuegodot_desktop') }
+const page = { file: 'page.suite.ts', addon: process.env.VUEGODOT_CSS_ADDON ?? path.join(root, '../css/addon/vuegodot_css'), cases: '' }
 const SUITES = {
   peer: { file: 'peer.suite.ts' },
   // The pictures stay in the memory of the decoder.
   media: { file: 'media.suite.ts', renderer: 'mobile', cases: '' },
   // Godot gets a copy of each picture.
   copy: { file: 'media.suite.ts', renderer: 'gl_compatibility', cases: 'directly|size|nothing' },
+  // `<video>` in a page of `@vue-godot/dom`, in both ways. Needs the add-on of `@vue-godot/css`.
+  page: { ...page, renderer: 'mobile' },
+  pageCopy: { ...page, renderer: 'gl_compatibility' },
   // Needs the add-on of `@vue-godot/desktop`, which makes a tone in place of the microphone.
   desktop: { ...desktop, env: { VUEGODOT_DESKTOP_TEST_MICROPHONE_FAKE: '1', VUEGODOT_DESKTOP_TEST_MICROPHONE_STATUS: 'granted' } },
   // Only on request: opens the real microphone, and macOS can ask for the permission.
   microphone: { ...desktop, env: { VG_MICROPHONE: 'manual' }, isManual: true },
 }
 const suites = process.env.SUITES?.split(',') ?? Object.keys(SUITES).filter((name) => !SUITES[name].isManual)
-const page = pathToFileURL(path.join(root, 'test/smoke/chrome.html')).href
+const chromePage = pathToFileURL(path.join(root, 'test/smoke/chrome.html')).href
 
+/** The editor of Godot, which runs the suites, loads the debug libraries. */
 function hasLibrary(addon) {
   const folder = path.join(addon, 'bin')
-  return fs.existsSync(folder) && fs.readdirSync(folder).length > 0
+  return fs.existsSync(folder) && fs.readdirSync(folder).some((name) => name.includes('template_debug'))
 }
 
 /** Starts Godot as the Finder does. Else macOS asks for the terminal, and not for Godot. */
@@ -98,7 +104,7 @@ async function startChrome(executablePath) {
   })
   const tab = await browser.newPage()
   tab.on('pageerror', (error) => console.error('Chrome:', error))
-  await tab.goto(page)
+  await tab.goto(chromePage)
   const batches = new Batches()
   const server = http.createServer(async (request, response) => {
     const call = JSON.parse(await text(request))
@@ -130,6 +136,9 @@ if (!godot || !chromePath) {
   console.log('[webrtc-smoke] skipped: set GODOT_BIN and CHROME_BIN')
 } else {
   await preparePatchedCrates()
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-webrtc-'))
+  const userAgentStyles = path.join(work, 'ua.vgcss')
+  fs.writeFileSync(userAgentStyles, compileCss(fs.readFileSync(path.join(root, '../css/src/ua.css'), 'utf8')).table)
   const turn = await startTurnServer()
   let chrome
   try {
@@ -137,14 +146,14 @@ if (!godot || !chromePath) {
     for (const name of suites) {
       const { file, renderer, cases = '', addon, env, isManual } = SUITES[name]
       if (addon && !hasLibrary(addon)) {
-        console.log(`[webrtc-smoke] ${name} skipped: no library in ${addon}, set VUEGODOT_DESKTOP_ADDON`)
+        console.log(`[webrtc-smoke] ${name} skipped: no debug library in ${addon}. Run its build:native with --target template_debug, or set VUEGODOT_CSS_ADDON or VUEGODOT_DESKTOP_ADDON`)
         continue
       }
       const folder = isManual ? fs.mkdtempSync(path.join(os.tmpdir(), 'vg-microphone-')) : null
       if (isManual) console.log('macOS can ask for the microphone now. Then speak for 10 seconds.')
       const ok = await runSuite(folder ? throughLaunchServices(godot, folder) : godot, path.join(root, 'test/smoke', file), {
         trustedCertificate: turn.authority,
-        env: { ...env, VG_CASES: process.env.CASES ?? cases, VG_CHROME: chrome.url, VG_TURN: JSON.stringify(turn.settings) },
+        env: { ...env, VG_CASES: process.env.CASES ?? cases, VG_CHROME: chrome.url, VG_TURN: JSON.stringify(turn.settings), VG_UA: userAgentStyles },
         addons: [path.join(root, 'addon/vuegodot_webrtc'), ...(addon ? [addon] : [])],
         // As on a screen: the events of the connection come once for each frame.
         godotArguments: ['--max-fps', '60'],
@@ -157,5 +166,6 @@ if (!godot || !chromePath) {
   } finally {
     await chrome?.stop()
     turn.stop()
+    fs.rmSync(work, { recursive: true })
   }
 }
