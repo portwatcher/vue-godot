@@ -167,18 +167,21 @@ JavaScriptProjectRuntime *JavaScriptLanguage::project_runtime() {
 }
 
 void JavaScriptLanguage::record_exception(const JavaScriptException &exception) {
-	debug_error = godot_string(format_exception(exception));
-	debug_frames.clear();
 	DebugFrame frame;
 	frame.source = godot_string(exception.source);
 	frame.function = exception.name.empty()
 			? godot::String("<module>")
 			: godot_string(exception.name);
 	frame.line = exception.line > 0 ? exception.line : -1;
+	const godot::String error = godot_string(format_exception(exception));
+	std::lock_guard<std::mutex> lock(debug_mutex);
+	debug_error = error;
+	debug_frames.clear();
 	debug_frames.push_back(std::move(frame));
 }
 
 void JavaScriptLanguage::clear_debug_error() {
+	std::lock_guard<std::mutex> lock(debug_mutex);
 	debug_error = godot::String();
 	debug_frames.clear();
 }
@@ -476,26 +479,31 @@ void JavaScriptLanguage::_thread_exit() {
 }
 
 godot::String JavaScriptLanguage::_debug_get_error() const {
+	std::lock_guard<std::mutex> lock(debug_mutex);
 	return debug_error;
 }
 
 int32_t JavaScriptLanguage::_debug_get_stack_level_count() const {
+	std::lock_guard<std::mutex> lock(debug_mutex);
 	return static_cast<int32_t>(debug_frames.size());
 }
 
 int32_t JavaScriptLanguage::_debug_get_stack_level_line(int32_t level) const {
+	std::lock_guard<std::mutex> lock(debug_mutex);
 	return level >= 0 && level < static_cast<int32_t>(debug_frames.size())
 			? debug_frames[static_cast<std::size_t>(level)].line
 			: -1;
 }
 
 godot::String JavaScriptLanguage::_debug_get_stack_level_function(int32_t level) const {
+	std::lock_guard<std::mutex> lock(debug_mutex);
 	return level >= 0 && level < static_cast<int32_t>(debug_frames.size())
 			? debug_frames[static_cast<std::size_t>(level)].function
 			: godot::String();
 }
 
 godot::String JavaScriptLanguage::_debug_get_stack_level_source(int32_t level) const {
+	std::lock_guard<std::mutex> lock(debug_mutex);
 	return level >= 0 && level < static_cast<int32_t>(debug_frames.size())
 			? debug_frames[static_cast<std::size_t>(level)].source
 			: godot::String();
@@ -532,8 +540,13 @@ godot::String JavaScriptLanguage::_debug_parse_stack_level_expression(
 }
 
 godot::TypedArray<godot::Dictionary> JavaScriptLanguage::_debug_get_current_stack_info() {
+	std::vector<DebugFrame> frames;
+	{
+		std::lock_guard<std::mutex> lock(debug_mutex);
+		frames = debug_frames;
+	}
 	godot::TypedArray<godot::Dictionary> stack;
-	for (const DebugFrame &frame : debug_frames) {
+	for (const DebugFrame &frame : frames) {
 		godot::Dictionary entry;
 		entry["file"] = frame.source;
 		entry["func"] = frame.function;

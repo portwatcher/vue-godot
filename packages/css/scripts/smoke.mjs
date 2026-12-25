@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { ChangeBatch } from '../dist/index.js'
 import { caretSteps } from './carets.mjs'
-import { artifacts, packBatch, preparePage, runGodot } from './lib.mjs'
+import { artifacts, FONT, packBatch, preparePage, runGodot } from './lib.mjs'
 
 const page = await preparePage('controls')
 const { nodes } = page.chrome
@@ -224,6 +224,40 @@ for (const [from, to] of [[420, 480], [420, 320], [160, 420]]) {
     assert.deepEqual(moved, fresh)
   })
 }
+// ------------------------------------------------ texts that are shaped already
+
+const shown = await preparePage('same-texts')
+const words = shown.chrome.nodes.filter((node) => node.text?.trim())
+const write = (change) => {
+  const batch = new ChangeBatch()
+  words.forEach((node, index) => batch.setText(node.id, change(index)))
+  return packBatch(batch.take()).toString('base64')
+}
+// Each element gets the text of another one, also from a script that is written the other way.
+const [moved, back, none] = [write((index) => words[(index + 5) % words.length].text), write((index) => words[index].text), write(() => '')]
+const looks = (steps, more) => runGodot({ ...shown.job, ...more, mode: 'texts', steps }).looks
+const places = ({ rects, lines }) => ({ rects, lines })
+const [start, other, again] = looks([{ batch: moved }, { batch: back }])
+step('a text that comes back looks as before', () => assert.deepEqual(places(again), places(start)))
+step('a text that another element had looks as a new one', () => assert.deepEqual(places(other), places(looks([{ batch: none }, { batch: moved }]).at(-1))))
+step('the same text is shaped once', () => assert.ok(start.stats.texts < words.length - 3, `${start.stats.texts} texts for ${words.length} nodes`))
+step('another density forgets the texts that nobody shows', () => {
+  const [, , changed, late] = looks([{ batch: none }, { ratio: 2.625 }, { batch: back }])
+  assert.equal(changed.stats.idle_text_bytes, 0)
+  assert.deepEqual(places(late), places(looks([], { ratio: 2.625 })[0]))
+})
+step('another font forgets them too', () => {
+  const [, idle, changed, late] = looks([{ batch: none }, { font: { ...FONT, family: 'Late' } }, { batch: back }])
+  assert.ok(idle.stats.idle_text_bytes > 0)
+  assert.equal(changed.stats.idle_text_bytes, 0)
+  assert.deepEqual(places(late), places(start))
+})
+step('texts that nobody shows have a limit', () => {
+  const many = Array.from({ length: 60 }, (_, round) => ({ batch: write((index) => `${round} ${index} ${'many short words '.repeat(12)}`) }))
+  const bytes = looks(many).map((look) => look.stats.idle_text_bytes)
+  assert.ok(Math.max(...bytes) > 3.5 * 2 ** 20 && Math.max(...bytes) <= 4 * 2 ** 20, `${Math.max(...bytes)} bytes`)
+})
+
 const hidden = await preparePage('blurs')
 step('a new density makes the blurred pictures again', () => {
   const shot = (name, more) => {

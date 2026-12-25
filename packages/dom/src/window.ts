@@ -169,6 +169,7 @@ export class WindowTarget extends EventTarget {
     host?.setEnvironment(environment)
     for (const query of this.queries) query._update()
     checkIntersections(this.document._bridge)
+    if (environment.hover) this.document._bridge.watchStates()
     for (const image of [...this.document._images]) image._environmentChanged()
     if (old.width !== environment.width || old.height !== environment.height) this.dispatchEvent(new Event('resize'))
   }

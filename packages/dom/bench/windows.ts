@@ -2,11 +2,12 @@
 import './browser'
 import { document } from '../src/install'
 import { SurfaceHost } from '@vue-godot/css/host'
-import { ColorRect, Control, FileAccess, ImageTexture, Image as Picture, type InputEvent, InputEventKey, InputEventMouseButton, InputEventMouseMotion, Key, OS, Vector2, Vector2i, type Viewport, Window } from 'godot'
+import { ColorRect, Control, Engine, FileAccess, ImageTexture, Image as Picture, OS, Vector2, Vector2i, type Viewport, Window } from 'godot'
 import { createApp, defineComponent, h, nextTick, onMounted, reactive, ref, Teleport, Transition, vModelText, withDirectives } from 'vue'
 import { Document, type GodotViewElement, type HTMLDialogElement, type HTMLElement, type HTMLInputElement } from '../src/index'
 import { createWindowApp, useWindow } from '../src/vue'
 import { createHost, type SurfaceJob } from './hosts'
+import { Mouse } from './mouse'
 
 type Named = 'first' | 'second'
 interface Check {
@@ -33,6 +34,8 @@ export default class Windows extends Control {
   private readonly frames = (frames: number): Promise<void> => new Promise((done) => this.waiting.push({ frames, done }))
 
   private async run(): Promise<void> {
+    // The checks wait for a number of frames. Without a display nothing else limits them.
+    Engine.max_fps = 200
     const args = OS.get_cmdline_user_args()
     const job = JSON.parse(FileAccess.get_file_as_string(String(args[0]))) as SurfaceJob & { out: string }
     const checks: Check[] = []
@@ -62,32 +65,8 @@ export default class Windows extends Control {
     const empty = [pages.first._bridge.size, pages.second._bridge.size]
 
     // -------------------------------------------------------------- input
-    const send = async (name: Named, ...events: InputEvent[]): Promise<void> => {
-      for (const event of events) viewports[name].push_input(event, true)
-      await this.frames(3)
-    }
-    const press = async (name: Named, element: HTMLElement): Promise<void> => {
-      const box = element.getBoundingClientRect()
-      const position = new Vector2(box.x + box.width / 2, box.y + box.height / 2)
-      const move = new InputEventMouseMotion()
-      move.position = position
-      const buttons = [true, false].map((pressed) => {
-        const event = new InputEventMouseButton()
-        event.position = position
-        event.button_index = 1
-        event.button_mask = pressed ? 1 : 0
-        event.pressed = pressed
-        return event
-      })
-      await send(name, move, ...buttons)
-    }
-    const key = (name: Named, code: Key, unicode = 0): Promise<void> => send(name, ...[true, false].map((pressed) => {
-      const event = new InputEventKey()
-      event.keycode = event.physical_keycode = code
-      event.unicode = pressed ? unicode : 0
-      event.pressed = pressed
-      return event
-    }))
+    const mice = { first: new Mouse(viewports.first, this.frames), second: new Mouse(viewports.second, this.frames) }
+    const press = (name: Named, element: HTMLElement): Promise<void> => mice[name].click(element)
 
     // --------------------------------------------------------- components
     const store = reactive({ text: 'a', count: 0 })
@@ -147,15 +126,15 @@ export default class Windows extends Control {
     equal('a press in the first window', [log.splice(0), store.count], [['first'], 2])
     await press('second', find('second', 'input'))
     equal('each window has its own focus', [pages.second.activeElement.localName, pages.first.activeElement.localName], ['input', 'button'])
-    await key('second', Key.KEY_END)
-    await key('second', Key.KEY_B, 'b'.codePointAt(0))
+    await mice.second.key('End')
+    await mice.second.key('b')
     await nextTick()
     equal('typing in the second window', [store.text, (find('first', 'input') as HTMLInputElement).value, find('first', 'p').textContent], ['ab', 'ab', 'ab'])
 
     for (const name of ['first', 'second'] as const) await press(name, find(name, '.btn:not(.btn-primary)'))
     const open = (): boolean[] => [pages.first, pages.second].map((page) => (page.querySelector('dialog') as HTMLDialogElement).open)
     equal('a dialog in each window', open(), [true, true])
-    await key('second', Key.KEY_ESCAPE)
+    await mice.second.key('Escape')
     equal('Escape closes the dialog of its window', [open(), log.splice(0)], [[true, false], ['second closed']])
     equal('Back of the first window', [document.handleBack(), open()], [true, [false, false]])
 
@@ -235,8 +214,8 @@ export default class Windows extends Control {
     const surfaceOf = (): string => (Object.entries(hosts).find(([, host]) => host.control.is_ancestor_of(control))?.[0] ?? 'none')
     equal('a control in the first window', [surfaceOf(), control.size.x, control.size.y], ['first', 80, 40])
     await press('first', field)
-    await key('first', Key.KEY_END)
-    await key('first', Key.KEY_C, 'c'.codePointAt(0))
+    await mice.first.key('End')
+    await mice.first.key('c')
     let resized = 0
     const sizes = new ResizeObserver(() => resized++)
     sizes.observe(scene as never)

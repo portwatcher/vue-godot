@@ -290,8 +290,8 @@ export class FakeHost implements ElementHost {
     this.pointer('pointerup', target, init)
     return this.pointer('click', target, { detail: 1, ...init })
   }
-  key(target: NodeId, key: string, init: { shift?: boolean } = {}): EventAnswer {
-    const base = { target, key, code: key, repeat: false, alt: false, ctrl: false, meta: false, shift: init.shift === true }
+  key(target: NodeId, key: string, init: Partial<Record<'alt' | 'ctrl' | 'meta' | 'shift', boolean>> = {}): EventAnswer {
+    const base = { target, key, code: key, repeat: false, alt: false, ctrl: false, meta: false, shift: false, ...init }
     const answer = this.send({ ...base, type: 'keydown' })
     this.send({ ...base, type: 'keyup' })
     return answer

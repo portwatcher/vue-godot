@@ -162,3 +162,10 @@ export async function runProject(name, job, { window = false, vsync = false } = 
   const log = output.split('\n').filter((line) => /ERROR|WARNING/.test(line))
   return { answer: JSON.parse(fs.readFileSync(out, 'utf8')), log }
 }
+
+/** Prints the checks of a run on the engine. A failed check or an error of Godot fails the script. */
+export function report({ answer: { checks }, log }) {
+  for (const { name, passed, found } of checks) console.log(`${passed ? 'ok ' : 'NOT OK'} ${name}: ${found}`)
+  if (log.length) console.log([...new Set(log)].slice(0, 10).join('\n'))
+  if (log.length || checks.some((check) => !check.passed)) process.exitCode = 1
+}
