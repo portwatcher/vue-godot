@@ -242,7 +242,7 @@ Vue Router 4 does not accept the release candidate as a peer: npm needs an `over
 | `npm run bench` | Cost of the renderers in `godot-js-runtime` |
 | `npm run bench:vapor` | The same pages with the virtual DOM of Vue 3.5 and 3.6, with Vapor, and mixed: time, heap and bundle. `-- --engine` adds the steps of the engine, `--starts`, `--rounds`, `--pages` and `--variants` choose the amount |
 | `npm run test:windows` | Two Godot windows with a document each, without a display: real input into both, dialogs, focus, sizes, nodes that move, and a window that closes |
-| `npm run test:desktop` | One page with a real mouse and real keys, without a display: lists beside their control, their keys and places, and scrolling by a script. A part of it also runs in Chrome (or `CHROME_BIN`) and has to give the same answers. `-- --draw` also takes pictures, without a window on a Mac |
+| `npm run test:desktop` | One page with a real mouse and real keys, without a display: lists beside their control, their keys and places, also in a dialog, and scrolling by a script. A part of it also runs in Chrome (or `CHROME_BIN`) and has to give the same answers. `-- --draw` also takes pictures, without a window on a Mac |
 | `npm run test:phone` | One app that mounts 1,002 elements, scrolls a virtual list, types, counts the frames from a key to the update of Vue, opens a dialog and plays whole sounds from `http:`, `data:` and `blob:`, with the time of each part. `-- --export` makes the APK, `-- --run` runs it on the device in `ANDROID_SERIAL` |
 
 `test:slice`, `test:windows`, `test:desktop`, `bench` and `bench:vapor` need `GODOT_BIN`, `GODOT_JS_RUNTIME` (an unpacked `addons/godot_js_runtime` of a release) and

@@ -86,6 +86,7 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 - **The list of a `<select>` and the palette of a color field** depend on `Environment.hover`. With a mouse they open below the control, or above it
   when there is more space, with the font and the colors of the control, and the page behind does not get darker. On a touch screen they are a sheet in the middle.
   A list stays inside the window of its document, so a small window gets a list that scrolls. A new size of the window closes it.
+  When something scrolls below it, it goes with its control. In a modal dialog it opens above the dialog, may be larger, and closes first.
 - **Keys of a `<select>`** are those of Chrome on Windows and Linux, on every system. Closed: arrows, Home, End, the Page keys and the first letters change the value;
   Space, Enter, F4 and Alt with an arrow open the list. Open: the same keys and the mouse move a mark, Enter, Space, Tab or a click take it, and Escape,
   Alt with an arrow or a click beside the list change nothing. Chrome on macOS opens the list of the system instead.
@@ -397,7 +398,8 @@ every week. Or a `document` whose elements own Godot nodes, as this package does
 
 - `npm run test:desktop`: one page with a mouse and a keyboard. `bench/desktop-page.ts` runs in Chrome too, with the input of Playwright, and
   every answer has to be the same: the order of `scroll` and frame callbacks after each way in which a script scrolls, `:hover` and `:active`, a press of the right button
-  in a selection, and the events of each button. `bench/desktop.ts` runs on the engine alone: the lists of `<select>`, the text of a `title`, the context menu with a clipboard of its
+  in a selection, and the events of each button. `bench/desktop.ts` runs on the engine alone: the lists of `<select>`,
+  the same list and the palette from inside a modal dialog and an entry that a press outside closes, the text of a `title`, the context menu with a clipboard of its
   own, and that the first picture after a jump in a long list has its rows.
 
 - `npm run test:nuxt -- <folder with nuxt>`: the client bundle of a small Nuxt app (`bench/nuxt`) runs unchanged on `FakeHost`,

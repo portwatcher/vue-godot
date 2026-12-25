@@ -3,7 +3,7 @@ import './browser'
 import { document } from '../src/install'
 import { SurfaceHost } from '@vue-godot/css/host'
 import { Control, DisplayServer, Engine, FileAccess, OS, RenderingServer, Vector2, Vector2i } from 'godot'
-import type { HTMLElement, HTMLInputElement, HTMLSelectElement } from '../src/index'
+import type { HTMLDialogElement, HTMLElement, HTMLInputElement, HTMLSelectElement } from '../src/index'
 import { runDesktopPage } from './desktop-page'
 import { createHost, type SurfaceJob } from './hosts'
 import { middle, Mouse } from './mouse'
@@ -134,6 +134,104 @@ export default class Desktop extends Control {
     equal('palette: beside its field', round(overlay()!.getBoundingClientRect()).slice(0, 2), [Math.round(input.getBoundingClientRect().x), Math.round(input.getBoundingClientRect().bottom + 4)])
     await mouse.key('Escape')
     for (const type of ['mousedown', 'mouseup', 'click', 'blur', 'change'] as const) document.removeEventListener(type, listener, true)
+
+    // ------------------------------------------ lists inside of a dialog
+    // And inside of an entry that a press outside closes. This DOM has no `popover` attribute, so the check asks the engine for one.
+    const inside = `<div class="h-[500px]"></div><select class="select w-48">${options}</select><input type="color" value="#ff0000" class="block"><div class="h-[900px]"></div>`
+    const frame = 'position:fixed;inset:0;margin:auto;width:300px;height:260px;overflow-y:auto;padding:16px;background:#ffffff'
+    for (const kind of ['dialog', 'popover'] as const) {
+      const [holder] = await show(kind === 'dialog' ? `<dialog style="${frame}">${inside}</dialog>` : `<div style="${frame}">${inside}</div>`)
+      const heard: string[] = []
+      if (kind === 'dialog') {
+        for (const type of ['cancel', 'close']) holder.addEventListener(type, () => heard.push(type))
+        ;(holder as HTMLDialogElement).showModal()
+      } else {
+        holder._dismiss = (reason) => void heard.push(reason)
+        document._bridge.layers.push(holder)
+        host.showTopLayer(holder._id, 'auto')
+      }
+      const hear = (event: { type: string }): void => void heard.push(event.type)
+      for (const type of ['mousedown', 'click'] as const) document.addEventListener(type, hear, true)
+      const [choice, tint] = [holder.querySelector('select') as HTMLSelectElement, holder.querySelector('input') as HTMLInputElement]
+      holder.scrollTop = 400
+      await this.frames(3)
+      const open = async (control: HTMLElement): Promise<HTMLElement[]> => {
+        await mouse.click(control)
+        heard.length = 0
+        return [...overlay()!.querySelectorAll('button')] as HTMLElement[]
+      }
+      /** The distance to the left edge of the control, and to its nearer end. */
+      const gap = (control: HTMLElement): number[] => {
+        const [near, layer] = [control.getBoundingClientRect(), overlay()!.getBoundingClientRect()]
+        return [layer.x - near.x, Math.max(layer.y - near.bottom, near.y - layer.bottom)].map(Math.round)
+      }
+      /** The layer of the control is gone, its holder is not, and the control has the focus. */
+      const only = (control: HTMLElement): unknown[] => [overlay() === undefined, document._bridge.layers.length === 1 && document._bridge.layers[0] === holder, document.activeElement === control, heard.splice(0)]
+      const ONLY = [true, true, true, []]
+      const edges = holder.getBoundingClientRect()
+      const shade = draws ? color(Math.round(edges.x + 40), Math.round(edges.bottom + 4)) : ''
+      const [within, outside]: [number, number][] = [[edges.x + 150, edges.y + 20], [20, HEIGHT - 20]]
+
+      for (const [control, title, count] of [[choice, 'list', 5], [tint, 'palette', 36]] as const) {
+        const rows = await open(control)
+        equal(`${kind}: ${title} beside its control, past the edge of the ${kind}`, [gap(control), rows.length, overlay()!.getBoundingClientRect().bottom > edges.bottom], [[0, 4], count, true])
+        equal(`${kind}: ${title}, each button is on top`, rows.filter((row) => document._bridge.node(host.hitTest(...middle(row))) !== row).length, 0)
+        if (draws) {
+          await this.frames(2)
+          save(`${kind}-${title}`)
+          equal(`${kind}: ${title} is painted over it`, color(Math.round(edges.x + 40), Math.round(edges.bottom + 4)) !== shade, true)
+        }
+        await mouse.key('Escape')
+        equal(`${kind}: ${title}, Escape closes only it`, only(control), ONLY)
+        for (const [where, at] of [['in', within], ['outside of', outside]] as const) {
+          await open(control)
+          await mouse.click(at)
+          equal(`${kind}: ${title}, a press ${where} the ${kind} closes only it`, only(control), ONLY)
+        }
+        await open(control)
+        holder.scrollTop += 40
+        await this.frames(3)
+        equal(`${kind}: ${title} stays beside its control when a script scrolls`, gap(control), [0, 4])
+        await mouse.move(...within)
+        await mouse.wheel()
+        await this.frames(20)
+        equal(`${kind}: ${title}, and with the wheel`, [holder.scrollTop, gap(control)], [440, [0, 4]])
+        await mouse.key('Escape')
+        await mouse.wheel(false)
+        await this.frames(60)
+        const scrolled = holder.scrollTop
+        await open(control)
+        equal(`${kind}: ${title} beside its control after the wheel`, [scrolled < 440, gap(control)], [true, [0, 4]])
+        await mouse.key('Escape')
+        heard.length = 0
+        holder.scrollTop = 400
+        await this.frames(3)
+      }
+      const taken: string[] = []
+      for (const index of [1, 2, 3, 4, 0]) {
+        await mouse.click((await open(choice))[index])
+        taken.push(choice.value)
+      }
+      equal(`${kind}: a click takes each entry`, [taken, only(choice)], [['1', '2', '3', '4', '0'], ONLY])
+      await mouse.key('ArrowDown', { alt: true })
+      await mouse.key('End')
+      await mouse.key('Enter')
+      equal(`${kind}: keys take an entry`, [choice.value, only(choice)], ['4', ONLY])
+      const swatch = (await open(tint))[20]
+      await mouse.click(swatch)
+      equal(`${kind}: a click takes a color`, [tint.value === swatch.getAttribute('aria-label'), only(tint)], [true, ONLY])
+      await open(tint)
+      await mouse.click(overlay()!.querySelector('input') as HTMLElement)
+      await mouse.key('Home')
+      await mouse.key('End', { shift: true })
+      for (const letter of '#00ff00') await mouse.key(letter)
+      await mouse.key('Enter')
+      equal(`${kind}: the field takes a color`, [tint.value, only(tint)], ['#00ff00', ONLY])
+      await mouse.key('Escape')
+      equal(`${kind}: without a layer above it, Escape is for the ${kind}`, heard.splice(0), kind === 'dialog' ? ['cancel', 'close'] : ['escape'])
+      for (const type of ['mousedown', 'click'] as const) document.removeEventListener(type, hear, true)
+      if (kind === 'popover') document._bridge.leaveTopLayer(holder)
+    }
 
     // -------------------------------------------------------- context menu
     // A clipboard of the check: it must not touch the one of the computer.

@@ -114,8 +114,8 @@ export function place(root: HTMLElement, anchor: Edges, gap: number): void {
   if (tall < box.height) root.style.setProperty('max-height', `${tall}px`)
 }
 
-/** A box beside `anchor`. A press outside only closes it. Without `focus` the owner keeps the focus, also for the engine. */
-export function popup(owner: HTMLElement, className: string, styles: Styles, content: HTMLElement[], anchor: Edges, gap: number, closed: () => void, focus = true): Overlay {
+/** A box beside `anchor`, or beside its owner and where that scrolls to. A press outside only closes it. Without `focus` the owner keeps the focus, also for the engine. */
+export function popup(owner: HTMLElement, className: string, styles: Styles, content: HTMLElement[], anchor: Edges | null, gap: number, closed: () => void, focus = true): Overlay {
   const colors = palette(owner)
   // Not a `<dialog>`: its backdrop is dark.
   const box = make(owner, 'div', className, {
@@ -129,13 +129,16 @@ export function popup(owner: HTMLElement, className: string, styles: Styles, con
   const root = focus ? box : make(owner, 'div', '', { position: 'fixed', inset: '0', width: '100%', height: '100%', margin: '0', padding: '0', border: '0', background: 'transparent' }, [box])
   const view = owner.ownerDocument.defaultView
   const close = (): void => overlay.close()
+  const put = (): void => place(box, anchor ?? owner.getBoundingClientRect(), gap)
   const overlay: Overlay = new Overlay(root, owner, focus ? 'modal' : 'auto', () => {
     view.removeEventListener('resize', close)
+    view.removeEventListener('scroll', put, true)
     closed()
   })
   overlay.onShow = () => {
     view.addEventListener('resize', close)
-    place(box, anchor, gap)
+    if (!anchor) view.addEventListener('scroll', put, true)
+    put()
   }
   // The other button of the mouse too.
   closeBeside(overlay, box, 'click', 'contextmenu')

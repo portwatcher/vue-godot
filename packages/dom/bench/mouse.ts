@@ -64,6 +64,18 @@ export class Mouse {
     const at = Array.isArray(target) ? target : middle(target)
     return this.send(this.motion(...at), this.button(name, true), this.button(name, false))
   }
+  /** One step of the wheel where the mouse is. */
+  wheel(down = true): Promise<void> {
+    const index = down ? MouseButton.MOUSE_BUTTON_WHEEL_DOWN : MouseButton.MOUSE_BUTTON_WHEEL_UP
+    return this.send(...[true, false].map((pressed) => {
+      const event = new InputEventMouseButton()
+      event.position = this.at
+      event.button_index = index
+      event.factor = 1
+      event.pressed = pressed
+      return event
+    }))
+  }
   /** One key by its DOM name, or a letter. */
   key(name: string, { alt = false, ctrl = false, shift = false }: Held = {}): Promise<void> {
     const code = KEYS[name] ?? (name.toUpperCase().codePointAt(0) as Key)

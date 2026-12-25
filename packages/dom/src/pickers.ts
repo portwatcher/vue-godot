@@ -63,7 +63,7 @@ export function openOptions(select: HTMLSelectElement, closed: () => void): Over
   const overlay = beside
     ? popup(select, 'vg-picker', {
         'min-width': `${box.width}px`, 'font-family': look.getPropertyValue('font-family'), 'font-size': look.getPropertyValue('font-size') || '16px', 'line-height': '1.5', ...ownColors(select),
-      }, content, box, 4, closed)
+      }, content, null, 4, closed)
     : sheet(select, 'vg-picker', { width: '320px' }, content, closed)
   const { root } = overlay
   root.setAttribute('role', 'listbox')
@@ -135,7 +135,7 @@ export function openColors(input: HTMLInputElement, closed: () => void): Overlay
   field.value = input.value
 
   const overlay = opensBeside(input)
-    ? popup(input, 'vg-picker', { width: '320px' }, [grid, field], input.getBoundingClientRect(), 4, closed)
+    ? popup(input, 'vg-picker', { width: '320px' }, [grid, field], null, 4, closed)
     : sheet(input, 'vg-picker', { width: '320px' }, [grid, field], closed)
   const choose = (value: string): void => {
     const changed = value !== input.value
