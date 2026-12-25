@@ -41,6 +41,8 @@ public:
 	/// Ascent and descent of a font of 1 px.
 	Vector2 metrics(uint32_t font) const { return Vector2(fonts[font].ascent, fonts[font].descent); }
 	const String &language(uint32_t font) const { return fonts[font].language; }
+	/// How many fonts the list has. It grows with the first character that needs a system font.
+	size_t files_of(uint32_t font) const { return fonts[font].members.size(); }
 	/// `size` is in CSS pixels. Fonts with an optical size axis have another cut for each size.
 	void split(uint32_t font, float size, const String &text, std::vector<Part> &out);
 	/// How to shape and draw text of `size` CSS pixels.
@@ -85,8 +87,9 @@ private:
 		int weight = 400;
 		bool italic = false;
 		bool ranged = false;
-		/// Characters outside of ASCII that are known: a file has them, or the system has none.
-		HashSet<char32_t> seen;
+		/// Characters outside of ASCII that are known: a file has them, or the system has none. The number is the first member
+		/// to try for this character. It is 0 where Godot has to look through all of them.
+		HashMap<char32_t, uint8_t> seen;
 		float ascent = 0.0f;
 		float descent = 0.0f;
 	};

@@ -46,6 +46,7 @@
     "smoke": "node scripts/smoke.mjs",
     "blur": "node scripts/blur.mjs",
     "parity": "node scripts/parity.mjs",
+    "reuse": "node scripts/reuse.mjs",
     "coverage": "node scripts/coverage.mjs"
   },
   "dependencies": {
