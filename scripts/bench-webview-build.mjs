@@ -377,10 +377,32 @@ export function exportGodot(project, platform, target) {
   return target
 }
 
+export const QUIET = ['godot/quiet.m', 'times.m']
+/** A library for DYLD_INSERT_LIBRARIES: `quiet.m` keeps an app of Godot in the background, `times.m` takes times. */
+export function buildLibrary(target, sources) {
+  const frameworks = ['AppKit', 'Carbon', 'Metal'].flatMap((name) => [
+    '-framework',
+    name,
+  ])
+  execFileSync(
+    'clang',
+    [
+      '-O2',
+      '-dynamiclib',
+      ...frameworks,
+      '-o',
+      target,
+      ...sources.map((name) => path.join(fixture, name)),
+    ],
+    { stdio: 'inherit' },
+  )
+  return target
+}
+
 /** The host of WKWebView, the tool that reads processor time and memory, and the app of Godot without an icon in the Dock. */
 export async function buildMacHosts(css, { vapor = false } = {}) {
-  const [host, usage, quiet] = ['webview-host', 'usage', 'quiet.dylib'].map(
-    (name) => path.join(artifacts, name),
+  const [host, usage] = ['webview-host', 'usage'].map((name) =>
+    path.join(artifacts, name),
   )
   for (const mode of vapor ? [false, true] : [false]) {
     const app = path.join(artifacts, mode ? 'race-vapor.app' : 'race.app')
@@ -390,21 +412,9 @@ export async function buildMacHosts(css, { vapor = false } = {}) {
       stdio: 'ignore',
     })
   }
-  execFileSync(
-    'clang',
-    [
-      '-O2',
-      '-dynamiclib',
-      '-framework',
-      'AppKit',
-      '-framework',
-      'Carbon',
-      '-o',
-      quiet,
-      path.join(fixture, 'godot/quiet.m'),
-    ],
-    { stdio: 'inherit' },
-  )
+  const library = (name) => path.join(artifacts, `${name}.dylib`)
+  buildLibrary(library('quiet'), QUIET)
+  buildLibrary(library('times'), ['times.m'])
   execFileSync(
     'swiftc',
     ['-O', '-o', host, path.join(fixture, 'webkit/main.swift')],

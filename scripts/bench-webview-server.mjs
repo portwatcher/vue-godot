@@ -19,7 +19,8 @@ const HEADERS = {
 
 /**
  * `runner` says how to reach the engine of the present run:
- * `usage()` gives a number of processes with `cpuMs` and `footprintMb`, `key(text)` presses a key, `hello(pid)` hears of the first picture.
+ * `usage()` gives a number of processes with `cpuMs` and `footprintMb`, `key(text)` presses a key, `hello(pid)` hears of the first picture,
+ * `press()` presses a key some time after the answer, `times(part)` starts and ends the records of these keys.
  */
 export async function startServer(site) {
   const server = {
@@ -42,6 +43,9 @@ export async function startServer(site) {
       }
     } else if (name === 'key')
       await server.runner.key(url.searchParams.get('text'))
+    else if (name === 'press') server.runner.press()
+    else if (name === 'times')
+      await server.runner.times(url.searchParams.get('part'))
     else if (name === 'profile') await server.runner.profile()
     else if (name === 'hello')
       await server.runner.hello?.(Number(url.searchParams.get('pid')))

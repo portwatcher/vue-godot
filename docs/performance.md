@@ -205,16 +205,16 @@ takes several seconds more: macOS compiles all shaders for Metal then. It keeps 
 result for this app, so later starts do not wait. That is why ANGLE is not the default
 here.
 
-|                                                | OpenGL of macOS       | ANGLE                 |
-| ---------------------------------------------- | --------------------- | --------------------- |
-| the very first start, to the first content     | 1.7 to 2.6 s          | **8.2 to 10.0 s**     |
-| its processor time in the Metal compiler       | 0.2 to 0.4 s          | 5.2 to 5.5 s          |
-| a later start                                  | 514 ms (451 to 1,044) | 392 ms (359 to 4,012) |
-| drawing one frame after a change               | 2.1 to 2.9 ms         | 0.4 to 0.6 ms         |
-| memory of an app that shows nothing, at rest   | 98 MB                 | 88 MB                 |
-| memory right after the steps of `list`         | 315 MB                | 293 MB                |
-| memory right after the steps of `mixed`        | 317 MB                | **377 MB**            |
-| the same, three seconds later                  | 300 MB                | 278 MB                |
+|                                              | OpenGL of macOS       | ANGLE                 |
+| -------------------------------------------- | --------------------- | --------------------- |
+| the very first start, to the first content   | 1.7 to 2.6 s          | **8.2 to 10.0 s**     |
+| its processor time in the Metal compiler     | 0.2 to 0.4 s          | 5.2 to 5.5 s          |
+| a later start                                | 514 ms (451 to 1,044) | 392 ms (359 to 4,012) |
+| drawing one frame after a change             | 2.1 to 2.9 ms         | 0.4 to 0.6 ms         |
+| memory of an app that shows nothing, at rest | 98 MB                 | 88 MB                 |
+| memory right after the steps of `list`       | 315 MB                | 293 MB                |
+| memory right after the steps of `mixed`      | 317 MB                | **377 MB**            |
+| the same, three seconds later                | 300 MB                | 278 MB                |
 
 Measured on an Apple M3 Pro with the pages of
 [Compared With A WebView](#compared-with-a-webview): four first starts, each with a new
@@ -411,8 +411,9 @@ processor time of all processes have everything on both sides. The instructions
 are the better of the two: they hardly change with the load of the computer.
 macOS counts them for each process; Android does not.
 
-Browsers show a picture after the main thread is done, one or two frames later,
-so their time from a key to the picture is longer than the number in the table.
+Browsers show a picture some time after the main thread is done, and Godot takes
+a key only at the start of a frame. Neither is in these numbers.
+[From A Key To Its Picture](#from-a-key-to-its-picture) measures the whole way.
 
 A value is the median of a process, and the table has the median of the
 processes with the lowest and the highest one. An engine wins only when the
@@ -477,6 +478,46 @@ At rest, and the rest:
 | memory at rest, MB               | 317 −−    | 180   | 140    | 292 −−           | 173          | 139           |
 | first content, ms                | 929 ==    | 1771  | 761    | 889 ==           | 1011         | 730           |
 | key to the end of its frame, ms  | 2.67 −−   | 0.85  | 1.64   | 1.99 −=          | 0.88         | 1.44          |
+
+### From A Key To Its Picture
+
+`--phases latency` measures what somebody waits for: from the key to the moment
+when the graphics processor has finished the picture that shows the change. It
+runs alone, with 60 frames in a second for all engines, and Godot draws only
+when something changed (`low_processor_mode`).
+
+```bash
+node scripts/bench-webview.mjs --phases latency --rounds 40
+```
+
+| Moment                           | vue-godot                                                                    | Blink                                               | WebKit                                           |
+| -------------------------------- | ---------------------------------------------------------------------------- | --------------------------------------------------- | ------------------------------------------------ |
+| the key goes to the app          | a thread puts it into the event queue of the app, where macOS puts real keys | the start of `EventLatency` in the records of Blink | the host gives it to the view                    |
+| the handler runs                 | the page, before the change                                                  | the same                                            | the same                                         |
+| the main thread is done          | the buffers are swapped                                                      | the page: the frame is painted and handed over      | the same                                         |
+| the picture is ready to be shown | Metal: the end of the last work for this picture                             | the same, in the graphics process                   | WebKit hands the picture over: an earlier moment |
+
+- Keys come 200 ms after the last change and up to one more frame, by chance, so
+  that they arrive at any moment of a frame.
+- `test/fixtures/webview-race/times.m` is loaded into the app of Godot and into
+  the graphics process of Blink, so the end is the same for both. Metal tells it
+  on a thread of its own, so no frame waits for it. `--no-records` leaves this and
+  the records of Blink out, to see what they cost.
+- The graphics process of WebKit belongs to macOS and takes no library. Its
+  picture counts as ready when it is handed over, before it is drawn. That is why
+  WebKit has a table of its own.
+- All times use one clock of macOS. The page compares its clock with it: the error
+  is below 0.02 ms.
+- A run counts only with a frame each 16.7 ms and with a real graphics processor.
+  Blink without a window could also draw in software.
+- `class` changes the second row. The other tests take the one in the middle, which
+  is outside the window: Blink then makes no new picture.
+- `--waste 20` lets the handler do nothing for 20 ms: the time to the picture must
+  grow by as much. `--square` puts a square on the page that changes its colour
+  with each key, and fails when the picture after a key has the old one.
+- `godot-default` runs without the limit of 60 frames, as a new project does.
+- What follows is the same for all engines and is not measured: macOS puts the
+  picture on the screen with the next refresh.
 
 ### Where The Instructions Of vue-godot Go
 

@@ -152,6 +152,22 @@ export default class Race extends Control {
           if (this.counts) this.work.paint = count() - counted
           this.waiting = done
         }),
+      shown: () => new Promise((done) => (this.waiting = done)),
+      colour: (x, y) => {
+        const [column, row] = [x, y].map((length) =>
+          Math.round(length * Number(this.surface.scale.x)),
+        )
+        const picture = this.get_viewport().get_texture().get_image()
+        return `#${picture.get_pixel(column, row).to_html(false)}`
+      },
+      clock: () => {
+        OS.set_environment('RACE_CLOCK', '1')
+        const time = OS.get_process_id() / 1000
+        OS.unset_environment('RACE_CLOCK')
+        return time
+      },
+      renderer: () =>
+        `${RenderingServer.get_video_adapter_name()}, ${RenderingServer.get_current_rendering_driver_name()} ${RenderingServer.get_video_adapter_api_version()}`,
       key: async (character) => {
         for (const pressed of [true, false]) {
           const event = new InputEventKey()

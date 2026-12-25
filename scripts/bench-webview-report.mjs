@@ -12,7 +12,7 @@ const digits = (value) =>
     : Math.abs(value) >= 10
       ? value.toFixed(1)
       : value.toFixed(2)
-const cell = (values) => {
+export const cell = (values) => {
   const known = values.filter(Number.isFinite)
   if (!known.length) return '–'
   const spread =
@@ -26,12 +26,12 @@ const cell = (values) => {
 const PARTS = ['js', 'layout', 'paint']
 const total = (times) => PARTS.reduce((sum, part) => sum + times[part], 0)
 const blocked = (times) => total(times) + times.draw
-const table = (head, rows) =>
+export const table = (head, rows) =>
   console.log(
     `\n| ${head.join(' | ')} |\n|${head.map(() => '---').join('|')}|\n${rows.map((row) => `| ${row.join(' | ')} |`).join('\n')}`,
   )
 /** Above 1, vue-godot is faster. Ranges that touch say nothing, and neither do fewer than three processes. */
-function verdict(ours, theirs) {
+export function verdict(ours, theirs) {
   const [a, b] = [ours, theirs].map((values) => values.filter(Number.isFinite))
   // After the idle time is taken away, a very small value can fall below zero. It has no ratio.
   if (!a.length || !b.length || Math.min(...a, ...b) <= 0) return '–'
