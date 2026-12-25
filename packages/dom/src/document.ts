@@ -1,5 +1,6 @@
 import type { ElementHost, Environment } from '@vue-godot/css'
 import { Bridge } from './bridge.js'
+import { cookies } from './cookies.js'
 import { appLocation, warn } from './env.js'
 import { createHtmlElement, type FormControl } from './elements.js'
 import { Event, type EventTarget } from './events.js'
@@ -33,7 +34,6 @@ export class Document extends ParentNode {
   platform: Platform = {}
   /** Text for a control that is not valid. Null gives the English default. */
   validationMessage: ((reason: ValidityReason, control: FormControl) => string | null) | null = null
-  private readonly cookies = new Map<string, string>()
 
   constructor() {
     // A document has no owner; its nodes get this object.
@@ -192,20 +192,12 @@ export class Document extends ParentNode {
     const title = this.head.querySelector('title') ?? this.head.appendChild(this.createElement('title'))
     title.textContent = value
   }
-  /** Names and values only, in memory. There is no page that a server could read them from. */
+  /** Names and values only. In memory, until the app calls `keepCookies`. */
   get cookie(): string {
-    return [...this.cookies].map(([name, value]) => `${name}=${value}`).join('; ')
+    return cookies.text
   }
   set cookie(text: string) {
-    const [pair, ...attributes] = text.split(';')
-    const at = pair.indexOf('=')
-    const name = pair.slice(0, at).trim()
-    const gone = attributes.some((entry) => {
-      const [key, value = ''] = entry.trim().split('=')
-      return /^max-age$/i.test(key) ? Number(value) <= 0 : /^expires$/i.test(key) && Date.parse(value) <= Date.now()
-    })
-    if (gone) this.cookies.delete(name)
-    else if (at > 0) this.cookies.set(name, pair.slice(at + 1).trim())
+    cookies.set(String(text))
   }
 }
 setNodeType(Document, Node.DOCUMENT_NODE)

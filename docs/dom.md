@@ -141,9 +141,10 @@ app.mount(second.body)
 
 **Cost for one window.** An insert compares two references.
 
-**Not part of this:** `location`, `history`, storage and cookies are the ones of the app, so a router in a second window needs
-`createMemoryHistory()`. The app closes a window itself: `app.unmount()`, `second.detach()`, `host.dispose()`. `window.open()` still goes to
-`document.onNavigate`. Each `SurfaceHost` loads its tables and fonts again. `hasFocus()` does not know which window is in front.
+**Not part of this:** `location`, `history`, storage and cookies are the ones of the app: a cookie that one window writes is there in all
+of them, and `keepCookies()` is one call for the app. A router in a second window needs `createMemoryHistory()`. The app closes a window
+itself: `app.unmount()`, `second.detach()`, `host.dispose()`. `window.open()` still goes to `document.onNavigate`. Each `SurfaceHost`
+loads its tables and fonts again. `hasFocus()` does not know which window is in front.
 
 **Tests.** `packages/dom/test/windows.test.mjs`: two documents on two `FakeHost`s, components of both, nodes that move from one to the
 other, and no id left behind. `npm run test:windows`: a Godot `Window` with its own `SurfaceHost`, real input events in both windows, and
@@ -174,7 +175,7 @@ or because no test on the engine uses them.
 | `<video>` | | The same members | Media Source |
 | 3D | `<godot-view>` with `control` | | `<canvas>` contexts |
 | Observers | `ResizeObserver`, `IntersectionObserver`, `MutationObserver` | | |
-| Document | `title`, `URL`, `baseURI`, `location`, `cookie` (memory), `visibilityState`, `hidden`, `head`, `body`, `defaultView`, `adoptNode`, `importNode`, `matchMedia`, `innerWidth`, `devicePixelRatio` | `execCommand('copy')` | Frames, `document.open` |
+| Document | `title`, `URL`, `baseURI`, `location`, `cookie` (memory; `keepCookies(createCookieFile())` keeps those with `Max-Age` or `Expires` for the next start), `visibilityState`, `hidden`, `head`, `body`, `defaultView`, `adoptNode`, `importNode`, `matchMedia`, `innerWidth`, `devicePixelRatio` | `execCommand('copy')` | Frames, `document.open` |
 
 ### Parts that the engine draws
 
