@@ -1,0 +1,10 @@
+[configuration]
+
+entry_symbol = "vuegodot_webrtc_library_init"
+compatibility_minimum = "4.8"
+reloadable = false
+
+[libraries]
+
+macos.debug = "res://addons/vuegodot_webrtc/bin/libvuegodot_webrtc.macos.template_debug.dylib"
+macos.release = "res://addons/vuegodot_webrtc/bin/libvuegodot_webrtc.macos.template_release.dylib"

@@ -107,6 +107,8 @@ export function createSharedCases(api, urlData) {
     GodotFile,
     GodotFormData,
     GodotHeaders,
+    GodotMediaStream,
+    GodotMediaStreamTrack,
     GodotMessageChannel,
     GodotMessageEvent,
     GodotRequest,
@@ -461,6 +463,45 @@ export function createSharedCases(api, urlData) {
         equal(buffer.byteLength, 4, 'a failed clone keeps the buffer')
         structuredClone(1, { transfer: [buffer] })
         equal(buffer.byteLength, 0, 'a listed buffer is always detached')
+      },
+    ],
+    [
+      'MediaStream: a set of tracks, and changes by the platform',
+      () => {
+        const make = (kind) =>
+          new GodotMediaStreamTrack({ id: `t-${kind}`, kind, stop() {} })
+        const [audio, video] = [make('audio'), make('video')]
+        const stream = new GodotMediaStream([audio, audio])
+        equal(stream.getTracks().length, 1)
+        stream.addTrack(video)
+        stream.addTrack(video)
+        equal([stream.getAudioTracks()[0], stream.getVideoTracks()[0]], [audio, video])
+        const copy = new GodotMediaStream(stream)
+        check(copy.id !== stream.id && copy.getTracks()[1] === video)
+        stream.removeTrack(video)
+        equal([stream.getTracks().length, copy.getTracks().length], [1, 2])
+        equal(new GodotMediaStream().active, false)
+
+        const events = []
+        const note = (event) => events.push([event.type, event.track === video])
+        stream.onaddtrack = note
+        stream.addEventListener('removetrack', note)
+        stream.addTrack(video)
+        stream.removeTrack(video)
+        equal(events.length, 0, 'the app knows what it did itself')
+        stream._changeTrack('addtrack', video)
+        stream._changeTrack('addtrack', video)
+        stream._changeTrack('removetrack', video)
+        equal(JSON.stringify(events), '[["addtrack",true],["removetrack",true]]')
+
+        const mutes = []
+        video.onmute = () => mutes.push(video.muted)
+        video.addEventListener('unmute', () => mutes.push(video.muted))
+        video._setMuted(true)
+        video._setMuted(true)
+        video._setMuted(false)
+        equal(JSON.stringify(mutes), '[true,false]')
+        equal(String(stream), '[object MediaStream]')
       },
     ],
     [

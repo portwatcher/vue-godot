@@ -7,7 +7,7 @@
 // ---------------------------------------------------------------------------
 
 import { createDOMException } from './dom-exception.js'
-import { GodotEventTarget, reportListenerError } from './event-target.js'
+import { fireEvent, GodotEventTarget } from './event-target.js'
 import { GodotMessageEvent } from './message-event.js'
 import {
   structuredClone,
@@ -31,15 +31,7 @@ abstract class MessageTarget extends GodotEventTarget {
   }
 
   protected _emit(data: unknown): void {
-    const event = new GodotMessageEvent<unknown>('message', { data })
-    event.target = this
-    event.currentTarget = this
-    try {
-      this._handler?.call(this, event)
-    } catch (error) {
-      reportListenerError(error)
-    }
-    if (!event._stopImmediate) this.dispatchEvent(event)
+    fireEvent(this, new GodotMessageEvent<unknown>('message', { data }))
   }
 }
 
