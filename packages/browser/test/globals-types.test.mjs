@@ -1,45 +1,10 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import test from 'node:test'
-
-const require = createRequire(import.meta.url)
-const repoRoot = resolve(
-  dirname(fileURLToPath(import.meta.url)),
-  '../../..',
-)
-const fixtureDir = join(repoRoot, '.cache/browser-globals-types')
-const tscBin = require.resolve('typescript/bin/tsc')
+import { checkTypes } from './check-types.mjs'
 
 test('browser globals type entrypoint supports non-DOM Godot projects', () => {
-  rmSync(fixtureDir, { recursive: true, force: true })
-  mkdirSync(fixtureDir, { recursive: true })
-
-  writeFileSync(
-    join(fixtureDir, 'tsconfig.json'),
-    JSON.stringify(
-      {
-        compilerOptions: {
-          target: 'ES2020',
-          module: 'ESNext',
-          moduleResolution: 'bundler',
-          strict: true,
-          noEmit: true,
-          lib: ['ES2020'],
-          types: [],
-        },
-        include: ['index.ts'],
-      },
-      null,
-      2,
-    ),
-  )
-
-  writeFileSync(
-    join(fixtureDir, 'index.ts'),
+  const errors = checkTypes(
+    'browser-globals-types',
     `import '@vue-godot/browser/globals'
 
 const blob: Blob = new Blob(['ok'], { type: 'text/plain' })
@@ -77,6 +42,8 @@ const geolocation = navigator.geolocation
 const mediaDevices = navigator.mediaDevices
 const stream = await mediaDevices?.getUserMedia({ video: true })
 const tracks: MediaStreamTrack[] = stream?.getVideoTracks() ?? []
+const together: MediaStream = new MediaStream(tracks)
+together.onremovetrack = (event: MediaStreamTrackEvent) => event.track.stop()
 const notificationPermission: NotificationPermission =
   await Notification.requestPermission()
 const notification: Notification = await Notification.show('Hello', {
@@ -129,19 +96,5 @@ void href
 void now
 `,
   )
-
-  const result = spawnSync(
-    process.execPath,
-    [tscBin, '-p', fixtureDir],
-    {
-      cwd: repoRoot,
-      encoding: 'utf8',
-    },
-  )
-
-  assert.equal(
-    result.status,
-    0,
-    `${result.stdout}\n${result.stderr}`,
-  )
+  assert.equal(errors, '')
 })

@@ -29,6 +29,8 @@ declare global {
   type MediaStream = import('../dist/media-devices.js').GodotMediaStream
   type MediaStreamTrack =
     import('../dist/media-devices.js').GodotMediaStreamTrack
+  type MediaStreamTrackEvent =
+    import('../dist/media-devices.js').GodotMediaStreamTrackEvent
   type MessageEvent<Data = string | ArrayBuffer | Blob> =
     import('../dist/message-event.js').GodotMessageEvent<Data>
   type MessageChannel = import('../dist/messaging.js').GodotMessageChannel
@@ -98,6 +100,7 @@ declare global {
   var MediaDevices: typeof import('../dist/media-devices.js').GodotMediaDevices
   var MediaStream: typeof import('../dist/media-devices.js').GodotMediaStream
   var MediaStreamTrack: typeof import('../dist/media-devices.js').GodotMediaStreamTrack
+  var MediaStreamTrackEvent: typeof import('../dist/media-devices.js').GodotMediaStreamTrackEvent
   var MessageEvent: typeof import('../dist/message-event.js').GodotMessageEvent
   var MessageChannel: typeof import('../dist/messaging.js').GodotMessageChannel
   var MessagePort: typeof import('../dist/messaging.js').GodotMessagePort

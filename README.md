@@ -196,6 +196,7 @@ builds, exports, and platform constraints.
 | [`@vue-godot/css`](./packages/css/README.md)                   | Style Godot apps with a native CSS engine (prototype)       |
 | [`@vue-godot/dom`](./packages/dom/README.md)                   | Run Vue web templates on the native CSS engine (prototype)  |
 | [`@vue-godot/browser`](./packages/browser/README.md)           | Use browser-like APIs such as `fetch`, `URL`, and `history` |
+| [`@vue-godot/webrtc`](./packages/webrtc/README.md)             | Connect to browsers with `RTCPeerConnection` (in progress)  |
 | [`@vue-godot/intl`](./packages/intl/README.md)                 | Format numbers, dates, and lists with `Intl`                |
 | [`@vue-godot/device`](./packages/device/README.md)             | Register typed native capability adapters                   |
 | [`@vue-godot/desktop`](./packages/desktop/README.md)           | Desktop windows, click passthrough, tray, browser sign-in   |

@@ -17,6 +17,7 @@ const expectedSmokeNames = [
   'structuredClone',
   'MessageChannel',
   'BroadcastChannel',
+  'MediaStream',
   'AbortSignal',
   'navigator.languages',
   'window',

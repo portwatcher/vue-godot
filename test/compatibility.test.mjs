@@ -295,12 +295,17 @@ test('the CSS engine and the DOM subset are documented as prototypes', () => {
   assert.match(compatibility, /`@vue-godot\/dom` are \*\*prototypes\*\*/)
 })
 
+test('WebRTC is documented as partial until it has picture and sound', () => {
+  const row = findRow('RTCPeerConnection', 'webrtc')
+  assert.ok(row)
+  assert.equal(normalize(row.status), 'partial')
+})
+
 test('skipped browser APIs stay explicitly documented as skipped', () => {
   for (const api of [
     'Service workers',
     'Web workers',
     'IndexedDB',
-    'Browser WebRTC API',
   ]) {
     const row = findRow(api, 'browser')
     assert.ok(row, `Expected skipped browser row for ${api}`)

@@ -6,6 +6,8 @@ export interface DesktopInput {
   move(x: number, y: number): Promise<void>
   down(button?: ButtonName): Promise<void>
   up(button?: ButtonName): Promise<void>
+  /** One notch down, of 100 pixels. */
+  wheel(): Promise<void>
   key(name: string, held?: Held): Promise<void>
 }
 export type Found = Record<string, unknown>
@@ -16,6 +18,8 @@ const middle = (element: Element): [number, number] => {
 }
 const task = (ms = 0): Promise<void> => new Promise((done) => setTimeout(done, ms))
 const frame = (): Promise<unknown> => new Promise((done) => requestAnimationFrame(done))
+/** Chrome tells the pointer events of both elements before the mouse events. Here one element comes after the other. */
+const apart = (list: string[]): string[] => [...list.filter((entry) => entry.startsWith('pointer')), '|', ...list.filter((entry) => !entry.startsWith('pointer'))]
 
 export async function runDesktopPage(document: Document, input: DesktopInput): Promise<Found> {
   const found: Found = {}
@@ -145,6 +149,37 @@ export async function runDesktopPage(document: Document, input: DesktopInput): P
   document.removeEventListener('scroll', listener, true)
   document.removeEventListener('scrollend', listener, true)
 
+  // --------------------------------------------- wheel, and a mouse at rest
+  const [list] = show('<div id="list" style="height:200px;overflow:auto"><p id="first" style="height:200px"></p><p id="second" style="height:200px"></p><p id="third" style="height:2000px"></p></div>')
+  const crossed: string[] = []
+  const cross = (event: Event): void => void crossed.push(`${event.type} ${name(event.target)}`)
+  const crossings = ['pointerover', 'pointerout', 'mouseover', 'mouseout', 'pointermove', 'mousemove']
+  const under = (): unknown => [Array.from(document.querySelectorAll('p:hover'), name), apart(crossed.splice(0))]
+  await input.move(middle(list)[0], list.getBoundingClientRect().y + 150)
+  for (const type of crossings) list.addEventListener(type, cross)
+  const turned: unknown[] = []
+  const turn = (event: WheelEvent): void => void turned.push([event.deltaX, event.deltaY, event.deltaMode, event.cancelable, name(event.target)])
+  list.addEventListener('wheel', turn)
+  await input.wheel()
+  await task(500)
+  found['wheel: a notch, and the mouse rests'] = [list.scrollTop, turned.splice(0), under()]
+  list.scrollTop = 320
+  await task(500)
+  found['mouse at rest: a script scrolls'] = under()
+  list.querySelector('p')!.style.height = '500px'
+  await task(500)
+  found['mouse at rest: the content grows'] = [list.scrollTop > 0, crossed.splice(0).some((entry) => /move/.test(entry))]
+  list.scrollTop = 0
+  // A list that corrects its place while it scrolls gets there, and the wheel goes on.
+  list.addEventListener('scroll', () => (list.scrollTop += 700), { once: true })
+  await input.wheel()
+  await task(500)
+  found['wheel: a listener that scrolls'] = list.scrollTop
+  list.addEventListener('wheel', (event) => event.preventDefault(), { once: true })
+  await input.wheel()
+  await task(500)
+  found['wheel: prevented'] = list.scrollTop
+
   // ------------------------------------------ right button in a selection
   const [text] = show('<input id="text" value="first second" style="display:block;width:300px;height:40px;padding:0;font-size:20px">') as HTMLInputElement[]
   text.focus()
@@ -221,8 +256,6 @@ export async function runDesktopPage(document: Document, input: DesktopInput): P
   await input.move(...middle(two))
   await input.down()
   await input.up()
-  // Chrome tells the pointer events of both elements before the mouse events. Here one element comes after the other.
-  const apart = (list: string[]): string[] => [...list.filter((entry) => entry.startsWith('pointer')), '|', ...list.filter((entry) => !entry.startsWith('pointer'))]
   found['states: in the listeners'] = apart(told.splice(0))
   await input.down()
   told.length = 0

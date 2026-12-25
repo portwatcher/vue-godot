@@ -3,15 +3,18 @@ import {
   deviceCapabilities,
   isDeviceCapabilityError,
   requireCapability,
+  type DeviceAudioOutput,
   type DeviceMediaConstraints,
   type DeviceMediaStream,
   type DeviceMediaTrack,
   type DeviceMediaTrackSettings,
   type DeviceSubscription,
+  type DeviceVideoOutput,
   type MediaDevicesAdapter,
   type MicrophoneOutput,
 } from '@vue-godot/device'
-import { GodotEvent, GodotEventTarget } from './event-target.js'
+import { randomUUID } from './crypto.js'
+import { fireEvent, GodotEvent, GodotEventTarget } from './event-target.js'
 
 export type GodotMediaStreamConstraints = DeviceMediaConstraints
 export type GodotMediaStreamTrackKind = 'audio' | 'video'
@@ -42,12 +45,14 @@ export class GodotMediaStreamTrack extends GodotEventTarget {
   readonly kind: GodotMediaStreamTrackKind
   readonly label: string
 
-  readonly muted = false
   readyState: GodotMediaStreamTrackState = 'live'
   onended: ((event: GodotEvent) => void) | null = null
+  onmute: ((event: GodotEvent) => void) | null = null
+  onunmute: ((event: GodotEvent) => void) | null = null
 
   private readonly source: DeviceMediaTrack
   private isEnabled = true
+  private isMuted = false
 
   constructor(track: DeviceMediaTrack) {
     super()
@@ -58,10 +63,20 @@ export class GodotMediaStreamTrack extends GodotEventTarget {
     track.subscribeEnded?.(() => {
       if (this.readyState === 'ended') return
       this.readyState = 'ended'
-      const event = new GodotEvent('ended')
-      this.onended?.(event)
-      this.dispatchEvent(event)
+      fireEvent(this, new GodotEvent('ended'))
     })
+  }
+
+  /** The source gives nothing now, e.g. the other side of a call sends no sound. */
+  get muted(): boolean {
+    return this.isMuted
+  }
+
+  /** @internal For the source of the track. */
+  _setMuted(muted: boolean): void {
+    if (this.isMuted === muted || this.readyState === 'ended') return
+    this.isMuted = muted
+    fireEvent(this, new GodotEvent(muted ? 'mute' : 'unmute'))
   }
 
   get enabled(): boolean {
@@ -89,6 +104,23 @@ export class GodotMediaStreamTrack extends GodotEventTarget {
     return this.source.connectAudio(output)
   }
 
+  /**
+   * Not in browsers: the pictures as a texture of Godot. `null` when the source
+   * has none. `GodotMediaStreamPlayer` does this for a whole stream.
+   */
+  openVideo(): DeviceVideoOutput | null {
+    return this.open(this.source.openVideo)
+  }
+
+  /** Not in browsers: the sound as an AudioStream of Godot, or `null`. */
+  openAudio(): DeviceAudioOutput | null {
+    return this.open(this.source.openAudio)
+  }
+
+  private open<T>(output: (() => T | null) | undefined): T | null {
+    return this.readyState === 'ended' ? null : (output?.call(this.source) ?? null)
+  }
+
   stop(): void {
     if (this.readyState === 'ended') {
       return
@@ -97,18 +129,76 @@ export class GodotMediaStreamTrack extends GodotEventTarget {
     this.readyState = 'ended'
     this.source.stop()
   }
+
+  get [Symbol.toStringTag](): string {
+    return 'MediaStreamTrack'
+  }
 }
 
-export class GodotMediaStream {
+/** The platform added a track to a stream or took one away. */
+export class GodotMediaStreamTrackEvent extends GodotEvent {
+  readonly track: GodotMediaStreamTrack
+
+  constructor(type: string, init: { track: GodotMediaStreamTrack }) {
+    super(type)
+    this.track = init.track
+  }
+}
+
+/** A device adapter's stream has functions for tracks that are no web objects yet. */
+function isDeviceStream(
+  source: DeviceMediaStream | Iterable<GodotMediaStreamTrack>,
+): source is DeviceMediaStream {
+  return !(Symbol.iterator in source)
+}
+
+export class GodotMediaStream extends GodotEventTarget {
   readonly id: string
+  onaddtrack: ((event: GodotMediaStreamTrackEvent) => void) | null = null
+  onremovetrack: ((event: GodotMediaStreamTrackEvent) => void) | null = null
 
   private readonly tracks: GodotMediaStreamTrack[]
 
-  constructor(stream: DeviceMediaStream) {
-    this.id = stream.id
-    this.tracks = stream
-      .getTracks()
-      .map((track) => new GodotMediaStreamTrack(track))
+  /**
+   * As in a browser: empty, with the tracks of another stream or with these
+   * tracks. The stream of a device adapter gives its `id` too.
+   */
+  constructor(
+    source:
+      | GodotMediaStream
+      | DeviceMediaStream
+      | Iterable<GodotMediaStreamTrack> = [],
+  ) {
+    super()
+    if (source instanceof GodotMediaStream) {
+      this.id = randomUUID()
+      this.tracks = source.getTracks()
+    } else if (isDeviceStream(source)) {
+      this.id = source.id
+      this.tracks = source
+        .getTracks()
+        .map((track) => new GodotMediaStreamTrack(track))
+    } else {
+      this.id = randomUUID()
+      this.tracks = [...new Set(source)]
+    }
+  }
+
+  addTrack(track: GodotMediaStreamTrack): void {
+    if (!this.tracks.includes(track)) this.tracks.push(track)
+  }
+
+  removeTrack(track: GodotMediaStreamTrack): void {
+    const index = this.tracks.indexOf(track)
+    if (index !== -1) this.tracks.splice(index, 1)
+  }
+
+  /** @internal The platform changes the tracks: the app hears of it. */
+  _changeTrack(type: 'addtrack' | 'removetrack', track: GodotMediaStreamTrack): void {
+    if (this.tracks.includes(track) === (type === 'addtrack')) return
+    if (type === 'addtrack') this.addTrack(track)
+    else this.removeTrack(track)
+    fireEvent(this, new GodotMediaStreamTrackEvent(type, { track }))
   }
 
   get active(): boolean {
@@ -129,6 +219,10 @@ export class GodotMediaStream {
 
   getTrackById(trackId: string): GodotMediaStreamTrack | null {
     return this.tracks.find((track) => track.id === trackId) ?? null
+  }
+
+  get [Symbol.toStringTag](): string {
+    return 'MediaStream'
   }
 }
 

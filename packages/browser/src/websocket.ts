@@ -8,11 +8,7 @@ import { TLSOptions, WebSocketPeer } from 'godot'
 import { GodotBlob } from './blob.js'
 import { createDOMException } from './dom-exception.js'
 import { toUint8Array } from './encoding.js'
-import {
-  GodotEvent,
-  GodotEventTarget,
-  reportListenerError,
-} from './event-target.js'
+import { fireEvent, GodotEvent, GodotEventTarget } from './event-target.js'
 import {
   clearInterval as clearGodotInterval,
   setInterval as setGodotInterval,
@@ -320,7 +316,7 @@ export class GodotWebSocket extends GodotEventTarget {
       this._readyState = ReadyState.OPEN
       // The size of the receive queue is fixed now; this one is for sending.
       this._peer.max_queued_packets = SEND_QUEUE_LENGTH
-      this._emit(this.onopen, new GodotEvent('open'))
+      fireEvent(this, new GodotEvent('open'))
     }
     // A handler can end the connection, for example when its send() fails.
     while (!this._finished && this._peer.get_available_packet_count() > 0) {
@@ -352,8 +348,8 @@ export class GodotWebSocket extends GodotEventTarget {
       : this.binaryType === 'arraybuffer'
         ? buffer
         : GodotBlob._fromBuffer(buffer, '')
-    this._emit(
-      this.onmessage,
+    fireEvent(
+      this,
       new GodotMessageEvent('message', { data, origin: this._origin }),
     )
   }
@@ -372,7 +368,7 @@ export class GodotWebSocket extends GodotEventTarget {
   private _fail(message: string): void {
     if (this._readyState === ReadyState.CLOSED) return
     this._readyState = ReadyState.CLOSED
-    this._emit(this.onerror, new GodotEvent('error'))
+    fireEvent(this, new GodotEvent('error'))
     this._finish(ABNORMAL_CLOSURE, message, false)
   }
 
@@ -389,24 +385,9 @@ export class GodotWebSocket extends GodotEventTarget {
     // and the app can hold a closed socket for a long time.
     this._finalProtocol = this._peer.get_selected_protocol()
     this._peer = new WebSocketPeer()
-    this._emit(
-      this.onclose,
+    fireEvent(
+      this,
       new GodotCloseEvent('close', { code, reason, wasClean }),
     )
-  }
-
-  /** An exception in app code must not break the connection. */
-  private _emit<E extends GodotEvent>(
-    handler: ((event: E) => void) | null,
-    event: E,
-  ): void {
-    event.target = this
-    event.currentTarget = this
-    try {
-      handler?.call(this, event)
-    } catch (error) {
-      reportListenerError(error)
-    }
-    this.dispatchEvent(event)
   }
 }

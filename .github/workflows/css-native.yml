@@ -190,7 +190,7 @@ jobs:
       # Each of the three checks runs, also when one before it failed.
       - name: Draw pages and compare boxes and pictures with Chrome (release library)
         shell: bash
-        run: npm run parity --workspace=packages/css -- login-card layout-mix controls grid-areas borders --picture --min 95
+        run: npm run parity --workspace=packages/css -- login-card layout-mix controls grid-areas borders scrolled --picture --min 95
 
       - name: The same boxes with the add-on as an app installs it (debug library)
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}

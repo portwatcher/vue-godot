@@ -100,6 +100,9 @@ pub struct Shared {
     pub atom: Atom,
 }
 
+/// Family, weight, italic and language.
+pub type FontKey = (Rc<str>, u16, bool, Rc<str>);
+
 pub struct Engine {
     pub atoms: Atoms,
     strings: Vec<Shared>,
@@ -122,7 +125,9 @@ pub struct Engine {
     attrs_asked: RefCell<HashSet<Rc<str>>>,
     /// Elements with a change in them since the last restyle, for `:has()`.
     changed_in: Vec<NodeId>,
-    pub fonts: HashMap<(Rc<str>, u16, bool, Rc<str>), u32>,
+    pub fonts: HashMap<FontKey, u32>,
+    /// The fonts of the last texts, see `font_of`. Who takes something out of `fonts` has to empty this too.
+    pub(crate) last_fonts: Vec<(FontKey, u32)>,
     pub host: Box<dyn Host>,
     pub rem: f32,
     /// `overflow` of `html` and `body`: the first that is set belongs to the page.
@@ -155,6 +160,8 @@ pub struct Engine {
     pub pictures_at: f64,
     blank: Rc<Style>,
     pub stats: Stats,
+    /// Memory for lines, see `Engine::keep_lines`. As many as boxes with text were in each other.
+    pub(crate) spare_lines: Vec<crate::layout::Lines>,
     /// The search for a baseline laid out a box again.
     pub(crate) boxes_moved: bool,
     /// Text that the last call through the C ABI returned.
@@ -187,6 +194,8 @@ pub struct Names {
     pub select: Atom,
     pub svg: Atom,
     pub fieldset: Atom,
+    details: Atom,
+    summary: Atom,
     pub legend: Atom,
     pub option: Atom,
     pub optgroup: Atom,
@@ -261,6 +270,8 @@ impl Engine {
             select: a("select"),
             svg: a("svg"),
             fieldset: a("fieldset"),
+            details: a("details"),
+            summary: a("summary"),
             legend: a("legend"),
             option: a("option"),
             optgroup: a("optgroup"),
@@ -293,6 +304,8 @@ impl Engine {
             share: HashMap::new(),
             changed_in: Vec::new(),
             fonts: HashMap::new(),
+            last_fonts: Vec::new(),
+            spare_lines: Vec::new(),
             host,
             rem: 16.0,
             page_overflow: [PAGE_VISIBLE; 2],
@@ -749,6 +762,9 @@ impl Engine {
         if let Some((_, bit)) = self.names.state_attrs.iter().find(|(n, _)| *n == name) {
             let bit = *bit;
             self.set_state(id, bit, value.is_some());
+            if bit == state::OPEN && self.element(node).is_some_and(|e| e.tag == self.names.details) {
+                self.dirty_boxes(node);
+            }
         }
         // `start`, `reversed` and `value` give other numbers.
         if self.uses_counters && self.element(node).is_some_and(|e| e.tag == self.names.li || self.names.lists.contains(&e.tag)) {
@@ -1462,16 +1478,28 @@ impl Engine {
         self.element(node).is_some_and(|e| e.tag == self.names.br)
     }
 
+    /// The only child of a closed `<details>` that shows, its first `<summary>`, or `NONE` when it has none. A rule cannot hide a
+    /// text, and one with `:first-of-type` would look at the siblings of every new node of a document.
+    pub fn only_child(&self, node: NodeId) -> Option<NodeId> {
+        let has_tag = |node: NodeId, tag: Atom| self.element(node).is_some_and(|e| e.tag == tag);
+        if !has_tag(node, self.names.details) || self.has_state(node, state::OPEN) {
+            return None;
+        }
+        Some(self.nodes[node as usize].children.iter().copied().find(|n| has_tag(*n, self.names.summary)).unwrap_or(NONE))
+    }
+
     /// Flat list of the nodes that make boxes or inline content under `node`.
     pub fn flat_children(&self, node: NodeId, out: &mut Vec<NodeId>) {
         let slot = &self.nodes[node as usize];
         if slot.pseudos[0] != NONE {
             out.push(slot.pseudos[0]);
         }
+        let only = self.only_child(node);
         for &child in &slot.children {
             let child_slot = &self.nodes[child as usize];
             match child_slot.kind {
                 Kind::Comment => {}
+                _ if only.is_some_and(|only| only != child) => {}
                 Kind::Text => out.push(child),
                 // The root collects the top layer.
                 _ if child_slot.flags & flag::TOP != 0 => {}
@@ -1526,7 +1554,11 @@ impl Engine {
             self.stats.boxes_built += 1;
             self.collect_boxes(node);
         }
-        let count = self.nodes[node as usize].layout.as_ref().map_or(0, |l| l.boxes.len());
+        let count = match self.nodes[node as usize].layout.as_deref() {
+            // A change drops the sizes of every box around it, so nothing changed in a box that still knows its size.
+            Some(state) if state.cache.is_empty() => state.boxes.len(),
+            _ => 0,
+        };
         for index in 0..count {
             let child = self.nodes[node as usize].layout.as_ref().map_or(NONE, |l| l.boxes[index]);
             if child != NONE {

@@ -356,10 +356,13 @@ impl Engine {
         if let Some(state) = self.nodes[node as usize].layout.as_deref_mut() {
             state.painted = Some(Box::new(Painted { style: style.clone(), size, cut, version, state: next, nudge, marker }));
         }
+        // Whether scroll positions alone say what shows of the boxes in this one. A transform and `sticky` can move it without
+        // a paint. The window does not move with the root, as other boxes that scroll do with what is in them.
+        let still = style.transforms == 0 && !pinned;
         let port = if self.is_scroller(node) && self.scroll_range(node) != [0.0; 2] {
-            Some((node, place))
+            Some((node, place)).filter(|_| node != self.root || still)
         } else {
-            port.filter(|_| self.local_matrix(node) == IDENTITY)
+            port.filter(|_| still && self.local_matrix(node) == IDENTITY)
         };
         /// Shorter lists are not worth the work.
         const LIST: usize = 8;

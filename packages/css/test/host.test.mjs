@@ -7,7 +7,7 @@ const { registerHooks } = nodeModule
 const GODOT = `
 export class Vector2 { constructor(x, y) { this.x = x; this.y = y } }
 export class Vector4 { constructor(...v) { this.v = v } }
-export class Callable { constructor(f) { this.call = f } }
+export class Callable { constructor(f) { this.call = f } call_deferred() { globalThis.fakeQueue.push(this.call) } }
 export const PackedByteArray = { fromTypedArray: (bytes) => bytes }
 export const PackedInt32Array = { fromTypedArray: (numbers) => numbers }
 export const ClassDB = { class_exists: () => true, instantiate: () => globalThis.fakeSurface }
@@ -80,6 +80,63 @@ test('SurfaceHost', { skip: !registerHooks && 'needs module.registerHooks' }, as
     assert.deepEqual(names(), ['apply'])
     host.onEvent = null
     assert.equal(send({ type: 'click', target: 1 }), false)
+  })
+
+  /** The queue of deferred calls, as Godot empties it: also what comes while it does that. An error ends one call. */
+  const flushQueue = () => {
+    const errors = []
+    let calls = 0
+    for (let call; (call = globalThis.fakeQueue.shift()); calls++) {
+      try {
+        call()
+      } catch (error) {
+        errors.push(error.message)
+      }
+    }
+    return { errors, calls }
+  }
+
+  await t.test('a task runs once, after the promises of the event, with one pair of calls for all', () => {
+    const queue = (globalThis.fakeQueue = [])
+    const { host, send, names } = create()
+    const log = []
+    host.onEvent = () => {
+      host.queueTask(() => log.push('task'))
+      host.queueTask(() => log.push('next'))
+      return { prevented: false }
+    }
+    send({ type: 'scroll', target: 1 })
+    assert.equal(queue.length, 1)
+    // The runtime does this when the listener returns.
+    queue.push(() => log.push('promises'))
+    assert.deepEqual([flushQueue(), log.splice(0)], [{ errors: [], calls: 3 }, ['promises', 'task', 'next']])
+    assert.deepEqual([flushQueue(), log, names()], [{ errors: [], calls: 0 }, [], []])
+    // A task that comes between the two calls waits for its own promises.
+    host.queueTask(() => log.push('first'))
+    queue.push(() => {
+      host.queueTask(() => log.push('second'))
+      queue.push(() => log.push('promises of the second'))
+    })
+    flushQueue()
+    assert.deepEqual(log, ['first', 'promises of the second', 'second'])
+  })
+
+  await t.test('a task runs without the surface, and an error stops no other', () => {
+    const queue = (globalThis.fakeQueue = [])
+    const log = []
+    for (const rounds of [0, 1]) {
+      const { host, names } = create()
+      host.queueTask(() => log.push('a'))
+      host.queueTask(() => {
+        throw new Error('of a task')
+      })
+      host.queueTask(() => log.push('b'))
+      for (let round = 0; round < rounds; round++) queue.shift()()
+      host.dispose()
+      assert.deepEqual(flushQueue().errors, ['of a task'])
+      host.queueTask(() => log.push('late'))
+      assert.deepEqual([flushQueue().errors, log.splice(0), names()], [[], ['a', 'b', 'late'], ['set_event_listener', 'queue_free']])
+    }
   })
 
   await t.test('focus and scroll pass their defaults', () => {

@@ -1644,6 +1644,40 @@ test('timer and microtask polyfills schedule and cancel callbacks', async () => 
   assert.deepEqual(order, ['microtask', 'timeout', 'interval', 'interval'])
 })
 
+test('timers run in order when neither the host nor a scene tree has any', async () => {
+  const { setTimeout: hostSetTimeout, clearTimeout: hostClearTimeout } =
+    globalThis
+  delete globalThis.setTimeout
+  delete globalThis.clearTimeout
+  let timing
+  try {
+    timing = await import('../dist/timing.js?without-host-timers')
+  } finally {
+    Object.assign(globalThis, {
+      setTimeout: hostSetTimeout,
+      clearTimeout: hostClearTimeout,
+    })
+  }
+
+  const order = []
+  let ticks = 0
+  timing.setTimeout(() => order.push('late'), 200)
+  timing.setTimeout(() => order.push('early'), 100)
+  timing.clearTimeout(timing.setTimeout(() => order.push('cleared'), 50))
+  timing.requestAnimationFrame(() => order.push('frame'))
+  const interval = timing.setInterval(() => {
+    if (++ticks === 100) timing.clearInterval(interval)
+  }, 300)
+  assert.deepEqual(order, [])
+
+  const start = performance.now()
+  await timing.asyncDelay(1000)
+  assert.ok(performance.now() - start < 900)
+  await new Promise((resolve) => hostSetTimeout(resolve, 0))
+  assert.deepEqual(order, ['frame', 'early', 'late'])
+  assert.equal(ticks, 100)
+})
+
 test('requestAnimationFrame returns timestamps and can be cancelled', async () => {
   let cancelled = false
   const cancelledFrame = godotRequestAnimationFrame(() => {
