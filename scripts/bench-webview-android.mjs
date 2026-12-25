@@ -51,42 +51,44 @@ if (values.quick)
     idle: '2',
   })
 
-const apks = {
-  godot: path.join(artifacts, 'race-godot.apk'),
-  webview: path.join(artifacts, 'race-webview.apk'),
+const names = values.engines.split(',')
+const vapor = names.some((name) => name.endsWith('-vapor'))
+// The app of the WebView has both pages.
+const apps = {
+  godot: [APP, 'race-godot.apk'],
+  webview: [`${APP}.webview`, 'race-webview.apk'],
+  'godot-vapor': [`${APP}.vapor`, 'race-godot-vapor.apk'],
+  'webview-vapor': [`${APP}.webview`, 'race-webview.apk'],
 }
-const packages = { godot: APP, webview: `${APP}.webview` }
-const JOB = `/sdcard/Android/data/${APP}/files`
+const packages = [...new Set(names.map((name) => apps[name][0]))]
+const apks = [...new Set(names.map((name) => apps[name][1]))].map((name) =>
+  path.join(artifacts, name),
+)
 
 if (
   values['build-only'] ||
-  (!values.installed &&
-    !Object.values(apks).every((file) => fs.existsSync(file)))
+  (!values.installed && !apks.every((file) => fs.existsSync(file)))
 ) {
-  const { css } = await buildSite()
+  const { css } = await buildSite({ vapor })
   buildWebViewApk()
   await buildGodotApk(css)
+  if (vapor) await buildGodotApk(css, { vapor })
 }
-for (const [name, file] of Object.entries(apks))
-  if (fs.existsSync(file))
-    console.log(
-      `${name}: ${file}, ${(fs.statSync(file).size / 1e6).toFixed(1)} MB`,
-    )
+for (const file of apks)
+  console.log(`${file}, ${(fs.statSync(file).size / 1e6).toFixed(1)} MB`)
 if (values['build-only']) process.exit()
 
 selectDevice(values.serial)
 const shell = (...args) => adb('shell', ...args)
-const names = values.engines.split(',')
 const activities = {}
-if (!values.installed)
-  for (const name of names) adb('install', '-r', '-g', apks[name])
-for (const name of names)
+if (!values.installed) for (const file of apks) adb('install', '-r', '-g', file)
+for (const name of packages)
   activities[name] = shell(
     'cmd',
     'package',
     'resolve-activity',
     '--brief',
-    packages[name],
+    name,
   )
     .trim()
     .split('\n')
@@ -106,7 +108,7 @@ const [width, height] = /(\d+)x(\d+)/
   .map(Number)
 
 function engine(name) {
-  const app = packages[name]
+  const [app] = apps[name]
   let pids = []
   let before = []
   let startedAt = 0
@@ -117,14 +119,15 @@ function engine(name) {
     start(server, config) {
       shell('am', 'force-stop', app)
       before = renderers()
-      if (name === 'godot') {
+      if (name.startsWith('godot')) {
+        const folder = `/sdcard/Android/data/${app}/files`
         const file = path.join(artifacts, 'android-job.json')
         fs.writeFileSync(file, JSON.stringify({ config, fps: 0 }))
-        shell('mkdir', '-p', JOB)
-        adb('push', file, `${JOB}/job.json`)
+        shell('mkdir', '-p', folder)
+        adb('push', file, `${folder}/job.json`)
       }
-      const url = `${server.origin}/?${encodeURIComponent(JSON.stringify(config))}`
-      const command = `am start -n ${activities[name]}${name === 'webview' ? ` --es url '${url}'` : ''}`
+      const url = `${server.origin}/${name.endsWith('-vapor') ? 'vapor.html' : ''}?${encodeURIComponent(JSON.stringify(config))}`
+      const command = `am start -n ${activities[app]}${name.startsWith('webview') ? ` --es url '${url}'` : ''}`
       // The clock of the device, right before the start.
       startedAt = Number(shell(`date +%s%N; ${command}`).split('\n')[0]) / 1e6
     },
@@ -162,7 +165,7 @@ function engine(name) {
     key: (text) => void shell('input', 'text', text === ' ' ? '%s' : text),
     stop: () => void shell('am', 'force-stop', app),
     log: () =>
-      name === 'godot'
+      name.startsWith('godot')
         ? adb('logcat', '-d', '-v', 'raw', '-t', '300', '-s', 'godot:W')
             .split('\n')
             .filter((line) => /ERROR|WARNING/.test(line))
@@ -251,7 +254,6 @@ try {
 } finally {
   server.close()
   adb('reverse', '--remove', `tcp:${server.port}`)
-  if (!values.installed)
-    for (const name of names) adb('uninstall', packages[name])
+  if (!values.installed) for (const name of packages) adb('uninstall', name)
 }
 printReport(runs)

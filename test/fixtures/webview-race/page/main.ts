@@ -1,12 +1,8 @@
 /*! godot-js-runtime:format=commonjs */
 // The page of the comparison: stock Vue, one style sheet. Blink, WebKit and vue-godot run this same bundle.
-import {
-  type App,
-  type Component,
-  createApp,
-  nextTick,
-  shallowReactive,
-} from 'vue'
+import { type App, type Component, nextTick, shallowReactive } from 'vue'
+// `vdom.ts` or `vapor.ts`: the build makes one bundle with each. Nothing else differs.
+import { createPage } from 'race-app'
 import List from '../../../../packages/dom/bench/page.vue'
 import Virtual from '../../../../packages/dom/bench/phone.vue'
 import {
@@ -33,7 +29,20 @@ const page = { list: List, mixed: Mixed }[config.page] as Component
 /** Milliseconds between two changes when the processor time is measured. */
 const PACE = 50
 
-type Times = { js: number; layout: number; paint: number; draw: number }
+type Times = {
+  js: number
+  layout: number
+  paint: number
+  draw: number
+  /** In thousands. `native` is the part of the script in which the engine takes the changes. */
+  instructions?: {
+    js: number
+    native: number
+    layout: number
+    paint: number
+    draw: number
+  }
+}
 type Samples = Record<string, Times[]>
 
 const answer: Record<string, unknown> = {
@@ -56,17 +65,28 @@ const settle = (): number =>
  * `js` ends when Vue has written its changes to the document, `layout` when a position can be read.
  */
 async function measure(change: () => void): Promise<Times> {
+  const counted = host.instructions?.()
   const start = now()
   change()
   await nextTick()
   const written = now()
+  const after = host.instructions?.()
   settle()
   const placed = now()
-  return {
+  const layout = (host.instructions?.().all ?? 0) - (after?.all ?? 0)
+  const { paint, draw, instructions } = await host.frame()
+  const times: Times = {
     js: written - start,
     layout: placed - written,
-    ...(await host.frame()),
+    paint,
+    draw,
   }
+  if (counted && after && instructions) {
+    const native = after.native - counted.native
+    const js = after.all - counted.all - native
+    times.instructions = { js, native, layout, ...instructions }
+  }
+  return times
 }
 
 class Shown {
@@ -79,7 +99,7 @@ class Shown {
     rows: Row[] = createRows().slice(0, COUNT),
   ) {
     this.state = shallowReactive<PageState>({ open: true, chosen: -1, rows })
-    this.app = createApp(component, { state: this.state })
+    this.app = createPage(component, { state: this.state })
   }
   mount(): void {
     document.body.append(this.target)
@@ -196,7 +216,7 @@ const manyRows = (): Row[] =>
 async function type(): Promise<void> {
   const target = document.createElement('div')
   document.body.append(target)
-  const app = createApp(Virtual as Component, { rows: manyRows() })
+  const app = createPage(Virtual as Component, { rows: manyRows() })
   const shown = app.mount(target) as unknown as { text: string }
   const field = target.querySelector('[data-field]') as HTMLInputElement
   field.focus()

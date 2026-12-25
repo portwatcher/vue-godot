@@ -6,6 +6,8 @@ export interface FrameWork {
   paint: number
   /** Godot only: drawing and submitting the picture. Browsers do this in other threads and processes. */
   draw: number
+  /** The same two as instructions, where the engine can count them. */
+  instructions?: { paint: number; draw: number }
 }
 
 /** What one run does. The script that starts the engine writes it. */
@@ -33,6 +35,8 @@ export interface RaceHost {
   frame(): Promise<FrameWork>
   /** Sends a real key to the focused element. */
   key(character: string): Promise<unknown>
+  /** Instructions of the main thread so far, in thousands, and those of them in the calls that hand over the changes. */
+  instructions?(): { all: number; native: number }
   /** The process that shows the page, when the script cannot know it. */
   pid?: number
 }

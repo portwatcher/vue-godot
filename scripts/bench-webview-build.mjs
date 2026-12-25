@@ -2,6 +2,7 @@
 // sheet for all engines, and the hosts around them.
 import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
+import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -42,34 +43,82 @@ export function run(command, args, options = {}) {
   return result.stdout
 }
 
-/** The web page: `index.html`, `page.js`, `app.css` and the font. */
-export async function buildSite() {
-  fs.rmSync(site, { recursive: true, force: true })
+/**
+ * A checkout whose `packages/dom` can run Vapor and that has Vue 3.6 as `vue-vapor`: this one, or the one that
+ * VAPOR_CHECKOUT names.
+ */
+function vaporCheckout() {
+  const found = [process.env.VAPOR_CHECKOUT, root].find(
+    (folder) =>
+      folder &&
+      ['packages/dom/dist/vapor.js', 'node_modules/vue-vapor'].every((file) =>
+        fs.existsSync(path.join(folder, file)),
+      ),
+  )
+  if (!found)
+    throw new Error(
+      'Vapor needs `vue-vapor` and the build of `packages/dom`. Set VAPOR_CHECKOUT to a checkout that has both',
+    )
+  return found
+}
+
+/** One bundle of the page, with the virtual DOM of the installed Vue or with Vapor. */
+async function buildPage(vapor) {
+  const name = vapor ? 'page-vapor.js' : 'page.js'
+  const alias = {
+    'race-app': path.join(fixture, `page/${vapor ? 'vapor' : 'vdom'}.ts`),
+  }
+  let compiler
+  if (vapor) {
+    const checkout = vaporCheckout()
+    const { vaporCompiler } = await import(
+      path.join(checkout, 'packages/dom/dist/vapor.js')
+    )
+    const packages = path.join(checkout, 'node_modules/vue-vapor')
+    compiler = vaporCompiler(
+      createRequire(import.meta.url)(`${packages}/compiler-sfc`),
+      {
+        onSkip: (file, reason) => {
+          throw new Error(`${file} is no Vapor component: ${reason}`)
+        },
+      },
+    )
+    alias.vue = path.join(packages, 'dist/vue.runtime.esm-bundler.js')
+  }
   await build({
     configFile: false,
     root: fixture,
     logLevel: 'warn',
     publicDir: false,
-    plugins: [vue({ features: { optionsAPI: false } })],
+    plugins: [vue({ features: { optionsAPI: false }, compiler })],
+    resolve: { alias },
     define: { 'process.env.NODE_ENV': '"production"' },
     build: {
       outDir: site,
+      emptyOutDir: false,
       target: 'es2022',
       minify: 'esbuild',
       lib: {
         entry: path.join(fixture, 'page/main.ts'),
         formats: ['iife'],
         name: 'race',
-        fileName: () => 'page.js',
+        fileName: () => name,
       },
     },
   })
   // godot-js-runtime decides by the first line how it loads the file. For a browser it is a comment.
-  const file = path.join(site, 'page.js')
+  const file = path.join(site, name)
   fs.writeFileSync(
     file,
     `/*! godot-js-runtime:format=commonjs */\n${fs.readFileSync(file, 'utf8')}`,
   )
+}
+
+/** The web page: `index.html`, `page.js`, `app.css` and the font. With `vapor` also `vapor.html` and its bundle. */
+export async function buildSite({ vapor = false } = {}) {
+  fs.rmSync(site, { recursive: true, force: true })
+  await buildPage(false)
+  if (vapor) await buildPage(true)
   const source = pages
     .map((page) => fs.readFileSync(path.join(root, page), 'utf8'))
     .join('\n')
@@ -78,9 +127,13 @@ export async function buildSite() {
   const css = `${await tailwind(source, ['opacity-60', 'badge-ghost', 'badge-primary'])}\n:root:root { --fx-noise: none; }\n`
   fs.writeFileSync(path.join(site, 'app.css'), css)
   fs.copyFileSync(FONT.file, path.join(site, 'inter.woff2'))
-  fs.writeFileSync(
-    path.join(site, 'index.html'),
-    `<!doctype html>
+  for (const [html, script] of [
+    ['index.html', 'page.js'],
+    ...(vapor ? [['vapor.html', 'page-vapor.js']] : []),
+  ])
+    fs.writeFileSync(
+      path.join(site, html),
+      `<!doctype html>
 <html data-theme="light">
 <head>
 <meta charset="utf-8">
@@ -89,11 +142,11 @@ export async function buildSite() {
 <style>@font-face{font-family:'${FONT.family}';font-weight:100 900;src:url(inter.woff2) format('woff2-variations')}</style>
 <link rel="stylesheet" href="app.css">
 </head>
-<body><script src="page.js"></script></body>
+<body><script src="${script}"></script></body>
 </html>
 `,
-  )
-  return { css, script: fs.statSync(file).size }
+    )
+  return { css }
 }
 
 const PRESETS = {
@@ -135,8 +188,37 @@ permissions/internet=true
 `,
 }
 
+/** Takes `packages/dom` from another checkout, and all that it imports from this one. */
+const domOf = (checkout) => ({
+  name: 'dom',
+  setup(builder) {
+    if (checkout === root) return
+    builder.onResolve({ filter: /\/packages\/dom\/(src|bench)\// }, (args) =>
+      args.pluginData
+        ? null
+        : builder.resolve(
+            path.resolve(args.resolveDir, args.path).replace(root, checkout),
+            { resolveDir: checkout, kind: args.kind, pluginData: true },
+          ),
+    )
+    builder.onResolve({ filter: /^@vue-godot\// }, (args) =>
+      args.pluginData
+        ? null
+        : builder.resolve(args.path, {
+            resolveDir: root,
+            kind: args.kind,
+            pluginData: true,
+          }),
+    )
+  },
+})
+
 /** A Godot project with the same `page.js` and the same style sheet, compiled to a table as an app would do it. */
-export async function buildGodotProject(css, platform = 'macos') {
+export async function buildGodotProject(
+  css,
+  { platform = 'macos', vapor = false } = {},
+) {
+  const id = vapor ? `${APP}.vapor` : APP
   const { GODOT_BIN: godot, GODOT_JS_RUNTIME: runtime } = process.env
   if (!godot || !runtime)
     throw new Error(
@@ -152,7 +234,10 @@ export async function buildGodotProject(css, platform = 'macos') {
       `Run \`npm run build:native --workspace=packages/css${platform === 'android' ? ' -- --platform android --arch arm64' : ''}\` first`,
     )
   }
-  const project = path.join(artifacts, `godot-${platform}`)
+  const project = path.join(
+    artifacts,
+    `godot-${platform}${vapor ? '-vapor' : ''}`,
+  )
   fs.rmSync(project, { recursive: true, force: true })
   for (const folder of ['dist', 'race', '.godot'])
     fs.mkdirSync(path.join(project, folder), { recursive: true })
@@ -165,11 +250,12 @@ export async function buildGodotProject(css, platform = 'macos') {
     format: 'cjs',
     target: 'es2022',
     external: ['godot', './page.js'],
+    plugins: [domOf(vapor ? vaporCheckout() : root)],
     banner: { js: '/*! godot-js-runtime:format=commonjs */' },
     logLevel: 'warning',
   })
   fs.copyFileSync(
-    path.join(site, 'page.js'),
+    path.join(site, vapor ? 'page-vapor.js' : 'page.js'),
     path.join(project, 'dist/page.js'),
   )
 
@@ -223,6 +309,10 @@ export async function buildGodotProject(css, platform = 'macos') {
       table: 'res://race/app.vgcss',
       fps: 0,
       lowProcessor: false,
+      counts: false,
+      ...(platform === 'android' && {
+        file: `/sdcard/Android/data/${id}/files/job.json`,
+      }),
     }),
   )
   fs.writeFileSync(
@@ -254,7 +344,10 @@ environment/defaults/default_clear_color=Color(1, 1, 1, 1)
     path.join(project, 'main.tscn'),
     '[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://dist/app.js" id="1"]\n[node name="Main" type="Control"]\nscript = ExtResource("1")\n',
   )
-  fs.writeFileSync(path.join(project, 'export_presets.cfg'), PRESETS[platform])
+  fs.writeFileSync(
+    path.join(project, 'export_presets.cfg'),
+    PRESETS[platform].replaceAll(`"${APP}"`, `"${id}"`),
+  )
   compileBytecode(
     ['app', 'page'].map((name) => path.join(project, `dist/${name}.js`)),
     { godot, project },
@@ -285,18 +378,18 @@ export function exportGodot(project, platform, target) {
 }
 
 /** The host of WKWebView, the tool that reads processor time and memory, and the app of Godot without an icon in the Dock. */
-export function buildMacHosts(project) {
-  const [host, usage, quiet, app] = [
-    'webview-host',
-    'usage',
-    'quiet.dylib',
-    'race.app',
-  ].map((name) => path.join(artifacts, name))
-  exportGodot(project, 'macos', app)
-  // Without the hardened runtime, so that quiet.dylib can be loaded.
-  execFileSync('codesign', ['--force', '--deep', '--sign', '-', app], {
-    stdio: 'ignore',
-  })
+export async function buildMacHosts(css, { vapor = false } = {}) {
+  const [host, usage, quiet] = ['webview-host', 'usage', 'quiet.dylib'].map(
+    (name) => path.join(artifacts, name),
+  )
+  for (const mode of vapor ? [false, true] : [false]) {
+    const app = path.join(artifacts, mode ? 'race-vapor.app' : 'race.app')
+    exportGodot(await buildGodotProject(css, { vapor: mode }), 'macos', app)
+    // Without the hardened runtime, so that quiet.dylib can be loaded.
+    execFileSync('codesign', ['--force', '--deep', '--sign', '-', app], {
+      stdio: 'ignore',
+    })
+  }
   execFileSync(
     'clang',
     [
@@ -414,7 +507,7 @@ export function releaseKey() {
 }
 
 /** The release APK of vue-godot. */
-export async function buildGodotApk(css) {
+export async function buildGodotApk(css, { vapor = false } = {}) {
   const { path: file, user, password } = releaseKey()
   Object.assign(process.env, {
     GODOT_ANDROID_KEYSTORE_RELEASE_PATH: file,
@@ -422,8 +515,8 @@ export async function buildGodotApk(css) {
     GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: password,
   })
   return exportGodot(
-    await buildGodotProject(css, 'android'),
+    await buildGodotProject(css, { platform: 'android', vapor }),
     'android',
-    path.join(artifacts, 'race-godot.apk'),
+    path.join(artifacts, `race-godot${vapor ? '-vapor' : ''}.apk`),
   )
 }

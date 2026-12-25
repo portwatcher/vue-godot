@@ -29,6 +29,10 @@ interface Job extends SurfaceJob {
   lowProcessor: boolean
   /** CSS pixels of the width; the ratio follows from the window. */
   viewport: [number, number]
+  /** A file with more settings, which the script writes before the start. */
+  file?: string
+  /** `OS.get_process_id()` gives instructions, see `quiet.m`. */
+  counts: boolean
   /** Writes the picture of the first content into this file. */
   picture?: string
 }
@@ -36,13 +40,29 @@ interface Job extends SurfaceJob {
 declare const require: (path: string) => unknown
 
 const now = (): number => Number(Time.get_ticks_usec()) / 1000
+/** Instructions of this thread in thousands. */
+const count = (): number => OS.get_process_id()
 const readJson = (path: string): Partial<Job> =>
   path && FileAccess.file_exists(path)
     ? (JSON.parse(FileAccess.get_file_as_string(path)) as Partial<Job>)
     : {}
 
+/** Counts the instructions of the native calls that hand over the changes. */
+class CountingHost extends SurfaceHost {
+  native = 0
+  counts = false
+  override flush(): void {
+    if (!this.counts || !this.batch.count) return super.flush()
+    const start = count()
+    super.flush()
+    this.native += count() - start
+  }
+}
+
 export default class Race extends Control {
   private surface!: CssSurface
+  private counts = false
+  private work = { paint: 0, draw: 0 }
   private drawing = 0
   private painted = 0
   private waiting: ((work: FrameWork) => void) | null = null
@@ -56,21 +76,21 @@ export default class Race extends Control {
 
   private start(): void {
     const argument = OS.get_cmdline_user_args()
-    const files = [
-      `/sdcard/Android/data/org.vuegodot.race/files/job.json`,
-      argument.size() ? String(argument.get(0)) : '',
-    ]
+    const own = readJson('res://race/job.json')
+    const files = [own.file, argument.size() ? String(argument.get(0)) : '']
     const job = Object.assign(
-      {},
-      readJson('res://race/job.json'),
-      ...files.map(readJson),
+      own,
+      ...files.map((file) => readJson(file ?? '')),
     ) as Job
+    this.counts = job.counts
+    if (this.counts) OS.set_environment('RACE_COUNT', '1')
     Engine.max_fps = job.fps
     OS.low_processor_usage_mode = job.lowProcessor
 
     const window = DisplayServer.window_get_size()
     const ratio = Number(window.x) / job.viewport[0]
-    const host = createHost(new SurfaceHost(), this, job)
+    const host = createHost(new CountingHost(), this, job)
+    host.counts = job.counts
     this.surface = host.control as CssSurface
     this.surface.scale = new Vector2(ratio, ratio)
     document.documentElement.setAttribute('data-theme', 'light')
@@ -84,14 +104,17 @@ export default class Race extends Control {
       safeArea: [0, 0, 0, 0],
     })
 
-    RenderingServer.frame_pre_draw.connect(() => (this.drawing = now()))
+    RenderingServer.frame_pre_draw.connect(() => {
+      this.drawing = now()
+      if (this.counts) this.work.draw = count()
+    })
     RenderingServer.frame_post_draw.connect(() => this.drawn())
     const raceShown = (): void => {
       if (job.picture)
         this.get_viewport().get_texture().get_image().save_png(job.picture)
     }
     Object.assign(globalThis, {
-      raceHost: this.host(),
+      raceHost: this.host(host),
       raceConfig: job.config,
       raceShown,
     })
@@ -102,20 +125,31 @@ export default class Race extends Control {
     const end = now()
     const { waiting } = this
     this.waiting = null
-    waiting?.({ paint: this.painted, draw: end - this.drawing })
+    const { paint, draw } = this.work
+    waiting?.({
+      paint: this.painted,
+      draw: end - this.drawing,
+      ...(this.counts && { instructions: { paint, draw: count() - draw } }),
+    })
   }
 
-  private host(): RaceHost {
+  private host(host: CountingHost): RaceHost {
     return {
       engine: `Godot ${String(Engine.get_version_info().get('string'))}, ${RenderingServer.get_video_adapter_name()}`,
-      pid: OS.get_process_id(),
+      // The script that starts this app on a computer knows its process.
+      pid: this.counts ? 1 : OS.get_process_id(),
+      ...(this.counts && {
+        instructions: () => ({ all: count(), native: host.native }),
+      }),
       frame: () =>
         new Promise((done) => {
           // The engine does this by itself later in the frame. Here it has a time of its own.
+          const counted = this.counts ? count() : 0
           const start = now()
           this.surface.update_layout()
           this.surface.paint()
           this.painted = now() - start
+          if (this.counts) this.work.paint = count() - counted
           this.waiting = done
         }),
       key: async (character) => {

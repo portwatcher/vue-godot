@@ -7,6 +7,9 @@
 // `--profile mount` (or class, theme, texts, reverse, idle) repeats one step and writes what the page process does into
 // `.artifacts/profile-<engine>-<page>-<step>.txt`, instead of the comparison.
 //
+// `--engines godot-vapor,blink-vapor,webkit-vapor` run the same page compiled to Vapor, the mode of Vue 3.6 without a
+// virtual DOM. This needs `vue-vapor` and a DOM that supports it; VAPOR_CHECKOUT names another checkout that has them.
+//
 // More engines for single questions: blink-jitless, godot-low (only with --phases idle).
 //
 // CHROME_BIN is Chrome for Testing, never the browser of the user. Needs Xcode for the host of WKWebView, and
@@ -21,12 +24,12 @@ import { parseArgs } from 'node:util'
 import { chromium } from 'playwright-core'
 import {
   artifacts,
-  buildGodotProject,
   buildMacHosts,
   buildSite,
   site,
   VIEWPORT,
 } from './bench-webview-build.mjs'
+import { printParts } from './bench-webview-parts.mjs'
 import { printReport } from './bench-webview-report.mjs'
 import { startServer } from './bench-webview-server.mjs'
 
@@ -124,10 +127,10 @@ const engines = {
   godot(
     server,
     config,
-    { fps = values.profile ? 0 : 60, lowProcessor = false } = {},
+    { fps = values.profile ? 0 : 60, lowProcessor = false, vapor = false } = {},
   ) {
     let program
-    let pid = 0
+    const pid = () => program.child.pid
     const job = path.join(artifacts, 'job.json')
     return {
       launch: () => {
@@ -137,8 +140,12 @@ const engines = {
             config,
             fps,
             lowProcessor,
+            counts: true,
             ...(values.picture && {
-              picture: path.join(artifacts, `godot-${config.page}.png`),
+              picture: path.join(
+                artifacts,
+                `godot${vapor ? '-vapor' : ''}-${config.page}.png`,
+              ),
             }),
           }),
         )
@@ -154,7 +161,11 @@ const engines = {
           job,
         ]
         program = start(
-          path.join(artifacts, 'race.app/Contents/MacOS/race'),
+          path.join(
+            artifacts,
+            vapor ? 'race-vapor.app' : 'race.app',
+            'Contents/MacOS/race',
+          ),
           args,
           {
             env: {
@@ -164,9 +175,8 @@ const engines = {
           },
         )
       },
-      hello: (process) => (pid = process),
-      usage: () => usage([pid]),
-      page: () => pid,
+      usage: () => usage([pid()]),
+      page: pid,
       stop: () => program?.stop(),
       log: () =>
         program?.output
@@ -175,13 +185,13 @@ const engines = {
           .slice(0, 10),
     }
   },
-  blink(server, config, { flags = [] } = {}) {
+  blink(server, config, { flags = [], vapor = false } = {}) {
     let program
     let browser
     let page
     let pids = []
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'race-blink-'))
-    const url = `${server.origin}/?${encodeURIComponent(JSON.stringify(config))}`
+    const url = `${server.origin}/${vapor ? 'vapor.html' : ''}?${encodeURIComponent(JSON.stringify(config))}`
     return {
       launch: () => {
         if (!process.env.CHROME_BIN)
@@ -250,11 +260,11 @@ const engines = {
           .slice(0, 5),
     }
   },
-  webkit(server, config) {
+  webkit(server, config, { vapor = false } = {}) {
     let program
     let pids = []
     const told = {}
-    const url = `${server.origin}/?${encodeURIComponent(JSON.stringify(config))}`
+    const url = `${server.origin}/${vapor ? 'vapor.html' : ''}?${encodeURIComponent(JSON.stringify(config))}`
     return {
       told,
       launch: () => {
@@ -288,6 +298,12 @@ const engines = {
 
 /** The same engines with one thing changed. They answer single questions and are not in the comparison by default. */
 const variants = {
+  ...Object.fromEntries(
+    Object.entries(engines).map(([name, make]) => [
+      `${name}-vapor`,
+      [make, { vapor: true }],
+    ]),
+  ),
   // What is left of Blink without its compilers.
   'blink-jitless': [engines.blink, { flags: ['--js-flags=--jitless'] }],
   // Godot draws only when something changed. The tests of single changes wait for each frame, so only `idle` works.
@@ -303,8 +319,9 @@ const create = (name, server, config) => {
 }
 
 if (!values['skip-build']) {
-  const { css } = await buildSite()
-  buildMacHosts(await buildGodotProject(css))
+  const vapor = values.engines.includes('-vapor')
+  const { css } = await buildSite({ vapor })
+  await buildMacHosts(css, { vapor })
 }
 
 const server = await startServer(site)
@@ -358,6 +375,7 @@ try {
           await sampler.ended
           if (!fs.existsSync(file)) throw new Error(sampler.output)
           console.error(file)
+          if (name.startsWith('godot')) printParts(file)
         }
         const load = os.loadavg()[0]
         const started = Date.now()

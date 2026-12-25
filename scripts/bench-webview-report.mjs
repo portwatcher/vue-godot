@@ -77,11 +77,24 @@ const memoryAt = (run, label) =>
     0,
   )
 
+/** `godot` against the browsers with the same Vue, then `godot-vapor` against all of them. */
 export function printReport(all) {
+  const without = (names) => all.filter(({ name }) => !names(name))
+  const vapor = (name) => name.endsWith('-vapor')
+  if (!all.some(({ name }) => vapor(name))) return print(all, 'godot')
+  if (all.some(({ name }) => !vapor(name))) print(without(vapor), 'godot')
+  console.log('\n## vue-godot with Vapor')
+  print(
+    without((name) => name === 'godot'),
+    'godot-vapor',
+  )
+}
+
+function print(all, ours) {
   const runs = all.filter((run) => run.start)
   const failed = all.filter((run) => run.errors?.length)
   const names = [...new Set(runs.map((run) => run.name))]
-  const others = names.filter((name) => name !== 'godot')
+  const others = names.filter((name) => name !== ours)
   const of = (name, page) =>
     runs.filter((run) => run.name === name && (!page || run.page === page))
   const pages = [...new Set(runs.map((run) => run.page))]
@@ -104,15 +117,15 @@ export function printReport(all) {
     return [
       label,
       ...names.map((name) => cell(values[name])),
-      ...(names.includes('godot')
-        ? others.map((name) => verdict(values.godot, values[name]))
+      ...(names.includes(ours)
+        ? others.map((name) => verdict(values[ours], values[name]))
         : []),
     ]
   }
   const head = (first) => [
     first,
     ...names,
-    ...(names.includes('godot') ? others.map((name) => `against ${name}`) : []),
+    ...(names.includes(ours) ? others.map((name) => `against ${name}`) : []),
   ]
 
   console.log('\n### Start, ms')
@@ -157,6 +170,47 @@ export function printReport(all) {
       }
       table(head('step'), rows)
     }
+  }
+
+  // Only the app on the Mac can count them. The names of the parts are those of the times.
+  for (const page of pages) {
+    const some = of(ours, page).filter(
+      (run) => run.hot?.mount?.[0].instructions,
+    )
+    if (!some.length) continue
+    const parts = ['js', 'native', 'layout', 'paint', 'draw']
+    console.log(
+      `\n### ${page}, hot: where the instructions of the main thread of ${ours} go, million`,
+    )
+    table(
+      [
+        'step',
+        'Vue and the DOM',
+        'the call with the changes',
+        'styles, layout and text',
+        'paint',
+        'drawing',
+        'all',
+      ],
+      Object.keys(some[0].hot).map((step) => {
+        const each = (value) =>
+          cell(
+            some.map(
+              (run) =>
+                median(
+                  run.hot[step].map(({ instructions }) => value(instructions)),
+                ) / 1000,
+            ),
+          )
+        return [
+          step,
+          ...parts.map((part) => each((counted) => counted[part])),
+          each((counted) =>
+            parts.reduce((sum, part) => sum + counted[part], 0),
+          ),
+        ]
+      }),
+    )
   }
 
   const costs = [

@@ -76,7 +76,7 @@ export async function startServer(site) {
   }
 
   /** Starts an engine with `launch` and waits for the answer of the page. */
-  server.race = async (runner, launch, timeout = 240_000) => {
+  server.race = async (runner, launch, timeout = 120_000) => {
     server.runner = runner
     server.usage = {}
     const result = new Promise((done, fail) => {
