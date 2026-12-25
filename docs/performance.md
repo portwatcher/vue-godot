@@ -94,6 +94,50 @@ time use the same temporary file), and give Godot a release keystore through the
 numbers: use them only to compare two builds on the same machine. The fixture also
 runs with a desktop Godot, which gives the same loops on the host.
 
+## Draw Only What Changed
+
+Godot draws every frame, whether or not something changed. New projects and the
+demo apps therefore turn on the low processor mode of Godot in `project.godot`:
+
+```ini
+[application]
+
+run/low_processor_mode=true
+```
+
+An older project gets it by adding this line. `_process`, timers, signals and
+`requestAnimationFrame` still run in every frame. Only the drawing waits until
+the rendering server has a change. CSS animations and transitions, scrolling, the
+caret, videos, camera pictures, tweens, particles and shaders with `TIME` are
+such changes.
+
+`scripts/test-redraw.mjs` proves it. It runs each of these with and without the
+setting, and compares the drawn frames:
+
+```bash
+npm run test:redraw
+npm run test:redraw -- --renderer forward_plus --fps 120
+```
+
+Turn it off, or raise its limit, in these cases:
+
+- **The picture must have more than about 145 frames in a second.** Godot sleeps
+  6.9 ms between two frames in this mode. A smaller
+  `run/low_processor_mode_sleep_usec` raises the limit. Displays with 60, 90 and
+  120 Hz are not affected.
+- **A game that draws something new in every frame.** It loses nothing with the
+  setting, but it gains nothing either.
+- **Something draws past the rendering server.** Examples are a native add-on
+  that writes to a texture of the graphics card by itself, and work on the main
+  `RenderingDevice`. Godot does not see these changes. Call `queue_redraw()` on
+  the node that shows them, or turn the setting off.
+- **Code waits for `RenderingServer.frame_post_draw`.** Without a change that
+  signal does not come. Call `RenderingServer.force_draw()`, or change something
+  first.
+
+`OS.low_processor_usage_mode` changes the mode while the app runs, for example for
+one screen with a game.
+
 ## Large Lists
 
 Use `<VirtualList>` when a screen can render more rows than are visible.
@@ -382,7 +426,8 @@ What this says about the steps that lose:
 - **Unmount** is the release of boxes and paragraphs. It has few instructions but
   is slow, because every paragraph takes locks and frees memory.
 - **At rest** Godot draws 60 frames in a second whether or not something changed.
-  `low_processor_usage_mode` stops that, see `--engines godot-low`.
+  New projects do not, see [Draw Only What Changed](#draw-only-what-changed). The
+  column shows Godot without that setting; `--engines godot-low` measures it.
 - **A key** costs less work than in the browsers. The time to the end of its
   frame is longer because Godot also draws on the main thread. On macOS about
   0.9 ms of that is a wait: the desktop version of the Compatibility renderer asks

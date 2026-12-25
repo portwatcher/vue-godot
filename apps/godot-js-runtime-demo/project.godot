@@ -7,6 +7,7 @@ config_version=5
 
 config/name="godot-js-runtime Demo"
 run/main_scene="res://main.tscn"
+run/low_processor_mode=true
 config/features=PackedStringArray("4.8", "GL Compatibility")
 config/icon="res://icon.svg"
 
