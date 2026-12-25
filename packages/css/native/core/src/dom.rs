@@ -194,6 +194,7 @@ fn match_attr(op: u8, actual: &str, value: &str) -> bool {
         3 => actual == value || (actual.starts_with(value) && actual.as_bytes().get(value.len()) == Some(&b'-')),
         4 => !value.is_empty() && actual.starts_with(value),
         5 => !value.is_empty() && actual.ends_with(value),
-        _ => !value.is_empty() && actual.contains(value),
+        // `str::contains` prepares its search first, which takes far longer than to look through a list of classes.
+        _ => !value.is_empty() && actual.as_bytes().windows(value.len()).any(|part| part == value.as_bytes()),
     }
 }
