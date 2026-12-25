@@ -42,6 +42,7 @@ export class NullHost implements ElementHost {
   scrollTo(_id: number, _target: ScrollTarget): void {}
   scrollIntoView(_id: number, _options?: ScrollIntoViewOptions): void {}
   listen(_id: number, _type: HostEventType, _on: boolean): void {}
+  queueTask(): void {}
   setPointerCapture(_id: number, _pointerId: number): void {}
   releasePointerCapture(_id: number, _pointerId: number): void {}
   focus(_id: number, _options?: { preventScroll?: boolean; focusVisible?: boolean }): boolean {
