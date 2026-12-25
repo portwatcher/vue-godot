@@ -1076,7 +1076,11 @@ float CssSurface::cut_segment(uint32_t segment_id, float width, bool keep_one) {
 	const Vector2i range = ts->shaped_text_get_range(segment.shaped);
 	int64_t end = range.x + int64_t(hit_char(segment_id, width));
 	while (end > range.x && caret_x(segment_id, uint32_t(end - range.x)) > width) {
-		end = ts->shaped_text_prev_character_pos(segment.shaped, end);
+		// The left side of this letter is the end of the one before it. To ask for the character before it costs far more: Godot
+		// looks for the characters in the whole text. Text from right to left needs that all the same.
+		const Vector2 letter = ts->shaped_text_get_grapheme_bounds(segment.shaped, end);
+		const int64_t before = ts->shaped_text_hit_test_position(segment.shaped, letter.x);
+		end = before < end ? before : ts->shaped_text_prev_character_pos(segment.shaped, end);
 	}
 	if (end <= range.x) {
 		if (!keep_one) {
