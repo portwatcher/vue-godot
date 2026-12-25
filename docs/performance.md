@@ -188,6 +188,56 @@ the first line, give it `mobile` or leave it as it is. Without both lines Godot
 takes Forward+ on desktops and Mobile on phones. Existing projects keep what they
 have.
 
+### ANGLE On macOS
+
+Compatibility draws with OpenGL. On macOS this can be the OpenGL of the system, the
+default of Godot and of new projects, or ANGLE, which is a part of Godot and draws
+with Metal:
+
+```ini
+[rendering]
+
+gl_compatibility/driver.macos="opengl3_angle"
+```
+
+ANGLE is faster once the app has run. But **the very first start of an app on a Mac**
+takes several seconds more: macOS compiles all shaders for Metal then. It keeps the
+result for this app, so later starts do not wait. That is why ANGLE is not the default
+here.
+
+|                                                | OpenGL of macOS       | ANGLE                 |
+| ---------------------------------------------- | --------------------- | --------------------- |
+| the very first start, to the first content     | 1.7 to 2.6 s          | **8.2 to 10.0 s**     |
+| its processor time in the Metal compiler       | 0.2 to 0.4 s          | 5.2 to 5.5 s          |
+| a later start                                  | 514 ms (451 to 1,044) | 392 ms (359 to 4,012) |
+| drawing one frame after a change               | 2.1 to 2.9 ms         | 0.4 to 0.6 ms         |
+| memory of an app that shows nothing, at rest   | 98 MB                 | 88 MB                 |
+| memory right after the steps of `list`         | 315 MB                | 293 MB                |
+| memory right after the steps of `mixed`        | 317 MB                | **377 MB**            |
+| the same, three seconds later                  | 300 MB                | 278 MB                |
+
+Measured on an Apple M3 Pro with the pages of
+[Compared With A WebView](#compared-with-a-webview): four first starts, each with a new
+bundle identifier, ten later starts, four runs of the steps. The Mac was busy during the
+first starts, so on a calm one they are probably shorter. The processor time hardly
+depends on that. One of the later starts with ANGLE took 4 seconds. macOS wrote to its
+store of shaders in that minute, so it probably compiled some again.
+
+Before you choose it:
+
+- **Separate windows lose memory.** Godot does not free the pictures of a native
+  window that closes or hides: about 6 MB for 800 × 600 pixels, each time. Keep the
+  OpenGL of macOS for an app that opens windows with `embed_subwindows=false`.
+- **The game view of the editor** cannot use ANGLE. Godot says so in a warning and
+  takes the OpenGL of macOS. An exported app and a separate window use ANGLE.
+- **A Mac where ANGLE cannot start** gets the OpenGL of macOS, unless
+  `gl_compatibility/fallback_to_native` is off.
+
+The picture is the same: 27 pages of the CSS engine, transparent windows and several
+windows differ by at most 3 of 255 levels of a color, and video plays. The templates of
+Godot have ANGLE for Apple silicon and for Intel. The part for Intel ran in Rosetta.
+There was no test on an Intel Mac.
+
 ## Large Lists
 
 Use `<VirtualList>` when a screen can render more rows than are visible.
