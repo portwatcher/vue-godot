@@ -232,16 +232,9 @@ impl Host for Double {
         if !words {
             return (1..=chars.len() as u32).collect();
         }
-        let mut out = Vec::new();
-        for i in 0..chars.len() {
-            if chars[i] != ' ' && (i == 0 || chars[i - 1] == ' ') {
-                out.push(i as u32);
-            }
-            if chars[i] != ' ' && chars.get(i + 1).is_none_or(|c| *c == ' ') {
-                out.push(i as u32 + 1);
-            }
-        }
-        out
+        // As Godot: only letters and digits, so `don't` is two words here.
+        let is_word = |at: usize| chars.get(at).is_some_and(|c| c.is_alphanumeric());
+        (0..=chars.len()).filter(|at| is_word(*at) != (*at > 0 && is_word(at - 1))).map(|at| at as u32).collect()
     }
     fn clipboard_get(&mut self) -> String {
         self.log.borrow().clipboard.clone()

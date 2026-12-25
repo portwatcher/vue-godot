@@ -1230,6 +1230,23 @@ fn double_click_selects_a_word_and_drag_selects_a_range() {
 }
 
 #[test]
+fn a_word_has_the_marks_in_it() {
+    let mut page = text_page("input", "width: 300px");
+    page.type_text("don't 3.14 a.b");
+    let mut double = |letter: u32| {
+        page.engine.input.now += 5000.0;
+        (0..2).for_each(|_| _ = page.tap(PointerKind::Mouse, letter as f32 * 10.0 + 2.0, 10.0));
+        page.range(2)
+    };
+    assert_eq!([1, 4, 6, 8, 11, 13].map(&mut double), [(0, 5), (0, 5), (6, 10), (6, 10), (11, 12), (13, 14)]);
+    let word = if cfg!(target_vendor = "apple") { Modifiers { alt: true, ..Default::default() } } else { primary() };
+    page.engine.set_text_state(page.engine.node_of(2), None, Some((10, 10)));
+    page.press("Backspace", word);
+    page.press("Backspace", word);
+    assert_eq!(page.text(2).0, " a.b");
+}
+
+#[test]
 fn the_right_button_keeps_the_selection_below_it() {
     let mut page = text_page("input", "width: 300px");
     page.type_text("one two three");

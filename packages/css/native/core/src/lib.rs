@@ -23,5 +23,6 @@ pub mod scroll;
 pub mod style;
 pub mod svg;
 pub mod table;
+pub mod units;
 pub mod value;
 pub mod vector;

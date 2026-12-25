@@ -341,6 +341,7 @@ Special attributes:
   the keyword after them counts.
 - `button` and `buttons` are those of the DOM, with the side buttons of a mouse: 3 and 4, and the bits 8 and 16. `click` is for the main
   button; the caller makes `auxclick`. `:active` is for each of them.
+- A word is one of Chrome, for a double click and for the keys: `don't`, `3.14` and `a_b` are one, `example.com` is not.
 - The right button keeps the selection of a text field below it, as in Chrome, for the menu that `contextmenu` opens. Elsewhere it
   places the caret, as in Chrome when the page prevents `contextmenu`. With the menu of the system, Chrome on macOS selects the word there.
 - Enter and Space on a focused button or link make a `click` with `pointerId` -1 and `detail` 0.

@@ -10,6 +10,7 @@ use crate::host::{wrap, Run, Seg, TextInput};
 use crate::input::{quoted, Act};
 use crate::keys::Key;
 use crate::style::{Align, Style};
+use crate::units::{from_utf16, join_words, utf16};
 use crate::value::Rgba;
 use std::rc::Rc;
 
@@ -106,21 +107,6 @@ impl Control {
     fn snapshot(&self) -> (String, usize, usize) {
         (self.value.clone(), self.anchor, self.head)
     }
-}
-
-fn utf16(text: &str, byte: usize) -> u32 {
-    text[..byte].encode_utf16().count() as u32
-}
-
-fn from_utf16(text: &str, units: u32) -> usize {
-    let mut seen = 0;
-    for (index, c) in text.char_indices() {
-        if seen >= units {
-            return index;
-        }
-        seen += c.len_utf16() as u32;
-    }
-    text.len()
 }
 
 pub fn run_of<'a>(text: &'a str, font: u32, style: &Style) -> Run<'a> {
@@ -511,6 +497,11 @@ impl Engine {
         true
     }
 
+    /// The words of a text: pairs of a start and an end, in letters.
+    pub fn words(&mut self, text: &str) -> Vec<u32> {
+        join_words(text, &self.host.breaks(text, true))
+    }
+
     /// Next caret position by character or by word.
     fn step(&mut self, node: NodeId, from: usize, forward: bool, word: bool) -> usize {
         let Some(control) = self.control(node) else { return from };
@@ -521,7 +512,7 @@ impl Engine {
         let offsets: Vec<usize> = text.char_indices().map(|(i, _)| i).chain([text.len()]).collect();
         let at = offsets.partition_point(|o| *o < from) as u32;
         // Word breaks come as pairs of start and end.
-        let breaks = self.host.breaks(&text, word);
+        let breaks = if word { self.words(&text) } else { self.host.breaks(&text, false) };
         let found = if word {
             let mut edges = breaks.chunks_exact(2);
             if forward { edges.find(|w| w[1] > at).map(|w| w[1]) } else { edges.rev().find(|w| w[0] < at).map(|w| w[0]) }
