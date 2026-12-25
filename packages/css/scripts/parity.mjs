@@ -1,8 +1,10 @@
 // Lays out the same page in headless Chrome and in the engine, and compares box by box.
 //
-//   GODOT_BIN=… node scripts/parity.mjs [fixture …] [--html file --css file --name page] [--font family=file …] [--viewport 412x915] [--ratio 2.625] [--picture] [--limit 40]
+//   GODOT_BIN=… node scripts/parity.mjs [fixture …] [--html file --css file --name page] [--font family=file …] [--viewport 412x915] [--ratio 2.625] [--picture] [--limit 40] [--min 95] [--shipped]
 //
 // `--picture` also compares the two pictures and lists the elements that look different.
+// `--min` is a test: it fails when fewer percent of the elements, the text boxes or (with `--picture`) the pixels agree.
+// `--shipped` loads the add-on as an app does, with the debug library.
 // `--css` takes final CSS. Without it, Tailwind and daisyUI build the CSS of the fixture.
 import fs from 'node:fs'
 import path from 'node:path'
@@ -21,10 +23,17 @@ const { values, positionals } = parseArgs({
     viewport: { type: 'string', default: '412x915' },
     ratio: { type: 'string', default: '1' },
     limit: { type: 'string', default: '40' },
+    min: { type: 'string', default: '0' },
+    shipped: { type: 'boolean', default: false },
   },
 })
 const names = positionals.length ? positionals : values.html ? [values.name] : FIXTURES
 const percent = (part, whole) => (whole ? ((100 * part) / whole).toFixed(1) : '0.0')
+const failures = []
+/** Nothing to compare is a failure too. */
+const demand = (what, part, whole) => {
+  if (Number(values.min) > 0 && !(100 * part >= Number(values.min) * whole && whole > 0)) failures.push(`${what}: ${part} of ${whole} agree`)
+}
 const describe = (node, nodes) => {
   if (node.text !== undefined) return `"${node.text.trim().slice(0, 28)}"`
   const label = (node.attributes.class ?? '').split(/\s+/).slice(0, 3).join('.')
@@ -44,7 +53,7 @@ for (const name of names) {
   })
   const picture = path.join(artifacts, `${name}.godot.png`)
   const job = { ...page.job, mode: 'rects', ...(values.picture ? { picture } : {}) }
-  const answer = runGodot(job, { draw: values.picture })
+  const answer = runGodot(job, { draw: values.picture, shipped: values.shipped })
   const elements = { all: 0, exact: 0, off: [] }
   const texts = { all: 0, exact: 0, widths: [], off: [] }
   const shapes = page.chrome.nodes.filter((node) => node.shape).length
@@ -62,6 +71,8 @@ for (const name of names) {
     if (isText && node.lines.length === 1 && mine[2] >= 0) group.widths.push(Math.abs(delta[2]) / node.rect[2])
   }
   if (shapes) console.log(`\n${name}: ${shapes} nodes inside <svg> are not compared as boxes`)
+  demand(`${name}, elements`, elements.exact, elements.all)
+  demand(`${name}, text boxes`, texts.exact, texts.all)
   const widths = texts.widths.sort((a, b) => a - b)
   console.log(`\n## ${name} — Chrome ${page.chrome.version}, ${values.viewport}, ratio ${values.ratio}`)
   console.log(`elements within 1 px: ${elements.exact}/${elements.all} (${percent(elements.exact, elements.all)} %)`)
@@ -82,6 +93,7 @@ for (const name of names) {
   if (values.picture) {
     const pixels = comparePictures(path.join(artifacts, `${name}.chrome.png`), picture, page.chrome.nodes, { ratio: Number(values.ratio) })
     console.log(`\npixels that differ: ${pixels.different}/${pixels.pixels} (${((100 * pixels.different) / pixels.pixels).toFixed(2)} %), mean channel difference ${pixels.mean.toFixed(2)}`)
+    demand(`${name}, pixels`, pixels.pixels - pixels.different, pixels.pixels)
     if (pixels.regions.length) {
       console.log('\n| id | node | pixels that differ | part of its area |\n|---|---|---|---|')
       for (const region of pixels.regions.slice(0, Number(values.limit))) {
@@ -91,4 +103,8 @@ for (const name of names) {
     }
   }
   if (answer.log.length) console.log(`\nGodot log: ${[...new Set(answer.log)].slice(0, 5).join('\n')}`)
+}
+if (failures.length) {
+  console.log(`\nLess than ${values.min} %:\n${failures.join('\n')}`)
+  process.exitCode = 1
 }
