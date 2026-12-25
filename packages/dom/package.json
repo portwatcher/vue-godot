@@ -51,7 +51,8 @@
     "bench": "node scripts/bench.mjs",
     "test:slice": "node scripts/slice.mjs",
     "test:nuxt": "node scripts/nuxt-test.mjs",
-    "test:phone": "node scripts/phone.mjs"
+    "test:phone": "node scripts/phone.mjs",
+    "test:cookies": "node scripts/cookies.mjs"
   },
   "dependencies": {
     "@vue-godot/browser": "^0.0.4",
