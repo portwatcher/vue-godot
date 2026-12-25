@@ -553,6 +553,10 @@ float CssSurface::spare_at(const Paragraph &paragraph, int64_t end) const {
 /// What a line gives away so that it fits into `limit`.
 float CssSurface::given_away(const Paragraph &paragraph, const std::pair<int64_t, int64_t> &line, float limit) const {
 	const float spare = spare_at(paragraph, line.second);
+	if (spare == 0.0f) {
+		// Nearly every line. To ask for the width costs more than all the rest here.
+		return 0.0f;
+	}
 	const float width = place_in(paragraph, line.second) - place_in(paragraph, line.first);
 	return width > limit && width - spare <= limit ? spare : 0.0f;
 }
@@ -734,7 +738,7 @@ void CssSurface::choose_lines(const Paragraph &paragraph, float limit, uint32_t 
 		bool fits = lines.size() <= count;
 		for (size_t i = 0; fits && i < lines.size(); i++) {
 			const float wide = place_in(paragraph, lines[i].second) - place_in(paragraph, lines[i].first);
-			fits = wide - given_away(paragraph, lines[i], middle + 0.02f) <= middle + 0.02f;
+			fits = wide <= middle + 0.02f || wide - given_away(paragraph, lines[i], middle + 0.02f) <= middle + 0.02f;
 		}
 		if (fits) {
 			high = middle;
