@@ -20,6 +20,7 @@ pub mod keys;
 pub mod paint;
 pub mod parts;
 pub mod scroll;
+pub mod select;
 pub mod style;
 pub mod svg;
 pub mod table;

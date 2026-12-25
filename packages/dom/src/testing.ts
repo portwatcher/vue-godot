@@ -8,6 +8,7 @@ import type {
   HostEventType,
   MenuEdit,
   NodeId,
+  PageSelection,
   PointerHostEvent,
   Rect,
   ScrollTarget,
@@ -154,6 +155,7 @@ export class FakeHost implements ElementHost {
   readonly captured = new Map<number, NodeId>()
   /** The control that `editText` changed, until its `change`. */
   private edited: NodeId = 0
+  selection: PageSelection | null = null
   flushes = 0
   bytes = 0
 
@@ -294,6 +296,19 @@ export class FakeHost implements ElementHost {
     const target = this.edited
     this.edited = 0
     if (target && target === this.focused) this.send({ type: 'change', target, data: null, inputType: '' })
+  }
+  getSelection(): PageSelection | null {
+    return this.selection
+  }
+  setSelection(selection: PageSelection | null): void {
+    this.flush()
+    this.selection = selection
+  }
+  getSelectedText(): string {
+    return ''
+  }
+  getTextRects(): Rect[] {
+    return []
   }
   dispose(): void {}
 

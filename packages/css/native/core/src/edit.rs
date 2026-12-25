@@ -388,12 +388,11 @@ impl Engine {
         let apple = cfg!(target_vendor = "apple");
         let m = key.modifiers;
         let (word, line) = if apple { (m.alt, m.meta) } else { (m.ctrl, false) };
-        let primary = if apple { m.meta && !m.ctrl } else { m.ctrl && !m.alt };
         let multiline = self.is_multiline(node);
         let Some(control) = self.control(node) else { return false };
         let (start, end) = control.range();
         let (head, length) = (control.head, control.value.len());
-        if primary && key.key.chars().count() == 1 {
+        if key.is_command() {
             match &*key.key.to_ascii_lowercase() {
                 "a" => self.set_selection(node, 0, length),
                 "c" | "x" => {
@@ -768,13 +767,11 @@ impl Engine {
 
     fn offset_at(&mut self, node: NodeId, at: [f32; 2]) -> usize {
         self.layout_controls();
-        let m = self.to_viewport(node);
-        let det = m[0] * m[3] - m[1] * m[2];
-        let (dx, dy) = (at[0] - m[4], at[1] - m[5]);
+        let [x, y] = crate::paint::unmapped(&self.to_viewport(node), at).unwrap_or_default();
         let content = self.content_box(node);
         let scroll = self.scroll_of(node);
-        let x = (m[3] * dx - m[2] * dy) / det - content[0] + scroll[0];
-        let y = (m[0] * dy - m[1] * dx) / det - self.text_top(node) + scroll[1];
+        let x = x - content[0] + scroll[0];
+        let y = y - self.text_top(node) + scroll[1];
         let Some(control) = self.control(node) else { return 0 };
         let line = (y / control.line_height).floor().max(0.0) as usize;
         self.offset_in_line(node, line.min(control.lines.len().saturating_sub(1)), x)

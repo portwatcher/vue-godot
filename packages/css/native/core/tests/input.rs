@@ -570,7 +570,7 @@ fn a_row_that_moved_in_is_found_before_the_next_paint() {
     page.engine.update();
     assert_eq!(below(&page), 11);
     page.point(0, PointerKind::Mouse, 50.0, 150.0);
-    assert_eq!(page.drain(&[]), ["pointerover:11", "pointerdown:11"]);
+    assert_eq!(page.drain(&[]), ["pointerover:11", "pointerdown:11", "selectstart:11"]);
     page.flush();
     assert_eq!(below(&page), 11);
 }
@@ -1029,7 +1029,7 @@ fn a_mouse_at_rest_follows_what_moves_below_it() {
     page.point(0, PointerKind::Mouse, 50.0, 50.0);
     page.drain(&[]);
     page.engine.scroll_to(scroller, [0.0, 80.0]);
-    assert_eq!(after(&mut page), moved(&[], 16));
+    assert_eq!(after(&mut page), moved(&["selectionchange:1"], 16));
     page.point(2, PointerKind::Mouse, 50.0, 50.0);
     assert_eq!(page.drain(&[])[..2], ["pointerout:3", "pointerover:4"]);
 }

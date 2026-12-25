@@ -411,6 +411,7 @@ impl Engine {
             Prop::Rotate if s.transforms & 8 == 0 => "none".into(),
             Prop::Rotate => format!("{}deg", num(s.rotate)),
             Prop::PointerEvents => if s.text.pointer_events { "auto".into() } else { "none".into() },
+            Prop::UserSelect => crate::style::USER_SELECT[usize::from(s.text.select)].into(),
             Prop::Cursor => crate::style::CURSORS[usize::from(s.text.cursor)].0.into(),
             Prop::ScrollBehavior => if s.smooth_scroll { "smooth".into() } else { "auto".into() },
             Prop::CaretColor => rgb(s.text.caret.unwrap_or(s.text.color)),

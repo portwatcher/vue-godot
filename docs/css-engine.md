@@ -342,8 +342,9 @@ Special attributes:
 - `button` and `buttons` are those of the DOM, with the side buttons of a mouse: 3 and 4, and the bits 8 and 16. `click` is for the main
   button; the caller makes `auxclick`. `:active` is for each of them.
 - A word is one of Chrome, for a double click and for the keys: `don't`, `3.14` and `a_b` are one, `example.com` is not.
-- The right button keeps the selection of a text field below it, as in Chrome, for the menu that `contextmenu` opens. Elsewhere it
-  places the caret, as in Chrome when the page prevents `contextmenu`. With the menu of the system, Chrome on macOS selects the word there.
+- The right button keeps the selection of a text field below it, as in Chrome, for the menu that `contextmenu` opens. Elsewhere in the
+  field it places the caret, as in Chrome when the page prevents `contextmenu`. With the menu of the system, Chrome on macOS selects the
+  word there.
 - Enter and Space on a focused button or link make a `click` with `pointerId` -1 and `detail` 0.
 - Order of a tap: `pointerdown`, `pointerup`, `click`. When the engine starts to scroll, it sends
   `pointercancel` and no `click`. `touch-action` decides who gets the gesture.
@@ -367,6 +368,32 @@ Special attributes:
   scrolls it into view unless `preventScroll` is set.
 - An open `dialog` takes the focus when the user presses its empty space, or when it has nothing else to focus. It is no Tab stop.
 - A destroyed or detached element loses the focus without `focusout`, as in browsers.
+
+### Selected text of the page (works)
+
+A mouse selects text of the page as in Chrome, and Cmd+C or Ctrl+C copies it. `scripts/selection.mjs` compares both.
+
+- A press starts a selection on text and next to it, but not on a link, a button, a control, a picture, a canvas, a Godot control,
+  `draggable="true"` or `user-select: none`. A finger selects nothing.
+- A double click takes a word, a third click the paragraph, and with the button down the selection then grows by words or paragraphs.
+  A paragraph goes on around an inline block and ends behind a `<br>`. Shift and a click move one end: on macOS the closer one, elsewhere the one that moved
+  last. The middle button only sets the place.
+- At the edge of a scroll container, and outside of it, the drag scrolls: the further away, the faster.
+- Cmd+A or Ctrl+A takes the page, or the modal dialog above it. Copy and select all are for a text control as long as it has the focus.
+  The focus of a control takes the selection of the page away, and a press on the page ends that focus.
+- The right button keeps the selection when it is below the mouse. Elsewhere it goes away; on macOS the word below the mouse is selected.
+- `getSelectedText()` comes from the document, not from the lines: it has what an ellipsis hides and what is scrolled away, and leaves
+  out `user-select: none`, hidden text, controls, `::before` and markers. Between blocks is a line break, after a `p` an empty line, and
+  between the cells of a table a tab, as in Chrome.
+- `selectstart` and `copy` come before the act, and `prevented` stops it. The target of `selectstart` is the text below the mouse, or the
+  element where there is no text. A press on selected text sends it only when the mouse moves.
+- `selectionchange` with the root as its target comes in the frame after a change, once for all changes of a frame.
+- The two ends are places in the document. They stay with their text when something else changes: a text that gets another content has its
+  end at the start, and an end whose node goes away moves to the place where it was, as in the DOM.
+- The colour is that of Chrome, 60 % opaque below the letters. `::selection` is not read yet.
+- The clipboard is that of Godot. Without one, copy, cut and paste do nothing, and there is one warning.
+
+It costs nothing while nothing is selected: a paint looks at one flag.
 
 ### Top layer (works)
 
@@ -498,6 +525,9 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
   the same frame, without a timer. A host of your own needs the method too. It is only TypeScript, so the library stays as it is.
 - 2026-12-25: a mouse that rests gets `pointerout` and `pointerover` when the content below it moves, without a `pointermove`. A notch
   of the wheel sends a `scroll` in each frame of its way, not only one. No call has changed.
+- 2026-12-26: text of the page can be selected. `getSelection`, `setSelection`, `getSelectedText` and `getTextRects` on the host, and the
+  events `selectstart` and `copy`. `selectionchange` also comes for the page, with the root as its target. A host of your own needs the
+  four methods too. A mouse now selects where it did nothing before: `user-select: none` keeps a part of the page as it was.
 
 ### Errors
 
@@ -628,8 +658,10 @@ the CPU cores of the Mac and translates every OpenGL call. There are no numbers 
   `background-clip: text` leaves the background out. Radial and conic gradients are sampled at small triangles, so
   their hard stops are not sharp. The middle hint of a gradient (a length without a colour) counts as the default.
 - **Behaviour**: `scroll-margin` and `scroll-padding` do nothing. Touch selection handles, the list of a `select`.
-  `cursor: none` shows an arrow, `cursor: auto` does so over text too (Chrome shows the shape of text there, and here it comes with the
-  selection of text on a page), and a `cursor` of a pseudo element is not used.
+  `cursor: none` shows an arrow, and a `cursor` of a pseudo element is not used.
+- **Selected text**: Shift with the arrow keys does not move an end, selected text cannot be dragged away, `user-select: all` and `contain`
+  count as `text`, an empty line has no mark, and pictures and SVG drawings are never marked. Text in an SVG drawing cannot be selected.
+  A press on an empty line sets the place at the start of the line behind it, so a copy from there has one line break less than in Chrome.
 - **Cascade**: `@container` knows sizes only, not `style()` or `scroll-state()`. `@starting-style` and `@font-face` are not
   read, and of the vendor pseudo elements only the parts of controls match. `z-index` sorts in the stacking context, also out
   of a box that clips or scrolls, but `z-index: auto` and `0` sort in the parent.

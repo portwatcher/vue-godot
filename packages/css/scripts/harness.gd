@@ -12,6 +12,10 @@ var presses := 0
 ## The picture of the "late" step, and how often the listener of the "close" step ran.
 var late: Texture2D
 var closed := 0
+## What the "boxes" step read.
+var boxes := []
+## Whether the page took the last key.
+var handled := false
 ## The first page with `warm`, which knows its fonts already.
 var warm: Control
 
@@ -435,6 +439,8 @@ func input() -> Dictionary:
 			var at := control.get_global_rect()
 			held = {"rect": [at.position.x, at.position.y, at.size.x, at.size.y], "visible": control.is_visible_in_tree(), "pressed": presses}
 		out.append({"cursor": page.mouse_default_cursor_shape, "holders": late.get_reference_count() if late else 0, "closed": closed, "values": values, "control": held, "alive": is_instance_valid(control), "events": seen.duplicate(), "focused": page.get_focused_element(), "texts": states, "scroll": page.get_metrics(int(job.scroller))[10], "aside": page.get_metrics(int(job.texts[0]))[9] if job.texts else 0.0})
+		if job.get("selection", false):
+			out[-1].merge({"selection": Array(page.get_selection()), "selected": page.get_selected_text(), "boxes": boxes, "handled": handled})
 	page.free()
 	if control:
 		# The surface must leave the control to its owner.
@@ -524,6 +530,21 @@ func perform(page: Control, step: Dictionary) -> void:
 			await perform(page, {"do": "tap", "at": step.at})
 		"move":
 			send(InputEventMouseMotion.new(), step.at)
+		"mouse":
+			# Events of one drag: what happens, where, and then the number of the button and whether Shift is down.
+			for part: Array in step.events:
+				var index := int(part[3]) as MouseButton
+				var event: InputEventMouse = InputEventMouseMotion.new() if part[0] == "move" else InputEventMouseButton.new()
+				event.button_mask = 0 if part[0] == "up" else 1 << (index - 1)
+				event.shift_pressed = part[4]
+				if event is InputEventMouseButton:
+					event.button_index = index
+					event.pressed = part[0] == "down"
+				send(event, [part[1], part[2]])
+		"select":
+			page.set_selection(int(step.ends[0]), int(step.ends[1]), int(step.ends[2]), int(step.ends[3]))
+		"boxes":
+			boxes = Array(page.get_text_rects(int(step.ends[0]), int(step.ends[1]), int(step.ends[2]), int(step.ends[3])))
 		"wheel":
 			var event := InputEventMouseButton.new()
 			event.button_index = MOUSE_BUTTON_WHEEL_DOWN
@@ -537,8 +558,11 @@ func perform(page: Control, step: Dictionary) -> void:
 				event.keycode = OS.find_keycode_from_string(step.key) as Key
 				event.physical_keycode = event.keycode
 				event.shift_pressed = step.get("shift", false)
+				event.command_or_control_autoremap = step.get("command", false)
 				event.pressed = pressed
 				send(event)
+				if pressed:
+					handled = root.is_input_handled()
 		"type":
 			for character: String in step.text:
 				var event := InputEventKey.new()

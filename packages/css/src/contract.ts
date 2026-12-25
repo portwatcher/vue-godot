@@ -113,6 +113,16 @@ export interface InputHostEvent {
   inputType: string
 }
 
+/**
+ * The user begins to select text of the page, or copies it. Prevented, nothing is selected or copied. The target of `selectstart` can be
+ * a text, that of `copy` is an element. A `selectionchange` of the page is an `InputHostEvent` whose target is the root: at most one in
+ * a frame, in the frame after the change.
+ */
+export interface SelectionHostEvent {
+  type: 'selectstart' | 'copy'
+  target: NodeId
+}
+
 export interface NodeHostEvent {
   /** The engine does not send `load` and `error`: the caller loads the pictures. */
   type: 'scrollend' | 'load' | 'error'
@@ -161,6 +171,7 @@ export type HostEvent =
   | KeyHostEvent
   | FocusHostEvent
   | InputHostEvent
+  | SelectionHostEvent
   | NodeHostEvent
   | ScrollHostEvent
   | TransitionHostEvent
@@ -189,6 +200,18 @@ export interface TextControlState {
   value: string
   selectionStart: number
   selectionEnd: number
+}
+
+/** A place in the document as the DOM counts it: UTF-16 units in a text node, or child nodes in an element. */
+export interface TextPlace {
+  node: NodeId
+  offset: number
+}
+
+/** Text of the page that is selected. The user began at `anchor`, so `focus` can be before it. */
+export interface PageSelection {
+  anchor: TextPlace
+  focus: TextPlace
 }
 
 /**
@@ -278,6 +301,16 @@ export interface ElementHost {
    * focus back to the control before the call: `change` comes when the focus leaves it.
    */
   editText(id: NodeId, inputType: MenuEdit, text: string): void
+
+  // ------------------------------------------------------------- selection
+  /** The text of the page that is selected. After a click both ends are the same. `null` without one, also while a text control has it. */
+  getSelection(): PageSelection | null
+  /** Places outside of the document take the selection away, as `null` does. */
+  setSelection(selection: PageSelection | null): void
+  /** The selected text as it goes to the clipboard, with line breaks between the blocks. */
+  getSelectedText(): string
+  /** `Range.getClientRects()` of the text between two places: one box for each line of each text. */
+  getTextRects(start: TextPlace, end: TextPlace): Rect[]
 
   dispose(): void
 }

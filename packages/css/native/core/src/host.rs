@@ -169,6 +169,10 @@ pub trait Host {
     fn caret_x(&mut self, seg: u32, character: u32) -> f32;
     /// The caret position nearest to `x`, in characters.
     fn hit_char(&mut self, seg: u32, x: f32) -> u32;
+    /// The same for a part that `cut` made shorter, as if all of its `count` characters were still there.
+    fn hit_whole(&mut self, seg: u32, count: u32, x: f32) -> u32;
+    /// Left and right of the characters `start..end` of a committed part. Text in two directions can have several of them.
+    fn selection(&mut self, seg: u32, start: u32, end: u32) -> Vec<[f32; 2]>;
     /// Ends of the characters as the user sees them, or pairs of start and end of the words.
     fn breaks(&mut self, text: &str, words: bool) -> Vec<u32>;
     fn clipboard_get(&mut self) -> String;

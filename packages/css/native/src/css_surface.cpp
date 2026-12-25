@@ -143,6 +143,35 @@ size_t copy_out(const S *from, size_t count, T *out, size_t capacity) {
 	return count;
 }
 
+/// The numbers of the boxes that `read` gives. It fills at most as many as it is told, and returns how many there are.
+template <typename F>
+PackedFloat32Array numbers_of(F &&read) {
+	std::vector<std::array<float, 4>> rects(16);
+	size_t count = read(reinterpret_cast<float(*)[4]>(rects.data()), rects.size());
+	if (count > rects.size()) {
+		rects.resize(count);
+		count = read(reinterpret_cast<float(*)[4]>(rects.data()), rects.size());
+	}
+	PackedFloat32Array out;
+	for (size_t i = 0; i < count; i++) {
+		for (const float number : rects[i]) {
+			out.push_back(number);
+		}
+	}
+	return out;
+}
+
+/// Without a clipboard there is one warning, and no error for every key.
+bool has_clipboard() {
+	const bool there = DisplayServer::get_singleton()->has_feature(DisplayServer::FEATURE_CLIPBOARD);
+	static bool warned = false;
+	if (!there && !warned) {
+		warned = true;
+		WARN_PRINT("This display has no clipboard, so copy, cut and paste do nothing.");
+	}
+	return there;
+}
+
 } // namespace
 
 /// Exact advance of a line. `shaped_text_get_size` rounds up to whole pixels.
@@ -269,12 +298,25 @@ VgcssHost CssSurface::make_host() {
 		const PackedInt32Array list = words ? server->string_get_word_breaks(text) : server->string_get_character_breaks(text);
 		return copy_out(list.ptr(), size_t(list.size()), out, capacity);
 	};
+	host.hit_whole = [](void *u, uint32_t id, uint32_t count, float x) -> uint32_t { return self(u)->hit_whole(id, count, x); };
+	host.selection = [](void *u, uint32_t id, uint32_t start, uint32_t end, float (*out)[2], size_t capacity) -> size_t {
+		const std::vector<std::array<float, 2>> spans = self(u)->selection_of(id, start, end);
+		for (size_t i = 0; i < MIN(spans.size(), capacity); i++) {
+			std::copy_n(spans[i].data(), 2, out[i]);
+		}
+		return spans.size();
+	};
 	host.clipboard_get = [](void *, uint8_t *out, size_t capacity) -> size_t {
+		if (!has_clipboard()) {
+			return 0;
+		}
 		const CharString text = DisplayServer::get_singleton()->clipboard_get().utf8();
 		return copy_out(utf8_of(text), size_t(text.length()), out, capacity);
 	};
 	host.clipboard_set = [](void *, const uint8_t *data, size_t length) {
-		DisplayServer::get_singleton()->clipboard_set(to_text(data, length));
+		if (has_clipboard()) {
+			DisplayServer::get_singleton()->clipboard_set(to_text(data, length));
+		}
 	};
 	host.text_input = [](void *u, const VgcssTextInput *input) { self(u)->text_input(*input); };
 	host.draw_picture = [](void *u, uint32_t id, uint32_t element, const float *r, const float *p, const float (*radius)[2]) {
@@ -1273,14 +1315,55 @@ float CssSurface::caret_x(uint32_t segment_id, uint32_t character) const {
 
 uint32_t CssSurface::hit_char(uint32_t segment_id, float x) const {
 	const Segment &segment = segments[segment_id];
-	const Vector2i range = ts->shaped_text_get_range(segment.shaped);
+	return hit_in(segment.shaped, segment, x);
+}
+
+uint32_t CssSurface::hit_whole(uint32_t segment_id, uint32_t count, float x) const {
+	const Segment &segment = segments[segment_id];
+	// The text of the paragraph, from which `cut_segment` took the part.
+	const RID paragraph = ts->shaped_text_get_parent(segment.shaped);
+	if (!paragraph.is_valid()) {
+		return hit_in(segment.shaped, segment, x);
+	}
+	const RID whole = ts->shaped_text_substr(paragraph, ts->shaped_text_get_range(segment.shaped).x, count);
+	const uint32_t hit = hit_in(whole, segment, x);
+	ts->free_rid(whole);
+	return hit;
+}
+
+/// The character of a text at `x`, with the size and the letter spacing of a segment.
+uint32_t CssSurface::hit_in(const RID &shaped, const Segment &segment, float x) const {
+	const Vector2i range = ts->shaped_text_get_range(shaped);
 	const float length = float(range.y - range.x);
 	// Take the letter spacing out of the position.
-	const float natural = advance(segment.shaped) * segment.scale;
+	const float natural = advance(shaped) * segment.scale;
 	const float shown = natural + segment.letter_spacing * length;
 	const float inside = shown > 0.0f ? x * natural / shown / segment.scale : 0.0f;
-	const int64_t hit = ts->shaped_text_hit_test_position(segment.shaped, inside);
+	const int64_t hit = ts->shaped_text_hit_test_position(shaped, inside);
 	return uint32_t(CLAMP(hit, int64_t(range.x), int64_t(range.y)) - range.x);
+}
+
+std::vector<std::array<float, 2>> CssSurface::selection_of(uint32_t segment_id, uint32_t start, uint32_t end) const {
+	const Segment &segment = segments[segment_id];
+	const Vector2i range = ts->shaped_text_get_range(segment.shaped);
+	const int64_t from = MIN(int64_t(range.x) + start, int64_t(range.y));
+	const int64_t to = MIN(int64_t(range.x) + end, int64_t(range.y));
+	const PackedVector2Array spans = ts->shaped_text_get_selection(segment.shaped, from, to);
+	const float length = float(range.y - range.x);
+	const float natural = advance(segment.shaped);
+	const bool mirrored = ts->shaped_text_get_inferred_direction(segment.shaped) == TextServer::DIRECTION_RTL;
+	std::vector<std::array<float, 2>> out;
+	for (const Vector2 &span : spans) {
+		// The characters on the left of each edge, for the letter spacing between them.
+		Vector2 before(float(from - range.x), float(to - range.x));
+		if (spans.size() > 1) {
+			before = natural > 0.0f ? span / natural * length : Vector2();
+		} else if (mirrored) {
+			before = Vector2(length - before.y, length - before.x);
+		}
+		out.push_back({ float(span.x) * segment.scale + segment.letter_spacing * float(before.x), float(span.y) * segment.scale + segment.letter_spacing * float(before.y) });
+	}
+	return out;
 }
 
 // ---------------------------------------------------------------- input, frame
@@ -1342,8 +1425,9 @@ void CssSurface::send_pointer(uint32_t phase, int32_t id, uint32_t kind, Vector2
 	touch_clock();
 	vgcss_pointer(engine, phase, id, kind, at.x, at.y, button, held, modifiers);
 	pump();
-	// Keys arrive only where Godot has its focus. A finger or a control without text does not bring it here.
-	if ((phase == 0 || phase == 2) && vgcss_focused(engine) != 0 && is_inside_tree() && !has_focus()) {
+	// Keys arrive only where Godot has its focus. A finger or a control without text does not bring it here, but selected text does.
+	const bool keys = vgcss_focused(engine) != 0 || (kind == 0 && vgcss_has_selection(engine));
+	if ((phase == 0 || phase == 2) && keys && is_inside_tree() && !has_focus()) {
 		grab_focus();
 	}
 }
@@ -1353,9 +1437,12 @@ void CssSurface::_gui_input(const Ref<InputEvent> &event) {
 	if (key.is_valid()) {
 		touch_clock();
 		const bool tab = key->get_keycode() == KEY_TAB;
-		const bool used = tab || vgcss_focused(engine) != 0;
+		bool used = tab || vgcss_focused(engine) != 0;
 		vgcss_key(engine, key->is_pressed(), uint32_t(key->get_keycode()), uint32_t(key->get_physical_keycode()), uint32_t(key->get_unicode()), key->is_echo(), modifiers_of(key));
 		pump();
+		// Copy and select all work without a focus. The other shortcuts are for the app then.
+		const bool copies = key->is_command_or_control_pressed() && (key->get_keycode() == KEY_A || key->get_keycode() == KEY_C);
+		used = used || (copies && vgcss_has_selection(engine));
 		if (used) {
 			accept_event();
 		}
@@ -1767,6 +1854,35 @@ void CssSurface::edit_text(int64_t id, const String &input_type, const String &t
 	ERR_FAIL_COND_MSG(!known, vformat("edit_text() does not know the input type \"%s\".", input_type));
 }
 
+PackedInt32Array CssSurface::get_selection() const {
+	uint32_t ends[4];
+	PackedInt32Array out;
+	if (vgcss_selection(engine, ends)) {
+		for (const uint32_t number : ends) {
+			out.push_back(int32_t(number));
+		}
+	}
+	return out;
+}
+
+void CssSurface::set_selection(int64_t anchor, int64_t anchor_offset, int64_t focus, int64_t focus_offset) {
+	const uint32_t ends[4] = { uint32_t(anchor), uint32_t(MAX(anchor_offset, 0)), uint32_t(focus), uint32_t(MAX(focus_offset, 0)) };
+	vgcss_set_selection(engine, ends);
+	queue_render();
+}
+
+String CssSurface::get_selected_text() {
+	const uint8_t *data;
+	size_t length;
+	vgcss_selected_text(engine, &data, &length);
+	return to_text(data, length);
+}
+
+PackedFloat32Array CssSurface::get_text_rects(int64_t start, int64_t start_offset, int64_t end, int64_t end_offset) {
+	const uint32_t ends[4] = { uint32_t(start), uint32_t(MAX(start_offset, 0)), uint32_t(end), uint32_t(MAX(end_offset, 0)) };
+	return numbers_of([&](float(*out)[4], size_t capacity) { return vgcss_text_rects(engine, ends, out, capacity); });
+}
+
 // ----------------------------------------------------------------- public API
 
 bool CssSurface::load_table(const PackedByteArray &table, bool user_agent) {
@@ -1849,20 +1965,7 @@ PackedFloat32Array CssSurface::get_element_rects(const PackedInt32Array &ids) co
 }
 
 PackedFloat32Array CssSurface::get_line_rects(int64_t id) const {
-	std::vector<std::array<float, 4>> rects(16);
-	const auto read = [&] { return vgcss_line_rects(engine, uint32_t(id), reinterpret_cast<float(*)[4]>(rects.data()), rects.size()); };
-	size_t count = read();
-	if (count > rects.size()) {
-		rects.resize(count);
-		count = read();
-	}
-	PackedFloat32Array out;
-	for (size_t i = 0; i < count; i++) {
-		for (const float number : rects[i]) {
-			out.push_back(number);
-		}
-	}
-	return out;
+	return numbers_of([&](float(*out)[4], size_t capacity) { return vgcss_line_rects(engine, uint32_t(id), out, capacity); });
 }
 
 Dictionary CssSurface::take_stats() {
@@ -1915,6 +2018,10 @@ void CssSurface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_text_value", "id", "value"), &CssSurface::set_text_value);
 	ClassDB::bind_method(D_METHOD("set_text_selection", "id", "start", "end"), &CssSurface::set_text_selection);
 	ClassDB::bind_method(D_METHOD("edit_text", "id", "input_type", "text"), &CssSurface::edit_text);
+	ClassDB::bind_method(D_METHOD("get_selection"), &CssSurface::get_selection);
+	ClassDB::bind_method(D_METHOD("set_selection", "anchor", "anchor_offset", "focus", "focus_offset"), &CssSurface::set_selection);
+	ClassDB::bind_method(D_METHOD("get_selected_text"), &CssSurface::get_selected_text);
+	ClassDB::bind_method(D_METHOD("get_text_rects", "start", "start_offset", "end", "end_offset"), &CssSurface::get_text_rects);
 	ClassDB::bind_method(D_METHOD("get_computed_value", "id", "property", "pseudo"), &CssSurface::get_computed_value, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("set_texture", "id", "texture"), &CssSurface::set_texture);
 	ClassDB::bind_method(D_METHOD("set_control", "id", "control"), &CssSurface::set_control);

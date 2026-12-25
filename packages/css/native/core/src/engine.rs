@@ -10,6 +10,7 @@ use crate::motion::Effects;
 use crate::style::{self, CalcPool, Cx, Outer, Prop, Style, Vars};
 use crate::table::{media_matches, parse_inline, reach, Decl, HasSubject, MediaEnv, Sheet};
 use crate::scroll::Scrolling;
+use crate::select::Selection;
 use crate::value::{self, Rgba, Tok, Toks, Unit};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -126,6 +127,7 @@ pub struct Engine {
     pub canvas: [Rgba; 2],
     pub scroll: Scrolling,
     pub input: Input,
+    pub(crate) selection: Selection,
     /// Elements with a running transition or animation, and the time of the last frame.
     pub moving: Vec<NodeId>,
     pub motion_now: f64,
@@ -292,6 +294,7 @@ impl Engine {
             canvas: [Rgba::TRANSPARENT; 2],
             scroll: Scrolling::default(),
             input: Input::default(),
+            selection: Selection::default(),
             moving: Vec::new(),
             motion_now: 0.0,
             controls: Vec::new(),
@@ -460,6 +463,8 @@ impl Engine {
         if old == self.root {
             return;
         }
+        // Also when the old root went into another element, and there was none for a while.
+        self.clear_selection();
         if old != NONE {
             self.forget_subtree(old);
             self.drop_boxes(old);
@@ -497,6 +502,7 @@ impl Engine {
         let at = list.iter().position(|n| *n == before).unwrap_or(list.len());
         list.insert(at, child);
         self.nodes[child as usize].parent = parent;
+        self.follow_child(parent, child, at, true);
         self.follow_document(parent);
         // A move below the same parent changes a style only where a rule looks at the order.
         if !stays {
@@ -578,6 +584,7 @@ impl Engine {
         let list = &mut self.nodes[parent as usize].children;
         let at = list.iter().position(|n| *n == node).unwrap_or(0);
         list.remove(at);
+        self.follow_child(parent, node, at, false);
         self.nodes[node as usize].parent = NONE;
         self.follow_document(parent);
         self.structure_changed(parent, at);
@@ -638,6 +645,7 @@ impl Engine {
         self.marker_styles.remove(&node);
         self.forget_scroll(node);
         self.forget_gestures(node);
+        self.forget_spots(node);
         if self.root == node {
             self.root = NONE;
             self.layout_dirty = true;
@@ -685,6 +693,7 @@ impl Engine {
             return;
         }
         let old = self.nodes[node as usize].text.replace(text.into());
+        self.follow_text_change(node);
         let parent = self.nodes[node as usize].parent;
         if parent != NONE {
             if old.is_none_or(|t| t.is_empty()) != text.is_empty() {
@@ -1068,6 +1077,9 @@ impl Engine {
         };
         if !matches!(change, Change::None) {
             self.redraw_drawing(node);
+        }
+        if old.text.is_selectable() != next.text.is_selectable() {
+            self.refresh_selection();
         }
         match change {
             Change::None => {}

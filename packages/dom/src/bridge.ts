@@ -482,6 +482,9 @@ export class Bridge {
       case 'change':
         if (target._commit()) this.send(target, new Event('change', { bubbles: true }))
         return false
+      case 'selectstart':
+      case 'copy':
+        return !this.send(target, new Event(event.type, { bubbles: true, cancelable: true, composed: true }))
       case 'selectionchange':
         this.send(target, new Event('selectionchange', { bubbles: true }))
         return false
