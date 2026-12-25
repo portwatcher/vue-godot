@@ -400,6 +400,10 @@ test('keys of a closed select: value, list, and no scroll of the page', () => {
   }
   host.key(select._id, 'ArrowDown', { alt: true })
   assert.deepEqual([host.topLayer.length, select.value], [1, 'Apple'])
+  document.handleBack()
+  assert.deepEqual(press('ArrowDown', { ctrl: true }), [false, 'Apple'])
+  select.innerHTML = '<option>a</option><optgroup disabled><option>b</option></optgroup><option>c</option>'
+  assert.deepEqual(press('ArrowDown'), [true, 'c'])
 })
 
 test('context menu of a text field', async () => {
