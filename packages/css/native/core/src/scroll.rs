@@ -88,8 +88,8 @@ pub struct Motion {
 }
 
 enum MotionKind {
-    /// The curve of Android's `OverScroller`: distance and duration for each axis.
-    Fling { distance: [f32; 2], duration: f64 },
+    /// The curve of Android's `OverScroller`: distance and duration for each axis, and the part of the distance that is done.
+    Fling { distance: [f32; 2], duration: f64, done: f32 },
     Smooth { to: [f32; 2] },
 }
 
@@ -426,11 +426,13 @@ impl Engine {
 
     /// Scrolls by script or keyboard.
     pub fn scroll_toward(&mut self, node: NodeId, to: [f32; 2], smooth: bool, now: f64) {
-        self.stop_motion(node);
         if !smooth || self.env.reduced_motion {
+            // As in Chrome, a fling goes on from there. A list can correct its position while it moves.
+            self.scroll.motions.retain(|m| m.node != node || matches!(m.kind, MotionKind::Fling { .. }));
             self.scroll_to(node, to);
             return;
         }
+        self.stop_motion(node);
         let range = self.scroll_range(node);
         let to = within(to, range);
         let from = self.scroll_of(node);
@@ -480,7 +482,7 @@ impl Engine {
             node,
             from: self.scroll_of(node),
             start: if with_drag { None } else { self.scroll.pace.last(now) },
-            kind: MotionKind::Fling { distance: [part(velocity[0]), part(velocity[1])], duration },
+            kind: MotionKind::Fling { distance: [part(velocity[0]), part(velocity[1])], duration, done: 0.0 },
         });
     }
 
@@ -492,11 +494,13 @@ impl Engine {
                 continue;
             }
             let passed = (now - *motion.start.get_or_insert(now)).max(0.0);
-            let (to, done) = match motion.kind {
-                MotionKind::Fling { distance, duration } => {
-                    let t = (passed / duration).min(1.0);
+            let (to, done) = match &mut motion.kind {
+                MotionKind::Fling { distance, duration, done } => {
+                    let t = (passed / *duration).min(1.0);
                     let part = fling_curve(t) as f32;
-                    ([motion.from[0] + distance[0] * part, motion.from[1] + distance[1] * part], t >= 1.0)
+                    let step = part - std::mem::replace(done, part);
+                    let at = self.scroll_of(motion.node);
+                    (std::array::from_fn(|i| at[i] + distance[i] * step), t >= 1.0)
                 }
                 MotionKind::Smooth { to } => {
                     let t = (passed / SMOOTH_MS).min(1.0);

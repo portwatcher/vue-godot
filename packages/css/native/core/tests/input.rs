@@ -402,6 +402,32 @@ fn nothing_stands_still_between_the_finger_and_the_throw() {
 }
 
 #[test]
+fn a_throw_goes_on_from_where_a_script_puts_the_content() {
+    // As in Chrome. A list that corrects its scroll position while it moves needs this.
+    let run = |set: Option<f32>| {
+        let mut page = Page::new(&[(1, 0, "div", "", "height: 800px; overflow-y: auto"), (2, 1, "div", "", "height: 90000px")]);
+        page.flush();
+        let node = page.engine.node_of(1);
+        page.engine.scroll_to(node, [0.0, 5000.0]);
+        page.engine.fling(node, [0.0, 2000.0], 0.0, false);
+        let mut before = 0.0;
+        for frame in 0..200 {
+            if let (20, Some(to)) = (frame, set) {
+                before = page.scroll(1)[1];
+                page.engine.scroll_toward(node, [0.0, to], false, f64::from(frame) * 16.0);
+            }
+            page.engine.frame(f64::from(frame) * 16.0);
+        }
+        (before, page.scroll(1)[1])
+    };
+    let (_, end) = run(None);
+    for to in [0.0, 7000.0] {
+        let (before, moved) = run(Some(to));
+        assert!((moved - to - (end - before)).abs() < 1.0, "{} px were left, and it went {} px", end - before, moved - to);
+    }
+}
+
+#[test]
 fn a_finger_that_gets_faster_throws_with_its_last_speed() {
     // 3000 px in a second at the end of 80 ms, 1500 on the way. Android throws such a list 1,300 px far.
     let at = throw(1000.0 / 60.0, 0.0, 83.0, 400, |t| 3.0 * t * t / 83.0 / 2.0);

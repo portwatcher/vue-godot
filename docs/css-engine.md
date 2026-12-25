@@ -258,6 +258,8 @@ Special attributes:
 - Frames start a little early or late, but the display shows them evenly. A throw and a smooth scroll therefore follow an even
   clock, and the first step of a throw is in the frame after the last step of the finger. The speed of a throw comes from the
   last 100 ms of the finger, weighted to its end as on Android.
+- A script that sets the scroll position does not end a throw: it goes on from there with the way that is left, as in Chrome. A
+  list can correct its position while it moves. `behavior: 'smooth'` and a new finger end it.
 - A list of 8 or more boxes in a scroll container hides those that are more than 200 px outside of it, so the renderer does not
   look at them. A box whose transform changes without a paint shows from then on until the next paint, and boxes with
   something `sticky` in them always show. `getRect` and hit testing know nothing of this.
