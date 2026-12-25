@@ -85,7 +85,7 @@ public:
 
 private:
 	/// One long text, such as an answer that grows with each word, does not push out everything else.
-	static constexpr size_t LARGEST = 16;
+	static constexpr size_t LARGEST = 8;
 
 	std::unordered_map<std::string, Use> entries;
 	/// Texts without a user, the one that waits for the longest time first.
