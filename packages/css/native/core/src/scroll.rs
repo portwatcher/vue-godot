@@ -507,6 +507,18 @@ impl Engine {
             if self.nodes[motion.node as usize].layout.is_none() {
                 continue;
             }
+            if let MotionKind::Fling { distance, .. } = &mut motion.kind {
+                // What the user cannot scroll now has no throw, and gets none back.
+                let o = self.overflow(motion.node);
+                for (distance, o) in distance.iter_mut().zip([o.x, o.y]) {
+                    if o != Overflow::Scroll {
+                        *distance = 0.0;
+                    }
+                }
+                if *distance == [0.0; 2] {
+                    continue;
+                }
+            }
             let passed = (now - *motion.start.get_or_insert(now)).max(0.0);
             let (to, done) = match &mut motion.kind {
                 MotionKind::Fling { distance, duration, done } => {

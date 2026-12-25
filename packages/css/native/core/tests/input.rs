@@ -506,6 +506,55 @@ fn a_finger_elsewhere_leaves_the_smooth_scroll_of_a_script() {
 }
 
 #[test]
+fn a_throw_ends_where_the_user_cannot_scroll() {
+    // As in Chrome, where a page can end a throw like this. The box can scroll again later, but the throw is over.
+    const WIDE: &str = "height: 800px; width: 400px; overflow: auto";
+    let run = |hidden: &str, frames: i32| {
+        let mut page = Page::new(&[(1, 0, "main", "", ""), (2, 1, "div", "", WIDE), (3, 2, "div", "", "width: 90000px; height: 90000px")]);
+        page.listen_to_all();
+        page.flush();
+        let node = page.engine.node_of(2);
+        page.engine.fling(node, [2000.0, 2000.0], 0.0, false);
+        for frame in 0..10 {
+            page.frame(f64::from(frame) * 16.0);
+        }
+        let before = page.scroll(2);
+        let mut ends = Vec::new();
+        page.engine.set_attribute(2, "style", Some(&format!("{WIDE}; {hidden}")));
+        for frame in 10..60 {
+            if frame == 10 + frames {
+                page.engine.set_attribute(2, "style", Some(WIDE));
+            }
+            ends.extend(page.frame(f64::from(frame) * 16.0).into_iter().filter(|e| e.starts_with("scrollend")).map(|_| frame));
+        }
+        let after = page.scroll(2);
+        // One `scrollend`: at once when the whole throw ends, and not yet when an axis goes on.
+        let over = hidden == "overflow: hidden" && frames > 0;
+        assert_eq!(ends, if over { vec![10] } else { vec![] }, "{hidden} for {frames} frames");
+        [after[0] - before[0] > 100.0, after[1] - before[1] > 100.0]
+    };
+    for frames in [1, 100] {
+        assert_eq!(run("overflow: hidden", frames), [false, false], "hidden for {frames} frames");
+        assert_eq!(run("overflow-y: hidden", frames), [true, false], "hidden for {frames} frames");
+        assert_eq!(run("overflow-x: hidden", frames), [false, true], "hidden for {frames} frames");
+    }
+    assert_eq!(run("overflow: hidden", 0), [true, true], "no frame has seen it");
+    assert_eq!(run("touch-action: none", 100), [true, true]);
+}
+
+#[test]
+fn a_script_scrolls_smoothly_where_the_user_cannot() {
+    let mut page = Page::new(&[(1, 0, "div", "", "height: 800px; overflow: hidden"), (2, 1, "div", "", "height: 90000px")]);
+    page.flush();
+    let node = page.engine.node_of(1);
+    page.engine.scroll_toward(node, [0.0, 5000.0], true, 0.0);
+    for frame in 0..40 {
+        page.frame(f64::from(frame) * 16.0);
+    }
+    assert_eq!(page.scroll(1)[1], 5000.0);
+}
+
+#[test]
 fn a_throw_is_even_soon_after_a_long_frame_or_another_display_rate() {
     let (slow, fast) = (1000.0 / 60.0, 1000.0 / 120.0);
     for (name, before) in [
