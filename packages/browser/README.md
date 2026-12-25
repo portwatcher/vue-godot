@@ -619,7 +619,7 @@ It shows the first video track and plays all audio tracks, for streams such as t
 
 | Member | Description |
 |---|---|
-| `new GodotMediaStreamPlayer(stream, { parent, bus, onFrame, onEnded })` | `parent` is the node for the audio players, by default the root of the scene tree |
+| `new GodotMediaStreamPlayer(stream, { parent, bus, video, onFrame, onEnded })` | `parent` is the node for the audio players, by default the root of the scene tree. `video: false` plays only the sound. `onFrame` runs after each new picture, and when `texture` comes or goes |
 | `texture`, `width`, `height` | The `Texture2D`, or `null` while there is no picture. It stays the same when the picture changes |
 | `frames` | How many pictures there were |
 | `ready` | A promise: there is a picture, or sound for a stream without one |

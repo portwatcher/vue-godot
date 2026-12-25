@@ -16,7 +16,9 @@ export interface GodotMediaStreamPlayerOptions {
   parent?: Node
   /** The audio bus. Default `Master`. */
   bus?: string
-  /** After each new picture. The size can be another one. */
+  /** `false` plays only the sound, and no picture is decoded. */
+  video?: boolean
+  /** After each new picture, which can have another size, and when `texture` comes or goes. */
   onFrame?: () => void
   /** When the last track of the stream has ended. */
   onEnded?: () => void
@@ -39,6 +41,7 @@ export class GodotMediaStreamPlayer {
   private readonly parent: Node
   private readonly tree: SceneTree
   private readonly bus: string
+  private readonly wantsVideo: boolean
   private readonly onFrame?: () => void
   private readonly onEnded?: () => void
   private readonly eachFrame = new Callable(() => this.update())
@@ -46,6 +49,7 @@ export class GodotMediaStreamPlayer {
   private video: DeviceVideoOutput | null = null
   private videoTrack: GodotMediaStreamTrack | null = null
   private leader: DeviceAudioOutput | null = null
+  private hadTexture = false
   private ownVolume = 1
   private isMuted = false
   private isPaused = false
@@ -61,7 +65,7 @@ export class GodotMediaStreamPlayer {
 
   constructor(
     readonly stream: GodotMediaStream,
-    { parent, bus = 'Master', onFrame, onEnded }: GodotMediaStreamPlayerOptions = {},
+    { parent, bus = 'Master', video = true, onFrame, onEnded }: GodotMediaStreamPlayerOptions = {},
   ) {
     const tree: unknown = Engine.get_main_loop()
     if (!(tree instanceof SceneTree)) {
@@ -70,6 +74,7 @@ export class GodotMediaStreamPlayer {
     this.tree = tree
     this.parent = parent ?? tree.root
     this.bus = bus
+    this.wantsVideo = video
     this.onFrame = onFrame
     this.onEnded = onEnded
     this.followTracks()
@@ -133,7 +138,9 @@ export class GodotMediaStreamPlayer {
       this.hasBegun = true
       this.begin()
     }
-    if (isNew) this.onFrame?.()
+    const hasTexture = this.texture !== null
+    if (isNew || hasTexture !== this.hadTexture) this.onFrame?.()
+    this.hadTexture = hasTexture
     const tracks = this.stream.getTracks()
     const isOver = tracks.length > 0 && tracks.every(({ readyState }) => readyState === 'ended')
     if (isOver && !this.hasEnded && !this.isClosed) this.onEnded?.()
@@ -165,7 +172,8 @@ export class GodotMediaStreamPlayer {
       player.play()
       this.sounds.set(track, { output, player })
     }
-    const picture = tracks.find(({ kind }) => kind === 'video') ?? null
+    const picture =
+      (this.wantsVideo && tracks.find(({ kind }) => kind === 'video')) || null
     if (picture !== this.videoTrack) {
       this.video?.close()
       this.video = picture?.openVideo() ?? null
