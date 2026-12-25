@@ -536,6 +536,25 @@ the WebView of the system. The second installs both, runs them in turns, prints
 the tables and removes both. `--installed` leaves the installation to you.
 Android tells the processor time of a process but not its instructions.
 
+**Speed of the steps: no conclusion.** Three rounds in the emulator (Android 16,
+arm64, on a Mac with other work) did not agree. The same step of the same engine
+took up to five times as long in one round as in another. An emulator would not
+tell the speed of a phone in any case.
+
+Two results hold although the numbers vary. These are ranges, with and without
+Vapor, not medians:
+
+|                                                    | vue-godot     | WebView of the system |
+| -------------------------------------------------- | ------------- | --------------------- |
+| from the start of the process to the first content | 2.3 to 3.4 s  | 0.3 to 0.8 s          |
+| memory (PSS) after the first content of `list`     | 158 to 171 MB | 139 to 149 MB         |
+| memory after all steps of `mixed`                  | 184 to 209 MB | 232 to 334 MB         |
+
+The starts are the ones of a calm emulator, eight for each side: vue-godot starts
+several times slower. In the busy rounds a start of either side took up to 37 s.
+vue-godot needs a little more memory at first, and less than the WebView after
+some work.
+
 ## Bundle And Build Hygiene
 
 - Keep `godot` external in Vite output.
