@@ -107,7 +107,7 @@ try {
 }
 
 const job = { ...page.job, mode: 'rects', hover: true, scrollers: ids, away: AWAY.slice(1), shots }
-const { shots: engine, log } = runGodot(job, { draw: true })
+const { shots: engine, log } = runGodot(job, { draw: true, timeout: 60_000 + shots.length * 2000 })
 assert.equal(engine.length, shots.length, log.join('\n'))
 
 /** How many pixels of a part of the page differ clearly, and by how much at most. */

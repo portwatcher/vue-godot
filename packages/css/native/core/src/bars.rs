@@ -94,10 +94,14 @@ fn grey(level: f32, a: f32) -> Rgba {
 
 impl Engine {
     /// The content scrolled: shows the bars of the axes on which it moved.
+    #[inline]
     pub fn wake_bars(&mut self, node: NodeId, before: [f32; 2]) {
-        if !self.env.hover || self.scroll.no_bars {
-            return;
+        if self.env.hover && !self.scroll.no_bars {
+            self.wake_bars_of(node, before);
         }
+    }
+
+    fn wake_bars_of(&mut self, node: NodeId, before: [f32; 2]) {
         let at = self.scroll_of(node);
         for axis in (0..2).filter(|i| at[*i] != before[*i]) {
             if !self.user_scrolls(node, axis) {
@@ -283,10 +287,14 @@ impl Engine {
     }
 
     /// Shows, moves and fades the bars. The host asks for a paint in every frame.
+    #[inline]
     pub fn paint_bars(&mut self) {
-        if self.scroll.bars.is_empty() {
-            return;
+        if !self.scroll.bars.is_empty() {
+            self.paint_all_bars();
         }
+    }
+
+    fn paint_all_bars(&mut self) {
         for mut bar in std::mem::take(&mut self.scroll.bars) {
             let stays = self.paint_bar(&mut bar);
             if stays.is_none_or(|shows| !shows) && bar.item != 0 {

@@ -528,20 +528,20 @@ export default class Desktop extends Control {
     equal('scroll by the engine: timers, frame callbacks and promises', [events > 10, made], [true, { timers: 0, frames: 0, promises: 0 }])
 
     // A scroll bar: the box gets the press and the release, and nothing in between.
-    const told: string[] = []
+    const onBar: string[] = []
     const types = ['pointerdown', 'mousedown', 'pointermove', 'mousemove', 'pointerup', 'mouseup', 'click']
-    const tell = (event: Event): void => void told.push(`${event.type} ${event.target === view}`)
-    for (const type of types) document.addEventListener(type, tell)
-    const { right, top: above } = view.getBoundingClientRect()
+    const note = (event: Event): void => void onBar.push(`${event.type} ${event.target === view}`)
+    for (const type of types) document.addEventListener(type, note)
+    const viewed = view.getBoundingClientRect()
     view.scrollTop = 1
-    await mouse.move(right - 7, above + 12)
-    told.length = 0
+    await mouse.move(viewed.right - 7, viewed.top + 12)
+    onBar.length = 0
     await mouse.down()
-    await mouse.move(right - 7, above + 112)
+    await mouse.move(viewed.right - 7, viewed.top + 112)
     const dragged = view.scrollTop
     await mouse.up()
-    for (const type of types) document.removeEventListener(type, tell)
-    equal('scroll bar: a drag moves the content, and its events', [Math.round(dragged / 1000), told], [27, ['pointerdown true', 'mousedown true', 'pointerup true', 'mouseup true']])
+    for (const type of types) document.removeEventListener(type, note)
+    equal('scroll bar: a drag moves the content, and its events', [Math.round(dragged / 1000), onBar], [27, ['pointerdown true', 'mousedown true', 'pointerup true', 'mouseup true']])
 
     // `<KeepAlive>` takes a box away in the frame in which a script scrolled it. The engine sends no event for that any more.
     const heard: number[] = []

@@ -1065,8 +1065,8 @@ void CssSurface::update_item(uint32_t id, const VgcssItemState &state) {
 		item.mask = RID();
 	}
 	const RID outer = item.mask.is_valid() ? item.mask : item.rid;
-	const RID inside = state.above != 0 ? items[state.parent].rid : canvas_of(state.parent);
-	rs->canvas_item_set_parent(outer, state.parent == 0 ? get_canvas_item() : inside);
+	// Each copy of a RID is a call to Godot, so there is only one.
+	rs->canvas_item_set_parent(outer, state.parent == 0 ? get_canvas_item() : state.above != 0 ? RID(items[state.parent].rid) : canvas_of(state.parent));
 	rs->canvas_item_set_draw_index(outer, state.index);
 	const float *m = state.matrix;
 	rs->canvas_item_set_transform(outer, Transform2D(m[0], m[1], m[2], m[3], m[4], m[5]));
