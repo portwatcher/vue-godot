@@ -338,11 +338,6 @@ impl Run {
     /// A row that the engine hides must have nothing on the screen.
     fn check_hidden(&self) {
         let (engine, log) = (&self.page.engine, self.page.log.borrow());
-        let over = |m: &[f32; 6], [x, y, w, h]: [f32; 4]| {
-            let points = [[x, y], [x + w, y], [x, y + h], [x + w, y + h]].map(|[x, y]| [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]);
-            let side = |i: usize| points.iter().map(move |p| p[i]);
-            [0, 1].map(|i| [side(i).fold(f32::INFINITY, f32::min), side(i).fold(f32::NEG_INFINITY, f32::max)])
-        };
         for slot in &engine.nodes {
             let Some(state) = slot.layout.as_deref().filter(|s| s.item != 0 && !log.hidden.is_empty()) else { continue };
             // The item and those around it, from the inside out.
@@ -353,24 +348,24 @@ impl Run {
             if !way.iter().any(|item| log.hidden.contains(item)) {
                 continue;
             }
-            let mut m = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-            let mut shows = [[0.0, engine.env.width], [0.0, engine.env.height]];
-            for item in way.iter().rev() {
+            // From, to on each axis, in the item, and then in each one around it.
+            let mut shows = [[0.0, state.layout.size.width], [0.0, state.layout.size.height]];
+            for (index, item) in way.iter().enumerate() {
                 let next = &log.states[item];
-                let n = next.matrix;
-                m = [
-                    m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3],
-                    m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5],
-                ];
-                let own = if *item == state.item { [0.0, 0.0, state.layout.size.width, state.layout.size.height] } else { next.clip_rect };
-                if *item == state.item || next.clip != 0 {
-                    let part = over(&m, own);
-                    shows = [0, 1].map(|i| [shows[i][0].max(part[i][0]), shows[i][1].min(part[i][1])]);
+                if index > 0 && next.clip != 0 {
+                    let [x, y, w, h] = next.clip_rect;
+                    let clip = [[x, x + w], [y, y + h]];
+                    shows = [0, 1].map(|i| [0, 1].map(|end| shows[i][end] - next.scroll[i]));
+                    shows = [0, 1].map(|i| [shows[i][0].max(clip[i][0]), shows[i][1].min(clip[i][1])]);
                 }
-                if next.clip != 0 && *item != state.item {
-                    let [x, y] = next.scroll;
-                    m = [m[0], m[1], m[2], m[3], m[4] - m[0] * x - m[2] * y, m[5] - m[1] * x - m[3] * y];
+                if shows.iter().any(|[from, to]| to <= from) {
+                    break;
                 }
+                let [x, y] = shows;
+                let points = [[x[0], y[0]], [x[1], y[0]], [x[0], y[1]], [x[1], y[1]]];
+                let m = next.matrix;
+                let points = points.map(|[x, y]| [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]);
+                shows = [0, 1].map(|i| [points.iter().map(|p| p[i]).fold(f32::INFINITY, f32::min), points.iter().map(|p| p[i]).fold(f32::NEG_INFINITY, f32::max)]);
             }
             assert!(shows.iter().any(|[from, to]| to <= from), "{} is hidden and shows at {shows:?}", slot.public);
         }
