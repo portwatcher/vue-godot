@@ -80,7 +80,8 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
   DOM makes no timer and no promise, because they come in each frame of a scroll: `queueTask` of the host, a deferred call of Godot, ends
   the time in which a listener counts as the one that scrolls. A timer of the same frame is later, so its scroll gets an event before the picture.
 - **`:hover` and `:active`** in `matches`, `closest` and `querySelector` mean the element below the mouse and the one that a button or a
-  finger holds down, with their parents and the control of their label. They change before the listeners run, as in browsers. A finger
+  finger holds down, with their parents and the control of their label. They change before the listeners run, as in browsers, and also when the content
+  moves below a mouse that rests. A finger
   has no `:hover`. On a touch screen the DOM starts to follow the finger when a script asks for the first time, so the answer is right from the next press on.
 - **Buttons of the mouse**: `click` is for the main one, `auxclick` for all others. `detail` of `mousedown`, `mouseup` and `auxclick` counts the
   presses in a row. A disabled control gets only `pointerdown`, `pointerup`, `contextmenu` and `auxclick`.
@@ -416,7 +417,7 @@ every week. Or a `document` whose elements own Godot nodes, as this package does
 
 - `npm run test:desktop`: one page with a mouse and a keyboard. `bench/desktop-page.ts` runs in Chrome too, with the input of Playwright, and
   every answer has to be the same: the order of `scroll` and frame callbacks after each way in which a script scrolls, `:hover` and `:active`, a press of the right button
-  in a selection, and the events of each button. `bench/desktop.ts` runs on the engine alone: the lists of `<select>`,
+  in a selection, the events of each button, a notch of the wheel and a mouse that rests. `bench/desktop.ts` runs on the engine alone: the lists of `<select>`,
   the same list and the palette from inside a modal dialog and an entry that a press outside closes, the text of a `title`, the context menu with a clipboard of its
   own, undo after its Cut and Paste, and that the first picture after a jump in a long list has its rows.
 

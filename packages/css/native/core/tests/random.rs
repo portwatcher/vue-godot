@@ -255,7 +255,7 @@ impl Run {
             }
             10 => {
                 self.log.lock().unwrap().push(format!("wheel {at:?}"));
-                engine.wheel(at, [3.0, 90.0 - at[1] / 4.0], modifiers);
+                engine.wheel(at, [3.0, 90.0 - at[1] / 4.0], at[0] > 100.0, modifiers);
             }
             11 => {
                 self.log.lock().unwrap().push(format!("scroll {id} {at:?}"));
@@ -327,6 +327,18 @@ impl Run {
         out
     }
 
+    /// An update leaves no box in the tree that still has to collect its children.
+    fn check_boxes(&self) {
+        let engine = &self.page.engine;
+        let mut open = vec![engine.root];
+        while let Some(node) = open.pop().filter(|n| *n != NONE) {
+            let slot = &engine.nodes[node as usize];
+            let Some(state) = slot.layout.as_deref() else { continue };
+            assert!(slot.flags & flag::BOXES == 0, "{} waits for its children", slot.public);
+            open.extend(&state.boxes);
+        }
+    }
+
     fn check_places(&self) {
         for (id, rect) in self.rects() {
             assert!(rect.unwrap_or_default().iter().all(|v| v.is_finite()), "the box of {id} is {rect:?}");
@@ -375,6 +387,7 @@ impl Run {
     fn check_styles(&mut self) {
         self.page.engine.input.now = self.now;
         self.page.flush();
+        self.check_boxes();
         let before = self.rects();
         let tree = self.describe();
         let env = Env { width: self.page.engine.env.width, height: 800.0, dark: false, reduced_motion: true, hover: true };
@@ -416,6 +429,7 @@ fn any(seed: u64, log: Arc<Mutex<Vec<String>>>) {
         if run.random.one_in(4) {
             run.frame();
             run.check_places();
+            run.check_boxes();
             run.check_hidden();
         }
     }
