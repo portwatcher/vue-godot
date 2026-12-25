@@ -388,7 +388,7 @@ What this says about the steps that lose:
   0.9 ms of that is a wait: the desktop version of the Compatibility renderer asks
   the graphics driver for the time in every frame. It does not on Android.
 
-Scrolling is not in this comparison. The bench for it is in `packages/dom`.
+Scrolling is not in this comparison.
 
 ### On Android
 
