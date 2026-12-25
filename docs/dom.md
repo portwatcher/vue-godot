@@ -96,6 +96,64 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 | `src/testing.ts` | `FakeHost` |
 | `bench` | The compared renderers, the two slice pages and the checks on the engine |
 
+## Several windows
+
+Status: **design**, not built. Today a second `Document` can be made and shown, but Vue creates its elements for the first one,
+where they have no size, and `innerWidth` and `matchMedia` read the first one too.
+
+A desktop app has more than one window, and they share one script: one `globalThis`, one copy of Vue, one store. In a browser each
+window has its own globals, so the web gives no complete answer. The rule here: **a node always knows its window, and a
+global name means the window whose code is running.**
+
+```ts
+import { Document } from '@vue-godot/dom'
+import { createWindowApp } from '@vue-godot/dom/vue'
+
+const second = new Document()
+second.platform = document.platform
+second.attach(host, environment) // a `SurfaceHost` of its own, in a Godot `Window`
+const app = createWindowApp(second, Panel) // like `createApp`
+app.use(pinia) // the store of the first window
+app.mount(second.body)
+```
+
+1. **Nodes move between documents, as in the DOM standard.** An insert into the tree of another document adopts the node with
+   everything below it: `ownerDocument`, the event types that its listeners need, its pictures and its observers. A node that the
+   first engine knows is destroyed there first. `document.adoptNode()` does the same alone. So content of plain `createApp()` or
+   `<Teleport :to="second.body">` works as well.
+2. **Each document has a window.** `second.defaultView` is an object whose prototype is `globalThis`. Its own members are the ones that
+   depend on the document: `document`, `window`, `self`, `innerWidth`, `innerHeight`, `devicePixelRatio`, `scrollX`, `scrollY`,
+   `matchMedia`, `scrollTo`, `scrollBy`, `open` and the event methods. Classes are the same in all windows, so
+   `instanceof` holds. For the first document it stays `globalThis`. `getComputedStyle(element)` and `event.pageX` follow the element.
+3. **One Vue renderer for each window.** `createWindowApp` calls `createRenderer` with Vue's own `nodeOps` and `patchProp`, and with the `create…`
+   and `querySelector` of the given document. Vue reads `document` once when it loads, so this is the only way to reach
+   `<Teleport to="body">` without a change in the component. The app also provides its document to its components.
+4. **Globals follow the running code.** The names of point 2 on `globalThis`, `Image` and `Audio` ask in this order:
+
+   | Code | Window |
+   |---|---|
+   | `setup`, render and lifecycle hooks of a component | The one its app provides, else the first |
+   | A listener, or a callback of an observer | The one of the target |
+   | A callback of `setTimeout`, `setInterval`, `requestAnimationFrame` or `queueMicrotask` | The one that was running when it was set |
+   | Everything else | The first |
+
+   **"Everything else" includes a `watch` callback and the code after an `await`.** Vue and JavaScript do not tell who they run for. Such code in
+   a second window takes `const view = useWindow()` in `setup` and reads `view.innerWidth` and `view.document`, or starts from an element:
+   `element.ownerDocument.defaultView`. The alternative, the window of the last event, would be right more often, but
+   then a press in one window could change what running code of another one reads.
+
+**Cost for one window.** `document` stays a plain value on `globalThis` and the timers stay as they are until a second document is attached.
+Before that, an insert compares two references, and an event reads one flag. `npm run bench` before and after has to
+show no difference beyond its noise.
+
+**Not part of this:** `location`, `history`, storage and cookies are the ones of the app, so a router in a second window needs
+`createMemoryHistory()`. The app closes a window itself: `app.unmount()`, `second.detach()`, `host.dispose()`. `window.open()` still goes to
+`document.onNavigate`. Each `SurfaceHost` loads its tables and fonts again. `hasFocus()` does not know which window is in front.
+
+**Steps**, each a commit: adoption and `defaultView`; the globals; `@vue-godot/dom/vue` (`vue` as an optional peer dependency). **Tests:**
+two documents on two `FakeHost`s, with components of both in one flush, a node that moves from one to the other, and no id left behind;
+then a Godot `Window` with its own `SurfaceHost`, real input events in both windows, and the boxes of the same component in both.
+
 ## DOM members
 
 **In** means built. "Contract" marks members that were tested with `FakeHost` only, because the engine does not have them yet
