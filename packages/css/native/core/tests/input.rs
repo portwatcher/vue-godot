@@ -460,6 +460,36 @@ fn a_throw_is_even_soon_after_a_long_frame_or_another_display_rate() {
 }
 
 #[test]
+fn a_throw_never_waits_for_the_clock_when_frames_are_dropped() {
+    let period = 1000.0 / 60.0;
+    let mut page = Page::new(&[(1, 0, "div", "", "height: 800px; overflow-y: auto"), (2, 1, "div", "", "height: 900000px")]);
+    page.flush();
+    let node = page.engine.node_of(1);
+    let mut random = 7u32;
+    let mut next = || {
+        random = random.wrapping_mul(1_103_515_245).wrapping_add(12345);
+        f64::from(random >> 16 & 0x7fff) / 32768.0
+    };
+    let (mut tick, mut stops) = (0, 0);
+    for frame in 0..3000 {
+        // Forty frames of hard work, where most pictures miss their turn, then forty without.
+        tick += 1;
+        while frame / 40 % 2 == 0 && next() < 0.7 {
+            tick += 1;
+        }
+        let now = f64::from(tick) * period + 5.0 * next();
+        if frame % 20 == 0 {
+            page.engine.scroll_to(node, [0.0, 0.0]);
+            page.engine.fling(node, [0.0, 8000.0], now, true);
+        }
+        let before = page.scroll(1)[1];
+        page.engine.frame(now);
+        stops += u32::from(frame % 20 > 1 && page.scroll(1)[1] - before < 1.0);
+    }
+    assert_eq!(stops, 0, "frames without a move");
+}
+
+#[test]
 fn a_finger_that_gets_faster_throws_with_its_last_speed() {
     // 3000 px in a second at the end of 80 ms, 1500 on the way. Android throws such a list 1,300 px far.
     let at = throw(1000.0 / 60.0, 0.0, 83.0, 400, |t| 3.0 * t * t / 83.0 / 2.0);

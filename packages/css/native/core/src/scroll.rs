@@ -14,7 +14,7 @@ pub struct Pace {
     clock: Option<f64>,
     real: f64,
     /// The lengths of the last frames, and how many there were in all.
-    lengths: [f64; 12],
+    lengths: [f64; 24],
     count: usize,
 }
 
@@ -34,18 +34,22 @@ impl Pace {
         let frames = ((real - clock) / period + 0.3).floor().max(1.0);
         let even = clock + frames * period;
         let off = real - even;
-        let next = if off.abs() < period && frames < 6.0 { even + 0.05 * off } else { real };
-        self.clock = Some(next.max(clock));
-        next.max(clock)
+        let next = if off.abs() < period && frames < 6.0 { even + 0.1 * off } else { real };
+        // It runs ahead by half a frame at most, and never stands still.
+        let part = length.min(period).max(0.0);
+        let next = next.min(real + 0.5 * part).max(clock + 0.2 * part);
+        self.clock = Some(next);
+        next
     }
-    /// The usual length of a frame. An app starts with long ones, and a display can change its rate, so only the last few
-    /// count: the average of their middle half.
+    /// The time between two pictures of the display. An app starts with long frames, a display can change its rate, and a
+    /// frame with much work takes the time of several. So only the last ones count, and of these the short ones.
     fn period(&self) -> f64 {
         let count = self.count.min(self.lengths.len());
         let mut sorted = self.lengths;
         sorted[..count].sort_by(f64::total_cmp);
-        let middle = if count < 5 { &sorted[..1] } else { &sorted[count / 4..count - count / 4] };
-        (middle.iter().sum::<f64>() / middle.len() as f64).max(1.0)
+        let short = sorted[count / 4];
+        let (sum, number) = sorted[..count].iter().filter(|l| **l >= short / 1.7 && **l < short * 1.7).fold((0.0, 0.0), |(s, n), l| (s + l, n + 1.0));
+        if number > 0.0 { (sum / number).max(1.0) } else { 1.0 }
     }
     /// The time that the last frame showed, when there was one just now.
     fn last(&self, now: f64) -> Option<f64> {
