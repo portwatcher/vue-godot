@@ -1011,7 +1011,7 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
     this.checkOpen()
     const options = readChannelOptions(label, init)
     const { id } = options
-    if (id !== undefined && [...this.channels.values()].some((one) => one._uses(id))) {
+    if (id !== undefined && this.isTaken(id)) {
       throw createDOMException(`Another channel has the id ${id}.`, 'OperationError')
     }
     const key = this.nextKey
@@ -1030,6 +1030,42 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
     this.channels.set(key, channel)
     this.updateNegotiationNeeded()
     return channel
+  }
+
+  /** Whether another channel has the number, or gets it now. */
+  private isTaken(id: number): boolean {
+    const channels = [...this.channels.values()]
+    const isUsed = (stream: number) => channels.some((one) => one._uses(stream))
+    if (isUsed(id)) return true
+    let next = this.firstStream()
+    if (next === null) return false
+    // The native part gives its first free number to each ordinary channel. The event with the number comes later.
+    for (const channel of channels) {
+      if (channel.id !== null) continue
+      while (isUsed(next)) next += 2
+      if (next === id) return true
+      next += 2
+    }
+    return false
+  }
+
+  /**
+   * The first number for the channels of this side: 0 for the side that starts DTLS (RFC 8832). Null as long as there is
+   * no connection for channels.
+   */
+  private firstStream(): 0 | 1 | null {
+    if (!this.secure || !this.hasChannelLine()) return null
+    const isAnswerer = this.currentLocal?.type === 'answer'
+    const answer = isAnswerer ? this.currentLocal : this.currentRemote
+    const isActive = /^a=setup:active/m.test(answer?.sdp ?? '')
+    return isActive === isAnswerer ? 0 : 1
+  }
+
+  /** Whether both sides take data channels. */
+  private hasChannelLine(): boolean {
+    return [this.currentLocal, this.currentRemote].every((description) =>
+      description?.sections.some(({ kind, rejected }) => kind === 'application' && !rejected),
+    )
   }
 
   private receiveChannel(
@@ -1081,12 +1117,7 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
     if (this.restart) return true
     const local = this.currentLocal
     const remote = this.currentRemote
-    if (
-      this.channels.size > 0 &&
-      !local?.sections.some(({ kind }) => kind === 'application')
-    ) {
-      return true
-    }
+    if (this.channels.size > 0 && !this.hasChannelLine()) return true
     return this.transceivers.some((transceiver) => {
       if (transceiver._mid === null) return !transceiver.stopped
       const line = local?.sections.find(({ mid }) => mid === transceiver._mid)

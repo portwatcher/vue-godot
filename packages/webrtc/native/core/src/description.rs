@@ -108,6 +108,34 @@ pub fn check_answer(offer: &str, answer: &str) -> Result<(), String> {
     if lines(offer) == lines(answer) { Ok(()) } else { Err("The answer has other lines than the offer".into()) }
 }
 
+/// The answer with port 0 for each line that the offer does not use, and without these lines in the group (RFC 3264, RFC
+/// 9143). str0m does not look at the port of the line for data channels.
+pub fn refuse_unused(offer: &str, answer: &str) -> String {
+    let (session, media) = split(offer);
+    let group = bundle(&session);
+    let unused: Vec<&str> = media.iter().filter(|part| !is_used(part, group.as_deref())).map(Part::mid).collect();
+    if unused.is_empty() {
+        return answer.into();
+    }
+    let (session, media) = split(answer);
+    let mut lines: Vec<String> = vec![];
+    for line in session.0 {
+        lines.push(match line.strip_prefix("a=group:BUNDLE") {
+            Some(mids) => mids.split_whitespace().filter(|mid| !unused.contains(mid)).fold("a=group:BUNDLE".into(), |line, mid| line + " " + mid),
+            None => line.into(),
+        });
+    }
+    for part in media {
+        let mut words: Vec<&str> = part.0[0].split(' ').collect();
+        if unused.contains(&part.mid()) && words.len() > 1 {
+            words[1] = "0";
+        }
+        lines.push(words.join(" "));
+        lines.extend(part.0[1..].iter().map(|line| line.to_string()));
+    }
+    lines.join("\r\n") + "\r\n"
+}
+
 /// The name of the ICE credentials.
 pub fn ice_name(sdp: &str) -> Option<String> {
     let (session, media) = split(sdp);

@@ -94,7 +94,9 @@ one. The label and the protocol of a channel can have 1,488 bytes together, less
 
 A negotiated channel can have an `id` from 0 to 64,511, where a browser takes numbers up to 65,534: the last ones are for the package
 itself, and `createDataChannel()` throws a `TypeError` for them. Any other channel gets its `id` when it opens, and it takes none
-that the app has given to a negotiated channel before the connection is there.
+that the app has given to a negotiated channel before the connection is there. In a connection, a new channel has its number at
+once, as in a browser: `createDataChannel()` throws an `OperationError` for a negotiated channel with this number, although the
+`id` of the first one is still `null`.
 
 Messages that were on their way when the app calls `close()` still arrive, as in Chrome. The standard drops them.
 
@@ -131,6 +133,12 @@ The Godot class of the add-on, a `RefCounted`. The package is its only caller.
 - A look-up of a host name cannot be stopped. When the app ends during one, its thread can live a little longer than the add-on. On
   macOS the app ends normally. Android and Windows are not tested yet.
 - A stopped transceiver keeps its media line, as `inactive`.
+- When the other side refuses the line for data channels, `negotiationneeded` comes again, as in Chrome. The channels wait for the
+  next offer, where Chrome closes them.
+- The app hears of a new connection with the next frame. A negotiated channel that it makes in between can have the number of an
+  ordinary channel that waited for the connection. Such a channel closes, with a warning, where Chrome throws an `OperationError`.
+- When `close()` comes right after the handshake, before the data channels are ready, the other side may not hear of it. It sees
+  the end when its ICE gets no more answers.
 
 ## Tests
 

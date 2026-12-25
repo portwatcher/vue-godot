@@ -26,7 +26,10 @@ class FakeCore {
   channels = new Map()
   lines = []
   peer = null
-  streams = 0
+  /** What it answers to `actpass`. The real one is `passive`, and browsers are `active`. */
+  answer = 'passive'
+  /** `active` or `passive`. The active side takes the even numbers for its channels. */
+  role = null
   messageSize = 1000
   constructor() {
     cores.set(this.name, this)
@@ -41,11 +44,11 @@ class FakeCore {
     return this.events.splice(0)
   }
 
-  write(lines) {
+  write(lines, setup = 'actpass') {
     const parts = lines.map((line) => line.kind === 'application'
       ? `m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=mid:${line.mid}\r\na=ice-ufrag:${this.name}\r\na=max-message-size:${this.messageSize}\r\n`
       : `m=${line.kind} 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:${line.mid}\r\na=ice-ufrag:${this.name}\r\n${line.stream || line.track ? `a=msid:${line.stream ?? '-'} ${line.track}\r\n` : ''}a=${line.direction}\r\n`)
-    return `v=0\r\no=- ${++names} 2 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\n${parts.join('')}`
+    return `v=0\r\no=- ${++names} 2 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\na=setup:${setup}\r\n${parts.join('')}`
   }
 
   command(command) {
@@ -85,10 +88,12 @@ class FakeCore {
   acceptOffer({ id, sdp }) {
     this.lines = read(sdp).map((line) => ({ ...line, direction: REVERSE[line.direction] }))
     this.peer = partner(sdp)
-    this.reply(id, { sdp: this.write(this.lines) })
+    this.role ??= this.answer
+    this.reply(id, { sdp: this.write(this.lines, this.role) })
   }
 
   acceptAnswer({ id, sdp }) {
+    this.role ??= /^a=setup:active/m.test(sdp) ? 'passive' : 'active'
     this.lines = read(sdp).map((line) => ({ ...line, direction: REVERSE[line.direction] }))
     this.peer = partner(sdp)
     this.reply(id)
@@ -104,20 +109,26 @@ class FakeCore {
   }
 
   openAll() {
-    for (const channel of this.channels.values()) if (channel.key % 2 === 0 && !channel.open) this.connect(channel)
+    const waiting = [...this.channels.values()].filter((channel) => channel.key % 2 === 0 && !channel.open)
+    // The ones with a number of the app come first.
+    const isOrdinary = ({ negotiated }) => negotiated === undefined
+    for (const channel of [...waiting.filter((one) => !isOrdinary(one)), ...waiting.filter(isOrdinary)]) this.connect(channel)
   }
 
   connect(channel) {
     channel.open = true
     const { key, label, protocol, ordered, maxRetransmits = null, maxPacketLifeTime = null, negotiated } = channel
-    const stream = negotiated ?? this.streams++
+    const taken = [...this.channels.values()].map((one) => one.stream)
+    let stream = negotiated ?? (this.role === 'active' ? 0 : 1)
+    while (negotiated === undefined && taken.includes(stream)) stream += 2
+    channel.stream = stream
     this.say('channelOpen', { key, stream })
     if (negotiated !== undefined) {
       channel.other = [...this.peer.channels.values()].find((other) => other.negotiated === negotiated)?.key
       return
     }
     channel.other = this.peer.channels.size * 2 + 1
-    this.peer.channels.set(channel.other, { key: channel.other, open: true, other: key })
+    this.peer.channels.set(channel.other, { key: channel.other, open: true, other: key, stream })
     this.peer.say('channel', { key: channel.other, stream, label, protocol, ordered, maxRetransmits, maxPacketLifeTime })
   }
 

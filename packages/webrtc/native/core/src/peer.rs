@@ -457,7 +457,7 @@ impl Peer {
         let offer = self.read_offer(sdp)?;
         self.rollback();
         let answer = self.rtc.sdp_api().accept_offer(offer).map_err(sdp_failure)?;
-        Ok(json!({ "sdp": self.names.export(&answer.to_sdp_string()) }))
+        Ok(json!({ "sdp": description::refuse_unused(sdp, &self.names.export(&answer.to_sdp_string())) }))
     }
 
     /// After an error the right answer can still come.
@@ -506,14 +506,23 @@ impl Peer {
     }
 
     /// str0m gives a channel the first free number, and it does not look for the ones that the app names itself. So those
-    /// open first. The others get their numbers after the handshake, as in a browser, and not before `poll()`: the app can
-    /// make both kinds at one time.
+    /// open first, and the others get their numbers after the handshake, as in a browser. In a connection there is no such
+    /// order: each command wakes the thread, so an ordinary channel mostly has its number before the next command comes.
+    /// The JavaScript part knows which number that is, and refuses it for another channel.
     fn open_waiting(&mut self, negotiated: bool) {
         if negotiated && self.has_channels || self.can_open() {
             for init in self.waiting.extract_if(.., |init| init.negotiated.is_some() == negotiated) {
                 self.channels.open(&mut self.rtc, &init, &mut self.events);
             }
         }
+    }
+
+    /// The connection is over, also for the channels that still wait for it.
+    fn close_channels(&mut self) {
+        for init in self.waiting.drain(..) {
+            self.events.push_back(Event::Json(json!({ "type": "channelClosed", "key": init.key })));
+        }
+        self.channels.close_all(&mut self.events);
     }
 
     // ---- Candidates ----
@@ -883,7 +892,7 @@ impl Peer {
         if !self.dead {
             self.dead = true;
             self.gives_up = None;
-            self.channels.close_all(&mut self.events);
+            self.close_channels();
             self.say(json!({ "type": "log", "text": format!("The connection ended: {reason}") }));
             self.set_ice("failed");
         }
@@ -987,7 +996,7 @@ impl Peer {
                 self.say(json!({ "type": "secure" }));
             }
             E::Closed => {
-                self.channels.close_all(&mut self.events);
+                self.close_channels();
                 self.say(json!({ "type": "closed" }));
                 self.set_ice("disconnected");
                 self.gives_up = Some(now + DISCONNECTED_TIMEOUT);
@@ -1073,7 +1082,7 @@ impl Peer {
                 "firs": stats.firs,
                 "roundTripTime": stats.rtt.map(|time| time.as_secs_f64()),
             })).collect::<Vec<_>>(),
-            "channels": self.channels.stats(),
+            "channels": self.channels.stats(&self.waiting),
         })
     }
 }

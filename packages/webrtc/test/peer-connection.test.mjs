@@ -419,6 +419,58 @@ test('two channels cannot have the same id', async (t) => {
   assert.equal(channelError(a, { negotiated: true, id: 5 }), null)
 })
 
+test('a channel of a connection has its number at once', async (t) => {
+  for (const answer of ['passive', 'active']) {
+    const [a, b] = pair(t)
+    a.createDataChannel('first')
+    b.createDataChannel('waits')
+    opened.at(-1).answer = answer
+    // Nobody has a number before the connection.
+    const [ours, theirs] = answer === 'passive' ? [0, 1] : [1, 0]
+    assert.equal(channelError(a, { negotiated: true, id: ours }), null)
+    await negotiate(a, b)
+    await wait()
+    for (const [side, id] of [[a, ours + 4], [b, theirs + 2]]) {
+      const channel = side.createDataChannel('chat')
+      assert.equal(channelError(side, { negotiated: true, id }), 'OperationError', `id ${id}`)
+      assert.equal(channelError(side, { negotiated: true, id: id + 2 }), null)
+      side.createDataChannel('more')
+      assert.equal(channelError(side, { negotiated: true, id: id + 4 }), 'OperationError', `id ${id + 4}`)
+      assert.equal(channelError(side, { negotiated: true, id: id + 21 }), null, 'a number of the other side')
+      await isOpen(channel)
+      assert.equal(channel.id, id)
+    }
+    // The roles stay when the other side offers.
+    await negotiate(b, a)
+    a.createDataChannel('again')
+    assert.equal(channelError(a, { negotiated: true, id: ours + 10 }), 'OperationError')
+  }
+})
+
+test('a line for channels that the other side refuses', async (t) => {
+  const [a, b] = pair(t)
+  const needed = record(a, 'negotiationneeded')
+  const channel = a.createDataChannel('x')
+  const refused = async () => {
+    await a.setLocalDescription()
+    await b.setRemoteDescription(a.localDescription)
+    await b.setLocalDescription()
+    const { type, sdp } = b.localDescription
+    await a.setRemoteDescription({ type, sdp: sdp.replace('m=application 9', 'm=application 0') })
+    await wait()
+  }
+  await wait()
+  assert.equal(needed.length, 1)
+  await refused()
+  assert.equal(needed.length, 2, 'the channel still needs a line')
+  await refused()
+  assert.equal(needed.length, 3)
+  await negotiate(a, b)
+  await wait()
+  assert.equal(needed.length, 3)
+  await isOpen(channel)
+})
+
 test('the numbers of a channel are integers of 16 bits, as in a browser', async (t) => {
   const [a] = pair(t)
   const needed = record(a, 'negotiationneeded')

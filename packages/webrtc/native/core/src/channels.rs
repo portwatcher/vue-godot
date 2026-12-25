@@ -226,20 +226,20 @@ impl Channels {
         moved
     }
 
-    pub fn stats(&self) -> Vec<Value> {
-        self.list
-            .iter()
-            .map(|channel| {
-                json!({
-                    "key": channel.key,
-                    "label": channel.label,
-                    "protocol": channel.protocol,
-                    "messagesSent": channel.sent.0,
-                    "bytesSent": channel.sent.1,
-                    "messagesReceived": channel.received.0,
-                    "bytesReceived": channel.received.1,
-                })
+    /// The numbers of all channels, also of the ones that wait for the connection.
+    pub fn stats(&self, waiting: &[ChannelInit]) -> Vec<Value> {
+        let entry = |key: u32, label: &str, protocol: &str, sent: (u64, u64), received: (u64, u64)| {
+            json!({
+                "key": key,
+                "label": label,
+                "protocol": protocol,
+                "messagesSent": sent.0,
+                "bytesSent": sent.1,
+                "messagesReceived": received.0,
+                "bytesReceived": received.1,
             })
-            .collect()
+        };
+        let known = self.list.iter().map(|channel| entry(channel.key, &channel.label, &channel.protocol, channel.sent, channel.received));
+        known.chain(waiting.iter().map(|init| entry(init.key, &init.label, &init.protocol, (0, 0), (0, 0)))).collect()
     }
 }

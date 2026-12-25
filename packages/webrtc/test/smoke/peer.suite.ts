@@ -134,24 +134,22 @@ class Session {
     return channel
   }
 
-  /** Chrome offers. */
-  async accept(options = {}): Promise<void> {
+  /** Chrome offers. `change` is for its text. */
+  async accept(options = {}, change = (sdp: string) => sdp): Promise<void> {
     this.exchanging = true
-    await this.pc.setRemoteDescription(
-      await chrome<GodotRTCSessionDescriptionInit>('offer', options),
-    )
+    const { type, sdp = '' } = await chrome<GodotRTCSessionDescriptionInit>('offer', options)
+    await this.pc.setRemoteDescription({ type, sdp: change(sdp) })
     this.exchanging = false
     await this.pc.setLocalDescription()
     await chrome('accept', this.pc.localDescription)
   }
 
-  /** This side offers. */
-  async offer(kinds: Kind[] = []): Promise<void> {
+  /** This side offers. `change` is for the text of the answer. */
+  async offer(kinds: Kind[] = [], change = (sdp: string) => sdp): Promise<void> {
     this.exchanging = true
     await this.pc.setLocalDescription()
-    await this.pc.setRemoteDescription(
-      await chrome<GodotRTCSessionDescriptionInit>('answer', this.pc.localDescription, kinds),
-    )
+    const { type, sdp = '' } = await chrome<GodotRTCSessionDescriptionInit>('answer', this.pc.localDescription, kinds)
+    await this.pc.setRemoteDescription({ type, sdp: change(sdp) })
     this.exchanging = false
   }
 
@@ -265,6 +263,14 @@ const relayed = (transport: 'udp' | 'tcp' | 'tls'): [string, () => Promise<unkno
     return `connected in ${ms} ms, ${path}`
   }, turn(transport)),
 ]
+
+/** The line for channels gets port 0 and leaves the group. */
+function refuseChannels(sdp: string): string {
+  const mid = /m=application[^]*?a=mid:(\S+)/.exec(sdp)?.[1]
+  return sdp
+    .replace('m=application 9 ', 'm=application 0 ')
+    .replace(/a=group:BUNDLE.*/, (group) => group.split(' ').filter((one) => one.trim() !== mid).join(' '))
+}
 
 /** The answer to a new channel and the first message come in one batch. Every connection counts. */
 const greetedInBatches = (milliseconds: number): [string, () => Promise<unknown>] => [
@@ -479,6 +485,73 @@ export default createSuite(() => [
       channel.close()
       await until('the end of the channel', () => channel.readyState === 'closed')
       await until('the last answer', () => session.events.some(([name, label]) => name === 'close' && label === 'empty'))
+    }),
+  ],
+  [
+    'an ordinary channel has its number at once',
+    async () => {
+      for (const isOffering of [true, false]) {
+        await withChrome(async (session) => {
+          const { pc } = session
+          const listed: GodotRTCDataChannel[] = []
+          if (isOffering) listed.push(pc.createDataChannel('first'))
+          else await chrome('openChannel', 'first')
+          await (isOffering ? session.offer() : session.accept())
+          await session.connected()
+          await until('the first channel', () => session.events.some(([name]) => name === 'open'))
+          for (let id = isOffering ? 3 : 1; id < 80; id += 4) {
+            const chat = pc.createDataChannel('chat')
+            let error = ''
+            try {
+              pc.createDataChannel('taken', { negotiated: true, id })
+            } catch (thrown) {
+              error = (thrown as Error).name
+            }
+            equal(error, 'OperationError')
+            const options = { negotiated: true, id: id + 2 }
+            const known = pc.createDataChannel('known', options)
+            await chrome('openChannel', 'known', options)
+            await until('both channels', () => [chat, known].every(({ readyState }) => readyState === 'open'))
+            equal([chat.id, known.id], [id, id + 2])
+            listed.push(chat, known)
+          }
+          check(listed.every(({ readyState }) => readyState === 'open'), 'all stay open')
+        })()
+      }
+    },
+  ],
+  [
+    'Chrome refuses the line for channels at first',
+    withChrome(async (session) => {
+      const { pc } = session
+      let needed = 0
+      pc.onnegotiationneeded = () => needed++
+      pc.addTransceiver('audio', { direction: 'recvonly' })
+      const channel = session.listen(pc.createDataChannel('chat'))
+      await until('negotiationneeded', () => needed === 1)
+      await session.offer(['audio'], refuseChannels)
+      await until('negotiationneeded again', () => needed === 2)
+      await session.offer(['audio'])
+      await until('the channel', () => channel.readyState === 'open')
+      await delay(100)
+      equal(needed, 2)
+    }),
+  ],
+  [
+    'Chrome offers a line for channels without a port',
+    withChrome(async (session) => {
+      const { pc } = session
+      await chrome('sendMedia', ['audio'])
+      await chrome('openChannel', 'theirs')
+      await session.accept({}, refuseChannels)
+      const answer = pc.localDescription?.sdp ?? ''
+      check(answer.includes('m=application 0 ') && refuseChannels(answer) === answer, 'the answer has no port either')
+      await session.connected()
+      const needed = new Promise((resolve) => pc.addEventListener('negotiationneeded', resolve, { once: true }))
+      const channel = session.listen(pc.createDataChannel('ours'))
+      await needed
+      await session.offer(['audio'])
+      await until('the channel', () => channel.readyState === 'open')
     }),
   ],
   relayed('udp'),
