@@ -103,6 +103,7 @@ The Godot class of the add-on, a `Control`.
 | `apply(numbers, texts)` | Applies a change batch: the two parts of `ChangeBatch.take()`. Returns the number of operations, or -1 |
 | `restyle()`, `update_layout()`, `paint()` | The steps of a frame. `update_layout()` includes `restyle()` |
 | `get_element_rect(id)` | The border box in the viewport. The size is -1 when there is no box |
+| `get_element_rects(ids)` | The same for many elements, four numbers for each |
 | `get_line_rects(id)` | x, y, width and height of each line of inline content |
 | `get_metrics(id)` | Client, scroll and offset sizes, and the scroll position |
 | `hit_test(position)` | The element at a point |
