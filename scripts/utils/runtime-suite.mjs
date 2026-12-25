@@ -1,0 +1,132 @@
+// Builds one suite of test/runtime/suite-runner.ts and runs it in a headless Godot with the real JavaScript runtime.
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { build } from 'vite'
+import { windowless } from '../../packages/css/scripts/windowless.mjs'
+import { commonJsBundleFormat } from '../../packages/runtime-tscn/dist/bundle-format.js'
+import {
+  godotCommandArguments,
+  installBuiltRuntime,
+  repoRoot,
+  runAsync,
+} from '../smoke-utils.mjs'
+
+const RUN_TIMEOUT_MS = 90_000
+
+function writeProject(projectDir, trustedCertificate, renderer) {
+  fs.writeFileSync(path.join(projectDir, 'trusted.crt'), trustedCertificate)
+  fs.writeFileSync(
+    path.join(projectDir, 'project.godot'),
+    [
+      'config_version=5',
+      '[application]',
+      'config/name="vue-godot browser runtime suite"',
+      'run/main_scene="res://app.tscn"',
+      '[rendering]',
+      `renderer/rendering_method="${renderer}"`,
+      '[network]',
+      'tls/certificate_bundle_override="res://trusted.crt"',
+      '',
+    ].join('\n'),
+  )
+  fs.writeFileSync(
+    path.join(projectDir, 'app.tscn'),
+    [
+      '[gd_scene load_steps=2 format=3]',
+      '[ext_resource type="Script" path="res://dist/app.js" id="1"]',
+      '[node name="Suite" type="Node"]',
+      'script = ExtResource("1")',
+      '',
+    ].join('\n'),
+  )
+}
+
+/** Puts the add-on of a package into the project, next to the runtime. */
+export function installAddon(projectDir, source) {
+  const name = path.basename(source)
+  fs.cpSync(source, path.join(projectDir, 'addons', name), { recursive: true })
+  fs.appendFileSync(
+    path.join(projectDir, '.godot/extension_list.cfg'),
+    `res://addons/${name}/${name}.gdextension\n`,
+  )
+}
+
+/**
+ * Resolves to whether every case passed.
+ *
+ * `trustedCertificate` is the PEM text that Godot trusts, `env` what the suite
+ * reads, `addons` the directories of more add-ons. Godot draws only with a
+ * `renderer`, such as `mobile`, and shows no window then on a Mac.
+ */
+export async function runSuite(
+  godot,
+  suite,
+  {
+    trustedCertificate,
+    env = {},
+    addons = [],
+    godotArguments = [],
+    renderer,
+    timeout = RUN_TIMEOUT_MS,
+  },
+) {
+  const name = path.relative(repoRoot, suite)
+  const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-browser-'))
+  try {
+    writeProject(projectDir, trustedCertificate, renderer ?? 'gl_compatibility')
+    await build({
+      root: path.dirname(suite),
+      configFile: false,
+      logLevel: 'warn',
+      plugins: [commonJsBundleFormat()],
+      build: {
+        lib: { entry: suite, formats: ['cjs'], fileName: () => 'app.js' },
+        outDir: path.join(projectDir, 'dist'),
+        emptyOutDir: true,
+        minify: process.env.MINIFY === '1',
+        target: 'es2020',
+        rollupOptions: { external: ['godot'], output: { exports: 'named' } },
+      },
+    })
+    installBuiltRuntime(projectDir)
+    for (const addon of addons) installAddon(projectDir, addon)
+
+    const command = [
+      godot,
+      godotCommandArguments([
+        ...(renderer ? [] : ['--headless']),
+        '--audio-driver',
+        'Dummy',
+        ...godotArguments,
+        '--path',
+        projectDir,
+      ]),
+    ]
+    const result = await runAsync(
+      ...(renderer ? windowless(...command, [640, 360]) : command),
+      {
+        allowFailure: true,
+        timeout,
+        env: { ...process.env, ...env },
+      },
+    )
+    const output = `${result.stdout}\n${result.stderr}`
+    const summary = /\[runtime-suite\] DONE passed=(\d+) failed=(\d+)/.exec(
+      output,
+    )
+    const failed = !summary || summary[2] !== '0' || summary[1] === '0'
+    console.log(
+      failed || process.env.VERBOSE
+        ? output
+        : output
+            .split('\n')
+            .filter((line) => line.includes('[runtime-suite]'))
+            .join('\n'),
+    )
+    console.log(`${failed ? 'FAIL' : 'PASS'} ${name}`)
+    return !failed
+  } finally {
+    fs.rmSync(projectDir, { recursive: true, force: true })
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "enabled_classes": [
+    "AudioFrame",
+    "AudioServer",
+    "AudioStream",
+    "AudioStreamPlayback",
+    "AudioStreamPlaybackResampled",
+    "Image",
+    "ImageTexture",
+    "OS",
+    "RefCounted",
+    "RenderingDevice",
+    "RenderingServer",
+    "Texture2D",
+    "Texture2DRD",
+    "Time"
+  ]
+}

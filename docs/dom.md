@@ -73,7 +73,9 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 - **`scroll` after a script scrolled** (`scrollTop =`, `scrollTo`, `scrollBy`, `scrollIntoView`, `focus`) comes at the end of the turn: before
   the next picture, so a list that only has the rows in view is never drawn empty, and before the callbacks of `requestAnimationFrame`, as in
   browsers. One event for each box and frame: when a listener scrolls again, also after a promise, the next event comes with the next frame. The engine sends
-  the events of wheel, finger, keys and smooth scrolling itself, before the picture and after the callbacks of the frame.
+  the events of wheel, finger, keys and smooth scrolling itself, before the picture and after the callbacks of the frame. For these the
+  DOM makes no timer and no promise, because they come in each frame of a scroll: `queueTask` of the host, a deferred call of Godot, ends
+  the time in which a listener counts as the one that scrolls. A timer of the same frame is later, so its scroll gets an event before the picture.
 - **`:hover` and `:active`** in `matches`, `closest` and `querySelector` mean the element below the mouse and the one that a button or a
   finger holds down, with their parents and the control of their label. They change before the listeners run, as in browsers. A finger
   has no `:hover`. On a touch screen the DOM starts to follow the finger when a script asks for the first time, so the answer is right from the next press on.
@@ -95,9 +97,10 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 - **The context menu of a text field** has Cut, Copy, Paste and Select all. It opens where `Environment.hover` is true, with the right button, the menu
   key or Shift+F10, when no listener prevents `contextmenu`: a page that has its own menu calls `preventDefault()` as in a browser. A press in a
   selection keeps it. The field keeps the focus, and until the menu closes the keys belong to the menu: arrows, Home, End, Enter, Space, Escape. A
-  press beside it only closes it. Cut and Paste send `beforeinput` and `input` (`deleteByCut`, `insertFromPaste`), `change` when the focus leaves, and keep to `maxlength`. The
-  text goes through `navigator.clipboard` of `@vue-godot/browser`; without it, and where there is nothing to do, an entry is grey. A
-  password cannot be cut or copied. Other words: `document.menuText`. Classes: `vg-menu`, `vg-menu-item`. A touch screen has no such menu.
+  press beside it only closes it. Cut and Paste are edits of the engine, as typing is: `beforeinput` and `input` (`deleteByCut`,
+  `insertFromPaste`), `change` when the focus leaves, `maxlength`, and each is one step to undo. The text goes through `navigator.clipboard`
+  of `@vue-godot/browser`; without it, and where there is nothing to do, an entry is grey. A password cannot be cut or copied. Other
+  words: `document.menuText`. Classes: `vg-menu`, `vg-menu-item`. A touch screen has no such menu.
 - **What the page does not see** — the list of a `<select>`, the palette of a color field, a validation message, a `title`, a context menu — is a small
   tree outside the document. The engine gets it as a part of `<html>` in the top layer. Queries and `activeElement` do not show it.
 - **The DOM has no Godot code.** What needs the platform comes through `document.platform`: pictures, file, date and
@@ -115,7 +118,7 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 | `src/overlay.ts`, `src/pickers.ts`, `src/rows.ts`, `src/validation.ts` | What is outside the document: select list, palette, validation message; `rows.ts` has the keys of a list |
 | `src/tooltip.ts` | The text of a `title` below the mouse |
 | `src/menu.ts` | The context menu of a text field |
-| `src/image.ts`, `src/audio.ts`, `src/view.ts` | `<img>`, `<audio>` and `<godot-view>` |
+| `src/image.ts`, `src/audio.ts`, `src/video.ts`, `src/view.ts` | `<img>`, `<audio>`, `<video>` and `<godot-view>` |
 | `src/observers.ts`, `src/mutations.ts` | `ResizeObserver`, `IntersectionObserver`, `MutationObserver` |
 | `src/platform.ts`, `src/godot` | What the platform provides, and its Godot part: loaders for pictures and sounds, `SceneView` |
 | `src/events.ts` | Event classes and the dispatch |
@@ -195,8 +198,8 @@ or because no test on the engine uses them.
 | Controls | `value`, `checked`, `indeterminate`, `selectionStart`, `setSelectionRange`, `select()`; checkbox, radio, number, range and color (the engine draws them and moves the thumb), select with its list; the context menu of a text field; file and date through `document.platform` | A date picker of our own | |
 | `<img>` | `src`, `srcset`, `sizes`, `loading`, `currentSrc`, `complete`, `naturalWidth`, `decode()`, `load`, `error`, `new Image()` | | `<picture>`, animated pictures |
 | `<a>` | `href` and its parts, `target`, `download`, `#fragment`; everything else goes to `document.onNavigate`, `window.open` too | | |
-| `<audio>`, `Audio` | `play`, `pause`, `load`, `currentTime`, `duration`, `ended`, `volume`, `muted`, `playbackRate`, `loop`, `autoplay`, `preload`, `<source>`, `canPlayType`, `error`, events | | Built-in controls, `buffered`, Media Source, Web Audio |
-| `<video>` | | The same members | Media Source |
+| `<audio>`, `Audio` | `play`, `pause`, `load`, `currentTime`, `duration`, `ended`, `volume`, `muted`, `playbackRate`, `loop`, `autoplay`, `preload`, `<source>`, `srcObject`, `canPlayType`, `error`, events | | Built-in controls, `buffered`, Media Source, Web Audio |
+| `<video>` | With a `MediaStream` in `srcObject`: the same members, `videoWidth`, `videoHeight`, `resize`, `requestVideoFrameCallback`, `playsInline` | Files, `poster` | Built-in controls, Media Source |
 | 3D | `<godot-view>` with `control` | | `<canvas>` contexts |
 | Observers | `ResizeObserver`, `IntersectionObserver`, `MutationObserver` | | |
 | Classes for `instanceof` | Those of the elements in this table, `HTMLDivElement`, `HTMLSpanElement`, `HTMLParagraphElement`, the lists and `HTMLHeadingElement`; `ShadowRoot`, which nothing is an instance of | | The classes of other elements |
@@ -241,6 +244,16 @@ no rule that a sound needs a tap first. An element that played in the page stops
 Only a sound that runs has an `AudioStreamPlayer` in the scene, so a page can forget its `Audio` without a call.
 `createAudioLoader(parent)` of `@vue-godot/dom/godot` plays MP3, Ogg Vorbis and WAV, told by the first bytes and not by the name.
 Godot has no decoder for AAC and Opus. `playbackRate` changes the pitch too. `loop` starts again with a small gap.
+
+### Streams
+
+`<video>` and `<audio>` give the `MediaStream` in `srcObject` to `document.platform.playStream`. The engine gets the texture and the size
+once, and again only when the size changes: a new picture is new content of the same texture. A stream is open while the element is in
+the engine or plays, and closed otherwise, because the page can forget the element without a word. An element that comes back opens it
+again without new events, and keeps the size of its last picture until then.
+
+The players of the sound are below the root of the scene tree. So nothing opens again when an element moves to another window, and the
+old one can close. The other way round, the element has to stop the sound itself when its own window closes.
 
 ### `v-html`
 
@@ -402,7 +415,7 @@ every week. Or a `document` whose elements own Godot nodes, as this package does
   every answer has to be the same: the order of `scroll` and frame callbacks after each way in which a script scrolls, `:hover` and `:active`, a press of the right button
   in a selection, and the events of each button. `bench/desktop.ts` runs on the engine alone: the lists of `<select>`,
   the same list and the palette from inside a modal dialog and an entry that a press outside closes, the text of a `title`, the context menu with a clipboard of its
-  own, and that the first picture after a jump in a long list has its rows.
+  own, undo after its Cut and Paste, and that the first picture after a jump in a long list has its rows.
 
 - `npm run test:nuxt -- <folder with nuxt>`: the client bundle of a small Nuxt app (`bench/nuxt`) runs unchanged on `FakeHost`,
   and with `--godot` on the engine with real taps. A CommonJS bundle has to define `import.meta.url`, because Vite resolves its chunks against it.
@@ -426,7 +439,6 @@ every week. Or a `document` whose elements own Godot nodes, as this package does
 | `matches(':active')` is true while any button is down, as in Chrome. In CSS `:active` is only for the main button | The engine sets its state itself |
 | When the mouse goes to another element, Chrome sends the pointer events of both elements and then the mouse events. Here one element comes after the other | The engine sends one event for each element |
 | The side buttons of a mouse send no events | The engine does not pass them on yet |
-| After Cut or Paste of the context menu, undo does not go back before it | The engine starts a new history when a script writes the text |
 | Paste sends no `paste` event, Cut no `cut` | There is no `ClipboardEvent` |
 | `close` of a dialog and `toggle` need `setTimeout` | `@vue-godot/browser` has to be installed before the DOM |
 

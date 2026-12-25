@@ -3,11 +3,7 @@
 // ---------------------------------------------------------------------------
 
 import { createDOMException } from './dom-exception.js'
-import {
-  GodotEvent,
-  GodotEventTarget,
-  reportListenerError,
-} from './event-target.js'
+import { fireEvent, GodotEvent, GodotEventTarget } from './event-target.js'
 import { setTimeout as setGodotTimeout } from './timing.js'
 
 /** The event that an aborted signal dispatches. */
@@ -127,14 +123,7 @@ export class GodotAbortSignal extends GodotEventTarget {
         ? createDOMException('signal is aborted without reason', 'AbortError')
         : reason
 
-    const event = new GodotEvent('abort')
-    event.target = this
-    try {
-      this._onabort?.call(this, event)
-    } catch (error) {
-      reportListenerError(error)
-    }
-    this.dispatchEvent(event)
+    fireEvent(this, new GodotEvent('abort'))
     this._listenersChanged()
   }
 

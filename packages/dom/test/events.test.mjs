@@ -322,6 +322,89 @@ test('a script that scrolls gets one `scroll` at the end of its turn', async () 
   page.abort()
 })
 
+test('a `scroll` of the engine makes no timer and no promise, and holds back no later one', async () => {
+  const box = mount('<p></p>')
+  host.metrics.set(box._id, { client: { x: 0, y: 0, width: 100, height: 100 }, scrollWidth: 100, scrollHeight: 1000 })
+  const [tasks, log, page] = [[], [], new AbortController()]
+  const { setTimeout, requestAnimationFrame, Promise: Native } = globalThis
+  let made = 0
+  host.queueTask = (callback) => tasks.push(callback)
+  box.addEventListener('scroll', () => log.push(box.scrollTop), { signal: page.signal })
+  try {
+    globalThis.setTimeout = (...values) => (made++, setTimeout(...values))
+    globalThis.requestAnimationFrame = (...values) => (made++, requestAnimationFrame?.(...values))
+    globalThis.Promise = class extends Native {
+      constructor(run) {
+        super(run)
+        made++
+      }
+    }
+    for (let frame = 0; frame < 100; frame++) {
+      host.send({ type: 'scroll', target: box._id })
+      host.send({ type: 'scroll', target: box._id })
+      assert.equal(tasks.length, 1)
+      tasks.pop()()
+    }
+  } finally {
+    Object.assign(globalThis, { setTimeout, requestAnimationFrame, Promise: Native })
+  }
+  assert.deepEqual([made, log.splice(0).length], [0, 200])
+
+  // No event of the engine comes any more. A script that scrolls now, or later in the frame of the last event, gets its own at once.
+  box.scrollTop = 40
+  await Promise.resolve()
+  assert.deepEqual(log.splice(0), [40])
+  // Without a `scroll` of the engine there is nothing to do.
+  host.tap(box._id)
+  host.send({ type: 'scrollend', target: box._id })
+  assert.equal(tasks.length, 0)
+  delete host.queueTask
+  host.metrics.clear()
+  page.abort()
+})
+
+test('what was scrolled ends with the host, and with a box that leaves the document', async () => {
+  const size = { client: { x: 0, y: 0, width: 100, height: 100 }, scrollWidth: 100, scrollHeight: 1000 }
+  const [page, log] = [new Document(), []]
+  const box = page.createElement('p')
+  page.body.append(box)
+  page.addEventListener('scroll', () => log.push(box.scrollTop), true)
+  const connect = () => {
+    const [engine, tasks] = [new FakeHost(), []]
+    engine.queueTask = (callback) => tasks.push(callback)
+    page.attach(engine, ENVIRONMENT)
+    engine.metrics.set(box._id, size)
+    return { engine, tasks, scroll: () => engine.send({ type: 'scroll', target: box._id }) }
+  }
+  const byScript = async (top) => {
+    box.scrollTop = top
+    await Promise.resolve()
+    return log.splice(0)
+  }
+  const old = connect()
+  old.scroll()
+  assert.deepEqual([log.splice(0), await byScript(5)], [[0], []])
+  page.detach()
+  const now = connect()
+  assert.deepEqual(await byScript(6), [6])
+  now.scroll()
+  now.engine.metrics.set(box._id, { ...size, scrollTop: 7 })
+  now.scroll()
+  assert.deepEqual(log.splice(0), [7])
+  // The task of the old host changes nothing for the new one.
+  old.tasks.forEach((run) => run())
+  assert.deepEqual(await byScript(8), [])
+  now.tasks.forEach((run) => run())
+  assert.deepEqual(await byScript(9), [9])
+
+  // `<KeepAlive>` takes the box away before the engine sends its event, so none comes.
+  const kept = page.createElement('div')
+  kept.append(box)
+  page.body.append(box)
+  assert.deepEqual(await byScript(10), [10])
+  page.detach()
+})
+
 test(':hover and :active follow the mouse, and only the press of a finger', () => {
   mount('<section id="s"><p id="p"><b id="b"></b></p><i id="i"></i></section>')
   const [section, p, b, i] = [body.firstChild, ...body.querySelectorAll('p, b, i')]

@@ -2,7 +2,7 @@
 // Timing and Performance polyfills for the Godot JavaScript Runtime
 // ---------------------------------------------------------------------------
 
-import { Engine, SceneTree, Time } from 'godot'
+import { Callable, Engine, SceneTree, type SceneTreeTimer, Time } from 'godot'
 
 export type GodotTimerHandler = (...args: unknown[]) => void
 export type GodotAnimationFrameCallback = (time: number) => void
@@ -82,8 +82,9 @@ interface ScheduledTimer {
   repeat: boolean
   handler: GodotTimerHandler
   args: unknown[]
+  /** Set when a timer of the host runs it. It is not in `queue` then. */
   nativeHandle: unknown
-  /** When a timer of Godot is due, on the clock of nowMilliseconds(). */
+  /** When it is due, on the clock of nowMilliseconds(). */
   end: number
 }
 
@@ -102,7 +103,38 @@ const nativePerformance = isNativePerformanceLike(g['performance'])
 
 let nextTimerId = 1
 const scheduledTimers = new Map<number, ScheduledTimer>()
+
+// All timers share one of Godot, which rings for the first of them. A timer of
+// Godot for each costs much more, and leaves about 4 KB for the garbage collector.
+/** The timers that wait, in the order of their ends. */
+const queue: ScheduledTimer[] = []
+/** The timers that rang and run now, one in each turn. */
+let due: ScheduledTimer[] = []
+let alarm: SceneTreeTimer | null = null
+/** The end for which `alarm` rings. */
+let alarmEnd = 0
+/** Without a tree, a microtask runs the timers. */
+let waitsForMicrotask = false
+/** Its signal starts the next turn. Its own time means nothing. */
+let nextTurn: SceneTreeTimer | null = null
+const ring = new Callable(() => {
+  alarm = null
+  ringTimers(nowMilliseconds() + 1)
+})
+const runTurn = new Callable(runDueTimer)
+
 const scheduledAnimationFrames = new Map<number, GodotAnimationFrameCallback>()
+/** Something calls runAnimationFrames() in the next frame. */
+let waitsForFrame = false
+const onProcessFrame = new Callable(() => {
+  if (scheduledAnimationFrames.size > 0) {
+    runAnimationFrames()
+    return
+  }
+  // The last frame asked for nothing, so nothing runs in a page at rest.
+  waitsForFrame = false
+  getSceneTree()?.process_frame.disconnect(onProcessFrame)
+})
 
 const fallbackTimeOrigin = Date.now()
 const fallbackStart = nativePerformance?.now() ?? 0
@@ -155,47 +187,11 @@ function reportAsyncError(error: unknown): void {
   })
 }
 
-async function waitForNextProcessFrame(): Promise<void> {
-  const tree = getSceneTree()
-  if (tree) {
-    await tree.process_frame.as_promise()
-    return
-  }
-
-  await asyncDelay(16)
-}
-
-/**
- * Non-blocking delay using `SceneTree.create_timer()` when Godot's scene tree is
- * available. Falls back to a captured host timer in tests or a microtask yield
- * during very early runtime startup.
- */
-export async function asyncDelay(ms: number): Promise<void> {
-  const delay = Math.max(0, ms)
-  const tree = getSceneTree()
-
-  if (tree) {
-    // Godot takes the whole time of the current frame off a new timer, so it
-    // can fire up to one frame early. Wait for the rest; as in browsers, less
-    // than a millisecond does not count.
-    const end = nowMilliseconds() + delay
-    let rest = delay
-    do {
-      const timer = tree.create_timer(rest / 1000, true, false, true)
-      await timer.timeout.as_promise()
-      rest = end - nowMilliseconds()
-    } while (rest >= 1)
-    return
-  }
-
-  if (nativeSetTimeout && nativeSetTimeout !== setTimeout) {
-    await new Promise<void>((resolve) => {
-      nativeSetTimeout(resolve, delay)
-    })
-    return
-  }
-
-  await Promise.resolve()
+/** Resolves after `ms`, never earlier. Uses the same queue as setTimeout(). */
+export function asyncDelay(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(() => resolve(), ms)
+  })
 }
 
 export function setTimeout(
@@ -203,27 +199,19 @@ export function setTimeout(
   timeout = 0,
   ...args: unknown[]
 ): number {
-  const id = nextTimerId++
-  const timer: ScheduledTimer = {
-    id,
-    delay: Math.max(0, Number(timeout) || 0),
-    repeat: false,
-    handler,
-    args,
-    nativeHandle: null,
-    end: 0,
-  }
-  scheduledTimers.set(id, timer)
-  scheduleTimer(timer)
-  return id
+  return startTimer(handler, timeout, args, false)
 }
 
 export function clearTimeout(id: number): void {
   const timer = scheduledTimers.get(id)
   if (!timer) return
 
-  if (timer.nativeHandle !== null && nativeClearTimeout) {
-    nativeClearTimeout(timer.nativeHandle)
+  if (timer.nativeHandle !== null) {
+    nativeClearTimeout?.(timer.nativeHandle)
+  } else {
+    // It is not there when it rang already. Then runTimer() leaves it out.
+    const index = queue.indexOf(timer)
+    if (index >= 0) queue.splice(index, 1)
   }
   scheduledTimers.delete(id)
 }
@@ -233,19 +221,7 @@ export function setInterval(
   timeout = 0,
   ...args: unknown[]
 ): number {
-  const id = nextTimerId++
-  const timer: ScheduledTimer = {
-    id,
-    delay: Math.max(0, Number(timeout) || 0),
-    repeat: true,
-    handler,
-    args,
-    nativeHandle: null,
-    end: 0,
-  }
-  scheduledTimers.set(id, timer)
-  scheduleTimer(timer)
-  return id
+  return startTimer(handler, timeout, args, true)
 }
 
 export function clearInterval(id: number): void {
@@ -261,7 +237,18 @@ export function requestAnimationFrame(
 ): number {
   const id = nextTimerId++
   scheduledAnimationFrames.set(id, callback)
-  void runAnimationFrame(id)
+  if (!waitsForFrame) {
+    waitsForFrame = true
+    const tree = getSceneTree()
+    if (tree) {
+      tree.process_frame.connect(onProcessFrame)
+    } else {
+      setTimeout(() => {
+        waitsForFrame = false
+        runAnimationFrames()
+      }, 16)
+    }
+  }
   return id
 }
 
@@ -269,39 +256,120 @@ export function cancelAnimationFrame(id: number): void {
   scheduledAnimationFrames.delete(id)
 }
 
+function startTimer(
+  handler: GodotTimerHandler,
+  timeout: number,
+  args: unknown[],
+  repeat: boolean,
+): number {
+  const id = nextTimerId++
+  const timer: ScheduledTimer = {
+    id,
+    delay: Math.max(0, Number(timeout) || 0),
+    repeat,
+    handler,
+    args,
+    nativeHandle: null,
+    end: 0,
+  }
+  scheduledTimers.set(id, timer)
+  scheduleTimer(timer)
+  return id
+}
+
 function scheduleTimer(timer: ScheduledTimer): void {
   if (nativeSetTimeout && nativeSetTimeout !== setTimeout) {
     timer.nativeHandle = nativeSetTimeout(() => {
-      runTimer(timer.id)
+      runTimer(timer)
     }, timer.delay)
     return
   }
 
-  void runGodotTimer(timer.id)
-}
-
-async function runGodotTimer(id: number): Promise<void> {
-  const timer = scheduledTimers.get(id)
-  if (!timer) return
-
   const end = nowMilliseconds() + timer.delay
   timer.end = end
-  await asyncDelay(timer.delay)
-  // Cleared, or a later timer has run it already.
-  if (scheduledTimers.get(id)?.end !== end) return
-
-  // After a slow frame Godot can end a later timer first: asyncDelay() may have
-  // started another one for the rest of this one. As in browsers, the order is
-  // the one of the ends.
-  const due = [...scheduledTimers.values()]
-    .filter((other) => other.end < end || (other.end === end && other.id <= id))
-    .sort((a, b) => a.end - b.end || a.id - b.id)
-  for (const other of due) runTimer(other.id)
+  // Timers with the same end run in the order in which they started.
+  let index = 0
+  let after = queue.length
+  while (index < after) {
+    const middle = (index + after) >> 1
+    if (queue[middle].end <= end) index = middle + 1
+    else after = middle
+  }
+  queue.splice(index, 0, timer)
+  setAlarm()
 }
 
-function runTimer(id: number): void {
-  const timer = scheduledTimers.get(id)
-  if (!timer) return
+/** Makes sure that something rings when the first timer is due. */
+function setAlarm(): void {
+  const [first] = queue
+  if (!first || (alarm && alarmEnd <= first.end)) return
+
+  const { end } = first
+  const tree = getSceneTree()
+  if (!tree) {
+    // Very early in the start of the runtime. Nothing can wait yet.
+    if (waitsForMicrotask) return
+    waitsForMicrotask = true
+    void Promise.resolve().then(() => {
+      waitsForMicrotask = false
+      ringTimers(Infinity)
+    })
+    return
+  }
+
+  const seconds = Math.max(0, end - nowMilliseconds()) / 1000
+  if (alarm) {
+    alarm.time_left = seconds
+  } else {
+    alarm = tree.create_timer(seconds, true, false, true)
+    alarm.timeout.connect(ring)
+  }
+  alarmEnd = end
+}
+
+/**
+ * Runs the timers whose end is before `until`, in the order of their ends.
+ *
+ * Godot takes the whole time of the current frame off a new timer, so it can
+ * ring up to one frame early. Then setAlarm() waits for the rest. As in
+ * browsers, less than a millisecond does not count.
+ */
+function ringTimers(until: number): void {
+  let count = 0
+  while (count < queue.length && queue[count].end <= until) count++
+  due = due.concat(queue.splice(0, count))
+  runDueTimer()
+}
+
+/**
+ * Runs one timer. As in browsers, its promises run before the next timer. The
+ * runtime runs them when a callback of a `timeout` signal returns, so each timer
+ * needs a signal of its own. A deferred one still comes in this frame.
+ */
+function runDueTimer(): void {
+  const timer = due.shift()
+  // Before the timer runs, so that nothing it does can stop the others.
+  if (due.length > 0) startNextTurn()
+  setAlarm()
+  if (timer) runTimer(timer)
+}
+
+function startNextTurn(): void {
+  const tree = nextTurn ? null : getSceneTree()
+  if (tree) {
+    nextTurn = tree.create_timer(0, true, false, true)
+    nextTurn.timeout.connect(runTurn)
+  }
+  if (nextTurn) nextTurn.call_deferred('emit_signal', 'timeout')
+  else void Promise.resolve().then(runDueTimer)
+}
+
+function isScheduled(timer: ScheduledTimer): boolean {
+  return scheduledTimers.get(timer.id) === timer
+}
+
+function runTimer(timer: ScheduledTimer): void {
+  if (!isScheduled(timer)) return
 
   try {
     timer.handler(...timer.args)
@@ -309,28 +377,30 @@ function runTimer(id: number): void {
     reportAsyncError(error)
   }
 
-  if (!scheduledTimers.has(id)) return
+  if (!isScheduled(timer)) return
 
   if (timer.repeat) {
     timer.nativeHandle = null
     scheduleTimer(timer)
   } else {
-    scheduledTimers.delete(id)
+    scheduledTimers.delete(timer.id)
   }
 }
 
-async function runAnimationFrame(id: number): Promise<void> {
-  await waitForNextProcessFrame()
-
-  const callback = scheduledAnimationFrames.get(id)
-  if (!callback) return
-
-  scheduledAnimationFrames.delete(id)
-
-  try {
-    callback(performance.now())
-  } catch (error) {
-    reportAsyncError(error)
+function runAnimationFrames(): void {
+  // What a callback asks for comes in the next frame. As in browsers, all
+  // callbacks of a frame get the same time.
+  const ids = [...scheduledAnimationFrames.keys()]
+  const time = performance.now()
+  for (const id of ids) {
+    const callback = scheduledAnimationFrames.get(id)
+    if (!callback) continue
+    scheduledAnimationFrames.delete(id)
+    try {
+      callback(time)
+    } catch (error) {
+      reportAsyncError(error)
+    }
   }
 }
 

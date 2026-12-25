@@ -83,6 +83,7 @@ globals and can conflict with TypeScript's `lib.dom.d.ts`.
 | `BroadcastChannel`                                      | `GodotBroadcastChannel`                             | Reaches the other channels of the same app that have the same name                                                                                                                                                                                        |
 | `window` / `self`                                       | `globalThis`                                        | Aliases only; there is no `document` in this package                                                                                                                                                                                                      |
 | `DOMException`                                          | `GodotDOMException`                                 | Used only when the host has no `DOMException`                                                                                                                                                                                                             |
+| `fireEvent(target, event)`                              | Not in browsers                                     | For packages with event targets of their own: calls `on<type>` and then the listeners, and reports what they throw                                                                                                                                       |
 | `Blob`                                                  | `GodotBlob`                                         | ArrayBuffer-backed; `.slice()`, `.text()`, `.arrayBuffer()`, `.bytes()`, `.stream()`, `.size`, `.type`                                                                                                                                                    |
 | `File`                                                  | `GodotFile`                                         | Blob-backed file metadata; `.name`, `.lastModified`, `.webkitRelativePath`                                                                                                                                                                                |
 | `FormData`                                              | `GodotFormData`                                     | Ordered duplicate keys, string/file values, `new FormData(form, submitter)`, multipart serialization for `fetch()` bodies                                                                                                                                 |
@@ -95,7 +96,7 @@ globals and can conflict with TypeScript's `lib.dom.d.ts`.
 | `navigator.permissions.query()`                         | `GodotPermissions`                                  | Query-only Permissions API subset that asks a registered `PermissionAdapter` first, then falls back to mapped Godot/Android permissions and local capabilities                                                                                            |
 | `navigator.geolocation`                                 | `GodotGeolocation`                                  | Browser Geolocation API callback subset exposed only when a `@vue-godot/device` `GeolocationAdapter` is registered                                                                                                                                        |
 | `navigator.mediaDevices.getUserMedia()`                 | `GodotMediaDevices`                                 | Browser media capture subset exposed only when a `@vue-godot/device` `MediaDevicesAdapter` is registered                                                                                                                                                  |
-| `MediaStream` / `MediaStreamTrack`                      | `GodotMediaStream`                                  | Small stream/track wrapper for adapter-provided audio/video tracks, including `getTracks()`, `getAudioTracks()`, `getVideoTracks()`, and `stop()`                                                                                                         |
+| `MediaStream` / `MediaStreamTrack` / `MediaStreamTrackEvent` | `GodotMediaStream`                                  | A set of tracks: `new MediaStream(tracks)`, `addTrack()`, `removeTrack()`, `getTracks()` and the lists by kind, `addtrack` / `removetrack` when the platform changes it. Tracks have `muted` with `mute` / `unmute`, `enabled`, `ended` and `stop()`      |
 | `Notification`                                          | `GodotNotification`                                 | Native notification subset exposed by `installBrowserAPIs()` only when a `@vue-godot/device` `NotificationAdapter` is registered                                                                                                                          |
 | `navigator.clipboard.readText()` / `writeText()`        | `GodotClipboard`                                    | Async text clipboard subset backed by `DisplayServer.clipboard_get()` / `clipboard_set()` when the display server supports clipboard access                                                                                                               |
 | `isClipboardSupported()`                                | DisplayServer helper                                | Returns whether the current display server reports text clipboard support                                                                                                                                                                                 |
@@ -114,10 +115,10 @@ globals and can conflict with TypeScript's `lib.dom.d.ts`.
 | `TextDecoder`                                           | `GodotTextDecoder`                                  | UTF-8 `.decode()` with `stream`, `fatal`, and `ignoreBOM`; another encoding throws `RangeError`                                                                                                                                                           |
 | `AbortController`                                       | `GodotAbortController`                              | Signal-based; `.abort()`, `.signal`                                                                                                                                                                                                                       |
 | `AbortSignal`                                           | `GodotAbortSignal`                                  | `.aborted`, `.reason`, `.onabort`, `throwIfAborted()`; static `abort()`, `timeout()`, `any()`                                                                                                                                                             |
-| `setTimeout` / `clearTimeout`                           | Godot timing                                        | Uses `SceneTree.create_timer()` where available, never fires early and keeps the order of the ends; falls back to host timers in tests                                                                                                                                                 |
+| `setTimeout` / `clearTimeout`                           | Godot timing                                        | All timers share one `SceneTree.create_timer()` where available; never fires early and keeps the order of the ends; falls back to host timers in tests                                                                                                                                                 |
 | `setInterval` / `clearInterval`                         | Godot timing                                        | Repeating timer built on the same scheduler as `setTimeout`                                                                                                                                                                                               |
 | `queueMicrotask`                                        | Promise microtask                                   | Schedules callbacks through the JS microtask queue                                                                                                                                                                                                        |
-| `requestAnimationFrame` / `cancelAnimationFrame`        | Godot frame timing                                  | Uses `SceneTree.process_frame` where available; falls back to a 16 ms timer before the scene tree exists                                                                                                                                                  |
+| `requestAnimationFrame` / `cancelAnimationFrame`        | Godot frame timing                                  | All callbacks of a frame share one connection to `SceneTree.process_frame` where available; falls back to a 16 ms timer before the scene tree exists                                                                                                                                                  |
 | `performance`                                           | `GodotPerformance`                                  | `Time.get_ticks_usec()`-backed `.now()` plus basic marks, measures, and entry lookup                                                                                                                                                                      |
 | `history`                                               | `GodotHistory`                                      | In-memory session history; `pushState()`, `replaceState()`, `go()`, `back()`, `forward()`, `.state`                                                                                                                                                       |
 | `location`                                              | `GodotLocation`                                     | Reflects the current URL; `.href`, `.pathname`, `.search`, `.hash`, `assign()`, `replace()`                                                                                                                                                               |
@@ -213,7 +214,12 @@ history.back() // fires popstate asynchronously
 
 ## Timing And Performance
 
-`installBrowserAPIs()` installs browser-compatible timers only when the target runtime does not already provide them. In Godot, timers use `SceneTree.create_timer()` so they do not busy-wait while HTTP polling, animations, or app logic are running. `requestAnimationFrame()` waits for `SceneTree.process_frame` and passes a `performance.now()` timestamp to the callback.
+`installBrowserAPIs()` installs browser-compatible timers only when the target runtime does not already provide them. In Godot, all timers wait in one queue in the order of their ends, and a single `SceneTree.create_timer()` rings for the first of them, so a timer does not cost an object of Godot. `requestAnimationFrame()` passes a `performance.now()` timestamp to the callback; all callbacks of a frame share one connection to `SceneTree.process_frame` and get the same timestamp. Without a waiting callback nothing runs in each frame.
+
+- Timers also run while the tree is paused, and `Engine.time_scale` does not change them.
+- A timer never fires before its time, also after a slow frame. Timers that are due in the same frame run in the order of their ends, and the promises of one run before the next one.
+- A timer or a frame callback that is started in a callback runs in the next frame at the earliest, so `setTimeout(callback, 0)` in a loop runs once in each frame.
+- An error in a callback is reported as an unhandled rejection. The other callbacks and the next round of an interval still run.
 
 ```ts
 setTimeout(() => {
@@ -591,14 +597,41 @@ The returned stream supports `id`, `active`, `getTracks()`,
 `id`, `kind`, `label`, `enabled`, `muted`, `readyState`, `getSettings()`, `stop()`, and
 the `ended` event. `connectAudio({ target, onBlock, onLevel })` is not in browsers: it
 hands the sound of an audio track to a Godot object, to JavaScript in blocks, or only its
-level. `@vue-godot/android` provides `getUserMedia({ audio })`; its README shows the ways
-to use the sound.
+level. `openVideo()` and `openAudio()` are not in browsers either: they give a texture and an
+AudioStream of Godot, or `null` when the source has none or the track has ended. `@vue-godot/android` and `@vue-godot/desktop` provide `getUserMedia({ audio })`; the README
+of the first shows the ways to use the sound.
 Permission failures reject with `NotAllowedError`; missing adapters or
 unsupported platforms reject with `NotFoundError`; export misconfiguration
 and a microphone that is in use reject with `NotReadableError`. Use
 `@vue-godot/device/media-devices` to bridge native camera/microphone plugins;
 plugins still own device enumeration, permission prompts, platform entitlements,
 and capture implementation.
+
+### Playing a MediaStream
+
+```ts
+import { GodotMediaStreamPlayer } from '@vue-godot/browser/media-player'
+
+const player = new GodotMediaStreamPlayer(stream, {
+  bus: 'Calls',
+  onFrame: () => (textureRect.texture = player.texture),
+  onEnded: () => player.close(),
+})
+```
+
+It shows the first video track and plays all audio tracks, for streams such as the ones of
+[`@vue-godot/webrtc`](../webrtc/README.md), and follows the stream when its tracks change.
+
+| Member | Description |
+|---|---|
+| `new GodotMediaStreamPlayer(stream, { parent, bus, video, onFrame, onEnded })` | `parent` is the node for the audio players, by default the root of the scene tree. `video: false` plays only the sound. `onFrame` runs after each new picture, and when `texture` comes or goes |
+| `texture`, `width`, `height` | The `Texture2D`, or `null` while there is no picture. It stays the same when the picture changes |
+| `frames` | How many pictures there were |
+| `ready` | A promise: there is a picture, or sound for a stream without one |
+| `volume`, `muted`, `paused` | A paused player keeps its picture and is silent. The stream goes on meanwhile |
+| `close()` | Frees the decoder, the texture and the audio players. The tracks stay as they are |
+
+It has a path of its own, because its types need those of Godot.
 
 ## Notifications
 

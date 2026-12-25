@@ -15,6 +15,7 @@ import type {
   TopLayerKind,
 } from '@vue-godot/css'
 import { ChangeBatch } from '@vue-godot/css'
+import { queueTask } from './env.js'
 import { parseDeclarations } from './style.js'
 
 interface FakeNode {
@@ -160,6 +161,8 @@ export class FakeHost implements ElementHost {
   readonly listened = new Set<string>()
   readonly scrolls: { id: NodeId; target: ScrollTarget }[] = []
   readonly captured = new Map<number, NodeId>()
+  /** The control that `editText` changed, until its `change`. */
+  private edited: NodeId = 0
   flushes = 0
   bytes = 0
 
@@ -224,6 +227,9 @@ export class FakeHost implements ElementHost {
     if (on) this.listened.add(`${id} ${type}`)
     else this.listened.delete(`${id} ${type}`)
   }
+  queueTask(callback: () => void): void {
+    queueTask(callback)
+  }
   setPointerCapture(id: NodeId, pointerId: number): void {
     this.captured.set(pointerId, id)
   }
@@ -234,6 +240,7 @@ export class FakeHost implements ElementHost {
     this.flush()
     if (this.focused === id || !this.batch.nodes.has(id)) return this.focused === id
     const related = this.focused
+    this.tellChange()
     this.focused = id
     if (related) this.send({ type: 'focusout', target: related, related: id })
     this.send({ type: 'focusin', target: id, related })
@@ -241,6 +248,7 @@ export class FakeHost implements ElementHost {
   }
   blur(): void {
     const target = this.focused
+    this.tellChange()
     this.focused = 0
     if (target) this.send({ type: 'focusout', target, related: 0 } satisfies FocusHostEvent)
   }
@@ -280,9 +288,21 @@ export class FakeHost implements ElementHost {
     if (!attributes || attributes.has('disabled') || attributes.has('readonly') || (cuts ? start === end : !text)) return
     const event = { target: id, data: cuts ? null : text, inputType }
     if (this.send({ ...event, type: 'beforeinput' }).prevented) return
-    const at = start + (cuts ? 0 : text.length)
-    this.setTextState(id, { value: value.slice(0, start) + (cuts ? '' : text) + value.slice(end), selectionStart: at, selectionEnd: at })
-    this.send({ ...event, type: 'input' })
+    // The listener can have changed the value.
+    const now = this.getTextState(id).value
+    const [before, after] = [now.slice(0, start), now.slice(end)]
+    const fits = cuts ? '' : text.slice(0, Math.max(0, Number(attributes.get('maxlength') ?? Infinity) - before.length - after.length))
+    if (!fits && start === end) return
+    const at = before.length + fits.length
+    this.setTextState(id, { value: before + fits + after, selectionStart: at, selectionEnd: at })
+    this.edited = id
+    this.send({ ...event, type: 'input', data: fits || null })
+  }
+  /** What `editText` changed counts when the focus leaves, or with Enter. */
+  private tellChange(): void {
+    const target = this.edited
+    this.edited = 0
+    if (target && target === this.focused) this.send({ type: 'change', target, data: null, inputType: '' })
   }
   dispose(): void {}
 
@@ -302,6 +322,7 @@ export class FakeHost implements ElementHost {
   key(target: NodeId, key: string, init: Partial<Record<'alt' | 'ctrl' | 'meta' | 'shift', boolean>> = {}): EventAnswer {
     const base = { target, key, code: key, repeat: false, alt: false, ctrl: false, meta: false, shift: false, ...init }
     const answer = this.send({ ...base, type: 'keydown' })
+    if (key === 'Enter' && !answer.prevented && this.batch.nodes.get(target)?.tag === 'input') this.tellChange()
     this.send({ ...base, type: 'keyup' })
     return answer
   }

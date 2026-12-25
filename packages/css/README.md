@@ -12,9 +12,9 @@ npm install @vue-godot/css
 ```
 
 The npm package has the compiler and the JavaScript host. At run time an app also needs the native add-on
-`vuegodot_css`. Unpack `vuegodot-css-v0.0.1.zip` of the GitHub release
-[`vuegodot_css-v0.0.6`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.6) (Android arm64
-and x86_64, macOS universal; Windows x64 comes with the first release after `v0.0.7`) into `addons/` and check it against `SHA256SUMS`. To build both in this repository:
+`vuegodot_css`. Unpack `vuegodot-css-v0.0.9.zip` of the GitHub release
+[`vuegodot_css-v0.0.9`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.9) (Android arm64
+and x86_64, macOS universal, Windows x64) into `addons/` and check it against `SHA256SUMS`. To build both in this repository:
 
 ```bash
 npm install
@@ -117,7 +117,7 @@ The Godot class of the add-on, a `Control`.
 | `show_top_layer(id, kind)`, `hide_top_layer(id)`, `go_back()` | Modal dialogs and popovers. `go_back()` is the Back button |
 | `get_text_state(id)`, `set_text_value(id, value)`, `set_text_selection(id, start, end)` | Value and selection of a text control |
 | `edit_text(id, input_type, text)` | Cut or paste over the selection (`deleteByCut`, `insertFromPaste`), with the events and the limits of an edit by the user, and with undo. It does not touch the clipboard |
-| `take_stats()`, `get_heap_bytes()` | Counters for the benchmark. `texts` is the number of shaped texts, `idle_text_bytes` the memory of those that no element shows, at most 4 MiB |
+| `take_stats()`, `get_heap_bytes()` | Counters for the benchmark. `texts` is the number of shaped texts, `idle_text_bytes` the memory of those that no element shows, at most 2 MiB |
 
 ## Tests and tools
 

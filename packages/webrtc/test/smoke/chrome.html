@@ -1,0 +1,177 @@
+<!doctype html>
+<meta charset="utf-8" />
+<canvas id="canvas" width="1280" height="720"></canvas>
+<script>
+  // One connection in Chrome, which smoke.mjs drives with the calls of the suite in Godot. The picture is a canvas and
+  // the sound an oscillator, so no camera, microphone or speaker is in use.
+  const canvas = document.getElementById('canvas')
+  const context = canvas.getContext('2d', { alpha: false })
+  const FRAMES = 30
+  let pc, channel, sound, picture, events, audio, hearing, greeting
+
+  /**
+   * On top, black and white fields with the milliseconds of the second, so each picture tells when it was drawn: ten bits
+   * and their parity. Something always moves, and the colors are in bars at the bottom.
+   */
+  function draw(time) {
+    context.setTransform(canvas.width / 1280, 0, 0, canvas.height / 720, 0, 0)
+    context.fillStyle = `hsl(${(time * 25) % 360} 60% 30%)`
+    context.fillRect(0, 0, 1280, 720)
+    context.fillStyle = '#fff'
+    context.fillRect((time * 200) % 1280, 200, 120, 80)
+    const milliseconds = Math.floor((time % 1) * 1000)
+    const bits = Array.from({ length: 10 }, (_, index) => (milliseconds >> index) & 1)
+    ;[...bits, bits.reduce((sum, bit) => sum ^ bit, 1)].forEach((bit, index) => {
+      context.fillStyle = bit ? '#fff' : '#000'
+      context.fillRect((index * 1280) / 11, 0, 1280 / 11, 120)
+    })
+    ;['#f00', '#0f0', '#00f', '#ff0'].forEach((color, index) => {
+      context.fillStyle = color
+      context.fillRect(index * 320, 620, 320, 100)
+    })
+  }
+
+  /** The picture and the sound have one clock, the one of the sound. */
+  function makeMedia() {
+    if (sound) return
+    audio = new AudioContext()
+    const oscillator = audio.createOscillator()
+    oscillator.frequency.value = 1000
+    const gain = audio.createGain()
+    gain.gain.value = 0
+    const destination = audio.createMediaStreamDestination()
+    oscillator.connect(gain).connect(destination)
+    oscillator.start()
+    sound = destination.stream.getAudioTracks()[0]
+    draw(0)
+    picture = canvas.captureStream(0).getVideoTracks()[0]
+    picture.contentHint = 'detail'
+    // A beep in each quarter of a second. The one at its beginning is longer.
+    let [frame, quarter] = [0, 0]
+    setInterval(() => {
+      const now = audio.currentTime
+      while (quarter / 4 < now + 1) {
+        quarter++
+        gain.gain.setValueAtTime(0.5, quarter / 4)
+        gain.gain.setValueAtTime(0, quarter / 4 + (quarter % 4 ? 0.04 : 0.12))
+      }
+      if (Math.floor(now * FRAMES) === frame) return
+      frame = Math.floor(now * FRAMES)
+      draw(now)
+      picture.requestFrame()
+    }, 2)
+  }
+
+  /** Listens to a track without a loudspeaker. */
+  function hear(track) {
+    makeMedia()
+    const stream = new MediaStream([track])
+    // Chrome decodes only what an element plays.
+    const player = new Audio()
+    player.srcObject = stream
+    player.muted = true
+    void player.play()
+    hearing = audio.createAnalyser()
+    hearing.fftSize = 4096
+    // Each look tells how loud it is now, not a mean with the looks before.
+    hearing.smoothingTimeConstant = 0
+    audio.createMediaStreamSource(stream).connect(hearing)
+  }
+
+  function listen(target) {
+    channel = target
+    channel.binaryType = 'arraybuffer'
+    channel.onopen = () => events.push(['open', target.label])
+    channel.onclose = () => events.push(['close', channel.label])
+    // Text comes back as it is, bytes as their number and their sum.
+    channel.onmessage = ({ data }) => {
+      if (typeof data === 'string') return channel.send(`echo ${data}`)
+      const bytes = new Uint8Array(data)
+      channel.send(JSON.stringify([bytes.length, bytes.reduce((sum, byte) => sum + byte, 0)]))
+    }
+  }
+
+  function greet(target) {
+    for (const text of greeting) target.send(text)
+  }
+
+  const calls = {
+    open() {
+      pc?.close()
+      events = []
+      greeting = []
+      pc = new RTCPeerConnection()
+      pc.onicecandidate = ({ candidate }) => candidate && events.push(['candidate', candidate.toJSON()])
+      pc.onconnectionstatechange = () => events.push(['state', pc.connectionState])
+      pc.ondatachannel = (event) => {
+        listen(event.channel)
+        greet(event.channel)
+      }
+      pc.ontrack = ({ track, streams }) => {
+        events.push(['track', track.kind, track.id, streams.map(({ id }) => id)])
+        if (track.kind === 'audio' && pc.getTransceivers().some(({ receiver, currentDirection }) => receiver.track === track && currentDirection !== 'sendonly')) hear(track)
+      }
+    },
+    sendMedia(kinds) {
+      makeMedia()
+      const stream = new MediaStream()
+      for (const kind of kinds) pc.addTransceiver(kind === 'video' ? picture : sound, { direction: 'sendonly', streams: [stream] })
+      return stream.id
+    },
+    /** As an encoder with less bandwidth does it. */
+    resize(width, height) {
+      Object.assign(canvas, { width, height })
+    },
+    openChannel(label, options) {
+      const target = pc.createDataChannel(label, options)
+      listen(target)
+      target.addEventListener('open', () => greet(target))
+    },
+    /** What each channel sends as soon as it can. */
+    greet(texts) {
+      greeting = texts
+    },
+    sendText(text) {
+      channel.send(text)
+    },
+    sendBytes(count) {
+      channel.send(new Uint8Array(count).fill(3))
+    },
+    closeChannel() {
+      channel.close()
+    },
+    async offer(options) {
+      await pc.setLocalDescription(await pc.createOffer(options))
+      return pc.localDescription.toJSON()
+    },
+    /** Takes an offer, sends the asked media, and answers. */
+    async answer(offer, kinds = []) {
+      await pc.setRemoteDescription(offer)
+      makeMedia()
+      for (const transceiver of pc.getTransceivers()) {
+        const { kind } = transceiver.receiver.track
+        if (!kinds.includes(kind)) continue
+        transceiver.direction = 'sendonly'
+        await transceiver.sender.replaceTrack(kind === 'video' ? picture : sound)
+      }
+      await pc.setLocalDescription()
+      return pc.localDescription.toJSON()
+    },
+    accept: (answer) => pc.setRemoteDescription(answer),
+    candidate: (candidate) => pc.addIceCandidate(candidate),
+    /** The loudest tone of the sound that comes in, in Hz, and how loud it is. */
+    heard() {
+      const levels = new Float32Array(hearing.frequencyBinCount)
+      hearing.getFloatFrequencyData(levels)
+      const best = levels.reduce((best, level, index) => (level > levels[best] ? index : best), 0)
+      return { frequency: (best * audio.sampleRate) / hearing.fftSize, level: Math.max(-200, levels[best]) }
+    },
+    take: () => events.splice(0),
+    close: () => pc.close(),
+    async sent() {
+      const report = [...(await pc.getStats()).values()]
+      return Object.fromEntries(report.filter(({ type }) => type === 'outbound-rtp').map((entry) => [entry.kind, { codec: report.find(({ id }) => id === entry.codecId)?.mimeType, packets: entry.packetsSent, limit: entry.qualityLimitationReason, plis: entry.pliCount, keys: entry.keyFramesEncoded, frames: entry.framesSent, width: entry.frameWidth, fps: entry.framesPerSecond, encoder: entry.encoderImplementation }]))
+    },
+  }
+  window.call = async (name, ...values) => (await calls[name](...values)) ?? null
+</script>
