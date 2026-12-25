@@ -45,6 +45,7 @@ progress::-webkit-progress-bar { background-color: gray }
 progress::-webkit-progress-value { background-color: green }
 textarea { white-space: pre-wrap; overflow: auto }
 img, svg, video, canvas { overflow: clip }
+video { object-fit: contain }
 sub { vertical-align: sub; font-size: smaller }
 sup { vertical-align: super; font-size: smaller }
 dialog { position: absolute; inset-inline: 0; width: fit-content; height: fit-content; margin: auto; padding: 1em; border: solid; color: #000; background-color: #fff }

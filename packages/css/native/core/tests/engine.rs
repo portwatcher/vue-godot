@@ -1691,3 +1691,15 @@ fn a_width_from_the_content_is_the_same_for_every_kind_of_box() {
         assert_eq!(of("max-content", "width: 200px"), 416.0, "{display}, the largest width");
     }
 }
+
+#[test]
+fn a_video_shows_its_whole_picture() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "video", "", "display: block"), (3, 1, "video", "", "display: block; width: 100px; height: 100px")]);
+    page.engine.load(include_bytes!("ua.vgcss"), true).unwrap();
+    assert_eq!(page.rect(2)[2..], [300.0, 150.0], "without a picture");
+    page.engine.set_picture(2, Some([400.0, 100.0]));
+    assert_eq!(page.rect(2)[2..], [400.0, 100.0], "with one");
+    page.engine.set_picture(3, Some([200.0, 100.0]));
+    page.flush();
+    assert_eq!(page.log.borrow_mut().picture.take(), Some(([0.0, 25.0, 100.0, 50.0], [0.0, 0.0, 1.0, 1.0])));
+}
