@@ -12,7 +12,7 @@ import { now, readJson, summary, TimedHost, watchEvents } from './measure'
 import Page from './scroll.vue'
 
 interface Job extends SurfaceJob {
-  /** `drag`, `fling`, `parts`, `picture`, `cost` or `hold` (the script moves the finger), each with `-all` or `-cells`. */
+  /** `drag`, `fling`, `parts`, `picture`, `cost` or `hold` (the script moves the finger), each with `-all`, `-cells` or `-grid`. */
   tests: string[]
   cards: number
   /** Frames that `cost` draws. */
