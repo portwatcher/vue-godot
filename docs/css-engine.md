@@ -87,7 +87,8 @@ library through the shipped `.gdextension`, and sends real input events.
 
 - `list-style-type` knows `none`, `disc`, `circle`, `square` and the number styles of the counters; `list-style-position` is `outside` or
   `inside`. The marker has the font and the colour of the item, or those of the rules for `::marker` (`color`, `font`, `line-height`).
-- `summary` has the triangle of Chrome (`disclosure-closed`, `disclosure-open`). A closed `details` shows only its `summary`.
+- `summary` has the triangle of Chrome (`disclosure-closed`, `disclosure-open`). A closed `details` shows only its first `summary`
+  and hides its own text too. Chrome moves this `summary` to the top, and writes "Details" where there is none. Both are missing here.
 - Numbers follow `start` and `reversed` of `ol` and `value` of `li`.
 - There are no pictures as markers, no `content` in `::marker`, no `type` attribute and no `counter(list-item)`.
 
