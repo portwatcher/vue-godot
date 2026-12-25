@@ -31,6 +31,11 @@
       "types": "./dist/testing.d.ts",
       "import": "./dist/testing.js",
       "default": "./dist/testing.js"
+    },
+    "./vapor": {
+      "types": "./dist/vapor.d.ts",
+      "import": "./dist/vapor.js",
+      "default": "./dist/vapor.js"
     }
   },
   "files": [
@@ -49,6 +54,7 @@
     "test": "npm run build && node --test test/*.test.mjs",
     "test:vue": "node scripts/vue-tests.mjs",
     "bench": "node scripts/bench.mjs",
+    "bench:vapor": "node scripts/vapor.mjs",
     "test:slice": "node scripts/slice.mjs",
     "test:nuxt": "node scripts/nuxt-test.mjs",
     "test:phone": "node scripts/phone.mjs"
@@ -63,6 +69,7 @@
     "playwright-core": "^1.60.0",
     "typescript": "^5.8.2",
     "vue": "^3.5.29",
-    "vue-router": "^4.5.1"
+    "vue-router": "^4.5.1",
+    "vue-vapor": "npm:vue@3.6.0-rc.20"
   }
 }

@@ -1,11 +1,12 @@
 import { document } from '../src/install'
-import { ClassDB, Control, FileAccess, OS, Time, type Object as GodotObject } from 'godot'
-import { createApp, nextTick, shallowReactive, type App, type Component } from 'vue'
+import { Control, FileAccess, OS } from 'godot'
+import { createApp, type App, type Component } from 'vue'
 import { createDirectRenderer, createNullRenderer } from './direct-renderer'
 import { type CssSurface, SurfaceHost } from '@vue-godot/css/host'
 import { createHost, NullHost, type SurfaceJob } from './hosts'
+import { heap, Meter, now, type Numbers, writeAnswer } from './measure'
 import Page from './page.vue'
-import { createRows, ELEMENTS, type PageState } from './state'
+import { createState, ELEMENTS, type PageState } from './state'
 
 type Variant = 'null' | 'dom' | 'direct' | 'runtime-dom'
 interface Job extends SurfaceJob {
@@ -14,10 +15,6 @@ interface Job extends SurfaceJob {
   rounds: number
   out: string
 }
-type Row = Record<string, number>
-
-const now = (): number => Number(Time.get_ticks_usec()) / 1000
-const median = (values: number[]): number => values.sort((a, b) => a - b)[values.length >> 1]
 
 export default class Bench extends Control {
   _ready(): void {
@@ -30,66 +27,35 @@ export default class Bench extends Control {
     )
   }
 
-  private info = ClassDB.instantiate('GodotJavaScriptRuntimeInfo') as GodotObject
-  private heap(): number {
-    this.info.call('collect_garbage')
-    return Number(this.info.call('get_memory_usage_bytes'))
-  }
-
   private async run(): Promise<void> {
     // The runtime runs the first microtask after `_ready` has returned. Without this, the first step counts that wait.
     await Promise.resolve()
     const job = JSON.parse(FileAccess.get_file_as_string(OS.get_cmdline_user_args().get(0))) as Job
     const host = job.engine ? createHost(new SurfaceHost(), this, job) : new NullHost()
-    const surface = host instanceof SurfaceHost ? (host.control as CssSurface) : null
-    // Each step calls `flush()` itself, to measure it alone.
-    host.batch.onFirst = null
+    const meter = new Meter(document, host, host instanceof SurfaceHost ? (host.control as CssSurface) : null)
+    const step = meter.step.bind(meter)
     document.documentElement.setAttribute('data-theme', 'light')
     document.attach(host, {
       width: job.viewport[0], height: job.viewport[1], pixelRatio: 1, dark: false, reducedMotion: false, hover: false, safeArea: [0, 0, 0, 0],
     })
-    const samples: Record<string, number[]> = {}
-    const first: Row = {}
-    const memory: Row = {}
-    const note = (name: string, value: number): void => {
-      ;(samples[name] ??= []).push(value)
-      first[name] ??= value
-    }
-    /** `js` is Vue and the DOM, `flush` the native call, then the steps of the engine. */
-    const step = async (name: string, change: () => void): Promise<void> => {
-      const start = now()
-      change()
-      await nextTick()
-      document._bridge.settle()
-      const afterJs = now()
-      host.flush()
-      const afterFlush = now()
-      note(`${name} js`, afterJs - start)
-      note(`${name} flush`, afterFlush - afterJs)
-      if (!surface) return
-      surface.update_layout()
-      const afterLayout = now()
-      surface.paint()
-      note(`${name} layout`, afterLayout - afterFlush)
-      note(`${name} paint`, now() - afterLayout)
-    }
+    const memory: Numbers = {}
 
     for (let round = 0; round < job.rounds; round++) {
       const target = document.createElement('div')
       document.body.append(target)
-      const state = shallowReactive<PageState>({ open: true, chosen: -1, rows: createRows() })
+      const state = createState()
       if (job.variant === 'dom') {
-        const before = round === 1 ? this.heap() : 0
+        const before = round === 1 ? heap() : 0
         await step('mount', () => target.append(build(state)))
-        if (round === 1) memory.mounted = this.heap() - before
+        if (round === 1) memory.mounted = heap() - before
         await step('unmount', () => target.replaceChildren())
       } else {
         const app = this.app(job.variant, state)
-        const before = round === 1 ? this.heap() : 0
+        const before = round === 1 ? heap() : 0
         const { bytes } = host as NullHost
         await step('mount', () => void app.mount((job.variant === 'null' ? { parent: null } : target) as never))
         if (round === 1) {
-          memory.mounted = this.heap() - before
+          memory.mounted = heap() - before
           memory.batchBytes = (host as NullHost).bytes - bytes
         }
         await step('one class', () => (state.chosen = 70))
@@ -105,7 +71,7 @@ export default class Bench extends Control {
     if (job.variant === 'runtime-dom') {
       const target = document.createElement('div')
       document.body.append(target)
-      const state = shallowReactive<PageState>({ open: true, chosen: -1, rows: createRows() })
+      const state = createState()
       createApp(Page, { state }).mount(target as never)
       host.flush()
       const button = target.querySelector('button')!
@@ -113,14 +79,11 @@ export default class Bench extends Control {
       for (const type of ['pointermove', 'click'] as const) {
         const start = now()
         for (let i = 0; i < 1000; i++) host.onEvent?.({ ...pointer, type })
-        note(`event ${type} us`, now() - start)
+        meter.note(`event ${type} us`, now() - start)
       }
       if (state.chosen !== 0) throw new Error('The click did not arrive')
     }
-    const result = Object.fromEntries(Object.entries(samples).map(([name, values]) => [name, median(values)]))
-    const file = FileAccess.open(job.out, FileAccess.ModeFlags.WRITE)
-    file.store_string(JSON.stringify({ median: result, first, memory, elements: ELEMENTS, live: document._bridge.size }))
-    file.close()
+    writeAnswer(job.out, { median: meter.medians(), first: meter.first, memory, elements: ELEMENTS, live: document._bridge.size })
   }
 
   private app(variant: Variant, state: PageState): Pick<App, 'mount' | 'unmount'> {

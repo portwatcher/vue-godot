@@ -3,10 +3,9 @@ import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { compileScript, parse } from '@vue/compiler-sfc'
-import { build } from 'esbuild'
 import { compileCss } from '../../css/dist/compiler/index.js'
 import { FONT, tailwind } from '../../css/scripts/lib.mjs'
+import { bundle } from './bundle.mjs'
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const artifacts = path.join(root, '.artifacts')
@@ -14,48 +13,13 @@ const css = path.resolve(root, '../css')
 export const project = path.join(artifacts, 'project')
 export const VIEWPORT = [412, 915]
 
-const vueFiles = {
-  name: 'vue',
-  setup(builder) {
-    builder.onLoad({ filter: /\.vue$/ }, (args) => {
-      const { descriptor } = parse(fs.readFileSync(args.path, 'utf8'), { filename: args.path })
-      const { content } = compileScript(descriptor, { id: 'bench', isProd: true, inlineTemplate: true, templateOptions: { compilerOptions: { mode: 'module' } } })
-      return { contents: content, loader: 'ts' }
-    })
-  },
-}
-
-export function bundle(entry, outfile, format = 'cjs', alias = {}) {
-  return build({
-    entryPoints: [path.join(root, 'bench', entry)],
-    outfile,
-    bundle: true,
-    format,
-    target: 'es2022',
-    external: ['godot'],
-    alias: { vue: 'vue/dist/vue.runtime.esm-bundler.js', ...alias },
-    define: {
-      // Vite resolves the addresses of its chunks against this. A CommonJS file has none.
-      'import.meta.url': '"http://localhost/_nuxt/main.js"',
-      'import.meta.resolve': 'undefined',
-      'process.env.NODE_ENV': '"production"',
-      __VUE_OPTIONS_API__: 'true',
-      __VUE_PROD_DEVTOOLS__: 'false',
-      __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: 'false',
-    },
-    banner: { js: format === 'cjs' ? '/*! godot-js-runtime:format=commonjs */' : '' },
-    plugins: [vueFiles],
-    logLevel: 'warning',
-  })
-}
-
 const libraries = (platform) => new RegExp(`\\.${platform}\\.|^(?!lib)`)
 
 /**
  * A Godot project with the runtime, the engine and one script. Returns the size of the script.
  * Only the release libraries go in, also for a debug export: they are what the numbers are about.
  */
-export async function createProject(entry, { platform = 'macos', arch = 'arm64', settings = '', alias } = {}) {
+export async function createProject(entry, { platform = 'macos', arch = 'arm64', settings = '', ...options } = {}) {
   const { GODOT_BIN, GODOT_JS_RUNTIME: runtime } = process.env
   if (!GODOT_BIN || !runtime) throw new Error('Set GODOT_BIN and GODOT_JS_RUNTIME')
   const engine = path.join(css, 'addon/vuegodot_css')
@@ -66,7 +30,7 @@ export async function createProject(entry, { platform = 'macos', arch = 'arm64',
   fs.rmSync(project, { recursive: true, force: true })
   fs.mkdirSync(path.join(project, 'dist'), { recursive: true })
   fs.mkdirSync(path.join(project, '.godot'), { recursive: true })
-  await bundle(entry, path.join(project, 'dist/main.js'), 'cjs', alias)
+  await bundle(`bench/${entry}`, path.join(project, 'dist/main.js'), options)
   for (const [folder, name] of [[runtime, 'godot_js_runtime'], [engine, 'vuegodot_css']]) {
     const addon = path.join(project, 'addons', name)
     // An Android export starts the editor of this computer, which loads the add-ons too.
@@ -116,4 +80,10 @@ export async function runProject(name, job, { window = false, vsync = false } = 
   if (!fs.existsSync(out)) throw new Error(`No answer from ${name} (${status})\n${output}`)
   const log = output.split('\n').filter((line) => /ERROR|WARNING/.test(line))
   return { answer: JSON.parse(fs.readFileSync(out, 'utf8')), log }
+}
+
+/** The part of `text` around the first character that differs from `other`. */
+export function firstDifference(text, other) {
+  const at = [...text].findIndex((character, index) => character !== other[index])
+  return text.slice(Math.max(0, at - 60), at + 160).replaceAll('\n', ' ')
 }

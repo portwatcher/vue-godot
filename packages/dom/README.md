@@ -69,6 +69,7 @@ elements, and `isNativeTag` and `isCustomElement` keep their defaults.
 | `createImageLoader(options?)` from `@vue-godot/dom/godot` | `platform.loadImage`: worker decoding, sizes, memory and disk cache |
 | `createAudioLoader(parent, options?)` from `@vue-godot/dom/godot` | `platform.loadAudio`: MP3, Ogg Vorbis and WAV for `Audio` and `<audio>` |
 | `SceneView` from `@vue-godot/dom/godot` | A 3D scene for a `<godot-view>`. It renders only while it is on the screen. `AudioStreamPlayer3D` is heard from its camera |
+| `vaporCompiler(compiler, options?)` from `@vue-godot/dom/vapor` | For the build: compiles a whole app to [Vapor](#vapor) components without a change in its files |
 | `FakeHost` from `@vue-godot/dom/testing` | An `ElementHost` without an engine for unit tests: tree, focus, text, top layer, events |
 
 ### Pictures, sounds, files and Back
@@ -115,25 +116,72 @@ The scene and its `_process` stop while the element is outside the screen or the
 `<style>`, `<iframe>`, `<object>`, `<embed>`, `<base>`, `<link>` and `<meta>` are left out with their content, and so
 is every `on…` attribute. The parser does not repair broken markup, and it is no sanitizer for a browser.
 
+A `<template>` element keeps all of them, because Vue finds the nodes of a compiled template by their position. They do nothing there either.
+
+### Vapor
+
+Vapor is the second compile mode of Vue 3.6: components without a virtual DOM. It is **off by default**, and Vue 3.6 is a
+release candidate. The [design document](../../docs/dom.md#vapor) has the measurements and says when it pays off.
+
+To compile a whole app with it, change the build and one line of the entry. The `.vue` files stay as they are:
+
+```ts
+// vite.config.ts
+import vue from '@vitejs/plugin-vue'
+import { vaporCompiler } from '@vue-godot/dom/vapor'
+import * as compiler from 'vue/compiler-sfc'
+
+export default {
+  plugins: [vue({
+    compiler: vaporCompiler(compiler, {
+      exclude: [/\/charts\//],
+      onSkip: (file, reason) => console.info(`${file} keeps the virtual DOM: ${reason}`),
+    }),
+  })],
+}
+```
+
+```ts
+// main.ts
+import { createApp, vaporInteropPlugin } from 'vue'
+
+createApp(App).use(vaporInteropPlugin).use(router).mount(document.body)
+```
+
+| Option | Description |
+|---|---|
+| `exclude` | Patterns for the paths of components that keep the virtual DOM |
+| `onSkip(file, reason)` | Hears of each component that keeps it for another reason |
+
+These keep the virtual DOM by themselves, because Vapor cannot run them: a component without `<script setup>`, with
+`getCurrentInstance()`, with a custom directive, with `@vue:mounted` and its relatives, with a property such as `$route` or `$t` in
+the template, and every file in `node_modules`. The `vapor` marker of Vue in a file always counts.
+
+The compiler sees one file at a time. Exclude a component yourself when a composable of it needs `getCurrentInstance()`
+(`tryOnMounted()` of VueUse then runs at once, not at the mount), or when a parent reads `$el` and other members of the
+public instance through a ref to it.
+Vue Router 4 does not accept the release candidate as a peer: npm needs an `overrides` entry for it.
+
 ## Tests and tools
 
 | Command | Description |
 |---|---|
 | `npm test` | Unit tests on `FakeHost`. After each step the tree of the engine must equal the document |
-| `npm run test:vue -- <vuejs/core checkout>` | The unit tests of `@vue/runtime-dom` on this DOM. `--jsdom` runs them on jsdom, `--verbose` shows the reasons |
+| `npm run test:vue -- <vuejs/core checkout>` | The unit tests of `@vue/runtime-dom` on this DOM. `--package runtime-vapor` takes those of Vapor, `--jsdom` runs them on jsdom, `--verbose` shows the reasons, `--shard 1/3` runs a part, `--out` writes the full report |
 | `npm run test:nuxt -- <folder with nuxt>` | A small Nuxt app with `<NuxtLink>` on this DOM, with the client bundle that `nuxt build` makes. `--godot` runs it on the engine with real taps |
-| `npm run test:slice` | Two Vue pages in Chrome and on the engine with real taps, drags and keys: HTML, every box, events and focus after each step. Then checks on the engine alone |
+| `npm run test:slice` | Two Vue pages in Chrome and on the engine with real taps, drags and keys: HTML, every box, events and focus after each step. Then checks on the engine alone. `-- --vapor` compiles both pages to Vapor components |
 | `npm run bench` | Cost of the renderers in `godot-js-runtime` |
+| `npm run bench:vapor` | The same pages with the virtual DOM of Vue 3.5 and 3.6, with Vapor, and mixed: time, heap and bundle. `-- --engine` adds the steps of the engine, `--starts`, `--rounds`, `--pages` and `--variants` choose the amount |
 | `npm run test:phone` | One app that mounts 1,002 elements, scrolls a virtual list, types, counts the frames from a key to the update of Vue, opens a dialog and plays whole sounds from `http:`, `data:` and `blob:`, with the time of each part. `-- --export` makes the APK, `-- --run` runs it on the device in `ANDROID_SERIAL` |
 
-`test:slice` and `bench` need `GODOT_BIN`, `GODOT_JS_RUNTIME` (an unpacked `addons/godot_js_runtime` of a release) and
+`test:slice`, `bench` and `bench:vapor` need `GODOT_BIN`, `GODOT_JS_RUNTIME` (an unpacked `addons/godot_js_runtime` of a release) and
 the native build of `packages/css`. `test:slice` also needs Google Chrome. The package needs the build of `packages/browser`, and that one of `packages/device`. They run on macOS only for now.
 The APK also needs the Android build of `packages/css`, the Android export templates of Godot and a debug keystore. Its options come from a file that `--run` writes
 (`--tests`, `--rounds`, `--frames`), so a second run needs no other package.
 
 ## Requirements
 
-- Vue 3.5
+- Vue 3.5. For Vapor: Vue 3.6.0-rc.20 or later, and `@vitejs/plugin-vue` 5.2.4 or later
 - `godot-js-runtime` 0.4.0 or later, with `new Callable(object, name)`, and Godot 4.8 or later
 
 ## License
