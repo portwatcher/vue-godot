@@ -93,12 +93,13 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 | `src/document.ts`, `src/window.ts`, `src/media.ts` | `document`, `matchMedia`, `getComputedStyle`, environment |
 | `src/style.ts`, `src/lists.ts`, `src/selectors.ts`, `src/html.ts` | `style`, `classList` and `dataset`, selectors, HTML text |
 | `src/globals.ts`, `src/install.ts` | `installDom` |
+| `src/vue.ts` | `createWindowApp`, `useWindow`. The only file that imports Vue |
 | `src/testing.ts` | `FakeHost` |
 | `bench` | The compared renderers, the two slice pages and the checks on the engine |
 
 ## Several windows
 
-Status: points 1 and 2 are built, points 3 and 4 are design. `packages/dom/test/windows.test.mjs` has the tests.
+Status: points 1 to 3 are built, point 4 is design. `packages/dom/test/windows.test.mjs` has the tests.
 
 A desktop app has more than one window, and they share one script: one `globalThis`, one copy of Vue, one store. In a browser each
 window has its own globals, so the web gives no complete answer. The rule here: **a node always knows its window, and a
@@ -126,7 +127,7 @@ app.mount(second.body)
    `instanceof` holds. For the first document it stays `globalThis`. `getComputedStyle(element)` and `event.pageX` follow the element.
 3. **One Vue renderer for each window.** `createWindowApp` calls `createRenderer` with Vue's own `nodeOps` and `patchProp`, and with the `create…`
    and `querySelector` of the given document. Vue reads `document` once when it loads, so this is the only way to reach
-   `<Teleport to="body">` without a change in the component. The app also provides its document to its components.
+   `<Teleport to="body">` without a change in the component. In a component of the app, `useWindow()` returns the `defaultView` of its document.
 4. **Globals follow the running code.** The names of point 2 on `globalThis`, `Image` and `Audio` ask in this order:
 
    | Code | Window |

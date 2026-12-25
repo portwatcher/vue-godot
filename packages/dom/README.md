@@ -61,6 +61,8 @@ elements, and `isNativeTag` and `isCustomElement` keep their defaults.
 | `document.setEnvironment(environment)` | Size, pixel ratio, theme, motion, pointer: updates the engine, `matchMedia` and `resize`. Call it at each change, with the density read anew |
 | `new Document()` | A document for a further window. A node that is inserted there moves with its listeners, its text, its pictures and its observers |
 | `document.defaultView` | `window` of the document: `innerWidth`, `matchMedia`, `resize` and the other members that depend on it. The rest is `globalThis` |
+| `createWindowApp(document, Root, props?)` from `@vue-godot/dom/vue` | `createApp` for a further window: `<Teleport to="body">` and `useWindow()` belong to that window |
+| `useWindow()` from `@vue-godot/dom/vue` | In `setup`: `defaultView` of the window that shows the component. In the first window `globalThis` |
 | `document.setVisibility(state)` | `visibilityState` and `visibilitychange` |
 | `document.onNavigate` | Receives a press on `<a href>` that no listener prevented, and `window.open`: `{ href, target, download }` |
 | `document.handleBack()`, `document.canHandleBack` | The Back button of Android: closes the topmost dialog or list. False when nothing is open |
@@ -117,15 +119,31 @@ The windows of an app share one script. Each one has its own `Document`, on its 
 
 ```ts
 import { Document } from '@vue-godot/dom'
+import { createWindowApp } from '@vue-godot/dom/vue'
 
 const second = new Document()
 second.platform = document.platform
 second.attach(host, environment) // the `SurfaceHost` in the other Godot `Window`
+
+const app = createWindowApp(second, Panel)
+app.use(pinia) // the store of the first window
+app.mount(second.body)
 ```
 
-Nodes move between documents as in a browser, so `<Teleport :to="second.body">` and `createApp(App).mount(element)` with an
-element of `second` show their content there. `innerWidth`, `matchMedia` and `document` without anything before them mean the first
-window. In another one take `element.ownerDocument.defaultView`. The [design document](../../docs/dom.md#several-windows) has the details.
+To close the window: `app.unmount()`, `second.detach()`, `host.dispose()`.
+
+`innerWidth`, `matchMedia`, `addEventListener` and `document` without anything before them mean the **first** window, in every component. A
+component that can be in another window asks for its own one:
+
+```ts
+import { useWindow } from '@vue-godot/dom/vue'
+
+const view = useWindow() // in `setup`, before the first `await`
+onMounted(() => view.addEventListener('resize', () => (columns.value = view.innerWidth > 600 ? 2 : 1)))
+```
+
+Outside `setup`, start from an element: `element.ownerDocument.defaultView`. Nodes move between documents as in a browser, so
+`<Teleport :to="second.body">` in a component of the first window works too. The [design document](../../docs/dom.md#several-windows) has the details.
 
 ### HTML text
 

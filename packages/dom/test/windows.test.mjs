@@ -6,7 +6,8 @@ import { Document } from '../dist/index.js'
 import { FakeHost } from '../dist/testing.js'
 import { document, ENVIRONMENT, host, inStep, task } from './setup.mjs'
 
-const { createApp, h, nextTick, ref, Teleport } = createRequire(import.meta.url)('vue')
+const { createApp, h, nextTick, onMounted, reactive, ref, Teleport } = createRequire(import.meta.url)('vue')
+const { createWindowApp, useWindow } = await import('../dist/vue.js')
 
 const second = new Document()
 const other = new FakeHost()
@@ -228,6 +229,58 @@ test('plain createApp and Teleport show their content in another window', async 
   await nextTick()
   assert.equal(second.querySelector('p'), null)
   for (const app of apps) app.unmount()
+  await clean()
+})
+
+test('createWindowApp: every element of a component belongs to its window', async () => {
+  const store = reactive({ list: ['a', 'b'], text: 'x', open: true })
+  const seen = {}
+  const Panel = {
+    props: { name: String },
+    template: `<div :data-name="name"><input v-model="store.text"><svg><path d="M0 0"></path></svg>
+      <select v-model="store.chosen" multiple><option v-for="entry in store.list" :key="entry">{{ entry }}</option></select>
+      <p>1</p><p>2</p><p>3</p><p>4</p><p>5</p><p>6</p><p>7</p><p>8</p><p>9</p><p>10</p><p>11</p><p>12</p><p>13</p><p>14</p><p>15</p><p>16</p><p>17</p><p>18</p><p>19</p><p>20</p>
+      <Teleport to="body"><dialog v-if="store.open" open>{{ width }}</dialog></Teleport></div>`,
+    setup(props) {
+      const view = useWindow()
+      onMounted(() => (seen[props.name] = view))
+      return { store, width: view.innerWidth }
+    },
+  }
+  store.chosen = ['b']
+  const [here, there] = [document.createElement('main'), second.createElement('main')]
+  document.body.append(here)
+  second.body.append(there)
+  const created = []
+  const { createElement } = document
+  const [first, further] = [createApp(Panel, { name: 'first' }), createWindowApp(second, Panel, { name: 'second' })]
+  first.mount(here)
+  document.createElement = (tag) => (created.push(tag), createElement.call(document, tag))
+  assert.equal(further.mount('main').$props.name, 'second')
+  delete document.createElement
+  // Only Vue's own container for static content comes from the first document.
+  assert.deepEqual(created, [])
+  await bothInStep()
+  assert.deepEqual([seen.first, seen.second], [globalThis, second.defaultView])
+  assert.ok(all(second.body).every((node) => node.ownerDocument === second))
+  assert.deepEqual([document, second].map((page) => page.querySelector('body > dialog').textContent), ['412', '900'])
+  assert.equal(there.innerHTML.replace('second', ''), here.innerHTML.replace('first', ''))
+  assert.equal(there.hasAttribute('data-v-app'), true)
+  assert.deepEqual(there.querySelector('select').selectedOptions.map((option) => option.value), ['b'])
+
+  // One store: what the user types in one window shows in the other one.
+  other.type(there.querySelector('input')._id, 'typed')
+  store.list.push('c')
+  await nextTick()
+  await bothInStep()
+  assert.equal(here.querySelector('input').value, 'typed')
+  assert.equal(here.querySelectorAll('option').length, 3)
+  store.open = false
+  await nextTick()
+  assert.equal(second.querySelector('dialog'), null)
+  assert.throws(() => createWindowApp(second, Panel).mount('#none'), /no element/)
+  first.unmount()
+  further.unmount()
   await clean()
 })
 
