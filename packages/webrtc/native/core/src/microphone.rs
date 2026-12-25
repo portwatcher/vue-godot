@@ -11,7 +11,9 @@ const OPUS_RATES: [u32; 5] = [8_000, 12_000, 16_000, 24_000, 48_000];
 const PACKETS: u32 = 50;
 const TICKS: u64 = (RATE / PACKETS) as u64;
 /// Blocks come unevenly. A longer gap means that the microphone was off, and the RTP time has to show it.
-const GAP: u64 = RATE as u64 / 5;
+const GAP: i64 = RATE as i64 / 5;
+/// The clock of the microphone is not the one of this computer. The two may move apart by this part of the time.
+const DRIFT: usize = 100;
 const MAX_PACKET: usize = 1275;
 
 pub struct Packet {
@@ -38,6 +40,8 @@ pub struct Microphone {
     voice: Option<Voice>,
     start: Option<Instant>,
     ticks: u64,
+    /// How far the two clocks are apart since the start.
+    drift: i64,
 }
 
 impl Voice {
@@ -86,10 +90,14 @@ impl Microphone {
         }
         let Some(voice) = &mut self.voice else { return vec![] };
         let start = *self.start.get_or_insert(now);
-        let passed = ((now - start).as_micros() * u128::from(RATE) / 1_000_000) as u64;
-        if passed > self.ticks + GAP {
-            self.ticks = passed;
+        let passed = ((now - start).as_micros() * u128::from(RATE) / 1_000_000) as i64 - self.drift;
+        let ahead = passed - self.ticks as i64;
+        if ahead > GAP {
+            self.ticks = passed as u64;
             voice.waiting.clear();
+        } else {
+            let most = (samples.len() * RATE as usize / rate as usize / DRIFT) as i64;
+            self.drift += ahead.clamp(-most, most);
         }
         voice.add(samples);
         let size = (voice.to / PACKETS) as usize;
@@ -148,5 +156,25 @@ mod tests {
         assert_eq!(microphone.push(&tone(48_000, 960), 48_000, now).len(), 1);
         let later = microphone.push(&tone(48_000, 960), 48_000, now + Duration::from_secs(2));
         assert_eq!(later[0].ticks, 96_000);
+    }
+
+    #[test]
+    fn the_clock_of_a_device_is_wrong() {
+        let block = tone(8_000, 800);
+        for wrong in [-1e-3, 1e-3] {
+            let (mut microphone, start) = (Microphone::default(), Instant::now());
+            let mut ticks = vec![];
+            // Ten minutes in blocks of 100 ms.
+            for n in 0..6_000 {
+                let now = start + Duration::from_secs_f64(f64::from(n) * 0.1 * (1.0 + wrong));
+                ticks.extend(microphone.push(&block, 8_000, now).iter().map(|packet| packet.ticks));
+            }
+            assert_eq!(ticks.len(), 30_000);
+            let jump = ticks.windows(2).position(|pair| pair[1] - pair[0] != TICKS);
+            assert_eq!(jump, None, "{wrong}");
+            // It is still seen when the microphone is off.
+            let later = microphone.push(&block, 8_000, start + Duration::from_secs(700));
+            assert!(later[0].ticks - ticks[29_999] > 90 * 48_000);
+        }
     }
 }
