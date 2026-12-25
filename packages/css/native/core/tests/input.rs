@@ -261,6 +261,22 @@ fn a_script_moves_the_content_below_a_turning_wheel() {
 }
 
 #[test]
+fn a_notch_ends_in_a_box_that_the_user_cannot_scroll_any_more() {
+    let none = Modifiers::default();
+    let (mut page, mut now) = wheel_page();
+    page.notch([0.0, 100.0], none);
+    page.way(2, 1, &mut now, 4);
+    page.engine.set_attribute(2, "style", Some("height: 300px; width: 400px; overflow: hidden"));
+    page.flush();
+    let half = page.scroll(2)[1];
+    assert!(half > 10.0 && half < 60.0, "{half}");
+    // The next one is for the page.
+    page.notch([0.0, 100.0], none);
+    page.way(2, 1, &mut now, 14);
+    assert_eq!([page.scroll(2), page.scroll(1)], [[0.0, 100.0]; 2], "as in Chrome");
+}
+
+#[test]
 fn shift_turns_the_wheel_sideways_and_a_touch_pad_moves_at_once() {
     let (mut page, mut now) = wheel_page();
     page.engine.wheel([100.0, 100.0], [0.0, 100.0], true, SHIFT);
@@ -538,6 +554,25 @@ fn rows_far_from_the_screen_are_not_drawn() {
     page.engine.set_env(Env { width: 400.0, height: 90000.0, dark: false, reduced_motion: false, hover: true });
     page.flush();
     assert_eq!(shown(&page).len(), 200);
+}
+
+#[test]
+fn a_row_that_moved_in_is_found_before_the_next_paint() {
+    let mut nodes = vec![(1, 0, "div", "", ""), (2, 1, "div", "", "height: 700px; overflow-y: auto"), (3, 2, "div", "", "height: 5000px")];
+    nodes.extend((10..110).map(|id| (id, 2, "div", "", "height: 100px")));
+    let mut page = Page::new(&nodes);
+    page.listen_to_all();
+    page.flush();
+    let below = |page: &Page| page.engine.public(page.engine.hit_test([50.0, 150.0]));
+    assert_eq!(below(&page), 3);
+    page.engine.set_attribute(3, "style", Some("height: 0px"));
+    // `elementFromPoint` and a press ask after the layout, and nothing is painted yet.
+    page.engine.update();
+    assert_eq!(below(&page), 11);
+    page.point(0, PointerKind::Mouse, 50.0, 150.0);
+    assert_eq!(page.drain(&[]), ["pointerover:11", "pointerdown:11"]);
+    page.flush();
+    assert_eq!(below(&page), 11);
 }
 
 #[test]

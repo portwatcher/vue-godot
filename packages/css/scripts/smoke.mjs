@@ -168,7 +168,13 @@ const restSteps = [
     assert.deepEqual(s.events, [`pointerout:${link.id}`, `pointerover:${wide.id}`])
   }],
   [{ do: 'wheel', at: corner, shift: true, wait: 0.4 }, (s) => assert.deepEqual([s.scroll, s.aside, s.events], [100, 100, []])],
-  [apply((batch) => batch.setAttribute(wide.id, 'style', 'cursor: pointer')), (s) => assert.deepEqual([s.cursor, s.events], [HAND, []])],
+  // Godot sends a motion to itself at each change of the cursor. The page must not see one: it listens to `pointermove`.
+  ...[['pointer', HAND], ['text', IBEAM], ['default', ARROW], ['pointer', HAND]].flatMap(([cursor, shape]) => [
+    [apply((batch) => batch.setAttribute(wide.id, 'style', `cursor: ${cursor}`)), (s) => assert.deepEqual([s.cursor, s.events], [shape, []])],
+    [{ do: 'wait', seconds: 0.1 }, (s) => assert.deepEqual(s.events, [])],
+  ]),
+  // A move of the mouse itself does arrive.
+  [{ do: 'move', at: corner }, (s) => assert.deepEqual(s.events, [`pointermove:${wide.id}`])],
   // Nothing of the page is left below the mouse, so it leaves.
   [apply((batch) => batch.setAttribute(box.id, 'style', 'display: none')), (s) => assert.deepEqual([s.cursor, s.events.filter((e) => e.startsWith('pointerout'))], [ARROW, [`pointerout:${wide.id}`, 'pointerout:1']])],
 ]

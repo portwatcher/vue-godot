@@ -391,8 +391,8 @@ impl Engine {
     fn hit_box(&self, node: NodeId, point: [f32; 2], lifts: &Lifts) -> NodeId {
         let slot = &self.nodes[node as usize];
         let Some(state) = slot.layout.as_deref() else { return NONE };
-        // A row of a list that is far from what shows.
-        if state.hidden {
+        // A row of a list that is far from what shows. After a layout that is known only with the next paint.
+        if state.hidden && !self.paint_dirty {
             return NONE;
         }
         let m = self.local_matrix(node);

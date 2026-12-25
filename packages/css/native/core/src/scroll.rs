@@ -460,7 +460,7 @@ impl Engine {
 
     /// A box on the way up from `node` that a wheel still moves on this axis. It keeps the wheel, also when it gets to its end.
     pub fn wheeled(&self, node: NodeId, axis: usize) -> NodeId {
-        let moves = |m: &&Motion| matches!(m.kind, MotionKind::Wheel { to, .. } if to[axis] != m.from[axis]) && self.is_inside(node, m.node);
+        let moves = |m: &&Motion| matches!(m.kind, MotionKind::Wheel { to, .. } if to[axis] != m.from[axis]) && self.user_scrolls(m.node, axis) && self.is_inside(node, m.node);
         self.scroll.motions.iter().find(moves).map_or(NONE, |m| m.node)
     }
 
@@ -646,10 +646,15 @@ impl Engine {
         }
     }
 
+    /// Whether an axis of this box is for the user. `hidden` scrolls only by script.
+    pub fn user_scrolls(&self, node: NodeId, axis: usize) -> bool {
+        let o = self.overflow(node);
+        [o.x, o.y][axis] == Overflow::Scroll
+    }
+
     /// Whether the user can scroll this box in the direction of `delta` on one axis.
     pub fn can_scroll(&self, node: NodeId, axis: usize, delta: f32) -> bool {
-        let o = self.overflow(node);
-        if [o.x, o.y][axis] != Overflow::Scroll {
+        if !self.user_scrolls(node, axis) {
             return false;
         }
         let (at, range) = (self.scroll_of(node)[axis], self.scroll_range(node)[axis]);

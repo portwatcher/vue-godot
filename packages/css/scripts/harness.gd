@@ -462,6 +462,8 @@ func perform(page: Control, step: Dictionary) -> void:
 				page.set_event_listener(Callable())
 				return false)
 			await perform(page, {"do": "tap", "at": step.at})
+		"move":
+			send(InputEventMouseMotion.new(), step.at)
 		"wheel":
 			var event := InputEventMouseButton.new()
 			event.button_index = MOUSE_BUTTON_WHEEL_DOWN

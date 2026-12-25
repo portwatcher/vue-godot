@@ -275,11 +275,13 @@ Special attributes:
   list can correct its position while it moves. `behavior: 'smooth'` and a new finger end it.
 - A notch of a mouse wheel scrolls 100 px in 200 ms with the curve of Chrome, a longer way in less time, and at most by what
   shows. A notch that comes before the end goes on with the speed of the content, and the box that moves keeps the wheel until it
-  stops. A script that sets the position moves the rest of the way along, as with a throw. Shift turns the wheel sideways, in
-  `deltaX` and `deltaY` too. A touch pad moves the content at once, and so does a wheel with reduced motion.
+  stops. When its `overflow` becomes `hidden` on the way, the notch still ends there, and the next one is for the box around it.
+  A script that sets the position moves the rest of the way along, as with a throw. Shift turns the wheel sideways, in `deltaX` and
+  `deltaY` too. A touch pad moves the content at once, and so does a wheel with reduced motion.
 - A list of 8 or more boxes in a scroll container hides those that are more than 200 px outside of it, so the renderer does not
   look at them. A box whose transform changes without a paint shows from then on until the next paint, and boxes with
-  something `sticky` in them always show. `getRect` knows nothing of this, and hit testing skips the hidden ones.
+  something `sticky` in them always show. `getRect` knows nothing of this, and hit testing skips the hidden ones
+  as long as nothing waits for a paint.
 - To be fast in a list: a fixed size for each picture (`width` and `height` in pixels, with `flex-shrink: 0` in a flex box) means no
   layout when it loads.
 
