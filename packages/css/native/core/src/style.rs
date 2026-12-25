@@ -117,7 +117,7 @@ props! {
     BoxShadow = "box-shadow", Outline = "outline", OutlineWidth = "outline-width", OutlineStyle = "outline-style",
     OutlineColor = "outline-color", OutlineOffset = "outline-offset",
     Transform = "transform", TransformOrigin = "transform-origin" | "-webkit-transform-origin", Translate = "translate", Scale = "scale", Rotate = "rotate",
-    PointerEvents = "pointer-events", ObjectFit = "object-fit", ObjectPosition = "object-position",
+    PointerEvents = "pointer-events", Cursor = "cursor", ObjectFit = "object-fit", ObjectPosition = "object-position",
     Transition = "transition", TransitionProperty = "transition-property", TransitionDuration = "transition-duration",
     TransitionDelay = "transition-delay", TransitionTiming = "transition-timing-function",
     Animation = "animation", AnimationName = "animation-name", AnimationDuration = "animation-duration",
@@ -179,6 +179,16 @@ impl Shadow {
     }
 }
 
+/// The keywords of `cursor`, each with the closest `Control.CursorShape` of Godot.
+pub const CURSORS: [(&str, u8); 36] = [
+    ("auto", 0), ("default", 0), ("none", 0), ("context-menu", 0), ("help", 16), ("pointer", 2), ("progress", 5), ("wait", 4),
+    ("cell", 3), ("crosshair", 3), ("text", 1), ("vertical-text", 1), ("alias", 0), ("copy", 0), ("move", 13), ("no-drop", 8),
+    ("not-allowed", 8), ("grab", 7), ("grabbing", 6), ("e-resize", 10), ("n-resize", 9), ("ne-resize", 11), ("nw-resize", 12),
+    ("s-resize", 9), ("se-resize", 12), ("sw-resize", 11), ("w-resize", 10), ("ew-resize", 10), ("ns-resize", 9),
+    ("nesw-resize", 11), ("nwse-resize", 12), ("col-resize", 15), ("row-resize", 14), ("all-scroll", 13), ("zoom-in", 2),
+    ("zoom-out", 2),
+];
+
 /// Inherited values.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Text {
@@ -204,6 +214,8 @@ pub struct Text {
     pub wrap_style: WrapStyle,
     pub visible: bool,
     pub pointer_events: bool,
+    /// Index in `CURSORS`.
+    pub cursor: u8,
     /// `None` is `auto`: the text colour.
     pub caret: Option<Rgba>,
     /// `None` is `auto`.
@@ -492,6 +504,7 @@ pub fn initial_text() -> Text {
         wrap_style: WrapStyle::Auto,
         visible: true,
         pointer_events: true,
+        cursor: 0,
         caret: None,
         underline_offset: None,
         lines: None,
@@ -1267,6 +1280,7 @@ fn copy(s: &mut Style, from: &Style, prop: Prop) {
         Prop::BoxShadow => fields!(shadows),
         Prop::Outline => fields!(outline_width, outline_on, outline_color),
         Prop::PointerEvents => fields!(text.pointer_events),
+        Prop::Cursor => fields!(text.cursor),
         Prop::ObjectFit => fields!(fit),
         Prop::ObjectPosition => fields!(fit_at),
         Prop::Transition | Prop::Animation | Prop::TransitionProperty | Prop::AnimationName => fields!(motion),
@@ -1286,7 +1300,7 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         let inherited = matches!(prop, Prop::Color | Prop::Font | Prop::FontSize | Prop::FontFamily | Prop::FontWeight
             | Prop::FontStyle | Prop::LineHeight | Prop::LetterSpacing | Prop::TextAlign | Prop::TextTransform
             | Prop::WhiteSpace | Prop::TextWrap | Prop::TextWrapStyle | Prop::OverflowWrap | Prop::WordBreak | Prop::LineBreak
-            | Prop::Visibility | Prop::PointerEvents | Prop::CaretColor | Prop::UnderlineOffset
+            | Prop::Visibility | Prop::PointerEvents | Prop::Cursor | Prop::CaretColor | Prop::UnderlineOffset
             | Prop::ListStyle | Prop::ListStyleType | Prop::ListStylePosition);
         match &**w {
             "inherit" => {
@@ -1900,6 +1914,15 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         Prop::ScrollBehavior => s.smooth_scroll = word(Some(first)) == "smooth",
         Prop::CaretColor => s.text.caret = if word(Some(first)) == "auto" { None } else { Some(paint(first)?) },
         Prop::PointerEvents => s.text.pointer_events = word(Some(first)) != "none",
+        Prop::Cursor => {
+            // Pictures of a page are not used, only the keyword that has to follow them.
+            let mut parts: Vec<&[Tok]> = crate::value::split_commas(toks).collect();
+            let [Tok::Ident(name)] = parts.pop()? else { return None };
+            if !parts.iter().all(|p| matches!(p, [Tok::Func(..)] | [Tok::Func(..), Tok::Num(_), Tok::Num(_)])) {
+                return None;
+            }
+            s.text.cursor = CURSORS.iter().position(|(known, _)| *known == &**name)? as u8;
+        }
         Prop::ObjectFit => {
             s.fit = match word(Some(first)) {
                 "fill" => Fit::Fill,

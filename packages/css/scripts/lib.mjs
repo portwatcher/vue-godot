@@ -171,6 +171,7 @@ export async function readInChrome(documentHtml, { width = 412, height = 915, ra
           seen: isSeen(node),
           shape: isShape(node),
           hidden: getComputedStyle(node).display === 'none',
+          cursor: getComputedStyle(node).cursor,
         })
         node.childNodes.forEach((child) => visit(child, id))
       }

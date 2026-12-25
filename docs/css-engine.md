@@ -23,7 +23,7 @@ run     Vue renderer / DOM subset (JavaScript)
 
 The path of one element: `createElement` adds an operation to the batch. The flush
 sends the buffer in one native call. The core matches the element against an index of
-the rules by id, class, tag and attribute, and shares the computed style with equal siblings. It then
+the rules by id, class, tag and attribute, and shares the computed style with equal elements, also for pseudo elements. It then
 builds a box, and Taffy lays it out. The box gets one canvas item in Godot. A class change marks only the
 elements that a rule with this class can reach, and only changed items are recorded
 again. A clipped box has a second canvas item for its content. Scrolling will be a
@@ -87,7 +87,8 @@ library through the shipped `.gdextension`, and sends real input events.
 
 - `list-style-type` knows `none`, `disc`, `circle`, `square` and the number styles of the counters; `list-style-position` is `outside` or
   `inside`. The marker has the font and the colour of the item, or those of the rules for `::marker` (`color`, `font`, `line-height`).
-- `summary` has the triangle of Chrome (`disclosure-closed`, `disclosure-open`). A closed `details` shows only its `summary`.
+- `summary` has the triangle of Chrome (`disclosure-closed`, `disclosure-open`). A closed `details` shows only its first `summary`
+  and hides its own text too. Chrome moves this `summary` to the top, and writes "Details" where there is none. Both are missing here.
 - Numbers follow `start` and `reversed` of `ol` and `value` of `li`.
 - There are no pictures as markers, no `content` in `::marker`, no `type` attribute and no `counter(list-item)`.
 
@@ -320,10 +321,15 @@ Special attributes:
   come back before a frame do nothing. The smooth scroll of a script goes on in such a box.
 - A script that sets the scroll position does not end a throw: it goes on from there with the way that is left, as in Chrome. A
   list can correct its position while it moves. `behavior: 'smooth'` and a new finger end it.
+- A notch of a mouse wheel scrolls 100 px in 200 ms with the curve of Chrome, a longer way in less time, and at most by what
+  shows. A notch that comes before the end goes on with the speed of the content, and the box that moves keeps the wheel until it
+  stops. When its `overflow` becomes `hidden` on the way, the notch still ends there, and the next one is for the box around it.
+  A script that sets the position moves the rest of the way along, as with a throw. Shift turns the wheel sideways, in `deltaX` and
+  `deltaY` too. A touch pad moves the content at once, and so does a wheel with reduced motion.
 - A list of 8 or more boxes in a scroll container hides those that are more than 200 px outside of it, so the renderer does not
   look at them. A box whose transform changes without a paint shows from then on until the next paint, and boxes with
   something `sticky` in them always show. So does a list that is in a transformed or `sticky` box of the scroll container, or in
-  a transformed `<html>`. `getRect` and hit testing know nothing of this.
+  a transformed `<html>`. `getRect` knows nothing of this, and hit testing skips the hidden ones as long as nothing waits for a paint.
 - To be fast in a list: a fixed size for each picture (`width` and `height` in pixels, with `flex-shrink: 0` in a flex box) means no
   layout when it loads.
 
@@ -340,6 +346,11 @@ Special attributes:
 - `pointerout` and then `pointerover` arrive when the pointer moves to another node, with the
   other node in `related`. The caller makes `pointerenter`, `pointerleave` and the mouse and touch
   events from them. On touch, `pointerover` comes before `pointerdown` and `pointerout` after `pointerup`.
+- A mouse that rests gets both, and `:hover`, when the content below it scrolls, moves or changes, as in Chrome. That costs one hit
+  test in a frame that moved or painted something, only while a mouse is over the surface and no button is down.
+- `cursor` works for the mouse with every keyword. Godot has 17 shapes, so some look like another one: `cell` like `crosshair`, `zoom-in`
+  and `zoom-out` like `pointer`, and `alias`, `copy` and `context-menu` like `default`. The pictures of `url()` are left out, and
+  the keyword after them counts.
 - `button` and `buttons` are those of the DOM, with the side buttons of a mouse: 3 and 4, and the bits 8 and 16. `click` is for the main
   button; the caller makes `auxclick`. `:active` is for each of them.
 - The right button keeps the selection of a text field below it, as in Chrome, for the menu that `contextmenu` opens. Elsewhere it
@@ -496,6 +507,8 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
   for the middle, the right and the side buttons.
 - 2026-12-25: `queueTask(callback)` on the host, asked by the DOM layer: work after an event and the promises of its listeners, still in
   the same frame, without a timer. A host of your own needs the method too. It is only TypeScript, so the library stays as it is.
+- 2026-12-25: a mouse that rests gets `pointerout` and `pointerover` when the content below it moves, without a `pointermove`. A notch
+  of the wheel sends a `scroll` in each frame of its way, not only one. No call has changed.
 
 ### Errors
 
@@ -575,7 +588,7 @@ Pages that were added on 2026-12-25 and 2026-12-26, at 412x915:
 
 `npm run smoke` sends real Godot input events to the controls page and checks events, focus, text and scroll position. On the
 pictures page it checks a hosted control, a transition and an animation. It also checks that texts from the cache look as new ones, in
-several scripts, and that another font or density and the limit empty it.
+several scripts, and that another font or density and the limit empty it, and it compares `cursor` of each kind of element with Chrome.
 
 ## Speed
 
@@ -631,7 +644,9 @@ the CPU cores of the Mac and translates every OpenGL call. There are no numbers 
   right for one translation, then the rotations, then the scales. `rotate(90deg) translateX(10px)` moves to the right here and
   down in a browser. `skew()`, `matrix()` and functions of the third dimension do nothing. A transform or an opacity without a
   `position` does not lift a box above the plain boxes that come after it.
-- **Behaviour**: `scroll-margin` and `scroll-padding` do nothing. Touch selection handles, the list of a `select`, cursor shapes.
+- **Behaviour**: `scroll-margin` and `scroll-padding` do nothing. Touch selection handles, the list of a `select`.
+  `cursor: none` shows an arrow, `cursor: auto` does so over text too (Chrome shows the shape of text there, and here it comes with the
+  selection of text on a page), and a `cursor` of a pseudo element is not used.
 - **Cascade**: `@container` knows sizes only, not `style()` or `scroll-state()`. `@starting-style` and `@font-face` are not
   read, and of the vendor pseudo elements only the parts of controls match. `z-index` sorts in the stacking context, also out
   of a box that clips or scrolls, but `z-index: auto` and `0` sort in the parent.

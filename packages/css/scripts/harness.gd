@@ -440,7 +440,7 @@ func input() -> Dictionary:
 		if is_instance_valid(control) and control.is_inside_tree():
 			var at := control.get_global_rect()
 			held = {"rect": [at.position.x, at.position.y, at.size.x, at.size.y], "visible": control.is_visible_in_tree(), "pressed": presses}
-		out.append({"holders": late.get_reference_count() if late else 0, "closed": closed, "values": values, "control": held, "alive": is_instance_valid(control), "events": seen.duplicate(), "focused": page.get_focused_element(), "texts": states, "scroll": page.get_metrics(int(job.scroller))[10], "aside": page.get_metrics(int(job.texts[0]))[9] if job.texts else 0.0})
+		out.append({"cursor": page.mouse_default_cursor_shape, "holders": late.get_reference_count() if late else 0, "closed": closed, "values": values, "control": held, "alive": is_instance_valid(control), "events": seen.duplicate(), "focused": page.get_focused_element(), "texts": states, "scroll": page.get_metrics(int(job.scroller))[10], "aside": page.get_metrics(int(job.texts[0]))[9] if job.texts else 0.0})
 	page.free()
 	if control:
 		# The surface must leave the control to its owner.
@@ -528,11 +528,15 @@ func perform(page: Control, step: Dictionary) -> void:
 				page.set_event_listener(Callable())
 				return false)
 			await perform(page, {"do": "tap", "at": step.at})
+		"move":
+			send(InputEventMouseMotion.new(), step.at)
 		"wheel":
 			var event := InputEventMouseButton.new()
 			event.button_index = MOUSE_BUTTON_WHEEL_DOWN
+			event.shift_pressed = step.get("shift", false)
 			event.pressed = true
 			send(event, step.at)
+			await create_timer(step.wait).timeout
 		"key":
 			for pressed: bool in [true, false]:
 				var event := InputEventKey.new()
