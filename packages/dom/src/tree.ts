@@ -738,8 +738,6 @@ export class Element extends ParentNode {
   _commit(): boolean {
     return true
   }
-  /** @internal The focus leaves. */
-  _left(): void {}
   /** @internal The control of a `<label>`. */
   get _labels(): Element | null {
     return null

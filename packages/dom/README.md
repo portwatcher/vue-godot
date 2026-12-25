@@ -137,7 +137,8 @@ Where `hover` of the environment is true, the DOM does what a desktop browser do
 
 - **`title`** shows its text below a mouse that rests. Class: `vg-tooltip`.
 - **The right button in a text field** opens Cut, Copy, Paste and Select all. Classes: `vg-menu`, `vg-menu-item`. A page with its own menu
-  calls `preventDefault()` on `contextmenu`. The entries need `navigator.clipboard` of `@vue-godot/browser`. Without `menuText` they are English:
+  calls `preventDefault()` on `contextmenu`. The user can undo Cut and Paste. The entries need `navigator.clipboard` of
+  `@vue-godot/browser`. Without `menuText` they are English:
 
 ```ts
 const words = { cut: 'Ausschneiden', copy: 'Kopieren', paste: 'Einfügen', selectAll: 'Alles auswählen' }

@@ -12,6 +12,8 @@ const BUTTONS: Record<ButtonName, [MouseButton, mask: number]> = {
 }
 export interface Held {
   alt?: boolean
+  /** Command on macOS, Control elsewhere. */
+  command?: boolean
   ctrl?: boolean
   shift?: boolean
 }
@@ -77,7 +79,7 @@ export class Mouse {
     }))
   }
   /** One key by its DOM name, or a letter. */
-  key(name: string, { alt = false, ctrl = false, shift = false }: Held = {}): Promise<void> {
+  key(name: string, { alt = false, command = false, ctrl = false, shift = false }: Held = {}): Promise<void> {
     const code = KEYS[name] ?? (name.toUpperCase().codePointAt(0) as Key)
     return this.send(...[true, false].map((pressed) => {
       const event = new InputEventKey()
@@ -86,6 +88,7 @@ export class Mouse {
       event.alt_pressed = alt
       event.ctrl_pressed = ctrl
       event.shift_pressed = shift
+      if (command) event.command_or_control_autoremap = true
       event.pressed = pressed
       return event
     }))

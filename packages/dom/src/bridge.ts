@@ -450,19 +450,22 @@ export class Bridge {
         // For the page, the focus stays on the `<select>` while its list is open.
         if (this.overlays.size && (this.inOverlay(target) || this.inOverlay(relatedTarget))) return false
         if (gained && this.active === target) return false
-        if (!gained) target._left()
         this.active = gained ? target : null
         this.send(target, new FocusEvent(gained ? 'focus' : 'blur', { composed: true, relatedTarget }))
         this.send(target, new FocusEvent(event.type, { bubbles: true, composed: true, relatedTarget }))
         return false
       }
       case 'beforeinput':
-      case 'input':
+      case 'input': {
         if (event.type === 'input') target._typed()
-        return !this.send(target, new InputEvent(event.type, {
+        const open = this.send(target, new InputEvent(event.type, {
           bubbles: true, cancelable: event.type === 'beforeinput', composed: true, data: event.data, inputType: event.inputType,
           isComposing: this.composing === target,
         }))
+        // The edit goes into the value that a listener wrote.
+        if (event.type === 'beforeinput') this.settle()
+        return !open
+      }
       case 'compositionstart':
       case 'compositionupdate':
       case 'compositionend':

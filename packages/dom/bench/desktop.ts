@@ -3,6 +3,7 @@ import './browser'
 import { document } from '../src/install'
 import { SurfaceHost } from '@vue-godot/css/host'
 import { Callable, Control, DisplayServer, Engine, FileAccess, OS, RenderingServer, Vector2, Vector2i } from 'godot'
+import { createApp, h, reactive, vModelText, withDirectives } from 'vue'
 import type { HTMLDialogElement, HTMLElement, HTMLInputElement, HTMLSelectElement } from '../src/index'
 import { runDesktopPage } from './desktop-page'
 import { createHost, type SurfaceJob } from './hosts'
@@ -14,6 +15,86 @@ interface Check {
   found: string
 }
 const [WIDTH, HEIGHT] = [412, 915]
+
+/** Cut and Paste of the context menu in fields with `v-model` and `v-model.lazy`, and undo after them. */
+async function checkMenuEdits(root: HTMLElement, mouse: Mouse, frames: (count: number) => Promise<void>, equal: (name: string, found: unknown, expected: unknown) => void): Promise<void> {
+  // Nor does this one touch the clipboard of the computer.
+  let board = ''
+  Object.assign(globalThis.navigator.clipboard, { readText: async () => board, writeText: async (text: string) => void (board = text) })
+  const item = (index: number): HTMLElement => [...document._bridge.overlays].at(-1)!.root.firstElementChild!.children[index] as HTMLElement
+  // The engine makes the edit, so the user can take it back. `v-model` hears each step, and `v-model.lazy` when the focus leaves.
+  const model = reactive({ now: 'one two', lazy: 'one two' })
+  const keys = ['now', 'lazy'] as const
+  const app = createApp(() => keys.map((key) => withDirectives(
+    h('input', { class: 'input m-4 w-60', maxlength: 12, 'onUpdate:modelValue': (value: string) => (model[key] = value) }),
+    [[vModelText, model[key], '', { lazy: key === 'lazy' }] as const],
+  )))
+  app.mount(root as unknown as Parameters<typeof app.mount>[0])
+  await frames(3)
+  const fields = root.querySelectorAll('input') as HTMLInputElement[]
+  const edits: string[] = []
+  const tellEdit = (event: { type: string }): void => void edits.push(`${event.type} ${(event as { inputType?: string }).inputType ?? ''}`.trim())
+  for (const type of ['beforeinput', 'input', 'change']) root.addEventListener(type, tellEdit)
+  const pick = async (index: number): Promise<void> => {
+    await mouse.key('ContextMenu')
+    await mouse.click(item(index))
+  }
+  const undo = (again = false): Promise<void> => mouse.key('z', { command: true, shift: again })
+  const both = (type: string): string[] => [`beforeinput ${type}`, `input ${type}`]
+  for (const [index, key] of keys.entries()) {
+    const edited = fields[index]
+    const state = (): unknown[] => [edited.value, edited.selectionStart, edited.selectionEnd, model[key], edits.splice(0)]
+    const told = (value: string): string => (key === 'lazy' ? 'one two' : value)
+    await mouse.click(edited)
+    await pick(3)
+    await pick(0)
+    equal(`menu, ${key}: Cut`, [board, state()], ['one two', ['', 0, 0, told(''), both('deleteByCut')]])
+    await undo()
+    equal(`menu, ${key}: undo after Cut`, state(), ['one two', 0, 7, told('one two'), both('historyUndo')])
+    await mouse.key('End')
+    board = 'abc\ndefgh'
+    await pick(2)
+    equal(`menu, ${key}: Paste keeps to one line and to \`maxlength\``, state(), ['one twoabcde', 12, 12, told('one twoabcde'), both('insertFromPaste')])
+    await undo()
+    equal(`menu, ${key}: undo after Paste`, state(), ['one two', 7, 7, told('one two'), both('historyUndo')])
+    await undo(true)
+    equal(`menu, ${key}: redo after Paste`, state(), ['one twoabcde', 12, 12, told('one twoabcde'), both('historyRedo')])
+    await undo()
+    edits.length = 0
+    edited.addEventListener('beforeinput', (event) => event.preventDefault(), { once: true })
+    await pick(2)
+    equal(`menu, ${key}: a prevented \`beforeinput\``, state(), ['one two', 7, 7, told('one two'), ['beforeinput insertFromPaste']])
+    board = '!'
+    await pick(2)
+    edits.length = 0
+    await mouse.click(fields[1 - index])
+    equal(`menu, ${key}: the focus leaves`, state(), ['one two!', 8, 8, 'one two!', ['change']])
+  }
+  // The clipboard answers when the focus is somewhere else.
+  const [first, last] = fields
+  let answer = (): void => {}
+  Object.assign(globalThis.navigator.clipboard, { readText: () => new Promise<string>((done) => (answer = () => done('?'))) })
+  await mouse.click(last)
+  await mouse.key('End')
+  await pick(2)
+  await mouse.click(first)
+  edits.length = 0
+  answer()
+  await frames(3)
+  equal('menu: a late clipboard brings the focus back', [document.activeElement === last, last.value, model.lazy, edits.splice(0)], [true, 'one two!?', 'one two!', both('insertFromPaste')])
+  await undo()
+  equal('menu: undo after a late Paste', [last.value, edits.splice(0)], ['one two!', both('historyUndo')])
+  // An edit goes into the value that a listener of `beforeinput` wrote, from the menu as from the keyboard.
+  Object.assign(globalThis.navigator.clipboard, { readText: async () => 'b' })
+  await mouse.click(first)
+  first.addEventListener('beforeinput', () => (first.value = 'a'), { once: true })
+  await pick(2)
+  const pasted = first.value
+  first.addEventListener('beforeinput', () => (first.value = 'c'), { once: true })
+  await mouse.key('d')
+  equal('menu: a listener writes the value first', [pasted, first.value], ['ab', 'cd'])
+  app.unmount()
+}
 
 export default class Desktop extends Control {
   private waiting: { frames: number; done: () => void }[] = []
@@ -300,6 +381,12 @@ export default class Desktop extends Control {
     const [other] = page.querySelectorAll('textarea')
     await mouse.click(other)
     equal('menu: `change` after Paste, when the focus leaves', [field.value, told.splice(0)], ['first', ['input insertFromPaste', 'change', 'blur']])
+    const [holder] = await show('<div></div>')
+    await checkMenuEdits(holder, mouse, this.frames, equal)
+    Object.assign(globalThis.navigator.clipboard, { readText: async () => board })
+    page.replaceChildren(field, other)
+    await this.frames(3)
+
     await mouse.click(field)
     await mouse.key('End')
     told.length = 0
