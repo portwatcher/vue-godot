@@ -522,6 +522,8 @@ export class Element extends ParentNode {
   declare _observed: boolean
   /** @internal The subclass has state for the engine that is not an attribute. */
   declare readonly _hasState: boolean
+  /** @internal Makes a clone. On the prototype of each class that `document` makes elements of, so an element of another namespace has none. */
+  declare readonly _make?: ElementMaker<Element>
 
   constructor(ownerDocument: Document, localName: string) {
     super(ownerDocument)
@@ -725,19 +727,20 @@ export class Element extends ParentNode {
 
   cloneNode(deep = false): Element {
     if (this._styleDirty) this._writeStyle()
-    const clone = this.ownerDocument.createElementNS(this.namespaceURI, this.localName)
+    const { _make, ownerDocument, localName } = this
+    const clone = _make ? new _make(ownerDocument, localName) : ownerDocument.createElementNS(this.namespaceURI, localName)
     this._attributes.shared = true
     clone._attributes = this._attributes
-    this._cloneInto(clone)
-    if (deep) this.cloneChildren(clone)
+    this._cloneInto?.(clone)
+    if (deep && this.firstChild) this.cloneChildren(clone)
     return clone
   }
   /** @internal Where HTML text puts the children; `<template>` has its own fragment. */
   _contentRoot(): ParentNode {
     return this
   }
-  /** @internal */
-  _cloneInto(_clone: Element): void {}
+  /** @internal For elements with a state that is not an attribute. */
+  _cloneInto?(clone: Element): void
 
   // -------------------------------------------------------------- engine
   _materialize(bridge: Bridge, parent: number, before: number): void {

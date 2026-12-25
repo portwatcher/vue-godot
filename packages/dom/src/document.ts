@@ -2,7 +2,7 @@ import type { ElementHost, Environment } from '@vue-godot/css'
 import { Bridge } from './bridge.js'
 import { cookies } from './cookies.js'
 import { appLocation, warn } from './env.js'
-import { createHtmlElement, type FormControl } from './elements.js'
+import { createHtmlElement, createWritten, type FormControl } from './elements.js'
 import { Event, type EventTarget } from './events.js'
 import type { HTMLImageElement } from './image.js'
 import { adopt, type Comment, DocumentFragment, DOMException, Element, HTML_NS, type HTMLElement, Node, ParentNode, QuickComment, QuickSvg, QuickText, setNodeType, SVG_NS, type Text } from './tree.js'
@@ -131,7 +131,7 @@ export class Document extends ParentNode {
 
   // ------------------------------------------------------------ creation
   createElement(tag: string): HTMLElement {
-    return createHtmlElement(this, tag.toLowerCase())
+    return createWritten(this, tag)
   }
   createElementNS(namespace: string | null, name: string): Element {
     if (namespace === null || namespace === HTML_NS) return createHtmlElement(this, name)

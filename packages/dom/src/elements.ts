@@ -10,7 +10,7 @@ import type { Overlay } from './overlay.js'
 import { openColors, openOptions, tellChange } from './pickers.js'
 import { reflect, type Prototype } from './reflect.js'
 import { isLetter, stepTo, TypeAhead } from './rows.js'
-import { DocumentFragment, DOMException, Element, type ElementMaker, HTMLElement, type ParentNode, quickElement } from './tree.js'
+import { DocumentFragment, DOMException, Element, type ElementMaker, HTMLElement, type ParentNode, quickElement, QuickSvg } from './tree.js'
 import { defaultMessage, EMAIL, firstReason, hideMessage, noProblems, showMessage, URL_TEXT, type ValidityState } from './validation.js'
 import { HTMLVideoElement } from './video.js'
 import { GodotViewElement } from './view.js'
@@ -1071,9 +1071,20 @@ const MAKERS = new Map<string, HTMLElementMaker>([
   ['textarea', HTMLTextAreaElement],
   ['video', HTMLVideoElement],
 ])
+// A clone needs no look into this table.
+for (const maker of [QuickHtml, QuickSvg, ...MAKERS.values()]) Object.defineProperty(maker.prototype, '_make', { value: maker })
+
+// The usual elements without a class of their own. They work without this list too, but then `createElement` writes their names in lower case.
+const USUAL = 'article aside b br code div em footer h1 h2 h3 h4 h5 h6 header hr i li main nav ol p pre section small span strong table tbody td th thead tr ul'
+for (const tag of USUAL.split(' ')) MAKERS.set(tag, QuickHtml)
 
 export function createHtmlElement(document: Document, tag: string): HTMLElement {
   return new (MAKERS.get(tag) ?? QuickHtml)(document, tag)
+}
+/** For a name as a script writes it. Vue gives lower case, and `toLowerCase()` costs a tenth of an element. */
+export function createWritten(document: Document, name: string): HTMLElement {
+  const known = MAKERS.get(name)
+  return known ? new known(document, name) : createHtmlElement(document, name.toLowerCase())
 }
 
 /** Elements that are an `HTMLElement` without members of their own. Their classes are only for `instanceof`, which looks at the tag. */

@@ -322,6 +322,7 @@ test('a page can build on the classes of the DOM', async () => {
   card.append(new Text(document, 'a'), new Comment(document, 'b'), new HTMLElement(document, 'hr'))
   assert.ok(card instanceof Card && card instanceof HTMLElement)
   assert.deepEqual([card.double, card.outerHTML], [2, '<my-card>a<!--b--><hr></my-card>'])
+  assert.deepEqual([card.cloneNode().constructor, card.cloneNode(true).outerHTML], [HTMLElement, card.outerHTML])
   body.append(card)
   await inStep(assert)
   // Libraries add methods to the prototypes, also after the first nodes exist.
