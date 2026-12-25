@@ -62,6 +62,7 @@ elements, and `isNativeTag` and `isCustomElement` keep their defaults.
 | `document.setVisibility(state)` | `visibilityState` and `visibilitychange` |
 | `document.onNavigate` | Receives a press on `<a href>` that no listener prevented, and `window.open`: `{ href, target, download }` |
 | `document.handleBack()`, `document.canHandleBack` | The Back button of Android: closes the topmost dialog or list. False when nothing is open |
+| `document.keepCookies(storage, key?)` | Keeps each cookie with `Max-Age` or `Expires` in `storage`, for example `localStorage`, for the next start. Call it before the app reads a cookie |
 | `document.platform` | What the platform provides: `loadImage`, `loadAudio`, `pickFiles`, `pickDate`, `pickColor` |
 | `document.validationMessage` | `(reason, control) => string \| null`: own or translated texts for form validation |
 | `Element`, `HTMLDialogElement`, `PointerEvent`, … | The classes that `installDom` makes global |

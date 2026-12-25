@@ -1,5 +1,6 @@
 export { HTMLAudioElement } from './audio.js'
 export { Document } from './document.js'
+export type { CookieStorage } from './cookies.js'
 export type { Navigation } from './document.js'
 export * from './elements.js'
 export * from './events.js'
