@@ -52,11 +52,11 @@ bool is_plain(char32_t c) {
 }
 
 /// Memory for shaped texts that no element shows.
-constexpr size_t IDLE_TEXT_BYTES = 4 << 20;
+constexpr size_t IDLE_TEXT_BYTES = 2 << 20;
 /// Widths that a text remembers its lines for. The layout asks for the narrowest lines, and then once or twice for the real ones.
 constexpr size_t REMEMBERED_WRAPS = 4;
-/// What Godot needs for a shaped text and for each of its characters.
-constexpr size_t TEXT_BYTES = 1024, CHARACTER_BYTES = 128;
+/// What the process needs for a shaped text and for each of its characters. Godot itself counts only about half of it.
+constexpr size_t TEXT_BYTES = 1840, CHARACTER_BYTES = 230;
 
 /// `BOX` is an inline-level box, and `OPENING` and `CLOSING` are the edges of inline elements.
 /// `MARK` is a comma, a stop, a bracket or a quotation mark of Chinese and Japanese text.
