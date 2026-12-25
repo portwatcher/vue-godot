@@ -453,6 +453,31 @@ test('context menu of a text field', async () => {
     await task()
     assert.equal(field.value, ' twoabcde')
 
+    // `v-model.lazy` waits for the `change`: with Enter, when the focus leaves, or at once when the clipboard answers later than that.
+    const told = record(field, 'input', 'change', 'blur')
+    const paste = (text) => {
+      board.text = text
+      field.focus()
+      select(field, 0, 9)
+      right(field)
+      host.tap(menu().children[2]._id, { pointerType: 'mouse' })
+    }
+    field.blur()
+    field.focus()
+    field.blur()
+    assert.deepEqual(told.splice(0), ['change', 'blur', 'blur'])
+    paste('b')
+    await task()
+    host.key(field._id, 'Enter')
+    field.blur()
+    assert.deepEqual(told.splice(0), ['input', 'change', 'blur'])
+    paste('c')
+    field.blur()
+    await task()
+    assert.deepEqual([told.splice(0), field.value], [['blur', 'input', 'change'], 'c'])
+    field.value = ' twoabcde'
+    field.focus()
+
     // The keys belong to the menu, which goes round. The page does not see them.
     const keys = []
     const seen = (event) => keys.push(event.key)

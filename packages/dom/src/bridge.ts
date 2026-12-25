@@ -437,6 +437,7 @@ export class Bridge {
         // For the page, the focus stays on the `<select>` while its list is open.
         if (this.overlays.size && (this.inOverlay(target) || this.inOverlay(relatedTarget))) return false
         if (gained && this.active === target) return false
+        if (!gained) target._left()
         this.active = gained ? target : null
         this.send(target, new FocusEvent(gained ? 'focus' : 'blur', { composed: true, relatedTarget }))
         this.send(target, new FocusEvent(event.type, { bubbles: true, composed: true, relatedTarget }))

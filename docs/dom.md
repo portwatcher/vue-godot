@@ -95,7 +95,7 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 - **The context menu of a text field** has Cut, Copy, Paste and Select all. It opens where `Environment.hover` is true, with the right button, the menu
   key or Shift+F10, when no listener prevents `contextmenu`: a page that has its own menu calls `preventDefault()` as in a browser. A press in a
   selection keeps it. The field keeps the focus, and until the menu closes the keys belong to the menu: arrows, Home, End, Enter, Space, Escape. A
-  press beside it only closes it. Cut and Paste send `beforeinput` and `input` (`deleteByCut`, `insertFromPaste`) and keep to `maxlength`. The
+  press beside it only closes it. Cut and Paste send `beforeinput` and `input` (`deleteByCut`, `insertFromPaste`), `change` when the focus leaves, and keep to `maxlength`. The
   text goes through `navigator.clipboard` of `@vue-godot/browser`; without it, and where there is nothing to do, an entry is grey. A
   password cannot be cut or copied. Other words: `document.menuText`. Classes: `vg-menu`, `vg-menu-item`. A touch screen has no such menu.
 - **What the page does not see** — the list of a `<select>`, the palette of a color field, a validation message, a `title`, a context menu — is a small

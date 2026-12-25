@@ -139,6 +139,8 @@ abstract class TextControl extends FormControl {
   private committed: string | null = null
   /** The length limits only count for text that the user typed. */
   private typed = false
+  /** Cut or Paste of the context menu changed the value, and no `change` told of it yet. */
+  private owes = false
   /** The user typed something that is no value, such as `1e` in a number field. */
   private unreadable = false
   abstract defaultValue: string
@@ -259,7 +261,16 @@ abstract class TextControl extends FormControl {
     if (!fits && start === end) return
     this.ownerDocument._bridge.host?.setTextState(this._id, { value: value.slice(0, start) + fits + value.slice(end), selectionStart: start + fits.length, selectionEnd: start + fits.length })
     this._typed()
+    this.owes = true
     this.dispatchEvent(new InputEvent('input', init))
+    // The clipboard can answer late.
+    if (this.ownerDocument._bridge.active !== this) this._left()
+  }
+  /** The engine tells of a change only for what it wrote itself. */
+  override _left(): void {
+    const { owes } = this
+    this.owes = false
+    if (owes && this._commit()) this.dispatchEvent(new Event('change', { bubbles: true }))
   }
 
   protected override constrain(state: ValidityState): void {
@@ -570,6 +581,7 @@ export class HTMLInputElement extends TextControl {
       if (this.value !== value) tellChange(this)
       return false
     }
+    if (key === 'Enter') this._left()
     if (key !== 'Enter' || !form || (NOT_TEXT.has(this.type) && !this.checkable)) return false
     // `v-model.lazy` needs the `change` before the `submit`. The engine sends its own one too late.
     if (!this.checkable && this._commit()) this.dispatchEvent(new Event('change', { bubbles: true }))
