@@ -82,6 +82,7 @@ elements, and `isNativeTag` and `isCustomElement` keep their defaults.
 ### Pictures, sounds, files and Back
 
 ```ts
+import { openExternalUrl } from '@vue-godot/device/system'
 import { createAudioLoader, createImageLoader } from '@vue-godot/dom/godot'
 
 document.platform = {
@@ -89,8 +90,12 @@ document.platform = {
   loadAudio: createAudioLoader(node), // the players become children of this node
   pickFiles: async (input) => openPicker(input.accept, input.multiple), // your function: `File` objects, or null
 }
-document.onNavigate = ({ href }) => openInBrowser(href)
+document.onNavigate = ({ href }) => {
+  if (/^(https?|mailto):/i.test(href)) openExternalUrl(href)
+}
 ```
+
+Check the address in `onNavigate`, as above. It can come from the content of a page, and `OS.shell_open()`, which `openExternalUrl()` calls, also opens `file:` addresses and paths of programs.
 
 Without `loadImage` pictures stay empty, without `loadAudio` `play()` rejects, without `pickFiles` a file field does nothing. Without `pickColor` the DOM shows a palette.
 

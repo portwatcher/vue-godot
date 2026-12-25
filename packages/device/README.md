@@ -333,7 +333,9 @@ import {
 } from '@vue-godot/device/system'
 
 const platform = readPlatformInfo()
-openExternalUrl('https://example.com')
+
+const url = 'https://example.com' // for example from a message or a feed
+if (/^(https?|mailto):/i.test(url)) openExternalUrl(url)
 
 const subscription = onAppLifecycleEvent((event) => {
   if (event.type === 'back-request') {
@@ -353,6 +355,9 @@ subscription?.disconnect()
 Platform helpers wrap `OS.get_name()`, `OS.has_feature()`, command-line
 argument reads, locale/model/debug/sandbox probes, and
 `DisplayServer.get_name()`. `openExternalUrl()` wraps `OS.shell_open()`.
+
+`openExternalUrl()` does not check the address. `OS.shell_open()` also opens `file:` addresses and paths of programs, so let only the
+schemes through that you expect when an address does not come from your own code.
 
 `onAppLifecycleEvent()` installs a shared dispatcher through
 `DisplayServer.window_set_window_event_callback()` and normalizes window focus,
