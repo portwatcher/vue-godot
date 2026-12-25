@@ -26,7 +26,7 @@ const EXTRA_FONTS = {
 }
 
 /** The public pages, which every tool uses by default. */
-export const FIXTURES = ['login-card', 'layout-mix', 'controls', 'list', 'pictures', 'blurs', 'shadows', 'wrapping', 'languages', 'icons', 'gradients', 'parts', 'text-looks', 'borders', 'grid-areas', 'shorthands', 'line-ends', 'long-options', 'z-index-clip', 'inline-boxes', 'lists', 'input-case', 'underlines', 'bold-faces', 'text-areas', 'markers', 'nowrap', 'punctuation', 'same-texts']
+export const FIXTURES = ['login-card', 'layout-mix', 'controls', 'list', 'pictures', 'blurs', 'shadows', 'wrapping', 'languages', 'icons', 'gradients', 'parts', 'text-looks', 'borders', 'grid-areas', 'shorthands', 'line-ends', 'long-options', 'z-index-clip', 'inline-boxes', 'lists', 'input-case', 'underlines', 'bold-faces', 'text-areas', 'markers', 'nowrap', 'punctuation', 'same-texts', 'scrolled']
 /** Tailwind only writes classes that it sees; these are the ones the benchmark adds. */
 export const BENCH_CLASSES = ['opacity-60', 'btn-active', 'w-full', 'bg-red-500', 'transition-none']
 
@@ -136,6 +136,8 @@ export async function readInChrome(documentHtml, { width = 412, height = 915, ra
     await devtools.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 0, mobile: true })
     await page.setContent(documentHtml)
     await page.evaluate(() => document.fonts.ready)
+    // A fixture says with this attribute how far a box is scrolled when the picture is taken.
+    await page.evaluate(() => document.querySelectorAll('[data-scroll-top]').forEach((box) => (box.scrollTop = Number(box.dataset.scrollTop))))
     const nodes = await page.evaluate(() => {
       const out = []
       const isSeen = (node) => node.checkVisibility({ visibilityProperty: true, opacityProperty: true })
@@ -298,6 +300,7 @@ export async function preparePage(name, { css, html, extraClasses, viewport = [4
       batch: file('mount.bin', mountBatch(chrome.nodes)),
       pictures,
       ids: chrome.nodes.length,
+      scrolls: chrome.nodes.flatMap(({ id, attributes }) => (attributes?.['data-scroll-top'] ? [[id, Number(attributes['data-scroll-top'])]] : [])),
     },
   }
 }

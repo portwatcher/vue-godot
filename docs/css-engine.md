@@ -510,7 +510,8 @@ npm run parity --workspace=packages/css
 
 The tool lays out the same page in headless Chrome and in Godot and lists every box
 that differs by more than 1 px. The fixtures are public pages: a login card, a mix of
-layouts, form controls, and a list of 1,004 elements. `--ratio 2.625` compares at the pixel ratio of a phone; Chrome then really runs
+layouts, form controls, and a list of 1,004 elements. The page `scrolled` is compared after a scroll:
+`data-scroll-top` on a box of a fixture says how far. `--ratio 2.625` compares at the pixel ratio of a phone; Chrome then really runs
 at this ratio, because the emulated ratio of the developer tools does not put boxes on physical pixels. Results of 2026-12-22
 (Chrome 159, Godot 4.8, macOS), equal at 412x915 and 1000x700, and at the ratios 1 and 2.625:
 
