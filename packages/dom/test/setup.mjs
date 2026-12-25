@@ -24,14 +24,14 @@ export function expected(node = document.documentElement) {
 const sort = (text) => text.replace(/<(\w+)((?: [^\s=]+="[^"]*")+)>/g, (_, tag, list) => `<${tag}${list.match(/ [^\s=]+="[^"]*"/g).sort().join('')}>`)
 
 /** Fails when the engine and the document differ, or when an operation named an unknown node. */
-export async function inStep(assert) {
+export async function inStep(assert, page = document, engine = host) {
   await Promise.resolve()
   await Promise.resolve()
-  document._bridge.settle()
-  host.flush()
-  assert.deepEqual(host.batch.unknown, [])
-  assert.equal(sort(host.dump()), sort(expected()))
-  assert.equal(document._bridge.size, host.batch.nodes.size)
+  page._bridge.settle()
+  engine.flush()
+  assert.deepEqual(engine.batch.unknown, [])
+  assert.equal(sort(engine.dump()), sort(expected(page.documentElement)))
+  assert.equal(page._bridge.size, engine.batch.nodes.size)
 }
 
 export const task = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms))

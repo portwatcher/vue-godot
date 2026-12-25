@@ -574,6 +574,23 @@ impl Engine {
         self.push_event("beforeinput", id, &fields, Act::Edit { node: id, edit: Edit { input_type, range, text } });
     }
 
+    /// An edit that a menu of the page makes for the user: over the selection, with the events and the limits of typing, and one
+    /// step to undo. False for a type that is no such edit.
+    pub fn edit_text(&mut self, node: NodeId, input_type: &str, text: &str) -> bool {
+        let Some(kind) = ["deleteByCut", "insertFromPaste"].into_iter().find(|kind| *kind == input_type) else { return false };
+        if node == NONE || !self.is_text_control(node) || self.is_disabled(node) {
+            return true;
+        }
+        self.follow_document(node);
+        let Some((start, end)) = self.control(node).map(|c| c.range()) else { return true };
+        if kind == "insertFromPaste" {
+            self.request_edit(node, kind, (start, end), text.to_string());
+        } else if start < end {
+            self.request_edit(node, kind, (start, end), String::new());
+        }
+        true
+    }
+
     fn input_fields(input_type: &str, text: &str) -> String {
         let data = if text.is_empty() || input_type == "insertLineBreak" { "null".to_string() } else { quoted(text) };
         format!("\"data\":{data},\"inputType\":\"{input_type}\"")
@@ -724,6 +741,15 @@ impl Engine {
         }
         // The user can have closed the screen keyboard: ask for it again.
         self.sync_text_input(node);
+    }
+
+    /// The place belongs to the selection, or is at its edge.
+    pub fn is_selected(&mut self, node: NodeId, at: [f32; 2]) -> bool {
+        let to = self.offset_at(node, at);
+        self.control(node).is_some_and(|control| {
+            let (start, end) = control.range();
+            start < end && (start..=end).contains(&to)
+        })
     }
 
     fn next_boundary(&self, node: NodeId, at: usize) -> usize {

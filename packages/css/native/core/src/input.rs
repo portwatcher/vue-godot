@@ -346,13 +346,13 @@ impl Engine {
                 if !prevented && p.input.kind != PointerKind::Touch {
                     let (at, button) = (p.input.at, p.input.button);
                     let count = if button == 0 { self.click_count(at) } else { 1 };
-                    self.focus_from_press(node, at, count, button == 0);
+                    self.focus_from_press(node, at, count, button);
                     self.press_slider(pointer, node, at, button);
                 }
             }
             Act::TapEnd => self.input.tap_prevented |= prevented,
             Act::TapFocus { .. } if self.input.tap_prevented => {}
-            Act::TapFocus { node, at } => self.focus_from_press(node, at, self.input.clicked.2, false),
+            Act::TapFocus { node, at } => self.focus_from_press(node, at, self.input.clicked.2, -1),
             Act::Wheel { node, delta } if !prevented => self.wheel_scroll(self.node_of(node), delta),
             Act::Key { node, key } if !prevented => self.key_default(self.node_of(node), &key),
             Act::KeyUp { node, key } if !prevented => {
@@ -629,9 +629,7 @@ impl Engine {
         p.gesture = if stopped { Gesture::Spent } else { Gesture::Open };
         p.samples = vec![(now, input.at)];
         p.still = 0;
-        if input.button == 0 {
-            self.set_chain(hit, state::ACTIVE, true);
-        }
+        self.set_chain(hit, state::ACTIVE, true);
         self.dismiss_outside(hit);
         self.send_pointer("pointerdown", target, &input, 0, 0, Act::PointerDown { pointer: input.id, node: target });
         if input.kind == PointerKind::Mouse && input.button == 2 {
@@ -1174,7 +1172,8 @@ impl Engine {
         self.select_all(stops[next]);
     }
 
-    fn focus_from_press(&mut self, id: u32, at: [f32; 2], count: u32, drag: bool) {
+    /// `button` is that of a mouse, or -1 for a finger.
+    fn focus_from_press(&mut self, id: u32, at: [f32; 2], count: u32, button: i32) {
         self.update();
         let mut node = self.node_of(id);
         while node != NONE && !self.is_focusable(node) {
@@ -1184,11 +1183,14 @@ impl Engine {
             self.blur();
             return;
         }
-        if node != self.input.focused {
+        let had_focus = node == self.input.focused;
+        if !had_focus {
             self.focus(node, false, true);
         }
-        if self.is_text_control(node) {
-            self.place_caret_at(node, at, count, drag);
+        // The menu of the right button is for the selection below it.
+        let keeps = button == 2 && had_focus && self.is_selected(node, at);
+        if self.is_text_control(node) && !keeps {
+            self.place_caret_at(node, at, count, button == 0);
         }
     }
 

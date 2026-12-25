@@ -44,3 +44,7 @@
 .press:active { width: 31px; }
 .press:hover { height: 32px; }
 @keyframes grow { to { width: 50px; } }
+
+/* Markers of list items. */
+.mark::marker { color: red; font-size: 2em }
+.late .sign::marker { font: bold 12px/3 serif }

@@ -5,6 +5,7 @@ import { defineHandlers, type Event, EventTarget, PointerEvent } from './events.
 import { parseHtml, serializeChildren, serializeNode } from './html.js'
 import { createDataset, DOMTokenList, words } from './lists.js'
 import { mutations } from './mutations.js'
+import { moveIntersections } from './observers.js'
 import { DOMRect } from './rect.js'
 import { escapeCss, matchesAny, parseSelectors } from './selectors.js'
 import { CSSStyleDeclaration } from './style.js'
@@ -152,6 +153,26 @@ export abstract class Node extends EventTarget {
 Node.prototype.firstChild = null
 Node.prototype.lastChild = null
 
+/** Gives a node without a parent, and everything below it, to another document. The engine of the old one drops it. */
+export function adopt(node: Node, document: Document): void {
+  const { _bridge: from } = node.ownerDocument
+  if (node._id) {
+    from.destroy(node)
+    // A Godot control has to leave the old surface before the new one takes it.
+    from.host?.flush()
+  }
+  const { _bridge: to } = document
+  const visit = (entry: Node): void => {
+    ;(entry as { ownerDocument: Document }).ownerDocument = document
+    for (const { type } of entry._listeners ?? []) to.want(type)
+    for (let child = entry.firstChild; child; child = child.nextSibling) visit(child)
+    const content = entry instanceof Element ? entry._contentRoot() : entry
+    if (content !== entry) visit(content)
+  }
+  visit(node)
+  moveIntersections(from, to)
+}
+
 function toNode(document: Document, child: Child): Node {
   return typeof child === 'string' ? new Text(document, child) : child
 }
@@ -247,6 +268,7 @@ export abstract class ParentNode extends Node {
     const next = before === (child as Node) ? child.nextSibling : before
     const old = child.parentNode
     if (old) unlink(old, child)
+    if (child.ownerDocument !== this.ownerDocument) this._takeOver(child)
 
     const previous = next ? next.previousSibling : this.lastChild
     child.parentNode = this
@@ -286,6 +308,10 @@ export abstract class ParentNode extends Node {
     return child
   }
 
+  /** @internal A new child belongs to another document. */
+  _takeOver(child: Node): void {
+    adopt(child, this.ownerDocument)
+  }
   /** @internal For elements whose state depends on their children. */
   _childrenChanged?(): void
 

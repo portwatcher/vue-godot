@@ -9,7 +9,7 @@ pub struct Run<'a> {
     pub size: f32,
     pub letter_spacing: f32,
     pub width: f32,
-    /// Bits of `features` and `line_break`, or one of `object` for an inline object.
+    /// Bits of `features`, `line_break` and `hold`, or one of `object` for an inline object.
     pub features: u32,
 }
 
@@ -37,6 +37,15 @@ pub mod line_break {
     pub const LOOSE: u32 = 256;
     pub const NORMAL: u32 = 512;
     pub const STRICT: u32 = 1024;
+}
+
+/// Where a text inside of another one has its own `white-space`, in the bits after those of `line_break`. An inline object
+/// has the second one too.
+pub mod hold {
+    /// No line ends in this run.
+    pub const INSIDE: u32 = 2048;
+    /// No line ends between this run and the one before it.
+    pub const BEFORE: u32 = 4096;
 }
 
 /// A part of one line that belongs to one run.

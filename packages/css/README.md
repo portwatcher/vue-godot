@@ -117,6 +117,7 @@ The Godot class of the add-on, a `Control`.
 | `scroll_element_to(id, position, behavior)`, `scroll_element_into_view(id, block, inline_axis, smooth)` | Scrolling by script |
 | `show_top_layer(id, kind)`, `hide_top_layer(id)`, `go_back()` | Modal dialogs and popovers. `go_back()` is the Back button |
 | `get_text_state(id)`, `set_text_value(id, value)`, `set_text_selection(id, start, end)` | Value and selection of a text control |
+| `edit_text(id, input_type, text)` | Cut or paste over the selection (`deleteByCut`, `insertFromPaste`), with the events and the limits of an edit by the user, and with undo. It does not touch the clipboard |
 | `take_stats()`, `get_heap_bytes()` | Counters for the benchmark |
 
 ## Tests and tools

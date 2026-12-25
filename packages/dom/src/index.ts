@@ -14,6 +14,7 @@ export type { LoadedAudio, LoadedImage, Platform, Size } from './platform.js'
 export { DOMRect } from './rect.js'
 export { CSSStyleDeclaration } from './style.js'
 export type { ValidityReason, ValidityState } from './validation.js'
+export type { DocumentWindow } from './window.js'
 export {
   CharacterData,
   Comment,

@@ -150,6 +150,8 @@ bool vgcss_text_state(VgcssEngine *, uint32_t id, const uint8_t **data, size_t *
 /// A colour that the user chose, `#rrggbb`. `over` ends the choice; the text can then be empty.
 void vgcss_picked(VgcssEngine *, uint32_t id, const uint8_t *data, size_t length, bool over);
 void vgcss_set_text_state(VgcssEngine *, uint32_t id, const uint8_t *data, size_t length, int32_t start, int32_t end);
+/// False for an unknown `kind`, which is an `InputEvent.inputType`.
+bool vgcss_edit_text(VgcssEngine *, uint32_t id, const uint8_t *kind, size_t kind_length, const uint8_t *data, size_t length);
 void vgcss_computed(VgcssEngine *, uint32_t id, const uint8_t *name, size_t name_length, uint32_t pseudo, const uint8_t **data, size_t *length);
 bool vgcss_set_picture(VgcssEngine *, uint32_t id, float width, float height);
 bool vgcss_set_control(VgcssEngine *, uint32_t id, bool on);

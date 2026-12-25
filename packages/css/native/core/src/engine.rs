@@ -143,6 +143,8 @@ pub struct Engine {
     pub uses_counters: bool,
     /// The numbers of list items, as they show.
     pub markers: HashMap<NodeId, Rc<str>>,
+    /// The list items with rules for `::marker`.
+    pub(crate) marker_styles: HashMap<NodeId, Rc<Style>>,
     /// Nodes that show an SVG document with animations, and when they were last drawn.
     pub moving_pictures: Vec<NodeId>,
     pub pictures_at: f64,
@@ -300,6 +302,7 @@ impl Engine {
             paint_dirty: true,
             uses_counters: false,
             markers: HashMap::new(),
+            marker_styles: HashMap::new(),
             moving_pictures: Vec::new(),
             pictures_at: 0.0,
             blank: Rc::new(style::initial(style::initial_text(), None)),
@@ -632,6 +635,7 @@ impl Engine {
         }
         self.containers.retain(|n| *n != node);
         self.markers.remove(&node);
+        self.marker_styles.remove(&node);
         self.forget_scroll(node);
         self.forget_gestures(node);
         if self.root == node {
@@ -911,6 +915,9 @@ impl Engine {
                 }
             }
             self.restyle_pseudos(node);
+            if self.nodes[node as usize].style.list_item || !self.marker_styles.is_empty() {
+                self.restyle_marker(node);
+            }
             // The rules of the parts can change without the style of the control.
             if self.parts_of(node).is_some() {
                 self.redraw(node);

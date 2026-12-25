@@ -27,6 +27,12 @@ test('an unknown selector drops itself with a warning', () => {
   assert.equal(result.warnings.length, 1)
 })
 
+test('::marker is a pseudo element with rules of its own', () => {
+  const result = compileCss('li::marker, .a *::marker { color: red }')
+  assert.equal(result.stats.rules, 1)
+  assert.equal(result.warnings.length, 0)
+})
+
 /** The numbers of a batch. */
 const numbersOf = ({ numbers }) => [...new Uint32Array(numbers.buffer)]
 

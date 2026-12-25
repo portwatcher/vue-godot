@@ -126,9 +126,27 @@ const partSteps = [
 ]
 const partJob = { ...parts.job, mode: 'input', prevent: [], listen: ['input', 'change', 'click'], texts: [slider.id, colour.id], scroller: 1 }
 
+// ------------------------------------------------ the buttons of a mouse
+
+const BUTTONS = [['left', 1, 0, 1], ['right', 2, 2, 2], ['middle', 3, 1, 4], ['back', 8, 3, 8], ['forward', 9, 4, 16]]
+const mouseSteps = [
+  ...BUTTONS.map(([, godot, button, bit], index) => [{ do: 'click', at: middle(mail), button: godot }, (s) => {
+    const press = [`pointerdown:${mail.id} ${button} ${bit}`, ...(button === 2 ? [`contextmenu:${mail.id} 2 2`] : []), `pointermove:${mail.id} -1 ${bit}`]
+    assert.deepEqual(s.events, [...(index ? [] : [`pointerover:${mail.id} -1 1`]), ...press, `pointerup:${mail.id} ${button} 0`, ...(button ? [] : [`click:${mail.id} 0 0`])])
+  }]),
+  // A menu of the page writes as the user does, so the user can undo it.
+  [{ do: 'value', id: name.id, text: 'one two' }, (s) => assert.equal(s.texts[name.id][0], 'one two')],
+  [{ do: 'edit', id: name.id, type: 'insertFromPaste', text: ' three\n' }, (s) => assert.deepEqual([s.events, s.texts[name.id]], [[`beforeinput:${name.id}`, `input:${name.id}`], ['one two three', 13, 13]])],
+  [{ do: 'edit', id: name.id, type: 'insertText', text: 'x' }, (s) => assert.deepEqual([s.events, s.texts[name.id][0]], [[], 'one two three'], 'an unknown type')],
+]
+const mouseTypes = ['pointerover', 'pointerdown', 'pointermove', 'pointerup', 'click', 'contextmenu', 'beforeinput', 'input']
+const mouseJob = { ...page.job, mode: 'input', prevent: [], listen: mouseTypes, buttons: true, texts: [name.id], scroller: scroller.id }
+/** What Godot has to log, and nothing else. */
+mouseJob.errors = ['ERROR: edit_text() does not know the input type "insertText".']
+
 let failed = 0
 let total = 0
-for (const [pageJob, list] of [[job, steps], [mediaJob, mediaSteps], [partJob, partSteps]]) {
+for (const [pageJob, list] of [[job, steps], [mediaJob, mediaSteps], [partJob, partSteps], [mouseJob, mouseSteps]]) {
   const answer = runGodot({ ...pageJob, steps: list.map(([step]) => step) })
   for (const [index, [step, check]] of list.entries()) {
     total++
@@ -141,9 +159,10 @@ for (const [pageJob, list] of [[job, steps], [mediaJob, mediaSteps], [partJob, p
     }
   }
   if (pageJob === mediaJob) assert.ok(answer.steps.at(-1).alive, 'the control outlives the surface')
-  if (answer.log.length) {
+  const log = [...new Set(answer.log)]
+  if (log.join('\n') !== (pageJob.errors ?? []).join('\n')) {
     failed++
-    console.log(`Godot log: ${[...new Set(answer.log)].slice(0, 8).join('\n')}`)
+    console.log(`Godot log: ${log.slice(0, 8).join('\n')}`)
   }
 }
 

@@ -112,6 +112,14 @@ Godot then draws only when something changed. See
 [Draw Only What Changed](../../docs/performance.md#draw-only-what-changed) for
 the few apps that should turn it off.
 
+It also selects the Compatibility renderer, which takes about a third of the memory
+of Forward+. Compatibility has no compute shaders, no HDR or MSAA for 2D, and none
+of the large 3D effects, such as volumetric fog, global illumination in real time,
+screen-space reflections and depth of field. For these, choose another renderer in
+the upper right corner of the Godot editor, or in `project.godot`. See
+[The Renderer](../../docs/performance.md#the-renderer) for all differences and the
+settings. `create` writes this once; projects that exist keep their renderer.
+
 The generated `node_modules/`, `vue/`, `gen/`, and `typings/` directories
 include `.gdignore` files so Godot imports the built `dist/app.js` output
 without scanning npm packages, Vite/TypeScript
