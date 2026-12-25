@@ -69,8 +69,11 @@ test('the engine learns what somebody listens to, and what was prevented', () =>
   const wheel = { type: 'wheel', target: box._id, x: 0, y: 0, deltaX: 0, deltaY: 5, alt: false, ctrl: false, meta: false, shift: false }
   assert.deepEqual(host.send(wheel), { prevented: true })
   assert.deepEqual(host.pointer('pointerdown', box._id), { prevented: false })
-  box.addEventListener('mousedown', (event) => event.preventDefault())
+  box.addEventListener('mousedown', (event) => event.preventDefault(), { once: true })
   assert.deepEqual(host.pointer('pointerdown', box._id, { pointerType: 'mouse' }), { prevented: true })
+  // With a mouse it stops the focus and the selection of text too. A finger focuses at the end of its tap.
+  box.addEventListener('pointerdown', (event) => event.preventDefault())
+  assert.deepEqual(['mouse', 'touch'].map((pointerType) => host.pointer('pointerdown', box._id, { pointerType }).prevented), [true, false])
 })
 
 test('a finger makes the mouse events after its tap, and none after a move', () => {

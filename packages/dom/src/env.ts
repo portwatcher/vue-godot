@@ -82,6 +82,12 @@ export const appLocation = (): { href?: string } | undefined => runtime.location
 
 /** `navigator.clipboard` of `@vue-godot/browser`. Undefined without it. */
 export const clipboard = (): Clipboard | undefined => runtime.navigator?.clipboard
+export const clipboardRefused = (error: unknown): void => warn(`The clipboard refused: ${error instanceof Error ? error.message : String(error)}`)
+export function copyText(text: string): void {
+  const board = clipboard()
+  if (board) board.writeText(text).catch(clipboardRefused)
+  else warn('There is no `navigator.clipboard`, so nothing is copied')
+}
 
 /** The document of `installDom()`. */
 export const globalPage = (): Page | undefined => runtime.document

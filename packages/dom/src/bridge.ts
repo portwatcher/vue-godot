@@ -8,6 +8,7 @@ import type {
   NodeId,
   PointerHostEvent,
 } from '@vue-godot/css'
+import { openPageMenu, tellCopy } from './copy.js'
 import type { Document } from './document.js'
 import {
   AnimationEvent,
@@ -48,7 +49,7 @@ const SOURCES = new Map<string, readonly HostEventType[]>(Object.entries({
 const HOST_TYPES = new Set<string>([
   'pointerover', 'pointerout', 'pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'click', 'contextmenu',
   'wheel', 'keydown', 'keyup', 'focusin', 'focusout', 'beforeinput', 'input', 'change', 'compositionstart',
-  'compositionupdate', 'compositionend', 'selectionchange', 'scroll', 'scrollend', 'transitionrun',
+  'compositionupdate', 'compositionend', 'selectstart', 'selectionchange', 'copy', 'scroll', 'scrollend', 'transitionrun',
   'transitionstart', 'transitionend', 'transitioncancel', 'animationstart', 'animationiteration', 'animationend',
   'animationcancel',
 ] satisfies HostEventType[])
@@ -399,7 +400,7 @@ export class Bridge {
     return { prevented: this.deliver(event, node) }
   }
 
-  private send(target: Element, event: Event): boolean {
+  private send(target: Node, event: Event): boolean {
     event.isTrusted = true
     return dispatch(target, event)
   }
@@ -483,11 +484,15 @@ export class Bridge {
         if (target._commit()) this.send(target, new Event('change', { bubbles: true }))
         return false
       case 'selectstart':
+        // A text can be the target.
+        return !this.send(this.node(event.target) ?? target, new Event('selectstart', { bubbles: true, cancelable: true }))
       case 'copy':
-        return !this.send(target, new Event(event.type, { bubbles: true, cancelable: true, composed: true }))
-      case 'selectionchange':
-        this.send(target, new Event('selectionchange', { bubbles: true }))
+        return tellCopy(target)
+      case 'selectionchange': {
+        const ofPage = target === this.document.documentElement
+        this.send(ofPage ? this.document : target, new Event('selectionchange', { bubbles: !ofPage }))
         return false
+      }
       case 'scroll': {
         checkIntersections(this, event.distance)
         const told = this.scrolled.get(target)
@@ -576,9 +581,9 @@ export class Bridge {
       this.keep = null
     }
     const open = this.send(target, new PointerEvent(type, init))
-    if (type === 'contextmenu' && open && opensBeside(target)) target._contextMenu(event.x, event.y)
+    if (type === 'contextmenu' && open && opensBeside(target)) this.openMenu(target, event.x, event.y)
     const twin = off ? undefined : MOUSE_TWIN[type]
-    // `preventDefault()` on `pointerdown` stops the mouse events, but only `mousedown` can stop the focus change.
+    // `preventDefault()` on `pointerdown` stops the mouse events, and with them the focus change and the selection of text.
     if (press && !touch) this.count(event)
     const twinOpen = twin && !touch && (open || type !== 'pointerdown') ? this.send(target, new MouseEvent(twin, press ? { ...init, detail: this.presses.count } : init)) : true
     if (type === 'pointerup' && !touch && event.button > 0) {
@@ -591,13 +596,17 @@ export class Bridge {
     else if (type === 'pointerout') this.crossing('pointerleave', touch ? null : 'mouseleave', target, relatedTarget, init)
     else if (type === 'pointerup' || type === 'pointercancel') this.endCapture(event.pointerId)
     if (touch) return this.touch(event, target, init, open)
-    return type === 'pointerdown' ? !twinOpen : !open || !twinOpen
+    return !open || !twinOpen
   }
 
-  /** As Chrome on Windows and Linux: at the field with the focus. */
+  private openMenu(target: Element, x: number, y: number): void {
+    if (!target._contextMenu(x, y)) openPageMenu(target, x, y)
+  }
+  /** As Chrome on Windows and Linux: at the selected text, or at the field with the focus. */
   private menuByKey(target: Element, held: ReturnType<typeof modifiers>): void {
-    const { left: x, bottom: y } = target.getBoundingClientRect()
-    if (this.send(target, new PointerEvent('contextmenu', { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, pointerId: -1, ...held }))) target._contextMenu(x, y)
+    const selection = this.document.getSelection()
+    const { left: x, bottom: y } = (selection.isCollapsed ? null : selection.getRangeAt(0).getClientRects()[0]) ?? target.getBoundingClientRect()
+    if (this.send(target, new PointerEvent('contextmenu', { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, pointerId: -1, ...held }))) this.openMenu(target, x, y)
   }
 
   /**

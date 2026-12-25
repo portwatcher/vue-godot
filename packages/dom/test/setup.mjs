@@ -23,6 +23,19 @@ export function expected(node = document.documentElement) {
 
 const sort = (text) => text.replace(/<(\w+)((?: [^\s=]+="[^"]*")+)>/g, (_, tag, list) => `<${tag}${list.match(/ [^\s=]+="[^"]*"/g).sort().join('')}>`)
 
+/** A clipboard of the test in `navigator`, not the one of the computer, until `restore()`. */
+export function testClipboard() {
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  const board = {
+    text: '',
+    readText: async () => board.text,
+    writeText: async (text) => void (board.text = text),
+    restore: () => had && Object.defineProperty(globalThis, 'navigator', had),
+  }
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: board } })
+  return board
+}
+
 /** Fails when the engine and the document differ, or when an operation named an unknown node. */
 export async function inStep(assert, page = document, engine = host) {
   await Promise.resolve()

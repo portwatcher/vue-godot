@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import test from 'node:test'
-import { document, ENVIRONMENT, host, inStep, task } from './setup.mjs'
+import { document, ENVIRONMENT, host, inStep, task, testClipboard } from './setup.mjs'
 
 const { createApp, nextTick, reactive, ref } = createRequire(import.meta.url)('vue')
 const { createMemoryHistory, createRouter, RouterLink } = createRequire(import.meta.url)('vue-router')
@@ -94,10 +94,7 @@ test('v-model on every kind of control', async () => {
 })
 
 test('v-model hears Cut and Paste of the context menu, and v-model.lazy when the focus leaves', async () => {
-  // A clipboard of the test, not the one of the computer.
-  const board = { text: '', readText: async () => board.text, writeText: async (text) => void (board.text = text) }
-  const had = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
-  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: board } })
+  const board = testClipboard()
   document.setEnvironment({ ...ENVIRONMENT, hover: true })
   try {
     const { root, data } = await mounted('<input v-model="s.now"><input v-model.lazy="s.lazy">', { now: 'one two', lazy: 'one two' })
@@ -123,7 +120,7 @@ test('v-model hears Cut and Paste of the context menu, and v-model.lazy when the
     assert.deepEqual({ ...data }, { now: 'one two', lazy: 'one two' })
   } finally {
     document.setEnvironment(ENVIRONMENT)
-    if (had) Object.defineProperty(globalThis, 'navigator', had)
+    board.restore()
   }
 })
 

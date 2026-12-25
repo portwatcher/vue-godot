@@ -8,6 +8,7 @@ import type { HTMLImageElement } from './image.js'
 import { adopt, Comment, DocumentFragment, DOMException, Element, HTML_NS, HTMLElement, Node, ParentNode, setNodeType, SVG_NS, SVGElement, Text } from './tree.js'
 import type { MenuCommand } from './menu.js'
 import type { Platform } from './platform.js'
+import { Range, Selection } from './selection.js'
 import type { ValidityReason } from './validation.js'
 import { type DocumentWindow, WindowTarget } from './window.js'
 
@@ -22,6 +23,7 @@ export class Document extends ParentNode {
   /** @internal */ readonly _bridge = new Bridge(this)
   /** @internal Pictures in the engine. */ readonly _images = new Set<HTMLImageElement>()
   /** @internal Listeners of `window`. */ readonly _window: WindowTarget
+  private readonly selection = new Selection(this)
   readonly documentElement: HTMLElement
   readonly head: HTMLElement
   readonly body: HTMLElement
@@ -35,7 +37,7 @@ export class Document extends ParentNode {
   platform: Platform = {}
   /** Text for a control that is not valid. Null gives the English default. */
   validationMessage: ((reason: ValidityReason, control: FormControl) => string | null) | null = null
-  /** Text for an entry of the context menu of a text field. Null gives the English default. */
+  /** Text for an entry of the context menu of a text field or of selected text. Null gives the English default. */
   menuText: ((command: MenuCommand) => string | null) | null = null
 
   constructor() {
@@ -149,6 +151,9 @@ export class Document extends ParentNode {
   createDocumentFragment(): DocumentFragment {
     return new DocumentFragment(this)
   }
+  createRange(): Range {
+    return new Range(this)
+  }
   importNode<T extends Node>(node: T, deep = false): T {
     return this.adoptNode(node.cloneNode(deep) as T)
   }
@@ -175,6 +180,10 @@ export class Document extends ParentNode {
     let node = this._bridge.node(this._bridge.read()?.hitTest(x, y) ?? 0)
     while (node && !(node instanceof Element)) node = node.parentNode
     return node
+  }
+  /** The selected text of the page. That of a text field is in its `selectionStart` and `selectionEnd`. */
+  getSelection(): Selection {
+    return this.selection
   }
   get activeElement(): Element {
     return this._bridge.active ?? this.body
