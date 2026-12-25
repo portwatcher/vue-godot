@@ -21,18 +21,24 @@ read -r W H <<< "$(adb shell wm size | tail -1 | tr -d '\r' | sed 's/.*: //; s/x
 # Three slow drags and six flings. After each one the system tells when each picture of the layer was on the display.
 swipe() { # package, layer, name of the finger, file, duration, wait
   local out
-  out=$(adb shell "if dumpsys activity activities | grep ResumedActivity | grep -q '$1/'; then dumpsys SurfaceFlinger --latency-clear '$2'; input swipe $X $LOW $X $HIGH $5; sleep $6; dumpsys SurfaceFlinger --latency '$2'; else echo NOT_IN_FRONT; fi")
+  out=$(adb shell "if dumpsys activity activities | grep ResumedActivity | grep '$1/' > /dev/null; then dumpsys SurfaceFlinger --latency-clear '$2'; input swipe $X $LOW $X $HIGH $5; sleep $6; dumpsys SurfaceFlinger --latency '$2'; else echo NOT_IN_FRONT; fi")
   case "$out" in ''|*NOT_IN_FRONT*) echo "$1 is not in front: stopped before $3"; exit 1;; esac
   echo "$out" | sed "s/^/$3 /" >> "$4"
 }
 X=$((W / 3)); LOW=$((H * 80 / 100)); HIGH=$((H * 35 / 100))
 fingers() { # name, pattern of the layer, package
-  local layer n one time newest=-1
+  local layer= n one time newest=-1
   # Chrome keeps layers of earlier pages: the one with the newest picture counts.
   while read -r one; do
     time=$(adb shell "dumpsys SurfaceFlinger --latency '$one'" | tr -d '\r' | awk 'NF == 3 && $2 < 9e18 && $2 > m { m = $2 } END { printf "%.0f", m / 1000 }')
-    [ "${time:-0}" -ge "$newest" ] && { newest=${time:-0}; layer=$one; }
+    [ -n "$one" ] && [ "${time:-0}" -ge "$newest" ] && { newest=${time:-0}; layer=$one; }
   done <<< "$(adb shell dumpsys SurfaceFlinger --list | tr -d '\r' | sed -E 's/^RequestedLayerState\{//; s/ (parentId|z)=.*//; s/\}$//' | grep -E "$2")"
+  if [ -z "$layer" ]; then
+    echo "No layer for $1: the display times cannot be read. Layers of $3:"
+    adb shell dumpsys SurfaceFlinger --list | tr -d '\r' | grep -F "$3" || echo "(none)"
+    log > "$OUT/app.log"
+    exit 1
+  fi
   echo "layer $layer" > "$OUT/$1.txt"
   for n in 1 2 3; do
     swipe "$3" "$layer" "drag$n" "$OUT/$1.txt" 1500 0
