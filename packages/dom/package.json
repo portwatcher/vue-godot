@@ -64,6 +64,7 @@
     "test:nuxt": "node scripts/nuxt-test.mjs",
     "test:phone": "node scripts/phone.mjs",
     "test:windows": "node scripts/windows.mjs",
+    "test:desktop": "node scripts/desktop.mjs",
     "test:cookies": "node scripts/cookies.mjs"
   },
   "dependencies": {

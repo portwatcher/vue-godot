@@ -1,16 +1,13 @@
 import './browser'
 import { document } from '../src/install'
 import { SurfaceHost } from '@vue-godot/css/host'
-import { Control, FileAccess, type InputEvent, InputEventKey, InputEventScreenDrag, InputEventScreenTouch, Key, OS, Vector2 } from 'godot'
+import { Control, Engine, FileAccess, type InputEvent, InputEventKey, InputEventScreenDrag, InputEventScreenTouch, Key, OS, Vector2 } from 'godot'
 import type { NodeId } from '../../css/dist'
 import { createImageLoader } from '../src/godot'
 import { runChecks } from './checks'
 import { createHost, type SurfaceJob } from './hosts'
+import { KEYS } from './mouse'
 import { type Input, PAGES, type PageName, runScenario, type Snapshot } from './scenario'
-
-const KEYS: Record<string, Key> = {
-  Backspace: Key.KEY_BACKSPACE, Tab: Key.KEY_TAB, Escape: Key.KEY_ESCAPE, Enter: Key.KEY_ENTER, ArrowRight: Key.KEY_RIGHT, ArrowUp: Key.KEY_UP, ArrowDown: Key.KEY_DOWN,
-}
 
 /** Remembers the textures, because the checks ask for their sizes. */
 export class TestHost extends SurfaceHost {
@@ -89,6 +86,8 @@ export default class SliceProof extends Control {
   }
 
   private async run(): Promise<void> {
+    // The checks wait for a number of frames. Without a display nothing else limits them.
+    Engine.max_fps = 200
     const job = JSON.parse(FileAccess.get_file_as_string(OS.get_cmdline_user_args().get(0))) as SurfaceJob & { out: string; picture: string; address: string }
     this.host = createHost(new TestHost(), this, job)
     document.platform = { loadImage: createImageLoader({ directory: 'user://slice-images' }) }
