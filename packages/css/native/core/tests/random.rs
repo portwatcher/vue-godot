@@ -255,7 +255,7 @@ impl Run {
             }
             10 => {
                 self.log.lock().unwrap().push(format!("wheel {at:?}"));
-                engine.wheel(at, [3.0, 90.0 - at[1] / 4.0], modifiers);
+                engine.wheel(at, [3.0, 90.0 - at[1] / 4.0], at[0] > 100.0, modifiers);
             }
             11 => {
                 self.log.lock().unwrap().push(format!("scroll {id} {at:?}"));

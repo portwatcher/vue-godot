@@ -10,7 +10,7 @@ use crate::parts::Parts;
 use crate::keys;
 use crate::layout::Item;
 use crate::paint::{radii, Lifts};
-use crate::style::Outer;
+use crate::style::{Outer, CURSORS};
 use std::collections::VecDeque;
 use std::fmt::Write;
 
@@ -65,7 +65,7 @@ pub enum Act {
     /// The listeners can keep the focus until the finger has left.
     TapEnd,
     TapFocus { node: u32, at: [f32; 2] },
-    Wheel { node: u32, delta: [f32; 2] },
+    Wheel { node: u32, delta: [f32; 2], notch: bool },
     Key { node: u32, key: keys::Key },
     KeyUp { node: u32, key: keys::Key },
     Edit { node: u32, edit: crate::edit::Edit },
@@ -206,6 +206,8 @@ pub struct Input {
     observed: Vec<(u32, [f32; 6])>,
     keyboard: bool,
     tap_prevented: bool,
+    /// The last paint that `follow_content` knows, and whether a transition or an animation ran after it.
+    seen: (u32, bool),
 }
 
 impl Default for Input {
@@ -226,6 +228,7 @@ impl Default for Input {
             observed: Vec::new(),
             keyboard: false,
             tap_prevented: false,
+            seen: (0, false),
         }
     }
 }
@@ -353,7 +356,7 @@ impl Engine {
             Act::TapEnd => self.input.tap_prevented |= prevented,
             Act::TapFocus { .. } if self.input.tap_prevented => {}
             Act::TapFocus { node, at } => self.focus_from_press(node, at, self.input.clicked.2, -1),
-            Act::Wheel { node, delta } if !prevented => self.wheel_scroll(self.node_of(node), delta),
+            Act::Wheel { node, delta, notch } if !prevented => self.wheel_scroll(self.node_of(node), delta, notch),
             Act::Key { node, key } if !prevented => self.key_default(self.node_of(node), &key),
             Act::KeyUp { node, key } if !prevented => {
                 if key.key == " " && self.input.pressed_by_space == node {
@@ -388,6 +391,10 @@ impl Engine {
     fn hit_box(&self, node: NodeId, point: [f32; 2], lifts: &Lifts) -> NodeId {
         let slot = &self.nodes[node as usize];
         let Some(state) = slot.layout.as_deref() else { return NONE };
+        // A row of a list that is far from what shows. After a layout that is known only with the next paint.
+        if state.hidden && !self.paint_dirty {
+            return NONE;
+        }
         let m = self.local_matrix(node);
         let det = m[0] * m[3] - m[1] * m[2];
         if det == 0.0 {
@@ -566,6 +573,34 @@ impl Engine {
             }
             self.set_chain(to, state::HOVER, true);
         }
+    }
+
+    /// Content that moves below a mouse at rest changes what the mouse is over, as in browsers. Not while a button is down.
+    fn follow_content(&mut self) {
+        let now = (self.scroll.paints, !self.moving.is_empty());
+        let (paints, ran) = std::mem::replace(&mut self.input.seen, now);
+        if paints == now.0 && !ran && self.scroll.moved.is_empty() {
+            return;
+        }
+        for index in 0..self.input.pointers.len() {
+            let p = &self.input.pointers[index];
+            if p.input.kind == PointerKind::Mouse && p.down == 0 {
+                let hit = self.hit_test(p.input.at);
+                self.move_over(index, self.public(hit));
+            }
+        }
+    }
+
+    /// The `Control.CursorShape` for what is below the mouse. An arrow when there is no mouse.
+    pub fn cursor(&self) -> u8 {
+        let Some(p) = self.input.pointers.iter().find(|p| p.input.kind == PointerKind::Mouse) else { return 0 };
+        let node = self.node_of(p.over);
+        if node == NONE {
+            return 0;
+        }
+        let (name, shape) = CURSORS[usize::from(self.nodes[node as usize].style.text.cursor)];
+        // A drag that selects text keeps the shape of text everywhere, as in Chrome.
+        if name == "auto" && matches!(p.gesture, Gesture::Select { .. }) { 1 } else { shape }
     }
 
     fn pointer_index(&mut self, input: &PointerInput) -> usize {
@@ -924,24 +959,34 @@ impl Engine {
 
     // -------------------------------------------------------------- wheel
 
-    pub fn wheel(&mut self, at: [f32; 2], delta: [f32; 2], modifiers: Modifiers) {
+    /// `notch` is a wheel that turns in steps. A touch pad gives the way of the fingers, and the content follows it at once.
+    pub fn wheel(&mut self, at: [f32; 2], delta: [f32; 2], notch: bool, modifiers: Modifiers) {
         self.update();
+        // Shift turns the wheel sideways. macOS has done so already.
+        let delta = if notch && modifiers.shift && delta[0] == 0.0 { [delta[1], 0.0] } else { delta };
         let target = self.public(self.hit_test(at));
         let fields = format!("\"x\":{},\"y\":{},\"deltaX\":{},\"deltaY\":{},{}", at[0], at[1], delta[0], delta[1], modifiers.json());
-        self.push_event("wheel", target, &fields, Act::Wheel { node: target, delta });
+        self.push_event("wheel", target, &fields, Act::Wheel { node: target, delta, notch });
     }
 
-    fn wheel_scroll(&mut self, node: NodeId, delta: [f32; 2]) {
+    fn wheel_scroll(&mut self, node: NodeId, delta: [f32; 2], notch: bool) {
         for axis in 0..2 {
             if delta[axis] == 0.0 || node == NONE {
                 continue;
             }
-            let scroller = self.find_scroller(node, axis, delta[axis]);
-            if scroller != NONE {
+            let moving = if notch { self.wheeled(node, axis) } else { NONE };
+            let scroller = if moving == NONE { self.find_scroller(node, axis, delta[axis]) } else { moving };
+            if scroller == NONE {
+                continue;
+            }
+            let mut by = [0.0; 2];
+            by[axis] = delta[axis];
+            if notch {
+                self.wheel_by(scroller, by, self.input.now);
+            } else {
                 self.stop_motion(scroller);
-                let mut to = self.scroll_of(scroller);
-                to[axis] += delta[axis];
-                self.scroll_to(scroller, to);
+                let at = self.scroll_of(scroller);
+                self.scroll_to(scroller, [at[0] + by[0], at[1] + by[1]]);
             }
         }
     }
@@ -1351,6 +1396,7 @@ impl Engine {
         self.update();
         let shown = self.scroll.pace.next(now);
         self.advance_scrolls(shown);
+        self.follow_content();
         self.advance_motions(now);
         self.advance_pictures(now);
         self.blink();
