@@ -59,7 +59,8 @@ public:
 		}
 		entry->idle_bytes = entry->value.bytes() + entry->key->size();
 		if (entry->idle_bytes > limit / LARGEST) {
-			entries.erase(*entry->key);
+			// Not by the key itself, which goes with its entry.
+			entries.erase(entries.find(*entry->key));
 			return;
 		}
 		idle_total += entry->idle_bytes;
@@ -67,7 +68,6 @@ public:
 		while (idle_total > limit) {
 			Entry &oldest = *idle.front();
 			forget_idle(oldest);
-			// Not by the key itself, which goes with its entry.
 			entries.erase(entries.find(*oldest.key));
 		}
 	}
