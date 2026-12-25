@@ -273,6 +273,10 @@ Special attributes:
   last 100 ms of the finger, weighted to its end as on Android.
 - A script that sets the scroll position does not end a throw: it goes on from there with the way that is left, as in Chrome. A
   list can correct its position while it moves. `behavior: 'smooth'` and a new finger end it.
+- A notch of a mouse wheel scrolls 100 px in 200 ms with the curve of Chrome, a longer way in less time, and at most by what
+  shows. A notch that comes before the end goes on with the speed of the content, and the box that moves keeps the wheel until it
+  stops. A script that sets the position moves the rest of the way along, as with a throw. Shift turns the wheel sideways, in
+  `deltaX` and `deltaY` too. A touch pad moves the content at once, and so does a wheel with reduced motion.
 - A list of 8 or more boxes in a scroll container hides those that are more than 200 px outside of it, so the renderer does not
   look at them. A box whose transform changes without a paint shows from then on until the next paint, and boxes with
   something `sticky` in them always show. `getRect` knows nothing of this, and hit testing skips the hidden ones.
@@ -451,6 +455,8 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
   `setTextState` ends the undo history. The control needs the focus before the call, or no `change` follows. A host of your own needs the
   method too. The side buttons of a mouse arrive now, and `:active` is also
   for the middle, the right and the side buttons.
+- 2026-12-25: a mouse that rests gets `pointerout` and `pointerover` when the content below it moves, without a `pointermove`. A notch
+  of the wheel sends a `scroll` in each frame of its way, not only one. No call has changed.
 
 ### Errors
 

@@ -465,8 +465,10 @@ func perform(page: Control, step: Dictionary) -> void:
 		"wheel":
 			var event := InputEventMouseButton.new()
 			event.button_index = MOUSE_BUTTON_WHEEL_DOWN
+			event.shift_pressed = step.get("shift", false)
 			event.pressed = true
 			send(event, step.at)
+			await create_timer(step.wait).timeout
 		"key":
 			for pressed: bool in [true, false]:
 				var event := InputEventKey.new()

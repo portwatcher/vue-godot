@@ -47,7 +47,10 @@ const steps = [
   }],
   [{ do: 'key', key: 'Enter' }, (s) => assert.ok(s.events.includes(`click:${save.id}`))],
   [{ do: 'slow tap', at: middle(save) }, (s) => assert.ok(s.events.includes(`click:${save.id}`), `no long press: ${s.events}`)],
-  [{ do: 'wheel', at: middle(scroller) }, (s) => assert.equal(s.scroll, 100)],
+  [{ do: 'wheel', at: middle(scroller), wait: 0.4 }, (s) => {
+    assert.equal(s.scroll, 100)
+    assert.ok(s.events.filter((e) => e.startsWith('scroll:')).length > 5, `in small steps: ${s.events}`)
+  }],
   [{ do: 'drag', at: middle(scroller), by: [0, -60], wait: 2.5 }, (s) => {
     assert.ok(s.scroll > 152, `a throw goes on after the finger: ${s.scroll}`)
     assert.ok(!s.events.some((e) => e.startsWith('click')))
@@ -160,10 +163,11 @@ const corner = [0, 0]
 const restSteps = [
   [{ do: 'click', at: corner }, (s) => assert.deepEqual([s.cursor, s.events], [HAND, [`pointerover:${link.id}`, `click:${link.id}`]])],
   // The content moves below the mouse, and that is no move of the mouse.
-  [{ do: 'wheel', at: corner }, (s) => {
+  [{ do: 'wheel', at: corner, wait: 0.4 }, (s) => {
     assert.deepEqual([s.cursor, s.scroll, s.aside], [IBEAM, 100, 0])
     assert.deepEqual(s.events, [`pointerout:${link.id}`, `pointerover:${wide.id}`])
   }],
+  [{ do: 'wheel', at: corner, shift: true, wait: 0.4 }, (s) => assert.deepEqual([s.scroll, s.aside, s.events], [100, 100, []])],
   [apply((batch) => batch.setAttribute(wide.id, 'style', 'cursor: pointer')), (s) => assert.deepEqual([s.cursor, s.events], [HAND, []])],
   // Nothing of the page is left below the mouse, so it leaves.
   [apply((batch) => batch.setAttribute(box.id, 'style', 'display: none')), (s) => assert.deepEqual([s.cursor, s.events.filter((e) => e.startsWith('pointerout'))], [ARROW, [`pointerout:${wide.id}`, 'pointerout:1']])],

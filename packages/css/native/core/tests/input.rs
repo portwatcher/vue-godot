@@ -131,18 +131,164 @@ fn scroll_page() -> Page {
 #[test]
 fn a_wheel_scrolls_the_inner_box_first_and_then_the_page() {
     let mut page = scroll_page();
-    page.engine.wheel([50.0, 50.0], [0.0, 120.0], Modifiers::default());
+    page.engine.wheel([50.0, 50.0], [0.0, 120.0], false, Modifiers::default());
     assert_eq!(page.drain(&[]), ["wheel:4"].map(|_| "wheel:3".to_string()));
     assert_eq!(page.scroll(2), [0.0, 120.0]);
-    page.engine.wheel([50.0, 50.0], [0.0, 900.0], Modifiers::default());
+    page.engine.wheel([50.0, 50.0], [0.0, 900.0], false, Modifiers::default());
     page.drain(&[]);
     assert_eq!((page.scroll(2), page.scroll(1)), ([0.0, 300.0], [0.0, 0.0]));
-    page.engine.wheel([50.0, 50.0], [0.0, 50.0], Modifiers::default());
+    page.engine.wheel([50.0, 50.0], [0.0, 50.0], false, Modifiers::default());
     page.drain(&[]);
     assert_eq!(page.scroll(1), [0.0, 50.0]);
-    page.engine.wheel([50.0, 10.0], [0.0, 50.0], Modifiers::default());
+    page.engine.wheel([50.0, 10.0], [0.0, 50.0], false, Modifiers::default());
     page.drain(&["wheel"]);
     assert_eq!(page.scroll(1), [0.0, 50.0]);
+}
+
+/// A box of 300 px with content of 3000 px in a long page, and the time of the last frame.
+fn wheel_page() -> (Page, f64) {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", "height: 300px; width: 400px; overflow: auto"),
+        (3, 2, "div", "", "height: 3000px; width: 3000px"),
+        (4, 1, "div", "", "height: 9000px"),
+    ]);
+    page.listen_to_all();
+    page.flush();
+    page.frame(1000.0);
+    page.frame(1000.0 + CHROME_FRAME);
+    page.drain(&[]);
+    (page, 1000.0 + CHROME_FRAME)
+}
+
+/// Milliseconds between the pictures of Chrome when it gave the numbers in these tests.
+const CHROME_FRAME: f64 = 17.5;
+
+impl Page {
+    fn notch(&mut self, delta: [f32; 2], modifiers: Modifiers) -> Vec<String> {
+        self.engine.wheel([100.0, 100.0], delta, true, modifiers);
+        self.drain(&[])
+    }
+    /// The places of a box in the next frames.
+    fn way(&mut self, id: u32, axis: usize, now: &mut f64, frames: usize) -> Vec<f32> {
+        (0..frames)
+            .map(|_| {
+                *now += CHROME_FRAME;
+                self.engine.input.now = *now;
+                self.frame(*now);
+                self.scroll(id)[axis]
+            })
+            .collect()
+    }
+}
+
+fn near(way: &[f32], chrome: &[f32], off: f32) {
+    assert_eq!(way.len(), chrome.len());
+    assert!(way.iter().zip(chrome).all(|(a, b)| (a - b).abs() <= off), "{way:?}\nChrome {chrome:?}");
+}
+
+#[test]
+fn a_notch_of_the_wheel_moves_the_content_as_in_chrome() {
+    let none = Modifiers::default();
+    let (mut page, mut now) = wheel_page();
+    page.notch([0.0, 100.0], none);
+    assert_eq!(page.scroll(2), [0.0, 0.0]);
+    near(&page.way(2, 1, &mut now, 12), &[1.0, 6.0, 14.0, 25.0, 39.0, 54.0, 68.0, 81.0, 91.0, 97.0, 100.0, 100.0], 1.0);
+    assert_eq!((page.scroll(2)[1], page.way(2, 1, &mut now, 1)[0]), (100.0, 100.0), "exactly");
+    // A longer way takes less time.
+    let (mut page, mut now) = wheel_page();
+    page.notch([0.0, 300.0], none);
+    near(&page.way(2, 1, &mut now, 9), &[8.0, 33.0, 75.0, 132.0, 192.0, 243.0, 279.0, 297.0, 300.0], 4.0);
+    // A second notch goes on with the speed.
+    let (mut page, mut now) = wheel_page();
+    page.notch([0.0, 100.0], none);
+    page.way(2, 1, &mut now, 6);
+    page.notch([0.0, 100.0], none);
+    near(&page.way(2, 1, &mut now, 11), &[70.0, 87.0, 106.0, 125.0, 144.0, 161.0, 175.0, 186.0, 194.0, 198.0, 200.0], 3.0);
+    // And back: it gets slower first. The largest difference is 5 ms of time at 3.6 px each.
+    let (mut page, mut now) = wheel_page();
+    page.notch([0.0, 300.0], none);
+    page.way(2, 1, &mut now, 6);
+    page.notch([0.0, -300.0], none);
+    near(&page.way(2, 1, &mut now, 10), &[278.0, 288.0, 274.0, 237.0, 185.0, 126.0, 74.0, 34.0, 11.0, 3.0], 18.0);
+    page.way(2, 1, &mut now, 3);
+    assert_eq!(page.scroll(2), [0.0, 0.0]);
+    // Two notches before the first frame.
+    page.notch([0.0, 100.0], none);
+    page.notch([0.0, 100.0], none);
+    page.way(2, 1, &mut now, 13);
+    assert_eq!(page.scroll(2), [0.0, 200.0]);
+}
+
+#[test]
+fn a_notch_stays_with_its_box_and_never_skips_content() {
+    let none = Modifiers::default();
+    let (mut page, mut now) = wheel_page();
+    // No more than what shows.
+    page.notch([0.0, 900.0], none);
+    page.way(2, 1, &mut now, 13);
+    assert_eq!(page.scroll(2), [0.0, 300.0]);
+    // While the box moves it keeps the wheel, also when it gets to its end. The next one is for the page.
+    page.engine.scroll_to(page.engine.node_of(2), [0.0, 2550.0]);
+    page.notch([0.0, 200.0], none);
+    page.way(2, 1, &mut now, 3);
+    page.notch([0.0, 200.0], none);
+    page.way(2, 1, &mut now, 13);
+    assert_eq!((page.scroll(2), page.scroll(1)), ([0.0, 2700.0], [0.0, 0.0]));
+    page.notch([0.0, 200.0], none);
+    page.way(2, 1, &mut now, 13);
+    assert_eq!((page.scroll(2), page.scroll(1)), ([0.0, 2700.0], [0.0, 200.0]));
+}
+
+#[test]
+fn a_script_moves_the_content_below_a_turning_wheel() {
+    let none = Modifiers::default();
+    let (mut page, mut now) = wheel_page();
+    page.notch([0.0, 300.0], none);
+    page.way(2, 1, &mut now, 5);
+    let (node, before) = (page.engine.node_of(2), page.scroll(2)[1]);
+    page.engine.scroll_toward(node, [0.0, before + 500.0], false, now);
+    let next = page.way(2, 1, &mut now, 1)[0];
+    assert!(next > before + 520.0 && next < before + 600.0, "it goes on from there: {before} {next}");
+    page.way(2, 1, &mut now, 13);
+    assert_eq!(page.scroll(2), [0.0, 800.0], "as in Chrome");
+    // A smooth scroll of the page takes over.
+    page.notch([0.0, 300.0], none);
+    page.way(2, 1, &mut now, 3);
+    page.engine.scroll_toward(node, [0.0, 0.0], true, now);
+    page.way(2, 1, &mut now, 20);
+    assert_eq!(page.scroll(2), [0.0, 0.0]);
+}
+
+#[test]
+fn shift_turns_the_wheel_sideways_and_a_touch_pad_moves_at_once() {
+    let (mut page, mut now) = wheel_page();
+    page.engine.wheel([100.0, 100.0], [0.0, 100.0], true, SHIFT);
+    let event = page.engine.next_event().unwrap();
+    assert!(event.contains("\"deltaX\":100,\"deltaY\":0") && event.contains("\"shift\":true"), "{event}");
+    page.engine.answer(false);
+    page.way(2, 0, &mut now, 13);
+    assert_eq!(page.scroll(2), [100.0, 0.0]);
+    // macOS turns it itself.
+    page.notch([-100.0, 0.0], SHIFT);
+    let mut events = Vec::new();
+    for _ in 0..14 {
+        now += CHROME_FRAME;
+        events.extend(page.frame(now));
+    }
+    assert_eq!(page.scroll(2), [0.0, 0.0]);
+    assert_eq!(events.iter().filter(|e| *e == "scrollend:2").count(), 1, "{events:?}");
+    page.engine.wheel([100.0, 100.0], [0.0, 30.0], false, SHIFT);
+    page.drain(&[]);
+    assert_eq!(page.scroll(2), [0.0, 30.0]);
+    // Nothing moves when a listener keeps the wheel, and all at once for a user who wants no motion.
+    page.engine.wheel([100.0, 100.0], [0.0, 100.0], true, Modifiers::default());
+    page.drain(&["wheel"]);
+    page.way(2, 1, &mut now, 3);
+    assert_eq!(page.scroll(2), [0.0, 30.0]);
+    page.engine.set_env(Env { width: 400.0, height: 800.0, dark: false, reduced_motion: true, hover: true });
+    page.notch([0.0, 100.0], Modifiers::default());
+    assert_eq!(page.scroll(2), [0.0, 130.0]);
 }
 
 #[test]
@@ -1192,7 +1338,7 @@ fn a_drag_ends_when_its_nodes_changed_places() {
     page.engine.insert(2, 3, 0);
     page.engine.insert(4, 2, 0);
     page.point(1, PointerKind::Touch, 2.0, 90.0);
-    page.engine.wheel([2.0, 2.0], [0.0, 50.0], Modifiers::default());
+    page.engine.wheel([2.0, 2.0], [0.0, 50.0], false, Modifiers::default());
     page.drain(&[]);
 }
 

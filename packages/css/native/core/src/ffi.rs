@@ -503,13 +503,13 @@ pub unsafe extern "C" fn vgcss_cancel_pointers(engine: *mut Engine) {
     (*engine).cancel_pointers();
 }
 
-/// Scrolls by pixels.
+/// Scrolls by pixels. `notch` is a wheel that turns in steps, and not a touch pad.
 /// # Safety
 /// `engine` must be live, and pointers must hold what their length says.
 #[no_mangle]
-pub unsafe extern "C" fn vgcss_wheel(engine: *mut Engine, x: f32, y: f32, dx: f32, dy: f32, modifiers: u32) {
+pub unsafe extern "C" fn vgcss_wheel(engine: *mut Engine, x: f32, y: f32, dx: f32, dy: f32, notch: bool, modifiers: u32) {
     let engine = &mut *engine;
-    engine.wheel([x, y], [dx, dy], modifiers_of(modifiers));
+    engine.wheel([x, y], [dx, dy], notch, modifiers_of(modifiers));
 }
 
 /// Whether the screen keyboard is the one of Android, see `Input::android_keyboard`.

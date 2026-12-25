@@ -65,7 +65,7 @@ pub enum Act {
     /// The listeners can keep the focus until the finger has left.
     TapEnd,
     TapFocus { node: u32, at: [f32; 2] },
-    Wheel { node: u32, delta: [f32; 2] },
+    Wheel { node: u32, delta: [f32; 2], notch: bool },
     Key { node: u32, key: keys::Key },
     KeyUp { node: u32, key: keys::Key },
     Edit { node: u32, edit: crate::edit::Edit },
@@ -356,7 +356,7 @@ impl Engine {
             Act::TapEnd => self.input.tap_prevented |= prevented,
             Act::TapFocus { .. } if self.input.tap_prevented => {}
             Act::TapFocus { node, at } => self.focus_from_press(node, at, self.input.clicked.2, -1),
-            Act::Wheel { node, delta } if !prevented => self.wheel_scroll(self.node_of(node), delta),
+            Act::Wheel { node, delta, notch } if !prevented => self.wheel_scroll(self.node_of(node), delta, notch),
             Act::Key { node, key } if !prevented => self.key_default(self.node_of(node), &key),
             Act::KeyUp { node, key } if !prevented => {
                 if key.key == " " && self.input.pressed_by_space == node {
@@ -957,24 +957,34 @@ impl Engine {
 
     // -------------------------------------------------------------- wheel
 
-    pub fn wheel(&mut self, at: [f32; 2], delta: [f32; 2], modifiers: Modifiers) {
+    /// `notch` is a wheel that turns in steps. A touch pad gives the way of the fingers, and the content follows it at once.
+    pub fn wheel(&mut self, at: [f32; 2], delta: [f32; 2], notch: bool, modifiers: Modifiers) {
         self.update();
+        // Shift turns the wheel sideways. macOS has done so already.
+        let delta = if notch && modifiers.shift && delta[0] == 0.0 { [delta[1], 0.0] } else { delta };
         let target = self.public(self.hit_test(at));
         let fields = format!("\"x\":{},\"y\":{},\"deltaX\":{},\"deltaY\":{},{}", at[0], at[1], delta[0], delta[1], modifiers.json());
-        self.push_event("wheel", target, &fields, Act::Wheel { node: target, delta });
+        self.push_event("wheel", target, &fields, Act::Wheel { node: target, delta, notch });
     }
 
-    fn wheel_scroll(&mut self, node: NodeId, delta: [f32; 2]) {
+    fn wheel_scroll(&mut self, node: NodeId, delta: [f32; 2], notch: bool) {
         for axis in 0..2 {
             if delta[axis] == 0.0 || node == NONE {
                 continue;
             }
-            let scroller = self.find_scroller(node, axis, delta[axis]);
-            if scroller != NONE {
+            let moving = if notch { self.wheeled(node, axis) } else { NONE };
+            let scroller = if moving == NONE { self.find_scroller(node, axis, delta[axis]) } else { moving };
+            if scroller == NONE {
+                continue;
+            }
+            let mut by = [0.0; 2];
+            by[axis] = delta[axis];
+            if notch {
+                self.wheel_by(scroller, by, self.input.now);
+            } else {
                 self.stop_motion(scroller);
-                let mut to = self.scroll_of(scroller);
-                to[axis] += delta[axis];
-                self.scroll_to(scroller, to);
+                let at = self.scroll_of(scroller);
+                self.scroll_to(scroller, [at[0] + by[0], at[1] + by[1]]);
             }
         }
     }
