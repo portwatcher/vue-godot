@@ -62,13 +62,13 @@ elements, and `isNativeTag` and `isCustomElement` keep their defaults.
 | `document.setVisibility(state)` | `visibilityState` and `visibilitychange` |
 | `document.onNavigate` | Receives a press on `<a href>` that no listener prevented, and `window.open`: `{ href, target, download }` |
 | `document.handleBack()`, `document.canHandleBack` | The Back button of Android: closes the topmost dialog or list. False when nothing is open |
-| `document.keepCookies(storage, key?)` | Keeps each cookie with `Max-Age` or `Expires` in `storage`, for example `localStorage`, for the next start. Call it before the app reads a cookie |
 | `document.platform` | What the platform provides: `loadImage`, `loadAudio`, `pickFiles`, `pickDate`, `pickColor` |
 | `document.validationMessage` | `(reason, control) => string \| null`: own or translated texts for form validation |
 | `Element`, `HTMLDialogElement`, `PointerEvent`, … | The classes that `installDom` makes global |
 | `<godot-view>` | An element that shows its `control`, a Godot `Control` |
 | `createImageLoader(options?)` from `@vue-godot/dom/godot` | `platform.loadImage`: worker decoding, sizes, memory and disk cache |
 | `createAudioLoader(parent, options?)` from `@vue-godot/dom/godot` | `platform.loadAudio`: MP3, Ogg Vorbis and WAV for `Audio` and `<audio>` |
+| `keepCookies(store)`, `createCookieFile(path?)` from `@vue-godot/dom/godot` | Cookies with an end stay for the next start |
 | `SceneView` from `@vue-godot/dom/godot` | A 3D scene for a `<godot-view>`. It renders only while it is on the screen. `AudioStreamPlayer3D` is heard from its camera |
 | `FakeHost` from `@vue-godot/dom/testing` | An `ElementHost` without an engine for unit tests: tree, focus, text, top layer, events |
 
@@ -92,6 +92,24 @@ In the handler of the Back button, ask the document first:
 ```ts
 if (!document.handleBack()) router.back()
 ```
+
+### Cookies
+
+`document.cookie` is in memory. To keep the cookies that have `Max-Age` or `Expires` for the next start, as a browser does, call this
+once, before the app reads a cookie:
+
+```ts
+import { keepCookies } from '@vue-godot/dom'
+import { createCookieFile } from '@vue-godot/dom/godot'
+
+keepCookies(createCookieFile()) // user://cookies.json
+```
+
+- All documents of the app have the same cookies. `localStorage.clear()` does not remove them.
+- `Max-Age` counts before `Expires`. `Max-Age=0`, or an `Expires` in the past, removes the cookie.
+- `Path`, `Domain`, `Secure` and `SameSite` have no effect. A write with `HttpOnly` is ignored, as in a browser. `fetch` sends no cookies.
+- The file is not encrypted: do not put a sign-in or another secret into a cookie.
+- The changes of one frame are one write. A broken file is the same as no file.
 
 ### A 3D scene
 

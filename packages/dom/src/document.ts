@@ -1,6 +1,6 @@
 import type { ElementHost, Environment } from '@vue-godot/css'
 import { Bridge } from './bridge.js'
-import { CookieJar, type CookieStorage } from './cookies.js'
+import { cookies } from './cookies.js'
 import { appLocation, warn } from './env.js'
 import { createHtmlElement, type FormControl } from './elements.js'
 import { Event, type EventTarget, pageOffset } from './events.js'
@@ -34,7 +34,6 @@ export class Document extends ParentNode {
   platform: Platform = {}
   /** Text for a control that is not valid. Null gives the English default. */
   validationMessage: ((reason: ValidityReason, control: FormControl) => string | null) | null = null
-  private readonly cookies = new CookieJar()
 
   constructor() {
     // A document has no owner; its nodes get this object.
@@ -183,19 +182,12 @@ export class Document extends ParentNode {
     const title = this.head.querySelector('title') ?? this.head.appendChild(this.createElement('title'))
     title.textContent = value
   }
-  /** Names and values. In memory, until the app calls `keepCookies`. */
+  /** Names and values only. In memory, until the app calls `keepCookies`. */
   get cookie(): string {
-    return this.cookies.text
+    return cookies.text
   }
   set cookie(text: string) {
-    this.cookies.write(String(text))
-  }
-  /**
-   * A cookie with `Max-Age` or `Expires` then stays for the next start of the app, as in a browser.
-   * Call it before the app reads a cookie.
-   */
-  keepCookies(storage: CookieStorage, key = 'vue-godot:cookies'): void {
-    this.cookies.keep(storage, key)
+    cookies.set(String(text))
   }
 }
 setNodeType(Document, Node.DOCUMENT_NODE)
