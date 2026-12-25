@@ -27,6 +27,18 @@ const html = () => document.body.innerHTML.replace(/<!--.*?-->/g, '')
   .replace(/<([\w-]+)((?: [^\s=]+="[^"]*")+)>/g, (_, tag, list) => `<${tag}${list.match(/ [^\s=]+="[^"]*"/g).sort().join('')}>`)
 const find = (name) => document.querySelector(`[data-step="${name}"]`)
 
+/** Waits until nothing changed for some turns. The app waits with timers of 5 ms too, so a busy computer delays both alike. */
+async function settled() {
+  let last = html()
+  for (let turn = 0, quiet = 0; quiet < 6; turn++) {
+    assert.ok(turn < 400, 'the page does not come to rest')
+    await task()
+    const next = html()
+    quiet = next === last ? quiet + 1 : 0
+    last = next
+  }
+}
+
 async function run(variant) {
   const { app, vapor, components = [] } = VARIANTS[variant]
   const file = path.join(artifacts, `${variant.replace(/\W+/g, '-')}.mjs`)
@@ -40,7 +52,7 @@ async function run(variant) {
   const steps = []
   const step = async (name, act) => {
     act?.()
-    await task(20)
+    await settled()
     await inStep(assert)
     steps.push({ name, html: html(), log: entries.splice(0) })
   }
