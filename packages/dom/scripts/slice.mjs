@@ -40,7 +40,7 @@ const server = http.createServer(({ url }, response) => {
   const [, who, name, width, height] = /^\/(\w+)\/(\w+)(?:-(\d+)x(\d+))?\.png$/.exec(url) ?? []
   requests[who]?.push(name)
   if (!width) return response.writeHead(404).end()
-  response.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'max-age=3600' }).end(png(Number(width), Number(height)))
+  response.writeHead(200, { 'content-type': 'image/png', 'cache-control': name === 'fresh' ? 'no-store' : 'max-age=3600' }).end(png(Number(width), Number(height)))
 })
 await new Promise((done) => server.listen(0, '127.0.0.1', done))
 const origin = `http://127.0.0.1:${server.address().port}`
@@ -131,10 +131,10 @@ for (const { name, passed, found } of godot.checks) {
   console.log(`${passed ? 'ok ' : 'NOT OK'} ${name}: ${found}`)
   failed ||= !passed
 }
-// The checks load the big picture three times and ask for it once.
-const [asked, wanted] = [requests.godot.filter((name) => !/^(big|page)/.test(name)), requests.chrome].map((names) => names.sort().join(' '))
-const big = requests.godot.filter((name) => name === 'big').length
-console.log(`requests for pictures: ${asked} (Chrome: ${wanted}), the big one ${big} time`)
-failed ||= asked !== wanted || big !== 1
+// The checks load these two in several sizes and ask for each once.
+const [asked, wanted] = [requests.godot.filter((name) => !/^(big|fresh|page)/.test(name)), requests.chrome].map((names) => names.sort().join(' '))
+const [big, fresh] = ['big', 'fresh'].map((picture) => requests.godot.filter((name) => name === picture).length)
+console.log(`requests for pictures: ${asked} (Chrome: ${wanted}), the big one ${big} time, the one that may not be stored ${fresh} time`)
+failed ||= asked !== wanted || big !== 1 || fresh !== 1
 if (log.length) console.log([...new Set(log)].slice(0, 5).join('\n'))
 process.exitCode = failed ? 1 : 0
