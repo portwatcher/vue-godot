@@ -167,6 +167,8 @@ letter spacing, OpenType features and the widths of boxes in the lines.
 - A text that no element shows stays until such texts need more than **4 MiB**, then the oldest go first. That is about 180 cells of a
   list with a name, a description of two lines and some labels. A text of more than 256 KiB, about 1,000 characters, does not stay.
   The sizes are estimates: 1 KiB for each text and 128 bytes for each character, for the text and for its lines.
+  Measured in a list with 480, 2,000 and 6,000 items: Godot counts 3.9 MiB more than without the cache, and the peak of the whole
+  process on a Mac is 7 to 8 MiB higher. It does not grow with the list.
 - `add_font` and another density forget all of them. What shows keeps its text until the engine shapes it again.
 - Godot adds glyphs to a text when it looks for the ends of lines, such as the hyphen of a soft hyphen. An element that does not wrap
   must not see them, so a text with letters of other scripts than Latin, Chinese and Japanese keeps a second copy from before.

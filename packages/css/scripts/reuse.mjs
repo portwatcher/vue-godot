@@ -71,7 +71,7 @@ report('a cell gets its old item back', full.times.slice(way.length))
 const { times } = run(1, remounts)
 report('the page goes', times.filter((_, index) => index % 2 === 0))
 report('the page comes again', times.filter((_, index) => index % 2 === 1))
-console.log(`Godot memory after the way: ${(full.memory / 1024).toFixed(0)} KiB more`)
+console.log(`Godot memory after the way: ${(full.memory / 1024).toFixed(0)} KiB more. The engine has ${full.stats.texts} shaped texts, and counts ${(full.stats.idle_text_bytes / 1024).toFixed(0)} KiB for those that no element shows`)
 if (values.count) {
   const millions = (more, less, count) => ((more.instructions - less.instructions) / count / 1e6).toFixed(3)
   const middleOf = (work) => Array.from({ length: 3 }, work).toSorted((a, b) => a.instructions - b.instructions)[1]
