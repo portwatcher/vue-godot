@@ -65,6 +65,7 @@ pub struct Rule {
     pub container: u16,
     pub decls: Rc<[Decl]>,
     pub has_important: bool,
+    pub has_content: bool,
 }
 
 pub struct IndexedSelector {
@@ -344,6 +345,7 @@ impl Sheet {
                 media,
                 container,
                 has_important: decls.iter().any(|d| d.important),
+                has_content: decls.iter().any(|d| d.prop == Prop::Content),
                 decls,
             });
             for selector in selectors {

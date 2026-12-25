@@ -2,6 +2,7 @@
 
 use crate::dom::{Kind, NodeId, NONE};
 use crate::engine::{Engine, PAGE_VISIBLE};
+use crate::motion::Easing;
 use crate::paint::{borders, matrix, multiply};
 use taffy::geometry::Point;
 use taffy::style::{LengthPercentageAuto, Overflow, Position};
@@ -100,9 +101,16 @@ enum MotionKind {
     /// The curve of Android's `OverScroller`: distance and duration for each axis, and the part of the distance that is done.
     Fling { distance: [f32; 2], duration: f64, done: f32 },
     Smooth { to: [f32; 2] },
+    /// The notches of a wheel, as in Chrome. `at` is where the last frame left the content.
+    Wheel { to: [f32; 2], at: [f32; 2], duration: f64, curve: Easing },
 }
 
 const SMOOTH_MS: f64 = 260.0;
+
+/// The milliseconds in which Chrome scrolls by a notch: 200 for up to 120 pixels, and less for more, down to 100.
+fn notch_time(way: f32) -> f64 {
+    (14.0 - f64::from(way.abs()) / 60.0).clamp(6.0, 12.0) * 1000.0 / 60.0
+}
 const INFLECTION: f64 = 0.35;
 const FRICTION: f64 = 0.015;
 /// Gravity in inches, 160 px for each inch, and a factor that Android chose for its look.
@@ -436,8 +444,8 @@ impl Engine {
     /// Scrolls by script or keyboard.
     pub fn scroll_toward(&mut self, node: NodeId, to: [f32; 2], smooth: bool, now: f64) {
         if !smooth || self.env.reduced_motion {
-            // As in Chrome, a fling goes on from there. A list can correct its position while it moves.
-            self.scroll.motions.retain(|m| m.node != node || matches!(m.kind, MotionKind::Fling { .. }));
+            // As in Chrome, a fling and a wheel go on from there. A list can correct its position while it moves.
+            self.scroll.motions.retain(|m| m.node != node || !matches!(m.kind, MotionKind::Smooth { .. }));
             self.scroll_to(node, to);
             return;
         }
@@ -448,6 +456,45 @@ impl Engine {
         if to != from {
             self.scroll.motions.push(Motion { node, from, start: self.scroll.pace.last(now), kind: MotionKind::Smooth { to } });
         }
+    }
+
+    /// A box on the way up from `node` that a wheel still moves on this axis. It keeps the wheel, also when it gets to its end.
+    pub fn wheeled(&self, node: NodeId, axis: usize) -> NodeId {
+        let moves = |m: &&Motion| matches!(m.kind, MotionKind::Wheel { to, .. } if to[axis] != m.from[axis]) && self.user_scrolls(m.node, axis) && self.is_inside(node, m.node);
+        self.scroll.motions.iter().find(moves).map_or(NONE, |m| m.node)
+    }
+
+    /// Scrolls by a notch of a wheel. One that comes before the end of the last one goes on with the speed of the content.
+    pub fn wheel_by(&mut self, node: NodeId, by: [f32; 2], now: f64) {
+        let (range, port, from) = (self.scroll_range(node), self.port(node), self.scroll_of(node));
+        let start = self.scroll.pace.last(now);
+        let (mut rest, mut speed) = ([0.0; 2], [0.0; 2]);
+        if let Some(Motion { from: first, start: begin, kind: MotionKind::Wheel { to, at, duration, curve }, .. }) = self.scroll.motions.iter().find(|m| m.node == node) {
+            rest = std::array::from_fn(|i| to[i] - at[i]);
+            if let Some(begin) = begin {
+                let t = ((start.unwrap_or(now) - begin) / duration) as f32;
+                let slope = f64::from(curve.at(t + 0.01) - curve.at(t - 0.01)) / 0.02 / duration;
+                speed = std::array::from_fn(|i| f64::from(to[i] - first[i]) * slope);
+            }
+        }
+        self.stop_motion(node);
+        // One notch moves by what shows at most, so nothing is skipped.
+        let to = within(std::array::from_fn(|i| from[i] + rest[i] + by[i].min(port[i]).max(-port[i])), range);
+        if self.env.reduced_motion {
+            self.scroll_to(node, to);
+            return;
+        }
+        let way: [f32; 2] = std::array::from_fn(|i| to[i] - from[i]);
+        let axis = usize::from(way[1].abs() > way[0].abs());
+        if way[axis] == 0.0 {
+            return;
+        }
+        // The time that the way takes at this speed, and more because it gets slower. Below zero it has to turn.
+        let bound = 2.5 * f64::from(way[axis]) / speed[axis];
+        let duration = if bound > 0.0 { notch_time(way[axis]).min(bound) } else { notch_time(way[axis]) };
+        let slope = (speed[axis] * duration / f64::from(way[axis])).clamp(-1000.0, 1000.0) as f32;
+        let curve = Easing::Bezier([0.42, 0.42 * slope, 0.58, 1.0]);
+        self.scroll.motions.push(Motion { node, from, start, kind: MotionKind::Wheel { to, at: from, duration, curve } });
     }
 
     /// Where a smooth scroll is going, or where the box is.
@@ -509,9 +556,8 @@ impl Engine {
             }
             if let MotionKind::Fling { distance, .. } = &mut motion.kind {
                 // What the user cannot scroll now has no throw, and gets none back.
-                let o = self.overflow(motion.node);
-                for (distance, o) in distance.iter_mut().zip([o.x, o.y]) {
-                    if o != Overflow::Scroll {
+                for (axis, distance) in distance.iter_mut().enumerate() {
+                    if !self.user_scrolls(motion.node, axis) {
                         *distance = 0.0;
                     }
                 }
@@ -520,6 +566,7 @@ impl Engine {
                 }
             }
             let passed = (now - *motion.start.get_or_insert(now)).max(0.0);
+            let between = |from: [f32; 2], to: [f32; 2], part: f32| std::array::from_fn(|i| from[i] + (to[i] - from[i]) * part);
             let (to, done) = match &mut motion.kind {
                 MotionKind::Fling { distance, duration, done } => {
                     let t = (passed / *duration).min(1.0);
@@ -530,11 +577,23 @@ impl Engine {
                 }
                 MotionKind::Smooth { to } => {
                     let t = (passed / SMOOTH_MS).min(1.0);
-                    let part = ease(t) as f32;
-                    (std::array::from_fn(|i| if t >= 1.0 { to[i] } else { motion.from[i] + (to[i] - motion.from[i]) * part }), t >= 1.0)
+                    (if t >= 1.0 { *to } else { between(motion.from, *to, ease(t) as f32) }, t >= 1.0)
+                }
+                MotionKind::Wheel { to, at, duration, curve } => {
+                    // A script can have put the content elsewhere: the whole way moves along.
+                    let here = self.scroll_of(motion.node);
+                    for i in 0..2 {
+                        motion.from[i] += here[i] - at[i];
+                        to[i] += here[i] - at[i];
+                    }
+                    let t = (passed / *duration).min(1.0);
+                    (if t >= 1.0 { *to } else { between(motion.from, *to, curve.at(t as f32)) }, t >= 1.0)
                 }
             };
             self.scroll_to(motion.node, to);
+            if let MotionKind::Wheel { at, .. } = &mut motion.kind {
+                *at = self.scroll_of(motion.node);
+            }
             // A fling ends at the edge of the content.
             let range = self.scroll_range(motion.node);
             let outside = (0..2).all(|i| to[i] <= 0.0 || to[i] >= range[i]) && passed > 0.0;
@@ -603,10 +662,15 @@ impl Engine {
         }
     }
 
+    /// Whether an axis of this box is for the user. `hidden` scrolls only by script.
+    pub fn user_scrolls(&self, node: NodeId, axis: usize) -> bool {
+        let o = self.overflow(node);
+        [o.x, o.y][axis] == Overflow::Scroll
+    }
+
     /// Whether the user can scroll this box in the direction of `delta` on one axis.
     pub fn can_scroll(&self, node: NodeId, axis: usize, delta: f32) -> bool {
-        let o = self.overflow(node);
-        if [o.x, o.y][axis] != Overflow::Scroll {
+        if !self.user_scrolls(node, axis) {
             return false;
         }
         let (at, range) = (self.scroll_of(node)[axis], self.scroll_range(node)[axis]);
