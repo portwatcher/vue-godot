@@ -7,9 +7,9 @@ on:
       - 'package*.json'
       - 'packages/browser/**'
       - 'packages/webrtc/**'
-      - 'packages/desktop/scripts/build-native.mjs'
       - 'packages/godot-js-runtime/native/deps.lock.json'
       - 'packages/godot-js-runtime/scripts/**'
+      - 'scripts/utils/native-addon.mjs'
       - 'scripts/utils/rust-addon.mjs'
   push:
     branches:
@@ -20,9 +20,9 @@ on:
       - 'package*.json'
       - 'packages/browser/**'
       - 'packages/webrtc/**'
-      - 'packages/desktop/scripts/build-native.mjs'
       - 'packages/godot-js-runtime/native/deps.lock.json'
       - 'packages/godot-js-runtime/scripts/**'
+      - 'scripts/utils/native-addon.mjs'
       - 'scripts/utils/rust-addon.mjs'
   workflow_dispatch:
 

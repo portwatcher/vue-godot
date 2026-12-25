@@ -9,10 +9,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
-import { ensureGodotCpp } from '../../packages/desktop/scripts/build-native.mjs'
-import { godotCppSConsArguments } from '../../packages/godot-js-runtime/scripts/bootstrap-deps.mjs'
-import { resolveSConsInvocation } from '../../packages/godot-js-runtime/scripts/build-native.mjs'
 import { repoRoot } from '../smoke-utils.mjs'
+import { buildShell, run } from './native-addon.mjs'
 
 const RUST_TARGETS = {
   macos: { arm64: 'aarch64-apple-darwin', x86_64: 'x86_64-apple-darwin' },
@@ -53,9 +51,10 @@ export function pinnedRustc(directory) {
  * (`rustup target add`) and the NDK of deps.lock.json from ANDROID_NDK_ROOT or the Android SDK. CI builds with that NDK;
  * without it a local build takes another one and says so.
  *
- * @param {{ packageRoot: string, library: string, args?: string[] }} options `library` is the name of the crate's static library
+ * @param {{ packageRoot: string, library: string, bin: string, args?: string[] }} options `library` is the name of the crate's
+ * static library, and `bin` the folder of the add-on for the result
  */
-export async function buildRustAddon({ packageRoot, library, args }) {
+export async function buildRustAddon({ packageRoot, library, bin, args }) {
   const { values } = parseArgs({
     args,
     options: {
@@ -72,31 +71,23 @@ export async function buildRustAddon({ packageRoot, library, args }) {
   const rustTarget = RUST_TARGETS[platform]?.[arch]
   if (!rustTarget) throw new Error(`Unknown platform or architecture: ${platform} ${arch}`)
   const nativeRoot = path.join(packageRoot, 'native')
-  const run = (command, commandArgs, env) => {
-    const result = spawnSync(command, commandArgs, { stdio: 'inherit', cwd: nativeRoot, env })
-    if (result.error) throw result.error
-    if (result.status !== 0) throw new Error(`${command} exited with status ${String(result.status)}`)
-  }
   const jobs = String(Math.min(6, os.availableParallelism()))
   const android = platform === 'android'
 
   const cargo = ['build', '--profile', profile, '--locked', '--jobs', jobs, '--target', rustTarget, '--manifest-path', 'core/Cargo.toml']
   // The shell takes the library from here, wherever the user's own setting points.
-  run('cargo', [...cargo, '--target-dir', 'core/target'], { ...process.env, ...pinnedRustc(nativeRoot) })
-  const { sconsWheel } = await ensureGodotCpp(path.join(nativeRoot, 'third_party'))
-  const scons = resolveSConsInvocation(sconsWheel)
-  run(
-    scons.command,
-    [
-      ...scons.arguments,
-      `platform=${platform}`,
+  run('cargo', [...cargo, '--target-dir', 'core/target'], { cwd: nativeRoot, env: { ...process.env, ...pinnedRustc(nativeRoot) } })
+  await buildShell({
+    nativeRoot,
+    bin,
+    platform,
+    arch,
+    targets: [target],
+    jobs,
+    sconsArguments: [
       ...(android ? [`android_api_level=${ANDROID_API_LEVEL}`] : []),
-      `arch=${arch}`,
-      `target=${target}`,
-      ...godotCppSConsArguments(platform),
       `core=core/target/${rustTarget}/${profile}/lib${library}.a`,
-      `-j${jobs}`,
     ],
-    { ...(android ? androidEnvironment() : process.env), ...scons.environment },
-  )
+    env: android ? androidEnvironment() : process.env,
+  })
 }
