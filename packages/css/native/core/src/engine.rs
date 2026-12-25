@@ -121,7 +121,7 @@ pub struct Engine {
     /// Elements with a change in them since the last restyle, for `:has()`.
     changed_in: Vec<NodeId>,
     pub fonts: HashMap<FontKey, u32>,
-    /// The fonts of the last texts, see `font_of`.
+    /// The fonts of the last texts, see `font_of`. Who takes something out of `fonts` has to empty this too.
     pub(crate) last_fonts: Vec<(FontKey, u32)>,
     pub host: Box<dyn Host>,
     pub rem: f32,
