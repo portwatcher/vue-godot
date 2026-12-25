@@ -99,11 +99,9 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 
 ## Several windows
 
-Status: points 1 to 3 are built, point 4 is design. `packages/dom/test/windows.test.mjs` has the tests.
-
 A desktop app has more than one window, and they share one script: one `globalThis`, one copy of Vue, one store. In a browser each
 window has its own globals, so the web gives no complete answer. The rule here: **a node always knows its window, and a
-global name means the window whose code is running.**
+global name means the first window.**
 
 ```ts
 import { Document } from '@vue-godot/dom'
@@ -128,22 +126,14 @@ app.mount(second.body)
 3. **One Vue renderer for each window.** `createWindowApp` calls `createRenderer` with Vue's own `nodeOps` and `patchProp`, and with the `create…`
    and `querySelector` of the given document. Vue reads `document` once when it loads, so this is the only way to reach
    `<Teleport to="body">` without a change in the component. In a component of the app, `useWindow()` returns the `defaultView` of its document.
-4. **Globals follow the running code.** The names of point 2 on `globalThis`, `Image` and `Audio` ask in this order:
+4. **A plain global name is the first window.** `window.addEventListener`, `document.activeElement` or `innerWidth` in a component of a second
+   window reads the first one. Such a component starts from an element, `element.ownerDocument.defaultView`, which is the same code in a
+   browser, or takes `const view = useWindow()` in `setup`.
 
-   | Code | Window |
-   |---|---|
-   | `setup`, render and lifecycle hooks of a component | The one its app provides, else the first |
-   | A listener, or a callback of an observer | The one of the target |
-   | A callback of `setTimeout`, `setInterval`, `requestAnimationFrame` or `queueMicrotask` | The one that was running when it was set |
-   | Everything else | The first |
+   Names that follow the running code were designed and left out. Vue and JavaScript do not tell for whom a `watch` callback or the code
+   after an `await` runs, so these would still read the first window.
 
-   **"Everything else" includes a `watch` callback and the code after an `await`.** Vue and JavaScript do not tell who they run for. Such code in
-   a second window takes `const view = useWindow()` in `setup` and reads `view.innerWidth` and `view.document`, or starts from an element:
-   `element.ownerDocument.defaultView`. The alternative, the window of the last event, would be right more often, but
-   then a press in one window could change what running code of another one reads.
-
-**Cost for one window.** An insert compares two references. With point 4, `document` would stay a plain value on `globalThis`, and the timers
-would stay as they are, until a second document is attached.
+**Cost for one window.** An insert compares two references.
 
 **Not part of this:** `location`, `history`, storage and cookies are the ones of the app, so a router in a second window needs
 `createMemoryHistory()`. The app closes a window itself: `app.unmount()`, `second.detach()`, `host.dispose()`. `window.open()` still goes to
