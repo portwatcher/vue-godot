@@ -310,7 +310,8 @@ Special attributes:
 - An element scrolls when `overflow-x` or `overflow-y` is `auto` or `scroll`. `hidden`
   scrolls only by script. The root scrolls the page.
 - Touch, wheel and inertia run in the native frame step. JavaScript is not needed for a frame.
-- `scroll` arrives at most once for each frame and only if somebody listens. `scrollend` arrives once.
+- `scroll` arrives at most once for each frame and only if somebody listens. `scrollend` arrives once. A
+  finger holds back only the one of the box that it scrolls, and a box that left the page gets none, as in Chrome.
 - `scrollTo` clamps to the valid range. `sticky` follows natively.
 - A step of a scroll changes one transform and one clip rectangle. It lays out and paints nothing.
 - Frames start a little early or late, but the display shows them evenly. A throw and a smooth scroll therefore follow an even
