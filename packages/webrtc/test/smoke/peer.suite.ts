@@ -525,15 +525,21 @@ export default createSuite(() => [
     withChrome(async (session) => {
       const { pc } = session
       let needed = 0
-      pc.onnegotiationneeded = () => needed++
+      let isRefusing = true
+      // As many pages do it: each event makes an offer.
+      pc.onnegotiationneeded = () => {
+        needed++
+        void session.offer(['audio'], isRefusing ? refuseChannels : undefined)
+      }
       pc.addTransceiver('audio', { direction: 'recvonly' })
-      const channel = session.listen(pc.createDataChannel('chat'))
-      await until('negotiationneeded', () => needed === 1)
-      await session.offer(['audio'], refuseChannels)
-      await until('negotiationneeded again', () => needed === 2)
-      await session.offer(['audio'])
+      const refused = [pc.createDataChannel('chat'), pc.createDataChannel('known', { negotiated: true, id: 7 })]
+      await until('the end of the channels', () => refused.every(({ readyState }) => readyState === 'closed'))
+      await delay(500)
+      equal(needed, 1)
+      isRefusing = false
+      const channel = session.listen(pc.createDataChannel('again'))
       await until('the channel', () => channel.readyState === 'open')
-      await delay(100)
+      await delay(500)
       equal(needed, 2)
     }),
   ],

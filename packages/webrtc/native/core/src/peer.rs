@@ -267,12 +267,12 @@ impl Peer {
             Command::AcceptOffer { id, sdp } => {
                 let (sdp, candidates) = split_candidates(&sdp);
                 let result = self.accept_offer(&sdp);
-                self.described(id, result, &sdp, candidates, now);
+                self.described(id, result, &sdp, false, candidates, now);
             }
             Command::AcceptAnswer { id, sdp } => {
                 let (sdp, candidates) = split_candidates(&sdp);
                 let result = self.accept_answer(&sdp);
-                self.described(id, result, &sdp, candidates, now);
+                self.described(id, result, &sdp, true, candidates, now);
             }
             Command::UseOffer => {
                 if let Some(offer) = self.offer.take() {
@@ -483,15 +483,22 @@ impl Peer {
     }
 
     /// What follows from a description of the other side.
-    fn described(&mut self, id: RequestId, result: Result<Value, Failure>, sdp: &str, candidates: Vec<String>, now: Instant) {
+    fn described(&mut self, id: RequestId, result: Result<Value, Failure>, sdp: &str, is_answer: bool, candidates: Vec<String>, now: Instant) {
         if result.is_ok() {
             let name = description::ice_name(sdp);
             if name != self.remote_name {
                 self.remotes.clear();
                 self.remote_name = name;
             }
-            self.has_channels |= description::has_channels(sdp);
-            self.has_line |= description::has_line(sdp);
+            if description::has_line(sdp) {
+                let takes_channels = description::has_channels(sdp);
+                // As in Chrome, a refused line ends all channels. Without one before, they wait for an offer of this side.
+                if !takes_channels && (is_answer || self.has_channels) {
+                    self.close_channels();
+                }
+                self.has_channels = takes_channels;
+                self.has_line = true;
+            }
             self.open_waiting(true);
             for candidate in candidates {
                 let _ = self.add_candidate(&candidate, now);
@@ -517,12 +524,12 @@ impl Peer {
         }
     }
 
-    /// The connection is over, also for the channels that still wait for it.
+    /// The end of all channels, also of the ones that still wait for the connection.
     fn close_channels(&mut self) {
         for init in self.waiting.drain(..) {
             self.events.push_back(Event::Json(json!({ "type": "channelClosed", "key": init.key })));
         }
-        self.channels.close_all(&mut self.events);
+        self.channels.close_all(&mut self.rtc, &mut self.events);
     }
 
     // ---- Candidates ----

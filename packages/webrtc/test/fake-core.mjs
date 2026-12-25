@@ -31,6 +31,8 @@ class FakeCore {
   /** `active` or `passive`. The active side takes the even numbers for its channels. */
   role = null
   messageSize = 1000
+  /** Not when the last answer refused the line for channels. */
+  takesChannels = true
   constructor() {
     cores.set(this.name, this)
     opened.push(this)
@@ -96,6 +98,11 @@ class FakeCore {
     this.role ??= /^a=setup:active/m.test(sdp) ? 'passive' : 'active'
     this.lines = read(sdp).map((line) => ({ ...line, direction: REVERSE[line.direction] }))
     this.peer = partner(sdp)
+    this.takesChannels = !/^m=application 0 /m.test(sdp)
+    if (!this.takesChannels) {
+      for (const key of this.channels.keys()) this.say('channelClosed', { key })
+      this.channels.clear()
+    }
     this.reply(id)
     if (this.connected) return this.openAll()
     this.connected = this.peer.connected = true
@@ -147,7 +154,7 @@ class FakeCore {
 
   openChannel(channel) {
     this.channels.set(channel.key, channel)
-    if (this.connected && this.lines.some(({ kind }) => kind === 'application')) this.connect(channel)
+    if (this.connected && this.takesChannels && this.lines.some(({ kind }) => kind === 'application')) this.connect(channel)
   }
 
   closeChannel({ key }) {

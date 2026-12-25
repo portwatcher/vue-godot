@@ -133,8 +133,9 @@ The Godot class of the add-on, a `RefCounted`. The package is its only caller.
 - A look-up of a host name cannot be stopped. When the app ends during one, its thread can live a little longer than the add-on. On
   macOS the app ends normally. Android and Windows are not tested yet.
 - A stopped transceiver keeps its media line, as `inactive`.
-- When the other side refuses the line for data channels, `negotiationneeded` comes again, as in Chrome. The channels wait for the
-  next offer, where Chrome closes them.
+- When an answer refuses the line for data channels, all channels close, as in Chrome, but without its `error` event. Chrome then
+  sends `negotiationneeded` after each answer, without an end when the other side always refuses. Here it comes only for a new
+  channel.
 - The app hears of a new connection with the next frame. A negotiated channel that it makes in between can have the number of an
   ordinary channel that waited for the connection. Such a channel closes, with a warning, where Chrome throws an `OperationError`.
 - When `close()` comes right after the handshake, before the data channels are ready, the other side may not hear of it. It sees

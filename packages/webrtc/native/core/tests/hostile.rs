@@ -797,36 +797,83 @@ fn channels_in_the_statistics() {
     assert_eq!(keys, [0, 1, 2], "with the one of the other side, and each once");
 }
 
-/// The other side takes no data channels at first. The next offer asks again.
+/// One round in which the answer is changed.
+fn exchange(world: &mut World, from: usize, media: Value, answer_as: impl Fn(&str) -> String) -> Value {
+    let offer = world.ask(from, json!({ "op": "createOffer", "media": media, "iceRestart": false })).unwrap();
+    world.tell(from, json!({ "op": "useOffer" }));
+    world.tell(from, json!({ "op": "gather" }));
+    let answer = world.ask(1 - from, json!({ "op": "acceptOffer", "sdp": offer["sdp"] })).unwrap();
+    world.tell(1 - from, json!({ "op": "gather" }));
+    world.ask(from, json!({ "op": "acceptAnswer", "sdp": answer_as(answer["sdp"].as_str().unwrap()) })).unwrap();
+    offer
+}
+
+/// The other side takes no data channels at first. That closes all channels, as in Chrome, also one that came after the
+/// offer. A new channel asks again.
 #[test]
 fn a_refused_line_for_channels() {
+    let in_the_group = |sdp: &str| sdp.replace("m=application 9 ", "m=application 0 ");
+    let ways: [&dyn Fn(&str) -> String; 2] = [&refuse_channels, &in_the_group];
     for media in [json!([]), json!([{ "mid": null, "kind": "audio", "direction": "recvonly" }])] {
-        let mut world = World::new();
-        world.tell(0, channel(0, "chat"));
-        let offer = world.ask(0, json!({ "op": "createOffer", "media": media, "iceRestart": false })).unwrap();
-        world.tell(0, json!({ "op": "useOffer" }));
-        world.tell(0, json!({ "op": "gather" }));
-        let answer = world.ask(1, json!({ "op": "acceptOffer", "sdp": offer["sdp"] })).unwrap();
-        world.tell(1, json!({ "op": "gather" }));
-        let refused = refuse_channels(answer["sdp"].as_str().unwrap());
-        world.ask(0, json!({ "op": "acceptAnswer", "sdp": refused })).unwrap();
-        let mids = offer["mids"].as_array().unwrap();
-        let known = match media.as_array().unwrap().first() {
-            Some(line) => json!([{ "kind": line["kind"], "direction": line["direction"], "mid": mids[0] }]),
-            None => json!([]),
-        };
-        world.negotiate(0, known, false);
-        world.connect().expect("a connection");
-        world.run(1.0, |_| false);
-        assert_eq!(opened(&world, 0).len(), 1, "{media}");
+        for refuse in ways {
+            let mut world = World::new();
+            two_channels(&mut world);
+            let offer = exchange(&mut world, 0, media.clone(), refuse);
+            assert_eq!(closed(&world, 0), [0, 2], "{media}");
+            let mids = offer["mids"].as_array().unwrap();
+            let known = match media.as_array().unwrap().first() {
+                Some(line) => json!([{ "kind": line["kind"], "direction": line["direction"], "mid": mids[0] }]),
+                None => json!([]),
+            };
+            exchange(&mut world, 0, known.clone(), refuse);
+            world.tell(0, channel(4, "again"));
+            world.tell(0, negotiated(6, 7));
+            world.negotiate(0, known, false);
+            world.connect().expect("a connection");
+            world.run(1.0, |_| false);
+            let mut keys: Vec<u64> = opened(&world, 0).iter().map(|one| one[0].as_u64().unwrap()).collect();
+            keys.sort();
+            assert_eq!((keys, closed(&world, 0)), (vec![4, 6], vec![0, 2]), "{media}");
+        }
     }
 }
 
-/// The line of the other side has nothing in it from the start.
+/// The line was in use, and one of the next descriptions refuses it.
+#[test]
+fn a_line_for_channels_that_ends() {
+    for is_answer in [true, false] {
+        let mut world = World::new();
+        two_channels(&mut world);
+        world.negotiate(0, json!([]), false);
+        world.connect().expect("a connection");
+        world.run(1.0, |_| false);
+        assert_eq!(opened(&world, 0).len(), 2);
+        world.tell(0, channel(4, "third"));
+        if is_answer {
+            exchange(&mut world, 0, json!([]), refuse_channels);
+        } else {
+            let offer = sdp_of(&mut world, 1);
+            let answer = world.ask(0, json!({ "op": "acceptOffer", "sdp": refuse_channels(&offer) })).unwrap();
+            assert_eq!(line_for_channels(&answer["sdp"]), ("0", false));
+        }
+        // 1 is the ordinary channel of the other side.
+        assert_eq!(closed(&world, 0), [0, 1, 2, 4], "in an answer: {is_answer}");
+        world.run(1.0, |_| false);
+        assert_eq!(closed(&world, 0), [0, 1, 2, 4], "each one once");
+        // It can come back.
+        world.tell(0, channel(6, "again"));
+        world.negotiate(0, json!([]), false);
+        world.run(1.0, |_| false);
+        assert!(opened(&world, 0).iter().any(|one| one[0] == 6), "in an answer: {is_answer}");
+    }
+}
+
+/// The line of the other side has nothing in it from the start. A channel of this side still waits then, as in Chrome.
 #[test]
 fn an_offer_with_an_empty_line_for_channels() {
     let mut world = World::new();
     world.tell(1, channel(0, "theirs"));
+    world.tell(0, channel(2, "ours"));
     let media = json!([{ "mid": null, "kind": "audio", "direction": "sendonly", "stream": "s", "track": "t" }]);
     let offer = world.ask(1, json!({ "op": "createOffer", "media": media, "iceRestart": false })).unwrap();
     world.tell(1, json!({ "op": "useOffer" }));
@@ -835,13 +882,13 @@ fn an_offer_with_an_empty_line_for_channels() {
     assert_eq!(line_for_channels(&answer["sdp"]), ("0", false), "a line without a port gets none (RFC 3264)");
     world.tell(0, json!({ "op": "gather" }));
     world.ask(1, json!({ "op": "acceptAnswer", "sdp": answer["sdp"] })).unwrap();
-    world.tell(0, channel(2, "ours"));
+    assert_eq!((closed(&world, 0), closed(&world, 1)), (vec![], vec![0]));
     let known = json!([{ "kind": "audio", "direction": "recvonly", "mid": offer["mids"][0] }]);
     let next = world.negotiate(0, known, false);
     assert_eq!([&next["offer"], &next["answer"]].map(line_for_channels), [("9", true); 2]);
     world.connect().expect("a connection");
     world.run(1.0, |_| false);
-    assert_eq!((opened(&world, 0).len(), opened(&world, 1).len()), (1, 1));
+    assert_eq!(opened(&world, 0).len(), 1);
 }
 
 /// The port of the line for channels, and whether the group has it.

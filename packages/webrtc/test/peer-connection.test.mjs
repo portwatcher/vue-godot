@@ -449,26 +449,34 @@ test('a channel of a connection has its number at once', async (t) => {
 
 test('a line for channels that the other side refuses', async (t) => {
   const [a, b] = pair(t)
-  const needed = record(a, 'negotiationneeded')
-  const channel = a.createDataChannel('x')
-  const refused = async () => {
+  let refuses = true
+  let needed = 0
+  // As many pages do it: each event makes an offer.
+  a.onnegotiationneeded = async () => {
+    needed++
     await a.setLocalDescription()
     await b.setRemoteDescription(a.localDescription)
     await b.setLocalDescription()
     const { type, sdp } = b.localDescription
-    await a.setRemoteDescription({ type, sdp: sdp.replace('m=application 9', 'm=application 0') })
-    await wait()
+    await a.setRemoteDescription({ type, sdp: refuses ? sdp.replace('m=application 9', 'm=application 0') : sdp })
   }
-  await wait()
-  assert.equal(needed.length, 1)
-  await refused()
-  assert.equal(needed.length, 2, 'the channel still needs a line')
-  await refused()
-  assert.equal(needed.length, 3)
-  await negotiate(a, b)
-  await wait()
-  assert.equal(needed.length, 3)
-  await isOpen(channel)
+  a.addTransceiver('audio', { direction: 'recvonly' })
+  const channels = [a.createDataChannel('x'), a.createDataChannel('y', { negotiated: true, id: 5 })]
+  const ends = channels.map((channel) => record(channel, 'open', 'close'))
+  await wait(60)
+  assert.deepEqual(ends, [['close'], ['close']])
+  assert.deepEqual(channels.map(({ readyState }) => readyState), ['closed', 'closed'])
+  assert.equal(needed, 1, 'nothing needs the line now')
+  // A new channel asks once more.
+  const again = a.createDataChannel('again')
+  await once(again, 'close')
+  await wait(60)
+  assert.equal(needed, 2)
+  refuses = false
+  const last = a.createDataChannel('last')
+  await isOpen(last)
+  await wait(60)
+  assert.deepEqual([needed, last.readyState], [3, 'open'])
 })
 
 test('the numbers of a channel are integers of 16 bits, as in a browser', async (t) => {

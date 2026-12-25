@@ -177,8 +177,10 @@ impl Channels {
         }
     }
 
-    pub fn close_all(&mut self, events: &mut VecDeque<Event>) {
+    pub fn close_all(&mut self, rtc: &mut Rtc, events: &mut VecDeque<Event>) {
         for channel in self.list.drain(..) {
+            // The connection can go on without them.
+            rtc.direct_api().close_data_channel(channel.id);
             events.push_back(Event::Json(json!({ "type": "channelClosed", "key": channel.key })));
         }
     }

@@ -9,7 +9,7 @@ export interface MediaSection {
   kind: string
   index: number
   direction: Direction
-  /** Port 0 outside of the bundle: the line is not in use. */
+  /** Port 0 without `a=bundle-only`: the line is not in use. `description.rs` has the same rule. */
   rejected: boolean
   /** The ids of the streams that the track belongs to. */
   streams: string[]

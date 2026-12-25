@@ -58,9 +58,10 @@ fn bundle<'a>(session: &Part<'a>) -> Option<Vec<&'a str>> {
     session.values("group").find_map(|group| group.strip_prefix("BUNDLE").map(|mids| mids.split_whitespace().collect()))
 }
 
-/// Port 0 says that nobody uses the line. In the group it only says that the line has no port of its own.
-fn is_used(part: &Part, group: Option<&[&str]>) -> bool {
-    part.port() != "0" || group.is_some_and(|mids| mids.contains(&part.mid()))
+/// Port 0 says that nobody uses the line. With `a=bundle-only` it says that the line has no port of its own (RFC 9143).
+/// As in Chrome, the group does not count. `sdp.ts` has the same rule.
+fn is_used(part: &Part) -> bool {
+    part.port() != "0" || part.0.iter().any(|line| line.trim_end() == "a=bundle-only")
 }
 
 /// Everything that has to be there before str0m may see the description.
@@ -81,9 +82,9 @@ pub fn check(sdp: &str) -> Result<(), String> {
             return Err(format!("Two m= lines have the name {}", part.mid()));
         }
     }
-    let group = bundle(&session);
-    let used = media.iter().filter(|part| is_used(part, group.as_deref()));
-    let mids: Vec<&str> = used.map(Part::mid).collect();
+    let mids: Vec<&str> = media.iter().filter(|part| is_used(part)).map(Part::mid).collect();
+    let unused: HashSet<&str> = media.iter().filter(|part| !is_used(part)).map(Part::mid).collect();
+    let group = bundle(&session).map(|group| group.into_iter().filter(|mid| !unused.contains(mid)).collect::<Vec<_>>());
     if group.map_or(mids.len() > 1, |group| group != mids) {
         return Err("a=group:BUNDLE does not have all lines in their order".into());
     }
@@ -111,9 +112,7 @@ pub fn check_answer(offer: &str, answer: &str) -> Result<(), String> {
 /// The answer with port 0 for each line that the offer does not use, and without these lines in the group (RFC 3264, RFC
 /// 9143). str0m does not look at the port of the line for data channels.
 pub fn refuse_unused(offer: &str, answer: &str) -> String {
-    let (session, media) = split(offer);
-    let group = bundle(&session);
-    let unused: Vec<&str> = media.iter().filter(|part| !is_used(part, group.as_deref())).map(Part::mid).collect();
+    let unused: Vec<&str> = split(offer).1.iter().filter(|part| !is_used(part)).map(Part::mid).collect();
     if unused.is_empty() {
         return answer.into();
     }
@@ -149,9 +148,7 @@ fn as_read(name: &str) -> String {
 
 /// Whether the description has a line for data channels that is in use.
 pub fn has_channels(sdp: &str) -> bool {
-    let (session, media) = split(sdp);
-    let group = bundle(&session);
-    media.iter().any(|part| part.kind() == "m=application" && is_used(part, group.as_deref()))
+    split(sdp).1.iter().any(|part| part.kind() == "m=application" && is_used(part))
 }
 
 /// Whether the description has a line for data channels, in use or not.
