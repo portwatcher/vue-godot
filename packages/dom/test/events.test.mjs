@@ -48,6 +48,18 @@ test('a listener can give one event its own target and currentTarget', () => {
   assert.deepEqual([event.target, event.currentTarget], [inner, null])
 })
 
+test('target and currentTarget are no properties of the event itself, and only the DOM sets them', () => {
+  const box = mount('<div></div>')
+  for (const event of [new Event('x'), new CustomEvent('x'), new PointerEvent('x')]) {
+    box.dispatchEvent(event)
+    for (const name of ['target', 'currentTarget']) {
+      assert.throws(() => { event[name] = body }, TypeError)
+      assert.deepEqual([name in event, name in { ...event }, Object.keys(event).includes(name)], [true, false, false])
+    }
+    assert.equal(event.target, box)
+  }
+})
+
 test('the engine learns what somebody listens to, and what was prevented', () => {
   const box = mount('<div></div>')
   const root = document.documentElement._id
