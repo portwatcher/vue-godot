@@ -1,13 +1,15 @@
 #!/bin/bash
 # The list of `bench/scroll.ts` on a device: the tests that the app makes itself, then real fingers through the input of
-# the system. Also the same page in Chrome with the same fingers. The times are those of the display.
+# the system. On an emulator also the same page in Chrome with the same fingers. The times are those of the display.
 #   bash scroll-device.sh <serial> <apk> <folder for the results> [scroll.html]
-# It installs and removes only org.vuegodot.scrollbench. It reads only the log of that app.
+# It installs and removes only org.vuegodot.scrollbench. It reads only the log of that app. Before each finger it looks
+# whether the app is in front, and ends if not: a call or another app never gets a finger.
 [ -n "$3" ] || { sed -n '4p' "$0"; exit 1; }
 APP=org.vuegodot.scrollbench; APK=$2; OUT=$3; HTML=$4; HERE=$(cd "$(dirname "$0")" && pwd)
 SDK=${ANDROID_HOME:-$HOME/Library/Android/sdk}
 adb() { perl -e 'alarm shift; exec @ARGV' 60 "$SDK/platform-tools/adb" -s "$SERIAL" "$@" < /dev/null; }
 SERIAL=$1
+case "$HTML:$SERIAL" in :*|*:emulator-*) ;; *) echo "The page in Chrome is only for an emulator: on a phone it is the browser of its owner"; exit 1;; esac
 [ "$(adb get-state 2>/dev/null)" = device ] || { echo "This device is not connected"; exit 1; }
 if adb shell pm path $APP | grep -q package; then echo "$APP is installed already: remove it first"; exit 1; fi
 mkdir -p "$OUT"
@@ -17,15 +19,26 @@ trap end EXIT
 read -r W H <<< "$(adb shell wm size | tail -1 | tr -d '\r' | sed 's/.*: //; s/x/ /')"
 
 # Three slow drags and six flings. After each one the system tells when each picture of the layer was on the display.
-fingers() { # name
-  local layer x=$((W / 3)) low=$((H * 80 / 100)) high=$((H * 35 / 100)) n
-  layer=$(adb shell dumpsys SurfaceFlinger --list | tr -d '\r' | sed -E 's/^RequestedLayerState\{//; s/ (parentId|z)=.*//; s/\}$//' | grep -E "$2" | tail -1)
+swipe() { # package, layer, name of the finger, file, duration, wait
+  local out
+  out=$(adb shell "if dumpsys activity activities | grep ResumedActivity | grep -q '$1/'; then dumpsys SurfaceFlinger --latency-clear '$2'; input swipe $X $LOW $X $HIGH $5; sleep $6; dumpsys SurfaceFlinger --latency '$2'; else echo NOT_IN_FRONT; fi")
+  case "$out" in ''|*NOT_IN_FRONT*) echo "$1 is not in front: stopped before $3"; exit 1;; esac
+  echo "$out" | sed "s/^/$3 /" >> "$4"
+}
+X=$((W / 3)); LOW=$((H * 80 / 100)); HIGH=$((H * 35 / 100))
+fingers() { # name, pattern of the layer, package
+  local layer n one time newest=-1
+  # Chrome keeps layers of earlier pages: the one with the newest picture counts.
+  while read -r one; do
+    time=$(adb shell "dumpsys SurfaceFlinger --latency '$one'" | tr -d '\r' | awk 'NF == 3 && $2 < 9e18 && $2 > m { m = $2 } END { printf "%.0f", m / 1000 }')
+    [ "${time:-0}" -ge "$newest" ] && { newest=${time:-0}; layer=$one; }
+  done <<< "$(adb shell dumpsys SurfaceFlinger --list | tr -d '\r' | sed -E 's/^RequestedLayerState\{//; s/ (parentId|z)=.*//; s/\}$//' | grep -E "$2")"
   echo "layer $layer" > "$OUT/$1.txt"
   for n in 1 2 3; do
-    adb shell "dumpsys SurfaceFlinger --latency-clear '$layer'; input swipe $x $low $x $high 1500; dumpsys SurfaceFlinger --latency '$layer'" | sed "s/^/drag$n /" >> "$OUT/$1.txt"
+    swipe "$3" "$layer" "drag$n" "$OUT/$1.txt" 1500 0
   done
   for n in 1 2 3 4 5 6; do
-    adb shell "dumpsys SurfaceFlinger --latency-clear '$layer'; input swipe $x $low $x $high 90; sleep 1.4; dumpsys SurfaceFlinger --latency '$layer'" | sed "s/^/fling$n /" >> "$OUT/$1.txt"
+    swipe "$3" "$layer" "fling$n" "$OUT/$1.txt" 90 1.4
   done
 }
 
@@ -38,7 +51,7 @@ done_=" "
 for _ in $(seq 1 200); do
   sleep 1; now=$(log)
   for name in $(echo "$now" | sed -n 's/^\[scroll\] hold //p'); do
-    case "$done_" in *" $name "*) ;; *) done_="$done_$name "; echo "fingers on $name"; fingers "$name" "SurfaceView.*$APP.*BLAST";; esac
+    case "$done_" in *" $name "*) ;; *) done_="$done_$name "; echo "fingers on $name"; fingers "$name" "SurfaceView.*$APP.*BLAST" $APP;; esac
   done
   echo "$now" | grep -q '^\[scroll\] end' && break
 done
@@ -51,7 +64,7 @@ if [ -n "$HTML" ]; then
   for mode in all rows cells; do
     adb shell am start -a android.intent.action.VIEW -d "http://127.0.0.1:8917/$(basename "$HTML")?mode=$mode" com.android.chrome > /dev/null
     sleep 14
-    fingers "chrome-$mode" 'com.android.chrome.*ChildSurface'
+    fingers "chrome-$mode" 'com.android.chrome.*ChildSurface' com.android.chrome
   done
 fi
 node "$HERE/scroll-sum.mjs" "$OUT"
