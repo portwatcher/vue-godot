@@ -37,6 +37,12 @@ Windows x86_64, Linux x86_64, Android arm64/x86_64, iOS device/simulator, and
 threaded Web wasm32. A consumer must copy the complete directory; there is no
 npm installer, postinstall hook, target downloader, or partial-platform state.
 
+The extension is not `reloadable`: restart the editor after an update of the
+add-on or a build of the native library. Godot tracks the objects of a
+reloadable extension in a list that all import threads change without a lock,
+which corrupts the memory of the editor. Changed scripts still reload in the
+running editor.
+
 How godot-js-runtime relates to GodotJS, and how we keep track of it:
 [UPSTREAM.md](./UPSTREAM.md).
 
