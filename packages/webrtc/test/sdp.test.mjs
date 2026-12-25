@@ -20,7 +20,10 @@ test('reads the media lines', () => {
     { mid: 'c', kind: 'application', index: 2, direction: 'sendrecv', rejected: false, streams: [], track: null },
   ])
   assert.deepEqual(readSections(SDP.replace('stream track', '- track'))[0].streams, [], 'a track without a stream')
-  assert.deepEqual([readMaxMessageSize(SDP), readMaxMessageSize('v=0'), readMaxMessageSize('a=max-message-size:0')], [1234, 65536, Infinity])
+  const size = (line) => readMaxMessageSize(SDP.replace('a=max-message-size:1234', line))
+  // Any size is more than this side can send.
+  assert.deepEqual(['a=max-message-size:1234', 'a=x', 'a=max-message-size:0', 'a=max-message-size:9999999'].map(size), [1234, 65536, 262144, 262144])
+  assert.deepEqual([readMaxMessageSize('v=0'), readMaxMessageSize(SDP.replace('a=bundle-only', 'a=y'))], [null, null])
 })
 
 test('changes directions, also where none was written', () => {

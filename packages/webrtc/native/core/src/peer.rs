@@ -2,7 +2,8 @@
 //! touches the system, so the tests can run it with a clock and a network of their own.
 
 use crate::LinkId;
-use crate::channels::{self, Channels};
+use crate::channels::{BUFFER, Channels};
+use crate::description::{self, Names};
 use crate::protocol::{ChannelInit, Command, Event, Failure, Kind, MediaLine, RequestId};
 use crate::relay::{Change, Refusal, Relay};
 use crate::servers::{Server, Transport, parse_all};
@@ -17,7 +18,7 @@ use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
 use str0m::media::{MediaKind, Mid};
 use str0m::net::{Protocol, Receive, Transmit};
 use str0m::stats::{MediaEgressStats, MediaIngressStats, PeerStats};
-use str0m::{Candidate, IceConnectionState, Input, Output, Rtc, RtcConfig};
+use str0m::{Candidate, IceConnectionState, IceCreds, Input, Output, Rtc, RtcConfig};
 
 /// A name server, a TCP connection or a TURN server that takes longer than this does not count.
 const RELAY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -25,9 +26,15 @@ const RELAY_TIMEOUT: Duration = Duration::from_secs(10);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 const DISCONNECTED_TIMEOUT: Duration = Duration::from_secs(20);
 const STATS_INTERVAL: Duration = Duration::from_millis(250);
-/// str0m takes a message only when it fits in the free part of this, and a message has up to 256 KiB.
-const SCTP_BUFFER: usize = 1024 * 1024;
 const EARLY_PACKETS: usize = 8;
+/// Packets to have at hand when the app takes events again: `hold()`.
+const HELD_PACKETS: usize = 8;
+/// Candidates of the other side. More than this many addresses for one computer are an attack.
+const MAX_REMOTES: usize = 100;
+/// Names in candidates that the name service works on at the same time.
+const MAX_NAMES: usize = 16;
+/// The longest user name in a STUN message (RFC 5389).
+const MAX_USER_NAME: usize = 513;
 /// How many addresses of the other side to remember.
 const KNOWN_ADDRESSES: usize = 16;
 const IDLE: Duration = Duration::from_secs(3600);
@@ -37,8 +44,8 @@ const IDLE: Duration = Duration::from_secs(3600);
 pub enum Action {
     /// A UDP socket for each address of this computer that has none: `bound()`, and `all_bound()` at the end.
     Bind,
-    /// Ask the name service: `resolved()`.
-    Resolve { ticket: u32, host: String, port: u16 },
+    /// Ask the name service: `resolved()`. The names of servers are from the app, all others from the other side.
+    Resolve { ticket: u32, host: String, port: u16, server: bool },
     /// A socket to one server: `connected()` or `disconnected()`.
     Connect { link: LinkId, tcp: bool, address: SocketAddr },
     /// `to` is None for a link to one server.
@@ -55,6 +62,8 @@ enum Lookup {
 /// The way to one TURN server, from the first packet to the end of the allocation.
 struct Allocation {
     server: Server,
+    /// The link does not take packets as fast as they come.
+    crowded: bool,
     /// More addresses of the server, for when this one does not answer.
     rest: VecDeque<SocketAddr>,
     link: LinkId,
@@ -64,12 +73,23 @@ struct Allocation {
     deadline: Option<Instant>,
 }
 
+/// What an offer asks for.
+#[derive(PartialEq)]
+struct Plan {
+    media: Vec<MediaLine>,
+    /// The place of a new `m=application` line between the media lines.
+    application: Option<usize>,
+    ice_restart: bool,
+}
+
 struct Offer {
-    pending: SdpPendingOffer,
+    plan: Plan,
+    /// None when str0m has made another offer since, or has refused an answer. Then it has to make this one again.
+    pending: Option<SdpPendingOffer>,
+    sdp: String,
+    mids: Vec<String>,
     /// The credentials of an ICE restart. str0m uses them when the answer is here.
-    ufrag: Option<String>,
-    /// The channel that asked for the `m=application` line.
-    channel: Option<(ChannelInit, str0m::channel::ChannelId)>,
+    credentials: Option<IceCreds>,
     /// str0m changes directions at once. This is what they were.
     directions: Vec<(Mid, str0m::media::Direction)>,
 }
@@ -111,7 +131,13 @@ pub struct Peer {
     gathering: bool,
     locals: Vec<Local>,
     remotes: Vec<Candidate>,
+    /// The name of the ICE credentials that the other side has now.
+    remote_name: Option<String>,
+    /// The offer that JavaScript created last.
     offer: Option<Offer>,
+    /// The offer that is the local description and waits for its answer.
+    local_offer: Option<Offer>,
+    names: Names,
     channels: Channels,
     /// Channels that wait for the `m=application` line.
     waiting: Vec<ChannelInit>,
@@ -129,6 +155,8 @@ pub struct Peer {
     /// Where data came from so far. After an ICE restart the other side uses the old way until it has chosen a new one,
     /// but str0m forgets the old one at once. What comes from there is still encrypted and checked.
     known: Vec<SocketAddr>,
+    /// Nobody takes the events now. These are the last packets that came since.
+    held: Option<VecDeque<(SocketAddr, SocketAddr, Vec<u8>)>>,
     dead: bool,
     pub actions: VecDeque<Action>,
     pub events: VecDeque<Event>,
@@ -160,7 +188,7 @@ impl Peer {
             .enable_opus(true, false)
             .enable_h264(true)
             .set_stats_interval(Some(STATS_INTERVAL))
-            .set_sctp_max_buffered_amount(SCTP_BUFFER)
+            .set_sctp_max_buffered_amount(BUFFER)
             .build(now);
         Peer {
             rtc,
@@ -180,7 +208,10 @@ impl Peer {
             gathering: false,
             locals: vec![],
             remotes: vec![],
+            remote_name: None,
             offer: None,
+            local_offer: None,
+            names: Names::default(),
             channels: Channels::new(),
             waiting: vec![],
             has_channels: false,
@@ -191,6 +222,7 @@ impl Peer {
             flowing: vec![],
             early: vec![],
             known: vec![],
+            held: None,
             dead: false,
             actions: VecDeque::new(),
             events: VecDeque::new(),
@@ -222,19 +254,24 @@ impl Peer {
                 self.events.push_back(Event::reply(id, result));
             }
             Command::CheckOffer { id, sdp } => {
-                let result = SdpOffer::from_sdp_string(&split_candidates(&sdp).0).map(|_| Value::Null).map_err(sdp_failure);
+                let (sdp, _) = split_candidates(&sdp);
+                let result = self.read_offer(&sdp).map(|_| Value::Null);
                 self.events.push_back(Event::reply(id, result));
             }
             Command::AcceptOffer { id, sdp } => {
-                self.rollback();
                 let (sdp, candidates) = split_candidates(&sdp);
-                let answer = SdpOffer::from_sdp_string(&sdp).map_err(sdp_failure).and_then(|offer| self.rtc.sdp_api().accept_offer(offer).map_err(sdp_failure));
-                self.described(id, answer.map(|answer| json!({ "sdp": answer.to_sdp_string() })), &sdp, candidates, now);
+                let result = self.accept_offer(&sdp);
+                self.described(id, result, &sdp, candidates, now);
             }
             Command::AcceptAnswer { id, sdp } => {
                 let (sdp, candidates) = split_candidates(&sdp);
                 let result = self.accept_answer(&sdp);
                 self.described(id, result, &sdp, candidates, now);
+            }
+            Command::UseOffer => {
+                if let Some(offer) = self.offer.take() {
+                    self.local_offer = Some(offer);
+                }
             }
             Command::Rollback => self.rollback(),
             Command::Gather => self.gather(now),
@@ -271,6 +308,27 @@ impl Peer {
         self.channels.send(key, binary, data);
     }
 
+    /// Nobody takes the events, or somebody does again. In between, no messages come in. str0m cannot stop them, so their
+    /// packets are dropped here, and the other side sends them again. The checks go on, and the connection stays.
+    pub fn hold(&mut self, hold: bool, now: Instant) {
+        if hold && self.held.is_none() {
+            self.held = Some(VecDeque::new());
+        } else if !hold && let Some(packets) = self.held.take() {
+            // The other side has waited longer after each packet that was lost. These tell it to go on.
+            for (source, destination, data) in packets {
+                self.feed(source, destination, &data, now);
+            }
+        }
+    }
+
+    /// Whether the link has a lot of bytes that the system does not take yet. Then packets for the other side are dropped,
+    /// as anywhere on a full line, and it gets them slower.
+    pub fn crowded(&mut self, link: LinkId, crowded: bool) {
+        if let Some(allocation) = self.allocations.iter_mut().find(|allocation| allocation.link == link) {
+            allocation.crowded = crowded;
+        }
+    }
+
     /// Says goodbye to the other side and to the TURN servers. The actions still have to go out.
     pub fn close(&mut self, now: Instant) {
         if !self.dead {
@@ -301,16 +359,49 @@ impl Peer {
 
     // ---- Descriptions ----
 
-    fn create_offer(&mut self, media: Vec<MediaLine>, ice_restart: bool) -> Result<Value, Failure> {
-        self.rollback();
-        let before: Vec<_> = media.iter().filter_map(|line| self.rtc.media(line.mid.as_deref()?.into())).map(|line| (line.mid(), line.direction())).collect();
-        let empty = media.is_empty() && !self.has_channels && self.waiting.is_empty();
+    fn create_offer(&mut self, mut media: Vec<MediaLine>, ice_restart: bool) -> Result<Value, Failure> {
+        for line in &mut media {
+            // A line of an offer that nobody has answered is as new as before.
+            line.mid = line.mid.take().filter(|mid| self.rtc.media(self.names.inside(mid).as_str().into()).is_some());
+        }
+        let before = self.local_offer.as_ref().and_then(|offer| offer.plan.application);
+        let application = before.or((!self.has_channels && !self.waiting.is_empty()).then_some(media.len()));
+        if media.is_empty() && !self.has_channels && application.is_none() {
+            return Err(Failure("OperationError", "There is nothing to offer: add a track, a transceiver or a data channel first".into()));
+        }
+        let plan = Plan { media, application, ice_restart };
+        let offer = match &self.local_offer {
+            // Nothing is new since `setLocalDescription()`.
+            Some(offer) if offer.plan == plan => {
+                self.offer = None;
+                offer
+            }
+            _ => {
+                let offer = self.make(plan)?;
+                self.offer.insert(offer)
+            }
+        };
+        Ok(json!({ "sdp": offer.sdp, "mids": offer.mids }))
+    }
+
+    /// Lets str0m make an offer. It knows only its last one, so the ones before it have to be made again.
+    fn make(&mut self, plan: Plan) -> Result<Offer, Failure> {
+        self.undo();
+        for offer in [&mut self.offer, &mut self.local_offer].into_iter().flatten() {
+            offer.pending = None;
+        }
+        let lines: Vec<Option<Mid>> = plan.media.iter().map(|line| Some(self.names.inside(line.mid.as_deref()?).as_str().into())).collect();
+        let directions = lines.iter().filter_map(|mid| self.rtc.media((*mid)?)).map(|line| (line.mid(), line.direction())).collect();
         let mut api = self.rtc.sdp_api();
-        let mids: Vec<String> = media
-            .into_iter()
-            .map(|line| match line.mid {
+        let mut has_line = true;
+        let mut mids: Vec<Mid> = vec![];
+        for (at, (line, mid)) in plan.media.iter().zip(lines).enumerate() {
+            if plan.application == Some(at) {
+                has_line = self.channels.add_line(&mut api);
+            }
+            mids.push(match mid {
                 Some(mid) => {
-                    api.set_direction(mid.as_str().into(), line.direction.into());
+                    api.set_direction(mid, line.direction.into());
                     mid
                 }
                 None => {
@@ -318,36 +409,74 @@ impl Peer {
                         Kind::Audio => MediaKind::Audio,
                         Kind::Video => MediaKind::Video,
                     };
-                    api.add_media(kind, line.direction.into(), line.stream, line.track, None).to_string()
+                    api.add_media(kind, line.direction.into(), line.stream.clone(), line.track.clone(), None)
                 }
-            })
-            .collect();
-        let first = self.waiting.first().filter(|_| !self.has_channels);
-        let channel = first.map(|init| (init.clone(), api.add_channel_with_config(channels::config(init))));
-        // str0m makes no offer without a change. A restart is a change that is always possible.
-        let ufrag = (ice_restart || !api.has_changes()).then(|| api.ice_restart(true).ufrag);
-        if empty {
-            return Err(Failure("OperationError", "There is nothing to offer: add a track, a transceiver or a data channel first".into()));
+            });
         }
-        let Some((offer, pending)) = api.apply() else {
-            return Err(Failure("OperationError", "There is nothing to offer".into()));
+        if plan.application.is_some_and(|at| at >= plan.media.len()) {
+            has_line = self.channels.add_line(&mut api);
+        }
+        // str0m makes no offer without a change. A restart is a change that is always possible.
+        let credentials = (plan.ice_restart || !api.has_changes()).then(|| api.ice_restart(true));
+        let Some((offer, pending)) = api.apply().filter(|_| has_line) else {
+            return Err(Failure("OperationError", "There were too many offers".into()));
         };
-        self.offer = Some(Offer { pending, ufrag, channel, directions: before });
-        Ok(json!({ "sdp": offer.to_sdp_string(), "mids": mids }))
+        let sdp = offer.to_sdp_string();
+        if let Some(local) = &self.local_offer {
+            // The other side may know the lines already.
+            self.names.pair(&local.sdp, &sdp);
+        }
+        let mids = mids.iter().map(|mid| self.names.outside(mid)).collect();
+        Ok(Offer { plan, pending: Some(pending), sdp: self.names.export(&sdp), mids, credentials, directions })
     }
 
+    /// Gives the lines the directions from before the offers.
+    fn undo(&mut self) {
+        let mut api = self.rtc.sdp_api();
+        for (mid, direction) in [&self.offer, &self.local_offer].into_iter().flatten().flat_map(|offer| &offer.directions) {
+            api.set_direction(*mid, *direction);
+        }
+    }
+
+    fn rollback(&mut self) {
+        self.undo();
+        self.offer = None;
+        if self.local_offer.take().is_some() {
+            // The candidates belonged to that description. The next one tells them again.
+            self.gathered = None;
+        }
+    }
+
+    fn read_offer(&mut self, sdp: &str) -> Result<SdpOffer, Failure> {
+        description::check(sdp).map_err(sdp_failure)?;
+        SdpOffer::from_sdp_string(&self.names.import(sdp)).map_err(sdp_failure)
+    }
+
+    fn accept_offer(&mut self, sdp: &str) -> Result<Value, Failure> {
+        let offer = self.read_offer(sdp)?;
+        self.rollback();
+        let answer = self.rtc.sdp_api().accept_offer(offer).map_err(sdp_failure)?;
+        Ok(json!({ "sdp": self.names.export(&answer.to_sdp_string()) }))
+    }
+
+    /// After an error the right answer can still come.
     fn accept_answer(&mut self, sdp: &str) -> Result<Value, Failure> {
-        let answer = SdpAnswer::from_sdp_string(sdp).map_err(sdp_failure)?;
-        let offer = self.offer.take().ok_or(Failure("InvalidStateError", "There is no offer to answer".into()))?;
-        self.rtc.sdp_api().accept_answer(offer.pending, answer).map_err(sdp_failure)?;
-        if let Some((init, id)) = offer.channel {
-            // It may be closed by now. Then the other side sees it open and close.
-            if self.waiting.iter().any(|waiting| waiting.key == init.key) {
-                self.waiting.retain(|waiting| waiting.key != init.key);
-                self.channels.add(&init, id);
-            } else {
-                self.rtc.direct_api().close_data_channel(id);
-            }
+        let missing = || Failure("InvalidStateError", "There is no offer to answer".into());
+        let offer = self.local_offer.as_ref().ok_or_else(missing)?;
+        description::check_answer(&offer.sdp, sdp).map_err(sdp_failure)?;
+        if offer.pending.is_none() {
+            // The names in `offer.sdp` stay. The other side has seen those.
+            let again = self.make(Plan { media: offer.plan.media.clone(), ..offer.plan })?;
+            self.local_offer.as_mut().ok_or_else(missing)?.pending = again.pending;
+        }
+        let answer = SdpAnswer::from_sdp_string(&self.names.import(sdp)).map_err(sdp_failure)?;
+        let pending = self.local_offer.as_mut().and_then(|offer| offer.pending.take()).ok_or_else(missing)?;
+        self.rtc.sdp_api().accept_answer(pending, answer).map_err(sdp_failure)?;
+        self.offer = None;
+        let credentials = self.local_offer.take().and_then(|offer| offer.credentials);
+        if let Some(credentials) = credentials.filter(|_| description::ice_name(sdp) != self.remote_name) {
+            // str0m has other ones when it made the offer again, and it does not look at them for the first answer.
+            self.rtc.direct_api().set_local_ice_credentials(credentials);
         }
         Ok(Value::Null)
     }
@@ -355,7 +484,12 @@ impl Peer {
     /// What follows from a description of the other side.
     fn described(&mut self, id: RequestId, result: Result<Value, Failure>, sdp: &str, candidates: Vec<String>, now: Instant) {
         if result.is_ok() {
-            self.has_channels |= sdp.lines().any(|line| line.starts_with("m=application ") && !line.starts_with("m=application 0 "));
+            let name = description::ice_name(sdp);
+            if name != self.remote_name {
+                self.remotes.clear();
+                self.remote_name = name;
+            }
+            self.has_channels |= description::has_channels(sdp);
             self.open_waiting();
             for candidate in candidates {
                 let _ = self.add_candidate(&candidate, now);
@@ -364,20 +498,10 @@ impl Peer {
         self.events.push_back(Event::reply(id, result));
     }
 
-    fn rollback(&mut self) {
-        if let Some(offer) = self.offer.take() {
-            let mut api = self.rtc.sdp_api();
-            for (mid, direction) in offer.directions {
-                api.set_direction(mid, direction);
-            }
-        }
-    }
-
     fn open_waiting(&mut self) {
         if self.has_channels {
             for init in std::mem::take(&mut self.waiting) {
-                let id = self.rtc.direct_api().create_data_channel(channels::config(&init));
-                self.channels.add(&init, id);
+                self.channels.open(&mut self.rtc, &init, &mut self.events);
             }
         }
     }
@@ -385,7 +509,7 @@ impl Peer {
     // ---- Candidates ----
 
     fn local_ufrag(&mut self) -> String {
-        let offered = self.offer.as_ref().and_then(|offer| offer.ufrag.clone());
+        let offered = self.local_offer.as_ref().and_then(|offer| offer.credentials.as_ref()).map(|credentials| credentials.ufrag.clone());
         offered.unwrap_or_else(|| self.rtc.direct_api().local_ice_credentials().ufrag)
     }
 
@@ -418,10 +542,11 @@ impl Peer {
     fn look_up(&mut self, lookup: Lookup, host: String, port: u16, now: Instant) {
         let ticket = self.next_ticket;
         self.next_ticket += 1;
+        let server = matches!(lookup, Lookup::Server(_));
         self.lookups.insert(ticket, lookup);
         match host.parse::<IpAddr>() {
             Ok(address) => self.resolved(ticket, Ok(vec![SocketAddr::new(address, port)]), now),
-            Err(_) => self.actions.push_back(Action::Resolve { ticket, host, port }),
+            Err(_) => self.actions.push_back(Action::Resolve { ticket, host, port, server }),
         }
     }
 
@@ -439,7 +564,9 @@ impl Peer {
                         self.ask_mirrors(link, local, Some(&server.url), now);
                     }
                 }
-                if server.relays {
+                if server.relays && server.username.len() > MAX_USER_NAME {
+                    self.say_failure(&server.url, &"The user name is too long".into());
+                } else if server.relays {
                     self.allocate(server, addresses.into(), now);
                 }
             }
@@ -523,11 +650,22 @@ impl Peer {
             return Ok(());
         }
         if words[4].parse::<IpAddr>().is_err() {
+            // Browsers hide the local address behind such a name (draft-ietf-mmusic-mdns-ice-candidates). A question for any
+            // other one would tell a name service that this app talks with the other side, and so would every one for an
+            // app that wants relays only, where such an address is of no use.
+            let hidden = words[4].to_ascii_lowercase().strip_suffix(".local").is_some_and(|name| !name.is_empty() && !name.contains('.'));
+            let busy = self.lookups.values().filter(|lookup| matches!(lookup, Lookup::Candidate(_))).count();
+            if !hidden || self.relay_only || busy >= MAX_NAMES {
+                return Ok(());
+            }
             let (host, port) = (words[4].clone(), words[5].parse().map_err(|_| failure("the port"))?);
             self.look_up(Lookup::Candidate(words), host, port, now);
             return Ok(());
         }
         let candidate = Candidate::from_sdp_string(&words.join(" ")).map_err(|error| failure(&error.to_string()))?;
+        if self.remotes.len() >= MAX_REMOTES || self.remotes.contains(&candidate) {
+            return Ok(());
+        }
         let peer = candidate.addr().ip();
         self.remotes.push(candidate.clone());
         self.rtc.add_remote_candidate(candidate);
@@ -551,7 +689,7 @@ impl Peer {
         let link = self.next_link;
         self.next_link += 1;
         self.actions.push_back(Action::Connect { link, tcp: server.transport != Transport::Udp, address });
-        self.allocations.push(Allocation { server, rest, link, address, relay: None, deadline: Some(now + RELAY_TIMEOUT) });
+        self.allocations.push(Allocation { server, crowded: false, rest, link, address, relay: None, deadline: Some(now + RELAY_TIMEOUT) });
     }
 
     pub fn connected(&mut self, link: LinkId, local: SocketAddr, now: Instant) {
@@ -713,6 +851,13 @@ impl Peer {
             }
             return;
         }
+        if let Some(held) = self.held.as_mut().filter(|_| matches!(data[0], 20..=63)) {
+            if held.len() == HELD_PACKETS {
+                held.pop_front();
+            }
+            held.push_back((source, destination, data.to_vec()));
+            return;
+        }
         match self.rtc.handle_input(input) {
             Ok(()) => {
                 self.drain(now);
@@ -755,6 +900,9 @@ impl Peer {
         let turn_now = self.turn_time(now);
         for allocation in &mut self.allocations {
             if let Some(relay) = allocation.relay.as_mut().filter(|relay| relay.address == Some(packet.source)) {
+                if allocation.crowded {
+                    return;
+                }
                 let mut out = vec![];
                 relay.send(packet.destination, &packet.contents, turn_now, &mut out);
                 let link = allocation.link;
@@ -836,15 +984,15 @@ impl Peer {
             E::MediaData(data) => {
                 if !self.flowing.contains(&data.mid) {
                     self.flowing.push(data.mid);
-                    self.say(json!({ "type": "media", "mid": data.mid.to_string() }));
+                    self.say(json!({ "type": "media", "mid": self.names.outside(&data.mid) }));
                 }
             }
             E::PeerStats(stats) => self.stats.peer = Some(stats),
             E::MediaIngressStats(stats) => {
-                self.stats.inbound.insert(stats.mid.to_string(), stats);
+                self.stats.inbound.insert(self.names.outside(&stats.mid), stats);
             }
             E::MediaEgressStats(stats) => {
-                self.stats.outbound.insert(stats.mid.to_string(), stats);
+                self.stats.outbound.insert(self.names.outside(&stats.mid), stats);
             }
             _ => {}
         }

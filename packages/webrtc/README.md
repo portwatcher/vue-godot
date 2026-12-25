@@ -69,6 +69,11 @@ For the global types, add `import '@vue-godot/webrtc/globals'` next to the one o
 | `isWebRTCSupported()` | | Whether the add-on is in the project and works on this platform |
 
 The connection works in a thread of its own. JavaScript gets its events once for each frame, so an answer takes at least a frame.
+As in a browser, each event is a task of its own: code after an `await` runs before the next event, so a handler that it sets does
+not miss the first message.
+
+An app that takes no events, because it is in the background or busy, does not lose messages. When 8 MiB wait for it, the other
+side has to wait too.
 
 ### ICE servers
 
@@ -76,10 +81,16 @@ The connection works in a thread of its own. JavaScript gets its events once for
 other side never sees an address of the device. A TLS server needs a certificate that the system trusts, or one in the project
 setting `network/tls/certificate_bundle_override`. A server that refuses or does not answer gives `icecandidateerror`.
 
+The other side can send candidates with a host name. Only the names that browsers use to hide an address (`….local`) are looked
+up, at most 16 for a connection, and none at all with `iceTransportPolicy: 'relay'`. A connection keeps the first 100 candidates of
+the other side.
+
 ### Data channels
 
 `send()` puts a message into a queue without a limit. To send a file, wait for `bufferedamountlow` when `bufferedAmount` gets large.
-A message can have 256 KiB, or less if the other side says so: `send()` throws a `TypeError` for a larger one.
+A message can have 256 KiB, or less if the other side says so in its first description: `send()` throws a `TypeError` for a larger
+one. The label and the protocol of a channel can have 1,488 bytes together, less than the 65,535 for each in a browser:
+`createDataChannel()` throws a `TypeError` for longer ones.
 
 ### Statistics
 
@@ -95,7 +106,7 @@ The Godot class of the add-on, a `RefCounted`. The package is its only caller.
 |---|---|
 | `command(json)` | One command. `native/core/src/protocol.rs` has the list. Returns false for one that it does not know |
 | `send(key, binary, data)` | A message for a data channel |
-| `take_events()` | What happened since the last call: a `String` with JSON, or the key of a channel followed by a `String` or a `PackedByteArray` |
+| `take_events()` | What happened since the last call: a `String` with JSON, or for a message the key of a channel, whether it is binary, and a `String` or a `PackedByteArray`. A text with a NUL character comes as bytes in UTF-8, because a `String` cannot have one |
 | `close()` | Tells the other side and ends the thread. Freeing the object does the same |
 
 ## Limits
@@ -108,6 +119,11 @@ The Godot class of the add-on, a `RefCounted`. The package is its only caller.
 - There are no provisional answers (`pranswer`), no DTMF, no `RTCDtlsTransport` and `RTCIceTransport` objects, and no ICE over TCP
   without a TURN server.
 - TURN servers relay over IPv4.
+- A user name for a TURN server can have 509 bytes, as in Chrome.
+- An error inside the native part ends one connection, not the app: its `connectionState` becomes `failed`, its channels close, and
+  its open requests fail with an `OperationError`.
+- A look-up of a host name cannot be stopped. When the app ends during one, its thread can live a little longer than the add-on. On
+  macOS the app ends normally. Android and Windows are not tested yet.
 - A stopped transceiver keeps its media line, as `inactive`.
 
 ## Tests
@@ -115,8 +131,8 @@ The Godot class of the add-on, a `RefCounted`. The package is its only caller.
 | Command | Description |
 |---|---|
 | `npm test` | The JavaScript part, with a stand-in for the native one |
-| `npm run test:core` | The native core without Godot, in a simulated network with address translation, loss, STUN and TURN, and with real sockets |
-| `npm run smoke` | The add-on in Godot with Chrome: both directions, hidden addresses, TURN over UDP, TCP and TLS, new media and ICE restarts. Needs `GODOT_BIN`, `CHROME_BIN` (a Chrome for tests) and the native build. It makes no sound and uses no camera or microphone |
+| `npm run test:core` | The native core without Godot, in a simulated network with address translation, loss, damage, STUN and TURN, and with real sockets. `tests/hostile.rs` has what a wrong or hostile other side can send |
+| `npm run smoke` | The add-on in Godot with Chrome: both directions, hidden addresses, TURN over UDP, TCP and TLS, new media, ICE restarts and offers of both sides at once. Needs `GODOT_BIN`, `CHROME_BIN` (a Chrome for tests) and the native build. It makes no sound and uses no camera or microphone |
 
 ## Third-party software
 
@@ -126,7 +142,8 @@ The add-on contains Rust crates, the Rust standard library and godot-cpp. Their 
 ## Requirements
 
 - Node.js 20 or later
-- Godot 4.8 or later, and the Godot JavaScript Runtime
+- Godot 4.8 or later, and the Godot JavaScript Runtime 0.4.0 or later. An older one runs promises once for each frame, so only one
+  event for each frame would arrive
 - `@vue-godot/browser`
 - For the native build: Rust and the tools of godot-cpp
 

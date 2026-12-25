@@ -2,27 +2,66 @@
 
 use crate::LinkId;
 use crate::peer::{Action, Peer};
-use crate::protocol::{Command, Event};
+use crate::protocol::{Command, Event, Failure};
 use mio::net::{TcpStream, UdpSocket};
 use mio::{Interest, Poll, Token, Waker};
 use std::collections::{HashMap, VecDeque};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const WAKE: Token = Token(0);
+/// Packets to read from one socket before the others, the timers and the sending get their turn.
+const BATCH: usize = 64;
+/// Bytes for a TURN server that the system has not taken. With more than this, new packets are lost.
+const TCP_BACKLOG: usize = 256 * 1024;
+/// Bytes that wait for the app. With more than this, no messages come in until half of it is gone.
+const EVENT_BACKLOG: usize = 8 * 1024 * 1024;
+/// Names from the other sides of all connections: how many at the same time, and how many wait.
+const NAME_THREADS: usize = 4;
+const NAME_QUEUE: usize = 64;
 
 enum Message {
     Command(Command),
     Send { key: u32, binary: bool, data: Vec<u8> },
     Resolved(u32, Result<Vec<SocketAddr>, String>),
     Close,
+    #[cfg(test)]
+    Panic,
 }
 
-type Events = Arc<Mutex<VecDeque<Event>>>;
+/// What the app has not taken yet. It takes nothing while it is in the background or busy.
+#[derive(Default)]
+struct Queue {
+    list: VecDeque<Event>,
+    bytes: usize,
+    full: bool,
+}
+
+impl Queue {
+    fn add(&mut self, events: impl IntoIterator<Item = Event>) {
+        for event in events {
+            self.bytes += event.size();
+            self.list.push_back(event);
+        }
+        self.full |= self.bytes > EVENT_BACKLOG;
+    }
+
+    /// The next event, and whether there is room again now.
+    fn take(&mut self) -> (Option<Event>, bool) {
+        let event = self.list.pop_front();
+        self.bytes -= event.as_ref().map_or(0, Event::size);
+        let room = self.full && self.bytes < EVENT_BACKLOG / 2;
+        self.full &= !room;
+        (event, room)
+    }
+}
+
+type Events = Arc<Mutex<Queue>>;
 
 /// What the owner of a connection holds. Dropping it closes the connection.
 pub struct Handle {
@@ -49,6 +88,8 @@ impl Handle {
             poll,
             peer: Peer::new(Instant::now()),
             links: HashMap::new(),
+            unread: vec![],
+            held: false,
             messages,
             input: input.clone(),
             waker: waker.clone(),
@@ -73,7 +114,11 @@ impl Handle {
     }
 
     pub fn next(&self) -> Option<Event> {
-        locked(&self.events).pop_front()
+        let (event, room) = locked(&self.events).take();
+        if room {
+            let _ = self.waker.wake();
+        }
+        event
     }
 }
 
@@ -96,13 +141,17 @@ pub fn finish() {
 enum Link {
     Host(UdpSocket),
     Udp(UdpSocket),
-    Tcp { stream: TcpStream, connected: bool, out: Vec<u8> },
+    Tcp { stream: TcpStream, connected: bool, out: Vec<u8>, crowded: bool },
 }
 
 struct Worker {
     poll: Poll,
     peer: Peer,
     links: HashMap<LinkId, Link>,
+    /// Links that still had packets after the last batch. The system tells that only once.
+    unread: Vec<LinkId>,
+    /// Whether the peer lets no messages in.
+    held: bool,
     messages: Receiver<Message>,
     input: Sender<Message>,
     waker: Arc<Waker>,
@@ -135,46 +184,136 @@ fn local_addresses() -> Vec<IpAddr> {
     chosen
 }
 
+type Lookup = Box<dyn FnOnce() + Send>;
+
+/// Looks up names that the other sides sent. They are few, but somebody could send many, so they share some threads.
+#[derive(Default)]
+struct NameService {
+    waiting: VecDeque<Lookup>,
+    threads: usize,
+}
+
+static NAMES: Mutex<NameService> = Mutex::new(NameService { waiting: VecDeque::new(), threads: 0 });
+
+impl NameService {
+    /// False when too many wait already.
+    fn add(lookup: Lookup) -> bool {
+        let mut names = locked(&NAMES);
+        if names.waiting.len() >= NAME_QUEUE {
+            return false;
+        }
+        names.waiting.push_back(lookup);
+        if names.threads < NAME_THREADS && start_name_thread(NameService::run) {
+            names.threads += 1;
+        }
+        names.threads > 0
+    }
+
+    fn run() {
+        loop {
+            let mut names = locked(&NAMES);
+            let Some(lookup) = names.waiting.pop_front() else {
+                names.threads -= 1;
+                return;
+            };
+            drop(names);
+            lookup();
+        }
+    }
+}
+
+fn start_name_thread(work: impl FnOnce() + Send + 'static) -> bool {
+    std::thread::Builder::new().name("webrtc-names".into()).spawn(work).is_ok()
+}
+
 impl Worker {
     fn run(mut self) {
         let mut ready = mio::Events::with_capacity(64);
         let mut buffer = vec![0; 65536];
-        loop {
-            let next = self.work();
-            let wait = next.saturating_duration_since(Instant::now());
-            match self.poll.poll(&mut ready, Some(wait)) {
-                Err(error) if error.kind() != ErrorKind::Interrupted => return,
-                _ => {}
-            }
-            while let Ok(message) = self.messages.try_recv() {
-                let now = Instant::now();
-                match message {
-                    Message::Command(command) => self.peer.command(command, now),
-                    Message::Send { key, binary, data } => self.peer.send(key, binary, data),
-                    Message::Resolved(ticket, result) => self.peer.resolved(ticket, result, now),
-                    Message::Close => {
-                        self.peer.close(now);
-                        self.act();
-                        return;
-                    }
-                }
-            }
-            for event in ready.iter().filter(|event| event.token() != WAKE) {
-                self.serve(event.token().0, event.is_writable(), &mut buffer);
+        // A panic is a mistake in this library or in one that it uses, and the other side can have caused it. It ends
+        // this connection, but not the app.
+        while let Ok(goes_on) = catch_unwind(AssertUnwindSafe(|| self.turn(&mut ready, &mut buffer))) {
+            if !goes_on {
+                return;
             }
         }
+        self.fail();
+    }
+
+    /// What is left after a panic. JavaScript ends everything that is open, and new requests get an error.
+    fn fail(self) {
+        let Worker { peer, links, messages, input, events, .. } = self;
+        // Its state may be broken, so this can panic too.
+        let _ = catch_unwind(AssertUnwindSafe(|| drop((peer, links))));
+        drop(input);
+        locked(&events).add([Event::Json(serde_json::json!({ "type": "broken" }))]);
+        for message in messages {
+            match message {
+                Message::Command(command) => {
+                    let failure = || Failure("OperationError", "The connection ended because of an internal error".into());
+                    locked(&events).add(command.request().map(|id| Event::reply(id, Err(failure()))));
+                }
+                Message::Close => return,
+                _ => {}
+            }
+        }
+    }
+
+    /// One round of work and waiting. False when it was the last one.
+    fn turn(&mut self, ready: &mut mio::Events, buffer: &mut [u8]) -> bool {
+        let next = self.work();
+        let wait = if self.unread.is_empty() { next.saturating_duration_since(Instant::now()) } else { Duration::ZERO };
+        match self.poll.poll(ready, Some(wait)) {
+            Err(error) if error.kind() != ErrorKind::Interrupted => return false,
+            _ => {}
+        }
+        while let Ok(message) = self.messages.try_recv() {
+            let now = Instant::now();
+            match message {
+                Message::Command(command) => self.peer.command(command, now),
+                Message::Send { key, binary, data } => self.peer.send(key, binary, data),
+                Message::Resolved(ticket, result) => self.peer.resolved(ticket, result, now),
+                Message::Close => {
+                    self.peer.close(now);
+                    self.act();
+                    return false;
+                }
+                #[cfg(test)]
+                Message::Panic => panic!("a test"),
+            }
+        }
+        let mut links = std::mem::take(&mut self.unread);
+        for event in ready.iter().filter(|event| event.token() != WAKE) {
+            let link = event.token().0;
+            if event.is_writable() {
+                self.greet(link);
+                self.flush(link);
+            }
+            if !links.contains(&link) {
+                links.push(link);
+            }
+        }
+        links.retain(|link| self.read(*link, buffer));
+        self.unread = links;
+        true
     }
 
     /// Lets the peer work until it has nothing more to do, and gives the time of its next work.
     fn work(&mut self) -> Instant {
         loop {
             let next = self.peer.poll(Instant::now());
-            if !self.act() {
-                if !self.peer.events.is_empty() {
-                    locked(&self.events).append(&mut self.peer.events);
-                }
+            if self.act() {
+                continue;
+            }
+            let mut queue = locked(&self.events);
+            queue.add(self.peer.events.drain(..));
+            let full = queue.full;
+            drop(queue);
+            if full == self.held {
                 return next;
             }
+            self.held = full;
+            self.peer.hold(full, Instant::now());
         }
     }
 
@@ -187,7 +326,7 @@ impl Worker {
                     self.bind();
                     again = true;
                 }
-                Action::Resolve { ticket, host, port } => self.resolve(ticket, host, port),
+                Action::Resolve { ticket, host, port, server } => self.resolve(ticket, host, port, server),
                 Action::Connect { link, tcp, address } => {
                     if let Err(error) = self.connect(link, tcp, address) {
                         self.peer.disconnected(link, &error.to_string(), Instant::now());
@@ -223,22 +362,25 @@ impl Worker {
         self.peer.all_bound();
     }
 
-    /// The system's name service can take seconds, so it gets a thread of its own.
-    fn resolve(&self, ticket: u32, host: String, port: u16) {
+    /// The system's name service can take seconds, so it does not work on this thread. A server gets a thread of its own.
+    fn resolve(&self, ticket: u32, host: String, port: u16, server: bool) {
         let (input, waker) = (self.input.clone(), self.waker.clone());
         let look_up = move || {
             let result = (host.as_str(), port).to_socket_addrs().map(Iterator::collect).map_err(|error| error.to_string());
             let _ = input.send(Message::Resolved(ticket, result));
             let _ = waker.wake();
         };
-        let _ = std::thread::Builder::new().name("webrtc-names".into()).spawn(look_up);
+        if !(if server { start_name_thread(look_up) } else { NameService::add(Box::new(look_up)) }) {
+            let _ = self.input.send(Message::Resolved(ticket, Err("Too many names to look up".into())));
+            let _ = self.waker.wake();
+        }
     }
 
     fn connect(&mut self, link: LinkId, tcp: bool, address: SocketAddr) -> std::io::Result<()> {
         if tcp {
             let mut stream = TcpStream::connect(address)?;
             self.poll.registry().register(&mut stream, Token(link), Interest::READABLE | Interest::WRITABLE)?;
-            self.links.insert(link, Link::Tcp { stream, connected: false, out: vec![] });
+            self.links.insert(link, Link::Tcp { stream, connected: false, out: vec![], crowded: false });
         } else {
             let any: IpAddr = if address.is_ipv4() { Ipv4Addr::UNSPECIFIED.into() } else { Ipv6Addr::UNSPECIFIED.into() };
             let mut socket = UdpSocket::bind(SocketAddr::new(any, 0))?;
@@ -265,23 +407,24 @@ impl Worker {
     }
 
     fn flush(&mut self, link: LinkId) {
-        let Some(Link::Tcp { stream, connected: true, out }) = self.links.get_mut(&link) else { return };
-        while !out.is_empty() {
+        let Some(Link::Tcp { stream, connected, out, crowded }) = self.links.get_mut(&link) else { return };
+        while *connected && !out.is_empty() {
             match stream.write(out) {
                 Ok(count) => drop(out.drain(..count)),
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
                 // The next event says that there is room again, or that the connection is gone.
-                Err(_) => return,
+                Err(_) => break,
             }
+        }
+        if *crowded != (out.len() > TCP_BACKLOG) {
+            *crowded = !*crowded;
+            self.peer.crowded(link, *crowded);
         }
     }
 
-    fn serve(&mut self, link: LinkId, writable: bool, buffer: &mut [u8]) {
-        if writable {
-            self.greet(link);
-            self.flush(link);
-        }
-        loop {
+    /// Reads some packets. True when there may be more.
+    fn read(&mut self, link: LinkId, buffer: &mut [u8]) -> bool {
+        for _ in 0..BATCH {
             let now = Instant::now();
             // Fetched for each packet, because a packet can close the link.
             let result = match self.links.get_mut(&link) {
@@ -291,24 +434,25 @@ impl Worker {
                     Ok(0) => Err(ErrorKind::ConnectionAborted.into()),
                     result => result.and_then(|count| Ok((count, stream.peer_addr()?))),
                 },
-                _ => return,
+                _ => return false,
             };
             match result {
                 Ok((count, from)) => self.peer.receive(link, from, &buffer[..count], now),
-                Err(error) if error.kind() == ErrorKind::WouldBlock => return,
+                Err(error) if error.kind() == ErrorKind::WouldBlock => return false,
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
                 // Windows reports an earlier packet that nobody took. The socket still works.
                 Err(error) if matches!(self.links.get(&link), Some(Link::Host(_))) => {
                     if error.kind() != ErrorKind::ConnectionReset {
-                        return;
+                        return false;
                     }
                 }
                 Err(error) => {
                     self.peer.disconnected(link, &error.to_string(), now);
-                    return;
+                    return false;
                 }
             }
         }
+        true
     }
 
     /// A TCP connection is open when the system knows the other end.
@@ -327,6 +471,78 @@ impl Worker {
             }
             // Not yet.
             _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    fn wait(handle: &Handle, what: impl Fn(&Value) -> bool) -> Value {
+        let end = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < end {
+            match handle.next() {
+                Some(Event::Json(event)) if what(&event) => return event,
+                Some(_) => {}
+                None => std::thread::sleep(Duration::from_millis(1)),
+            }
+        }
+        panic!("too late");
+    }
+
+    #[test]
+    fn a_panic_ends_one_connection() {
+        let stats = |id| Command::Stats { id };
+        let (broken, other) = (Handle::new().unwrap(), Handle::new().unwrap());
+        broken.tell(Message::Panic);
+        broken.command(stats(1));
+        wait(&broken, |event| event["type"] == "broken");
+        assert_eq!(wait(&broken, |event| event["id"] == 1)["error"]["name"], "OperationError");
+        broken.command(stats(2));
+        assert_eq!(wait(&broken, |event| event["id"] == 2)["error"]["name"], "OperationError");
+        broken.send(0, true, vec![1]);
+        other.command(stats(3));
+        assert!(wait(&other, |event| event["id"] == 3)["value"].is_object());
+        drop((broken, other));
+        finish();
+    }
+
+    #[test]
+    fn a_full_queue() {
+        let mut queue = Queue::default();
+        let message = || Event::Data { key: 1, binary: true, data: vec![0; EVENT_BACKLOG / 4] };
+        queue.add((0..3).map(|_| message()));
+        assert!(!queue.full);
+        queue.add([message()]);
+        assert!(queue.full);
+        let room: Vec<bool> = std::iter::repeat_with(|| queue.take()).map_while(|(event, room)| event.map(|_| room)).collect();
+        assert_eq!(room, [false, false, true, false]);
+        assert_eq!((queue.bytes, queue.full), (0, false));
+        // An event counts even when it has no data.
+        queue.add((0..EVENT_BACKLOG / 64).map(|n| Event::Json(json!({ "n": n }))));
+        assert!(queue.bytes >= EVENT_BACKLOG);
+    }
+
+    #[test]
+    fn names_wait_for_a_thread() {
+        let (done, results) = channel();
+        let (go, gate) = channel::<()>();
+        let gate = Arc::new(Mutex::new(gate));
+        let mut taken = 0;
+        for n in 0..200 {
+            let (done, gate) = (done.clone(), gate.clone());
+            taken += usize::from(NameService::add(Box::new(move || {
+                let _ = locked(&gate).recv();
+                let _ = done.send(n);
+            })));
+        }
+        assert!((NAME_QUEUE..=NAME_QUEUE + NAME_THREADS).contains(&taken), "{taken}");
+        assert!(locked(&NAMES).threads <= NAME_THREADS);
+        drop(go);
+        for _ in 0..taken {
+            results.recv_timeout(Duration::from_secs(20)).unwrap();
         }
     }
 }

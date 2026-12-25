@@ -187,7 +187,10 @@ impl Relay {
         let mut plain = vec![];
         if let Some(tls) = &mut self.tls {
             while !data.is_empty() {
-                tls.read_tls(&mut data).map_err(|error| error.to_string())?;
+                // After its goodbye the server has nothing more to say, and rustls leaves the bytes where they are.
+                if tls.read_tls(&mut data).map_err(|error| error.to_string())? == 0 {
+                    return Err("The TURN server ended the connection".into());
+                }
                 let state = tls.process_new_packets().map_err(|error| error.to_string())?;
                 let start = plain.len();
                 plain.resize(start + state.plaintext_bytes_to_read(), 0);

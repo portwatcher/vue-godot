@@ -40,6 +40,8 @@ export type NativeCommand =
     }
   | ({ op: 'openChannel' } & NativeChannel)
   | { op: 'closeChannel'; key: number }
+  /** The offer that was created last is the local description now. */
+  | { op: 'useOffer' }
   | { op: 'rollback' }
   | { op: 'gather' }
 
@@ -58,7 +60,8 @@ export interface NativeReplies {
   acceptOffer: { sdp: string }
   acceptAnswer: null
   addCandidate: null
-  stats: NativeStats
+  /** Null when the connection closes before the first numbers. */
+  stats: NativeStats | null
 }
 
 export type IceState =
@@ -107,6 +110,8 @@ export type NativeEvent =
   | { type: 'channelSent'; key: number; bytes: number }
   | { type: 'channelClosed'; key: number }
   | { type: 'log'; text: string }
+  /** An error inside the native part ended the connection. Requests get an error from now on. */
+  | { type: 'broken' }
 
 export interface NativeCandidateStats {
   address: string
@@ -166,11 +171,17 @@ export interface NativeConnection {
   close(): void
 }
 
+export interface Frames {
+  /** Calls the callback once more, in this frame, as a task of its own. */
+  again(): void
+  stop(): void
+}
+
 /** Godot, or a stand-in for it in the unit tests. */
 export interface Host {
   open(): NativeConnection
-  /** Calls `callback` once for each frame. Returns the way to stop it. */
-  everyFrame(callback: () => void): () => void
+  /** Calls `callback` once for each frame. */
+  everyFrame(callback: () => void): Frames
   /** The certificate authorities as PEM text. */
   certificates(): string
 }

@@ -1,5 +1,6 @@
 import { createDOMException } from '@vue-godot/browser'
 import type { NativeServer } from './native.js'
+import { encodeText } from './text.js'
 
 export interface GodotRTCIceServer {
   urls: string | string[]
@@ -18,11 +19,30 @@ export interface GodotRTCConfiguration {
   iceCandidatePoolSize?: number
 }
 
+/** The longest user name in a STUN message (RFC 8489). */
+const MAX_USER_NAME_BYTES = 509
+
+/** Null becomes the text `null`, as in a browser. */
+const readText = (value: unknown): string | undefined =>
+  value === undefined ? undefined : String(value)
+
+/** Another value must be an error: this one can be there to hide the address of the device. */
+export function readRelayOnly({ iceTransportPolicy = 'all' }: GodotRTCConfiguration): boolean {
+  if (iceTransportPolicy !== 'all' && iceTransportPolicy !== 'relay') {
+    throw new TypeError(
+      `iceTransportPolicy is 'all' or 'relay', not '${String(iceTransportPolicy)}'.`,
+    )
+  }
+  return iceTransportPolicy === 'relay'
+}
+
 export function readServers(
   configuration: GodotRTCConfiguration,
 ): NativeServer[] {
   return (configuration.iceServers ?? []).map((server) => {
-    const urls = [server.urls].flat()
+    const urls = [server.urls].flat().map(String)
+    const username = readText(server.username)
+    const credential = readText(server.credential)
     if (urls.length === 0) {
       throw createDOMException('An ICE server needs a URL.', 'SyntaxError')
     }
@@ -34,21 +54,21 @@ export function readServers(
           'SyntaxError',
         )
       }
-      if (
-        scheme.startsWith('turn') &&
-        (server.username === undefined || server.credential === undefined)
-      ) {
+      if (!scheme.startsWith('turn')) continue
+      if (!username || !credential) {
         throw createDOMException(
           'A TURN server needs a username and a credential.',
           'InvalidAccessError',
         )
       }
+      if (encodeText(username).length > MAX_USER_NAME_BYTES) {
+        throw createDOMException(
+          'The username for a TURN server is too long.',
+          'InvalidAccessError',
+        )
+      }
     }
-    return {
-      urls,
-      username: server.username,
-      credential: server.credential,
-    }
+    return { urls, username, credential }
   })
 }
 

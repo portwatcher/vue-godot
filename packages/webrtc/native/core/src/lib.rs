@@ -3,6 +3,7 @@
 //! what the GDExtension calls. The rules of the JavaScript API are in the TypeScript part of the package.
 
 mod channels;
+mod description;
 pub mod ffi;
 mod net;
 mod peer;

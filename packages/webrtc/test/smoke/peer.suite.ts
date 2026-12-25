@@ -52,6 +52,36 @@ async function until(what: string, done: () => unknown, ms = 15_000): Promise<nu
   return Math.round(performance.now() - start)
 }
 
+/** Two connections in this app, each with the candidates of the other. */
+function withPair(
+  run: (a: GodotRTCPeerConnection, b: GodotRTCPeerConnection) => Promise<unknown>,
+): () => Promise<unknown> {
+  return async () => {
+    const [a, b] = [new GodotRTCPeerConnection(), new GodotRTCPeerConnection()]
+    try {
+      for (const [from, to] of [[a, b], [b, a]] as const) {
+        from.onicecandidate = ({ candidate }) => void to.addIceCandidate(candidate)
+      }
+      return await run(a, b)
+    } finally {
+      a.close()
+      b.close()
+    }
+  }
+}
+
+async function negotiate(a: GodotRTCPeerConnection, b: GodotRTCPeerConnection): Promise<void> {
+  await a.setLocalDescription()
+  await b.setRemoteDescription(a.localDescription!)
+  await b.setLocalDescription()
+  await a.setRemoteDescription(b.localDescription!)
+}
+
+const nextMessage = (channel: GodotRTCDataChannel) =>
+  new Promise<string | ArrayBuffer>((resolve) =>
+    channel.addEventListener('message', ({ data }) => resolve(data), { once: true }),
+  )
+
 /** A connection here with one in Chrome, and the candidates of both. */
 class Session {
   readonly pc: GodotRTCPeerConnection
@@ -59,6 +89,8 @@ class Session {
   readonly tracks: GodotMediaStreamTrack[] = []
   readonly messages: (string | ArrayBuffer)[] = []
   private readonly waiting: GodotRTCIceCandidateInit[] = []
+  /** Chrome has not taken the offer that the candidates are for. */
+  ignored = false
   private exchanging = false
   private running = true
 
@@ -69,7 +101,7 @@ class Session {
   ) {
     this.pc = new GodotRTCPeerConnection(configuration)
     this.pc.onicecandidate = ({ candidate }) => {
-      if (candidate) void chrome('candidate', candidate)
+      if (candidate && !this.ignored) void chrome('candidate', candidate)
     }
     this.pc.ontrack = ({ track }) => this.tracks.push(track)
   }
@@ -212,62 +244,106 @@ export default createSuite(() => [
   ],
   [
     'two connections in one app',
-    async () => {
-      const [a, b] = [new GodotRTCPeerConnection(), new GodotRTCPeerConnection()]
-      try {
-        for (const [from, to] of [[a, b], [b, a]] as const) {
-          from.onicecandidate = ({ candidate }) => void to.addIceCandidate(candidate)
-        }
-        const main = a.createDataChannel('main')
-        const options = { negotiated: true, id: 9, ordered: false, maxRetransmits: 0 }
-        const [left, right] = [a.createDataChannel('n', options), b.createDataChannel('n', options)]
-        let other: GodotRTCDataChannel | undefined
-        b.ondatachannel = ({ channel }) => (other = channel)
-        const start = performance.now()
-        await a.setLocalDescription()
-        await b.setRemoteDescription(a.localDescription!)
-        await b.setLocalDescription()
-        await a.setRemoteDescription(b.localDescription!)
-        await until('the channels', () => [main, left, right, other].every((one) => one?.readyState === 'open'))
-        const opened = Math.round(performance.now() - start)
+    withPair(async (a, b) => {
+      const main = a.createDataChannel('main')
+      const options = { negotiated: true, id: 9, ordered: false, maxRetransmits: 0 }
+      const [left, right] = [a.createDataChannel('n', options), b.createDataChannel('n', options)]
+      let other: GodotRTCDataChannel | undefined
+      b.ondatachannel = ({ channel }) => (other = channel)
+      const start = performance.now()
+      await negotiate(a, b)
+      await until('the channels', () => [main, left, right, other].every((one) => one?.readyState === 'open'))
+      const opened = Math.round(performance.now() - start)
 
-        // 16 MB with a window, as an app sends a file.
-        const piece = new Uint8Array(64 * 1024).map((_, at) => at & 255)
-        let received = 0
-        let wrong = 0
-        other!.onmessage = ({ data }) => {
-          const bytes = new Uint8Array(data as ArrayBuffer)
-          received += bytes.length
-          if (bytes[777] !== (777 & 255)) wrong++
-        }
-        const begin = performance.now()
-        main.bufferedAmountLowThreshold = 512 * 1024
-        for (let count = 0; count < 256; count++) {
-          if (main.bufferedAmount > 1024 * 1024) {
-            await new Promise((resolve) => main.addEventListener('bufferedamountlow', resolve, { once: true }))
-          }
-          main.send(piece)
-        }
-        await until('the file', () => received === 256 * piece.length)
-        const seconds = (performance.now() - begin) / 1000
-        equal(wrong, 0)
-        await until('the end of the buffer', () => main.bufferedAmount === 0)
-
-        const texts: unknown[] = []
-        right.onmessage = ({ data }) => texts.push(data)
-        left.send('grüße 👋')
-        await until('the text', () => texts.length > 0)
-        equal(texts, ['grüße 👋'])
-        main.close()
-        await until('the end of the channel', () => other?.readyState === 'closed')
-        a.close()
-        await until('the end', () => right.readyState === 'closed')
-        return `open after ${opened} ms, ${(16 / seconds).toFixed(0)} MB/s`
-      } finally {
-        a.close()
-        b.close()
+      // 16 MB with a window, as an app sends a file.
+      const piece = new Uint8Array(64 * 1024).map((_, at) => at & 255)
+      let received = 0
+      let wrong = 0
+      other!.onmessage = ({ data }) => {
+        const bytes = new Uint8Array(data as ArrayBuffer)
+        received += bytes.length
+        if (bytes[777] !== (777 & 255)) wrong++
       }
-    },
+      const begin = performance.now()
+      main.bufferedAmountLowThreshold = 512 * 1024
+      for (let count = 0; count < 256; count++) {
+        if (main.bufferedAmount > 1024 * 1024) {
+          await new Promise((resolve) => main.addEventListener('bufferedamountlow', resolve, { once: true }))
+        }
+        main.send(piece)
+      }
+      await until('the file', () => received === 256 * piece.length)
+      const seconds = (performance.now() - begin) / 1000
+      equal(wrong, 0)
+      await until('the end of the buffer', () => main.bufferedAmount === 0)
+
+      const texts: unknown[] = []
+      right.onmessage = ({ data }) => texts.push(data)
+      left.send('grüße 👋')
+      await until('the text', () => texts.length > 0)
+      equal(texts, ['grüße 👋'])
+      main.close()
+      await until('the end of the channel', () => other?.readyState === 'closed')
+      a.close()
+      await until('the end', () => right.readyState === 'closed')
+      return `open after ${opened} ms, ${(16 / seconds).toFixed(0)} MB/s`
+    }),
+  ],
+  [
+    'code that waits for one event at a time',
+    withPair(async (a, b) => {
+      const main = a.createDataChannel('main')
+      const texts = ['a\0b', '\0', 'three', 'x'.repeat(100_000)]
+      main.onopen = () => {
+        for (const text of texts) main.send(text)
+        main.send(new Uint8Array([0, 1, 0]))
+      }
+      const incoming = new Promise<GodotRTCDataChannel>((resolve) => {
+        b.ondatachannel = ({ channel }) => resolve(channel)
+      })
+      await negotiate(a, b)
+      const other = await incoming
+      equal(other.readyState, 'open')
+      for (const text of texts) check((await nextMessage(other)) === text, JSON.stringify(text.slice(0, 9)))
+      equal([...new Uint8Array((await nextMessage(other)) as ArrayBuffer)], [0, 1, 0])
+
+      // Small ones are where a task for each event costs the most.
+      const count = 20_000
+      let received = 0
+      let busy = 0
+      let last = performance.now()
+      other.onmessage = () => {
+        const now = performance.now()
+        if (now - last < 1) busy += now - last
+        last = now
+        received++
+      }
+      const start = performance.now()
+      for (let n = 0; n < count; n++) main.send('small message')
+      await until('all messages', () => received === count, 60_000)
+      const ms = performance.now() - start
+      return `${count} small messages in ${ms.toFixed(0)} ms, ${((busy * 1000) / count).toFixed(1)} µs between two of one frame`
+    }),
+  ],
+  [
+    'an app that takes no events for a while',
+    withPair(async (a, b) => {
+      const main = a.createDataChannel('main')
+      let received = 0
+      b.ondatachannel = ({ channel }) => {
+        channel.onmessage = ({ data }) => (received += (data as ArrayBuffer).byteLength)
+      }
+      await negotiate(a, b)
+      await until('the channel', () => main.readyState === 'open')
+      const piece = new Uint8Array(200_000)
+      for (let count = 0; count < 200; count++) main.send(piece)
+      // Nothing runs in this app, but the threads of both connections go on.
+      const end = performance.now() + 3000
+      while (performance.now() < end);
+      const start = performance.now()
+      await until('everything', () => received === 200 * piece.length, 30_000)
+      return `40 MB ${Math.round(performance.now() - start)} ms after the pause`
+    }),
   ],
   [
     'Chrome offers picture, sound and a channel',
@@ -364,6 +440,61 @@ export default createSuite(() => [
       await delay(300)
       await until('the connection', () => ['connected', 'completed'].includes(pc.iceConnectionState))
       check((await session.flow('video')) > 1000, 'after our own restart')
+    }),
+  ],
+  [
+    'both sides offer at once, with a channel that both open',
+    withChrome(async (session) => {
+      const { pc } = session
+      const options = { negotiated: true, id: 0 }
+      const channel = session.listen(pc.createDataChannel('both', options))
+      await chrome('openChannel', 'both', options)
+      pc.addTransceiver('video', { direction: 'recvonly' })
+      session.ignored = true
+      await pc.setLocalDescription()
+      await until('the candidates', () => pc.iceGatheringState === 'complete')
+      session.ignored = false
+      // This side is the polite one: it takes its own offer back.
+      await session.accept()
+      await session.connected()
+      check(pc.localDescription?.sdp.includes('a=candidate:'), 'the candidates are in the answer too')
+      await until('the channel', () => channel.readyState === 'open')
+      channel.send('x')
+      await until('the answer', () => session.messages[0] === 'echo x')
+      // Now its own offer, twice before the answer comes.
+      await pc.setLocalDescription()
+      const first = pc.localDescription
+      pc.addTransceiver('audio', { direction: 'recvonly' })
+      await pc.createOffer()
+      await pc.setRemoteDescription(await chrome<GodotRTCSessionDescriptionInit>('answer', first, ['video']))
+      check((await session.flow('video')) > 1000, 'the picture flows')
+      await until('the next negotiation', () => pc.signalingState === 'stable')
+      await session.offer(['video', 'audio'])
+      check((await session.flow('audio')) > 100, 'the sound flows')
+      channel.send('y')
+      await until('the answer', () => session.messages[1] === 'echo y')
+    }),
+  ],
+  [
+    'lines with names that the native part cannot use',
+    withChrome(async (session) => {
+      const { pc } = session
+      await chrome('sendMedia', ['video', 'audio'])
+      const offer = await chrome<GodotRTCSessionDescriptionInit>('offer')
+      const names = ['video-0', 'a-name-with-more-than-16-letters']
+      const rename = (sdp: string, from: string[], to: string[]) =>
+        from.reduce((text, name, at) => text.replace(`a=mid:${name}\r`, `a=mid:${to[at]}\r`), sdp)
+          .replace(`BUNDLE ${from.join(' ')}`, `BUNDLE ${to.join(' ')}`)
+      await pc.setRemoteDescription({ type: 'offer', sdp: rename(offer.sdp ?? '', ['0', '1'], names) })
+      await pc.setLocalDescription()
+      const answer = pc.localDescription?.sdp ?? ''
+      equal([...answer.matchAll(/a=mid:(\S+)/g)].map(([, name]) => name), names)
+      await chrome('accept', { type: 'answer', sdp: rename(answer, names, ['0', '1']) })
+      await session.connected()
+      equal(pc.getTransceivers().map(({ mid }) => mid), names)
+      const [video, audio] = [await session.flow('video'), await session.flow('audio')]
+      check(video > 1000 && audio > 100, `${video} ${audio}`)
+      check(session.tracks.every(({ muted }) => !muted), 'the tracks have data')
     }),
   ],
   [

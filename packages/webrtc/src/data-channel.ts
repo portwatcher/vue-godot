@@ -3,10 +3,10 @@ import {
   GodotBlob,
   GodotEvent,
   GodotMessageEvent,
-  GodotTextEncoder,
 } from '@vue-godot/browser'
 import { invalidState } from './errors.js'
 import { TypedEventTarget, type EventHandler } from './events.js'
+import { encodeText, readUnicode } from './text.js'
 
 export interface GodotRTCDataChannelInit {
   ordered?: boolean
@@ -16,6 +16,55 @@ export interface GodotRTCDataChannelInit {
   /** Both sides open the channel themselves, with the same `id`. */
   negotiated?: boolean
   id?: number
+}
+
+/** For the label and the protocol of a channel, which share its first packet. */
+const MAX_NAME_BYTES = 1488
+const LAST_STREAM = 65534
+
+/** `[EnforceRange] unsigned short` of Web IDL. */
+function readShort(value: unknown, name: string): number | undefined {
+  if (value === undefined) return undefined
+  const number = Math.trunc(Number(value))
+  if (!(number >= 0 && number <= 65535)) {
+    throw new TypeError(`${name} is a number from 0 to 65535, not ${String(value)}.`)
+  }
+  // Not the -0 of a small negative number.
+  return number + 0
+}
+
+/** The options as a browser reads them. */
+export function readChannelOptions(
+  name: unknown,
+  init: GodotRTCDataChannelInit,
+): GodotRTCDataChannelInit & { label: string; protocol: string } {
+  const id = readShort(init.id, 'id')
+  const maxPacketLifeTime = readShort(init.maxPacketLifeTime, 'maxPacketLifeTime')
+  const maxRetransmits = readShort(init.maxRetransmits, 'maxRetransmits')
+  const label = readUnicode(name)
+  const protocol = init.protocol === undefined ? '' : readUnicode(init.protocol)
+  if (encodeText(label + protocol).length > MAX_NAME_BYTES) {
+    throw new TypeError(
+      `The label and the protocol of a channel have ${MAX_NAME_BYTES} bytes together.`,
+    )
+  }
+  if (maxPacketLifeTime !== undefined && maxRetransmits !== undefined) {
+    throw new TypeError('Set maxPacketLifeTime or maxRetransmits, not both.')
+  }
+  const negotiated = Boolean(init.negotiated)
+  if (negotiated && (id === undefined || id > LAST_STREAM)) {
+    throw new TypeError(`A negotiated channel needs an id from 0 to ${LAST_STREAM}.`)
+  }
+  return {
+    label,
+    protocol,
+    ordered: init.ordered === undefined || Boolean(init.ordered),
+    maxPacketLifeTime,
+    maxRetransmits,
+    negotiated,
+    // The two sides find the number of any other channel themselves.
+    id: negotiated ? id : undefined,
+  }
 }
 
 export type GodotRTCDataChannelState =
@@ -30,10 +79,6 @@ export interface ChannelOwner {
   send(key: number, binary: boolean, data: Uint8Array): void
   close(key: number): void
 }
-
-const encoder = new GodotTextEncoder()
-
-export const encodeText = (text: string): Uint8Array => encoder.encode(text)
 
 function toBytes(data: ArrayBuffer | ArrayBufferView | GodotBlob): Uint8Array {
   if (data instanceof GodotBlob) return data._bytes()
@@ -71,6 +116,7 @@ export class GodotRTCDataChannel extends TypedEventTarget<{
   private binary: 'arraybuffer' | 'blob' = 'arraybuffer'
   private stream: number | null
   private state: GodotRTCDataChannelState = 'connecting'
+  private wasOpen = false
   private buffered = 0
 
   /** @internal Made by `createDataChannel()`, or by the other side. */
@@ -78,11 +124,10 @@ export class GodotRTCDataChannel extends TypedEventTarget<{
     private readonly owner: ChannelOwner,
     /** @internal */
     readonly _key: number,
-    label: string,
-    init: GodotRTCDataChannelInit,
+    init: GodotRTCDataChannelInit & { label: string },
   ) {
     super()
-    this.label = label
+    this.label = init.label
     this.ordered = init.ordered ?? true
     this.maxPacketLifeTime = init.maxPacketLifeTime ?? null
     this.maxRetransmits = init.maxRetransmits ?? null
@@ -135,12 +180,22 @@ export class GodotRTCDataChannel extends TypedEventTarget<{
     this.owner.close(this._key)
   }
 
+  /** @internal No other channel can have the number, until this one has ended or if it never opened. */
+  _uses(stream: number): boolean {
+    return this.stream === stream && (this.wasOpen || this.state === 'connecting')
+  }
+
+  /** @internal It can send now. The event comes with `_open()`. */
+  _start(stream: number): void {
+    this.stream = stream
+    this.wasOpen = true
+    if (this.state === 'connecting') this.state = 'open'
+  }
+
   /** @internal */
   _open(stream: number): void {
-    this.stream = stream
-    if (this.state !== 'connecting') return
-    this.state = 'open'
-    fireEvent(this, new GodotEvent('open'))
+    this._start(stream)
+    if (this.state === 'open') fireEvent(this, new GodotEvent('open'))
   }
 
   /** @internal */
@@ -170,15 +225,19 @@ export class GodotRTCDataChannel extends TypedEventTarget<{
     )
   }
 
-  /** @internal `announced`: the other side closed the channel, and there is an event for that. */
-  _close(announced: boolean): void {
-    if (this.state === 'closed') return
-    if (announced && this.state === 'open') {
+  /** @internal The other side closed the channel, or the closing of this side is over. */
+  _close(): void {
+    if (this.state === 'open') {
       this.state = 'closing'
       fireEvent(this, new GodotEvent('closing'))
     }
-    this.state = 'closed'
+    this._end()
     fireEvent(this, new GodotEvent('close'))
+  }
+
+  /** @internal The connection is closed. */
+  _end(): void {
+    this.state = 'closed'
   }
 
   get [Symbol.toStringTag](): string {

@@ -35,8 +35,10 @@ Array RtcConnection::take_events() {
 	while (connection && vgw_next(connection, &event)) {
 		if (event.kind != 0) {
 			events.push_back(event.key);
+			events.push_back(event.kind == 2);
 		}
-		if (event.kind == 2) {
+		// A String ends at a NUL, so text with one goes as bytes too.
+		if (event.kind == 2 || (event.length > 0 && std::memchr(event.data, 0, event.length))) {
 			PackedByteArray bytes;
 			bytes.resize(event.length);
 			if (event.length > 0) {

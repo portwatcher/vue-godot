@@ -388,3 +388,191 @@ test('close() ends everything without events of the connection', async () => {
   b.close()
   assert.equal(running(), before)
 })
+
+const channelError = (pc, init, label = 'x') => {
+  try {
+    pc.createDataChannel(label, init)
+    return null
+  } catch (thrown) {
+    return thrown.name
+  }
+}
+
+test('two channels cannot have the same id', async (t) => {
+  const [a, b] = pair(t)
+  const first = a.createDataChannel('a', { negotiated: true, id: 5 })
+  assert.equal(channelError(a, { negotiated: true, id: 5 }), 'OperationError')
+  assert.equal(opened.at(-1).commands.filter(({ op }) => op === 'openChannel').length, 1)
+  // This one never used its number.
+  first.close()
+  const second = a.createDataChannel('b', { negotiated: true, id: 5 })
+  a.createDataChannel('c')
+  const incoming = once(b, 'datachannel')
+  await negotiate(a, b)
+  const { channel } = await incoming
+  await isOpen(second)
+  // The other side has given this number to a channel.
+  assert.equal(channelError(b, { negotiated: true, id: channel.id }), 'OperationError')
+  second.close()
+  assert.equal(channelError(a, { negotiated: true, id: 5 }), 'OperationError')
+  await once(second, 'close')
+  assert.equal(channelError(a, { negotiated: true, id: 5 }), null)
+})
+
+test('the numbers of a channel are integers of 16 bits, as in a browser', async (t) => {
+  const [a] = pair(t)
+  const needed = record(a, 'negotiationneeded')
+  for (const init of [{ maxRetransmits: 70000 }, { maxRetransmits: -1 }, { maxRetransmits: 'x' }, { maxPacketLifeTime: 65536 }, { id: 70000 }, { negotiated: true, id: NaN }, { negotiated: true }, { negotiated: true, id: 65535 }]) {
+    assert.equal(channelError(a, init), 'TypeError', JSON.stringify(init))
+  }
+  // A channel that failed is not there.
+  await wait()
+  assert.deepEqual(needed, [])
+  assert.equal(a.createDataChannel('x', { negotiated: true, id: 1.5 }).id, 1)
+  assert.equal(a.createDataChannel('x', { maxRetransmits: null }).maxRetransmits, 0)
+  assert.equal(a.createDataChannel('x', { maxRetransmits: 2.9 }).maxRetransmits, 2)
+  assert.equal(a.createDataChannel('x', { id: 65535 }).id, null)
+  assert.deepEqual(opened.at(-1).commands.filter(({ op }) => op === 'openChannel').map(({ maxRetransmits, negotiated }) => [maxRetransmits, negotiated]), [[undefined, 1], [0, undefined], [2, undefined], [undefined, undefined]])
+})
+
+test('the names of a channel', (t) => {
+  const [a] = pair(t)
+  // More does not fit in the first packet of a channel.
+  assert.equal(channelError(a, { protocol: 'p'.repeat(488) }, 'x'.repeat(1000)), null)
+  assert.equal(channelError(a, { protocol: 'p'.repeat(489) }, 'x'.repeat(1000)), 'TypeError')
+  assert.equal(channelError(a, {}, 'ü'.repeat(745)), 'TypeError')
+  // JSON cannot carry half of a pair.
+  assert.equal(a.createDataChannel('a\ud800b').label, 'a\ufffdb')
+})
+
+test('code that waits for an event sees the next one', async (t) => {
+  const [a, b] = pair(t)
+  const sending = a.createDataChannel('x')
+  sending.onopen = () => ['one', 'two', 'three'].forEach((text) => sending.send(text))
+  const incoming = once(b, 'datachannel')
+  await negotiate(a, b)
+  const { channel } = await incoming
+  const texts = []
+  for (let count = 0; count < 3; count++) texts.push((await once(channel, 'message')).data)
+  assert.deepEqual(texts, ['one', 'two', 'three'])
+})
+
+test('a channel of the other side is open in its first event', async (t) => {
+  const [a, b] = pair(t)
+  const sending = a.createDataChannel('x')
+  const seen = []
+  b.ondatachannel = async ({ channel }) => {
+    seen.push(channel.readyState)
+    channel.send('at once')
+    await null
+    channel.onopen = () => seen.push('open event')
+  }
+  const answer = once(sending, 'message')
+  await negotiate(a, b)
+  assert.equal((await answer).data, 'at once')
+  assert.deepEqual(seen, ['open', 'open event'])
+})
+
+test('the size of a message', async (t) => {
+  const [a, b] = pair(t)
+  const channel = a.createDataChannel('x')
+  b.addTransceiver('audio')
+  await b.createOffer()
+  opened.at(-1).messageSize = 0
+  await negotiate(a, b)
+  await isOpen(channel)
+  // The other side takes any size, but this one cannot send it.
+  assert.throws(() => channel.send(new Uint8Array(262145)), TypeError)
+  channel.send(new Uint8Array(262144))
+  // The connection for the messages exists already, so a later size changes nothing.
+  opened.at(-1).messageSize = 5
+  await negotiate(a, b)
+  channel.send(new Uint8Array(262144))
+})
+
+test('the policy for relays stays when something is wrong', () => {
+  const server = { urls: 'turn:turn.test', username: 'u', credential: 'p' }
+  const count = opened.length
+  for (const iceTransportPolicy of ['none', null, 'RELAY']) assert.throws(() => new RTCPeerConnection({ iceTransportPolicy }), TypeError)
+  // Browsers make text of these too.
+  const pc = new RTCPeerConnection({ iceTransportPolicy: 'relay', iceServers: [{ ...server, username: null, credential: 7 }] })
+  pc.createDataChannel('x')
+  assert.deepEqual(opened.at(-1).commands[0], { op: 'configure', servers: [{ urls: ['turn:turn.test'], username: 'null', credential: '7' }], relayOnly: true })
+  assert.throws(() => pc.setConfiguration({ iceTransportPolicy: 'none' }), TypeError)
+  assert.equal(pc.getConfiguration().iceTransportPolicy, 'relay')
+  pc.close()
+  assert.throws(() => new RTCPeerConnection({ iceServers: [{ ...server, username: 'u'.repeat(510) }] }), error('InvalidAccessError'))
+
+  // A connection whose settings did not arrive must not go on without them.
+  const secure = new RTCPeerConnection({ iceTransportPolicy: 'relay', iceServers: [{ ...server, urls: 'turns:turn.test' }] })
+  certificateReads.fail = true
+  assert.throws(() => secure.createDataChannel('x'), /no certificates/)
+  assert.equal(opened.at(-1).closed, true)
+  certificateReads.fail = false
+  secure.createDataChannel('x')
+  assert.deepEqual(opened.at(-1).commands.map(({ op }) => op), ['configure', 'openChannel'])
+  assert.equal(opened.length, count + 3)
+  const before = secure.getConfiguration()
+  certificateReads.fail = true
+  assert.throws(() => secure.setConfiguration({ iceServers: [{ ...server, urls: 'turns:other.test' }] }), /no certificates/)
+  certificateReads.fail = false
+  assert.deepEqual(secure.getConfiguration(), before)
+  secure.close()
+})
+
+test('a channel after the end of its connection', async (t) => {
+  const [a, b] = pair(t)
+  const channel = a.createDataChannel('x')
+  await negotiate(a, b)
+  await isOpen(channel)
+  const seen = record(channel, 'closing', 'close')
+  a.close()
+  assert.equal(channel.readyState, 'closed')
+  channel.close()
+  assert.throws(() => channel.send('x'), error('InvalidStateError'))
+  await wait()
+  assert.deepEqual(seen, ['close'])
+})
+
+test('getStats() that waits for its numbers when the connection closes', async () => {
+  const pc = new RTCPeerConnection()
+  pc.createDataChannel('x')
+  opened.at(-1).numbers = 'later'
+  const report = pc.getStats()
+  await wait()
+  pc.close()
+  assert.ok((await Promise.race([report, wait(200)]))?.size > 0)
+})
+
+test('an error inside the native part ends one connection', async (t) => {
+  const [a, b] = pair(t)
+  const channel = a.createDataChannel('x')
+  await negotiate(a, b)
+  await isOpen(channel)
+  const core = opened.at(-2)
+  core.numbers = 'later'
+  const pending = assert.rejects(a.getStats(), error('OperationError'))
+  const seen = record(channel, 'close')
+  const states = []
+  a.onconnectionstatechange = () => states.push(a.connectionState)
+  core.say('broken')
+  await pending
+  await wait()
+  assert.deepEqual([seen, states, a.iceConnectionState, channel.readyState], [['close'], ['failed'], 'failed', 'closed'])
+})
+
+test('an offer counts from setLocalDescription() on', async (t) => {
+  const [a, b] = pair(t)
+  a.createDataChannel('x')
+  await a.createOffer()
+  assert.ok(!opened.at(-1).commands.some(({ op }) => op === 'useOffer'))
+  await a.setLocalDescription()
+  assert.deepEqual(opened.at(-1).commands.slice(-2).map(({ op }) => op), ['useOffer', 'gather'])
+  const later = await a.createOffer()
+  await b.setRemoteDescription(a.localDescription)
+  await b.setLocalDescription()
+  await a.setRemoteDescription(b.localDescription)
+  // It was for the time before the answer.
+  a.createDataChannel('y')
+  await assert.rejects(a.setLocalDescription(later), error('InvalidModificationError'))
+})

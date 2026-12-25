@@ -25,6 +25,8 @@ pub enum Command {
     CheckOffer { id: RequestId, sdp: String },
     AcceptOffer { id: RequestId, sdp: String },
     AcceptAnswer { id: RequestId, sdp: String },
+    /// The last created offer is the local description now. The next answer is for this one.
+    UseOffer,
     Rollback,
     Gather,
     AddCandidate { id: RequestId, candidate: String },
@@ -33,7 +35,22 @@ pub enum Command {
     Stats { id: RequestId },
 }
 
-#[derive(Debug, Deserialize)]
+impl Command {
+    /// The name of a request, None for a command without an answer.
+    pub fn request(&self) -> Option<RequestId> {
+        match self {
+            Command::CreateOffer { id, .. }
+            | Command::CheckOffer { id, .. }
+            | Command::AcceptOffer { id, .. }
+            | Command::AcceptAnswer { id, .. }
+            | Command::AddCandidate { id, .. }
+            | Command::Stats { id } => Some(*id),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaLine {
     /// None for a line that was not in an offer before.
@@ -51,7 +68,7 @@ pub enum Kind {
     Video,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Direction {
     Sendrecv,
@@ -96,6 +113,14 @@ pub enum Event {
 pub struct Failure(pub &'static str, pub String);
 
 impl Event {
+    /// About how much memory it takes.
+    pub fn size(&self) -> usize {
+        64 + match self {
+            Event::Json(value) => value.as_object().map_or(0, |fields| fields.values().filter_map(Value::as_str).map(str::len).sum()),
+            Event::Data { data, .. } => data.len(),
+        }
+    }
+
     pub fn reply(id: RequestId, result: Result<Value, Failure>) -> Event {
         Event::Json(match result {
             Ok(value) => json!({ "type": "reply", "id": id, "value": value }),

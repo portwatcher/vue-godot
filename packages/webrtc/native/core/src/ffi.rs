@@ -1,7 +1,12 @@
-//! The C interface for `native/src/core.h`.
+//! The C interface for `native/src/core.h`. No panic gets through to C++, where it would end the process.
 
 use crate::net::{Handle, finish};
 use crate::protocol::Event;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+
+fn guard<T>(otherwise: T, work: impl FnOnce() -> T) -> T {
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or(otherwise)
+}
 
 pub struct Connection {
     handle: Handle,
@@ -28,7 +33,9 @@ unsafe fn bytes<'a>(data: *const u8, length: usize) -> &'a [u8] {
 /// Null when the system gives no thread or no socket.
 #[unsafe(no_mangle)]
 pub extern "C" fn vgw_open() -> *mut Connection {
-    Handle::new().map_or(std::ptr::null_mut(), |handle| Box::into_raw(Box::new(Connection { handle, current: vec![] })))
+    guard(std::ptr::null_mut(), || {
+        Handle::new().map_or(std::ptr::null_mut(), |handle| Box::into_raw(Box::new(Connection { handle, current: vec![] })))
+    })
 }
 
 /// False when the text is not a command.
@@ -38,7 +45,7 @@ pub extern "C" fn vgw_open() -> *mut Connection {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vgw_command(connection: *mut Connection, json: *const u8, length: usize) -> bool {
     let (connection, json) = unsafe { (&*connection, bytes(json, length)) };
-    serde_json::from_slice(json).map(|command| connection.handle.command(command)).is_ok()
+    guard(false, || serde_json::from_slice(json).map(|command| connection.handle.command(command)).is_ok())
 }
 
 /// # Safety
@@ -46,7 +53,7 @@ pub unsafe extern "C" fn vgw_command(connection: *mut Connection, json: *const u
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vgw_send(connection: *mut Connection, key: u32, binary: bool, data: *const u8, length: usize) {
     let (connection, data) = unsafe { (&*connection, bytes(data, length)) };
-    connection.handle.send(key, binary, data.to_vec());
+    guard((), || connection.handle.send(key, binary, data.to_vec()));
 }
 
 /// False when there is no event.
@@ -56,7 +63,7 @@ pub unsafe extern "C" fn vgw_send(connection: *mut Connection, key: u32, binary:
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vgw_next(connection: *mut Connection, event: *mut VgwEvent) -> bool {
     let connection = unsafe { &mut *connection };
-    let (kind, key) = match connection.handle.next() {
+    let (kind, key) = match guard(None, || connection.handle.next()) {
         None => return false,
         Some(Event::Json(value)) => {
             connection.current = value.to_string().into_bytes();
@@ -77,11 +84,12 @@ pub unsafe extern "C" fn vgw_next(connection: *mut Connection, event: *mut VgwEv
 /// `connection` is from `vgw_open` and not used again.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn vgw_close(connection: *mut Connection) {
-    drop(unsafe { Box::from_raw(connection) });
+    let connection = unsafe { Box::from_raw(connection) };
+    guard((), || drop(connection));
 }
 
 /// Waits for the threads of closed connections, before the library goes away.
 #[unsafe(no_mangle)]
 pub extern "C" fn vgw_shutdown() {
-    finish();
+    guard((), finish);
 }

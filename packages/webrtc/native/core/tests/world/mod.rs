@@ -1,5 +1,8 @@
 //! A network with its own clock: two peers, address translation, loss, a STUN server and TURN servers.
 
+// Each test file uses its own part of this.
+#![allow(dead_code)]
+
 mod certificates;
 
 use serde_json::{Value, json};
@@ -76,6 +79,12 @@ pub struct World {
     next_port: u16,
     pub certificates: String,
     pub names: HashMap<&'static str, SocketAddr>,
+    /// The names that somebody asked for.
+    pub lookups: Vec<String>,
+    /// How many of a hundred packets get other bytes. Not the ones to a STUN server or over TLS.
+    pub damage: u64,
+    /// Bytes that side 0 sent.
+    pub sent: usize,
     /// How many packets the TURN servers passed on.
     pub relayed: usize,
 }
@@ -106,6 +115,9 @@ impl World {
             next_port: 40000,
             certificates: String::new(),
             names: HashMap::new(),
+            lookups: vec![],
+            damage: 0,
+            sent: 0,
             relayed: 0,
         }
     }
@@ -168,10 +180,53 @@ impl World {
         (self.seed >> 33) % 100
     }
 
+    pub fn seed(&mut self, seed: u64) {
+        self.seed = seed;
+    }
+
+    /// The link of a side to its TURN server.
+    pub fn server_link(&self, side: usize) -> usize {
+        *self.sides[side].links.iter().find(|link| link.1.2.is_some()).unwrap().0
+    }
+
+    /// The TLS servers say goodbye, and send something after that all the same.
+    pub fn end_tls(&mut self, more: &[u8]) {
+        let mut out = vec![];
+        for turn in &mut self.turns {
+            for (client, session) in &mut turn.sessions {
+                let mut bytes = vec![];
+                session.send_close_notify();
+                session.write_tls(&mut bytes).unwrap();
+                out.push((turn.listen, *client, bytes));
+                out.push((turn.listen, *client, more.to_vec()));
+            }
+        }
+        for (from, to, data) in out {
+            self.post(Way::Stream, from, to, data);
+        }
+    }
+
+    /// Other bytes, more bytes or fewer.
+    fn damaged(&mut self, mut data: Vec<u8>) -> Vec<u8> {
+        for _ in 0..=self.random() % 4 {
+            let at = (self.random() * 101 + self.random()) as usize % data.len().max(1);
+            match self.random() % 4 {
+                0 if data.len() > 1 => data.truncate(at.max(1)),
+                1 => data.extend([self.random() as u8; 7]),
+                _ => data[at] = (self.random() * 3) as u8,
+            }
+        }
+        data
+    }
+
     fn post(&mut self, way: Way, from: SocketAddr, to: SocketAddr, data: Vec<u8>) {
+        if from.ip() == self.sides[0].private.ip() || from.ip() == self.sides[0].public.ip() {
+            self.sent += data.len();
+        }
         if self.cut || way == Way::Udp && self.random() < self.loss {
             return;
         }
+        let data = if self.damage > 0 && to != address(STUN) && self.random() < self.damage { self.damaged(data) } else { data };
         self.packets.push(Packet { at: self.now + LATENCY, way, from, to, data });
     }
 
@@ -188,7 +243,8 @@ impl World {
                     }
                     self.sides[at].peer.all_bound();
                 }
-                Action::Resolve { ticket, host, port } => {
+                Action::Resolve { ticket, host, port, .. } => {
+                    self.lookups.push(host.clone());
                     let result = self.names.get(host.as_str()).map(|address| vec![SocketAddr::new(address.ip(), port)]).ok_or("no such name".into());
                     self.sides[at].peer.resolved(ticket, result, self.now);
                 }
@@ -344,6 +400,7 @@ impl World {
     /// One round of offer and answer, with the candidates sent as they come.
     pub fn negotiate(&mut self, from: usize, media: Value, ice_restart: bool) -> Value {
         let offer = self.ask(from, json!({ "op": "createOffer", "media": media, "iceRestart": ice_restart })).unwrap();
+        self.tell(from, json!({ "op": "useOffer" }));
         self.ask(1 - from, json!({ "op": "checkOffer", "sdp": offer["sdp"] })).unwrap();
         self.tell(from, json!({ "op": "gather" }));
         let answer = self.ask(1 - from, json!({ "op": "acceptOffer", "sdp": offer["sdp"] })).unwrap();

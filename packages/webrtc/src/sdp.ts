@@ -57,12 +57,19 @@ export function readSections(sdp: string): MediaSection[] {
 export const readFragments = (sdp: string): string[] =>
   [...sdp.matchAll(/^a=ice-ufrag:(\S+)/gm)].map(([, fragment = '']) => fragment)
 
-/** What the other side takes in one message. 0 in the description means any size. */
-export function readMaxMessageSize(sdp: string): number {
-  const size = attribute(sdp, 'max-message-size')
-  // The value for a description without the attribute (RFC 8841).
-  if (size === null) return 65536
-  return Number(size) || Infinity
+/** What the native part sends in one message. Browsers have the same limit. */
+const MAX_MESSAGE_SIZE = 262144
+
+/** What the other side takes in one message, null for a description without data channels. */
+export function readMaxMessageSize(sdp: string): number | null {
+  const index = readSections(sdp).findIndex(
+    ({ kind, rejected }) => kind === 'application' && !rejected,
+  )
+  if (index < 0) return null
+  const part = split(sdp)[index + 1] ?? ''
+  // The value for a description without the attribute (RFC 8841). 0 means any size.
+  const size = Number(/^\d+/.exec(attribute(part, 'max-message-size') ?? '')?.[0] ?? 65536)
+  return Math.min(size || Infinity, MAX_MESSAGE_SIZE)
 }
 
 /** Gives the media lines new directions. */

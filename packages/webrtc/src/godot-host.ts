@@ -1,4 +1,5 @@
 /** The native part inside Godot: the class `RtcConnection` of the add-on. */
+import { GodotTextDecoder } from '@vue-godot/browser'
 import {
   Callable,
   ClassDB,
@@ -11,6 +12,7 @@ import {
   type RefCounted,
 } from 'godot'
 import type {
+  Frames,
   Host,
   NativeConnection,
   NativeEvent,
@@ -41,6 +43,7 @@ export function hasNativePart(): boolean {
 function open(): NativeConnection {
   // SAFETY: the class comes from the add-on, so the typings of Godot do not know it.
   const native = ClassDB.instantiate(CLASS_NAME) as unknown as RtcConnection
+  const decoder = new GodotTextDecoder()
   return {
     command(command) {
       if (!native.command(JSON.stringify(command))) {
@@ -59,14 +62,14 @@ function open(): NativeConnection {
           result.push(JSON.parse(event) as NativeEvent)
           continue
         }
-        // A message: the key of the channel, then its text or its bytes.
+        // A message: the key of the channel, whether it is binary, and the data.
+        const binary = events.get(++index)
         const data = events.get(++index)
+        const bytes = () => new Uint8Array((data as PackedByteArray).to_array_buffer())
         result.push({
           key: Number(event),
-          data:
-            typeof data === 'string'
-              ? data
-              : new Uint8Array((data as PackedByteArray).to_array_buffer()),
+          // A String of Godot ends at a NUL, so text with one comes as bytes.
+          data: typeof data === 'string' ? data : binary ? bytes() : decoder.decode(bytes()),
         })
       }
       return result
@@ -82,14 +85,17 @@ function certificates(): string {
   return `${OS.get_system_ca_certificates()}\n${own}`
 }
 
-function everyFrame(callback: () => void): () => void {
+function everyFrame(callback: () => void): Frames {
   const tree: unknown = Engine.get_main_loop()
   if (!(tree instanceof SceneTree)) {
     throw new Error('RTCPeerConnection needs a SceneTree as the main loop.')
   }
   const callable = new Callable(callback)
   tree.process_frame.connect(callable)
-  return () => tree.process_frame.disconnect(callable)
+  return {
+    again: () => callable.call_deferred(),
+    stop: () => tree.process_frame.disconnect(callable),
+  }
 }
 
 export const godotHost: Host = { open, everyFrame, certificates }

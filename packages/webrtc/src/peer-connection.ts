@@ -14,12 +14,13 @@ import {
 } from '@vue-godot/browser'
 import {
   needsCertificates,
+  readRelayOnly,
   readServers,
   type GodotRTCConfiguration,
 } from './configuration.js'
 import {
-  encodeText,
   GodotRTCDataChannel,
+  readChannelOptions,
   type ChannelOwner,
   type GodotRTCDataChannelInit,
 } from './data-channel.js'
@@ -39,6 +40,7 @@ import {
 } from './ice-candidate.js'
 import {
   getHost,
+  type Frames,
   type Direction,
   type IceState,
   type MediaKind,
@@ -96,18 +98,11 @@ export interface GodotRTCOfferOptions {
   offerToReceiveVideo?: boolean
 }
 
-/** For the label and the protocol of a channel. */
-const MAX_NAME_BYTES = 65535
-const LAST_STREAM = 65534
-
 interface CreatedOffer {
   sdp: string
   /** The lines that each transceiver gets with this offer. */
   mids: Map<GodotRTCRtpTransceiver, string>
 }
-
-/** Requests that end in a new state. Its event comes before any later event of the core. */
-const CHANGES_STATE: readonly NativeRequest['op'][] = ['acceptAnswer', 'acceptOffer']
 
 interface Waiting {
   op: NativeRequest['op']
@@ -168,10 +163,14 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
 
   private configuration: GodotRTCConfiguration
   private native: NativeConnection | null = null
-  private stopFrames: (() => void) | null = null
+  private frames: Frames | null = null
   private nextRequest = 1
   private readonly requests = new Map<number, Waiting>()
   private inbox: ReturnType<NativeConnection['take']> = []
+  /** The next one in the inbox. */
+  private position = 0
+  /** Promises go on, and the next event comes after them. */
+  private waiting = false
 
   private signaling: GodotRTCSignalingState = 'stable'
   private ice: GodotRTCIceConnectionState = 'new'
@@ -201,7 +200,8 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
   private nextKey = 0
   private channelsOpened = 0
   private channelsClosed = 0
-  private maxMessageSize = 65536
+  /** Null until the first description with data channels. The later ones cannot change it. */
+  private maxMessageSize: number | null = null
 
   private needsNegotiation = false
   private checkAgain = false
@@ -216,8 +216,9 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
   constructor(configuration: GodotRTCConfiguration = {}) {
     super()
     readServers(configuration)
+    readRelayOnly(configuration)
     this.configuration = { ...configuration }
-    const maxMessageSize = () => this.maxMessageSize
+    const maxMessageSize = () => this.maxMessageSize ?? 0
     this.channelOwner = {
       get maxMessageSize() {
         return maxMessageSize()
@@ -233,19 +234,28 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
   private open(): NativeConnection {
     this.checkOpen()
     if (!this.native) {
-      this.native = getHost().open()
-      this.stopFrames = getHost().everyFrame(() => this.pump())
-      this.configure()
+      const native = getHost().open()
+      try {
+        this.configure(native, this.configuration)
+        this.frames = getHost().everyFrame(() => {
+          if (!this.waiting) this.pump()
+        })
+      } catch (error) {
+        // Without its settings it would show the address of this device to the other side.
+        native.close()
+        throw error
+      }
+      this.native = native
     }
     return this.native
   }
 
-  private configure(): void {
-    const servers = readServers(this.configuration)
-    this.native?.command({
+  private configure(native: NativeConnection, configuration: GodotRTCConfiguration): void {
+    const servers = readServers(configuration)
+    native.command({
       op: 'configure',
       servers,
-      relayOnly: this.configuration.iceTransportPolicy === 'relay',
+      relayOnly: readRelayOnly(configuration),
       certificates: needsCertificates(servers)
         ? getHost().certificates()
         : undefined,
@@ -270,24 +280,34 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
     })
   }
 
+  /** Each event has a task of its own, as in a browser: code that waits for one goes on before the next one. */
   private pump(): void {
-    const events = this.inbox.concat(this.native?.take() ?? [])
-    this.inbox = []
-    for (const [index, event] of events.entries()) {
-      // A handler can close the connection.
-      if (!this.native) return
-      if (!('type' in event)) {
-        this.channels.get(event.key)?._receive(event.data)
-        continue
-      }
-      const waiting = event.type === 'reply' && this.requests.get(event.id)
-      this.handle(event)
-      if (waiting && CHANGES_STATE.includes(waiting.op)) {
-        // The code that waits for the answer runs before the next frame.
-        this.inbox = events.slice(index + 1)
-        return
+    // A handler can close the connection.
+    if (!this.native) return
+    if (this.position >= this.inbox.length) {
+      this.inbox = this.native.take()
+      this.position = 0
+    }
+    const event = this.inbox[this.position++]
+    if (!event) return
+    try {
+      if ('type' in event) this.handle(event)
+      else this.channels.get(event.key)?._receive(event.data)
+    } finally {
+      this.waiting = this.position < this.inbox.length
+      if (this.waiting) {
+        // Godot runs all jobs of promises between two of its own calls. This is one of them.
+        void Promise.resolve().then(() => {
+          this.waiting = false
+          this.frames?.again()
+        })
       }
     }
+  }
+
+  /** These come before the other ones that wait. */
+  private insert(...events: NativeEvent[]): void {
+    this.inbox.splice(this.position, 0, ...events)
   }
 
   private handle(event: NativeEvent): void {
@@ -343,7 +363,21 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
         const channel = this.channels.get(event.key)
         this.channels.delete(event.key)
         this.channelsClosed++
-        channel?._close(true)
+        channel?._close()
+        break
+      }
+      case 'broken': {
+        const message = 'An error inside the native part ended the connection.'
+        warn(message)
+        this.insert(
+          ...[...this.requests.keys()].map((id) => ({
+            type: 'reply' as const,
+            id,
+            error: { name: 'OperationError', message },
+          })),
+          ...[...this.channels.keys()].map((key) => ({ type: 'channelClosed' as const, key })),
+          { type: 'ice', state: 'failed' },
+        )
         break
       }
       case 'log':
@@ -455,8 +489,9 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
   setConfiguration(configuration: GodotRTCConfiguration = {}): void {
     this.checkOpen()
     readServers(configuration)
+    readRelayOnly(configuration)
+    if (this.native) this.configure(this.native, configuration)
     this.configuration = { ...configuration }
-    this.configure()
   }
 
   // ---- Descriptions ----
@@ -533,8 +568,7 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
       op: 'createOffer',
       iceRestart: iceRestart || this.restart,
       media: lines.map((one) => ({
-        // A line of an offer that nobody answered yet is new for the core.
-        mid: this.associated.includes(one) ? null : one._mid,
+        mid: one._mid,
         kind: one._kind,
         direction: one._wanted,
         stream: one.sender._streams[0],
@@ -577,6 +611,7 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
       sdp: setDirections(offer.sdp, directions),
     })
     this.lastAnswer = sdp
+    this.maxMessageSize ??= readMaxMessageSize(offer.sdp)
     this.releaseCandidates()
     return sdp
   }
@@ -626,6 +661,7 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
     this.lastOffer = null
     this.pendingLocal = describe('offer', offer.sdp)
     this.setSignaling('have-local-offer')
+    this.tell({ op: 'useOffer' })
     this.tell({ op: 'gather' })
   }
 
@@ -686,7 +722,6 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
     this.lastOffer = null
     this.lastAnswer = null
     this.pendingRemote = offer
-    this.maxMessageSize = readMaxMessageSize(sdp)
     for (const section of offer.sections.filter(isMedia)) {
       if (!this.findTransceiver(section.mid)) this.associate(section)
     }
@@ -730,7 +765,7 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
     await this.ask({ op: 'acceptAnswer', sdp })
     this.checkOpen()
     const answer = describe('answer', sdp)
-    this.maxMessageSize = readMaxMessageSize(sdp)
+    this.maxMessageSize ??= readMaxMessageSize(sdp)
     for (const section of answer.sections) {
       this.findTransceiver(section.mid)?._setCurrentDirection(
         section.rejected ? 'inactive' : reverse(section.direction),
@@ -974,36 +1009,25 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
     init: GodotRTCDataChannelInit = {},
   ): GodotRTCDataChannel {
     this.checkOpen()
-    const { maxPacketLifeTime, maxRetransmits, negotiated = false } = init
-    const protocol = init.protocol ?? ''
-    const tooLong = (name: string) => encodeText(name).length > MAX_NAME_BYTES
-    if (tooLong(String(label)) || tooLong(protocol)) {
-      throw new TypeError('The label or the protocol of the channel is too long.')
-    }
-    if (maxPacketLifeTime !== undefined && maxRetransmits !== undefined) {
-      throw new TypeError('Set maxPacketLifeTime or maxRetransmits, not both.')
-    }
-    if (negotiated && !(Number(init.id) >= 0 && Number(init.id) <= LAST_STREAM)) {
-      throw new TypeError(`A negotiated channel needs an id from 0 to ${LAST_STREAM}.`)
+    const options = readChannelOptions(label, init)
+    const { id } = options
+    if (id !== undefined && [...this.channels.values()].some((one) => one._uses(id))) {
+      throw createDOMException(`Another channel has the id ${id}.`, 'OperationError')
     }
     const key = this.nextKey
     this.nextKey += 2
-    const channel = new GodotRTCDataChannel(this.channelOwner, key, String(label), {
-      ...init,
-      // The other side decides about the number of any other channel too.
-      id: negotiated ? init.id : undefined,
-    })
-    this.channels.set(key, channel)
+    const channel = new GodotRTCDataChannel(this.channelOwner, key, options)
     this.tell({
       op: 'openChannel',
       key,
-      label: channel.label,
-      protocol,
+      label: options.label,
+      protocol: options.protocol,
       ordered: channel.ordered,
-      maxRetransmits,
-      maxPacketLifeTime,
-      negotiated: negotiated ? init.id : undefined,
+      maxRetransmits: options.maxRetransmits,
+      maxPacketLifeTime: options.maxPacketLifeTime,
+      negotiated: id,
     })
+    this.channels.set(key, channel)
     this.updateNegotiationNeeded()
     return channel
   }
@@ -1011,17 +1035,18 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
   private receiveChannel(
     event: Extract<NativeEvent, { type: 'channel' }>,
   ): void {
-    const channel = new GodotRTCDataChannel(this.channelOwner, event.key, event.label, {
+    const { key, stream } = event
+    const channel = new GodotRTCDataChannel(this.channelOwner, key, {
+      label: event.label,
       ordered: event.ordered,
       maxPacketLifeTime: event.maxPacketLifeTime ?? undefined,
       maxRetransmits: event.maxRetransmits ?? undefined,
       protocol: event.protocol,
-      id: event.stream,
     })
-    this.channels.set(event.key, channel)
-    this.channelsOpened++
+    this.channels.set(key, channel)
+    channel._start(stream)
+    this.insert({ type: 'channelOpen', key, stream })
     fireEvent(this, new GodotRTCDataChannelEvent('datachannel', { channel }))
-    channel._open(event.stream)
   }
 
   // ---- negotiationneeded ----
@@ -1158,17 +1183,20 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
     this.signaling = 'closed'
     this.ice = 'closed'
     this.connection = 'closed'
-    this.stopFrames?.()
-    this.stopFrames = null
+    this.frames?.stop()
+    this.frames = null
     this.native?.close()
     this.native = null
     for (const transceiver of this.transceivers) transceiver._end()
+    // The other promises of a closed connection stay open, as in a browser.
+    for (const { op, resolve } of this.requests.values()) if (op === 'stats') resolve(null)
     this.requests.clear()
     this.inbox = []
     const channels = [...this.channels.values()]
     this.channels.clear()
+    for (const channel of channels) channel._end()
     setTimeout(() => {
-      for (const channel of channels) channel._close(false)
+      for (const channel of channels) fireEvent(channel, new GodotEvent('close'))
     })
   }
 

@@ -243,6 +243,7 @@ fn candidates_inside_the_description() {
     let mut world = World::new();
     world.tell(0, channel(0, "first"));
     let offer = world.ask(0, json!({ "op": "createOffer", "media": [], "iceRestart": false })).unwrap();
+    world.tell(0, json!({ "op": "useOffer" }));
     world.tell(0, json!({ "op": "gather" }));
     world.run(1.0, |_| false);
     let candidate = world.take_type(0, "candidate").remove(0)["candidate"].as_str().unwrap().to_owned();
@@ -329,6 +330,7 @@ fn data_on_the_old_way_after_a_restart() {
     connected(&mut world);
     world.sides[0].moved = Some(50000);
     let offer = world.ask(0, json!({ "op": "createOffer", "media": [], "iceRestart": true })).unwrap();
+    world.tell(0, json!({ "op": "useOffer" }));
     // The new address is a surprise for the other side.
     let offer: String = offer["sdp"].as_str().unwrap().split_inclusive('\n').filter(|line| !line.starts_with("a=candidate")).collect();
     let answer = world.ask(1, json!({ "op": "acceptOffer", "sdp": offer })).unwrap();

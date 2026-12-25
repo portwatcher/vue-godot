@@ -30,7 +30,8 @@ opt-level = 2
 opt-level = 3
 lto = "fat"
 codegen-units = 1
-panic = "abort"
+# net.rs catches a panic, so that it ends one connection and not the app.
+panic = "unwind"
 strip = "debuginfo"
 
 # A local build in seconds, for work on this package. Not for a release.

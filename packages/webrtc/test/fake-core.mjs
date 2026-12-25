@@ -9,7 +9,7 @@ const REVERSE = { sendrecv: 'sendrecv', sendonly: 'recvonly', recvonly: 'sendonl
 const cores = new Map()
 /** The connections in the order in which the host opened them. */
 export const opened = []
-export const certificateReads = { count: 0 }
+export const certificateReads = { count: 0, fail: false }
 let names = 0
 
 const read = (sdp) => sdp.split(/^(?=m=)/m).slice(1).map((part) => ({
@@ -27,6 +27,7 @@ class FakeCore {
   lines = []
   peer = null
   streams = 0
+  messageSize = 1000
   constructor() {
     cores.set(this.name, this)
     opened.push(this)
@@ -42,7 +43,7 @@ class FakeCore {
 
   write(lines) {
     const parts = lines.map((line) => line.kind === 'application'
-      ? `m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=mid:${line.mid}\r\na=ice-ufrag:${this.name}\r\na=max-message-size:1000\r\n`
+      ? `m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=mid:${line.mid}\r\na=ice-ufrag:${this.name}\r\na=max-message-size:${this.messageSize}\r\n`
       : `m=${line.kind} 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:${line.mid}\r\na=ice-ufrag:${this.name}\r\n${line.stream || line.track ? `a=msid:${line.stream ?? '-'} ${line.track}\r\n` : ''}a=${line.direction}\r\n`)
     return `v=0\r\no=- ${++names} 2 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\n${parts.join('')}`
   }
@@ -60,6 +61,7 @@ class FakeCore {
 
   configure() {}
   rollback() {}
+  useOffer() {}
 
   createOffer({ id, media }) {
     const known = this.lines.map((line) => {
@@ -153,7 +155,7 @@ class FakeCore {
   }
 
   stats({ id }) {
-    this.reply(id, this.numbers)
+    if (this.numbers !== 'later') this.reply(id, this.numbers)
   }
 
   close() {
@@ -171,10 +173,11 @@ setHost({
   open: () => new FakeCore(),
   everyFrame(callback) {
     frames.add(callback)
-    return () => frames.delete(callback)
+    return { again: () => setImmediate(callback), stop: () => frames.delete(callback) }
   },
   certificates() {
     certificateReads.count++
+    if (certificateReads.fail) throw new Error('no certificates')
     return 'PEM'
   },
 })
