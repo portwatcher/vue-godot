@@ -114,6 +114,8 @@ export class Bridge {
   private hovered: Element | null = null
   /** Boxes that a script scrolled in this frame: where each one stood when its `scroll` event went out, or null before that. */
   private readonly scrolled = new Map<Element, BoxMetrics | null>()
+  /** How far scripts scrolled since the observers know of it. The engine counts it again, so they look too often, never too seldom. */
+  private way = 0
   /** The finger that can still make a tap. */
   private tap: { x: number; y: number; up: Element | null } | null = null
 
@@ -295,12 +297,16 @@ export class Bridge {
     act(host)
     for (const [box, old] of before) {
       // One event for each box and frame. A listener that scrolls again gets the one of the engine, so it cannot run in a circle.
-      if (!box._id || this.scrolled.has(box) || samePlace(old, host.getMetrics(box._id))) continue
+      const now = box._id ? host.getMetrics(box._id) : old
+      if (this.scrolled.has(box) || samePlace(old, now)) continue
+      this.way += Math.abs(now.scrollLeft - old.scrollLeft) + Math.abs(now.scrollTop - old.scrollTop)
       if (![...this.scrolled.values()].includes(null)) void Promise.resolve().then(() => this.tellScrolls())
       this.scrolled.set(box, null)
     }
   }
   private tellScrolls(): void {
+    checkIntersections(this, this.way)
+    this.way = 0
     for (const [box, told] of [...this.scrolled]) {
       const host = this.read()
       if (told || !host || !this.scrolled.has(box)) continue
@@ -309,7 +315,6 @@ export class Bridge {
     }
   }
   private sendScroll(type: 'scroll' | 'scrollend', target: Element): void {
-    checkIntersections(this)
     // Only the scroll of the page bubbles.
     this.send(target, new Event(type, { bubbles: target === this.document.documentElement }))
   }
@@ -459,6 +464,7 @@ export class Bridge {
         this.send(target, new Event('selectionchange', { bubbles: true }))
         return false
       case 'scroll': {
+        checkIntersections(this, event.distance)
         const told = this.scrolled.get(target)
         this.scrolled.delete(target)
         if (!told || !this.host || !samePlace(told, this.host.getMetrics(target._id))) this.sendScroll('scroll', target)

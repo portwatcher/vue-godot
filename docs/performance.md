@@ -94,6 +94,50 @@ time use the same temporary file), and give Godot a release keystore through the
 numbers: use them only to compare two builds on the same machine. The fixture also
 runs with a desktop Godot, which gives the same loops on the host.
 
+## Draw Only What Changed
+
+Godot draws every frame, whether or not something changed. New projects and the
+demo apps therefore turn on the low processor mode of Godot in `project.godot`:
+
+```ini
+[application]
+
+run/low_processor_mode=true
+```
+
+An older project gets it by adding this line. `_process`, timers, signals and
+`requestAnimationFrame` still run in every frame. Only the drawing waits until
+the rendering server has a change. CSS animations and transitions, scrolling, the
+caret, videos, camera pictures, tweens, particles and shaders with `TIME` are
+such changes.
+
+`scripts/test-redraw.mjs` proves it. It runs each of these with and without the
+setting, and compares the drawn frames:
+
+```bash
+npm run test:redraw
+npm run test:redraw -- --renderer forward_plus --fps 120
+```
+
+Turn it off, or raise its limit, in these cases:
+
+- **The picture must have more than about 145 frames in a second.** Godot sleeps
+  6.9 ms between two frames in this mode. A smaller
+  `run/low_processor_mode_sleep_usec` raises the limit. Displays with 60, 90 and
+  120 Hz are not affected.
+- **A game that draws something new in every frame.** It loses nothing with the
+  setting, but it gains nothing either.
+- **Something draws past the rendering server.** Examples are a native add-on
+  that writes to a texture of the graphics card by itself, and work on the main
+  `RenderingDevice`. Godot does not see these changes. Call `queue_redraw()` on
+  the node that shows them, or turn the setting off.
+- **Code waits for `RenderingServer.frame_post_draw`.** Without a change that
+  signal does not come. Call `RenderingServer.force_draw()`, or change something
+  first.
+
+`OS.low_processor_usage_mode` changes the mode while the app runs, for example for
+one screen with a game.
+
 ## Large Lists
 
 Use `<VirtualList>` when a screen can render more rows than are visible.
@@ -281,14 +325,13 @@ it off for all engines.
 
 ### Results
 
-2026-12-25, MacBook with an M3 Pro, 34 processes in turns, at least two for each
-cell. Other programs were running: the load was 10 to 62, 17 in the middle, on 12
+2026-12-25, MacBook with an M3 Pro, 36 processes in turns, at least three for each
+cell. Other programs were running: the load was 10 to 62, 19 in the middle, on 12
 cores. The code is commit 5c259df with `godot-js-runtime` 0.4.0. The columns with
 Vapor use `packages/dom` of the branch that adds it.
 
 The two signs behind vue-godot compare it with Blink and with WebKit in the same
-mode of Vue: `+` is better, `−` is worse, `=` means that the ranges touch. Cells with fewer than
-three processes have no sign.
+mode of Vue: `+` is better, `−` is worse, `=` means that the ranges touch.
 
 Million instructions of all threads and processes for one change, hot, without
 what the engine uses at rest:
@@ -301,11 +344,11 @@ what the engine uses at rest:
 | list: reverse           | 74.5 ++   | 121   | 249    | 39.8 ++          | 121          | 248           |
 | list: theme             | 75.8 ++   | 169   | 209    | 75.6 ++          | 164          | 210           |
 | list: one key           | 3.12 ++   | 20.1  | 25.8   | < 0.5 ++         | 17.9         | 23.0          |
-| mixed: mount or unmount | 147       | 54.4  | 96.9   | 122 −−           | 52.9         | 96.7          |
-| mixed: one class        | 19.4      | 14.7  | 13.0   | 0.96 ++          | 13.6         | 11.2          |
-| mixed: 50 texts         | 25.9      | 29.4  | 67.6   | 8.65 ++          | 28.7         | 67.2          |
-| mixed: reverse          | 64.3      | 99.9  | 167    | 45.6 ++          | 109          | 166           |
-| mixed: theme            | 84.2      | 173   | 272    | 83.5 ++          | 183          | 272           |
+| mixed: mount or unmount | 147 −−    | 54.1  | 96.9   | 122 −−           | 52.9         | 96.7          |
+| mixed: one class        | 19.4 −−   | 14.6  | 13.0   | 0.96 ++          | 13.6         | 11.2          |
+| mixed: 50 texts         | 25.7 ++   | 29.4  | 67.6   | 8.65 ++          | 28.7         | 67.2          |
+| mixed: reverse          | 64.3 ++   | 98.0  | 167    | 45.6 ++          | 109          | 166           |
+| mixed: theme            | 83.5 ++   | 172   | 272    | 83.5 ++          | 183          | 272           |
 
 Milliseconds of the main thread for one change, hot (js, layout and paint). The
 drawing of Godot adds 1.96 to 2.09 ms to each frame, and is not in the table:
@@ -318,12 +361,12 @@ drawing of Godot adds 1.96 to 2.09 ms to each frame, and is not in the table:
 | list: 50 texts   | 3.78 ==   | 2.64  | 4.14   | 1.68 ++          | 2.13         | 3.84          |
 | list: reverse    | 5.71 ++   | 7.09  | 16.8   | 3.26 ++          | 6.85         | 16.8          |
 | list: theme      | 4.27 ++   | 6.67  | 8.84   | 4.39 ++          | 6.66         | 8.76          |
-| mixed: mount     | 20.7      | 5.19  | 9.04   | 17.2 −−          | 5.28         | 9.14          |
-| mixed: unmount   | 2.93      | 0.73  | 1.60   | 3.10 −−          | 0.80         | 1.60          |
-| mixed: one class | 2.20      | 0.87  | 0.66   | 0.68 +=          | 0.88         | 0.54          |
-| mixed: 50 texts  | 2.62      | 2.89  | 3.02   | 1.41 ++          | 2.86         | 2.90          |
-| mixed: reverse   | 5.96      | 5.78  | 10.2   | 4.79 ++          | 6.46         | 10.00         |
-| mixed: theme     | 5.40      | 5.49  | 7.96   | 5.32 =+          | 5.81         | 8.04          |
+| mixed: mount     | 20.3 −−   | 5.19  | 9.04   | 17.2 −−          | 5.28         | 9.14          |
+| mixed: unmount   | 2.90 −−   | 0.73  | 1.60   | 3.10 −−          | 0.80         | 1.60          |
+| mixed: one class | 2.13 −−   | 0.87  | 0.66   | 0.68 +=          | 0.88         | 0.54          |
+| mixed: 50 texts  | 2.51 +=   | 2.89  | 3.02   | 1.41 ++          | 2.86         | 2.90          |
+| mixed: reverse   | 5.96 =+   | 5.78  | 10.2   | 4.79 ++          | 6.46         | 10.00         |
+| mixed: theme     | 5.09 =+   | 5.49  | 7.96   | 5.32 =+          | 5.81         | 8.04          |
 
 At rest, and the rest:
 
@@ -332,7 +375,7 @@ At rest, and the rest:
 | processor, % of one core         | 9.35 −−   | 0.16  | 0.16   | 8.11 −−          | 0.18         | 0.13          |
 | million instructions in a second | 406 −−    | 5.10  | 3.59   | 409 −−           | 6.46         | 3.38          |
 | memory at rest, MB               | 317 −−    | 180   | 140    | 292 −−           | 173          | 139           |
-| first content, ms                | 871 ==    | 568   | 761    | 889 ==           | 1011         | 730           |
+| first content, ms                | 929 ==    | 1771  | 761    | 889 ==           | 1011         | 730           |
 | key to the end of its frame, ms  | 2.67 −−   | 0.85  | 1.64   | 1.99 −=          | 0.88         | 1.44          |
 
 ### Where The Instructions Of vue-godot Go
@@ -352,9 +395,9 @@ between processes.
 | list: 50 texts, Vapor  | 3.51            | 0.26                      | 6.41                    | 3.93  | 6.01    | 20.1 |
 | list: reverse          | 38.0            | 1.29                      | 31.8                    | 3.34  | 6.12    | 80.5 |
 | list: theme            | 0.06            | 0                         | 31.5                    | 20.2  | 6.20    | 57.9 |
-| mixed: mount           | 104             | 20.2                      | 130                     | 30.6  | 5.23    | 290  |
-| mixed: theme           | 0.06            | 0                         | 28.7                    | 28.9  | 5.05    | 62.8 |
-| mixed: reverse         | 19.7            | 0.25                      | 27.8                    | 20.8  | 4.93    | 73.5 |
+| mixed: mount           | 104             | 20.2                      | 130                     | 30.6  | 5.21    | 290  |
+| mixed: theme           | 0.06            | 0                         | 28.7                    | 28.8  | 5.05    | 62.7 |
+| mixed: reverse         | 19.7            | 0.25                      | 27.8                    | 20.7  | 4.92    | 73.4 |
 
 `--profile` splits the column with the styles. The shares are of time, not of
 instructions, so they are estimates:
@@ -382,13 +425,55 @@ What this says about the steps that lose:
 - **Unmount** is the release of boxes and paragraphs. It has few instructions but
   is slow, because every paragraph takes locks and frees memory.
 - **At rest** Godot draws 60 frames in a second whether or not something changed.
-  `low_processor_usage_mode` stops that, see `--engines godot-low`.
+  New projects do not, see [Draw Only What Changed](#draw-only-what-changed). The
+  tables show Godot without that setting. `--engines godot,godot-low --phases idle`
+  compares the two: 431 million instructions in a second become 25, 9.2 % of a core
+  become 1.3 %, and 286 MB become 169 MB (three processes each).
 - **A key** costs less work than in the browsers. The time to the end of its
   frame is longer because Godot also draws on the main thread. On macOS about
   0.9 ms of that is a wait: the desktop version of the Compatibility renderer asks
   the graphics driver for the time in every frame. It does not on Android.
 
 Scrolling is not in this comparison.
+
+### Where The Memory Goes
+
+The `list` page at rest, in MB, from `footprint` of macOS. This is a start without
+the steps of the test. After all of them it is about 30 MB more. In the same test
+Blink has 135 MB and WebKit 82 MB, so vue-godot still needs more than both.
+
+|                                                | draws every frame | draws only what changed |
+| ---------------------------------------------- | ----------------- | ----------------------- |
+| kept by the graphics driver                    | 122               | 18                      |
+| textures and buffers                           | 16                | 9                       |
+| pictures of the window                         | 29                | 23                      |
+| allocated by Godot, the page and macOS         | 97                | 97                      |
+| rest                                           | 22                | 16                      |
+| **all**                                        | **286**           | **163**                 |
+| for comparison: a Godot app that shows nothing | 245               | 124                     |
+
+The driver takes its 122 MB while it draws, and gives them back some seconds after
+the last frame. An app with something that always moves keeps them.
+
+Of the allocated memory, by the code that asked for it (one process):
+
+|                                                                          | MB  |
+| ------------------------------------------------------------------------ | --- |
+| Godot itself, about half of it for the tables of its classes and methods | 59  |
+| JavaScript: the heap, the code and the bindings                          | 15  |
+| text and drawing objects of Godot for the CSS engine                     | 14  |
+| graphics driver                                                          | 6   |
+| macOS                                                                    | 6   |
+| CSS engine                                                               | 4   |
+
+Two things are not in this page and can cost more than all of it:
+
+- **The renderer.** The same empty app takes 245 MB with Compatibility, 532 MB
+  with Mobile and 529 MB with Forward+, or 124, 336 and 362 MB when it draws only
+  what changed (median of three processes, macOS). Choose Compatibility for an app
+  that needs no effects of the other two.
+- **Chinese text.** The first Chinese character adds 75 MB. The engine reads the
+  whole font file of the system, which has 24 faces, and uses one of them.
 
 ### On Android
 

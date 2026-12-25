@@ -172,6 +172,12 @@ export class FakeHost implements ElementHost {
     this.flush()
     return this.rects.get(id) ?? null
   }
+  getRects(ids: readonly NodeId[]): Float32Array {
+    return Float32Array.from(ids.flatMap((id) => {
+      const rect = this.getRect(id)
+      return rect ? [rect.x, rect.y, rect.width, rect.height] : [-1, -1, -1, -1]
+    }))
+  }
   getLineRects(id: NodeId): Rect[] {
     const rect = this.getRect(id)
     return rect ? [rect] : []
