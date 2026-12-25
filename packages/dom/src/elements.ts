@@ -1,4 +1,4 @@
-import type { NodeId, TextControlState } from '@vue-godot/css'
+import type { MenuEdit, NodeId } from '@vue-godot/css'
 import { HTMLAudioElement } from './audio.js'
 import type { Bridge } from './bridge.js'
 import type { Document } from './document.js'
@@ -140,8 +140,6 @@ abstract class TextControl extends FormControl {
   private committed: string | null = null
   /** The length limits only count for text that the user typed. */
   private typed = false
-  /** Cut or Paste of the context menu changed the value, and no `change` told of it yet. */
-  private owes = false
   /** The user typed something that is no value, such as `1e` in a number field. */
   private unreadable = false
   abstract defaultValue: string
@@ -246,34 +244,15 @@ abstract class TextControl extends FormControl {
       selectAll: state.value ? () => this.setSelectionRange(0, state.value.length) : null,
     }, x, y)
   }
-  /** Writes `text` over the selection, with the events of an edit by the user. The engine starts a new history for undo. */
-  private edit(inputType: 'deleteByCut' | 'insertFromPaste', text: string): void {
-    const now = (): TextControlState | null => (this.isText ? (this.ownerDocument._bridge.read()?.getTextState(this._id) ?? null) : null)
+  /** The engine writes `text` over the selection as the user does: with the events and limits of typing, and one step to undo. */
+  private edit(inputType: MenuEdit, text: string): void {
     const lines = this.localName === 'textarea' ? text.replace(/\r\n?/g, '\n') : text.replace(/[\r\n]/g, '')
     const data = this.type === 'number' ? lines.replace(/[^\d.eE+-]/g, '') : lines
-    if (!now() || (!data && inputType !== 'deleteByCut')) return
+    if (!this.isText || (!data && inputType !== 'deleteByCut')) return
     // An edit of the user is where the focus is, and `change` comes when it leaves. The clipboard can answer after that.
     const { _bridge: bridge } = this.ownerDocument
     if (bridge.active !== this) this.focus({ preventScroll: true })
-    if (bridge.active !== this) return
-    const init = { bubbles: true, composed: true, data: data || null, inputType }
-    if (!this.dispatchEvent(new InputEvent('beforeinput', { ...init, cancelable: true }))) return
-    const state = now()
-    if (!state) return
-    const { value, selectionStart: start, selectionEnd: end } = state
-    const limit = Number(this.getAttribute('maxlength') ?? Infinity)
-    const fits = data.slice(0, Math.max(0, limit - value.length + end - start))
-    if (!fits && start === end) return
-    bridge.host?.setTextState(this._id, { value: value.slice(0, start) + fits + value.slice(end), selectionStart: start + fits.length, selectionEnd: start + fits.length })
-    this._typed()
-    this.owes = true
-    this.dispatchEvent(new InputEvent('input', init))
-  }
-  /** The engine tells of a change only for what it wrote itself. */
-  override _left(): void {
-    const { owes } = this
-    this.owes = false
-    if (owes && this._commit()) this.dispatchEvent(new Event('change', { bubbles: true }))
+    if (bridge.active === this) bridge.read()?.editText(this._id, inputType, data)
   }
 
   protected override constrain(state: ValidityState): void {
@@ -584,7 +563,6 @@ export class HTMLInputElement extends TextControl {
       if (this.value !== value) tellChange(this)
       return false
     }
-    if (key === 'Enter') this._left()
     if (key !== 'Enter' || !form || (NOT_TEXT.has(this.type) && !this.checkable)) return false
     // `v-model.lazy` needs the `change` before the `submit`. The engine sends its own one too late.
     if (!this.checkable && this._commit()) this.dispatchEvent(new Event('change', { bubbles: true }))

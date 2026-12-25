@@ -97,9 +97,10 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 - **The context menu of a text field** has Cut, Copy, Paste and Select all. It opens where `Environment.hover` is true, with the right button, the menu
   key or Shift+F10, when no listener prevents `contextmenu`: a page that has its own menu calls `preventDefault()` as in a browser. A press in a
   selection keeps it. The field keeps the focus, and until the menu closes the keys belong to the menu: arrows, Home, End, Enter, Space, Escape. A
-  press beside it only closes it. Cut and Paste send `beforeinput` and `input` (`deleteByCut`, `insertFromPaste`), `change` when the focus leaves, and keep to `maxlength`. The
-  text goes through `navigator.clipboard` of `@vue-godot/browser`; without it, and where there is nothing to do, an entry is grey. A
-  password cannot be cut or copied. Other words: `document.menuText`. Classes: `vg-menu`, `vg-menu-item`. A touch screen has no such menu.
+  press beside it only closes it. Cut and Paste are edits of the engine, as typing is: `beforeinput` and `input` (`deleteByCut`,
+  `insertFromPaste`), `change` when the focus leaves, `maxlength`, and each is one step to undo. The text goes through `navigator.clipboard`
+  of `@vue-godot/browser`; without it, and where there is nothing to do, an entry is grey. A password cannot be cut or copied. Other
+  words: `document.menuText`. Classes: `vg-menu`, `vg-menu-item`. A touch screen has no such menu.
 - **What the page does not see** — the list of a `<select>`, the palette of a color field, a validation message, a `title`, a context menu — is a small
   tree outside the document. The engine gets it as a part of `<html>` in the top layer. Queries and `activeElement` do not show it.
 - **The DOM has no Godot code.** What needs the platform comes through `document.platform`: pictures, file, date and
@@ -414,7 +415,7 @@ every week. Or a `document` whose elements own Godot nodes, as this package does
   every answer has to be the same: the order of `scroll` and frame callbacks after each way in which a script scrolls, `:hover` and `:active`, a press of the right button
   in a selection, and the events of each button. `bench/desktop.ts` runs on the engine alone: the lists of `<select>`,
   the same list and the palette from inside a modal dialog and an entry that a press outside closes, the text of a `title`, the context menu with a clipboard of its
-  own, and that the first picture after a jump in a long list has its rows.
+  own, undo after its Cut and Paste, and that the first picture after a jump in a long list has its rows.
 
 - `npm run test:nuxt -- <folder with nuxt>`: the client bundle of a small Nuxt app (`bench/nuxt`) runs unchanged on `FakeHost`,
   and with `--godot` on the engine with real taps. A CommonJS bundle has to define `import.meta.url`, because Vite resolves its chunks against it.
@@ -438,7 +439,6 @@ every week. Or a `document` whose elements own Godot nodes, as this package does
 | `matches(':active')` is true while any button is down, as in Chrome. In CSS `:active` is only for the main button | The engine sets its state itself |
 | When the mouse goes to another element, Chrome sends the pointer events of both elements and then the mouse events. Here one element comes after the other | The engine sends one event for each element |
 | The side buttons of a mouse send no events | The engine does not pass them on yet |
-| After Cut or Paste of the context menu, undo does not go back before it | The engine starts a new history when a script writes the text |
 | Paste sends no `paste` event, Cut no `cut` | There is no `ClipboardEvent` |
 | `close` of a dialog and `toggle` need `setTimeout` | `@vue-godot/browser` has to be installed before the DOM |
 

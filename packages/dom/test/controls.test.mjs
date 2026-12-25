@@ -433,12 +433,18 @@ test('context menu of a text field', async () => {
     assert.deepEqual(items(), ['-Cut', '-Copy', 'Paste', 'Select all'])
     host.tap(menu().children[2]._id, { pointerType: 'mouse' })
     await task()
-    assert.deepEqual([field.value, field.selectionEnd, log.splice(0).at(-1)], [' twoabcde', 9, 'input insertFromPaste abcdefghij'])
+    assert.deepEqual([field.value, field.selectionEnd, log.splice(0)], [' twoabcde', 9, ['beforeinput insertFromPaste abcdefghij', 'input insertFromPaste abcde']])
     field.addEventListener('beforeinput', (event) => event.preventDefault(), { once: true })
     right(field)
     host.tap(menu().children[2]._id, { pointerType: 'mouse' })
     await task()
-    assert.equal(field.value, ' twoabcde')
+    assert.deepEqual([field.value, log.splice(0)], [' twoabcde', ['beforeinput insertFromPaste abcdefghij']])
+    // The edit goes into what a listener wrote.
+    field.addEventListener('beforeinput', () => (field.value = 'x'), { once: true })
+    right(field)
+    host.tap(menu().children[2]._id, { pointerType: 'mouse' })
+    await task()
+    assert.deepEqual([field.value, log.splice(0).length], ['xabcdefgh', 2])
 
     // `v-model.lazy` waits for the `change`: with Enter, or when the focus leaves. It comes back when the clipboard answers later than that.
     const told = record(field, 'focus', 'input', 'change', 'blur')
@@ -563,4 +569,12 @@ test('FakeHost: an edit of a menu', () => {
   host.flush()
   host.editText(field._id, 'insertFromPaste', '?')
   assert.deepEqual([field.value, log.length], ['one!', 1])
+  // The limit of the field, and nothing at all when it is full.
+  field.readOnly = false
+  field.setAttribute('maxlength', '6')
+  host.flush()
+  log.length = 0
+  host.editText(field._id, 'insertFromPaste', '1234')
+  host.editText(field._id, 'insertFromPaste', '5')
+  assert.deepEqual([field.value, log], ['one!12', ['beforeinput insertFromPaste 1234 one!', 'input insertFromPaste 12 one!12', 'beforeinput insertFromPaste 5 one!12']])
 })
