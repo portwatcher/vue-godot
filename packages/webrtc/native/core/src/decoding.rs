@@ -13,7 +13,7 @@ use std::thread::JoinHandle;
 use std::time::Instant;
 
 /// Two seconds of pictures. A decoder that is further behind does not catch up.
-const MAX_UNITS: usize = 60;
+pub const MAX_UNITS: usize = 60;
 
 struct Threaded {
     units: SyncSender<(Vec<u8>, i64)>,

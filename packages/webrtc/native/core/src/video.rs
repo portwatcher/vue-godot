@@ -2,6 +2,7 @@
 
 use crate::audio::AudioSink;
 use crate::clock::{StreamClock, micros};
+use crate::decoding::MAX_UNITS;
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -23,6 +24,9 @@ const AHEAD: i64 = 8_000;
 const LEAD: i64 = 150_000;
 /// Bytes that wait for that. With more, the oldest ones go on, and some pictures are left out.
 const MAX_BYTES: usize = 32 * 1024 * 1024;
+/// Waits that the pictures of the decoder still ask for. It has fewer units than that, so only units without a picture
+/// lose theirs.
+const MAX_HELD: usize = 2 * MAX_UNITS;
 /// The clocks do not fit. An app can ask for two seconds, and the loudspeaker can need some time too.
 const TOO_EARLY: i64 = 5_000_000;
 const MAX_HOLD: i64 = 500_000;
@@ -128,6 +132,15 @@ impl Output {
             held.pop_front();
         }
         held.front().filter(|first| first.0 == ticks).map_or(0, |first| first.1)
+    }
+
+    fn hold(&self, ticks: i64, waited: i64) {
+        let mut held = locked(&self.held);
+        // A unit without a slice is fine for the decoder and gives no picture.
+        if held.len() == MAX_HELD {
+            held.pop_front();
+        }
+        held.push_back((ticks, waited));
     }
 }
 
@@ -414,7 +427,7 @@ impl VideoTrack {
                 locked(&self.output.held).clear();
             }
             if now > came {
-                locked(&self.output.held).push_back((unit.ticks, (now - came).as_micros() as i64));
+                self.output.hold(unit.ticks, (now - came).as_micros() as i64);
             }
             if self.decoder.as_mut().is_some_and(|decoder| decoder.decode(&unit.data, unit.ticks)) {
                 self.key_frames += u64::from(unit.is_key);
@@ -494,5 +507,54 @@ impl VideoTrack {
             "shown": counts.0,
             "dropped": counts.1,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    unsafe extern "C" fn release(_: *mut c_void) {}
+
+    struct Quiet;
+
+    impl Decoder for Quiet {
+        fn decode(&mut self, _: &[u8], _: i64) -> bool {
+            true
+        }
+    }
+
+    /// The other side can send units that the decoder takes, but that have no slice for a picture.
+    #[test]
+    fn units_without_a_picture() {
+        let mut track = VideoTrack::new(Arc::new(|_| Some(Box::new(Quiet) as Box<dyn Decoder>)));
+        let sink = Arc::new(VideoSink::default());
+        track.add(sink.clone());
+        let mut clock = StreamClock::new(RATE);
+        let mut now = Instant::now();
+        let show = |track: &VideoTrack, ticks: i64, now: Instant| {
+            let image = Arc::new(Image::new(std::ptr::null_mut(), release));
+            track.output.picture(Some(Picture { ticks, width: 4, height: 2, image }), now);
+        };
+        for ticks in (0..1000).map(|count| count * 3_000) {
+            now += Duration::from_micros(33_333);
+            clock.arrived(ticks, micros(now));
+            track.receive(Unit { data: [0].into(), ticks, is_key: ticks == 0, is_next: true }, clock, now);
+            if ticks == 0 {
+                // Nothing waits before the first picture is there.
+                show(&track, ticks, now);
+                assert!(sink.take(now).is_some());
+                sink.set_delay(1000);
+            }
+        }
+        let held = locked(&track.output.held).clone();
+        assert_eq!(held.len(), MAX_HELD);
+        // The newest wait is still known, so its picture is not taken for a late one.
+        let (ticks, waited) = held[MAX_HELD - 1];
+        assert!((800_000..900_000).contains(&waited), "{waited}");
+        show(&track, ticks, now);
+        assert!(locked(&sink.show).hold.delay < 1_000);
+        assert!(locked(&track.output.held).len() <= 1);
+        sink.close();
     }
 }
