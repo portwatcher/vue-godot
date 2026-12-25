@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
-import { document, ENVIRONMENT, host, inStep } from './setup.mjs'
+import { document, ENVIRONMENT, host, inStep, task } from './setup.mjs'
 
 const { body } = document
 const wait = (time = 15) => new Promise((done) => setTimeout(done, time))
@@ -284,4 +284,24 @@ test('img: the alt text stands in for a picture that is missing', async () => {
   await wait()
   assert.equal(shown(), 'A dog')
   await inStep(assert)
+})
+
+test('new textures come a few in each frame', async () => {
+  const { perFrame } = await import('../dist/env.js')
+  let frame = null
+  const upload = perFrame(100, (callback) => (frame = callback))
+  const done = []
+  const add = (name, cost) => void upload(cost).then(() => done.push(name))
+  const next = async () => {
+    frame?.()
+    await task(0)
+    return done.splice(0).join(' ')
+  }
+  for (const [name, cost] of [['a', 40], ['b', 40], ['c', 40], ['d', 300], ['e', 10], ['f', 90]]) add(name, cost)
+  await task(0)
+  assert.equal(done.splice(0).join(' '), 'a b')
+  // One that is too large for any frame has one for itself, and nothing overtakes it.
+  assert.deepEqual([await next(), await next(), await next(), await next()], ['c', 'd', 'e f', ''])
+  add('g', 500)
+  assert.equal(await next(), 'g')
 })

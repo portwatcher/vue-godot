@@ -176,6 +176,7 @@ VgcssHost CssSurface::make_host() {
 			s->free_items.pop_back();
 		}
 		s->items[id].rid = RenderingServer::get_singleton()->canvas_item_create();
+		s->items[id].hidden = false;
 		return id;
 	};
 	host.free_item = [](void *u, uint32_t id) {
@@ -185,6 +186,15 @@ VgcssHost CssSurface::make_host() {
 		s->free_items.push_back(id);
 	};
 	host.update_item = [](void *u, uint32_t id, const VgcssItemState *state) { self(u)->update_item(id, *state); };
+	host.show_item = [](void *u, uint32_t id, bool shows) {
+		Item &item = self(u)->items[id];
+		item.hidden = !shows;
+		for (const RID &rid : { item.rid, item.mask }) {
+			if (rid.is_valid()) {
+				RenderingServer::get_singleton()->canvas_item_set_visible(rid, shows);
+			}
+		}
+	};
 	host.clear_item = [](void *u, uint32_t id) {
 		CssSurface *s = self(u);
 		RenderingServer *rs = RenderingServer::get_singleton();
@@ -765,6 +775,7 @@ void CssSurface::update_item(uint32_t id, const VgcssItemState &state) {
 		item.mask = rs->canvas_item_create();
 		// Nothing of the mask shows itself, and its children show only where it has alpha.
 		rs->canvas_item_set_canvas_group_mode(item.mask, RenderingServer::CANVAS_GROUP_MODE_CLIP_ONLY);
+		rs->canvas_item_set_visible(item.mask, !item.hidden);
 		rs->canvas_item_set_parent(item.rid, item.mask);
 		rs->canvas_item_set_draw_index(item.rid, 0);
 		rs->canvas_item_set_transform(item.rid, Transform2D());

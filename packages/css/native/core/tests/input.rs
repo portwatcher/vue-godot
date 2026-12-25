@@ -3,6 +3,7 @@
 mod common;
 
 use common::Page;
+use vuegodot_css_core::engine::Env;
 use vuegodot_css_core::input::{Align, Modifiers, PointerInput, PointerKind, TopKind, EVENTS};
 use vuegodot_css_core::keys::Key;
 
@@ -327,6 +328,50 @@ fn a_throw_goes_evenly_when_the_frames_start_unevenly() {
         let worst = steps.windows(2).map(|w| (w[1] - w[0]).abs() / w[0]).fold(0.0, f32::max);
         assert!(steps[0] > 10.0 && worst < 0.15, "frames of {period:.1} ms: two steps differ by {:.0} %: {:?}", 100.0 * worst, &steps[..12]);
     }
+}
+
+#[test]
+fn rows_far_from_the_screen_are_not_drawn() {
+    let ids: Vec<u32> = (10..210).collect();
+    let mut nodes = vec![(1, 0, "div", "", ""), (2, 1, "div", "", "height: 700px; overflow-y: auto"), (3, 2, "div", "", ""), (4, 3, "div", "", "height: 50px")];
+    nodes.extend(ids.iter().map(|id| (*id, 3, "div", "", "height: 100px; position: relative")));
+    // One row holds a box that reaches far out of it, and one a box that sticks.
+    nodes.extend([(300, 100, "div", "", "position: absolute; margin-top: -9000px; height: 10px; width: 10px"), (301, 150, "div", "", "position: sticky; top: 0")]);
+    let mut page = Page::new(&nodes);
+    page.flush();
+    let shown = |page: &Page| -> Vec<u32> {
+        let log = page.log.borrow();
+        let hidden = |id: &u32| log.hidden.contains(&page.engine.item_of(page.engine.node_of(*id)));
+        ids.iter().copied().filter(|id| !hidden(id)).collect()
+    };
+    let near = |from: u32, to: u32| -> Vec<u32> {
+        let mut all: Vec<u32> = (from..to).chain([100, 150]).collect();
+        all.sort();
+        all.dedup();
+        all
+    };
+    // 200 px more than the box shows.
+    assert_eq!(shown(&page), near(10, 19));
+    let scroller = page.engine.node_of(2);
+    page.engine.scroll_to(scroller, [0.0, 5050.0]);
+    assert_eq!(shown(&page), near(57, 70));
+    // A row that moves without a paint shows from then on.
+    page.engine.set_attribute(200, "style", Some("height: 100px; transition: transform 100ms linear"));
+    page.flush();
+    assert!(!shown(&page).contains(&200));
+    page.engine.frame(0.0);
+    page.engine.set_attribute(200, "style", Some("height: 100px; transition: transform 100ms linear; transform: translateY(-14000px)"));
+    page.flush();
+    for frame in 1..=10 {
+        page.engine.frame(f64::from(frame) * 16.0);
+        page.flush();
+    }
+    assert!(shown(&page).contains(&200));
+    // A list that no longer scrolls shows everything.
+    page.engine.set_attribute(2, "style", Some(""));
+    page.engine.set_env(Env { width: 400.0, height: 90000.0, dark: false, reduced_motion: false, hover: true });
+    page.flush();
+    assert_eq!(shown(&page).len(), 200);
 }
 
 #[test]

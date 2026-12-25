@@ -83,6 +83,7 @@ class CssSurface : public Control {
 		RID cut;
 		/// Parent of `rid` when the box has a mask: its drawing says with its alpha what of the box shows.
 		RID mask;
+		bool hidden = false;
 		/// Where drawing goes now: 0 the box, 1 `mask`, 2 `cut`, 3 `content`.
 		uint32_t part = 0;
 		/// Textures of drawings that move, in the order of the drawing, and how many are in use.

@@ -48,8 +48,21 @@ impl Pace {
     }
 }
 
+/// The boxes of a list in a box that scrolls. Those far outside of what shows are hidden, because the renderer looks at
+/// each box that is not, in every frame.
+pub struct Rows {
+    scroller: NodeId,
+    /// The place of the list in the content of the scroller.
+    at: [f32; 2],
+    /// Each box, its item, and what it covers in the list: left, top, right and bottom.
+    boxes: Vec<(NodeId, u32, [f32; 4])>,
+}
+
 #[derive(Default)]
 pub struct Scrolling {
+    pub rows: Vec<Rows>,
+    /// Counts the paints, for `row_of`.
+    pub paints: u32,
     pub pace: Pace,
     /// `sticky` boxes, and `fixed` ones that stay in the viewport.
     pub pinned: Vec<NodeId>,
@@ -395,6 +408,7 @@ impl Engine {
         for index in 0..self.scroll.sleeved.len() {
             self.refresh_sleeve(self.scroll.sleeved[index]);
         }
+        self.hide_rows(Some(node));
         if !self.scroll.moved.iter().any(|(n, _)| *n == node) {
             self.scroll.moved.push((node, before));
         }
@@ -498,6 +512,64 @@ impl Engine {
             if !done && !stuck {
                 self.scroll.motions.push(motion);
             }
+        }
+    }
+
+    pub fn add_rows(&mut self, scroller: NodeId, at: [f32; 2], boxes: Vec<(NodeId, u32, [f32; 4])>) {
+        for (node, ..) in &boxes {
+            if let Some(state) = self.nodes[*node as usize].layout.as_deref_mut() {
+                state.row_of = self.scroll.paints;
+            }
+        }
+        self.scroll.rows.push(Rows { scroller, at, boxes });
+    }
+
+    /// Hides and shows the rows of one scroller, or of all.
+    pub fn hide_rows(&mut self, only: Option<NodeId>) {
+        /// Shadows and letters reach out of their boxes.
+        const MARGIN: f32 = 200.0;
+        let lists = std::mem::take(&mut self.scroll.rows);
+        for Rows { scroller, at, boxes } in lists.iter().filter(|r| only.is_none_or(|n| n == r.scroller)) {
+            let (scroll, port) = (self.scroll_of(*scroller), self.port(*scroller));
+            let from: [f32; 2] = std::array::from_fn(|i| scroll[i] - at[i] - MARGIN);
+            let to: [f32; 2] = std::array::from_fn(|i| scroll[i] - at[i] + port[i] + MARGIN);
+            for (node, item, [left, top, right, bottom]) in boxes {
+                let state = self.nodes[*node as usize].layout.as_deref_mut();
+                // Anything can have happened to the box since the paint.
+                let Some(state) = state.filter(|s| s.item == *item && s.row_of == self.scroll.paints) else { continue };
+                let hidden = *left > to[0] || *right < from[0] || *top > to[1] || *bottom < from[1];
+                if state.hidden != hidden {
+                    state.hidden = hidden;
+                    self.host.show_item(*item, !hidden);
+                }
+            }
+        }
+        self.scroll.rows = lists;
+    }
+
+    /// After a paint: boxes that are in no list any more show again.
+    pub fn show_others(&mut self, before: &[Rows]) {
+        for (node, item, _) in before.iter().flat_map(|r| &r.boxes) {
+            let state = self.nodes[*node as usize].layout.as_deref_mut();
+            if let Some(state) = state.filter(|s| s.item == *item && s.hidden && s.row_of != self.scroll.paints) {
+                state.hidden = false;
+                self.host.show_item(*item, true);
+            }
+        }
+    }
+
+    /// The box moved without a paint, so nobody knows what the row around it covers now.
+    pub fn show_row_of(&mut self, node: NodeId) {
+        let mut up = node;
+        while up != NONE {
+            if let Some(state) = self.nodes[up as usize].layout.as_deref_mut().filter(|s| s.row_of != 0) {
+                state.row_of = 0;
+                if std::mem::take(&mut state.hidden) {
+                    let item = state.item;
+                    self.host.show_item(item, true);
+                }
+            }
+            up = self.stack_parent(up);
         }
     }
 
