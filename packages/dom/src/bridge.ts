@@ -200,7 +200,8 @@ export class Bridge {
     if (pressed && !this.pressed) this.pressed = parent
   }
   private forget(node: Node): void {
-    if (node._id) {
+    const known = node._id
+    if (known) {
       this.nodes[node._id] = null
       this.recycle(node._id)
       node._id = 0
@@ -215,7 +216,11 @@ export class Bridge {
         node._released()
       }
     }
-    for (let child = node.firstChild; child; child = child.nextSibling) this.forget(child)
+    for (let child = node.firstChild; child; child = child.nextSibling) {
+      // Kept below a node that the engine does not know, for example `<option>`: it is no part of the tree that goes.
+      if (!known && child._id) this.batch.remove(child._id)
+      this.forget(child)
+    }
   }
 
   // ----------------------------------------------------------- top layer
