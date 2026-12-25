@@ -1019,6 +1019,10 @@ float CssSurface::caret_x(uint32_t segment_id, uint32_t character) const {
 	if (position <= range.x) {
 		return 0.0f;
 	}
+	// After the last letter it is on the right of the text, also of one that is written from right to left.
+	if (position == range.y) {
+		return advance(segment.shaped) * segment.scale + segment.letter_spacing * float(character);
+	}
 	// The caret after the character before this place. It is on the left of a letter that is written from right to left, and
 	// inside of a glyph that stands for several letters.
 	const Rect2 caret = ts->shaped_text_get_carets(segment.shaped, position)["leading_rect"];

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { ChangeBatch } from '../dist/index.js'
+import { caretSteps } from './carets.mjs'
 import { artifacts, packBatch, preparePage, runGodot } from './lib.mjs'
 
 const page = await preparePage('controls')
@@ -17,9 +18,6 @@ const area = find((node) => node.tag === 'textarea')
 const save = find((node) => node.tag === 'button')
 const scroller = find((node) => node.attributes.class?.includes('overflow-y-auto'))
 const middle = ({ rect: [x, y, w, h] }) => [x + w / 2, y + h / 2]
-
-const long = 'Many words in one line, '.repeat(6)
-let aside = 0
 
 /** Each step has an input and a check of the state after it. */
 const steps = [
@@ -57,11 +55,7 @@ const steps = [
   }],
   [{ do: 'hide', at: middle(name) }, (s) => assert.ok(s.events.includes(`pointercancel:${name.id}`))],
   [{ do: 'tap', at: middle(name) }, (s) => assert.ok(s.events.includes(`pointerdown:${name.id}`), `a new press: ${s.events}`)],
-  // A caret inside of a long text is where it would be if the text ended there.
-  [{ do: 'value', id: name.id, text: long.slice(0, 80) }, (s) => assert.ok((aside = s.aside) > 100, `the text is longer than the field: ${s.aside}`)],
-  [{ do: 'value', id: name.id, text: long }, (s) => assert.ok(s.aside > aside + 100, `more text, more way: ${s.aside}`)],
-  [{ do: 'caret', id: name.id, to: 0 }, (s) => assert.equal(s.aside, 0)],
-  [{ do: 'caret', id: name.id, to: 80 }, (s) => assert.ok(Math.abs(s.aside - aside) < 0.5, `${s.aside} is ${aside}`)],
+  ...caretSteps(name.id),
   [{ do: 'close', at: middle(save) }, (s) => assert.equal(s.closed, 1)],
 ]
 
