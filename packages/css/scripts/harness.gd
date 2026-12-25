@@ -39,6 +39,7 @@ func _initialize() -> void:
 ## The app of `bench-android.mjs`. It reads its options from a file, so a new measurement needs no new package:
 ## `pages` (all by default), `dir` (pages outside the package), `rounds`, `run` (comes back in the results), and `show`
 ## (seconds; shows the first page and measures nothing), and `warm` (languages for `warm_fonts`, a second before the first page).
+## `input` (`steps` and more of a job for `input()`) performs steps on the first page instead of a measurement.
 func installed() -> void:
 	var config: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://bench/app.json"))
 	var options := {}
@@ -63,6 +64,11 @@ func installed() -> void:
 			var call := timed(func() -> void: warm.warm_fonts(options.warm))
 			await create_timer(1.0).timeout
 			device.warm = "%s: %.1f ms" % [options.warm, call]
+		if options.has("input"):
+			job.merge(options.input, true)
+			for step: Dictionary in (await input()).steps:
+				print("[css-bench] ", JSON.stringify({"step": {"aside": step.aside, "focused": step.focused}}))
+			break
 		if options.has("show"):
 			root.add_child(ColorRect.new())
 			root.get_child(-1).size = root.get_visible_rect().size
@@ -476,6 +482,8 @@ func perform(page: Control, step: Dictionary) -> void:
 					popup.hide()
 		"value":
 			page.set_text_value(int(step.id), step.text)
+		"focus":
+			page.focus_element(int(step.id))
 		"caret":
 			page.set_text_selection(int(step.id), int(step.to), int(step.to))
 	await process_frame
