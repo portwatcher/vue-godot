@@ -121,6 +121,7 @@ or because no test on the engine uses them.
 | `<video>` | | The same members | Media Source |
 | 3D | `<godot-view>` with `control` | | `<canvas>` contexts |
 | Observers | `ResizeObserver`, `IntersectionObserver`, `MutationObserver` | | |
+| Classes for `instanceof` | Those of the elements in this table, `HTMLDivElement`, `HTMLSpanElement`, `HTMLParagraphElement`, the lists and `HTMLHeadingElement`; `ShadowRoot`, which nothing is an instance of | | The classes of other elements |
 | Document | `title`, `URL`, `baseURI`, `location`, `cookie` (memory), `visibilityState`, `hidden`, `head`, `body`, `defaultView`, `matchMedia`, `innerWidth`, `devicePixelRatio` | `execCommand('copy')` | Frames, `document.open` |
 
 ### Parts that the engine draws
@@ -165,6 +166,9 @@ Godot has no decoder for AAC and Opus. `playbackRate` changes the pitch too. `lo
 `innerHTML` leaves out every element that loads or runs something, and every `on…` attribute. There is no code path that turns text
 into a script. Links in the HTML go to `document.onNavigate`, where the app decides. This is the whole proposal: no second
 sanitizer in the runtime, and no switch for "trusted" HTML.
+
+A `<template>` element keeps every element and attribute. Vue puts hoisted static content and all templates of Vapor through one,
+and counts their nodes. The elements that are left out elsewhere do nothing here: a `<style>` has no effect, and an `<iframe>` is an empty box.
 
 ## Tests
 
