@@ -288,6 +288,43 @@ test('a template keeps every node, and its clones are in step with the engine', 
   await inStep(assert)
 })
 
+test('a clone and its source change their attributes alone', async () => {
+  const writes = [
+    (element) => element.setAttribute('title', 'new'),
+    (element) => element.setAttribute('class', 'c d'),
+    (element) => element.removeAttribute('class'),
+    (element) => element.classList.add('d'),
+    (element) => element.toggleAttribute('hidden'),
+    (element) => element.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', '#a'),
+    (element) => (element.style.color = 'red'),
+    (element) => (element.style.width = ''),
+    (element) => (element.dataset.n = '1'),
+  ]
+  const html = '<p class="a b" data-n="0"></p>'
+  const box = document.createElement('div')
+  body.append(box)
+  for (const inEngine of [false, true]) {
+    for (const write of writes) {
+      box.innerHTML = html
+      const source = box.firstChild
+      if (!inEngine) source.remove()
+      const clones = [source.cloneNode(true), source.cloneNode(true)]
+      clones.push(clones[0].cloneNode(true))
+      if (inEngine) box.append(...clones)
+      const all = [source, ...clones]
+      const wanted = document.createElement('p')
+      for (const [name, value] of [['class', 'a b'], ['data-n', '0']]) wanted.setAttribute(name, value)
+      write(wanted)
+      for (const [index, element] of all.entries()) {
+        write(element)
+        assert.deepEqual(all.map((entry) => entry.outerHTML), all.map((_, at) => (at <= index ? wanted.outerHTML : html)), `${write} ${index}`)
+        if (inEngine) await inStep(assert)
+      }
+    }
+  }
+  box.remove()
+})
+
 test('a template keeps what other HTML text loses', () => {
   const html = '<script>1</script><meta a="b"><base href="y"><object data="z">w</object><embed src="v"><b onclick="x()">u</b>'
   const [template, box] = ['template', 'div'].map((tag) => document.createElement(tag))

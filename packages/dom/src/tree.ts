@@ -476,13 +476,15 @@ export interface ScrollOptions {
   behavior?: 'auto' | 'instant' | 'smooth'
 }
 
-/** The attributes of an element without any. Nobody writes into it. */
-const NONE: string[] = []
+/** Clones have the list of their source until one of them writes: a shared list is copied first. */
+type AttributeList = string[] & { shared?: boolean }
+/** The attributes of an element without any. */
+const NONE: AttributeList = Object.assign([], { shared: true })
 
 export class Element extends ParentNode {
   readonly localName: string
   /** @internal Name, value, name, value … in the order in which they were set. */
-  _attributes: string[]
+  _attributes: AttributeList
   // Rare members live on the prototype until something writes them.
   declare namespaceURI: string
   /** @internal */ declare _style: CSSStyleDeclaration | null
@@ -522,6 +524,10 @@ export class Element extends ParentNode {
     for (let index = 0; index < list.length; index += 2) if (list[index] === name) return index
     return -1
   }
+  /** The list, for a write into it. */
+  private ownAttributes(): string[] {
+    return this._attributes.shared ? (this._attributes = this._attributes.slice()) : this._attributes
+  }
   private attributeName(name: string): string {
     return this.namespaceURI === HTML_NS ? name.toLowerCase() : name
   }
@@ -546,10 +552,10 @@ export class Element extends ParentNode {
     if (this._attributes === NONE) this._attributes = [name, value]
     else {
       const at = this.attributeIndex(name)
-      if (at < 0) this._attributes.push(name, value)
+      if (at < 0) this.ownAttributes().push(name, value)
       else {
         old = this._attributes[at + 1]
-        this._attributes[at + 1] = value
+        if (old !== value) this.ownAttributes()[at + 1] = value
       }
     }
     if (this._id && old !== value) this.ownerDocument._bridge.batch.setAttribute(this._id, name, value)
@@ -564,7 +570,7 @@ export class Element extends ParentNode {
     }
     const at = this.attributeIndex(key)
     if (at < 0) return
-    const [, old] = this._attributes.splice(at, 2)
+    const [, old] = this.ownAttributes().splice(at, 2)
     if (this._id) this.ownerDocument._bridge.batch.setAttribute(this._id, key, null)
     this._attributeChanged?.(key, old, null)
     if (mutations.active) mutations.record({ type: 'attributes', target: this, attributeName: key, oldValue: old })
@@ -630,7 +636,7 @@ export class Element extends ParentNode {
   _styleChanged(): void {
     this._styleDirty = true
     // Keeps the place of the attribute in `outerHTML`.
-    if (!this._id && this.attributeIndex('style') < 0) this._attributes = [...this._attributes, 'style', '']
+    if (!this._id && this.attributeIndex('style') < 0) this.ownAttributes().push('style', '')
     if (this._id) this.ownerDocument._bridge.defer(this)
   }
   /** @internal Several `style.x = …` in a row become one attribute. */
@@ -696,7 +702,8 @@ export class Element extends ParentNode {
   cloneNode(deep = false): Element {
     if (this._styleDirty) this._writeStyle()
     const clone = this.ownerDocument.createElementNS(this.namespaceURI, this.localName)
-    if (this._attributes !== NONE) clone._attributes = this._attributes.slice()
+    this._attributes.shared = true
+    clone._attributes = this._attributes
     this._cloneInto(clone)
     if (deep) this.cloneChildren(clone)
     return clone
