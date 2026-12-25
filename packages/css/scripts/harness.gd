@@ -180,6 +180,12 @@ func rects() -> Dictionary:
 		await process_frame
 		page.update_layout()
 		page.paint()
+	if job.scrolls:
+		# What the first paint shows must be on the screen before the scroll, as in an app.
+		await process_frame
+		for scroll in job.scrolls:
+			page.scroll_element_to(int(scroll[0]), Vector2(0, scroll[1]))
+		await process_frame
 	var out := []
 	var lines := []
 	for id in range(1, int(job.ids) + 1):
