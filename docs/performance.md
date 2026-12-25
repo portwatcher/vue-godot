@@ -439,7 +439,8 @@ Scrolling is not in this comparison.
 ### Where The Memory Goes
 
 The `list` page at rest, in MB, from `footprint` of macOS. This is a start without
-the steps of the test. After all of them it is about 30 MB more.
+the steps of the test. After all of them it is about 30 MB more. In the same test
+Blink has 135 MB and WebKit 82 MB, so vue-godot still needs more than both.
 
 |                                                | draws every frame | draws only what changed |
 | ---------------------------------------------- | ----------------- | ----------------------- |
