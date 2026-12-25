@@ -73,7 +73,9 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 - **`scroll` after a script scrolled** (`scrollTop =`, `scrollTo`, `scrollBy`, `scrollIntoView`, `focus`) comes at the end of the turn: before
   the next picture, so a list that only has the rows in view is never drawn empty, and before the callbacks of `requestAnimationFrame`, as in
   browsers. One event for each box and frame: when a listener scrolls again, also after a promise, the next event comes with the next frame. The engine sends
-  the events of wheel, finger, keys and smooth scrolling itself, before the picture and after the callbacks of the frame.
+  the events of wheel, finger, keys and smooth scrolling itself, before the picture and after the callbacks of the frame. For these the
+  DOM makes no timer and no promise, because they come in each frame of a scroll: `queueTask` of the host, a deferred call of Godot, ends
+  the time in which a listener counts as the one that scrolls. A timer of the same frame is later, so its scroll gets an event before the picture.
 - **`:hover` and `:active`** in `matches`, `closest` and `querySelector` mean the element below the mouse and the one that a button or a
   finger holds down, with their parents and the control of their label. They change before the listeners run, as in browsers. A finger
   has no `:hover`. On a touch screen the DOM starts to follow the finger when a script asks for the first time, so the answer is right from the next press on.

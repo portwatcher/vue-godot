@@ -481,6 +481,8 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
   `setTextState` ends the undo history. The control needs the focus before the call, or no `change` follows. A host of your own needs the
   method too. The side buttons of a mouse arrive now, and `:active` is also
   for the middle, the right and the side buttons.
+- 2026-12-25: `queueTask(callback)` on the host, asked by the DOM layer: work after an event and the promises of its listeners, still in
+  the same frame, without a timer. A host of your own needs the method too. It is only TypeScript, so the library stays as it is.
 
 ### Errors
 

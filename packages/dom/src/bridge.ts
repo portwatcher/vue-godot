@@ -9,7 +9,6 @@ import type {
   PointerHostEvent,
 } from '@vue-godot/css'
 import type { Document } from './document.js'
-import { queueTask } from './env.js'
 import {
   AnimationEvent,
   CompositionEvent,
@@ -117,6 +116,7 @@ export class Bridge {
   private readonly scrolled = new Map<Element, BoxMetrics | null>()
   /** Boxes whose `scroll` came from the engine in this task. What the listeners scroll now, also after a promise, waits for the next frame. */
   private readonly heard = new Set<Element>()
+  private readonly forgetHeard = (): void => this.heard.clear()
   /** How far scripts scrolled since the observers know of it. The engine counts it again, so they look too often, never too seldom. */
   private way = 0
   /** The finger that can still make a tap. */
@@ -472,7 +472,7 @@ export class Bridge {
         const told = this.scrolled.get(target)
         this.scrolled.delete(target)
         if (told && this.host && samePlace(told, this.host.getMetrics(target._id))) return false
-        if (!this.heard.size) queueTask(() => this.heard.clear())
+        if (!this.heard.size) this.host?.queueTask(this.forgetHeard)
         this.heard.add(target)
         this.sendScroll('scroll', target)
         return false

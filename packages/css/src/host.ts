@@ -66,6 +66,18 @@ export class SurfaceHost implements ElementHost {
   /** The Godot control of the document. The caller adds it to the scene tree. */
   readonly control: Control
   private surface: CssSurface | null
+  /** Tasks whose event can still have promises, and tasks that run next. */
+  private tasks: (() => void)[] = []
+  private due: (() => void)[] = []
+  // When a listener returns, the runtime puts its promises into the queue of deferred calls. So a task goes to the end of that queue twice.
+  private readonly passPromises = new Callable(() => {
+    this.due = this.tasks
+    this.tasks = []
+    this.runTasks.call_deferred()
+  })
+  private readonly runTasks = new Callable(() => {
+    for (const task of this.due) task()
+  })
 
   constructor() {
     if (!ClassDB.class_exists('CssSurface')) {
@@ -171,6 +183,9 @@ export class SurfaceHost implements ElementHost {
   // ---------------------------------------------------------------- events
   listen(id: NodeId, type: HostEventType, on: boolean): void {
     this.ready().listen(id, type, on)
+  }
+  queueTask(callback: () => void): void {
+    if (this.tasks.push(callback) === 1) this.passPromises.call_deferred()
   }
   setPointerCapture(id: NodeId, pointerId: number): void {
     this.ready().set_pointer_capture(id, pointerId, true)

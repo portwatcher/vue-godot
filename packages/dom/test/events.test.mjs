@@ -322,6 +322,43 @@ test('a script that scrolls gets one `scroll` at the end of its turn', async () 
   page.abort()
 })
 
+test('a `scroll` of the engine makes no timer and no promise, and holds back no later one', async () => {
+  const box = mount('<p></p>')
+  host.metrics.set(box._id, { client: { x: 0, y: 0, width: 100, height: 100 }, scrollWidth: 100, scrollHeight: 1000 })
+  const [tasks, log, page] = [[], [], new AbortController()]
+  const { setTimeout, requestAnimationFrame, Promise: Native } = globalThis
+  let made = 0
+  host.queueTask = (callback) => tasks.push(callback)
+  box.addEventListener('scroll', () => log.push(box.scrollTop), { signal: page.signal })
+  try {
+    globalThis.setTimeout = (...values) => (made++, setTimeout(...values))
+    globalThis.requestAnimationFrame = (...values) => (made++, requestAnimationFrame?.(...values))
+    globalThis.Promise = class extends Native {
+      constructor(run) {
+        super(run)
+        made++
+      }
+    }
+    for (let frame = 0; frame < 50; frame++) {
+      host.send({ type: 'scroll', target: box._id })
+      host.send({ type: 'scroll', target: box._id })
+      assert.equal(tasks.length, 1)
+      tasks.pop()()
+    }
+  } finally {
+    Object.assign(globalThis, { setTimeout, requestAnimationFrame, Promise: Native })
+  }
+  assert.deepEqual([made, log.splice(0).length], [0, 100])
+
+  // No event of the engine comes any more. A script that scrolls now, or later in the frame of the last event, gets its own at once.
+  box.scrollTop = 40
+  await Promise.resolve()
+  assert.deepEqual(log.splice(0), [40])
+  delete host.queueTask
+  host.metrics.clear()
+  page.abort()
+})
+
 test(':hover and :active follow the mouse, and only the press of a finger', () => {
   mount('<section id="s"><p id="p"><b id="b"></b></p><i id="i"></i></section>')
   const [section, p, b, i] = [body.firstChild, ...body.querySelectorAll('p, b, i')]

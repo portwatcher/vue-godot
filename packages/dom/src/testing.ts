@@ -15,6 +15,7 @@ import type {
   TopLayerKind,
 } from '@vue-godot/css'
 import { ChangeBatch } from '@vue-godot/css'
+import { queueTask } from './env.js'
 import { parseDeclarations } from './style.js'
 
 interface FakeNode {
@@ -214,6 +215,9 @@ export class FakeHost implements ElementHost {
   listen(id: NodeId, type: HostEventType, on: boolean): void {
     if (on) this.listened.add(`${id} ${type}`)
     else this.listened.delete(`${id} ${type}`)
+  }
+  queueTask(callback: () => void): void {
+    queueTask(callback)
   }
   setPointerCapture(id: NodeId, pointerId: number): void {
     this.captured.set(pointerId, id)

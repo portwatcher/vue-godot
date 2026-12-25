@@ -243,6 +243,11 @@ export interface ElementHost {
   listen(id: NodeId, type: HostEventType, on: boolean): void
   /** The one place where all events arrive. */
   onEvent: ((event: HostEvent) => EventAnswer) | null
+  /**
+   * Runs `callback` once, in this frame: after the event that a listener handles now and the promises of its listeners, before the
+   * timers of the frame and before its picture. It makes no timer and no promise, so it can run in each frame.
+   */
+  queueTask(callback: () => void): void
   /** Sends every pointer event of this pointer to `id` until it goes up. */
   setPointerCapture(id: NodeId, pointerId: number): void
   releasePointerCapture(id: NodeId, pointerId: number): void
