@@ -66,6 +66,10 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 - **Events**: the engine is asked for a type once, at the root, when the first listener is added. The DOM runs capture, target
   and bubble, then the default action, and returns `prevented`. `mouse…`, `…enter`, `…leave`, `dblclick`, `focus`, `blur`,
   `submit`, `invalid`, `cancel`, `close`, `toggle` and `lostpointercapture` are made here.
+- **`scroll` after a script scrolled** (`scrollTop =`, `scrollTo`, `scrollBy`, `scrollIntoView`, `focus`) comes at the end of the turn: before
+  the next picture, so a list that only has the rows in view is never drawn empty, and before the callbacks of `requestAnimationFrame`, as in
+  browsers. One event for each box and frame: when a listener scrolls again, the next event comes with the next frame. The engine sends
+  the events of wheel, finger, keys and smooth scrolling itself, before the picture and after the callbacks of the frame.
 - **Composition** (Pinyin, Kana): `isComposing` is true on keys and `input` meanwhile, and Enter has no default action. The engine
   sends the result as typed text after `compositionend`, whose `data` is therefore empty. When script writes the value or the page
   leaves, the DOM sends the `compositionend` that `v-model` waits for.
@@ -254,6 +258,10 @@ sanitizer in the runtime, and no switch for "trusted" HTML.
   Then the engine runs 42 checks alone (`bench/checks.ts`): select list, Back, dragged slider, palette, place of the validation message,
   decoded size and caches of pictures, computed values, a transition and a `<Transition>` that waits for it, 50 page changes with pictures and dialogs, the focus after a dialog, a sound from start to end, and a 3D scene in `<godot-view>` that stops outside the screen, with its sound.
 
+- `npm run test:desktop`: one page with a mouse and a keyboard. `bench/desktop-page.ts` runs in Chrome too, with the input of Playwright, and
+  every answer has to be the same: the order of `scroll` and frame callbacks after each way in which a script scrolls. `bench/desktop.ts` runs on the
+  engine alone: the lists of `<select>`, and that the first picture after a jump in a long list has its rows.
+
 - `npm run test:nuxt -- <folder with nuxt>`: the client bundle of a small Nuxt app (`bench/nuxt`) runs unchanged on `FakeHost`,
   and with `--godot` on the engine with real taps. A CommonJS bundle has to define `import.meta.url`, because Vite resolves its chunks against it.
   `<NuxtLink>` with a query and a fragment, a route object, `replace`, `custom` with `navigate()`, an outside link, `target="_blank"`,
@@ -270,6 +278,8 @@ sanitizer in the runtime, and no switch for "trusted" HTML.
 | `IntersectionObserver` compares with its root only | A scroll container in between does not clip |
 | Chrome sends `focusout` when the focused element is removed | The contract of the engine leaves it out |
 | Chrome sends `beforeinput` for Enter in a field with one line | Left out by the engine |
+| Chrome sends `scrollend` together with the `scroll` of a script, here it comes one frame later | The engine sends it, with its own frame |
+| When the user scrolls, Chrome runs `requestAnimationFrame` after `scroll`, in the same frame. Here it is the next frame | Godot runs the callbacks at the start of a frame |
 | `close` of a dialog and `toggle` need `setTimeout` | `@vue-godot/browser` has to be installed before the DOM |
 
 The end-to-end tests of `Transition` in vuejs/core need a real browser and did not run. A unit test covers one leave transition.

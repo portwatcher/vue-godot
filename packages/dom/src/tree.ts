@@ -789,11 +789,8 @@ export class Element extends ParentNode {
   scrollTo(target: ScrollOptions | number, top?: number): void {
     if (!this._id) return
     const options = typeof target === 'number' ? { left: target, top } : target
-    this.ownerDocument._bridge.read()?.scrollTo(this._id, {
-      left: options.left,
-      top: options.top,
-      behavior: options.behavior === 'smooth' ? 'smooth' : 'instant',
-    })
+    const { left, behavior } = options
+    this.ownerDocument._bridge.scroll([this], (host) => host.scrollTo(this._id, { left, top: options.top, behavior: behavior === 'smooth' ? 'smooth' : 'instant' }))
   }
   scrollBy(target: ScrollOptions | number, top?: number): void {
     const options = typeof target === 'number' ? { left: target, top } : target
@@ -803,11 +800,18 @@ export class Element extends ParentNode {
   scrollIntoView(options?: boolean | { block?: 'start' | 'center' | 'end' | 'nearest'; inline?: 'start' | 'center' | 'end' | 'nearest'; behavior?: string }): void {
     if (!this._id) return
     const own = typeof options === 'object' ? options : { block: options === false ? ('end' as const) : ('start' as const) }
-    this.ownerDocument._bridge.read()?.scrollIntoView(this._id, {
+    this.ownerDocument._bridge.scroll(this._ancestors(), (host) => host.scrollIntoView(this._id, {
       block: own.block ?? 'start',
       inline: own.inline ?? 'nearest',
       behavior: own.behavior === 'smooth' ? 'smooth' : 'instant',
-    })
+    }))
+  }
+
+  /** @internal The boxes that can scroll to show this one. */
+  _ancestors(): Element[] {
+    const list: Element[] = []
+    for (let up = this.parentElement; up; up = up.parentElement) list.push(up)
+    return list
   }
 
   // ------------------------------------------------------------- pointer
@@ -860,7 +864,7 @@ export class HTMLElement extends Element {
     this.textContent = value
   }
   focus(options: { preventScroll?: boolean; focusVisible?: boolean } = {}): void {
-    if (this._id) this.ownerDocument._bridge.read()?.focus(this._id, options)
+    if (this._id) this.ownerDocument._bridge.scroll(options.preventScroll ? [] : this._ancestors(), (host) => host.focus(this._id, options))
   }
   blur(): void {
     if (this.ownerDocument.activeElement === this) this.ownerDocument._bridge.read()?.blur()

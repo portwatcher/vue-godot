@@ -10,7 +10,7 @@ const BUTTONS: Record<ButtonName, [MouseButton, mask: number]> = {
   left: [MouseButton.MOUSE_BUTTON_LEFT, 1], right: [MouseButton.MOUSE_BUTTON_RIGHT, 2], middle: [MouseButton.MOUSE_BUTTON_MIDDLE, 4],
   back: [MouseButton.MOUSE_BUTTON_XBUTTON1, 128], forward: [MouseButton.MOUSE_BUTTON_XBUTTON2, 256],
 }
-interface Held {
+export interface Held {
   alt?: boolean
   ctrl?: boolean
   shift?: boolean

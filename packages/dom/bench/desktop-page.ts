@@ -1,0 +1,108 @@
+// What a page sees of a mouse, of keys and of scrolling. The same code runs in Chrome and on the engine, and `desktop.mjs` compares.
+import type { ButtonName, Held } from './mouse'
+
+/** Real input of the platform. Resolves when the platform has handled it. */
+export interface DesktopInput {
+  move(x: number, y: number): Promise<void>
+  down(button?: ButtonName): Promise<void>
+  up(button?: ButtonName): Promise<void>
+  key(name: string, held?: Held): Promise<void>
+}
+export type Found = Record<string, unknown>
+
+const task = (ms = 0): Promise<void> => new Promise((done) => setTimeout(done, ms))
+const frame = (): Promise<unknown> => new Promise((done) => requestAnimationFrame(done))
+
+export async function runDesktopPage(document: Document, _input: DesktopInput): Promise<Found> {
+  const found: Found = {}
+  const page = document.createElement('main')
+  document.body.append(page)
+  const show = (html: string): HTMLElement[] => {
+    page.innerHTML = html
+    document.documentElement.scrollTop = 0
+    return Array.from(page.children) as HTMLElement[]
+  }
+
+  // -------------------------------------------------------------- scroll
+  const box = (id: string, content = '<div style="height:3000px"></div>'): string => `<div id="${id}" style="height:200px;overflow:auto">${content}</div>`
+  const log: string[] = []
+  const name = (target: EventTarget | null): string => (target === document || target === document.documentElement ? 'page' : (target as Element).id)
+  const listener = (event: Event): void => void log.push(`${event.type} ${name(event.target)}`)
+  /** Runs `act` in a task of its own. `frame` is a callback that was there before. */
+  const order = async (title: string, act: () => void, wait = 0): Promise<void> => {
+    await frame()
+    await frame()
+    await task(20)
+    log.length = 0
+    requestAnimationFrame(() => log.push('frame'))
+    act()
+    log.push('done')
+    await frame()
+    await frame()
+    await task(wait)
+    found[`scroll: ${title}`] = log.splice(0)
+  }
+  const [a, b] = show(`${box('a')}${box('b', `<div style="height:900px"></div><button id="far">Far</button><div style="height:900px"></div>`)}<div style="height:4000px"></div>`)
+  const far = b.querySelector('button')!
+  await task(50)
+  document.addEventListener('scroll', listener, true)
+  await order('a script', () => (a.scrollTop = 500))
+  await order('no change', () => (a.scrollTop = 500))
+  await order('past the end', () => (a.scrollTop = 1e6))
+  await order('again at the end', () => a.scrollBy(0, 100))
+  await order('several in one turn', () => {
+    b.scrollTop = 5
+    a.scrollTop = 1
+    a.scrollTop = 2
+    document.documentElement.scrollTop = 30
+  })
+  await order('there and back', () => {
+    a.scrollTop = 50
+    a.scrollTop = 2
+  })
+  await order('scrollIntoView, box in the page', () => {
+    document.documentElement.scrollTop = 1500
+    far.scrollIntoView({ block: 'start' })
+  })
+  await order('focus', () => {
+    b.scrollTop = 0
+    far.focus()
+  })
+  await order('focus with preventScroll', () => {
+    far.blur()
+    far.focus({ preventScroll: true })
+  })
+  // At the top, because Chrome keeps the place of what the user sees when something above it goes away.
+  document.documentElement.scrollTop = 0
+  await order('of a box that goes away', () => {
+    a.scrollTop = 77
+    a.remove()
+  })
+  await order('of a box that comes back', () => {
+    b.before(a)
+    a.scrollTop = 78
+  })
+  const again = (): void => {
+    if (a.scrollTop < 103) a.scrollTop++
+  }
+  a.addEventListener('scroll', again)
+  await order('a listener that scrolls', () => (a.scrollTop = 100), 100)
+  a.removeEventListener('scroll', again)
+  const nested = (): void => void requestAnimationFrame(() => log.push(`frame of the listener at ${a.scrollTop}`))
+  a.addEventListener('scroll', nested, { once: true })
+  await order('a listener that asks for a frame', () => (a.scrollTop = 200))
+  document.addEventListener('scrollend', listener, true)
+  await order('scrollend', () => (a.scrollTop = 300), 200)
+  // The engine sends it one frame later than Chrome.
+  found['scroll: scrollend'] = (found['scroll: scrollend'] as string[]).filter((entry) => entry !== 'frame')
+  await frame()
+  a.scrollTo({ top: 900, behavior: 'smooth' })
+  await task(1200)
+  found['scroll: a smooth one'] = [log.length > 3, log.slice(0, 1), log.slice(-1), a.scrollTop]
+  log.length = 0
+  document.removeEventListener('scroll', listener, true)
+  document.removeEventListener('scrollend', listener, true)
+
+  page.remove()
+  return found
+}

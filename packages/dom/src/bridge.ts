@@ -1,4 +1,5 @@
 import type {
+  BoxMetrics,
   ChangeBatch,
   ElementHost,
   EventAnswer,
@@ -92,6 +93,8 @@ export class Bridge {
   private composing: Element | null = null
   /** The element that the mouse events of a finger touched last. */
   private hovered: Element | null = null
+  /** Boxes that a script scrolled in this frame: where each one stood when its `scroll` event went out, or null before that. */
+  private readonly scrolled = new Map<Element, BoxMetrics | null>()
   /** The finger that can still make a tap. */
   private tap: { x: number; y: number; up: Element | null } | null = null
 
@@ -177,6 +180,7 @@ export class Bridge {
         if (this.active === node) this.active = null
         if (this.hovered === node) this.hovered = null
         if (this.composing === node) this.composing = null
+        this.scrolled.delete(node)
         if (this.layers.length) this.leaveTopLayer(node)
         node._released()
       }
@@ -247,6 +251,40 @@ export class Bridge {
   read(): ElementHost | null {
     this.settle()
     return this.host
+  }
+
+  // -------------------------------------------------------------- scroll
+  /**
+   * Runs `act`, which can scroll some of `boxes`, and sends their `scroll` events at the end of this turn.
+   *
+   * The engine sends an event in its next frame, after the callbacks of `requestAnimationFrame`. For a script that is
+   * too late: Godot can draw before that, and a list that fills itself when it scrolls would be empty for one picture.
+   */
+  scroll(boxes: Element[], act: (host: ElementHost) => void): void {
+    const host = this.read()
+    if (!host) return
+    if (!this.wanted.has('scroll')) return act(host)
+    const before = boxes.map((box) => [box, host.getMetrics(box._id)] as const).filter(([, { client, scrollWidth, scrollHeight }]) => scrollWidth > client.width || scrollHeight > client.height)
+    act(host)
+    for (const [box, old] of before) {
+      // One event for each box and frame. A listener that scrolls again gets the one of the engine, so it cannot run in a circle.
+      if (!box._id || this.scrolled.has(box) || samePlace(old, host.getMetrics(box._id))) continue
+      if (![...this.scrolled.values()].includes(null)) void Promise.resolve().then(() => this.tellScrolls())
+      this.scrolled.set(box, null)
+    }
+  }
+  private tellScrolls(): void {
+    for (const [box, told] of [...this.scrolled]) {
+      const host = this.read()
+      if (told || !host || !this.scrolled.has(box)) continue
+      this.scrolled.set(box, host.getMetrics(box._id))
+      this.sendScroll('scroll', box)
+    }
+  }
+  private sendScroll(type: 'scroll' | 'scrollend', target: Element): void {
+    checkIntersections(this)
+    // Only the scroll of the page bubbles.
+    this.send(target, new Event(type, { bubbles: target === this.document.documentElement }))
   }
 
   // -------------------------------------------------------------- events
@@ -341,11 +379,14 @@ export class Bridge {
       case 'selectionchange':
         this.send(target, new Event('selectionchange', { bubbles: true }))
         return false
-      case 'scroll':
+      case 'scroll': {
+        const told = this.scrolled.get(target)
+        this.scrolled.delete(target)
+        if (!told || !this.host || !samePlace(told, this.host.getMetrics(target._id))) this.sendScroll('scroll', target)
+        return false
+      }
       case 'scrollend':
-        checkIntersections(this)
-        // Only the scroll of the page bubbles.
-        this.send(target, new Event(event.type, { bubbles: target === this.document.documentElement }))
+        this.sendScroll('scrollend', target)
         return false
       case 'load':
       case 'error':
@@ -501,6 +542,8 @@ export class Bridge {
     this.send(element, new PointerEvent('lostpointercapture', { bubbles: true, composed: true, pointerId }))
   }
 }
+
+const samePlace = (a: BoxMetrics, b: BoxMetrics): boolean => a.scrollLeft === b.scrollLeft && a.scrollTop === b.scrollTop
 
 function modifiers(event: { alt: boolean; ctrl: boolean; meta: boolean; shift: boolean }): {
   altKey: boolean

@@ -2,8 +2,9 @@
 import './browser'
 import { document } from '../src/install'
 import { SurfaceHost } from '@vue-godot/css/host'
-import { Control, DisplayServer, Engine, FileAccess, OS, Vector2, Vector2i } from 'godot'
+import { Control, DisplayServer, Engine, FileAccess, OS, RenderingServer, Vector2, Vector2i } from 'godot'
 import type { HTMLElement, HTMLInputElement, HTMLSelectElement } from '../src/index'
+import { runDesktopPage } from './desktop-page'
 import { createHost, type SurfaceJob } from './hosts'
 import { Mouse } from './mouse'
 
@@ -134,8 +135,32 @@ export default class Desktop extends Control {
     await mouse.key('Escape')
     for (const type of ['mousedown', 'mouseup', 'click', 'blur', 'change'] as const) document.removeEventListener(type, listener, true)
 
+    // -------------------------------------------------------------- scroll
+    // A long list that only has the rows in view. They must be there in the first picture after a script scrolls.
+    const [view] = await show('<div style="height:400px;overflow:auto"><div style="height:100000px;position:relative"></div></div>')
+    const fill = (): void => {
+      const first = Math.floor(view.scrollTop / 50)
+      view.firstElementChild!.innerHTML = Array.from({ length: 9 }, (_, row) => `<p style="position:absolute;top:${(first + row) * 50}px;width:400px;height:50px;background:#00ff00">${first + row}</p>`).join('')
+    }
+    fill()
+    view.addEventListener('scroll', fill)
+    const tree = this.get_tree()
+    const pictures: unknown[] = []
+    for (const top of [60_000, 20_000]) {
+      await new Promise<void>((done) => setTimeout(done, 20))
+      const now = tree.get_frame()
+      view.scrollTop = top
+      await (draws ? RenderingServer.frame_post_draw : tree.process_frame).as_promise()
+      pictures.push([Number(tree.get_frame() - now) - (draws ? 0 : 1), view.querySelector('p')!.textContent, draws ? color(200, 200) : '00ff00'])
+    }
+    if (draws) save('jump')
+    equal('scroll by a script: the first picture has the rows', pictures, [[0, '1200', '00ff00'], [0, '400', '00ff00']])
+
+    page.remove()
+    const found = await runDesktopPage(document as unknown as Parameters<typeof runDesktopPage>[0], mouse)
+
     const file = FileAccess.open(job.out, FileAccess.ModeFlags.WRITE)!
-    file.store_string(JSON.stringify({ checks }))
+    file.store_string(JSON.stringify({ checks, found }))
     file.close()
     this.get_tree().quit()
   }

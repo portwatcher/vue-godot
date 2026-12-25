@@ -180,7 +180,7 @@ is every `on…` attribute. The parser does not repair broken markup, and it is 
 | `npm run test:slice` | Two Vue pages in Chrome and on the engine with real taps, drags and keys: HTML, every box, events and focus after each step. Then checks on the engine alone |
 | `npm run bench` | Cost of the renderers in `godot-js-runtime` |
 | `npm run test:windows` | Two Godot windows with a document each, without a display: real input into both, dialogs, focus, sizes, nodes that move, and a window that closes |
-| `npm run test:desktop` | One page with a real mouse and real keys, without a display: lists beside their control, their keys and places. `-- --draw` also takes pictures, without a window on a Mac |
+| `npm run test:desktop` | One page with a real mouse and real keys, without a display: lists beside their control, their keys and places, and scrolling by a script. A part of it also runs in Chrome (or `CHROME_BIN`) and has to give the same answers. `-- --draw` also takes pictures, without a window on a Mac |
 | `npm run test:phone` | One app that mounts 1,002 elements, scrolls a virtual list, types, counts the frames from a key to the update of Vue, opens a dialog and plays whole sounds from `http:`, `data:` and `blob:`, with the time of each part. `-- --export` makes the APK, `-- --run` runs it on the device in `ANDROID_SERIAL` |
 
 `test:slice`, `test:windows`, `test:desktop` and `bench` need `GODOT_BIN`, `GODOT_JS_RUNTIME` (an unpacked `addons/godot_js_runtime` of a release) and

@@ -209,6 +209,70 @@ test('details and links', async () => {
   assert.deepEqual(seen, [{ href: '/x', target: '_blank', download: null }])
 })
 
+test('a script that scrolls gets one `scroll` at the end of its turn', async () => {
+  mount('<section><p><b></b></p></section>')
+  const [outer, inner] = [body.querySelector('section'), body.querySelector('p')]
+  const long = { client: { x: 0, y: 0, width: 100, height: 100 }, scrollWidth: 100, scrollHeight: 1000 }
+  for (const box of [outer, inner]) host.metrics.set(box._id, long)
+  const engine = (box) => host.send({ type: 'scroll', target: box._id })
+  const log = []
+  const [stop, page] = [new AbortController(), new AbortController()]
+  document.addEventListener('scroll', (event) => log.push(event.target.localName), { capture: true, signal: page.signal })
+  globalThis.addEventListener('scroll', () => log.push('bubbles'), { signal: page.signal })
+
+  inner.scrollTop = 5
+  outer.scrollTop = 6
+  inner.scrollTop = 7
+  assert.deepEqual(log, [])
+  await Promise.resolve()
+  assert.deepEqual(log.splice(0), ['p', 'section'])
+  // The engine sends its own in the next frame. It only counts when the box went on since then.
+  engine(inner)
+  host.metrics.set(outer._id, { ...long, scrollTop: 60 })
+  engine(outer)
+  assert.deepEqual(log.splice(0), ['section'])
+  engine(inner)
+  assert.deepEqual(log.splice(0), ['p'])
+
+  inner.scrollTop = 7
+  await Promise.resolve()
+  assert.deepEqual(log, [])
+
+  // A listener that always scrolls gets one event in a turn, and the next one with the next frame.
+  inner.addEventListener('scroll', () => inner.scrollTop++, { signal: stop.signal })
+  inner.scrollTop = 20
+  await task()
+  assert.deepEqual([log.splice(0), inner.scrollTop], [['p'], 21])
+  engine(inner)
+  await task()
+  assert.deepEqual([log.splice(0), inner.scrollTop], [['p', 'p'], 23])
+  stop.abort()
+  engine(inner)
+  assert.deepEqual(log.splice(0), ['p'])
+
+  // `scrollIntoView` and `focus` can scroll each box around the element.
+  host.scrollIntoView = () => [outer, inner].forEach((box) => host.metrics.set(box._id, { ...long, scrollTop: 300 }))
+  body.querySelector('b').scrollIntoView()
+  await Promise.resolve()
+  assert.deepEqual(log.splice(0), ['p', 'section'])
+  delete host.scrollIntoView
+  for (const box of [outer, inner]) engine(box)
+
+  // A box that goes away takes its event with it, and the next one with its number gets none.
+  inner.scrollTop = 1
+  inner.remove()
+  await task()
+  assert.deepEqual(log, [])
+  host.metrics.set(document.documentElement._id, long)
+  document.documentElement.scrollTop = 9
+  await task()
+  assert.deepEqual(log.splice(0), ['html', 'bubbles'])
+  engine(document.documentElement)
+  assert.deepEqual(log, [])
+  host.metrics.clear()
+  page.abort()
+})
+
 test('events of another library reach window', async () => {
   const { installDom } = await import('../dist/index.js')
   const listeners = {}
