@@ -14,6 +14,7 @@ class RtcSpeaker : public godot::AudioStream {
 
 	const VgwSpeaker *speaker;
 	std::atomic<uint64_t> newest = 0;
+	int32_t delay = 0;
 
 protected:
 	static void _bind_methods();
@@ -32,6 +33,8 @@ public:
 	void close();
 	/// Shortest time that the sound waits for late packets.
 	void set_delay(int64_t milliseconds);
+	/// Reads the time from Godot to the ear again. Not for each frame: the system can need some time to tell it.
+	void look_at_latency();
 
 	godot::Ref<godot::AudioStreamPlayback> _instantiate_playback() const override;
 	godot::String _get_stream_name() const override { return "WebRTC"; }

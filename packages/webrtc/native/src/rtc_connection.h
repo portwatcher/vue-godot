@@ -5,11 +5,23 @@
 
 #include <godot_cpp/classes/ref_counted.hpp>
 
+#include <memory>
+#include <mutex>
+
+/// Where the microphones of a connection send their sound. They have threads of their own, which can still be at work when
+/// the connection closes, and also when its object is gone.
+struct RtcListener {
+	std::mutex mutex;
+	/// Null after the end of the connection.
+	VgwConnection *connection = nullptr;
+};
+
 /// One peer connection. `src/native.ts` of the package is its only user.
 class RtcConnection : public godot::RefCounted {
 	GDCLASS(RtcConnection, godot::RefCounted)
 
 	VgwConnection *connection = nullptr;
+	std::shared_ptr<RtcListener> listener = std::make_shared<RtcListener>();
 
 protected:
 	static void _bind_methods();
@@ -28,9 +40,8 @@ public:
 	/// Gives the media of the line `mid` to a screen or a loudspeaker.
 	void show(const godot::String &mid, const godot::Ref<RtcScreen> &screen);
 	void play(const godot::String &mid, const godot::Ref<RtcSpeaker> &speaker);
-	/// Sends a block of a microphone on the line `mid`: one channel, 16 bits for each sample.
-	void speak(const godot::PackedByteArray &pcm16, int64_t sample_rate, const godot::String &mid);
-	/// `speak` for one line. A method of the engine is no Callable in JavaScript.
+	/// Takes the blocks of a microphone for the line `mid`: `(pcm16, sample_rate)`, one channel, 16 bits for each sample.
+	/// Any thread may call it at any time.
 	godot::Callable get_microphone(const godot::String &mid);
 	/// Says goodbye to the other side. The object is of no use after this.
 	void close();

@@ -7,7 +7,7 @@ using namespace godot;
 
 RtcSpeaker::RtcSpeaker() :
 		speaker(vgw_speaker_open()) {
-	set_delay(0);
+	look_at_latency();
 }
 
 RtcSpeaker::~RtcSpeaker() {
@@ -40,7 +40,12 @@ void RtcSpeaker::pull(uint64_t player, AudioFrame *frames, int32_t count) {
 }
 
 void RtcSpeaker::set_delay(int64_t milliseconds) {
-	vgw_speaker_delay(speaker, AudioServer::get_singleton()->get_output_latency(), int32_t(milliseconds));
+	delay = int32_t(milliseconds);
+	look_at_latency();
+}
+
+void RtcSpeaker::look_at_latency() {
+	vgw_speaker_delay(speaker, AudioServer::get_singleton()->get_output_latency(), delay);
 }
 
 Ref<AudioStreamPlayback> RtcSpeaker::_instantiate_playback() const {

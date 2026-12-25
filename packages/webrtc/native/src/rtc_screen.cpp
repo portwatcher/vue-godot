@@ -1,9 +1,8 @@
 #include "rtc_screen.h"
 
-#include "rtc_speaker.h"
-
 #include <godot_cpp/classes/rendering_device.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
+#include <godot_cpp/classes/time.hpp>
 #include <godot_cpp/core/class_db.hpp>
 #include <godot_cpp/variant/callable_method_pointer.hpp>
 
@@ -11,6 +10,8 @@ using namespace godot;
 
 /// The frame on the screen and the ones that the graphics processor may still read.
 static constexpr size_t KEPT_FRAMES = 4;
+/// Somebody puts on other headphones during a call. In milliseconds.
+static constexpr uint64_t LOOK_AGAIN = 1000;
 
 void RtcFrames::let_go(const Frame &frame) {
 	RenderingServer *server = RenderingServer::get_singleton();
@@ -80,6 +81,11 @@ Ref<Texture2D> RtcScreen::get_texture() const {
 }
 
 bool RtcScreen::update(bool show) {
+	const uint64_t now = Time::get_singleton()->get_ticks_msec();
+	if (sound.is_valid() && now >= next_look) {
+		next_look = now + LOOK_AGAIN;
+		sound->look_at_latency();
+	}
 	VgwPicture picture;
 	if (!screen || !vgw_screen_take(screen, &picture)) {
 		return false;
@@ -89,9 +95,8 @@ bool RtcScreen::update(bool show) {
 		return false;
 	}
 	const Vector2i new_size(picture.width, picture.height);
-	const bool resized = new_size != size;
-	size = new_size;
 	if (frames.is_valid()) {
+		size = new_size;
 		const Callable present = callable_mp(frames.ptr(), &RtcFrames::present);
 		RenderingServer::get_singleton()->call_on_render_thread(present.bind(reinterpret_cast<uint64_t>(picture.image), reinterpret_cast<uint64_t>(picture.owner), picture.width, picture.height, frames));
 		return true;
@@ -100,17 +105,19 @@ bool RtcScreen::update(bool show) {
 	const bool copied = copy_image(picture.image, pixels.ptrw(), picture.width, picture.height);
 	vgw_let_go(picture.owner);
 	if (copied) {
-		image->set_data(size.x, size.y, false, Image::FORMAT_RGBA8, pixels);
-		if (resized) {
+		image->set_data(new_size.x, new_size.y, false, Image::FORMAT_RGBA8, pixels);
+		if (new_size != size) {
 			copy->set_image(image);
 		} else {
 			copy->update(image);
 		}
+		size = new_size;
 	}
 	return copied;
 }
 
 void RtcScreen::follow(const Ref<RtcSpeaker> &speaker) {
+	sound = speaker;
 	if (screen) {
 		vgw_screen_follow(screen, speaker.is_valid() ? speaker->get_speaker() : nullptr);
 	}
@@ -128,6 +135,7 @@ void RtcScreen::close() {
 	}
 	vgw_screen_close(screen);
 	screen = nullptr;
+	sound.unref();
 	RenderingServer *server = RenderingServer::get_singleton();
 	if (frames.is_valid() && server) {
 		server->call_on_render_thread(callable_mp(frames.ptr(), &RtcFrames::clear).bind(frames));

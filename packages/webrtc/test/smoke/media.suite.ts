@@ -3,6 +3,7 @@ import { GodotMediaStream, GodotMediaStreamTrack, setInterval, clearInterval } f
 import { GodotMediaStreamPlayer } from '@vue-godot/browser/media-player'
 import {
   Callable,
+  ClassDB,
   Control,
   Engine,
   OS,
@@ -13,6 +14,7 @@ import {
   TextureRect,
   Vector2,
   Vector2i,
+  WorkerThreadPool,
 } from 'godot'
 import { check, equal } from '../../../browser/test/runtime/shared-cases.mjs'
 import { createSuite } from '../../../browser/test/runtime/suite-runner'
@@ -342,6 +344,54 @@ all.splice(-1, 0, [
       rect.queue_free()
     }
   }),
+])
+
+all.push([
+  'a track that stops ends its picture or its sound',
+  withChrome(async (session) => {
+    const ear = new Ear()
+    await chrome('sendMedia', ['video', 'audio'])
+    await session.accept()
+    const player = new GodotMediaStreamPlayer(session.stream!, { bus: BUS })
+    try {
+      await until('picture and sound', () => player.frames > 10 && ear.times().length > 2)
+      session.stream!.getVideoTracks()[0].stop()
+      const { frames } = player
+      await until('the end of the picture', () => player.texture === null)
+      await until('the end of the decoder', () => pictures() === 0)
+      const beeps = ear.times().length
+      await delay(1000)
+      check(player.frames <= frames + 1 && ear.times().length >= beeps + 3, `${player.frames - frames} pictures and ${ear.times().length - beeps} beeps later`)
+      session.stream!.getAudioTracks()[0].stop()
+      await delay(300)
+      const last = ear.times().length
+      await delay(1000)
+      equal(ear.times().length, last)
+      equal(session.pc.connectionState, 'connected')
+      return `${last} beeps`
+    } finally {
+      player.close()
+      ear.end()
+    }
+  }),
+], [
+  'a microphone goes on in other threads while its connection closes',
+  async () => {
+    // As the recorder of Android does it: the Callable without JavaScript in between.
+    const block = PackedByteArray.fromTypedArray(new Uint8Array(96_000))
+    let tasks: number[] = []
+    for (let count = 0; count < 200; count++) {
+      const connection = ClassDB.instantiate('RtcConnection') as unknown as { get_microphone(mid: string): Callable; close(): void }
+      const target = connection.get_microphone('0')
+      const speak = target.bind(block, 48_000)
+      check(target.is_valid(), 'a target for sound')
+      for (let index = 0; index < 8; index++) tasks.push(Number(WorkerThreadPool.add_task(speak)))
+      connection.close()
+      check(!target.is_valid(), 'nobody listens now')
+    }
+    for (const task of tasks) WorkerThreadPool.wait_for_task_completion(task)
+    return `${tasks.length} blocks`
+  },
 ])
 
 const wanted = new RegExp(OS.get_environment('VG_CASES'))

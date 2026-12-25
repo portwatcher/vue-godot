@@ -12,6 +12,7 @@
     "RenderingDevice",
     "RenderingServer",
     "Texture2D",
-    "Texture2DRD"
+    "Texture2DRD",
+    "Time"
   ]
 }

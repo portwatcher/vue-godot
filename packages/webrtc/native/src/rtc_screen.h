@@ -1,5 +1,6 @@
 #pragma once
 
+#include "rtc_speaker.h"
 #include "video_decoder.h"
 
 #include <godot_cpp/classes/image.hpp>
@@ -8,8 +9,6 @@
 #include <godot_cpp/classes/texture2drd.hpp>
 
 #include <vector>
-
-class RtcSpeaker;
 
 /// The textures on the memory of the decoder. Only the render thread works with them, and it can still have work when
 /// the `RtcScreen` is gone.
@@ -51,6 +50,9 @@ class RtcScreen : public godot::RefCounted {
 	godot::Ref<godot::Image> image;
 	godot::PackedByteArray pixels;
 	godot::Vector2i size;
+	/// The sound that the pictures wait for, and when to ask again how long it needs to the ear.
+	godot::Ref<RtcSpeaker> sound;
+	uint64_t next_look = 0;
 
 protected:
 	static void _bind_methods();
