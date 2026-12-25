@@ -556,9 +556,8 @@ impl Engine {
             }
             if let MotionKind::Fling { distance, .. } = &mut motion.kind {
                 // What the user cannot scroll now has no throw, and gets none back.
-                let o = self.overflow(motion.node);
-                for (distance, o) in distance.iter_mut().zip([o.x, o.y]) {
-                    if o != Overflow::Scroll {
+                for (axis, distance) in distance.iter_mut().enumerate() {
+                    if !self.user_scrolls(motion.node, axis) {
                         *distance = 0.0;
                     }
                 }
