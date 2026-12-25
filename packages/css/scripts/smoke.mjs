@@ -126,9 +126,21 @@ const partSteps = [
 ]
 const partJob = { ...parts.job, mode: 'input', prevent: [], listen: ['input', 'change', 'click'], texts: [slider.id, colour.id], scroller: 1 }
 
+// ------------------------------------------------ the buttons of a mouse
+
+const BUTTONS = [['left', 1, 0, 1], ['right', 2, 2, 2], ['middle', 3, 1, 4], ['back', 8, 3, 8], ['forward', 9, 4, 16]]
+const mouseSteps = [
+  ...BUTTONS.map(([, godot, button, bit], index) => [{ do: 'click', at: middle(mail), button: godot }, (s) => {
+    const press = [`pointerdown:${mail.id} ${button} ${bit}`, ...(button === 2 ? [`contextmenu:${mail.id} 2 2`] : []), `pointermove:${mail.id} -1 ${bit}`]
+    assert.deepEqual(s.events, [...(index ? [] : [`pointerover:${mail.id} -1 1`]), ...press, `pointerup:${mail.id} ${button} 0`, ...(button ? [] : [`click:${mail.id} 0 0`])])
+  }]),
+]
+const mouseTypes = ['pointerover', 'pointerdown', 'pointermove', 'pointerup', 'click', 'contextmenu']
+const mouseJob = { ...page.job, mode: 'input', prevent: [], listen: mouseTypes, buttons: true, texts: [], scroller: scroller.id }
+
 let failed = 0
 let total = 0
-for (const [pageJob, list] of [[job, steps], [mediaJob, mediaSteps], [partJob, partSteps]]) {
+for (const [pageJob, list] of [[job, steps], [mediaJob, mediaSteps], [partJob, partSteps], [mouseJob, mouseSteps]]) {
   const answer = runGodot({ ...pageJob, steps: list.map(([step]) => step) })
   for (const [index, [step, check]] of list.entries()) {
     total++

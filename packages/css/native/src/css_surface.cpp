@@ -95,6 +95,11 @@ double now() {
 	return std::chrono::duration<double, std::milli>(time).count();
 }
 
+/// `MouseEvent.buttons` from the mask of Godot, which has the side buttons four places further.
+uint32_t buttons_of(int64_t mask) {
+	return uint32_t((mask & 7) | (mask >> 4 & 24));
+}
+
 uint32_t modifiers_of(const Ref<InputEventWithModifiers> &event) {
 	return (event->is_alt_pressed() ? 1 : 0) | (event->is_ctrl_pressed() ? 2 : 0) | (event->is_meta_pressed() ? 4 : 0) | (event->is_shift_pressed() ? 8 : 0);
 }
@@ -1144,7 +1149,7 @@ void CssSurface::_gui_input(const Ref<InputEvent> &event) {
 	}
 	const Ref<InputEventMouseMotion> motion = event;
 	if (motion.is_valid()) {
-		buttons = uint32_t(int64_t(motion->get_button_mask())) & 7;
+		buttons = buttons_of(int64_t(motion->get_button_mask()));
 		send_pointer(1, MOUSE_ID, 0, motion->get_position(), -1, buttons, modifiers_of(motion));
 		return;
 	}
@@ -1153,11 +1158,12 @@ void CssSurface::_gui_input(const Ref<InputEvent> &event) {
 		const Vector2 at = button->get_position();
 		Vector2 wheel;
 		int32_t number = -1;
-		uint32_t bit = 0;
 		switch (button->get_button_index()) {
-			case MOUSE_BUTTON_LEFT: number = 0; bit = 1; break;
-			case MOUSE_BUTTON_MIDDLE: number = 1; bit = 4; break;
-			case MOUSE_BUTTON_RIGHT: number = 2; bit = 2; break;
+			case MOUSE_BUTTON_LEFT: number = 0; break;
+			case MOUSE_BUTTON_MIDDLE: number = 1; break;
+			case MOUSE_BUTTON_RIGHT: number = 2; break;
+			case MOUSE_BUTTON_XBUTTON1: number = 3; break;
+			case MOUSE_BUTTON_XBUTTON2: number = 4; break;
 			case MOUSE_BUTTON_WHEEL_UP: wheel.y = -1; break;
 			case MOUSE_BUTTON_WHEEL_DOWN: wheel.y = 1; break;
 			case MOUSE_BUTTON_WHEEL_LEFT: wheel.x = -1; break;
@@ -1173,6 +1179,7 @@ void CssSurface::_gui_input(const Ref<InputEvent> &event) {
 				pump();
 			}
 		} else {
+			const uint32_t bit = buttons_of(int64_t(1) << (int64_t(button->get_button_index()) - 1));
 			buttons = button->is_pressed() ? buttons | bit : buttons & ~bit;
 			send_pointer(button->is_pressed() ? 0 : 2, MOUSE_ID, 0, at, number, buttons, modifiers_of(button));
 		}
