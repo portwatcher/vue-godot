@@ -136,6 +136,10 @@ export default class Windows extends Control {
       view.setTimeout(() => view.requestAnimationFrame(() => done([typeof view.location.href, view.document === (pages.second as unknown)])), 0)
     }), ['string', true])
 
+    pages.second.cookie = 'theme=dark; Max-Age=60'
+    document.cookie = 'visit=1'
+    equal('a cookie of one window is there in the other', [document.cookie, pages.second.cookie], Array(2).fill('theme=dark; visit=1'))
+
     // -------------------------------------------------------- real input
     await press('second', find('second', '.btn-primary'))
     equal('a press in the second window', [log.splice(0), find('first', '.btn-primary').textContent, find('second', '.btn-primary').textContent], [['second'], 'Pressed 1', 'Pressed 1'])
@@ -264,7 +268,7 @@ export default class Windows extends Control {
     window.queue_free()
     await this.frames(3)
     await press('first', find('first', '.btn-primary'))
-    equal('the first window goes on', [store.count - pressed, heading('first')], [1, 'Window 412 narrow'])
+    equal('the first window goes on', [store.count - pressed, heading('first'), document.cookie], [1, 'Window 412 narrow', 'theme=dark; visit=1'])
     apps.first.unmount()
     document.body.replaceChildren()
     equal('no id is left in the first engine', pages.first._bridge.size, empty[0])

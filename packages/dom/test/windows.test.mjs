@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import test from 'node:test'
-import { Document } from '../dist/index.js'
+import { Document, keepCookies } from '../dist/index.js'
 import { FakeHost } from '../dist/testing.js'
 import { document, ENVIRONMENT, host, inStep, task } from './setup.mjs'
 
@@ -314,6 +314,28 @@ test('a component without `useWindow` finds its window from an element', async (
   assert.deepEqual([second.handleBack(), other.topLayer.length], [true, 0])
   first.unmount()
   further.unmount()
+  await clean()
+})
+
+test('the windows have one jar of cookies, and one store', async () => {
+  const third = new Document()
+  third.attach(new FakeHost(), ENVIRONMENT)
+  const texts = () => [document, second, third].map((page) => page.cookie)
+  document.cookie = 'theme=dark'
+  third.defaultView.document.cookie = 'language=zh; Max-Age=60'
+  assert.deepEqual(texts(), Array(3).fill('theme=dark; language=zh'))
+  const writes = []
+  keepCookies({ read: () => '[["kept","1",9999999999999]]', write: (text) => writes.push(JSON.parse(text).map(([name]) => name)) })
+  assert.deepEqual(texts(), Array(3).fill('theme=dark; language=zh; kept=1'))
+  // Both windows write in one turn: one write, with the cookies of both. A window that closes takes none with it.
+  second.cookie = 'kept=2; Max-Age=60'
+  third.cookie = 'theme=; Max-Age=0'
+  third.detach()
+  await task()
+  assert.deepEqual(writes, [['language', 'kept']])
+  assert.deepEqual(texts(), Array(3).fill('language=zh; kept=2'))
+  for (const name of ['language', 'kept']) document.cookie = `${name}=; Max-Age=0`
+  assert.deepEqual(texts(), ['', '', ''])
   await clean()
 })
 
