@@ -1,4 +1,4 @@
-// Compiles the pages of the tests and the benchmarks, with the Vue package and in the mode that a caller wants.
+// Compiles pages with the Vue package and in the mode that a caller wants. `bundle` of `lib.mjs` has Vue 3.5 only.
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
@@ -30,8 +30,10 @@ const vueFiles = (vue, vapor) => ({
   },
 })
 
-/** `app` is the file in `bench/apps` that starts the pages: they import `createPage` from `bench-app`. */
-export function bundle(entry, outfile, { format = 'cjs', alias = {}, app = 'vdom', vue = VUE, vapor, minify = false } = {}) {
+/** The alias for `app`, the file in `bench/apps` that starts the pages: they import `createPage` from `bench-app`. */
+export const appAlias = (app = 'vdom') => ({ 'bench-app': path.join(root, `bench/apps/${app}.ts`) })
+
+export function bundle(entry, outfile, { format = 'cjs', alias = {}, app, vue = VUE, vapor, minify = false } = {}) {
   return build({
     entryPoints: [path.join(root, entry)],
     outfile,
@@ -41,7 +43,7 @@ export function bundle(entry, outfile, { format = 'cjs', alias = {}, app = 'vdom
     metafile: true,
     target: 'es2022',
     external: ['godot'],
-    alias: { vue: `${vue}/dist/vue.runtime.esm-bundler.js`, 'bench-app': path.join(root, `bench/apps/${app}.ts`), ...alias },
+    alias: { vue: `${vue}/dist/vue.runtime.esm-bundler.js`, ...appAlias(app), ...alias },
     define: {
       // Vite resolves the addresses of its chunks against this. A CommonJS file has none.
       'import.meta.url': '"http://localhost/_nuxt/main.js"',

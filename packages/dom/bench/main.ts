@@ -4,7 +4,7 @@ import { createApp, type App, type Component } from 'vue'
 import { createDirectRenderer, createNullRenderer } from './direct-renderer'
 import { type CssSurface, SurfaceHost } from '@vue-godot/css/host'
 import { createHost, NullHost, type SurfaceJob } from './hosts'
-import { heap, Meter, now, type Numbers, writeAnswer } from './measure'
+import { heap, Meter, now, type Numbers, writeAnswer } from './meter'
 import Page from './page.vue'
 import { createState, ELEMENTS, type PageState } from './state'
 

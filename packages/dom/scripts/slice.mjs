@@ -9,8 +9,9 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import { chromium } from 'playwright-core'
 import { pageDocument } from '../../css/scripts/lib.mjs'
-import { bundle, VUE_VAPOR } from './bundle.mjs'
-import { artifacts, createProject, firstDifference, root, runProject, surfaceJob, VIEWPORT } from './lib.mjs'
+import { appAlias, bundle, VUE_VAPOR } from './bundle.mjs'
+import { firstDifference } from './difference.mjs'
+import { artifacts, createProject, project, root, runProject, surfaceJob, VIEWPORT } from './lib.mjs'
 
 const mode = process.argv.includes('--vapor') ? { vue: VUE_VAPOR, vapor: {}, app: 'vapor' } : {}
 const pages = ['slice', 'controls', 'tab'].map((name) => fs.readFileSync(path.join(root, `bench/${name}.vue`), 'utf8'))
@@ -80,7 +81,8 @@ async function inChrome() {
   }
 }
 async function inGodot() {
-  await createProject('slice-godot.ts', mode)
+  await createProject('slice-godot.ts', { alias: appAlias() })
+  await bundle('bench/slice-godot.ts', path.join(project, 'dist/main.js'), mode)
   return runProject('slice', { ...job, picture: path.join(artifacts, 'slice.godot.png'), address: address('godot') }, { window: true })
 }
 

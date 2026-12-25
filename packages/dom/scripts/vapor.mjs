@@ -11,8 +11,9 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import { parseArgs } from 'node:util'
 import { fixtureHtml } from '../../css/scripts/lib.mjs'
-import { bundle, VUE, VUE_VAPOR } from './bundle.mjs'
-import { artifacts, createProject, firstDifference, project, root, runProject, surfaceJob } from './lib.mjs'
+import { appAlias, bundle, VUE, VUE_VAPOR } from './bundle.mjs'
+import { firstDifference } from './difference.mjs'
+import { artifacts, createProject, project, root, runProject, surfaceJob } from './lib.mjs'
 
 const VARIANTS = {
   'vdom-3.5': { vue: VUE, app: 'vdom' },
@@ -40,7 +41,7 @@ for (const name of variants) if (!VARIANTS[name]) throw new Error(`Unknown varia
 const pages = values.pages.split(',')
 const { job } = await surfaceJob([fixtureHtml('list'), fs.readFileSync(path.join(root, 'bench/vapor/feed.vue'), 'utf8')].join('\n'), ['opacity-60'])
 
-await createProject('vapor/main.ts')
+await createProject('vapor/main.ts', { alias: appAlias() })
 const main = path.join(project, 'dist/main.js')
 const sizes = {}
 const file = (name) => path.join(artifacts, `vapor.${name.replace(/\W+/g, '-')}.js`)
