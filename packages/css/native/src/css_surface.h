@@ -35,6 +35,10 @@ class CssSurface : public Control {
 			bool dense = false;
 			float width = 0.0f;
 			bool object = false;
+			/// `white-space` of an inline element does not let it wrap.
+			bool holds = false;
+			/// `font-size`.
+			float size = 0.0f;
 		};
 		/// A place where a line can end.
 		struct Stop {
@@ -45,6 +49,8 @@ class CssSurface : public Control {
 			float next_x = 0.0f;
 			float end_x = 0.0f;
 			bool hard = false;
+			/// What the punctuation at the end can give away when the line is too long.
+			float spare = 0.0f;
 		};
 		RID shaped;
 		std::vector<RunInfo> runs;
@@ -66,6 +72,10 @@ class CssSurface : public Control {
 		/// Where a line could also end, were it not for `keep-all`.
 		std::vector<int64_t> kept;
 		uint32_t stops_for = UINT32_MAX;
+		/// First and last places where no line ends because of `white-space`, in the order of the text.
+		std::vector<std::pair<int64_t, int64_t>> held;
+
+		bool is_held(int64_t at) const;
 	};
 	struct Segment {
 		RID shaped;
@@ -154,6 +164,8 @@ class CssSurface : public Control {
 	Dictionary opentype_features(uint32_t bits) const;
 	float place_in(const Paragraph &paragraph, int64_t at) const;
 	PackedInt32Array line_ends(const Paragraph &paragraph) const;
+	float spare_at(const Paragraph &paragraph, int64_t end) const;
+	float given_away(const Paragraph &paragraph, const std::pair<int64_t, int64_t> &line, float limit) const;
 	void find_stops(Paragraph &paragraph, uint32_t flags) const;
 	int64_t place_for_mark(const Paragraph &paragraph, int64_t from, int64_t to) const;
 	void greedy_lines(const Paragraph &paragraph, float limit, uint32_t flags, std::vector<std::pair<int64_t, int64_t>> &out) const;

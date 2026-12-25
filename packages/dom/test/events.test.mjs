@@ -26,6 +26,26 @@ test('capture, target, bubble and window, with stops', () => {
   globalThis.removeEventListener('click', onWindow)
 })
 
+test('a listener can give one event its own target and currentTarget', () => {
+  const box = mount('<div><b></b></div>')
+  const inner = box.firstChild
+  const log = []
+  // Vue Vapor does this for its delegated listeners.
+  box.addEventListener('click', (event) => {
+    Object.defineProperty(event, 'target', { configurable: true, value: box })
+    Object.defineProperty(event, 'currentTarget', { configurable: true, get: () => inner })
+  })
+  const last = (event) => log.push(event.target === box, event.currentTarget === inner, event.srcElement === box)
+  document.addEventListener('click', last)
+  host.tap(inner._id)
+  document.removeEventListener('click', last)
+  assert.deepEqual(log, [true, true, true])
+  const event = new Event('x')
+  assert.deepEqual([event.target, event.currentTarget], [null, null])
+  inner.dispatchEvent(event)
+  assert.deepEqual([event.target, event.currentTarget], [inner, null])
+})
+
 test('the engine learns what somebody listens to, and what was prevented', () => {
   const box = mount('<div></div>')
   const root = document.documentElement._id

@@ -1,3 +1,4 @@
+import { words } from './lists.js'
 import type { Element } from './tree.js'
 
 type Test = (element: Element, scope: Element | null) => boolean
@@ -172,7 +173,7 @@ class Parser {
         case '=':
           return value === wanted
         case '~=':
-          return wanted !== '' && value.split(/\s+/).includes(wanted)
+          return wanted !== '' && words(value).includes(wanted)
         case '|=':
           return value === wanted || value.startsWith(`${wanted}-`)
         case '^=':
