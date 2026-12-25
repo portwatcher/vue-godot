@@ -13,7 +13,7 @@ struct Side {
 
 impl Side {
     fn new() -> Side {
-        Side { handle: Handle::new().unwrap(), seen: vec![], messages: vec![], next: 1 }
+        Side { handle: Handle::new(std::sync::Arc::new(|_| None)).unwrap(), seen: vec![], messages: vec![], next: 1 }
     }
 
     fn tell(&self, command: Value) {

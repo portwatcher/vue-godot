@@ -16,6 +16,7 @@ for the crates are in `licenses/rust-crates.txt`. `packages/webrtc/scripts/notic
 | [base64](https://github.com/marshallpierce/rust-base64) | 0.23.1 | MIT, chosen from "MIT OR Apache-2.0" |
 | [base64ct](https://github.com/RustCrypto/formats) | 1.8.3 | MIT, chosen from "Apache-2.0 OR MIT" |
 | [block-buffer](https://github.com/RustCrypto/utils) | 0.12.3 | MIT, chosen from "MIT OR Apache-2.0" |
+| [bytemuck](https://github.com/Lokathor/bytemuck) | 1.25.2 | MIT, chosen from "Zlib OR Apache-2.0 OR MIT" |
 | [byteorder](https://github.com/BurntSushi/byteorder) | 1.5.1 | MIT, chosen from "Unlicense OR MIT" |
 | [bytes](https://github.com/tokio-rs/bytes) | 1.12.2 | MIT |
 | [ccm](https://github.com/RustCrypto/AEADs) | 0.6.1 | MIT, chosen from "Apache-2.0 OR MIT" |
@@ -53,6 +54,7 @@ for the crates are in `licenses/rust-crates.txt`. `packages/webrtc/scripts/notic
 | [md-5](https://github.com/RustCrypto/hashes) | 0.11.0 | MIT, chosen from "MIT OR Apache-2.0" |
 | [memchr](https://github.com/BurntSushi/memchr) | 2.8.4 | MIT, chosen from "Unlicense OR MIT" |
 | [mio](https://github.com/tokio-rs/mio) | 1.2.6 | MIT |
+| [neteq](https://github.com/security-union/videocall-rs) | 1.0.4 | (MIT OR Apache-2.0) AND BSD-3-Clause |
 | [nom](https://github.com/rust-bakery/nom) | 8.0.0 | MIT |
 | [num-conv](https://github.com/jhpratt/num-conv) | 0.2.2 | MIT, chosen from "MIT OR Apache-2.0" |
 | [once_cell](https://github.com/matklad/once_cell) | 1.21.4 | MIT, chosen from "MIT OR Apache-2.0" |
@@ -69,10 +71,12 @@ for the crates are in `licenses/rust-crates.txt`. `packages/webrtc/scripts/notic
 | [rand_core](https://github.com/rust-random/rand_core) | 0.10.1 | MIT, chosen from "MIT OR Apache-2.0" |
 | [rand_core](https://github.com/rust-random/rand) | 0.9.5 | MIT, chosen from "MIT OR Apache-2.0" |
 | [rcgen](https://github.com/rustls/rcgen) | 0.14.12 | MIT, chosen from "MIT OR Apache-2.0" |
+| [ropus](https://github.com/0x4D44/ropus) | 0.12.18 | BSD-3-Clause |
 | [rustc-hash](https://github.com/rust-lang/rustc-hash) | 2.1.5 | MIT, chosen from "Apache-2.0 OR MIT" |
 | [rustls-pki-types](https://github.com/rustls/pki-types) | 1.16.0 | MIT, chosen from "MIT OR Apache-2.0" |
 | [rustls-webpki](https://github.com/rustls/webpki) | 0.103.17 | ISC |
 | [rustls](https://github.com/rustls/rustls) | 0.23.49 | MIT, chosen from "Apache-2.0 OR ISC OR MIT" |
+| [safe_arch](https://github.com/Lokathor/safe_arch) | 0.7.4 | MIT, chosen from "Zlib OR Apache-2.0 OR MIT" |
 | [sans-io-time](https://github.com/ystreet/sans-io-time) | 0.2.0 | MIT |
 | [sctp-proto](https://github.com/algesten/sctp-proto) | 0.10.9 | MIT, chosen from "MIT OR Apache-2.0" |
 | [sec1](https://github.com/RustCrypto/formats) | 0.8.1 | MIT, chosen from "Apache-2.0 OR MIT" |
@@ -95,7 +99,9 @@ for the crates are in `licenses/rust-crates.txt`. `packages/webrtc/scripts/notic
 | [subtle](https://github.com/dalek-cryptography/subtle) | 2.6.1 | BSD-3-Clause |
 | [syn](https://github.com/dtolnay/syn) | 2.0.119 | MIT, chosen from "MIT OR Apache-2.0" |
 | [syn](https://github.com/dtolnay/syn) | 3.0.10 | MIT, chosen from "MIT OR Apache-2.0" |
+| [thiserror-impl](https://github.com/dtolnay/thiserror) | 1.0.69 | MIT, chosen from "MIT OR Apache-2.0" |
 | [thiserror-impl](https://github.com/dtolnay/thiserror) | 2.0.24 | MIT, chosen from "MIT OR Apache-2.0" |
+| [thiserror](https://github.com/dtolnay/thiserror) | 1.0.69 | MIT, chosen from "MIT OR Apache-2.0" |
 | [thiserror](https://github.com/dtolnay/thiserror) | 2.0.24 | MIT, chosen from "MIT OR Apache-2.0" |
 | [time-core](https://github.com/time-rs/time) | 0.1.9 | MIT, chosen from "MIT OR Apache-2.0" |
 | [time](https://github.com/time-rs/time) | 0.3.55 | MIT, chosen from "MIT OR Apache-2.0" |
@@ -107,6 +113,8 @@ for the crates are in `licenses/rust-crates.txt`. `packages/webrtc/scripts/notic
 | [typenum](https://github.com/paholg/typenum) | 1.20.1 | MIT, chosen from "MIT OR Apache-2.0" |
 | [unicode-ident](https://github.com/dtolnay/unicode-ident) | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 |
 | [untrusted](https://github.com/briansmith/untrusted) | 0.9.0 | ISC |
+| [web-time](https://github.com/daxpedda/web-time) | 1.1.0 | MIT, chosen from "MIT OR Apache-2.0" |
+| [wide](https://github.com/Lokathor/wide) | 0.7.33 | MIT, chosen from "Zlib OR Apache-2.0 OR MIT" |
 | [windows-link](https://github.com/microsoft/windows-rs) | 0.2.1 | MIT, chosen from "MIT OR Apache-2.0" |
 | [windows-sys](https://github.com/microsoft/windows-rs) | 0.61.2 | MIT, chosen from "MIT OR Apache-2.0" |
 | [x509-cert](https://github.com/RustCrypto/formats) | 0.3.2 | MIT, chosen from "Apache-2.0 OR MIT" |
@@ -122,4 +130,4 @@ Changed for these libraries, with the patches in `packages/webrtc/native/patches
 Some of these crates only help to compile the others. `Cargo.lock` also names crates that are not in the libraries, because
 they belong to the tests, to the build or to other platforms:
 
-aho-corasick 1.1.5, asn1-rs-derive 0.6.0, asn1-rs-impl 0.2.0, asn1-rs 0.7.2, autocfg 1.5.2, bit-vec 0.9.1, cc 1.15.0, cmake 0.1.58, data-encoding 2.11.1, der-parser 10.0.0, displaydoc 0.2.7, dunce 1.0.5, find-msvc-tools 0.1.18, getrandom 0.2.17, glob 0.3.4, jobserver 0.1.36, lazy_static 1.5.1, minimal-lexical 0.2.1, no-std-net 0.6.0, nom 7.1.3, num-bigint 0.4.8, num-integer 0.1.47, num-traits 0.2.19, oid-registry 0.8.1, pem 4.0.1, pkg-config 0.3.34, pnet_base 0.35.0, pnet_macros 0.35.0, pnet_macros_support 0.35.0, pnet_packet 0.35.0, r-efi 5.3.0, r-efi 7.2.0, regex-automata 0.4.19, regex-syntax 0.8.12, regex 1.13.2, ring 0.17.14, rusticata-macros 4.1.0, shlex 2.0.1, synstructure 0.13.2, time-macros 0.2.32, turn-server-proto 0.8.0, untrusted 0.7.1, wasi 0.11.1+wasi-snapshot-preview1, wasip2 1.0.4+wasi-0.2.12, windows-sys 0.52.0, windows-targets 0.52.6, windows_aarch64_gnullvm 0.52.6, windows_aarch64_msvc 0.52.6, windows_i686_gnu 0.52.6, windows_i686_gnullvm 0.52.6, windows_i686_msvc 0.52.6, windows_x86_64_gnu 0.52.6, windows_x86_64_gnullvm 0.52.6, windows_x86_64_msvc 0.52.6, wit-bindgen 0.57.1, x509-parser 0.18.1, zerocopy-derive 0.8.66.
+aho-corasick 1.1.5, asn1-rs-derive 0.6.0, asn1-rs-impl 0.2.0, asn1-rs 0.7.2, autocfg 1.5.2, bit-vec 0.9.1, bumpalo 3.20.4, cc 1.15.0, cmake 0.1.58, data-encoding 2.11.1, der-parser 10.0.0, displaydoc 0.2.7, dunce 1.0.5, find-msvc-tools 0.1.18, futures-core 0.3.34, futures-task 0.3.34, futures-util 0.3.34, getrandom 0.2.17, glob 0.3.4, jobserver 0.1.36, js-sys 0.3.108, lazy_static 1.5.1, minimal-lexical 0.2.1, no-std-net 0.6.0, nom 7.1.3, num-bigint 0.4.8, num-integer 0.1.47, num-traits 0.2.19, oid-registry 0.8.1, pem 4.0.1, pkg-config 0.3.34, pnet_base 0.35.0, pnet_macros 0.35.0, pnet_macros_support 0.35.0, pnet_packet 0.35.0, r-efi 5.3.0, r-efi 7.2.0, regex-automata 0.4.19, regex-syntax 0.8.12, regex 1.13.2, ring 0.17.14, rusticata-macros 4.1.0, rustversion 1.0.23, shlex 2.0.1, synstructure 0.13.2, time-macros 0.2.32, tokio 1.55.0, turn-server-proto 0.8.0, untrusted 0.7.1, wasi 0.11.1+wasi-snapshot-preview1, wasip2 1.0.4+wasi-0.2.12, wasm-bindgen-macro-support 0.2.131, wasm-bindgen-macro 0.2.131, wasm-bindgen-shared 0.2.131, wasm-bindgen 0.2.131, windows-sys 0.52.0, windows-targets 0.52.6, windows_aarch64_gnullvm 0.52.6, windows_aarch64_msvc 0.52.6, windows_i686_gnu 0.52.6, windows_i686_gnullvm 0.52.6, windows_i686_msvc 0.52.6, windows_x86_64_gnu 0.52.6, windows_x86_64_gnullvm 0.52.6, windows_x86_64_msvc 0.52.6, wit-bindgen 0.57.1, x509-parser 0.18.1, zerocopy-derive 0.8.66.

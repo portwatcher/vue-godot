@@ -2,12 +2,16 @@
 //! touches the system, so the tests can run it with a clock and a network of their own.
 
 use crate::LinkId;
+use crate::audio::{self, AudioSink};
 use crate::channels::{BUFFER, Channels};
+use crate::clock::{StreamClock, micros};
 use crate::description::{self, Names};
+use crate::microphone::Microphone;
 use crate::protocol::{ChannelInit, Command, Event, Failure, Kind, MediaLine, RequestId};
 use crate::relay::{Change, Refusal, Relay};
 use crate::servers::{Server, Transport, parse_all};
 use crate::stun::Query;
+use crate::video::{self, OpenDecoder, VideoSink, VideoTrack};
 use rustls::pki_types::{CertificateDer, pem::PemObject};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -15,7 +19,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use str0m::change::{SdpAnswer, SdpOffer, SdpPendingOffer};
-use str0m::media::{MediaKind, Mid};
+use str0m::media::{Frequency, KeyframeRequestKind, MediaData, MediaKind, MediaTime, Mid};
 use str0m::net::{Protocol, Receive, Transmit};
 use str0m::stats::{MediaEgressStats, MediaIngressStats, PeerStats};
 use str0m::{Candidate, IceConnectionState, IceCreds, Input, Output, Rtc, RtcConfig};
@@ -35,6 +39,8 @@ const MAX_REMOTES: usize = 100;
 const MAX_NAMES: usize = 16;
 /// The longest user name in a STUN message (RFC 5389).
 const MAX_USER_NAME: usize = 513;
+/// The way to the other side and back, as long as nobody has measured it.
+const USUAL_TRIP: Duration = Duration::from_millis(100);
 /// How many addresses of the other side to remember.
 const KNOWN_ADDRESSES: usize = 16;
 const IDLE: Duration = Duration::from_secs(3600);
@@ -102,6 +108,16 @@ struct Local {
     relay: Option<&'static str>,
 }
 
+/// The media that comes in on one line of the description.
+struct Inbound {
+    mid: String,
+    /// None until the first packet.
+    clock: Option<StreamClock>,
+    sounds: Vec<Arc<AudioSink>>,
+    /// None for sound, and for a line that nobody has looked at yet.
+    video: Option<VideoTrack>,
+}
+
 #[derive(Default)]
 struct Stats {
     peer: Option<PeerStats>,
@@ -151,8 +167,9 @@ pub struct Peer {
     /// When to report `failed`.
     gives_up: Option<Instant>,
     stats: Stats,
-    /// Media lines that had a packet.
-    flowing: Vec<Mid>,
+    inbound: Vec<Inbound>,
+    microphones: HashMap<String, Microphone>,
+    decoder: Arc<OpenDecoder>,
     /// DTLS that came before the answer to our own check. str0m would drop it, and the other side sends it again only
     /// after a second or more.
     early: Vec<(SocketAddr, SocketAddr, Vec<u8>)>,
@@ -184,13 +201,30 @@ fn milliseconds(duration: Duration) -> f64 {
     duration.as_secs_f64() * 1000.0
 }
 
+/// The number of the format and of its repeated packets, whether big pictures may be cut into packets, and the profile.
+/// The sender takes the first one it can. With the profile 42001f Chrome sends hardly any pictures in the first second or
+/// two, with 42e01f it sends them from the start. Every browser has that one.
+const H264: [(u8, u8, bool, u32); 7] = [
+    (108, 109, true, 0x42e01f),
+    (127, 121, true, 0x42001f),
+    (123, 119, true, 0x4d001f),
+    (114, 115, true, 0x64001f),
+    (124, 120, false, 0x42e01f),
+    (125, 107, false, 0x42001f),
+    (35, 36, false, 0x4d001f),
+];
+
 impl Peer {
-    pub fn new(now: Instant) -> Peer {
+    /// `decoder` is the one of the system.
+    pub fn new(now: Instant, decoder: Arc<OpenDecoder>) -> Peer {
         str0m::crypto::from_feature_flags().install_process_default();
-        let rtc = RtcConfig::new()
-            .clear_codecs()
-            .enable_opus(true, false)
-            .enable_h264(true)
+        let mut config = RtcConfig::new().clear_codecs().enable_opus(true, false);
+        for (number, resend, whole, profile) in H264 {
+            config.codec_config().add_h264(number.into(), Some(resend.into()), whole, profile);
+        }
+        let rtc = config
+            // The jitter buffer of the sound sorts the packets itself.
+            .set_reordering_size_audio(0)
             .set_stats_interval(Some(STATS_INTERVAL))
             .set_sctp_max_buffered_amount(BUFFER)
             .build(now);
@@ -225,7 +259,9 @@ impl Peer {
             was_connected: false,
             gives_up: None,
             stats: Stats::default(),
-            flowing: vec![],
+            inbound: vec![],
+            microphones: HashMap::new(),
+            decoder,
             early: vec![],
             known: vec![],
             held: None,
@@ -954,7 +990,7 @@ impl Peer {
                 self.gives_up = None;
                 self.set_ice("failed");
             }
-            let mut next = self.poll_relays(now).min(self.poll_queries(now)).min(self.drain(now));
+            let mut next = self.poll_relays(now).min(self.poll_queries(now)).min(self.drain(now)).min(self.poll_video(now));
             let moved = self.channels.flush(&mut self.rtc, &mut self.events);
             self.answer_stats(now);
             if let Some(at) = self.gives_up {
@@ -1011,12 +1047,8 @@ impl Peer {
             E::ChannelOpen(id, label) => self.channels.opened(&mut self.rtc, id, label, &mut self.events),
             E::ChannelData(data) => self.channels.received(&mut self.rtc, data, &mut self.events),
             E::ChannelClose(id) => self.channels.closed(id, &mut self.events),
-            E::MediaData(data) => {
-                if !self.flowing.contains(&data.mid) {
-                    self.flowing.push(data.mid);
-                    self.say(json!({ "type": "media", "mid": self.names.outside(&data.mid) }));
-                }
-            }
+            E::MediaData(data) => self.media(&data),
+            E::KeyframeRequest(request) => self.say(json!({ "type": "keyFrameWanted", "mid": self.names.outside(&request.mid) })),
             E::PeerStats(stats) => self.stats.peer = Some(stats),
             E::MediaIngressStats(stats) => {
                 self.stats.inbound.insert(self.names.outside(&stats.mid), stats);
@@ -1025,6 +1057,99 @@ impl Peer {
                 self.stats.outbound.insert(self.names.outside(&stats.mid), stats);
             }
             _ => {}
+        }
+    }
+
+    // ---- Sound and pictures ----
+
+    /// By the name that the other side knows. The one inside of str0m changes with an offer that has to be made again.
+    fn inbound(&mut self, mid: &str) -> &mut Inbound {
+        let at = self.inbound.iter().position(|line| line.mid == mid).unwrap_or_else(|| {
+            self.inbound.push(Inbound { mid: mid.into(), clock: None, sounds: vec![], video: None });
+            self.inbound.len() - 1
+        });
+        &mut self.inbound[at]
+    }
+
+    /// Shows the pictures of a line on one more place.
+    pub fn show(&mut self, mid: &str, sink: Arc<VideoSink>) {
+        let decoder = self.decoder.clone();
+        self.inbound(mid).video.get_or_insert_with(|| VideoTrack::new(decoder)).add(sink);
+    }
+
+    /// Plays the sound of a line on one more player.
+    pub fn play(&mut self, mid: &str, sink: Arc<AudioSink>) {
+        self.inbound(mid).sounds.push(sink);
+    }
+
+    fn media(&mut self, data: &MediaData) {
+        let is_audio = data.params.spec().codec.is_audio();
+        let ticks = data.time.numer() as i64;
+        let mid = self.names.outside(&data.mid);
+        let line = self.inbound(&mid);
+        let is_first = line.clock.is_none();
+        let clock = line.clock.get_or_insert_with(|| StreamClock::new(if is_audio { audio::RATE } else { video::RATE }));
+        clock.arrived(ticks, micros(data.network_time));
+        if let Some(report) = data.last_sender_info {
+            clock.reported(report.rtp_time.numer(), ticks, report.ntp_time);
+        }
+        let clock = *clock;
+        if is_audio {
+            line.sounds.retain(|sink| !sink.is_closed());
+            for sink in &line.sounds {
+                sink.receive(**data.seq_range.start() as u16, ticks, data.data.clone(), clock);
+            }
+        } else if let Some(video) = &mut line.video {
+            video.receive(&data.data, ticks, data.is_keyframe(), data.contiguous, clock);
+        }
+        if is_first {
+            self.say(json!({ "type": "media", "mid": mid }));
+        }
+    }
+
+    /// Asks for the key frames that are missing.
+    fn poll_video(&mut self, now: Instant) -> Instant {
+        let mut next = now + IDLE;
+        if self.dead {
+            return next;
+        }
+        let pair = self.stats.peer.as_ref().and_then(|peer| peer.selected_candidate_pair.as_ref());
+        let trip = pair.and_then(|pair| pair.current_round_trip_time).unwrap_or(USUAL_TRIP);
+        for line in &mut self.inbound {
+            let Some(video) = &mut line.video else { continue };
+            let mid = self.names.inside(&line.mid).as_str().into();
+            let arrived = self.rtc.direct_api().stream_rx_by_mid(mid, None).and_then(|stream| stream.last_time());
+            let (ask, due) = video.poll(now, arrived.map(|time| time.numer() as i64), trip);
+            if ask && let Some(mut writer) = self.rtc.writer(mid) {
+                let _ = writer.request_keyframe(None, KeyframeRequestKind::Pli);
+                // str0m sends it when it hears the time again.
+                next = now;
+            }
+            next = next.min(due.unwrap_or(next));
+        }
+        next
+    }
+
+    /// Sends one encoded frame. `ticks` is its RTP time.
+    pub fn write(&mut self, mid: &str, ticks: u64, level: Option<i8>, data: Vec<u8>, now: Instant) {
+        let Some(mut writer) = self.rtc.writer(self.names.inside(mid).as_str().into()) else { return };
+        let Some(params) = writer.payload_params().next().copied() else { return };
+        if let Some(level) = level {
+            writer = writer.audio_level(level, level > -50);
+        }
+        let rate = if params.spec().codec.is_audio() { Frequency::FORTY_EIGHT_KHZ } else { Frequency::NINETY_KHZ };
+        if let Err(error) = writer.write(params.pt(), now, MediaTime::new(ticks, rate), data) {
+            self.say(json!({ "type": "log", "text": format!("Media was not sent: {error}") }));
+        }
+    }
+
+    /// Mono samples of a microphone for a line that sends sound.
+    pub fn speak(&mut self, mid: &str, samples: &[i16], rate: u32, now: Instant) {
+        if self.dead || !self.was_connected || self.rtc.writer(self.names.inside(mid).as_str().into()).is_none() {
+            return;
+        }
+        for packet in self.microphones.entry(mid.into()).or_default().push(samples, rate, now) {
+            self.write(mid, packet.ticks, Some(packet.level), packet.data, now);
         }
     }
 
@@ -1040,6 +1165,10 @@ impl Peer {
         for id in std::mem::take(&mut self.stats.asked) {
             self.events.push_back(Event::reply(id, Ok(report.clone())));
         }
+    }
+
+    fn received(&self, mid: &str) -> Option<&Inbound> {
+        self.inbound.iter().find(|line| line.mid == mid)
     }
 
     fn report(&self, now: Instant) -> Value {
@@ -1073,6 +1202,8 @@ impl Peer {
             "remote": self.remotes.iter().map(|remote| candidate(remote, &remote.kind().to_string())).collect::<Vec<_>>(),
             "inbound": self.stats.inbound.iter().map(|(mid, stats)| json!({
                 "mid": mid,
+                "video": self.received(mid).and_then(|line| line.video.as_ref()).map(VideoTrack::stats),
+                "audio": self.received(mid).and_then(|line| line.sounds.first()).map(|sink| sink.stats()),
                 "bytes": stats.bytes,
                 "packets": stats.packets,
                 "jitter": stats.jitter,

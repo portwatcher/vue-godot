@@ -217,6 +217,89 @@ test('an answer takes the transceiver of addTrack(), not the one of addTransceiv
   assert.equal(d.getTransceivers()[0].currentDirection, 'sendrecv')
 })
 
+test('a received track opens textures and sounds, before and after the line is known', async (t) => {
+  const [a] = pair(t)
+  const [video, audio] = ['video', 'audio'].map((kind) => a.addTransceiver(kind, { direction: 'recvonly' }).receiver)
+  assert.equal(video.track.openAudio(), null)
+  assert.equal(audio.track.openVideo(), null)
+  assert.equal(track('video').openVideo(), null, 'a track that is no remote one')
+  const early = video.track.openVideo()
+  await a.setLocalDescription()
+  const { outputs } = opened.at(-1)
+  assert.deepEqual(outputs, [['m0', early]])
+  const [second, sound] = [video.track.openVideo(), audio.track.openAudio()]
+  assert.deepEqual(outputs.slice(1), [['m0', second], ['m1', sound]], 'each output once')
+
+  // How long to wait for late packets.
+  assert.equal(video.jitterBufferTarget, null)
+  video.jitterBufferTarget = 200
+  assert.deepEqual([early.delays, second.delays, sound.delays], [[200], [200], []])
+  early.close()
+  assert.equal(early.closed, 1)
+  video.playoutDelayHint = 0.3
+  assert.equal(video.jitterBufferTarget, 300)
+  video.jitterBufferTarget = null
+  assert.deepEqual([early.delays, second.delays], [[200], [200, 300, 0]], 'a closed output is forgotten')
+  for (const wrong of [-1, 4001, NaN]) assert.throws(() => (video.jitterBufferTarget = wrong), RangeError)
+  assert.equal(video.jitterBufferTarget, null)
+  audio.jitterBufferTarget = 50
+  assert.deepEqual(audio.track.openAudio().delays, [50], 'also a later output')
+})
+
+test('a microphone is connected only while its line sends', async (t) => {
+  const [a, b] = pair(t)
+  const log = []
+  const microphone = (id) => new GodotMediaStreamTrack({
+    id, kind: 'audio', label: id, stop() {},
+    connectAudio({ target }) {
+      log.push(`${id} to ${target.mid}`)
+      return { disconnect: () => log.push(`${id} off`) }
+    },
+  })
+  const [first, second] = [microphone('first'), microphone('second')]
+  const sender = a.addTrack(first)
+  await a.setLocalDescription()
+  assert.deepEqual(log, [], 'the other side has not agreed')
+  await b.setRemoteDescription(a.localDescription)
+  await b.setLocalDescription()
+  await a.setRemoteDescription(b.localDescription)
+  assert.deepEqual(log.splice(0), ['first to m0'])
+
+  const { sdp } = a.localDescription
+  await sender.replaceTrack(second)
+  assert.deepEqual(log.splice(0), ['first off', 'second to m0'])
+  assert.match(await a.createOffer().then((offer) => offer.sdp), /a=msid:- first/, 'the other side does not notice')
+  assert.match(sdp, /a=msid:- first/)
+  await sender.replaceTrack(null)
+  await sender.replaceTrack(null)
+  assert.deepEqual(log.splice(0), ['second off'])
+  await sender.replaceTrack(first)
+  a.addTransceiver('video')
+  assert.deepEqual(log.splice(0), ['first to m0'], 'other changes leave it alone')
+
+  a.removeTrack(sender)
+  await negotiate(a, b)
+  assert.deepEqual(log.splice(0), ['first off'])
+  a.addTrack(first)
+  await negotiate(a, b)
+  a.close()
+  assert.deepEqual(log, ['first to m2', 'first off'], 'a line that has sent is not used again')
+})
+
+test('a microphone that does not start is no error of the connection', async (t) => {
+  const [a, b] = pair(t)
+  const warn = t.mock.method(console, 'warn', () => undefined)
+  a.addTrack(new GodotMediaStreamTrack({
+    id: 'broken', kind: 'audio', label: 'broken one', stop() {},
+    connectAudio() {
+      throw new Error('no device')
+    },
+  }))
+  await negotiate(a, b)
+  assert.equal(warn.mock.callCount(), 1)
+  assert.match(warn.mock.calls[0].arguments.join(' '), /broken one.*no device/)
+})
+
 test('what this version cannot send says so', async (t) => {
   const [pc] = pair(t)
   assert.throws(() => pc.addTrack(track('video')), error('NotSupportedError'))
@@ -339,6 +422,7 @@ test('the configuration', (t) => {
 test('getStats() names the entries as browsers do', async (t) => {
   const [a, b] = pair(t)
   const { receiver } = a.addTransceiver('video', { direction: 'recvonly' })
+  const sound = a.addTransceiver('audio', { direction: 'recvonly' }).receiver
   const channel = a.createDataChannel('x')
   await negotiate(a, b)
   await wait()
@@ -347,14 +431,22 @@ test('getStats() names the entries as browsers do', async (t) => {
     pair: { local: '192.0.2.7:5000', remote: '198.51.100.9:9', roundTripTime: 0.02, totalRoundTripTime: 0.1, responsesReceived: 5 },
     local: [{ address: '192.0.2.7', port: 5000, type: 'host', priority: 1 }],
     remote: [{ address: '10.0.0.1', port: 9, type: 'host', priority: 1 }],
-    inbound: [{ mid: 'm0', bytes: 4000, packets: 4, jitter: 900, nacks: 1, plis: 2, firs: 0 }],
+    inbound: [
+      { mid: 'm0', bytes: 4000, packets: 4, jitter: 900, nacks: 1, plis: 2, firs: 0, video: { decoded: 90, keyFrames: 2, width: 1280, height: 720, shown: 85, dropped: 5 } },
+      { mid: 'm1', bytes: 400, packets: 40, jitter: 480, nacks: 0, plis: 0, firs: 0, audio: { samples: 96_000, concealed: 960, concealments: 2, delay: 4800, emitted: 48_000, level: 0.5 } },
+    ],
     outbound: [],
     channels: [{ key: 0, label: 'x', protocol: '', messagesSent: 3, bytesSent: 30, messagesReceived: 0, bytesReceived: 0 }],
   }
   const report = await a.getStats()
   const byType = Object.fromEntries([...report.values()].map((entry) => [entry.type, entry]))
-  assert.equal(byType['inbound-rtp'].jitter, 0.01, 'in seconds')
-  assert.equal(byType['inbound-rtp'].trackIdentifier, receiver.track.id)
+  const [video, audio] = ['video', 'audio'].map((kind) => [...report.values()].find((entry) => entry.type === 'inbound-rtp' && entry.kind === kind))
+  assert.deepEqual([video.jitter, audio.jitter], [0.01, 0.01], 'in seconds')
+  assert.equal(video.trackIdentifier, receiver.track.id)
+  assert.deepEqual([video.framesDecoded, video.keyFramesDecoded, video.framesDropped, video.frameWidth, video.frameHeight], [90, 2, 5, 1280, 720])
+  assert.deepEqual([audio.totalSamplesReceived, audio.concealedSamples, audio.concealmentEvents, audio.jitterBufferDelay, audio.jitterBufferEmittedCount, audio.audioLevel], [96_000, 960, 2, 4800, 48_000, 0.5])
+  assert.ok(!('framesDecoded' in audio) && !('audioLevel' in video))
+  assert.equal([...(await sound.getStats()).values()].find(({ type }) => type === 'inbound-rtp').trackIdentifier, sound.track.id)
   assert.equal(byType['candidate-pair'].currentRoundTripTime, 0.02)
   assert.equal(report.get(byType.transport.selectedCandidatePairId), byType['candidate-pair'])
   assert.equal(report.get(byType['candidate-pair'].localCandidateId).candidateType, 'host')

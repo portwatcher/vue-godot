@@ -1,0 +1,268 @@
+//! Received sound: from the packets of a track to the samples that an audio thread asks for.
+
+use crate::clock::{StreamClock, micros};
+use neteq::{AudioFrame, Config, NetEq, RtpHeader, RtpPacketInfo, SdpAudioFormat};
+use serde::Serialize;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
+use std::time::Instant;
+
+pub const RATE: u32 = 48_000;
+/// The number of the format inside the jitter buffer. The one in the packets does not matter.
+const OPUS: u8 = 111;
+/// Packets for four seconds. An audio thread that does not come for so long has stopped.
+const MAX_PACKETS: usize = 200;
+/// The audio thread asks in bursts, for a block of some milliseconds at once.
+const BURST: i64 = 2_000;
+const LOST: i64 = 200_000;
+/// Blocks do not come evenly. Their times count together over about so long.
+const EVEN: i64 = 80_000;
+const MAX_DELAY: i32 = 2_000;
+
+struct Packet {
+    sequence: u16,
+    ticks: i64,
+    data: Arc<[u8]>,
+}
+
+#[derive(Clone, Copy, Default, Serialize)]
+pub struct AudioStats {
+    pub samples: u64,
+    pub concealed: u64,
+    pub concealments: u64,
+    /// Seconds that all samples together waited, and their number.
+    pub delay: f64,
+    pub emitted: u64,
+    /// From 0 to 1, of the newest block.
+    pub level: f64,
+}
+
+/// What the loudspeaker plays, as a line: the place on the line of the sound, less the time.
+#[derive(Clone, Copy)]
+struct Heard {
+    offset: i64,
+    at: i64,
+}
+
+struct Shared {
+    closed: bool,
+    playing: bool,
+    packets: Vec<Packet>,
+    clock: StreamClock,
+    heard: Option<Heard>,
+    /// From the audio thread to the ear, in microseconds.
+    latency: i64,
+    /// How long the app and the picture want the sound to wait, in milliseconds.
+    app_delay: i32,
+    picture_delay: i32,
+    stats: AudioStats,
+}
+
+/// Belongs to the audio thread.
+struct Player {
+    buffer: NetEq,
+    frame: AudioFrame,
+    packets: Vec<Packet>,
+    /// The RTP time of the newest sample from the buffer.
+    end: Option<i64>,
+    ready: Vec<[f32; 2]>,
+    taken: usize,
+    delay: i32,
+}
+
+impl Player {
+    fn new() -> Player {
+        let mut buffer = NetEq::builder(Config::default()).build();
+        buffer.register_payload_type(OPUS.into(), &SdpAudioFormat::new("opus", RATE as i32, 2));
+        Player { buffer, frame: AudioFrame::new(), packets: vec![], end: None, ready: vec![], taken: 0, delay: 0 }
+    }
+
+    /// The next 10 ms.
+    fn decode(&mut self) {
+        self.ready.clear();
+        self.taken = 0;
+        if self.buffer.get_audio(&mut self.frame, None).is_err() || self.frame.num_channels == 0 {
+            self.ready.resize(RATE as usize / 100, [0.0; 2]);
+            return;
+        }
+        let channels = self.frame.num_channels;
+        let samples = &self.frame.data()[..self.frame.samples_per_channel * channels];
+        let value = |sample: i16| f32::from(sample) / 32768.0;
+        self.ready.extend(samples.chunks_exact(channels).map(|all| [value(all[0]), value(all[channels.min(2) - 1])]));
+        if self.ready.is_empty() {
+            // `fill()` goes on until it has enough.
+            self.ready.resize(RATE as usize / 100, [0.0; 2]);
+        }
+        if let (Some(near), Some(ticks)) = (self.end, self.buffer.playout_timestamp()) {
+            self.end = Some(near + i64::from(ticks.wrapping_sub(near as u32) as i32));
+        }
+    }
+}
+
+/// The sound of one track for one player.
+pub struct AudioSink {
+    player: Mutex<Player>,
+    shared: Mutex<Shared>,
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Default for AudioSink {
+    fn default() -> AudioSink {
+        let shared = Shared {
+            closed: false,
+            playing: false,
+            packets: vec![],
+            clock: StreamClock::new(RATE),
+            heard: None,
+            latency: 0,
+            app_delay: 0,
+            picture_delay: 0,
+            stats: AudioStats::default(),
+        };
+        AudioSink { player: Mutex::new(Player::new()), shared: Mutex::new(shared) }
+    }
+}
+
+impl AudioSink {
+    /// Packets count only while someone plays them.
+    pub fn play(&self, playing: bool) {
+        let mut shared = locked(&self.shared);
+        if shared.playing != playing && !(playing && shared.closed) {
+            shared.playing = playing;
+            shared.packets.clear();
+            shared.heard = None;
+            drop(shared);
+            *locked(&self.player) = Player::new();
+        }
+    }
+
+    pub fn close(&self) {
+        self.play(false);
+        locked(&self.shared).closed = true;
+    }
+
+    pub fn is_closed(&self) -> bool {
+        locked(&self.shared).closed
+    }
+
+    pub fn set_latency(&self, seconds: f64) {
+        locked(&self.shared).latency = (seconds.clamp(0.0, 2.0) * 1e6) as i64;
+    }
+
+    /// `jitterBufferTarget`, in milliseconds.
+    pub fn set_delay(&self, delay: i32) {
+        locked(&self.shared).app_delay = delay.clamp(0, MAX_DELAY);
+    }
+
+    /// The picture is not ready earlier than this after the first packet for its time.
+    pub fn wait_for_picture(&self, delay: i32) {
+        locked(&self.shared).picture_delay = delay;
+    }
+
+    pub fn stats(&self) -> AudioStats {
+        locked(&self.shared).stats
+    }
+
+    pub fn receive(&self, sequence: u16, ticks: i64, data: Arc<[u8]>, clock: StreamClock) {
+        let mut shared = locked(&self.shared);
+        shared.clock = clock;
+        if shared.playing {
+            if shared.packets.len() >= MAX_PACKETS {
+                shared.packets.clear();
+            }
+            shared.packets.push(Packet { sequence, ticks, data });
+        }
+    }
+
+    /// Fills `out` with samples at 48 kHz, left and right. Only for the audio thread: it never waits for long.
+    pub fn pull(&self, out: &mut [[f32; 2]], now: Instant) {
+        // The other side chooses what the jitter buffer and the Opus decoder get. A panic there must not end the app, so
+        // the sound begins anew.
+        if catch_unwind(AssertUnwindSafe(|| self.fill(out, now))).is_err() {
+            out.fill([0.0; 2]);
+            *locked(&self.player) = Player::new();
+        }
+    }
+
+    fn fill(&self, out: &mut [[f32; 2]], now: Instant) {
+        out.fill([0.0; 2]);
+        let mut guard = match self.player.try_lock() {
+            Ok(guard) => guard,
+            Err(TryLockError::Poisoned(error)) => error.into_inner(),
+            Err(TryLockError::WouldBlock) => return,
+        };
+        let player = &mut *guard;
+        let delay = {
+            let mut shared = locked(&self.shared);
+            if !shared.playing {
+                return;
+            }
+            std::mem::swap(&mut shared.packets, &mut player.packets);
+            shared.app_delay.max(shared.picture_delay)
+        };
+        if player.delay != delay {
+            player.delay = delay;
+            player.buffer.set_minimum_delay(delay);
+        }
+        for packet in player.packets.drain(..) {
+            let header = RtpHeader { payload_type: OPUS, sequence_number: packet.sequence, timestamp: packet.ticks as u32, ssrc: 1, ..Default::default() };
+            if player.buffer.insert_packet(&header, &packet.data, RtpPacketInfo::new(&header, None)).is_ok() {
+                player.end.get_or_insert(packet.ticks);
+            }
+        }
+        let first = player.taken == player.ready.len();
+        if first {
+            player.decode();
+        }
+        let begin = player.end.map(|end| end - (player.ready.len() - player.taken) as i64);
+        let mut filled = 0;
+        while filled < out.len() {
+            if player.taken == player.ready.len() {
+                player.decode();
+            }
+            let count = (out.len() - filled).min(player.ready.len() - player.taken);
+            out[filled..filled + count].copy_from_slice(&player.ready[player.taken..player.taken + count]);
+            player.taken += count;
+            filled += count;
+        }
+
+        let life = player.buffer.lifetime_statistics();
+        let power: f32 = out.iter().map(|sample| sample[0] * sample[0]).sum();
+        let now = micros(now);
+        let mut shared = locked(&self.shared);
+        shared.stats = AudioStats {
+            samples: life.total_samples_received,
+            concealed: life.concealed_samples,
+            concealments: life.concealment_events,
+            delay: life.jitter_buffer_delay_ms as f64 / 1000.0,
+            emitted: life.jitter_buffer_emitted_count,
+            level: f64::from(power / out.len().max(1) as f32).sqrt(),
+        };
+        if let Some(place) = begin.and_then(|begin| shared.clock.place(begin)) {
+            let offset = place - now;
+            shared.heard = Some(match shared.heard {
+                // Later parts of a burst are for later.
+                Some(heard) if now - heard.at < BURST => Heard { at: now, ..heard },
+                Some(heard) if (heard.offset - offset).abs() < 50_000 => {
+                    let passed = now - heard.at;
+                    Heard { offset: heard.offset + (offset - heard.offset) * passed / (passed + EVEN), at: now }
+                }
+                _ => Heard { offset, at: now },
+            });
+        }
+    }
+
+    /// The place of the sound that is at the ear now, and the clock with its line. None while nothing plays.
+    pub fn heard(&self, now: i64) -> Option<(i64, StreamClock)> {
+        let shared = locked(&self.shared);
+        let heard = shared.heard.filter(|heard| now - heard.at < LOST)?;
+        Some((now + heard.offset - shared.latency, shared.clock))
+    }
+
+    pub fn clock(&self) -> StreamClock {
+        locked(&self.shared).clock
+    }
+}

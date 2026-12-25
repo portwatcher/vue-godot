@@ -129,6 +129,21 @@ export function makeReport(
           line.jitter === undefined ? undefined : line.jitter / CLOCK_RATE[kind],
         nackCount: line.nacks,
         ...(kind === 'video' && { pliCount: line.plis, firCount: line.firs }),
+        ...(line.video && {
+          framesDecoded: line.video.decoded,
+          keyFramesDecoded: line.video.keyFrames,
+          framesDropped: line.video.dropped,
+          frameWidth: line.video.width || undefined,
+          frameHeight: line.video.height || undefined,
+        }),
+        ...(line.audio && {
+          totalSamplesReceived: line.audio.samples,
+          concealedSamples: line.audio.concealed,
+          concealmentEvents: line.audio.concealments,
+          jitterBufferDelay: line.audio.delay,
+          jitterBufferEmittedCount: line.audio.emitted,
+          audioLevel: line.audio.level,
+        }),
       })
     }
   }

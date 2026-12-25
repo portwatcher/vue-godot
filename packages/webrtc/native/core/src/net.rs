@@ -1,8 +1,10 @@
 //! The sockets of a `Peer` and the thread that waits for them.
 
 use crate::LinkId;
+use crate::audio::AudioSink;
 use crate::peer::{Action, Peer};
 use crate::protocol::{Command, Event, Failure};
+use crate::video::{OpenDecoder, VideoSink};
 use mio::net::{TcpStream, UdpSocket};
 use mio::{Interest, Poll, Token, Waker};
 use std::collections::{HashMap, VecDeque};
@@ -28,6 +30,9 @@ const NAME_QUEUE: usize = 64;
 enum Message {
     Command(Command),
     Send { key: u32, binary: bool, data: Vec<u8> },
+    Show { mid: String, sink: Arc<VideoSink> },
+    Play { mid: String, sink: Arc<AudioSink> },
+    Speak { mid: String, samples: Vec<i16>, rate: u32, at: Instant },
     Resolved(u32, Result<Vec<SocketAddr>, String>),
     Close,
     #[cfg(test)]
@@ -71,7 +76,8 @@ pub struct Handle {
     worker: Option<JoinHandle<()>>,
 }
 
-/// Threads of closed connections. They end within milliseconds, and the library must not go away before that.
+/// The threads of closed connections, and those of decoders. They end within milliseconds, and the library must not go
+/// away before that.
 static CLOSING: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
 
 fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -79,14 +85,14 @@ fn locked<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 impl Handle {
-    pub fn new() -> std::io::Result<Handle> {
+    pub fn new(decoder: Arc<OpenDecoder>) -> std::io::Result<Handle> {
         let poll = Poll::new()?;
         let waker = Arc::new(Waker::new(poll.registry(), WAKE)?);
         let (input, messages) = channel();
         let events = Events::default();
         let worker = Worker {
             poll,
-            peer: Peer::new(Instant::now()),
+            peer: Peer::new(Instant::now(), decoder),
             links: HashMap::new(),
             unread: vec![],
             held: false,
@@ -113,6 +119,18 @@ impl Handle {
         self.tell(Message::Send { key, binary, data });
     }
 
+    pub fn show(&self, mid: String, sink: Arc<VideoSink>) {
+        self.tell(Message::Show { mid, sink });
+    }
+
+    pub fn play(&self, mid: String, sink: Arc<AudioSink>) {
+        self.tell(Message::Play { mid, sink });
+    }
+
+    pub fn speak(&self, mid: String, samples: Vec<i16>, rate: u32) {
+        self.tell(Message::Speak { mid, samples, rate, at: Instant::now() });
+    }
+
     pub fn next(&self) -> Option<Event> {
         let (event, room) = locked(&self.events).take();
         if room {
@@ -125,15 +143,21 @@ impl Handle {
 impl Drop for Handle {
     fn drop(&mut self) {
         self.tell(Message::Close);
-        let mut closing = locked(&CLOSING);
-        closing.retain(|thread| !thread.is_finished());
-        closing.extend(self.worker.take());
+        self.worker.take().map(finish_later);
     }
+}
+
+/// For a thread that ends without `finish`, but not at once.
+pub fn finish_later(thread: JoinHandle<()>) {
+    let mut closing = locked(&CLOSING);
+    closing.retain(|thread| !thread.is_finished());
+    closing.push(thread);
 }
 
 /// Waits for the threads of closed connections.
 pub fn finish() {
-    for thread in std::mem::take(&mut *locked(&CLOSING)) {
+    loop {
+        let Some(thread) = locked(&CLOSING).pop() else { return };
         let _ = thread.join();
     }
 }
@@ -272,6 +296,9 @@ impl Worker {
             match message {
                 Message::Command(command) => self.peer.command(command, now),
                 Message::Send { key, binary, data } => self.peer.send(key, binary, data),
+                Message::Show { mid, sink } => self.peer.show(&mid, sink),
+                Message::Play { mid, sink } => self.peer.play(&mid, sink),
+                Message::Speak { mid, samples, rate, at } => self.peer.speak(&mid, &samples, rate, at),
                 Message::Resolved(ticket, result) => self.peer.resolved(ticket, result, now),
                 Message::Close => {
                     self.peer.close(now);
@@ -495,7 +522,8 @@ mod tests {
     #[test]
     fn a_panic_ends_one_connection() {
         let stats = |id| Command::Stats { id };
-        let (broken, other) = (Handle::new().unwrap(), Handle::new().unwrap());
+        let open = || Handle::new(Arc::new(|_| None)).unwrap();
+        let (broken, other) = (open(), open());
         broken.tell(Message::Panic);
         broken.command(stats(1));
         wait(&broken, |event| event["type"] == "broken");

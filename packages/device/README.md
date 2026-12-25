@@ -236,6 +236,11 @@ permission, and missing export settings to typed capability states, and
 implements the `MediaDevicesAdapter` contract consumed by
 `navigator.mediaDevices.getUserMedia()`.
 
+A track of a source that comes from the network or from a native plugin can have two optional
+methods for its media: `openVideo()` returns a `DeviceVideoOutput` (`texture`, `width`, `height`,
+`update()` for each frame, `follow(sound)` and `close()`), and `openAudio()` a `DeviceAudioOutput`
+(`stream`, `close()`). `GodotMediaStreamPlayer` of `@vue-godot/browser/media-player` uses them.
+
 ## Browser Sessions, Insets And Back
 
 [`@vue-godot/android`](../android/README.md) implements these for Android.

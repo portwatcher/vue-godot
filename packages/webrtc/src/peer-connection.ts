@@ -60,6 +60,7 @@ import {
   reverse,
   sends,
   setDirections,
+  setSources,
   type MediaSection,
 } from './sdp.js'
 import {
@@ -210,6 +211,7 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
   private readonly channelOwner: ChannelOwner
   private readonly transceiverOwner: TransceiverOwner = {
     changed: () => this.updateNegotiationNeeded(),
+    mediaChanged: () => this.connectMedia(),
     getStats: (selector) => this.collectStats(selector),
   }
 
@@ -380,6 +382,9 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
         )
         break
       }
+      case 'keyFrameWanted':
+        // Nothing sends video yet.
+        break
       case 'log':
         warn(event.text)
         break
@@ -575,11 +580,27 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
         track: one.sender._trackId,
       })),
     })
-    this.lastOffer = {
-      sdp,
-      mids: new Map(lines.map((one, index) => [one, mids[index] ?? ''])),
+    const named = new Map(lines.map((one, index) => [one, mids[index] ?? '']))
+    this.lastOffer = { sdp: this.nameSources(sdp, named), mids: named }
+    return this.lastOffer.sdp
+  }
+
+  private nameSources(
+    sdp: string,
+    mids: ReadonlyMap<GodotRTCRtpTransceiver, string | null>,
+  ): string {
+    const sources = [...mids].map(
+      ([{ sender }, mid]) =>
+        [mid ?? '', { streams: sender._streams, track: sender._trackId }] as const,
+    )
+    return setSources(sdp, new Map(sources))
+  }
+
+  /** Gives the received media to their outputs and the microphone to its line, as far as the lines are known. */
+  private connectMedia(): void {
+    for (const transceiver of this.transceivers) {
+      transceiver._connectMedia(this.native)
     }
-    return sdp
   }
 
   createAnswer(): Promise<GodotRTCSessionDescriptionInit> {
@@ -610,10 +631,13 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
       op: 'acceptOffer',
       sdp: setDirections(offer.sdp, directions),
     })
-    this.lastAnswer = sdp
+    this.lastAnswer = this.nameSources(
+      sdp,
+      new Map(this.transceivers.map((one) => [one, one._mid])),
+    )
     this.maxMessageSize ??= readMaxMessageSize(offer.sdp)
     this.releaseCandidates()
-    return sdp
+    return this.lastAnswer
   }
 
   setLocalDescription(
@@ -659,6 +683,7 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
       transceiver._mid = mid
     }
     this.lastOffer = null
+    this.connectMedia()
     this.pendingLocal = describe('offer', offer.sdp)
     this.setSignaling('have-local-offer')
     this.tell({ op: 'useOffer' })
@@ -690,6 +715,7 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
     this.lastAnswer = null
     this.associated = []
     this.createdByRemote = []
+    this.connectMedia()
     this.setSignaling('stable')
     this.needsNegotiation = false
     this.updateNegotiationNeeded()
@@ -725,6 +751,7 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
     for (const section of offer.sections.filter(isMedia)) {
       if (!this.findTransceiver(section.mid)) this.associate(section)
     }
+    this.connectMedia()
     this.setSignaling('have-remote-offer')
     this.announceTracks(offer.sections)
   }
@@ -969,6 +996,7 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
         .sender
     }
     free.sender._setTrack(track)
+    this.connectMedia()
     free.sender._streams = streams.map((stream) => stream.id)
     free._setSending(true)
     this.updateNegotiationNeeded()
@@ -986,6 +1014,7 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
     }
     if (sender.track === null) return
     sender._setTrack(null)
+    this.connectMedia()
     transceiver._setSending(false)
     this.updateNegotiationNeeded()
   }
@@ -1218,7 +1247,10 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
     this.frames = null
     this.native?.close()
     this.native = null
-    for (const transceiver of this.transceivers) transceiver._end()
+    for (const transceiver of this.transceivers) {
+      transceiver._end()
+      transceiver._connectMedia(null)
+    }
     // The other promises of a closed connection stay open, as in a browser.
     for (const { op, resolve } of this.requests.values()) if (op === 'stats') resolve(null)
     this.requests.clear()

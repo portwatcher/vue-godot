@@ -54,6 +54,31 @@ Array RtcConnection::take_events() {
 	return events;
 }
 
+void RtcConnection::show(const String &mid, const Ref<RtcScreen> &screen) {
+	const CharString name = mid.utf8();
+	if (connection && screen.is_valid() && screen->get_screen()) {
+		vgw_show(connection, reinterpret_cast<const uint8_t *>(name.get_data()), name.length(), screen->get_screen());
+	}
+}
+
+void RtcConnection::play(const String &mid, const Ref<RtcSpeaker> &speaker) {
+	const CharString name = mid.utf8();
+	if (connection && speaker.is_valid()) {
+		vgw_play(connection, reinterpret_cast<const uint8_t *>(name.get_data()), name.length(), speaker->get_speaker());
+	}
+}
+
+void RtcConnection::speak(const PackedByteArray &pcm16, int64_t sample_rate, const String &mid) {
+	const CharString name = mid.utf8();
+	if (connection && sample_rate > 0) {
+		vgw_speak(connection, reinterpret_cast<const uint8_t *>(name.get_data()), name.length(), pcm16.ptr(), pcm16.size() / 2, uint32_t(sample_rate));
+	}
+}
+
+Callable RtcConnection::get_microphone(const String &mid) {
+	return Callable(this, "speak").bind(mid);
+}
+
 void RtcConnection::close() {
 	if (connection) {
 		vgw_close(connection);
@@ -65,5 +90,9 @@ void RtcConnection::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("command", "json"), &RtcConnection::command);
 	ClassDB::bind_method(D_METHOD("send", "key", "binary", "data"), &RtcConnection::send);
 	ClassDB::bind_method(D_METHOD("take_events"), &RtcConnection::take_events);
+	ClassDB::bind_method(D_METHOD("show", "mid", "screen"), &RtcConnection::show);
+	ClassDB::bind_method(D_METHOD("play", "mid", "speaker"), &RtcConnection::play);
+	ClassDB::bind_method(D_METHOD("speak", "pcm16", "sample_rate", "mid"), &RtcConnection::speak);
+	ClassDB::bind_method(D_METHOD("get_microphone", "mid"), &RtcConnection::get_microphone);
 	ClassDB::bind_method(D_METHOD("close"), &RtcConnection::close);
 }

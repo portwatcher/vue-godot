@@ -3,6 +3,7 @@
 //   GODOT_BIN=<godot> CHROME_BIN=<chrome> [GODOT_JS_RUNTIME_ADDON=<addon dir>] npm run smoke
 //
 // It needs `npm run build:native` and a Rust toolchain. CHROME_BIN is a Chrome for tests, not the one of your desktop.
+// SUITES=peer,media,copy runs only some of the suites, CASES='TCP|TLS' only some cases of the last two. For pictures Godot draws, but shows no window on a Mac.
 // There is no sound: Chrome is muted, and Godot uses its silent driver.
 import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -19,7 +20,14 @@ import { runSuite } from '../../../scripts/utils/runtime-suite.mjs'
 import { preparePatchedCrates } from './patched-crates.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
-const suite = path.join(root, 'test/smoke/peer.suite.ts')
+const SUITES = {
+  peer: { file: 'peer.suite.ts' },
+  // The pictures stay in the memory of the decoder.
+  media: { file: 'media.suite.ts', renderer: 'mobile', cases: '' },
+  // Godot gets a copy of each picture.
+  copy: { file: 'media.suite.ts', renderer: 'gl_compatibility', cases: 'directly|nothing is left' },
+}
+const suites = process.env.SUITES?.split(',') ?? Object.keys(SUITES)
 const page = pathToFileURL(path.join(root, 'test/smoke/chrome.html')).href
 
 /** The TURN server of native/core/examples. It ends when its input ends. */
@@ -96,14 +104,19 @@ if (!godot || !chromePath) {
   let chrome
   try {
     chrome = await startChrome(chromePath)
-    const ok = await runSuite(godot, suite, {
-      trustedCertificate: turn.authority,
-      env: { VG_CHROME: chrome.url, VG_TURN: JSON.stringify(turn.settings) },
-      addons: [path.join(root, 'addon/vuegodot_webrtc')],
-      // As on a screen: the events of the connection come once for each frame.
-      godotArguments: ['--max-fps', '60'],
-    })
-    if (!ok) process.exitCode = 1
+    for (const name of suites) {
+      const { file, renderer, cases = '' } = SUITES[name]
+      const ok = await runSuite(godot, path.join(root, 'test/smoke', file), {
+        trustedCertificate: turn.authority,
+        env: { VG_CASES: process.env.CASES ?? cases, VG_CHROME: chrome.url, VG_TURN: JSON.stringify(turn.settings) },
+        addons: [path.join(root, 'addon/vuegodot_webrtc')],
+        // As on a screen: the events of the connection come once for each frame.
+        godotArguments: ['--max-fps', '60'],
+        renderer,
+        timeout: 240_000,
+      })
+      if (!ok) process.exitCode = 1
+    }
   } finally {
     await chrome?.stop()
     turn.stop()

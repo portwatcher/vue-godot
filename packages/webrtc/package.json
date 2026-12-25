@@ -46,7 +46,8 @@
     "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {
-    "@vue-godot/browser": "^0.0.4"
+    "@vue-godot/browser": "^0.0.4",
+    "@vue-godot/device": "^0.0.3"
   },
   "devDependencies": {
     "@types/node": "^22.13.10",

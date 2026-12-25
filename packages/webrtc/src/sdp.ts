@@ -90,6 +90,31 @@ export function setDirections(
   return session + changed.join('')
 }
 
+/** The names of a line that sends: its streams and its track. */
+export interface MediaSource {
+  streams: readonly string[]
+  track: string
+}
+
+/** The core names a line that it only answers itself, and knows one stream for each line. */
+export function setSources(
+  sdp: string,
+  sources: ReadonlyMap<string, MediaSource>,
+): string {
+  const [session = '', ...parts] = split(sdp)
+  const changed = parts.map((part) => {
+    const source = sources.get(attribute(part, 'mid') ?? '')
+    if (!source) return part
+    const { streams, track } = source
+    // `-` is a track without a stream.
+    const names = (streams.length > 0 ? streams : ['-']).map((stream) => `${stream} ${track}`)
+    return part
+      .replace(/^a=msid:.*$/m, () => names.map((name) => `a=msid:${name}`).join('\r\n'))
+      .replace(/^(a=ssrc:\d+ msid:).*$/gm, (_, start: string) => `${start}${names[0]}`)
+  })
+  return session + changed.join('')
+}
+
 /** The description with the candidates that were found since, for apps that send it only at the end. */
 export function addCandidates(sdp: string, candidates: readonly string[]): string {
   const [session = '', first, ...rest] = split(sdp)

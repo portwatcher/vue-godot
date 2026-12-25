@@ -10,6 +10,7 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use stun_proto::agent::Transmit;
@@ -68,6 +69,9 @@ struct Server {
     /// Where the relayed addresses are. A browser does not send from a public address to a loopback one.
     outside: IpAddr,
     udp: Option<UdpSocket>,
+    /// How many of the packets get lost, in per cent.
+    loss: u32,
+    packets: AtomicU32,
     state: Mutex<State>,
 }
 
@@ -77,6 +81,11 @@ impl Server {
     }
 
     fn receive(self: &Arc<Self>, kind: TransportType, from: SocketAddr, to: SocketAddr, data: &[u8]) {
+        // Scattered, but the same for each run.
+        let number = self.packets.fetch_add(1, Ordering::Relaxed);
+        if (number.wrapping_mul(2654435761) >> 16) % 100 < self.loss {
+            return;
+        }
         let state = &mut *self.state.lock().unwrap();
         if let Some(answer) = state.turn.recv(Transmit::new(data, kind, from, to), self.now()) {
             let answer = answer.build();
@@ -147,7 +156,7 @@ impl Server {
     }
 }
 
-fn start(outside: IpAddr, tls: Option<Arc<rustls::ServerConfig>>, udp: bool) -> u16 {
+fn start(outside: IpAddr, tls: Option<Arc<rustls::ServerConfig>>, udp: bool, loss: u32) -> u16 {
     let here = ("127.0.0.1", 0);
     let (socket, listener) = if udp { (UdpSocket::bind(here).ok(), None) } else { (None, Some(TcpListener::bind(here).unwrap())) };
     let listen = socket.as_ref().map(|socket| socket.local_addr()).or(listener.as_ref().map(|listener| listener.local_addr())).unwrap().unwrap();
@@ -155,7 +164,7 @@ fn start(outside: IpAddr, tls: Option<Arc<rustls::ServerConfig>>, udp: bool) -> 
     let mut turn = TurnServer::new(kind, listen, "test".into());
     turn.add_user(std::env::var("TURN_USER").unwrap(), std::env::var("TURN_PASSWORD").unwrap());
     let state = Mutex::new(State { turn, clients: HashMap::new(), relays: HashMap::new() });
-    let server = Arc::new(Server { start: Instant::now(), kind, listen, outside, udp: socket, state });
+    let server = Arc::new(Server { start: Instant::now(), kind, listen, outside, udp: socket, loss, packets: AtomicU32::new(0), state });
     let timer = server.clone();
     std::thread::spawn(move || {
         loop {
@@ -180,9 +189,10 @@ fn main() {
         .expect("a network");
     let (config, authority) = certificates::server("localhost");
     let ports = json!({
-        "udp": start(outside, None, true),
-        "tcp": start(outside, None, false),
-        "tls": start(outside, Some(config), false),
+        "udp": start(outside, None, true, 0),
+        "tcp": start(outside, None, false, 0),
+        "tls": start(outside, Some(config), false, 0),
+        "lossy": start(outside, None, true, 5),
         "authority": authority,
     });
     println!("{ports}");

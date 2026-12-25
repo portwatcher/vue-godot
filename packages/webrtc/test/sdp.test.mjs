@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import './fake-core.mjs'
 
-const { addCandidates, readMaxMessageSize, readSections, setDirections } = await import('../dist/sdp.js')
+const { addCandidates, readMaxMessageSize, readSections, setDirections, setSources } = await import('../dist/sdp.js')
 const { GodotRTCIceCandidate } = await import('../dist/ice-candidate.js')
 const { GodotRTCSessionDescription } = await import('../dist/session-description.js')
 
@@ -30,6 +30,15 @@ test('changes directions, also where none was written', () => {
   const changed = setDirections(SDP, new Map([['a', 'inactive'], ['b', 'recvonly']]))
   assert.deepEqual(readSections(changed).map(({ direction }) => direction), ['inactive', 'recvonly', 'sendrecv'])
   assert.equal(changed.replace('a=inactive', 'a=sendonly').replace('a=recvonly\r\n', ''), SDP)
+})
+
+test('names the streams and the track of each line', () => {
+  const sdp = 'v=0\r\nm=audio 9 X 1\r\na=mid:0\r\na=msid:old one\r\na=ssrc:7 cname:c\r\na=ssrc:7 msid:old one\r\nm=video 9 X 2\r\na=mid:1\r\na=msid:- two\r\n'
+  assert.equal(
+    setSources(sdp, new Map([['0', { streams: ['s', 't$&'], track: 'x' }]])),
+    'v=0\r\nm=audio 9 X 1\r\na=mid:0\r\na=msid:s x\r\na=msid:t$& x\r\na=ssrc:7 cname:c\r\na=ssrc:7 msid:s x\r\nm=video 9 X 2\r\na=mid:1\r\na=msid:- two\r\n',
+  )
+  assert.match(setSources(sdp, new Map([['1', { streams: [], track: 'y' }]])), /a=msid:- y\r\n$/)
 })
 
 test('adds each candidate once, to the first line', () => {
