@@ -65,6 +65,10 @@ library through the shipped `.gdextension`, and sends real input events.
 - `word-break: keep-all` with `overflow-wrap: anywhere` breaks a long Chinese or Japanese text at any letter. Chrome then even begins a
   line with `、` or ends one with `「`. Here such a line ends a letter or more earlier, where the rules of the language allow it. This is
   on purpose: `@supports (word-break: auto-phrase)` is false, so pages that Chrome breaks by phrases come here with `keep-all`.
+- An inline element with its own `white-space` keeps its content on one line, or wraps inside a block that does not. Between two items a
+  line ends at the places where Chrome ends it.
+- A closing bracket of Chinese or Japanese at the end of a line takes half its width when the line is too long otherwise, as with the
+  default of `text-spacing-trim` in Chrome.
 - `line-break` goes to ICU as a part of the language (`ja-u-lb-strict`), so `loose`, `normal` and `strict` give the places of Chrome. With
   `strict` no line starts with a small kana or `ー`; `々` starts none by default.
 - A font with an `opsz` axis gets the font size as its optical size, in steps of half a pixel (`font-optical-sizing: auto`).
@@ -82,9 +86,10 @@ library through the shipped `.gdextension`, and sends real input events.
 ### Lists
 
 - `list-style-type` knows `none`, `disc`, `circle`, `square` and the number styles of the counters; `list-style-position` is `outside` or
-  `inside`. The marker has the font and the colour of the item.
+  `inside`. The marker has the font and the colour of the item, or those of the rules for `::marker` (`color`, `font`, `line-height`).
+- `summary` has the triangle of Chrome (`disclosure-closed`, `disclosure-open`). A closed `details` shows only its `summary`.
 - Numbers follow `start` and `reversed` of `ol` and `value` of `li`.
-- There are no pictures as markers, no `::marker` rules, no `type` attribute and no `counter(list-item)`.
+- There are no pictures as markers, no `content` in `::marker`, no `type` attribute and no `counter(list-item)`.
 
 ### Counters
 
@@ -287,6 +292,10 @@ Special attributes:
 - `pointerout` and then `pointerover` arrive when the pointer moves to another node, with the
   other node in `related`. The caller makes `pointerenter`, `pointerleave` and the mouse and touch
   events from them. On touch, `pointerover` comes before `pointerdown` and `pointerout` after `pointerup`.
+- `button` and `buttons` are those of the DOM, with the side buttons of a mouse: 3 and 4, and the bits 8 and 16. `click` is for the main
+  button; the caller makes `auxclick`. `:active` is for each of them.
+- The right button keeps the selection of a text field below it, as in Chrome, for the menu that `contextmenu` opens. Elsewhere it
+  places the caret, as in Chrome when the page prevents `contextmenu`. With the menu of the system, Chrome on macOS selects the word there.
 - Enter and Space on a focused button or link make a `click` with `pointerId` -1 and `detail` 0.
 - Order of a tap: `pointerdown`, `pointerup`, `click`. When the engine starts to scroll, it sends
   `pointercancel` and no `click`. `touch-action` decides who gets the gesture.
@@ -433,6 +442,10 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
 - 2026-12-25: `getRects(ids)`, and `distance` in the `scroll` event: how many pixels of the viewport the content can have moved at
   most. It is missing when a transition or animation can have moved something too. Both are for `IntersectionObserver`, which
   asks only for the boxes that can have crossed an edge. No call has changed.
+- 2026-12-25: `editText(id, inputType, text)`, for the Cut and Paste of a menu that the page draws (asked by the DOM layer).
+  `setTextState` ends the undo history. The control needs the focus before the call, or no `change` follows. A host of your own needs the
+  method too. The side buttons of a mouse arrive now, and `:active` is also
+  for the middle, the right and the side buttons.
 
 ### Errors
 
@@ -503,6 +516,9 @@ Pages that were added on 2026-12-25, at 412x915:
 | `text-transform` in controls | 9 of 9 | no text | 0.04 % | 0.02 % |
 | Text lines | 63 of 63 | 83 of 83 | 0.23 % | 0.21 % |
 | Bold faces | 13 of 13 | 10 of 10 | 0.28 % | 0.06 % |
+| `white-space` of inline elements | 96 of 97 | 90 of 90 | 0.06 % | 0.69 % |
+| Closing brackets at the end of a line | 58 of 58 | 61 of 61 | 0.23 % | 0.53 % |
+| `summary` and `::marker` | 33 of 33 | 17 of 17 | 0.09 % | 0.17 % |
 | Text areas | 6 of 6 | no text | 0.02 % | 0.02 % |
 
 `npm run smoke` sends real Godot input events to the controls page and checks events, focus, text and scroll position. On the
@@ -564,5 +580,6 @@ the CPU cores of the Mac and translates every OpenGL call. There are no numbers 
   of a box that clips or scrolls, but `z-index: auto` and `0` sort in the parent.
 - **Text**: no bidirectional layout. `line-break: anywhere` counts as `auto`. Without a `line-break` a small kana starts no line in
   text that is not Japanese, and in Chrome it can. `text-wrap: pretty` breaks like normal text, and `balance` works up to six lines.
+  `text-spacing-trim` has no other values, and two marks side by side (`」、`) keep their full width; Chrome makes one of them narrow.
 
 `node scripts/coverage.mjs <final.css>` counts what a stylesheet uses and gives the status of each item.

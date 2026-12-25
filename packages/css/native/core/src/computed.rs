@@ -371,6 +371,7 @@ impl Engine {
                 Look::Disc => "disc".into(),
                 Look::Circle => "circle".into(),
                 Look::Square => "square".into(),
+                Look::Disclosure { open } => if *open { "disclosure-open".into() } else { "disclosure-closed".into() },
                 Look::Number(name) => name.to_string(),
                 Look::Text(text) => crate::input::quoted(text),
             },

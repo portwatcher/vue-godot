@@ -97,8 +97,56 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 | `src/document.ts`, `src/window.ts`, `src/media.ts` | `document`, `matchMedia`, `getComputedStyle`, environment |
 | `src/style.ts`, `src/lists.ts`, `src/selectors.ts`, `src/html.ts` | `style`, `classList` and `dataset`, selectors, HTML text |
 | `src/globals.ts`, `src/install.ts` | `installDom` |
+| `src/vue.ts` | `createWindowApp`, `useWindow`. The only file that imports Vue |
 | `src/testing.ts` | `FakeHost` |
 | `bench` | The compared renderers, the two slice pages and the checks on the engine |
+
+## Several windows
+
+A desktop app has more than one window, and they share one script: one `globalThis`, one copy of Vue, one store. In a browser each
+window has its own globals, so the web gives no complete answer. The rule here: **a node always knows its window, and a
+global name means the first window.**
+
+```ts
+import { Document } from '@vue-godot/dom'
+import { createWindowApp } from '@vue-godot/dom/vue'
+
+const second = new Document()
+second.platform = document.platform
+second.attach(host, environment) // a `SurfaceHost` of its own, in a Godot `Window`
+const app = createWindowApp(second, Panel) // like `createApp`
+app.use(pinia) // the store of the first window
+app.mount(second.body)
+```
+
+1. **Nodes move between documents, as in the DOM standard.** An insert into the tree of another document adopts the node with
+   everything below it: `ownerDocument`, the event types that its listeners need, its pictures and its observers. A node that the
+   first engine knows is destroyed there first. `document.adoptNode()` does the same alone, and `importNode()` with a copy. So content of plain `createApp()` or
+   `<Teleport :to="second.body">` works as well.
+2. **Each document has a window.** `second.defaultView` is an object whose prototype is `globalThis`. Its own members are the ones that
+   depend on the document: `document`, `window`, `self`, `innerWidth`, `innerHeight`, `devicePixelRatio`, `scrollX`, `scrollY`,
+   `matchMedia`, `getComputedStyle`, `scrollTo`, `scrollBy`, `open`, `Image`, `Audio` and the event methods. Classes are the same in all windows, so
+   `instanceof` holds. For the first document it stays `globalThis`. `getComputedStyle(element)` and `event.pageX` follow the element.
+3. **One Vue renderer for each window.** `createWindowApp` calls `createRenderer` with Vue's own `nodeOps` and `patchProp`, and with the `create…`
+   and `querySelector` of the given document. Vue reads `document` once when it loads, so this is the only way to reach
+   `<Teleport to="body">` without a change in the component. In a component of the app, `useWindow()` returns the `defaultView` of its document.
+4. **A plain global name is the first window.** `window.addEventListener`, `document.activeElement` or `innerWidth` in a component of a second
+   window reads the first one. Such a component starts from an element, `element.ownerDocument.defaultView`, which is the same code in a
+   browser, or takes `const view = useWindow()` in `setup`.
+
+   Names that follow the running code were designed and left out. Vue and JavaScript do not tell for whom a `watch` callback or the code
+   after an `await` runs, so these would still read the first window.
+
+**Cost for one window.** An insert compares two references.
+
+**Not part of this:** `location`, `history`, storage and cookies are the ones of the app: a cookie that one window writes is there in all
+of them, and `keepCookies()` is one call for the app. A router in a second window needs `createMemoryHistory()`. The app closes a window
+itself: `app.unmount()`, `second.detach()`, `host.dispose()`. `window.open()` still goes to `document.onNavigate`. Each `SurfaceHost`
+loads its tables and fonts again. `hasFocus()` does not know which window is in front.
+
+**Tests.** `packages/dom/test/windows.test.mjs`: two documents on two `FakeHost`s, components of both, nodes that move from one to the
+other, and no id left behind. `npm run test:windows`: a Godot `Window` with its own `SurfaceHost`, real input events in both windows, and
+the boxes of the same component in both. It runs without a display, where Godot draws the second window inside the first one.
 
 ## DOM members
 
@@ -126,7 +174,7 @@ or because no test on the engine uses them.
 | 3D | `<godot-view>` with `control` | | `<canvas>` contexts |
 | Observers | `ResizeObserver`, `IntersectionObserver`, `MutationObserver` | | |
 | Classes for `instanceof` | Those of the elements in this table, `HTMLDivElement`, `HTMLSpanElement`, `HTMLParagraphElement`, the lists and `HTMLHeadingElement`; `ShadowRoot`, which nothing is an instance of | | The classes of other elements |
-| Document | `title`, `URL`, `baseURI`, `location`, `cookie` (memory; `keepCookies(createCookieFile())` keeps those with `Max-Age` or `Expires` for the next start), `visibilityState`, `hidden`, `head`, `body`, `defaultView`, `matchMedia`, `innerWidth`, `devicePixelRatio` | `execCommand('copy')` | Frames, `document.open` |
+| Document | `title`, `URL`, `baseURI`, `location`, `cookie` (memory; `keepCookies(createCookieFile())` keeps those with `Max-Age` or `Expires` for the next start), `visibilityState`, `hidden`, `head`, `body`, `defaultView`, `adoptNode`, `importNode`, `matchMedia`, `innerWidth`, `devicePixelRatio` | `execCommand('copy')` | Frames, `document.open` |
 
 ### Parts that the engine draws
 

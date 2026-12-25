@@ -6,6 +6,11 @@ interface Runtime {
   console: { error(...data: unknown[]): void; warn(...data: unknown[]): void }
   URL?: new (url: string, base?: string) => ParsedUrl
   location?: { href?: string }
+  document?: Page
+}
+/** What an event reads of a document. */
+export interface Page {
+  documentElement: { scrollLeft: number; scrollTop: number }
 }
 export interface ParsedUrl {
   href: string
@@ -68,6 +73,9 @@ export function perFrame(limit: number, frame: (callback: () => void) => void = 
 
 /** `location` of `@vue-godot/browser`. Undefined without it. */
 export const appLocation = (): { href?: string } | undefined => runtime.location
+
+/** The document of `installDom()`. */
+export const globalPage = (): Page | undefined => runtime.document
 
 /** Resolves against the address of the app. Null when the text is no URL. */
 export function resolveUrl(url: string): ParsedUrl | null {

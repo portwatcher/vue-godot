@@ -9,7 +9,7 @@ use std::rc::Rc;
 const VERSION: u32 = 1;
 
 /// The element itself and the pseudo elements that a selector can name.
-pub const PSEUDOS: usize = 12;
+pub const PSEUDOS: usize = 13;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Simple {
@@ -103,7 +103,7 @@ pub mod reach {
 #[derive(Default)]
 pub struct Sheet {
     pub rules: Vec<Rule>,
-    /// Indexed by pseudo element: 0 element, 1 before, 2 after, 3 placeholder, 4 backdrop, then those of `parts`.
+    /// Indexed by pseudo element: 0 element, 1 before, 2 after, 3 placeholder, 4 backdrop, those of `parts`, and 12 marker.
     pub buckets: [Buckets; PSEUDOS],
     pub media: Vec<Rc<str>>,
     pub media_on: Vec<bool>,

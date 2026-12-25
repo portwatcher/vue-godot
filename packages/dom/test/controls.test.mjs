@@ -287,3 +287,21 @@ test('an untouched control follows its markup, and a broken pattern counts as ab
   input.setAttribute('value', 'c')
   assert.equal(input.value, 'typed')
 })
+
+test('FakeHost: an edit of a menu', () => {
+  const field = mount('<input value="one two">')
+  const log = []
+  for (const type of ['beforeinput', 'input']) field.addEventListener(type, (event) => log.push(`${type} ${event.inputType} ${event.data} ${field.value}`))
+  field.setSelectionRange(3, 7)
+  host.editText(field._id, 'deleteByCut', 'not used')
+  host.editText(field._id, 'deleteByCut', '')
+  host.editText(field._id, 'insertFromPaste', '!')
+  assert.deepEqual(log.splice(0), ['beforeinput deleteByCut null one two', 'input deleteByCut null one', 'beforeinput insertFromPaste ! one', 'input insertFromPaste ! one!'])
+  assert.equal(field.selectionEnd, 4)
+  field.addEventListener('beforeinput', (event) => event.preventDefault(), { once: true })
+  host.editText(field._id, 'insertFromPaste', '?')
+  field.readOnly = true
+  host.flush()
+  host.editText(field._id, 'insertFromPaste', '?')
+  assert.deepEqual([field.value, log.length], ['one!', 1])
+})

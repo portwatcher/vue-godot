@@ -6,6 +6,7 @@ import type {
   FocusHostEvent,
   HostEvent,
   HostEventType,
+  MenuEdit,
   NodeId,
   PointerHostEvent,
   Rect,
@@ -262,6 +263,17 @@ export class FakeHost implements ElementHost {
     const old = this.getTextState(id)
     const end = state.value?.length ?? old.selectionEnd
     this.texts.set(id, { ...old, selectionStart: end, selectionEnd: end, ...state })
+  }
+  editText(id: NodeId, inputType: MenuEdit, text: string): void {
+    const attributes = this.batch.nodes.get(id)?.attributes
+    const { value, selectionStart: start, selectionEnd: end } = this.getTextState(id)
+    const cuts = inputType === 'deleteByCut'
+    if (!attributes || attributes.has('disabled') || attributes.has('readonly') || (cuts ? start === end : !text)) return
+    const event = { target: id, data: cuts ? null : text, inputType }
+    if (this.send({ ...event, type: 'beforeinput' }).prevented) return
+    const at = start + (cuts ? 0 : text.length)
+    this.setTextState(id, { value: value.slice(0, start) + (cuts ? '' : text) + value.slice(end), selectionStart: at, selectionEnd: at })
+    this.send({ ...event, type: 'input' })
   }
   dispose(): void {}
 

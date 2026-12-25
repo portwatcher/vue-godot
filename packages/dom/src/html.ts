@@ -161,7 +161,8 @@ const escapeAttribute = (text: string): string => escapeText(text).replace(/"/g,
 export function serializeChildren(node: Node): string {
   let out = ''
   const root = node instanceof Element ? node._contentRoot() : node
-  for (let child = root.firstChild; child; child = child.nextSibling) out += serializeNode(child)
+  const raw = node instanceof Element && node.namespaceURI === HTML_NS && RAW_TEXT.get(node.localName) === false
+  for (let child = root.firstChild; child; child = child.nextSibling) out += raw && child instanceof Text ? child.data : serializeNode(child)
   return out
 }
 
@@ -173,6 +174,5 @@ export function serializeNode(node: Node): string {
   for (const { name, value } of node.attributes) out += ` ${name}="${escapeAttribute(value)}"`
   out += '>'
   if (node.namespaceURI === HTML_NS && VOID.has(node.localName)) return out
-  const content = RAW_TEXT.get(node.localName) === false ? (node.textContent ?? '') : serializeChildren(node)
-  return `${out}${content}</${node.localName}>`
+  return `${out}${serializeChildren(node)}</${node.localName}>`
 }

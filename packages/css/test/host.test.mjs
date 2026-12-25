@@ -53,6 +53,14 @@ test('SurfaceHost', { skip: !registerHooks && 'needs module.registerHooks' }, as
     assert.deepEqual(names(), ['update_layout', 'get_element_rects', 'get_metrics'])
   })
 
+  await t.test('an edit of a menu comes after the waiting changes', () => {
+    const { host, surface } = create()
+    host.batch.createElement(1, 'input')
+    host.editText(1, 'insertFromPaste', 'text')
+    assert.deepEqual(surface.calls.map(([name]) => name), ['apply', 'edit_text'])
+    assert.deepEqual(surface.calls[1], ['edit_text', 1, 'insertFromPaste', 'text'])
+  })
+
   await t.test('changes go to the engine without a call, once', async () => {
     const { host, names } = create()
     host.batch.createElement(1, 'div')
