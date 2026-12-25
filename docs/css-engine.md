@@ -558,7 +558,7 @@ nodes with the most differences. This finds what box positions cannot show, such
 | SVG icons and select arrows | 0.01 % | 0.03 % | 0.01 % | 0.01 % |
 | Gradients | 0.00 % | 0.00 % | 0.00 % | 0.00 % |
 
-Pages that were added on 2026-12-25, at 412x915:
+Pages that were added on 2026-12-25 and 2026-12-26, at 412x915:
 
 | Page | Elements within 1 px | Texts within 1 px | Pixels, ratio 1 | Pixels, ratio 2.625 |
 |---|---|---|---|---|
@@ -571,6 +571,7 @@ Pages that were added on 2026-12-25, at 412x915:
 | Closing brackets at the end of a line | 58 of 58 | 61 of 61 | 0.23 % | 0.53 % |
 | `summary` and `::marker` | 33 of 33 | 17 of 17 | 0.09 % | 0.17 % |
 | Text areas | 6 of 6 | no text | 0.02 % | 0.02 % |
+| `transform-origin` | 135 of 135 | 1 of 1 | 1.03 % | 0.53 % |
 
 `npm run smoke` sends real Godot input events to the controls page and checks events, focus, text and scroll position. On the
 pictures page it checks a hosted control, a transition and an animation. It also checks that texts from the cache look as new ones, in
