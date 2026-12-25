@@ -6,7 +6,11 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use vuegodot_css_core::engine::{Engine, Env};
 use vuegodot_css_core::host::{wrap, BoxPaint, Host, ItemState, Run, Seg, TextInput};
+use vuegodot_css_core::paint::{bounds, multiply, IDENTITY};
 use vuegodot_css_core::value::Rgba;
+
+/// The parent of an item after its real one went.
+pub const NOWHERE: u32 = u32::MAX;
 
 #[derive(Default)]
 pub struct Log {
@@ -33,6 +37,8 @@ pub struct Log {
     pub triangles: usize,
     /// The last state of each item.
     pub states: HashMap<u32, ItemState>,
+    /// What each item holds: where, and what it is.
+    pub content: HashMap<u32, Vec<([f32; 4], String)>>,
     pub masks: usize,
     /// Shapes that cut the content of a round box.
     pub cuts: usize,
@@ -55,9 +61,12 @@ pub struct Double {
     paragraphs: HashMap<u32, Paragraph>,
     last_paragraph: u32,
     items: HashSet<u32>,
-    last_item: u32,
+    free_items: Vec<u32>,
+    /// What the drawing belongs to now, see `mask` of the host.
+    part: u32,
     /// Widths of the characters of each committed part.
     parts: HashMap<u32, Vec<f32>>,
+    letters: HashMap<u32, String>,
     last_part: u32,
 }
 
@@ -70,6 +79,51 @@ struct Paragraph {
 impl Double {
     fn item(&self, item: u32) {
         assert!(self.items.contains(&item), "item {item} is gone");
+    }
+    fn draw(&self, item: u32, rect: [f32; 4], what: String) {
+        self.item(item);
+        self.log.borrow_mut().content.entry(item).or_default().push((rect, format!("{} {what}", self.part)));
+    }
+}
+
+/// Left, top, right and bottom of x, y, width and height.
+fn corners([x, y, w, h]: [f32; 4]) -> [f32; 4] {
+    [x, y, x + w, y + h]
+}
+
+impl Log {
+    /// All that shows in a window with this size, from the back to the front.
+    pub fn picture(&self, size: [f32; 2]) -> Vec<String> {
+        let mut inside: HashMap<u32, Vec<(i32, u32)>> = HashMap::new();
+        for (item, state) in &self.states {
+            inside.entry(state.parent).or_default().push((state.index, *item));
+        }
+        inside.values_mut().for_each(|list| list.sort_unstable());
+        let mut out = Vec::new();
+        self.look(0, &inside, IDENTITY, [0.0, 0.0, size[0], size[1]], 1.0, &mut out);
+        out
+    }
+    fn look(&self, item: u32, inside: &HashMap<u32, Vec<(i32, u32)>>, at: [f32; 6], clip: [f32; 4], opacity: f32, out: &mut Vec<String>) {
+        for (_, child) in inside.get(&item).into_iter().flatten().filter(|(_, child)| !self.hidden.contains(child)) {
+            let state = &self.states[child];
+            let (at, opacity) = (multiply(&at, &state.matrix), opacity * state.opacity);
+            let cut = |rect: [f32; 4]| -> Option<[f32; 4]> {
+                let [x, y, w, h] = bounds(&at, corners(rect));
+                let part = [x.max(clip[0]), y.max(clip[1]), (x + w).min(clip[2]), (y + h).min(clip[3])];
+                (part[0] < part[2] && part[1] < part[3]).then_some(part)
+            };
+            for (rect, what) in self.content.get(child).into_iter().flatten() {
+                if cut(*rect).is_some() {
+                    let place = bounds(&at, corners(*rect)).map(|v| (v * 10.0).round() / 10.0);
+                    out.push(format!("{place:?} {opacity:.2} {what}"));
+                }
+            }
+            let clip = if state.clip == 0 { Some(clip) } else { cut(state.clip_rect) };
+            if let Some(clip) = clip {
+                let moved = multiply(&at, &[1.0, 0.0, 0.0, 1.0, -state.scroll[0], -state.scroll[1]]);
+                self.look(*child, inside, moved, clip, opacity, out);
+            }
+        }
     }
 }
 
@@ -101,7 +155,7 @@ impl Host for Double {
         let Paragraph { text, parts } = self.paragraphs.get_mut(&paragraph).expect("a paragraph");
         // A new commit takes the place of the old one.
         if flags & wrap::COMMIT != 0 {
-            parts.drain(..).for_each(|part| drop(self.parts.remove(&part)));
+            parts.drain(..).for_each(|part| drop((self.parts.remove(&part), self.letters.remove(&part))));
         }
         let (mut line, mut x, mut start) = (0, 0.0, 0);
         while start < text.len() {
@@ -111,7 +165,7 @@ impl Host for Double {
                 line += 1;
                 x = 0.0;
             }
-            for (_, run, w) in &text[start..end] {
+            for (letter, run, w) in &text[start..end] {
                 let commit = flags & wrap::COMMIT != 0;
                 match out.last_mut() {
                     Some(s) if s.line == line && s.run == *run => {
@@ -130,6 +184,7 @@ impl Host for Double {
                 }
                 if commit {
                     self.parts.entry(self.last_part).or_default().push(*w);
+                    self.letters.entry(self.last_part).or_default().push(*letter);
                 }
                 x += w;
             }
@@ -140,7 +195,7 @@ impl Host for Double {
         // 0 is a paragraph that was never shaped.
         if paragraph != 0 {
             let gone = self.paragraphs.remove(&paragraph).expect("a paragraph that is freed once");
-            gone.parts.iter().for_each(|part| drop(self.parts.remove(part)));
+            gone.parts.iter().for_each(|part| drop((self.parts.remove(part), self.letters.remove(part))));
             self.log.borrow_mut().live_paragraphs -= 1;
         }
     }
@@ -156,14 +211,21 @@ impl Host for Double {
     }
     fn new_item(&mut self) -> u32 {
         self.log.borrow_mut().live_items += 1;
-        self.last_item += 1;
-        self.items.insert(self.last_item);
-        self.last_item
+        // As in Godot, a new item gets the number of the last one that went.
+        let item = self.free_items.pop().unwrap_or(self.items.len() as u32 + 1);
+        self.items.insert(item);
+        item
     }
     fn free_item(&mut self, item: u32) {
         self.log.borrow_mut().states.remove(&item);
         self.log.borrow_mut().hidden.remove(&item);
+        self.log.borrow_mut().content.remove(&item);
+        // What is in it stays, and is nowhere.
+        for state in self.log.borrow_mut().states.values_mut().filter(|s| s.parent == item) {
+            state.parent = NOWHERE;
+        }
         assert!(self.items.remove(&item), "item {item} is freed once");
+        self.free_items.push(item);
         self.log.borrow_mut().live_items -= 1;
     }
     fn show_item(&mut self, item: u32, shows: bool) {
@@ -177,19 +239,23 @@ impl Host for Double {
     }
     fn clear_item(&mut self, item: u32) {
         self.item(item);
+        self.log.borrow_mut().content.remove(&item);
     }
     fn draw_box(&mut self, item: u32, paint: &BoxPaint) {
         if paint.shadow {
             self.log.borrow_mut().shadows.push(*paint);
         }
-        self.item(item);
+        let more = if paint.shadow { paint.blur + paint.spread } else { 0.0 };
+        self.draw(item, [paint.x - more, paint.y - more, paint.w + 2.0 * more, paint.h + 2.0 * more], format!("{paint:?}"));
         let mut log = self.log.borrow_mut();
         log.boxes += 1;
         log.last_box = [paint.w, paint.h];
     }
-    fn draw_text(&mut self, item: u32, part: u32, x: f32, _: f32, ink: Rgba) {
+    fn draw_text(&mut self, item: u32, part: u32, x: f32, baseline: f32, ink: Rgba) {
         self.item(item);
-        assert!(self.parts.contains_key(&part), "part {part} is gone");
+        let widths = self.parts.get(&part).unwrap_or_else(|| panic!("part {part} is gone"));
+        let letters: String = self.letters[&part].chars().take(widths.len()).collect();
+        self.draw(item, [x, baseline - 1.0, widths.iter().sum(), 1.0], format!("{letters} {ink:?}"));
         let mut log = self.log.borrow_mut();
         log.texts += 1;
         log.inks.push(ink);
@@ -201,17 +267,21 @@ impl Host for Double {
     }
     fn mask(&mut self, item: u32, part: u32) {
         self.item(item);
+        self.part = part;
         let mut log = self.log.borrow_mut();
         log.masks += usize::from(part == 1);
         log.cuts += usize::from(part == 2);
     }
-    fn draw_vector(&mut self, _: u32, markup: &str, rect: [f32; 4], tone: Option<Rgba>, _: bool) {
+    fn draw_vector(&mut self, item: u32, markup: &str, rect: [f32; 4], tone: Option<Rgba>, _: bool) {
+        self.draw(item, rect, format!("{markup} {tone:?}"));
         self.log.borrow_mut().vectors.push((markup.into(), rect, tone));
     }
-    fn draw_rect(&mut self, _: u32, rect: [f32; 4], color: Rgba) {
+    fn draw_rect(&mut self, item: u32, rect: [f32; 4], color: Rgba) {
+        self.draw(item, rect, format!("{color:?}"));
         self.log.borrow_mut().rects.push((rect, color));
     }
-    fn draw_picture(&mut self, _: u32, _: u32, rect: [f32; 4], part: [f32; 4], _: &[[f32; 2]; 4]) {
+    fn draw_picture(&mut self, item: u32, node: u32, rect: [f32; 4], part: [f32; 4], _: &[[f32; 2]; 4]) {
+        self.draw(item, rect, format!("picture of {node} {part:?}"));
         self.log.borrow_mut().picture = Some((rect, part));
     }
     fn draw_blurred(&mut self, _: u32, _: u32, blur: f32, _: &BoxPaint, rect: [f32; 4], _: [f32; 4], _: &[[f32; 2]; 4]) {

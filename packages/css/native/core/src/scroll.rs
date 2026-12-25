@@ -2,7 +2,7 @@
 
 use crate::dom::{Kind, NodeId, NONE};
 use crate::engine::{Engine, PAGE_VISIBLE};
-use crate::paint::{borders, matrix, multiply};
+use crate::paint::{borders, matrix, multiply, Corners, Lifts, Place};
 use taffy::geometry::Point;
 use taffy::style::{LengthPercentageAuto, Overflow, Position};
 
@@ -58,18 +58,44 @@ impl Pace {
 }
 
 /// The boxes of a list in a box that scrolls. Those far outside of what shows are hidden, because the renderer looks at
-/// each box that is not, in every frame.
+/// each box that is not, in every frame. A paint leaves them out, and they are drawn when they come near.
 pub struct Rows {
-    scroller: NodeId,
+    pub scroller: NodeId,
     /// The place of the list in the content of the scroller.
-    at: [f32; 2],
-    /// Each box, its item, and what it covers in the list: left, top, right and bottom.
-    boxes: Vec<(NodeId, u32, [f32; 4])>,
+    pub at: [f32; 2],
+    /// The item that holds the boxes.
+    pub item: u32,
+    /// What the boxes have in common.
+    pub place: Place,
+    pub boxes: Vec<Row>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Row {
+    pub node: NodeId,
+    /// 0 for a box that was never drawn.
+    pub item: u32,
+    /// Left, top, right and bottom of all that it draws, in the list.
+    pub covers: [f32; 4],
+    /// The place in the paint order, and the corners that it shares with the box around the list.
+    pub index: i32,
+    pub cut: Corners,
+    /// What the last look at the row found: whether it is outside. Nothing after a paint.
+    pub outside: Option<bool>,
+}
+
+/// Whether nothing of a row is in the part of the list between two corners.
+pub fn is_outside([left, top, right, bottom]: [f32; 4], [from, to]: &[[f32; 2]; 2]) -> bool {
+    left > to[0] || right < from[0] || top > to[1] || bottom < from[1]
 }
 
 #[derive(Default)]
 pub struct Scrolling {
     pub rows: Vec<Rows>,
+    /// Rows that show now and that the last paint left out: the list and the place in it.
+    pub due: Vec<(usize, usize)>,
+    /// Of the last paint, for these rows.
+    pub lifts: Lifts,
     /// Counts the paints, for `row_of`.
     pub paints: u32,
     pub pace: Pace,
@@ -411,7 +437,7 @@ impl Engine {
         for index in 0..self.scroll.pinned.len() {
             let pinned = self.scroll.pinned[index];
             if self.nodes[pinned as usize].layout.is_some() {
-                self.refresh_item(pinned);
+                self.refresh_painted(pinned);
             }
         }
         for index in 0..self.scroll.sleeved.len() {
@@ -545,32 +571,50 @@ impl Engine {
         }
     }
 
-    pub fn add_rows(&mut self, scroller: NodeId, at: [f32; 2], boxes: Vec<(NodeId, u32, [f32; 4])>) {
-        for (node, ..) in &boxes {
-            if let Some(state) = self.nodes[*node as usize].layout.as_deref_mut() {
+    pub fn add_rows(&mut self, rows: Rows) {
+        for row in &rows.boxes {
+            if let Some(state) = self.nodes[row.node as usize].layout.as_deref_mut() {
                 state.row_of = self.scroll.paints;
             }
         }
-        self.scroll.rows.push(Rows { scroller, at, boxes });
+        self.scroll.rows.push(rows);
+    }
+
+    /// The part of a list that shows, with the way that its rows can go before they are drawn: two corners in the list.
+    pub fn near(&self, scroller: NodeId, at: [f32; 2]) -> [[f32; 2]; 2] {
+        /// Shadows and letters reach out of their boxes.
+        const MARGIN: f32 = 200.0;
+        let (scroll, port) = (self.scroll_of(scroller), self.port(scroller));
+        [std::array::from_fn(|i| scroll[i] - at[i] - MARGIN), std::array::from_fn(|i| scroll[i] - at[i] + port[i] + MARGIN)]
     }
 
     /// Hides and shows the rows of one scroller, or of all.
     pub fn hide_rows(&mut self, only: Option<NodeId>) {
-        /// Shadows and letters reach out of their boxes.
-        const MARGIN: f32 = 200.0;
-        let lists = std::mem::take(&mut self.scroll.rows);
-        for Rows { scroller, at, boxes } in lists.iter().filter(|r| only.is_none_or(|n| n == r.scroller)) {
-            let (scroll, port) = (self.scroll_of(*scroller), self.port(*scroller));
-            let from: [f32; 2] = std::array::from_fn(|i| scroll[i] - at[i] - MARGIN);
-            let to: [f32; 2] = std::array::from_fn(|i| scroll[i] - at[i] + port[i] + MARGIN);
-            for (node, item, [left, top, right, bottom]) in boxes {
-                let state = self.nodes[*node as usize].layout.as_deref_mut();
+        self.hide_lists(0, only);
+    }
+
+    /// The same for the lists from `first` on.
+    pub fn hide_lists(&mut self, first: usize, only: Option<NodeId>) {
+        let mut lists = std::mem::take(&mut self.scroll.rows);
+        for (list, rows) in lists.iter_mut().enumerate().skip(first).filter(|(_, r)| only.is_none_or(|n| n == r.scroller)) {
+            let near = self.near(rows.scroller, rows.at);
+            for (index, row) in rows.boxes.iter_mut().enumerate() {
+                let hidden = is_outside(row.covers, &near);
+                if row.outside.replace(hidden) == Some(hidden) {
+                    continue;
+                }
+                let state = self.nodes[row.node as usize].layout.as_deref_mut();
                 // Anything can have happened to the box since the paint.
-                let Some(state) = state.filter(|s| s.item == *item && s.row_of == self.scroll.paints) else { continue };
-                let hidden = *left > to[0] || *right < from[0] || *top > to[1] || *bottom < from[1];
+                let Some(state) = state.filter(|s| s.item == row.item && s.row_of == self.scroll.paints) else { continue };
                 if state.hidden != hidden {
                     state.hidden = hidden;
-                    self.host.show_item(*item, !hidden);
+                    if row.item != 0 {
+                        self.host.show_item(row.item, !hidden);
+                    }
+                }
+                if !hidden && state.late {
+                    // The paint of this frame draws it. What shows until then is old, but nobody sees it.
+                    self.scroll.due.push((list, index));
                 }
             }
         }
@@ -579,11 +623,13 @@ impl Engine {
 
     /// After a paint: boxes that are in no list any more show again.
     pub fn show_others(&mut self, before: &[Rows]) {
-        for (node, item, _) in before.iter().flat_map(|r| &r.boxes) {
-            let state = self.nodes[*node as usize].layout.as_deref_mut();
-            if let Some(state) = state.filter(|s| s.item == *item && s.hidden && s.row_of != self.scroll.paints) {
+        for row in before.iter().flat_map(|r| &r.boxes) {
+            let state = self.nodes[row.node as usize].layout.as_deref_mut();
+            if let Some(state) = state.filter(|s| s.item == row.item && s.hidden && s.row_of != self.scroll.paints) {
                 state.hidden = false;
-                self.host.show_item(*item, true);
+                if row.item != 0 {
+                    self.host.show_item(row.item, true);
+                }
             }
         }
     }
@@ -594,9 +640,13 @@ impl Engine {
         while up != NONE {
             if let Some(state) = self.nodes[up as usize].layout.as_deref_mut().filter(|s| s.row_of != 0) {
                 state.row_of = 0;
-                if std::mem::take(&mut state.hidden) {
-                    let item = state.item;
+                let (item, late) = (state.item, state.late);
+                if std::mem::take(&mut state.hidden) && item != 0 {
                     self.host.show_item(item, true);
+                }
+                if late {
+                    let place = self.scroll.rows.iter().enumerate().find_map(|(list, rows)| Some((list, rows.boxes.iter().position(|r| r.node == up)?)));
+                    self.scroll.due.extend(place);
                 }
             }
             up = self.stack_parent(up);

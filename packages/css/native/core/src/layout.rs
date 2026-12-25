@@ -51,8 +51,10 @@ pub struct BoxState {
     pub version: u32,
     /// The paint that put this box into a list whose hidden part costs nothing, see `Rows`. 0 for a box that always shows.
     pub row_of: u32,
-    /// The host does not draw the item now.
+    /// The box and all that it paints is far outside of what shows, so the host does not draw the item now.
     pub hidden: bool,
+    /// The last paint left the box out, because it was hidden. The item shows something old, or there is none.
+    pub late: bool,
 }
 
 impl BoxState {

@@ -1119,6 +1119,7 @@ impl Engine {
         if *old == *next {
             return false;
         }
+        let left_out = self.is_left_out(node).then(|| self.local_matrix(node));
         self.nodes[node as usize].style = next.clone();
         let light = {
             let mut same = (*next).clone();
@@ -1139,6 +1140,9 @@ impl Engine {
                 self.paint_dirty = true;
             }
             self.refresh_item(node);
+            if left_out.is_some_and(|before| before != self.local_matrix(node)) {
+                self.show_row_of(node);
+            }
             return false;
         }
         self.changed(node, &old, &next);

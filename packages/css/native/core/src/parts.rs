@@ -254,7 +254,7 @@ impl Engine {
         let style = self.nodes[node as usize].style.clone();
         let mut parts = self.nodes[node as usize].layout.as_deref().map_or(0, |l| l.parts);
         if parts == 0 {
-            parts = self.host.new_item();
+            parts = self.new_item();
             if let Some(layout) = self.nodes[node as usize].layout.as_deref_mut() {
                 layout.parts = parts;
             }

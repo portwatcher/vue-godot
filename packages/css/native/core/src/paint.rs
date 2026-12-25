@@ -6,13 +6,14 @@ use crate::engine::{flag, hosted, Engine};
 use crate::dashes::{self, Mark};
 use crate::host::{mask, BoxPaint, ItemState};
 use crate::layout::{Item, Slice, DOTS};
+use crate::scroll::{is_outside, Row, Rows};
 use crate::style::{line, Fit, LineLook, Lp, Shadow, Style, TextLine};
 use crate::value::Rgba;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use taffy::style::{Display, Position};
 
-type Corners = [[f32; 2]; 4];
+pub type Corners = [[f32; 2]; 4];
 
 pub struct Painted {
     style: Rc<Style>,
@@ -21,6 +22,8 @@ pub struct Painted {
     cut: Corners,
     version: u32,
     state: ItemState,
+    /// The birth of the item around it. The host gives the number of an item that is gone to a new one.
+    around: u32,
     /// How far the box moved to reach a pixel of the screen, down. The baselines depend on it.
     nudge: f32,
     /// The baseline of the marker outside of a list item.
@@ -41,6 +44,7 @@ impl Painted {
 pub struct Sleeve {
     pub item: u32,
     state: ItemState,
+    around: u32,
     /// The box with round corners that cut the content, and their radii. Only a paint decides about it.
     round: Option<(NodeId, Corners)>,
 }
@@ -81,10 +85,15 @@ impl Engine {
     }
 
     pub fn paint(&mut self) {
-        if !self.paint_dirty || self.root == NONE || self.nodes[self.root as usize].layout.is_none() {
+        if self.root == NONE || self.nodes[self.root as usize].layout.is_none() {
+            return;
+        }
+        if !self.paint_dirty {
+            self.paint_late_rows();
             return;
         }
         self.paint_dirty = false;
+        self.scroll.due.clear();
         self.scroll.pinned.clear();
         self.scroll.sleeved.clear();
         // 0 means no paint.
@@ -92,8 +101,41 @@ impl Engine {
         let rows = std::mem::take(&mut self.scroll.rows);
         let lifts = self.lifts();
         self.paint_box(self.root, 0, 0, Place { from: [0.0; 2], base: [0.0; 2], cut: [[0.0; 2]; 4], masked: false, port: None }, &lifts);
+        self.scroll.lifts = lifts;
         self.hide_rows(None);
         self.show_others(&rows);
+    }
+
+    /// Draws the rows that came near since the last paint, which left them out. Nothing else changed since then.
+    fn paint_late_rows(&mut self) {
+        if self.scroll.due.is_empty() {
+            return;
+        }
+        let lifts = std::mem::take(&mut self.scroll.lifts);
+        // A row can hold a list of its own, with rows that show now too.
+        while let Some((list, index)) = self.scroll.due.pop() {
+            let Some(rows) = self.scroll.rows.get(list) else { continue };
+            let (Row { node, item, index: at, cut, .. }, parent) = (rows.boxes[index], rows.item);
+            let place = Place { cut, ..rows.place };
+            if !self.nodes[node as usize].layout.as_deref().is_some_and(|s| s.late && !s.hidden && s.item == item) {
+                continue;
+            }
+            let first = self.scroll.rows.len();
+            self.paint_child(node, parent, at, place, &lifts);
+            self.scroll.rows[list].boxes[index].item = self.item_of(node);
+            self.hide_lists(first, None);
+        }
+        self.scroll.lifts = lifts;
+    }
+
+    /// Returns the same as `paint_box`, for a box without a sleeve.
+    fn paint_child(&mut self, child: NodeId, parent_item: u32, index: i32, place: Place, lifts: &Lifts) -> [f32; 4] {
+        let covers = self.paint_box(child, parent_item, index, place, lifts);
+        // After the paint, which took the item of the box out of it.
+        if let Some(old) = self.nodes[child as usize].layout.as_deref_mut().and_then(|l| l.sleeve.take()) {
+            self.host.free_item(old.item);
+        }
+        covers
     }
 
     /// The nearest pixel of the screen, in CSS pixels. As in browsers, boxes and baselines start on whole pixels.
@@ -140,7 +182,7 @@ impl Engine {
             index,
             matrix,
             opacity: slot.style.opacity,
-            clip: u32::from(slot.style.clips || is_root || is_input || is_select),
+            clip: u32::from(self.clips(node)),
             clip_rect: if is_root {
                 [0.0, 0.0, self.env.width, self.env.height]
             } else if is_input && !self.is_multiline(node) {
@@ -154,6 +196,10 @@ impl Engine {
             masked: u32::from(slot.style.mask.as_deref().is_some_and(Layers::masks) && !self.is_silhouette(node)),
             scroll: scroll.map(|v| self.snap(v)),
         }
+    }
+
+    fn clips(&self, node: NodeId) -> bool {
+        self.nodes[node as usize].style.clips || node == self.root || self.control_overflow(node).is_some() || self.is_select(node)
     }
 
     /// A box with nothing but a background colour and a mask, such as an icon or a loading sign: the mask in that colour
@@ -221,6 +267,13 @@ impl Engine {
 
     /// Sends a new position to the host without a walk over the tree.
     pub fn refresh_item(&mut self, node: NodeId) {
+        if !self.is_left_out(node) {
+            self.refresh_painted(node);
+        }
+    }
+
+    /// The same for a box that the last paint did not leave out.
+    pub fn refresh_painted(&mut self, node: NodeId) {
         let Some((item, old)) = self.nodes[node as usize].layout.as_deref().and_then(|l| Some((l.item, l.painted.as_ref()?.state))) else {
             return;
         };
@@ -253,6 +306,7 @@ impl Engine {
             self.scroll.pinned.push(node);
         }
         let mut next = self.item_state(node, parent_item, index, from, base);
+        let around = self.birth_of(parent_item);
         let Some(layout) = self.nodes[node as usize].layout.as_deref().map(|s| s.layout) else { return NOWHERE };
         let place = [from[0] + layout.location.x, from[1] + layout.location.y];
         let nudge = self.snap(place[1]) - place[1];
@@ -268,19 +322,21 @@ impl Engine {
         let order = self.paint_order(node, lifts);
         let behind = order.iter().filter(|(rank, _)| *rank < 0).count();
         let marker = self.marker_place(node);
+        if self.item_of(node) == 0 {
+            let item = self.new_item();
+            if let Some(state) = self.nodes[node as usize].layout.as_deref_mut() {
+                (state.item, state.hidden) = (item, false);
+            }
+        }
         let Some(state) = self.nodes[node as usize].layout.as_deref_mut() else { return NOWHERE };
         let split = behind > 0 && (state.ifc.is_some() || state.parts != 0);
         let had_front = state.front != 0;
         let holds_text = state.ifc.is_some();
         let version = state.version;
-        let mut item = state.item;
-        if item == 0 {
-            item = self.host.new_item();
-            state.hidden = false;
-        }
-        state.item = item;
+        let item = state.item;
+        state.late = false;
         let old = state.painted.take();
-        let moved = old.as_deref().is_none_or(|p| p.state != next);
+        let moved = old.as_deref().is_none_or(|p| p.state != next || p.around != around);
         let same = |p: &Painted| {
             let still = p.size.iter().zip(size).all(|(a, b)| (a - b).abs() < 0.01) && (!holds_text || (p.nudge - nudge).abs() < 0.01);
             p.version == version && p.marker == marker && p.cut == cut && still && Rc::ptr_eq(&p.style, &style)
@@ -292,7 +348,7 @@ impl Engine {
         let mut front = self.nodes[node as usize].layout.as_deref().map_or(0, |l| l.front);
         if split {
             if front == 0 {
-                front = self.host.new_item();
+                front = self.new_item();
             }
             let state = ItemState { parent: item, index: behind as i32, matrix: IDENTITY, opacity: 1.0, clip: 0, clip_rect: [0.0; 4], masked: 0, scroll: [0.0; 2] };
             self.host.update_item(front, &state);
@@ -354,47 +410,137 @@ impl Engine {
             self.draw_control(node, over);
         }
         if let Some(state) = self.nodes[node as usize].layout.as_deref_mut() {
-            state.painted = Some(Box::new(Painted { style: style.clone(), size, cut, version, state: next, nudge, marker }));
+            state.painted = Some(Box::new(Painted { style: style.clone(), size, cut, version, state: next, around, nudge, marker }));
         }
         let port = if self.is_scroller(node) && self.scroll_range(node) != [0.0; 2] {
             Some((node, place))
         } else {
-            port.filter(|_| self.local_matrix(node) == IDENTITY)
+            port.filter(|_| !pinned && style.transforms == 0)
         };
         /// Shorter lists are not worth the work.
         const LIST: usize = 8;
-        let mut rows = Vec::with_capacity(if port.is_some() && order.len() >= LIST { order.len() } else { 0 });
+        let list = port.filter(|_| order.len() >= LIST).map(|(scroller, origin)| {
+            let at = [place[0] - origin[0], place[1] - origin[1]];
+            (scroller, at, self.near(scroller, at))
+        });
+        let mut rows = Vec::with_capacity(if list.is_some() { order.len() } else { 0 });
         let (own, spill) = (self.shaded(node, size), &layout.scrollable_overflow_rect);
         let mut covers = join(own, [spill.left(), spill.top(), spill.right(), spill.bottom()]);
+        let inside = Place { from: place, base: place, cut: [[0.0; 2]; 4], masked: masked || next.masked != 0 || next.clip == 2, port };
         for (index, (_, child)) in order.into_iter().enumerate() {
-            let lifted = lifts.all.contains(&child);
-            let from = if lifted { self.place_of(self.paint_parent(child)) } else { place };
-            let cut = if lifted { [[0.0; 2]; 4] } else { self.shared_corners(node, child, &style, size, &inner, cut) };
             let index = (index + usize::from(split && index >= behind)) as i32;
-            let masked = masked || next.masked != 0 || next.clip == 2;
-            let sleeve = if lifted { self.wear_sleeve(child, node, item, index, &inner, masked) } else { None };
-            let (parent, index, masked) = sleeve.map_or((item, index, masked), |(sleeve, cuts)| (sleeve, 0, masked || cuts));
-            let port = port.filter(|_| !lifted);
-            let part = self.paint_box(child, parent, index, Place { from, base: place, cut, masked, port }, lifts);
+            if lifts.all.contains(&child) {
+                let from = self.place_of(self.paint_parent(child));
+                let sleeve = self.wear_sleeve(child, node, item, index, &inner, inside.masked);
+                let place = Place { from, port: None, ..inside };
+                let part = match sleeve {
+                    Some((sleeve, cuts)) => self.paint_box(child, sleeve, 0, Place { masked: inside.masked || cuts, ..place }, lifts),
+                    None => self.paint_child(child, item, index, place, lifts),
+                };
+                covers = join(covers, part);
+                if list.is_some() && sleeve.is_none() && part != EVERYWHERE {
+                    rows.push(Row { node: child, item: self.item_of(child), covers: part, index, cut: inside.cut, outside: None });
+                }
+                continue;
+            }
+            let cut = self.shared_corners(node, child, &style, size, &inner, cut);
+            let part = match list.as_ref().and_then(|(.., near)| self.far_row(child, near)) {
+                Some(part) => {
+                    if let Some(state) = self.nodes[child as usize].layout.as_deref_mut() {
+                        state.late = true;
+                    }
+                    part
+                }
+                None => self.paint_child(child, item, index, Place { cut, ..inside }, lifts),
+            };
             covers = join(covers, part);
-            if sleeve.is_none() {
-                if rows.capacity() > 0 && part != EVERYWHERE {
-                    rows.push((child, self.item_of(child), part));
-                }
-                // After the paint, which took the item of the box out of it.
-                if let Some(old) = self.nodes[child as usize].layout.as_deref_mut().and_then(|l| l.sleeve.take()) {
-                    self.host.free_item(old.item);
-                }
+            if list.is_some() && part != EVERYWHERE {
+                rows.push(Row { node: child, item: self.item_of(child), covers: part, index, cut, outside: None });
             }
         }
-        if let Some((scroller, origin)) = port.filter(|_| !rows.is_empty()) {
-            self.add_rows(scroller, [place[0] - origin[0], place[1] - origin[1]], rows);
+        if let Some((scroller, at, _)) = list.filter(|_| !rows.is_empty()) {
+            self.add_rows(Rows { scroller, at, item, place: inside, boxes: rows });
         }
         // What scrolls or sticks in the box stays in the clip.
         if next.clip != 0 {
             covers = own;
         }
         if pinned || covers == EVERYWHERE { EVERYWHERE } else { mapped(covers, &next.matrix) }
+    }
+
+    /// What a row covers if it is far outside of what shows, so that nobody has to draw it.
+    fn far_row(&self, node: NodeId, near: &[[f32; 2]; 2]) -> Option<[f32; 4]> {
+        // A sleeve is of no use to it any more, and only a paint takes it away.
+        let state = self.nodes[node as usize].layout.as_deref().filter(|l| l.sleeve.is_none())?;
+        let own = [0.0, 0.0, state.layout.size.width, state.layout.size.height];
+        // Most rows that are near need no look at what is in them.
+        if !is_outside(mapped(own, &self.local_matrix(node)), near) {
+            return None;
+        }
+        self.covers_of(node).filter(|part| is_outside(*part, near))
+    }
+
+    /// What `paint_box` would return, give or take a pixel, or more than that, without drawing anything. Nothing for a box
+    /// that has to be drawn wherever it is: a control of Godot stands in the item of its box, and an item that is still in
+    /// the one of another box would not hide with this one.
+    fn covers_of(&self, node: NodeId) -> Option<[f32; 4]> {
+        let slot = &self.nodes[node as usize];
+        let Some(state) = slot.layout.as_deref() else { return Some(NOWHERE) };
+        if slot.hosted & hosted::CONTROL != 0 || slot.style.layout.position == Position::Sticky || self.is_fixed_to_page(node) {
+            return None;
+        }
+        let mut covers = self.shaded(node, [state.layout.size.width, state.layout.size.height]);
+        let clips = self.clips(node);
+        if !clips {
+            let spill = &state.layout.scrollable_overflow_rect;
+            covers = join(covers, [spill.left(), spill.top(), spill.right(), spill.bottom()]);
+        }
+        for child in self.painted_children(node) {
+            if self.stands_elsewhere(child) {
+                return None;
+            }
+            let part = self.covers_of(child)?;
+            if !clips {
+                covers = join(covers, part);
+            }
+        }
+        Some(mapped(covers, &self.local_matrix(node)))
+    }
+
+    pub fn new_item(&mut self) -> u32 {
+        let item = self.host.new_item();
+        let births = &mut self.births;
+        births.resize(births.len().max(item as usize + 1), 0);
+        // The first number, which is no item, counts them.
+        births[0] = births[0].wrapping_add(1);
+        births[item as usize] = births[0];
+        item
+    }
+
+    fn birth_of(&self, item: u32) -> u32 {
+        if item == 0 { 0 } else { self.births.get(item as usize).copied().unwrap_or(0) }
+    }
+
+    /// Whether the item of a box is not where the next paint puts it.
+    fn stands_elsewhere(&self, node: NodeId) -> bool {
+        let Some(state) = self.nodes[node as usize].layout.as_deref() else { return false };
+        let Some(painted) = &state.painted else { return false };
+        let holder = state.sleeve.as_ref().map_or((painted.state.parent, painted.around), |s| (s.state.parent, s.around));
+        let next = self.item_of(self.stack_parent(node));
+        holder != (next, self.birth_of(next))
+    }
+
+    /// Whether the last paint left this box out, with a row far from the screen. Its item, if there is one, shows something
+    /// old and can stand in an item that somebody else has now, so nobody may touch it before the next paint of the row.
+    pub fn is_left_out(&self, node: NodeId) -> bool {
+        let mut up = node;
+        while up != NONE {
+            if self.nodes[up as usize].layout.as_deref().is_some_and(|s| s.late) {
+                return true;
+            }
+            up = self.stack_parent(up);
+        }
+        false
     }
 
     /// The box itself with its shadows.
@@ -492,16 +638,16 @@ impl Engine {
         let (state, hole) = self.sleeve_state(holder, &way, parent, index, round.map(|r| r.0));
         let item = match self.nodes[node as usize].layout.as_deref().and_then(|l| l.sleeve.as_ref()) {
             Some(old) => old.item,
-            None => self.host.new_item(),
+            None => self.new_item(),
         };
         self.scroll.sleeved.push(node);
-        self.put_sleeve(node, Sleeve { item, state, round }, hole);
+        self.put_sleeve(node, Sleeve { item, state, around: self.birth_of(parent), round }, hole);
         Some((item, round.is_some()))
     }
 
     fn put_sleeve(&mut self, node: NodeId, next: Sleeve, hole: [f32; 4]) {
         let Some(layout) = self.nodes[node as usize].layout.as_deref_mut() else { return };
-        if layout.sleeve.as_deref().is_some_and(|old| old.state == next.state && old.round.is_none() && next.round.is_none()) {
+        if layout.sleeve.as_deref().is_some_and(|old| old.state == next.state && old.around == next.around && old.round.is_none() && next.round.is_none()) {
             return;
         }
         self.host.update_item(next.item, &next.state);
@@ -526,7 +672,7 @@ impl Engine {
         }
         let (state, hole) = self.sleeve_state(holder, &self.way_to(holder, node), old.parent, old.index, round.map(|r| r.0));
         if state != old {
-            self.put_sleeve(node, Sleeve { item, state, round }, hole);
+            self.put_sleeve(node, Sleeve { item, state, around: self.birth_of(state.parent), round }, hole);
         }
     }
 
@@ -1056,7 +1202,8 @@ impl Engine {
 
 /// Where a box is painted: the places of its paint parent and of the box that holds its item, and the corners that it shares
 /// with a round box further out.
-struct Place {
+#[derive(Clone, Copy)]
+pub struct Place {
     /// The nearest box that scrolls, without a transform on the way, and its place.
     port: Option<(NodeId, [f32; 2])>,
     from: [f32; 2],
@@ -1075,6 +1222,11 @@ fn join(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
 
 /// The rectangle around a rectangle in the item around it. A number that is none covers everything.
 fn mapped(r: [f32; 4], m: &[f32; 6]) -> [f32; 4] {
+    if m[..4] == IDENTITY[..4] {
+        // Nearly every box.
+        let out = [r[0] + m[4], r[1] + m[5], r[2] + m[4], r[3] + m[5]];
+        return if out.iter().all(|v| v.is_finite()) { out } else { EVERYWHERE };
+    }
     let corners = [[r[0], r[1]], [r[2], r[1]], [r[0], r[3]], [r[2], r[3]]];
     let points = corners.map(|[x, y]| [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]);
     if points.iter().flatten().any(|v| !v.is_finite()) {
@@ -1219,7 +1371,8 @@ pub fn matrix(style: &Style, x: f32, y: f32, size: [f32; 2]) -> [f32; 6] {
     let dx = style.translate.0.at(size[0]) + t.tx.at(size[0]);
     let dy = style.translate.1.at(size[1]) + t.ty.at(size[1]);
     let (sx, sy) = (style.scale.0 * t.sx, style.scale.1 * t.sy);
-    let (sin, cos) = (style.rotate + t.rotate).to_radians().sin_cos();
+    let turn = style.rotate + t.rotate;
+    let (sin, cos) = if turn == 0.0 { (0.0, 1.0) } else { turn.to_radians().sin_cos() };
     let (a, b, c, d) = (cos * sx, sin * sx, -sin * sy, cos * sy);
     let (ox, oy) = (size[0] / 2.0, size[1] / 2.0);
     [a, b, c, d, x + dx + ox - a * ox - c * oy, y + dy + oy - b * ox - d * oy]

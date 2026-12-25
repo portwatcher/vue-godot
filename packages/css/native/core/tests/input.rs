@@ -361,7 +361,12 @@ fn rows_far_from_the_screen_are_not_drawn() {
     page.flush();
     let shown = |page: &Page| -> Vec<u32> {
         let log = page.log.borrow();
-        let hidden = |id: &u32| log.hidden.contains(&page.engine.item_of(page.engine.node_of(*id)));
+        let hidden = |id: &u32| {
+            let row = page.engine.nodes[page.engine.node_of(*id) as usize].layout.as_deref().expect("a box");
+            // A row that was never near has no item.
+            assert!(row.item == 0 || log.hidden.contains(&row.item) == row.hidden);
+            row.hidden
+        };
         ids.iter().copied().filter(|id| !hidden(id)).collect()
     };
     let near = |from: u32, to: u32| -> Vec<u32> {

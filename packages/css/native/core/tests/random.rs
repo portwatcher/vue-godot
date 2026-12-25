@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::Page;
+use common::{Page, NOWHERE};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 use vuegodot_css_core::dom::NONE;
@@ -335,17 +335,41 @@ impl Run {
         }
     }
 
+    /// The items of a row that the last paint left out are old, so ask for the places of the boxes.
+    fn check_left_out(&self, node: u32) {
+        let engine = &self.page.engine;
+        let corners = |node: u32| engine.rect(node).map(|[x, y, w, h]| [[x, x + w], [y, y + h]]);
+        let Some(mut shows) = corners(node) else { return };
+        let mut up = engine.stack_parent(node);
+        while up != NONE {
+            let slot = &engine.nodes[up as usize];
+            // The rectangle around a box that is turned is more than the box.
+            if slot.style.clips && slot.style.rotate == 0.0 && slot.style.transform.rotate == 0.0 {
+                let clip = corners(up).expect("a box that clips");
+                shows = [0, 1].map(|i| [shows[i][0].max(clip[i][0]), shows[i][1].min(clip[i][1])]);
+            }
+            up = engine.stack_parent(up);
+        }
+        let window = [engine.env.width, engine.env.height];
+        shows = [0, 1].map(|i| [shows[i][0].max(0.0), shows[i][1].min(window[i])]);
+        assert!(shows.iter().any(|[from, to]| to <= from), "{} is left out and shows at {shows:?}", engine.nodes[node as usize].public);
+    }
+
     /// A row that the engine hides must have nothing on the screen.
     fn check_hidden(&self) {
         let (engine, log) = (&self.page.engine, self.page.log.borrow());
-        for slot in &engine.nodes {
+        for (node, slot) in engine.nodes.iter().enumerate() {
+            if slot.layout.is_some() && engine.is_left_out(node as u32) {
+                self.check_left_out(node as u32);
+                continue;
+            }
             let Some(state) = slot.layout.as_deref().filter(|s| s.item != 0 && !log.hidden.is_empty()) else { continue };
             // The item and those around it, from the inside out.
             let mut way = vec![state.item];
             while let Some(up) = log.states.get(&way[way.len() - 1]).map(|s| s.parent).filter(|p| *p != 0) {
                 way.push(up);
             }
-            if !way.iter().any(|item| log.hidden.contains(item)) {
+            if way.contains(&NOWHERE) || !way.iter().any(|item| log.hidden.contains(item)) {
                 continue;
             }
             // From, to on each axis, in the item, and then in each one around it.

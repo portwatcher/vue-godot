@@ -309,8 +309,10 @@ Special attributes:
 - A script that sets the scroll position does not end a throw: it goes on from there with the way that is left, as in Chrome. A
   list can correct its position while it moves. `behavior: 'smooth'` and a new finger end it.
 - A list of 8 or more boxes in a scroll container hides those that are more than 200 px outside of it, so the renderer does not
-  look at them. A box whose transform changes without a paint shows from then on until the next paint, and boxes with
-  something `sticky` in them always show. `getRect` and hit testing know nothing of this.
+  look at them. A paint does not draw them either. When a scroll brings one near, the paint of the same frame draws it, before
+  Godot shows the frame. All that a box paints counts: shadows, transforms and boxes that reach out of it. A box whose
+  transform changes without a paint shows from then on until the next paint, and boxes with something `sticky` in them always
+  show. A box with a control of Godot in it is always drawn. `getRect` and hit testing know nothing of this.
 - To be fast in a list: a fixed size for each picture (`width` and `height` in pixels, with `flex-shrink: 0` in a flex box) means no
   layout when it loads.
 

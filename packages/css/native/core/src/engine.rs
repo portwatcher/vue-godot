@@ -125,6 +125,8 @@ pub struct Engine {
     /// Background of `html` and `body`: the first that is set covers the page.
     pub canvas: [Rgba; 2],
     pub scroll: Scrolling,
+    /// When each item was made, by its number, see `new_item`.
+    pub births: Vec<u32>,
     pub input: Input,
     /// Elements with a running transition or animation, and the time of the last frame.
     pub moving: Vec<NodeId>,
@@ -291,6 +293,7 @@ impl Engine {
             page_overflow: [PAGE_VISIBLE; 2],
             canvas: [Rgba::TRANSPARENT; 2],
             scroll: Scrolling::default(),
+            births: Vec::new(),
             input: Input::default(),
             moving: Vec::new(),
             motion_now: 0.0,
