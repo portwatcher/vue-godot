@@ -43,6 +43,13 @@ reloadable extension in a list that all import threads change without a lock,
 which corrupts the memory of the editor. Changed scripts still reload in the
 running editor.
 
+JavaScript runs only on the thread that started the runtime, the main thread.
+On another thread, a method call and a property access of a script instance, a
+call of a JavaScript `Callable`, and the load of a script fail with an error.
+Other threads may free nodes, scripts and Callables: the main thread releases
+their JavaScript values later. Use `call_deferred()` to get back to the main
+thread.
+
 How godot-js-runtime relates to GodotJS, and how we keep track of it:
 [UPSTREAM.md](./UPSTREAM.md).
 
@@ -88,6 +95,10 @@ npm install
 npm run test --workspace=packages/godot-js-runtime
 npm run build:native --workspace=packages/godot-js-runtime -- --run-tests
 ```
+
+`--sanitizers address,undefined` or `--sanitizers thread` instruments the native
+build. macOS loads the ThreadSanitizer library only into a copy of Godot that is
+signed ad hoc with the entitlement `com.apple.security.get-task-allow`.
 
 Native dependencies are immutable, checksummed pins in `native/deps.lock.json`.
 The build uses public GDExtension/godot-cpp APIs and embeds QuickJS-ng.

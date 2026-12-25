@@ -275,6 +275,265 @@ test('links: address, fragment, download and window.open', () => {
   document.setEnvironment(ENVIRONMENT)
 })
 
+// ------------------------------------------------------- with a mouse
+const withMouse = async (run, size = {}) => {
+  document.setEnvironment({ ...ENVIRONMENT, hover: true, ...size })
+  try {
+    await run()
+  } finally {
+    body.replaceChildren()
+    document.setEnvironment(ENVIRONMENT)
+  }
+}
+const styleOf = (node, name) => new Map((node.attributes.get('style') ?? '').split(';').map((entry) => entry.split(':').map((part) => part.trim()))).get(name)
+const OPTIONS = '<option>Apple</option><option>Apricot</option><option disabled>Avocado</option><option>Banana</option><option>Blue berry</option>'
+/** Opens the list at a control with the given box. The list is `tall` pixels high. */
+const openAt = (select, box, tall) => {
+  host.rects.set(select._id, { width: 100, height: 40, ...box })
+  const { showTopLayer } = host
+  host.showTopLayer = (id, kind) => {
+    host.rects.set(id, { x: 0, y: 0, width: 160, height: tall })
+    showTopLayer.call(host, id, kind)
+  }
+  host.tap(select._id)
+  delete host.showTopLayer
+  host.flush()
+  return overlay()
+}
+
+test('with a mouse, the list opens beside its control', () => withMouse(async () => {
+  const select = mount(`<select>${OPTIONS}</select>`)
+  const list = openAt(select, { x: 20, y: 100 }, 200)
+  assert.equal(list.tag, 'div')
+  assert.deepEqual(['left', 'top', 'min-width', 'position'].map((name) => styleOf(list, name)), ['20px', '144px', '100px', 'fixed'])
+  document.handleBack()
+  // No space below, no space on the right.
+  const above = openAt(select, { x: 380, y: 850 }, 200)
+  assert.deepEqual(['left', 'top'].map((name) => styleOf(above, name)), [`${412 - 8 - 160}px`, `${850 - 4 - 200}px`])
+  document.handleBack()
+  // A list that is too long for both sides scrolls in the larger one.
+  const long = openAt(select, { x: 20, y: 300 }, 899)
+  assert.deepEqual(['top', 'max-height'].map((name) => styleOf(long, name)), ['344px', `${915 - 8 - 344}px`])
+  // Another size of the window: the place is wrong now.
+  document.setEnvironment({ ...ENVIRONMENT, hover: true, width: 500 })
+  assert.equal(host.topLayer.length, 0)
+}))
+
+test('with a mouse, a list in a small window covers its control', () => withMouse(() => {
+  const select = mount(`<select>${OPTIONS}</select>`)
+  const list = openAt(select, { x: 10, y: 60 }, 180)
+  assert.deepEqual(['top', 'max-height'].map((name) => styleOf(list, name)), [`${160 - 8 - 120}px`, '120px'])
+}, { width: 200, height: 160 }))
+
+test('with a mouse: keys, letters and the mouse in the open list', () => withMouse(async () => {
+  const select = mount(`<select>${OPTIONS}</select>`)
+  const log = record(body, 'input', 'change', 'keydown', 'focusin', 'focusout')
+  select.focus()
+  const open = () => {
+    host.tap(select._id)
+    return inside('button')
+  }
+  const at = () => text(host.batch.nodes.get(host.focused))
+  let rows = open()
+  assert.equal(at(), 'Apple')
+  const press = (key, init) => host.key(host.focused, key, init)
+  for (const [key, expected] of [['ArrowDown', 'Apricot'], ['ArrowDown', 'Banana'], ['End', 'Blue berry'], ['ArrowDown', 'Blue berry'], ['Home', 'Apple'], ['a', 'Apricot'], ['a', 'Apple']]) {
+    assert.equal(press(key).prevented, true)
+    assert.equal(at(), expected, key)
+  }
+  // A word of more than one letter, with a space in it.
+  await new Promise((done) => setTimeout(done, 1050))
+  for (const key of ['b', 'l', 'u', 'e', ' ', 'b']) press(key)
+  assert.equal(at(), 'Blue berry')
+  assert.equal(select.value, 'Apple')
+  // The mouse moves the mark. A disabled row keeps it where it is.
+  host.pointer('pointermove', rows[3].id)
+  assert.equal(at(), 'Banana')
+  host.pointer('pointermove', rows[2].id)
+  assert.equal(at(), 'Banana')
+  assert.match(styleOf(rows[3], 'background'), /rgba/)
+  assert.equal(styleOf(rows[4], 'background'), undefined)
+  // Tab takes the marked row and the focus stays at the control.
+  assert.equal(press('Tab').prevented, true)
+  assert.deepEqual([select.value, host.topLayer.length, document.activeElement === select], ['Banana', 0, true])
+  assert.deepEqual(log, ['focusin', 'input', 'change'])
+  // A press beside the list closes it, and the page does not see the press.
+  rows = open()
+  host.pointer('click', overlay().id, { x: 300, y: 5 })
+  assert.deepEqual([select.value, host.topLayer.length], ['Banana', 0])
+  open()
+  press('ArrowUp', { alt: true })
+  assert.deepEqual([select.value, host.topLayer.length], ['Banana', 0])
+}))
+
+test('keys of a closed select: value, list, and no scroll of the page', () => {
+  const select = mount(`<select>${OPTIONS}</select>`)
+  const log = record(select, 'change')
+  const press = (key, init) => [host.key(select._id, key, init).prevented, select.value]
+  assert.deepEqual(press('ArrowDown'), [true, 'Apricot'])
+  assert.deepEqual(press('ArrowDown'), [true, 'Banana'])
+  assert.deepEqual(press('Home'), [true, 'Apple'])
+  assert.deepEqual(press('ArrowUp'), [true, 'Apple'])
+  assert.deepEqual(press('PageDown'), [true, 'Blue berry'])
+  assert.deepEqual(press('b'), [true, 'Banana'])
+  assert.deepEqual(press('c', { ctrl: true }), [false, 'Banana'])
+  assert.deepEqual(press('Escape'), [false, 'Banana'])
+  assert.equal(log.length, 5)
+  for (const [key, init] of [['Enter'], ['F4'], [' ']]) {
+    if (key === ' ') select.value = 'Apple'
+    host.key(select._id, key, init)
+    assert.equal(host.topLayer.length, key === ' ' ? 0 : 1, key)
+    document.handleBack()
+  }
+  host.key(select._id, 'ArrowDown', { alt: true })
+  assert.deepEqual([host.topLayer.length, select.value], [1, 'Apple'])
+  document.handleBack()
+  assert.deepEqual(press('ArrowDown', { ctrl: true }), [false, 'Apple'])
+  select.innerHTML = '<option>a</option><optgroup disabled><option>b</option></optgroup><option>c</option>'
+  assert.deepEqual(press('ArrowDown'), [true, 'c'])
+})
+
+test('context menu of a text field', async () => {
+  // A clipboard of the test, not the one of the computer.
+  const board = { text: '', readText: async () => board.text, writeText: async (text) => void (board.text = text) }
+  const had = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: board } })
+  document.setEnvironment({ ...ENVIRONMENT, hover: true })
+  try {
+    body.innerHTML = '<input value="one two" maxlength="9"><textarea readonly>text</textarea><input type="password" value="secret"><input type="checkbox"><p>plain</p>'
+    await inStep(assert)
+    const [field, area, secret, box, plain] = body.children
+    const menu = () => [...document._bridge.overlays].at(-1)?.root.firstElementChild ?? null
+    const items = () => menu()?.children.map((row) => (row.hasAttribute('aria-disabled') ? '-' : '') + row.textContent)
+    const right = (element) => {
+      host.pointer('pointerdown', element._id, { pointerType: 'mouse', button: 2, buttons: 2 })
+      return host.pointer('contextmenu', element._id, { pointerType: 'mouse', button: 2, buttons: 2, x: 20, y: 30 })
+    }
+    const select = (element, selectionStart, selectionEnd) => host.setTextState(element._id, { selectionStart, selectionEnd })
+    const log = []
+    const listener = (event) => log.push(`${event.type} ${event.inputType} ${event.data}`)
+    for (const type of ['beforeinput', 'input']) field.addEventListener(type, listener)
+
+    field.focus()
+    select(field, 0, 3)
+    right(field)
+    assert.deepEqual(items(), ['Cut', 'Copy', 'Paste', 'Select all'])
+    assert.deepEqual([document.activeElement, host.topLayer.at(-1).kind, menu().style.left, menu().style.top], [field, 'auto', '20px', '30px'])
+    host.tap(menu().children[1]._id, { pointerType: 'mouse' })
+    await task()
+    assert.deepEqual([menu(), board.text, field.value, log], [null, 'one', 'one two', []])
+
+    right(field)
+    host.tap(menu().children[0]._id, { pointerType: 'mouse' })
+    assert.deepEqual([field.value, field.selectionStart, log.splice(0)], [' two', 0, ['beforeinput deleteByCut null', 'input deleteByCut null']])
+    // The limits of the field count: 9 letters, one line.
+    board.text = 'a\nbcdefghij'
+    select(field, 4, 4)
+    right(field)
+    assert.deepEqual(items(), ['-Cut', '-Copy', 'Paste', 'Select all'])
+    host.tap(menu().children[2]._id, { pointerType: 'mouse' })
+    await task()
+    assert.deepEqual([field.value, field.selectionEnd, log.splice(0).at(-1)], [' twoabcde', 9, 'input insertFromPaste abcdefghij'])
+    field.addEventListener('beforeinput', (event) => event.preventDefault(), { once: true })
+    right(field)
+    host.tap(menu().children[2]._id, { pointerType: 'mouse' })
+    await task()
+    assert.equal(field.value, ' twoabcde')
+
+    // `v-model.lazy` waits for the `change`: with Enter, or when the focus leaves. It comes back when the clipboard answers later than that.
+    const told = record(field, 'focus', 'input', 'change', 'blur')
+    const paste = (text) => {
+      board.text = text
+      field.focus()
+      select(field, 0, 9)
+      right(field)
+      host.tap(menu().children[2]._id, { pointerType: 'mouse' })
+    }
+    field.blur()
+    field.focus()
+    field.blur()
+    assert.deepEqual(told.splice(0), ['change', 'blur', 'focus', 'blur'])
+    paste('b')
+    await task()
+    host.key(field._id, 'Enter')
+    field.blur()
+    assert.deepEqual(told.splice(0), ['focus', 'input', 'change', 'blur'])
+    paste('c')
+    field.blur()
+    await task()
+    assert.deepEqual([told.splice(0), field.value, document.activeElement === field], [['focus', 'blur', 'focus', 'input'], 'c', true])
+    field.blur()
+    assert.deepEqual(told.splice(0), ['change', 'blur'])
+    field.value = ' twoabcde'
+    field.focus()
+
+    // The keys belong to the menu, which goes round. The page does not see them.
+    const keys = []
+    const seen = (event) => keys.push(event.key)
+    document.addEventListener('keydown', seen)
+    right(field)
+    assert.deepEqual(['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp', 'x'].map((key) => host.key(field._id, key).prevented), Array(5).fill(true))
+    host.key(field._id, 'Enter')
+    assert.deepEqual([menu(), field.selectionStart, field.selectionEnd, keys], [null, 0, 9, []])
+    host.key(field._id, 'ContextMenu')
+    assert.equal(items().length, 4)
+    host.key(field._id, 'Escape')
+    assert.equal(menu(), null)
+    // An input method that starts to write closes it.
+    right(field)
+    host.send({ type: 'compositionstart', target: field._id, data: '' })
+    assert.equal(menu(), null)
+    host.send({ type: 'compositionend', target: field._id, data: '' })
+    host.key(field._id, 'F10', { shift: true })
+    assert.deepEqual([document.handleBack(), menu(), document.handleBack()], [true, null, false])
+    document.removeEventListener('keydown', seen)
+
+    // The engine moves the caret with the press. Inside the selection it comes back.
+    select(field, 2, 6)
+    const press = (at) => {
+      host.pointer('pointerdown', field._id, { pointerType: 'mouse', button: 2, buttons: 2 })
+      select(field, at, at)
+      host.pointer('contextmenu', field._id, { pointerType: 'mouse', button: 2, buttons: 2 })
+      return [field.selectionStart, field.selectionEnd]
+    }
+    assert.deepEqual([press(4), press(8)], [[2, 6], [8, 8]])
+
+    // One menu at a time, and what each field allows.
+    select(area, 0, 4)
+    right(area)
+    assert.deepEqual([document._bridge.overlays.size, items()], [1, ['-Cut', 'Copy', '-Paste', 'Select all']])
+    select(secret, 0, 6)
+    right(secret)
+    assert.deepEqual(items(), ['-Cut', '-Copy', 'Paste', 'Select all'])
+    host.tap(menu().parentElement._id, { pointerType: 'mouse', x: 300, y: 300 })
+    for (const element of [box, plain]) right(element)
+    field.disabled = true
+    right(field)
+    field.disabled = false
+    assert.equal(menu(), null)
+
+    // The page can have its own, and other words.
+    field.addEventListener('contextmenu', (event) => event.preventDefault(), { once: true })
+    right(field)
+    assert.equal(menu(), null)
+    document.menuText = (command) => ({ cut: '剪切', copy: '复制' })[command] ?? null
+    right(field)
+    assert.deepEqual(items(), ['-剪切', '-复制', 'Paste', 'Select all'])
+    document.menuText = null
+    delete globalThis.navigator
+    right(field)
+    assert.deepEqual(items(), ['-Cut', '-Copy', '-Paste', 'Select all'])
+    document.handleBack()
+    document.setEnvironment(ENVIRONMENT)
+    right(field)
+    assert.equal(menu(), null)
+  } finally {
+    document.setEnvironment(ENVIRONMENT)
+    if (had) Object.defineProperty(globalThis, 'navigator', had)
+  }
+  await inStep(assert)
+})
+
 test('an untouched control follows its markup, and a broken pattern counts as absent', async () => {
   body.innerHTML = '<input value="a"><textarea>a</textarea><input pattern="[\\w-.]+" value="b">'
   const [input, area, field] = body.children

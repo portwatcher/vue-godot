@@ -176,6 +176,18 @@ test('IntersectionObserver: a scroll measures only what can have come or gone', 
   for (let step = 0; step < 40; step++) await scroll(20)
   assert.ok(reads < 300, `${reads} reads in 41 frames`)
   await scroll(-scrolled)
+  // A script that scrolls is seen before the engine tells of it, and measures as little.
+  reads = 0
+  const root = document.documentElement
+  host.metrics.set(root._id, { client: { x: 0, y: 0, width: 100, height }, scrollWidth: 100, scrollHeight: 20_000 })
+  place((scrolled = 150))
+  root.scrollTop = 150
+  await wait()
+  assert.equal(shown.get(targets[0]), false)
+  assert.ok(reads > 0 && reads < 20, `${reads} of 200 were measured`)
+  root.scrollTop = 0
+  await scroll(-scrolled)
+  host.metrics.delete(root._id)
   // Something else moved too, so no distance is known.
   reads = 0
   await scroll(0, Infinity)

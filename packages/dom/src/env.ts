@@ -6,7 +6,13 @@ interface Runtime {
   console: { error(...data: unknown[]): void; warn(...data: unknown[]): void }
   URL?: new (url: string, base?: string) => ParsedUrl
   location?: { href?: string }
+  navigator?: { clipboard?: Clipboard }
   document?: Page
+}
+/** The text part of `navigator.clipboard`. */
+export interface Clipboard {
+  readText(): Promise<string>
+  writeText(text: string): Promise<void>
 }
 /** What an event reads of a document. */
 export interface Page {
@@ -73,6 +79,9 @@ export function perFrame(limit: number, frame: (callback: () => void) => void = 
 
 /** `location` of `@vue-godot/browser`. Undefined without it. */
 export const appLocation = (): { href?: string } | undefined => runtime.location
+
+/** `navigator.clipboard` of `@vue-godot/browser`. Undefined without it. */
+export const clipboard = (): Clipboard | undefined => runtime.navigator?.clipboard
 
 /** The document of `installDom()`. */
 export const globalPage = (): Page | undefined => runtime.document
