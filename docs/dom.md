@@ -64,8 +64,8 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 - **Several writes to `style` become one operation**, in a microtask or before the next read.
 - **A read applies all writes before it.** `getBoundingClientRect()` after a change is exact, and costs a layout.
 - **Events**: the engine is asked for a type once, at the root, when the first listener is added. The DOM runs capture, target
-  and bubble, then the default action, and returns `prevented`. `mouse…`, `…enter`, `…leave`, `dblclick`, `focus`, `blur`,
-  `submit`, `invalid`, `cancel`, `close`, `toggle` and `lostpointercapture` are made here.
+  and bubble, then the default action, and returns `prevented`. `mouse…`, `…enter`, `…leave`, `dblclick`, `auxclick`, `focus`,
+  `blur`, `submit`, `invalid`, `cancel`, `close`, `toggle` and `lostpointercapture` are made here.
 - **`scroll` after a script scrolled** (`scrollTop =`, `scrollTo`, `scrollBy`, `scrollIntoView`, `focus`) comes at the end of the turn: before
   the next picture, so a list that only has the rows in view is never drawn empty, and before the callbacks of `requestAnimationFrame`, as in
   browsers. One event for each box and frame: when a listener scrolls again, the next event comes with the next frame. The engine sends
@@ -73,6 +73,8 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 - **`:hover` and `:active`** in `matches`, `closest` and `querySelector` mean the element below the mouse and the one that a button or a
   finger holds down, with their parents and the control of their label. They change before the listeners run, as in browsers. A finger
   has no `:hover`. On a touch screen the DOM starts to follow the finger when a script asks for the first time, so the answer is right from the next press on.
+- **Buttons of the mouse**: `click` is for the main one, `auxclick` for all others. `detail` of `mousedown`, `mouseup` and `auxclick` counts the
+  presses in a row. A disabled control gets only `pointerdown`, `pointerup`, `contextmenu` and `auxclick`.
 - **Composition** (Pinyin, Kana): `isComposing` is true on keys and `input` meanwhile, and Enter has no default action. The engine
   sends the result as typed text after `compositionend`, whose `data` is therefore empty. When script writes the value or the page
   leaves, the DOM sends the `compositionend` that `v-model` waits for.
@@ -181,7 +183,7 @@ or because no test on the engine uses them.
 | Measure | `getBoundingClientRect`, `scrollTop`; `getClientRects`, `offset…`, `client…` (contract); `getComputedStyle` | Rects of an inline text range | |
 | Scroll | `scrollIntoView`, `scrollTop =`, `scrollTo`, `scrollBy`, `window.scrollTo` | | |
 | Events | All event classes of the contract, capture, `once`, `passive`, `signal`, `on…` properties, `CustomEvent`, `click()` | `ClipboardEvent`, `DragEvent` and `DataTransfer`, touch events | `document.createEvent` |
-| Pointer | Pointer and mouse events, enter and leave, capture | More than one primary pointer | |
+| Pointer | Pointer and mouse events, enter and leave, capture, `auxclick`, `contextmenu` | More than one primary pointer | |
 | Focus | `focus`, `blur`, `activeElement`, focus events | `autofocus` outside a dialog | |
 | `<dialog>` | `showModal`, `show`, `close`, `requestClose`, `returnValue`, `cancel`, `close`, dialogs in dialogs, a press on the backdrop, Back, `method="dialog"` | Popover attributes | |
 | Forms | `<form>`: `submit`, `requestSubmit`, `reset`, `elements`, Enter; `<label for>`; `<button type>`; validation with `validity`, `invalid`, `setCustomValidity`, `validationMessage`, the message on the screen and `:invalid` | `:user-invalid` in the engine, `FormData(form)` | Submit to a server by the page |
@@ -272,8 +274,8 @@ sanitizer in the runtime, and no switch for "trusted" HTML.
   decoded size and caches of pictures, computed values, a transition and a `<Transition>` that waits for it, 50 page changes with pictures and dialogs, the focus after a dialog, a sound from start to end, and a 3D scene in `<godot-view>` that stops outside the screen, with its sound.
 
 - `npm run test:desktop`: one page with a mouse and a keyboard. `bench/desktop-page.ts` runs in Chrome too, with the input of Playwright, and
-  every answer has to be the same: the order of `scroll` and frame callbacks after each way in which a script scrolls, `:hover` and `:active`, and a press of the right button
-  in a selection. `bench/desktop.ts` runs on the engine alone: the lists of `<select>`, the text of a `title`, the context menu with a clipboard of its
+  every answer has to be the same: the order of `scroll` and frame callbacks after each way in which a script scrolls, `:hover` and `:active`, a press of the right button
+  in a selection, and the events of each button. `bench/desktop.ts` runs on the engine alone: the lists of `<select>`, the text of a `title`, the context menu with a clipboard of its
   own, and that the first picture after a jump in a long list has its rows.
 
 - `npm run test:nuxt -- <folder with nuxt>`: the client bundle of a small Nuxt app (`bench/nuxt`) runs unchanged on `FakeHost`,
@@ -296,6 +298,7 @@ sanitizer in the runtime, and no switch for "trusted" HTML.
 | When the user scrolls, Chrome runs `requestAnimationFrame` after `scroll`, in the same frame. Here it is the next frame | Godot runs the callbacks at the start of a frame |
 | `matches(':active')` is true while any button is down, as in Chrome. In CSS `:active` is only for the main button | The engine sets its state itself |
 | When the mouse goes to another element, Chrome sends the pointer events of both elements and then the mouse events. Here one element comes after the other | The engine sends one event for each element |
+| The side buttons of a mouse send no events | The engine does not pass them on yet |
 | After Cut or Paste of the context menu, undo does not go back before it | The engine starts a new history when a script writes the text |
 | Paste sends no `paste` event, Cut no `cut` | There is no `ClipboardEvent` |
 | `close` of a dialog and `toggle` need `setTimeout` | `@vue-godot/browser` has to be installed before the DOM |

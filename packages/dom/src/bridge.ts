@@ -41,6 +41,7 @@ const SOURCES = new Map<string, readonly HostEventType[]>(Object.entries({
   gotpointercapture: [],
   lostpointercapture: ['pointerup', 'pointercancel'],
   dblclick: ['click'],
+  auxclick: ['pointerdown', 'pointerup'],
   focus: ['focusin'],
   blur: ['focusout'],
 }))
@@ -53,6 +54,9 @@ const HOST_TYPES = new Set<string>([
 ] satisfies HostEventType[])
 /** A finger that moves this far does not tap. The value of the engine. */
 const TAP_SLOP = 8
+/** Presses in this time and distance are a double click. The values of the engine. */
+const AGAIN_MS = 500
+const AGAIN_PX = 16
 /** Wanted without any listener: default actions, `activeElement` and dialogs need them. */
 const ALWAYS: readonly HostEventType[] = ['click', 'keydown', 'focusin', 'focusout', 'input', 'change', 'dismiss']
 /** Wanted for `:hover` and `:active`: always with a mouse, and on a touch screen when a script asks for the first time. */
@@ -101,6 +105,8 @@ export class Bridge {
   private over: Element | null = null
   /** The element that a button or a finger holds down, for `:active`. */
   private pressed: Element | null = null
+  /** Presses of a mouse button in a row, for `detail`. The engine counts only the clicks of the main button. */
+  private presses = { button: 0, count: 0, time: 0, x: 0, y: 0 }
   private readonly tooltip = new Tooltip()
   /** Brings back the selection of a text field after a press of the right button in it. */
   private keep: (() => void) | null = null
@@ -328,6 +334,12 @@ export class Bridge {
     this.over = parent
     void Promise.resolve().then(() => this.tooltip.follow(this.over))
   }
+  private count({ type, button, x, y }: PointerHostEvent): void {
+    const { presses: old } = this
+    const time = Date.now()
+    const again = button === old.button && time - old.time < AGAIN_MS && Math.hypot(x - old.x, y - old.y) < AGAIN_PX
+    this.presses = { button, count: type === 'pointerup' ? old.count : again ? old.count + 1 : 1, time, x, y }
+  }
   /** Before the listeners run, as in browsers: `mouseleave` finds that the element has no `:hover` any more. */
   private follow(event: PointerHostEvent, target: Element, related: Element | null): void {
     const { type } = event
@@ -495,6 +507,7 @@ export class Bridge {
   private pointer(event: PointerHostEvent, target: Element): boolean {
     const { type } = event
     const relatedTarget = this.element(event.related)
+    const { pressed } = this
     this.follow(event, target, relatedTarget)
     const init: PointerEventInit = {
       bubbles: true,
@@ -511,10 +524,11 @@ export class Bridge {
       relatedTarget,
       ...modifiers(event),
     }
-    // A press on a disabled control reaches nobody, as in Chrome.
-    if ((type === 'click' || type === 'pointerdown') && target.closest('button:disabled,input:disabled,select:disabled,textarea:disabled')) {
-      return false
-    }
+    const touch = event.pointerType === 'touch'
+    const press = type === 'pointerdown' || type === 'pointerup'
+    // A disabled control gets no click, and of the mouse only the pointer events, as in Chrome.
+    const off = (press || type === 'click') && target.closest('button:disabled,input:disabled,select:disabled,textarea:disabled') !== null
+    if (off && (type === 'click' || (touch && type === 'pointerdown'))) return false
     if (type === 'click') {
       const click = new PointerEvent('click', init)
       click.isTrusted = true
@@ -530,10 +544,16 @@ export class Bridge {
     }
     const open = this.send(target, new PointerEvent(type, init))
     if (type === 'contextmenu' && open && opensBeside(target)) target._contextMenu(event.x, event.y)
-    const touch = event.pointerType === 'touch'
-    const twin = MOUSE_TWIN[type]
+    const twin = off ? undefined : MOUSE_TWIN[type]
     // `preventDefault()` on `pointerdown` stops the mouse events, but only `mousedown` can stop the focus change.
-    const twinOpen = twin && !touch && (open || type !== 'pointerdown') ? this.send(target, new MouseEvent(twin, init)) : true
+    if (press && !touch) this.count(event)
+    const twinOpen = twin && !touch && (open || type !== 'pointerdown') ? this.send(target, new MouseEvent(twin, press ? { ...init, detail: this.presses.count } : init)) : true
+    if (type === 'pointerup' && !touch && event.button > 0) {
+      // As a click: to the element that holds both the press and the release.
+      let common = pressed
+      while (common && !common.contains(target)) common = common.parentElement
+      if (common) this.send(common, new PointerEvent('auxclick', { ...init, detail: this.presses.count }))
+    }
     if (type === 'pointerover') this.crossing('pointerenter', touch ? null : 'mouseenter', target, relatedTarget, init)
     else if (type === 'pointerout') this.crossing('pointerleave', touch ? null : 'mouseleave', target, relatedTarget, init)
     else if (type === 'pointerup' || type === 'pointercancel') this.endCapture(event.pointerId)

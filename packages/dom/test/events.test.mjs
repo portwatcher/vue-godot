@@ -412,3 +412,37 @@ test('a closed dialog does not keep the focus when its opener is gone', () => {
   dialog.close()
   assert.equal(document.activeElement, document.body)
 })
+
+test('auxclick: the other buttons of the mouse', () => {
+  const [first, second] = mount('<section><b></b><i></i></section>').children
+  const section = first.parentElement
+  const log = []
+  const types = ['mousedown', 'mouseup', 'auxclick', 'click', 'dblclick']
+  const listener = ({ type, target, button, buttons, detail }) => log.push(`${type} ${target.localName} ${button} ${buttons} ${detail}`)
+  for (const type of types) section.addEventListener(type, listener)
+  const press = (from, to, init) => {
+    host.pointer('pointerdown', from._id, { pointerType: 'mouse', buttons: 1 << init.button, ...init })
+    host.pointer('pointerup', to._id, { pointerType: 'mouse', buttons: 0, ...init })
+    return log.splice(0)
+  }
+  // The fourth button of a mouse, for "back".
+  assert.deepEqual(press(first, first, { button: 3 }), ['mousedown b 3 8 1', 'mouseup b 3 0 1', 'auxclick b 3 0 1'])
+  assert.deepEqual(press(first, first, { button: 3 }), ['mousedown b 3 8 2', 'mouseup b 3 0 2', 'auxclick b 3 0 2'])
+  assert.deepEqual(press(first, second, { button: 1 }), ['mousedown b 1 2 1', 'mouseup i 1 0 1', 'auxclick section 1 0 1'])
+  // Too far away for a double click. The main button and a finger have `click`.
+  assert.equal(press(first, first, { button: 1, x: 90 })[0], 'mousedown b 1 2 1')
+  assert.deepEqual(press(first, first, { button: 0 }), ['mousedown b 0 1 1', 'mouseup b 0 0 1'])
+  assert.deepEqual(press(first, first, { button: 0, pointerType: 'touch' }), [])
+  // What goes away while the button is down leaves the press to its parent.
+  host.pointer('pointerdown', second._id, { pointerType: 'mouse', button: 2, buttons: 2 })
+  second.remove()
+  host.pointer('pointerup', section._id, { pointerType: 'mouse', button: 2 })
+  assert.deepEqual(log.splice(0).slice(-1), ['auxclick section 2 0 1'])
+
+  // A disabled control gets only the pointer events of a mouse.
+  const button = mount('<button disabled><b></b></button>')
+  const all = [...types, 'pointerdown', 'pointerup']
+  for (const type of all) body.addEventListener(type, listener)
+  assert.deepEqual(press(button.firstChild, button.firstChild, { button: 0 }), ['pointerdown b 0 1 0', 'pointerup b 0 0 0'])
+  for (const type of all) body.removeEventListener(type, listener)
+})

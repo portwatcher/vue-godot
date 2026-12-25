@@ -119,6 +119,35 @@ export async function runDesktopPage(document: Document, input: DesktopInput): P
   await input.up('right')
   found['right button in a selection: it stays'] = [text.selectionStart, text.selectionEnd, name(document.activeElement)]
 
+  // ------------------------------------------------------------- buttons
+  const [both] = show(`<div id="both" style="height:80px"><p id="upper" style="height:40px">Up</p><p id="lower" style="height:40px">Low</p></div>
+    <button disabled style="display:block;height:40px"><b>Off</b></button><button id="off" disabled style="display:block;height:40px">Off</button>`)
+  const pressed: string[] = []
+  const press = (event: Event): void => {
+    const { type, button, buttons, detail } = event as MouseEvent
+    pressed.push(`${type} ${name(event.target)} ${button} ${buttons} ${detail}`)
+    if (type === 'contextmenu') event.preventDefault()
+  }
+  const presses = ['pointerdown', 'mousedown', 'contextmenu', 'pointerup', 'mouseup', 'click', 'auxclick', 'dblclick']
+  for (const type of presses) document.addEventListener(type, press, true)
+  const pull = async (button: 'left' | 'middle' | 'right', from: Element, to = from): Promise<string[]> => {
+    await input.move(...middle(from))
+    await input.down(button)
+    await input.move(...middle(to))
+    await input.up(button)
+    return pressed.splice(0)
+  }
+  const [upper, lower] = Array.from(both.children)
+  for (const button of ['left', 'middle', 'right'] as const) {
+    found[`buttons: ${button}`] = await pull(button, upper)
+    // Otherwise it would be a double click.
+    await new Promise((done) => setTimeout(done, 600))
+    found[`buttons: ${button}, pulled to the element above`] = await pull(button, lower, upper)
+    found[`buttons: ${button}, on an element in a disabled button`] = await pull(button, document.querySelector('button b')!)
+    found[`buttons: ${button}, on a disabled button`] = await pull(button, document.querySelector('#off')!)
+  }
+  for (const type of presses) document.removeEventListener(type, press, true)
+
   // --------------------------------------------------- :hover and :active
   const names = (selector: string): string => Array.from(document.querySelectorAll(selector), name).join(' ')
   const states = (): string[] => [names(':hover'), names(':active')]
