@@ -115,8 +115,18 @@ export interface InputHostEvent {
 
 export interface NodeHostEvent {
   /** The engine does not send `load` and `error`: the caller loads the pictures. */
-  type: 'scroll' | 'scrollend' | 'load' | 'error'
+  type: 'scrollend' | 'load' | 'error'
   target: NodeId
+}
+
+export interface ScrollHostEvent {
+  type: 'scroll'
+  target: NodeId
+  /**
+   * The longest way in pixels that anything on the screen went since the last `scroll`. Missing when something else moved
+   * too, such as a transition.
+   */
+  distance?: number
 }
 
 export interface TransitionHostEvent {
@@ -152,6 +162,7 @@ export type HostEvent =
   | FocusHostEvent
   | InputHostEvent
   | NodeHostEvent
+  | ScrollHostEvent
   | TransitionHostEvent
   | ResizeHostEvent
   | DismissHostEvent
@@ -210,6 +221,8 @@ export interface ElementHost {
   // --------------------------------------------------------------- measure
   /** `getBoundingClientRect()`; `null` when the node has no box. */
   getRect(id: NodeId): Rect | null
+  /** `getRect` of many elements in one call: x, y, width, height of each. A width below 0 stands for no box. */
+  getRects(ids: readonly NodeId[]): Float32Array
   /** `getClientRects()`: one entry for each line of inline content. */
   getLineRects(id: NodeId): Rect[]
   getMetrics(id: NodeId): BoxMetrics

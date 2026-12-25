@@ -94,6 +94,50 @@ time use the same temporary file), and give Godot a release keystore through the
 numbers: use them only to compare two builds on the same machine. The fixture also
 runs with a desktop Godot, which gives the same loops on the host.
 
+## Draw Only What Changed
+
+Godot draws every frame, whether or not something changed. New projects and the
+demo apps therefore turn on the low processor mode of Godot in `project.godot`:
+
+```ini
+[application]
+
+run/low_processor_mode=true
+```
+
+An older project gets it by adding this line. `_process`, timers, signals and
+`requestAnimationFrame` still run in every frame. Only the drawing waits until
+the rendering server has a change. CSS animations and transitions, scrolling, the
+caret, videos, camera pictures, tweens, particles and shaders with `TIME` are
+such changes.
+
+`scripts/test-redraw.mjs` proves it. It runs each of these with and without the
+setting, and compares the drawn frames:
+
+```bash
+npm run test:redraw
+npm run test:redraw -- --renderer forward_plus --fps 120
+```
+
+Turn it off, or raise its limit, in these cases:
+
+- **The picture must have more than about 145 frames in a second.** Godot sleeps
+  6.9 ms between two frames in this mode. A smaller
+  `run/low_processor_mode_sleep_usec` raises the limit. Displays with 60, 90 and
+  120 Hz are not affected.
+- **A game that draws something new in every frame.** It loses nothing with the
+  setting, but it gains nothing either.
+- **Something draws past the rendering server.** Examples are a native add-on
+  that writes to a texture of the graphics card by itself, and work on the main
+  `RenderingDevice`. Godot does not see these changes. Call `queue_redraw()` on
+  the node that shows them, or turn the setting off.
+- **Code waits for `RenderingServer.frame_post_draw`.** Without a change that
+  signal does not come. Call `RenderingServer.force_draw()`, or change something
+  first.
+
+`OS.low_processor_usage_mode` changes the mode while the app runs, for example for
+one screen with a game.
+
 ## Large Lists
 
 Use `<VirtualList>` when a screen can render more rows than are visible.
@@ -218,6 +262,230 @@ runner or device.
 measures generated-class and reflected-class calls, property reads, object
 creation, first use of a class, and runtime start, optionally against another
 godot-js-runtime build. It needs the fixture GDExtensions (`build:native -- --fixtures`).
+
+## Compared With A WebView
+
+The same Vue bundle and the same style sheet run on `@vue-godot/dom` with
+`@vue-godot/css`, on Blink and on WebKit. One command builds everything, runs
+the engines one after the other and prints the tables:
+
+```bash
+GODOT_BIN=<Godot> GODOT_JS_RUNTIME=<addons/godot_js_runtime of a release> \
+CHROME_BIN=<Chrome for Testing> node scripts/bench-webview.mjs
+```
+
+It needs macOS with Xcode, the macOS export template of Godot, and
+`npm run build:native --workspace=packages/css`. `--quick` is a trial of about a
+minute, `--report <file>` prints a file again, and `--profile <step>` samples
+one step and prints what the CSS engine spends it on. The files are in
+`test/fixtures/webview-race`.
+
+- vue-godot is an app that is exported with the release template and the release
+  libraries. The scripts are compiled to bytecode, Vue is the production build.
+- `godot-vapor`, `blink-vapor` and `webkit-vapor` are the same page compiled to
+  Vapor, the mode of Vue 3.6 without a virtual DOM. They need a DOM with support
+  for it and are not in the comparison by default: set `--engines`, and
+  `VAPOR_CHECKOUT` to a checkout that has both.
+- Blink is Chrome for Testing without a window. WebKit is a small app around
+  `WKWebView`. All have 412 × 915 CSS pixels at a ratio of 2.
+- `list` has 143 rows of 7 elements, `mixed` 40 cards of 25 elements with wrapped
+  text, a grid, checkboxes and drawings.
+
+### What The Numbers Mean
+
+The page takes the times itself, with the same code everywhere.
+
+| Number                       | From                                                           | To                                                                                                          |
+| ---------------------------- | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| js                           | before the change                                              | Vue has written its changes to the document. In Godot this includes the call that gives them to the engine. |
+| layout                       | end of `js`                                                    | `getBoundingClientRect()` returns, so styles and positions are up to date                                   |
+| paint                        | browsers: the animation frame callback. Godot: end of `layout` | browsers: the main thread has painted and handed over the frame. Godot: the drawing commands are written.   |
+| drawing of Godot             | `frame_pre_draw`                                               | `frame_post_draw`, with the swap of the buffers. Browsers do this work in other processes.                  |
+| first content                | the start of the process                                       | the first mount and its frame are done                                                                      |
+| instructions, processor time | before a test                                                  | after it, all threads of all processes: for a browser its main, renderer, GPU and network process           |
+| key                          | the key event reaches the process                              | the end of that frame on the main thread                                                                    |
+
+The times of the main thread leave out what browsers do elsewhere, and the
+drawing of Godot has no counterpart there. Only the instructions and the
+processor time of all processes have everything on both sides. The instructions
+are the better of the two: they hardly change with the load of the computer.
+macOS counts them for each process; Android does not.
+
+Browsers show a picture after the main thread is done, one or two frames later,
+so their time from a key to the picture is longer than the number in the table.
+
+A value is the median of a process, and the table has the median of the
+processes with the lowest and the highest one. An engine wins only when the
+ranges do not touch. `cold` is the first time in a new process, `hot` is after
+20 rounds.
+
+daisyUI lays a picture of noise over buttons (`--fx-noise`). WebKit draws it
+with a filter for 15 ms in each frame although it cannot be seen. The page turns
+it off for all engines.
+
+### Results
+
+2026-12-25, MacBook with an M3 Pro, 36 processes in turns, at least three for each
+cell. Other programs were running: the load was 10 to 62, 19 in the middle, on 12
+cores. The code is commit 5c259df with `godot-js-runtime` 0.4.0. The columns with
+Vapor use `packages/dom` of the branch that adds it.
+
+The two signs behind vue-godot compare it with Blink and with WebKit in the same
+mode of Vue: `+` is better, `−` is worse, `=` means that the ranges touch.
+
+Million instructions of all threads and processes for one change, hot, without
+what the engine uses at rest:
+
+|                         | vue-godot | Blink | WebKit | vue-godot, Vapor | Blink, Vapor | WebKit, Vapor |
+| ----------------------- | --------- | ----- | ------ | ---------------- | ------------ | ------------- |
+| list: mount or unmount  | 148 −−    | 65.4  | 138    | 132 −+           | 64.8         | 141           |
+| list: one class         | 38.5 −−   | 10.6  | 10.2   | 3.91 ++          | 7.62         | 8.29          |
+| list: 50 texts          | 48.1 −+   | 32.5  | 60.8   | 15.7 ++          | 26.9         | 56.6          |
+| list: reverse           | 74.5 ++   | 121   | 249    | 39.8 ++          | 121          | 248           |
+| list: theme             | 75.8 ++   | 169   | 209    | 75.6 ++          | 164          | 210           |
+| list: one key           | 3.12 ++   | 20.1  | 25.8   | < 0.5 ++         | 17.9         | 23.0          |
+| mixed: mount or unmount | 147 −−    | 54.1  | 96.9   | 122 −−           | 52.9         | 96.7          |
+| mixed: one class        | 19.4 −−   | 14.6  | 13.0   | 0.96 ++          | 13.6         | 11.2          |
+| mixed: 50 texts         | 25.7 ++   | 29.4  | 67.6   | 8.65 ++          | 28.7         | 67.2          |
+| mixed: reverse          | 64.3 ++   | 98.0  | 167    | 45.6 ++          | 109          | 166           |
+| mixed: theme            | 83.5 ++   | 172   | 272    | 83.5 ++          | 183          | 272           |
+
+Milliseconds of the main thread for one change, hot (js, layout and paint). The
+drawing of Godot adds 1.96 to 2.09 ms to each frame, and is not in the table:
+
+|                  | vue-godot | Blink | WebKit | vue-godot, Vapor | Blink, Vapor | WebKit, Vapor |
+| ---------------- | --------- | ----- | ------ | ---------------- | ------------ | ------------- |
+| list: mount      | 20.1 −−   | 6.18  | 15.5   | 18.0 −−          | 6.15         | 15.4          |
+| list: unmount    | 3.36 −−   | 0.82  | 1.58   | 3.57 −−          | 0.82         | 1.56          |
+| list: one class  | 3.08 −−   | 0.87  | 0.80   | 0.66 ==          | 0.76         | 0.60          |
+| list: 50 texts   | 3.78 ==   | 2.64  | 4.14   | 1.68 ++          | 2.13         | 3.84          |
+| list: reverse    | 5.71 ++   | 7.09  | 16.8   | 3.26 ++          | 6.85         | 16.8          |
+| list: theme      | 4.27 ++   | 6.67  | 8.84   | 4.39 ++          | 6.66         | 8.76          |
+| mixed: mount     | 20.3 −−   | 5.19  | 9.04   | 17.2 −−          | 5.28         | 9.14          |
+| mixed: unmount   | 2.90 −−   | 0.73  | 1.60   | 3.10 −−          | 0.80         | 1.60          |
+| mixed: one class | 2.13 −−   | 0.87  | 0.66   | 0.68 +=          | 0.88         | 0.54          |
+| mixed: 50 texts  | 2.51 +=   | 2.89  | 3.02   | 1.41 ++          | 2.86         | 2.90          |
+| mixed: reverse   | 5.96 =+   | 5.78  | 10.2   | 4.79 ++          | 6.46         | 10.00         |
+| mixed: theme     | 5.09 =+   | 5.49  | 7.96   | 5.32 =+          | 5.81         | 8.04          |
+
+At rest, and the rest:
+
+|                                  | vue-godot | Blink | WebKit | vue-godot, Vapor | Blink, Vapor | WebKit, Vapor |
+| -------------------------------- | --------- | ----- | ------ | ---------------- | ------------ | ------------- |
+| processor, % of one core         | 9.35 −−   | 0.16  | 0.16   | 8.11 −−          | 0.18         | 0.13          |
+| million instructions in a second | 406 −−    | 5.10  | 3.59   | 409 −−           | 6.46         | 3.38          |
+| memory at rest, MB               | 317 −−    | 180   | 140    | 292 −−           | 173          | 139           |
+| first content, ms                | 929 ==    | 1771  | 761    | 889 ==           | 1011         | 730           |
+| key to the end of its frame, ms  | 2.67 −−   | 0.85  | 1.64   | 1.99 −=          | 0.88         | 1.44          |
+
+### Where The Instructions Of vue-godot Go
+
+Million instructions of the main thread, hot. They differ by less than 1 %
+between processes.
+
+|                        | Vue and the DOM | the call with the changes | styles, layout and text | paint | drawing | all  |
+| ---------------------- | --------------- | ------------------------- | ----------------------- | ----- | ------- | ---- |
+| list: mount            | 87.1            | 19.5                      | 147                     | 25.1  | 6.30    | 285  |
+| list: mount, Vapor     | 55.1            | 19.5                      | 147                     | 25.1  | 6.29    | 253  |
+| list: unmount          | 10.4            | 17.3                      | 0.20                    | 0.06  | 1.18    | 29.1 |
+| list: unmount, Vapor   | 9.48            | 17.3                      | 0.21                    | 0.06  | 1.18    | 28.2 |
+| list: one class        | 35.1            | 0                         | 0.50                    | 2.99  | 6.07    | 44.8 |
+| list: one class, Vapor | 0.14            | 0                         | 0.50                    | 2.99  | 6.07    | 9.75 |
+| list: 50 texts         | 35.7            | 0.26                      | 6.41                    | 3.93  | 6.01    | 52.3 |
+| list: 50 texts, Vapor  | 3.51            | 0.26                      | 6.41                    | 3.93  | 6.01    | 20.1 |
+| list: reverse          | 38.0            | 1.29                      | 31.8                    | 3.34  | 6.12    | 80.5 |
+| list: theme            | 0.06            | 0                         | 31.5                    | 20.2  | 6.20    | 57.9 |
+| mixed: mount           | 104             | 20.2                      | 130                     | 30.6  | 5.21    | 290  |
+| mixed: theme           | 0.06            | 0                         | 28.7                    | 28.8  | 5.05    | 62.7 |
+| mixed: reverse         | 19.7            | 0.25                      | 27.8                    | 20.7  | 4.92    | 73.4 |
+
+`--profile` splits the column with the styles. The shares are of time, not of
+instructions, so they are estimates:
+
+|              | styles | styles of pseudo elements | shaping text | breaking lines | boxes |
+| ------------ | ------ | ------------------------- | ------------ | -------------- | ----- |
+| list: mount  | 9 %    | 8 %                       | 35 %         | 24 %           | 25 %  |
+| mixed: mount | 9 %    | 9 %                       | 39 %         | 25 %           | 18 %  |
+| 50 texts     | 0 %    | 0 %                       | 40 %         | 1 %            | 58 %  |
+| reverse      | 44 %   | 49 %                      | 0 %          | 0 %            | 7 %   |
+| theme        | 50 %   | 50 %                      | 0 %          | 0 %            | 0 %   |
+
+What this says about the steps that lose:
+
+- **One class and 50 texts** are the virtual DOM. Vue compares the whole page to
+  find one change, and QuickJS has no compiler for it. With Vapor 99.6 % and 90 %
+  of these instructions are gone. Then both steps need fewer instructions than in
+  both browsers, also when those use Vapor. In time of the main thread, 50 texts
+  win and one class is about even. With the drawing of Godot one class still
+  takes longer, because that costs the same for a small change as for a large one.
+- **Mount** is text first: 60 % of the layout is shaping and line breaking in the
+  text server of Godot. Browsers keep the glyphs of words they have seen; here the
+  same word on 143 buttons is shaped 143 times. Then comes the script, and
+  then the paint: all boxes get drawing commands, also those far below the screen.
+- **Unmount** is the release of boxes and paragraphs. It has few instructions but
+  is slow, because every paragraph takes locks and frees memory.
+- **At rest** Godot draws 60 frames in a second whether or not something changed.
+  New projects do not, see [Draw Only What Changed](#draw-only-what-changed). The
+  tables show Godot without that setting. `--engines godot,godot-low --phases idle`
+  compares the two: 431 million instructions in a second become 25, 9.2 % of a core
+  become 1.3 %, and 286 MB become 169 MB (three processes each).
+- **A key** costs less work than in the browsers. The time to the end of its
+  frame is longer because Godot also draws on the main thread. On macOS about
+  0.9 ms of that is a wait: the desktop version of the Compatibility renderer asks
+  the graphics driver for the time in every frame. It does not on Android.
+
+Scrolling is not in this comparison.
+
+### Where The Memory Goes
+
+The `list` page at rest, in MB, from `footprint` of macOS. This is a start without
+the steps of the test. After all of them it is about 30 MB more. In the same test
+Blink has 135 MB and WebKit 82 MB, so vue-godot still needs more than both.
+
+|                                                | draws every frame | draws only what changed |
+| ---------------------------------------------- | ----------------- | ----------------------- |
+| kept by the graphics driver                    | 122               | 18                      |
+| textures and buffers                           | 16                | 9                       |
+| pictures of the window                         | 29                | 23                      |
+| allocated by Godot, the page and macOS         | 97                | 97                      |
+| rest                                           | 22                | 16                      |
+| **all**                                        | **286**           | **163**                 |
+| for comparison: a Godot app that shows nothing | 245               | 124                     |
+
+The driver takes its 122 MB while it draws, and gives them back some seconds after
+the last frame. An app with something that always moves keeps them.
+
+Of the allocated memory, by the code that asked for it (one process):
+
+|                                                                          | MB  |
+| ------------------------------------------------------------------------ | --- |
+| Godot itself, about half of it for the tables of its classes and methods | 59  |
+| JavaScript: the heap, the code and the bindings                          | 15  |
+| text and drawing objects of Godot for the CSS engine                     | 14  |
+| graphics driver                                                          | 6   |
+| macOS                                                                    | 6   |
+| CSS engine                                                               | 4   |
+
+Two things are not in this page and can cost more than all of it:
+
+- **The renderer.** The same empty app takes 245 MB with Compatibility, 532 MB
+  with Mobile and 529 MB with Forward+, or 124, 336 and 362 MB when it draws only
+  what changed (median of three processes, macOS). Choose Compatibility for an app
+  that needs no effects of the other two.
+- **Chinese text.** The first Chinese character adds 75 MB. The engine reads the
+  whole font file of the system, which has 24 faces, and uses one of them.
+
+### On Android
+
+```bash
+node scripts/bench-webview-android.mjs --build-only
+node scripts/bench-webview-android.mjs --serial <id>
+```
+
+The first command builds two release APKs: vue-godot, and the smallest app around
+the WebView of the system. The second installs both, runs them in turns, prints
+the tables and removes both. `--installed` leaves the installation to you.
+Android tells the processor time of a process but not its instructions.
 
 ## Bundle And Build Hygiene
 

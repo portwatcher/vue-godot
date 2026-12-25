@@ -3,7 +3,9 @@
 //   GODOT_BIN=… node scripts/bench-android.mjs [fixture …] [--html file --css file --name page --font family=file …]
 //     [--arch arm64|x86_64] --export-only
 //   node scripts/bench-android.mjs [page …] --device <serial> [--starts 5] [--installed] [--show 5] [--warm zh-Hans,ja]
+//   node scripts/bench-android.mjs --carets --device <serial> [--installed]
 //
+// `--carets` measures nothing: it checks where the caret is in the text field of the page `controls`.
 // The page `blur` is the one of `blur.mjs`.
 // Needs `npm run build:native -- --platform android` for the architecture and the Android export
 // templates of Godot. A release keystore comes from GODOT_ANDROID_KEYSTORE_RELEASE_PATH, _USER and _PASSWORD.
@@ -14,6 +16,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { benchChanges, printBench, printBlur } from './bench-report.mjs'
+import { caretSteps } from './carets.mjs'
 import { artifacts, BENCH_CLASSES, blurPage, FIXTURES, packageRoot, preparePage } from './lib.mjs'
 
 const APP = 'org.vuegodot.cssbench'
@@ -32,6 +35,7 @@ const { values, positionals } = parseArgs({
     css: { type: 'string' },
     name: { type: 'string', default: 'page' },
     font: { type: 'string', multiple: true, default: [] },
+    carets: { type: 'boolean', default: false },
     installed: { type: 'boolean', default: false },
     'export-only': { type: 'boolean', default: false },
   },
@@ -166,25 +170,41 @@ if (runs) {
     adb('shell', 'am', 'force-stop', APP)
     adb('shell', 'am', 'start', '-n', activity)
   }
+  /** The lines of the app since its start until the last one. */
+  const answers = async () => {
+    let lines = []
+    let pid = ''
+    for (let i = 0; i < 300 && !lines.includes('end'); i++) {
+      await wait(300)
+      // Only the log of this start: the process has its own number, and it can be gone already.
+      pid ||= adb('shell', `pidof ${APP} || true`).trim()
+      if (!pid) continue
+      lines = adb('logcat', '-d', '-v', 'raw', `--pid=${pid}`).split('\n').filter((l) => l.startsWith('[css-bench] ')).map((l) => l.slice(12).trim())
+    }
+    if (!lines.includes('end')) throw new Error(`No result from the app${pid ? `\n${adb('logcat', '-d', `--pid=${pid}`).slice(-4000)}` : ': it did not start'}`)
+    return lines.filter((l) => l !== 'end').map((l) => JSON.parse(l))
+  }
   const pages = positionals.length ? positionals : FIXTURES
-  if (values.show) {
+  if (values.carets) {
+    const { chrome } = await preparePage('controls', { extraClasses: BENCH_CLASSES })
+    const field = chrome.nodes.find((node) => node.attributes?.placeholder === 'Your name').id
+    const steps = caretSteps(field)
+    start({ pages: ['controls'], input: { steps: steps.map(([step]) => step), prevent: [], listen: [], texts: [field], scroller: field } })
+    const found = await answers()
+    if (found.length !== steps.length) throw new Error(`${found.length} answers for ${steps.length} steps`)
+    steps.forEach(([step, check], index) => {
+      check(found[index].step)
+      console.log(`ok ${step.do} ${step.to ?? step.text?.length ?? ''}: ${found[index].step.aside.toFixed(1)}`)
+    })
+    console.log(`carets: ${steps.length} of ${steps.length} steps passed on ${model}`)
+  } else if (values.show) {
     start({ pages: [pages[0]], show: Number(values.show), warm: values.warm })
   } else {
     for (const name of pages) {
       const results = []
       for (let count = 0; count < Number(values.starts); count++) {
         start({ pages: [name], rounds: Number(values.rounds), warm: values.warm, run: `${name}-${count}` })
-        let lines = []
-        let pid = ''
-        for (let i = 0; i < 300 && !lines.includes('end'); i++) {
-          await wait(300)
-          // Only the log of this start: the process has its own number, and it can be gone already.
-          pid ||= adb('shell', `pidof ${APP} || true`).trim()
-          if (!pid) continue
-          lines = adb('logcat', '-d', '-v', 'raw', `--pid=${pid}`).split('\n').filter((l) => l.startsWith('[css-bench] ')).map((l) => l.slice(12).trim())
-        }
-        if (!lines.includes('end')) throw new Error(`No result from the app${pid ? `\n${adb('logcat', '-d', `--pid=${pid}`).slice(-4000)}` : ': it did not start'}`)
-        const result = Object.assign({}, ...lines.filter((l) => l !== 'end').map((l) => JSON.parse(l)))
+        const result = Object.assign({}, ...(await answers()))
         if (result.about.run !== `${name}-${count}`) throw new Error('The app did not read its options')
         // An older package answers with zeros for a page that it does not have.
         if (!result.about.elements) {

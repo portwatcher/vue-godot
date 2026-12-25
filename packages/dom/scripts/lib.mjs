@@ -1,5 +1,5 @@
 // Shared steps of the benchmark and the slice proof: bundle, Godot project, run.
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -7,6 +7,7 @@ import { compileScript, parse } from '@vue/compiler-sfc'
 import { build } from 'esbuild'
 import { compileCss } from '../../css/dist/compiler/index.js'
 import { FONT, tailwind } from '../../css/scripts/lib.mjs'
+import { windowless } from '../../css/scripts/windowless.mjs'
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const artifacts = path.join(root, '.artifacts')
@@ -81,6 +82,48 @@ export async function createProject(entry, { platform = 'macos', arch = 'arm64',
   return fs.statSync(path.join(project, 'dist/main.js')).size
 }
 
+/** Exports `entry` with its job inside the package. `options` are more fields of the job. */
+export async function exportAndroid(entry, { apk, app, name, arch, job, options, settings = '' }) {
+  await createProject(entry, { platform: 'android', arch, settings: `[display]\nwindow/handheld/orientation=1\nwindow/size/viewport_width=${VIEWPORT[0]}\nwindow/size/viewport_height=${VIEWPORT[1]}\n[audio]\ndriver/driver.android="Dummy"\n${settings}` })
+  fs.mkdirSync(path.join(project, 'bench'))
+  // Godot would import a font and leave the original out, so every file gets a neutral name.
+  const inside = (file) => {
+    fs.copyFileSync(file, path.join(project, 'bench', `${path.basename(file)}.bin`))
+    return `res://bench/${path.basename(file)}.bin`
+  }
+  const inApk = { ...job, font: { ...job.font, file: inside(job.font.file) }, ua: inside(job.ua), table: inside(job.table) }
+  fs.writeFileSync(path.join(project, 'bench/job.json'), JSON.stringify({ ...inApk, ...options }))
+  fs.writeFileSync(path.join(project, 'export_presets.cfg'), `[preset.0]
+name="Android"
+platform="Android"
+runnable=true
+export_filter="all_resources"
+include_filter="bench/*,dist/*.js"
+exclude_filter=""
+export_path=""
+script_export_mode=2
+[preset.0.options]
+gradle_build/use_gradle_build=false
+architectures/armeabi-v7a=false
+architectures/arm64-v8a=${arch === 'arm64'}
+architectures/x86=false
+architectures/x86_64=${arch === 'x86_64'}
+package/unique_name="${app}"
+package/name="${name}"
+package/signed=true
+permissions/internet=true
+`)
+  // The editor stops the adb server when it ends: it gets one of its own.
+  const env = { ...process.env, ANDROID_ADB_SERVER_PORT: '5147' }
+  const run = (...args) => spawnSync(process.env.GODOT_BIN, ['--headless', '--audio-driver', 'Dummy', '--path', project, ...args], { encoding: 'utf8', timeout: 300_000, env })
+  fs.rmSync(apk, { force: true })
+  run('--import')
+  // A debug export, because only that one lets `run-as` write the options. The libraries are the release ones.
+  const { stdout, stderr } = run('--export-debug', 'Android', apk)
+  if (!fs.existsSync(apk)) throw new Error(`Godot wrote no APK\n${stdout}\n${stderr}`)
+  console.log(`${path.relative(process.cwd(), apk)}: ${(fs.statSync(apk).size / 1e6).toFixed(1)} MB`)
+}
+
 function write(name, data) {
   fs.mkdirSync(artifacts, { recursive: true })
   fs.writeFileSync(path.join(artifacts, name), data)
@@ -106,10 +149,12 @@ export async function runProject(name, job, { window = false, vsync = false } = 
   fs.rmSync(out, { force: true })
   const jobFile = write(`${name}.job.json`, JSON.stringify({ ...job, out }))
   // The scripts quit by themselves; the frame limit ends a run whose script failed.
-  const args = ['--path', project, '--audio-driver', 'Dummy', '--quit-after', '20000', ...(window ? ['--resolution', VIEWPORT.join('x'), ...(vsync ? [] : ['--disable-vsync'])] : ['--headless']), '--', jobFile]
+  const args = ['--path', project, '--audio-driver', 'Dummy', '--quit-after', '20000', ...(window ? (vsync ? [] : ['--disable-vsync']) : ['--headless']), '--', jobFile]
+  // `window` is a run that draws. No window comes up on a Mac.
+  const [command, all] = window ? windowless(process.env.GODOT_BIN, args, VIEWPORT) : [process.env.GODOT_BIN, args]
   let output = ''
   const status = await new Promise((done, fail) => {
-    const child = spawn(process.env.GODOT_BIN, args, { timeout: 60_000 })
+    const child = spawn(command, all, { timeout: 180_000 })
     for (const stream of [child.stdout, child.stderr]) stream.on('data', (data) => (output += data))
     child.on('error', fail).on('close', (code, signal) => done(code ?? signal))
   })

@@ -113,6 +113,27 @@ pub struct Pointer {
 /// The moves in this time before the release give the speed of a throw.
 const THROW_MS: f64 = 100.0;
 
+/// The slope at time 0 of the line, or of the parabola, that is closest to the points.
+fn slope(points: impl Iterator<Item = (f64, f64)> + Clone, bent: bool) -> f64 {
+    let count = points.clone().count() as f64;
+    let mean = |f: &dyn Fn(f64, f64) -> f64| points.clone().map(|(t, y)| f(t, y)).sum::<f64>() / count;
+    let (t1, t2, y) = (mean(&|t, _| t), mean(&|t, _| t * t), mean(&|_, y| y));
+    let tt = mean(&|t, _| (t - t1) * (t - t1));
+    let ty = mean(&|t, v| (t - t1) * (v - y));
+    if tt <= 0.0 {
+        return 0.0;
+    }
+    if !bent {
+        return ty / tt;
+    }
+    let ts = mean(&|t, _| (t - t1) * (t * t - t2));
+    let ss = mean(&|t, _| (t * t - t2) * (t * t - t2));
+    let sy = mean(&|t, v| (t * t - t2) * (v - y));
+    let det = tt * ss - ts * ts;
+    // Too few different times for a parabola.
+    if det <= 1e-9 * tt * ss { ty / tt } else { (ty * ss - sy * ts) / det }
+}
+
 impl Pointer {
     /// Keeps the last three places too when frames are so slow that they are old.
     fn remember(&mut self, now: f64) {
@@ -124,12 +145,29 @@ impl Pointer {
 
     /// Pixels in a second at the release, which is the last sample. The host joins the moves of one frame, and their time is
     /// the time of the frame.
+    ///
+    /// Android puts a parabola through the places and takes its slope at the end, because a throw gets faster until the
+    /// finger leaves. With times that are only those of frames the parabola alone shakes, so a line through the same
+    /// places holds it.
     fn velocity(&self) -> [f32; 2] {
-        let last = self.samples[self.samples.len() - 1];
-        let recent = self.samples.iter().position(|(t, _)| last.0 - t <= THROW_MS).unwrap_or(0);
-        let first = if self.samples[recent].1 == last.1 { self.samples[0] } else { self.samples[recent] };
-        let time = (last.0 - first.0) as f32 / 1000.0;
-        std::array::from_fn(|i| if time > 0.0 { (first.1[i] - last.1[i]) / time } else { 0.0 })
+        let mut samples = &self.samples[..];
+        // The release repeats the last place, some time later.
+        if let [.., before, last] = samples {
+            if samples.len() > 2 && before.1 == last.1 && last.0 - before.0 < 50.0 {
+                samples = &samples[..samples.len() - 1];
+            }
+        }
+        let last = samples[samples.len() - 1];
+        let recent = samples.iter().position(|(t, _)| last.0 - t <= THROW_MS).unwrap_or(0);
+        if samples[recent].1 != last.1 {
+            samples = &samples[recent..];
+        }
+        std::array::from_fn(|i| {
+            let places = || samples.iter().map(|(t, p)| ((t - last.0) / 1000.0, f64::from(last.1[i] - p[i])));
+            let line = slope(places(), false);
+            let bent = if samples.len() > 3 { slope(places(), true) } else { line };
+            (if bent * line > 0.0 { 0.7 * bent + 0.3 * line } else { line }) as f32
+        })
     }
 }
 
@@ -730,8 +768,8 @@ impl Engine {
             let previous = p.samples.iter().rev().nth(1).map_or(now, |s| s.0);
             let rested = now - previous >= 50.0 && p.still > 1;
             if !rested && self.nodes[node as usize].layout.is_some() {
-                let velocity = p.velocity();
-                self.fling(node, std::array::from_fn(|i| if axes[i] { velocity[i] } else { 0.0 }), now);
+                let (velocity, with_drag) = (p.velocity(), p.still == 0);
+                self.fling(node, std::array::from_fn(|i| if axes[i] { velocity[i] } else { 0.0 }), now, with_drag);
             }
             self.input.pointers.remove(index);
             return;
@@ -1307,7 +1345,8 @@ impl Engine {
     pub fn frame(&mut self, now: f64) {
         self.input.now = now;
         self.update();
-        self.advance_scrolls(now);
+        let shown = self.scroll.pace.next(now);
+        self.advance_scrolls(shown);
         self.advance_motions(now);
         self.advance_pictures(now);
         self.blink();
@@ -1325,9 +1364,13 @@ impl Engine {
                 self.send_pointer("contextmenu", target, &input, 0, 0, Act::None);
             }
         }
-        for node in std::mem::take(&mut self.scroll.moved) {
+        // Who watches where elements are has nothing to do until they went far enough.
+        let adrift = !self.scroll.moved.is_empty() && std::mem::take(&mut self.scroll.adrift);
+        for (node, before) in std::mem::take(&mut self.scroll.moved) {
             let id = self.public(node);
-            self.push_event("scroll", id, "", Act::None);
+            let distance = self.scroll_distance(node, before);
+            let fields = if adrift || !distance.is_finite() { String::new() } else { format!("\"distance\":{distance}") };
+            self.push_event("scroll", id, &fields, Act::None);
             if !self.scroll.ending.contains(&node) {
                 self.scroll.ending.push(node);
             }

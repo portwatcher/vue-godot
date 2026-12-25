@@ -6,7 +6,7 @@ on:
       - '.github/workflows/css-native.yml'
       - 'package*.json'
       - 'packages/css/**'
-      - 'packages/desktop/scripts/build-native.mjs'
+      - 'scripts/utils/native-addon.mjs'
       - 'packages/godot-js-runtime/native/deps.lock.json'
       - 'packages/godot-js-runtime/scripts/**'
   push:
@@ -17,7 +17,7 @@ on:
       - '.github/workflows/css-native.yml'
       - 'package*.json'
       - 'packages/css/**'
-      - 'packages/desktop/scripts/build-native.mjs'
+      - 'scripts/utils/native-addon.mjs'
       - 'packages/godot-js-runtime/native/deps.lock.json'
       - 'packages/godot-js-runtime/scripts/**'
   workflow_dispatch:
@@ -143,3 +143,69 @@ jobs:
         run: |
           npm run build --workspace=packages/css
           npm run smoke --workspace=packages/css
+
+  windows:
+    # Visual Studio 2022 with the x64 C++ tools and the Windows SDK.
+    runs-on: windows-2022
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Build vuegodot_css (x86_64, debug + release)
+        shell: bash
+        run: npm run build:native --workspace=packages/css -- --target all
+
+      - name: Keep the libraries
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-css-windows-x86_64
+          path: packages/css/addon/vuegodot_css/bin/*.dll
+          if-no-files-found: error
+
+      - name: Setup official Godot
+        uses: ./.github/actions/setup-godot
+        with:
+          version: 4.8-stable
+
+      - name: Build the package
+        id: package
+        run: npm run build --workspace=packages/css
+
+      # Each of the three checks runs, also when one before it failed.
+      - name: Draw pages and compare boxes and pictures with Chrome (release library)
+        shell: bash
+        run: npm run parity --workspace=packages/css -- login-card layout-mix controls grid-areas borders --picture --min 95
+
+      - name: The same boxes with the add-on as an app installs it (debug library)
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        shell: bash
+        run: npm run parity --workspace=packages/css -- login-card layout-mix --shipped --min 95
+
+      - name: Smoke test with real input events
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
+        run: npm run smoke --workspace=packages/css
+
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-css-windows-pictures
+          path: packages/css/.artifacts/*.png
+          include-hidden-files: true
+          if-no-files-found: warn

@@ -12,6 +12,7 @@ config_version=5
 
 config/name="Desktop Companion Demo"
 run/main_scene="res://app.tscn"
+run/low_processor_mode=true
 config/features=PackedStringArray("4.8", "Mobile")
 config/icon="res://icon.svg"
 config/auto_accept_quit=false

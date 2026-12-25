@@ -1,3 +1,5 @@
+import { shallowReactive } from 'vue'
+
 export interface Row {
   id: number
   title: string
@@ -8,6 +10,12 @@ export interface PageState {
   open: boolean
   chosen: number
   rows: Row[]
+  /** Scroll position of the virtual list. */
+  top: number
+}
+
+export function createState(): PageState {
+  return shallowReactive({ open: true, chosen: -1, rows: createRows(), top: 0 })
 }
 
 /** 143 rows of 7 elements, the list of the benchmark in `packages/css`. */
