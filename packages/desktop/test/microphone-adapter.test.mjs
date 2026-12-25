@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { ALL_NATIVE_FEATURES, installManualScheduler, installNative, resetAll } from './helpers.mjs'
 
-const { installDesktop } = await import('../dist/index.js')
+const { installDesktop, startMicrophoneCapture } = await import('../dist/index.js')
 const { deviceCapabilities, registerDeviceCapability } = await import('@vue-godot/device')
 const { mediaDevices } = await import('@vue-godot/browser')
 
@@ -125,6 +125,29 @@ test('the track ends when its device goes away and when a newer capture starts',
   assert.deepEqual([ended, second.readyState, blocks.length], [['first', 'second'], 'ended', 0])
   second.stop()
   assert.equal(microphone.closed(), closed, 'the add-on has closed it itself')
+})
+
+test('a capture that the app starts itself takes the microphone from a track, and the track ends', async (t) => {
+  const microphone = install(t)
+  const [track] = (await mediaDevices.getUserMedia({ audio: true })).getAudioTracks()
+  const heard = { track: listen(track).blocks, own: [], reasons: [], ended: 0 }
+  track.onended = () => heard.ended++
+  const own = () =>
+    startMicrophoneCapture({ onBlock: (one) => heard.own.push(one), onError: ({ reason }) => heard.reasons.push(reason) })
+  const capture = await own()
+  assert.deepEqual([track.readyState, heard.ended, capture.running], ['ended', 1, true])
+  microphone.send(block([0.5]))
+  assert.deepEqual([heard.track.length, heard.own.length], [0, 1])
+  track.stop()
+  assert.equal(capture.running, true)
+  // And the other way around.
+  const [next] = (await mediaDevices.getUserMedia({ audio: true })).getAudioTracks()
+  assert.deepEqual([capture.running, heard.reasons, next.readyState], [false, ['superseded'], 'live'])
+  next.stop()
+  const last = await own()
+  last.stop()
+  await Promise.resolve()
+  assert.deepEqual([heard.reasons, heard.ended], [['superseded'], 1], 'not for its own stop()')
 })
 
 test('a receiver that stops the track gets no more blocks', async (t) => {

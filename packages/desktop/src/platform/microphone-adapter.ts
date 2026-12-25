@@ -26,6 +26,12 @@ const SILENCE = { rms: 0, peak: 0 }
 /** Why the device was not even tried. */
 const NOT_OPENED = new Set<MicrophoneCaptureFailureReason>(['not-determined', 'not-granted', 'no-device', 'unsupported'])
 
+/** Why a running capture ended. The microphone has only one, and the app can start one itself. */
+const REASONS: Partial<Record<MicrophoneCaptureFailureReason, MicrophoneCaptureEnd['reason']>> = {
+  'device-lost': 'device-lost',
+  superseded: 'replaced',
+}
+
 /** Lets the sound of one capture go to its receivers. */
 class Outputs {
   muted = false
@@ -112,10 +118,8 @@ export function createMicrophoneCaptureAdapter(): MicrophoneCaptureAdapter {
       blockMs: request.blockMs,
       maxQueueMs: request.maxQueueMs,
       onBlock: (block) => outputs.deliver(block),
-      onError: ({ reason, message }) => running.end({ reason: reason === 'device-lost' ? reason : 'failed', message }),
+      onError: ({ reason, message }) => running.end({ reason: REASONS[reason] ?? 'failed', message }),
     })
-    // The microphone has one capture. Without a permission the old one goes on.
-    if (current && !current.handle.running) current.end({ reason: 'replaced' })
     try {
       capture = await starting
     } catch (error) {
