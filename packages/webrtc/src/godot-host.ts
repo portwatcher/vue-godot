@@ -8,14 +8,20 @@ import {
   PackedByteArray,
   ProjectSettings,
   SceneTree,
+  type AudioStream,
   type RefCounted,
+  type Texture2D,
+  type Vector2i,
 } from 'godot'
+import type { DeviceAudioOutput } from '@vue-godot/device'
 import type {
   Frames,
   Host,
   NativeConnection,
   NativeEvent,
   NativeMessage,
+  NativeScreen,
+  NativeSpeaker,
 } from './native.js'
 import { textDecoder } from './text.js'
 
@@ -32,7 +38,69 @@ interface RtcConnection extends RefCounted {
   command(json: string): boolean
   send(key: number, binary: boolean, data: PackedByteArray): void
   take_events(): GodotArray
+  show(mid: string, screen: RtcScreen): void
+  play(mid: string, speaker: RtcSpeaker): void
+  get_microphone(mid: string): Callable
   close(): void
+}
+
+interface RtcScreen extends RefCounted {
+  get_texture(): Texture2D
+  get_size(): Vector2i
+  update(show: boolean): boolean
+  follow(speaker: RtcSpeaker | null): void
+  set_delay(milliseconds: number): void
+  close(): void
+}
+
+interface RtcSpeaker extends AudioStream {
+  set_delay(milliseconds: number): void
+  close(): void
+}
+
+// SAFETY: the classes come from the add-on, so the typings of Godot do not know them.
+const instantiate = <T>(name: string): T => ClassDB.instantiate(name) as unknown as T
+
+class Screen implements NativeScreen {
+  readonly native = instantiate<RtcScreen>('RtcScreen')
+  readonly texture = this.native.get_texture()
+  width = 0
+  height = 0
+
+  update(show = true): boolean {
+    if (!this.native.update(show)) return false
+    const size = this.native.get_size()
+    this.width = Number(size.x)
+    this.height = Number(size.y)
+    return true
+  }
+
+  follow(sound: DeviceAudioOutput | null): void {
+    this.native.follow(sound instanceof Speaker ? sound.native : null)
+  }
+
+  setDelay(delay: number): void {
+    this.native.set_delay(delay)
+  }
+
+  close(): void {
+    this.native.close()
+    this.width = this.height = 0
+  }
+}
+
+class Speaker implements NativeSpeaker {
+  readonly native = instantiate<RtcSpeaker>('RtcSpeaker')
+
+  readonly stream = this.native
+
+  setDelay(delay: number): void {
+    this.native.set_delay(delay)
+  }
+
+  close(): void {
+    this.native.close()
+  }
 }
 
 /** The add-on is in the project and works on this platform. */
@@ -41,8 +109,7 @@ export function hasNativePart(): boolean {
 }
 
 function open(): NativeConnection {
-  // SAFETY: the class comes from the add-on, so the typings of Godot do not know it.
-  const native = ClassDB.instantiate(CLASS_NAME) as unknown as RtcConnection
+  const native = instantiate<RtcConnection>(CLASS_NAME)
   return {
     command(command) {
       if (!native.command(JSON.stringify(command))) {
@@ -73,6 +140,14 @@ function open(): NativeConnection {
       }
       return result
     },
+    show(mid, screen) {
+      if (screen instanceof Screen) native.show(mid, screen.native)
+    },
+    play(mid, speaker) {
+      if (speaker instanceof Speaker) native.play(mid, speaker.native)
+    },
+    // Without JavaScript in between.
+    speak: (mid) => native.get_microphone(mid),
     close: () => native.close(),
   }
 }
@@ -97,4 +172,10 @@ function everyFrame(callback: () => void): Frames {
   }
 }
 
-export const godotHost: Host = { open, everyFrame, certificates }
+export const godotHost: Host = {
+  open,
+  openScreen: () => new Screen(),
+  openSpeaker: () => new Speaker(),
+  everyFrame,
+  certificates,
+}

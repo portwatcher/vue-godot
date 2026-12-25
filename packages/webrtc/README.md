@@ -3,8 +3,8 @@
 `RTCPeerConnection` for Vue Godot. A native Godot add-on does the network, the encryption and the descriptions; the rules of the
 W3C recommendation are in JavaScript.
 
-> **In progress.** Data channels and connections to browsers work on macOS. Tracks arrive and are counted, but there is no picture
-> and no sound yet. [Limits](#limits) has the list.
+> **In progress.** It works on macOS: data channels, received H.264 video and Opus sound, and a microphone that is sent. Android and
+> Windows are next. [Limits](#limits) has the list.
 
 ## Installation
 
@@ -56,13 +56,52 @@ Without the add-on, or on a platform that it does not support, `register` instal
 
 For the global types, add `import '@vue-godot/webrtc/globals'` next to the one of `@vue-godot/browser/globals`.
 
+### Picture and sound
+
+`GodotMediaStreamPlayer` of `@vue-godot/browser` shows a stream as a texture and plays its sound:
+
+```ts
+import { GodotMediaStreamPlayer } from '@vue-godot/browser/media-player'
+
+pc.ontrack = ({ streams: [stream] }) => {
+  const player = new GodotMediaStreamPlayer(stream, {
+    onFrame: () => (textureRect.texture = player.texture),
+  })
+  // At the end, or the decoder goes on:
+  onCallEnd(() => player.close())
+}
+```
+
+In a page of `@vue-godot/dom`, `<video :srcObject="stream">` does all of this: see
+[its README](../dom/README.md#video-of-a-call).
+
+A track does nothing until something plays it, so a stream that nobody looks at costs no decoder. Picture and sound are together:
+the picture waits for the sound. `receiver.jitterBufferTarget` holds both longer, which helps on a bad network. The longer one of
+the two receivers counts, and of a target only the first 2,000 ms.
+
+`track.stop()` of a received track ends its decoder or its sound, and its picture goes away. `transceiver.stop()` also turns the
+microphone of the line off, at once and not when the other side has answered. After `pc.close()` the last picture stays, as in a
+browser.
+
+While nobody takes the sound, for example because the scene tree is paused, nothing piles up: after 200 ms the old sound is
+dropped, and later it goes on with the newest.
+
+The sender changes the size of the pictures with the bandwidth. The texture stays the same object, and `player.width` and
+`player.height` are new in the `onFrame` of the first picture with another size. With `application/run/low_processor_mode` Godot
+draws a frame for each new picture, and none without one.
+
+To send a microphone, use a track that has `connectAudio()`, for example the one of `getUserMedia({ audio: true })` with
+`@vue-godot/android` or `@vue-godot/desktop`: `pc.addTrack(track, stream)`. The encoder gets the sound only while the other side
+wants it, on Android without JavaScript. `track.enabled = false` sends silence, `sender.replaceTrack()` needs no new offer, and
+`track.stop()` gives the microphone back.
+
 ## Provided APIs
 
 | Export | Global | Description |
 |---|---|---|
 | `GodotRTCPeerConnection` | `RTCPeerConnection` | Offers, answers, rollback, trickle ICE, ICE restart, `addTrack`, `addTransceiver`, `getStats` |
 | `GodotRTCDataChannel` | `RTCDataChannel` | Text, `ArrayBuffer`, views and `Blob`; ordered or not, with a limit of time or of repeats, negotiated by the app or in band |
-| `GodotRTCRtpTransceiver`, `GodotRTCRtpSender`, `GodotRTCRtpReceiver` | `RTCRtp…` | The media lines |
+| `GodotRTCRtpTransceiver`, `GodotRTCRtpSender`, `GodotRTCRtpReceiver` | `RTCRtp…` | The media lines; `replaceTrack`, `jitterBufferTarget` |
 | `GodotRTCSessionDescription`, `GodotRTCIceCandidate` | `RTC…` | Values for `JSON.stringify()` |
 | `GodotRTCTrackEvent`, `GodotRTCDataChannelEvent`, `GodotRTCPeerConnectionIceEvent`, `GodotRTCPeerConnectionIceErrorEvent` | `RTC…` | The events |
 | `installWebRTC()` | | Puts the classes on `globalThis`, also `MediaStream` and its tracks. Returns whether the add-on is there. `@vue-godot/webrtc/register` calls it |
@@ -103,36 +142,60 @@ Messages that were on their way when the app calls `close()` still arrive, as in
 ### Statistics
 
 `getStats()` has the entries `peer-connection`, `transport`, `candidate-pair`, `local-candidate`, `remote-candidate`, `inbound-rtp`,
-`outbound-rtp` and `data-channel`, with the usual fields for the way, the round trip, bytes, packets and jitter. The numbers are at
-most 250 ms old, and `timestamp` says when they were taken. A value that is not known is not there.
+`outbound-rtp` and `data-channel`, with the usual fields for the way, the round trip, bytes, packets and jitter. While a track is
+played, its `inbound-rtp` also has `framesDecoded`, `keyFramesDecoded`, `framesDropped`, `frameWidth` and `frameHeight`, or
+`totalSamplesReceived`, `concealedSamples`, `concealmentEvents`, `jitterBufferDelay`, `jitterBufferEmittedCount` and `audioLevel`.
+The numbers are at most 250 ms old, and `timestamp` says when they were taken. A value that is not known is not there.
 
-### `RtcConnection`
+### The classes of the add-on
 
-The Godot class of the add-on, a `RefCounted`. The package is its only caller.
+The package is their only caller. `RtcConnection`, a `RefCounted`:
 
 | Method | Description |
 |---|---|
 | `command(json)` | One command. `native/core/src/protocol.rs` has the list. Returns false for one that it does not know |
 | `send(key, binary, data)` | A message for a data channel |
 | `take_events()` | What happened since the last call: a `String` with JSON, or for a message the key of a channel, whether it is binary, and a `String` or a `PackedByteArray`. A text with a NUL character, or with U+FEFF at its start, comes as bytes in UTF-8, because a `String` cannot have them |
+| `show(mid, screen)`, `play(mid, speaker)` | Gives the received media of a line to an `RtcScreen` or an `RtcSpeaker` |
+| `get_microphone(mid)` | A `Callable` that takes the sound to send: `(pcm16, sample_rate)`, one channel. Any thread may call it at any time. After the end of the connection it does nothing, and `is_valid()` is false |
 | `close()` | Tells the other side and ends the thread. Freeing the object does the same |
+
+`RtcScreen`, a `RefCounted` with a texture. The system decodes the video (VideoToolbox), each screen in a thread of its own. With
+Metal the texture is the picture of the decoder; with OpenGL Godot gets a copy.
+
+| Method | Description |
+|---|---|
+| `get_texture()`, `get_size()` | Always the same `Texture2D`, and the size of its picture |
+| `update(show)` | Once for each frame: takes the picture whose time has come. True for a new one. With `show = false` it is dropped |
+| `follow(speaker)` | The picture waits for this sound, and once a second `update()` looks how long Godot needs from there to the ear. `null` shows it as it comes |
+| `set_delay(milliseconds)` | The shortest wait for late packets |
+| `close()` | Ends the decoder and its thread and frees the pictures |
+| `count_pictures()` | Static, for tests: the decoded pictures that are still in memory |
+
+`RtcSpeaker` is an `AudioStream` with `set_delay()` and `close()`. It fills lost packets, and plays a little faster or slower to keep
+the wait short.
 
 ## Limits
 
-- Received video and sound are not decoded, and nothing is sent for a track. `addTrack()` with a video track throws a
-  `NotSupportedError`: sending video is not planned for the first version.
+- `addTrack()` with a video track throws a `NotSupportedError`: sending video is not planned for the first version.
 - The descriptions have H.264 and Opus. There is no VP8, VP9 or AV1.
 - A description can have 1,000 media lines. `setRemoteDescription()` refuses a longer one.
+- There is no echo cancellation in the package. A microphone next to a loudspeaker needs a source that has it. The one of
+  `@vue-godot/desktop` has none, so use headphones there.
+- `<Video>` of `@vue-godot/html` does not take a `MediaStream` yet. Use `GodotMediaStreamPlayer`, or `<video>` of `@vue-godot/dom`.
+- A picture can have as many pixels as 4096 x 2304. A larger one is not decoded.
 - `setLocalDescription()` takes only what `createOffer()` or `createAnswer()` returned, without changes.
 - There are no provisional answers (`pranswer`), no DTMF, no `RTCDtlsTransport` and `RTCIceTransport` objects, and no ICE over TCP
   without a TURN server.
-- TURN servers relay over IPv4.
+- TURN servers relay over IPv4. The tests use one on the same computer, from the crate `turn-server-proto`. A public one on
+  the internet is not tested yet.
 - A user name for a TURN server can have 509 bytes, as in Chrome.
 - An error inside the native part ends one connection, not the app: its `connectionState` becomes `failed`, its channels close, and
   its open requests fail with an `OperationError`.
 - A look-up of a host name cannot be stopped. When the app ends during one, its thread can live a little longer than the add-on. On
   macOS the app ends normally. Android and Windows are not tested yet.
-- A stopped transceiver keeps its media line, as `inactive`.
+- A stopped transceiver keeps its media line, as `inactive`. The received track of `transceiver.stop()` gets no `ended` event, as
+  after its own `stop()`. Chrome sends one.
 - When an answer refuses the line for data channels, all channels close, as in Chrome, but without its `error` event. Chrome then
   sends `negotiationneeded` after each answer, without an end when the other side always refuses. Here it comes only for a new
   channel.
@@ -147,7 +210,8 @@ The Godot class of the add-on, a `RefCounted`. The package is its only caller.
 |---|---|
 | `npm test` | The JavaScript part, with a stand-in for the native one |
 | `npm run test:core` | The native core without Godot, in a simulated network with address translation, loss, damage, STUN and TURN, and with real sockets. `tests/hostile.rs` has what a wrong or hostile other side can send |
-| `npm run smoke` | The add-on in Godot with Chrome: both directions, hidden addresses, packets that come in batches, TURN over UDP, TCP and TLS, new media, ICE restarts and offers of both sides at once. Needs `GODOT_BIN`, `CHROME_BIN` (a Chrome for tests) and the native build. It makes no sound and uses no camera or microphone |
+| `npm run test:decoder` | The decoder of macOS without Godot, with streams of the encoder of macOS: several parameter sets, other sizes, damaged units. Only on a Mac |
+| `npm run smoke` | The add-on in Godot with Chrome: both directions, hidden addresses, packets that come in batches, TURN over UDP, TCP and TLS, new media, ICE restarts and offers of both sides at once; 720p video with sound, also with 5 % loss, how far they are apart, the first picture, other sizes in the middle, a microphone, that Godot draws only for a new picture with `low_processor_mode`, and that no picture and no thread is left. With the native build of `@vue-godot/css`, or another one in `VUEGODOT_CSS_ADDON`, also `<video>` in a page, with other sizes and in two windows. With the one of `@vue-godot/desktop`, or another one in `VUEGODOT_DESKTOP_ADDON`, also its `getUserMedia()`, with a tone in place of the microphone. `SUITES` and `CASES` choose some of it. Needs `GODOT_BIN`, `CHROME_BIN` (a Chrome for tests) and the native build. It makes no sound and uses no camera or microphone |
 
 ## Third-party software
 

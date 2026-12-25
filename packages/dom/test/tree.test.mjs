@@ -41,25 +41,31 @@ test('a move keeps the node of the engine, a removal frees it', async () => {
   await inStep(assert)
 })
 
-test('random changes keep the engine in step', async () => {
-  let seed = 7
+/** Thousands of changes that a page may make, in any order. */
+async function changeAtRandom(seed) {
   const random = (n) => ((seed = (seed * 48271) % 2147483647), seed % n)
   const detached = document.createElement('section')
   const pool = [body, detached]
-  for (let step = 0; step < 6000; step++) {
+  const every = []
+  for (let step = 0; step < 2000; step++) {
     const parent = pool[random(pool.length)]
     const other = pool[random(pool.length)]
-    switch (random(9)) {
+    const free = other !== body && other !== detached && !other.contains(parent)
+    const change = random(10)
+    // An option has only text, as in HTML text.
+    if (parent.localName === 'option' && [0, 1, 2, 9].includes(change)) continue
+    switch (change) {
       case 0:
       case 1: {
         const made = document.createElement(['div', 'span', 'template', 'select', 'option'][random(5)])
         const at = parent.childNodes[random(parent.childNodes.length + 1)] ?? null
         parent.insertBefore(made, at)
+        every.push(made)
         if (pool.length < 40) pool.push(made)
         break
       }
       case 2:
-        if (other !== body && other !== detached && !other.contains(parent)) parent.insertBefore(other, parent.firstChild)
+        if (free) parent.insertBefore(other, parent.firstChild)
         break
       case 3:
         if (other !== body && other !== detached) other.remove()
@@ -81,14 +87,61 @@ test('random changes keep the engine in step', async () => {
           parent.textContent = `text ${step}`
           for (let i = pool.length; i-- > 2; ) if (!pool[i].parentNode) pool.splice(i, 1)
         }
+        break
+      case 9: {
+        // Later steps change the source, the copy or both. A large one would grow without end.
+        if (!free || other.querySelectorAll('*').length > 5) break
+        const copy = other.cloneNode(true)
+        assert.equal(copy.outerHTML, other.outerHTML)
+        every.push(copy, ...copy.querySelectorAll('*'))
+        parent.append(copy)
+        if (pool.length < 60) pool.push(copy)
+      }
     }
-    if (step % 200 === 0) await inStep(assert)
+    if (step % 50 === 0) await inStep(assert)
   }
+  // A node that moved into a detached one stays in the engine until something removes it.
+  for (const node of every) node.remove()
   while (detached.lastChild) detached.lastChild.remove()
   body.removeAttribute('style')
   body.replaceChildren()
   await inStep(assert)
   assert.equal(document._bridge.size, 2)
+}
+
+test('random changes keep the engine in step', async () => {
+  for (let seed = 1; seed <= 100; seed++) await changeAtRandom(seed)
+})
+
+test('a select shows its option, whenever the options come and go', async () => {
+  const [first, second] = [document.createElement('select'), document.createElement('select')]
+  body.append(first, second)
+  await inStep(assert)
+  const option = document.createElement('option')
+  first.append(option)
+  option.append('One')
+  await inStep(assert)
+  assert.match(host.dump(), /<select>One<\/select><select><\/select>/)
+  second.append(option)
+  await inStep(assert)
+  assert.match(host.dump(), /<select><\/select><select>One<\/select>/)
+  body.replaceChildren()
+  await inStep(assert)
+})
+
+test('a node that was kept below an unknown one leaves with it', async () => {
+  const [box, template, inner, kept] = ['div', 'template', 'section', 'p'].map((tag) => document.createElement(tag))
+  body.append(box, kept)
+  box.append(template)
+  template.append(inner)
+  await inStep(assert)
+  // The engine does not know `inner`, so it keeps the paragraph as a tree of its own.
+  inner.append(kept)
+  assert.notEqual(kept._id, 0)
+  await inStep(assert)
+  box.remove()
+  assert.equal(kept._id, 0)
+  await inStep(assert)
 })
 
 test('several style writes become one operation', async () => {

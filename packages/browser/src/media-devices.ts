@@ -3,11 +3,13 @@ import {
   deviceCapabilities,
   isDeviceCapabilityError,
   requireCapability,
+  type DeviceAudioOutput,
   type DeviceMediaConstraints,
   type DeviceMediaStream,
   type DeviceMediaTrack,
   type DeviceMediaTrackSettings,
   type DeviceSubscription,
+  type DeviceVideoOutput,
   type MediaDevicesAdapter,
   type MicrophoneOutput,
 } from '@vue-godot/device'
@@ -100,6 +102,23 @@ export class GodotMediaStreamTrack extends GodotEventTarget {
       throw new TypeError('This track does not give its sound to the app.')
     }
     return this.source.connectAudio(output)
+  }
+
+  /**
+   * Not in browsers: the pictures as a texture of Godot. `null` when the source
+   * has none. `GodotMediaStreamPlayer` does this for a whole stream.
+   */
+  openVideo(): DeviceVideoOutput | null {
+    return this.open(this.source.openVideo)
+  }
+
+  /** Not in browsers: the sound as an AudioStream of Godot, or `null`. */
+  openAudio(): DeviceAudioOutput | null {
+    return this.open(this.source.openAudio)
+  }
+
+  private open<T>(output: (() => T | null) | undefined): T | null {
+    return this.readyState === 'ended' ? null : (output?.call(this.source) ?? null)
   }
 
   stop(): void {

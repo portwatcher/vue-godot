@@ -2,7 +2,7 @@
   "schemaVersion": 2,
   "runtimeName": "godot-js-runtime",
   "packageName": "godot-js-runtime",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "gitCommit": "f54ecd3cd962ba6eab84e89a4b9dbc0234992e74",
   "godotMinimum": "4.8",
   "dependencies": [

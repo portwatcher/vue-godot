@@ -1,7 +1,7 @@
 # CSS Engine
 
 Status: **prototype**, package `@vue-godot/css` (on npm; the native add-on is the
-GitHub release [`vuegodot_css-v0.0.6`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.6)). It gives
+GitHub release [`vuegodot_css-v0.0.9`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.9)). It gives
 Vue Godot apps the CSS that web apps already have: Tailwind, daisyUI, `<style scoped>`,
 custom properties, flex, grid, block and inline layout. CSS is compiled at build
 time. Cascade, layout and paint are native.
@@ -316,8 +316,8 @@ Special attributes:
   `deltaY` too. A touch pad moves the content at once, and so does a wheel with reduced motion.
 - A list of 8 or more boxes in a scroll container hides those that are more than 200 px outside of it, so the renderer does not
   look at them. A box whose transform changes without a paint shows from then on until the next paint, and boxes with
-  something `sticky` in them always show. `getRect` knows nothing of this, and hit testing skips the hidden ones
-  as long as nothing waits for a paint.
+  something `sticky` in them always show. So does a list that is in a transformed or `sticky` box of the scroll container, or in
+  a transformed `<html>`. `getRect` knows nothing of this, and hit testing skips the hidden ones as long as nothing waits for a paint.
 - To be fast in a list: a fixed size for each picture (`width` and `height` in pixels, with `flex-shrink: 0` in a flex box) means no
   layout when it loads.
 
