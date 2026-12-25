@@ -1,0 +1,47 @@
+[package]
+name = "vuegodot_webrtc_core"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+if-addrs = "=0.16.0"
+mio = { version = "=1.2.6", features = ["net", "os-poll"] }
+rustls = { version = "=0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+str0m = { version = "=0.26.0", default-features = false, features = ["aws-lc-rs"] }
+stun-proto = "=2.0.6"
+turn-client-proto = "=0.8.0"
+
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["pem", "aws_lc_rs"] }
+turn-server-proto = "=0.8.0"
+
+# With a change that is not in a release yet. `node scripts/patched-crates.mjs` puts it there.
+[patch.crates-io]
+str0m = { path = "../third_party/str0m-5783eb17a07d" }
+
+# Cryptography without optimisation is too slow for the tests.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+# net.rs catches a panic, so that it ends one connection and not the app.
+panic = "unwind"
+strip = "debuginfo"
+
+# A local build in seconds, for work on this package. Not for a release.
+[profile.quick]
+inherits = "release"
+opt-level = 2
+lto = false
+codegen-units = 16
+incremental = true

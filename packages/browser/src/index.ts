@@ -71,9 +71,9 @@ export {
   clipboard,
   isClipboardSupported,
 } from './clipboard.js'
-export { GodotDOMException } from './dom-exception.js'
+export { createDOMException, GodotDOMException } from './dom-exception.js'
 export { GodotTextDecoder, GodotTextEncoder } from './encoding.js'
-export { GodotEvent, GodotEventTarget } from './event-target.js'
+export { fireEvent, GodotEvent, GodotEventTarget } from './event-target.js'
 export type {
   GodotAddEventListenerOptions,
   GodotEventListener,
@@ -134,6 +134,7 @@ export {
   GodotMediaDevicesError,
   GodotMediaStream,
   GodotMediaStreamTrack,
+  GodotMediaStreamTrackEvent,
   getRegisteredMediaDevicesAdapter,
   mediaDevices,
 } from './media-devices.js'

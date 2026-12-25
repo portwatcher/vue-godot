@@ -57,6 +57,7 @@ export const requiredBrowserSmokeNames = [
   'structuredClone',
   'MessageChannel',
   'BroadcastChannel',
+  'MediaStream',
   'AbortSignal',
   'navigator.languages',
   'window',
@@ -198,6 +199,23 @@ export async function runBrowserSmokeTests(
     )
   } catch (error) {
     results.push(failFromError('structuredClone', error))
+  }
+
+  try {
+    const stream = new MediaStream()
+    const event = new MediaStreamTrackEvent('addtrack', {
+      track: new MediaStreamTrack({ id: 'a', kind: 'audio', stop() {} }),
+    })
+    stream.addTrack(event.track)
+    const copy = new MediaStream(stream)
+    stream.removeTrack(event.track)
+    results.push(
+      stream.getTracks().length === 0 && copy.getAudioTracks().length === 1
+        ? pass('MediaStream', 'ok')
+        : fail('MediaStream', 'wrong tracks'),
+    )
+  } catch (error) {
+    results.push(failFromError('MediaStream', error))
   }
 
   try {
