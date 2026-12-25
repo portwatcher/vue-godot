@@ -879,7 +879,7 @@ impl Engine {
         let Some(ifc) = self.nodes[node as usize].layout.as_ref().and_then(|l| l.ifc.as_ref()) else { return false };
         let hash = ifc.items.iter().fold(0u64, |h, item| match item {
             Item::Text(text) => {
-                let style = &self.nodes[*text as usize].style.text;
+                let style = &self.text_style(*text).text;
                 let mix = |h: u64, v: f32| h.wrapping_mul(0x100_0000_01b3) ^ u64::from(v.to_bits());
                 let color = |h: u64, c: Rgba| [c.r, c.g, c.b, c.a].into_iter().fold(h, mix);
                 style.lines.iter().flat_map(|l| l.iter()).fold(color(h, style.color), |h, l| {
@@ -956,14 +956,15 @@ impl Engine {
                 Some(&Item::Bullet(owner)) => {
                     // The bullet of a list item is in its box or in an anonymous one there.
                     let at = [placed.x, placed.baseline];
-                    let style = self.nodes[owner as usize].style.clone();
+                    let style = self.marker_style(owner).clone();
                     self.draw_bullet(&style, node, item, at);
                     continue;
                 }
                 None if placed.item == DOTS => node,
                 _ => continue,
             };
-            let text = &self.nodes[owner as usize].style.text;
+            let style = self.text_style(owner).clone();
+            let text = &style.text;
             if !text.visible {
                 continue;
             }
