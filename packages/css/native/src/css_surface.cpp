@@ -49,9 +49,19 @@ constexpr size_t BALANCED_LINES = 6;
 /// `BOX` is an inline-level box, and `OPENING` and `CLOSING` are the edges of inline elements.
 /// `MARK` is a comma, a stop, a bracket or a quotation mark of Chinese and Japanese text.
 /// `FOLLOWER` is a letter that belongs to the one before it: a small kana, a long vowel or an iteration mark.
-enum Letter : uint8_t { SPACE = 1, NEWLINE = 2, LETTER = 4, BOX = 8, OPENING = 16, CLOSING = 32, MARK = 64, FOLLOWER = 128 };
+/// `HALF_EMPTY` is a closing bracket with its ink in the left half.
+enum Letter : uint8_t { SPACE = 1, NEWLINE = 2, LETTER = 4, BOX = 8, OPENING = 16, CLOSING = 32, MARK = 64, FOLLOWER = 128, HALF_EMPTY = MARK | FOLLOWER };
 /// The numbers of `object` in core/src/host.rs.
-enum Object : uint32_t { OBJECT_BOX = 1, OBJECT_OPENING = 2 };
+enum Object : uint32_t { OBJECT_BOX = 1, OBJECT_OPENING = 2, OBJECT_BITS = 7 };
+/// The numbers of `hold` there.
+enum Hold : uint32_t { HOLD_INSIDE = 2048, HOLD_BEFORE = 4096 };
+
+/// Closing brackets with their ink in the left half: at the end of a line `text-spacing-trim` can take the other half away.
+/// Chrome leaves commas and stops as they are.
+bool is_half_empty(char32_t c) {
+	static constexpr char32_t CLOSE[] = U"\u3009\u300B\u300D\u300F\u3011\u3015\u3017\u3019\uFF09\uFF3D\uFF5D\uFF60";
+	return c >= 0x3009 && std::binary_search(std::begin(CLOSE), std::end(CLOSE) - 1, c);
+}
 
 bool is_follower(char32_t c) {
 	if (c < 0x3005 || c > 0xFF70 || (c > 0x31FF && c < 0xFF67)) {
@@ -75,7 +85,7 @@ uint8_t letter_of(char32_t c) {
 		return is_follower(c) ? LETTER | FOLLOWER : LETTER;
 	}
 	const bool mark = in(0x3001, 0x3003) || in(0x3008, 0x3011) || in(0x3014, 0x301F) || c == 0x30FB || in(0xFF01, 0xFF0F) || in(0xFF1A, 0xFF20) || in(0xFF3B, 0xFF40) || in(0xFF5B, 0xFF65);
-	return mark ? MARK : 0;
+	return mark ? (is_half_empty(c) ? HALF_EMPTY : MARK) : 0;
 }
 
 /// The rules of `line-break` are a part of the language for ICU, which gives the places where a line can end.
@@ -377,19 +387,23 @@ uint32_t CssSurface::shape(const VgcssRun *runs, size_t count, float *width) {
 	paragraph.shaped = ts->create_shaped_text();
 	fonts->set_drawing(false);
 	std::vector<Fonts::Part> parts;
-	int64_t at = 0;
-	const bool edges = std::any_of(runs, runs + count, [](const VgcssRun &run) { return run.length == 0 && run.features != OBJECT_BOX; });
+	// The place, and the end of the last run that is no edge.
+	int64_t at = 0, content = 0;
+	const bool edges = std::any_of(runs, runs + count, [](const VgcssRun &run) { return run.length == 0 && (run.features & OBJECT_BITS) != OBJECT_BOX; });
 	for (size_t i = 0; i < count; i++) {
 		const VgcssRun &run = runs[i];
 		Paragraph::RunInfo info;
 		info.start = at;
+		info.size = run.size;
+		info.holds = (run.features & HOLD_INSIDE) != 0;
+		const uint32_t object = run.features & OBJECT_BITS;
 		if (run.length == 0) {
 			info.object = true;
 			info.length = 1;
 			info.width = run.width;
-			paragraph.letters.push_back(run.features == OBJECT_BOX ? BOX : (run.features == OBJECT_OPENING ? OPENING : CLOSING));
+			paragraph.letters.push_back(object == OBJECT_BOX ? BOX : (object == OBJECT_OPENING ? OPENING : CLOSING));
 			ts->shaped_text_add_object(paragraph.shaped, int64_t(i), Vector2(run.width, 1.0), INLINE_ALIGNMENT_CENTER, 1);
-			if (edges && run.features == OBJECT_BOX) {
+			if (edges && object == OBJECT_BOX) {
 				paragraph.pieces.emplace_back();
 			}
 		} else {
@@ -415,7 +429,16 @@ uint32_t CssSurface::shape(const VgcssRun *runs, size_t count, float *width) {
 				fonts->expect(part, text, cut);
 			}
 		}
+		if ((run.features & HOLD_BEFORE) != 0) {
+			paragraph.held.emplace_back(content, at);
+		}
+		if ((run.features & HOLD_INSIDE) != 0 && info.length > 1) {
+			paragraph.held.emplace_back(at + 1, at + info.length - 1);
+		}
 		at += info.length;
+		if (run.length > 0 || object == OBJECT_BOX) {
+			content = at;
+		}
 		paragraph.runs.push_back(info);
 	}
 	if (count == 1 && !paragraph.runs[0].object) {
@@ -493,6 +516,47 @@ PackedInt32Array CssSurface::line_ends(const Paragraph &paragraph) const {
 	return ranges;
 }
 
+bool CssSurface::Paragraph::is_held(int64_t at) const {
+	if (held.empty() || (letters[size_t(at - 1)] & NEWLINE) != 0) {
+		// A line break ends a line in any case.
+		return false;
+	}
+	// The element of the first space decides, because the line ends before the spaces.
+	int64_t end = at;
+	while (end > 0 && (letters[size_t(end - 1)] & (SPACE | OPENING | CLOSING)) != 0) {
+		end--;
+	}
+	at = end > 0 && (letters[size_t(end - 1)] & NEWLINE) == 0 ? end : at;
+	const auto next = std::upper_bound(held.begin(), held.end(), at, [](int64_t place, const std::pair<int64_t, int64_t> &range) { return place < range.first; });
+	return next != held.begin() && at <= (next - 1)->second;
+}
+
+/// Half of the punctuation mark that ends there, if it is one that is empty on its right.
+float CssSurface::spare_at(const Paragraph &paragraph, int64_t end) const {
+	int64_t at = end - 1;
+	while (at >= 0 && (paragraph.letters[size_t(at)] & (OPENING | CLOSING)) != 0) {
+		at--;
+	}
+	if (at < 0 || (paragraph.letters[size_t(at)] & HALF_EMPTY) != HALF_EMPTY) {
+		return 0.0f;
+	}
+	for (const Paragraph::RunInfo &run : paragraph.runs) {
+		if (at < run.start + run.length) {
+			// Some fonts have narrow ones, and there is nothing to take away. Chrome leaves texts that do not wrap.
+			const float width = place_in(paragraph, at + 1) - place_in(paragraph, at) - run.letter_spacing;
+			return !run.holds && width > 0.95f * run.size ? 0.5f * run.size : 0.0f;
+		}
+	}
+	return 0.0f;
+}
+
+/// What a line gives away so that it fits into `limit`.
+float CssSurface::given_away(const Paragraph &paragraph, const std::pair<int64_t, int64_t> &line, float limit) const {
+	const float spare = spare_at(paragraph, line.second);
+	const float width = place_in(paragraph, line.second) - place_in(paragraph, line.first);
+	return width > limit && width - spare <= limit ? spare : 0.0f;
+}
+
 /// Everything else about lines is decided here, in CSS pixels.
 void CssSurface::find_stops(Paragraph &paragraph, uint32_t flags) const {
 	const uint32_t mode = flags & (vgcss::WRAP_BREAK_ALL | vgcss::WRAP_KEEP_ALL);
@@ -517,6 +581,7 @@ void CssSurface::find_stops(Paragraph &paragraph, uint32_t flags) const {
 		}
 		stop.next_x = place_in(paragraph, next);
 		stop.end_x = stop.end == next ? stop.next_x : place_in(paragraph, stop.end);
+		stop.spare = spare_at(paragraph, stop.end);
 		paragraph.stops.push_back(stop);
 	};
 	const PackedInt32Array ranges = line_ends(paragraph);
@@ -562,6 +627,11 @@ void CssSurface::find_stops(Paragraph &paragraph, uint32_t flags) const {
 	}
 	std::sort(found.begin(), found.end());
 	found.erase(std::unique(found.begin(), found.end()), found.end());
+	if (!paragraph.held.empty()) {
+		const auto held = [&](int64_t at) { return paragraph.is_held(at); };
+		found.erase(std::remove_if(found.begin(), found.end(), held), found.end());
+		paragraph.kept.erase(std::remove_if(paragraph.kept.begin(), paragraph.kept.end(), held), paragraph.kept.end());
+	}
 	for (const int64_t at : found) {
 		add(at);
 	}
@@ -598,7 +668,7 @@ void CssSurface::greedy_lines(const Paragraph &paragraph, float limit, uint32_t 
 	out.clear();
 	while (next < stops.size()) {
 		size_t last = SIZE_MAX;
-		for (size_t i = next; i < stops.size() && stops[i].end_x - from_x <= room; i++) {
+		for (size_t i = next; i < stops.size() && stops[i].end_x - stops[i].spare - from_x <= room; i++) {
 			last = i;
 			if (stops[i].hard) {
 				break;
@@ -610,10 +680,19 @@ void CssSurface::greedy_lines(const Paragraph &paragraph, float limit, uint32_t 
 				// Not even one word fits: break it where the line is full, but after one character at least.
 				int64_t to = ts->shaped_text_next_character_pos(paragraph.shaped, from);
 				float to_x = place_in(paragraph, to);
+				// The last place where `white-space` lets the line end.
+				int64_t good = 0;
+				float good_x = 0.0f;
 				while (to > from && to < stops[next].end) {
 					const int64_t after = ts->shaped_text_next_character_pos(paragraph.shaped, to);
 					const float after_x = after > to ? place_in(paragraph, after) : INFINITY;
-					if (after_x - from_x > room) {
+					if (!paragraph.is_held(to)) {
+						good = to;
+						good_x = to_x;
+					}
+					if (after_x - from_x > room && good > from) {
+						to = good;
+						to_x = good_x;
 						const int64_t better = place_for_mark(paragraph, from, to);
 						if (better != to) {
 							to = better;
@@ -654,7 +733,8 @@ void CssSurface::choose_lines(const Paragraph &paragraph, float limit, uint32_t 
 		greedy_lines(paragraph, middle, flags & ~vgcss::WRAP_ANYWHERE, lines);
 		bool fits = lines.size() <= count;
 		for (size_t i = 0; fits && i < lines.size(); i++) {
-			fits = place_in(paragraph, lines[i].second) - place_in(paragraph, lines[i].first) <= middle + 0.02f;
+			const float wide = place_in(paragraph, lines[i].second) - place_in(paragraph, lines[i].first);
+			fits = wide - given_away(paragraph, lines[i], middle + 0.02f) <= middle + 0.02f;
 		}
 		if (fits) {
 			high = middle;
@@ -708,6 +788,12 @@ size_t CssSurface::wrap(uint32_t id, float width, uint32_t flags, VgcssSeg *out,
 		if ((flags & vgcss::WRAP_KEEP_SPACES) != 0) {
 			last = l + 1 < lines.size() ? lines[l + 1].first : int64_t(paragraph.letters.size());
 		}
+		const float spare = given_away(paragraph, lines[l], width + 0.01f);
+		// The end of the last text of the line.
+		int64_t mark = lines[l].second;
+		while (spare > 0.0f && (paragraph.letters[size_t(mark - 1)] & (OPENING | CLOSING)) != 0) {
+			mark--;
+		}
 		// An empty line shows its line break, so that it has a part and a height.
 		last = MAX(last, first + 1);
 		float x = 0.0f;
@@ -729,7 +815,10 @@ size_t CssSurface::wrap(uint32_t id, float width, uint32_t flags, VgcssSeg *out,
 			segment.scale = info.scale;
 			segment.dense = info.dense;
 			segment.letter_spacing = info.letter_spacing;
-			const float w = advance(segment.shaped) * info.scale + info.letter_spacing * float(to - from);
+			float w = advance(segment.shaped) * info.scale + info.letter_spacing * float(to - from);
+			if (spare > 0.0f && from < mark && mark <= to) {
+				w -= spare;
+			}
 			uint32_t handle = 0;
 			if (commit) {
 				handle = add_segment(segment);

@@ -18,6 +18,10 @@ pub struct Log {
     pub texts: usize,
     /// The text that was shaped last.
     pub shaped: String,
+    /// Size and features of each run of the last paragraph.
+    pub runs: Vec<(f32, u32)>,
+    /// Colours of the texts that were drawn.
+    pub inks: Vec<Rgba>,
     /// Family and language of each font that the engine asked for.
     pub fonts: Vec<String>,
     /// Place and visible part of the last picture.
@@ -77,6 +81,7 @@ impl Host for Double {
     }
     fn shape(&mut self, runs: &[Run]) -> (u32, f32) {
         let mut out = Vec::new();
+        self.log.borrow_mut().runs = runs.iter().map(|run| (run.size, run.features)).collect();
         for (i, run) in runs.iter().enumerate() {
             self.log.borrow_mut().shaped = run.text.to_string();
             if run.text.is_empty() {
@@ -174,11 +179,12 @@ impl Host for Double {
         log.boxes += 1;
         log.last_box = [paint.w, paint.h];
     }
-    fn draw_text(&mut self, item: u32, part: u32, x: f32, _: f32, _: Rgba) {
+    fn draw_text(&mut self, item: u32, part: u32, x: f32, _: f32, ink: Rgba) {
         self.item(item);
         assert!(self.parts.contains_key(&part), "part {part} is gone");
         let mut log = self.log.borrow_mut();
         log.texts += 1;
+        log.inks.push(ink);
         log.placed.push((part, x));
     }
     fn draw_polygon(&mut self, _: u32, _: &[[f32; 2]], _: Rgba) {}

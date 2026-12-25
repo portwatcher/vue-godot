@@ -2,6 +2,7 @@ mod common;
 
 use common::Page;
 use vuegodot_css_core::engine::{flag, hosted, Env};
+use vuegodot_css_core::host::hold;
 use vuegodot_css_core::style::Case;
 use vuegodot_css_core::table::{media_matches, MediaEnv};
 
@@ -1528,6 +1529,96 @@ fn numbers_of_a_list_follow_the_items() {
     assert_eq!(all(&mut page), ["3. ", "2. ", "i. ", "1. "]);
     page.engine.remove(3);
     assert_eq!([4, 7].map(|id| marker(&mut page, id)), ["2. ", "1. "]);
+}
+
+#[test]
+fn a_summary_has_a_triangle_that_turns() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "font-size: 20px; line-height: 30px"),
+        (2, 1, "details", "", "display: block"),
+        (3, 2, "summary", "", ""),
+        (5, 2, "p", "", "display: block; margin: 0; height: 10px"),
+    ]);
+    page.engine.load(include_bytes!("ua.vgcss"), true).unwrap();
+    page.engine.create_text(4, "Title");
+    page.engine.insert(4, 3, 0);
+    let triangle = |page: &mut Page| {
+        page.log.borrow_mut().vectors.clear();
+        page.engine.repaint();
+        page.flush();
+        page.log.borrow().vectors.clone()
+    };
+    let closed = triangle(&mut page);
+    assert_eq!(closed.len(), 1);
+    // 0.66 em, and the text starts 0.4 em after it.
+    assert!((closed[0].1[2] - 13.2).abs() < 0.01 && (page.rect(4)[0] - 21.2).abs() < 0.01, "{:?} {:?}", closed[0].1, page.rect(4));
+    let height = page.rect(2)[3];
+    page.engine.set_attribute(2, "open", Some(""));
+    let open = triangle(&mut page);
+    assert_ne!(open[0].0, closed[0].0);
+    assert_eq!((page.rect(2)[3], page.rect(4)[0]), (height + 10.0, page.rect(4)[0]));
+    page.engine.set_attribute(2, "open", None);
+    assert_eq!(triangle(&mut page)[0].0, closed[0].0);
+    assert_eq!(page.rect(2)[3], height);
+}
+
+#[test]
+fn rules_for_a_marker_change_only_the_marker() {
+    let mut page = Page::new(&[
+        (1, 0, "ol", "", "display: block; padding: 0; margin: 0; list-style: decimal inside; font-size: 20px; line-height: 30px"),
+        (2, 1, "li", "marker:text-red-600", "display: list-item"),
+    ]);
+    page.engine.load(include_bytes!("app.vgcss"), false).unwrap();
+    page.engine.create_text(3, "a");
+    page.engine.insert(3, 2, 0);
+    let inks = |page: &mut Page| {
+        page.log.borrow_mut().inks.clear();
+        page.engine.repaint();
+        page.flush();
+        page.log.borrow().inks.clone()
+    };
+    let red = inks(&mut page);
+    assert_eq!(red.len(), 2);
+    assert_ne!(red[0], red[1]);
+    let x = page.rect(3)[0];
+    // Another size needs a new layout.
+    page.engine.set_attribute(2, "class", Some("marker:text-xs"));
+    let small = inks(&mut page);
+    assert_eq!(small[0], small[1]);
+    assert_eq!(page.log.borrow().runs.iter().map(|r| r.0).collect::<Vec<_>>(), [15.0, 20.0]);
+    assert!(page.rect(3)[0] < x);
+    page.engine.set_attribute(2, "class", Some(""));
+    assert_eq!(inks(&mut page), small);
+    assert_eq!(page.rect(3)[0], x);
+    assert_eq!(page.log.borrow().live_paragraphs, 1);
+}
+
+#[test]
+fn an_inline_element_keeps_its_content_together() {
+    const INSIDE: u32 = hold::INSIDE;
+    const BEFORE: u32 = hold::BEFORE;
+    let mut page = Page::new(&[
+        (1, 0, "p", "", "display: block; font-size: 20px; line-height: 30px"),
+        (3, 1, "span", "", "white-space: nowrap"),
+        (5, 3, "button", "", "display: inline-block; width: 10px; height: 10px"),
+        (6, 1, "b", "", ""),
+    ]);
+    for (id, text, parent, before) in [(2, "so what do you ", 1, 3), (4, "see", 3, 5), (7, " now", 6, 0)] {
+        page.engine.create_text(id, text);
+        page.engine.insert(id, parent, before);
+    }
+    let holds = |page: &mut Page| {
+        page.flush();
+        page.log.borrow().runs.iter().map(|r| r.1 & (INSIDE | BEFORE)).collect::<Vec<_>>()
+    };
+    // The line can end before the element and after it, but not before its button.
+    assert_eq!(holds(&mut page), [0, INSIDE, INSIDE | BEFORE, 0]);
+    page.engine.set_attribute(3, "style", Some(""));
+    assert_eq!(holds(&mut page), [0; 4]);
+    // The other way round: the block does not wrap, but the element does.
+    page.engine.set_attribute(1, "style", Some("display: block; font-size: 20px; white-space: nowrap"));
+    page.engine.set_attribute(3, "style", Some("white-space: normal"));
+    assert_eq!(holds(&mut page), [INSIDE, BEFORE, 0, INSIDE]);
 }
 
 #[test]

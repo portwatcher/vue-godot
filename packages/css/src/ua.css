@@ -1,6 +1,6 @@
 /* User-agent sheet: the parts of the HTML rendering section that components rely on. */
 html, body, div, p, h1, h2, h3, h4, h5, h6, ul, ol, li, dl, dt, dd, main, section, article, aside, header,
-footer, nav, form, fieldset, figure, figcaption, blockquote, pre, hr, address, details, summary, dialog, legend,
+footer, nav, form, fieldset, figure, figcaption, blockquote, pre, hr, address, details, dialog, legend,
 hgroup, search, menu { display: block }
 head, script, style, template, title, meta, link, noscript, datalist, [hidden] { display: none }
 body { margin: 8px }
@@ -11,6 +11,9 @@ h3 { font-size: 1.17em; margin-block: 1em; font-weight: bold }
 h4 { margin-block: 1.33em; font-weight: bold }
 ul, ol, menu { padding-inline-start: 40px }
 li { display: list-item }
+summary { display: list-item; list-style: disclosure-closed inside }
+details[open] > summary { list-style-type: disclosure-open }
+details:not([open]) > :not(summary) { display: none !important }
 ul, menu { list-style-type: disc }
 ol { list-style-type: decimal }
 :is(ul, ol, menu, dl) :is(ul, ol, menu, dl) { margin-block: 0 }
