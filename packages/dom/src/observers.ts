@@ -24,10 +24,8 @@ export class ResizeObserver {
     this.targets.set(target, '')
     const set = observers.get(target) ?? new Set()
     observers.set(target, set.add(this))
-    const bridge = target.ownerDocument._bridge
-    bridge.onResize ??= deliver
     target._observed = true
-    if (target._id) bridge.watchSize(target)
+    if (target._id) target.ownerDocument._bridge.watchSize(target)
   }
   unobserve(target: Element): void {
     if (!this.targets.delete(target)) return
@@ -52,7 +50,8 @@ export class ResizeObserver {
   }
 }
 
-function deliver(event: Extract<HostEvent, { type: 'resize' }>, target: Element): void {
+/** The engine of any document found a new size. */
+export function deliverSize(event: Extract<HostEvent, { type: 'resize' }>, target: Element): void {
   const { contentBox, borderBox } = event
   const entry: ResizeObserverEntry = {
     target,
@@ -94,7 +93,16 @@ function parseMargins(text: string): Margin[] {
   return [top, right, bottom, left]
 }
 
-const watching = new Map<Bridge, Set<IntersectionObserver>>()
+/** One observer in one document, each with its own scrolls. */
+interface Reach {
+  /** How far the content went. */
+  way: number
+  /** The smallest `due` of a target. */
+  due: number
+}
+
+/** The observers with a target in the document of the bridge. */
+const watching = new Map<Bridge, Map<IntersectionObserver, Reach>>()
 const scheduled = new Set<Bridge>()
 
 /**
@@ -102,21 +110,45 @@ const scheduled = new Set<Bridge>()
  * that anything went, so only the targets that can have reached the root or left it are measured.
  */
 export function checkIntersections(bridge: Bridge, distance = Infinity): void {
-  const set = watching.get(bridge)
-  if (!set) return
-  for (const observer of set) observer._moved(distance)
+  const reaches = watching.get(bridge)?.values()
+  if (!reaches) return
+  for (const reach of reaches) reach.way += distance
   if (scheduled.has(bridge)) return
   scheduled.add(bridge)
   nextFrame(() => {
     scheduled.delete(bridge)
     const observers = [...(watching.get(bridge) ?? [])]
     if (!observers.length) return
-    const found = bridge.host ? observers.map((observer) => observer._measure()) : []
+    const found = bridge.host ? observers.map(([observer, reach]) => observer._measure(bridge, reach)) : []
     // What the callbacks write counts as a new change, and so does the next host.
     bridge.onWrite = () => checkIntersections(bridge)
     if (!bridge.host) return
-    observers.forEach((observer, index) => observer._deliver(found[index]))
+    observers.forEach(([observer], index) => observer._deliver(found[index]))
   })
+}
+
+function watch(bridge: Bridge, observer: IntersectionObserver): void {
+  const observers = watching.get(bridge) ?? new Map<IntersectionObserver, Reach>()
+  watching.set(bridge, observers)
+  if (!observers.has(observer)) observers.set(observer, { way: 0, due: 0 })
+  bridge.want('scroll')
+  bridge.onWrite ??= () => checkIntersections(bridge)
+  // Measures all targets there, so `due` can come from another document.
+  checkIntersections(bridge)
+}
+function unwatch(bridge: Bridge, observer: IntersectionObserver): void {
+  const observers = watching.get(bridge)
+  observers?.delete(observer)
+  if (observers?.size) return
+  watching.delete(bridge)
+  bridge.onWrite = null
+}
+/** Nodes went from one document to another. Their observers go with them. */
+export function moveIntersections(from: Bridge, to: Bridge): void {
+  for (const observer of [...(watching.get(from)?.keys() ?? [])]) {
+    if (!observer._hasTarget(from)) unwatch(from, observer)
+    if (observer._hasTarget(to)) watch(to, observer)
+  }
 }
 
 interface Watched {
@@ -135,9 +167,6 @@ export class IntersectionObserver {
   readonly thresholds: number[]
   private readonly margins: Margin[]
   private readonly targets = new Map<Element, Watched>()
-  /** How far the content went, and the smallest `due` of a target. */
-  private way = 0
-  private due = 0
 
   constructor(
     private readonly callback: (entries: IntersectionObserverEntry[], observer: IntersectionObserver) => void,
@@ -152,22 +181,12 @@ export class IntersectionObserver {
   observe(target: Element): void {
     if (this.targets.has(target)) return
     this.targets.set(target, { level: -1, due: 0 })
-    this.due = 0
-    const bridge = target.ownerDocument._bridge
-    const set = watching.get(bridge) ?? new Set()
-    watching.set(bridge, set.add(this))
-    bridge.want('scroll')
-    bridge.onWrite ??= () => checkIntersections(bridge)
-    checkIntersections(bridge)
+    watch(target.ownerDocument._bridge, this)
   }
   unobserve(target: Element): void {
-    if (!this.targets.delete(target) || this.targets.size) return
+    if (!this.targets.delete(target)) return
     const bridge = target.ownerDocument._bridge
-    const set = watching.get(bridge)
-    set?.delete(this)
-    if (set?.size) return
-    watching.delete(bridge)
-    bridge.onWrite = null
+    if (!this._hasTarget(bridge)) unwatch(bridge, this)
   }
   disconnect(): void {
     for (const target of [...this.targets.keys()]) this.unobserve(target)
@@ -182,34 +201,41 @@ export class IntersectionObserver {
     const [top, right, bottom, left] = this.margins.map(({ value, percent }, side) => (percent ? (value / 100) * (side % 2 ? box.width : box.height) : value))
     return new DOMRect(box.x - left, box.y - top, box.width + left + right, box.height + top + bottom)
   }
-  /** @internal Everything can be this many pixels away from its last place. */
-  _moved(distance: number): void {
-    this.way += distance
+  private within(bridge: Bridge): [Element, Watched][] {
+    return [...this.targets].filter(([target]) => target.ownerDocument._bridge === bridge)
   }
-  /** @internal The targets whose state is another one than last time. */
-  _measure(): IntersectionObserverEntry[] {
+  /** @internal In the document of the bridge. */
+  _hasTarget(bridge: Bridge): boolean {
+    for (const target of this.targets.keys()) if (target.ownerDocument._bridge === bridge) return true
+    return false
+  }
+  /** @internal The targets in the document of the bridge whose state is another one than last time. */
+  _measure(bridge: Bridge, reach: Reach): IntersectionObserverEntry[] {
     const out: IntersectionObserverEntry[] = []
-    if (this.way < this.due) return out
-    const all = this.way === Infinity
-    const near = [...this.targets].filter(([, { due }]) => all || due <= this.way)
-    this.way = all ? 0 : this.way
+    if (reach.way < reach.due) return out
+    const all = reach.way === Infinity
+    const targets = this.within(bridge)
+    const near = targets.filter(([, { due }]) => all || due <= reach.way)
+    reach.way = all ? 0 : reach.way
     if (near.length) {
       const [first] = near[0]
-      const rects = first.ownerDocument._bridge.read()?.getRects(near.map(([target]) => target._id))
+      const rects = bridge.read()?.getRects(near.map(([target]) => target._id))
       const rootBounds = this.bounds(first)
       near.forEach(([target, watched], index) => {
         const box = rects?.subarray(index * 4, index * 4 + 4) ?? NO_BOX
         const before = watched.level
-        const entry = this.compare(target, watched, box, rootBounds)
+        const entry = this.compare(target, watched, box, rootBounds, reach.way)
         if (watched.level !== before) out.push(entry())
       })
     }
-    this.due = Infinity
-    for (const { due } of this.targets.values()) this.due = Math.min(this.due, due)
+    reach.due = Infinity
+    for (const [, { due }] of targets) reach.due = Math.min(reach.due, due)
     return out
   }
   /** Sets the level and how far the content may go before the next look. The entry costs more, and few need one. */
-  private compare(target: Element, watched: Watched, [left, top, boxWidth, boxHeight]: Float32Array, rootBounds: DOMRect): () => IntersectionObserverEntry {
+  private compare(
+    target: Element, watched: Watched, [left, top, boxWidth, boxHeight]: Float32Array, rootBounds: DOMRect, way: number,
+  ): () => IntersectionObserverEntry {
     const exists = boxWidth >= 0
     const [x, y] = [Math.max(left, rootBounds.left), Math.max(top, rootBounds.top)]
     const width = Math.min(left + boxWidth, rootBounds.right) - x
@@ -228,7 +254,7 @@ export class IntersectionObserver {
       free = Math.min(left + boxWidth - rootBounds.left, rootBounds.right - left, top + boxHeight - rootBounds.top, rootBounds.bottom - top)
     }
     // A pixel for the rounding of the numbers.
-    watched.due = this.way + Math.max(0, free - 1)
+    watched.due = way + Math.max(0, free - 1)
     return () => ({
       target, rootBounds, intersectionRatio, isIntersecting, time: Date.now(),
       boundingClientRect: exists ? new DOMRect(left, top, boxWidth, boxHeight) : new DOMRect(),

@@ -59,6 +59,10 @@ elements, and `isNativeTag` and `isCustomElement` keep their defaults.
 | `document.attach(host, environment?)` | Shows the document in an engine surface |
 | `document.detach()` | Destroys the nodes in the engine. The document stays usable |
 | `document.setEnvironment(environment)` | Size, pixel ratio, theme, motion, pointer: updates the engine, `matchMedia` and `resize`. Call it at each change, with the density read anew |
+| `new Document()` | A document for a further window. A node that is inserted there moves with its listeners, its text, its pictures and its observers |
+| `document.defaultView` | `window` of the document: `innerWidth`, `matchMedia`, `resize` and the other members that depend on it. The rest is `globalThis` |
+| `createWindowApp(document, Root, props?)` from `@vue-godot/dom/vue` | `createApp` for a further window: `<Teleport to="body">` and `useWindow()` belong to that window |
+| `useWindow()` from `@vue-godot/dom/vue` | In `setup`: `defaultView` of the window that shows the component. In the first window `globalThis` |
 | `document.setVisibility(state)` | `visibilityState` and `visibilitychange` |
 | `document.onNavigate` | Receives a press on `<a href>` that no listener prevented, and `window.open`: `{ href, target, download }` |
 | `document.handleBack()`, `document.canHandleBack` | The Back button of Android: closes the topmost dialog or list. False when nothing is open |
@@ -129,6 +133,38 @@ onBeforeUnmount(() => view.dispose())
 Set `isCustomElement: (tag) => tag === 'godot-view'` in the options of the Vue compiler. Pointer events arrive at the element.
 The scene and its `_process` stop while the element is outside the screen or the app is in the background.
 
+### Several windows
+
+The windows of an app share one script. Each one has its own `Document`, on its own `SurfaceHost`:
+
+```ts
+import { Document } from '@vue-godot/dom'
+import { createWindowApp } from '@vue-godot/dom/vue'
+
+const second = new Document()
+second.platform = document.platform
+second.attach(host, environment) // the `SurfaceHost` in the other Godot `Window`
+
+const app = createWindowApp(second, Panel)
+app.use(pinia) // the store of the first window
+app.mount(second.body)
+```
+
+To close the window: `app.unmount()`, `second.detach()`, `host.dispose()`.
+
+`innerWidth`, `matchMedia`, `addEventListener` and `document` without anything before them mean the **first** window, in every component. A
+component that can be in another window asks for its own one:
+
+```ts
+import { useWindow } from '@vue-godot/dom/vue'
+
+const view = useWindow() // in `setup`, before the first `await`
+onMounted(() => view.addEventListener('resize', () => (columns.value = view.innerWidth > 600 ? 2 : 1)))
+```
+
+Outside `setup`, start from an element: `element.ownerDocument.defaultView`. Nodes move between documents as in a browser, so
+`<Teleport :to="second.body">` in a component of the first window works too. The [design document](../../docs/dom.md#several-windows) has the details.
+
 ### HTML text
 
 `innerHTML`, `v-html` and hoisted static content go through a small parser. No script ever runs: `<script>`,
@@ -191,9 +227,10 @@ Vue Router 4 does not accept the release candidate as a peer: npm needs an `over
 | `npm run test:slice` | Two Vue pages in Chrome and on the engine with real taps, drags and keys: HTML, every box, events and focus after each step. Then checks on the engine alone. `-- --vapor` compiles both pages to Vapor components |
 | `npm run bench` | Cost of the renderers in `godot-js-runtime` |
 | `npm run bench:vapor` | The same pages with the virtual DOM of Vue 3.5 and 3.6, with Vapor, and mixed: time, heap and bundle. `-- --engine` adds the steps of the engine, `--starts`, `--rounds`, `--pages` and `--variants` choose the amount |
+| `npm run test:windows` | Two Godot windows with a document each, without a display: real input into both, dialogs, focus, sizes, nodes that move, and a window that closes |
 | `npm run test:phone` | One app that mounts 1,002 elements, scrolls a virtual list, types, counts the frames from a key to the update of Vue, opens a dialog and plays whole sounds from `http:`, `data:` and `blob:`, with the time of each part. `-- --export` makes the APK, `-- --run` runs it on the device in `ANDROID_SERIAL` |
 
-`test:slice`, `bench` and `bench:vapor` need `GODOT_BIN`, `GODOT_JS_RUNTIME` (an unpacked `addons/godot_js_runtime` of a release) and
+`test:slice`, `test:windows`, `bench` and `bench:vapor` need `GODOT_BIN`, `GODOT_JS_RUNTIME` (an unpacked `addons/godot_js_runtime` of a release) and
 the native build of `packages/css`. `test:slice` also needs Google Chrome. The package needs the build of `packages/browser`, and that one of `packages/device`. They run on macOS only for now.
 The APK also needs the Android build of `packages/css`, the Android export templates of Godot and a debug keystore. Its options come from a file that `--run` writes
 (`--tests`, `--rounds`, `--frames`), so a second run needs no other package.
