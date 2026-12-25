@@ -6,6 +6,7 @@ on:
       - '.github/workflows/desktop-native.yml'
       - 'package*.json'
       - 'packages/desktop/**'
+      - 'scripts/utils/native-addon.mjs'
   push:
     branches:
       - develop
@@ -14,6 +15,7 @@ on:
       - '.github/workflows/desktop-native.yml'
       - 'package*.json'
       - 'packages/desktop/**'
+      - 'scripts/utils/native-addon.mjs'
   workflow_dispatch:
 
 permissions:

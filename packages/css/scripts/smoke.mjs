@@ -159,7 +159,7 @@ const step = (label, check) => {
   }
 }
 
-/** Texts in boxes of some letters, and how many letters each line has. Every letter is as wide as the font size. */
+/** Texts in boxes of some letters, and how many letters each line has. Every letter is as wide as the font size, in a font of macOS and one of Windows. */
 const LINES = [
   // The rules of the language move a letter to the next line, so that no line begins with a comma or ends with a bracket.
   [4, '短い言葉をたくさん並べた長い文章、そして「とても長い言葉の例」です。', [4, 4, 4, 3, 2, 3, 4, 4, 3, 3]],
@@ -173,7 +173,7 @@ const LINES = [
 ]
 const marks = await preparePage('marks', {
   html: `<main>${LINES.map(([letters, text, , more = '']) => `<p lang="ja" style="width: ${letters * 20}px; ${more}">${text}</p>`).join('')}</main>`,
-  css: 'body { margin: 0 } b { font-weight: inherit } p { font: 20px / 30px "Hiragino Sans"; word-break: keep-all; overflow-wrap: anywhere; font-kerning: none; text-spacing-trim: space-all }',
+  css: 'body { margin: 0 } b { font-weight: inherit } p { font: 20px / 30px "Hiragino Sans", "MS Gothic"; word-break: keep-all; overflow-wrap: anywhere; font-kerning: none; text-spacing-trim: space-all }',
 })
 const markLines = runGodot({ ...marks.job, mode: 'rects' }).lines
 const paragraphs = marks.chrome.nodes.filter((node) => node.tag === 'p')
