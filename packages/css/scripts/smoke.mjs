@@ -253,9 +253,9 @@ step('another font forgets them too', () => {
   assert.deepEqual(places(late), places(start))
 })
 step('texts that nobody shows have a limit', () => {
-  const many = Array.from({ length: 60 }, (_, round) => ({ batch: write((index) => `${round} ${index} ${'many short words '.repeat(12)}`) }))
+  const many = Array.from({ length: 100 }, (_, round) => ({ batch: write((index) => `${round} ${index} ${'many short words '.repeat(12)}`) }))
   const bytes = looks(many).map((look) => look.stats.idle_text_bytes)
-  assert.ok(Math.max(...bytes) > 1.75 * 2 ** 20 && Math.max(...bytes) <= 2 * 2 ** 20, `${Math.max(...bytes)} bytes`)
+  assert.ok(Math.max(...bytes) > 3.75 * 2 ** 20 && Math.max(...bytes) <= 4 * 2 ** 20, `${Math.max(...bytes)} bytes`)
 })
 
 const hidden = await preparePage('blurs')

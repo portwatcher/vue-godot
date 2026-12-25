@@ -164,12 +164,14 @@ letter spacing, OpenType features and the widths of boxes in the lines.
 
 - Elements with the same text share it, and each text remembers its lines for the last four widths. The layout asks for the
   narrowest lines first and then for the real ones, and both `measure` and `place` use the same width.
-- A text that no element shows stays until such texts need more than **2 MiB**, then the oldest go first. That is about 50 cells of a
-  list with a name, a description of two lines and some labels. A text of more than 256 KiB, about 500 characters, does not stay.
-  The sizes are estimates: 1,840 bytes for each text and 230 for each character, for the text and for its lines. Measured with 480
-  items on a Mac, the process has 2.1 MiB more in use than without the cache. Godot counts only about half of that.
-- 2 MiB are enough for a page that goes and comes back. More would only help on the way back in a long list: with twice as much and
-  more, a cell that gets its old item back takes 1.7 instead of 1.9 million instructions, and 2.1 without the cache.
+- A text that no element shows stays until such texts need more than **4 MiB**, then the oldest go first. That is about 100 cells of a
+  list with a name, a description of two lines and some labels. A text of more than 512 KiB, about 1,000 characters, does not stay.
+  The sizes are estimates: 1,840 bytes for each text and 230 for each character, for the text and for its lines.
+- The memory grows only with the texts that were on the screen: a form leaves 0.1 to 0.2 MiB. A long list fills the 4 MiB: Godot
+  has 3.0 MiB more in use after 480 items.
+- The limit must be larger than one page, because a page that goes takes all of its texts out of use at once. The `mixed` page of
+  `bench-webview.mjs` has a little more than 2 MiB. With 2 MiB it takes 161 million instructions to come back with Vapor, with 4 or
+  more it takes 131. For a page that fits, and for a list that scrolls on, a larger limit changes nothing.
 - `add_font` and another density forget all of them. What shows keeps its text until the engine shapes it again.
 - Godot adds glyphs to a text when it looks for the ends of lines, such as the hyphen of a soft hyphen. An element that does not wrap
   must not see them, so a text with letters of other scripts than Latin, Chinese and Japanese keeps a second copy from before.
