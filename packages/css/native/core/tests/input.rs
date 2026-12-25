@@ -44,6 +44,13 @@ impl Page {
             _ => self.engine.pointer_up(input),
         }
     }
+    /// A button of the mouse goes down or up, by its number in `MouseEvent.button`.
+    fn button(&mut self, button: i32, pressed: bool, x: f32, y: f32) -> Vec<String> {
+        let bit = [1, 4, 2, 8, 16][button as usize];
+        let input = PointerInput { id: 1, kind: PointerKind::Mouse, at: [x, y], button, buttons: if pressed { bit } else { 0 }, modifiers: Modifiers::default() };
+        if pressed { self.engine.pointer_down(input) } else { self.engine.pointer_up(input) }
+        self.drain(&[])
+    }
     fn tap(&mut self, kind: PointerKind, x: f32, y: f32) -> Vec<String> {
         self.point(0, kind, x, y);
         let mut out = self.drain(&[]);
@@ -637,6 +644,22 @@ fn hover_and_active_are_set_before_the_event() {
     page.point(2, PointerKind::Mouse, 10.0, 60.0);
     page.point(1, PointerKind::Mouse, 10.0, 60.0);
     assert_eq!([state(&page, 1), state(&page, 2), state(&page, 4)], [1, 0, 1]);
+}
+
+#[test]
+fn every_button_of_the_mouse_makes_active() {
+    let mut page = button_page();
+    let state = |page: &Page, id: u32| page.engine.nodes[page.engine.node_of(id) as usize].element.as_ref().unwrap().state & 2;
+    for button in 0..5 {
+        page.button(button, true, 10.0, 60.0);
+        assert_eq!([state(&page, 1), state(&page, 2), state(&page, 4)], [2, 0, 2], "button {button}");
+        // Pulled away, it stays with the element that was pressed.
+        page.point(1, PointerKind::Mouse, 10.0, 10.0);
+        assert_eq!([state(&page, 2), state(&page, 4)], [0, 2], "button {button}");
+        let events = page.button(button, false, 10.0, 60.0);
+        assert_eq!([state(&page, 1), state(&page, 4)], [0, 0], "button {button}");
+        assert_eq!(events.contains(&"click:4".to_string()), button == 0);
+    }
 }
 
 #[test]

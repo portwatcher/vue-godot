@@ -629,9 +629,7 @@ impl Engine {
         p.gesture = if stopped { Gesture::Spent } else { Gesture::Open };
         p.samples = vec![(now, input.at)];
         p.still = 0;
-        if input.button == 0 {
-            self.set_chain(hit, state::ACTIVE, true);
-        }
+        self.set_chain(hit, state::ACTIVE, true);
         self.dismiss_outside(hit);
         self.send_pointer("pointerdown", target, &input, 0, 0, Act::PointerDown { pointer: input.id, node: target });
         if input.kind == PointerKind::Mouse && input.button == 2 {

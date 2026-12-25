@@ -288,7 +288,7 @@ Special attributes:
   other node in `related`. The caller makes `pointerenter`, `pointerleave` and the mouse and touch
   events from them. On touch, `pointerover` comes before `pointerdown` and `pointerout` after `pointerup`.
 - `button` and `buttons` are those of the DOM, with the side buttons of a mouse: 3 and 4, and the bits 8 and 16. `click` is for the main
-  button; the caller makes `auxclick`.
+  button; the caller makes `auxclick`. `:active` is for each of them.
 - Enter and Space on a focused button or link make a `click` with `pointerId` -1 and `detail` 0.
 - Order of a tap: `pointerdown`, `pointerup`, `click`. When the engine starts to scroll, it sends
   `pointercancel` and no `click`. `touch-action` decides who gets the gesture.
@@ -435,7 +435,7 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
 - 2026-12-25: `getRects(ids)`, and `distance` in the `scroll` event: how many pixels of the viewport the content can have moved at
   most. It is missing when a transition or animation can have moved something too. Both are for `IntersectionObserver`, which
   asks only for the boxes that can have crossed an edge. No call has changed.
-- 2026-12-25: the side buttons of a mouse arrive.
+- 2026-12-25: the side buttons of a mouse arrive, and `:active` is also for the middle, the right and the side buttons.
 
 ### Errors
 
