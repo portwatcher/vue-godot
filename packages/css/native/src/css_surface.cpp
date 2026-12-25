@@ -52,7 +52,7 @@ bool is_plain(char32_t c) {
 }
 
 /// Memory for shaped texts that no element shows.
-constexpr size_t IDLE_TEXT_BYTES = 2 << 20;
+constexpr size_t IDLE_TEXT_BYTES = 4 << 20;
 /// Widths that a text remembers its lines for. The layout asks for the narrowest lines, and then once or twice for the real ones.
 constexpr size_t REMEMBERED_WRAPS = 4;
 /// What the process needs for a shaped text and for each of its characters. Godot itself counts only about half of it.
