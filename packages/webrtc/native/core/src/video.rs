@@ -14,6 +14,7 @@ pub const RATE: u32 = 90_000;
 const MAX_WAITING: usize = 28;
 const MAX_PIXELS: usize = MAX_WAITING * 1280 * 720;
 /// The largest picture: 4096 x 2304, as H.264 has it at level 5.1. The other side chooses the size, and the memory for it.
+/// `VGW_MAX_PIXELS` in src/core.h is the same.
 const MAX_SIZE: usize = 4096 * 2304;
 /// A picture appears at the next refresh of the screen.
 const AHEAD: i64 = 8_000;

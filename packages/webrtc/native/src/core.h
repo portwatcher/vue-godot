@@ -29,6 +29,9 @@ void vgw_shutdown();
 struct VgwOutput;
 struct VgwScreen;
 
+/// The largest picture, as `MAX_SIZE` in core/src/video.rs. A decoder can refuse a larger one before it takes the memory.
+constexpr int64_t VGW_MAX_PIXELS = 4096 * 2304;
+
 /// The decoder of the system.
 struct VgwDecoder {
 	/// Null when there is none. The decoder gives every picture to `vgw_decoded`, from any thread.

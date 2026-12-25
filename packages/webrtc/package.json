@@ -42,6 +42,7 @@
     "build": "npx tsc -p .",
     "test": "npm run build && node --test test/*.test.mjs",
     "test:core": "node scripts/patched-crates.mjs && cargo test --locked --manifest-path native/core/Cargo.toml",
+    "test:decoder": "node scripts/test-decoder.mjs",
     "build:native": "node scripts/build-native.mjs",
     "smoke": "node scripts/smoke.mjs"
   },
