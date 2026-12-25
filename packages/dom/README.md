@@ -66,12 +66,13 @@ elements, and `isNativeTag` and `isCustomElement` keep their defaults.
 | `document.setVisibility(state)` | `visibilityState` and `visibilitychange` |
 | `document.onNavigate` | Receives a press on `<a href>` that no listener prevented, and `window.open`: `{ href, target, download }` |
 | `document.handleBack()`, `document.canHandleBack` | The Back button of Android: closes the topmost dialog or list. False when nothing is open |
-| `document.platform` | What the platform provides: `loadImage`, `loadAudio`, `pickFiles`, `pickDate`, `pickColor` |
+| `document.platform` | What the platform provides: `loadImage`, `loadAudio`, `playStream`, `pickFiles`, `pickDate`, `pickColor` |
 | `document.validationMessage` | `(reason, control) => string \| null`: own or translated texts for form validation |
 | `Element`, `HTMLDialogElement`, `PointerEvent`, … | The classes that `installDom` makes global |
 | `<godot-view>` | An element that shows its `control`, a Godot `Control` |
 | `createImageLoader(options?)` from `@vue-godot/dom/godot` | `platform.loadImage`: worker decoding, sizes, memory and disk cache |
 | `createAudioLoader(parent, options?)` from `@vue-godot/dom/godot` | `platform.loadAudio`: MP3, Ogg Vorbis and WAV for `Audio` and `<audio>` |
+| `createStreamPlayer(options?)` from `@vue-godot/dom/godot` | `platform.playStream`: a `MediaStream` in `srcObject` of [`<video>` and `<audio>`](#video-of-a-call) |
 | `keepCookies(store)`, `createCookieFile(path?)` from `@vue-godot/dom/godot` | Cookies with an end stay for the next start |
 | `SceneView` from `@vue-godot/dom/godot` | A 3D scene for a `<godot-view>`. It renders only while it is on the screen. `AudioStreamPlayer3D` is heard from its camera |
 | `vaporCompiler(compiler, options?)` from `@vue-godot/dom/vapor` | For the build: compiles a whole app to [Vapor](#vapor) components without a change in its files |
@@ -92,11 +93,42 @@ document.onNavigate = ({ href }) => openInBrowser(href)
 
 Without `loadImage` pictures stay empty, without `loadAudio` `play()` rejects, without `pickFiles` a file field does nothing. Without `pickColor` the DOM shows a palette.
 
+A `MediaStream` without `playStream` gives a warning in the console and an `error` event, and `play()` rejects.
+
 In the handler of the Back button, ask the document first:
 
 ```ts
 if (!document.handleBack()) router.back()
 ```
+
+### Video of a call
+
+`<video>` and `<audio>` play a `MediaStream`, for example one of [`@vue-godot/webrtc`](../webrtc/README.md):
+
+```ts
+import { createStreamPlayer } from '@vue-godot/dom/godot'
+
+document.platform = { ...document.platform, playStream: createStreamPlayer({ bus: 'Calls' }) }
+
+const stream = ref<MediaStream | null>(null)
+pc.ontrack = ({ streams }) => (stream.value = streams[0])
+```
+
+```vue
+<video class="w-full" autoplay :srcObject="stream"></video>
+```
+
+- The engine has the texture, so a new picture costs the page nothing, also with `application/run/low_processor_mode`.
+- The sender changes the size of the pictures with the bandwidth. The box gets the new proportions, and `resize` tells it. Give
+  `<video>` a width and a height, or the `aspect-ratio`, when the page must not move.
+- An element that moves to another window goes on there, picture and sound. The sound belongs to no window: `createStreamPlayer()`
+  puts its nodes below the root of the scene tree. It stops when the element leaves the page, or when its window closes
+  (`document.detach()`).
+- `requestVideoFrameCallback()` runs for each new picture.
+
+`<video>` does not play files: a `src` gives a warning and an error. `poster` and `controls` show nothing. A track with
+`enabled = false` leaves the box empty, where browsers show black. At the end of the stream come `pause` and `ended`, as the
+standard says; Chrome sends neither.
 
 ### Cookies
 

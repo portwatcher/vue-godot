@@ -1,4 +1,4 @@
-export { HTMLAudioElement } from './audio.js'
+export { HTMLAudioElement, HTMLMediaElement } from './audio.js'
 export { keepCookies } from './cookies.js'
 export type { CookieStore } from './cookies.js'
 export { Document } from './document.js'
@@ -10,7 +10,7 @@ export { MutationObserver } from './mutations.js'
 export type { MutationObserverInit, MutationRecord } from './mutations.js'
 export { IntersectionObserver, ResizeObserver } from './observers.js'
 export type { IntersectionObserverEntry, IntersectionObserverInit, ResizeObserverEntry } from './observers.js'
-export type { LoadedAudio, LoadedImage, Platform, Size } from './platform.js'
+export type { LoadedAudio, LoadedImage, Platform, PlayingStream, Size } from './platform.js'
 export { DOMRect } from './rect.js'
 export { CSSStyleDeclaration } from './style.js'
 export type { ValidityReason, ValidityState } from './validation.js'
@@ -27,3 +27,5 @@ export {
   SVGElement,
   Text,
 } from './tree.js'
+export { HTMLVideoElement } from './video.js'
+export type { VideoFrameMetadata } from './video.js'

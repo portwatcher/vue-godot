@@ -89,7 +89,7 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 | `src/tree.ts` | `Node`, `Text`, `Comment`, `DocumentFragment`, `Element`, `HTMLElement`, `SVGElement` |
 | `src/elements.ts` | Elements with behaviour: form controls, `<dialog>`, `<details>`, `<label>`, `<a>`, `<template>` |
 | `src/overlay.ts`, `src/pickers.ts`, `src/validation.ts` | The sheets outside the document: select list, palette, validation message |
-| `src/image.ts`, `src/audio.ts`, `src/view.ts` | `<img>`, `<audio>` and `<godot-view>` |
+| `src/image.ts`, `src/audio.ts`, `src/video.ts`, `src/view.ts` | `<img>`, `<audio>`, `<video>` and `<godot-view>` |
 | `src/observers.ts`, `src/mutations.ts` | `ResizeObserver`, `IntersectionObserver`, `MutationObserver` |
 | `src/platform.ts`, `src/godot` | What the platform provides, and its Godot part: loaders for pictures and sounds, `SceneView` |
 | `src/events.ts` | Event classes and the dispatch |
@@ -169,8 +169,8 @@ or because no test on the engine uses them.
 | Controls | `value`, `checked`, `indeterminate`, `selectionStart`, `setSelectionRange`, `select()`; checkbox, radio, number, range and color (the engine draws them and moves the thumb), select with its list; file and date through `document.platform` | A date picker of our own | |
 | `<img>` | `src`, `srcset`, `sizes`, `loading`, `currentSrc`, `complete`, `naturalWidth`, `decode()`, `load`, `error`, `new Image()` | | `<picture>`, animated pictures |
 | `<a>` | `href` and its parts, `target`, `download`, `#fragment`; everything else goes to `document.onNavigate`, `window.open` too | | |
-| `<audio>`, `Audio` | `play`, `pause`, `load`, `currentTime`, `duration`, `ended`, `volume`, `muted`, `playbackRate`, `loop`, `autoplay`, `preload`, `<source>`, `canPlayType`, `error`, events | | Built-in controls, `buffered`, Media Source, Web Audio |
-| `<video>` | | The same members | Media Source |
+| `<audio>`, `Audio` | `play`, `pause`, `load`, `currentTime`, `duration`, `ended`, `volume`, `muted`, `playbackRate`, `loop`, `autoplay`, `preload`, `<source>`, `srcObject`, `canPlayType`, `error`, events | | Built-in controls, `buffered`, Media Source, Web Audio |
+| `<video>` | With a `MediaStream` in `srcObject`: the same members, `videoWidth`, `videoHeight`, `resize`, `requestVideoFrameCallback`, `playsInline` | Files, `poster` | Built-in controls, Media Source |
 | 3D | `<godot-view>` with `control` | | `<canvas>` contexts |
 | Observers | `ResizeObserver`, `IntersectionObserver`, `MutationObserver` | | |
 | Classes for `instanceof` | Those of the elements in this table, `HTMLDivElement`, `HTMLSpanElement`, `HTMLParagraphElement`, the lists and `HTMLHeadingElement`; `ShadowRoot`, which nothing is an instance of | | The classes of other elements |
@@ -213,6 +213,16 @@ no rule that a sound needs a tap first. An element that played in the page stops
 Only a sound that runs has an `AudioStreamPlayer` in the scene, so a page can forget its `Audio` without a call.
 `createAudioLoader(parent)` of `@vue-godot/dom/godot` plays MP3, Ogg Vorbis and WAV, told by the first bytes and not by the name.
 Godot has no decoder for AAC and Opus. `playbackRate` changes the pitch too. `loop` starts again with a small gap.
+
+### Streams
+
+`<video>` and `<audio>` give the `MediaStream` in `srcObject` to `document.platform.playStream`. The engine gets the texture and the size
+once, and again only when the size changes: a new picture is new content of the same texture. A stream is open while the element is in
+the engine or plays, and closed otherwise, because the page can forget the element without a word. An element that comes back opens it
+again without new events, and keeps the size of its last picture until then.
+
+The players of the sound are below the root of the scene tree. So nothing opens again when an element moves to another window, and the
+old one can close. The other way round, the element has to stop the sound itself when its own window closes.
 
 ### `v-html`
 
