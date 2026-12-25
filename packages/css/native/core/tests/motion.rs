@@ -209,6 +209,45 @@ fn an_origin_moves_without_drawing() {
 }
 
 #[test]
+fn an_origin_without_a_transform_moves_and_draws_nothing() {
+    let style = |origin: &str| format!("width: 100px; height: 100px; background: red; transform-origin: {origin}; transition: transform-origin 100ms linear");
+    let mut page = one(&style("50%"));
+    page.engine.create_element(3, "div");
+    page.engine.insert(3, 2, 0);
+    page.style(3, "position: fixed; top: 7px; left: 200px; width: 10px; height: 10px");
+    page.style(2, &style("0 0"));
+    page.flush();
+    let item = page.engine.item_of(page.engine.node_of(2));
+    let before = page.log.borrow().states[&item].matrix;
+    page.engine.stats = Default::default();
+    for now in [0.0, 50.0, 101.0] {
+        page.frame(now);
+        assert_eq!((page.rect(2), page.rect(3)), ([0.0, 0.0, 100.0, 100.0], [200.0, 7.0, 10.0, 10.0]), "at {now}");
+    }
+    assert_eq!(page.log.borrow().states[&item].matrix, before);
+    assert_eq!((page.engine.stats.painted, page.engine.stats.measured), (0, 0));
+    assert_eq!(page.value(2, "transform-origin"), "0px 0px");
+}
+
+#[test]
+fn an_origin_in_percent_follows_a_box_that_only_the_layout_changes() {
+    // The style of the turned box stays the same: its parent and its content change.
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""), (2, 1, "div", "", "width: 200px"), (3, 2, "div", "", "width: 50%; rotate: 180deg; transform-origin: 100% 100%"), (4, 3, "div", "", "height: 40px"),
+    ]);
+    page.flush();
+    assert_eq!(page.rect(3).map(f32::round), [100.0, 40.0, 100.0, 40.0]);
+    page.style(2, "width: 300px");
+    assert_eq!(page.rect(3).map(f32::round), [150.0, 40.0, 150.0, 40.0]);
+    page.style(4, "height: 60px");
+    page.flush();
+    assert_eq!(page.rect(3).map(f32::round), [150.0, 60.0, 150.0, 60.0]);
+    let item = page.engine.item_of(page.engine.node_of(3));
+    assert_eq!(page.log.borrow().states[&item].matrix.map(f32::round), [-1.0, 0.0, 0.0, -1.0, 300.0, 120.0]);
+    assert_eq!(page.value(3, "transform-origin"), "150px 60px");
+}
+
+#[test]
 fn a_box_of_a_pseudo_element_can_move() {
     for class in ["tick", "tick flex"] {
         let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", class, "")]);
