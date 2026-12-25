@@ -4,7 +4,8 @@
 //
 // The archive holds the folder <name>, to unpack into addons/. On the tag
 // `<name>-v<version>` the version is the tag's, else the one of plugin.cfg or of
-// the package. It fails when a file that the .gdextension names is missing.
+// the package. It fails when a file that the .gdextension names is missing, or when
+// its platforms are not the ones of --platform.
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -38,9 +39,22 @@ export function missingLibraries(addonDir) {
     .filter((file) => !fs.existsSync(path.join(addonDir, file)))
 }
 
+/** Platforms that only the .gdextension or only `platforms` names. The .gdextension has no architecture for a universal library. */
+export function platformMismatch(addonDir, platforms) {
+  const extensions = fs.readdirSync(addonDir).filter((file) => file.endsWith('.gdextension'))
+  // An Android plugin without native code of its own.
+  if (extensions.length === 0) return []
+  const keys = extensions
+    .flatMap((file) => [...fs.readFileSync(path.join(addonDir, file), 'utf-8').matchAll(/^(\w+)\.(?:debug|release)(?:\.(\w+))? *=/gm)])
+    .map(([, system, arch = 'universal']) => `${system}.${arch}`)
+  return [...new Set([...keys, ...platforms])].filter((platform) => !keys.includes(platform) || !platforms.includes(platform))
+}
+
 export function packageAddon(addonDir, { platforms, out, ref = process.env.GITHUB_REF, gitCommit = process.env.GITHUB_SHA ?? null }) {
   const missing = missingLibraries(addonDir)
   if (missing.length > 0) throw new Error(`Missing in ${addonDir}: ${missing.join(', ')}`)
+  const mismatch = platformMismatch(addonDir, platforms)
+  if (mismatch.length > 0) throw new Error(`Not both in the .gdextension and in --platform: ${mismatch.join(', ')}`)
   const name = path.basename(addonDir)
   const version = addonVersion(addonDir, ref)
   const { godotCpp } = readJson(path.join(repoRoot, 'packages/godot-js-runtime/native/deps.lock.json')).dependencies
