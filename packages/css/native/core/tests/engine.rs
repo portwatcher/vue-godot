@@ -900,6 +900,59 @@ fn a_floating_legend_is_an_item() {
 }
 
 #[test]
+fn the_margins_of_a_legend_that_floats_or_is_absolute_count() {
+    // Such a legend is a plain child. The margin, the height of the fieldset, the places of the legend and of the box after it.
+    // All as in Chrome.
+    type Case = (&'static str, f32, [f32; 2], [f32; 2]);
+    let grid: [Case; 5] = [
+        ("0", 48.0, [4.0, 3.0], [4.0, 29.0]),
+        ("10px 0 6px", 64.0, [4.0, 13.0], [4.0, 45.0]),
+        ("-10px 0 6px", 44.0, [4.0, -7.0], [4.0, 25.0]),
+        ("10px 0 -6px", 52.0, [4.0, 13.0], [4.0, 33.0]),
+        ("10px 0 0 4px", 58.0, [8.0, 13.0], [4.0, 39.0]),
+    ];
+    let row: [Case; 5] = [
+        ("0", 26.0, [4.0, 3.0], [60.0, 3.0]),
+        ("10px 0 6px", 42.0, [4.0, 13.0], [60.0, 3.0]),
+        ("-10px 0 6px", 22.0, [4.0, -7.0], [60.0, 3.0]),
+        ("10px 0 -6px", 30.0, [4.0, 13.0], [60.0, 3.0]),
+        ("10px 0 0 4px", 36.0, [8.0, 13.0], [64.0, 3.0]),
+    ];
+    let outside: [Case; 5] = [
+        ("0", 22.0, [4.0, 3.0], [4.0, 3.0]),
+        ("10px 0 6px", 22.0, [4.0, 13.0], [4.0, 3.0]),
+        ("-10px 0 6px", 22.0, [4.0, -7.0], [4.0, 3.0]),
+        ("10px 0 -6px", 22.0, [4.0, 13.0], [4.0, 3.0]),
+        ("10px 0 0 4px", 22.0, [8.0, 13.0], [4.0, 3.0]),
+    ];
+    // In a grid it starts at the padding.
+    let in_grid = outside.map(|(margin, height, [x, y], after)| (margin, height, [x - 4.0, y - 3.0], after));
+    let column = "display: flex; flex-direction: column; gap: 6px";
+    for (around, how, cases) in [
+        ("display: grid; gap: 6px", "float: inline-start", grid),
+        (column, "float: inline-start", grid),
+        ("display: flex; gap: 6px", "float: inline-start", row),
+        ("display: grid; gap: 6px", "position: absolute", in_grid),
+        (column, "position: absolute", outside),
+        ("display: flex; gap: 6px", "position: absolute", outside),
+        ("display: block", "position: absolute", outside),
+    ] {
+        for (margin, height, legend, after) in cases {
+            let styles = (format!("{around}; padding: 3px 4px; position: relative"), format!("display: block; {how}; width: 50px; height: 20px; margin: {margin}"));
+            let mut page = Page::new(&[
+                (1, 0, "div", "", "display: block"),
+                (2, 1, "fieldset", "", &styles.0),
+                (3, 2, "legend", "", &styles.1),
+                (4, 2, "div", "", "display: block; width: 30px; height: 16px"),
+            ]);
+            let (own, first, second) = (page.rect(2), page.rect(3), page.rect(4));
+            assert_eq!((own[1], own[3], [first[0], first[1]], [second[0], second[1]]), (0.0, height, legend, after), "{styles:?}");
+            assert_eq!([first[2], first[3]], [50.0, 20.0], "{styles:?}");
+        }
+    }
+}
+
+#[test]
 fn a_text_that_becomes_empty_changes_the_style() {
     let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "badge", ""), (3, 1, "div", "after", "")]);
     page.engine.create_text(4, "");
