@@ -117,6 +117,8 @@ function engine(name) {
       return startedAt
     },
     start(server, config) {
+      // An export of Godot by someone else restarts adb, and that ends the way back to this computer.
+      adb('reverse', `tcp:${server.port}`, `tcp:${server.port}`)
       shell('am', 'force-stop', app)
       before = renderers()
       if (name.startsWith('godot')) {
@@ -187,7 +189,6 @@ const about = {
 }
 console.log(JSON.stringify(about))
 const server = await startServer(site)
-adb('reverse', `tcp:${server.port}`, `tcp:${server.port}`)
 const runs = []
 const load = () => Number(shell('cat /proc/loadavg').split(' ')[0])
 

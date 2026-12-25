@@ -3,7 +3,7 @@
 use crate::container::Containment;
 use crate::dom::{Tree, Kind, NodeId, NONE};
 use crate::engine::{flag, hosted, Engine, LAYOUT_STACK};
-use crate::host::{features, object, wrap, Run, Seg};
+use crate::host::{features, hold, object, wrap, Run, Seg};
 use crate::parts::Parts;
 use crate::style::{Align, Ident, LineHeight, OverflowWrap, Style, VAlign, WordBreak, WrapStyle};
 use crate::value::Calc;
@@ -88,6 +88,8 @@ pub struct Ifc {
     dots: u32,
     /// Width without soft breaks.
     natural: f32,
+    /// The block does not wrap, but an inline element in it does.
+    rewraps: bool,
     /// Atoms changed size: shape again.
     pub stale: bool,
     atoms: Vec<Size<f32>>,
@@ -189,6 +191,7 @@ impl Engine {
             paragraph: 0,
             dots: 0,
             natural: 0.0,
+            rewraps: false,
             stale: true,
             atoms: Vec::new(),
             edges: Vec::new(),
@@ -250,6 +253,7 @@ impl Engine {
                 match self.marker_text(node) {
                     Some(text) => push(ifc, within, Item::Text(node), text.to_string(), 0.0),
                     None => {
+                        let style = self.marker_style(node).clone();
                         let advance = self.bullet(&style).advance;
                         push(ifc, within, Item::Bullet(node), String::new(), advance);
                     }
@@ -418,10 +422,12 @@ impl Engine {
         ifc.stale = false;
         ifc.set = false;
         let owner = self.nodes[node as usize].style.clone();
+        let holds = self.holds(&owner, ifc);
+        ifc.rewraps = owner.text.nowrap && !holds.is_empty();
         let mut runs = Vec::with_capacity(ifc.items.len());
         for (index, item) in ifc.items.iter().enumerate() {
             let style = match item {
-                Item::Text(node) => self.nodes[*node as usize].style.clone(),
+                Item::Text(node) => self.text_style(*node).clone(),
                 _ => owner.clone(),
             };
             runs.push(Run {
@@ -436,13 +442,51 @@ impl Engine {
                     Item::Opening => object::OPENING_EDGE,
                     Item::Closing => object::CLOSING_EDGE,
                     _ => style.text.features | style.text.line_break,
-                },
+                } | holds.get(index).copied().unwrap_or(0),
             });
         }
         self.free_text(ifc);
         ifc.dots = 0;
         (ifc.paragraph, ifc.natural) = self.host.shape(&runs);
         self.stats.measured += 1;
+    }
+
+    /// Bits of `host::hold` for each item. Empty where all of the block wraps or nothing does. As in Chrome, a line can
+    /// end between two items if the first one wraps, or an element that ends between them, or the one around such an element.
+    fn holds(&self, owner: &Style, ifc: &Ifc) -> Vec<u32> {
+        let nowrap = |scope: u32| if scope == NONE { owner.text.nowrap } else { self.nodes[ifc.inlines[scope as usize].node as usize].style.text.nowrap };
+        if (0..ifc.inlines.len() as u32).all(|inline| nowrap(inline) == owner.text.nowrap) {
+            return Vec::new();
+        }
+        let scope = |index: usize| ifc.within.get(index).copied().unwrap_or(NONE);
+        // An edge belongs to its element, but a line ends outside of it: between the last item with content and the next one.
+        let mut last: Option<usize> = None;
+        (0..ifc.items.len()).map(|index| {
+            if matches!(ifc.items[index], Item::Opening | Item::Closing) {
+                return 0;
+            }
+            let inside = nowrap(scope(index));
+            let before = last.replace(index).is_some_and(|last| {
+                let (mut from, mut to) = (scope(last), scope(index));
+                let mut held = nowrap(from);
+                // Those further out come first, and `NONE` is the block.
+                while from != to {
+                    if from == NONE || to != NONE && to > from {
+                        to = ifc.inlines[to as usize].around;
+                    } else {
+                        let around = ifc.inlines[from as usize].around;
+                        held &= nowrap(from) && nowrap(around);
+                        from = around;
+                    }
+                }
+                // The line would end before a space at the start of an element, so this element decides.
+                if ifc.texts[index].starts_with(' ') && scope(index) != from {
+                    held = inside && (held || matches!(ifc.items[last], Item::Text(_)));
+                }
+                held
+            });
+            (if inside { hold::INSIDE } else { 0 }) | (if before { hold::BEFORE } else { 0 })
+        }).collect()
     }
 
     /// The style that Taffy sees.
@@ -598,14 +642,14 @@ impl Engine {
             AvailableSpace::MaxContent => f32::INFINITY,
         };
         let mut out = most;
-        if most.width > space {
-            let slot = &self.nodes[child as usize];
-            let own = slot.style.layout.size.width;
-            let wraps = slot.flags & flag::REPLACED == 0 && own.is_auto();
-            if wraps {
+        let slot = &self.nodes[child as usize];
+        let own = slot.style.layout.size.width;
+        let smallest = own.into_raw().tag() == CompactLength::MIN_CONTENT_TAG;
+        if most.width > space || smallest {
+            if slot.flags & flag::REPLACED == 0 && (smallest || fits_content(own)) {
                 let mut size = |width, space| taffy::LayoutPartialTree::compute_child_layout(self, id, inputs(width, space)).size;
                 let least = size(None, AvailableSpace::MinContent);
-                let width = least.width.max(space);
+                let width = if smallest { least.width } else { least.width.max(space) };
                 if width < most.width {
                     out = size(Some(width), AvailableSpace::Definite(width));
                 }
@@ -651,13 +695,17 @@ impl Engine {
                 WrapStyle::Pretty => wrap::PRETTY,
             };
         }
-        let width = if owner.text.nowrap { f32::INFINITY } else { limit };
+        let width = if owner.text.nowrap && !ifc.rewraps { f32::INFINITY } else { limit };
         self.host.wrap(ifc.paragraph, width, flags, &mut segs);
         let mut lines: Vec<LineBox> = Vec::new();
         let mut index = 0;
         while index < segs.len() {
             let first = index;
             let (mut ascent, mut descent) = (strut.0, strut.1);
+            if let Some(style) = self.marker_beside(node).filter(|_| first == 0) {
+                let (above, below, ..) = self.text_extent(&style);
+                (ascent, descent) = (ascent.max(above), descent.max(below));
+            }
             let mut width = 0.0f32;
             // Boxes with `top` or `bottom` only make the line taller.
             let mut tall = 0.0f32;
@@ -666,7 +714,7 @@ impl Engine {
                 width = width.max(seg.x + seg.width);
                 let (above, below) = match ifc.items[seg.run as usize] {
                     Item::Text(text) => {
-                        let style = self.nodes[text as usize].style.clone();
+                        let style = self.text_style(text).clone();
                         let (above, below, ..) = self.text_extent(&style);
                         let shift = self.inline_shift(text);
                         (above + shift, below - shift)
@@ -791,7 +839,7 @@ impl Engine {
         use taffy::style::{FlexDirection, FlexWrap};
         let style = self.box_style(usize::from(node));
         let row = matches!(style.flex_direction, FlexDirection::Row | FlexDirection::RowReverse);
-        if !row || inputs.known_dimensions.width.is_some() || !style.size.width.is_auto() {
+        if !row || inputs.known_dimensions.width.is_some() || !fits_content(style.size.width) {
             return compute_flexbox_layout(self, node, inputs);
         }
         let limit = |v: LengthPercentageAuto| {
@@ -1010,7 +1058,7 @@ impl Engine {
                     }
                     Item::Text(_) if width <= 0.0 && seg.width > 0.0 => {}
                     Item::Text(text) => {
-                        let text_style = self.nodes[text as usize].style.clone();
+                        let text_style = self.text_style(text).clone();
                         let (_, _, ascent, descent) = self.text_extent(&text_style);
                         let [dx, dy] = self.relative_shift(text, content);
                         let baseline = baseline - self.inline_shift(text) + dy;
@@ -1358,6 +1406,11 @@ impl Engine {
             None => unreachable!("Taffy visits only nodes with a box"),
         }
     }
+}
+
+/// Whether a box with this width is as wide as its content, but not wider than the space when the content can wrap.
+fn fits_content(width: Dimension) -> bool {
+    width.is_auto() || width.into_raw().tag() == CompactLength::FIT_CONTENT_KEYWORD_TAG
 }
 
 /// Minimum and maximum sizes change both sides of a picture, so that it keeps its ratio.

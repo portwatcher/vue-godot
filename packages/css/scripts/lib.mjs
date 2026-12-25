@@ -26,7 +26,7 @@ const EXTRA_FONTS = {
 }
 
 /** The public pages, which every tool uses by default. */
-export const FIXTURES = ['login-card', 'layout-mix', 'controls', 'list', 'pictures', 'blurs', 'shadows', 'wrapping', 'languages', 'icons', 'gradients', 'parts', 'text-looks', 'borders', 'grid-areas', 'shorthands', 'line-ends', 'long-options', 'z-index-clip', 'inline-boxes', 'lists', 'input-case', 'underlines', 'bold-faces', 'text-areas']
+export const FIXTURES = ['login-card', 'layout-mix', 'controls', 'list', 'pictures', 'blurs', 'shadows', 'wrapping', 'languages', 'icons', 'gradients', 'parts', 'text-looks', 'borders', 'grid-areas', 'shorthands', 'line-ends', 'long-options', 'z-index-clip', 'inline-boxes', 'lists', 'input-case', 'underlines', 'bold-faces', 'text-areas', 'markers', 'nowrap', 'punctuation']
 /** Tailwind only writes classes that it sees; these are the ones the benchmark adds. */
 export const BENCH_CLASSES = ['opacity-60', 'btn-active', 'w-full', 'bg-red-500', 'transition-none']
 
@@ -255,7 +255,7 @@ export function runGodot(job, { draw = false, shipped = false } = {}) {
   if (!fs.existsSync(outFile)) {
     throw new Error(`Godot gave no answer (${result.status ?? result.signal})\n${result.stdout}\n${result.stderr}`)
   }
-  const noise = `${result.stdout}\n${result.stderr}`.split('\n').filter((l) => /ERROR|WARNING|SCRIPT/.test(l))
+  const noise = `${result.stdout}\n${result.stderr}`.split(/\r?\n/).filter((l) => /ERROR|WARNING|SCRIPT/.test(l))
   const answer = JSON.parse(fs.readFileSync(outFile, 'utf8'))
   if (!Object.keys(answer).length) throw new Error(`The harness failed\n${noise.slice(0, 10).join('\n')}`)
   return { ...answer, log: noise }
