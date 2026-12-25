@@ -246,6 +246,27 @@ test('a received track opens textures and sounds, before and after the line is k
   assert.deepEqual(audio.track.openAudio().delays, [50], 'also a later output')
 })
 
+test('stop() of a received track ends its pictures and its sound', async (t) => {
+  const [a, b] = pair(t)
+  for (const kind of ['video', 'audio', 'audio']) b.addTransceiver(kind, { direction: 'recvonly' })
+  const [video, audio, other] = b.getTransceivers()
+  const [first, second, sound, music] = [video, video, audio, other].map(({ receiver }) => receiver.track.openVideo() ?? receiver.track.openAudio())
+  await negotiate(b, a)
+  const { outputs } = opened.at(-2)
+  assert.equal(outputs.length, 4)
+  second.close()
+  video.receiver.track.stop()
+  assert.deepEqual([first, second, sound].map(({ closed }) => closed), [1, 1, 0])
+  assert.equal(video.receiver.track.openVideo(), null, 'there is nothing more to see')
+  audio.stop()
+  assert.deepEqual([sound.closed, music.closed], [1, 0])
+  await negotiate(b, a)
+  assert.equal(outputs.length, 4)
+  // The last picture of a call stays, as in browsers.
+  b.close()
+  assert.deepEqual([other.receiver.track.readyState, music.closed], ['ended', 0])
+})
+
 test('a microphone is connected only while its line sends', async (t) => {
   const [a, b] = pair(t)
   const log = []
@@ -278,12 +299,26 @@ test('a microphone is connected only while its line sends', async (t) => {
   assert.deepEqual(log.splice(0), ['first to m0'], 'other changes leave it alone')
 
   a.removeTrack(sender)
+  assert.deepEqual(log.splice(0), ['first off'], 'before the other side knows')
   await negotiate(a, b)
+  a.addTrack(first)
+  await negotiate(a, b)
+  assert.deepEqual(log.splice(0), ['first to m2'], 'a line that has sent is not used again')
+
+  // Nobody has to agree to silence.
+  a.getTransceivers().at(-1).stop()
   assert.deepEqual(log.splice(0), ['first off'])
   a.addTrack(first)
   await negotiate(a, b)
+  const core = opened.find(({ microphones }) => microphones.at(-1)?.mid === 'm3')
+  const close = core.close.bind(core)
+  core.close = () => {
+    log.push('the end')
+    close()
+  }
+  log.length = 0
   a.close()
-  assert.deepEqual(log, ['first to m2', 'first off'], 'a line that has sent is not used again')
+  assert.deepEqual(log, ['first off', 'the end'], 'nothing comes to a connection that is gone')
 })
 
 test('a microphone that does not start is no error of the connection', async (t) => {

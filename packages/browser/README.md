@@ -593,7 +593,7 @@ The returned stream supports `id`, `active`, `getTracks()`,
 the `ended` event. `connectAudio({ target, onBlock, onLevel })` is not in browsers: it
 hands the sound of an audio track to a Godot object, to JavaScript in blocks, or only its
 level. `openVideo()` and `openAudio()` are not in browsers either: they give a texture and an
-AudioStream of Godot, or `null` when the source has none. `@vue-godot/android` and `@vue-godot/desktop` provide `getUserMedia({ audio })`; the README
+AudioStream of Godot, or `null` when the source has none or the track has ended. `@vue-godot/android` and `@vue-godot/desktop` provide `getUserMedia({ audio })`; the README
 of the first shows the ways to use the sound.
 Permission failures reject with `NotAllowedError`; missing adapters or
 unsupported platforms reject with `NotFoundError`; export misconfiguration

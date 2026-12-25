@@ -1245,12 +1245,13 @@ export class GodotRTCPeerConnection extends TypedEventTarget<{
     this.connection = 'closed'
     this.frames?.stop()
     this.frames = null
-    this.native?.close()
-    this.native = null
     for (const transceiver of this.transceivers) {
       transceiver._end()
       transceiver._connectMedia(null)
     }
+    // Last, because a microphone gives its sound from another thread.
+    this.native?.close()
+    this.native = null
     // The other promises of a closed connection stay open, as in a browser.
     for (const { op, resolve } of this.requests.values()) if (op === 'stats') resolve(null)
     this.requests.clear()

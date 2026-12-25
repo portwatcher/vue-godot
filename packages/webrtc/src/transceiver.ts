@@ -154,7 +154,9 @@ export class GodotRTCRtpReceiver {
       id: id ?? randomUUID(),
       kind,
       label: `remote ${kind}`,
-      stop: () => undefined,
+      stop: () => {
+        for (const { output } of [...this.outputs]) output.close()
+      },
       ...(kind === 'video'
         ? {
             openVideo: () => {
@@ -196,6 +198,12 @@ export class GodotRTCRtpReceiver {
       entry.mid = mid
       entry.attach(native, mid)
     }
+  }
+
+  /** @internal The connection is gone. Its last picture stays, as in browsers. */
+  _leave(): void {
+    this.outputs.clear()
+    this.track.stop()
   }
 
   /** The older name of `jitterBufferTarget` in Chrome, in seconds. */
@@ -295,7 +303,10 @@ export class GodotRTCRtpTransceiver {
 
   stop(): void {
     if (this.isStopped) return
-    this._end()
+    this.isStopped = true
+    this.receiver.track.stop()
+    // At once, and not when the other side has agreed.
+    this.owner.mediaChanged()
     this.owner.changed()
   }
 
@@ -306,10 +317,10 @@ export class GodotRTCRtpTransceiver {
     this.sender._send(native, sends(this._currentDirection) ? mid : null)
   }
 
-  /** @internal */
+  /** @internal The connection is gone. */
   _end(): void {
     this.isStopped = true
-    this.receiver.track.stop()
+    this.receiver._leave()
   }
 
   get [Symbol.toStringTag](): string {

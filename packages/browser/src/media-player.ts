@@ -158,7 +158,7 @@ export class GodotMediaStreamPlayer {
   private followTracks(): void {
     const tracks = this.stream.getTracks()
     for (const [track, sound] of this.sounds) {
-      if (!tracks.includes(track)) this.silence(track, sound)
+      if (!tracks.includes(track) || track.readyState === 'ended') this.silence(track, sound)
     }
     for (const track of tracks) {
       if (track.kind !== 'audio' || this.sounds.has(track)) continue

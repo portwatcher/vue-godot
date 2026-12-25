@@ -109,12 +109,16 @@ export class GodotMediaStreamTrack extends GodotEventTarget {
    * has none. `GodotMediaStreamPlayer` does this for a whole stream.
    */
   openVideo(): DeviceVideoOutput | null {
-    return this.source.openVideo?.() ?? null
+    return this.open(this.source.openVideo)
   }
 
   /** Not in browsers: the sound as an AudioStream of Godot, or `null`. */
   openAudio(): DeviceAudioOutput | null {
-    return this.source.openAudio?.() ?? null
+    return this.open(this.source.openAudio)
+  }
+
+  private open<T>(output: (() => T | null) | undefined): T | null {
+    return this.readyState === 'ended' ? null : (output?.call(this.source) ?? null)
   }
 
   stop(): void {

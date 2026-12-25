@@ -85,6 +85,7 @@ class Screen implements NativeScreen {
 
   close(): void {
     this.native.close()
+    this.width = this.height = 0
   }
 }
 
