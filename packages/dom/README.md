@@ -97,6 +97,12 @@ In the handler of the Back button, ask the document first:
 if (!document.handleBack()) router.back()
 ```
 
+### With a mouse
+
+Where `hover` of the environment is true, the DOM does what a desktop browser does itself:
+
+- **`title`** shows its text below a mouse that rests. Class: `vg-tooltip`.
+
 ### Cookies
 
 `document.cookie` is in memory. To keep the cookies that have `Max-Age` or `Expires` for the next start, as a browser does, call this

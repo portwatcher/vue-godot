@@ -328,6 +328,71 @@ test(':hover and :active follow the mouse, and only the press of a finger', () =
   mouse('pointerout', label.firstChild)
 })
 
+test('title: a mouse that rests shows it, a press, a key or another element hides it', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  mount('<section title="Outer"><button title="Save">S</button><i title=""></i></section><p></p>')
+  const [section, p] = body.children
+  const [button, none] = section.children
+  const tips = () => [...document._bridge.overlays].map(({ root }) => root.textContent)
+  let old = null
+  const move = (to) => {
+    host.pointer('pointerout', (old ?? p)._id, { pointerType: 'mouse', related: to._id })
+    host.pointer('pointerover', to._id, { pointerType: 'mouse', x: 50, y: 60, related: old?._id ?? 0 })
+    old = to
+  }
+  const after = (element, ms) => (t.mock.timers.tick(ms), tips())
+  // Not on a touch screen.
+  move(button)
+  assert.deepEqual(after(button, 1000), [])
+  move(p)
+  document.setEnvironment({ ...ENVIRONMENT, hover: true })
+
+  move(button)
+  assert.deepEqual([after(button, 400), host.listened.has(`${button._id} pointermove`)], [[], true])
+  // The time starts again with each move.
+  host.pointer('pointermove', button._id, { pointerType: 'mouse', x: 70, y: 80 })
+  assert.deepEqual([after(button, 400), after(button, 100)], [[], ['Save']])
+  const [{ root }] = document._bridge.overlays
+  assert.deepEqual([root.style.left, root.style.top, root.getAttribute('role')], ['70px', '102px', 'tooltip'])
+  assert.deepEqual([document.querySelector('.vg-tooltip'), document.handleBack()], [null, false])
+  move(section)
+  assert.deepEqual([tips(), after(section, 500)], [[], ['Outer']])
+  move(none)
+  assert.deepEqual([after(none, 1000), host.listened.has(`${section._id} pointermove`)], [[], false])
+
+  // After a press it only comes back with another text, or after a way round.
+  move(button)
+  after(button, 500)
+  host.tap(button._id, { pointerType: 'mouse' })
+  assert.deepEqual(tips(), [])
+  const rest = () => {
+    host.pointer('pointermove', button._id, { pointerType: 'mouse', x: 70, y: 80 })
+    return after(button, 500)
+  }
+  assert.deepEqual(rest(), [])
+  button.title = 'Saved'
+  assert.deepEqual(rest(), ['Saved'])
+  host.key(button._id, 'a')
+  assert.deepEqual(tips(), [])
+  move(p)
+  move(button)
+  assert.deepEqual([after(button, 500), after(button, 10_000)], [['Saved'], []])
+
+  // It goes with its element, and the parent takes the place.
+  move(p)
+  move(button)
+  after(button, 500)
+  button.remove()
+  await Promise.resolve()
+  assert.deepEqual([tips(), after(section, 500)], [[], ['Outer']])
+  section.remove()
+  await Promise.resolve()
+  assert.deepEqual([tips(), after(body, 1000)], [[], []])
+  document.setEnvironment(ENVIRONMENT)
+  t.mock.timers.reset()
+  await inStep(assert)
+})
+
 test('events of another library reach window', async () => {
   const { installDom } = await import('../dist/index.js')
   const listeners = {}

@@ -26,6 +26,7 @@ import {
 } from './events.js'
 import { checkIntersections, deliverSize } from './observers.js'
 import type { Overlay } from './overlay.js'
+import { Tooltip } from './tooltip.js'
 import { Element, Node } from './tree.js'
 
 /** DOM event types that need another event type of the engine. */
@@ -97,6 +98,7 @@ export class Bridge {
   private over: Element | null = null
   /** The element that a button or a finger holds down, for `:active`. */
   private pressed: Element | null = null
+  private readonly tooltip = new Tooltip()
   /** The element that the mouse events of a finger touched last. */
   private hovered: Element | null = null
   /** Boxes that a script scrolled in this frame: where each one stood when its `scroll` event went out, or null before that. */
@@ -178,7 +180,7 @@ export class Bridge {
     const { over, pressed } = this
     this.batch.remove(node._id)
     this.forget(node)
-    if (over && !this.over) this.over = parent
+    if (over && !this.over) this.moveOver(parent)
     if (pressed && !this.pressed) this.pressed = parent
   }
   private forget(node: Node): void {
@@ -208,7 +210,7 @@ export class Bridge {
   /** A subtree leaves the document but stays in the engine, which hides its dialogs. */
   detachNode(node: Node, parent: Element | null): void {
     this.batch.detach(node._id)
-    if (this.over && node.contains(this.over)) this.over = parent
+    if (this.over && node.contains(this.over)) this.moveOver(parent)
     if (this.pressed && node.contains(this.pressed)) this.pressed = parent
     // The engine drops both without an event.
     if (this.active && node.contains(this.active)) this.active = null
@@ -316,12 +318,24 @@ export class Bridge {
   isPressed(element: Element): boolean {
     return this.holds(element, this.pressed)
   }
+  /** What was below the mouse goes away. */
+  private moveOver(parent: Element | null): void {
+    this.over = parent
+    void Promise.resolve().then(() => this.tooltip.follow(this.over))
+  }
   /** Before the listeners run, as in browsers: `mouseleave` finds that the element has no `:hover` any more. */
   private follow(event: PointerHostEvent, target: Element, related: Element | null): void {
     const { type } = event
+    const mouse = event.pointerType !== 'touch'
     if (type === 'pointerup' || type === 'pointercancel') this.pressed = null
-    else if (type === 'pointerdown') this.pressed = target
-    else if (event.pointerType !== 'touch' && (type === 'pointerover' || type === 'pointerout')) this.over = type === 'pointerover' ? target : related
+    else if (type === 'pointerdown') {
+      this.pressed = target
+      this.tooltip.leave()
+    } else if (mouse && type === 'pointermove') this.tooltip.move(event)
+    else if (mouse && (type === 'pointerover' || type === 'pointerout')) {
+      this.over = type === 'pointerover' ? target : related
+      this.tooltip.follow(this.over, event)
+    }
   }
 
   // -------------------------------------------------------------- events
@@ -369,6 +383,7 @@ export class Bridge {
       case 'contextmenu':
         return this.pointer(event, target)
       case 'wheel':
+        this.tooltip.leave()
         return !this.send(target, new WheelEvent('wheel', {
           bubbles: true, cancelable: true, composed: true, clientX: event.x, clientY: event.y,
           deltaX: event.deltaX, deltaY: event.deltaY, ...modifiers(event),
@@ -377,6 +392,7 @@ export class Bridge {
       case 'keyup': {
         const { key, code, repeat } = event
         const isComposing = this.composing === target
+        this.tooltip.leave()
         const pressed = new KeyboardEvent(event.type, {
           bubbles: true, cancelable: true, composed: true, key, code, repeat, isComposing, ...modifiers(event),
         })

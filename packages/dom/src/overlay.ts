@@ -103,7 +103,7 @@ const EDGE = 8
 const LEAST = 120
 
 /** Below the anchor, or above it when there is more space. */
-function place(root: HTMLElement, anchor: Edges, gap: number): void {
+export function place(root: HTMLElement, anchor: Edges, gap: number): void {
   const { width, height, safeArea } = root.ownerDocument._window.environment
   const [first, last] = [EDGE + safeArea[0], height - EDGE - safeArea[2]]
   const [above, below] = [anchor.top - gap - first, last - anchor.bottom - gap]

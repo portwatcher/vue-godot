@@ -135,6 +135,28 @@ export default class Desktop extends Control {
     await mouse.key('Escape')
     for (const type of ['mousedown', 'mouseup', 'click', 'blur', 'change'] as const) document.removeEventListener(type, listener, true)
 
+    // --------------------------------------------------------------- title
+    const tips = (): string[] => [...document._bridge.overlays].map(({ root }) => root.textContent!)
+    const rest = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms))
+    const [named, edge] = await show(`<button class="btn m-4" title="Saves the text&#10;and closes the window"><b>Save</b></button><button disabled class="fixed right-2 bottom-2 p-2" title="${'Not now, because something is missing. '.repeat(4)}">Off</button>`)
+    await mouse.over(named.firstElementChild as HTMLElement)
+    const early = tips()
+    await rest(700)
+    const [tipX, tipY, , tipHeight] = round(overlay()!.getBoundingClientRect())
+    const [atX, atY] = middle(named.firstElementChild as HTMLElement)
+    equal('title: comes when the mouse rests, below it, in two lines', [early, tips(), Math.round(tipX - atX), Math.round(tipY - atY), tipHeight], [[], ['Saves the text\nand closes the window'], 0, 22, 44])
+    if (draws) save('title')
+    await mouse.click(named)
+    await rest(700)
+    equal('title: a press hides it', tips(), [])
+    await mouse.over(edge)
+    await rest(700)
+    const corner = overlay()!.getBoundingClientRect()
+    equal('title: of a disabled button, in the window', [tips().length, corner.right <= WIDTH - 8, corner.bottom < edge.getBoundingClientRect().bottom], [1, true, true])
+    if (draws) save('title-corner')
+    await mouse.move(300, 300)
+    equal('title: gone with the mouse', tips(), [])
+
     // -------------------------------------------------------------- scroll
     // A long list that only has the rows in view. They must be there in the first picture after a script scrolls.
     const [view] = await show('<div style="height:400px;overflow:auto"><div style="height:100000px;position:relative"></div></div>')

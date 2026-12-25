@@ -802,6 +802,9 @@ export class HTMLLabelElement extends HTMLElement {
   override get _labels(): Element | null {
     return this.control
   }
+  override get _labels(): Element | null {
+    return this.control
+  }
   get control(): FormControl | null {
     const id = this.getAttribute('for')
     const control = id === null ? this.querySelector('input,textarea,select,button') : this.ownerDocument.getElementById(id)
