@@ -6,7 +6,7 @@ import { Control, DisplayServer, Engine, FileAccess, OS, RenderingServer, Vector
 import type { HTMLElement, HTMLInputElement, HTMLSelectElement } from '../src/index'
 import { runDesktopPage } from './desktop-page'
 import { createHost, type SurfaceJob } from './hosts'
-import { Mouse } from './mouse'
+import { middle, Mouse } from './mouse'
 
 interface Check {
   name: string
@@ -148,10 +148,10 @@ export default class Desktop extends Control {
     const pictures: unknown[] = []
     for (const top of [60_000, 20_000]) {
       await new Promise<void>((done) => setTimeout(done, 20))
-      const now = tree.get_frame()
+      const now = Engine.get_process_frames()
       view.scrollTop = top
       await (draws ? RenderingServer.frame_post_draw : tree.process_frame).as_promise()
-      pictures.push([Number(tree.get_frame() - now) - (draws ? 0 : 1), view.querySelector('p')!.textContent, draws ? color(200, 200) : '00ff00'])
+      pictures.push([Number(Engine.get_process_frames() - now) - (draws ? 0 : 1), view.querySelector('p')!.textContent, draws ? color(200, 200) : '00ff00'])
     }
     if (draws) save('jump')
     equal('scroll by a script: the first picture has the rows', pictures, [[0, '1200', '00ff00'], [0, '400', '00ff00']])
