@@ -511,6 +511,7 @@ fn a_throw_ends_where_the_user_cannot_scroll() {
     const WIDE: &str = "height: 800px; width: 400px; overflow: auto";
     let run = |hidden: &str, frames: i32| {
         let mut page = Page::new(&[(1, 0, "main", "", ""), (2, 1, "div", "", WIDE), (3, 2, "div", "", "width: 90000px; height: 90000px")]);
+        page.listen_to_all();
         page.flush();
         let node = page.engine.node_of(2);
         page.engine.fling(node, [2000.0, 2000.0], 0.0, false);
@@ -518,14 +519,18 @@ fn a_throw_ends_where_the_user_cannot_scroll() {
             page.frame(f64::from(frame) * 16.0);
         }
         let before = page.scroll(2);
+        let mut ends = Vec::new();
         page.engine.set_attribute(2, "style", Some(&format!("{WIDE}; {hidden}")));
         for frame in 10..60 {
             if frame == 10 + frames {
                 page.engine.set_attribute(2, "style", Some(WIDE));
             }
-            page.frame(f64::from(frame) * 16.0);
+            ends.extend(page.frame(f64::from(frame) * 16.0).into_iter().filter(|e| e.starts_with("scrollend")).map(|_| frame));
         }
         let after = page.scroll(2);
+        // One `scrollend`: at once when the whole throw ends, and not yet when an axis goes on.
+        let over = hidden == "overflow: hidden" && frames > 0;
+        assert_eq!(ends, if over { vec![10] } else { vec![] }, "{hidden} for {frames} frames");
         [after[0] - before[0] > 100.0, after[1] - before[1] > 100.0]
     };
     for frames in [1, 100] {
