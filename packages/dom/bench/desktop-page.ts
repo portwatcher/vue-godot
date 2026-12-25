@@ -10,12 +10,18 @@ export interface DesktopInput {
 }
 export type Found = Record<string, unknown>
 
+const middle = (element: Element): [number, number] => {
+  const box = element.getBoundingClientRect()
+  return [box.x + box.width / 2, box.y + box.height / 2]
+}
 const task = (ms = 0): Promise<void> => new Promise((done) => setTimeout(done, ms))
 const frame = (): Promise<unknown> => new Promise((done) => requestAnimationFrame(done))
 
-export async function runDesktopPage(document: Document, _input: DesktopInput): Promise<Found> {
+export async function runDesktopPage(document: Document, input: DesktopInput): Promise<Found> {
   const found: Found = {}
   const page = document.createElement('main')
+  // A place without content belongs to what is behind the engine, not to the page.
+  page.style.minHeight = '100vh'
   document.body.append(page)
   const show = (html: string): HTMLElement[] => {
     page.innerHTML = html
@@ -26,7 +32,7 @@ export async function runDesktopPage(document: Document, _input: DesktopInput): 
   // -------------------------------------------------------------- scroll
   const box = (id: string, content = '<div style="height:3000px"></div>'): string => `<div id="${id}" style="height:200px;overflow:auto">${content}</div>`
   const log: string[] = []
-  const name = (target: EventTarget | null): string => (target === document || target === document.documentElement ? 'page' : (target as Element).id)
+  const name = (target: EventTarget | null): string => (target === document || target === document.documentElement ? 'page' : (target as Element).id || (target as Element).localName)
   const listener = (event: Event): void => void log.push(`${event.type} ${name(event.target)}`)
   /** Runs `act` in a task of its own. `frame` is a callback that was there before. */
   const order = async (title: string, act: () => void, wait = 0): Promise<void> => {
@@ -102,6 +108,55 @@ export async function runDesktopPage(document: Document, _input: DesktopInput): 
   log.length = 0
   document.removeEventListener('scroll', listener, true)
   document.removeEventListener('scrollend', listener, true)
+
+  // --------------------------------------------------- :hover and :active
+  const names = (selector: string): string => Array.from(document.querySelectorAll(selector), name).join(' ')
+  const states = (): string[] => [names(':hover'), names(':active')]
+  const style = 'style="display:block;width:200px;height:40px"'
+  const [group, , , child] = show(`<section id="group"><button id="one" ${style}>One</button><button id="two" ${style}><b id="bold">Two</b></button></section>
+    <button id="off" disabled ${style}>Off</button><label id="label" ${style}><i>Label</i> <input id="field"></label><section id="around" ${style}><p id="child" ${style}></p></section>`)
+  const [one, two] = Array.from(group.children) as HTMLElement[]
+  const parts = { one, two, bold: two.firstElementChild!, off: document.querySelector('#off')!, label: document.querySelector('#label i')!, child: child.firstElementChild! }
+  for (const part of ['one', 'bold', 'off', 'label', 'child'] as const) {
+    await input.move(...middle(parts[part]))
+    await input.down()
+    const down = states()
+    await input.up()
+    found[`states: ${part} with the button down, then up`] = [down, states()]
+  }
+  parts.child.remove()
+  found['states: the element below the mouse goes away'] = names(':hover')
+  await input.move(300, 800)
+  found['states: beside all of them'] = names(':hover')
+  for (const button of ['right', 'middle'] as const) {
+    await input.move(...middle(two))
+    await input.down(button)
+    found[`states: ${button} button`] = names(':active')
+    await input.up(button)
+  }
+
+  await input.move(...middle(one))
+  const told: string[] = []
+  const events = ['mouseover', 'mouseout', 'mouseenter', 'mouseleave', 'mousedown', 'mouseup', 'click', 'pointerdown', 'pointerup', 'pointerover', 'pointerout']
+  const tell = (event: Event): void => {
+    const element = event.currentTarget as Element
+    told.push(`${event.type} ${name(element)} ${element.matches(':hover')} ${element.matches(':active')}`)
+  }
+  for (const element of [one, two]) for (const type of events) element.addEventListener(type, tell)
+  await input.move(...middle(two))
+  await input.down()
+  await input.up()
+  // Chrome tells the pointer events of both elements before the mouse events. Here one element comes after the other.
+  const apart = (list: string[]): string[] => [...list.filter((entry) => entry.startsWith('pointer')), '|', ...list.filter((entry) => !entry.startsWith('pointer'))]
+  found['states: in the listeners'] = apart(told.splice(0))
+  await input.down()
+  told.length = 0
+  await input.move(...middle(one))
+  found['states: pulled to another element'] = [apart(told.splice(0)), ...states()]
+  await input.up()
+  found['states: let go there'] = [told.splice(0), ...states()]
+  await input.move(300, 800)
+  found['states: closest, :not and a selector with both'] = [name(two.closest(':hover')!), one.matches(':not(:hover)'), document.querySelector('button:hover:active')?.id ?? null]
 
   page.remove()
   return found

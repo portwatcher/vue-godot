@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { document, host, inStep, task } from './setup.mjs'
+import { Document } from '../dist/index.js'
+import { FakeHost } from '../dist/testing.js'
+import { document, ENVIRONMENT, host, inStep, task } from './setup.mjs'
 
 const { body } = document
 const mount = (html) => {
@@ -271,6 +273,59 @@ test('a script that scrolls gets one `scroll` at the end of its turn', async () 
   assert.deepEqual(log, [])
   host.metrics.clear()
   page.abort()
+})
+
+test(':hover and :active follow the mouse, and only the press of a finger', () => {
+  mount('<section id="s"><p id="p"><b id="b"></b></p><i id="i"></i></section>')
+  const [section, p, b, i] = [body.firstChild, ...body.querySelectorAll('p, b, i')]
+  const ids = (selector) => section.querySelectorAll(selector).map(({ id }) => id).join('')
+  const mouse = (type, element, init) => host.pointer(type, element._id, { pointerType: 'mouse', ...init })
+
+  // A touch screen only listens when a script asks.
+  const [other, touch] = [new FakeHost(), new Document()]
+  touch.attach(other, ENVIRONMENT)
+  const listens = () => other.listened.has(`${touch.documentElement._id} pointerout`)
+  assert.equal(listens(), false)
+  touch.body.matches(':hover')
+  assert.equal(listens(), true)
+  touch.detach()
+
+  assert.equal(ids(':hover') + ids(':active'), '')
+  host.pointer('pointerover', b._id)
+  host.pointer('pointerdown', b._id)
+  assert.deepEqual([ids(':hover'), ids(':active')], ['', 'pb'])
+  host.pointer('pointercancel', b._id)
+  host.pointer('pointerout', b._id)
+  assert.deepEqual([ids(':hover'), ids(':active')], ['', ''])
+
+  mouse('pointerover', b)
+  assert.deepEqual([ids(':hover'), section.matches(':hover'), b.closest('p:hover'), ids(':not(:hover)')], ['pb', true, p, 'i'])
+  const log = []
+  b.addEventListener('pointerout', () => log.push(b.matches(':hover'), i.matches(':hover')), { once: true })
+  mouse('pointerout', b, { related: i._id })
+  mouse('pointerover', i, { related: b._id })
+  assert.deepEqual([log, ids(':hover')], [[false, true], 'i'])
+  mouse('pointerdown', i, { button: 2, buttons: 2 })
+  assert.equal(ids(':active'), 'i')
+  mouse('pointerup', i, { button: 2 })
+  assert.equal(ids(':active'), '')
+
+  // The parent takes the place of what goes away, also of what the document keeps.
+  mouse('pointerout', i, { related: b._id })
+  mouse('pointerover', b, { related: i._id })
+  mouse('pointerdown', b, { buttons: 1 })
+  b.remove()
+  assert.deepEqual([ids(':hover'), ids(':active')], ['p', 'p'])
+  document.createElement('div').append(p)
+  assert.deepEqual([ids(':hover'), section.matches(':hover:active'), p.matches(':hover')], ['', true, false])
+  mouse('pointerup', section)
+  mouse('pointerout', section)
+  assert.equal(document.querySelector(':hover, :active'), null)
+
+  const label = mount('<label><i>Name</i><input></label>')
+  mouse('pointerover', label.firstChild)
+  assert.equal(document.querySelector('input:hover'), label.lastChild)
+  mouse('pointerout', label.firstChild)
 })
 
 test('events of another library reach window', async () => {

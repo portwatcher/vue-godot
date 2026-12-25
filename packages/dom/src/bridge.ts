@@ -53,6 +53,8 @@ const HOST_TYPES = new Set<string>([
 const TAP_SLOP = 8
 /** Wanted without any listener: default actions, `activeElement` and dialogs need them. */
 const ALWAYS: readonly HostEventType[] = ['click', 'keydown', 'focusin', 'focusout', 'input', 'change', 'dismiss']
+/** Wanted for `:hover` and `:active`: always with a mouse, and on a touch screen when a script asks for the first time. */
+const STATES: readonly HostEventType[] = ['pointerover', 'pointerout', 'pointerdown', 'pointerup', 'pointercancel']
 
 const MOUSE_TWIN: Partial<Record<HostEventType, string>> = {
   pointerover: 'mouseover',
@@ -91,6 +93,10 @@ export class Bridge {
   private readonly unwatched = new Set<Element>()
   /** The text control in which the system composes text, for example Pinyin. */
   private composing: Element | null = null
+  /** The element below the mouse, for `:hover`. A finger does not hover. */
+  private over: Element | null = null
+  /** The element that a button or a finger holds down, for `:active`. */
+  private pressed: Element | null = null
   /** The element that the mouse events of a finger touched last. */
   private hovered: Element | null = null
   /** Boxes that a script scrolled in this frame: where each one stood when its `scroll` event went out, or null before that. */
@@ -167,9 +173,13 @@ export class Bridge {
     })
   }
 
-  destroy(node: Node): void {
+  /** `parent` takes the place of the node under a pointer, as in the engine. */
+  destroy(node: Node, parent: Element | null = null): void {
+    const { over, pressed } = this
     this.batch.remove(node._id)
     this.forget(node)
+    if (over && !this.over) this.over = parent
+    if (pressed && !this.pressed) this.pressed = parent
   }
   private forget(node: Node): void {
     if (node._id) {
@@ -178,6 +188,8 @@ export class Bridge {
       node._id = 0
       if (node instanceof Element) {
         if (this.active === node) this.active = null
+        if (this.over === node) this.over = null
+        if (this.pressed === node) this.pressed = null
         if (this.hovered === node) this.hovered = null
         if (this.composing === node) this.composing = null
         this.scrolled.delete(node)
@@ -194,8 +206,10 @@ export class Bridge {
     if (at >= 0) this.layers.splice(at, 1)
   }
   /** A subtree leaves the document but stays in the engine, which hides its dialogs. */
-  detachNode(node: Node): void {
+  detachNode(node: Node, parent: Element | null): void {
     this.batch.detach(node._id)
+    if (this.over && node.contains(this.over)) this.over = parent
+    if (this.pressed && node.contains(this.pressed)) this.pressed = parent
     // The engine drops both without an event.
     if (this.active && node.contains(this.active)) this.active = null
     const { composing } = this
@@ -285,6 +299,29 @@ export class Bridge {
     checkIntersections(this)
     // Only the scroll of the page bubbles.
     this.send(target, new Event(type, { bubbles: target === this.document.documentElement }))
+  }
+
+  // ------------------------------------------------------ hover and press
+  watchStates(): void {
+    for (const type of STATES) this.want(type)
+  }
+  /** The control of a label has the states of the label too. */
+  private holds(element: Element, target: Element | null): boolean {
+    this.watchStates()
+    return target !== null && (element.contains(target) || target.closest('label')?._labels === element)
+  }
+  isOver(element: Element): boolean {
+    return this.holds(element, this.over)
+  }
+  isPressed(element: Element): boolean {
+    return this.holds(element, this.pressed)
+  }
+  /** Before the listeners run, as in browsers: `mouseleave` finds that the element has no `:hover` any more. */
+  private follow(event: PointerHostEvent, target: Element, related: Element | null): void {
+    const { type } = event
+    if (type === 'pointerup' || type === 'pointercancel') this.pressed = null
+    else if (type === 'pointerdown') this.pressed = target
+    else if (event.pointerType !== 'touch' && (type === 'pointerover' || type === 'pointerout')) this.over = type === 'pointerover' ? target : related
   }
 
   // -------------------------------------------------------------- events
@@ -428,6 +465,7 @@ export class Bridge {
   private pointer(event: PointerHostEvent, target: Element): boolean {
     const { type } = event
     const relatedTarget = this.element(event.related)
+    this.follow(event, target, relatedTarget)
     const init: PointerEventInit = {
       bubbles: true,
       cancelable: type !== 'pointercancel',

@@ -244,6 +244,8 @@ class Parser {
       case 'valid':
       case 'focus':
       case 'focus-within':
+      case 'hover':
+      case 'active':
         return (element) => element._matchesState(name)
       default:
         return this.fail()

@@ -288,8 +288,9 @@ export abstract class ParentNode extends Node {
       else child._materialize(bridge, this._id, following ? following._id : 0)
     } else if (child._id) {
       // Moved out of the document but kept, as `<KeepAlive>` does.
-      if (this._leaf) this.ownerDocument._bridge.destroy(child)
-      else this.ownerDocument._bridge.detachNode(child)
+      const above = old instanceof Element ? old : null
+      if (this._leaf) this.ownerDocument._bridge.destroy(child, above)
+      else this.ownerDocument._bridge.detachNode(child, above)
     }
     if (mutations.active) {
       if (old) mutations.record({ type: 'childList', target: old, removedNodes: [child] })
@@ -302,7 +303,7 @@ export abstract class ParentNode extends Node {
   override removeChild<T extends Node>(child: T): T {
     if (child.parentNode !== this) throw new DOMException('The node is not a child of this node', 'NotFoundError')
     unlink(this, child)
-    if (child._id) this.ownerDocument._bridge.destroy(child)
+    if (child._id) this.ownerDocument._bridge.destroy(child, this instanceof Element ? this : null)
     if (mutations.active) mutations.record({ type: 'childList', target: this, removedNodes: [child] })
     this._childrenChanged?.()
     return child
@@ -669,6 +670,8 @@ export class Element extends ParentNode {
     if (name === 'focus') return active === this
     if (name === 'focus-within') return this.contains(active)
     if (name === 'open') return this.hasAttribute('open')
+    if (name === 'hover') return this.ownerDocument._bridge.isOver(this)
+    if (name === 'active') return this.ownerDocument._bridge.isPressed(this)
     return false
   }
 
@@ -717,6 +720,10 @@ export class Element extends ParentNode {
   /** @internal Before a `change` event. False when the script already knows the value. */
   _commit(): boolean {
     return true
+  }
+  /** @internal The control of a `<label>`. */
+  get _labels(): Element | null {
+    return null
   }
   /** @internal Default action of a key that no listener prevented. True when the engine must not scroll or move the focus with it. */
   _keyDefault(_key: string, _event: KeyboardEvent): boolean {
