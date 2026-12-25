@@ -51,6 +51,13 @@ impl Page {
         if pressed { self.engine.pointer_down(input) } else { self.engine.pointer_up(input) }
         self.drain(&[])
     }
+    fn range(&mut self, id: u32) -> (u32, u32) {
+        let (_, start, end) = self.text(id);
+        (start, end)
+    }
+    fn select(&mut self, id: u32, start: u32, end: u32) {
+        self.engine.set_text_state(self.engine.node_of(id), None, Some((start, end)));
+    }
     fn tap(&mut self, kind: PointerKind, x: f32, y: f32) -> Vec<String> {
         self.point(0, kind, x, y);
         let mut out = self.drain(&[]);
@@ -822,6 +829,51 @@ fn double_click_selects_a_word_and_drag_selects_a_range() {
     page.engine.pointer_move(input);
     page.drain(&[]);
     assert_eq!((page.text(2).1, page.text(2).2), (1, 6));
+}
+
+#[test]
+fn the_right_button_keeps_the_selection_below_it() {
+    let mut page = text_page("input", "width: 300px");
+    page.type_text("one two three");
+    let mut press = |start: u32, end: u32, x: f32| {
+        page.select(2, start, end);
+        let events = page.button(2, true, x, 10.0);
+        assert!(events.contains(&"contextmenu:2".to_string()));
+        page.button(2, false, x, 10.0);
+        page.range(2)
+    };
+    // A letter is 10 wide. In the selection, at its edges, and beside a text that is all selected, as in Chrome.
+    assert_eq!([press(4, 7, 52.0), press(4, 7, 41.0), press(4, 7, 73.0), press(0, 13, 250.0)], [(4, 7), (4, 7), (4, 7), (0, 13)]);
+    // Outside of it, and without one, the caret goes to the mouse.
+    assert_eq!([press(4, 7, 102.0), press(4, 7, 250.0), press(2, 2, 102.0)], [(10, 10), (13, 13), (10, 10)]);
+    // The other buttons end the selection.
+    page.select(2, 4, 7);
+    page.button(0, true, 52.0, 10.0);
+    page.button(0, false, 52.0, 10.0);
+    assert_eq!(page.range(2), (5, 5));
+    // A field that gets the focus with the press shows no old selection.
+    page.select(2, 4, 7);
+    page.engine.blur();
+    page.drain(&[]);
+    page.button(2, true, 52.0, 10.0);
+    assert_eq!((page.focused(), page.range(2)), (2, (5, 5)));
+}
+
+#[test]
+fn a_long_press_leaves_the_text_alone() {
+    let mut page = text_page("input", "width: 300px");
+    page.type_text("one two three");
+    page.select(2, 4, 7);
+    page.frame(0.0);
+    for x in [52.0, 102.0] {
+        page.point(0, PointerKind::Touch, x, 10.0);
+        page.drain(&[]);
+        let events: Vec<_> = [600.0, 616.0, 632.0].map(|now| page.frame(page.engine.input.now + now)).concat();
+        assert!(events.contains(&"contextmenu:2".to_string()), "{events:?}");
+        page.point(2, PointerKind::Touch, x, 10.0);
+        page.drain(&[]);
+        assert_eq!(page.range(2), (4, 7));
+    }
 }
 
 #[test]

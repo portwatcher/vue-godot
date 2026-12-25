@@ -726,6 +726,15 @@ impl Engine {
         self.sync_text_input(node);
     }
 
+    /// The place belongs to the selection, or is at its edge.
+    pub fn is_selected(&mut self, node: NodeId, at: [f32; 2]) -> bool {
+        let to = self.offset_at(node, at);
+        self.control(node).is_some_and(|control| {
+            let (start, end) = control.range();
+            start < end && (start..=end).contains(&to)
+        })
+    }
+
     fn next_boundary(&self, node: NodeId, at: usize) -> usize {
         self.control(node).and_then(|c| c.value[at..].chars().next()).map_or(at, |c| at + c.len_utf8())
     }

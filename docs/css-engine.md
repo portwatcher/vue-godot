@@ -289,6 +289,8 @@ Special attributes:
   events from them. On touch, `pointerover` comes before `pointerdown` and `pointerout` after `pointerup`.
 - `button` and `buttons` are those of the DOM, with the side buttons of a mouse: 3 and 4, and the bits 8 and 16. `click` is for the main
   button; the caller makes `auxclick`. `:active` is for each of them.
+- The right button keeps the selection of a text field below it, as in Chrome, for the menu that `contextmenu` opens. Elsewhere it
+  places the caret.
 - Enter and Space on a focused button or link make a `click` with `pointerId` -1 and `detail` 0.
 - Order of a tap: `pointerdown`, `pointerup`, `click`. When the engine starts to scroll, it sends
   `pointercancel` and no `click`. `touch-action` decides who gets the gesture.
