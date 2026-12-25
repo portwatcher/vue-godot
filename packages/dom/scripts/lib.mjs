@@ -7,6 +7,7 @@ import { compileScript, parse } from '@vue/compiler-sfc'
 import { build } from 'esbuild'
 import { compileCss } from '../../css/dist/compiler/index.js'
 import { FONT, tailwind } from '../../css/scripts/lib.mjs'
+import { windowless } from '../../css/scripts/windowless.mjs'
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 export const artifacts = path.join(root, '.artifacts')
@@ -106,14 +107,23 @@ export async function runProject(name, job, { window = false, vsync = false } = 
   fs.rmSync(out, { force: true })
   const jobFile = write(`${name}.job.json`, JSON.stringify({ ...job, out }))
   // The scripts quit by themselves; the frame limit ends a run whose script failed.
-  const args = ['--path', project, '--audio-driver', 'Dummy', '--quit-after', '20000', ...(window ? ['--resolution', VIEWPORT.join('x'), ...(vsync ? [] : ['--disable-vsync'])] : ['--headless']), '--', jobFile]
+  const args = ['--path', project, '--audio-driver', 'Dummy', '--quit-after', '20000', ...(window ? (vsync ? [] : ['--disable-vsync']) : ['--headless']), '--', jobFile]
+  // `window` is a run that draws. No window comes up on a Mac.
+  const [command, all] = window ? windowless(process.env.GODOT_BIN, args, VIEWPORT) : [process.env.GODOT_BIN, args]
   let output = ''
   const status = await new Promise((done, fail) => {
-    const child = spawn(process.env.GODOT_BIN, args, { timeout: 60_000 })
+    const child = spawn(command, all, { timeout: 180_000 })
     for (const stream of [child.stdout, child.stderr]) stream.on('data', (data) => (output += data))
     child.on('error', fail).on('close', (code, signal) => done(code ?? signal))
   })
   if (!fs.existsSync(out)) throw new Error(`No answer from ${name} (${status})\n${output}`)
   const log = output.split('\n').filter((line) => /ERROR|WARNING/.test(line))
   return { answer: JSON.parse(fs.readFileSync(out, 'utf8')), log }
+}
+
+/** Prints the checks of a run on the engine. A failed check or an error of Godot fails the script. */
+export function report({ answer: { checks }, log }) {
+  for (const { name, passed, found } of checks) console.log(`${passed ? 'ok ' : 'NOT OK'} ${name}: ${found}`)
+  if (log.length) console.log([...new Set(log)].slice(0, 10).join('\n'))
+  if (log.length || checks.some((check) => !check.passed)) process.exitCode = 1
 }
