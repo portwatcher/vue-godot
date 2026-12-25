@@ -1,0 +1,29 @@
+--- a/src/sctp/mod.rs
++++ b/src/sctp/mod.rs
+@@ -636,14 +636,20 @@
+ 
+         let mut stream = assoc.stream(id)?;
+ 
+-        let ppi = if binary {
+-            if buf.is_empty() {
++        if buf.is_empty() {
++            // SCTP has no empty messages. RFC 8831 section 6.6: send one zero
++            // byte, and the PPID tells the receiver to ignore it.
++            let ppi = if binary {
+                 PayloadProtocolIdentifier::BinaryEmpty
+             } else {
+-                PayloadProtocolIdentifier::Binary
+-            }
+-        } else if buf.is_empty() {
+-            PayloadProtocolIdentifier::StringEmpty
++                PayloadProtocolIdentifier::StringEmpty
++            };
++            stream.write_with_ppi(&[0], ppi)?;
++            return Ok(0);
++        }
++
++        let ppi = if binary {
++            PayloadProtocolIdentifier::Binary
+         } else {
+             PayloadProtocolIdentifier::String
+         };

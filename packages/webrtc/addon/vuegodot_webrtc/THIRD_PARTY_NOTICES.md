@@ -115,6 +115,10 @@ for the crates are in `licenses/rust-crates.txt`. `packages/webrtc/scripts/notic
 | [zeroize](https://github.com/RustCrypto/utils) | 1.9.2 | MIT, chosen from "Apache-2.0 OR MIT" |
 | [zmij](https://github.com/dtolnay/zmij) | 1.0.23 | MIT |
 
+Changed for these libraries, with the patches in `packages/webrtc/native/patches`:
+
+- str0m 0.26.0: sends empty messages of data channels (`str0m-empty-messages.patch`)
+
 Some of these crates only help to compile the others. `Cargo.lock` also names crates that are not in the libraries, because
 they belong to the tests, to the build or to other platforms:
 

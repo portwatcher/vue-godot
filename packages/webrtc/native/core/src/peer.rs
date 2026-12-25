@@ -306,11 +306,6 @@ impl Peer {
     }
 
     pub fn send(&mut self, key: u32, binary: bool, data: Vec<u8>) {
-        if data.is_empty() {
-            // str0m 0.26 takes it and sends nothing.
-            self.say(json!({ "type": "log", "text": "An empty message cannot be sent" }));
-            return;
-        }
         self.channels.send(key, binary, data);
     }
 

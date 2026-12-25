@@ -4,6 +4,7 @@
 mod world;
 
 use serde_json::{Value, json};
+use std::time::Duration;
 use vuegodot_webrtc_core::Event;
 use world::{STUN, World, channel};
 
@@ -575,50 +576,86 @@ fn story(world: &World, side: usize) -> Vec<String> {
     world.sides[side].events.iter().filter_map(tell).collect()
 }
 
-/// The answer to a new channel and the first messages are in packets that come together.
+/// The network of a test, once with each packet alone and with packets that come together.
+fn networks() -> impl Iterator<Item = World> {
+    [0, 5, 20].into_iter().map(|milliseconds| {
+        let mut world = World::new();
+        world.batch = Duration::from_millis(milliseconds);
+        world
+    })
+}
+
+/// The answer to a new channel and the first messages can come together.
 #[test]
 fn messages_right_after_a_channel_opens() {
-    let mut world = World::new();
-    connected(&mut world);
-    world.take(0, |_| true);
-    world.tell(0, channel(2, "later"));
-    let mut key = None;
-    world.run(1.0, |world| {
-        key = world.take(1, |event| event["type"] == "channel" && event["label"] == "later").pop();
-        key.is_some()
-    });
-    let key = key.unwrap()["key"].as_u64().unwrap() as u32;
-    for text in ["one", "two"] {
-        world.sides[1].peer.send(key, false, text.into());
+    for mut world in networks() {
+        connected(&mut world);
+        world.take(0, |_| true);
+        world.tell(0, channel(2, "later"));
+        let mut key = None;
+        world.run(1.0, |world| {
+            key = world.take(1, |event| event["type"] == "channel" && event["label"] == "later").pop();
+            key.is_some()
+        });
+        let key = key.unwrap()["key"].as_u64().unwrap() as u32;
+        for text in ["one", "two"] {
+            world.sides[1].peer.send(key, false, text.into());
+        }
+        world.run(1.0, |_| false);
+        assert_eq!(story(&world, 0), ["2 opens", "2 gets one", "2 gets two"], "batches of {:?}", world.batch);
     }
-    world.run(1.0, |_| false);
-    assert_eq!(story(&world, 0), ["2 opens", "2 gets one", "2 gets two"]);
 }
 
 /// One side of such a channel is always ready before the other.
 #[test]
 fn messages_before_a_negotiated_channel_opens() {
     for first in 0..2 {
-        let mut world = World::new();
-        for side in 0..2 {
-            world.tell(side, negotiated(0, 3));
-        }
-        world.negotiate(0, json!([]), false);
-        let mut sent = false;
-        for _ in 0..200 {
+        for mut world in networks() {
             for side in 0..2 {
-                for event in world.take_type(side, "candidate") {
-                    let _ = world.ask(1 - side, json!({ "op": "addCandidate", "candidate": event["candidate"] }));
+                world.tell(side, negotiated(0, 3));
+            }
+            world.negotiate(0, json!([]), false);
+            let mut sent = false;
+            for _ in 0..200 {
+                for side in 0..2 {
+                    for event in world.take_type(side, "candidate") {
+                        let _ = world.ask(1 - side, json!({ "op": "addCandidate", "candidate": event["candidate"] }));
+                    }
+                }
+                world.run(0.01, |_| false);
+                if !sent && !opened(&world, first).is_empty() {
+                    sent = true;
+                    world.sides[first].peer.send(0, false, "early".into());
                 }
             }
-            world.run(0.01, |_| false);
-            if !sent && !opened(&world, first).is_empty() {
-                sent = true;
-                world.sides[first].peer.send(0, false, "early".into());
-            }
+            assert_eq!(story(&world, 1 - first), ["0 opens", "0 gets early"], "side {first} sends, batches of {:?}", world.batch);
         }
-        assert_eq!(story(&world, 1 - first), ["0 opens", "0 gets early"], "side {first} sends");
     }
+}
+
+/// SCTP has no empty messages. One zero byte goes in place of them, with a type that says so.
+#[test]
+fn empty_messages() {
+    let mut world = World::new();
+    connected(&mut world);
+    let key = world.take_type(1, "channel")[0]["key"].as_u64().unwrap() as u32;
+    let messages = [(false, ""), (true, ""), (false, "text"), (true, ""), (false, "")];
+    for (from, to) in [(0, 1), (1, 0)] {
+        let keys = [0, key];
+        for (binary, data) in messages {
+            world.sides[from].peer.send(keys[from], binary, data.into());
+        }
+        world.run(1.0, |_| false);
+        assert_eq!(world.messages(to), messages.map(|(binary, data)| (keys[to], binary, data.as_bytes().to_vec())));
+        // The zero byte is not one of the app.
+        let sent: u64 = world.take_type(from, "channelSent").iter().map(|event| event["bytes"].as_u64().unwrap()).sum();
+        assert_eq!(sent, 4);
+    }
+    world.sides[0].peer.send(0, false, vec![]);
+    world.tell(0, json!({ "op": "closeChannel", "key": 0 }));
+    world.run(1.0, |_| false);
+    assert_eq!(world.messages(1), [(key, false, vec![])]);
+    assert_eq!((world.take_type(0, "channelClosed").len(), world.take_type(1, "channelClosed").len()), (1, 1));
 }
 
 /// The numbers that the app names itself are not for the other channels, whatever the order.

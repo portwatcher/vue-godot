@@ -10,6 +10,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { pinnedRustc } from '../../../scripts/utils/rust-addon.mjs'
 import { repoRoot } from '../../../scripts/smoke-utils.mjs'
+import { PATCHED_CRATES, preparePatchedCrates } from './patched-crates.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const manifest = path.join(root, 'native/core/Cargo.toml')
@@ -32,8 +33,11 @@ const ownText = path.join(root, 'native/licenses/stun-and-turn-proto-MIT.txt')
 const cargo = (...args) =>
   execFileSync('cargo', [...args, '--locked', '--manifest-path', manifest], { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] })
 
+await preparePatchedCrates()
 const { packages } = JSON.parse(cargo('metadata', '--format-version', '1'))
-const crates = packages.filter(({ source }) => source).sort((a, b) => (a.name + a.version < b.name + b.version ? -1 : 1))
+const patchOf = ({ name }) => PATCHED_CRATES.find((one) => one.name === name)
+// Ours has no source, and a patched one has none either.
+const crates = packages.filter((one) => one.source || patchOf(one)).sort((a, b) => (a.name + a.version < b.name + b.version ? -1 : 1))
 const shipped = new Set(
   PLATFORMS.flatMap((platform) => cargo('tree', '-e', 'normal', '--prefix', 'none', '--target', platform).split('\n'))
     .map((line) => line.replace(/^(\S+) v(\S+).*/, '$1 $2')),
@@ -78,6 +82,7 @@ const rows = crates.filter((one) => shipped.has(nameOf(one))).map((crate) => {
   const license = / AND /.test(crate.license) ? crate.license : /OR|\//.test(crate.license) ? `${used}, chosen from "${crate.license}"` : crate.license
   return `| [${crate.name}](${crate.repository ?? `https://crates.io/crates/${crate.name}`}) | ${crate.version} | ${license} |`
 })
+const changes = PATCHED_CRATES.map(({ name, version, patch, reason }) => `- ${name} ${version}: ${reason} (\`${patch}\`)`)
 const rest = crates.filter((one) => !shipped.has(nameOf(one))).map(nameOf)
 fs.writeFileSync(
   path.join(addon, 'THIRD_PARTY_NOTICES.md'),
@@ -91,6 +96,10 @@ for the crates are in \`licenses/rust-crates.txt\`. \`packages/webrtc/scripts/no
 | [Rust standard library](https://www.rust-lang.org) and its dependencies | ${rust} | MIT OR Apache-2.0, and others: \`licenses/rust-standard-library.html\` |
 | [godot-cpp](https://github.com/godotengine/godot-cpp) | The revision in \`packages/godot-js-runtime/native/deps.lock.json\` | MIT: \`licenses/godot-cpp-MIT.md\` |
 ${rows.join('\n')}
+
+Changed for these libraries, with the patches in \`packages/webrtc/native/patches\`:
+
+${changes.join('\n')}
 
 Some of these crates only help to compile the others. \`Cargo.lock\` also names crates that are not in the libraries, because
 they belong to the tests, to the build or to other platforms:

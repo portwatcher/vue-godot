@@ -74,6 +74,8 @@ pub struct World {
     pub direct: bool,
     /// In per cent, for UDP.
     pub loss: u64,
+    /// Packets arrive only at multiples of this time, all that are due together.
+    pub batch: Duration,
     pub cut: bool,
     seed: u64,
     next_port: u16,
@@ -110,6 +112,7 @@ impl World {
             turns: vec![],
             direct: true,
             loss: 0,
+            batch: Duration::ZERO,
             cut: false,
             seed: 7,
             next_port: 40000,
@@ -227,7 +230,12 @@ impl World {
             return;
         }
         let data = if self.damage > 0 && to != address(STUN) && self.random() < self.damage { self.damaged(data) } else { data };
-        self.packets.push(Packet { at: self.now + LATENCY, way, from, to, data });
+        let mut at = self.now + LATENCY;
+        if !self.batch.is_zero() {
+            let time = (at - self.start).as_nanos().next_multiple_of(self.batch.as_nanos());
+            at = self.start + Duration::from_nanos(time as u64);
+        }
+        self.packets.push(Packet { at, way, from, to, data });
     }
 
     fn act(&mut self, at: usize) -> bool {

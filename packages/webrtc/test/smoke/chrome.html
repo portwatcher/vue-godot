@@ -32,10 +32,7 @@
   function listen(target) {
     channel = target
     channel.binaryType = 'arraybuffer'
-    channel.onopen = () => {
-      events.push(['open', target.label])
-      for (const text of greeting) target.send(text)
-    }
+    channel.onopen = () => events.push(['open', target.label])
     channel.onclose = () => events.push(['close', channel.label])
     // Text comes back as it is, bytes as their number and their sum.
     channel.onmessage = ({ data }) => {
@@ -43,6 +40,10 @@
       const bytes = new Uint8Array(data)
       channel.send(JSON.stringify([bytes.length, bytes.reduce((sum, byte) => sum + byte, 0)]))
     }
+  }
+
+  function greet(target) {
+    for (const text of greeting) target.send(text)
   }
 
   const calls = {
@@ -53,7 +54,10 @@
       pc = new RTCPeerConnection()
       pc.onicecandidate = ({ candidate }) => candidate && events.push(['candidate', candidate.toJSON()])
       pc.onconnectionstatechange = () => events.push(['state', pc.connectionState])
-      pc.ondatachannel = (event) => listen(event.channel)
+      pc.ondatachannel = (event) => {
+        listen(event.channel)
+        greet(event.channel)
+      }
       pc.ontrack = ({ track }) => events.push(['track', track.kind])
     },
     sendMedia(kinds) {
@@ -63,7 +67,9 @@
       return stream.id
     },
     openChannel(label, options) {
-      listen(pc.createDataChannel(label, options))
+      const target = pc.createDataChannel(label, options)
+      listen(target)
+      target.addEventListener('open', () => greet(target))
     },
     /** What each channel sends as soon as it can. */
     greet(texts) {

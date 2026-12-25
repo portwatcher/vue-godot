@@ -98,10 +98,13 @@ class Session {
     configuration: GodotRTCConfiguration = {},
     /** What a browser does to hide the addresses of its computer. */
     private readonly hideNames = false,
+    /** Packets come together every so many milliseconds. */
+    private readonly batch = 0,
   ) {
     this.pc = new GodotRTCPeerConnection(configuration)
     this.pc.onicecandidate = ({ candidate }) => {
-      if (candidate && !this.ignored) void chrome('candidate', candidate)
+      // Without it Chrome knows only the way through the batches.
+      if (candidate && !this.ignored && !this.batch) void chrome('candidate', candidate)
     }
     this.pc.ontrack = ({ track }) => this.tracks.push(track)
   }
@@ -114,7 +117,9 @@ class Session {
         if (event[0] !== 'candidate') continue
         const words = event[1].candidate?.split(' ') ?? []
         if (this.hideNames) words[4] = '5b0b1f5e-6f8e-4a42-9d6d-0d4b0c1d2e3f.local'
-        this.waiting.push({ ...event[1], candidate: words.join(' ') })
+        const candidate = { ...event[1], candidate: words.join(' ') }
+        const batched = this.batch ? await chrome<GodotRTCIceCandidateInit | null>('through', candidate, this.batch) : candidate
+        if (batched) this.waiting.push(batched)
       }
       // A candidate can be faster than its description here, as they take different ways.
       while (!this.exchanging && this.waiting.length > 0) {
@@ -148,6 +153,32 @@ class Session {
       await chrome<GodotRTCSessionDescriptionInit>('answer', this.pc.localDescription, kinds),
     )
     this.exchanging = false
+  }
+
+  /**
+   * Opens channels, and Chrome sends two messages as soon as it has each of them. The one with the name `known` is
+   * negotiated and has the number 0, which must not go to a channel before it. The first call makes the connection.
+   */
+  async greeted(labels: string[]): Promise<void> {
+    const order: string[] = []
+    if (!this.pc.localDescription) await chrome('greet', ['one', 'two'])
+    for (const label of labels) {
+      const options = label === 'known' ? { negotiated: true, id: 0 } : {}
+      const channel = this.pc.createDataChannel(label, options)
+      channel.onopen = () => order.push(`${label} opens`)
+      channel.onmessage = ({ data }) => order.push(`${label} ${String(data)}`)
+      if (options.negotiated) await chrome('openChannel', label, options)
+    }
+    if (!this.pc.localDescription) {
+      await this.offer()
+      await this.connected()
+    }
+    await until('the first messages', () => order.length === 3 * labels.length, 5000).catch((error: Error) => {
+      throw new Error(`${error.message}: ${JSON.stringify(order)}`)
+    })
+    for (const label of labels) {
+      equal(order.filter((line) => line.startsWith(`${label} `)), [`${label} opens`, `${label} one`, `${label} two`])
+    }
   }
 
   connected(): Promise<number> {
@@ -187,10 +218,11 @@ function withChrome(
   run: (session: Session) => Promise<unknown>,
   configuration?: GodotRTCConfiguration,
   hideNames?: boolean,
+  batch?: number,
 ): () => Promise<unknown> {
   return async () => {
     await chrome('open')
-    const session = new Session(configuration, hideNames)
+    const session = new Session(configuration, hideNames, batch)
     const carrying = session.carry()
     try {
       // An error on the way of the candidates ends the test too.
@@ -232,6 +264,25 @@ const relayed = (transport: 'udp' | 'tcp' | 'tls'): [string, () => Promise<unkno
     check((await session.flow('video')) > 1000, 'the picture flows')
     return `connected in ${ms} ms, ${path}`
   }, turn(transport)),
+]
+
+/** The answer to a new channel and the first message come in one batch. Every connection counts. */
+const greetedInBatches = (milliseconds: number): [string, () => Promise<unknown>] => [
+  `the same in batches of ${milliseconds} ms, with 25 connections`,
+  async () => {
+    const connect = withChrome(async (session) => {
+      await session.greeted(['chat', 'known'])
+      await session.greeted(['later'])
+      return session.path()
+    }, undefined, false, milliseconds)
+    const failed: string[] = []
+    let path: unknown
+    for (let count = 1; count <= 25; count++) {
+      await connect().then((value) => (path = value), (error: Error) => failed.push(`${count}: ${error.message}`))
+    }
+    check(failed.length === 0, `${failed.length} of 25 failed, ${failed[0]}`)
+    return path
+  },
 ]
 
 export default createSuite(() => [
@@ -400,32 +451,34 @@ export default createSuite(() => [
   [
     'Chrome sends at once on each new channel',
     withChrome(async (session) => {
+      await session.greeted(['chat', 'known'])
+      for (let count = 0; count < 20; count++) await session.greeted([`new ${count}`])
+    }),
+  ],
+  greetedInBatches(5),
+  greetedInBatches(20),
+  [
+    'empty messages',
+    withChrome(async (session) => {
       const { pc } = session
-      const order: string[] = []
-      const listen = (channel: GodotRTCDataChannel) => {
-        const { label } = channel
-        channel.onopen = () => order.push(`${label} opens`)
-        channel.onmessage = ({ data }) => order.push(`${label} ${String(data)}`)
-      }
-      const told = (label: string) => [`${label} opens`, `${label} one`, `${label} two`]
-      await chrome('greet', ['one', 'two'])
-      // Without a number yet, so the next one can have 0.
-      listen(pc.createDataChannel('chat'))
-      const options = { negotiated: true, id: 0 }
-      listen(pc.createDataChannel('known', options))
-      await chrome('openChannel', 'known', options)
+      const channel = session.listen(pc.createDataChannel('empty'))
+      await chrome('greet', ['', 'after it'])
       await session.offer()
       await session.connected()
-      await until('the first messages', () => order.length === 6)
-      for (const label of ['chat', 'known']) {
-        equal(order.filter((line) => line.startsWith(label)), told(label))
-      }
-      for (let count = 0; count < 20; count++) {
-        order.length = 0
-        listen(pc.createDataChannel(`new ${count}`))
-        await until('the first messages', () => order.length === 3)
-        equal(order, told(`new ${count}`))
-      }
+      await until('the first messages', () => session.messages.length === 2)
+      channel.send('')
+      channel.send(new Uint8Array(0))
+      channel.send('end')
+      await until('the answers', () => session.messages.length === 5)
+      equal(session.messages, ['', 'after it', 'echo ', '[0,0]', 'echo end'])
+      await chrome('sendBytes', 0)
+      await until('no bytes', () => session.messages.length === 6)
+      equal((session.messages[5] as ArrayBuffer).byteLength, 0)
+      await until('an empty buffer', () => channel.bufferedAmount === 0)
+      channel.send('')
+      channel.close()
+      await until('the end of the channel', () => channel.readyState === 'closed')
+      await until('the last answer', () => session.events.some(([name, label]) => name === 'close' && label === 'empty'))
     }),
   ],
   relayed('udp'),

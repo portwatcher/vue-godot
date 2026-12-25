@@ -121,7 +121,6 @@ The Godot class of the add-on, a `RefCounted`. The package is its only caller.
   `NotSupportedError`: sending video is not planned for the first version.
 - The descriptions have H.264 and Opus. There is no VP8, VP9 or AV1.
 - A description can have 1,000 media lines. `setRemoteDescription()` refuses a longer one.
-- A data channel cannot send an empty message: the library below drops it. The connection writes a warning.
 - `setLocalDescription()` takes only what `createOffer()` or `createAnswer()` returned, without changes.
 - There are no provisional answers (`pranswer`), no DTMF, no `RTCDtlsTransport` and `RTCIceTransport` objects, and no ICE over TCP
   without a TURN server.
@@ -139,12 +138,16 @@ The Godot class of the add-on, a `RefCounted`. The package is its only caller.
 |---|---|
 | `npm test` | The JavaScript part, with a stand-in for the native one |
 | `npm run test:core` | The native core without Godot, in a simulated network with address translation, loss, damage, STUN and TURN, and with real sockets. `tests/hostile.rs` has what a wrong or hostile other side can send |
-| `npm run smoke` | The add-on in Godot with Chrome: both directions, hidden addresses, TURN over UDP, TCP and TLS, new media, ICE restarts and offers of both sides at once. Needs `GODOT_BIN`, `CHROME_BIN` (a Chrome for tests) and the native build. It makes no sound and uses no camera or microphone |
+| `npm run smoke` | The add-on in Godot with Chrome: both directions, hidden addresses, packets that come in batches, TURN over UDP, TCP and TLS, new media, ICE restarts and offers of both sides at once. Needs `GODOT_BIN`, `CHROME_BIN` (a Chrome for tests) and the native build. It makes no sound and uses no camera or microphone |
 
 ## Third-party software
 
 The add-on contains Rust crates, the Rust standard library and godot-cpp. Their licenses are in `THIRD_PARTY_NOTICES.md` and
 `licenses/` of the add-on. After a change of `Cargo.lock` run `node scripts/notices.mjs`.
+
+`str0m` 0.26.0 drops empty messages of data channels, so the build changes it with `native/patches/str0m-empty-messages.patch`. The
+npm scripts take its archive from crates.io, check the SHA-256 and put the changed copy into `native/third_party`. Before you call
+`cargo` by hand, run `node scripts/patched-crates.mjs`. The patch can go when a release of `str0m` sends these messages.
 
 ## Requirements
 

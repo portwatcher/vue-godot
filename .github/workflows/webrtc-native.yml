@@ -39,8 +39,7 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Core tests
-        working-directory: packages/webrtc/native
-        run: cargo test --locked --manifest-path core/Cargo.toml
+        run: npm run test:core --workspace=packages/webrtc
 
   macos:
     runs-on: macos-15

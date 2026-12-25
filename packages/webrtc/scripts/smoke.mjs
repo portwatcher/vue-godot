@@ -14,7 +14,9 @@ import { text } from 'node:stream/consumers'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
 import { resolveGodotCommand } from '../../../scripts/smoke-utils.mjs'
+import { Batches } from '../test/smoke/batches.mjs'
 import { runSuite } from '../../../scripts/utils/runtime-suite.mjs'
+import { preparePatchedCrates } from './patched-crates.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 const suite = path.join(root, 'test/smoke/peer.suite.ts')
@@ -59,10 +61,14 @@ async function startChrome(executablePath) {
   const tab = await browser.newPage()
   tab.on('pageerror', (error) => console.error('Chrome:', error))
   await tab.goto(page)
+  const batches = new Batches()
   const server = http.createServer(async (request, response) => {
     const call = JSON.parse(await text(request))
-    const result = await tab
-      .evaluate((values) => window.call(...values), call)
+    const [name, ...values] = call
+    if (name === 'open') batches.end()
+    const calling =
+      name === 'through' ? batches.through(...values) : tab.evaluate((values) => window.call(...values), call)
+    const result = await calling
       .then((value) => ({ value }), (error) => ({ error: `${call[0]}: ${error.message}` }))
     response.setHeader('content-type', 'application/json')
     response.end(JSON.stringify(result))
@@ -74,6 +80,7 @@ async function startChrome(executablePath) {
     async stop() {
       server.close()
       server.closeAllConnections()
+      batches.end()
       await browser.close()
     },
   }
@@ -84,6 +91,7 @@ const chromePath = process.env.CHROME_BIN
 if (!godot || !chromePath) {
   console.log('[webrtc-smoke] skipped: set GODOT_BIN and CHROME_BIN')
 } else {
+  await preparePatchedCrates()
   const turn = await startTurnServer()
   let chrome
   try {
