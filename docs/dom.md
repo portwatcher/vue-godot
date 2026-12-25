@@ -240,6 +240,8 @@ the heap at the start. After that it matters how often the mode changes, not tha
 
 "All Vapor" here is a Vapor page in an app made with `createApp`, so a VDOM frame around a Vapor page costs the plugin and little else. A VDOM component in every
 row of a long list costs more than Vapor saves: exclude the whole list, or give the row Vapor components.
+An icon library and `<RouterLink>` count as such components. In a trial with 24 rows of one link and two icons, the mount took 48 % more time than with the virtual DOM of
+3.5, and 21 % less when the link and the icons were Vapor too. So look at the rows of an app before the switch.
 
 ### What was tested
 
