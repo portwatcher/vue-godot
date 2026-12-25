@@ -75,9 +75,14 @@ pc.ontrack = ({ streams: [stream] }) => {
 A track does nothing until something plays it, so a stream that nobody looks at costs no decoder. Picture and sound are together:
 the picture waits for the sound. `receiver.jitterBufferTarget` holds both longer, which helps on a bad network.
 
+The sender changes the size of the pictures with the bandwidth. The texture stays the same object, and `player.width` and
+`player.height` are new in the `onFrame` of the first picture with another size. With `application/run/low_processor_mode` Godot
+draws a frame for each new picture, and none without one.
+
 To send a microphone, use a track that has `connectAudio()`, for example the one of `getUserMedia({ audio: true })` with
-`@vue-godot/android`: `pc.addTrack(track, stream)`. The sound goes to the encoder without JavaScript, and only while the other side
-wants it. `track.enabled = false` sends silence, and `sender.replaceTrack()` needs no new offer.
+`@vue-godot/android` or `@vue-godot/desktop`: `pc.addTrack(track, stream)`. The encoder gets the sound only while the other side
+wants it, on Android without JavaScript. `track.enabled = false` sends silence, `sender.replaceTrack()` needs no new offer, and
+`track.stop()` gives the microphone back.
 
 ## Provided APIs
 
@@ -164,12 +169,14 @@ the wait short.
 - `addTrack()` with a video track throws a `NotSupportedError`: sending video is not planned for the first version.
 - The descriptions have H.264 and Opus. There is no VP8, VP9 or AV1.
 - A description can have 1,000 media lines. `setRemoteDescription()` refuses a longer one.
-- There is no echo cancellation in the package. A microphone next to a loudspeaker needs a source that has it.
+- There is no echo cancellation in the package. A microphone next to a loudspeaker needs a source that has it. The one of
+  `@vue-godot/desktop` has none, so use headphones there.
 - `<video>` of `@vue-godot/dom` and `<Video>` of `@vue-godot/html` do not take a `MediaStream` yet. Use `GodotMediaStreamPlayer`.
 - `setLocalDescription()` takes only what `createOffer()` or `createAnswer()` returned, without changes.
 - There are no provisional answers (`pranswer`), no DTMF, no `RTCDtlsTransport` and `RTCIceTransport` objects, and no ICE over TCP
   without a TURN server.
-- TURN servers relay over IPv4.
+- TURN servers relay over IPv4. The tests use one on the same computer, from the crate `turn-server-proto`. A public one on
+  the internet is not tested yet.
 - A user name for a TURN server can have 509 bytes, as in Chrome.
 - An error inside the native part ends one connection, not the app: its `connectionState` becomes `failed`, its channels close, and
   its open requests fail with an `OperationError`.
@@ -190,7 +197,7 @@ the wait short.
 |---|---|
 | `npm test` | The JavaScript part, with a stand-in for the native one |
 | `npm run test:core` | The native core without Godot, in a simulated network with address translation, loss, damage, STUN and TURN, and with real sockets. `tests/hostile.rs` has what a wrong or hostile other side can send |
-| `npm run smoke` | The add-on in Godot with Chrome: both directions, hidden addresses, packets that come in batches, TURN over UDP, TCP and TLS, new media, ICE restarts and offers of both sides at once; 720p video with sound, also with 5 % loss, how far they are apart, the first picture, a microphone, and that no picture and no thread is left. `SUITES` and `CASES` choose some of it. Needs `GODOT_BIN`, `CHROME_BIN` (a Chrome for tests) and the native build. It makes no sound and uses no camera or microphone |
+| `npm run smoke` | The add-on in Godot with Chrome: both directions, hidden addresses, packets that come in batches, TURN over UDP, TCP and TLS, new media, ICE restarts and offers of both sides at once; 720p video with sound, also with 5 % loss, how far they are apart, the first picture, other sizes in the middle, a microphone, that Godot draws only for a new picture with `low_processor_mode`, and that no picture and no thread is left. With the native build of `@vue-godot/desktop`, or another one in `VUEGODOT_DESKTOP_ADDON`, also its `getUserMedia()`, with a tone in place of the microphone. `SUITES` and `CASES` choose some of it. Needs `GODOT_BIN`, `CHROME_BIN` (a Chrome for tests) and the native build. It makes no sound and uses no camera or microphone |
 
 ## Third-party software
 
