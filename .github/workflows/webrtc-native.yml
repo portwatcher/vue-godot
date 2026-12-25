@@ -63,5 +63,8 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Decoder tests
+        run: npm run test:decoder --workspace=packages/webrtc
+
       - name: Build vuegodot_webrtc
         run: npm run build:native --workspace=packages/webrtc

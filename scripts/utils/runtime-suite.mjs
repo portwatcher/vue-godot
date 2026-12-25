@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { build } from 'vite'
+import { windowless } from '../../packages/css/scripts/windowless.mjs'
 import { commonJsBundleFormat } from '../../packages/runtime-tscn/dist/bundle-format.js'
 import {
   godotCommandArguments,
@@ -13,7 +14,7 @@ import {
 
 const RUN_TIMEOUT_MS = 90_000
 
-function writeProject(projectDir, trustedCertificate) {
+function writeProject(projectDir, trustedCertificate, renderer) {
   fs.writeFileSync(path.join(projectDir, 'trusted.crt'), trustedCertificate)
   fs.writeFileSync(
     path.join(projectDir, 'project.godot'),
@@ -23,7 +24,7 @@ function writeProject(projectDir, trustedCertificate) {
       'config/name="vue-godot browser runtime suite"',
       'run/main_scene="res://app.tscn"',
       '[rendering]',
-      'renderer/rendering_method="gl_compatibility"',
+      `renderer/rendering_method="${renderer}"`,
       '[network]',
       'tls/certificate_bundle_override="res://trusted.crt"',
       '',
@@ -55,17 +56,25 @@ export function installAddon(projectDir, source) {
  * Resolves to whether every case passed.
  *
  * `trustedCertificate` is the PEM text that Godot trusts, `env` what the suite
- * reads, `addons` the directories of more add-ons.
+ * reads, `addons` the directories of more add-ons. Godot draws only with a
+ * `renderer`, such as `mobile`, and shows no window then on a Mac.
  */
 export async function runSuite(
   godot,
   suite,
-  { trustedCertificate, env = {}, addons = [], godotArguments = [] },
+  {
+    trustedCertificate,
+    env = {},
+    addons = [],
+    godotArguments = [],
+    renderer,
+    timeout = RUN_TIMEOUT_MS,
+  },
 ) {
   const name = path.relative(repoRoot, suite)
   const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-browser-'))
   try {
-    writeProject(projectDir, trustedCertificate)
+    writeProject(projectDir, trustedCertificate, renderer ?? 'gl_compatibility')
     await build({
       root: path.dirname(suite),
       configFile: false,
@@ -83,19 +92,22 @@ export async function runSuite(
     installBuiltRuntime(projectDir)
     for (const addon of addons) installAddon(projectDir, addon)
 
-    const result = await runAsync(
+    const command = [
       godot,
       godotCommandArguments([
-        '--headless',
+        ...(renderer ? [] : ['--headless']),
         '--audio-driver',
         'Dummy',
         ...godotArguments,
         '--path',
         projectDir,
       ]),
+    ]
+    const result = await runAsync(
+      ...(renderer ? windowless(...command, [640, 360]) : command),
       {
         allowFailure: true,
-        timeout: RUN_TIMEOUT_MS,
+        timeout,
         env: { ...process.env, ...env },
       },
     )

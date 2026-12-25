@@ -3,8 +3,16 @@ import {
   randomUUID,
   type GodotMediaStream,
 } from '@vue-godot/browser'
-import { invalidState, notSupported } from './errors.js'
-import type { Direction, MediaKind } from './native.js'
+import { invalidState, notSupported, warn } from './errors.js'
+import type { DeviceSubscription } from '@vue-godot/device'
+import {
+  getHost,
+  type Direction,
+  type MediaKind,
+  type NativeConnection,
+  type NativeScreen,
+  type NativeSpeaker,
+} from './native.js'
 import { makeDirection, receives, sends } from './sdp.js'
 import type { GodotRTCStatsReport } from './stats.js'
 
@@ -15,7 +23,10 @@ export interface GodotRTCRtpTransceiverInit {
 
 /** What senders, receivers and transceivers need from their connection. */
 export interface TransceiverOwner {
+  /** The descriptions may have to change. */
   changed(): void
+  /** A track or an output is another one now. */
+  mediaChanged(): void
   getStats(selector: GodotRTCRtpSender | GodotRTCRtpReceiver): Promise<GodotRTCStatsReport>
 }
 
@@ -36,6 +47,8 @@ export class GodotRTCRtpSender {
   readonly _trackId: string
 
   private current: GodotMediaStreamTrack | null
+  /** The way of the sound from the track to the core. */
+  private wire: { track: GodotMediaStreamTrack; mid: string; end: DeviceSubscription | null } | null = null
 
   /** @internal */
   constructor(
@@ -62,7 +75,24 @@ export class GodotRTCRtpSender {
       }
       checkSendable(track)
     }
-    this.current = track
+    this._setTrack(track)
+    this.owner.mediaChanged()
+  }
+
+  /** @internal Sends the track on the line `mid`. Null stops it. */
+  _send(native: NativeConnection | null, mid: string | null): void {
+    const track = mid !== null && native ? this.current : null
+    if (this.wire && this.wire.track === track && this.wire.mid === mid) return
+    this.wire?.end?.disconnect()
+    this.wire = null
+    if (!track || !native || mid === null) return
+    let end: DeviceSubscription | null = null
+    try {
+      end = track.connectAudio({ target: native.speak(mid) })
+    } catch (error) {
+      warn(`The track "${track.label}" cannot be sent: ${String(error)}`)
+    }
+    this.wire = { track, mid, end }
   }
 
   setStreams(...streams: GodotMediaStream[]): void {
@@ -84,15 +114,35 @@ export class GodotRTCRtpSender {
   }
 }
 
+/** A texture or an AudioStream that shows or plays the track. */
+interface Output {
+  output: NativeScreen | NativeSpeaker
+  attach(native: NativeConnection, mid: string): void
+  /** The line that it has already. */
+  mid: string | null
+}
+
 export class GodotRTCRtpReceiver {
   readonly track: GodotMediaStreamTrack
   /** Not available: the statistics have the transport. */
   readonly transport = null
   /**
-   * How long to hold sound and picture for even playback, in milliseconds.
+   * How long to hold sound and picture at least, in milliseconds.
    * Null leaves it to the engine.
    */
-  jitterBufferTarget: number | null = null
+  get jitterBufferTarget(): number | null {
+    return this.target
+  }
+  set jitterBufferTarget(target: number | null) {
+    if (target !== null && !(target >= 0 && target <= 4000)) {
+      throw new RangeError('jitterBufferTarget must be between 0 and 4000 ms.')
+    }
+    this.target = target
+    for (const { output } of this.outputs) output.setDelay(target ?? 0)
+  }
+
+  private target: number | null = null
+  private readonly outputs = new Set<Output>()
 
   /** @internal */
   constructor(
@@ -104,10 +154,56 @@ export class GodotRTCRtpReceiver {
       id: id ?? randomUUID(),
       kind,
       label: `remote ${kind}`,
-      stop: () => undefined,
+      stop: () => {
+        for (const { output } of [...this.outputs]) output.close()
+      },
+      ...(kind === 'video'
+        ? {
+            openVideo: () => {
+              const output = getHost().openScreen()
+              return this.add(output, (native, mid) => native.show(mid, output))
+            },
+          }
+        : {
+            openAudio: () => {
+              const output = getHost().openSpeaker()
+              return this.add(output, (native, mid) => native.play(mid, output))
+            },
+          }),
     })
     // Until the first packet.
     this.track._setMuted(true)
+  }
+
+  private add<T extends NativeScreen | NativeSpeaker>(
+    output: T,
+    attach: Output['attach'],
+  ): T {
+    const entry: Output = { output, attach, mid: null }
+    this.outputs.add(entry)
+    if (this.target !== null) output.setDelay(this.target)
+    const close = output.close.bind(output)
+    output.close = () => {
+      this.outputs.delete(entry)
+      close()
+    }
+    this.owner.mediaChanged()
+    return output
+  }
+
+  /** @internal Gives the media of the line `mid` to the outputs of the track. */
+  _receive(native: NativeConnection, mid: string): void {
+    for (const entry of this.outputs) {
+      if (entry.mid === mid) continue
+      entry.mid = mid
+      entry.attach(native, mid)
+    }
+  }
+
+  /** @internal The connection is gone. Its last picture stays, as in browsers. */
+  _leave(): void {
+    this.outputs.clear()
+    this.track.stop()
   }
 
   /** The older name of `jitterBufferTarget` in Chrome, in seconds. */
@@ -207,14 +303,24 @@ export class GodotRTCRtpTransceiver {
 
   stop(): void {
     if (this.isStopped) return
-    this._end()
+    this.isStopped = true
+    this.receiver.track.stop()
+    // At once, and not when the other side has agreed.
+    this.owner.mediaChanged()
     this.owner.changed()
   }
 
-  /** @internal */
+  /** @internal The media of this line go to their outputs and come from the track, as far as they can now. */
+  _connectMedia(native: NativeConnection | null): void {
+    const mid = this.isStopped ? null : this._mid
+    if (native && mid !== null) this.receiver._receive(native, mid)
+    this.sender._send(native, sends(this._currentDirection) ? mid : null)
+  }
+
+  /** @internal The connection is gone. */
   _end(): void {
     this.isStopped = true
-    this.receiver.track.stop()
+    this.receiver._leave()
   }
 
   get [Symbol.toStringTag](): string {

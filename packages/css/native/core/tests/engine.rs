@@ -1797,3 +1797,71 @@ fn the_texts_of_a_line_share_their_spaces() {
     assert_eq!(shaped("white-space: pre", &[("", " a "), ("b", "  "), ("", "b  ")]), [" a  ", "  ", "b  "]);
     assert_eq!(shaped("", &[("", " "), ("b", "  ")]), Vec::<String>::new());
 }
+
+/// Rows of the list with the numbers from 10 to 49 that stand in the window and do not show.
+fn missing_rows(page: &mut Page) -> Vec<u32> {
+    let [width, height] = [page.engine.env.width, page.engine.env.height];
+    (10..50)
+        .filter(|id| {
+            let [x, y, w, h] = page.rect(*id);
+            let node = page.engine.node_of(*id);
+            x < width && y < height && x + w > 0.0 && y + h > 0.0 && page.engine.nodes[node as usize].layout.as_deref().is_none_or(|l| l.hidden)
+        })
+        .collect()
+}
+
+#[test]
+fn a_root_that_is_moved_shows_its_rows() {
+    for root in ["translate: 0 -2000px", "transform: translateY(-2000px)", "scale: 0.2", "scale: 1 -1", "rotate: 90deg", "transform: rotate(180deg)", "translate: 0 0"] {
+        for scrolled in [0.0, 900.0] {
+            let mut nodes = vec![(1, 0, "div", "", root)];
+            nodes.extend((10..50).map(|id| (id, 1, "div", "", "height: 100px; background: red")));
+            let mut page = Page::new(&nodes);
+            page.flush();
+            page.engine.scroll_to(page.engine.node_of(1), [0.0, scrolled]);
+            page.flush();
+            assert_eq!(missing_rows(&mut page), [], "{root}, scrolled to {scrolled}");
+        }
+    }
+}
+
+#[test]
+fn a_box_that_moves_by_itself_shows_the_rows_in_it() {
+    for (parent, id) in [(0, 1), (1, 2)] {
+        for (from, to) in [("translate: 0 0", "translate: 0 -2000px"), ("transform: scale(1)", "transform: scale(0.2)")] {
+            let moves = |look: &str| format!("{look}; transition: all 100ms linear");
+            let first = moves(from);
+            let mut nodes = if parent == 0 { vec![] } else { vec![(1, 0, "div", "", "")] };
+            nodes.push((id, parent, "div", "", first.as_str()));
+            nodes.extend((10..50).map(|row| (row, id, "div", "", "height: 100px; background: red")));
+            let mut page = Page::new(&nodes);
+            page.flush();
+            page.engine.frame(0.0);
+            page.engine.set_attribute(id, "style", Some(&moves(to)));
+            page.flush();
+            for frame in 0..=10 {
+                page.engine.frame(f64::from(frame) * 16.0);
+                page.flush();
+                assert_eq!(missing_rows(&mut page), [], "{to} on {id}, frame {frame}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_box_that_sticks_shows_the_rows_in_it() {
+    for bar in ["position: sticky; top: 0", "position: fixed; top: 0; left: 0; right: 0"] {
+        for scroller in ["", "height: 400px; overflow-y: auto"] {
+            let mut nodes = vec![(1, 0, "div", "", ""), (2, 1, "div", "", scroller), (3, 2, "div", "", bar), (4, 2, "div", "", "height: 9000px")];
+            nodes.extend((10..50).map(|id| (id, 3, "div", "", "height: 5px; background: red")));
+            let mut page = Page::new(&nodes);
+            page.flush();
+            let target = if scroller.is_empty() { 1 } else { 2 };
+            for to in [100.0, 900.0, 5000.0, 0.0] {
+                page.engine.scroll_to(page.engine.node_of(target), [0.0, to]);
+                page.flush();
+                assert_eq!(missing_rows(&mut page), [], "{bar} in {scroller:?}, scrolled to {to}");
+            }
+        }
+    }
+}

@@ -296,6 +296,7 @@ export abstract class ParentNode extends Node {
       if (old) mutations.record({ type: 'childList', target: old, removedNodes: [child] })
       mutations.record({ type: 'childList', target: this, addedNodes: [child] })
     }
+    if (old && old !== this) old._childrenChanged?.()
     this._childrenChanged?.()
     return child
   }
@@ -720,7 +721,8 @@ export class Element extends ParentNode {
     if (parent) batch.insert(id, parent, before)
     if (this._hasState) this._writeState(bridge)
     if (this._observed) bridge.watchSize(this)
-    if (this.firstChild) this._materializeChildren(bridge)
+    // An empty `<select>` has its line of text too.
+    if (this.firstChild || this._leaf) this._materializeChildren(bridge)
   }
   /** @internal */
   _writeState(_bridge: Bridge): void {}
@@ -738,8 +740,6 @@ export class Element extends ParentNode {
   _commit(): boolean {
     return true
   }
-  /** @internal The focus leaves. */
-  _left(): void {}
   /** @internal The control of a `<label>`. */
   get _labels(): Element | null {
     return null

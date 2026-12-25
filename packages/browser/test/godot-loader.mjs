@@ -263,6 +263,7 @@ export function load(url, context, nextLoad) {
         }
 
         export class SceneTree {}
+        export class Callable {}
 
         export class FileAccess {
           static ModeFlags = {
