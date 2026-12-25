@@ -50,6 +50,16 @@ bool is_joiner(char32_t c) {
 	return c == 0xA0 || c == 0xAD || in(c, 0x2000, 0x200F) || in(c, 0x2028, 0x202F) || in(c, 0x205F, 0x206F) || c == 0xFEFF || in(c, 0xFE00, 0xFE0F) || in(c, 0xE000, 0xF8FF) || c >= 0xE0000;
 }
 
+/// Ideographs, kana and their punctuation. No font makes one of them out of other characters, so a font either has it or not.
+bool is_whole(char32_t c) {
+	return in(c, 0x3000, 0x3029) || in(c, 0x3030, 0x3096) || in(c, 0x309B, 0x30FF) || in(c, 0x3400, 0x4DBF) || in(c, 0x4E00, 0x9FFF) || in(c, 0xFF01, 0xFF9D);
+}
+
+/// Belongs to the letter before it, and has to come from the same font.
+bool is_mark(char32_t c) {
+	return in(c, 0x300, 0x36F) || c == 0x200C || c == 0x200D || in(c, 0x20D0, 0x20FF) || in(c, 0x302A, 0x302F) || c == 0x3099 || c == 0x309A || in(c, 0xFE00, 0xFE0F) || in(c, 0xFF9E, 0xFF9F) || in(c, 0xE0100, 0xE01EF);
+}
+
 /// Reads a big-endian number of a font file at a place. 0 behind the end.
 using Reader = std::function<int64_t(int64_t at, int bytes)>;
 
@@ -672,28 +682,55 @@ uint32_t Fonts::open(const String &families, int weight, bool italic, const Stri
 void Fonts::split(uint32_t id, float size, const String &text, std::vector<Part> &out) {
 	Font &font = fonts[id];
 	const int64_t length = text.length();
-	for (int64_t i = 0; i < length; i++) {
-		const char32_t c = text[i];
-		if (c < 0x80 || is_joiner(c) || font.seen.has(c)) {
-			continue;
-		}
-		font.seen.insert(c);
-		if (std::none_of(font.members.begin(), font.members.end(), [&](const Member &member) { return ts->font_has_char(member.rid, c); })) {
-			add_system(font, c);
-		}
-	}
 	const auto may = [&](const Member &member, char32_t c) {
 		return member.ranges.empty() || std::any_of(member.ranges.begin(), member.ranges.end(), [c](const auto &range) { return in(c, range.first, range.second); });
 	};
-	const auto mask_of = [&](char32_t c) {
-		uint64_t mask = 0;
-		for (size_t m = 0; m < MIN(font.members.size(), size_t(64)); m++) {
-			mask |= uint64_t(may(font.members[m], c)) << m;
+	const auto has = [&](const Member &member, char32_t c) { return ts->font_has_char(member.rid, c); };
+	// The member that the shaping starts with. Godot shapes a text once for each font that has none of its letters, and
+	// most lists begin with a Latin font.
+	uint8_t first = 0;
+	bool starts_later = false;
+	std::vector<uint8_t> starts;
+	for (int64_t i = 0; i < length; i++) {
+		const char32_t c = text[i];
+		if (c < 0x80) {
+			first = 0;
+		} else if (!is_mark(c)) {
+			const uint8_t *known = font.seen.getptr(c);
+			if (known == nullptr && !is_joiner(c)) {
+				if (std::none_of(font.members.begin(), font.members.end(), [&](const Member &member) { return has(member, c); })) {
+					add_system(font, c);
+				}
+				const auto found = std::find_if(font.members.begin(), font.members.end(), [&](const Member &member) { return may(member, c) && has(member, c); });
+				const int64_t place = found - font.members.begin();
+				known = &font.seen.insert(c, is_whole(c) && found != font.members.end() && place < 64 ? uint8_t(place) : 0)->value;
+			}
+			first = known == nullptr ? 0 : *known;
+		} else if (!is_joiner(c) && !font.seen.has(c)) {
+			if (std::none_of(font.members.begin(), font.members.end(), [&](const Member &member) { return has(member, c); })) {
+				add_system(font, c);
+			}
+			font.seen.insert(c, 0);
 		}
-		return mask;
-	};
+		if (first != 0 && !starts_later) {
+			starts_later = true;
+			starts.assign(size_t(length), 0);
+		}
+		if (starts_later) {
+			starts[size_t(i)] = first;
+		}
+	}
 	const uint64_t all = font.members.size() >= 64 ? UINT64_MAX : (uint64_t(1) << font.members.size()) - 1;
-	uint64_t now = font.ranged && length > 0 ? mask_of(text[0]) : all;
+	const auto mask_of = [&](int64_t i) {
+		uint64_t mask = all;
+		for (size_t m = 0; font.ranged && m < MIN(font.members.size(), size_t(64)); m++) {
+			if (!may(font.members[m], text[i])) {
+				mask &= ~(uint64_t(1) << m);
+			}
+		}
+		return starts_later ? mask & (UINT64_MAX << starts[size_t(i)]) : mask;
+	};
+	uint64_t now = length > 0 ? mask_of(0) : all;
 	int64_t start = 0;
 	const auto finish = [&](int64_t end) {
 		Part part;
@@ -708,8 +745,8 @@ void Fonts::split(uint32_t id, float size, const String &text, std::vector<Part>
 		out.push_back(part);
 		start = end;
 	};
-	for (int64_t i = 1; font.ranged && i < length; i++) {
-		const uint64_t mask = mask_of(text[i]);
+	for (int64_t i = 1; (font.ranged || starts_later) && i < length; i++) {
+		const uint64_t mask = mask_of(i);
 		if (mask != now) {
 			finish(i);
 			now = mask;

@@ -81,6 +81,15 @@ fn text_wraps_and_a_text_change_moves_what_follows() {
 }
 
 #[test]
+fn a_box_is_as_tall_as_its_lines_when_a_line_only_just_fits() {
+    let mut page = Page::new(&[(1, 0, "div", "", "font-size: 20px; line-height: 30px"), (2, 1, "div", "", "width: 69.99px")]);
+    page.engine.create_text(3, "aaa bbb ccc");
+    page.engine.insert(3, 2, 0);
+    // The first line has 70 px. It stands in the box because of the room for rounding errors, so there are two lines.
+    assert_eq!(page.rect(2)[3], 60.0);
+}
+
+#[test]
 fn grid_absolute_and_transform() {
     let mut page = Page::new(&[
         (1, 0, "div", "", ""),

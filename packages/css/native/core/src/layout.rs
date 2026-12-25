@@ -170,6 +170,11 @@ struct LineBox {
     width: f32,
 }
 
+/// The room for the lines of a box. The box can be a rounding error narrower than the text that it was sized for.
+fn with_slack(width: f32) -> f32 {
+    width + 0.02
+}
+
 /// Widths change without end while a window or an animation moves, so only some answers stay.
 fn remember<K, V>(list: &mut Vec<(K, V)>, key: K, value: V) {
     if list.len() == 16 {
@@ -937,8 +942,7 @@ impl Engine {
             AvailableSpace::MinContent => 0.0,
             AvailableSpace::MaxContent => f32::INFINITY,
         };
-        // Every width that holds the whole text gives the same result.
-        let limit = if limit >= ifc.natural { f32::INFINITY } else { limit };
+        let limit = if with_slack(limit) >= ifc.natural { f32::INFINITY } else { limit };
         let smallest = known.width.is_none() && space.width == AvailableSpace::MinContent;
         // The sign bit keeps the smallest width apart from a real width of 0.
         let key = if smallest && limit == 0.0 { (-0.0f32).to_bits() } else { limit.to_bits() };
@@ -946,7 +950,8 @@ impl Engine {
             return *size;
         }
         let clamp = self.nodes[node as usize].style.line_clamp as usize;
-        let (_, lines) = self.lines(node, ifc, limit, false, smallest);
+        // The same width as in `place`: the box is as tall as its lines, and the text is broken into lines only once.
+        let (_, lines) = self.lines(node, ifc, if limit > 0.0 { with_slack(limit) } else { limit }, false, smallest);
         let longest = lines.iter().map(|l| l.width).fold(0.0, f32::max);
         let shown = if clamp > 0 { lines.len().min(clamp) } else { lines.len() };
         let height = lines[..shown].iter().map(|l| l.ascent + l.descent).sum();
@@ -988,8 +993,8 @@ impl Engine {
         };
         let content = (output.size.width - left - right).max(0.0);
         self.prepare(node, ifc, AvailableSpace::Definite(content));
-        // The box can be a rounding error narrower than the text it was sized for.
-        let limit = if content + 0.02 >= ifc.natural { f32::INFINITY } else { content + 0.02 };
+        // Every width that holds the whole text gives the same result.
+        let limit = if with_slack(content) >= ifc.natural { f32::INFINITY } else { with_slack(content) };
         ifc.set = true;
         let (segs, lines) = self.lines(node, ifc, limit, true, false);
         ifc.placed.clear();
