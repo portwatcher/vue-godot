@@ -419,11 +419,12 @@ all.splice(-1, 0, [
       const different = marks.filter((mark, index) => mark !== null && mark !== marks[index - 1]).length
       const moving = drawn
       session.pc.close()
-      await delay(300)
+      // Pictures that wait for their sound still come, for about 0.4 s.
+      await delay(1000)
       drawn = 0
       await delay(2000)
       const text = `${round(pictures / seconds)} pictures/s, ${round(moving / seconds)} frames/s drawn, ${round(different / seconds)} of them with another picture; ${drawn} frames in 2 s after the end`
-      check(pictures > seconds * 20 && different >= pictures * 0.95 && moving <= pictures + 3 && drawn <= 1, text)
+      check(pictures > seconds * 20 && different >= pictures * 0.95 && moving <= pictures + 3 && drawn === 0, text)
       return text
     } finally {
       OS.low_processor_usage_mode = false
