@@ -4,7 +4,8 @@
 mod common;
 
 use common::Page;
-use vuegodot_css_core::engine::hosted;
+use vuegodot_css_core::dom::NONE;
+use vuegodot_css_core::engine::{hosted, Engine};
 
 const SIZE: [f32; 2] = [400.0, 800.0];
 const PORT: &str = "height: 700px; overflow-y: auto; position: relative";
@@ -339,4 +340,168 @@ fn a_box_is_not_lost_when_a_row_gets_the_number_of_its_old_item() {
         page.flush();
     }
     assert_eq!(old.picture(), new.picture());
+}
+
+#[test]
+fn a_row_can_go_or_change_far_from_the_screen() {
+    // Then it comes near, and shows the same as in a page that had the change from the start. The row was drawn before, or never.
+    let inside = [(300, 100, "div", "", "height: 20px; background: blue"), (301, 100, "div", "", "font-size: 20px"), (302, 100, "img", "", "display: block; width: 30px; height: 20px")];
+    let filled = |page: &mut Page| {
+        page.engine.create_text(303, "before");
+        page.engine.insert(303, 301, 0);
+        page.engine.set_picture(302, Some([60.0, 20.0]));
+    };
+    let changes: [(&str, fn(&mut Engine)); 9] = [
+        ("goes", |e| e.remove(100)),
+        ("moves far away", |e| e.insert(100, 3, 160)),
+        ("moves near", |e| e.insert(100, 3, 11)),
+        ("another style", |e| e.set_attribute(100, "style", Some("height: 70px; background: lime; opacity: 0.5"))),
+        ("another place", |e| e.set_attribute(100, "style", Some("height: 100px; background: red; transform: translateY(-8900px)"))),
+        ("a part goes", |e| e.remove(300)),
+        ("another text", |e| e.set_text(303, "after")),
+        ("another picture", |e| assert!(e.set_picture(302, Some([20.0, 90.0])))),
+        ("no picture", |e| assert!(e.set_picture(302, None))),
+    ];
+    for ((name, change), was_drawn) in changes.iter().flat_map(|change| [(change, false), (change, true)]) {
+        let mut late = list(&inside);
+        filled(&mut late);
+        late.flush();
+        if was_drawn {
+            late.go(2, 9000.0);
+            late.flush();
+            late.go(2, 0.0);
+            // A paint for something else leaves the row out, with its old item.
+            for color in ["lime", "red"] {
+                late.engine.set_attribute(10, "style", Some(&format!("height: 100px; background: {color}; position: relative")));
+                late.flush();
+            }
+        }
+        assert_eq!([late.is_drawn(100), late.is_drawn(301), late.is_hidden(100)], [was_drawn, was_drawn, true], "{name}");
+        change(&mut late.engine);
+        let mut new = list(&inside);
+        filled(&mut new);
+        change(&mut new.engine);
+        for y in [0.0, 9000.0, 8950.0, 14900.0, 0.0] {
+            for page in [&mut late, &mut new] {
+                page.go(2, y);
+                page.flush();
+            }
+            assert_eq!(late.picture(), new.picture(), "{name}, drawn before: {was_drawn}, at {y}");
+        }
+    }
+}
+
+#[test]
+fn a_press_finds_a_row_that_is_not_drawn_yet() {
+    let mut page = list(&[(300, 100, "div", "", "height: 20px; background: blue")]);
+    page.flush();
+    // The scroll is done, and the paint of this frame is not.
+    page.go(2, 9000.0);
+    assert!(!page.is_drawn(100) && !page.is_drawn(300));
+    let hit = |page: &Page, y: f32| page.engine.nodes[page.engine.hit_test([50.0, y]) as usize].public;
+    assert_eq!([hit(&page, 15.0), hit(&page, 60.0), hit(&page, 115.0)], [300, 100, 101]);
+    page.flush();
+    assert_eq!([hit(&page, 15.0), hit(&page, 60.0), hit(&page, 115.0)], [300, 100, 101]);
+    // A row that nobody sees keeps its place for the program, and gets no press.
+    page.go(2, 0.0);
+    page.flush();
+    assert_eq!(page.rect(150)[1], 10.0 + 140.0 * 100.0);
+    assert_eq!(hit(&page, 60.0), 10);
+}
+
+/// Of `every_frame_shows_the_same_as_in_a_list_that_is_always_drawn`, see `SEEDS`.
+const FRAMES: usize = 200;
+
+/// A row as in the test above, with a picture and with a box in it that can hold a control.
+fn full_row(line: &Line, page: &mut Page, always: bool) {
+    line.build(page);
+    for (id, tag, style) in [(line.id + 20, "img", "display: block; width: 30px; height: 20px"), (line.id + 21, "div", "width: 0; height: 0")] {
+        page.engine.create_element(id, tag);
+        page.engine.set_attribute(id, "style", Some(style));
+        page.engine.insert(id, line.id, 0);
+    }
+    page.engine.set_picture(line.id + 20, Some([60.0, 20.0]));
+    // Such a row never waits, see `a_control_of_godot_always_has_its_item`.
+    page.engine.set_hosted(line.id + 21, hosted::CONTROL, always);
+}
+
+/// The same frames in both pages, with scrolls, throws, movements and changes in one frame. The picture counts in the middle of
+/// a movement too.
+#[test]
+fn every_frame_shows_the_same_as_in_a_list_that_is_always_drawn() {
+    let seeds = std::env::var("VGCSS_LATE_SEEDS").map_or(SEEDS, |v| v.parse().expect("a number"));
+    let mut busy = 0;
+    for seed in 1..=seeds {
+        let mut random = Random(seed.wrapping_mul(0xD134_2543_DE82_EF95) | 1);
+        let mut pages = [open(random.below(WRAPS.len())), open(0)];
+        let wrap = pages[0].engine.attribute(pages[0].engine.node_of(3), "style").map(|s| s.to_string());
+        pages[1].engine.set_attribute(3, "style", wrap.as_deref());
+        let mut lines: Vec<Line> = Vec::new();
+        for id in (100..).step_by(30).take(60) {
+            let line = Line { id, row: random.below(ROWS.len()), part: random.below(PARTS.len()), text: random.below(TEXTS.len()), inner: [0, 0, 2, 5][random.below(4)] };
+            for (page, always) in pages.iter_mut().zip([false, true]) {
+                full_row(&line, page, always);
+                page.engine.insert(id, 3, 0);
+            }
+            lines.push(line);
+        }
+        let (mut now, mut moves_until) = (0.0, 0.0);
+        for frame in 0..FRAMES {
+            now += 16.0;
+            let before = random.below(2) == 0;
+            if before {
+                pages.iter_mut().for_each(|page| page.engine.frame(now));
+            }
+            let waits: Vec<u32> = lines.iter().map(|l| l.id).filter(|id| !pages[0].is_drawn(*id)).collect();
+            for _ in 0..random.below(4) {
+                let at = random.below(lines.len());
+                let (what, value, more) = (random.below(12), random.below(2000) as f32, random.below(100));
+                if what == 0 && lines.len() > 20 {
+                    lines.remove(at);
+                } else if what == 1 {
+                    let line = lines.remove(at);
+                    lines.insert(more % (lines.len() + 1), line);
+                }
+                if (2..=4).contains(&what) {
+                    (lines[at].row, lines[at].part) = (more % ROWS.len(), more % PARTS.len());
+                    moves_until = now + 60.0;
+                } else if what == 5 {
+                    lines[at].text = more % TEXTS.len();
+                }
+                let ids: Vec<u32> = lines.iter().map(|l| l.id).collect();
+                for page in &mut pages {
+                    let list = page.engine.node_of(2);
+                    match what {
+                        0 => {
+                            let gone = (100..).step_by(30).take(60).find(|id| !ids.contains(id) && page.engine.node_of(*id) != NONE);
+                            gone.into_iter().for_each(|id| page.engine.remove(id));
+                        }
+                        1 => ids.iter().for_each(|id| page.engine.insert(*id, 3, 0)),
+                        2..=5 => lines[at].dress(page),
+                        6 => drop(page.engine.set_picture(ids[at] + 20, (more % 4 != 0).then_some([10.0 + more as f32, 20.0]))),
+                        7 => page.engine.fling(list, [0.0, (value - 1000.0) * 4.0], now, false),
+                        _ => {
+                            let to = page.at(2)[1] + if more % 3 == 0 { (value - 1000.0) * 4.0 } else { value - 1000.0 };
+                            page.go(2, to);
+                        }
+                    }
+                }
+            }
+            if !before {
+                pages.iter_mut().for_each(|page| page.engine.frame(now));
+            }
+            let points = [(); 6].map(|()| [random.below(400) as f32, random.below(700) as f32]);
+            let hits = |page: &Page| points.map(|at| page.engine.hit_test(at)).map(|node| page.engine.nodes[node as usize].public);
+            // A press between the scroll and the paint.
+            assert_eq!(hits(&pages[0]), hits(&pages[1]), "seed {seed}, frame {frame}, before the paint");
+            pages.iter_mut().for_each(Page::flush);
+            assert_eq!(hits(&pages[0]), hits(&pages[1]), "seed {seed}, frame {frame}, after the paint");
+            let (late, always) = (pages[0].picture(), pages[1].picture());
+            let missing: Vec<&String> = always.iter().filter(|l| !late.contains(l)).take(4).collect();
+            assert!(late == always, "seed {seed}, frame {frame}\nmissing {missing:#?}");
+            assert!(lines.iter().all(|l| pages[1].is_drawn(l.id) || l.row == 9), "a row waited in the other page");
+            busy += usize::from(now < moves_until) * waits.iter().filter(|id| pages[0].engine.node_of(**id) != NONE && pages[0].is_drawn(**id)).count();
+        }
+    }
+    assert!(busy > 20 * seeds as usize, "only {busy} rows were drawn while something moved");
 }
