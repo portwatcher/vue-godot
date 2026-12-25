@@ -3,8 +3,9 @@
 `RTCPeerConnection` for Vue Godot. A native Godot add-on does the network, the encryption and the descriptions; the rules of the
 W3C recommendation are in JavaScript.
 
-> **In progress.** It works on macOS: data channels, received H.264 video and Opus sound, and a microphone that is sent. Android and
-> Windows are next. [Limits](#limits) has the list.
+> **In progress.** It works on macOS: data channels, received H.264 video and Opus sound, and a microphone that is sent. On Android
+> connections and data channels work, **only checked on an emulator so far**: see [Android](#android). Windows is next.
+> [Limits](#limits) has the list.
 
 ## Installation
 
@@ -19,7 +20,16 @@ repository:
 npm run build:native --workspace=packages/webrtc
 ```
 
-The build needs a Mac with the Xcode command line tools, Rust and Python 3. The result is in `packages/webrtc/addon`.
+This needs a Mac with the Xcode command line tools, Rust and Python 3. The result is in `packages/webrtc/addon`. For Android, on a
+Mac or on Linux:
+
+```bash
+rustup target add aarch64-linux-android x86_64-linux-android
+npm run build:native --workspace=packages/webrtc -- --platform android --arch arm64 --target template_release
+```
+
+It takes the NDK of `packages/godot-js-runtime/native/deps.lock.json` from the Android SDK, or the one in `ANDROID_NDK_ROOT`. A
+debug app needs `--target template_debug` too, and an emulator on an Intel computer `--arch x86_64`. CI builds all four libraries.
 
 ## Quick start
 
@@ -95,6 +105,13 @@ To send a microphone, use a track that has `connectAudio()`, for example the one
 wants it, on Android without JavaScript. `track.enabled = false` sends silence, `sender.replaceTrack()` needs no new offer, and
 `track.stop()` gives the microphone back.
 
+### Android
+
+- **Only checked on an emulator**, with Android 16 on arm64. No phone has run it, and the library for x86_64 is only built.
+- What works: connections, data channels, STUN, and TURN over UDP, TCP and TLS. Received pictures are not decoded yet, and sound and
+  the microphone are not checked.
+- The app needs `permissions/internet` in the export settings of Godot.
+@@BACKGROUND@@
 ## Provided APIs
 
 | Export | Global | Description |
@@ -211,6 +228,7 @@ the wait short.
 | `npm test` | The JavaScript part, with a stand-in for the native one |
 | `npm run test:core` | The native core without Godot, in a simulated network with address translation, loss, damage, STUN and TURN, and with real sockets. `tests/hostile.rs` has what a wrong or hostile other side can send |
 | `npm run test:decoder` | The decoder of macOS without Godot, with streams of the encoder of macOS: several parameter sets, other sizes, damaged units. Only on a Mac |
+| `npm run smoke -- --android` | The suite for connections and data channels as an app on an emulator, with Chrome and the TURN server on the computer, and what happens while the app is not on the screen. Needs also `ANDROID_SERIAL`, the export templates of Godot, and `build:native -- --platform android` with the release library |
 | `npm run smoke` | The add-on in Godot with Chrome: both directions, hidden addresses, packets that come in batches, TURN over UDP, TCP and TLS, new media, ICE restarts and offers of both sides at once; 720p video with sound, also with 5 % loss, how far they are apart, the first picture, other sizes in the middle, a microphone, that Godot draws only for a new picture with `low_processor_mode`, and that no picture and no thread is left. With the native build of `@vue-godot/css`, or another one in `VUEGODOT_CSS_ADDON`, also `<video>` in a page, with other sizes and in two windows. With the one of `@vue-godot/desktop`, or another one in `VUEGODOT_DESKTOP_ADDON`, also its `getUserMedia()`, with a tone in place of the microphone. `SUITES` and `CASES` choose some of it. Needs `GODOT_BIN`, `CHROME_BIN` (a Chrome for tests) and the native build. It makes no sound and uses no camera or microphone |
 
 ## Third-party software
