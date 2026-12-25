@@ -172,6 +172,43 @@ fn computed_values_have_the_form_of_a_browser() {
 }
 
 #[test]
+fn transform_origin_knows_the_values_of_a_browser() {
+    // As in Chrome. An empty one is not valid, and the origin stays in the middle.
+    for (value, computed) in [
+        ("left", "0px 40px"), ("right", "120px 40px"), ("top", "60px 0px"), ("bottom", "60px 80px"), ("center", "60px 40px"),
+        ("left top", "0px 0px"), ("top left", "0px 0px"), ("bottom right", "120px 80px"), ("center left", "0px 40px"), ("top center", "60px 0px"),
+        ("10px", "10px 40px"), ("25%", "30px 40px"), ("10px 20px", "10px 20px"), ("10px top", "10px 0px"), ("left 20px", "0px 20px"),
+        ("center 10px", "60px 10px"), ("-10px 150%", "-10px 120px"), ("calc(50% + 10px) calc(100% - 5px)", "70px 75px"), ("1em 1rem", "16px 16px"),
+        // The third value has no effect here. Chrome shows it.
+        ("0 0 5px", "0px 0px"), ("top left 5px", "0px 0px"), ("bottom left 0", "0px 80px"),
+        ("top 20px", ""), ("20px left", ""), ("left right", ""), ("top bottom", ""), ("top top", ""), ("0 0 10%", ""), ("5px left top", ""),
+        ("center center center", ""), ("0 0 0 0", ""), ("left 10px top 10px", ""), ("10", ""), ("none", ""), ("auto", ""), ("top 5px 3px", ""),
+    ] {
+        let mut page = one(&format!("width: 100px; height: 60px; border: 10px solid; box-sizing: content-box; transform-origin: {value}"));
+        assert_eq!(page.value(2, "transform-origin"), if computed.is_empty() { "60px 40px" } else { computed }, "{value}");
+    }
+}
+
+#[test]
+fn an_origin_moves_without_drawing() {
+    let style = |origin: &str| format!("width: 100px; height: 100px; background: red; rotate: 90deg; transform-origin: {origin}; transition: transform-origin 200ms linear");
+    let mut page = one(&style("50%"));
+    page.style(2, &style("0 0"));
+    page.flush();
+    page.engine.stats = Default::default();
+    assert_eq!(kinds(&page.frame(0.0)), ["transitionrun transform-origin", "transitionstart transform-origin"]);
+    page.frame(50.0);
+    assert_eq!(page.value(2, "transform-origin"), "37.5px 37.5px");
+    // Both the box and its item are where Chrome has them.
+    assert_eq!(page.rect(2).map(f32::round), [-25.0, 0.0, 100.0, 100.0]);
+    let item = page.engine.item_of(page.engine.node_of(2));
+    assert_eq!(page.log.borrow().states[&item].matrix.map(f32::round), [0.0, 1.0, -1.0, 0.0, 75.0, 0.0]);
+    assert_eq!((page.engine.stats.painted, page.engine.stats.measured), (0, 0));
+    assert_eq!(kinds(&page.frame(201.0)), ["transitionend transform-origin"]);
+    assert_eq!(page.rect(2).map(f32::round), [-100.0, 0.0, 100.0, 100.0]);
+}
+
+#[test]
 fn a_box_of_a_pseudo_element_can_move() {
     for class in ["tick", "tick flex"] {
         let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", class, "")]);

@@ -116,7 +116,7 @@ props! {
     Fill = "fill", Stroke = "stroke", StrokeWidth = "stroke-width",
     BoxShadow = "box-shadow", Outline = "outline", OutlineWidth = "outline-width", OutlineStyle = "outline-style",
     OutlineColor = "outline-color", OutlineOffset = "outline-offset",
-    Transform = "transform", Translate = "translate", Scale = "scale", Rotate = "rotate",
+    Transform = "transform", TransformOrigin = "transform-origin" | "-webkit-transform-origin", Translate = "translate", Scale = "scale", Rotate = "rotate",
     PointerEvents = "pointer-events", ObjectFit = "object-fit", ObjectPosition = "object-position",
     Transition = "transition", TransitionProperty = "transition-property", TransitionDuration = "transition-duration",
     TransitionDelay = "transition-delay", TransitionTiming = "transition-timing-function",
@@ -341,6 +341,8 @@ pub struct Style {
     pub outline_color: Rgba,
     pub outline_offset: f32,
     pub transform: Transform,
+    /// `transform-origin`, for the four properties together.
+    pub origin: (Lp, Lp),
     pub translate: (Lp, Lp),
     pub scale: (f32, f32),
     pub rotate: f32,
@@ -525,6 +527,7 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
         outline_color: current,
         outline_offset: 0.0,
         transform: Transform::IDENTITY,
+        origin: (Lp { px: 0.0, pct: 50.0 }, Lp { px: 0.0, pct: 50.0 }),
         translate: (Lp::default(), Lp::default()),
         scale: (1.0, 1.0),
         rotate: 0.0,
@@ -1081,6 +1084,26 @@ fn transform(toks: &[Tok], u: &Units) -> Option<Transform> {
     Some(out)
 }
 
+/// `transform-origin`. A third value is a depth. It is read and has no effect, because a page is flat.
+fn origin(toks: &[Tok], u: &Units) -> Option<(Lp, Lp)> {
+    let (place, depth) = toks.split_at(toks.len().min(2));
+    match depth {
+        [] => {}
+        [z] if small(z, u)?.pct == 0.0 => {}
+        _ => return None,
+    }
+    let across = |t: &Tok| matches!(word(Some(t)), "left" | "right");
+    let down = |t: &Tok| matches!(word(Some(t)), "top" | "bottom");
+    if let [a, b] = place {
+        // Two words can stand in any order. With a length the first value is across.
+        let words = matches!((a, b), (Tok::Ident(_), Tok::Ident(_)));
+        if across(a) && across(b) || down(a) && down(b) || !words && (down(a) || across(b)) {
+            return None;
+        }
+    }
+    position(place, u)
+}
+
 fn family(toks: &[Tok]) -> Rc<str> {
     let mut out = String::new();
     for part in split_commas(toks) {
@@ -1249,6 +1272,7 @@ fn copy(s: &mut Style, from: &Style, prop: Prop) {
         Prop::Transition | Prop::Animation | Prop::TransitionProperty | Prop::AnimationName => fields!(motion),
         Prop::CaretColor => fields!(text.caret),
         Prop::Transform => fields!(transform),
+        Prop::TransformOrigin => fields!(origin),
         Prop::AlignItems => fields!(layout.align_items),
         Prop::JustifyContent => fields!(layout.justify_content),
         _ => {}
@@ -1826,6 +1850,7 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
             s.transform = transform(toks, &u)?;
             mark(s, 1);
         }
+        Prop::TransformOrigin => s.origin = origin(toks, &u)?,
         Prop::Translate => {
             mark(s, 2);
             s.translate = if word(Some(first)) == "none" {
