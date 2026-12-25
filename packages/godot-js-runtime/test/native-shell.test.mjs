@@ -349,6 +349,7 @@ test('stock fixture enforces binding, script-language, reload, and editor gates'
   assert.match(smoke, /PHASE5_EDITOR_DIAGNOSTICS PASS/)
   assert.match(smoke, /PHASE5_SOURCE_MAP_ERROR PASS/)
   assert.match(smoke, /PHASE5_SIGNAL_PROMISE PASS/)
+  assert.match(smoke, /OTHER_THREADS PASS/)
   assert.match(smoke, /generate-types\.mjs/)
   assert.match(smoke, /STALE_RELOAD_PROMISE_EXECUTED/)
   assert.match(bindingFixture, /index < 2048/)
