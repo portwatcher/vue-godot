@@ -52,7 +52,7 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** Frames of the app and changes of the grey picture in some seconds. */
 async function measure(ms = 4000) {
-  const first = Number(Engine.get_process_frames())
+  const first = Number(Engine.get_frames_drawn())
   const start = Date.now()
   let last = ''
   let changes = 0
@@ -69,7 +69,7 @@ async function measure(ms = 4000) {
     await pause(15)
   }
   const seconds = (Date.now() - start) / 1000
-  const frames = Number(Engine.get_process_frames()) - first
+  const frames = Number(Engine.get_frames_drawn()) - first
   report('camera-measured', {
     fps: Math.round(frames / seconds),
     changes: Math.round(changes / seconds),

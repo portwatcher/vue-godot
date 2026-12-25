@@ -87,8 +87,13 @@ impl Engine {
         self.paint_dirty = false;
         self.scroll.pinned.clear();
         self.scroll.sleeved.clear();
+        // 0 means no paint.
+        self.scroll.paints = self.scroll.paints.wrapping_add(1).max(1);
+        let rows = std::mem::take(&mut self.scroll.rows);
         let lifts = self.lifts();
-        self.paint_box(self.root, 0, 0, Place { from: [0.0; 2], base: [0.0; 2], cut: [[0.0; 2]; 4], masked: false }, &lifts);
+        self.paint_box(self.root, 0, 0, Place { from: [0.0; 2], base: [0.0; 2], cut: [[0.0; 2]; 4], masked: false, port: None }, &lifts);
+        self.hide_rows(None);
+        self.show_others(&rows);
     }
 
     /// The nearest pixel of the screen, in CSS pixels. As in browsers, boxes and baselines start on whole pixels.
@@ -227,6 +232,9 @@ impl Engine {
         // Only a paint decides about round corners.
         next.clip = next.clip.max(old.clip.min(next.clip * 2));
         if next != old {
+            if next.matrix != old.matrix {
+                self.show_row_of(node);
+            }
             self.host.update_item(item, &next);
             if let Some(painted) = self.nodes[node as usize].layout.as_deref_mut().and_then(|l| l.painted.as_mut()) {
                 painted.state = next;
@@ -235,14 +243,17 @@ impl Engine {
     }
 
     /// `from` and `base` are places in the document, without transforms and scroll positions, see `item_state`.
-    fn paint_box(&mut self, node: NodeId, parent_item: u32, index: i32, Place { from, base, cut, masked }: Place, lifts: &Lifts) {
+    ///
+    /// Returns what the box covers with all that is in its item, in the item around it: left, top, right and bottom.
+    fn paint_box(&mut self, node: NodeId, parent_item: u32, index: i32, Place { from, base, cut, masked, port }: Place, lifts: &Lifts) -> [f32; 4] {
         let style = self.nodes[node as usize].style.clone();
         let anonymous = self.nodes[node as usize].kind == Kind::Anonymous;
-        if style.layout.position == Position::Sticky || self.is_fixed_to_page(node) {
+        let pinned = style.layout.position == Position::Sticky || self.is_fixed_to_page(node);
+        if pinned {
             self.scroll.pinned.push(node);
         }
         let mut next = self.item_state(node, parent_item, index, from, base);
-        let Some(layout) = self.nodes[node as usize].layout.as_deref().map(|s| s.layout) else { return };
+        let Some(layout) = self.nodes[node as usize].layout.as_deref().map(|s| s.layout) else { return NOWHERE };
         let place = [from[0] + layout.location.x, from[1] + layout.location.y];
         let nudge = self.snap(place[1]) - place[1];
         let size = if node == self.root {
@@ -257,7 +268,7 @@ impl Engine {
         let order = self.paint_order(node, lifts);
         let behind = order.iter().filter(|(rank, _)| *rank < 0).count();
         let marker = self.marker_place(node);
-        let Some(state) = self.nodes[node as usize].layout.as_deref_mut() else { return };
+        let Some(state) = self.nodes[node as usize].layout.as_deref_mut() else { return NOWHERE };
         let split = behind > 0 && (state.ifc.is_some() || state.parts != 0);
         let had_front = state.front != 0;
         let holds_text = state.ifc.is_some();
@@ -265,6 +276,7 @@ impl Engine {
         let mut item = state.item;
         if item == 0 {
             item = self.host.new_item();
+            state.hidden = false;
         }
         state.item = item;
         let old = state.painted.take();
@@ -344,6 +356,16 @@ impl Engine {
         if let Some(state) = self.nodes[node as usize].layout.as_deref_mut() {
             state.painted = Some(Box::new(Painted { style: style.clone(), size, cut, version, state: next, nudge, marker }));
         }
+        let port = if self.is_scroller(node) && self.scroll_range(node) != [0.0; 2] {
+            Some((node, place))
+        } else {
+            port.filter(|_| self.local_matrix(node) == IDENTITY)
+        };
+        /// Shorter lists are not worth the work.
+        const LIST: usize = 8;
+        let mut rows = Vec::with_capacity(if port.is_some() && order.len() >= LIST { order.len() } else { 0 });
+        let (own, spill) = (self.shaded(node, size), &layout.scrollable_overflow_rect);
+        let mut covers = join(own, [spill.left(), spill.top(), spill.right(), spill.bottom()]);
         for (index, (_, child)) in order.into_iter().enumerate() {
             let lifted = lifts.all.contains(&child);
             let from = if lifted { self.place_of(self.paint_parent(child)) } else { place };
@@ -352,14 +374,37 @@ impl Engine {
             let masked = masked || next.masked != 0 || next.clip == 2;
             let sleeve = if lifted { self.wear_sleeve(child, node, item, index, &inner, masked) } else { None };
             let (parent, index, masked) = sleeve.map_or((item, index, masked), |(sleeve, cuts)| (sleeve, 0, masked || cuts));
-            self.paint_box(child, parent, index, Place { from, base: place, cut, masked }, lifts);
+            let port = port.filter(|_| !lifted);
+            let part = self.paint_box(child, parent, index, Place { from, base: place, cut, masked, port }, lifts);
+            covers = join(covers, part);
             if sleeve.is_none() {
+                if rows.capacity() > 0 && part != EVERYWHERE {
+                    rows.push((child, self.item_of(child), part));
+                }
                 // After the paint, which took the item of the box out of it.
                 if let Some(old) = self.nodes[child as usize].layout.as_deref_mut().and_then(|l| l.sleeve.take()) {
                     self.host.free_item(old.item);
                 }
             }
         }
+        if let Some((scroller, origin)) = port.filter(|_| !rows.is_empty()) {
+            self.add_rows(scroller, [place[0] - origin[0], place[1] - origin[1]], rows);
+        }
+        // What scrolls or sticks in the box stays in the clip.
+        if next.clip != 0 {
+            covers = own;
+        }
+        if pinned || covers == EVERYWHERE { EVERYWHERE } else { mapped(covers, &next.matrix) }
+    }
+
+    /// The box itself with its shadows.
+    fn shaded(&self, node: NodeId, size: [f32; 2]) -> [f32; 4] {
+        let mut out = [0.0, 0.0, size[0], size[1]];
+        for s in self.nodes[node as usize].style.shadows.iter().filter(|s| !s.inset) {
+            let more = s.blur + s.spread;
+            out = join(out, [s.x - more, s.y - more, size[0] + s.x + more, size[1] + s.y + more]);
+        }
+        if self.is_blurred(node) { EVERYWHERE } else { out }
     }
 
     // -------------------------------------------------------------- sleeves
@@ -598,7 +643,7 @@ impl Engine {
     }
 
     /// The box whose item holds the item of `node`: the paint parent, or for a `z-index` the one that sorts it.
-    fn stack_parent(&self, node: NodeId) -> NodeId {
+    pub fn stack_parent(&self, node: NodeId) -> NodeId {
         let mut up = self.paint_parent(node);
         if self.nodes[node as usize].flags & flag::TOP == 0 && self.depth_of(node).is_some() {
             while up != NONE && self.lets_through(up) {
@@ -1011,11 +1056,30 @@ impl Engine {
 /// Where a box is painted: the places of its paint parent and of the box that holds its item, and the corners that it shares
 /// with a round box further out.
 struct Place {
+    /// The nearest box that scrolls, without a transform on the way, and its place.
+    port: Option<(NodeId, [f32; 2])>,
     from: [f32; 2],
     base: [f32; 2],
     cut: Corners,
     /// Inside a mask. Godot cannot draw a mask in a mask, so round corners in there cut nothing.
     masked: bool,
+}
+
+const NOWHERE: [f32; 4] = [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY];
+const EVERYWHERE: [f32; 4] = [f32::NEG_INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::INFINITY];
+
+fn join(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
+}
+
+/// The rectangle around a rectangle in the item around it. A number that is none covers everything.
+fn mapped(r: [f32; 4], m: &[f32; 6]) -> [f32; 4] {
+    let corners = [[r[0], r[1]], [r[2], r[1]], [r[0], r[3]], [r[2], r[3]]];
+    let points = corners.map(|[x, y]| [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]]);
+    if points.iter().flatten().any(|v| !v.is_finite()) {
+        return EVERYWHERE;
+    }
+    points.iter().fold(NOWHERE, |all, [x, y]| join(all, [*x, *y, *x, *y]))
 }
 
 /// The part of a round box that shows its content.

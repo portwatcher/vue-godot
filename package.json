@@ -15,6 +15,7 @@
     "build:demo": "turbo run build --filter=\"./apps/*\"",
     "test": "turbo run test --filter=\"./packages/*\" && npm run test:scripts",
     "test:scripts": "node --test test/*.test.mjs",
+    "test:redraw": "node scripts/test-redraw.mjs",
     "test:godot-js-runtime": "npm run test --workspace=packages/godot-js-runtime",
     "smoke:cli": "node scripts/smoke-cli.mjs",
     "smoke:public-cli": "node scripts/smoke-public-cli.mjs",

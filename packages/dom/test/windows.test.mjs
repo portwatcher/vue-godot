@@ -174,6 +174,21 @@ test('observers follow a node into another document', async () => {
   await task(20)
   assert.deepEqual(seen.slice(3), [['b', false, 412]])
 
+  // Each window counts how far its own content went. `a` is about 4,400 below the edge of its window.
+  let reads = 0
+  const { getRect } = other
+  other.getRect = (id) => (reads++, getRect.call(other, id))
+  const scroll = async (engine, { documentElement }, distance) => {
+    engine.send({ type: 'scroll', target: documentElement._id, distance })
+    await task(20)
+    return reads
+  }
+  assert.deepEqual([await scroll(host, document, 9000), await scroll(other, second, 3000)], [0, 0])
+  other.rects.set(a._id, { x: 0, y: 0, width: 10, height: 10 })
+  assert.equal(await scroll(other, second, 3000), 1)
+  assert.deepEqual(seen.slice(4), [['a', true, 900]])
+  other.getRect = getRect
+
   resize.disconnect()
   near.disconnect()
   assert.equal(other.listened.has(`${a._id} resize`), false)
