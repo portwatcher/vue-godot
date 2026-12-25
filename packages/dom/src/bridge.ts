@@ -1,4 +1,5 @@
 import type {
+  BoxMetrics,
   ChangeBatch,
   ElementHost,
   EventAnswer,
@@ -8,6 +9,7 @@ import type {
   PointerHostEvent,
 } from '@vue-godot/css'
 import type { Document } from './document.js'
+import { queueTask } from './env.js'
 import {
   AnimationEvent,
   CompositionEvent,
@@ -23,8 +25,10 @@ import {
   TransitionEvent,
   WheelEvent,
 } from './events.js'
+import type { Menu } from './menu.js'
 import { checkIntersections, deliverSize } from './observers.js'
-import type { Overlay } from './overlay.js'
+import { opensBeside, type Overlay } from './overlay.js'
+import { Tooltip } from './tooltip.js'
 import { Element, Node } from './tree.js'
 
 /** DOM event types that need another event type of the engine. */
@@ -38,6 +42,7 @@ const SOURCES = new Map<string, readonly HostEventType[]>(Object.entries({
   gotpointercapture: [],
   lostpointercapture: ['pointerup', 'pointercancel'],
   dblclick: ['click'],
+  auxclick: ['pointerdown', 'pointerup'],
   focus: ['focusin'],
   blur: ['focusout'],
 }))
@@ -50,8 +55,13 @@ const HOST_TYPES = new Set<string>([
 ] satisfies HostEventType[])
 /** A finger that moves this far does not tap. The value of the engine. */
 const TAP_SLOP = 8
+/** Presses in this time and distance are a double click. The values of the engine. */
+const AGAIN_MS = 500
+const AGAIN_PX = 16
 /** Wanted without any listener: default actions, `activeElement` and dialogs need them. */
 const ALWAYS: readonly HostEventType[] = ['click', 'keydown', 'focusin', 'focusout', 'input', 'change', 'dismiss']
+/** Wanted for `:hover` and `:active`: always with a mouse, and on a touch screen when a script asks for the first time. */
+const STATES: readonly HostEventType[] = ['pointerover', 'pointerout', 'pointerdown', 'pointerup', 'pointercancel']
 
 const MOUSE_TWIN: Partial<Record<HostEventType, string>> = {
   pointerover: 'mouseover',
@@ -76,6 +86,8 @@ export class Bridge {
   /** What Escape and Back close, topmost last: modal dialogs and the sheets of the DOM itself. */
   readonly layers: Element[] = []
   readonly overlays = new Set<Overlay>()
+  /** The open context menu. It gets the keys, but not the focus. */
+  menu: Menu | null = null
   /** Called once after something was written, until it is set again. */
   onWrite: (() => void) | null = null
 
@@ -90,8 +102,23 @@ export class Bridge {
   private readonly unwatched = new Set<Element>()
   /** The text control in which the system composes text, for example Pinyin. */
   private composing: Element | null = null
+  /** The element below the mouse, for `:hover`. A finger does not hover. */
+  private over: Element | null = null
+  /** The element that a button or a finger holds down, for `:active`. */
+  private pressed: Element | null = null
+  /** Presses of a mouse button in a row, for `detail`. The engine counts only the clicks of the main button. */
+  private presses = { button: 0, count: 0, time: 0, x: 0, y: 0 }
+  private readonly tooltip = new Tooltip()
+  /** Brings back the selection of a text field after a press of the right button in it. */
+  private keep: (() => void) | null = null
   /** The element that the mouse events of a finger touched last. */
   private hovered: Element | null = null
+  /** Boxes that a script scrolled in this frame: where each one stood when its `scroll` event went out, or null before that. */
+  private readonly scrolled = new Map<Element, BoxMetrics | null>()
+  /** Boxes whose `scroll` came from the engine in this task. What the listeners scroll now, also after a promise, waits for the next frame. */
+  private readonly heard = new Set<Element>()
+  /** How far scripts scrolled since the observers know of it. The engine counts it again, so they look too often, never too seldom. */
+  private way = 0
   /** The finger that can still make a tap. */
   private tap: { x: number; y: number; up: Element | null } | null = null
 
@@ -164,9 +191,13 @@ export class Bridge {
     })
   }
 
-  destroy(node: Node): void {
+  /** `parent` takes the place of the node under a pointer, as in the engine. */
+  destroy(node: Node, parent: Element | null = null): void {
+    const { over, pressed } = this
     this.batch.remove(node._id)
     this.forget(node)
+    if (over && !this.over) this.moveOver(parent)
+    if (pressed && !this.pressed) this.pressed = parent
   }
   private forget(node: Node): void {
     if (node._id) {
@@ -175,8 +206,11 @@ export class Bridge {
       node._id = 0
       if (node instanceof Element) {
         if (this.active === node) this.active = null
+        if (this.over === node) this.over = null
+        if (this.pressed === node) this.pressed = null
         if (this.hovered === node) this.hovered = null
         if (this.composing === node) this.composing = null
+        this.scrolled.delete(node)
         if (this.layers.length) this.leaveTopLayer(node)
         node._released()
       }
@@ -190,8 +224,10 @@ export class Bridge {
     if (at >= 0) this.layers.splice(at, 1)
   }
   /** A subtree leaves the document but stays in the engine, which hides its dialogs. */
-  detachNode(node: Node): void {
+  detachNode(node: Node, parent: Element | null): void {
     this.batch.detach(node._id)
+    if (this.over && node.contains(this.over)) this.moveOver(parent)
+    if (this.pressed && node.contains(this.pressed)) this.pressed = parent
     // The engine drops both without an event.
     if (this.active && node.contains(this.active)) this.active = null
     const { composing } = this
@@ -249,6 +285,84 @@ export class Bridge {
     return this.host
   }
 
+  // -------------------------------------------------------------- scroll
+  /**
+   * Runs `act`, which can scroll some of `boxes`, and sends their `scroll` events at the end of this turn.
+   *
+   * The engine sends an event in its next frame, after the callbacks of `requestAnimationFrame`. For a script that is
+   * too late: Godot can draw before that, and a list that fills itself when it scrolls would be empty for one picture.
+   */
+  scroll(boxes: Element[], act: (host: ElementHost) => void): void {
+    const host = this.read()
+    if (!host) return
+    if (!this.wanted.has('scroll')) return act(host)
+    const before = boxes.map((box) => [box, host.getMetrics(box._id)] as const).filter(([, { client, scrollWidth, scrollHeight }]) => scrollWidth > client.width || scrollHeight > client.height)
+    act(host)
+    for (const [box, old] of before) {
+      // One event for each box and frame, as in browsers. A listener that scrolls again gets the one of the engine, so it cannot run in a circle.
+      const now = box._id ? host.getMetrics(box._id) : old
+      if (this.scrolled.has(box) || this.heard.has(box) || samePlace(old, now)) continue
+      this.way += Math.abs(now.scrollLeft - old.scrollLeft) + Math.abs(now.scrollTop - old.scrollTop)
+      if (![...this.scrolled.values()].includes(null)) void Promise.resolve().then(() => this.tellScrolls())
+      this.scrolled.set(box, null)
+    }
+  }
+  private tellScrolls(): void {
+    checkIntersections(this, this.way)
+    this.way = 0
+    for (const [box, told] of [...this.scrolled]) {
+      const host = this.read()
+      if (told || !host || !this.scrolled.has(box)) continue
+      this.scrolled.set(box, host.getMetrics(box._id))
+      this.sendScroll('scroll', box)
+    }
+  }
+  private sendScroll(type: 'scroll' | 'scrollend', target: Element): void {
+    // Only the scroll of the page bubbles.
+    this.send(target, new Event(type, { bubbles: target === this.document.documentElement }))
+  }
+
+  // ------------------------------------------------------ hover and press
+  watchStates(): void {
+    for (const type of STATES) this.want(type)
+  }
+  /** The control of a label has the states of the label too. */
+  private holds(element: Element, target: Element | null): boolean {
+    this.watchStates()
+    return target !== null && (element.contains(target) || target.closest('label')?._labels === element)
+  }
+  isOver(element: Element): boolean {
+    return this.holds(element, this.over)
+  }
+  isPressed(element: Element): boolean {
+    return this.holds(element, this.pressed)
+  }
+  /** What was below the mouse goes away. */
+  private moveOver(parent: Element | null): void {
+    this.over = parent
+    void Promise.resolve().then(() => this.tooltip.follow(this.over))
+  }
+  private count({ type, button, x, y }: PointerHostEvent): void {
+    const { presses: old } = this
+    const time = Date.now()
+    const again = button === old.button && time - old.time < AGAIN_MS && Math.hypot(x - old.x, y - old.y) < AGAIN_PX
+    this.presses = { button, count: type === 'pointerup' ? old.count : again ? old.count + 1 : 1, time, x, y }
+  }
+  /** Before the listeners run, as in browsers: `mouseleave` finds that the element has no `:hover` any more. */
+  private follow(event: PointerHostEvent, target: Element, related: Element | null): void {
+    const { type } = event
+    const mouse = event.pointerType !== 'touch'
+    if (type === 'pointerup' || type === 'pointercancel') this.pressed = null
+    else if (type === 'pointerdown') {
+      this.pressed = target
+      this.tooltip.leave()
+    } else if (mouse && type === 'pointermove') this.tooltip.move(event)
+    else if (mouse && (type === 'pointerover' || type === 'pointerout')) {
+      this.over = type === 'pointerover' ? target : related
+      this.tooltip.follow(this.over, event)
+    }
+  }
+
   // -------------------------------------------------------------- events
   /** Somebody listens to a DOM event type. The engine is asked once for each type, at the root. */
   want(type: string): void {
@@ -294,6 +408,7 @@ export class Bridge {
       case 'contextmenu':
         return this.pointer(event, target)
       case 'wheel':
+        this.tooltip.leave()
         return !this.send(target, new WheelEvent('wheel', {
           bubbles: true, cancelable: true, composed: true, clientX: event.x, clientY: event.y,
           deltaX: event.deltaX, deltaY: event.deltaY, ...modifiers(event),
@@ -302,11 +417,21 @@ export class Bridge {
       case 'keyup': {
         const { key, code, repeat } = event
         const isComposing = this.composing === target
-        const open = this.send(target, new KeyboardEvent(event.type, {
+        this.tooltip.leave()
+        if (this.menu && !isComposing) {
+          if (event.type === 'keydown') this.menu.key(event)
+          return true
+        }
+        const pressed = new KeyboardEvent(event.type, {
           bubbles: true, cancelable: true, composed: true, key, code, repeat, isComposing, ...modifiers(event),
-        }))
-        if (open && event.type === 'keydown' && !isComposing && target._id) target._keyDefault(key)
-        return !open
+        })
+        const open = this.send(target, pressed)
+        if (!open || event.type === 'keyup' || isComposing || !target._id) return !open
+        if (opensBeside(target) && (key === 'ContextMenu' || (key === 'F10' && event.shift))) {
+          this.menuByKey(target, modifiers(event))
+          return true
+        }
+        return target._keyDefault(key, pressed)
       }
       case 'focusin':
       case 'focusout': {
@@ -315,6 +440,7 @@ export class Bridge {
         // For the page, the focus stays on the `<select>` while its list is open.
         if (this.overlays.size && (this.inOverlay(target) || this.inOverlay(relatedTarget))) return false
         if (gained && this.active === target) return false
+        if (!gained) target._left()
         this.active = gained ? target : null
         this.send(target, new FocusEvent(gained ? 'focus' : 'blur', { composed: true, relatedTarget }))
         this.send(target, new FocusEvent(event.type, { bubbles: true, composed: true, relatedTarget }))
@@ -330,6 +456,7 @@ export class Bridge {
       case 'compositionstart':
       case 'compositionupdate':
       case 'compositionend':
+        this.menu?.close()
         this.composing = event.type === 'compositionend' ? null : target
         target._typed()
         this.send(target, new CompositionEvent(event.type, { bubbles: true, composed: true, data: event.data ?? '' }))
@@ -340,11 +467,18 @@ export class Bridge {
       case 'selectionchange':
         this.send(target, new Event('selectionchange', { bubbles: true }))
         return false
-      case 'scroll':
+      case 'scroll': {
+        checkIntersections(this, event.distance)
+        const told = this.scrolled.get(target)
+        this.scrolled.delete(target)
+        if (told && this.host && samePlace(told, this.host.getMetrics(target._id))) return false
+        if (!this.heard.size) queueTask(() => this.heard.clear())
+        this.heard.add(target)
+        this.sendScroll('scroll', target)
+        return false
+      }
       case 'scrollend':
-        if (event.type === 'scroll') checkIntersections(this, event.distance)
-        // Only the scroll of the page bubbles.
-        this.send(target, new Event(event.type, { bubbles: target === this.document.documentElement }))
+        this.sendScroll('scrollend', target)
         return false
       case 'load':
       case 'error':
@@ -386,6 +520,8 @@ export class Bridge {
   private pointer(event: PointerHostEvent, target: Element): boolean {
     const { type } = event
     const relatedTarget = this.element(event.related)
+    const { pressed } = this
+    this.follow(event, target, relatedTarget)
     const init: PointerEventInit = {
       bubbles: true,
       cancelable: type !== 'pointercancel',
@@ -401,10 +537,11 @@ export class Bridge {
       relatedTarget,
       ...modifiers(event),
     }
-    // A press on a disabled control reaches nobody, as in Chrome.
-    if ((type === 'click' || type === 'pointerdown') && target.closest('button:disabled,input:disabled,select:disabled,textarea:disabled')) {
-      return false
-    }
+    const touch = event.pointerType === 'touch'
+    const press = type === 'pointerdown' || type === 'pointerup'
+    // A disabled control gets no click, and of the mouse only the pointer events, as in Chrome.
+    const off = (press || type === 'click') && target.closest('button:disabled,input:disabled,select:disabled,textarea:disabled') !== null
+    if (off && (type === 'click' || (touch && type === 'pointerdown'))) return false
     if (type === 'click') {
       const click = new PointerEvent('click', init)
       click.isTrusted = true
@@ -413,16 +550,34 @@ export class Bridge {
       // The defaults of a click are done here. The engine has one of its own, a color window, which would cover the palette.
       return true
     }
+    if (type === 'pointerdown' && event.button === 2) this.keep = target._keepSelection()
+    else if (type === 'contextmenu') {
+      this.keep?.()
+      this.keep = null
+    }
     const open = this.send(target, new PointerEvent(type, init))
-    const touch = event.pointerType === 'touch'
-    const twin = MOUSE_TWIN[type]
+    if (type === 'contextmenu' && open && opensBeside(target)) target._contextMenu(event.x, event.y)
+    const twin = off ? undefined : MOUSE_TWIN[type]
     // `preventDefault()` on `pointerdown` stops the mouse events, but only `mousedown` can stop the focus change.
-    const twinOpen = twin && !touch && (open || type !== 'pointerdown') ? this.send(target, new MouseEvent(twin, init)) : true
+    if (press && !touch) this.count(event)
+    const twinOpen = twin && !touch && (open || type !== 'pointerdown') ? this.send(target, new MouseEvent(twin, press ? { ...init, detail: this.presses.count } : init)) : true
+    if (type === 'pointerup' && !touch && event.button > 0) {
+      // As a click: to the element that holds both the press and the release.
+      let common = pressed
+      while (common && !common.contains(target)) common = common.parentElement
+      if (common) this.send(common, new PointerEvent('auxclick', { ...init, detail: this.presses.count }))
+    }
     if (type === 'pointerover') this.crossing('pointerenter', touch ? null : 'mouseenter', target, relatedTarget, init)
     else if (type === 'pointerout') this.crossing('pointerleave', touch ? null : 'mouseleave', target, relatedTarget, init)
     else if (type === 'pointerup' || type === 'pointercancel') this.endCapture(event.pointerId)
     if (touch) return this.touch(event, target, init, open)
     return type === 'pointerdown' ? !twinOpen : !open || !twinOpen
+  }
+
+  /** As Chrome on Windows and Linux: at the field with the focus. */
+  private menuByKey(target: Element, held: ReturnType<typeof modifiers>): void {
+    const { left: x, bottom: y } = target.getBoundingClientRect()
+    if (this.send(target, new PointerEvent('contextmenu', { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, pointerId: -1, ...held }))) target._contextMenu(x, y)
   }
 
   /**
@@ -500,6 +655,8 @@ export class Bridge {
     this.send(element, new PointerEvent('lostpointercapture', { bubbles: true, composed: true, pointerId }))
   }
 }
+
+const samePlace = (a: BoxMetrics, b: BoxMetrics): boolean => a.scrollLeft === b.scrollLeft && a.scrollTop === b.scrollTop
 
 function modifiers(event: { alt: boolean; ctrl: boolean; meta: boolean; shift: boolean }): {
   altKey: boolean

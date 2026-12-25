@@ -1,5 +1,7 @@
 #pragma once
 
+#include "font_collection.h"
+
 #include <godot_cpp/classes/text_server.hpp>
 #include <godot_cpp/templates/hash_map.hpp>
 #include <godot_cpp/templates/hash_set.hpp>
@@ -41,6 +43,8 @@ public:
 	/// Ascent and descent of a font of 1 px.
 	Vector2 metrics(uint32_t font) const { return Vector2(fonts[font].ascent, fonts[font].descent); }
 	const String &language(uint32_t font) const { return fonts[font].language; }
+	/// How many fonts the list has. It grows with the first character that needs a system font.
+	size_t files_of(uint32_t font) const { return fonts[font].members.size(); }
 	/// `size` is in CSS pixels. Fonts with an optical size axis have another cut for each size.
 	void split(uint32_t font, float size, const String &text, std::vector<Part> &out);
 	/// How to shape and draw text of `size` CSS pixels.
@@ -85,8 +89,9 @@ private:
 		int weight = 400;
 		bool italic = false;
 		bool ranged = false;
-		/// Characters outside of ASCII that are known: a file has them, or the system has none.
-		HashSet<char32_t> seen;
+		/// Characters outside of ASCII that are known: a file has them, or the system has none. The number is the first member
+		/// to try for this character. It is 0 where Godot has to look through all of them.
+		HashMap<char32_t, uint8_t> seen;
 		float ascent = 0.0f;
 		float descent = 0.0f;
 	};
@@ -94,14 +99,25 @@ private:
 	Ref<TextServer> ts;
 	std::vector<Face> faces;
 	std::vector<Font> fonts;
-	/// Contents of the system fonts by path. They are large, and every weight uses the same bytes.
+	/// Where the bytes of a system font come from.
+	struct Source {
+		/// The path, and the number of a face when it is a part of the file.
+		String key;
+		font_collection::Part part;
+		/// See `font_collection::Collection::cost`.
+		int64_t cost = 0;
+	};
+	/// Contents of the system fonts by `Source::key`. They are large, and several weights use the same bytes.
 	HashMap<String, PackedByteArray> files;
-	/// A file that another thread reads into `data`.
+	/// The faces of each system font by path. Null for a file that is read as a whole.
+	HashMap<String, std::shared_ptr<const font_collection::Collection>> collections;
+	/// A font that another thread reads into `data`.
 	struct Reading {
-		String path;
+		String key;
+		font_collection::Part part;
 		PackedByteArray data;
 		FILE *file = nullptr;
-		bool whole = false;
+		bool complete = false;
 		std::thread thread;
 	};
 	std::vector<std::unique_ptr<Reading>> readings;
@@ -122,8 +138,9 @@ private:
 	bool is_dense() const { return pixel_ratio >= 1.5f; }
 	int dense_pixels(float scale) const;
 
-	void read_ahead(const String &path);
-	const PackedByteArray &contents(const String &path);
+	Source source_of(const String &path, const String &name, int weight);
+	void read_ahead(const String &path, const String &name, int weight);
+	const PackedByteArray &contents(const String &path, const Source &source);
 	RID cut(const PackedByteArray &data, int weight, bool italic, float optical_size = 0.0f) const;
 	RID cut_of(int face, int weight, bool italic, int twice_size = 0);
 	Member member_of(int face, int weight, bool italic);

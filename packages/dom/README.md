@@ -68,6 +68,7 @@ elements, and `isNativeTag` and `isCustomElement` keep their defaults.
 | `document.handleBack()`, `document.canHandleBack` | The Back button of Android: closes the topmost dialog or list. False when nothing is open |
 | `document.platform` | What the platform provides: `loadImage`, `loadAudio`, `playStream`, `pickFiles`, `pickDate`, `pickColor` |
 | `document.validationMessage` | `(reason, control) => string \| null`: own or translated texts for form validation |
+| `document.menuText` | `(command) => string \| null`: words for `cut`, `copy`, `paste` and `selectAll` in the context menu of a text field |
 | `Element`, `HTMLDialogElement`, `PointerEvent`, … | The classes that `installDom` makes global |
 | `<godot-view>` | An element that shows its `control`, a Godot `Control` |
 | `createImageLoader(options?)` from `@vue-godot/dom/godot` | `platform.loadImage`: worker decoding, sizes, memory and disk cache |
@@ -129,6 +130,19 @@ pc.ontrack = ({ streams }) => (stream.value = streams[0])
 `<video>` does not play files: a `src` gives a warning and an error. `poster` and `controls` show nothing. A track with
 `enabled = false` leaves the box empty, where browsers show black. At the end of the stream come `pause` and `ended`, as the
 standard says; Chrome sends neither.
+
+### With a mouse
+
+Where `hover` of the environment is true, the DOM does what a desktop browser does itself:
+
+- **`title`** shows its text below a mouse that rests. Class: `vg-tooltip`.
+- **The right button in a text field** opens Cut, Copy, Paste and Select all. Classes: `vg-menu`, `vg-menu-item`. A page with its own menu
+  calls `preventDefault()` on `contextmenu`. The entries need `navigator.clipboard` of `@vue-godot/browser`. Without `menuText` they are English:
+
+```ts
+const words = { cut: 'Ausschneiden', copy: 'Kopieren', paste: 'Einfügen', selectAll: 'Alles auswählen' }
+document.menuText = (command) => words[command]
+```
 
 ### Cookies
 
@@ -260,9 +274,10 @@ Vue Router 4 does not accept the release candidate as a peer: npm needs an `over
 | `npm run bench` | Cost of the renderers in `godot-js-runtime` |
 | `npm run bench:vapor` | The same pages with the virtual DOM of Vue 3.5 and 3.6, with Vapor, and mixed: time, heap and bundle. `-- --engine` adds the steps of the engine, `--starts`, `--rounds`, `--pages` and `--variants` choose the amount |
 | `npm run test:windows` | Two Godot windows with a document each, without a display: real input into both, dialogs, focus, sizes, nodes that move, and a window that closes |
+| `npm run test:desktop` | One page with a real mouse and real keys, without a display: lists beside their control, their keys and places, also in a dialog, and scrolling by a script. A part of it also runs in Chrome (or `CHROME_BIN`) and has to give the same answers. `-- --draw` also takes pictures, without a window on a Mac |
 | `npm run test:phone` | One app that mounts 1,002 elements, scrolls a virtual list, types, counts the frames from a key to the update of Vue, opens a dialog and plays whole sounds from `http:`, `data:` and `blob:`, with the time of each part. `-- --export` makes the APK, `-- --run` runs it on the device in `ANDROID_SERIAL` |
 
-`test:slice`, `test:windows`, `bench` and `bench:vapor` need `GODOT_BIN`, `GODOT_JS_RUNTIME` (an unpacked `addons/godot_js_runtime` of a release) and
+`test:slice`, `test:windows`, `test:desktop`, `bench` and `bench:vapor` need `GODOT_BIN`, `GODOT_JS_RUNTIME` (an unpacked `addons/godot_js_runtime` of a release) and
 the native build of `packages/css`. `test:slice` also needs Google Chrome. The package needs the build of `packages/browser`, and that one of `packages/device`. They run on macOS only for now.
 The APK also needs the Android build of `packages/css`, the Android export templates of Godot and a debug keystore. Its options come from a file that `--run` writes
 (`--tests`, `--rounds`, `--frames`), so a second run needs no other package.

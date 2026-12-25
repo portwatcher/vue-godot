@@ -6,6 +6,7 @@ import { createHtmlElement, type FormControl } from './elements.js'
 import { Event, type EventTarget } from './events.js'
 import type { HTMLImageElement } from './image.js'
 import { adopt, Comment, DocumentFragment, DOMException, Element, HTML_NS, HTMLElement, Node, ParentNode, setNodeType, SVG_NS, SVGElement, Text } from './tree.js'
+import type { MenuCommand } from './menu.js'
 import type { Platform } from './platform.js'
 import type { ValidityReason } from './validation.js'
 import { type DocumentWindow, WindowTarget } from './window.js'
@@ -34,6 +35,8 @@ export class Document extends ParentNode {
   platform: Platform = {}
   /** Text for a control that is not valid. Null gives the English default. */
   validationMessage: ((reason: ValidityReason, control: FormControl) => string | null) | null = null
+  /** Text for an entry of the context menu of a text field. Null gives the English default. */
+  menuText: ((command: MenuCommand) => string | null) | null = null
 
   constructor() {
     // A document has no owner; its nodes get this object.

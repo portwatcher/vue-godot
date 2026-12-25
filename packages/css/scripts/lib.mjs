@@ -26,7 +26,7 @@ const EXTRA_FONTS = {
 }
 
 /** The public pages, which every tool uses by default. */
-export const FIXTURES = ['login-card', 'layout-mix', 'controls', 'list', 'pictures', 'blurs', 'shadows', 'wrapping', 'languages', 'icons', 'gradients', 'parts', 'text-looks', 'borders', 'grid-areas', 'shorthands', 'line-ends', 'long-options', 'z-index-clip', 'inline-boxes', 'lists', 'input-case', 'underlines', 'bold-faces', 'text-areas', 'markers', 'nowrap', 'punctuation']
+export const FIXTURES = ['login-card', 'layout-mix', 'controls', 'list', 'pictures', 'blurs', 'shadows', 'wrapping', 'languages', 'icons', 'gradients', 'parts', 'text-looks', 'borders', 'grid-areas', 'shorthands', 'line-ends', 'long-options', 'z-index-clip', 'inline-boxes', 'lists', 'input-case', 'underlines', 'bold-faces', 'text-areas', 'markers', 'nowrap', 'punctuation', 'same-texts']
 /** Tailwind only writes classes that it sees; these are the ones the benchmark adds. */
 export const BENCH_CLASSES = ['opacity-60', 'btn-active', 'w-full', 'bg-red-500', 'transition-none']
 
@@ -237,8 +237,11 @@ export function godotProject({ shipped = false } = {}) {
   return project
 }
 
-/** Runs the harness and returns its JSON answer. `draw` renders pictures, without a window on a Mac. */
-export function runGodot(job, { draw = false, shipped = false } = {}) {
+/**
+ * Runs the harness and returns its JSON answer. `draw` renders pictures, without a window on a Mac. `count` adds the
+ * `instructions` of the whole process, on a Mac only: they are nearly the same in each run, also on a busy computer.
+ */
+export function runGodot(job, { draw = false, shipped = false, count = false } = {}) {
   const godot = process.env.GODOT_BIN
   if (!godot) throw new Error('Set GODOT_BIN to a Godot 4.8 or later binary')
   const project = godotProject({ shipped })
@@ -250,7 +253,7 @@ export function runGodot(job, { draw = false, shipped = false } = {}) {
   // ANGLE draws with Direct3D, also on a computer without an OpenGL driver.
   const drawing = ['--disable-vsync', ...(process.platform === 'win32' ? ['--rendering-driver', 'opengl3_angle'] : [])]
   const args = ['--path', project, '--audio-driver', 'Dummy', ...(draw ? drawing : ['--headless']), '--script', 'res://harness.gd', '--', jobFile]
-  const command = draw ? windowless(godot, args, job.viewport) : [godot, args]
+  const command = draw ? windowless(godot, args, job.viewport) : count ? ['/usr/bin/time', ['-l', godot, ...args]] : [godot, args]
   const result = spawnSync(...command, { encoding: 'utf8', timeout: 90_000 })
   if (!fs.existsSync(outFile)) {
     throw new Error(`Godot gave no answer (${result.status ?? result.signal})\n${result.stdout}\n${result.stderr}`)
@@ -258,7 +261,8 @@ export function runGodot(job, { draw = false, shipped = false } = {}) {
   const noise = `${result.stdout}\n${result.stderr}`.split(/\r?\n/).filter((l) => /ERROR|WARNING|SCRIPT/.test(l))
   const answer = JSON.parse(fs.readFileSync(outFile, 'utf8'))
   if (!Object.keys(answer).length) throw new Error(`The harness failed\n${noise.slice(0, 10).join('\n')}`)
-  return { ...answer, log: noise }
+  const instructions = Number(/(\d+)\s+instructions retired/.exec(result.stderr)?.[1])
+  return { ...answer, ...(count && { instructions }), log: noise }
 }
 
 /** Compiles one page and writes everything the harness needs. */

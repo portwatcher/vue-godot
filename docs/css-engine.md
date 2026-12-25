@@ -157,6 +157,36 @@ makes the glyphs of new text before it draws any, so each texture goes once. God
 ratio of 1.5 on, text is shaped at 16 px and scaled, and its glyphs are rounded to a whole pixel size. At a ratio of 1, fractions
 of a font size are scaled as before.
 
+### Shaped texts
+
+`text_cache.h` keeps texts that are shaped. The key is all that the shape depends on: the characters, font list, language, size,
+letter spacing, OpenType features and the widths of boxes in the lines.
+
+- Elements with the same text share it, and each text remembers its lines for the last four widths. The layout asks for the
+  narrowest lines first and then for the real ones, and both `measure` and `place` use the same width.
+- A text that no element shows stays until such texts need more than **4 MiB**, then the oldest go first. That is about 180 cells of a
+  list with a name, a description of two lines and some labels. A text of more than 256 KiB, about 1,000 characters, does not stay.
+  The sizes are estimates: 1 KiB for each text and 128 bytes for each character, for the text and for its lines.
+  Measured in a list with 480, 2,000 and 6,000 items: Godot counts 3.9 MiB more than without the cache, and the peak of the whole
+  process on a Mac is 7 to 8 MiB higher. It does not grow with the list.
+- `add_font` and another density forget all of them. What shows keeps its text until the engine shapes it again.
+- Godot adds glyphs to a text when it looks for the ends of lines, such as the hyphen of a soft hyphen. An element that does not wrap
+  must not see them, so a text with letters of other scripts than Latin, Chinese and Japanese keeps a second copy from before.
+- A character that no file has adds a system font to its list. The key has the length of the list, because other characters can then
+  come from that font too.
+- Godot shapes a text once for each font of a list that has none of its letters. `Fonts::split` therefore starts ideographs and kana at the
+  first font that has them. All other characters go through the whole list, because a font can make them out of others.
+
+`node packages/css/scripts/reuse.mjs --count` measures this with 12 cells of a list that get 480 new items and then the old ones back.
+In million instructions on an Apple M3 Pro, headless:
+
+| Step | Before | With the cache |
+|---|---|---|
+| A cell gets a new item | 2.57 | 2.04 |
+| A cell gets its old item back, 480 items | 2.56 | 1.70 |
+| The same with 60 items, which all stay | 2.63 | 1.06 |
+| A page of 12 cells goes and comes again | 35.58 | 18.98 |
+
 ## Choice of the layout library: Taffy
 
 | | Taffy 0.17.0 | Yoga 3.2.1 (last release) |
@@ -271,6 +301,11 @@ Special attributes:
 - Frames start a little early or late, but the display shows them evenly. A throw and a smooth scroll therefore follow an even
   clock, and the first step of a throw is in the frame after the last step of the finger. The speed of a throw comes from the
   last 100 ms of the finger, weighted to its end as on Android.
+- A finger ends every throw, wherever it comes down, as in Chrome. On the content that moves, the tap does nothing else. Elsewhere, such
+  as on a tab bar, it also clicks. A mouse button, a `click()` of a script and the back button of the system end no throw.
+- A script ends a throw with `overflow: hidden`, as in Chrome: the first frame that shows it ends the throw, for each axis by itself, and it
+  does not go on when the box can scroll again. So set it, wait for two `requestAnimationFrame`, and take it away. Styles that change and
+  come back before a frame do nothing. The smooth scroll of a script goes on in such a box.
 - A script that sets the scroll position does not end a throw: it goes on from there with the way that is left, as in Chrome. A
   list can correct its position while it moves. `behavior: 'smooth'` and a new finger end it.
 - A list of 8 or more boxes in a scroll container hides those that are more than 200 px outside of it, so the renderer does not
@@ -522,7 +557,8 @@ Pages that were added on 2026-12-25, at 412x915:
 | Text areas | 6 of 6 | no text | 0.02 % | 0.02 % |
 
 `npm run smoke` sends real Godot input events to the controls page and checks events, focus, text and scroll position. On the
-pictures page it checks a hosted control, a transition and an animation.
+pictures page it checks a hosted control, a transition and an animation. It also checks that texts from the cache look as new ones, in
+several scripts, and that another font or density and the limit empty it.
 
 ## Speed
 

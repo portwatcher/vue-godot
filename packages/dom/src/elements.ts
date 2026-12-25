@@ -1,13 +1,15 @@
-import type { NodeId } from '@vue-godot/css'
+import type { NodeId, TextControlState } from '@vue-godot/css'
 import { HTMLAudioElement } from './audio.js'
 import type { Bridge } from './bridge.js'
 import type { Document } from './document.js'
-import { type ParsedUrl, queueTask, resolveUrl, warn } from './env.js'
-import { Event, InputEvent, SubmitEvent } from './events.js'
+import { clipboard, type ParsedUrl, queueTask, resolveUrl, warn } from './env.js'
+import { Event, InputEvent, type KeyboardEvent, SubmitEvent } from './events.js'
 import { HTMLImageElement } from './image.js'
+import { Menu } from './menu.js'
 import type { Overlay } from './overlay.js'
 import { openColors, openOptions, tellChange } from './pickers.js'
 import { reflect, type Prototype } from './reflect.js'
+import { isLetter, stepTo, TypeAhead } from './rows.js'
 import { DocumentFragment, DOMException, Element, HTMLElement, type ParentNode } from './tree.js'
 import { defaultMessage, EMAIL, firstReason, hideMessage, noProblems, showMessage, URL_TEXT, type ValidityState } from './validation.js'
 import { HTMLVideoElement } from './video.js'
@@ -138,6 +140,8 @@ abstract class TextControl extends FormControl {
   private committed: string | null = null
   /** The length limits only count for text that the user typed. */
   private typed = false
+  /** Cut or Paste of the context menu changed the value, and no `change` told of it yet. */
+  private owes = false
   /** The user typed something that is no value, such as `1e` in a number field. */
   private unreadable = false
   abstract defaultValue: string
@@ -211,6 +215,65 @@ abstract class TextControl extends FormControl {
   select(): void {
     this.focus()
     this.setSelectionRange(0, this.value.length)
+  }
+
+  /** The user can write into it, so it has the context menu of a text field. */
+  private get isText(): boolean {
+    return this.native && /^(textarea|text|search|tel|url|password|email|number)$/.test(this.type) && !this._matchesState('disabled')
+  }
+  override _keepSelection(): (() => void) | null {
+    const { _bridge: bridge } = this.ownerDocument
+    const old = this.isText && this.ownerDocument.activeElement === this ? bridge.read()?.getTextState(this._id) : null
+    if (!old || old.selectionStart === old.selectionEnd) return null
+    return () => {
+      const now = this._id ? bridge.read()?.getTextState(this._id) : null
+      if (!now || now.selectionStart !== now.selectionEnd || now.selectionStart < old.selectionStart || now.selectionStart > old.selectionEnd) return
+      bridge.host?.setTextState(this._id, { selectionStart: old.selectionStart, selectionEnd: old.selectionEnd })
+    }
+  }
+  override _contextMenu(x: number, y: number): void {
+    const state = this.isText ? this.ownerDocument._bridge.read()?.getTextState(this._id) : null
+    if (!state) return
+    const board = clipboard()
+    const fixed = this.hasAttribute('readonly')
+    const chosen = this.type === 'password' ? '' : state.value.slice(state.selectionStart, state.selectionEnd)
+    const failed = (error: unknown): void => warn(`The clipboard refused: ${error instanceof Error ? error.message : String(error)}`)
+    const copy = (): void => void board?.writeText(chosen).catch(failed)
+    new Menu(this, {
+      cut: board && chosen && !fixed ? () => (copy(), this.edit('deleteByCut', '')) : null,
+      copy: board && chosen ? copy : null,
+      paste: board && !fixed ? () => void board.readText().then((text) => this.edit('insertFromPaste', text), failed) : null,
+      selectAll: state.value ? () => this.setSelectionRange(0, state.value.length) : null,
+    }, x, y)
+  }
+  /** Writes `text` over the selection, with the events of an edit by the user. The engine starts a new history for undo. */
+  private edit(inputType: 'deleteByCut' | 'insertFromPaste', text: string): void {
+    const now = (): TextControlState | null => (this.isText ? (this.ownerDocument._bridge.read()?.getTextState(this._id) ?? null) : null)
+    const lines = this.localName === 'textarea' ? text.replace(/\r\n?/g, '\n') : text.replace(/[\r\n]/g, '')
+    const data = this.type === 'number' ? lines.replace(/[^\d.eE+-]/g, '') : lines
+    if (!now() || (!data && inputType !== 'deleteByCut')) return
+    // An edit of the user is where the focus is, and `change` comes when it leaves. The clipboard can answer after that.
+    const { _bridge: bridge } = this.ownerDocument
+    if (bridge.active !== this) this.focus({ preventScroll: true })
+    if (bridge.active !== this) return
+    const init = { bubbles: true, composed: true, data: data || null, inputType }
+    if (!this.dispatchEvent(new InputEvent('beforeinput', { ...init, cancelable: true }))) return
+    const state = now()
+    if (!state) return
+    const { value, selectionStart: start, selectionEnd: end } = state
+    const limit = Number(this.getAttribute('maxlength') ?? Infinity)
+    const fits = data.slice(0, Math.max(0, limit - value.length + end - start))
+    if (!fits && start === end) return
+    bridge.host?.setTextState(this._id, { value: value.slice(0, start) + fits + value.slice(end), selectionStart: start + fits.length, selectionEnd: start + fits.length })
+    this._typed()
+    this.owes = true
+    this.dispatchEvent(new InputEvent('input', init))
+  }
+  /** The engine tells of a change only for what it wrote itself. */
+  override _left(): void {
+    const { owes } = this
+    this.owes = false
+    if (owes && this._commit()) this.dispatchEvent(new Event('change', { bubbles: true }))
   }
 
   protected override constrain(state: ValidityState): void {
@@ -508,17 +571,21 @@ export class HTMLInputElement extends TextControl {
     this.palette?.close()
   }
   /** Enter in a text field submits the form. */
-  override _keyDefault(key: string): void {
+  override _keyDefault(key: string): boolean {
     const { form, type } = this
-    if (key === ' ' && (type === 'color' || type === 'file')) return this.showPicker()
+    if (key === ' ' && (type === 'color' || type === 'file')) {
+      this.showPicker()
+      return false
+    }
     if (type === 'number' && (key === 'ArrowUp' || key === 'ArrowDown') && this.stepSize !== null && !this.hasAttribute('readonly')) {
-      if (!this.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true }))) return
+      if (!this.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true }))) return false
       const { value } = this
       this.stepUp(key === 'ArrowUp' ? 1 : -1)
       if (this.value !== value) tellChange(this)
-      return
+      return false
     }
-    if (key !== 'Enter' || !form || (NOT_TEXT.has(this.type) && !this.checkable)) return
+    if (key === 'Enter') this._left()
+    if (key !== 'Enter' || !form || (NOT_TEXT.has(this.type) && !this.checkable)) return false
     // `v-model.lazy` needs the `change` before the `submit`. The engine sends its own one too late.
     if (!this.checkable && this._commit()) this.dispatchEvent(new Event('change', { bubbles: true }))
     const { elements } = form
@@ -526,6 +593,7 @@ export class HTMLInputElement extends TextControl {
     if (button) button.click()
     // Without a button, only a form with a single text field submits.
     else if (elements.filter((control) => control instanceof HTMLInputElement && !NOT_TEXT.has(control.type)).length < 2) form.requestSubmit()
+    return false
   }
   override _matchesState(name: string): boolean {
     return name === 'checked' ? this.checkable && this.checked : super._matchesState(name)
@@ -632,6 +700,7 @@ export class HTMLSelectElement extends FormControl {
   private line: NodeId = 0
   private shown = ''
   private list: Overlay | null = null
+  private readonly words = new TypeAhead()
 
   override get type(): string {
     return this.multiple ? 'select-multiple' : 'select-one'
@@ -673,16 +742,25 @@ export class HTMLSelectElement extends FormControl {
   override _activate(): void {
     if (this.isConnected) this.showPicker()
   }
-  override _keyDefault(key: string): void {
-    if (key === ' ') return this.showPicker()
-    const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[key]
-    if (!by || this.multiple) return
-    const { options } = this
-    let index = this.selectedIndex + by
-    while (options[index]?.disabled) index += by
-    if (!options[index]) return
-    this.selectedIndex = index
-    tellChange(this)
+  /** The keys of Chrome on Windows and Linux: arrows and letters change the value, Space, Enter, F4 and Alt with an arrow open the list. */
+  override _keyDefault(key: string, event: KeyboardEvent): boolean {
+    const arrow = key === 'ArrowDown' || key === 'ArrowUp'
+    if ((key === ' ' && !this.words.active) || key === 'Enter' || key === 'F4' || (arrow && event.altKey)) {
+      this.showPicker()
+      return true
+    }
+    if (this.multiple) return false
+    const open = this.options.filter((option) => !option.disabled && !option.parentElement?.hasAttribute('disabled'))
+    const at = open.findIndex((option) => option.selected)
+    const sideways = { ArrowRight: 'ArrowDown', ArrowLeft: 'ArrowUp' }[key]
+    let next = event.altKey || event.ctrlKey || event.metaKey ? null : stepTo(sideways ?? key, at, open.length, 3)
+    if (next === null && isLetter(event)) next = this.words.find(open.map((option) => option.label), at, key)
+    if (next === null) return false
+    if (next !== at && open[next]) {
+      open[next].selected = true
+      tellChange(this)
+    }
+    return true
   }
   /** @internal One option of a single select is always chosen, except after `selectedIndex = -1`. */
   _selectionChanged(chosen: HTMLOptionElement | null): void {
@@ -785,6 +863,9 @@ export class HTMLFormElement extends HTMLElement {
 
 export class HTMLLabelElement extends HTMLElement {
   declare htmlFor: string
+  override get _labels(): Element | null {
+    return this.control
+  }
   get control(): FormControl | null {
     const id = this.getAttribute('for')
     const control = id === null ? this.querySelector('input,textarea,select,button') : this.ownerDocument.getElementById(id)

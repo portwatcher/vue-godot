@@ -13,6 +13,7 @@ export type { IntersectionObserverEntry, IntersectionObserverInit, ResizeObserve
 export type { LoadedAudio, LoadedImage, Platform, PlayingStream, Size } from './platform.js'
 export { DOMRect } from './rect.js'
 export { CSSStyleDeclaration } from './style.js'
+export type { MenuCommand } from './menu.js'
 export type { ValidityReason, ValidityState } from './validation.js'
 export type { DocumentWindow } from './window.js'
 export {
