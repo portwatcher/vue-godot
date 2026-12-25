@@ -268,7 +268,8 @@ export interface ElementHost {
   setTextState(id: NodeId, state: Partial<TextControlState>): void
   /**
    * Replaces the selection as an edit of the user: `beforeinput`, `input`, `maxlength`, `readonly` and `disabled` count, and it can be
-   * undone. For the menu of a page. `text` has no meaning for `deleteByCut`. The caller reads and writes the clipboard.
+   * undone. For the menu of a page. `text` has no meaning for `deleteByCut`. The caller reads and writes the clipboard, and gives the
+   * focus back to the control before the call: `change` comes when the focus leaves it.
    */
   editText(id: NodeId, inputType: MenuEdit, text: string): void
 

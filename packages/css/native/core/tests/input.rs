@@ -935,6 +935,9 @@ fn an_edit_of_a_menu_is_one_of_the_user() {
     page.engine.set_attribute(2, "type", Some("number"));
     page.edit("insertFromPaste", "EUR 12.5", &[]);
     assert_eq!(page.text(2).0, "E12.5");
+    // `change` comes when the focus leaves. Without the focus nobody would tell of it.
+    page.engine.blur();
+    assert_eq!(page.drain(&[]), ["change:2", "focusout:2"]);
     // Nobody but the page writes to the clipboard.
     let mut page = text_page("input", "width: 300px");
     page.engine.set_attribute(2, "type", Some("password"));
