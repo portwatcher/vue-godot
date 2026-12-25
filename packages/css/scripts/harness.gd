@@ -211,6 +211,8 @@ func rects() -> Dictionary:
 ## Scrolls, uses the mouse, and takes a picture or only the scroll positions (number 10 of the metrics), one shot after the other.
 func shoot(page: Control, screen: SubViewport) -> Array:
 	var out := []
+	# Else a viewport of its own gets no motion without a button.
+	screen.notify_mouse_entered()
 	for shot: Dictionary in job.shots:
 		point(screen, "move", job.away[0], job.away[1], false)
 		for i in len(job.scrollers):

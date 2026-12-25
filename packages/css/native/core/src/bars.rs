@@ -366,7 +366,9 @@ impl Engine {
         let (width, thin) = (self.bar_width(node), self.is_thin(node));
         let thick = if thin { 6.0 + 3.0 * grown } else { 7.0 + 4.0 * grown };
         let at_left = axis == 1 && self.has_left_bar(node);
-        let across = if at_left { 3.0 } else { width - thick - if thin { 1.0 + grown } else { 2.0 } };
+        // A thin one lies between two pixels of many screens.
+        let rest = if thin { self.snap(6.5) } else { 7.0 };
+        let across = if at_left { 3.0 } else { rest + (3.0 - rest) * grown };
         let piece = |from: f32, length: f32, across: f32, thick: f32, fill: Rgba| {
             let ([x, y], size) = if axis == 1 { ([across, from], [thick, length]) } else { ([from, across], [length, thick]) };
             BoxPaint { x, y, fill: fill.clamped(), ..BoxPaint::plain(size) }

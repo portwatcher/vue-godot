@@ -175,6 +175,11 @@ fn the_look_of_a_bar_is_that_of_its_box() {
     let mut page = list(LIST, &[(4, 2, "div", "", "height: 100000px")]);
     page.wake(2);
     assert_eq!(page.bar().thumb[3], 22.0);
+    // A thin one is half a pixel further away from the edge, where the screen has such pixels.
+    let mut page = list(&format!("{LIST}; scrollbar-width: thin"), &[]);
+    page.engine.set_screen(2.0, [0.0; 4]);
+    page.wake(2);
+    assert_eq!(page.bar().thumb[0], 192.5);
 }
 
 #[test]
