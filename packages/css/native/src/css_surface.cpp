@@ -1101,10 +1101,10 @@ float CssSurface::caret_x(uint32_t segment_id, uint32_t character) const {
 	if (position <= range.x) {
 		return 0.0f;
 	}
-	const Vector2 bounds = ts->shaped_text_get_grapheme_bounds(segment.shaped, position);
-	// At the end of the text Godot returns the last glyph, elsewhere the glyph that starts there.
-	const float x = position == range.y ? MAX(bounds.x, bounds.y) : bounds.x;
-	return x * segment.scale + segment.letter_spacing * float(character);
+	// The caret after the character before this place. It is on the left of a letter that is written from right to left, and
+	// inside of a glyph that stands for several letters.
+	const Rect2 caret = ts->shaped_text_get_carets(segment.shaped, position)["leading_rect"];
+	return caret.position.x * segment.scale + segment.letter_spacing * float(character);
 }
 
 uint32_t CssSurface::hit_char(uint32_t segment_id, float x) const {
