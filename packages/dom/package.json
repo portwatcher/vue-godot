@@ -32,6 +32,11 @@
       "import": "./dist/testing.js",
       "default": "./dist/testing.js"
     },
+    "./vue": {
+      "types": "./dist/vue.d.ts",
+      "import": "./dist/vue.js",
+      "default": "./dist/vue.js"
+    },
     "./vapor": {
       "types": "./dist/vapor.d.ts",
       "import": "./dist/vapor.js",
@@ -58,11 +63,20 @@
     "test:slice": "node scripts/slice.mjs",
     "test:nuxt": "node scripts/nuxt-test.mjs",
     "test:phone": "node scripts/phone.mjs",
+    "test:windows": "node scripts/windows.mjs",
     "test:cookies": "node scripts/cookies.mjs"
   },
   "dependencies": {
     "@vue-godot/browser": "^0.0.4",
     "@vue-godot/css": "^0.0.2"
+  },
+  "peerDependencies": {
+    "vue": "^3.5.0"
+  },
+  "peerDependenciesMeta": {
+    "vue": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@types/node": "^22.13.10",

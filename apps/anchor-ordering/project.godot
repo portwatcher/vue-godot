@@ -13,5 +13,10 @@ config_version=5
 config/name="apps/anchor-ordering"
 run/main_scene="res://app.tscn"
 run/low_processor_mode=true
-config/features=PackedStringArray("4.8", "Forward Plus")
+config/features=PackedStringArray("4.8", "GL Compatibility")
 config/icon="res://icon.svg"
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"

@@ -138,6 +138,56 @@ Turn it off, or raise its limit, in these cases:
 `OS.low_processor_usage_mode` changes the mode while the app runs, for example for
 one screen with a game.
 
+## The Renderer
+
+New projects use the Compatibility renderer of Godot, and so do the demo apps except
+the desktop companion, which has Mobile. Compatibility draws everything that an app
+of components, CSS and simple 3D needs, runs on the oldest hardware, and takes the
+least memory. An app that shows nothing, at rest on macOS (median of three
+processes):
+
+| Renderer      | memory |
+| ------------- | ------ |
+| Compatibility | 124 MB |
+| Mobile        | 336 MB |
+| Forward+      | 362 MB |
+
+Choose another renderer when the app uses something that Compatibility does not
+have:
+
+- **3D light and fog:** volumetric fog, screen-space reflections and indirect
+  light, SDFGI, VoxelGI, contact shadows, soft shadows by the size of the light
+  (PCSS), light projector textures, subsurface scattering.
+- **3D picture:** depth of field, TAA, FXAA, SMAA, FSR 2, variable rate shading.
+  MSAA for 3D works. More than 8 lights on one mesh need a higher limit in the
+  project settings.
+- **2D:** MSAA for 2D, HDR for 2D, HDR output, debanding, particle trails and
+  particle collision with SDFs.
+- **Code:** compute shaders, `RenderingDevice`, `CompositorEffect`.
+- **Display:** the adaptive and mailbox modes of VSync.
+
+Glow, SSAO, tone mapping, depth and height fog, decals, baked lightmaps, and
+shaders with the screen or depth texture work with Compatibility. The
+[comparison in the Godot manual](https://docs.godotengine.org/en/stable/tutorials/rendering/renderers.html)
+has the complete list, also for Mobile, which lacks a part of these too.
+
+To change it, click the name of the renderer in the upper right corner of the
+editor, or edit `project.godot`. These are the settings of a new project:
+
+```ini
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+```
+
+The names are `gl_compatibility`, `mobile` and `forward_plus`. `config/features`
+of `[application]` names the renderer too, as `GL Compatibility`, `Mobile` or
+`Forward Plus`. The second line is for phones and tablets: with `forward_plus` in
+the first line, give it `mobile` or leave it as it is. Without both lines Godot
+takes Forward+ on desktops and Mobile on phones. Existing projects keep what they
+have.
+
 ## Large Lists
 
 Use `<VirtualList>` when a screen can render more rows than are visible.
@@ -470,8 +520,7 @@ Two things are not in this page and can cost more than all of it:
 
 - **The renderer.** The same empty app takes 245 MB with Compatibility, 532 MB
   with Mobile and 529 MB with Forward+, or 124, 336 and 362 MB when it draws only
-  what changed (median of three processes, macOS). Choose Compatibility for an app
-  that needs no effects of the other two.
+  what changed (median of three processes, macOS). See [The Renderer](#the-renderer).
 - **Chinese text.** The first Chinese character adds 75 MB. The engine reads the
   whole font file of the system, which has 24 faces, and uses one of them.
 
@@ -486,6 +535,25 @@ The first command builds two release APKs: vue-godot, and the smallest app aroun
 the WebView of the system. The second installs both, runs them in turns, prints
 the tables and removes both. `--installed` leaves the installation to you.
 Android tells the processor time of a process but not its instructions.
+
+**Speed of the steps: no conclusion.** Three rounds in the emulator (Android 16,
+arm64, on a Mac with other work) did not agree. The same step of the same engine
+took up to five times as long in one round as in another. An emulator would not
+tell the speed of a phone in any case.
+
+Two results hold although the numbers vary. These are ranges, with and without
+Vapor, not medians:
+
+|                                                    | vue-godot     | WebView of the system |
+| -------------------------------------------------- | ------------- | --------------------- |
+| from the start of the process to the first content | 2.3 to 3.4 s  | 0.3 to 0.8 s          |
+| memory (PSS) after the first content of `list`     | 158 to 171 MB | 139 to 149 MB         |
+| memory after all steps of `mixed`                  | 184 to 209 MB | 232 to 334 MB         |
+
+The starts are the ones of a calm emulator, eight for each side: vue-godot starts
+several times slower. In the busy rounds a start of either side took up to 37 s.
+vue-godot needs a little more memory at first, and less than the WebView after
+some work.
 
 ## Bundle And Build Hygiene
 
