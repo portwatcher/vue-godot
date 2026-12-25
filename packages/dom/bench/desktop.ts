@@ -392,6 +392,22 @@ export default class Desktop extends Control {
     const made = await this.count(this.frames(40))
     equal('scroll by the engine: timers, frame callbacks and promises', [events > 10, made], [true, { timers: 0, frames: 0, promises: 0 }])
 
+    // `<KeepAlive>` takes a box away in the frame in which a script scrolled it. The engine sends no event for that any more.
+    const heard: number[] = []
+    view.addEventListener('scroll', () => heard.push(view.scrollTop))
+    const scrolled = async (top: number): Promise<number[]> => {
+      await this.frames(6)
+      heard.length = 0
+      view.scrollTop = top
+      await Promise.resolve()
+      return heard.slice()
+    }
+    const first = await scrolled(500)
+    document.createElement('div').append(view)
+    await this.frames(6)
+    page.append(view)
+    equal('scroll by a script: at once, also when the box was away', [first, await scrolled(900)], [[500], [900]])
+
     page.remove()
     const found = await runDesktopPage(document as unknown as Parameters<typeof runDesktopPage>[0], mouse)
 

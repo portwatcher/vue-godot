@@ -67,16 +67,21 @@ export class SurfaceHost implements ElementHost {
   readonly control: Control
   private surface: CssSurface | null
   /** Tasks whose event can still have promises, and tasks that run next. */
-  private tasks: (() => void)[] = []
-  private due: (() => void)[] = []
+  private readonly tasks: (() => void)[] = []
+  private readonly due: (() => void)[] = []
   // When a listener returns, the runtime puts its promises into the queue of deferred calls. So a task goes to the end of that queue twice.
   private readonly passPromises = new Callable(() => {
-    this.due = this.tasks
-    this.tasks = []
+    this.due.push(...this.tasks.splice(0))
     this.runTasks.call_deferred()
   })
+  // Uses nothing of the surface, which can be gone by now.
   private readonly runTasks = new Callable(() => {
-    for (const task of this.due) task()
+    try {
+      while (this.due.length) this.due.shift()?.()
+    } finally {
+      // The runtime reports the error of a task. Those behind it get a call of their own.
+      if (this.due.length) this.runTasks.call_deferred()
+    }
   })
 
   constructor() {
