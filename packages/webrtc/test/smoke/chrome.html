@@ -1,0 +1,100 @@
+<!doctype html>
+<meta charset="utf-8" />
+<canvas id="canvas" width="640" height="360"></canvas>
+<script>
+  // One connection in Chrome, which smoke.mjs drives with the calls of the suite in Godot. The picture is a canvas and
+  // the sound an oscillator, so no camera, microphone or speaker is in use.
+  const canvas = document.getElementById('canvas')
+  const context = canvas.getContext('2d', { alpha: false })
+  let pc, channel, sound, picture, events
+
+  function draw() {
+    const now = Date.now()
+    context.fillStyle = `hsl(${(now / 40) % 360} 60% 30%)`
+    context.fillRect(0, 0, 640, 360)
+    context.fillStyle = '#fff'
+    context.fillRect((now / 5) % 640, 100, 60, 40)
+  }
+
+  function makeMedia() {
+    if (sound) return
+    const audio = new AudioContext()
+    const oscillator = audio.createOscillator()
+    const destination = audio.createMediaStreamDestination()
+    oscillator.connect(destination)
+    oscillator.start()
+    sound = destination.stream.getAudioTracks()[0]
+    setInterval(draw, 33)
+    draw()
+    picture = canvas.captureStream(30).getVideoTracks()[0]
+  }
+
+  function listen(target) {
+    channel = target
+    channel.binaryType = 'arraybuffer'
+    channel.onopen = () => events.push(['open', channel.label])
+    channel.onclose = () => events.push(['close', channel.label])
+    // Text comes back as it is, bytes as their number and their sum.
+    channel.onmessage = ({ data }) => {
+      if (typeof data === 'string') return channel.send(`echo ${data}`)
+      const bytes = new Uint8Array(data)
+      channel.send(JSON.stringify([bytes.length, bytes.reduce((sum, byte) => sum + byte, 0)]))
+    }
+  }
+
+  const calls = {
+    open() {
+      pc?.close()
+      events = []
+      pc = new RTCPeerConnection()
+      pc.onicecandidate = ({ candidate }) => candidate && events.push(['candidate', candidate.toJSON()])
+      pc.onconnectionstatechange = () => events.push(['state', pc.connectionState])
+      pc.ondatachannel = (event) => listen(event.channel)
+      pc.ontrack = ({ track }) => events.push(['track', track.kind])
+    },
+    sendMedia(kinds) {
+      makeMedia()
+      const stream = new MediaStream()
+      for (const kind of kinds) pc.addTransceiver(kind === 'video' ? picture : sound, { direction: 'sendonly', streams: [stream] })
+      return stream.id
+    },
+    openChannel(label, options) {
+      listen(pc.createDataChannel(label, options))
+    },
+    sendText(text) {
+      channel.send(text)
+    },
+    sendBytes(count) {
+      channel.send(new Uint8Array(count).fill(3))
+    },
+    closeChannel() {
+      channel.close()
+    },
+    async offer(options) {
+      await pc.setLocalDescription(await pc.createOffer(options))
+      return pc.localDescription.toJSON()
+    },
+    /** Takes an offer, sends the asked media, and answers. */
+    async answer(offer, kinds = []) {
+      await pc.setRemoteDescription(offer)
+      makeMedia()
+      for (const transceiver of pc.getTransceivers()) {
+        const { kind } = transceiver.receiver.track
+        if (!kinds.includes(kind)) continue
+        transceiver.direction = 'sendonly'
+        await transceiver.sender.replaceTrack(kind === 'video' ? picture : sound)
+      }
+      await pc.setLocalDescription()
+      return pc.localDescription.toJSON()
+    },
+    accept: (answer) => pc.setRemoteDescription(answer),
+    candidate: (candidate) => pc.addIceCandidate(candidate),
+    take: () => events.splice(0),
+    close: () => pc.close(),
+    async sent() {
+      const report = [...(await pc.getStats()).values()]
+      return Object.fromEntries(report.filter(({ type }) => type === 'outbound-rtp').map((entry) => [entry.kind, { codec: report.find(({ id }) => id === entry.codecId)?.mimeType, packets: entry.packetsSent, limit: entry.qualityLimitationReason, plis: entry.pliCount }]))
+    },
+  }
+  window.call = async (name, ...values) => (await calls[name](...values)) ?? null
+</script>

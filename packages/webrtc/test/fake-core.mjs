@@ -1,0 +1,184 @@
+// Stands in for the native part: connections in the same process that find each other through the names in their
+// descriptions. It speaks the protocol of native/core/src/protocol.rs, but there is no network and no encryption.
+import { register } from 'node:module'
+
+register(new URL('../../browser/test/godot-loader.mjs', import.meta.url).href)
+const { setHost } = await import('../dist/native.js')
+
+const REVERSE = { sendrecv: 'sendrecv', sendonly: 'recvonly', recvonly: 'sendonly', inactive: 'inactive' }
+const cores = new Map()
+/** The connections in the order in which the host opened them. */
+export const opened = []
+export const certificateReads = { count: 0 }
+let names = 0
+
+const read = (sdp) => sdp.split(/^(?=m=)/m).slice(1).map((part) => ({
+  kind: /^m=(\w+)/.exec(part)[1],
+  mid: /^a=mid:(\S+)/m.exec(part)[1],
+  direction: /^a=(sendrecv|sendonly|recvonly|inactive)/m.exec(part)?.[1],
+}))
+const partner = (sdp) => cores.get(/^a=ice-ufrag:(\S+)/m.exec(sdp)?.[1])
+
+class FakeCore {
+  name = `core${++names}`
+  commands = []
+  events = []
+  channels = new Map()
+  lines = []
+  peer = null
+  streams = 0
+  constructor() {
+    cores.set(this.name, this)
+    opened.push(this)
+  }
+
+  say(type, values = {}) {
+    this.events.push({ type, ...values })
+  }
+
+  take() {
+    return this.events.splice(0)
+  }
+
+  write(lines) {
+    const parts = lines.map((line) => line.kind === 'application'
+      ? `m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=mid:${line.mid}\r\na=ice-ufrag:${this.name}\r\na=max-message-size:1000\r\n`
+      : `m=${line.kind} 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:${line.mid}\r\na=ice-ufrag:${this.name}\r\n${line.stream || line.track ? `a=msid:${line.stream ?? '-'} ${line.track}\r\n` : ''}a=${line.direction}\r\n`)
+    return `v=0\r\no=- ${++names} 2 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\n${parts.join('')}`
+  }
+
+  command(command) {
+    // The real core reads JSON.
+    const { op, ...values } = JSON.parse(JSON.stringify(command))
+    this.commands.push({ op, ...values })
+    this[op](values)
+  }
+
+  reply(id, value = null) {
+    this.say('reply', { id, value })
+  }
+
+  configure() {}
+  rollback() {}
+
+  createOffer({ id, media }) {
+    const known = this.lines.map((line) => {
+      const wanted = media.find(({ mid }) => mid === line.mid)
+      return wanted ? { ...line, ...wanted } : line
+    })
+    let next = known.length
+    const added = media.filter(({ mid }) => mid === null).map((line) => ({ ...line, mid: `m${next++}` }))
+    const fresh = [...added]
+    const mids = media.map(({ mid }) => mid ?? fresh.shift().mid)
+    const lines = [...known, ...added]
+    if (this.channels.size > 0 && !lines.some(({ kind }) => kind === 'application')) lines.push({ kind: 'application', mid: `m${next}` })
+    this.reply(id, { sdp: this.write(lines), mids })
+  }
+
+  checkOffer({ id, sdp }) {
+    if (sdp.startsWith('v=0')) this.reply(id)
+    else this.say('reply', { id, error: { name: 'InvalidAccessError', message: 'not SDP' } })
+  }
+
+  acceptOffer({ id, sdp }) {
+    this.lines = read(sdp).map((line) => ({ ...line, direction: REVERSE[line.direction] }))
+    this.peer = partner(sdp)
+    this.reply(id, { sdp: this.write(this.lines) })
+  }
+
+  acceptAnswer({ id, sdp }) {
+    this.lines = read(sdp).map((line) => ({ ...line, direction: REVERSE[line.direction] }))
+    this.peer = partner(sdp)
+    this.reply(id)
+    if (this.connected) return this.openAll()
+    this.connected = this.peer.connected = true
+    for (const core of [this, this.peer]) {
+      core.say('ice', { state: 'checking' })
+      core.say('ice', { state: 'connected' })
+      core.say('secure')
+    }
+    this.openAll()
+    this.peer.openAll()
+  }
+
+  openAll() {
+    for (const channel of this.channels.values()) if (channel.key % 2 === 0 && !channel.open) this.connect(channel)
+  }
+
+  connect(channel) {
+    channel.open = true
+    const { key, label, protocol, ordered, maxRetransmits = null, maxPacketLifeTime = null, negotiated } = channel
+    const stream = negotiated ?? this.streams++
+    this.say('channelOpen', { key, stream })
+    if (negotiated !== undefined) {
+      channel.other = [...this.peer.channels.values()].find((other) => other.negotiated === negotiated)?.key
+      return
+    }
+    channel.other = this.peer.channels.size * 2 + 1
+    this.peer.channels.set(channel.other, { key: channel.other, open: true, other: key })
+    this.peer.say('channel', { key: channel.other, stream, label, protocol, ordered, maxRetransmits, maxPacketLifeTime })
+  }
+
+  gather() {
+    if (this.gathered) return
+    this.gathered = true
+    this.say('gathering', { state: 'gathering' })
+    this.say('candidate', { candidate: 'candidate:1 1 udp 2113937151 192.0.2.7 5000 typ host', ufrag: this.name, url: null, relayProtocol: null })
+    this.say('candidate', { candidate: 'candidate:2 1 udp 1677729535 198.51.100.7 6000 typ relay raddr 203.0.113.7 rport 7000', ufrag: this.name, url: 'turn:turn.test', relayProtocol: 'tcp' })
+    this.say('gathering', { state: 'complete' })
+  }
+
+  addCandidate({ id }) {
+    this.reply(id)
+  }
+
+  openChannel(channel) {
+    this.channels.set(channel.key, channel)
+    if (this.connected && this.lines.some(({ kind }) => kind === 'application')) this.connect(channel)
+  }
+
+  closeChannel({ key }) {
+    const channel = this.channels.get(key)
+    this.channels.delete(key)
+    this.say('channelClosed', { key })
+    if (channel.open) {
+      this.peer.channels.delete(channel.other)
+      this.peer.say('channelClosed', { key: channel.other })
+    }
+  }
+
+  send(key, binary, data) {
+    this.peer.events.push({ key: this.channels.get(key).other, data: binary ? new Uint8Array(data) : new TextDecoder().decode(data) })
+    this.say('channelSent', { key, bytes: data.length })
+  }
+
+  stats({ id }) {
+    this.reply(id, this.numbers)
+  }
+
+  close() {
+    this.closed = true
+    if (this.peer && !this.peer.closed) {
+      this.peer.say('closed')
+      for (const key of this.peer.channels.keys()) this.peer.say('channelClosed', { key })
+      this.peer.say('ice', { state: 'disconnected' })
+    }
+  }
+}
+
+const frames = new Set()
+setHost({
+  open: () => new FakeCore(),
+  everyFrame(callback) {
+    frames.add(callback)
+    return () => frames.delete(callback)
+  },
+  certificates() {
+    certificateReads.count++
+    return 'PEM'
+  },
+})
+setInterval(() => { for (const frame of [...frames]) frame() }, 1).unref()
+
+/** How many connections still ask for the frames. */
+export const running = () => frames.size

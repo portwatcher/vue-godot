@@ -1,0 +1,386 @@
+/** Runs in Godot with the add-on. scripts/smoke.mjs has Chrome, the servers and the way to it. */
+import '@vue-godot/browser/register'
+import '@vue-godot/webrtc/register'
+import * as browser from '@vue-godot/browser'
+import type { GodotMediaStreamTrack } from '@vue-godot/browser'
+import { OS } from 'godot'
+import { check, equal } from '../../../browser/test/runtime/shared-cases.mjs'
+import { createSuite } from '../../../browser/test/runtime/suite-runner'
+import { GodotRTCPeerConnection } from '@vue-godot/webrtc'
+import type {
+  GodotRTCConfiguration,
+  GodotRTCDataChannel,
+  GodotRTCIceCandidateInit,
+  GodotRTCSessionDescriptionInit,
+} from '@vue-godot/webrtc'
+
+type Kind = 'audio' | 'video'
+type ChromeEvent =
+  | ['candidate', GodotRTCIceCandidateInit]
+  | ['state' | 'open' | 'close' | 'track', string]
+
+const { performance } = browser
+const URL = OS.get_environment('VG_CHROME')
+const TURN = JSON.parse(OS.get_environment('VG_TURN')) as {
+  udp: number
+  tcp: number
+  tls: number
+  username: string
+  credential: string
+}
+
+const delay = (ms: number) =>
+  new Promise<void>((resolve) => browser.setTimeout(resolve, ms))
+
+/** Calls a function of chrome.html. */
+async function chrome<T = null>(name: string, ...values: unknown[]): Promise<T> {
+  const response = await browser.fetch(URL, {
+    method: 'POST',
+    body: JSON.stringify([name, ...values]),
+  })
+  const { value, error } = (await response.json()) as { value: T; error?: string }
+  if (error) throw new Error(`Chrome: ${error}`)
+  return value
+}
+
+async function until(what: string, done: () => unknown, ms = 15_000): Promise<number> {
+  const start = performance.now()
+  while (!(await done())) {
+    if (performance.now() - start > ms) throw new Error(`waited too long for ${what}`)
+    await delay(10)
+  }
+  return Math.round(performance.now() - start)
+}
+
+/** A connection here with one in Chrome, and the candidates of both. */
+class Session {
+  readonly pc: GodotRTCPeerConnection
+  readonly events: ChromeEvent[] = []
+  readonly tracks: GodotMediaStreamTrack[] = []
+  readonly messages: (string | ArrayBuffer)[] = []
+  private readonly waiting: GodotRTCIceCandidateInit[] = []
+  private exchanging = false
+  private running = true
+
+  constructor(
+    configuration: GodotRTCConfiguration = {},
+    /** What a browser does to hide the addresses of its computer. */
+    private readonly hideNames = false,
+  ) {
+    this.pc = new GodotRTCPeerConnection(configuration)
+    this.pc.onicecandidate = ({ candidate }) => {
+      if (candidate) void chrome('candidate', candidate)
+    }
+    this.pc.ontrack = ({ track }) => this.tracks.push(track)
+  }
+
+  /** Carries the candidates of Chrome, as they come. */
+  async carry(): Promise<void> {
+    while (this.running) {
+      for (const event of await chrome<ChromeEvent[]>('take')) {
+        this.events.push(event)
+        if (event[0] !== 'candidate') continue
+        const words = event[1].candidate?.split(' ') ?? []
+        if (this.hideNames) words[4] = '5b0b1f5e-6f8e-4a42-9d6d-0d4b0c1d2e3f.local'
+        this.waiting.push({ ...event[1], candidate: words.join(' ') })
+      }
+      // A candidate can be faster than its description here, as they take different ways.
+      while (!this.exchanging && this.waiting.length > 0) {
+        await this.pc.addIceCandidate(this.waiting.shift())
+      }
+      await delay(10)
+    }
+  }
+
+  listen(channel: GodotRTCDataChannel): GodotRTCDataChannel {
+    channel.onmessage = ({ data }) => this.messages.push(data)
+    return channel
+  }
+
+  /** Chrome offers. */
+  async accept(options = {}): Promise<void> {
+    this.exchanging = true
+    await this.pc.setRemoteDescription(
+      await chrome<GodotRTCSessionDescriptionInit>('offer', options),
+    )
+    this.exchanging = false
+    await this.pc.setLocalDescription()
+    await chrome('accept', this.pc.localDescription)
+  }
+
+  /** This side offers. */
+  async offer(kinds: Kind[] = []): Promise<void> {
+    this.exchanging = true
+    await this.pc.setLocalDescription()
+    await this.pc.setRemoteDescription(
+      await chrome<GodotRTCSessionDescriptionInit>('answer', this.pc.localDescription, kinds),
+    )
+    this.exchanging = false
+  }
+
+  connected(): Promise<number> {
+    return until('the connection', () => this.pc.connectionState === 'connected')
+  }
+
+  /** The bytes of a medium that arrive in half a second. */
+  async flow(kind: Kind): Promise<number> {
+    const read = async () => {
+      const all = [...(await this.pc.getStats()).values()]
+      return Number(all.find((one) => one.type === 'inbound-rtp' && one.kind === kind)?.bytesReceived ?? 0)
+    }
+    await until('the first packets', read)
+    const before = await read()
+    await delay(500)
+    return (await read()) - before
+  }
+
+  async path(): Promise<string> {
+    const report = await this.pc.getStats()
+    const pair = [...report.values()].find(({ type }) => type === 'candidate-pair')
+    if (!pair) throw new Error('no candidate-pair in the report')
+    const side = (id: unknown) => report.get(String(id))
+    const local = side(pair.localCandidateId)
+    const remote = side(pair.remoteCandidateId)
+    const protocol = local?.relayProtocol ? `/${String(local.relayProtocol)}` : ''
+    return `${String(local?.candidateType)}${protocol} -> ${String(remote?.candidateType)}`
+  }
+
+  end(): void {
+    this.running = false
+    this.pc.close()
+  }
+}
+
+function withChrome(
+  run: (session: Session) => Promise<unknown>,
+  configuration?: GodotRTCConfiguration,
+  hideNames?: boolean,
+): () => Promise<unknown> {
+  return async () => {
+    await chrome('open')
+    const session = new Session(configuration, hideNames)
+    const carrying = session.carry()
+    try {
+      // An error on the way of the candidates ends the test too.
+      return await Promise.race([run(session), carrying.then(() => new Promise(() => undefined))])
+    } finally {
+      session.end()
+    }
+  }
+}
+
+const turn = (transport: 'udp' | 'tcp' | 'tls', credential = TURN.credential) => ({
+  iceTransportPolicy: 'relay' as const,
+  iceServers: [
+    {
+      urls:
+        transport === 'tls'
+          ? `turns:localhost:${TURN.tls}?transport=tcp`
+          : `turn:127.0.0.1:${TURN[transport]}?transport=${transport}`,
+      username: TURN.username,
+      credential,
+    },
+  ],
+})
+
+const relayed = (transport: 'udp' | 'tcp' | 'tls'): [string, () => Promise<unknown>] => [
+  `through a TURN server over ${transport}`,
+  withChrome(async (session) => {
+    session.pc.ondatachannel = ({ channel }) => session.listen(channel)
+    await chrome('sendMedia', ['video'])
+    await chrome('openChannel', 'relayed')
+    await session.accept()
+    const ms = await session.connected()
+    const path = await session.path()
+    check(path.startsWith(`relay/${transport}`), path)
+    await until('the channel', () => session.events.some(([name]) => name === 'open'))
+    await chrome('sendBytes', 200_000)
+    await until('the message', () => session.messages.length > 0)
+    equal((session.messages[0] as ArrayBuffer).byteLength, 200_000)
+    check((await session.flow('video')) > 1000, 'the picture flows')
+    return `connected in ${ms} ms, ${path}`
+  }, turn(transport)),
+]
+
+export default createSuite(() => [
+  [
+    'the classes are global',
+    () => {
+      equal(typeof RTCPeerConnection, 'function')
+      equal(new RTCSessionDescription({ type: 'offer', sdp: 'x' }).sdp, 'x')
+    },
+  ],
+  [
+    'two connections in one app',
+    async () => {
+      const [a, b] = [new GodotRTCPeerConnection(), new GodotRTCPeerConnection()]
+      try {
+        for (const [from, to] of [[a, b], [b, a]] as const) {
+          from.onicecandidate = ({ candidate }) => void to.addIceCandidate(candidate)
+        }
+        const main = a.createDataChannel('main')
+        const options = { negotiated: true, id: 9, ordered: false, maxRetransmits: 0 }
+        const [left, right] = [a.createDataChannel('n', options), b.createDataChannel('n', options)]
+        let other: GodotRTCDataChannel | undefined
+        b.ondatachannel = ({ channel }) => (other = channel)
+        const start = performance.now()
+        await a.setLocalDescription()
+        await b.setRemoteDescription(a.localDescription!)
+        await b.setLocalDescription()
+        await a.setRemoteDescription(b.localDescription!)
+        await until('the channels', () => [main, left, right, other].every((one) => one?.readyState === 'open'))
+        const opened = Math.round(performance.now() - start)
+
+        // 16 MB with a window, as an app sends a file.
+        const piece = new Uint8Array(64 * 1024).map((_, at) => at & 255)
+        let received = 0
+        let wrong = 0
+        other!.onmessage = ({ data }) => {
+          const bytes = new Uint8Array(data as ArrayBuffer)
+          received += bytes.length
+          if (bytes[777] !== (777 & 255)) wrong++
+        }
+        const begin = performance.now()
+        main.bufferedAmountLowThreshold = 512 * 1024
+        for (let count = 0; count < 256; count++) {
+          if (main.bufferedAmount > 1024 * 1024) {
+            await new Promise((resolve) => main.addEventListener('bufferedamountlow', resolve, { once: true }))
+          }
+          main.send(piece)
+        }
+        await until('the file', () => received === 256 * piece.length)
+        const seconds = (performance.now() - begin) / 1000
+        equal(wrong, 0)
+        await until('the end of the buffer', () => main.bufferedAmount === 0)
+
+        const texts: unknown[] = []
+        right.onmessage = ({ data }) => texts.push(data)
+        left.send('grüße 👋')
+        await until('the text', () => texts.length > 0)
+        equal(texts, ['grüße 👋'])
+        main.close()
+        await until('the end of the channel', () => other?.readyState === 'closed')
+        a.close()
+        await until('the end', () => right.readyState === 'closed')
+        return `open after ${opened} ms, ${(16 / seconds).toFixed(0)} MB/s`
+      } finally {
+        a.close()
+        b.close()
+      }
+    },
+  ],
+  [
+    'Chrome offers picture, sound and a channel',
+    withChrome(async (session) => {
+      const { pc } = session
+      const channels: GodotRTCDataChannel[] = []
+      pc.ondatachannel = ({ channel }) => channels.push(session.listen(channel))
+      const stream = await chrome<string>('sendMedia', ['video', 'audio'])
+      await chrome('openChannel', 'commands', { protocol: 'json' })
+      let streams: string[] = []
+      pc.addEventListener('track', (event) => (streams = event.streams.map(({ id }) => id)))
+      await session.accept()
+      const ms = await session.connected()
+      equal(session.tracks.map(({ kind }) => kind), ['video', 'audio'])
+      equal(streams, [stream])
+      const [picture, sound] = await Promise.all(
+        session.tracks.map((track) => until(`the ${track.kind}`, () => !track.muted)),
+      )
+      await until('the channel', () => channels[0]?.readyState === 'open')
+      equal([channels[0].label, channels[0].protocol], ['commands', 'json'])
+      channels[0].send('hello 👋')
+      channels[0].send(new Uint8Array(200_000).fill(2))
+      await until('the answers', () => session.messages.length === 2)
+      equal(session.messages, ['echo hello 👋', '[200000,400000]'])
+      const [video, audio] = [await session.flow('video'), await session.flow('audio')]
+      check(video > 1000 && audio > 100, `${video} ${audio}`)
+      const sent = await chrome<Record<Kind, { codec: string; plis: number }>>('sent')
+      equal([sent.video.codec, sent.audio.codec], ['video/H264', 'audio/opus'])
+      return `connected in ${ms} ms, picture ${picture} ms and sound ${sound} ms later, ${await session.path()}`
+    }),
+  ],
+  [
+    'this app offers, and Chrome hides its addresses',
+    withChrome(
+      async (session) => {
+        const { pc } = session
+        pc.addTransceiver('video', { direction: 'recvonly' })
+        pc.addTransceiver('audio', { direction: 'recvonly' })
+        const channel = session.listen(pc.createDataChannel('mine', { ordered: false }))
+        await session.offer(['video', 'audio'])
+        const ms = await session.connected()
+        equal(session.tracks.map(({ kind }) => kind), ['video', 'audio'])
+        await until('the channel', () => channel.readyState === 'open')
+        channel.send('x')
+        await until('the answer', () => session.messages[0] === 'echo x')
+        check((await session.flow('video')) > 1000)
+        const types = [...(await pc.getStats()).values()].filter(({ type }) => type === 'local-candidate')
+        return `connected in ${ms} ms, ${await session.path()}, ${types.length} candidates`
+      },
+      { iceServers: [{ urls: `stun:127.0.0.1:${TURN.udp}` }] },
+      true,
+    ),
+  ],
+  relayed('udp'),
+  relayed('tcp'),
+  relayed('tls'),
+  [
+    'a wrong password is an error at once',
+    withChrome(async (session) => {
+      let code = 0
+      session.pc.onicecandidateerror = ({ errorCode }) => (code = errorCode)
+      session.pc.createDataChannel('x')
+      await session.pc.setLocalDescription()
+      const ms = await until('the error', () => code !== 0, 5000)
+      equal(code, 401)
+      return `${ms} ms`
+    }, turn('udp', 'wrong')),
+  ],
+  [
+    'more media, and a new way, while connected',
+    withChrome(async (session) => {
+      const { pc } = session
+      await chrome('sendMedia', ['video'])
+      await session.accept()
+      await session.connected()
+      await chrome('sendMedia', ['audio'])
+      await session.accept()
+      equal(session.tracks.map(({ kind }) => kind), ['video', 'audio'])
+      await until('the sound', () => !session.tracks[1].muted)
+
+      const fragment = () => /a=ice-ufrag:(\S+)/.exec(pc.localDescription?.sdp ?? '')?.[1]
+      const before = fragment()
+      await session.accept({ iceRestart: true })
+      check(fragment() !== before, 'Chrome started again')
+      await delay(300)
+      await until('the connection', () => ['connected', 'completed'].includes(pc.iceConnectionState))
+      check((await session.flow('video')) > 1000, 'after the restart of Chrome')
+
+      let needed = 0
+      pc.onnegotiationneeded = () => needed++
+      pc.restartIce()
+      await until('negotiationneeded', () => needed === 1)
+      await session.offer()
+      await delay(300)
+      await until('the connection', () => ['connected', 'completed'].includes(pc.iceConnectionState))
+      check((await session.flow('video')) > 1000, 'after our own restart')
+    }),
+  ],
+  [
+    'the end of each side',
+    withChrome(async (session) => {
+      let channel: GodotRTCDataChannel | undefined
+      session.pc.ondatachannel = (event) => (channel = event.channel)
+      await chrome('openChannel', 'one')
+      await session.accept()
+      await until('the channel', () => channel?.readyState === 'open')
+      await chrome('closeChannel')
+      await until('the end of the channel', () => channel?.readyState === 'closed')
+      await chrome('openChannel', 'two')
+      await until('the next channel', () => channel?.label === 'two')
+      await chrome('close')
+      const ms = await until('the end', () => channel?.readyState === 'closed')
+      return `Chrome closed: ${ms} ms, ${session.pc.connectionState}`
+    }),
+  ],
+])

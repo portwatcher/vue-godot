@@ -4,7 +4,7 @@
 
 import { GodotBlob } from './blob.js'
 import { GodotTextDecoder } from './encoding.js'
-import { GodotEvent, GodotEventTarget } from './event-target.js'
+import { fireEvent, GodotEvent, GodotEventTarget } from './event-target.js'
 import { btoa } from './base64.js'
 import { queueMicrotask } from './timing.js'
 
@@ -58,8 +58,8 @@ export class GodotFileReader extends GodotEventTarget {
     this.result = null
     this.error = new Error('FileReader read was aborted.')
     this.readyState = GodotFileReader.DONE
-    this._emit('abort')
-    this._emit('loadend')
+    fireEvent(this, new GodotEvent('abort'))
+    fireEvent(this, new GodotEvent('loadend'))
   }
 
   readAsArrayBuffer(blob: GodotBlob): void {
@@ -100,7 +100,7 @@ export class GodotFileReader extends GodotEventTarget {
     this.result = null
     this.error = null
     this._aborted = false
-    this._emit('loadstart')
+    fireEvent(this, new GodotEvent('loadstart'))
 
     queueMicrotask(() => {
       void this._finishRead(load)
@@ -116,42 +116,16 @@ export class GodotFileReader extends GodotEventTarget {
 
       this.result = result
       this.readyState = GodotFileReader.DONE
-      this._emit('load')
-      this._emit('loadend')
+      fireEvent(this, new GodotEvent('load'))
+      fireEvent(this, new GodotEvent('loadend'))
     } catch (error) {
       if (this._aborted) return
 
       this.error = error instanceof Error ? error : new Error(String(error))
       this.result = null
       this.readyState = GodotFileReader.DONE
-      this._emit('error')
-      this._emit('loadend')
-    }
-  }
-
-  private _emit(type: string): void {
-    const event = new GodotEvent(type)
-    const handler = this._handlerForType(type)
-    if (handler) {
-      handler(event)
-    }
-    this.dispatchEvent(event)
-  }
-
-  private _handlerForType(type: string): GodotFileReaderEventHandler | null {
-    switch (type) {
-      case 'abort':
-        return this.onabort
-      case 'error':
-        return this.onerror
-      case 'load':
-        return this.onload
-      case 'loadend':
-        return this.onloadend
-      case 'loadstart':
-        return this.onloadstart
-      default:
-        return null
+      fireEvent(this, new GodotEvent('error'))
+      fireEvent(this, new GodotEvent('loadend'))
     }
   }
 }
