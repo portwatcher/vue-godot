@@ -23,10 +23,10 @@ export class Event {
   readonly timeStamp = Date.now()
   /** True for events that the engine reported. */
   isTrusted = false
-  target: EventTarget | null = null
-  currentTarget: EventTarget | null = null
   eventPhase = 0
   defaultPrevented = false
+  /** @internal */ _target: EventTarget | null = null
+  /** @internal */ _currentTarget: EventTarget | null = null
   /** @internal */ _stopped = false
   /** @internal */ _stoppedNow = false
   /** @internal */ _passive = false
@@ -39,6 +39,13 @@ export class Event {
     this.composed = init.composed === true
   }
 
+  // On the prototype, as in browsers: libraries define their own on one event, and Vue Vapor does for a delegated listener.
+  get target(): EventTarget | null {
+    return this._target
+  }
+  get currentTarget(): EventTarget | null {
+    return this._currentTarget
+  }
   get srcElement(): EventTarget | null {
     return this.target
   }
@@ -404,7 +411,7 @@ function invoke(target: EventTarget, event: Event, phase: number): void {
     if (entry.removed || entry.type !== event.type) continue
     if (phase !== Event.AT_TARGET && entry.capture !== (phase === Event.CAPTURING_PHASE)) continue
     if (entry.once) target.removeEventListener(entry.type, entry.listener, entry.capture)
-    event.currentTarget = face
+    event._currentTarget = face
     event._passive = entry.passive
     try {
       if (typeof entry.listener === 'function') entry.listener.call(face, event)
@@ -421,7 +428,7 @@ function invoke(target: EventTarget, event: Event, phase: number): void {
 export function dispatch(target: EventTarget, event: Event): boolean {
   const path: EventTarget[] = [target]
   for (let up = target._eventParent(event); up; up = up._eventParent(event)) path.push(up)
-  event.target = target._eventFace()
+  event._target = target._eventFace()
   event._path = path.map((entry) => entry._eventFace())
   event._stopped = event._stoppedNow = false
   event.eventPhase = Event.CAPTURING_PHASE
@@ -436,7 +443,7 @@ export function dispatch(target: EventTarget, event: Event): boolean {
     for (let index = 1; index < path.length && !event._stopped; index++) invoke(path[index], event, Event.BUBBLING_PHASE)
   }
   event.eventPhase = Event.NONE
-  event.currentTarget = null
+  event._currentTarget = null
   return !event.defaultPrevented
 }
 

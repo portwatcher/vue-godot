@@ -1079,6 +1079,17 @@ export function createHtmlElement(document: Document, tag: string): HTMLElement 
   return new (CLASSES.get(tag) ?? HTMLElement)(document, tag)
 }
 
+/** Elements that are an `HTMLElement` without members of their own. Their classes are only for `instanceof`, which looks at the tag. */
+const PLAIN = { HTMLDivElement: 'div', HTMLSpanElement: 'span', HTMLParagraphElement: 'p', HTMLUListElement: 'ul', HTMLOListElement: 'ol', HTMLLIElement: 'li', HTMLHeadingElement: 'h1 h2 h3 h4 h5 h6' }
+export const plainClasses: Record<string, HTMLElementClass> = Object.fromEntries(Object.entries(PLAIN).map(([name, tags]) => {
+  const names = tags.split(' ')
+  return [name, class extends HTMLElement {
+    static override [Symbol.hasInstance](value: unknown): boolean {
+      return value instanceof HTMLElement && names.includes(value.localName)
+    }
+  }]
+}))
+
 const mark = (key: '_hidden' | '_leaf' | '_activates' | '_hasState', ...classes: Prototype[]): void => {
   for (const entry of classes) Object.defineProperty(entry.prototype, key, { value: true })
 }

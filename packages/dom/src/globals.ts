@@ -28,14 +28,14 @@ export function installDom(target: object = globalThis): Document {
 
   const { Event, EventTarget, CustomEvent, UIEvent, MouseEvent, PointerEvent, WheelEvent, KeyboardEvent, FocusEvent } = events
   const { InputEvent, CompositionEvent, TransitionEvent, AnimationEvent, SubmitEvent, MediaQueryListEvent } = events
-  const { Node, CharacterData, Text, Comment, DocumentFragment, Element, HTMLElement, SVGElement, DOMException } = tree
+  const { Node, CharacterData, Text, Comment, DocumentFragment, ShadowRoot, Element, HTMLElement, SVGElement, DOMException } = tree
   const { HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, HTMLOptionElement, HTMLButtonElement } = elements
   const { HTMLFormElement, HTMLLabelElement, HTMLDialogElement, HTMLDetailsElement, HTMLAnchorElement } = elements
   const { HTMLImageElement, HTMLProgressElement, HTMLTemplateElement } = elements
   const classes = {
     Event, EventTarget, CustomEvent, UIEvent, MouseEvent, PointerEvent, WheelEvent, KeyboardEvent, FocusEvent,
     InputEvent, CompositionEvent, TransitionEvent, AnimationEvent, SubmitEvent, MediaQueryListEvent,
-    Node, CharacterData, Text, Comment, DocumentFragment, Document, Element, HTMLElement, SVGElement, DOMException,
+    Node, CharacterData, Text, Comment, DocumentFragment, ShadowRoot, Document, Element, HTMLElement, SVGElement, DOMException,
     HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, HTMLOptionElement, HTMLButtonElement,
     HTMLFormElement, HTMLLabelElement, HTMLDialogElement, HTMLDetailsElement, HTMLAnchorElement,
     HTMLImageElement, HTMLProgressElement, HTMLTemplateElement, HTMLAudioElement, HTMLMediaElement: HTMLAudioElement,
@@ -45,7 +45,7 @@ export function installDom(target: object = globalThis): Document {
   for (const [value, { prototype }] of Object.entries(classes)) {
     Object.defineProperty(prototype, Symbol.toStringTag, { configurable: true, value })
   }
-  Object.assign(globals, classes, { CSS: { escape: escapeCss, supports: () => false } })
+  Object.assign(globals, classes, elements.plainClasses, { CSS: { escape: escapeCss, supports: () => false } })
   document._window.define(target)
   return document
 }
