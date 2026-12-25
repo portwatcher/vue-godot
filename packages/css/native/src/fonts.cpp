@@ -50,6 +50,16 @@ bool is_joiner(char32_t c) {
 	return c == 0xA0 || c == 0xAD || in(c, 0x2000, 0x200F) || in(c, 0x2028, 0x202F) || in(c, 0x205F, 0x206F) || c == 0xFEFF || in(c, 0xFE00, 0xFE0F) || in(c, 0xE000, 0xF8FF) || c >= 0xE0000;
 }
 
+/// Ideographs, kana and their punctuation. No font makes one of them out of other characters, so a font either has it or not.
+bool is_whole(char32_t c) {
+	return in(c, 0x3000, 0x3029) || in(c, 0x3030, 0x3096) || in(c, 0x309B, 0x30FF) || in(c, 0x3400, 0x4DBF) || in(c, 0x4E00, 0x9FFF) || in(c, 0xFF01, 0xFF9D);
+}
+
+/// Belongs to the letter before it, and has to come from the same font.
+bool is_mark(char32_t c) {
+	return in(c, 0x300, 0x36F) || c == 0x200C || c == 0x200D || in(c, 0x20D0, 0x20FF) || in(c, 0x302A, 0x302F) || c == 0x3099 || c == 0x309A || in(c, 0xFE00, 0xFE0F) || in(c, 0xFF9E, 0xFF9F) || in(c, 0xE0100, 0xE01EF);
+}
+
 /// Reads a big-endian number of a font file at a place. 0 behind the end.
 using Reader = std::function<int64_t(int64_t at, int bytes)>;
 
@@ -171,6 +181,17 @@ PackedStringArray files_for(const String &kind, char32_t sample, const String &l
 		found.set(i, found[i].get_slice("::", 0));
 	}
 	return found;
+}
+
+/// Reads any part of a file. The file stays open for as long as this is used.
+font_collection::Read parts_of(FILE *file) {
+	return [file](uint64_t at, uint8_t *into, size_t size) {
+		return std::fseek(file, long(at), SEEK_SET) == 0 && std::fread(into, 1, size, file) == size;
+	};
+}
+
+long size_of(FILE *file) {
+	return std::fseek(file, 0, SEEK_END) == 0 ? std::ftell(file) : 0;
 }
 
 /// `U+0-FF, U+4??`
@@ -339,48 +360,89 @@ void Fonts::set_drawing(bool now) {
 	}
 }
 
-/// The files have up to 80 MB, and to read one takes longer than all the rest of a first layout.
-void Fonts::read_ahead(const String &path) {
-	const bool known = files.has(path) || std::any_of(readings.begin(), readings.end(), [&](const auto &reading) { return reading->path == path; });
-	FILE *file = known || path.is_empty() ? nullptr : std::fopen(path.utf8().get_data(), "rb");
+/// Which bytes of a file have the face that `open_system` will take.
+Fonts::Source Fonts::source_of(const String &path, const String &name, int weight) {
+	if (!collections.has(path)) {
+		std::shared_ptr<const font_collection::Collection> known;
+		if (FILE *file = std::fopen(path.utf8().get_data(), "rb")) {
+			const long size = size_of(file);
+			if (std::optional<font_collection::Collection> found = font_collection::Collection::open(parts_of(file), uint64_t(MAX(size, 0L)))) {
+				known = std::make_shared<const font_collection::Collection>(std::move(*found));
+			}
+			std::fclose(file);
+		}
+		collections[path] = known;
+	}
+	Source out;
+	out.key = path;
+	if (const auto &collection = collections[path]) {
+		const std::string wanted = name.utf8().get_data();
+		const int face = collection->best(wanted, weight);
+		out.part = collection->part_with(face);
+		if (out.part.size > 0) {
+			out.cost = collection->cost(face, wanted, weight);
+			out.key += vformat("#%d", out.part.first);
+		}
+	}
+	return out;
+}
+
+/// To read a large font takes longer than all the rest of a first layout.
+void Fonts::read_ahead(const String &path, const String &name, int weight) {
+	if (path.is_empty()) {
+		return;
+	}
+	const Source source = source_of(path, name, weight);
+	const bool known = files.has(source.key) || std::any_of(readings.begin(), readings.end(), [&](const auto &reading) { return reading->key == source.key; });
+	FILE *file = known ? nullptr : std::fopen(path.utf8().get_data(), "rb");
 	if (file == nullptr) {
 		return;
 	}
-	std::fseek(file, 0, SEEK_END);
-	const long size = std::ftell(file);
-	std::rewind(file);
+	const long size = source.part.size > 0 ? long(source.part.size) : size_of(file);
 	if (size <= 0) {
 		std::fclose(file);
 		return;
 	}
 	readings.push_back(std::make_unique<Reading>());
 	Reading *reading = readings.back().get();
-	reading->path = path;
+	reading->key = source.key;
+	reading->part = source.part;
 	reading->file = file;
 	reading->data.resize(size);
 	// The thread sees only this memory and the file, and nothing of Godot.
 	uint8_t *into = reading->data.ptrw();
 	reading->thread = std::thread([reading, into, size] {
-		reading->whole = std::fread(into, 1, size_t(size), reading->file) == size_t(size);
+		const font_collection::Read read = parts_of(reading->file);
+		reading->complete = reading->part.size > 0 ? reading->part.fill(read, into) : read(0, into, size_t(size));
 		std::fclose(reading->file);
 	});
 }
 
-const PackedByteArray &Fonts::contents(const String &path) {
+const PackedByteArray &Fonts::contents(const String &path, const Source &source) {
 	for (size_t i = 0; i < readings.size(); i++) {
-		if (readings[i]->path == path) {
+		if (readings[i]->key == source.key) {
 			readings[i]->thread.join();
-			if (readings[i]->whole) {
-				files[path] = readings[i]->data;
+			if (readings[i]->complete) {
+				files[source.key] = readings[i]->data;
 			}
 			readings.erase(readings.begin() + int64_t(i));
 			break;
 		}
 	}
-	if (!files.has(path)) {
-		files[path] = FileAccess::get_file_as_bytes(path);
+	if (!files.has(source.key)) {
+		PackedByteArray data;
+		if (source.part.size == 0) {
+			data = FileAccess::get_file_as_bytes(path);
+		} else if (FILE *file = std::fopen(path.utf8().get_data(), "rb")) {
+			data.resize(source.part.size);
+			if (!source.part.fill(parts_of(file), data.ptrw())) {
+				data.clear();
+			}
+			std::fclose(file);
+		}
+		files[source.key] = data;
 	}
-	return files[path];
+	return files[source.key];
 }
 
 void Fonts::warm(const PackedStringArray &languages) {
@@ -399,13 +461,13 @@ void Fonts::warm(const PackedStringArray &languages) {
 		const char32_t sample = code == "Jpan" ? U'あ' : (code == "Kore" ? U'한' : U'永');
 		for (const int weight : { 400, 700 }) {
 			if (os->get_name() == "macOS") {
-				read_ahead(system_fonts::path_of(script.mac, weight, false));
+				read_ahead(system_fonts::path_of(script.mac, weight, false), String(script.mac).to_lower(), weight);
 				continue;
 			}
 			const PackedStringArray found = files_for("sans-serif", sample, language, script, weight, false);
 			for (int64_t f = 0; f < found.size(); f++) {
 				if (!is_serif(found[f])) {
-					read_ahead(found[f]);
+					read_ahead(found[f], script.suffix, weight);
 					break;
 				}
 			}
@@ -436,9 +498,15 @@ RID Fonts::open_system(const String &path, const String &name, const Font &font,
 			}
 		}
 	}
-	const PackedByteArray &data = contents(path);
+	const Source source = source_of(path, name, font.weight);
+	const auto open_whole = [&]() {
+		files.erase(source.key);
+		collections[path] = nullptr;
+		return open_system(path, name, font, sample);
+	};
+	const PackedByteArray data = contents(path, source);
 	if (data.is_empty()) {
-		return RID();
+		return source.part.size > 0 ? open_whole() : RID();
 	}
 	const RID rid = cut(data, font.weight, font.italic);
 	const auto weight_of = [&](int64_t face) -> int64_t {
@@ -455,6 +523,11 @@ RID Fonts::open_system(const String &path, const String &name, const Font &font,
 			best = i;
 			best_cost = cost;
 		}
+	}
+	if (source.part.size > 0 && best_cost != source.cost) {
+		// Godot cannot read the part, or tells other names than the ones that chose it.
+		ts->free_rid(rid);
+		return open_whole();
 	}
 	if (best < 0) {
 		ts->free_rid(rid);
@@ -609,28 +682,55 @@ uint32_t Fonts::open(const String &families, int weight, bool italic, const Stri
 void Fonts::split(uint32_t id, float size, const String &text, std::vector<Part> &out) {
 	Font &font = fonts[id];
 	const int64_t length = text.length();
-	for (int64_t i = 0; i < length; i++) {
-		const char32_t c = text[i];
-		if (c < 0x80 || is_joiner(c) || font.seen.has(c)) {
-			continue;
-		}
-		font.seen.insert(c);
-		if (std::none_of(font.members.begin(), font.members.end(), [&](const Member &member) { return ts->font_has_char(member.rid, c); })) {
-			add_system(font, c);
-		}
-	}
 	const auto may = [&](const Member &member, char32_t c) {
 		return member.ranges.empty() || std::any_of(member.ranges.begin(), member.ranges.end(), [c](const auto &range) { return in(c, range.first, range.second); });
 	};
-	const auto mask_of = [&](char32_t c) {
-		uint64_t mask = 0;
-		for (size_t m = 0; m < MIN(font.members.size(), size_t(64)); m++) {
-			mask |= uint64_t(may(font.members[m], c)) << m;
+	const auto has = [&](const Member &member, char32_t c) { return ts->font_has_char(member.rid, c); };
+	// The member that the shaping starts with. Godot shapes a text once for each font that has none of its letters, and
+	// most lists begin with a Latin font.
+	uint8_t first = 0;
+	bool starts_later = false;
+	std::vector<uint8_t> starts;
+	for (int64_t i = 0; i < length; i++) {
+		const char32_t c = text[i];
+		if (c < 0x80) {
+			first = 0;
+		} else if (!is_mark(c)) {
+			const uint8_t *known = font.seen.getptr(c);
+			if (known == nullptr && !is_joiner(c)) {
+				if (std::none_of(font.members.begin(), font.members.end(), [&](const Member &member) { return has(member, c); })) {
+					add_system(font, c);
+				}
+				const auto found = std::find_if(font.members.begin(), font.members.end(), [&](const Member &member) { return may(member, c) && has(member, c); });
+				const int64_t place = found - font.members.begin();
+				known = &font.seen.insert(c, is_whole(c) && found != font.members.end() && place < 64 ? uint8_t(place) : 0)->value;
+			}
+			first = known == nullptr ? 0 : *known;
+		} else if (!is_joiner(c) && !font.seen.has(c)) {
+			if (std::none_of(font.members.begin(), font.members.end(), [&](const Member &member) { return has(member, c); })) {
+				add_system(font, c);
+			}
+			font.seen.insert(c, 0);
 		}
-		return mask;
-	};
+		if (first != 0 && !starts_later) {
+			starts_later = true;
+			starts.assign(size_t(length), 0);
+		}
+		if (starts_later) {
+			starts[size_t(i)] = first;
+		}
+	}
 	const uint64_t all = font.members.size() >= 64 ? UINT64_MAX : (uint64_t(1) << font.members.size()) - 1;
-	uint64_t now = font.ranged && length > 0 ? mask_of(text[0]) : all;
+	const auto mask_of = [&](int64_t i) {
+		uint64_t mask = all;
+		for (size_t m = 0; font.ranged && m < MIN(font.members.size(), size_t(64)); m++) {
+			if (!may(font.members[m], text[i])) {
+				mask &= ~(uint64_t(1) << m);
+			}
+		}
+		return starts_later ? mask & (UINT64_MAX << starts[size_t(i)]) : mask;
+	};
+	uint64_t now = length > 0 ? mask_of(0) : all;
 	int64_t start = 0;
 	const auto finish = [&](int64_t end) {
 		Part part;
@@ -645,8 +745,8 @@ void Fonts::split(uint32_t id, float size, const String &text, std::vector<Part>
 		out.push_back(part);
 		start = end;
 	};
-	for (int64_t i = 1; font.ranged && i < length; i++) {
-		const uint64_t mask = mask_of(text[i]);
+	for (int64_t i = 1; (font.ranged || starts_later) && i < length; i++) {
+		const uint64_t mask = mask_of(i);
 		if (mask != now) {
 			finish(i);
 			now = mask;

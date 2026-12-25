@@ -4,6 +4,7 @@
 #include "core.h"
 #include "fonts.h"
 #include "shapes.h"
+#include "text_cache.h"
 
 #include <godot_cpp/classes/control.hpp>
 #include <godot_cpp/classes/input_event.hpp>
@@ -25,6 +26,25 @@ class CssSlot;
 class CssSurface : public Control {
 	GDCLASS(CssSurface, Control)
 
+	/// A text that wraps to one width.
+	struct Lines {
+		TextServer *ts;
+		/// As the engine asked. All widths that the text fits into without a break are infinite.
+		float width = 0.0f;
+		uint32_t flags = 0;
+		/// Without the handles.
+		std::vector<VgcssSeg> parts;
+		/// The text of each part, or none for a box. Empty until it is known that the lines show.
+		std::vector<RID> shaped;
+
+		explicit Lines(TextServer *server) :
+				ts(server) {}
+		~Lines() { forget_texts(); }
+		Lines(const Lines &) = delete;
+		Lines &operator=(const Lines &) = delete;
+		void forget_texts();
+	};
+	/// A shaped text. Elements with the same text share it.
 	struct Paragraph {
 		struct RunInfo {
 			int64_t start = 0;
@@ -52,10 +72,15 @@ class CssSurface : public Control {
 			/// What the punctuation at the end can give away when the line is too long.
 			float spare = 0.0f;
 		};
+		TextServer *ts;
 		RID shaped;
+		/// The same text before Godot looked for the ends of its lines, if that is another one: Godot adds glyphs then, and an
+		/// element that does not wrap must not see them.
+		RID whole;
 		std::vector<RunInfo> runs;
-		std::vector<uint32_t> segments;
 		float natural = 0.0f;
+		/// Only letters that are as wide at the end of a line as in the middle of it.
+		bool plain = true;
 		/// Bits of `Letter` for each character.
 		std::vector<uint8_t> letters;
 		/// The texts and boxes, for a paragraph with edges of inline elements: those have no say in where a line ends.
@@ -75,7 +100,25 @@ class CssSurface : public Control {
 		/// First and last places where no line ends because of `white-space`, in the order of the text.
 		std::vector<std::pair<int64_t, int64_t>> held;
 
+		/// The last widths that were asked for, the newest first.
+		std::vector<std::shared_ptr<Lines>> wraps;
+
+		explicit Paragraph(TextServer *server) :
+				ts(server) {}
+		~Paragraph();
+		Paragraph(const Paragraph &) = delete;
+		Paragraph &operator=(const Paragraph &) = delete;
 		bool is_held(int64_t at) const;
+		/// About what Godot and this class need for it.
+		size_t bytes() const;
+	};
+	using Texts = TextCache<Paragraph>;
+	/// A text of one element.
+	struct TextUse {
+		Texts::Use text;
+		/// The lines that show, and their parts in `segments`.
+		std::shared_ptr<Lines> lines;
+		std::vector<uint32_t> segments;
 	};
 	struct Segment {
 		RID shaped;
@@ -108,7 +151,8 @@ class CssSurface : public Control {
 	VgcssEngine *engine = nullptr;
 	Ref<TextServer> ts;
 	std::unique_ptr<Fonts> fonts;
-	std::vector<Paragraph> paragraphs;
+	Texts texts;
+	std::vector<TextUse> paragraphs;
 	std::vector<uint32_t> free_paragraphs;
 	std::vector<Segment> segments;
 	std::vector<uint32_t> free_segments;
@@ -155,7 +199,7 @@ class CssSurface : public Control {
 
 	VgcssHost make_host();
 	uint32_t add_segment(const Segment &segment);
-	void drop_segments(Paragraph &paragraph);
+	void drop_segments(TextUse &use);
 	RID canvas_of(uint32_t item) const;
 	void draw_square(RID canvas, const Rect2 &rect, const VgcssBox &box);
 	void draw_rounded(RID canvas, const Rect2 &rect, const VgcssBox &box);
@@ -163,14 +207,18 @@ class CssSurface : public Control {
 	float advance(const RID &shaped) const;
 	Dictionary opentype_features(uint32_t bits) const;
 	float place_in(const Paragraph &paragraph, int64_t at) const;
-	PackedInt32Array line_ends(const Paragraph &paragraph) const;
+	PackedInt32Array line_ends(Paragraph &paragraph) const;
 	float spare_at(const Paragraph &paragraph, int64_t end) const;
 	float given_away(const Paragraph &paragraph, const std::pair<int64_t, int64_t> &line, float limit) const;
 	void find_stops(Paragraph &paragraph, uint32_t flags) const;
 	int64_t place_for_mark(const Paragraph &paragraph, int64_t from, int64_t to) const;
 	void greedy_lines(const Paragraph &paragraph, float limit, uint32_t flags, std::vector<std::pair<int64_t, int64_t>> &out) const;
 	void choose_lines(const Paragraph &paragraph, float limit, uint32_t flags, std::vector<std::pair<int64_t, int64_t>> &out) const;
+	std::string key_of(const VgcssRun *runs, size_t count) const;
 	uint32_t shape(const VgcssRun *runs, size_t count, float *width);
+	void shape_text(Paragraph &paragraph, const VgcssRun *runs, size_t count);
+	std::shared_ptr<Lines> lines_for(Paragraph &paragraph, float width, uint32_t flags);
+	void break_lines(Paragraph &paragraph, Lines &lines);
 	size_t wrap(uint32_t id, float width, uint32_t flags, VgcssSeg *out, size_t capacity);
 	void free_paragraph(uint32_t id);
 	float cut_segment(uint32_t segment, float width, bool keep_one);

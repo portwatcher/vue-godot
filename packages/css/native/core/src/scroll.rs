@@ -524,6 +524,11 @@ impl Engine {
         before != self.scroll.motions.len()
     }
 
+    /// Ends every throw. The smooth scroll of a script goes on.
+    pub fn stop_throws(&mut self) {
+        self.scroll.motions.retain(|m| !matches!(m.kind, MotionKind::Fling { .. }));
+    }
+
     /// Lets the content run on with a velocity in pixels each second. The frame that is next shows its first step, so that
     /// nothing stands still between the finger and the throw. `with_drag` is a finger that moved the content for that frame.
     pub fn fling(&mut self, node: NodeId, velocity: [f32; 2], now: f64, with_drag: bool) {

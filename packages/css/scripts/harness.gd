@@ -1,4 +1,4 @@
-# Loads one page in the CSS engine. Modes: "rects" (boxes, optional picture), "bench", "blur" and "input".
+# Loads one page in the CSS engine. Modes: "rects" (boxes, optional picture), "bench", "reuse", "texts", "blur" and "input".
 # An exported app has the job inside and prints the answer to the log.
 class_name CssHarness
 extends SceneTree
@@ -28,6 +28,8 @@ func _initialize() -> void:
 	match job.mode:
 		"bench": answer = await bench()
 		"input": answer = await input()
+		"reuse": answer = await reuse()
+		"texts": answer = texts()
 		"blur": answer = await blur()
 		_: answer = await rects()
 	var file := FileAccess.open(job.out, FileAccess.WRITE)
@@ -294,6 +296,64 @@ func bench() -> Dictionary:
 	frames.scrolled = page.get_metrics(1)[10]
 	page.free()
 	return {"first": first, "mount": mount, "memory": memory, "stats": mount_stats, "changes": changes, "frames": frames}
+
+
+## Mounts the page `mounts` times, then applies each of `steps` as a list does that gives its cells other items.
+## The times are in milliseconds: [batch, styles, layout, paint].
+func reuse() -> Dictionary:
+	var page: Control
+	var mounts := []
+	var times := []
+	var measure := func(target: Control, batch: Array) -> Array:
+		return [
+			timed(func() -> void: apply(target, batch)),
+			timed(func() -> void: target.restyle()),
+			timed(func() -> void: target.update_layout()),
+			timed(func() -> void: target.paint()),
+		]
+	for i in int(job.mounts):
+		if page:
+			page.free()
+		page = surface()
+		root.add_child(page)
+		page.load_table(bytes("ua"), true)
+		page.load_table(bytes("table"), false)
+		page.set_environment(Vector2(job.viewport[0], job.viewport[1]), false, false, false)
+		page.set_screen(ratio(), Vector4())
+		mounts.append(measure.call(page, unpack(bytes("batch"))))
+	await process_frame
+	var memory := int(Performance.get_monitor(Performance.MEMORY_STATIC))
+	for step: String in job.steps:
+		times.append(measure.call(page, unpack(Marshalls.base64_to_raw(step))))
+	memory = int(Performance.get_monitor(Performance.MEMORY_STATIC)) - memory
+	var rects: PackedFloat32Array = page.get_element_rects(PackedInt32Array(range(1, int(job.ids) + 1)))
+	var stats: Dictionary = page.take_stats()
+	page.free()
+	return {"mounts": mounts, "times": times, "memory": memory, "rects": rects, "stats": stats}
+
+
+## Boxes and lines of the page after each of `steps`: a "batch", the "ratio" of another screen or one more "font".
+func texts() -> Dictionary:
+	var page := open_page()
+	var looks := []
+	var look := func() -> void:
+		page.update_layout()
+		page.paint()
+		var lines := []
+		for id in range(1, int(job.ids) + 1):
+			lines.append(Array(page.get_line_rects(id)))
+		looks.append({"rects": Array(page.get_element_rects(PackedInt32Array(range(1, int(job.ids) + 1)))), "lines": lines, "stats": page.take_stats()})
+	look.call()
+	for step: Dictionary in job.steps:
+		if step.has("ratio"):
+			page.set_screen(step.ratio, Vector4())
+		if step.has("font"):
+			page.add_font(step.font.family, read_file(step.font.file))
+		if step.has("batch"):
+			apply(page, unpack(Marshalls.base64_to_raw(step.batch)))
+		look.call()
+	page.free()
+	return {"looks": looks}
 
 
 ## Red and green squares of a size that no blur of the page leaves visible.

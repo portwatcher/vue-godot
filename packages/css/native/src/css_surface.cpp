@@ -46,6 +46,18 @@ constexpr float PI = 3.14159265f;
 /// Chrome does not balance longer texts.
 constexpr size_t BALANCED_LINES = 6;
 
+/// Latin letters, ideographs and kana. Letters of other scripts can join, and a soft hyphen shows only at the end of a line.
+bool is_plain(char32_t c) {
+	return (c < 0x300 && c != 0xAD) || (c >= 0x2010 && c <= 0x2027) || (c >= 0x3000 && c <= 0x9FFF && c != 0x3099 && c != 0x309A) || (c >= 0xFF01 && c <= 0xFF9D);
+}
+
+/// Memory for shaped texts that no element shows.
+constexpr size_t IDLE_TEXT_BYTES = 4 << 20;
+/// Widths that a text remembers its lines for. The layout asks for the narrowest lines, and then once or twice for the real ones.
+constexpr size_t REMEMBERED_WRAPS = 4;
+/// What Godot needs for a shaped text and for each of its characters.
+constexpr size_t TEXT_BYTES = 1024, CHARACTER_BYTES = 128;
+
 /// `BOX` is an inline-level box, and `OPENING` and `CLOSING` are the edges of inline elements.
 /// `MARK` is a comma, a stop, a bracket or a quotation mark of Chinese and Japanese text.
 /// `FOLLOWER` is a letter that belongs to the one before it: a small kana, a long vowel or an iteration mark.
@@ -318,7 +330,8 @@ VgcssHost CssSurface::make_host() {
 	return host;
 }
 
-CssSurface::CssSurface() {
+CssSurface::CssSurface() :
+		texts(IDLE_TEXT_BYTES) {
 	ts = TextServerManager::get_singleton()->get_primary_interface();
 	fonts = std::make_unique<Fonts>(ts);
 	// Index 0 of every pool means "none".
@@ -333,7 +346,7 @@ CssSurface::CssSurface() {
 
 CssSurface::~CssSurface() {
 	for (uint32_t id = 1; id < paragraphs.size(); id++) {
-		if (paragraphs[id].shaped.is_valid()) {
+		if (paragraphs[id].text) {
 			free_paragraph(id);
 		}
 	}
@@ -347,6 +360,7 @@ CssSurface::~CssSurface() {
 
 void CssSurface::add_font(const String &family, const PackedByteArray &data, const String &unicode_range) {
 	fonts->add_face(family, data, unicode_range);
+	texts.clear();
 }
 
 /// Languages with a comma between them.
@@ -377,15 +391,35 @@ uint32_t CssSurface::add_segment(const Segment &segment) {
 	return id;
 }
 
-void CssSurface::drop_segments(Paragraph &paragraph) {
-	for (const uint32_t id : paragraph.segments) {
+void CssSurface::drop_segments(TextUse &use) {
+	for (const uint32_t id : use.segments) {
 		if (segments[id].owned) {
 			ts->free_rid(segments[id].shaped);
 		}
 		segments[id] = Segment();
 		free_segments.push_back(id);
 	}
-	paragraph.segments.clear();
+	use.segments.clear();
+	use.lines.reset();
+}
+
+/// Everything that the shape of a text depends on, apart from the fonts themselves and the screen.
+std::string CssSurface::key_of(const VgcssRun *runs, size_t count) const {
+	std::string key;
+	const auto put = [&](const auto &value) { key.append(reinterpret_cast<const char *>(&value), sizeof(value)); };
+	for (size_t i = 0; i < count; i++) {
+		const VgcssRun &run = runs[i];
+		put(run.length);
+		put(run.font);
+		// A character that no file has adds a system font to the list, and other characters can then come from it too.
+		put(run.length == 0 ? size_t(0) : fonts->files_of(run.font));
+		put(run.size);
+		put(run.letter_spacing);
+		put(run.length == 0 ? run.width : 0.0f);
+		put(run.features);
+		key.append(reinterpret_cast<const char *>(run.text), run.length);
+	}
+	return key;
 }
 
 uint32_t CssSurface::shape(const VgcssRun *runs, size_t count, float *width) {
@@ -397,8 +431,18 @@ uint32_t CssSurface::shape(const VgcssRun *runs, size_t count, float *width) {
 		id = free_paragraphs.back();
 		free_paragraphs.pop_back();
 	}
-	Paragraph &paragraph = paragraphs[id];
-	paragraph = Paragraph();
+	std::string key = key_of(runs, count);
+	Texts::Use text = texts.find(key);
+	if (!text) {
+		text = texts.add(std::move(key), ts.ptr());
+		shape_text(text->value, runs, count);
+	}
+	*width = text->value.natural;
+	paragraphs[id].text = std::move(text);
+	return id;
+}
+
+void CssSurface::shape_text(Paragraph &paragraph, const VgcssRun *runs, size_t count) {
 	paragraph.shaped = ts->create_shaped_text();
 	fonts->set_drawing(false);
 	std::vector<Fonts::Part> parts;
@@ -427,6 +471,7 @@ uint32_t CssSurface::shape(const VgcssRun *runs, size_t count, float *width) {
 			info.length = text.length();
 			for (int64_t c = 0; c < info.length; c++) {
 				paragraph.letters.push_back(is_shared_mark(text, c) ? MARK : letter_of(text[c]));
+				paragraph.plain = paragraph.plain && is_plain(text[c]);
 			}
 			info.scale = run.size / float(cut.shaped);
 			info.dense = cut.dense;
@@ -471,8 +516,6 @@ uint32_t CssSurface::shape(const VgcssRun *runs, size_t count, float *width) {
 	for (const Paragraph::RunInfo &info : paragraph.runs) {
 		paragraph.natural += info.width;
 	}
-	*width = paragraph.natural;
-	return id;
 }
 
 /// Distance of a character from the start of the paragraph, in CSS pixels.
@@ -497,11 +540,15 @@ float CssSurface::place_in(const Paragraph &paragraph, int64_t at) const {
 
 /// Godot knows the rules of the languages, so it gives the places where a line can end: with a width of almost
 /// nothing it breaks at each of them.
-PackedInt32Array CssSurface::line_ends(const Paragraph &paragraph) const {
+PackedInt32Array CssSurface::line_ends(Paragraph &paragraph) const {
 	const auto ask = [&](RID shaped) {
 		return ts->shaped_text_get_line_breaks(shaped, 0.01, 0, TextServer::BREAK_MANDATORY | TextServer::BREAK_WORD_BOUND);
 	};
 	if (paragraph.pieces.empty()) {
+		if (!paragraph.plain && !paragraph.whole.is_valid()) {
+			// `shaped_text_duplicate` rounds the widths.
+			paragraph.whole = ts->shaped_text_substr(paragraph.shaped, 0, int64_t(paragraph.letters.size()));
+		}
 		return ask(paragraph.shaped);
 	}
 	const RID plain = ts->create_shaped_text();
@@ -764,43 +811,76 @@ void CssSurface::choose_lines(const Paragraph &paragraph, float limit, uint32_t 
 	}
 }
 
-size_t CssSurface::wrap(uint32_t id, float width, uint32_t flags, VgcssSeg *out, size_t capacity) {
-	Paragraph &paragraph = paragraphs[id];
-	const bool commit = (flags & vgcss::WRAP_COMMIT) != 0;
-	if (commit) {
-		drop_segments(paragraph);
-	}
-	size_t count = 0;
-	const auto emit = [&](uint32_t line, uint32_t run, float x, float w, uint32_t handle, int64_t start, int64_t end) {
-		if (count < capacity) {
-			out[count] = { line, run, x, w, handle, uint32_t(start), uint32_t(end) };
+void CssSurface::Lines::forget_texts() {
+	for (const RID &text : shaped) {
+		if (text.is_valid()) {
+			ts->free_rid(text);
 		}
-		count++;
+	}
+	shaped.clear();
+}
+
+CssSurface::Paragraph::~Paragraph() {
+	wraps.clear();
+	ts->free_rid(shaped);
+	if (whole.is_valid()) {
+		ts->free_rid(whole);
+	}
+}
+
+size_t CssSurface::Paragraph::bytes() const {
+	size_t texts = whole.is_valid() ? 2 : 1;
+	size_t characters = texts * letters.size();
+	for (const std::shared_ptr<Lines> &lines : wraps) {
+		for (size_t i = 0; i < lines->shaped.size(); i++) {
+			if (lines->shaped[i].is_valid()) {
+				characters += lines->parts[i].end - lines->parts[i].start;
+				texts++;
+			}
+		}
+	}
+	return sizeof(Paragraph) + texts * TEXT_BYTES + characters * CHARACTER_BYTES;
+}
+
+/// The parts of each line, and their texts where they are needed for the widths.
+void CssSurface::break_lines(Paragraph &paragraph, Lines &out) {
+	const float width = out.width;
+	const uint32_t flags = out.flags;
+	const auto emit = [&](size_t line, size_t run, float x, float w, int64_t start, int64_t end) {
+		out.parts.push_back({ uint32_t(line), uint32_t(run), x, w, 0, uint32_t(start), uint32_t(end) });
 	};
-	if (width >= paragraph.natural && !paragraph.breaks) {
+	if (std::isinf(width) && !paragraph.breaks) {
 		float x = 0.0f;
-		const bool single = paragraph.runs.size() == 1;
 		for (size_t i = 0; i < paragraph.runs.size(); i++) {
 			const Paragraph::RunInfo &info = paragraph.runs[i];
-			uint32_t handle = 0;
-			if (commit && !info.object) {
-				Segment segment;
-				segment.shaped = single ? paragraph.shaped : ts->shaped_text_substr(paragraph.shaped, info.start, info.length);
-				segment.owned = !single;
-				segment.scale = info.scale;
-				segment.dense = info.dense;
-				segment.letter_spacing = info.letter_spacing;
-				handle = add_segment(segment);
-				paragraph.segments.push_back(handle);
-			}
-			emit(0, uint32_t(i), x, info.width, handle, 0, info.length);
+			emit(0, i, x, info.width, 0, info.length);
 			x += info.width;
 		}
-		return count;
+		return;
 	}
 	find_stops(paragraph, flags);
 	std::vector<std::pair<int64_t, int64_t>> lines;
 	choose_lines(paragraph, width, flags, lines);
+	if (width == 0.0f && paragraph.plain && paragraph.runs.size() == 1) {
+		// Only a question for the longest word, and the places are known: no need for the text of each word.
+		size_t stop = 0;
+		float from_x = 0.0f;
+		int64_t from = 0;
+		for (size_t l = 0; l < lines.size(); l++) {
+			const auto &[first, last] = lines[l];
+			while (stop < paragraph.stops.size() && paragraph.stops[stop].end < last) {
+				stop++;
+			}
+			const bool known = stop < paragraph.stops.size() && paragraph.stops[stop].end == last;
+			const float left = first == from ? from_x : place_in(paragraph, first);
+			const float right = known ? paragraph.stops[stop].end_x : place_in(paragraph, last);
+			// An empty line shows its line break, as below.
+			emit(l, 0, 0.0f, MAX(right - left - given_away(paragraph, lines[l], width + 0.01f), 0.0f), first, MAX(last, first + 1));
+			from = known ? paragraph.stops[stop].next : last;
+			from_x = known ? paragraph.stops[stop].next_x : right;
+		}
+		return;
+	}
 	for (size_t l = 0; l < lines.size(); l++) {
 		const int64_t first = lines[l].first;
 		int64_t last = lines[l].second;
@@ -824,39 +904,99 @@ size_t CssSurface::wrap(uint32_t id, float width, uint32_t flags, VgcssSeg *out,
 				continue;
 			}
 			if (info.object) {
-				emit(uint32_t(l), uint32_t(i), x, info.width, 0, 0, 1);
+				emit(l, i, x, info.width, 0, 1);
+				out.shaped.emplace_back();
 				x += info.width;
 				continue;
 			}
-			Segment segment;
-			segment.shaped = ts->shaped_text_substr(paragraph.shaped, from, to - from);
-			segment.owned = true;
-			segment.scale = info.scale;
-			segment.dense = info.dense;
-			segment.letter_spacing = info.letter_spacing;
-			float w = advance(segment.shaped) * info.scale + info.letter_spacing * float(to - from);
+			const RID part = ts->shaped_text_substr(paragraph.shaped, from, to - from);
+			out.shaped.push_back(part);
+			float w = advance(part) * info.scale + info.letter_spacing * float(to - from);
 			if (spare > 0.0f && from < mark && mark <= to) {
 				w -= spare;
 			}
-			uint32_t handle = 0;
-			if (commit) {
-				handle = add_segment(segment);
-				paragraph.segments.push_back(handle);
-			} else {
-				ts->free_rid(segment.shaped);
-			}
-			emit(uint32_t(l), uint32_t(i), x, w, handle, from - info.start, to - info.start);
+			emit(l, i, x, w, from - info.start, to - info.start);
 			x += w;
 		}
 	}
-	return count;
+	if (width == 0.0f) {
+		// Only a question for the longest word, here with boxes or several looks.
+		out.forget_texts();
+	}
+}
+
+std::shared_ptr<CssSurface::Lines> CssSurface::lines_for(Paragraph &paragraph, float width, uint32_t flags) {
+	if (width >= paragraph.natural && !paragraph.breaks) {
+		width = INFINITY;
+		flags = 0;
+	}
+	std::vector<std::shared_ptr<Lines>> &wraps = paragraph.wraps;
+	auto place = std::find_if(wraps.begin(), wraps.end(), [&](const std::shared_ptr<Lines> &lines) { return lines->width == width && lines->flags == flags; });
+	if (place == wraps.end()) {
+		if (wraps.size() == REMEMBERED_WRAPS) {
+			wraps.pop_back();
+		}
+		const std::shared_ptr<Lines> lines = std::make_shared<Lines>(ts.ptr());
+		lines->width = width;
+		lines->flags = flags;
+		// A hyphen at the end of a line gets its width now.
+		fonts->set_drawing(false);
+		break_lines(paragraph, *lines);
+		place = wraps.insert(wraps.end(), lines);
+	}
+	std::rotate(wraps.begin(), place, place + 1);
+	return wraps.front();
+}
+
+size_t CssSurface::wrap(uint32_t id, float width, uint32_t flags, VgcssSeg *out, size_t capacity) {
+	TextUse &use = paragraphs[id];
+	Paragraph &paragraph = use.text->value;
+	const std::shared_ptr<Lines> lines = lines_for(paragraph, width, flags & ~vgcss::WRAP_COMMIT);
+	const std::vector<VgcssSeg> &parts = lines->parts;
+	std::copy_n(parts.begin(), MIN(parts.size(), capacity), out);
+	if ((flags & vgcss::WRAP_COMMIT) == 0) {
+		return parts.size();
+	}
+	drop_segments(use);
+	const RID source = std::isinf(lines->width) && !paragraph.breaks && paragraph.whole.is_valid() ? paragraph.whole : paragraph.shaped;
+	const bool whole = std::isinf(lines->width) && !paragraph.breaks && paragraph.runs.size() == 1;
+	if (!whole && lines->shaped.empty()) {
+		for (const VgcssSeg &part : parts) {
+			const Paragraph::RunInfo &info = paragraph.runs[part.run];
+			lines->shaped.push_back(info.object ? RID() : ts->shaped_text_substr(source, info.start + part.start, part.end - part.start));
+		}
+	}
+	for (size_t i = 0; i < parts.size(); i++) {
+		const Paragraph::RunInfo &info = paragraph.runs[parts[i].run];
+		if (info.object) {
+			continue;
+		}
+		Segment segment;
+		segment.shaped = whole ? source : lines->shaped[i];
+		segment.scale = info.scale;
+		segment.dense = info.dense;
+		segment.letter_spacing = info.letter_spacing;
+		const uint32_t handle = add_segment(segment);
+		use.segments.push_back(handle);
+		if (i < capacity) {
+			out[i].handle = handle;
+		}
+	}
+	use.lines = lines;
+	// The texts of other widths are not needed as long as nobody shows them.
+	for (const std::shared_ptr<Lines> &other : paragraph.wraps) {
+		if (other.use_count() == 1) {
+			other->forget_texts();
+		}
+	}
+	return parts.size();
 }
 
 void CssSurface::free_paragraph(uint32_t id) {
-	Paragraph &paragraph = paragraphs[id];
-	drop_segments(paragraph);
-	ts->free_rid(paragraph.shaped);
-	paragraph = Paragraph();
+	TextUse &use = paragraphs[id];
+	drop_segments(use);
+	texts.release(use.text);
+	use.text.reset();
 	free_paragraphs.push_back(id);
 }
 
@@ -1642,7 +1782,11 @@ void CssSurface::set_environment(Vector2 viewport, bool dark, bool reduced_motio
 
 void CssSurface::set_screen(double ratio, const Vector4 &safe_area) {
 	const float area[4] = { float(safe_area.x), float(safe_area.y), float(safe_area.z), float(safe_area.w) };
-	pixel_ratio = ratio > 0.0 ? float(ratio) : 1.0f;
+	const float next = ratio > 0.0 ? float(ratio) : 1.0f;
+	if (next != pixel_ratio) {
+		texts.clear();
+	}
+	pixel_ratio = next;
 	fonts->set_pixel_ratio(pixel_ratio);
 	vgcss_set_screen(engine, pixel_ratio, area);
 	queue_render();
@@ -1730,6 +1874,9 @@ Dictionary CssSurface::take_stats() {
 	out["measured"] = stats.measured;
 	out["painted"] = stats.painted;
 	out["nodes"] = stats.nodes;
+	// Texts that are shaped, and the memory of those that no element shows.
+	out["texts"] = int64_t(texts.size());
+	out["idle_text_bytes"] = int64_t(texts.idle_bytes());
 	return out;
 }
 

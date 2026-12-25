@@ -654,6 +654,8 @@ impl Engine {
                 stopped |= self.stop_motion(up);
                 up = self.nodes[up as usize].parent;
             }
+            // As in Chrome, also those elsewhere. This one still clicks: only a finger on moving content just stops it.
+            self.stop_throws();
         }
         let p = &mut self.input.pointers[index];
         p.down = target;
