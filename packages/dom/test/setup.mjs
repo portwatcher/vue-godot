@@ -17,7 +17,7 @@ export function expected(node = document.documentElement) {
   if (node.nodeType === 3) return node.data
   if (node.nodeType === 8 || node._hidden) return ''
   const attributes = node.attributes.map(({ name, value }) => ` ${name}="${value}"`).join('')
-  const inner = node.localName === 'select' ? node.selectedOptions.map((o) => o.label).join(', ') : node.localName === 'textarea' ? '' : node.childNodes.map(expected).join('')
+  const inner = node.localName === 'select' ? node.selectedOptions.map((o) => o.label).join(', ') : ['textarea', 'iframe'].includes(node.localName) ? '' : node.childNodes.map(expected).join('')
   return `<${node.localName}${attributes}>${inner}</${node.localName}>`
 }
 

@@ -159,9 +159,58 @@ test('HTML text: comments, short tags and white space as in a browser', () => {
   assert.equal(parsed('<pre>\n\nx</pre><textarea>\n\n&lt;b></textarea>a<b class="c'), '<pre>\nx</pre><textarea>\n&lt;b&gt;</textarea>a')
   assert.equal(parsed('<p>a\r\nb\rc</p>'), '<p>a\nb\nc</p>')
   assert.equal(parsed('<svg><path d=M0 /><g/><foreignObject><P></P></foreignObject></svg>'), '<svg><path d="M0"></path><g></g><foreignObject><p></p></foreignObject></svg>')
+  assert.equal(parsed('<svg><path d=M0/><g></g></svg>'), '<svg><path d="M0/"><g></g></path></svg>')
+  assert.equal(parsed('<p a"b=1>x</p><p =c=2>y</p>'), '<p a"b="1">x</p><p =c="2">y</p>')
+  assert.equal(parsed('<listing>\n\nx</listing><p title="a\r\nb\rc"></p>'), '<listing>\nx</listing><p title="a\nb\nc"></p>')
+})
+
+test('the text of style, script and iframe is no HTML', () => {
+  const text = 'a > b && "<c>"'
+  for (const tag of ['style', 'script', 'iframe']) {
+    const element = document.createElement(tag)
+    element.textContent = text
+    assert.deepEqual([element.innerHTML, element.outerHTML], [text, `<${tag}>${text}</${tag}>`])
+    const child = document.createElement('b')
+    child.textContent = '<'
+    element.replaceChildren('<', child, document.createComment('-'))
+    assert.equal(element.outerHTML, `<${tag}><<b>&lt;</b><!-----></${tag}>`)
+  }
+  for (const tag of ['textarea', 'title']) {
+    const element = document.createElement(tag)
+    element.textContent = text
+    assert.equal(element.outerHTML, `<${tag}>a &gt; b &amp;&amp; "&lt;c&gt;"</${tag}>`)
+  }
+})
+
+test('nobody sees the content of an iframe', async () => {
+  const template = document.createElement('template')
+  template.innerHTML = '<div><iframe src="x">No <b>frames</b></iframe><i>y</i></div>'
+  const page = template.content.firstChild.cloneNode(true)
+  const [frame] = page.children
+  const text = 'No <b>frames</b>'
+  assert.deepEqual([frame.childNodes.length, frame.textContent, frame.outerHTML], [1, text, `<iframe src="x">${text}</iframe>`])
+  const inEngine = async (html) => {
+    await inStep(assert)
+    assert.ok(host.dump().includes(html), host.dump())
+  }
+  body.replaceChildren(page)
+  await inEngine('<div><iframe src="x"></iframe><i>y</i></div>')
+
+  frame.firstChild.data = 'Changed'
+  // As the virtual DOM of Vue does it, also with nodes that were on the screen.
+  frame.append(document.createElement('p'), 'text', page.lastChild)
+  await inEngine('<div><iframe src="x"></iframe></div>')
+  assert.equal(frame.outerHTML, '<iframe src="x">Changed<p></p>text<i>y</i></iframe>')
+  page.append(frame.lastChild)
+  await inEngine('<div><iframe src="x"></iframe><i>y</i></div>')
+  frame.textContent = ''
+  page.remove()
+  await inStep(assert)
 })
 
 test('instanceof knows the classes of plain elements', () => {
+  const tags = { Div: 'div', Span: 'span', Paragraph: 'p', UList: 'ul', OList: 'ol', LI: 'li', Heading: 'h6' }
+  for (const [name, tag] of Object.entries(tags)) assert.ok(document.createElement(tag) instanceof globalThis[`HTML${name}Element`], tag)
   const [div, title] = ['div', 'h2'].map((tag) => document.createElement(tag))
   assert.deepEqual([div instanceof HTMLDivElement, title instanceof HTMLDivElement, title instanceof HTMLHeadingElement, {} instanceof HTMLDivElement], [true, false, true, false])
   assert.equal(document instanceof ShadowRoot, false)
@@ -184,6 +233,13 @@ test('a template keeps every node, and its clones are in step with the engine', 
   await inStep(assert)
   clone.remove()
   await inStep(assert)
+})
+
+test('a template keeps what other HTML text loses', () => {
+  const html = '<script>1</script><meta a="b"><base href="y"><object data="z">w</object><embed src="v"><b onclick="x()">u</b>'
+  const [template, box] = ['template', 'div'].map((tag) => document.createElement(tag))
+  template.innerHTML = box.innerHTML = html
+  assert.deepEqual([template.innerHTML, box.innerHTML], [html, '<b>u</b>'])
 })
 
 test('innerHTML escapes text and attributes as Chrome does', () => {
@@ -215,5 +271,6 @@ test('getElementsByClassName takes any class name', () => {
   const { firstChild } = body
   firstChild.className = 'a\u00a0b\n\tc'
   assert.deepEqual([...firstChild.classList], ['a\u00a0b', 'c'])
-  assert.equal(firstChild.matches('[class~="b"]'), false)
+  assert.deepEqual(['[class~="b"]', '.b', '.c'].map((selector) => firstChild.matches(selector)), [false, false, true])
+  assert.deepEqual(['a\u00a0b', 'b', 'c a\u00a0b'].map((names) => body.getElementsByClassName(names).length), [1, 0, 1])
 })

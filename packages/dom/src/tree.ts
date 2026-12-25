@@ -244,7 +244,7 @@ export class Comment extends CharacterData {
 }
 
 export abstract class ParentNode extends Node {
-  /** @internal The children never go to the engine: `<select>`, `<textarea>`, `<template>`. */
+  /** @internal The children never go to the engine: `<select>`, `<textarea>`, `<template>`, `<iframe>`. */
   declare _leaf: boolean
   constructor(ownerDocument: Document) {
     super(ownerDocument)
@@ -405,6 +405,7 @@ export abstract class ParentNode extends Node {
 
   /** @internal */
   _materializeChildren(bridge: Bridge): void {
+    if (this._leaf) return
     for (let child = this.firstChild; child; child = child.nextSibling) {
       if (child._id) bridge.batch.insert(child._id, this._id)
       else child._materialize(bridge, this._id, 0)
@@ -498,6 +499,8 @@ export class Element extends ParentNode {
     super(ownerDocument)
     this.localName = localName
     this._attributes = NONE
+    // Its content is for browsers that cannot show frames, so nobody sees it.
+    if (localName === 'iframe') this._leaf = true
   }
 
   declare readonly nodeType: number
