@@ -1,7 +1,7 @@
 import type { BoxMetrics } from '@vue-godot/css'
 import type { Bridge } from './bridge.js'
 import type { Document } from './document.js'
-import { defineHandlers, type Event, EventTarget, PointerEvent } from './events.js'
+import { defineHandlers, type Event, EventTarget, type KeyboardEvent, PointerEvent } from './events.js'
 import { parseHtml, serializeChildren, serializeNode } from './html.js'
 import { createDataset, DOMTokenList } from './lists.js'
 import { mutations } from './mutations.js'
@@ -718,8 +718,10 @@ export class Element extends ParentNode {
   _commit(): boolean {
     return true
   }
-  /** @internal Default action of a key that no listener prevented. */
-  _keyDefault(_key: string): void {}
+  /** @internal Default action of a key that no listener prevented. True when the engine must not scroll or move the focus with it. */
+  _keyDefault(_key: string, _event: KeyboardEvent): boolean {
+    return false
+  }
   /** @internal Default action of a click, after all listeners. */
   _activate(_event: Event): void {}
   /** @internal The user wants to close this entry of the top layer. */

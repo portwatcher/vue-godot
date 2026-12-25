@@ -3,11 +3,12 @@ import { HTMLAudioElement } from './audio.js'
 import type { Bridge } from './bridge.js'
 import type { Document } from './document.js'
 import { type ParsedUrl, queueTask, resolveUrl, warn } from './env.js'
-import { Event, InputEvent, SubmitEvent } from './events.js'
+import { Event, InputEvent, type KeyboardEvent, SubmitEvent } from './events.js'
 import { HTMLImageElement } from './image.js'
 import type { Overlay } from './overlay.js'
 import { openColors, openOptions, tellChange } from './pickers.js'
 import { reflect, type Prototype } from './reflect.js'
+import { isLetter, stepTo, TypeAhead } from './rows.js'
 import { DocumentFragment, DOMException, Element, HTMLElement, type ParentNode } from './tree.js'
 import { defaultMessage, EMAIL, firstReason, hideMessage, noProblems, showMessage, URL_TEXT, type ValidityState } from './validation.js'
 import { GodotViewElement } from './view.js'
@@ -507,17 +508,20 @@ export class HTMLInputElement extends TextControl {
     this.palette?.close()
   }
   /** Enter in a text field submits the form. */
-  override _keyDefault(key: string): void {
+  override _keyDefault(key: string): boolean {
     const { form, type } = this
-    if (key === ' ' && (type === 'color' || type === 'file')) return this.showPicker()
+    if (key === ' ' && (type === 'color' || type === 'file')) {
+      this.showPicker()
+      return false
+    }
     if (type === 'number' && (key === 'ArrowUp' || key === 'ArrowDown') && this.stepSize !== null && !this.hasAttribute('readonly')) {
-      if (!this.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true }))) return
+      if (!this.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, cancelable: true, composed: true }))) return false
       const { value } = this
       this.stepUp(key === 'ArrowUp' ? 1 : -1)
       if (this.value !== value) tellChange(this)
-      return
+      return false
     }
-    if (key !== 'Enter' || !form || (NOT_TEXT.has(this.type) && !this.checkable)) return
+    if (key !== 'Enter' || !form || (NOT_TEXT.has(this.type) && !this.checkable)) return false
     // `v-model.lazy` needs the `change` before the `submit`. The engine sends its own one too late.
     if (!this.checkable && this._commit()) this.dispatchEvent(new Event('change', { bubbles: true }))
     const { elements } = form
@@ -525,6 +529,7 @@ export class HTMLInputElement extends TextControl {
     if (button) button.click()
     // Without a button, only a form with a single text field submits.
     else if (elements.filter((control) => control instanceof HTMLInputElement && !NOT_TEXT.has(control.type)).length < 2) form.requestSubmit()
+    return false
   }
   override _matchesState(name: string): boolean {
     return name === 'checked' ? this.checkable && this.checked : super._matchesState(name)
@@ -631,6 +636,7 @@ export class HTMLSelectElement extends FormControl {
   private line: NodeId = 0
   private shown = ''
   private list: Overlay | null = null
+  private readonly words = new TypeAhead()
 
   override get type(): string {
     return this.multiple ? 'select-multiple' : 'select-one'
@@ -672,16 +678,25 @@ export class HTMLSelectElement extends FormControl {
   override _activate(): void {
     if (this.isConnected) this.showPicker()
   }
-  override _keyDefault(key: string): void {
-    if (key === ' ') return this.showPicker()
-    const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[key]
-    if (!by || this.multiple) return
-    const { options } = this
-    let index = this.selectedIndex + by
-    while (options[index]?.disabled) index += by
-    if (!options[index]) return
-    this.selectedIndex = index
-    tellChange(this)
+  /** The keys of Chrome on Windows and Linux: arrows and letters change the value, Space, Enter, F4 and Alt with an arrow open the list. */
+  override _keyDefault(key: string, event: KeyboardEvent): boolean {
+    const arrow = key === 'ArrowDown' || key === 'ArrowUp'
+    if ((key === ' ' && !this.words.active) || key === 'Enter' || key === 'F4' || (arrow && event.altKey)) {
+      this.showPicker()
+      return true
+    }
+    if (this.multiple) return false
+    const open = this.options.filter((option) => !option.disabled && !option.parentElement?.hasAttribute('disabled'))
+    const at = open.findIndex((option) => option.selected)
+    const sideways = { ArrowRight: 'ArrowDown', ArrowLeft: 'ArrowUp' }[key]
+    let next = event.altKey || event.ctrlKey || event.metaKey ? null : stepTo(sideways ?? key, at, open.length, 3)
+    if (next === null && isLetter(event)) next = this.words.find(open.map((option) => option.label), at, key)
+    if (next === null) return false
+    if (next !== at && open[next]) {
+      open[next].selected = true
+      tellChange(this)
+    }
+    return true
   }
   /** @internal One option of a single select is always chosen, except after `selectedIndex = -1`. */
   _selectionChanged(chosen: HTMLOptionElement | null): void {

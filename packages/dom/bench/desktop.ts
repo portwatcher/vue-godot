@@ -1,0 +1,142 @@
+// What a page needs in a window of a desktop computer, with a real mouse and real keys: lists beside their control.
+import './browser'
+import { document } from '../src/install'
+import { SurfaceHost } from '@vue-godot/css/host'
+import { Control, DisplayServer, Engine, FileAccess, OS, Vector2, Vector2i } from 'godot'
+import type { HTMLElement, HTMLInputElement, HTMLSelectElement } from '../src/index'
+import { createHost, type SurfaceJob } from './hosts'
+import { Mouse } from './mouse'
+
+interface Check {
+  name: string
+  passed: boolean
+  found: string
+}
+const [WIDTH, HEIGHT] = [412, 915]
+
+export default class Desktop extends Control {
+  private waiting: { frames: number; done: () => void }[] = []
+
+  _ready(): void {
+    this.run().catch((error: Error) => {
+      console.error(`${error.message}\n${error.stack}`)
+      this.get_tree().quit(1)
+    })
+  }
+  _process(): void {
+    const { waiting } = this
+    this.waiting = waiting.filter((entry) => --entry.frames > 0)
+    for (const { frames, done } of waiting) if (frames <= 0) done()
+  }
+  private readonly frames = (frames: number): Promise<void> => new Promise((done) => this.waiting.push({ frames, done }))
+
+  private async run(): Promise<void> {
+    // The checks wait for a number of frames. Without a display nothing else limits them.
+    Engine.max_fps = 200
+    const job = JSON.parse(FileAccess.get_file_as_string(String(OS.get_cmdline_user_args()[0]))) as SurfaceJob & { out: string; picture: string }
+    const checks: Check[] = []
+    const equal = (name: string, found: unknown, expected: unknown): void => {
+      const [a, b] = [JSON.stringify(found), JSON.stringify(expected)]
+      checks.push({ name, passed: a === b, found: a === b ? a : `${a}, expected ${b}` })
+    }
+    this.get_window()!.size = new Vector2i(WIDTH, HEIGHT)
+    const host = createHost(new SurfaceHost(), this, job)
+    host.control.size = new Vector2(WIDTH, HEIGHT)
+    document.attach(host, { width: WIDTH, height: HEIGHT, pixelRatio: 1, dark: false, reducedMotion: false, hover: true, safeArea: [0, 0, 0, 0] })
+    document.documentElement.setAttribute('data-theme', 'light')
+    const mouse = new Mouse(this.get_viewport()!, this.frames)
+    const page = document.createElement('main')
+    document.body.append(page)
+    const show = async (html: string): Promise<HTMLElement[]> => {
+      page.innerHTML = html
+      document.documentElement.scrollTop = 0
+      await this.frames(3)
+      return page.children as HTMLElement[]
+    }
+    /** The color of the drawn window. Empty without a display. */
+    const color = (x: number, y: number): string => this.get_viewport()!.get_texture()?.get_image()?.get_pixel(x, y).to_html(false) ?? ''
+    const save = (name: string): void => void this.get_viewport()!.get_texture()?.get_image()?.save_png(job.picture.replace('.png', `.${name}.png`))
+    const draws = DisplayServer.get_name() !== 'headless'
+    const overlay = (): HTMLElement | undefined => [...document._bridge.overlays].at(-1)?.root
+    const round = ({ x, y, width, height }: { x: number; y: number; width: number; height: number }): number[] => [x, y, width, height].map(Math.round)
+
+    // ----------------------------------------------------- list of a select
+    const options = Array.from({ length: 5 }, (_, index) => `<option value="${index}">Option ${index}</option>`).join('')
+    const [, select, , far] = (await show(`<p class="p-4">Text above</p><select class="select mx-4 w-48">${options}</select><div class="h-[700px] bg-base-200"></div><select class="select mx-4 w-48">${options}</select><div class="h-[600px]"></div>`)) as HTMLSelectElement[]
+    const marked = (): string => document._bridge.node(host.focused)?.textContent ?? ''
+    const before = draws ? color(300, 500) : ''
+    await mouse.click(select)
+    const box = select.getBoundingClientRect()
+    const list = overlay()!.getBoundingClientRect()
+    equal('list: below its control, as wide', [Math.round(list.x - box.x), Math.round(list.y - box.bottom), list.width >= box.width, overlay()!.querySelectorAll('button').length], [0, 4, true, 5])
+    equal('list: with the colors of the control', overlay()!.ownerDocument.defaultView.getComputedStyle(overlay()!).getPropertyValue('background-color'), document.defaultView.getComputedStyle(select).getPropertyValue('background-color'))
+    if (draws) {
+      await this.frames(2)
+      save('list')
+      equal('list: the page is not darker', color(300, 500), before)
+    }
+    await mouse.key('ArrowDown')
+    await mouse.key('ArrowDown')
+    equal('list: arrows move the mark, not the value', [marked(), select.value, document.documentElement.scrollTop], ['Option 2', '0', 0])
+    await mouse.key('Enter')
+    equal('list: Enter takes it', [select.value, overlay() === undefined, document.activeElement === select], ['2', true, true])
+    await mouse.click(select)
+    equal('list: opens at the value', marked(), 'Option 2')
+    await mouse.over(overlay()!.querySelectorAll('button')[4] as HTMLElement)
+    equal('list: the mouse moves the mark', [marked(), select.value], ['Option 4', '2'])
+    await mouse.key('Escape')
+    equal('list: Escape changes nothing', [select.value, overlay() === undefined, document.activeElement === select], ['2', true, true])
+    const seen: string[] = []
+    const listener = (event: { type: string; target: unknown }): void => void seen.push(`${event.type}:${(event.target as HTMLElement).localName}`)
+    for (const type of ['mousedown', 'mouseup', 'click', 'blur', 'change'] as const) document.addEventListener(type, listener, true)
+    await mouse.click(select)
+    seen.length = 0
+    await mouse.click([300, 700])
+    equal('list: a press beside it only closes it', [seen, overlay() === undefined, document.activeElement === select], [[], true, true])
+    await mouse.click(select)
+    await mouse.click(select)
+    equal('list: a second press at the control closes it', overlay() === undefined, true)
+    await mouse.click(select)
+    await mouse.click(overlay()!.querySelectorAll('button')[1] as HTMLElement)
+    equal('list: a click takes an entry', [select.value, overlay() === undefined], ['1', true])
+    await mouse.key('ArrowDown')
+    await mouse.key('End')
+    equal('closed: arrows and End change the value, the page stays', [select.value, document.documentElement.scrollTop], ['4', 0])
+    await mouse.key('ArrowDown', { alt: true })
+    equal('closed: Alt and an arrow open the list', overlay() !== undefined, true)
+    await mouse.key('ArrowUp', { alt: true })
+    equal('open: Alt and an arrow close it', [overlay() === undefined, select.value], [true, '4'])
+
+    far.scrollIntoView({ block: 'end' })
+    await this.frames(2)
+    await mouse.click(far)
+    const [low, above] = [far.getBoundingClientRect(), overlay()!.getBoundingClientRect()]
+    equal('list: above its control at the edge of the window', [Math.round(low.y - above.bottom), above.y >= 8], [4, true])
+    await mouse.key('Escape')
+
+    const long = (await show(`<select class="select select-ghost m-4 mt-40 w-24">${Array.from({ length: 60 }, (_, index) => `<option${index === 40 ? ' selected' : ''}>Row ${index} with a long name that does not fit</option>`).join('')}</select>`))[0] as HTMLSelectElement
+    await mouse.click(long)
+    const [x, y, width, height] = round(overlay()!.getBoundingClientRect())
+    const row = document._bridge.node(host.focused) as HTMLElement
+    const mark = row.getBoundingClientRect()
+    equal('list: a long one stays in the window', [x >= 8, x + width <= WIDTH - 8, y > long.getBoundingClientRect().bottom, y + height], [true, true, true, HEIGHT - 8])
+    equal('list: and shows the value', [marked().slice(0, 6), mark.y >= y, mark.bottom <= y + height], ['Row 40', true, true])
+    if (draws) save('long-list')
+    await mouse.key('PageDown')
+    const last = marked().slice(0, 6)
+    await mouse.key('r')
+    equal('list: Page Down, and a letter that starts again at the top', [last, marked().slice(0, 5)], ['Row 59', 'Row 0'])
+    await mouse.key('Escape')
+
+    const [input] = (await show('<input type="color" value="#ff0000" class="m-4">')) as HTMLInputElement[]
+    await mouse.click(input)
+    equal('palette: beside its field', round(overlay()!.getBoundingClientRect()).slice(0, 2), [Math.round(input.getBoundingClientRect().x), Math.round(input.getBoundingClientRect().bottom + 4)])
+    await mouse.key('Escape')
+    for (const type of ['mousedown', 'mouseup', 'click', 'blur', 'change'] as const) document.removeEventListener(type, listener, true)
+
+    const file = FileAccess.open(job.out, FileAccess.ModeFlags.WRITE)!
+    file.store_string(JSON.stringify({ checks }))
+    file.close()
+    this.get_tree().quit()
+  }
+}

@@ -302,10 +302,11 @@ export class Bridge {
       case 'keyup': {
         const { key, code, repeat } = event
         const isComposing = this.composing === target
-        const open = this.send(target, new KeyboardEvent(event.type, {
+        const pressed = new KeyboardEvent(event.type, {
           bubbles: true, cancelable: true, composed: true, key, code, repeat, isComposing, ...modifiers(event),
-        }))
-        if (open && event.type === 'keydown' && !isComposing && target._id) target._keyDefault(key)
+        })
+        const open = this.send(target, pressed)
+        if (open && event.type === 'keydown' && !isComposing && target._id) return target._keyDefault(key, pressed)
         return !open
       }
       case 'focusin':

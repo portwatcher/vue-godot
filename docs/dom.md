@@ -70,6 +70,12 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
   sends the result as typed text after `compositionend`, whose `data` is therefore empty. When script writes the value or the page
   leaves, the DOM sends the `compositionend` that `v-model` waits for.
 - **`<select>`** has one text in the engine, the label of the chosen option. The options stay in JavaScript.
+- **The list of a `<select>` and the palette of a color field** depend on `Environment.hover`. With a mouse they open below the control, or above it
+  when there is more space, with the font and the colors of the control, and the page behind does not get darker. On a touch screen they are a sheet in the middle.
+  A list stays inside the window of its document, so a small window gets a list that scrolls. A new size of the window closes it.
+- **Keys of a `<select>`** are those of Chrome on Windows and Linux, on every system. Closed: arrows, Home, End, the Page keys and the first letters change the value;
+  Space, Enter, F4 and Alt with an arrow open the list. Open: the same keys and the mouse move a mark, Enter, Space, Tab or a click take it, and Escape,
+  Alt with an arrow or a click beside the list change nothing. Chrome on macOS opens the list of the system instead.
 - **What the page does not see** — the list of a `<select>`, the palette of a color field, a validation message — is a small
   tree outside the document. The engine gets it as a part of `<html>` in the top layer. Queries and `activeElement` do not show it.
 - **The DOM has no Godot code.** What needs the platform comes through `document.platform`: pictures, file, date and
@@ -84,7 +90,7 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 |---|---|
 | `src/tree.ts` | `Node`, `Text`, `Comment`, `DocumentFragment`, `Element`, `HTMLElement`, `SVGElement` |
 | `src/elements.ts` | Elements with behaviour: form controls, `<dialog>`, `<details>`, `<label>`, `<a>`, `<template>` |
-| `src/overlay.ts`, `src/pickers.ts`, `src/validation.ts` | The sheets outside the document: select list, palette, validation message |
+| `src/overlay.ts`, `src/pickers.ts`, `src/rows.ts`, `src/validation.ts` | What is outside the document: select list, palette, validation message; `rows.ts` has the keys of a list |
 | `src/image.ts`, `src/audio.ts`, `src/view.ts` | `<img>`, `<audio>` and `<godot-view>` |
 | `src/observers.ts`, `src/mutations.ts` | `ResizeObserver`, `IntersectionObserver`, `MutationObserver` |
 | `src/platform.ts`, `src/godot` | What the platform provides, and its Godot part: loaders for pictures and sounds, `SceneView` |
