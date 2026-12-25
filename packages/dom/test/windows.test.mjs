@@ -284,6 +284,39 @@ test('createWindowApp: every element of a component belongs to its window', asyn
   await clean()
 })
 
+test('a component without `useWindow` finds its window from an element', async () => {
+  const log = []
+  const Guard = {
+    template: '<div ref="root"><button @click="hit"></button><select><option>1</option><option>2</option></select></div>',
+    setup() {
+      const root = ref(null)
+      onMounted(() => {
+        // As a web component writes it: in a browser and in the first window this is `window`.
+        const stop = (event) => (event.preventDefault(), event.stopPropagation(), log.push('stopped'))
+        root.value.ownerDocument.defaultView.addEventListener('click', stop, { capture: true, once: true })
+      })
+      return { root, hit: () => log.push('hit') }
+    },
+  }
+  const Plain = { template: '<button @click="hit"></button>', setup: () => ({ hit: () => log.push('first') }) }
+  const [first, further] = [createApp(Plain), createWindowApp(second, Guard)]
+  document.body.append(document.createElement('main'))
+  second.body.append(second.createElement('main'))
+  first.mount('main')
+  further.mount('main')
+  await bothInStep()
+  host.tap(document.querySelector('button')._id)
+  other.tap(second.querySelector('button')._id)
+  other.tap(second.querySelector('button')._id)
+  assert.deepEqual(log, ['first', 'stopped', 'hit'])
+  other.tap(second.querySelector('select')._id)
+  assert.deepEqual([other.topLayer.length, host.topLayer.length], [1, 0])
+  assert.deepEqual([second.handleBack(), other.topLayer.length], [true, 0])
+  first.unmount()
+  further.unmount()
+  await clean()
+})
+
 test('a window can close and open again, also with a kept element', async () => {
   const third = new Document()
   const [one, two] = [new FakeHost(), new FakeHost()]
