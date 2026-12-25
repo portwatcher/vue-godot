@@ -140,14 +140,22 @@ export async function readInChrome(documentHtml, { width = 412, height = 915, ra
       const out = []
       const isSeen = (node) => node.checkVisibility({ visibilityProperty: true, opacityProperty: true })
       const isShape = (node) => node instanceof SVGElement && node.ownerSVGElement !== null
+      const union = (rects) => {
+        const [x, y] = [Math.min(...rects.map((r) => r.left)), Math.min(...rects.map((r) => r.top))]
+        return new DOMRect(x, y, Math.max(...rects.map((r) => r.right)) - x, Math.max(...rects.map((r) => r.bottom)) - y)
+      }
       const visit = (node, parent) => {
         const id = out.length + 1
         if (node.nodeType === Node.TEXT_NODE) {
           const range = document.createRange()
           range.selectNodeContents(node)
-          const r = range.getBoundingClientRect()
+          const all = [...range.getClientRects()]
+          // A line that ends with an ellipsis comes twice: the whole text, and then the part that shows.
+          const isWhole = (line, next) => next && next.x === line.x && next.y === line.y && next.height === line.height && next.width < line.width
+          const lines = all.filter((line, index) => !isWhole(line, all[index + 1]))
+          const r = lines.length === all.length ? range.getBoundingClientRect() : union(lines)
           const host = node.parentElement
-          out.push({ id, parent, seen: isSeen(host), shape: isShape(host) || host instanceof SVGElement, text: node.data, rect: [r.x + scrollX, r.y + scrollY, r.width, r.height], lines: [...range.getClientRects()].map((line) => [line.x + scrollX, line.y + scrollY, line.width, line.height]) })
+          out.push({ id, parent, seen: isSeen(host), shape: isShape(host) || host instanceof SVGElement, text: node.data, rect: [r.x + scrollX, r.y + scrollY, r.width, r.height], lines: lines.map((line) => [line.x + scrollX, line.y + scrollY, line.width, line.height]) })
           return
         }
         if (node.nodeType !== Node.ELEMENT_NODE || node.tagName === 'HEAD') return

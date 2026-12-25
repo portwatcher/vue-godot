@@ -29,10 +29,10 @@ const { values, positionals } = parseArgs({
 })
 const names = positionals.length ? positionals : values.html ? [values.name] : FIXTURES
 const percent = (part, whole) => (whole ? ((100 * part) / whole).toFixed(1) : '0.0')
+const share = (part, whole) => (whole ? `${part}/${whole} (${percent(part, whole)} %)` : 'none on the page')
 const failures = []
-/** Nothing to compare is a failure too. */
 const demand = (what, part, whole) => {
-  if (Number(values.min) > 0 && !(100 * part >= Number(values.min) * whole && whole > 0)) failures.push(`${what}: ${part} of ${whole} agree`)
+  if (100 * part < Number(values.min) * whole) failures.push(`${what}: ${part} of ${whole} agree`)
 }
 const describe = (node, nodes) => {
   if (node.text !== undefined) return `"${node.text.trim().slice(0, 28)}"`
@@ -71,16 +71,20 @@ for (const name of names) {
     if (isText && node.lines.length === 1 && mine[2] >= 0) group.widths.push(Math.abs(delta[2]) / node.rect[2])
   }
   if (shapes) console.log(`\n${name}: ${shapes} nodes inside <svg> are not compared as boxes`)
+  // A page can have no text, but never no elements.
+  if (!elements.all) failures.push(`${name}: no element to compare`)
   demand(`${name}, elements`, elements.exact, elements.all)
   demand(`${name}, text boxes`, texts.exact, texts.all)
   const widths = texts.widths.sort((a, b) => a - b)
   console.log(`\n## ${name} — Chrome ${page.chrome.version}, ${values.viewport}, ratio ${values.ratio}`)
-  console.log(`elements within 1 px: ${elements.exact}/${elements.all} (${percent(elements.exact, elements.all)} %)`)
-  console.log(`text boxes within 1 px: ${texts.exact}/${texts.all} (${percent(texts.exact, texts.all)} %)`)
-  console.log(
-    `text advance error of one-line texts: median ${(100 * (widths[widths.length >> 1] ?? 0)).toFixed(3)} %, ` +
-      `worst ${(100 * (widths.at(-1) ?? 0)).toFixed(3)} % (${widths.length} texts)`,
-  )
+  console.log(`elements within 1 px: ${share(elements.exact, elements.all)}`)
+  console.log(`text boxes within 1 px: ${share(texts.exact, texts.all)}`)
+  if (widths.length) {
+    console.log(
+      `text advance error of one-line texts: median ${(100 * widths[widths.length >> 1]).toFixed(3)} %, ` +
+        `worst ${(100 * widths.at(-1)).toFixed(3)} % (${widths.length} texts)`,
+    )
+  }
   const off = [...elements.off, ...texts.off].sort((a, b) => a.node.id - b.node.id)
   if (off.length) {
     console.log('\n| id | node | Chrome x,y,w,h | engine x,y,w,h | dx,dy,dw,dh |\n|---|---|---|---|---|')
@@ -105,6 +109,6 @@ for (const name of names) {
   if (answer.log.length) console.log(`\nGodot log: ${[...new Set(answer.log)].slice(0, 5).join('\n')}`)
 }
 if (failures.length) {
-  console.log(`\nLess than ${values.min} %:\n${failures.join('\n')}`)
+  console.log(`\nFailed, at least ${values.min} % have to agree:\n${failures.join('\n')}`)
   process.exitCode = 1
 }

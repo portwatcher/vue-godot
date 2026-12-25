@@ -460,7 +460,8 @@ at this ratio, because the emulated ratio of the developer tools does not put bo
 | SVG icons and select arrows | 14 of 14 | 1 of 1 | 0.114 % |
 | Gradients | 12 of 12 | no text | |
 
-In the layout mix, the one text is a line clamp: Chrome also reports the hidden lines. The one Japanese text is 1.1 px narrower than
+In the layout mix, the one text is a line clamp: Chrome also reports the hidden lines. Of a line that ends with an ellipsis Chrome
+reports the whole text and the part that shows; the tool compares the part that shows. The one Japanese text is 1.1 px narrower than
 in Chrome.
 
 `--picture` also compares screenshots. A pixel differs when its colour has no match within one pixel in the other

@@ -184,17 +184,21 @@ jobs:
           version: 4.8-stable
 
       - name: Build the package
+        id: package
         run: npm run build --workspace=packages/css
 
+      # Each of the three checks runs, also when one before it failed.
       - name: Draw pages and compare boxes and pictures with Chrome (release library)
         shell: bash
         run: npm run parity --workspace=packages/css -- login-card layout-mix controls grid-areas borders --picture --min 95
 
       - name: The same boxes with the add-on as an app installs it (debug library)
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         shell: bash
         run: npm run parity --workspace=packages/css -- login-card layout-mix --shipped --min 95
 
       - name: Smoke test with real input events
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         run: npm run smoke --workspace=packages/css
 
       - name: Keep the pictures
