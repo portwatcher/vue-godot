@@ -23,6 +23,9 @@ export class NullHost implements ElementHost {
   getRect(_id: number): Rect | null {
     return null
   }
+  getRects(ids: readonly number[]): Float32Array {
+    return new Float32Array(ids.length * 4).fill(-1)
+  }
   getLineRects(): [] {
     return []
   }

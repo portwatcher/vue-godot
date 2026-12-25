@@ -42,6 +42,10 @@ Writing the texts byte by byte was 19 % of the mount alone. The engine now takes
 runtime 0.3.0 that brought the mount in the phone test from 7.9 to 5.7 ms of JavaScript, and the native call from 0.5 to 1.0 ms.
 
 `npm run test:phone` measures mount, scrolling, typing, the way of a key to Vue and a dialog in one app. In a frame of the scroll test the script takes 0.5 ms on a MacBook.
+
+`node scripts/scroll.mjs` drags and throws a list of 200 cards and writes the time of each part of a frame. With `--export` it makes an
+APK and the same page for a browser, and `scripts/scroll-device.sh` runs both on a device and takes the times at which the display
+showed each picture. `scripts/scroll-sum.mjs` makes the tables.
 `godot-js-runtime` 0.3.0 runs promise jobs once for each frame, after drawing. So Vue answers an event of the engine one frame late.
 The test `delay` shows it: it sends keys through the input queue of Godot and counts the pictures drawn between the event and the update of Vue.
 With 0.3.0 on a MacBook that is 1 for each key; 0 would be an update in the same frame.
@@ -142,6 +146,7 @@ gesture ends, for the preview of Android. A `cancel` with `preventDefault()` kee
 gives a picture that is at most twice as large in each direction. `loading="lazy"` waits until the element is 800 pixels from the screen.
 `naturalWidth` and the layout always have the size of the original.
 
+The loader gives the renderer about 1 MiB of new textures in a frame, so pictures that are ready together do not stop a scroll.
 An element holds its picture only while it is in the document. One that comes back asks the cache again, without a second `load` event.
 `new Image()` therefore fills the cache, but does not keep the picture for ever. After an error the same `src` can be set again.
 A picture that failed, or has no `src`, shows its `alt` text. Chrome also draws an icon of 16 pixels, the engine does not.

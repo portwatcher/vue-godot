@@ -42,6 +42,14 @@ transform on that item, without JavaScript, cascade or layout.
 | `packages/css/addon/vuegodot_css` | The add-on that an app installs |
 | `packages/css/src/host.ts` | `SurfaceHost`: the element interface over the native control |
 | `packages/css/scripts` | Native build, benchmark, parity, coverage |
+| `scripts/utils/native-addon.mjs` | The steps of the native build that `vuegodot_desktop` has too |
+
+### Platforms
+
+macOS (arm64 and x86_64), Windows x64 and Android (arm64 and x86_64). The core has no code for one system. The shell has
+one part for Android, the choice of a system font. On Windows both link the C++ runtime statically, and the build fails when the library
+asks for its DLL. CI draws pages on Windows with the release library, compares the boxes and the pictures with Chrome, loads the debug
+library through the shipped `.gdextension`, and sends real input events.
 
 ### Fonts and lines
 
@@ -223,6 +231,7 @@ Special attributes:
   `display: none`, in a detached tree, and for comments. All values are fractional
   CSS pixels. They are not rounded.
 - Positions are relative to the viewport, so they change when the page scrolls.
+- `getRects(ids)` has the numbers of `getRect` for many elements in one call, four for each. The size is -1 without a box.
 - `getMetrics` has the numbers for `offsetWidth`, `clientWidth`, `scrollHeight` and
   their relatives. The DOM subset rounds them, the engine does not.
 - `getComputedValue` gives the resolved value as text, for example `rgb(…)` and `12px`.
@@ -254,6 +263,16 @@ Special attributes:
 - `scroll` arrives at most once for each frame and only if somebody listens. `scrollend` arrives once.
 - `scrollTo` clamps to the valid range. `sticky` follows natively.
 - A step of a scroll changes one transform and one clip rectangle. It lays out and paints nothing.
+- Frames start a little early or late, but the display shows them evenly. A throw and a smooth scroll therefore follow an even
+  clock, and the first step of a throw is in the frame after the last step of the finger. The speed of a throw comes from the
+  last 100 ms of the finger, weighted to its end as on Android.
+- A script that sets the scroll position does not end a throw: it goes on from there with the way that is left, as in Chrome. A
+  list can correct its position while it moves. `behavior: 'smooth'` and a new finger end it.
+- A list of 8 or more boxes in a scroll container hides those that are more than 200 px outside of it, so the renderer does not
+  look at them. A box whose transform changes without a paint shows from then on until the next paint, and boxes with
+  something `sticky` in them always show. `getRect` and hit testing know nothing of this.
+- To be fast in a list: a fixed size for each picture (`width` and `height` in pixels, with `flex-shrink: 0` in a flex box) means no
+  layout when it loads.
 
 ### Events (work, except `load` and `resize`)
 
@@ -411,6 +430,9 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
 - 2026-12-23: `warmFonts(languages)` reads the system fonts for East Asian text ahead. Nobody has to call it.
 - 2026-12-23: `ChangeBatch.setFallbackText`, asked by the DOM layer. `focus()` and Tab put an element that was out of sight in the
   middle of each scroll container, as Chrome does; one that shows in part moves by the shortest way.
+- 2026-12-25: `getRects(ids)`, and `distance` in the `scroll` event: how many pixels of the viewport the content can have moved at
+  most. It is missing when a transition or animation can have moved something too. Both are for `IntersectionObserver`, which
+  asks only for the boxes that can have crossed an edge. No call has changed.
 
 ### Errors
 
@@ -452,7 +474,8 @@ at this ratio, because the emulated ratio of the developer tools does not put bo
 | SVG icons and select arrows | 14 of 14 | 1 of 1 | 0.114 % |
 | Gradients | 12 of 12 | no text | |
 
-In the layout mix, the one text is a line clamp: Chrome also reports the hidden lines. The one Japanese text is 1.1 px narrower than
+In the layout mix, the one text is a line clamp: Chrome also reports the hidden lines. Of a line that ends with an ellipsis Chrome
+reports the whole text and the part that shows; the tool compares the part that shows. The one Japanese text is 1.1 px narrower than
 in Chrome.
 
 `--picture` also compares screenshots. A pixel differs when its colour has no match within one pixel in the other

@@ -309,6 +309,22 @@ crash report. The second import is clean. To avoid it, list the extensions in
 `.godot/extension_list.cfg` before the first import, one `res://…gdextension`
 path per line (`apps/desktop-companion-demo/scripts/prepare-addons.mjs` does).
 
+### The Editor Crashes While It Imports Files (godot-js-runtime 0.4.0 And Older)
+
+`malloc` reports a pointer that was not allocated or a damaged free block, on a
+`WorkerThread`, during an import of many files. Godot (4.8, and its `master` in
+December 2026) keeps a list of the objects that a reloadable GDExtension
+touched, and changes it on all import threads without a lock. Versions up to
+0.4.0 are marked as reloadable. Set this line in
+`addons/godot_js_runtime/godot_js_runtime.gdextension`, or update the add-on:
+
+```ini
+reloadable = false
+```
+
+The same applies to every other GDExtension that registers a resource saver or
+works with resources on import threads.
+
 ### "Extension Class … Appears To Be Already Registered"
 
 Godot found a second `.gdextension` for the same library, usually inside a

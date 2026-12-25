@@ -3,6 +3,7 @@
 mod common;
 
 use common::Page;
+use vuegodot_css_core::engine::Env;
 use vuegodot_css_core::input::{Align, Modifiers, PointerInput, PointerKind, TopKind, EVENTS};
 use vuegodot_css_core::keys::Key;
 
@@ -122,6 +123,41 @@ fn a_wheel_scrolls_the_inner_box_first_and_then_the_page() {
     page.engine.wheel([50.0, 10.0], [0.0, 50.0], Modifiers::default());
     page.drain(&["wheel"]);
     assert_eq!(page.scroll(1), [0.0, 50.0]);
+}
+
+#[test]
+fn a_scroll_tells_how_far_the_content_went() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", "height: 100px; width: 100px; overflow: auto; transform: scale(2)"),
+        (3, 2, "div", "", "height: 400px"),
+        (4, 1, "div", "", "height: 20px; transition: opacity 200ms linear"),
+    ]);
+    page.listen_to_all();
+    page.flush();
+    page.frame(0.0);
+    let distance = |page: &mut Page, y: f32, now: f64| {
+        let node = page.engine.node_of(2);
+        page.engine.scroll_to(node, [0.0, y]);
+        page.engine.frame(now);
+        let mut out = None;
+        while let Some(json) = page.engine.next_event() {
+            if json.contains("\"scroll\"") {
+                out = json.split_once("\"distance\":").map(|(_, rest)| rest.trim_end_matches('}').parse::<f32>().unwrap());
+            }
+            page.engine.answer(false);
+        }
+        out
+    };
+    assert_eq!(distance(&mut page, 30.0, 16.0), Some(60.0));
+    assert_eq!(distance(&mut page, 10.0, 32.0), Some(40.0));
+    // A transition can have moved something, also when it is over by now.
+    page.engine.set_attribute(4, "style", Some("height: 20px; transition: opacity 200ms linear; opacity: 0"));
+    for frame in 3..30 {
+        page.frame(f64::from(frame) * 16.0);
+    }
+    assert_eq!(distance(&mut page, 20.0, 500.0), None);
+    assert_eq!(distance(&mut page, 25.0, 516.0), Some(10.0));
 }
 
 #[test]
@@ -252,6 +288,213 @@ fn a_swipe_throws_in_slow_frames_and_a_rest_does_not() {
             assert_eq!(rested, held, "frames of {frame} ms, {drags:?}, a rest");
         }
     }
+}
+
+/// A list of 90,000 pixels, a finger that moves by `path(ms)` until `leaves`, and frames whose work starts up to `shake` ms late.
+/// Returns the scroll position after each frame, from the first move on.
+fn throw(period: f64, shake: f64, leaves: f64, frames: usize, path: impl Fn(f64) -> f64) -> Vec<f32> {
+    let mut page = Page::new(&[(1, 0, "div", "", "height: 800px; overflow-y: auto"), (2, 1, "div", "", "height: 90000px")]);
+    let mut random = 7u32;
+    let (mut down, mut out) = (false, Vec::new());
+    for frame in 0..frames {
+        random = random.wrapping_mul(1_103_515_245).wrapping_add(12345);
+        let now = 1000.0 + frame as f64 * period + shake * f64::from(random >> 16 & 0x7fff) / 32768.0;
+        let since = frame as f64 * period - 20.0 * period;
+        page.engine.input.now = now;
+        if since >= 0.0 && !down && since < leaves {
+            page.point(0, PointerKind::Touch, 50.0, 700.0);
+            down = true;
+        } else if down && since < leaves + period {
+            page.point(1, PointerKind::Touch, 50.0, 700.0 - path(since.min(leaves)) as f32);
+        }
+        if down && since >= leaves {
+            page.point(2, PointerKind::Touch, 50.0, 700.0 - path(leaves) as f32);
+            down = false;
+        }
+        page.engine.frame(now);
+        if since > 0.0 {
+            out.push(page.scroll(1)[1]);
+        }
+    }
+    out
+}
+
+#[test]
+fn a_throw_goes_evenly_when_the_frames_start_unevenly() {
+    for period in [1000.0 / 60.0, 1000.0 / 90.0, 1000.0 / 120.0] {
+        let at = throw(period, 0.45 * period, 100.0, 90, |t| 3.0 * t);
+        let steps: Vec<f32> = at.windows(2).map(|w| w[1] - w[0]).skip((100.0 / period) as usize + 2).collect();
+        // Without a shake each step is a little shorter than the one before.
+        let worst = steps.windows(2).map(|w| (w[1] - w[0]).abs() / w[0]).fold(0.0, f32::max);
+        assert!(steps[0] > 10.0 && worst < 0.15, "frames of {period:.1} ms: two steps differ by {:.0} %: {:?}", 100.0 * worst, &steps[..12]);
+    }
+}
+
+#[test]
+fn rows_far_from_the_screen_are_not_drawn() {
+    let ids: Vec<u32> = (10..210).collect();
+    let mut nodes = vec![(1, 0, "div", "", ""), (2, 1, "div", "", "height: 700px; overflow-y: auto"), (3, 2, "div", "", ""), (4, 3, "div", "", "height: 50px")];
+    nodes.extend(ids.iter().map(|id| (*id, 3, "div", "", "height: 100px; position: relative")));
+    // One row holds a box that reaches far out of it, and one a box that sticks.
+    nodes.extend([(300, 100, "div", "", "position: absolute; margin-top: -9000px; height: 10px; width: 10px"), (301, 150, "div", "", "position: sticky; top: 0")]);
+    let mut page = Page::new(&nodes);
+    page.flush();
+    let shown = |page: &Page| -> Vec<u32> {
+        let log = page.log.borrow();
+        let hidden = |id: &u32| log.hidden.contains(&page.engine.item_of(page.engine.node_of(*id)));
+        ids.iter().copied().filter(|id| !hidden(id)).collect()
+    };
+    let near = |from: u32, to: u32| -> Vec<u32> {
+        let mut all: Vec<u32> = (from..to).chain([100, 150]).collect();
+        all.sort();
+        all.dedup();
+        all
+    };
+    // 200 px more than the box shows.
+    assert_eq!(shown(&page), near(10, 19));
+    let scroller = page.engine.node_of(2);
+    page.engine.scroll_to(scroller, [0.0, 5050.0]);
+    assert_eq!(shown(&page), near(57, 70));
+    // A row that moves without a paint shows from then on.
+    page.engine.set_attribute(200, "style", Some("height: 100px; transition: transform 100ms linear"));
+    page.flush();
+    assert!(!shown(&page).contains(&200));
+    page.engine.frame(0.0);
+    page.engine.set_attribute(200, "style", Some("height: 100px; transition: transform 100ms linear; transform: translateY(-14000px)"));
+    page.flush();
+    for frame in 1..=10 {
+        page.engine.frame(f64::from(frame) * 16.0);
+        page.flush();
+    }
+    assert!(shown(&page).contains(&200));
+    // A list that no longer scrolls shows everything.
+    page.engine.set_attribute(2, "style", Some(""));
+    page.engine.set_env(Env { width: 400.0, height: 90000.0, dark: false, reduced_motion: false, hover: true });
+    page.flush();
+    assert_eq!(shown(&page).len(), 200);
+}
+
+#[test]
+fn nothing_stands_still_between_the_finger_and_the_throw() {
+    let period = 1000.0 / 60.0;
+    // The finger leaves with its last move, and one frame later.
+    for later in [0, 1] {
+        let mut page = Page::new(&[(1, 0, "div", "", "height: 800px; overflow-y: auto"), (2, 1, "div", "", "height: 90000px")]);
+        let mut at = Vec::new();
+        for frame in 0..14 {
+            let now = 1000.0 + f64::from(frame) * period;
+            page.engine.input.now = now;
+            let y = |frame: i32| 700.0 - 50.0 * frame as f32;
+            match frame {
+                0 => page.point(0, PointerKind::Touch, 50.0, y(0)),
+                1..=6 => page.point(1, PointerKind::Touch, 50.0, y(frame)),
+                _ => {}
+            }
+            if frame == 6 + later {
+                page.point(2, PointerKind::Touch, 50.0, y(6));
+            }
+            page.engine.frame(now);
+            at.push(page.scroll(1)[1]);
+        }
+        let steps: Vec<f32> = at.windows(2).map(|w| w[1] - w[0]).collect();
+        assert!(steps[2..9].iter().all(|s| (40.0..56.0).contains(s)), "released {later} frames after the last move: {steps:?}");
+    }
+}
+
+#[test]
+fn a_throw_goes_on_from_where_a_script_puts_the_content() {
+    // As in Chrome. A list that corrects its scroll position while it moves needs this.
+    let run = |set: Option<f32>| {
+        let mut page = Page::new(&[(1, 0, "div", "", "height: 800px; overflow-y: auto"), (2, 1, "div", "", "height: 90000px")]);
+        page.flush();
+        let node = page.engine.node_of(1);
+        page.engine.scroll_to(node, [0.0, 5000.0]);
+        page.engine.fling(node, [0.0, 2000.0], 0.0, false);
+        let mut before = 0.0;
+        for frame in 0..200 {
+            if let (20, Some(to)) = (frame, set) {
+                before = page.scroll(1)[1];
+                page.engine.scroll_toward(node, [0.0, to], false, f64::from(frame) * 16.0);
+            }
+            page.engine.frame(f64::from(frame) * 16.0);
+        }
+        (before, page.scroll(1)[1])
+    };
+    let (_, end) = run(None);
+    for to in [0.0, 7000.0] {
+        let (before, moved) = run(Some(to));
+        assert!((moved - to - (end - before)).abs() < 1.0, "{} px were left, and it went {} px", end - before, moved - to);
+    }
+}
+
+#[test]
+fn a_throw_is_even_soon_after_a_long_frame_or_another_display_rate() {
+    let (slow, fast) = (1000.0 / 60.0, 1000.0 / 120.0);
+    for (name, before) in [
+        ("the first frame of an app", vec![400.0]),
+        ("two of them", vec![400.0, 90.0]),
+        ("60 Hz before", vec![slow; 90]),
+        ("a very short frame", vec![1.0]),
+        ("a break", [vec![fast; 60], vec![5000.0]].concat()),
+    ] {
+        let mut page = Page::new(&[(1, 0, "div", "", "height: 800px; overflow-y: auto"), (2, 1, "div", "", "height: 90000px")]);
+        page.flush();
+        let node = page.engine.node_of(1);
+        let mut now = 0.0;
+        page.engine.frame(now);
+        for length in before.into_iter().chain([fast; 10]) {
+            now += length;
+            page.engine.frame(now);
+        }
+        page.engine.fling(node, [0.0, 4000.0], now, true);
+        let mut at = Vec::new();
+        for frame in 0..60 {
+            // The work of a frame starts up to 2 ms late.
+            page.engine.frame(now + f64::from(frame + 1) * fast + f64::from(frame * 7 % 5) * 0.5);
+            at.push(page.scroll(1)[1]);
+        }
+        let steps: Vec<f32> = at.windows(2).map(|w| w[1] - w[0]).collect();
+        let even = steps.windows(2).all(|w| (0.85..1.12).contains(&(w[1] / w[0])));
+        assert!(even, "{name}: {steps:.1?}");
+    }
+}
+
+#[test]
+fn a_throw_never_waits_for_the_clock_when_frames_are_dropped() {
+    let period = 1000.0 / 60.0;
+    let mut page = Page::new(&[(1, 0, "div", "", "height: 800px; overflow-y: auto"), (2, 1, "div", "", "height: 900000px")]);
+    page.flush();
+    let node = page.engine.node_of(1);
+    let mut random = 7u32;
+    let mut next = || {
+        random = random.wrapping_mul(1_103_515_245).wrapping_add(12345);
+        f64::from(random >> 16 & 0x7fff) / 32768.0
+    };
+    let (mut tick, mut stops) = (0, 0);
+    for frame in 0..3000 {
+        // Forty frames of hard work, where most pictures miss their turn, then forty without.
+        tick += 1;
+        while frame / 40 % 2 == 0 && next() < 0.7 {
+            tick += 1;
+        }
+        let now = f64::from(tick) * period + 5.0 * next();
+        if frame % 20 == 0 {
+            page.engine.scroll_to(node, [0.0, 0.0]);
+            page.engine.fling(node, [0.0, 8000.0], now, true);
+        }
+        let before = page.scroll(1)[1];
+        page.engine.frame(now);
+        stops += u32::from(frame % 20 > 1 && page.scroll(1)[1] - before < 1.0);
+    }
+    assert_eq!(stops, 0, "frames without a move");
+}
+
+#[test]
+fn a_finger_that_gets_faster_throws_with_its_last_speed() {
+    // 3000 px in a second at the end of 80 ms, 1500 on the way. Android throws such a list 1,300 px far.
+    let at = throw(1000.0 / 60.0, 0.0, 83.0, 400, |t| 3.0 * t * t / 83.0 / 2.0);
+    let far = at[at.len() - 1] - 125.0;
+    assert!((850.0..1400.0).contains(&far), "thrown {far} px");
 }
 
 #[test]

@@ -9,12 +9,14 @@ export class Vector2 { constructor(x, y) { this.x = x; this.y = y } }
 export class Vector4 { constructor(...v) { this.v = v } }
 export class Callable { constructor(f) { this.call = f } }
 export const PackedByteArray = { fromTypedArray: (bytes) => bytes }
+export const PackedInt32Array = { fromTypedArray: (numbers) => numbers }
 export const ClassDB = { class_exists: () => true, instantiate: () => globalThis.fakeSurface }
 `
 
 function fakeSurface() {
   const calls = []
-  const answers = { apply: 1, load_table: true, get_element_rect: { position: { x: 1, y: 2 }, size: { x: 3, y: 4 } }, focus_element: true }
+  const packed = (...numbers) => ({ toTypedArray: () => Float32Array.from(numbers) })
+  const answers = { get_element_rects: packed(1, 2, 3, 4, -1, -1, -1, -1), get_metrics: packed(9, ...Array.from({ length: 12 }, (_, index) => index)), apply: 1, load_table: true, get_element_rect: { position: { x: 1, y: 2 }, size: { x: 3, y: 4 } }, focus_element: true }
   const target = { calls, answers }
   return new Proxy(target, {
     get: (_, name) => target[name] ?? ((...args) => (calls.push([name, ...args]), answers[name])),
@@ -40,6 +42,15 @@ test('SurfaceHost', { skip: !registerHooks && 'needs module.registerHooks' }, as
     host.batch.createElement(1, 'div')
     assert.deepEqual(host.getRect(1), { x: 1, y: 2, width: 3, height: 4 })
     assert.deepEqual(names(), ['apply', 'update_layout', 'get_element_rect'])
+  })
+
+  await t.test('many rectangles and the metrics take one call each', () => {
+    const { surface, host, names } = create()
+    assert.deepEqual([...host.getRects([5, 6])], [1, 2, 3, 4, -1, -1, -1, -1])
+    assert.deepEqual([...surface.calls[1][1]], [5, 6])
+    const { offsetParent, offset, scrollTop, scrollHeight } = host.getMetrics(5)
+    assert.deepEqual([offsetParent, offset, scrollTop, scrollHeight], [9, { x: 0, y: 1, width: 2, height: 3 }, 9, 11])
+    assert.deepEqual(names(), ['update_layout', 'get_element_rects', 'get_metrics'])
   })
 
   await t.test('changes go to the engine without a call, once', async () => {

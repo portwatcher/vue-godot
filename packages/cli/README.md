@@ -107,6 +107,11 @@ ZIP at the project root. Keep `npm run dev` running while editing `vue/src`; Vit
 `dist/app.js` and stable `dist/chunks/*.js` files for the Godot editor to
 reload.
 
+The generated `project.godot` sets `application/run/low_processor_mode=true`:
+Godot then draws only when something changed. See
+[Draw Only What Changed](../../docs/performance.md#draw-only-what-changed) for
+the few apps that should turn it off.
+
 The generated `node_modules/`, `vue/`, `gen/`, and `typings/` directories
 include `.gdignore` files so Godot imports the built `dist/app.js` output
 without scanning npm packages, Vite/TypeScript

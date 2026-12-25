@@ -54,6 +54,7 @@ pub struct Vtable {
     pick_color: extern "C" fn(*mut c_void, u32, *const u8, usize),
     cut: extern "C" fn(*mut c_void, u32, f32, bool) -> f32,
     draw_blurred: extern "C" fn(*mut c_void, u32, u32, f32, *const BoxPaint, *const f32, *const f32, *const [f32; 2]),
+    show_item: extern "C" fn(*mut c_void, u32, bool),
 }
 
 #[repr(C)]
@@ -138,6 +139,9 @@ impl Host for ForeignHost {
     }
     fn update_item(&mut self, item: u32, state: &ItemState) {
         (self.table.update_item)(self.table.user, item, state);
+    }
+    fn show_item(&mut self, item: u32, shows: bool) {
+        (self.table.show_item)(self.table.user, item, shows);
     }
     fn clear_item(&mut self, item: u32) {
         (self.table.clear_item)(self.table.user, item);

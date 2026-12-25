@@ -42,6 +42,13 @@ loopback redirect, and the native add-on `vuegodot_desktop`. Run
 `vue-godot integrate --desktop` to add it to a project; `vue-godot doctor`
 checks the settings below. `apps/desktop-companion-demo` is the reference app.
 
+## Web Pages In A Window
+
+[`@vue-godot/css`](../../packages/css/README.md) and [`@vue-godot/dom`](../../packages/dom/README.md) draw Vue web templates with a
+native CSS engine, the add-on `vuegodot_css`. It has libraries for macOS (universal) and Windows x64, and none for Linux. The
+Windows library needs no Visual C++ runtime on the computer. The font of a page should come with the app: `system-ui` and other names
+of the system give another font, and so other widths, on each platform.
+
 ### Capabilities Per Platform
 
 "Add-on" means the `vuegodot_desktop` GDExtension (macOS universal and
