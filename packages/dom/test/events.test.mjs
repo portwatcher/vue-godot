@@ -260,17 +260,32 @@ test('a script that scrolls gets one `scroll` at the end of its turn', async () 
   await Promise.resolve()
   assert.deepEqual(log, [])
 
-  // A listener that always scrolls gets one event in a turn, and the next one with the next frame.
+  await task()
+  // A listener that always scrolls gets one event in a frame, as in browsers. The next one comes with the next frame.
   inner.addEventListener('scroll', () => inner.scrollTop++, { signal: stop.signal })
   inner.scrollTop = 20
   await task()
   assert.deepEqual([log.splice(0), inner.scrollTop], [['p'], 21])
   engine(inner)
   await task()
-  assert.deepEqual([log.splice(0), inner.scrollTop], [['p', 'p'], 23])
+  assert.deepEqual([log.splice(0), inner.scrollTop], [['p'], 22])
   stop.abort()
+  // Also when it scrolls after a promise, as Vue does.
+  const late = new AbortController()
+  inner.addEventListener('scroll', () => void Promise.resolve().then(() => inner.scrollTop++), { signal: late.signal })
+  engine(inner)
+  await task()
+  assert.deepEqual([log.splice(0), inner.scrollTop], [['p'], 23])
+  late.abort()
   engine(inner)
   assert.deepEqual(log.splice(0), ['p'])
+  // Another task of the same frame does not wait.
+  await task()
+  inner.scrollTop = 40
+  await Promise.resolve()
+  assert.deepEqual(log.splice(0), ['p'])
+  engine(inner)
+  assert.deepEqual(log, [])
 
   // `scrollIntoView` and `focus` can scroll each box around the element.
   host.scrollIntoView = () => [outer, inner].forEach((box) => host.metrics.set(box._id, { ...long, scrollTop: 300 }))

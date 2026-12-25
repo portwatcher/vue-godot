@@ -94,6 +94,42 @@ export async function runDesktopPage(document: Document, input: DesktopInput): P
   a.addEventListener('scroll', again)
   await order('a listener that scrolls', () => (a.scrollTop = 100), 100)
   a.removeEventListener('scroll', again)
+  // It gets one event for each box and frame, and the page goes on. The last step is no change any more.
+  const steps: Record<string, () => unknown> = {
+    'another place, once': () => (a.scrollTop = 1200),
+    'the same place': () => (a.scrollTop = a.scrollTop),
+    'one more each time': () => a.scrollTop++,
+    'one more after a promise': () => Promise.resolve().then(() => a.scrollTop++),
+    'one there and one back': () => (a.scrollTop += a.scrollTop % 2 ? 1 : -1),
+    'two boxes': () => (a.scrollTop++, b.scrollTop++),
+    'the end again': () => (a.scrollTop = 1e6),
+  }
+  for (const [title, step] of Object.entries(steps)) {
+    let frames = 0
+    let count = 0
+    let most = 0
+    let going = true
+    const next = (): void => {
+      frames++
+      most = Math.max(most, log.length - count)
+      count = log.length
+      if (going) requestAnimationFrame(next)
+    }
+    b.scrollTop = 100
+    a.scrollTop = 1000
+    await order('', () => undefined)
+    for (const target of [a, b]) target.addEventListener('scroll', step)
+    requestAnimationFrame(next)
+    a.scrollTop = title === 'the end again' ? 1e6 : 1100
+    await task(400)
+    going = false
+    for (const target of [a, b]) target.removeEventListener('scroll', step)
+    const total = log.length
+    found[`scroll: a listener that scrolls, ${title}`] = [frames > 5, most, total > frames / 2 ? 'goes on' : total]
+  }
+  delete found['scroll: ']
+  await order('', () => undefined)
+  delete found['scroll: ']
   const nested = (): void => void requestAnimationFrame(() => log.push(`frame of the listener at ${a.scrollTop}`))
   a.addEventListener('scroll', nested, { once: true })
   await order('a listener that asks for a frame', () => (a.scrollTop = 200))

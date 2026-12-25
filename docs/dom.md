@@ -72,7 +72,7 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
   `blur`, `submit`, `invalid`, `cancel`, `close`, `toggle` and `lostpointercapture` are made here.
 - **`scroll` after a script scrolled** (`scrollTop =`, `scrollTo`, `scrollBy`, `scrollIntoView`, `focus`) comes at the end of the turn: before
   the next picture, so a list that only has the rows in view is never drawn empty, and before the callbacks of `requestAnimationFrame`, as in
-  browsers. One event for each box and frame: when a listener scrolls again, the next event comes with the next frame. The engine sends
+  browsers. One event for each box and frame: when a listener scrolls again, also after a promise, the next event comes with the next frame. The engine sends
   the events of wheel, finger, keys and smooth scrolling itself, before the picture and after the callbacks of the frame.
 - **`:hover` and `:active`** in `matches`, `closest` and `querySelector` mean the element below the mouse and the one that a button or a
   finger holds down, with their parents and the control of their label. They change before the listeners run, as in browsers. A finger
@@ -420,6 +420,7 @@ every week. Or a `document` whose elements own Godot nodes, as this package does
 | Chrome sends `beforeinput` for Enter in a field with one line | Left out by the engine |
 | Chrome sends `scrollend` together with the `scroll` of a script, here it comes one frame later | The engine sends it, with its own frame |
 | When the user scrolls, Chrome runs `requestAnimationFrame` after `scroll`, in the same frame. Here it is the next frame | Godot runs the callbacks at the start of a frame |
+| When a callback of `requestAnimationFrame` scrolls, Chrome sends `scroll` in the next frame. Here it comes before the picture of this one | A list that fills itself is never drawn empty |
 | `matches(':active')` is true while any button is down, as in Chrome. In CSS `:active` is only for the main button | The engine sets its state itself |
 | When the mouse goes to another element, Chrome sends the pointer events of both elements and then the mouse events. Here one element comes after the other | The engine sends one event for each element |
 | The side buttons of a mouse send no events | The engine does not pass them on yet |

@@ -9,6 +9,7 @@ import type {
   PointerHostEvent,
 } from '@vue-godot/css'
 import type { Document } from './document.js'
+import { queueTask } from './env.js'
 import {
   AnimationEvent,
   CompositionEvent,
@@ -114,6 +115,8 @@ export class Bridge {
   private hovered: Element | null = null
   /** Boxes that a script scrolled in this frame: where each one stood when its `scroll` event went out, or null before that. */
   private readonly scrolled = new Map<Element, BoxMetrics | null>()
+  /** Boxes whose `scroll` came from the engine in this task. What the listeners scroll now, also after a promise, waits for the next frame. */
+  private readonly heard = new Set<Element>()
   /** How far scripts scrolled since the observers know of it. The engine counts it again, so they look too often, never too seldom. */
   private way = 0
   /** The finger that can still make a tap. */
@@ -296,9 +299,9 @@ export class Bridge {
     const before = boxes.map((box) => [box, host.getMetrics(box._id)] as const).filter(([, { client, scrollWidth, scrollHeight }]) => scrollWidth > client.width || scrollHeight > client.height)
     act(host)
     for (const [box, old] of before) {
-      // One event for each box and frame. A listener that scrolls again gets the one of the engine, so it cannot run in a circle.
+      // One event for each box and frame, as in browsers. A listener that scrolls again gets the one of the engine, so it cannot run in a circle.
       const now = box._id ? host.getMetrics(box._id) : old
-      if (this.scrolled.has(box) || samePlace(old, now)) continue
+      if (this.scrolled.has(box) || this.heard.has(box) || samePlace(old, now)) continue
       this.way += Math.abs(now.scrollLeft - old.scrollLeft) + Math.abs(now.scrollTop - old.scrollTop)
       if (![...this.scrolled.values()].includes(null)) void Promise.resolve().then(() => this.tellScrolls())
       this.scrolled.set(box, null)
@@ -468,7 +471,10 @@ export class Bridge {
         checkIntersections(this, event.distance)
         const told = this.scrolled.get(target)
         this.scrolled.delete(target)
-        if (!told || !this.host || !samePlace(told, this.host.getMetrics(target._id))) this.sendScroll('scroll', target)
+        if (told && this.host && samePlace(told, this.host.getMetrics(target._id))) return false
+        if (!this.heard.size) queueTask(() => this.heard.clear())
+        this.heard.add(target)
+        this.sendScroll('scroll', target)
         return false
       }
       case 'scrollend':
