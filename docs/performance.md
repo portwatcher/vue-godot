@@ -571,8 +571,12 @@ Two things are not in this page and can cost more than all of it:
 - **The renderer.** The same empty app takes 245 MB with Compatibility, 532 MB
   with Mobile and 529 MB with Forward+, or 124, 336 and 362 MB when it draws only
   what changed (median of three processes, macOS). See [The Renderer](#the-renderer).
-- **Chinese text.** The first Chinese character adds 75 MB. The engine reads the
-  whole font file of the system, which has 24 faces, and uses one of them.
+- **Chinese text.** On macOS the first Chinese character adds 14 MB, and each other
+  weight 14 MB more. The font file of the system has 75 MB for four languages in
+  six weights, and the engine reads the weights that a page uses. A page with all
+  six needs 85 MB, more than the file, because the weights share small tables. On
+  Android the letters of all languages are the same bytes, and the engine reads
+  the whole file, 32 MB.
 
 ### On Android
 
@@ -600,8 +604,17 @@ Vapor, not medians:
 | memory (PSS) after the first content of `list`     | 158 to 171 MB | 139 to 149 MB         |
 | memory after all steps of `mixed`                  | 184 to 209 MB | 232 to 334 MB         |
 
-The starts are the ones of a calm emulator, eight for each side: vue-godot starts
-several times slower. In the busy rounds a start of either side took up to 37 s.
+The starts are the ones of a calm emulator, eight for each side. In the busy rounds
+a start of either side took up to 37 s.
+
+About 1.9 s of a start of vue-godot is the emulator: Godot keeps its compiled
+shaders for the next start, but the graphics driver of the emulator gives it
+nothing to keep. Godot then warns `Failed to load cached shader, recompiling`, and
+an app without any page needs the same 1.9 s. The rest is about 0.5 s, as long as
+the WebView needs. A phone compiles the shaders at the first start of an
+installation. How long that takes, and how long the later starts take, was not
+measured on a phone.
+
 vue-godot needs a little more memory at first, and less than the WebView after
 some work.
 
