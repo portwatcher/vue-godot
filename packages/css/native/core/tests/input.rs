@@ -659,6 +659,110 @@ fn hover_and_active_are_set_before_the_event() {
     assert_eq!([state(&page, 1), state(&page, 2), state(&page, 4)], [1, 0, 1]);
 }
 
+/// Two boxes in a scroller of 100 px, each with its own cursor.
+fn cursor_page() -> Page {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "cursor: wait"),
+        (2, 1, "div", "", SCROLLER),
+        (3, 2, "div", "", "height: 100px; cursor: pointer"),
+        (4, 2, "div", "", "height: 400px; cursor: url(a.png) 2 3, col-resize"),
+        (5, 1, "div", "", "height: 50px; cursor: wrong"),
+    ]);
+    page.listen_to_all();
+    page.flush();
+    page.frame(0.0);
+    page
+}
+
+#[test]
+fn the_cursor_is_that_of_the_element_below_the_mouse() {
+    let mut page = cursor_page();
+    assert_eq!(page.engine.cursor(), 0, "no mouse");
+    page.point(1, PointerKind::Touch, 50.0, 50.0);
+    assert_eq!(page.engine.cursor(), 0, "a finger");
+    page.point(2, PointerKind::Touch, 50.0, 50.0);
+    for (x, y, shape) in [(50.0, 50.0, 2), (150.0, 50.0, 4), (50.0, 120.0, 4)] {
+        page.point(1, PointerKind::Mouse, x, y);
+        assert_eq!(page.engine.cursor(), shape, "{x} {y}");
+    }
+    let computed = |page: &mut Page, id: u32| page.engine.computed(id, "cursor", 0);
+    assert_eq!([3, 4, 5].map(|id| computed(&mut page, id)), ["pointer", "col-resize", "wait"]);
+    for (value, wanted) in [("url(a.png)", "wait"), ("pointer, url(a.png)", "wait"), ("grab, help", "wait"), ("initial", "auto"), ("unset", "wait"), ("url(a.png), url(b.png) 1 1, move", "move")] {
+        page.engine.set_attribute(5, "style", Some(&format!("height: 50px; cursor: {value}")));
+        page.flush();
+        assert_eq!(computed(&mut page, 5), wanted, "{value}");
+    }
+}
+
+#[test]
+fn a_mouse_at_rest_follows_what_moves_below_it() {
+    let mut page = cursor_page();
+    page.point(1, PointerKind::Mouse, 50.0, 50.0);
+    assert_eq!(page.drain(&[]), ["pointerover:3", "pointermove:3"]);
+    page.frame(16.0);
+    let mut now = 16.0;
+    let mut after = |page: &mut Page| {
+        now += 16.0;
+        let mut events = page.frame(now);
+        now += 16.0;
+        events.extend(page.frame(now));
+        events.retain(|e| !e.starts_with("scroll"));
+        (events, page.engine.cursor())
+    };
+    let moved = |list: &[&str], shape: u8| (list.iter().map(|e| e.to_string()).collect::<Vec<_>>(), shape);
+    assert_eq!(after(&mut page), moved(&[], 2));
+    // The content scrolls.
+    let scroller = page.engine.node_of(2);
+    page.engine.scroll_to(scroller, [0.0, 80.0]);
+    assert_eq!(after(&mut page), moved(&["pointerout:3", "pointerover:4"], 15));
+    assert_eq!([2, 3, 4].map(|id| page.engine.nodes[page.engine.node_of(id) as usize].element.as_ref().unwrap().state & 1), [1, 0, 1]);
+    page.engine.scroll_to(scroller, [0.0, 0.0]);
+    assert_eq!(after(&mut page), moved(&["pointerout:4", "pointerover:3"], 2));
+    // The style changes.
+    page.engine.set_attribute(3, "style", Some("height: 100px; cursor: help"));
+    assert_eq!(after(&mut page), moved(&[], 16));
+    // The element goes away, and comes back.
+    page.engine.set_attribute(2, "style", Some("display: none"));
+    assert_eq!(after(&mut page), moved(&["pointerout:3", "pointerover:1"], 4));
+    page.engine.set_attribute(2, "style", Some(SCROLLER));
+    assert_eq!(after(&mut page), moved(&["pointerout:1", "pointerover:3"], 16));
+    // A transition moves it, without a paint.
+    page.engine.set_attribute(2, "style", Some(&format!("{SCROLLER}; transition: transform 100ms linear; transform: translateX(0)")));
+    after(&mut page);
+    page.engine.set_attribute(2, "style", Some(&format!("{SCROLLER}; transition: transform 100ms linear; transform: translateX(200px)")));
+    let mut events = Vec::new();
+    for _ in 0..8 {
+        events.extend(after(&mut page).0.into_iter().filter(|e| e.starts_with("pointer")));
+    }
+    assert_eq!((events, page.engine.cursor()), moved(&["pointerout:3", "pointerover:1"], 4));
+    // Not while a button is down, and then with the release.
+    page.engine.set_attribute(2, "style", Some(SCROLLER));
+    after(&mut page);
+    page.point(0, PointerKind::Mouse, 50.0, 50.0);
+    page.drain(&[]);
+    page.engine.scroll_to(scroller, [0.0, 80.0]);
+    assert_eq!(after(&mut page), moved(&[], 16));
+    page.point(2, PointerKind::Mouse, 50.0, 50.0);
+    assert_eq!(page.drain(&[])[..2], ["pointerout:3", "pointerover:4"]);
+}
+
+#[test]
+fn a_drag_that_selects_keeps_the_cursor_of_text() {
+    let mut page = text_page("input", "width: 100px; height: 20px");
+    page.engine.set_text_state(page.engine.node_of(2), Some("some words"), None);
+    page.flush();
+    page.point(1, PointerKind::Mouse, 5.0, 10.0);
+    let over = page.engine.cursor();
+    page.point(0, PointerKind::Mouse, 5.0, 10.0);
+    page.drain(&[]);
+    let input = PointerInput { id: 1, kind: PointerKind::Mouse, at: [300.0, 300.0], button: -1, buttons: 1, modifiers: Modifiers::default() };
+    page.engine.pointer_move(input);
+    assert_eq!((over, page.engine.cursor()), (0, 1), "the page has no default styles here");
+    page.point(2, PointerKind::Mouse, 300.0, 300.0);
+    page.drain(&[]);
+    assert_eq!(page.engine.cursor(), 0);
+}
+
 #[test]
 fn every_button_of_the_mouse_makes_active() {
     let mut page = button_page();

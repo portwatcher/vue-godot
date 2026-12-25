@@ -122,6 +122,7 @@ size_t vgcss_line_rects(const VgcssEngine *, uint32_t id, float (*out)[4], size_
 VgcssStats vgcss_stats(VgcssEngine *);
 void vgcss_time(VgcssEngine *, double now);
 void vgcss_pointer(VgcssEngine *, uint32_t phase, int32_t id, uint32_t kind, float x, float y, int32_t button, uint32_t buttons, uint32_t modifiers);
+uint32_t vgcss_cursor(const VgcssEngine *);
 void vgcss_cancel_pointers(VgcssEngine *);
 void vgcss_wheel(VgcssEngine *, float x, float y, float dx, float dy, uint32_t modifiers);
 void vgcss_set_android_keyboard(VgcssEngine *, bool on);

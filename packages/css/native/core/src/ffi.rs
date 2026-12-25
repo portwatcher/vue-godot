@@ -487,6 +487,14 @@ pub unsafe extern "C" fn vgcss_pointer(engine: *mut Engine, phase: u32, id: i32,
     }
 }
 
+/// The `Control.CursorShape` for what is below the mouse.
+/// # Safety
+/// `engine` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_cursor(engine: *const Engine) -> u32 {
+    u32::from((*engine).cursor())
+}
+
 /// Cancels every pointer: the surface hides, or leaves the tree.
 /// # Safety
 /// `engine` must be live.

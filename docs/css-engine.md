@@ -275,7 +275,7 @@ Special attributes:
   list can correct its position while it moves. `behavior: 'smooth'` and a new finger end it.
 - A list of 8 or more boxes in a scroll container hides those that are more than 200 px outside of it, so the renderer does not
   look at them. A box whose transform changes without a paint shows from then on until the next paint, and boxes with
-  something `sticky` in them always show. `getRect` and hit testing know nothing of this.
+  something `sticky` in them always show. `getRect` knows nothing of this, and hit testing skips the hidden ones.
 - To be fast in a list: a fixed size for each picture (`width` and `height` in pixels, with `flex-shrink: 0` in a flex box) means no
   layout when it loads.
 
@@ -292,6 +292,11 @@ Special attributes:
 - `pointerout` and then `pointerover` arrive when the pointer moves to another node, with the
   other node in `related`. The caller makes `pointerenter`, `pointerleave` and the mouse and touch
   events from them. On touch, `pointerover` comes before `pointerdown` and `pointerout` after `pointerup`.
+- A mouse that rests gets both, and `:hover`, when the content below it scrolls, moves or changes, as in Chrome. That costs one hit
+  test in a frame that moved or painted something, only while a mouse is over the surface and no button is down.
+- `cursor` works for the mouse with every keyword. Godot has 17 shapes, so some look like another one: `cell` like `crosshair`, `zoom-in`
+  and `zoom-out` like `pointer`, and `alias`, `copy` and `context-menu` like `default`. The pictures of `url()` are left out, and
+  the keyword after them counts.
 - `button` and `buttons` are those of the DOM, with the side buttons of a mouse: 3 and 4, and the bits 8 and 16. `click` is for the main
   button; the caller makes `auxclick`. `:active` is for each of them.
 - The right button keeps the selection of a text field below it, as in Chrome, for the menu that `contextmenu` opens. Elsewhere it
@@ -522,7 +527,7 @@ Pages that were added on 2026-12-25, at 412x915:
 | Text areas | 6 of 6 | no text | 0.02 % | 0.02 % |
 
 `npm run smoke` sends real Godot input events to the controls page and checks events, focus, text and scroll position. On the
-pictures page it checks a hosted control, a transition and an animation.
+pictures page it checks a hosted control, a transition and an animation. It also compares `cursor` of each kind of element with Chrome.
 
 ## Speed
 
@@ -574,7 +579,9 @@ the CPU cores of the Mac and translates every OpenGL call. There are no numbers 
   knows only the plain sum and `intersect` of layers that need no real cut, and an SVG background has no rounded corners.
   `background-clip: text` leaves the background out. Radial and conic gradients are sampled at small triangles, so
   their hard stops are not sharp. The middle hint of a gradient (a length without a colour) counts as the default.
-- **Behaviour**: `scroll-margin` and `scroll-padding` do nothing. Touch selection handles, the list of a `select`, cursor shapes.
+- **Behaviour**: `scroll-margin` and `scroll-padding` do nothing. Touch selection handles, the list of a `select`.
+  `cursor: none` shows an arrow, `cursor: auto` does so over text too (Chrome shows the shape of text there, and here it comes with the
+  selection of text on a page), and a `cursor` of a pseudo element is not used.
 - **Cascade**: `@container` knows sizes only, not `style()` or `scroll-state()`. `@starting-style` and `@font-face` are not
   read, and of the vendor pseudo elements only the parts of controls match. `z-index` sorts in the stacking context, also out
   of a box that clips or scrolls, but `z-index: auto` and `0` sort in the parent.

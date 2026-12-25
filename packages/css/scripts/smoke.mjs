@@ -132,7 +132,9 @@ const BUTTONS = [['left', 1, 0, 1], ['right', 2, 2, 2], ['middle', 3, 1, 4], ['b
 const mouseSteps = [
   ...BUTTONS.map(([, godot, button, bit], index) => [{ do: 'click', at: middle(mail), button: godot }, (s) => {
     const press = [`pointerdown:${mail.id} ${button} ${bit}`, ...(button === 2 ? [`contextmenu:${mail.id} 2 2`] : []), `pointermove:${mail.id} -1 ${bit}`]
-    assert.deepEqual(s.events, [...(index ? [] : [`pointerover:${mail.id} -1 1`]), ...press, `pointerup:${mail.id} ${button} 0`, ...(button ? [] : [`click:${mail.id} 0 0`])])
+    // Without a window the mouse of Godot is always at 0,0, so it can leave the page when the cursor changes.
+    const events = index ? s.events.filter((e) => !e.startsWith('pointerover')) : s.events
+    assert.deepEqual(events, [...(index ? [] : [`pointerover:${mail.id} -1 1`]), ...press, `pointerup:${mail.id} ${button} 0`, ...(button ? [] : [`click:${mail.id} 0 0`])])
   }]),
   // A menu of the page writes as the user does, so the user can undo it.
   [{ do: 'value', id: name.id, text: 'one two' }, (s) => assert.equal(s.texts[name.id][0], 'one two')],
@@ -144,9 +146,54 @@ const mouseJob = { ...page.job, mode: 'input', prevent: [], listen: mouseTypes, 
 /** What Godot has to log, and nothing else. */
 mouseJob.errors = ['ERROR: edit_text() does not know the input type "insertText".']
 
+// ------------------------------------------------ a mouse that rests
+
+const rest = await preparePage('rest', {
+  html: '<main><div id="box"><a href="#"></a><p></p></div></main>',
+  css: 'body { margin: 0 } #box { height: 100px; overflow: auto } a { display: block; height: 100px } p { margin: 0; width: 5000px; height: 900px; cursor: text }',
+})
+const [box, link, wide] = [(n) => n.attributes.id === 'box', (n) => n.tag === 'a', (n) => n.tag === 'p'].map((test) => rest.chrome.nodes.find((n) => n.tag && test(n)))
+/** The shapes of Godot. */
+const [ARROW, IBEAM, HAND] = [0, 1, 2]
+/** The mouse of Godot is always here when there is no window. */
+const corner = [0, 0]
+const restSteps = [
+  [{ do: 'click', at: corner }, (s) => assert.deepEqual([s.cursor, s.events], [HAND, [`pointerover:${link.id}`, `click:${link.id}`]])],
+  // The content moves below the mouse, and that is no move of the mouse.
+  [{ do: 'wheel', at: corner }, (s) => {
+    assert.deepEqual([s.cursor, s.scroll, s.aside], [IBEAM, 100, 0])
+    assert.deepEqual(s.events, [`pointerout:${link.id}`, `pointerover:${wide.id}`])
+  }],
+  [apply((batch) => batch.setAttribute(wide.id, 'style', 'cursor: pointer')), (s) => assert.deepEqual([s.cursor, s.events], [HAND, []])],
+  // Nothing of the page is left below the mouse, so it leaves.
+  [apply((batch) => batch.setAttribute(box.id, 'style', 'display: none')), (s) => assert.deepEqual([s.cursor, s.events.filter((e) => e.startsWith('pointerout'))], [ARROW, [`pointerout:${wide.id}`, 'pointerout:1']])],
+]
+const restJob = { ...rest.job, mode: 'input', prevent: [], listen: ['pointerover', 'pointerout', 'pointermove', 'click'], texts: [box.id], scroller: box.id }
+
+// ------------------------------------------------ cursors, as in Chrome
+
+const FIELDS = ['checkbox', 'radio', 'range', 'color', 'file', 'submit', 'button', 'reset', 'password', 'search', 'number', 'email']
+const CURSORS = ['auto', 'default', 'none', 'context-menu', 'help', 'pointer', 'progress', 'wait', 'cell', 'crosshair', 'text', 'vertical-text', 'alias', 'copy', 'move', 'no-drop', 'not-allowed', 'grab', 'grabbing', 'e-resize', 'n-resize', 'ne-resize', 'nw-resize', 's-resize', 'se-resize', 'sw-resize', 'w-resize', 'ew-resize', 'ns-resize', 'nesw-resize', 'nwse-resize', 'col-resize', 'row-resize', 'all-scroll', 'zoom-in', 'zoom-out', 'inherit', 'initial', 'unset', 'wrong', 'pointer help', 'pointer, help', 'url(a.png), help', 'url(a.png) 2 3, url(b.cur), move', 'url(a.png)']
+const cursors = await preparePage('cursors', {
+  html: `<main style="cursor: wait"><a href="#">a</a><a>b</a><button>c</button><button disabled>d</button><input><input disabled><input readonly><textarea></textarea><textarea disabled></textarea>
+    <select><option>e</option></select><select disabled></select><label>f</label><p>g</p><details><summary>h</summary></details><progress></progress>
+    ${FIELDS.map((type) => `<input type="${type}">`).join('')}${CURSORS.map((value) => `<i style="cursor: ${value}">i</i>`).join('')}</main>`,
+  css: '',
+})
+const pointed = cursors.chrome.nodes.filter((node) => node.tag)
+const cursorSteps = [
+  [{ do: 'wait', seconds: 0 }, (s) => {
+    const label = (node) => `${node.id} ${node.tag} ${JSON.stringify(node.attributes)}`
+    // Chrome keeps the pictures in the value; the engine has only the keyword.
+    const chrome = pointed.map((node) => `${label(node)} ${node.cursor.split(', ').at(-1)}`)
+    assert.deepEqual(pointed.map((node) => `${label(node)} ${s.values[`${node.id} cursor`]}`), chrome)
+  }],
+]
+const cursorJob = { ...cursors.job, mode: 'input', prevent: [], listen: [], texts: [], scroller: 1, values: pointed.map((node) => [node.id, 'cursor']) }
+
 let failed = 0
 let total = 0
-for (const [pageJob, list] of [[job, steps], [mediaJob, mediaSteps], [partJob, partSteps], [mouseJob, mouseSteps]]) {
+for (const [pageJob, list] of [[job, steps], [mediaJob, mediaSteps], [partJob, partSteps], [mouseJob, mouseSteps], [restJob, restSteps], [cursorJob, cursorSteps]]) {
   const answer = runGodot({ ...pageJob, steps: list.map(([step]) => step) })
   for (const [index, [step, check]] of list.entries()) {
     total++

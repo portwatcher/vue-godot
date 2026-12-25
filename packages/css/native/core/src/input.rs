@@ -10,7 +10,7 @@ use crate::parts::Parts;
 use crate::keys;
 use crate::layout::Item;
 use crate::paint::{radii, Lifts};
-use crate::style::Outer;
+use crate::style::{Outer, CURSORS};
 use std::collections::VecDeque;
 use std::fmt::Write;
 
@@ -206,6 +206,8 @@ pub struct Input {
     observed: Vec<(u32, [f32; 6])>,
     keyboard: bool,
     tap_prevented: bool,
+    /// The last paint that `follow_content` knows, and whether a transition or an animation ran after it.
+    seen: (u32, bool),
 }
 
 impl Default for Input {
@@ -226,6 +228,7 @@ impl Default for Input {
             observed: Vec::new(),
             keyboard: false,
             tap_prevented: false,
+            seen: (0, false),
         }
     }
 }
@@ -388,6 +391,10 @@ impl Engine {
     fn hit_box(&self, node: NodeId, point: [f32; 2], lifts: &Lifts) -> NodeId {
         let slot = &self.nodes[node as usize];
         let Some(state) = slot.layout.as_deref() else { return NONE };
+        // A row of a list that is far from what shows.
+        if state.hidden {
+            return NONE;
+        }
         let m = self.local_matrix(node);
         let det = m[0] * m[3] - m[1] * m[2];
         if det == 0.0 {
@@ -566,6 +573,34 @@ impl Engine {
             }
             self.set_chain(to, state::HOVER, true);
         }
+    }
+
+    /// Content that moves below a mouse at rest changes what the mouse is over, as in browsers. Not while a button is down.
+    fn follow_content(&mut self) {
+        let now = (self.scroll.paints, !self.moving.is_empty());
+        let (paints, ran) = std::mem::replace(&mut self.input.seen, now);
+        if paints == now.0 && !ran && self.scroll.moved.is_empty() {
+            return;
+        }
+        for index in 0..self.input.pointers.len() {
+            let p = &self.input.pointers[index];
+            if p.input.kind == PointerKind::Mouse && p.down == 0 {
+                let hit = self.hit_test(p.input.at);
+                self.move_over(index, self.public(hit));
+            }
+        }
+    }
+
+    /// The `Control.CursorShape` for what is below the mouse. An arrow when there is no mouse.
+    pub fn cursor(&self) -> u8 {
+        let Some(p) = self.input.pointers.iter().find(|p| p.input.kind == PointerKind::Mouse) else { return 0 };
+        let node = self.node_of(p.over);
+        if node == NONE {
+            return 0;
+        }
+        let (name, shape) = CURSORS[usize::from(self.nodes[node as usize].style.text.cursor)];
+        // A drag that selects text keeps the shape of text everywhere, as in Chrome.
+        if name == "auto" && matches!(p.gesture, Gesture::Select { .. }) { 1 } else { shape }
     }
 
     fn pointer_index(&mut self, input: &PointerInput) -> usize {
@@ -1349,6 +1384,7 @@ impl Engine {
         self.update();
         let shown = self.scroll.pace.next(now);
         self.advance_scrolls(shown);
+        self.follow_content();
         self.advance_motions(now);
         self.advance_pictures(now);
         self.blink();

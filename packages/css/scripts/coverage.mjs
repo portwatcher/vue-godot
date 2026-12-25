@@ -21,7 +21,7 @@ const macro = [...engine.matchAll(/[A-Z]\w+ = ((?:"[a-z-]+"(?: \| )?)+)/g)].flat
 const read = new Set(macro)
 
 const NOT_NEEDED = new Set([
-  'cursor', '-webkit-tap-highlight-color', '-webkit-text-size-adjust', 'text-size-adjust', 'will-change', 'appearance', '-webkit-appearance',
+  '-webkit-tap-highlight-color', '-webkit-text-size-adjust', 'text-size-adjust', 'will-change', 'appearance', '-webkit-appearance',
   '-webkit-font-smoothing', '-moz-osx-font-smoothing', 'print-color-adjust', '-webkit-print-color-adjust', 'forced-color-adjust', 'color-scheme',
   'contain', 'content-visibility', 'speak', 'resize', 'touch-callout', '-webkit-touch-callout', 'font-synthesis',
   'text-rendering', 'user-select', '-webkit-user-select', 'scrollbar-width', 'scrollbar-color', 'scrollbar-gutter', 'backface-visibility', '-moz-appearance', 'interpolate-size', 'break-inside', '-webkit-user-drag', 'color-adjust', 'image-rendering',
@@ -43,6 +43,7 @@ const DEGRADED = {
   'text-wrap': 'nowrap only; balance and pretty break like wrap',
   transform: '2D only, origin always at the centre',
   content: 'strings and counters; no url()',
+  cursor: 'the keywords; the pictures of url() are left out',
   'font-style': 'italic is a slanted cut',
 }
 const FUNCTIONS = new Set([

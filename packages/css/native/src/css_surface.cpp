@@ -1193,6 +1193,9 @@ void CssSurface::render() {
 	paint();
 	follow_typing();
 	render_queued = false;
+	// The mouse can rest while the content below it moves or changes its style, so this is not only for its events. Godot
+	// looks again at what is below the mouse, which can send events, so it is the last step.
+	set_default_cursor_shape(CursorShape(vgcss_cursor(engine)));
 }
 
 void CssSurface::send_pointer(uint32_t phase, int32_t id, uint32_t kind, Vector2 at, int32_t button, uint32_t held, uint32_t modifiers) {
