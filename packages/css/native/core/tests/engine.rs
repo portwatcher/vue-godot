@@ -1783,3 +1783,11 @@ fn pseudo_elements_of_equal_elements_share_a_style() {
     assert_ne!(style(&page, 100).unwrap().text.color, first.text.color);
     assert!(std::rc::Rc::ptr_eq(&first, &style(&page, 98).unwrap()));
 }
+
+#[test]
+fn only_the_white_space_of_html_divides_classes() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "p", "a\u{a0}star", ""), (3, 1, "p", "a\t\nstar\u{c}b", ""), (4, 1, "p", "", "")]);
+    page.flush();
+    let has = |page: &Page, id: u32| page.engine.nodes[page.engine.node_of(id) as usize].pseudos[0] != vuegodot_css_core::dom::NONE;
+    assert_eq!([has(&page, 2), has(&page, 3), has(&page, 4)], [false, true, false]);
+}

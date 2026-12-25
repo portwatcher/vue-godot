@@ -724,7 +724,7 @@ impl Engine {
         }
         if name == self.names.class {
             let mut next: Vec<Atom> = Vec::new();
-            for word in value.unwrap_or("").split_whitespace() {
+            for word in value.unwrap_or("").split_ascii_whitespace() {
                 let atom = self.atoms.intern(word);
                 if !next.contains(&atom) {
                     next.push(atom);

@@ -190,7 +190,7 @@ fn match_attr(op: u8, actual: &str, value: &str) -> bool {
     match op {
         0 => true,
         1 => actual == value,
-        2 => !value.is_empty() && actual.split_whitespace().any(|w| w == value),
+        2 => !value.is_empty() && actual.split_ascii_whitespace().any(|w| w == value),
         3 => actual == value || (actual.starts_with(value) && actual.as_bytes().get(value.len()) == Some(&b'-')),
         4 => !value.is_empty() && actual.starts_with(value),
         5 => !value.is_empty() && actual.ends_with(value),
