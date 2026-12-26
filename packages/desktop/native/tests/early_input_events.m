@@ -1,0 +1,80 @@
+// Loaded into Godot with DYLD_INSERT_LIBRARIES by scripts/check-early-input-godot.mjs: events for its windows that arrive right
+// before a frame, after the run loop has looked at its sources. The script puts them into EARLY_INPUT_EVENTS, separated by `;`.
+// `key <window> <letter>` is a key as AppKit gives it to a view. All others are events that do something when AppKit hands
+// them out, as a click on a button of the title bar does.
+#import <AppKit/AppKit.h>
+#import <objc/runtime.h>
+
+static NSMutableArray<NSArray<NSString *> *> *actions;
+
+static NSWindow *window_named(NSString *title) {
+	for (NSWindow *window in NSApp.windows) {
+		if ([window.title hasPrefix:title]) return window; // the editor adds "(DEBUG)"
+	}
+	return nil;
+}
+
+static void act(NSArray<NSString *> *words) {
+	NSString *verb = words[0];
+	NSWindow *window = words.count > 1 ? window_named(words[1]) : nil;
+	NSView<NSTextInputClient> *view = (NSView<NSTextInputClient> *)window.firstResponder;
+	NSString *text = words.count > 2 ? words[2] : @"";
+	if ([verb isEqualToString:@"close"]) {
+		[window performClose:nil];
+	} else if ([verb isEqualToString:@"compose"]) {
+		[view setMarkedText:text selectedRange:NSMakeRange(text.length, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+	} else if ([verb isEqualToString:@"commit"]) {
+		[view insertText:text replacementRange:NSMakeRange(NSNotFound, 0)];
+	} else if ([verb isEqualToString:@"resize"]) {
+		NSRect frame = window.frame;
+		frame.size.width += text.doubleValue;
+		[window setFrame:frame display:YES];
+	} else if ([verb isEqualToString:@"drag"] || [verb isEqualToString:@"dialog"]) {
+		// The loop of a drag at the edge of a window, of an open menu or of a dialog: a mode of its own, for a while.
+		NSRunLoopMode mode = [verb isEqualToString:@"drag"] ? NSEventTrackingRunLoopMode : NSModalPanelRunLoopMode;
+		for (int step = 0; step < 12; step++) {
+			[NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate dateWithTimeIntervalSinceNow:0.02] inMode:mode dequeue:YES];
+			if (window != nil) act(@[ @"resize", words[1], @"4" ]);
+		}
+	} else if ([verb isEqualToString:@"quit"]) {
+		[NSApp terminate:nil];
+	}
+}
+
+static void (*send_event)(id, SEL, NSEvent *);
+static void hand_out(id app, SEL name, NSEvent *event) {
+	if (event.type == NSEventTypeApplicationDefined && event.subtype == 9) {
+		act(actions[event.data1]);
+	} else if (event.type == NSEventTypeKeyDown) { // AppKit gives keys to the window in front, and this app never has it
+		[event.window.firstResponder keyDown:event];
+	} else if (event.type == NSEventTypeKeyUp) {
+		[event.window.firstResponder keyUp:event];
+	} else {
+		send_event(app, name, event);
+	}
+}
+
+static void post(NSArray<NSString *> *words) {
+	if (![words[0] isEqualToString:@"key"]) {
+		[actions addObject:words];
+		[NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:9 data1:actions.count - 1 data2:0] atStart:NO];
+		return;
+	}
+	for (NSNumber *type in @[ @(NSEventTypeKeyDown), @(NSEventTypeKeyUp) ]) {
+		// Key code 0 is the A of an American keyboard. The letter tells the keys apart.
+		[NSApp postEvent:[NSEvent keyEventWithType:type.unsignedIntegerValue location:NSZeroPoint modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window_named(words[1]).windowNumber context:nil characters:words[2] charactersIgnoringModifiers:words[2] isARepeat:NO keyCode:0] atStart:NO];
+	}
+}
+
+__attribute__((constructor)) static void install(void) {
+	actions = [NSMutableArray array];
+	send_event = (void *)method_setImplementation(class_getInstanceMethod(NSApplication.class, @selector(sendEvent:)), (IMP)hand_out);
+	CFRunLoopObserverRef gap = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, kCFRunLoopBeforeWaiting, true, -2, ^(CFRunLoopObserverRef observer, CFRunLoopActivity activity) {
+		const char *wanted = getenv("EARLY_INPUT_EVENTS");
+		if (wanted == NULL || *wanted == 0 || NSApp == nil) return;
+		NSArray *all = [@(wanted) componentsSeparatedByString:@";"];
+		unsetenv("EARLY_INPUT_EVENTS");
+		for (NSString *one in all) post([one componentsSeparatedByString:@" "]);
+	});
+	CFRunLoopAddObserver(CFRunLoopGetMain(), gap, kCFRunLoopDefaultMode);
+}
