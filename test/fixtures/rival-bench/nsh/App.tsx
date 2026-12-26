@@ -1,9 +1,11 @@
 // `packages/dom/bench/page.vue` with the views of NSH. `If` and `Each` are globals of NSH.
 //
 // The rows are in a plain view that cuts what does not fit, not in a `Scroll`: inside a scroll view NSH makes 32 rows
-// and adds the others when they come near, so most of the 143 rows would not exist. `LAZY` is that other case.
+// and adds the others when they come near, so most of the 143 rows would not exist. That is the case `scroll`. The case
+// `list` is the recycling list that NSH recommends for data that can grow.
 import {
   type Accessor,
+  List,
   mount,
   setColorScheme,
   Scroll,
@@ -13,7 +15,7 @@ import {
 } from 'nsh'
 import { Window } from 'nsh/desktop'
 import inter from './inter.woff2'
-import { LAZY } from './shared/case'
+import { CASE } from './shared/case'
 import { plan } from './shared/plan'
 import { createRows, type Row } from './shared/rows'
 
@@ -54,7 +56,7 @@ function Entry(props: { row: Accessor<Row> }) {
   )
 }
 
-const List = () => (
+const Rows = () => (
   <Each of={rows()} key={(row) => row.id}>
     {(row) => <Entry row={row} />}
   </Each>
@@ -67,13 +69,22 @@ function Page() {
       style={{ fontFamily: inter }}
     >
       <If when={open()}>
-        {LAZY ? (
+        {CASE === 'list' ? (
+          <List
+            each={rows()}
+            keyExtractor={(row) => String(row.id)}
+            estimatedItemSize={65}
+            class="flex-1"
+          >
+            {(row) => <Entry row={row} />}
+          </List>
+        ) : CASE === 'scroll' ? (
           <Scroll class="flex-1">
-            <List />
+            <Rows />
           </Scroll>
         ) : (
           <View class="shrink-0">
-            <List />
+            <Rows />
           </View>
         )}
       </If>

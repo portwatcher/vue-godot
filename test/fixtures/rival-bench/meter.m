@@ -135,6 +135,20 @@ static void picture_after(const char *text, dispatch_queue_t queue) {
 	}
 }
 
+/** How many views are there when the 50 ms of a step are over. Nobody uses the times of such a run. */
+static void count_after(const char *text, dispatch_queue_t queue) {
+	const char *step = !strcmp(text, "step hot class") ? "mount" : !strcmp(text, "between") ? "unmount" : NULL;
+	if (step) {
+		dispatch_async(queue, ^{
+			int views = 0;
+			for (NSWindow *window in NSApp.windows) {
+				count_views(window.contentView, &views);
+			}
+			dprintf(out, "{\"after\":\"%s\",\"there\":%d}\n", step, views);
+		});
+	}
+}
+
 static void mark(const char *from, size_t size) {
 	char text[200];
 	size_t length = 0;
@@ -158,6 +172,7 @@ static void mark(const char *from, size_t size) {
 		write_turns();
 	} else if (getenv("RIVAL_PICTURE")) {
 		picture_after(text, queue);
+		count_after(text, queue);
 	}
 }
 
