@@ -69,7 +69,9 @@ export class HTMLVideoElement extends HTMLMediaElement {
     }
     const isNew = frames > this.frames
     this.frames = frames
-    if (isNew) this.callBack({ width, height, presentedFrames: frames })
+    if (!isNew) return
+    if (this._id) this.ownerDocument._bridge.screen?.pictureChanged()
+    this.callBack({ width, height, presentedFrames: frames })
   }
   private callBack(frame: Pick<VideoFrameMetadata, 'width' | 'height' | 'presentedFrames'>): void {
     if (!this.callbacks.size) return

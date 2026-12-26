@@ -18,14 +18,20 @@ import { MODAL_META } from './scripts.js'
 export interface ScreenContent {
   /** Whether the user works with the keys in it: in a text field, or in an open list. */
   isTyping(): boolean
+  /** Whether an element has the focus, such as a button: for the keyboard mode `focus`. */
+  hasFocus(): boolean
   /** Whether Escape closes something in it before the keys go back to the game. */
   hasOpenLayer(): boolean
+  /** A key closed what a press had opened: only a text field keeps the keys now. */
+  layerClosed(): void
   /** The user pressed somewhere else: what closes in a click outside of it closes now. */
   closeLayers(): void
   /** Take the focus away from the element that has it. */
   blur(): void
   /** The text caret, in the pixels of `resolution`. */
   caret(): Rect2 | null
+  /** The screen is gone. Its nodes can be freed already, with their scene. */
+  ended(): void
 }
 
 /**
@@ -127,7 +133,9 @@ export class ScreenFocus {
   private wants(): boolean {
     if (this.hasOpenLayer() || this.content?.isTyping()) return true
     const control = this.focused()?.control ?? null
-    return isTextControl(control) || (this.mode === 'focus' && control !== null)
+    if (isTextControl(control)) return true
+    // The one Control of such content keeps the focus of Godot when no element has it.
+    return this.mode === 'focus' && (this.content ? this.content.hasFocus() : control !== null)
   }
 
   /** Whether the keys are for the screen, after a press or a move of the focus. */
@@ -138,17 +146,21 @@ export class ScreenFocus {
 
   /** The same after a key. `hadLayer` tells whether something was open before it. */
   afterKey(hadLayer: boolean): boolean {
-    if (this.wants()) return true
-    if (this.content) return false
-    const hasFocus = this.focused() !== null
     // A list that a key closed gives the keys back, unless the user came to it with the keys.
+    if (this.content) {
+      if (!hadLayer) this.byKeys = true
+      else if (!this.byKeys && !this.hasOpenLayer()) this.content.layerClosed()
+      return this.wants()
+    }
+    if (this.wants()) return true
+    const hasFocus = this.focused() !== null
     if (!hadLayer) this.byKeys = hasFocus
     return this.byKeys && hasFocus
   }
 
   /** The same after the focus moved without the user. */
   afterMove(): boolean {
-    return this.wants() || (this.byKeys && this.focused() !== null)
+    return this.wants() || (!this.content && this.byKeys && this.focused() !== null)
   }
 
   /** A press next to the text field ends the typing, as in a browser. */

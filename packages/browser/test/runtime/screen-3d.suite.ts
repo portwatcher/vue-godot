@@ -960,10 +960,7 @@ export default createSuite(() => [
           screen.dispose()
         },
         'dispose() out of the tree': (screen, parent) => {
-          const painter = screen.viewport.get_child(0, true)
           parent.remove_child(screen.node)
-          // An error in the script would give `null`.
-          equal(painter.call('is_seen'), false, 'seen out of the tree')
           screen.dispose()
           if (!screen.node.is_queued_for_deletion()) parent.add_child(screen.node)
         },
@@ -988,7 +985,16 @@ export default createSuite(() => [
           parent.add_child(model)
         }
         const { screen, field } = form(model ? { target: model } : {})
-        if (!model) parent.add_child(screen.node)
+        if (!model) {
+          // An error in the script would give `null`.
+          const shelf = new Node3D()
+          shelf.add_child(screen.node)
+          // Not in the tree yet. An error in a script fails the whole suite.
+          drawFrame()
+          shelf.remove_child(screen.node)
+          shelf.free()
+          parent.add_child(screen.node)
+        }
         await frames(2)
         const ids = idsOf({
           input: inputNode(),

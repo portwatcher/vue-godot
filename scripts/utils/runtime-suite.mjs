@@ -93,7 +93,7 @@ async function runHere(
 }
 
 /**
- * Resolves to whether every case passed.
+ * Resolves to whether every case passed, without an error in a script of Godot.
  *
  * `trustedCertificate` is the PEM text of one that Godot trusts, `env` what the suite
  * reads, `addons` the directories of more add-ons, and `files` has more files of the
@@ -163,7 +163,10 @@ export async function runSuite(
     const summary = /\[runtime-suite\] DONE passed=(\d+) failed=(\d+)/.exec(
       output,
     )
-    const failed = !summary || summary[2] !== '0' || summary[1] === '0'
+    // Godot goes on after an error in GDScript, and the function returns the zero of its type.
+    const hasScriptError = output.includes('SCRIPT ERROR')
+    const failed =
+      !summary || summary[2] !== '0' || summary[1] === '0' || hasScriptError
     console.log(
       failed || process.env.VERBOSE
         ? output
