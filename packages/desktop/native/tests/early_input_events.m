@@ -1,7 +1,8 @@
 // Loaded into Godot with DYLD_INSERT_LIBRARIES by scripts/check-early-input-godot.mjs: events for its windows that arrive right
 // before a frame, after the run loop has looked at its sources. The script puts them into EARLY_INPUT_EVENTS, separated by `;`.
 // `key <window> <letter>` is a key as AppKit gives it to a view. All others are events that do something when AppKit hands
-// them out, as a click on a button of the title bar does.
+// them out, as a click on a button of the title bar does. `uncounted` before an event: macOS did not count it, so it takes the
+// usual way. EARLY_INPUT_RUN_LOOP=<seconds> runs the run loop at once, as native code that waits for something does.
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
 
@@ -32,10 +33,12 @@ static void act(NSArray<NSString *> *words) {
 	} else if ([verb isEqualToString:@"drag"] || [verb isEqualToString:@"dialog"]) {
 		// The loop of a drag at the edge of a window, of an open menu or of a dialog: a mode of its own, for a while.
 		NSRunLoopMode mode = [verb isEqualToString:@"drag"] ? NSEventTrackingRunLoopMode : NSModalPanelRunLoopMode;
+		setenv("EARLY_INPUT_OPEN", verb.UTF8String, 1);
 		for (int step = 0; step < 12; step++) {
 			[NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate dateWithTimeIntervalSinceNow:0.02] inMode:mode dequeue:YES];
 			if (window != nil) act(@[ @"resize", words[1], @"4" ]);
 		}
+		unsetenv("EARLY_INPUT_OPEN");
 	} else if ([verb isEqualToString:@"quit"]) {
 		[NSApp terminate:nil];
 	}
@@ -63,8 +66,20 @@ __attribute__((used, section("__DATA,__interpose"))) static struct {
 	const void *replacement, *original;
 } counter = { (const void *)count_posted, (const void *)CGEventSourceCounterForEventType };
 
+static int set_variable(const char *name, const char *value, int overwrite) {
+	if (strcmp(name, "EARLY_INPUT_RUN_LOOP") == 0) return CFRunLoopRunInMode(kCFRunLoopDefaultMode, atof(value), false) == 0;
+	return setenv(name, value, overwrite);
+}
+__attribute__((used, section("__DATA,__interpose"))) static struct {
+	const void *replacement, *original;
+} variables = { (const void *)set_variable, (const void *)setenv };
+
 static void post(NSArray<NSString *> *words) {
-	posted++;
+	if ([words[0] isEqualToString:@"uncounted"]) {
+		words = [words subarrayWithRange:NSMakeRange(1, words.count - 1)];
+	} else {
+		posted++;
+	}
 	if (![words[0] isEqualToString:@"key"]) {
 		[actions addObject:words];
 		[NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:9 data1:actions.count - 1 data2:0] atStart:NO];

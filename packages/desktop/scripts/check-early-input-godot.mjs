@@ -1,6 +1,6 @@
 // Input before the frame, in the official Godot with the add-on: keys, a window that closes, one that goes away while it gets
-// a key, a new size, menus and dialogs, composed text and the end of the app, each with the events right before a frame. It
-// runs with the setting on and off. Everything must be the same, except that without it the events wait for one more frame.
+// a key, a new size, menus and dialogs, composed text, code that runs the run loop, and the start and the end of the app, each
+// with the events right before a frame. It runs with the setting on and off. Everything must be the same, except that without it the events wait for one more frame.
 //
 //   GODOT_BIN=... node scripts/check-early-input-godot.mjs
 //
@@ -19,6 +19,8 @@ var busy := false # a frame runs script code now
 var got: Array = [] # [what, process frame]
 var sent := 0
 var other: Window
+var in_frame := Callable() # runs once, in the next frame
+var only_while := "" # or in the next one while this is open
 
 func check(ok: bool, name: String) -> void:
 	if not ok:
@@ -30,13 +32,32 @@ func note(what: String) -> void:
 
 func _init() -> void:
 	report["on"] = Engine.get_singleton("VueGodotDesktop").get_supported_features().has("input-before-frame")
+	root.close_requested.connect(func() -> void: note("main closes"))
 	process_frame.connect(frame)
+	root.ready.connect(start)
+
+# An app and its JavaScript start before the first frame.
+func start() -> void:
+	auto_accept_quit = false # Godot takes it from the project after _init()
+	root.title = "main"
+	busy = true
+	run_loop()
+	busy = false
 	run.call_deferred()
+
+# Code that runs the run loop, with an event that arrives in it.
+func run_loop() -> void:
+	OS.set_environment("EARLY_INPUT_EVENTS", "close main")
+	OS.set_environment("EARLY_INPUT_RUN_LOOP", "0.03")
 
 # Each frame has some work in it, so an event that comes in the middle would be seen.
 func frame() -> void:
 	busy = true
 	OS.delay_usec(500)
+	if in_frame.is_valid() and OS.get_environment("EARLY_INPUT_OPEN") == only_while:
+		var work := in_frame
+		in_frame = Callable()
+		work.call()
 	busy = false
 
 func send(events: String) -> void:
@@ -67,14 +88,23 @@ func open(title: String) -> Window:
 	return window
 
 func run() -> void:
-	auto_accept_quit = false
-	root.title = "main"
 	root.window_input.connect(func(event: InputEvent) -> void:
 		if event is InputEventKey and event.pressed:
 			note("main " + char(event.unicode)))
-	root.close_requested.connect(func() -> void: note("main closes"))
-	for i in 30:
-		await process_frame
+	sent = Engine.get_process_frames()
+	await expect("the start", ["main closes"], 30)
+	report["late"].erase("the start") # it came before the first frame
+
+	for menu in ["", "drag", "dialog"]:
+		send("uncounted " + menu + " nowhere" if menu != "" else "")
+		only_while = menu
+		in_frame = run_loop
+		# An open menu takes the event itself.
+		var name: String = "a run loop in a frame, open: " + menu
+		await expect(name, [] if menu != "" else ["main closes"], 60)
+		report["late"].erase(name)
+		check(not in_frame.is_valid(), name + ": it ran")
+	only_while = ""
 
 	for i in 40:
 		send("key main a")

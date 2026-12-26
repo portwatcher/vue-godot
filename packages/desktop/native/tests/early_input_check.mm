@@ -48,6 +48,7 @@ static int updates = 0;
 static uint32_t inputs = 1;
 static bool counted = true;
 static uint32_t input_count() { return inputs; }
+static bool had_frame() { return frame > 0; }
 
 static void post(NSInteger number) {
 	if (counted) inputs++;
@@ -64,7 +65,7 @@ static void install_frames() {
 			work();
 		}
 	});
-	CFRunLoopAddObserver(CFRunLoopGetMain(), gap, kCFRunLoopDefaultMode);
+	CFRunLoopAddObserver(CFRunLoopGetMain(), gap, kCFRunLoopCommonModes);
 	CFRelease(gap);
 	CFRunLoopObserverRef observer = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, kCFRunLoopBeforeWaiting, true, 0, ^(CFRunLoopObserverRef, CFRunLoopActivity) {
 		frame++;
@@ -146,17 +147,32 @@ static int late_events(int count) {
 int main() {
 	@autoreleasepool {
 		failures = [NSMutableArray array];
-		check(!vgd_macos::early_input_install(), @"no install without an application object");
+		check(!vgd_macos::early_input_install(had_frame), @"no install without an application object");
 		[CheckApplication sharedApplication];
 		[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
 		[NSApp finishLaunching];
+
+		// 0. The app starts before the first frame. Its code can run the run loop, and gets no event in the middle of its work.
+		check(vgd_macos::early_input_install(had_frame, input_count), @"installed before the first frame");
+		start();
+		in_frame = true;
+		post(1);
+		CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.03, false);
+		post(2);
+		CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.03, false);
+		in_frame = false;
+		check(taken.empty(), @"no event while the app starts");
 		install_frames();
+		check(run_until(^{ return taken.size() == 2; }) && !taken[0].in_frame && !taken[1].in_frame, @"the events of the start arrive after it");
+		run_until(^{ return frame > 0; });
+		check(late_events(20) == 0, @"on time after the first frame");
+		vgd_macos::early_input_uninstall();
 
 		const int late_without = late_events(60);
 		check(late_without == 60, [NSString stringWithFormat:@"without it, %d of 60 events wait for one more frame", late_without]);
 		const double cost_without = cost_at_rest();
-		check(vgd_macos::early_input_install(input_count) && vgd_macos::early_input_installed(), @"installed");
-		check(vgd_macos::early_input_install(input_count), @"install is idempotent");
+		check(vgd_macos::early_input_install(had_frame, input_count) && vgd_macos::early_input_installed(), @"installed");
+		check(vgd_macos::early_input_install(had_frame, input_count), @"install is idempotent");
 		const double cost_with = cost_at_rest();
 		check(cost_with < cost_without + 8, [NSString stringWithFormat:@"%.1f thousand instructions for a frame at rest, %.1f without it", cost_with, cost_without]);
 		const uint32_t inputs_before = inputs;
@@ -269,6 +285,38 @@ int main() {
 				check(own == 20, [NSString stringWithFormat:@"%@: its loop got %d of 20 events", name, own]);
 				check(frames_inside >= 3, [NSString stringWithFormat:@"%@: %d frames while it was open", name, frames_inside]);
 				check(late_events(20) == 0, [NSString stringWithFormat:@"%@: on time again after it", name]);
+
+				// An event right before a frame, and two in a frame whose code runs the run loop in the default mode. All are for the menu.
+				start();
+				__block bool ran = false;
+				on_event = ^(NSInteger number) {
+					if (number != 0) return;
+					before_next_frame = ^{ post(1); };
+					in_next_frame = ^{
+						post(2);
+						post(3);
+						CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.03, false);
+						ran = true;
+					};
+					NSDate *end = [NSDate dateWithTimeIntervalSinceNow:1];
+					while (taken.size() < 4 && end.timeIntervalSinceNow > 0) {
+						NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:end inMode:mode dequeue:YES];
+						if (event.type == NSEventTypeApplicationDefined && event.subtype == 7) taken.push_back({ event.data1, frame, in_frame, true });
+					}
+				};
+				if (early) {
+					before_next_frame = ^{ post(0); };
+				} else {
+					counted = false; // the usual way
+					post(0);
+					counted = true;
+				}
+				check(run_until(^{ return taken.size() >= 4; }) && ran, [NSString stringWithFormat:@"%@: 4 events, got %zu", name, taken.size()]);
+				for (const Taken &one : taken) {
+					check(!one.in_frame, [NSString stringWithFormat:@"%@: event %ld in a frame that runs the run loop", name, long(one.number)]);
+					check(one.nested == (one.number != 0), [NSString stringWithFormat:@"%@: its loop gets event %ld", name, long(one.number)]);
+				}
+				check(late_events(20) == 0, [NSString stringWithFormat:@"%@: on time again after a run loop in its frame", name]);
 			}
 		}
 
@@ -320,7 +368,7 @@ int main() {
 		check(!vgd_macos::early_input_installed(), @"switched off");
 		check(taken.size() == 5 && taken[1].frame > taken[0].frame, @"nothing is taken early after it was switched off");
 		vgd_macos::early_input_uninstall();
-		check(vgd_macos::early_input_install(input_count), @"on again");
+		check(vgd_macos::early_input_install(had_frame, input_count), @"on again");
 		check(late_events(20) == 0, @"on time after it was switched on again");
 
 		NSDictionary *report = @{

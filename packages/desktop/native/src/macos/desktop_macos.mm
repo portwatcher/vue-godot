@@ -22,6 +22,7 @@
 #include <map>
 #include <mutex>
 
+#include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
@@ -651,7 +652,7 @@ void core_init(const LaunchSettings &settings) {
 	}
 	install_app_observers();
 	if (settings.input_before_frame) {
-		vgd_macos::early_input_install();
+		vgd_macos::early_input_install([] { return godot::Engine::get_singleton()->get_process_frames() > 0; });
 	}
 	if (settings.launch_in_background) {
 		// A prohibited app cannot be activated: Godot's activation when it

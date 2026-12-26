@@ -1050,9 +1050,9 @@ With the add-on, all waiting events come before the frame (feature
 `input-before-frame`). Nothing to call, on by default.
 
 - The order of the events stays the same, and each comes once.
-- No event comes while a frame runs, so JavaScript is never called in the
-  middle of a call. This is also true for code that runs the run loop inside a
-  frame.
+- No event comes early while a frame runs or while the app starts, so
+  JavaScript is not called in the middle of a call. This is also true for code
+  that runs the run loop itself, and while a menu is open.
 - Open menus, dialogs of the system and the drag of a window edge take their
   own events, as before.
 - At rest it does almost nothing: it looks for events only in the ten frames
@@ -1225,8 +1225,9 @@ widened to 644 narrowed to 600 at the next read, no temporary file left).
 `GODOT_BIN=... node packages/desktop/scripts/check-early-input-godot.mjs`
 checks the input before the frame in the official Godot, with the setting on
 and off: keys, windows that close or go away in their own callback, a new
-size, the loops of a drag and of a dialog, composed text and the end of the
-app. It needs a screen and shows two pixels in its corner. It takes no focus.
+size, the loops of a drag and of a dialog, composed text, code that runs the
+run loop, and the start and the end of the app. It needs a screen and shows
+two pixels in its corner. It takes no focus.
 
 `measure-screen-capture.mjs` takes pictures of the real screen through the
 add-on (5 s and 15 s periods, then the unchanged path with format `none`) in
@@ -1266,7 +1267,8 @@ It also compiles `native/src/macos/early_input.mm`
 run loop and event queue: an event right before a frame comes before it
 (without the add-on's part, all 60 wait for one more), a frame at rest costs
 no more than without it, 600 events of another thread come once and in order,
-a frame that runs the run loop gets none, menus and dialogs keep theirs and
+a frame that runs the run loop gets none, also while a menu or a dialog is
+open, and neither does the start of the app, menus and dialogs keep theirs and
 frames go on meanwhile, a window that closes with an event for it on its way,
 an event that fails, and switching it off inside an event.
 It also compiles
