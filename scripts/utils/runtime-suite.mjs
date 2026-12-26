@@ -16,7 +16,9 @@ import { runOnAndroid } from './android-suite.mjs'
 const RUN_TIMEOUT_MS = 90_000
 
 function writeProject(projectDir, trustedCertificate, renderer) {
-  fs.writeFileSync(path.join(projectDir, 'trusted.crt'), trustedCertificate)
+  if (trustedCertificate) {
+    fs.writeFileSync(path.join(projectDir, 'trusted.crt'), trustedCertificate)
+  }
   fs.writeFileSync(
     path.join(projectDir, 'project.godot'),
     [
@@ -26,8 +28,12 @@ function writeProject(projectDir, trustedCertificate, renderer) {
       'run/main_scene="res://app.tscn"',
       '[rendering]',
       `renderer/rendering_method="${renderer}"`,
-      '[network]',
-      'tls/certificate_bundle_override="res://trusted.crt"',
+      ...(trustedCertificate
+        ? [
+            '[network]',
+            'tls/certificate_bundle_override="res://trusted.crt"',
+          ]
+        : []),
       '',
     ].join('\n'),
   )
@@ -83,7 +89,7 @@ async function runHere(
 /**
  * Resolves to whether every case passed.
  *
- * `trustedCertificate` is the PEM text that Godot trusts, `env` what the suite
+ * `trustedCertificate` is the PEM text of one that Godot trusts, `env` what the suite
  * reads, `addons` the directories of more add-ons. Godot draws only with a
  * `renderer`, such as `mobile`, and shows no window then on a Mac.
  *
