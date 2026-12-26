@@ -9,7 +9,9 @@ export interface ScreenMaterialOptions {
 /**
  * The texture of a viewport has no smaller copies (mipmaps), so a far screen
  * would flicker. This takes as many samples as a pixel covers instead: one for
- * a near screen, at most 16 in each direction.
+ * a near screen, at most 16 in each direction. Each row and column begins a
+ * little later than the one before, or fine stripes would meet all the samples
+ * in the same place.
  */
 function screenShader({ transparent, lit, doubleSided }: ScreenMaterialOptions): string {
   const modes = [
@@ -46,7 +48,8 @@ void fragment() {
 	vec4 sum = vec4(0.0);
 	for (float y = 0.5; y < count.y; y += 1.0) {
 		for (float x = 0.5; x < count.x; x += 1.0) {
-			sum += take(UV + dx * (x / count.x - 0.5) + dy * (y / count.y - 0.5));
+			vec2 at = (vec2(x, y) + vec2(y, x) / count.yx - 0.5) / count - 0.5;
+			sum += take(UV + dx * at.x + dy * at.y);
 		}
 	}
 	sum /= count.x * count.y;
