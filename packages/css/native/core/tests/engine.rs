@@ -8,6 +8,27 @@ use vuegodot_css_core::style::Case;
 use vuegodot_css_core::table::{media_matches, MediaEnv};
 
 #[test]
+fn a_node_goes_before_a_child_or_to_the_end() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", ""), (3, 2, "p", "", "")]);
+    // The id of a child, 0, an id that nobody has, and the id of a child of another parent.
+    for (id, before) in [(4, 3), (5, 0), (6, 99), (7, 2), (8, 5)] {
+        page.engine.create_element(id, "p");
+        page.engine.insert(id, 2, before);
+    }
+    let children = |page: &Page, id: u32| -> Vec<u32> {
+        let node = page.engine.node_of(id);
+        page.engine.nodes[node as usize].children.iter().map(|n| page.engine.nodes[*n as usize].public).collect()
+    };
+    assert_eq!(children(&page, 2), [4, 3, 8, 5, 6, 7]);
+    // A move to the end of the same parent, and an insert into itself and below itself.
+    page.engine.insert(4, 2, 0);
+    page.engine.insert(2, 2, 0);
+    page.engine.insert(2, 3, 0);
+    assert_eq!(children(&page, 2), [3, 8, 5, 6, 7, 4]);
+    assert_eq!(children(&page, 1), [2]);
+}
+
+#[test]
 fn a_later_layer_wins_over_specificity_and_order() {
     let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "w-20", "")]);
     assert_eq!(page.rect(2)[2], 20.0);

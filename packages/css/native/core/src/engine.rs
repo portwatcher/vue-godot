@@ -514,7 +514,8 @@ impl Engine {
             self.root = NONE;
         }
         let list = &mut self.nodes[parent as usize].children;
-        let at = list.iter().position(|n| *n == before).unwrap_or(list.len());
+        // Most nodes go to the end, and a list can be long.
+        let at = if before == NONE { list.len() } else { list.iter().position(|n| *n == before).unwrap_or(list.len()) };
         list.insert(at, child);
         self.nodes[child as usize].parent = parent;
         self.follow_document(parent);
