@@ -27,6 +27,11 @@
       "import": "./dist/media-player.js",
       "default": "./dist/media-player.js"
     },
+    "./screen-3d": {
+      "types": "./dist/screen-3d/index.d.ts",
+      "import": "./dist/screen-3d/index.js",
+      "default": "./dist/screen-3d/index.js"
+    },
     "./globals": {
       "types": "./dist/globals.d.ts",
       "import": "./dist/globals.js",
