@@ -1035,6 +1035,37 @@ fn a_mouse_at_rest_follows_what_moves_below_it() {
 }
 
 #[test]
+fn an_animation_that_is_over_does_not_look_below_the_mouse_again() {
+    let mut page = cursor_page();
+    page.point(1, PointerKind::Mouse, 50.0, 50.0);
+    page.drain(&[]);
+    page.engine.set_attribute(2, "style", Some(&format!("{SCROLLER}; animation: aside 100ms linear")));
+    let mut events = Vec::new();
+    let mut step = |page: &mut Page, from: u32, to: u32| {
+        events.clear();
+        for i in from..to {
+            events.extend(page.frame(f64::from(i) * 16.0).into_iter().filter(|e| e.starts_with("pointer")));
+        }
+        (events.join(" "), page.engine.cursor(), page.engine.input.ran)
+    };
+    assert_eq!(step(&mut page, 1, 5), ("pointerout:3 pointerover:1".to_string(), 4, true));
+    // The last frame puts it back without a paint, and the frame after it finds that.
+    assert_eq!(step(&mut page, 5, 12), ("pointerout:1 pointerover:3".to_string(), 2, false));
+    assert_eq!(page.engine.moving.len(), 1, "it starts again when the element is hidden and shown");
+    // At rest it still follows the content that scrolls.
+    let scroller = page.engine.node_of(2);
+    page.engine.scroll_to(scroller, [0.0, 80.0]);
+    assert_eq!(step(&mut page, 12, 14), ("pointerout:3 pointerover:4".to_string(), 15, false));
+    page.engine.scroll_to(scroller, [0.0, 0.0]);
+    assert_eq!(step(&mut page, 14, 16), ("pointerout:4 pointerover:3".to_string(), 2, false));
+    page.engine.set_attribute(2, "style", Some(&format!("{SCROLLER}; animation: aside 100ms linear; display: none")));
+    assert_eq!(step(&mut page, 16, 19), ("pointerout:3 pointerover:1".to_string(), 4, false));
+    page.engine.set_attribute(2, "style", Some(&format!("{SCROLLER}; animation: aside 100ms linear")));
+    assert!(step(&mut page, 19, 22).2);
+    assert_eq!(step(&mut page, 22, 34), ("pointerout:1 pointerover:3".to_string(), 2, false));
+}
+
+#[test]
 fn a_drag_that_selects_keeps_the_cursor_of_text() {
     let mut page = text_page("input", "width: 100px; height: 20px");
     page.engine.set_text_state(page.engine.node_of(2), Some("some words"), None);
