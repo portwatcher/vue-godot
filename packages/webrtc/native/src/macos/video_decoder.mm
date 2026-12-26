@@ -1,4 +1,5 @@
 // H.264 with VideoToolbox. The decoder writes BGRA into memory that Metal can read, so nothing copies the pictures.
+#include "../h264.h"
 #include "../video_decoder.h"
 
 #import <Accelerate/Accelerate.h>
@@ -8,37 +9,16 @@
 #import <Metal/Metal.h>
 #import <VideoToolbox/VideoToolbox.h>
 
-#include <algorithm>
 #include <cstring>
-#include <map>
 #include <vector>
 
 namespace {
 
-using Bytes = std::vector<uint8_t>;
-
-enum NalType { NAL_SLICE = 1,
-	NAL_KEY_SLICE = 5,
-	NAL_SEQUENCE = 7,
-	NAL_PICTURE = 8,
-	NAL_DELIMITER = 9 };
-
-/// What a stream can have of each, and how long one can be.
-constexpr uint32_t MAX_SEQUENCES = 32;
-constexpr uint32_t MAX_PICTURES = 256;
-constexpr size_t MAX_SET = 4096;
-
-/// The parameters of a picture belong to those of a sequence.
-struct PictureSet {
-	uint32_t sequence;
-	Bytes data;
-};
+using h264::Bytes;
 
 struct Decoder {
 	const VgwOutput *output = nullptr;
-	/// By their numbers. A new one takes the place of the old one with the same number.
-	std::map<uint32_t, Bytes> sequences;
-	std::map<uint32_t, PictureSet> pictures;
+	h264::Parameters parameters;
 	/// What the session works with: a sequence and all its picture parameters.
 	std::vector<Bytes> sets;
 	CMVideoFormatDescriptionRef format = nullptr;
@@ -59,47 +39,6 @@ struct Decoder {
 	}
 };
 
-/// Reads the numbers at the start of a NAL unit. After its end there are only ones, so each number ends.
-class Numbers {
-	const uint8_t *data;
-	const uint8_t *end;
-	uint32_t zeros = 0;
-	uint32_t byte = 0;
-	int left = 0;
-
-	uint32_t bit() {
-		if (left == 0) {
-			// Two zeros and a 3 stand for the two zeros.
-			if (data < end && zeros >= 2 && *data == 3) {
-				data++;
-				zeros = 0;
-			}
-			byte = data < end ? *data++ : 0xff;
-			zeros = byte == 0 ? zeros + 1 : 0;
-			left = 8;
-		}
-		return (byte >> --left) & 1;
-	}
-
-public:
-	/// `skip` is the number of bytes before the first number.
-	Numbers(const uint8_t *data, size_t length, size_t skip) :
-			data(data + std::min(skip, length)), end(data + length) {}
-
-	/// Exp-Golomb.
-	uint32_t next() {
-		int count = 0;
-		while (count < 32 && !bit()) {
-			count++;
-		}
-		uint64_t value = 1;
-		for (int index = 0; index < count; index++) {
-			value = value << 1 | bit();
-		}
-		return uint32_t(value - 1);
-	}
-};
-
 void decoded(void *reference, void *, OSStatus status, VTDecodeInfoFlags, CVImageBufferRef image, CMTime time, CMTime) {
 	const VgwOutput *output = static_cast<Decoder *>(reference)->output;
 	if (status != noErr || !image) {
@@ -112,17 +51,9 @@ void decoded(void *reference, void *, OSStatus status, VTDecodeInfoFlags, CVImag
 
 /// Gets the session ready for a slice with these picture parameters.
 bool start(Decoder &decoder, uint32_t picture) {
-	const auto used = decoder.pictures.find(picture);
-	if (used == decoder.pictures.end() || decoder.sequences.count(used->second.sequence) == 0) {
+	const std::vector<Bytes> sets = decoder.parameters.get(picture);
+	if (sets.empty()) {
 		return false;
-	}
-	const uint32_t sequence = used->second.sequence;
-	std::vector<Bytes> sets = { decoder.sequences[sequence] };
-	// The slices of one picture can use several, and later ones too.
-	for (const auto &[number, set] : decoder.pictures) {
-		if (set.sequence == sequence) {
-			sets.push_back(set.data);
-		}
 	}
 	if (decoder.session && sets == decoder.sets) {
 		return true;
@@ -168,16 +99,6 @@ bool start(Decoder &decoder, uint32_t picture) {
 	return true;
 }
 
-/// The place of the next start code, or the end.
-size_t next_start(const uint8_t *data, size_t length, size_t from) {
-	for (size_t at = from; at + 3 <= length; at++) {
-		if (data[at] == 0 && data[at + 1] == 0 && data[at + 2] == 1) {
-			return at;
-		}
-	}
-	return length;
-}
-
 void *open_decoder(const VgwOutput *output) {
 	Decoder *decoder = new Decoder;
 	decoder->output = output;
@@ -187,54 +108,24 @@ void *open_decoder(const VgwOutput *output) {
 bool decode(void *handle, const uint8_t *data, size_t length, int64_t ticks) {
 	@autoreleasepool {
 		Decoder &decoder = *static_cast<Decoder *>(handle);
-		// VideoToolbox wants the size before each part, not a start code.
-		Bytes slices;
-		bool has_picture = false;
-		uint32_t picture = 0;
-		for (size_t at = next_start(data, length, 0); at < length;) {
-			const size_t begin = at + 3;
-			at = next_start(data, length, begin);
-			size_t end = at;
-			// The zero of a start code with four bytes.
-			while (end > begin && data[end - 1] == 0) {
-				end--;
-			}
-			if (end == begin) {
-				continue;
-			}
-			const int type = data[begin] & 31;
-			if (type == NAL_SEQUENCE || type == NAL_PICTURE) {
-				// The profile and the level come before the number of a sequence.
-				Numbers numbers(data + begin, end - begin, type == NAL_SEQUENCE ? 4 : 1);
-				const uint32_t number = numbers.next();
-				if (end - begin > MAX_SET || number >= (type == NAL_SEQUENCE ? MAX_SEQUENCES : MAX_PICTURES)) {
-					return false;
-				}
-				if (type == NAL_SEQUENCE) {
-					decoder.sequences[number].assign(data + begin, data + end);
-				} else {
-					decoder.pictures[number] = { numbers.next(), Bytes(data + begin, data + end) };
-				}
-			} else if (type != NAL_DELIMITER) {
-				if (!has_picture && (type == NAL_SLICE || type == NAL_KEY_SLICE)) {
-					// After the place and the kind of the slice.
-					Numbers numbers(data + begin, end - begin, 1);
-					numbers.next();
-					numbers.next();
-					picture = numbers.next();
-					has_picture = true;
-				}
-				const uint32_t size = CFSwapInt32HostToBig(uint32_t(end - begin));
-				const uint8_t *bytes = reinterpret_cast<const uint8_t *>(&size);
-				slices.insert(slices.end(), bytes, bytes + sizeof(size));
-				slices.insert(slices.end(), data + begin, data + end);
-			}
+		h264::Parameters::Unit unit;
+		if (!decoder.parameters.read(data, length, unit)) {
+			return false;
 		}
-		if (!has_picture) {
+		if (!unit.has_picture) {
 			return true;
 		}
-		if (!start(decoder, picture)) {
+		if (!start(decoder, unit.picture)) {
 			return false;
+		}
+		// VideoToolbox wants the size before each part, not a start code.
+		Bytes slices;
+		slices.reserve(length + 16);
+		for (const h264::Part &part : unit.parts) {
+			const uint32_t size = CFSwapInt32HostToBig(uint32_t(part.size));
+			const uint8_t *bytes = reinterpret_cast<const uint8_t *>(&size);
+			slices.insert(slices.end(), bytes, bytes + sizeof(size));
+			slices.insert(slices.end(), part.data, part.data + part.size);
 		}
 		CMBlockBufferRef block = nullptr;
 		CMSampleBufferRef sample = nullptr;
@@ -272,6 +163,10 @@ void release_image(void *image) {
 const VgwDecoder *system_decoder() {
 	static const VgwDecoder decoder = { open_decoder, decode, close_decoder, release_image };
 	return &decoder;
+}
+
+Pixels *ready_pixels(void *) {
+	return nullptr;
 }
 
 bool copy_image(void *handle, uint8_t *out, uint32_t width, uint32_t height) {

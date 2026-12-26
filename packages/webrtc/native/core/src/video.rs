@@ -11,8 +11,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 pub const RATE: u32 = 90_000;
-/// Pictures wait for their sound in the memory of the decoder, and most need some megabytes: this many of 1280 x 720.
-const MAX_WAITING: usize = 28;
+/// Pictures wait for their sound in the memory of the decoder, and most need some megabytes: this many of 1280 x 720. On
+/// Android they are in the memory of the app, which the system ends when it has too much. More than LEAD is of use only when
+/// the sound gets later.
+const MAX_WAITING: usize = if cfg!(target_os = "android") { 10 } else { 28 };
+/// Of larger ones there are fewer, but at least as many as this.
+const MIN_WAITING: usize = if cfg!(target_os = "android") { 5 } else { 8 };
 const MAX_PIXELS: usize = MAX_WAITING * 1280 * 720;
 /// The largest picture: 4096 x 2304, as H.264 has it at level 5.1. The other side chooses the size, and the memory for it.
 /// `VGW_MAX_PIXELS` in src/core.h is the same.
@@ -288,7 +292,7 @@ impl VideoSink {
         }
         show.tell_sound();
         // H.264 without B frames, so they come in order.
-        let limit = (MAX_PIXELS / (picture.width as usize * picture.height as usize).max(1)).clamp(8, MAX_WAITING);
+        let limit = (MAX_PIXELS / (picture.width as usize * picture.height as usize).max(1)).clamp(MIN_WAITING, MAX_WAITING);
         show.waiting.push_back((place, picture));
         if show.waiting.len() > limit {
             // Not the oldest: it is due next. The one with the least time between its neighbours is missed least.

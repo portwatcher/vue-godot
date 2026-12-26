@@ -14,6 +14,21 @@ static constexpr size_t KEPT_FRAMES = 4;
 /// Somebody puts on other headphones during a call. In milliseconds.
 static constexpr uint64_t LOOK_AGAIN = 1000;
 
+struct Pixels {
+	PackedByteArray data;
+};
+
+Pixels *new_pixels(size_t size, uint8_t *&data) {
+	Pixels *pixels = memnew(Pixels);
+	pixels->data.resize(int64_t(size));
+	data = pixels->data.ptrw();
+	return pixels;
+}
+
+void free_pixels(Pixels *pixels) {
+	memdelete(pixels);
+}
+
 void RtcFrames::let_go(const Frame &frame) {
 	RenderingServer *server = RenderingServer::get_singleton();
 	RenderingDevice *device = server ? server->get_rendering_device() : nullptr;
@@ -101,20 +116,28 @@ bool RtcScreen::update(bool show) {
 		RenderingServer::get_singleton()->call_on_render_thread(present.bind(reinterpret_cast<uint64_t>(picture.image), reinterpret_cast<uint64_t>(picture.owner), picture.width, picture.height, frames));
 		return true;
 	}
-	pixels.resize(int64_t(picture.width) * picture.height * 4);
-	const bool copied = copy_image(picture.image, pixels.ptrw(), picture.width, picture.height);
-	vgw_let_go(picture.owner);
-	if (copied) {
-		// Not kept: with a second owner of its memory, `ptrw()` would copy this picture before the next one.
-		const Ref<Image> image = Image::create_from_data(new_size.x, new_size.y, false, Image::FORMAT_RGBA8, pixels);
-		if (new_size != size) {
-			copy->set_image(image);
-		} else {
-			copy->update(image);
+	PackedByteArray data;
+	if (const Pixels *ready = ready_pixels(picture.image)) {
+		data = ready->data;
+	} else {
+		pixels.resize(int64_t(picture.width) * picture.height * 4);
+		if (copy_image(picture.image, pixels.ptrw(), picture.width, picture.height)) {
+			data = pixels;
 		}
-		size = new_size;
 	}
-	return copied;
+	vgw_let_go(picture.owner);
+	if (data.is_empty()) {
+		return false;
+	}
+	// Not kept: with a second owner of `pixels`, `ptrw()` would copy this picture before the next one.
+	const Ref<Image> image = Image::create_from_data(new_size.x, new_size.y, false, Image::FORMAT_RGBA8, data);
+	if (new_size != size) {
+		copy->set_image(image);
+	} else {
+		copy->update(image);
+	}
+	size = new_size;
+	return true;
 }
 
 void RtcScreen::follow(const Ref<RtcSpeaker> &speaker) {
