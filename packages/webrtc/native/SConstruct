@@ -19,6 +19,7 @@ if env["platform"] == "android":
     env.Append(LINKFLAGS=["-static-libstdc++", "-Wl,-z,max-page-size=16384"])
     # Only the entry function is visible. Without this the linker keeps every function of the core, a third of the file.
     env.Append(LINKFLAGS=["-Wl,--exclude-libs,ALL"])
+    env.Append(LIBS=["mediandk"])
 
 if env["platform"] == "macos":
     env.Append(CXXFLAGS=["-fobjc-arc"])
@@ -27,9 +28,9 @@ if env["platform"] == "macos":
     for framework in ["Accelerate", "CoreMedia", "CoreVideo", "Foundation", "Metal", "VideoToolbox"]:
         env.Append(LINKFLAGS=["-framework", framework])
 
-# Each system decodes video in its own way.
-system = env["platform"] if env["platform"] in ["macos"] else "none"
-sources = Glob("src/*.cpp") + Glob("src/%s/*.cpp" % system) + Glob("src/%s/*.mm" % system)
+# Each system decodes video in its own way. The folder `copied` is for the ones where Godot cannot use the memory of the decoder.
+folders = {"macos": ["macos"], "android": ["android", "copied"]}.get(env["platform"], ["none", "copied"])
+sources = Glob("src/*.cpp") + [Glob("src/%s/%s" % (folder, kind)) for folder in folders for kind in ["*.cpp", "*.mm"]]
 target = env.File("../addon/vuegodot_webrtc/bin/libvuegodot_webrtc.%s%s" % (".".join(name), env["SHLIBSUFFIX"]))
 library = env.SharedLibrary(target, source=sources, LIBS=env.get("LIBS", []) + [env.File(core)])
 Depends(library, core)

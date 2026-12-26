@@ -3,7 +3,6 @@
 #include "rtc_speaker.h"
 #include "video_decoder.h"
 
-#include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/classes/image_texture.hpp>
 #include <godot_cpp/classes/ref_counted.hpp>
 #include <godot_cpp/classes/texture2drd.hpp>
@@ -47,7 +46,6 @@ class RtcScreen : public godot::RefCounted {
 	/// Null when the pictures have to be copied, as for OpenGL.
 	godot::Ref<RtcFrames> frames;
 	godot::Ref<godot::ImageTexture> copy;
-	godot::Ref<godot::Image> image;
 	godot::PackedByteArray pixels;
 	godot::Vector2i size;
 	/// The sound that the pictures wait for, and when to ask again how long it needs to the ear.
