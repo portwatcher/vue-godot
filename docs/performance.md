@@ -82,11 +82,11 @@ Runs with other heavy work beside them do not count and go again.
 `node packages/dom/scripts/scroll-compare.mjs <old> <new> <folder>...` then deals the labels again, 20,000 times, only within one start
 of the device, and counts how often chance alone gives a loss as large as the real one:
 
-| Group | Slower when p is at most |
-| --- | --- |
-| The long list: mean of its two medians | 0.025 |
-| The 14 other scroll numbers and the pictures that the finger of the system lost, the largest loss of all | 0.015 |
-| The first mount of four pages, the largest loss of all | 0.01 |
+| Group                                                                                                    | Slower when p is at most |
+| -------------------------------------------------------------------------------------------------------- | ------------------------ |
+| The long list: mean of its two medians                                                                   | 0.025                    |
+| The 14 other scroll numbers and the pictures that the finger of the system lost, the largest loss of all | 0.015                    |
+| The first mount of four pages, the largest loss of all                                                   | 0.01                     |
 
 One group is enough to fail. Native memory and the pictures have rules of their own, without chance.
 
@@ -405,8 +405,8 @@ CHROME_BIN=<Chrome for Testing> node scripts/bench-webview.mjs
 ```
 
 It needs macOS with Xcode, the macOS export template of Godot, and
-`npm run build:native --workspace=packages/css`. `--quick` is a trial of about a
-minute, `--report <file>` prints a file again, and `--profile <step>` samples
+`npm run build:native` for the workspaces `packages/css` and `packages/desktop`.
+`--quick` is a trial of about a minute, `--report <file>` prints a file again, and `--profile <step>` samples
 one step and prints what the CSS engine spends it on. The files are in
 `test/fixtures/webview-race`.
 
@@ -551,9 +551,44 @@ node scripts/bench-webview.mjs --phases latency --rounds 40
 - `--waste 20` lets the handler do nothing for 20 ms: the time to the picture must
   grow by as much. `--square` puts a square on the page that changes its colour
   with each key, and fails when the picture after a key has the old one.
-- `godot-default` runs without the limit of 60 frames, as a new project does.
+- The app has the add-on of `@vue-godot/desktop`, as a desktop app does. A key then
+  starts the next frame at once
+  ([Input ends the pause between two frames](../packages/desktop/README.md#input-ends-the-pause-between-two-frames)).
+- `godot-free` runs without the limit of 60 frames: 145 in a second. `godot-default` has
+  V-Sync too, as a new project does. It needs a lit screen.
 - What follows is the same for all engines and is not measured: macOS puts the
   picture on the screen with the next refresh.
+
+#### Results
+
+2026-12-26, MacBook with an M3 Pro, four processes for each cell in turns, 100 keys
+in all, a load of 1.3 to 3.9 on 12 cores. The add-on for the desktop is commit
+41e91c69, the page, the DOM and the CSS engine are commit 1ba656e7.
+
+Milliseconds from the key to its picture. Each number is the median of the four
+medians, with the 95 % of all keys behind it:
+
+|                  | vue-godot, 60 frames | no limit    | Vapor, 60 frames | Vapor, no limit | Blink      | WebKit, to an earlier moment |
+| ---------------- | -------------------- | ----------- | ---------------- | --------------- | ---------- | ---------------------------- |
+| list: mount      | 11.9 (12.7)          | 11.7 (12.6) | 9.8 (10.6)       | 9.7 (10.6)      | 7.6 (19.9) | 24.8 (29.2)                  |
+| list: one class  | 4.8 (5.3)            | 4.9 (5.3)   | 2.8 (3.2)        | 2.7 (3.1)       | 2.2 (2.6)  | 1.9 (2.2)                    |
+| list: unmount    | 3.6 (4.0)            | 3.6 (4.1)   | 3.7 (4.0)        | 3.7 (4.1)       | 1.4 (2.0)  | 2.7 (3.2)                    |
+| mixed: mount     | 13.7 (14.3)          | 13.6 (14.5) | 10.4 (11.1)      | 10.6 (11.2)     | 7.0 (20.6) | 12.6 (13.5)                  |
+| mixed: one class | 4.7 (5.1)            | 4.7 (5.2)   | 3.4 (3.7)        | 3.3 (3.6)       | 2.6 (3.0)  | 2.9 (3.3)                    |
+| mixed: unmount   | 3.5 (4.1)            | 3.4 (3.9)   | 3.4 (4.4)        | 3.3 (3.9)       | 1.3 (1.6)  | 2.3 (2.5)                    |
+
+- **Blink is faster than vue-godot in every row**, but some of its pictures come one
+  frame later, which the 95 % of a mount shows.
+- **WebKit ends at an earlier moment**, before its picture is drawn. Where
+  vue-godot has the lower number it is faster, as in the mount of `list`. Where it
+  has the higher one, this does not say which is faster.
+- Of these times a key waits 0.24 ms for its handler, 4.6 ms at most in 2,400 keys.
+  Without the add-on for the desktop it waits for the next frame: 8 to 10 ms
+  in the middle with 60 frames.
+- The screen was off, so there was no V-Sync. A lit screen shows the picture with
+  its next refresh, in every engine.
+- These keys come in a row. The first key after 10 seconds without input can wait
+  for a whole pause of Godot: 16.7 ms with 60 frames, 6.9 ms without a limit.
 
 ### Where The Instructions Of vue-godot Go
 

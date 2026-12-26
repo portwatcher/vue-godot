@@ -17,7 +17,7 @@
 // godot-vapor-default, godot-free, godot-vapor-free, godot-wake and godot-default-wake (only with latency).
 //
 // CHROME_BIN is Chrome for Testing, never the browser of the user. Needs Xcode for the host of WKWebView, and
-// `npm run build:native --workspace=packages/css`. No engine shows a window that somebody would notice.
+// `npm run build:native` in `packages/css` and `packages/desktop`. No engine shows a window that somebody would notice.
 // `docs/performance.md` says what each number means.
 import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'

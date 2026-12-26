@@ -224,15 +224,23 @@ export async function buildGodotProject(
     throw new Error(
       'Set GODOT_BIN, and GODOT_JS_RUNTIME to the unpacked addons/godot_js_runtime of a release',
     )
-  const engine = path.join(root, 'packages/css/addon/vuegodot_css')
-  const library = {
-    macos: 'macos.template_release.dylib',
-    android: 'android.template_release.arm64.so',
+  // The add-ons of an app for this platform that come from this checkout. On macOS the one for the desktop hands over
+  // the keys at once; without it Godot takes them once in a frame.
+  const own = {
+    macos: {
+      css: 'libvuegodot_css.macos.template_release.dylib',
+      desktop: 'libvuegodot_desktop.macos.template_release.universal.framework',
+    },
+    android: { css: 'libvuegodot_css.android.template_release.arm64.so' },
   }[platform]
-  if (!fs.existsSync(path.join(engine, `bin/libvuegodot_css.${library}`))) {
-    throw new Error(
-      `Run \`npm run build:native --workspace=packages/css${platform === 'android' ? ' -- --platform android --arch arm64' : ''}\` first`,
-    )
+  const addons = [[runtime, 'godot_js_runtime']]
+  for (const [name, library] of Object.entries(own)) {
+    const folder = path.join(root, `packages/${name}/addon/vuegodot_${name}`)
+    if (!fs.existsSync(path.join(folder, 'bin', library)))
+      throw new Error(
+        `Run \`npm run build:native --workspace=packages/${name}${platform === 'android' ? ' -- --platform android --arch arm64' : ''}\` first`,
+      )
+    addons.push([folder, `vuegodot_${name}`])
   }
   const project = path.join(
     artifacts,
@@ -261,10 +269,7 @@ export async function buildGodotProject(
 
   // The editor of this computer loads the add-ons too, also for an Android export.
   const kept = new Set(['macos', platform])
-  for (const [folder, name] of [
-    [runtime, 'godot_js_runtime'],
-    [engine, 'vuegodot_css'],
-  ]) {
+  for (const [folder, name] of addons) {
     const addon = path.join(project, 'addons', name)
     fs.cpSync(folder, addon, {
       recursive: true,
@@ -286,7 +291,9 @@ export async function buildGodotProject(
   }
   fs.writeFileSync(
     path.join(project, '.godot/extension_list.cfg'),
-    'res://addons/vuegodot_css/vuegodot_css.gdextension\nres://addons/godot_js_runtime/godot_js_runtime.gdextension\n',
+    addons
+      .map(([, name]) => `res://addons/${name}/${name}.gdextension\n`)
+      .join(''),
   )
 
   const add = (name, data) =>
@@ -338,6 +345,8 @@ renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
 textures/vram_compression/import_etc2_astc=true
 environment/defaults/default_clear_color=Color(1, 1, 1, 1)
+[vue_godot_desktop]
+macos/activation_policy="accessory"
 `,
   )
   fs.writeFileSync(
