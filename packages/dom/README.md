@@ -73,6 +73,7 @@ elements, and `isNativeTag` and `isCustomElement` keep their defaults.
 | `<godot-view>` | An element that shows its `control`, a Godot `Control` |
 | `createImageLoader(options?)` from `@vue-godot/dom/godot` | `platform.loadImage`: worker decoding, sizes, memory and disk cache |
 | `createAudioLoader(parent, options?)` from `@vue-godot/dom/godot` | `platform.loadAudio`: MP3, Ogg Vorbis and WAV for `Audio` and `<audio>` |
+| `createFilePicker(pickFiles, options?)` from `@vue-godot/dom/godot` | `platform.pickFiles` for `<input type="file">`: asks with `accept` and `multiple` of the field and reads the files |
 | `createStreamPlayer(options?)` from `@vue-godot/dom/godot` | `platform.playStream`: a `MediaStream` in `srcObject` of [`<video>` and `<audio>`](#video-of-a-call) |
 | `keepCookies(store)`, `createCookieFile(path?)` from `@vue-godot/dom/godot` | Cookies with an end stay for the next start |
 | `SceneView` from `@vue-godot/dom/godot` | A 3D scene for a `<godot-view>`. It renders only while it is on the screen. `AudioStreamPlayer3D` is heard from its camera |
@@ -82,13 +83,14 @@ elements, and `isNativeTag` and `isCustomElement` keep their defaults.
 ### Pictures, sounds, files and Back
 
 ```ts
+import { pickFiles } from '@vue-godot/device/files'
 import { openExternalUrl } from '@vue-godot/device/system'
-import { createAudioLoader, createImageLoader } from '@vue-godot/dom/godot'
+import { createAudioLoader, createFilePicker, createImageLoader } from '@vue-godot/dom/godot'
 
 document.platform = {
   loadImage: createImageLoader({ resolve: (url) => (url.startsWith('/') ? `res://public${url}` : url) }),
   loadAudio: createAudioLoader(node), // the players become children of this node
-  pickFiles: async (input) => openPicker(input.accept, input.multiple), // your function: `File` objects, or null
+  pickFiles: createFilePicker(pickFiles, { maxBytes: 20_000_000 }), // needs a `files` adapter, see below
 }
 document.onNavigate = ({ href }) => {
   if (/^(https?|mailto):/i.test(href)) openExternalUrl(href)
@@ -98,6 +100,8 @@ document.onNavigate = ({ href }) => {
 Check the address in `onNavigate`, as above. It can come from the content of a page, and `OS.shell_open()`, which `openExternalUrl()` calls, also opens `file:` addresses and paths of programs.
 
 Without `loadImage` pictures stay empty, without `loadAudio` `play()` rejects, without `pickFiles` a file field does nothing. Without `pickColor` the DOM shows a palette.
+
+`pickFiles()` of `@vue-godot/device` opens the dialog of the system once `installDesktop()` of [`@vue-godot/desktop`](../desktop/README.md#files) or `installAndroid()` of [`@vue-godot/android`](../android/README.md) ran. `platform.pickFiles` can also be a function of your own: `async (input) => files`, with `File` objects, or null when the user picked nothing. A field gets `change`, or `cancel` when nothing was picked or the picker failed. The content of a picked file is in the memory, so set `maxBytes`.
 
 A `MediaStream` without `playStream` gives a warning in the console and an `error` event, and `play()` rejects.
 

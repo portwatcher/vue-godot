@@ -5,6 +5,7 @@ import { SurfaceHost } from '@vue-godot/css/host'
 import { Callable, Control, DisplayServer, Engine, FileAccess, OS, RenderingServer, Vector2, Vector2i } from 'godot'
 import { createApp, h, reactive, vModelText, withDirectives } from 'vue'
 import type { HTMLDialogElement, HTMLElement, HTMLInputElement, HTMLSelectElement } from '../src/index'
+import { createFilePicker } from '../src/godot'
 import { runDesktopPage } from './desktop-page'
 import { createHost, type SurfaceJob } from './hosts'
 import { middle, Mouse } from './mouse'
@@ -494,6 +495,33 @@ export default class Desktop extends Control {
     await this.frames(6)
     page.append(view)
     equal('scroll by a script: at once, also when the box was away', [first, await scrolled(900)], [[500], [900]])
+
+    // -------------------------------------------------------- file field
+    const store = (name: string, text: string): string => {
+      const path = `user://${name}`
+      const written = FileAccess.open(path, FileAccess.ModeFlags.WRITE)!
+      written.store_string(text)
+      written.close()
+      return path
+    }
+    const asked: unknown[] = []
+    const choice = [['a.txt', 'Grüße'], ['empty.txt', '']].map(([name, text]) => ({ name, type: 'text/plain', lastModified: 1000, path: store(`desktop-${name}`, text) }))
+    document.platform = {
+      pickFiles: createFilePicker(async (options) => {
+        asked.push(options)
+        return choice
+      }, { maxBytes: 100 }),
+    }
+    const [chooser] = (await show('<input type="file" accept=".txt" multiple class="m-4">')) as HTMLInputElement[]
+    const changed = new Promise<void>((done) => chooser.addEventListener('change', () => done()))
+    await mouse.click(chooser)
+    await changed
+    const picked = chooser.files as File[]
+    equal('file field: the picked files', [asked, await Promise.all(picked.map(async (entry) => [entry.name, entry.type, entry.size, entry.lastModified, await entry.text()]))], [
+      [{ accept: '.txt', multiple: true, maxBytes: 100 }],
+      [['a.txt', 'text/plain', 7, 1000, 'Grüße'], ['empty.txt', 'text/plain', 0, 1000, '']],
+    ])
+    document.platform = {}
 
     page.remove()
     const found = await runDesktopPage(document as unknown as Parameters<typeof runDesktopPage>[0], mouse)
