@@ -10,10 +10,14 @@
 // `--engines godot-vapor,blink-vapor,webkit-vapor` run the same page compiled to Vapor, the mode of Vue 3.6 without a
 // virtual DOM. This needs `vue-vapor` and a DOM that supports it; VAPOR_CHECKOUT names another checkout that has them.
 //
-// More engines for single questions: blink-jitless, godot-low (only with --phases idle).
+// `--phases latency` measures from a key to its picture, and runs alone. `--waste 20`, `--square` and `--no-records` check
+// the measurement itself. `--no-steady` lets macOS lower the clock of the processor, as on a computer with nothing to do.
+//
+// More engines for single questions: blink-jitless, godot-low (only with --phases idle), and godot-default,
+// godot-vapor-default, godot-free, godot-vapor-free, godot-wake and godot-default-wake (only with latency).
 //
 // CHROME_BIN is Chrome for Testing, never the browser of the user. Needs Xcode for the host of WKWebView, and
-// `npm run build:native --workspace=packages/css`. No engine shows a window that somebody would notice.
+// `npm run build:native` in `packages/css` and `packages/desktop`. No engine shows a window that somebody would notice.
 // `docs/performance.md` says what each number means.
 import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
@@ -30,10 +34,21 @@ import {
   VIEWPORT,
 } from './bench-webview-build.mjs'
 import { printParts } from './bench-webview-parts.mjs'
+import {
+  blinkRecords,
+  presser,
+  printLatency,
+  readLatency,
+  readTimes,
+  timesOfGodot,
+  timesOfWebKit,
+} from './bench-webview-latency.mjs'
 import { printReport } from './bench-webview-report.mjs'
 import { startServer } from './bench-webview-server.mjs'
 
 const PHASES = ['steps', 'cost', 'idle', 'type']
+// From a key to its picture. It runs alone: Godot then draws only what changed, as an app does.
+const LATENCY = 'latency'
 const RATIO = 2
 const { values } = parseArgs({
   options: {
@@ -50,16 +65,45 @@ const { values } = parseArgs({
     out: { type: 'string', default: path.join(artifacts, 'mac.json') },
     report: { type: 'string', multiple: true },
     profile: { type: 'string' },
+    waste: { type: 'string', default: '0' },
+    square: { type: 'boolean', default: false },
+    records: { type: 'boolean', default: true },
+    steady: { type: 'boolean', default: true },
+    // Other exports in place of `race.app` and `race-vapor.app`, to compare two of them.
+    'godot-app': { type: 'string' },
+    'godot-vapor-app': { type: 'string' },
   },
+  allowNegative: true,
 })
+const latency = values.phases === LATENCY
+if (!latency && values.phases.includes(LATENCY))
+  throw new Error('`latency` runs alone')
+/** The environment for `times.m`, which writes into a new file for each process. */
+const timesFile = path.join(artifacts, 'times.txt')
+const recording = () => {
+  if (!latency) return {}
+  fs.rmSync(timesFile, { force: true })
+  return { RACE_TIMES: timesFile, RACE_PARTS: values.records ? '1' : '0' }
+}
+/** Starts the graphics process of Blink with `times.m`. CHROME_BIN can be a script, and macOS gives no library to those. */
+function launcher(folder, variables) {
+  const file = path.join(folder, 'graphics')
+  const lines = Object.entries({
+    ...variables,
+    DYLD_INSERT_LIBRARIES: path.join(artifacts, 'times.dylib'),
+  }).map(([name, value]) => `export ${name}='${value}'`)
+  fs.writeFileSync(file, `#!/bin/sh\n${lines.join('\n')}\nexec "$@"\n`, {
+    mode: 0o755,
+  })
+  return file
+}
 const wait = (time) => new Promise((done) => setTimeout(done, time))
 
 if (values.report) {
-  printReport(
-    values.report.flatMap(
-      (file) => JSON.parse(fs.readFileSync(file, 'utf8')).runs,
-    ),
+  const runs = values.report.flatMap(
+    (file) => JSON.parse(fs.readFileSync(file, 'utf8')).runs,
   )
+  ;(latency ? printLatency : printReport)(runs)
   process.exit()
 }
 if (values.quick)
@@ -80,12 +124,17 @@ const usage = (pids) =>
       )
     : []
 
+const running = new Set()
+let stopping = false
 /** Starts a program and ends it, and all that it started, when the run is over. */
 function start(command, args, options = {}) {
+  if (stopping) throw new Error('Stopped')
   const child = spawn(command, args, {
     stdio: ['pipe', 'pipe', 'pipe'],
     ...options,
   })
+  running.add(child)
+  child.on('close', () => running.delete(child))
   let output = ''
   for (const stream of [child.stdout, child.stderr])
     stream.on('data', (data) => (output += data))
@@ -106,32 +155,43 @@ function start(command, args, options = {}) {
   }
 }
 
+const askMac = (script) =>
+  execFileSync('osascript', ['-l', 'JavaScript', '-e', script], {
+    encoding: 'utf8',
+  }).trim()
+
 /** The last pixels of the screen. macOS stops drawing a window that nobody can see, and one pixel is enough. */
 let lastPixels = ''
 function corner() {
-  lastPixels ||= execFileSync(
-    'osascript',
-    [
-      '-l',
-      'JavaScript',
-      '-e',
-      "ObjC.import('AppKit'); const s = $.NSScreen.mainScreen, r = s.backingScaleFactor; (s.frame.size.width * r - 2) + ',' + (s.frame.size.height * r - 2)",
-    ],
-    { encoding: 'utf8' },
-  ).trim()
+  lastPixels ||= askMac(
+    "ObjC.import('AppKit'); const s = $.NSScreen.mainScreen, r = s.backingScaleFactor; (s.frame.size.width * r - 2) + ',' + (s.frame.size.height * r - 2)",
+  )
   return lastPixels
 }
+
+/** Without a lit screen nothing waits for its next picture, also with V-Sync. */
+const screenIsOn = () =>
+  askMac(
+    "ObjC.import('CoreGraphics'); ObjC.bindFunction('CGMainDisplayID', ['unsigned int', []]); ObjC.bindFunction('CGDisplayIsAsleep', ['int', ['unsigned int']]); $.CGDisplayIsAsleep($.CGMainDisplayID())",
+  ) === '0'
 
 const engines = {
   /** The export with the release template. An editor without a window gets a lower priority from macOS than the browsers have. */
   godot(
     server,
     config,
-    { fps = values.profile ? 0 : 60, lowProcessor = false, vapor = false } = {},
+    {
+      fps = values.profile ? 0 : 60,
+      lowProcessor = false,
+      vapor = false,
+      vsync = false,
+      flags = [],
+    } = {},
   ) {
     let program
     const pid = () => program.child.pid
     const job = path.join(artifacts, 'job.json')
+    const tell = (line) => program.child.stdin.write(`${line}\n`)
     return {
       launch: () => {
         fs.writeFileSync(
@@ -139,8 +199,8 @@ const engines = {
           JSON.stringify({
             config,
             fps,
-            lowProcessor,
-            counts: true,
+            lowProcessor: lowProcessor || latency,
+            counts: !latency,
             ...(values.picture && {
               picture: path.join(
                 artifacts,
@@ -152,18 +212,19 @@ const engines = {
         const args = [
           '--audio-driver',
           'Dummy',
-          '--disable-vsync',
+          ...(vsync ? [] : ['--disable-vsync']),
           '--position',
           corner(),
           '--resolution',
           VIEWPORT.map((length) => length * RATIO).join('x'),
+          ...flags,
           '--',
           job,
         ]
         program = start(
           path.join(
-            artifacts,
-            vapor ? 'race-vapor.app' : 'race.app',
+            values[vapor ? 'godot-vapor-app' : 'godot-app'] ??
+              path.join(artifacts, vapor ? 'race-vapor.app' : 'race.app'),
             'Contents/MacOS/race',
           ),
           args,
@@ -171,10 +232,14 @@ const engines = {
             env: {
               ...process.env,
               DYLD_INSERT_LIBRARIES: path.join(artifacts, 'quiet.dylib'),
+              ...recording(),
             },
           },
         )
       },
+      press: presser((text) => tell(`key ${text}`)),
+      times: () => {},
+      latency: (result) => timesOfGodot(readTimes(timesFile), result),
       usage: () => usage([pid()]),
       page: pid,
       stop: () => program?.stop(),
@@ -190,6 +255,7 @@ const engines = {
     let browser
     let page
     let pids = []
+    let records
     const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'race-blink-'))
     const url = `${server.origin}/${vapor ? 'vapor.html' : ''}?${encodeURIComponent(JSON.stringify(config))}`
     return {
@@ -214,6 +280,9 @@ const engines = {
           '--remote-debugging-port=0',
           `--user-data-dir=${profile}`,
           ...flags,
+          ...(latency
+            ? [`--gpu-launcher=${launcher(profile, recording())}`]
+            : []),
           `--app=${url}`,
         ])
       },
@@ -227,6 +296,7 @@ const engines = {
           .pages()
           .find((page) => page.url().startsWith(server.origin))
         const session = await browser.newBrowserCDPSession()
+        if (latency) records = await blinkRecords(session, page, values)
         const { processInfo } = await session.send('SystemInfo.getProcessInfo')
         // A browser also has spare renderers, sound and camera services. A WebView has none of them.
         const [renderer] = processInfo
@@ -242,6 +312,9 @@ const engines = {
       usage: () => usage(pids),
       page: () => pids[0],
       key: (text) => page.keyboard.press(text === ' ' ? 'Space' : text),
+      press: presser((text) => page.keyboard.press(text)),
+      times: (part) => records[part](),
+      latency: (result) => records.read(readTimes(timesFile), result),
       picture: (file) => page.screenshot({ path: file }),
       stop: async () => {
         await browser?.close().catch(() => {})
@@ -277,7 +350,9 @@ const engines = {
           .on('line', (line) => {
             const said = JSON.parse(line)
             if (said.event === 'pids') pids = said.pids
-            told[said.event] = said.time ?? true
+            if (said.event === 'clock') (told.clock ??= []).push(said)
+            else if (said.event === 'times') told.times = said
+            else told[said.event] = said.time ?? true
           })
       },
       usage: () => usage(pids),
@@ -286,6 +361,17 @@ const engines = {
           (a, b) => b.cpuMs - a.cpuMs,
         )[0].pid,
       key: (text) => void program.child.stdin.write(`key ${text}\n`),
+      press: presser((text) => program.child.stdin.write(`press ${text}\n`)),
+      times: async (part) => {
+        program.child.stdin.write(part === 'end' ? 'clock\ntimes\n' : 'clock\n')
+        for (
+          let i = 0;
+          i < 50 && !told[part === 'end' ? 'times' : 'clock'];
+          i++
+        )
+          await wait(100)
+      },
+      latency: (result) => timesOfWebKit(told, result),
       picture: async (file) => {
         program.child.stdin.write(`picture ${file}\n`)
         for (let i = 0; i < 50 && !told.picture; i++) await wait(100)
@@ -306,6 +392,19 @@ const variants = {
   ),
   // What is left of Blink without its compilers.
   'blink-jitless': [engines.blink, { flags: ['--js-flags=--jitless'] }],
+  // As a new project runs: V-Sync, no other limit for the frames, and a pause of 6.9 ms after each. Only with `latency`, and only
+  // while the screen is on.
+  'godot-default': [engines.godot, { fps: 0, vsync: true }],
+  'godot-vapor-default': [engines.godot, { fps: 0, vsync: true, vapor: true }],
+  // The same without V-Sync, so the screen can be off.
+  'godot-free': [engines.godot, { fps: 0 }],
+  'godot-vapor-free': [engines.godot, { fps: 0, vapor: true }],
+  // Godot waits for the next frame in a way that a key can end. It does so only while its support for screen readers is on.
+  'godot-wake': [engines.godot, { flags: ['--accessibility', 'always'] }],
+  'godot-default-wake': [
+    engines.godot,
+    { fps: 0, vsync: true, flags: ['--accessibility', 'always'] },
+  ],
   // Godot draws only when something changed. The tests of single changes wait for each frame, so only `idle` works.
   'godot-low': [engines.godot, { lowProcessor: true }],
 }
@@ -326,7 +425,18 @@ if (!values['skip-build']) {
 
 const server = await startServer(site)
 const runs = []
-process.on('SIGINT', () => process.exit(130))
+const steady =
+  latency && values.steady && start(path.join(artifacts, 'steady'), [])
+// Stopped from outside, it first closes the browser and the apps that it started.
+let engine
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'])
+  process.on(signal, async () => {
+    if (stopping) return
+    stopping = true
+    await Promise.allSettled([engine?.stop(), steady && steady.stop()])
+    process.exit(130)
+  })
+process.on('exit', () => running.forEach((child) => child.kill('SIGKILL')))
 try {
   for (let round = 0; round < Number(values.starts); round++) {
     for (const page of values.pages.split(',')) {
@@ -347,11 +457,14 @@ try {
             .split(',')
             .filter(
               (phase) =>
-                page === 'list' || ['steps', 'cost', 'profile'].includes(phase),
+                page === 'list' ||
+                ['steps', 'cost', 'profile', LATENCY].includes(phase),
             ),
           step: values.profile,
+          waste: Number(values.waste),
+          square: values.square,
         }
-        const engine = create(name, server, config)
+        engine = create(name, server, config)
         const { hello } = engine
         // The page waits for the answer, so it still shows its first content.
         engine.hello = async (pid) => {
@@ -379,7 +492,15 @@ try {
         }
         const load = os.loadavg()[0]
         const started = Date.now()
+        const needsScreen = name.includes('-default')
         try {
+          const lit = () => {
+            const on = screenIsOn()
+            if (needsScreen && !on)
+              throw new Error('The screen is off, so V-Sync does nothing')
+            return on
+          }
+          const before = latency && lit()
           const result = await server.race(engine, engine.launch)
           runs.push({
             name,
@@ -387,8 +508,15 @@ try {
             round,
             started,
             load: [load, os.loadavg()[0]],
+            ...(latency && { screen: [before, lit()] }),
             presented: engine.told?.presented,
             ...result,
+            ...(latency &&
+              !result.errors.length &&
+              (await readLatency(engine, result, {
+                ...values,
+                anyRate: /-(default|free|wake)$/.test(name),
+              }))),
             log: engine.log(),
           })
           console.error(
@@ -396,7 +524,9 @@ try {
           )
         } catch (error) {
           console.error(
-            `${config.run}: ${error.message}\n${engine.log()?.join('\n')}`,
+            [`${config.run}: ${error.message}`, ...(engine.log() ?? [])].join(
+              '\n',
+            ),
           )
           runs.push({
             name,
@@ -427,5 +557,6 @@ try {
   }
 } finally {
   server.close()
+  if (steady) await steady.stop()
 }
-if (!values.profile) printReport(runs)
+if (!values.profile) (latency ? printLatency : printReport)(runs)
