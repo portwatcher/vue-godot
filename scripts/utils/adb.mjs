@@ -46,6 +46,9 @@ function onDevice(args) {
   return ['-s', selected, ...args]
 }
 
+/** The program and its arguments, for spawn(). */
+export const adbCommand = (...args) => [adbPath, onDevice(args)]
+
 export const adb = (...args) =>
   execFileSync(adbPath, onDevice(args), { encoding: 'utf-8', maxBuffer })
 

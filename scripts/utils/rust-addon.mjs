@@ -33,6 +33,20 @@ function androidEnvironment() {
   return { ...rest, ANDROID_HOME: '', ANDROID_NDK_ROOT: ndk }
 }
 
+/** The compilers of the NDK for crates with C code, such as the ones with cryptography. A crate without it needs none of them. */
+function androidCompilers(ndk, rustTarget) {
+  const host = process.platform === 'darwin' ? 'darwin-x86_64' : 'linux-x86_64'
+  const tool = (name) => path.join(ndk, 'toolchains/llvm/prebuilt', host, 'bin', name)
+  const compiler = tool(`${rustTarget}${ANDROID_API_LEVEL}-clang`)
+  const name = rustTarget.replaceAll('-', '_')
+  return {
+    [`CC_${name}`]: compiler,
+    [`CXX_${name}`]: `${compiler}++`,
+    [`AR_${name}`]: tool('llvm-ar'),
+    [`CARGO_TARGET_${name.toUpperCase()}_LINKER`]: compiler,
+  }
+}
+
 /** Another `rustc` can come first in PATH. It ignores rust-toolchain.toml and lacks the targets of rustup. */
 export function pinnedRustc(directory) {
   for (const rustup of ['rustup', path.join(os.homedir(), '.cargo/bin/rustup')]) {
@@ -73,10 +87,14 @@ export async function buildRustAddon({ packageRoot, library, bin, args }) {
   const nativeRoot = path.join(packageRoot, 'native')
   const jobs = String(Math.min(6, os.availableParallelism()))
   const android = platform === 'android'
+  const env = android ? androidEnvironment() : process.env
 
   const cargo = ['build', '--profile', profile, '--locked', '--jobs', jobs, '--target', rustTarget, '--manifest-path', 'core/Cargo.toml']
   // The shell takes the library from here, wherever the user's own setting points.
-  run('cargo', [...cargo, '--target-dir', 'core/target'], { cwd: nativeRoot, env: { ...process.env, ...pinnedRustc(nativeRoot) } })
+  run('cargo', [...cargo, '--target-dir', 'core/target'], {
+    cwd: nativeRoot,
+    env: { ...process.env, ...pinnedRustc(nativeRoot), ...(android ? androidCompilers(env.ANDROID_NDK_ROOT, rustTarget) : {}) },
+  })
   await buildShell({
     nativeRoot,
     bin,
@@ -88,6 +106,6 @@ export async function buildRustAddon({ packageRoot, library, bin, args }) {
       ...(android ? [`android_api_level=${ANDROID_API_LEVEL}`] : []),
       `core=core/target/${rustTarget}/${profile}/lib${library}.a`,
     ],
-    env: android ? androidEnvironment() : process.env,
+    env,
   })
 }

@@ -68,7 +68,13 @@ export function installAndroid(options: InstallAndroidOptions = {}): AndroidInst
       ...createAndroidFiles(),
       createAndroidMicrophone(),
       createAndroidCamera(),
-      { adapter: createMicrophoneMediaDevicesAdapter(ANDROID_PLUGIN_NAME, () => androidStatus('media-devices')) },
+      {
+        adapter: createMicrophoneMediaDevicesAdapter(
+          ANDROID_PLUGIN_NAME,
+          () => androidStatus('media-devices'),
+          () => nativeAndroid.readMicrophones(),
+        ),
+      },
       createAndroidAudioSession(),
       createAndroidSystem(),
       createAndroidNetwork(),

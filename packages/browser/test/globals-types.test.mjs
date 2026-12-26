@@ -40,6 +40,12 @@ const permission: PermissionStatus = await navigator.permissions.query({
 const online: boolean = navigator.onLine
 const geolocation = navigator.geolocation
 const mediaDevices = navigator.mediaDevices
+const devices: MediaDeviceInfo[] = (await mediaDevices?.enumerateDevices()) ?? []
+const kind: MediaDeviceKind | undefined = devices[0]?.kind
+void kind
+const missing: OverconstrainedError = new OverconstrainedError('deviceId')
+const constraint: string = missing.constraint
+void constraint
 const stream = await mediaDevices?.getUserMedia({ video: true })
 const tracks: MediaStreamTrack[] = stream?.getVideoTracks() ?? []
 const together: MediaStream = new MediaStream(tracks)

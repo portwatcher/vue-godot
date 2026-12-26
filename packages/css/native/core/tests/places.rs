@@ -154,6 +154,40 @@ fn a_style_between_two_updates_leaves_the_lists_alone() {
     assert_eq!([2, 3, 4].map(|id| shows(&page, id)), [true, false, false]);
 }
 
+/// `.shut` counts only on a `.stem` that comes first, so on another one it marks nothing. What comes into that one later has
+/// a place of its own all the same: its list has no rule for the `.bud` of a `.stem` without the class.
+#[test]
+fn a_change_that_marks_nothing_makes_another_place() {
+    for (deep, id) in [(false, 3), (true, 4)] {
+        let mut page = Page::new(&[
+            (1, 0, "div", "", ""),
+            (2, 1, "p", "", ""),
+            (7, 2, "p", "", ""),
+            (3, 2, "div", "stem", ""),
+            (4, 3, "div", "", ""),
+            (5, 4, "p", "", ""),
+            (6, 1, "p", "", ""),
+        ]);
+        page.engine.places.checked = false;
+        page.flush();
+        page.engine.set_attribute(3, "class", Some("stem shut"));
+        page.flush();
+        // Two in the one with the class: the second one writes the list. Then one in a first `.stem` without it.
+        for new in [10, 11] {
+            page.engine.create_element(new, "div");
+            page.engine.set_attribute(new, "class", Some("bud"));
+            page.engine.insert(new, id, 0);
+            page.flush();
+        }
+        for (new, tag, class, parent) in [(20, "div", "stem", 6), (21, "div", "", 20), (22, "div", "bud", if deep { 21 } else { 20 })] {
+            page.engine.create_element(new, tag);
+            page.engine.set_attribute(new, "class", Some(class));
+            page.engine.insert(new, parent, 0);
+        }
+        assert_eq!([above(&mut page, 10), above(&mut page, 11), above(&mut page, 22)], [0.0, 0.0, 16.0], "deep: {deep}");
+    }
+}
+
 #[test]
 fn every_change_of_a_place_reaches_its_element() {
     let mut page = Page::new(&[

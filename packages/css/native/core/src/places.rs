@@ -5,13 +5,14 @@
 //! element of a place looks through all rules, and the second one writes down what it finds: the rules that match, and
 //! the selectors that depend on more than the place, such as `:first-child`. Every element tests the latter by itself.
 //!
-//! A place is only right while its element gets its style: what changes a place also marks the element. So `restyle_node`
-//! names the element whose place counts, and all other calls look through the rules again.
+//! A place is only right during one update of the styles: a change marks an element only when a rule can have another answer,
+//! and other changes make another place too. So the numbers of the parents last for one update, `restyle_node` names the
+//! element whose place counts, and all other calls look through the rules again.
 
 use crate::dom::{match_simple, matches, matches_place, Element, NodeId, Tree, NONE};
 use crate::engine::Engine;
 use crate::quick::{QuickMap, QuickSet};
-use crate::table::{reach, IndexedSelector, Selector};
+use crate::table::{reach, IndexedSelector, Reach, Selector};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
@@ -74,11 +75,18 @@ pub struct Places {
     held: usize,
     sets: QuickSet<Rc<[u32]>>,
     current: Option<Current>,
+    /// Counts the updates of the styles.
+    update: u32,
     /// Tests look through the rules also when a list is there, and compare.
     pub checked: bool,
 }
 
 impl Places {
+    /// Everything can be different since the last update.
+    pub(crate) fn next_update(&mut self) {
+        self.update = self.update.checked_add(1).unwrap_or(1);
+    }
+
     /// The number for `key`, and whether it is new.
     fn number(&mut self) -> (u64, bool) {
         if let Some(place) = self.known.get(&self.key[..]) {
@@ -148,8 +156,6 @@ impl Places {
 impl Engine {
     /// The style of this element is computed now, so its place counts until `leave_place`.
     pub(crate) fn enter_place(&mut self, node: NodeId) {
-        // `place_below` asks again. Without children nobody does, and the element can change before it gets one.
-        self.nodes[node as usize].place_below = 0;
         let above = self.place_below(self.nodes[node as usize].parent);
         let (place, fresh) = self.number_place(node, above, reach::SELF);
         self.places.current = Some(Current { node, place, fresh });
@@ -164,24 +170,24 @@ impl Engine {
         if node == NONE {
             return 0;
         }
-        let known = self.nodes[node as usize].place_below;
-        if known != 0 {
-            return known;
+        let slot = &self.nodes[node as usize];
+        if slot.place_update == self.places.update {
+            return slot.place_below;
         }
         let above = self.place_below(self.nodes[node as usize].parent);
         let (place, _) = self.number_place(node, above, reach::DESCENDANTS);
-        self.nodes[node as usize].place_below = place;
+        let slot = &mut self.nodes[node as usize];
+        (slot.place_below, slot.place_update) = (place, self.places.update);
         place
     }
 
-    /// The place for rules with this reach. A class that only reaches siblings is no part of it: its change does not
-    /// mark the element.
+    /// The place for rules with this reach. A class that only reaches siblings is no part of it.
     fn number_place(&mut self, node: NodeId, above: u64, wanted: u8) -> (u64, bool) {
         let mut key = std::mem::take(&mut self.places.key);
         key.clear();
         if let Some(element) = self.element(node) {
             let sheet = &self.sheet;
-            let counts = |reached: Option<&u8>| reached.is_some_and(|r| r & wanted != 0);
+            let counts = |reach: Option<&Reach>| reach.is_some_and(|r| r.ever & wanted != 0);
             let id = if element.id != 0 && counts(sheet.id_reach.get(&element.id)) { element.id } else { 0 };
             key.extend([u32::from(wanted), above as u32, (above >> 32) as u32, element.tag, id, element.state & sheet.states_of[usize::from(wanted == reach::DESCENDANTS)], 0]);
             let start = key.len();

@@ -96,10 +96,43 @@ pub struct Keyframe {
 pub mod reach {
     pub const SELF: u8 = 1;
     pub const DESCENDANTS: u8 = 2;
+    /// All later siblings, with what is in them.
     pub const SIBLINGS: u8 = 4;
     pub const ANCESTORS: u8 = 8;
     /// Siblings of the element and of what is above it, also the earlier ones: `:has(+ x)`.
     pub const EARLIER: u8 = 16;
+    /// The next element, with what is in it.
+    pub const NEXT: u8 = 32;
+    /// These can be a whole page, so the sheet knows of which elements they are true: `Reach::asked`.
+    pub const WIDE: u8 = DESCENDANTS | SIBLINGS | NEXT;
+}
+
+/// What a change of one class, id, attribute or state can restyle.
+#[derive(Default)]
+pub struct Reach {
+    /// All that a rule can ask for, from some element.
+    pub ever: u8,
+    /// For every element: all but the wide ones.
+    pub always: u8,
+    /// Indexes into `Sheet::asked`. The wide ones, for the elements that one of these selectors is about.
+    pub asked: Vec<u32>,
+}
+
+/// The `:has()` around a selector.
+#[derive(Clone, Copy)]
+struct InHas {
+    /// What the element that has it reaches.
+    reached: u8,
+    /// The selector stands in the list itself, not in an `:is()` or `:not()` there.
+    listed: bool,
+}
+
+/// A part of a selector that is about one element, without `:has()`. While it does not match, nothing beyond the element
+/// depends on this element.
+#[derive(Debug, PartialEq)]
+pub struct Asked {
+    pub selector: Selector,
+    pub reached: u8,
 }
 
 #[derive(Default)]
@@ -114,14 +147,15 @@ pub struct Sheet {
     pub registered: HashMap<Atom, Registered>,
     pub keyframes: HashMap<Atom, Vec<Keyframe>>,
     pub font_faces: Vec<Rc<[Decl]>>,
-    pub class_reach: QuickMap<Atom, u8>,
-    pub id_reach: QuickMap<Atom, u8>,
-    pub attr_reach: QuickMap<Atom, u8>,
+    pub class_reach: QuickMap<Atom, Reach>,
+    pub id_reach: QuickMap<Atom, Reach>,
+    pub attr_reach: QuickMap<Atom, Reach>,
     /// The different `Simple::Attr` about each attribute.
     pub attr_questions: QuickMap<Atom, Vec<Simple>>,
-    pub state_reach: [u8; 32],
+    pub state_reach: [Reach; 32],
     /// The same the other way round: the states whose change can restyle the element, and those for what is below it.
     pub states_of: [u32; 2],
+    pub asked: Vec<Asked>,
     /// Reach of a change of an element's children (`:nth-child`, sibling combinators, `:has()`).
     pub structure_reach: u8,
     /// A rule counts siblings from the end, so a new one at the end changes all before it. `:last-child` alone does not.
@@ -354,7 +388,7 @@ impl Sheet {
                 decls,
             });
             for selector in selectors {
-                self.record_reach(&selector, reach::SELF, &[]);
+                self.record_reach(&selector, reach::SELF, &[], None, None);
                 self.index(rule, Rc::new(selector));
             }
         }
@@ -379,34 +413,48 @@ impl Sheet {
         }
     }
 
-    /// `outer` holds what is also asked of the element of the first compound, when the selector stands in `:is()`.
-    fn record_reach(&mut self, selector: &Selector, base: u8, outer: &[Simple]) {
+    /// Notes what each part of a selector asks. When it stands in `:is()`, `:not()` or `:has()`, `base` is what the part
+    /// around it reaches. In the first two its first compound is about the same element: `outer` holds what else is asked of
+    /// that one, and `whole` is the index of the part around it. `has` is about the `:has()` around all of it.
+    fn record_reach(&mut self, selector: &Selector, base: u8, outer: &[Simple], whole: Option<u32>, has: Option<InHas>) {
         let mut reached = base;
         for (index, compound) in selector.compounds.iter().enumerate() {
             if index > 0 {
+                // `combinator` is stored on the right-hand compound. The nearest one says where everything further right is.
                 let joined = selector.compounds[index - 1].combinator;
-                // `combinator` is stored on the right-hand compound.
-                reached = match joined {
-                    3 | 4 => (reached & !reach::SELF) | reach::SIBLINGS,
-                    _ => (reached & !reach::SELF) | reach::DESCENDANTS,
+                let beside = matches!(joined, 3 | 4);
+                reached = match has {
+                    // Every element that the list of `:has()` names is in the one that has it, or beside it. `mark_subjects`
+                    // finds that one, and only that one can have another answer.
+                    Some(has) if has.listed => base,
+                    // In an `:is()` of that list, this part can also be about an element around that one, or about itself.
+                    Some(has) => (reached | has.reached) & !reach::SELF | if beside { reach::SIBLINGS } else { reach::DESCENDANTS },
+                    None if joined == 3 && reached & (reach::SIBLINGS | reach::NEXT) == 0 => reach::NEXT,
+                    None if beside => reach::SIBLINGS,
+                    None => reach::DESCENDANTS,
                 };
-                if matches!(joined, 3 | 4) {
+                if beside {
                     self.structure_reach |= reach::SIBLINGS;
                 }
             }
+            let plain = |c: &Compound| c.simples.iter().filter(|s| !s.has_has()).cloned().collect::<Vec<_>>();
             let around = |own: &Compound| {
-                let mut plain = own.simples.iter().filter(|s| !s.has_has()).cloned().collect::<Vec<_>>();
+                let mut plain = plain(own);
                 if index == 0 {
                     plain.extend_from_slice(outer);
                 }
                 plain
             };
+            let part = match whole.filter(|_| index == 0) {
+                None if reached & reach::WIDE != 0 => Some(self.ask(plain(compound), reached)),
+                whole => whole,
+            };
             for simple in &compound.simples {
                 match simple {
-                    Simple::Class(a) => *self.class_reach.entry(*a).or_insert(0) |= reached,
-                    Simple::Id(a) => *self.id_reach.entry(*a).or_insert(0) |= reached,
+                    Simple::Class(a) => self.class_reach.entry(*a).or_default().add(reached, part),
+                    Simple::Id(a) => self.id_reach.entry(*a).or_default().add(reached, part),
                     Simple::Attr { name, .. } => {
-                        *self.attr_reach.entry(*name).or_insert(0) |= reached;
+                        self.attr_reach.entry(*name).or_default().add(reached, part);
                         let questions = self.attr_questions.entry(*name).or_default();
                         if !questions.contains(simple) {
                             questions.push(simple.clone());
@@ -418,14 +466,14 @@ impl Sheet {
                         }
                         for bit in 0..32 {
                             if bits & (1 << bit) != 0 {
-                                self.state_reach[bit] |= reached;
+                                self.state_reach[bit].add(reached, part);
                             }
                         }
                     }
                     Simple::Is(list) | Simple::Not(list) => {
                         let around = around(compound);
                         for inner in list {
-                            self.record_reach(inner, reached, &around);
+                            self.record_reach(inner, reached, &around, part, has.map(|has| InHas { listed: false, ..has }));
                         }
                     }
                     Simple::Has(list) => {
@@ -435,16 +483,14 @@ impl Sheet {
                             if matches!(first, 3 | 4) {
                                 up |= reach::EARLIER;
                             }
-                            self.record_reach(inner, reached | up, &[]);
+                            self.record_reach(inner, up, &[], None, Some(InHas { reached, listed: true }));
                         }
                         self.structure_reach |= up;
                         let mut compounds = vec![Compound { combinator: compound.combinator, simples: around(compound) }];
-                        compounds.extend(selector.compounds[index + 1..].iter().map(|c| {
-                            Compound { combinator: c.combinator, simples: c.simples.iter().filter(|s| !s.has_has()).cloned().collect() }
-                        }));
+                        compounds.extend(selector.compounds[index + 1..].iter().map(|c| Compound { combinator: c.combinator, simples: plain(c) }));
                         let subject = HasSubject {
                             selector: Selector { pseudo: 0, specificity: 0, compounds },
-                            reached: reached & (reach::SELF | reach::DESCENDANTS | reach::SIBLINGS),
+                            reached: reached & (reach::SELF | reach::WIDE),
                             earlier: up & reach::EARLIER != 0,
                         };
                         if !self.has_subjects.contains(&subject) {
@@ -459,6 +505,27 @@ impl Sheet {
                     _ => {}
                 }
             }
+        }
+    }
+
+    /// The index of a part of a selector.
+    fn ask(&mut self, simples: Vec<Simple>, reached: u8) -> u32 {
+        let selector = Selector { pseudo: 0, specificity: 0, compounds: vec![Compound { combinator: 0, simples }] };
+        let next = Asked { selector, reached: reached & reach::WIDE };
+        let index = self.asked.iter().position(|a| *a == next).unwrap_or_else(|| {
+            self.asked.push(next);
+            self.asked.len() - 1
+        });
+        index as u32
+    }
+}
+
+impl Reach {
+    fn add(&mut self, reached: u8, part: Option<u32>) {
+        self.ever |= reached;
+        self.always |= reached & !reach::WIDE;
+        if let Some(part) = part.filter(|p| !self.asked.contains(p)) {
+            self.asked.push(part);
         }
     }
 }

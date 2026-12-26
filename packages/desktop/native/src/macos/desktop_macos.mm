@@ -764,6 +764,7 @@ PackedStringArray supported_features() {
 		features.push_back("screen-state");
 	}
 	features.push_back("microphone-capture");
+	features.push_back("microphone-list");
 	if (@available(macOS 14.0, *)) {
 		features.push_back("screen-capture");
 	}
@@ -2518,26 +2519,36 @@ void mic_feed_buffer(vgd_macos::MicStream *stream, MicWake *wake, AVAudioPCMBuff
 	}
 }
 
+// `fallback` when the object does not have the property.
+template <typename Value>
+Value core_audio_value(AudioObjectID object, AudioObjectPropertySelector selector, Value fallback) {
+	const AudioObjectPropertyAddress address = { selector, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+	Value value = fallback;
+	UInt32 size = sizeof(value);
+	return AudioObjectGetPropertyData(object, &address, 0, nullptr, &size, &value) == noErr ? value : fallback;
+}
+
 NSString *core_audio_device_name(AudioDeviceID device) {
-	AudioObjectPropertyAddress name_address = { kAudioObjectPropertyName, kAudioObjectPropertyScopeGlobal,
-		kAudioObjectPropertyElementMain };
-	CFStringRef name = nullptr;
-	UInt32 size = sizeof(name);
-	if (AudioObjectGetPropertyData(device, &name_address, 0, nullptr, &size, &name) != noErr || name == nullptr) {
-		return @"";
-	}
-	return (__bridge_transfer NSString *)name;
+	CFStringRef name = core_audio_value<CFStringRef>(device, kAudioObjectPropertyName, nullptr);
+	return name == nullptr ? @"" : (__bridge_transfer NSString *)name;
 }
 
 AudioDeviceID default_input_device() {
-	AudioObjectPropertyAddress address = { kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal,
+	return core_audio_value<AudioDeviceID>(kAudioObjectSystemObject, kAudioHardwarePropertyDefaultInputDevice, kAudioObjectUnknown);
+}
+
+// Whether a user would call it a microphone. AVAudioEngine has a private aggregate device for itself while it records.
+bool is_microphone(AudioDeviceID device) {
+	const AudioObjectPropertyAddress streams = { kAudioDevicePropertyStreams, kAudioObjectPropertyScopeInput,
 		kAudioObjectPropertyElementMain };
-	AudioDeviceID device = kAudioObjectUnknown;
-	UInt32 size = sizeof(device);
-	if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, 0, nullptr, &size, &device) != noErr) {
-		return kAudioObjectUnknown;
+	UInt32 size = 0;
+	if (AudioObjectGetPropertyDataSize(device, &streams, 0, nullptr, &size) != noErr || size == 0 ||
+			core_audio_value<UInt32>(device, kAudioDevicePropertyIsHidden, 0) != 0) {
+		return false;
 	}
-	return device;
+	CFDictionaryRef parts = core_audio_value<CFDictionaryRef>(device, kAudioAggregateDevicePropertyComposition, nullptr);
+	NSDictionary *aggregate = (__bridge_transfer NSDictionary *)parts;
+	return ![aggregate[@kAudioAggregateDeviceIsPrivateKey] boolValue];
 }
 
 void mic_schedule_restart(int64_t session);
@@ -3207,6 +3218,38 @@ Dictionary microphone_capture_drain(int64_t session) {
 	result["dropped"] = chain ? (int64_t)chain->dropped() : (int64_t)0;
 	result["session"] = session;
 	result["running"] = session != 0 && g_mic_session.load() == session;
+	return result;
+}
+
+Array microphone_devices() {
+	Array result;
+	const AudioObjectPropertyAddress address = { kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal,
+		kAudioObjectPropertyElementMain };
+	UInt32 size = 0;
+	if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &address, 0, nullptr, &size) != noErr) {
+		return result;
+	}
+	std::vector<AudioDeviceID> devices(size / sizeof(AudioDeviceID));
+	if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, 0, nullptr, &size, devices.data()) != noErr) {
+		return result;
+	}
+	devices.resize(size / sizeof(AudioDeviceID));
+	const AudioDeviceID standard = default_input_device();
+	for (const AudioDeviceID device : devices) {
+		CFStringRef uid = is_microphone(device) ? core_audio_value<CFStringRef>(device, kAudioDevicePropertyDeviceUID, nullptr) : nullptr;
+		if (uid == nullptr) {
+			continue;
+		}
+		Dictionary entry;
+		// The UID can have a serial number or a Bluetooth address in it.
+		entry["id"] = to_godot((__bridge_transfer NSString *)uid).sha256_text();
+		entry["name"] = to_godot(core_audio_device_name(device));
+		if (device == standard) {
+			result.push_front(entry);
+		} else {
+			result.push_back(entry);
+		}
+	}
 	return result;
 }
 
