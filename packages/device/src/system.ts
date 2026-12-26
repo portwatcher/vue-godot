@@ -183,11 +183,11 @@ function findWindow(windowId: number): Window | null {
   }
 }
 
-function hasSystemFocus(windowId: number): boolean {
-  return (
-    !DISPLAYS_WITHOUT_FOCUS_ANSWER.includes(getDisplayServerName()) &&
-    safeBoolean(() => DisplayServer.window_is_focused(windowId))
-  )
+/** Null where the system does not say. */
+function readSystemFocus(windowId: number): boolean | null {
+  return DISPLAYS_WITHOUT_FOCUS_ANSWER.includes(getDisplayServerName())
+    ? null
+    : safeBoolean(() => DisplayServer.window_is_focused(windowId))
 }
 
 /**
@@ -202,14 +202,15 @@ function connectWindow(
   if (!node) return null
 
   let connected = true
-  let focused = hasSystemFocus(windowId)
+  // While it is not known, the first event always counts: most apps listen when they already have the focus.
+  let focused = readSystemFocus(windowId)
   const dispatch = (windowEvent: DisplayServer.WindowEvent) => {
     // Godot still calls a handler that another one disconnected during the same event.
     if (!connected) return
     const type = toAppLifecycleEventType(windowEvent)
     if (type === 'focus' || type === 'blur') {
       // A window that Godot draws inside this one, for example an open menu, takes only the focus of the node.
-      const now = type === 'focus' || hasSystemFocus(windowId)
+      const now = type === 'focus' || readSystemFocus(windowId) === true
       if (now === focused) return
       focused = now
     }

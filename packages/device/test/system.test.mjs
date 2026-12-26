@@ -236,6 +236,28 @@ test('a window inside the main window does not take the focus of the app', () =>
   wayland.disconnect()
 })
 
+for (const displayServerName of ['Wayland', 'web']) {
+  test(`the first change of the focus counts where the system does not say who has it: ${displayServerName}`, () => {
+    resetDisplayServer()
+    const { root } = resetTree()
+    globalThis.__vueGodotDeviceMockDisplayServer.displayServerName = displayServerName
+    // Most apps listen when they already have the focus, and no event tells them so.
+    for (const [first, second, expected] of [
+      ['focus_exited', 'focus_entered', ['inactive', 'active']],
+      ['focus_entered', 'focus_exited', ['active', 'inactive']],
+    ]) {
+      const states = []
+      const subscription = onAppStateChange(({ state }) => states.push(state))
+      root[first].emit()
+      root[first].emit()
+      assert.deepEqual(states, expected.slice(0, 1))
+      root[second].emit()
+      assert.deepEqual(states, expected)
+      subscription.disconnect()
+    }
+  })
+}
+
 test('a handler that another one disconnects does not get the event', () => {
   resetDisplayServer()
   const { root } = resetTree()
