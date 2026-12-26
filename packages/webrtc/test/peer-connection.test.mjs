@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
-import { certificateReads, opened, running } from './fake-core.mjs'
+import { certificateReads, opened, quiet, running } from './fake-core.mjs'
 
 const { GodotRTCPeerConnection: RTCPeerConnection } = await import('../dist/peer-connection.js')
 const { GodotMediaStream, GodotMediaStreamTrack } = await import('../../browser/dist/index.js')
 
-const wait = (ms = 15) => new Promise((resolve) => setTimeout(resolve, ms))
 const once = (target, type) => new Promise((resolve) => target.addEventListener(type, resolve, { once: true }))
 const error = (name) => (thrown) => thrown.name === name || assert.fail(`${thrown.name}: ${thrown.message}`)
 const track = (kind) => new GodotMediaStreamTrack({ id: randomUUID(), kind, label: kind, stop() {} })
@@ -65,7 +64,7 @@ test('connects, and carries messages in both directions', async (t) => {
   channel.send(new Uint8Array([9, 1, 2, 9]).subarray(1, 3))
   const low = once(channel, 'bufferedamountlow')
   await low
-  await wait()
+  await quiet()
   assert.equal(channel.bufferedAmount, 0)
   assert.equal(messages[0], 'grüße 👋')
   assert.ok(messages[1] instanceof ArrayBuffer)
@@ -75,7 +74,7 @@ test('connects, and carries messages in both directions', async (t) => {
   assert.equal(other.binaryType, 'arraybuffer')
   other.binaryType = 'blob'
   channel.send(new Uint8Array([7]).buffer)
-  await wait()
+  await quiet()
   assert.deepEqual([...new Uint8Array(await messages[2].arrayBuffer())], [7])
 
   assert.throws(() => channel.send(new Uint8Array(1001)), TypeError, 'the limit in the description of the other side')
@@ -93,7 +92,7 @@ test('a channel that one side closes ends on both', async (t) => {
   const there = record(other, 'closing', 'close')
   channel.close()
   assert.equal(channel.readyState, 'closing')
-  await wait()
+  await quiet()
   assert.deepEqual([here, there], [['close'], ['closing', 'close']])
   assert.deepEqual([channel.readyState, other.readyState], ['closed', 'closed'])
   assert.throws(() => channel.send('late'), error('InvalidStateError'))
@@ -117,26 +116,26 @@ test('negotiationneeded comes once for several changes, and only when it is need
   a.createDataChannel('two')
   const { receiver } = a.addTransceiver('video', { direction: 'recvonly' })
   assert.equal(count, 0, 'not at once')
-  await wait()
+  await quiet()
   assert.equal(count, 1)
   await negotiate(a, b)
-  await wait()
+  await quiet()
   a.createDataChannel('three')
-  await wait()
+  await quiet()
   assert.equal(count, 1, 'a line for channels is there')
   a.getTransceivers()[0].direction = 'inactive'
-  await wait()
+  await quiet()
   assert.equal(count, 1, 'the other side sends nothing, so that is how it is')
   a.getTransceivers()[0].direction = 'sendrecv'
-  await wait()
+  await quiet()
   assert.equal(count, 2)
   a.getTransceivers()[0].direction = 'recvonly'
   assert.equal(receiver.track.kind, 'video')
   await negotiate(a, b)
-  await wait()
+  await quiet()
   assert.equal(count, 2)
   a.restartIce()
-  await wait()
+  await quiet()
   assert.equal(count, 3)
   await a.setLocalDescription()
   assert.equal(opened.at(-2).commands.findLast(({ op }) => op === 'createOffer').iceRestart, true)
@@ -408,7 +407,7 @@ test('candidates: found ones are events, early ones wait for the answer', async 
   const gathering = record(a, 'icegatheringstatechange')
   await assert.rejects(b.addIceCandidate({ candidate: 'candidate:1 1 udp 1 192.0.2.1 1 typ host', sdpMid: '0' }), error('InvalidStateError'))
   await a.setLocalDescription()
-  await wait()
+  await quiet()
   assert.deepEqual(gathering.length, 2)
   assert.equal(a.iceGatheringState, 'complete')
   assert.deepEqual(events.map(({ candidate }) => candidate?.type ?? null), ['host', 'relay', null])
@@ -460,7 +459,7 @@ test('getStats() names the entries as browsers do', async (t) => {
   const sound = a.addTransceiver('audio', { direction: 'recvonly' }).receiver
   const channel = a.createDataChannel('x')
   await negotiate(a, b)
-  await wait()
+  await quiet()
   opened.at(-2).numbers = {
     age: 20, bytesSent: 10, bytesReceived: 5000,
     pair: { local: '192.0.2.7:5000', remote: '198.51.100.9:9', roundTripTime: 0.02, totalRoundTripTime: 0.1, responsesReceived: 5 },
@@ -505,9 +504,9 @@ test('close() ends everything without events of the connection', async () => {
   a.close()
   assert.deepEqual([a.signalingState, a.connectionState, a.iceConnectionState], ['closed', 'closed', 'closed'])
   assert.equal(receiver.track.readyState, 'ended')
-  await wait()
+  await quiet()
   assert.deepEqual([seen, closing], [[], ['close']])
-  assert.equal(await Promise.race([pending, wait().then(() => 'open')]), 'open')
+  assert.equal(await Promise.race([pending, quiet().then(() => 'open')]), 'open')
   assert.equal(b.connectionState, 'disconnected')
   await assert.rejects(a.createOffer(), error('InvalidStateError'))
   assert.throws(() => a.createDataChannel('x'), error('InvalidStateError'))
@@ -556,7 +555,7 @@ test('a channel of a connection has its number at once', async (t) => {
     const [ours, theirs] = answer === 'passive' ? [0, 1] : [1, 0]
     assert.equal(channelError(a, { negotiated: true, id: ours }), null)
     await negotiate(a, b)
-    await wait()
+    await quiet()
     for (const [side, id] of [[a, ours + 4], [b, theirs + 2]]) {
       const channel = side.createDataChannel('chat')
       assert.equal(channelError(side, { negotiated: true, id }), 'OperationError', `id ${id}`)
@@ -590,19 +589,19 @@ test('a line for channels that the other side refuses', async (t) => {
   a.addTransceiver('audio', { direction: 'recvonly' })
   const channels = [a.createDataChannel('x'), a.createDataChannel('y', { negotiated: true, id: 5 })]
   const ends = channels.map((channel) => record(channel, 'open', 'close'))
-  await wait(60)
+  await quiet()
   assert.deepEqual(ends, [['close'], ['close']])
   assert.deepEqual(channels.map(({ readyState }) => readyState), ['closed', 'closed'])
   assert.equal(needed, 1, 'nothing needs the line now')
   // A new channel asks once more.
   const again = a.createDataChannel('again')
   await once(again, 'close')
-  await wait(60)
+  await quiet()
   assert.equal(needed, 2)
   refuses = false
   const last = a.createDataChannel('last')
   await isOpen(last)
-  await wait(60)
+  await quiet()
   assert.deepEqual([needed, last.readyState], [3, 'open'])
 })
 
@@ -613,7 +612,7 @@ test('the numbers of a channel are integers of 16 bits, as in a browser', async 
     assert.equal(channelError(a, init), 'TypeError', JSON.stringify(init))
   }
   // A channel that failed is not there.
-  await wait()
+  await quiet()
   assert.deepEqual(needed, [])
   assert.equal(channelError(a, { negotiated: true, id: 64511 }), null)
   assert.equal(a.createDataChannel('x', { negotiated: true, id: 1.5 }).id, 1)
@@ -719,7 +718,7 @@ test('a channel after the end of its connection', async (t) => {
   assert.equal(channel.readyState, 'closed')
   channel.close()
   assert.throws(() => channel.send('x'), error('InvalidStateError'))
-  await wait()
+  await quiet()
   assert.deepEqual(seen, ['close'])
 })
 
@@ -728,9 +727,9 @@ test('getStats() that waits for its numbers when the connection closes', async (
   pc.createDataChannel('x')
   opened.at(-1).numbers = 'later'
   const report = pc.getStats()
-  await wait()
+  await quiet()
   pc.close()
-  assert.ok((await Promise.race([report, wait(200)]))?.size > 0)
+  assert.ok((await Promise.race([report, quiet()]))?.size > 0)
 })
 
 test('an error inside the native part ends one connection', async (t) => {
@@ -746,7 +745,7 @@ test('an error inside the native part ends one connection', async (t) => {
   a.onconnectionstatechange = () => states.push(a.connectionState)
   core.say('broken')
   await pending
-  await wait()
+  await quiet()
   assert.deepEqual([seen, states, a.iceConnectionState, channel.readyState], [['close'], ['failed'], 'failed', 'closed'])
 })
 

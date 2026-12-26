@@ -42,7 +42,7 @@ function testAndroid(streams) {
     adb('push', streams, DEVICE_FOLDER)
     for (const [name, apiLevel, more] of programs) {
       const compiler = androidCompilers(ANDROID_NDK_ROOT, target, apiLevel)[`CXX_${target.replaceAll('-', '_')}`]
-      run(compiler, [...flags, ...more, '-static-libstdc++', ...sources('tests/android_decoder.cpp', 'src/android/video_decoder.cpp'), '-lmediandk', '-o', inside(name)])
+      run(compiler, [...flags, ...more, '-static-libstdc++', ...sources('tests/android_decoder.cpp', 'src/android/video_decoder.cpp'), '-lmediandk', '-Wl,--wrap=AMediaCodec_configure', '-o', inside(name)])
       adb('push', inside(name), DEVICE_FOLDER)
       console.log(`${name}:\n${adb('shell', `cd ${DEVICE_FOLDER} && ./${name} ${path.basename(streams)} 2>&1`)}`)
     }
@@ -62,11 +62,13 @@ try {
   } else {
     run(inside('video_decoder'), [])
     console.log('the one of Android, with a fake system:')
-    run('xcrun', [
-      'clang++', ...flags, ...checked, '-I', path.join(native, 'tests/fake_android'),
-      ...sources('tests/android_failures.cpp', 'src/android/video_decoder.cpp'), '-o', inside('android_failures'),
-    ])
-    run(inside('android_failures'), [])
+    for (const checks of [checked, ['-fsanitize=thread']]) {
+      run('xcrun', [
+        'clang++', ...flags, ...checks, '-I', path.join(native, 'tests/fake_android'),
+        ...sources('tests/android_failures.cpp', 'src/android/video_decoder.cpp'), '-o', inside('android_failures'),
+      ])
+      run(inside('android_failures'), [])
+    }
   }
 } finally {
   rmSync(folder, { recursive: true, force: true })

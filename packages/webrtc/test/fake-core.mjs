@@ -11,6 +11,8 @@ const cores = new Map()
 export const opened = []
 export const certificateReads = { count: 0, fail: false }
 let names = 0
+/** Goes up with each command and each event. */
+let steps = 0
 
 const read = (sdp) => sdp.split(/^(?=m=)/m).slice(1).map((part) => ({
   kind: /^m=(\w+)/.exec(part)[1],
@@ -23,6 +25,8 @@ class FakeCore {
   name = `core${++names}`
   commands = []
   events = []
+  /** The connection has asked again after its last event, so nothing waits. */
+  isDone = false
   channels = new Map()
   lines = []
   peer = null
@@ -46,6 +50,11 @@ class FakeCore {
   }
 
   take() {
+    this.isDone = this.events.length === 0
+    if (!this.isDone) {
+      steps++
+      this.last = this.events.at(-1).type ?? 'message'
+    }
     return this.events.splice(0)
   }
 
@@ -60,6 +69,7 @@ class FakeCore {
     // The real core reads JSON.
     const { op, ...values } = JSON.parse(JSON.stringify(command))
     this.commands.push({ op, ...values })
+    steps++
     this[op](values)
   }
 
@@ -232,6 +242,28 @@ setHost({
   },
 })
 setInterval(() => { for (const frame of [...frames]) frame() }, 1).unref()
+
+/**
+ * Waits until every connection has handled all of its events, and the timers after them have run. A fixed time is too short
+ * when the computer is busy.
+ */
+export async function quiet(limit = 5000) {
+  const end = performance.now() + limit
+  let last
+  // The second round is for what the last event has started.
+  for (let rounds = 0; rounds < 2; rounds = steps === last ? rounds + 1 : 0) {
+    last = steps
+    const open = opened.filter(({ closed }) => !closed)
+    for (const core of open) core.isDone = false
+    do {
+      if (performance.now() > end) {
+        const busy = open.filter(({ isDone }) => !isDone).map(({ name, last }) => `${name} with "${last}"`)
+        throw new Error(`The connections do not come to an end: ${busy.join(', ') || 'they always start again'}.`)
+      }
+      await new Promise((resolve) => setTimeout(resolve))
+    } while (open.some(({ closed, isDone }) => !closed && !isDone))
+  }
+}
 
 /** How many connections still ask for the frames. */
 export const running = () => frames.size
