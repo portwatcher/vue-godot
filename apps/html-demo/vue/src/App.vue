@@ -616,6 +616,14 @@
     </Span>
   </Div>
 
+  <!-- ===== Section: Files of the user ===== -->
+  <Span>--- Files ---</Span>
+  <Div :style="{ flexDirection: 'row', gap: 8 }">
+    <Button @click="pickPictures">Pick pictures</Button>
+    <Button @click="saveNote">Save a note as…</Button>
+  </Div>
+  <Span>{{ filesResult }}</Span>
+
   <!-- ===== Section: Browser APIs ===== -->
   <Span>--- Browser API smoke tests ---</Span>
   <Button @click="runBrowserTests">Run browser API tests</Button>
@@ -623,6 +631,7 @@
 </template>
 
 <script setup lang="ts">
+import { pickFiles, saveFile } from '@vue-godot/device/files'
 import { registerStyleKeyframes } from '@vue-godot/html'
 import { onMounted, ref } from 'vue'
 import { formatBrowserSmokeResults, runBrowserSmokeTests } from './browserSmoke'
@@ -875,6 +884,38 @@ onMounted(() => {
     console.log('[html-demo] Canvas ref obtained:', canvasRef.value)
   }
 })
+
+// --- Files: the dialogs of the system ---
+const filesResult = ref('No file yet')
+
+async function showFiles(work: () => Promise<string>) {
+  try {
+    filesResult.value = await work()
+  } catch (error) {
+    filesResult.value = error instanceof Error ? error.message : String(error)
+  }
+}
+
+function pickPictures() {
+  return showFiles(async () => {
+    const files = await pickFiles({ accept: 'image/*', multiple: true })
+    return (
+      files.map(({ name, size }) => `${name} (${size} bytes)`).join(', ') ||
+      'Cancelled'
+    )
+  })
+}
+
+function saveNote() {
+  return showFiles(async () => {
+    const { saved, location } = await saveFile({
+      name: 'note.txt',
+      data: new TextEncoder().encode('A note of the demo'),
+      ask: true,
+    })
+    return saved ? `Saved: ${location}` : 'Cancelled'
+  })
+}
 
 // --- Browser API smoke tests ---
 const browserTestResult = ref('Not run yet')

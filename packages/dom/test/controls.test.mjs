@@ -166,6 +166,16 @@ test('file: pick, cancel, and a label for a hidden field', async () => {
   assert.deepEqual(log, ['change', 'cancel'])
   input.value = ''
   assert.equal(input.files, null)
+  // One dialog, also after a second click while it is open.
+  let dialogs = 0
+  document.platform = { pickFiles: () => (dialogs++, task().then(() => files)) }
+  input.click()
+  input.click()
+  await task(20)
+  assert.deepEqual([dialogs, log.length], [1, 3])
+  input.click()
+  assert.equal(dialogs, 2)
+  await task(20)
 })
 
 test('a picker of the app that fails counts as cancelled', async () => {

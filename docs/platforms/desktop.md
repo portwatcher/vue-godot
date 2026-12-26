@@ -75,6 +75,7 @@ Windows rows without the add-on come from Godot's sources.
 | Bring the app to the front | Add-on (proved after a loopback redirect, accessory on and off) | Godot | Godot | Limited by the compositor |
 | Launch at login | Add-on `SMAppService`, exported signed app, macOS 13+ (proved: register and unregister) | Add-on: Run key, exported app | Package: XDG autostart entry | Package: XDG autostart entry |
 | Global hotkey with press and release | Add-on, no extra permission (proved) | Add-on `RegisterHotKey` | — | — |
+| Dialogs to pick and save files | Godot, no add-on (from its sources and unit tests, not proved with a real dialog) | Godot (same) | Godot, needs a desktop portal | Godot, needs a desktop portal |
 | Secure storage | Add-on Keychain, asynchronous: a Keychain prompt blocks neither the main thread nor JavaScript (proved) | — | — | — |
 | Microphone permission status/request | Add-on `AVCaptureDevice` | Add-on: the system's switch, no prompt | `unknown` | `unknown` |
 | Microphone capture | Add-on | Add-on | — | — |

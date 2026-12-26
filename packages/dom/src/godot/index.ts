@@ -1,4 +1,6 @@
 export { createCookieFile } from './cookies.js'
+export { createFilePicker } from './file-picker.js'
+export type { FilePickerOptions, PickFiles } from './file-picker.js'
 export { createImageLoader } from './images.js'
 export type { ImageLoaderOptions } from './images.js'
 export { SceneView } from './scene-view.js'
