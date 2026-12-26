@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { godot, installNative, resetAll, state } from './helpers.mjs'
+import { godot, installManualScheduler, installNative, resetAll, state } from './helpers.mjs'
 
 const desktop = await import('../dist/index.js')
 const { dialogFilters, safeFileName } = await import('../dist/platform/files.js')
@@ -11,8 +11,10 @@ const { pickFiles, saveFile } = await import('@vue-godot/device/files')
 const NONE = -1
 const task = () => new Promise((done) => setTimeout(done))
 
+let clock
 function setup({ platform = 'macos', files = {} } = {}) {
   resetAll()
+  clock = installManualScheduler()
   state().display.features.add(godot.DisplayServer.Feature.FEATURE_NATIVE_DIALOG_FILE)
   state().features = new Set([platform])
   Object.assign(state().files, files)
@@ -101,6 +103,51 @@ test('the dialog belongs to the window with the focus, or stands alone', async (
   // A click on a window that takes no focus: another app is in front, and gets the focus back.
   state().display.focusedWindow = NONE
   assert.deepEqual(await ask(), [NONE, [1, 0], [1, 1]])
+})
+
+test('macOS: a dialog without an answer ends when its window goes away, and the next one opens', async () => {
+  const adapter = setup({ files: { '/home/a.png': 'abc', '/home/deep/b.png': 'de' } })
+  Object.assign(state().display, { windowIds: [7, 9], focusedWindow: 9 })
+  const picked = adapter.pickFiles({})
+  const saved = adapter.saveFile({ name: 'card.png', type: '', ask: true, path: '/home/a.png' })
+  const next = adapter.pickFiles({})
+  await task()
+  clock.tick(5000)
+  await task()
+  assert.equal(dialogs().length, 1, 'it waits as long as the window is there')
+
+  Object.assign(state().display, { windowIds: [7], focusedWindow: 7 })
+  clock.tick(250)
+  assert.deepEqual(await picked, [])
+  await task()
+  // AppKit can still answer for the old dialog. That changes nothing, also not where the next one starts.
+  dialogs()[0].answer('/home/deep/b.png')
+  Object.assign(state().display, { windowIds: [], focusedWindow: 0 })
+  clock.tick(250)
+  assert.deepEqual(await saved, { saved: false })
+  await task()
+  assert.deepEqual(dialogs().map(({ window, folder }) => [window, folder]), [[9, '/home/Documents'], [7, '/home/Downloads'], [0, '/home/Documents']])
+  dialogs()[2].answer('/home/a.png')
+  assert.equal((await next)[0].name, 'a.png')
+  assert.equal(clock.timerCount(), 0)
+})
+
+test('a dialog that does not hang on a window outlives it', async () => {
+  const pick = async (platform, more) => {
+    const adapter = setup({ platform, files: { '/home/a.png': 'abc' } })
+      Object.assign(state().display, { windowIds: [9], focusedWindow: 9, ...more })
+    const picked = adapter.pickFiles({})
+    await task()
+    Object.assign(state().display, { windowIds: [], focusedWindow: 0 })
+    clock.tick(5000)
+    await task()
+    dialogs()[0].answer('/home/a.png')
+    return [dialogs()[0].window, (await picked).length]
+  }
+  assert.deepEqual(await pick('windows'), [9, 1])
+  assert.deepEqual(await pick('linux'), [9, 1])
+  // A popup closes as soon as the dialog has the focus.
+  assert.deepEqual(await pick('macos', { popups: [9] }), [NONE, 1])
 })
 
 test('saveFile: into the downloads, never over a file', async () => {

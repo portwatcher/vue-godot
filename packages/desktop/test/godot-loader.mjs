@@ -386,6 +386,7 @@ export class DisplayServer {
   static INVALID_WINDOW_ID = -1
   static HandleType = { WINDOW_HANDLE: 1 }
   static WindowMode = { WINDOW_MODE_WINDOWED: 0, WINDOW_MODE_MINIMIZED: 1 }
+  static WindowFlags = { WINDOW_FLAG_POPUP: 5 }
   static WindowEvent = {}
   static get_name() { return state.display.name }
   static has_feature(feature) { return state.display.features.has(feature) }
@@ -403,6 +404,7 @@ export class DisplayServer {
   static window_set_mode(mode, id = 0) { state.display.modes[id] = mode }
   static window_move_to_foreground(id = 0) { state.display.foreground.push(id) }
   static window_is_focused(id = 0) { return state.display.focusedWindow === undefined || state.display.focusedWindow === id }
+  static window_get_flag(flag, id = 0) { return flag === 5 && Boolean(state.display.popups?.includes(id)) }
   static get_window_list() { return [0, ...(state.display.windowIds ?? [])] }
   static file_dialog_show(...values) { state.display.dialogs = [...(state.display.dialogs ?? []), values]; return state.display.dialogError ?? 0 }
   static mouse_get_position() { return new Vector2i(state.display.mouse.x, state.display.mouse.y) }

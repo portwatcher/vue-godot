@@ -6,6 +6,7 @@ import { createSerialQueue } from '@vue-godot/device/native'
 import { Callable, DirAccess, DisplayServer, FileAccess, OS } from 'godot'
 import { nativeDesktop } from '../native/bridge.js'
 import { toList } from '../utils/collections.js'
+import { scheduler } from '../utils/scheduler.js'
 import { parseAccept, typeOfFileName } from './file-types.js'
 import { currentDesktopPlatform } from './os.js'
 import { DESKTOP_PLUGIN_NAME } from './secure-storage.js'
@@ -68,28 +69,50 @@ function copyFile(from: string, to: string): void {
   if (error) throw new FileExchangeError('failed', `The file cannot be written: ${to} (${String(error)}).`)
 }
 
+const windowIds = (): number[] => toList<number>(DisplayServer.get_window_list())
+
+/** The window that the user works in. Not a popup: it closes when the dialog takes the focus, and Godot gives it no dialog. */
+function focusedWindow(): number | undefined {
+  const { WINDOW_FLAG_POPUP: popup } = DisplayServer.WindowFlags
+  return windowIds().find((id) => DisplayServer.window_is_focused(id) && !DisplayServer.window_get_flag(popup, id))
+}
+
+/**
+ * Calls `closed` when the window goes away. On macOS the dialog hangs on its window, and Godot closes the window without
+ * ending the dialog, so no answer may ever come. On Windows and Linux the dialog stays open without the window, and answers.
+ */
+function watchOwner(window: number | undefined, closed: () => void): () => void {
+  if (window === undefined || currentDesktopPlatform() !== 'macos') return () => {}
+  return scheduler().every(250, () => {
+    if (!windowIds().includes(window)) closed()
+  })
+}
+
 /** Picks and saves files with the dialogs of the system, one at a time. */
 export function createDesktopFilesAdapter({ openTitle = 'Open', saveTitle = 'Save as' }: DesktopFilesOptions = {}): FilesAdapter {
   const oneByOne = createSerialQueue()
   /** The next dialog starts where the last one ended. */
   let folder = ''
 
-  /** Null when the user closed the dialog. */
+  /** Null when the user closed the dialog, or its window went away. */
   const ask = async (title: string, mode: DisplayServer.FileDialogMode, directory: string, name: string, filters: string[]): Promise<string[] | null> => {
     // The dialog belongs to the window that the user works in. On another one it could wait below a window that is hidden, and Godot
     // brings the window to the front afterwards. A click on a window that takes no focus leaves none: the dialog stands alone then.
-    const window = toList<number>(DisplayServer.get_window_list()).find((id) => DisplayServer.window_is_focused(id))
+    const window = focusedWindow()
     const activated = window === undefined && nativeDesktop.hasFeature('activate-app') && !nativeDesktop.activateApp().wasActive
+    let unwatch = (): void => {}
     try {
       const paths = await new Promise<string[] | null>((resolve, reject) => {
         const answer = new Callable((ok, chosen) => resolve(ok === true ? toList<string>(chosen).map(String) : null))
         const error = DisplayServer.file_dialog_show(title, folder || directory, name, false, mode, filters, answer, window ?? Number(DisplayServer.INVALID_WINDOW_ID))
         if (error) reject(new FileExchangeError('failed', `The system cannot open the dialog (${String(error)}).`))
+        else unwatch = watchOwner(window, () => resolve(null))
       })
       if (!paths?.length) return null
       folder = folderOf(paths[0] ?? '')
       return paths
     } finally {
+      unwatch()
       if (activated) nativeDesktop.yieldFocus()
     }
   }

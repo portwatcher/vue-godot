@@ -680,6 +680,11 @@ For `<input type="file">` of a page see
   window of the app has it, for example after a click on a window with
   `focus: 'never'`, the dialog stands alone. With the add-on, the app then comes
   to the front for it and gives the focus back afterwards (macOS).
+- When the window of the dialog goes away first, macOS may give no answer. It
+  then counts as cancelled, so the next dialog can open. Every window but the
+  main one goes away when it hides. A hidden main window keeps its dialog, and
+  the next dialogs wait for it. On Windows and Linux the dialog stays open
+  without its window, and its answer still counts.
 - Dialogs open one after the other. The next one starts in the folder of the
   last one.
 - On Windows and Linux the titles are `Open` and `Save as`. Change them with
