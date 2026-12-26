@@ -19,6 +19,7 @@ import {
   PackedInt32Array,
   PackedVector2Array,
   PackedVector3Array,
+  QuadMesh,
   ScrollContainer,
   StandardMaterial3D,
   StaticBody3D,
@@ -909,6 +910,12 @@ export default createSuite(() => [
       equal(screen.texture.get_width(), 400, 'a new size')
       const box = screen.node.get_aabb().size
       near(box.y, 1.6, 'the height of the mesh', 0.01)
+      const mesh = new QuadMesh()
+      mesh.size = new Vector2(3, 2)
+      screen.configure({ mesh })
+      near(screen.node.get_aabb().size.x, 3, 'a mesh of its own', 0.01)
+      screen.configure({ mesh: undefined })
+      near(screen.node.get_aabb().size.x, 1.6, 'flat again', 0.01)
     }),
   ],
 ])

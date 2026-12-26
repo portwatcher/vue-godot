@@ -663,6 +663,53 @@ It shows the first video track and plays all audio tracks, for streams such as t
 
 It has a path of its own, because its types need those of Godot.
 
+## Screens In The 3D World
+
+Not in browsers: a user interface on a mesh, which the mouse, touches and keys work on.
+[The guide](../../docs/screen-3d.md) has the rules. `<Screen3D>` of [`@vue-godot/html`](../html/README.md)
+is this for Vue components.
+
+```ts
+import { Screen3D } from '@vue-godot/browser/screen-3d'
+
+const screen = new Screen3D({ resolution: [1280, 720], width: 1.6 })
+screen.viewport.add_child(myInterface)
+room.add_child(screen.node)
+```
+
+| Option | Default | Description |
+|---|---|---|
+| `resolution` | `[1280, 720]` | The size of the content in pixels of the interface |
+| `width` | `1.6` | The width of the flat screen in meters. The height follows from `resolution` |
+| `pixelRatio` | `1` | Pixels of the picture for one pixel of the interface |
+| `mesh` | flat | Your own mesh. Its UV says where the picture is |
+| `target`, `surface` | new node, `0` | A `MeshInstance3D` that is there already, and which of its surfaces shows the picture. `dispose()` gives it back its mesh and its material |
+| `viewport` | new | A `SubViewport` of your own |
+| `transparent` | `false` | Shows the room through the empty places. A press there is not for the screen |
+| `lit` | `false` | Lights and shadows of the room change the picture |
+| `doubleSided` | `false` | Shows and takes the pointer from behind too |
+| `update` | `'auto'` | `'always'` draws in each frame, for changes that Godot does not tell |
+| `keyboard` | `'text'` | When the screen gets the keys: `'text'`, `'focus'` or `'never'` |
+| `interactive` | `true` | `false`: the pointer goes through it |
+| `occlusionMask`, `occlusionMargin`, `occlusionIgnore` | all, `0.05`, none | Which bodies keep the pointer away: their layers, how close to the screen they do not count, and which never do |
+| `maxDistance` | no limit | How far away a pointer can use it, in meters |
+| `onKeyboard(active)`, `onPointerEnter()`, `onPointerLeave()` | | The keys and the pointer come and go |
+
+| Member | Description |
+|---|---|
+| `node`, `viewport`, `texture` | The mesh for the scene, the parent for the content, and the picture |
+| `configure(options)` | Changes the settings, except `target`, `surface` and `viewport` |
+| `hasKeyboard`, `isHovered`, `drawCount` | Whether it has the keys, whether a pointer is on it, and how often it was drawn |
+| `releaseKeyboard()` | The keys go back to the game, and open lists close |
+| `redraw()` | After a change that Godot does not tell |
+| `toWorld(x, y)` | The place in the world of a point of the content |
+| `dispose()` | Frees what it made |
+
+`new ScreenPointer3D(viewport?)` is a pointer that is not the mouse: `aim(origin, direction)`, `press()`,
+`release()`, `wheel(deltaY, deltaX)`, `leave()`, `hit` (`screen`, `position`, `distance`) and `dispose()`.
+
+It has a path of its own, because its types need those of Godot.
+
 ## Notifications
 
 `Notification` is installed by `installBrowserAPIs()` only when a
@@ -769,6 +816,9 @@ Godot returns zero vectors for unsupported platforms or missing sensors. The ori
 npm test -w @vue-godot/browser   # Node, with a mocked engine
 GODOT_BIN=/path/to/Godot npm run smoke:browser-runtime
 ```
+
+`npm run smoke:screen-3d-picture` draws a 3D screen with the three renderers of Godot and looks at
+the pixels. On a Mac it opens no window.
 
 The second command runs `test/runtime/*.suite.ts` in a headless stock Godot
 with the real JavaScript runtime and local servers. It uses the runtime add-on

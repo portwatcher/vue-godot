@@ -531,6 +531,34 @@
     :style="{ opacity: 0.95 }"
   ></Canvas>
 
+  <!-- ===== Section: Screen3D ===== -->
+  <Span>--- Screen3D ---</Span>
+  <SubViewportContainer
+    :stretch="true"
+    :custom_minimum_size="new Vector2(480, 270)"
+  >
+    <SubViewport :own_world_3d="true">
+      <Camera3D :position="new Vector3(0, 0, 1.2)" :current="true"></Camera3D>
+      <Screen3D
+        :resolution="[640, 360]"
+        :width="1.6"
+        :rotation="new Vector3(0, 0.25, 0)"
+        @keyboard="screen3DHasKeys = $event"
+      >
+        <Div :style="{ padding: 24, gap: 12, backgroundColor: '#172033' }">
+          <Button @click="screen3DClicks++">
+            {{ `Clicked in the 3D world: ${screen3DClicks}` }}
+          </Button>
+          <Input
+            v-model="screen3DText"
+            placeholder="Type on the mesh"
+          ></Input>
+          <Span>{{ `keys: ${screen3DHasKeys ? 'screen' : 'app'}` }}</Span>
+        </Div>
+      </Screen3D>
+    </SubViewport>
+  </SubViewportContainer>
+
   <!-- ===== Section: Audio ===== -->
   <Span>--- Audio ---</Span>
   <Audio
@@ -633,6 +661,7 @@
 <script setup lang="ts">
 import { pickFiles, saveFile } from '@vue-godot/device/files'
 import { registerStyleKeyframes } from '@vue-godot/html'
+import { Vector2, Vector3 } from 'godot'
 import { onMounted, ref } from 'vue'
 import { formatBrowserSmokeResults, runBrowserSmokeTests } from './browserSmoke'
 import { isSmokeEnabled } from './smokeEnvironment'
@@ -648,6 +677,9 @@ const wrap = ref<'nowrap' | 'wrap'>('nowrap')
 const justify = ref<'flex-start' | 'center' | 'flex-end'>('flex-start')
 const align = ref<'flex-start' | 'center' | 'flex-end' | 'stretch'>('stretch')
 const keyboardSample = ref('')
+const screen3DClicks = ref(0)
+const screen3DText = ref('')
+const screen3DHasKeys = ref(false)
 const cssThemeSample = ref('class styled')
 const virtualRowHeight = 32
 const virtualRows = Array.from({ length: 200 }, (_, index) => ({

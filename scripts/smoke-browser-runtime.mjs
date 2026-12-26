@@ -1,4 +1,4 @@
-// Runs the @vue-godot/browser and @vue-godot/intl runtime suites in a headless
+// Runs the runtime suites of the packages, such as @vue-godot/browser, in a headless
 // stock Godot with the real JavaScript runtime, against local test servers.
 //
 //   GODOT_BIN=<godot> [GODOT_JS_RUNTIME_ADDON=<addon dir>] \

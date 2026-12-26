@@ -122,6 +122,8 @@ export class Screen3D {
   private readonly notifier = new VisibleOnScreenNotifier3D()
   private readonly ownsNode: boolean
   private readonly ownsViewport: boolean
+  /** The mesh and the material of a `target`. */
+  private readonly meshBefore: Mesh | null
   private readonly before: Material | null
   private readonly disconnect: (() => void)[]
   private shape: ScreenSurface | null = null
@@ -142,6 +144,7 @@ export class Screen3D {
     this.ownsNode = !target
     this.ownsViewport = !viewport
     this.node = target ?? new MeshInstance3D()
+    this.meshBefore = this.node.mesh as Mesh | null
     this.viewport = viewport ?? new SubViewport()
     if (this.ownsNode) this.node.name = 'Screen3D'
     if (this.ownsViewport) this.node.add_child(this.viewport)
@@ -238,7 +241,7 @@ export class Screen3D {
     if (this.surface < this.node.get_surface_override_material_count()) {
       this.node.set_surface_override_material(this.surface, this.before as Material)
     }
-    if (this.quad) this.node.mesh = null as unknown as Mesh
+    this.node.mesh = this.meshBefore as Mesh
     this.notifier.queue_free()
     if (this.ownsViewport) this.viewport.queue_free()
     else this.painter.queue_free()
@@ -253,10 +256,11 @@ export class Screen3D {
     viewport.transparent_bg = transparent
 
     this.shape = null
-    if (mesh) {
-      node.mesh = mesh
+    const shown = mesh ?? this.meshBefore
+    if (shown) {
+      node.mesh = shown
       this.quad = null
-    } else if (this.quad || !node.mesh) {
+    } else {
       this.quad ??= new QuadMesh()
       this.quad.size = new Vector2(settings.width, (settings.width * height) / width)
       node.mesh = this.quad
