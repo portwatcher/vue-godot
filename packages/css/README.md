@@ -129,7 +129,7 @@ The Godot class of the add-on, a `Control`.
 | `npm run build:fixtures` | Compiles the tables that the Rust tests load: a small one, and one with Tailwind and daisyUI |
 | `npm run parity` | Compares every box with headless Chrome. `--picture` also compares the pixels. `--viewport 1000x700`, `--ratio 2.625`, `--html` with `--css`, `--font family=file`. `--min 95` makes it a test that fails below 95 %, `--shipped` loads the add-on as an app does |
 | `npm run fonts` | Checks the reader of font collections with the fonts of this computer: the names, every table, and with `--letters PingFang` every letter in Godot |
-| `npm run smoke` | Sends real input events to a page and checks events, focus, text and scrolling, line ends, a change of the density and the cache of shaped texts |
+| `npm run smoke` | Sends real input events to a page and checks events, focus, text and scrolling, line ends, the boxes of legends, a change of the density and the cache of shaped texts |
 | `npm run blur` | Checks in every frame that a picture with `filter: blur()` never shows sharp; prints what it costs |
 | `npm run bench` | Compile, first mount, single changes, memory |
 | `npm run reuse` | What it costs to give a cell of a long list another item, and to mount a page again. `-- --count` also counts instructions, on a Mac only |
