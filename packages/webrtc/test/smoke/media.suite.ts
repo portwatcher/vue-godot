@@ -112,7 +112,10 @@ async function watch(session: Session, seconds: number, run?: (eye: Eye, ear: Ea
     })
     const frames = Engine.get_frames_drawn() - framesBefore
     const sorted = apart.map(({ ms }) => ms).sort((a, b) => a - b)
-    const inside = sorted.filter((ms) => Math.abs(ms) <= LIMIT).length / sorted.length
+    // A picture shows with a frame of Godot, so it is later by that much when Godot draws less than 60 in a second.
+    const late = Math.max(0, (performance.now() - since) / frames - 1000 / 60)
+    const isInside = (ms: number) => ms >= -LIMIT && ms <= LIMIT + late
+    const inside = sorted.filter(isInside).length / sorted.length
     const gaps = eye.times.slice(1).map((time, index) => time - eye.times[index])
     const [video, audio] = [(await session.line('video'))!, (await session.line('audio'))!]
     const sent = await chrome<Record<Kind, Record<string, unknown>>>('sent')
@@ -121,8 +124,8 @@ async function watch(session: Session, seconds: number, run?: (eye: Eye, ear: Ea
       `sizes ${eye.sizes.join(' ')}`,
       `Godot ${round(frames / ((performance.now() - since) / 1000))} frames/s`,
       `${round((eye.times.length - 1) / ((eye.times.at(-1)! - eye.times[0]) / 1000))} pictures/s, longest gap ${Math.round(Math.max(...gaps))} ms`,
-      `picture after sound in ${apart.length} pictures: median ${at(sorted, 0.5)} ms, 5 to 95 % ${at(sorted, 0.05)} to ${at(sorted, 0.95)}, all ${at(sorted, 0)} to ${at(sorted, 1)}; ${round(inside * 100)} % within ${LIMIT}`,
-      `beyond, in seconds after the connection: ${apart.flatMap(({ at, ms }) => (Math.abs(ms) > LIMIT ? [`${round((at - since) / 1000)}:${Math.round(ms)}`] : [])).join(' ')}`,
+      `picture after sound in ${apart.length} pictures: median ${at(sorted, 0.5)} ms, 5 to 95 % ${at(sorted, 0.05)} to ${at(sorted, 0.95)}, all ${at(sorted, 0)} to ${at(sorted, 1)}; ${round(inside * 100)} % within -${LIMIT} to ${Math.round(LIMIT + late)}`,
+      `beyond, in seconds after the connection: ${apart.flatMap(({ at, ms }) => (!isInside(ms) ? [`${round((at - since) / 1000)}:${Math.round(ms)}`] : [])).join(' ')}`,
       `dropped ${String(video.framesDropped)} of ${String(video.framesDecoded)}, PLI ${String(video.pliCount)}, NACK ${String(video.nackCount)}`,
       `sound waits ${Math.round((Number(audio.jitterBufferDelay) / Number(audio.jitterBufferEmittedCount)) * 1000)} ms, concealed ${round((Number(audio.concealedSamples) / Number(audio.totalSamplesReceived)) * 100)} %`,
       `Chrome ${JSON.stringify(sent.video)}`,
@@ -130,9 +133,7 @@ async function watch(session: Session, seconds: number, run?: (eye: Eye, ear: Ea
       await session.path(),
     ].join('; ')
     check(apart.length >= seconds * 20, `too few pictures with their time: ${text}`)
-    // A picture shows with a frame of Godot, so it is later by that much when Godot draws less than 60 in a second.
-    const late = Math.max(0, (performance.now() - since) / frames - 1000 / 60)
-    check(inside >= INSIDE && Math.abs(at(sorted, 0.5)) <= 20 + late, `sound and picture are apart: ${text}`)
+    check(inside >= INSIDE && at(sorted, 0.5) >= -20 && at(sorted, 0.5) <= 20 + late, `sound and picture are apart: ${text}`)
     check(eye.bars.length === BARS.length && eye.bars.flat().every((value, index) => Math.abs(value - BARS.flat()[index]) <= 12), `wrong colors: ${text}`)
     await run?.(eye, ear)
     return text
@@ -403,8 +404,9 @@ all.push([
         const start = performance.now()
         process_frame.disconnect(take)
         await delay(seconds * 1000)
-        const [left, end] = [pictures(), performance.now()]
-        const during = await numbers()
+        const left = pictures()
+        // The numbers need up to half a second, so the short pause would be a long one with them.
+        const during = seconds > 1 ? await numbers() : null
         count = 0
         const back = performance.now()
         process_frame.connect(take)
@@ -413,12 +415,12 @@ all.push([
         const after = await numbers()
         const beeps = ear.times().filter(({ at }) => at > start && at < back)
         const longest = Math.round(Math.max(...beeps.slice(1).map(({ at }, index) => at - beeps[index].at)))
-        const [asked, keys, decoded] = [after.asked - before.asked, after.keys - before.keys, during.decoded - before.decoded]
+        const [asked, keys, decoded] = [after.asked - before.asked, after.keys - before.keys, during ? during.decoded - before.decoded : null]
         const text =
-          `${seconds} s: ${decoded} decoded, ${left} in memory after ${Math.round(end - start)} ms, ${beeps.length} beeps with at most ${longest} ms between them, ` +
+          `${round((back - start) / 1000)} s: ${decoded === null ? '' : `${decoded} decoded, `}${left} in memory, ${beeps.length} beeps with at most ${longest} ms between them, ` +
           `${after.concealed - before.concealed} samples concealed; back after ${first} ms, asked ${asked}, key frames ${keys}`
         rounds.push(text)
-        if (seconds > 1) {
+        if (decoded !== null) {
           // The one on the screen stays, with the few that the graphics processor may still read.
           check(left <= 4 && decoded < 45, text)
           check(beeps.length >= seconds * 4 - 2 && longest < 450, text)
