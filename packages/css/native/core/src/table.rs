@@ -3,6 +3,7 @@
 use crate::atoms::{Atom, Atoms};
 use crate::style::Prop;
 use crate::value::{has_var, tokenize, Toks};
+use crate::quick::QuickMap;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -75,9 +76,9 @@ pub struct IndexedSelector {
 
 #[derive(Default)]
 pub struct Buckets {
-    pub ids: HashMap<Atom, Vec<IndexedSelector>>,
-    pub classes: HashMap<Atom, Vec<IndexedSelector>>,
-    pub types: HashMap<Atom, Vec<IndexedSelector>>,
+    pub ids: QuickMap<Atom, Vec<IndexedSelector>>,
+    pub classes: QuickMap<Atom, Vec<IndexedSelector>>,
+    pub types: QuickMap<Atom, Vec<IndexedSelector>>,
     pub other: Vec<IndexedSelector>,
 }
 
@@ -109,6 +110,8 @@ pub mod reach {
 /// What a change of one class, id, attribute or state can restyle.
 #[derive(Default)]
 pub struct Reach {
+    /// All that a rule can ask for, from some element.
+    pub ever: u8,
     /// For every element: all but the wide ones.
     pub always: u8,
     /// Indexes into `Sheet::asked`. The wide ones, for the elements that one of these selectors is about.
@@ -144,10 +147,14 @@ pub struct Sheet {
     pub registered: HashMap<Atom, Registered>,
     pub keyframes: HashMap<Atom, Vec<Keyframe>>,
     pub font_faces: Vec<Rc<[Decl]>>,
-    pub class_reach: HashMap<Atom, Reach>,
-    pub id_reach: HashMap<Atom, Reach>,
-    pub attr_reach: HashMap<Atom, Reach>,
+    pub class_reach: QuickMap<Atom, Reach>,
+    pub id_reach: QuickMap<Atom, Reach>,
+    pub attr_reach: QuickMap<Atom, Reach>,
+    /// The different `Simple::Attr` about each attribute.
+    pub attr_questions: QuickMap<Atom, Vec<Simple>>,
     pub state_reach: [Reach; 32],
+    /// The same the other way round: the states whose change can restyle the element, and those for what is below it.
+    pub states_of: [u32; 2],
     pub asked: Vec<Asked>,
     /// Reach of a change of an element's children (`:nth-child`, sibling combinators, `:has()`).
     pub structure_reach: u8,
@@ -446,8 +453,17 @@ impl Sheet {
                 match simple {
                     Simple::Class(a) => self.class_reach.entry(*a).or_default().add(reached, part),
                     Simple::Id(a) => self.id_reach.entry(*a).or_default().add(reached, part),
-                    Simple::Attr { name, .. } => self.attr_reach.entry(*name).or_default().add(reached, part),
+                    Simple::Attr { name, .. } => {
+                        self.attr_reach.entry(*name).or_default().add(reached, part);
+                        let questions = self.attr_questions.entry(*name).or_default();
+                        if !questions.contains(simple) {
+                            questions.push(simple.clone());
+                        }
+                    }
                     Simple::State(bits) => {
+                        for (states, wanted) in self.states_of.iter_mut().zip([reach::SELF, reach::DESCENDANTS]) {
+                            *states |= if reached & wanted != 0 { *bits } else { 0 };
+                        }
                         for bit in 0..32 {
                             if bits & (1 << bit) != 0 {
                                 self.state_reach[bit].add(reached, part);
@@ -506,6 +522,7 @@ impl Sheet {
 
 impl Reach {
     fn add(&mut self, reached: u8, part: Option<u32>) {
+        self.ever |= reached;
         self.always |= reached & !reach::WIDE;
         if let Some(part) = part.filter(|p| !self.asked.contains(p)) {
             self.asked.push(part);

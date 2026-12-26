@@ -10,7 +10,7 @@ import {
   ColorRect,
   Control,
   Engine,
-  FileAccess,
+  Marshalls,
   OS,
   RenderingServer,
   Vector2,
@@ -25,7 +25,7 @@ import { chrome, createChosenSuite, delay, performance, until, withChrome, type 
 
 const [WIDTH, HEIGHT] = [640, 480]
 const { root } = Engine.get_main_loop() as SceneTree
-const styles = new Uint8Array(FileAccess.get_file_as_bytes(OS.get_environment('VG_UA')).to_array_buffer())
+const styles = new Uint8Array(Marshalls.base64_to_raw(OS.get_environment('VG_UA')).to_array_buffer())
 const EVENTS = ['loadstart', 'resize', 'loadedmetadata', 'play', 'playing', 'pause', 'ended', 'emptied', 'error']
 
 /** A document on a surface in a viewport, and what Godot draws there. */
@@ -253,6 +253,46 @@ const all: [string, () => Promise<unknown>][] = [
       } finally {
         ear.end()
         if (isOpen) second.close()
+        close()
+      }
+    }),
+  ],
+  [
+    'a video that is hidden or out of view goes on, so its picture is there at once',
+    withChrome(async (session) => {
+      const { page, close } = firstPage()
+      const ear = new Ear()
+      try {
+        const { video, log } = await show(session, page)
+        await page.see(video)
+        await delay(500)
+        log.length = 0
+        const texts: string[] = []
+        for (const [name, property, value] of [
+          ['hidden', 'display', 'none'],
+          ['out of view', 'margin-top', '4000px'],
+        ]) {
+          const before = await session.line('video')
+          const usual = video.style.getPropertyValue(property)
+          video.style.setProperty(property, value)
+          await until('no picture', () => page.mark() === null)
+          await delay(5000)
+          const during = await session.line('video')
+          page.marks = []
+          video.style.setProperty(property, usual)
+          const first = await until('the picture', () => page.marks.length > 0)
+          await until('pictures that go on', () => page.marks.length > 20)
+          await delay(300)
+          const after = await session.line('video')
+          const [decoded, asked] = [Number(during?.framesDecoded) - Number(before?.framesDecoded), Number(after?.pliCount) - Number(before?.pliCount)]
+          const text = `${name} for 5 s: ${decoded} decoded meanwhile, a picture ${first} ms after the return, asked for ${asked} key frames`
+          check(decoded > 100 && asked === 0 && first < 100, text)
+          texts.push(text)
+        }
+        equal([log, video.paused], [[], false])
+        return texts.join('; ')
+      } finally {
+        ear.end()
         close()
       }
     }),

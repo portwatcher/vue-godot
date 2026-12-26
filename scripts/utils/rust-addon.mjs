@@ -12,7 +12,7 @@ import { parseArgs } from 'node:util'
 import { repoRoot } from '../smoke-utils.mjs'
 import { buildShell, run } from './native-addon.mjs'
 
-const RUST_TARGETS = {
+export const RUST_TARGETS = {
   macos: { arm64: 'aarch64-apple-darwin', x86_64: 'x86_64-apple-darwin' },
   android: { arm64: 'aarch64-linux-android', x86_64: 'x86_64-linux-android' },
 }
@@ -20,7 +20,7 @@ const LOCAL_NDK_VERSION = '27.1.12297006'
 const ANDROID_API_LEVEL = 24
 
 /** godot-cpp only looks for its own NDK version below ANDROID_HOME, so it gets the exact folder instead. */
-function androidEnvironment() {
+export function androidEnvironment() {
   const lock = JSON.parse(fs.readFileSync(path.join(repoRoot, 'packages/godot-js-runtime/native/deps.lock.json'), 'utf8'))
   const pinned = lock.toolchains.androidNdk
   const { ANDROID_HOME, ANDROID_SDK_ROOT, ANDROID_NDK_ROOT, ...rest } = process.env
@@ -34,10 +34,10 @@ function androidEnvironment() {
 }
 
 /** The compilers of the NDK for crates with C code, such as the ones with cryptography. A crate without it needs none of them. */
-function androidCompilers(ndk, rustTarget) {
+export function androidCompilers(ndk, rustTarget, apiLevel = ANDROID_API_LEVEL) {
   const host = process.platform === 'darwin' ? 'darwin-x86_64' : 'linux-x86_64'
   const tool = (name) => path.join(ndk, 'toolchains/llvm/prebuilt', host, 'bin', name)
-  const compiler = tool(`${rustTarget}${ANDROID_API_LEVEL}-clang`)
+  const compiler = tool(`${rustTarget}${apiLevel}-clang`)
   const name = rustTarget.replaceAll('-', '_')
   return {
     [`CC_${name}`]: compiler,

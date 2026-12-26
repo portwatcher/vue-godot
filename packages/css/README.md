@@ -130,7 +130,7 @@ The Godot class of the add-on, a `Control`.
 | `npm run fonts` | Checks the reader of font collections with the fonts of this computer: the names, every table, and with `--letters PingFang` every letter in Godot |
 | `npm run smoke` | Sends real input events to a page and checks events, focus, text and scrolling, line ends, the boxes of legends, a change of the density and the cache of shaped texts |
 | `npm run blur` | Checks in every frame that a picture with `filter: blur()` never shows sharp; prints what it costs |
-| `npm run bench` | Compile, first mount, single changes, memory |
+| `npm run bench` | Compile, first mount, single changes, memory. `--count` gives the instructions of a mount instead, on a Mac |
 | `npm run reuse` | What it costs to give a cell of a long list another item, and to mount a page again. `-- --count` also counts instructions, on a Mac only |
 | `npm run bench:android` | The same in one exported release APK with all pages. `--export-only` writes it. `--device <serial>` runs it, `--installed` without a new install, `--show 5` only shows a page. The app reads its options from `/sdcard/Android/data/org.vuegodot.cssbench/files/options.json`: `pages`, `rounds`, `show`, and `dir` for pages outside the package |
 | `npm run coverage -- <final.css>` | Counts selectors, properties and functions with their status |

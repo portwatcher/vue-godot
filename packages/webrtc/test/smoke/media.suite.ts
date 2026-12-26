@@ -17,7 +17,7 @@ import {
   WorkerThreadPool,
 } from 'godot'
 import { check, equal } from '../../../browser/test/runtime/shared-cases.mjs'
-import { BUS, Ear, perFrame, pictures, reader, readMark, round, threads } from './media'
+import { BUS, Ear, perFrame, pictures, PLAYING, reader, readMark, round, threads } from './media'
 import { chrome, createChosenSuite, delay, performance, turn, until, withChrome, type Kind, type Session, type Transport } from './session'
 
 /** In milliseconds. A busy computer delays single pictures, so not all of them have to be inside. */
@@ -28,6 +28,8 @@ const INSIDE = 0.95
 const at = (sorted: number[], share: number) => Math.round(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))] ?? NaN)
 
 const [WIDTH, HEIGHT] = [128, 72]
+/** At the bottom of the pictures of Chrome. */
+const BARS = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0]]
 
 /** Shows a stream, and notes when Godot has drawn each picture, and when Chrome had. */
 class Eye {
@@ -110,19 +112,20 @@ async function watch(session: Session, seconds: number, run?: (eye: Eye, ear: Ea
     })
     const frames = Engine.get_frames_drawn() - framesBefore
     const sorted = apart.map(({ ms }) => ms).sort((a, b) => a - b)
-    const inside = sorted.filter((ms) => Math.abs(ms) <= LIMIT).length / sorted.length
+    // A picture shows with a frame of Godot, so it is later by that much when Godot draws less than 60 in a second.
+    const late = Math.max(0, (performance.now() - since) / frames - 1000 / 60)
+    const isInside = (ms: number) => ms >= -LIMIT && ms <= LIMIT + late
+    const inside = sorted.filter(isInside).length / sorted.length
     const gaps = eye.times.slice(1).map((time, index) => time - eye.times[index])
-    const report = [...(await session.pc.getStats()).values()]
-    const line = (kind: Kind) => report.find((one) => one.type === 'inbound-rtp' && one.kind === kind)!
-    const [video, audio] = [line('video'), line('audio')]
+    const [video, audio] = [(await session.line('video'))!, (await session.line('audio'))!]
     const sent = await chrome<Record<Kind, Record<string, unknown>>>('sent')
     const text = [
       `connected ${connected} ms, first picture ${first} ms later`,
       `sizes ${eye.sizes.join(' ')}`,
       `Godot ${round(frames / ((performance.now() - since) / 1000))} frames/s`,
       `${round((eye.times.length - 1) / ((eye.times.at(-1)! - eye.times[0]) / 1000))} pictures/s, longest gap ${Math.round(Math.max(...gaps))} ms`,
-      `picture after sound in ${apart.length} pictures: median ${at(sorted, 0.5)} ms, 5 to 95 % ${at(sorted, 0.05)} to ${at(sorted, 0.95)}, all ${at(sorted, 0)} to ${at(sorted, 1)}; ${round(inside * 100)} % within ${LIMIT}`,
-      `beyond, in seconds after the connection: ${apart.flatMap(({ at, ms }) => (Math.abs(ms) > LIMIT ? [`${round((at - since) / 1000)}:${Math.round(ms)}`] : [])).join(' ')}`,
+      `picture after sound in ${apart.length} pictures: median ${at(sorted, 0.5)} ms, 5 to 95 % ${at(sorted, 0.05)} to ${at(sorted, 0.95)}, all ${at(sorted, 0)} to ${at(sorted, 1)}; ${round(inside * 100)} % within -${LIMIT} to ${Math.round(LIMIT + late)}`,
+      `beyond, in seconds after the connection: ${apart.flatMap(({ at, ms }) => (!isInside(ms) ? [`${round((at - since) / 1000)}:${Math.round(ms)}`] : [])).join(' ')}`,
       `dropped ${String(video.framesDropped)} of ${String(video.framesDecoded)}, PLI ${String(video.pliCount)}, NACK ${String(video.nackCount)}`,
       `sound waits ${Math.round((Number(audio.jitterBufferDelay) / Number(audio.jitterBufferEmittedCount)) * 1000)} ms, concealed ${round((Number(audio.concealedSamples) / Number(audio.totalSamplesReceived)) * 100)} %`,
       `Chrome ${JSON.stringify(sent.video)}`,
@@ -130,7 +133,8 @@ async function watch(session: Session, seconds: number, run?: (eye: Eye, ear: Ea
       await session.path(),
     ].join('; ')
     check(apart.length >= seconds * 20, `too few pictures with their time: ${text}`)
-    check(inside >= INSIDE && Math.abs(at(sorted, 0.5)) <= 20, `sound and picture are apart: ${text}`)
+    check(inside >= INSIDE && at(sorted, 0.5) >= -20 && at(sorted, 0.5) <= 20 + late, `sound and picture are apart: ${text}`)
+    check(eye.bars.length === BARS.length && eye.bars.flat().every((value, index) => Math.abs(value - BARS.flat()[index]) <= 12), `wrong colors: ${text}`)
     await run?.(eye, ear)
     return text
   } finally {
@@ -165,7 +169,7 @@ const all: [string, () => Promise<unknown>][] = [
           const encoded = until('a picture of Chrome', async () => (await chrome<Record<Kind, { frames: number }>>('sent')).video?.frames > 0)
           await until('the first picture', () => player.frames > 0)
           const time = Math.round(performance.now() - start)
-          const line = [...(await session.pc.getStats()).values()].find((one) => one.type === 'inbound-rtp' && one.kind === 'video')
+          const line = await session.line('video')
           times.push(`${transport} ${time} (Chrome has one after ${await encoded}, PLI ${String(line?.pliCount)}, NACK ${String(line?.nackCount)})`)
           slowest = Math.max(slowest, time)
           player.close()
@@ -264,7 +268,7 @@ const all: [string, () => Promise<unknown>][] = [
           await until('the end of the pictures', () => pictures() === 0)
         }
       })()
-      equal(during, ['webrtc', 'webrtc-video'])
+      equal(during, PLAYING)
       await until('the end of the threads', () => threads().length === 0)
       check(counts.every((count) => count > 0), 'pictures')
       equal([before, perFrame()], [[], idle])
@@ -370,6 +374,66 @@ all.push([
       return `${last} beeps`
     } finally {
       player.close()
+      ear.end()
+    }
+  }),
+], [
+  'nothing decodes while nobody takes the pictures, and the sound goes on',
+  withChrome(async (session) => {
+    const ear = new Ear()
+    await chrome('sendMedia', ['video', 'audio'])
+    await session.accept()
+    const { process_frame } = Engine.get_main_loop() as SceneTree
+    const sound = new GodotMediaStreamPlayer(session.stream!, { bus: BUS, video: false })
+    const video = session.stream!.getVideoTracks()[0].openVideo()!
+    let count = 0
+    const take = new Callable(() => void (count += Number(video.update())))
+    process_frame.connect(take)
+    /** The numbers of now, and not of up to 250 ms ago. */
+    const numbers = async () => {
+      await delay(300)
+      const [picture, sound] = [await session.line('video'), await session.line('audio')]
+      const { keys } = (await chrome<Record<Kind, { keys: number }>>('sent')).video
+      return { decoded: Number(picture?.framesDecoded), asked: Number(picture?.pliCount), concealed: Number(sound?.concealedSamples), keys }
+    }
+    try {
+      await until('some pictures', () => count > 30 && ear.times().length > 4)
+      const rounds: string[] = []
+      for (const seconds of [0.5, 5, 5, 5, 5, 5]) {
+        const before = await numbers()
+        const start = performance.now()
+        process_frame.disconnect(take)
+        await delay(seconds * 1000)
+        const left = pictures()
+        // The numbers need up to half a second, so the short pause would be a long one with them.
+        const during = seconds > 1 ? await numbers() : null
+        count = 0
+        const back = performance.now()
+        process_frame.connect(take)
+        const first = await until('a picture', () => count > 0, 5000)
+        await until('pictures that go on', () => count > 20, 5000)
+        const after = await numbers()
+        const beeps = ear.times().filter(({ at }) => at > start && at < back)
+        const longest = Math.round(Math.max(...beeps.slice(1).map(({ at }, index) => at - beeps[index].at)))
+        const [asked, keys, decoded] = [after.asked - before.asked, after.keys - before.keys, during ? during.decoded - before.decoded : null]
+        const text =
+          `${round((back - start) / 1000)} s: ${decoded === null ? '' : `${decoded} decoded, `}${left} in memory, ${beeps.length} beeps with at most ${longest} ms between them, ` +
+          `${after.concealed - before.concealed} samples concealed; back after ${first} ms, asked ${asked}, key frames ${keys}`
+        rounds.push(text)
+        if (decoded !== null) {
+          // The one on the screen stays, with the few that the graphics processor may still read.
+          check(left <= 4 && decoded < 45, text)
+          check(beeps.length >= seconds * 4 - 2 && longest < 450, text)
+          check(asked >= 1 && keys >= 1 && first < 1000, text)
+        } else {
+          check(left > 0 && asked === 0 && first < 100, text)
+        }
+      }
+      return rounds.join('; ')
+    } finally {
+      if (process_frame.is_connected(take)) process_frame.disconnect(take)
+      video.close()
+      sound.close()
       ear.end()
     }
   }),

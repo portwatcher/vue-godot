@@ -3,8 +3,8 @@
 `RTCPeerConnection` for Vue Godot. A native Godot add-on does the network, the encryption and the descriptions; the rules of the
 W3C recommendation are in JavaScript.
 
-> **In progress.** It works on macOS: data channels, received H.264 video and Opus sound, and a microphone that is sent. On Android
-> connections and data channels work, **only checked on an emulator so far**: see [Android](#android). Windows is next.
+> **In progress.** It works on macOS and Android: data channels, received H.264 video and Opus sound, and a microphone that is sent.
+> **Android is only checked on an emulator so far**: see [Android](#android). Windows is next.
 > [Limits](#limits) has the list.
 
 ## Installation
@@ -96,6 +96,14 @@ browser.
 While nobody takes the sound, for example because the scene tree is paused, nothing piles up: after 200 ms the old sound is
 dropped, and later it goes on with the newest.
 
+When the frames of Godot stop for more than a second, as in an app that hangs, nothing decodes the video, and the sound goes on. The
+next frame asks the sender for a key frame. In the tests on a Mac a picture was there after 50 to 90 ms, and over a network it takes
+a round trip longer. What is not on the screen does not stop the frames, and its picture is there at once when it comes back:
+
+- A `<video>` that is hidden goes on decoding. To stop that, take its stream away, or close the `GodotMediaStreamPlayer`.
+- A `<video>` that is out of view, as in a list that was scrolled, goes on too.
+- A window that is minimised goes on too: on a Mac Godot still ran 60 frames a second.
+
 The sender changes the size of the pictures with the bandwidth. The texture stays the same object, and `player.width` and
 `player.height` are new in the `onFrame` of the first picture with another size. With `application/run/low_processor_mode` Godot
 draws a frame for each new picture, and none without one.
@@ -108,10 +116,28 @@ wants it, on Android without JavaScript. `track.enabled = false` sends silence, 
 ### Android
 
 - **Only checked on an emulator**, with Android 16 on arm64. No phone has run it, and the library for x86_64 is only built.
-- What works: connections, data channels, STUN, and TURN over UDP, TCP and TLS. Received pictures are not decoded yet, and sound and
-  the microphone are not checked.
-- The app needs `permissions/internet` in the export settings of Godot.
-- **In the background** Godot stops, and JavaScript with it. The connection goes on in its own thread. When 8 MiB wait for the app, the
+- What is not known without a phone: how fast its decoder is and how warm it gets, how well its echo cancellation works with the sound
+  of Godot, and how long its loudspeaker or headphones need.
+- MediaCodec decodes, with hardware if there is some. A thread of the add-on makes RGBA of each picture, and Godot copies it to the
+  graphics processor, with OpenGL and with Vulkan. For 1280 x 720 up to 10 pictures of 3.7 MB each wait for their sound.
+- Godot 4.8 does not say how long its sound needs on Android. The picture waits 46 ms for the two buffers of Godot. What the system
+  needs after them is not in that, so the picture is a little early, and more with Bluetooth. `receiver.jitterBufferTarget` does not
+  change that.
+- Measured on the emulator with OpenGL, 1280 x 720 and 30 pictures a second, between Godot's sound and its picture: when Godot drew
+  45 frames a second, 99.7 to 100 % of the pictures were within 45 ms, half of them within 8 to 12 ms. With 20 to 30 frames they were
+  10 to 20 ms later. After five seconds without a viewer a picture is there after 120 to 270 ms. The emulator draws without a
+  graphics processor, so a phone has other numbers.
+- The app needs `permissions/internet` in the export settings of Godot, and for `getUserMedia()` the add-on of `@vue-godot/android`
+  with its service `microphone`.
+- **A call stops in the background.** Godot stops, and JavaScript with it: nothing plays the sound, nothing decodes after a second,
+  and the microphone ends, so the other side hears silence. Picture and sound come again by themselves after the return. The
+  track of the microphone has `ended` then. Call `getUserMedia()` again when the app is back, and give the new track to
+  `sender.replaceTrack()`: this needs no new offer.
+- **When the user takes a phone call** in a notification, the app stays in front, so picture and sound go on. Android gives the
+  microphone to the phone: its track gets `ended` within a second. The app hears of the call while it rings, when it holds
+  `requestAudioFocus({ usage: 'voice-chat' })` of `@vue-godot/device/audio-session`: the state becomes `paused`, and `gained` after
+  the call. Take a new microphone then. A phone that covers the app puts it in the background, as above: this is not tested.
+- The connection itself goes on in the background in its own thread. When 8 MiB wait for the app, the
   other side has to wait too: while Chrome sent 105 MB, the memory of the app grew by 7 MB. All messages come after the return.
 - After some time Android also stops the threads of the app. The connection can outlive that: after 45 seconds the one with Chrome
   went on, and all messages came, the last ones half a minute after the return.
@@ -184,8 +210,8 @@ The package is their only caller. `RtcConnection`, a `RefCounted`:
 | `get_microphone(mid)` | A `Callable` that takes the sound to send: `(pcm16, sample_rate)`, one channel. Any thread may call it at any time. After the end of the connection it does nothing, and `is_valid()` is false |
 | `close()` | Tells the other side and ends the thread. Freeing the object does the same |
 
-`RtcScreen`, a `RefCounted` with a texture. The system decodes the video (VideoToolbox), each screen in a thread of its own. With
-Metal the texture is the picture of the decoder; with OpenGL Godot gets a copy.
+`RtcScreen`, a `RefCounted` with a texture. The system decodes the video (VideoToolbox or MediaCodec), each screen in a thread of its
+own. With Metal the texture is the picture of the decoder; else Godot gets a copy.
 
 | Method | Description |
 |---|---|
@@ -234,9 +260,9 @@ the wait short.
 |---|---|
 | `npm test` | The JavaScript part, with a stand-in for the native one |
 | `npm run test:core` | The native core without Godot, in a simulated network with address translation, loss, damage, STUN and TURN, and with real sockets. `tests/hostile.rs` has what a wrong or hostile other side can send |
-| `npm run test:decoder` | The decoder of macOS without Godot, with streams of the encoder of macOS: several parameter sets, other sizes, damaged units. Only on a Mac |
-| `npm run smoke -- --android` | The suite for connections and data channels as an app on an emulator, with Chrome and the TURN server on the computer, and what happens while the app is not on the screen. Without the case where Chrome hides its addresses, as nobody can reach an app in an emulator first. Needs also `ANDROID_SERIAL`, the export templates of Godot, and `build:native -- --platform android` with the release library. Godot stops the adb server of the computer after each export for Android, so use another one with `ANDROID_ADB_SERVER_PORT` while other programs export |
-| `npm run smoke` | The add-on in Godot with Chrome: both directions, hidden addresses, packets that come in batches, TURN over UDP, TCP and TLS, new media, ICE restarts and offers of both sides at once; 720p video with sound, also with 5 % loss, how far they are apart, the first picture, other sizes in the middle, a microphone, that Godot draws only for a new picture with `low_processor_mode`, and that no picture and no thread is left. With the native build of `@vue-godot/css`, or another one in `VUEGODOT_CSS_ADDON`, also `<video>` in a page, with other sizes and in two windows. With the one of `@vue-godot/desktop`, or another one in `VUEGODOT_DESKTOP_ADDON`, also its `getUserMedia()`, with a tone in place of the microphone. `SUITES` and `CASES` choose some of it. Needs `GODOT_BIN`, `CHROME_BIN` (a Chrome for tests) and the native build. It makes no sound and uses no camera or microphone |
+| `npm run test:decoder` | The decoder of macOS without Godot, with streams of the encoder of macOS: several parameter sets, other sizes, damaged units. Then the one of Android with a stand-in for the system, for what an emulator never does: it has no decoder, or refuses one. Only on a Mac. With `-- --android` the same for the decoder of Android on the device of `ANDROID_SERIAL`, from Android 14 on arm64 also with the checks of HWASan |
+| `npm run smoke -- --android` | The suites for connections, data channels, picture and sound as an app on an emulator, with Chrome and the TURN server on the computer, and what happens while the app is not on the screen or the user takes a phone call. Without the case where Chrome hides its addresses, as nobody can reach an app in an emulator first. Needs also `ANDROID_SERIAL`, the export templates of Godot, and `build:native -- --platform android` with the release library. The suite `call` needs the add-on of `@vue-godot/android`, or another one in `VUEGODOT_ANDROID_ADDON`, and an emulator with `-grpc 8554`, which hears a tone in place of a microphone. In the first minutes after its start Godot drew only 20 to 28 frames a second there, and then a case that counts pictures can fail. Godot stops the adb server of the computer after each export for Android, so use another one with `ANDROID_ADB_SERVER_PORT` while other programs export |
+| `npm run smoke` | The add-on in Godot with Chrome: both directions, hidden addresses, packets that come in batches, TURN over UDP, TCP and TLS, new media, ICE restarts and offers of both sides at once; 720p video with sound, also with 5 % loss, how far they are apart, the first picture, other sizes in the middle, a microphone, that Godot draws only for a new picture with `low_processor_mode`, that nothing decodes while nobody takes the pictures, and that no picture and no thread is left. With the native build of `@vue-godot/css`, or another one in `VUEGODOT_CSS_ADDON`, also `<video>` in a page, with other sizes, in two windows, and hidden or out of view for a time. With the one of `@vue-godot/desktop`, or another one in `VUEGODOT_DESKTOP_ADDON`, also its `getUserMedia()`, with a tone in place of the microphone. `SUITES` and `CASES` choose some of it. Needs `GODOT_BIN`, `CHROME_BIN` (a Chrome for tests) and the native build. It makes no sound and uses no camera or microphone |
 
 ## Third-party software
 

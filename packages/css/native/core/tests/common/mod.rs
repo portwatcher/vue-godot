@@ -268,6 +268,7 @@ impl Page {
     pub fn new(nodes: &[(u32, u32, &str, &str, &str)]) -> Page {
         let log = Rc::new(RefCell::new(Log::default()));
         let mut engine = Engine::new(Box::new(Double { log: log.clone(), ..Double::default() }));
+        engine.places.checked = true;
         engine.load(include_bytes!("../cascade.vgcss"), false).unwrap();
         engine.set_env(Env { width: 400.0, height: 800.0, dark: false, reduced_motion: false, hover: true });
         for (id, parent, tag, class, style) in nodes {

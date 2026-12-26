@@ -23,7 +23,8 @@ run     Vue renderer / DOM subset (JavaScript)
 
 The path of one element: `createElement` adds an operation to the batch. The flush
 sends the buffer in one native call. The core matches the element against an index of
-the rules by id, class, tag and attribute, and shares the computed style with equal elements, also for pseudo elements. It then
+the rules by id, class, tag and attribute. Elements that the style sheet cannot tell apart share the rules that match
+(`places.rs`), and elements with the same rules and parent style share the computed style, also for pseudo elements. It then
 builds a box, and Taffy lays it out. The box gets one canvas item in Godot. A change of a class, an
 attribute or a state such as `:hover` marks only the elements that a rule with it can reach. What is beside or inside
 the element counts only when the element also has the rest of what the rule asks of it, so the mouse over a long list
