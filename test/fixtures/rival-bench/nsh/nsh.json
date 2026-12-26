@@ -1,0 +1,17 @@
+{
+  "name": "rival",
+  "id": "org.vuegodot.rival.nsh",
+  "version": "1.0.0",
+  "build": 1,
+  "entry": "App.tsx",
+  "appearance": "light",
+  "theme": "theme.json",
+  "dataDir": "${homeDir}/.cache/rival-bench/nsh-data",
+  "window": {
+    "title": "rival",
+    "defaultSize": { "width": 412, "height": 915 },
+    "defaultPosition": { "x": 0, "y": 0 },
+    "titleBar": { "style": "hidden" }
+  },
+  "macos": { "activationPolicy": "accessory" }
+}

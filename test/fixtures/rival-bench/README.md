@@ -1,0 +1,73 @@
+# The list of the race in NSH and PocketJS
+
+`scripts/bench-rivals.mjs` measures the page `packages/dom/bench/page.vue`, 143 rows of 7 elements, in two frameworks that
+also run QuickJS and Taffy, beside vue-godot, Blink and WebKit:
+
+- [NSH](https://nsh.dev) 0.11.0: signals and TSX, native views of the system. The page is `nsh/App.tsx`.
+- [PocketJS](https://github.com/pocket-nexus/pocketjs) 0.18.0: its own Vue Vapor mode, a core in Rust that draws with
+  wgpu. The page is `pocketjs/List.vue`, the host is its `macos-widget`.
+
+`shared/plan.ts` is the same for both. It repeats the steps of `test/fixtures/webview-race/page/main.ts`: a cold round, 20
+warm rounds, 30 rounds that count, then each step 30 or 40 times at 50 ms, then 5 seconds at rest.
+
+**State: neither page has run in its framework yet.** The script, the meter and the report are tested with a small AppKit
+app and with made-up numbers. The Vue files compile with Vue 3.6.0-rc.20, PocketJS has rc.1.
+
+## What has to be there
+
+Nothing here downloads anything. `RIVALS_HOME` (`~/.cache/rival-bench` without it) needs:
+
+| folder              | what                                                                                                |
+| ------------------- | --------------------------------------------------------------------------------------------------- |
+| `nsh/`              | the unpacked `nsh-macos-arm64.tar.gz` of the release, with `bin/nsh`. `NSH_BIN` names another place |
+| `pocketjs/`         | the source of the tag `v0.18.0`, after `bun install --frozen-lockfile` and `cargo fetch --locked`   |
+| `bun/`              | the program `bun`                                                                                   |
+| `rustup/`, `cargo/` | Rust 1.98.1, installed with `RUSTUP_HOME` and `CARGO_HOME` set to these two                         |
+
+The build sets `HOME` and the folders of all tools to places inside `RIVALS_HOME`, and Cargo to offline. `nsh package` would
+download the component `macos-linker` at its first use. `NSH_LLD` gives it the same linker from the toolchain of PocketJS.
+
+## What starts and what ends each number
+
+The page writes a line before each step. NSH sends its console to a log file and PocketJS to its error output. `meter.m` is
+loaded into both and sees the call that writes the line, so the time of a mark is the moment in which the script wrote it.
+
+| number                                 | NSH                                                                                                                                                                                                   | PocketJS                                                                                           | vue-godot, Blink, WebKit                                                                          |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| instructions, processor time of a step | all threads of its one process, from the mark before 30 or 40 changes to the mark after them, less the same time at rest, divided by the changes. A mark stands at least 250 ms after the last change | the same                                                                                           | the same with all processes, `webview-race`                                                       |
+| memory                                 | `phys_footprint` 500 ms after the first page, at the end of the 5 seconds, and at the end of all                                                                                                      | the same                                                                                           | the same                                                                                          |
+| at rest                                | 5 seconds, 1.5 s after a mount                                                                                                                                                                        | the same. It has 60 turns a second also at rest                                                    | the same                                                                                          |
+| ms of the main thread                  | the time in which the main thread ran, from the mark of the step to the next mark 50 ms later, less the same time at rest. Layout and script are on another thread, which has its own line            | the same. Script, layout and the calls to the GPU are all on this thread. 50 ms are 3 of its turns | the time on the clock for script, layout and paint, from the page. For vue-godot with its drawing |
+| start to first content                 | from the start of the process to the end of the last turn of the main thread that did more than a turn at rest, before the mark `use mounted`                                                         | the same                                                                                           | from the start of the process to the end of the first frame on the main thread                    |
+| size of the package                    | `rival.app`                                                                                                                                                                                           | the folder `application`                                                                           | `race.app`. The browsers have none                                                                |
+
+A step also differs in these ways:
+
+- **mount, unmount**: the race makes and removes a Vue app. Here the app stays and `If` or `v-if` makes and removes the list.
+  Mount ends when all 143 rows exist. `meter.m` counts the views and layers of NSH after the first mount, and the
+  report shows them.
+- **theme**: NSH has variables for colors and changes them in its core (`setColorScheme`). PocketJS has none: each element
+  with a color gets another class from the script.
+- **class, texts, reverse**: the same change of the same data.
+
+## What is not the same
+
+- **NSH makes only some rows in its `Scroll`.** It starts with 32 rows and adds others when they come near. The page
+  therefore has a plain view that cuts what does not fit, where `Each` makes every row. `--engines nsh-lazy` is the same list
+  in a `Scroll`. It belongs in a line of its own, never in the place of the first one.
+- **The window server draws for NSH.** Core Animation puts the layers together in a process of the system that nobody
+  can count for one app. To a smaller part that is also true for WebKit.
+- **PocketJS** has no ellipsis, no border on one side, no semibold face (Inter Bold is in its place), no colors as variables and
+  no opacity of a group: it multiplies the opacity into each color. Its fonts are pictures that the build makes, so it does
+  not shape text at run time.
+- **Neither has a cascade or a DOM.** Classes are resolved without selectors, inheritance is limited to text, and a script cannot
+  read styles. `::after` is an extra view in both, and the rounded ends of the line below a row are missing in PocketJS.
+- **Times**: the milliseconds of NSH and PocketJS do not contain waiting. Those of the others are on the clock.
+
+Less work is not the same as faster work. Compare a number only after the pictures (`--picture`) show the same page.
+
+## Windows
+
+Both apps would come to the front at their start. `quiet.m` of the race and `meter.m` keep them in the background, without an
+icon in the Dock, with one pixel in the corner of the screen. No permission is needed: the pictures are drawn by the app
+itself. PocketJS uses the clipboard only after ⌘C, ⌘V and ⌘X, and these scripts send no keys.
