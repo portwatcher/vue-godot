@@ -531,6 +531,9 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
   of the wheel sends a `scroll` in each frame of its way, not only one. No call has changed.
 - 2026-12-26: two fingers on the touch pad of a Mac move the content as far as in Chrome; it went much too far. `deltaX` and `deltaY`
   of `wheel` are smaller by as much. No call has changed.
+- 2026-12-26: `setKeyboardInput(on)` on the host, asked by the DOM layer: the user works with the keys on the page, so a window that
+  takes the keyboard only on demand has to take it. A host of your own needs the method too. It is only TypeScript, so the library stays
+  as it is.
 
 ### Errors
 
