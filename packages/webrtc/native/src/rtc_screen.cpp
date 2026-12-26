@@ -1,5 +1,6 @@
 #include "rtc_screen.h"
 
+#include <godot_cpp/classes/image.hpp>
 #include <godot_cpp/classes/rendering_device.hpp>
 #include <godot_cpp/classes/rendering_server.hpp>
 #include <godot_cpp/classes/time.hpp>
@@ -65,7 +66,6 @@ RtcScreen::RtcScreen() :
 		frames->texture.instantiate();
 	} else {
 		copy.instantiate();
-		image.instantiate();
 	}
 }
 
@@ -105,7 +105,8 @@ bool RtcScreen::update(bool show) {
 	const bool copied = copy_image(picture.image, pixels.ptrw(), picture.width, picture.height);
 	vgw_let_go(picture.owner);
 	if (copied) {
-		image->set_data(new_size.x, new_size.y, false, Image::FORMAT_RGBA8, pixels);
+		// Not kept: with a second owner of its memory, `ptrw()` would copy this picture before the next one.
+		const Ref<Image> image = Image::create_from_data(new_size.x, new_size.y, false, Image::FORMAT_RGBA8, pixels);
 		if (new_size != size) {
 			copy->set_image(image);
 		} else {
@@ -141,7 +142,6 @@ void RtcScreen::close() {
 		server->call_on_render_thread(callable_mp(frames.ptr(), &RtcFrames::clear).bind(frames));
 	}
 	pixels.clear();
-	image.unref();
 }
 
 int64_t RtcScreen::count_pictures() {
