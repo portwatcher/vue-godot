@@ -497,8 +497,9 @@ node scripts/bench-webview.mjs --phases latency --rounds 40
 | the main thread is done          | the buffers are swapped                                                      | the page: the frame is painted and handed over      | the same                                         |
 | the picture is ready to be shown | Metal: the end of the last work for this picture                             | the same, in the graphics process                   | WebKit hands the picture over: an earlier moment |
 
-- Keys come 200 ms after the last change and up to one more frame, by chance, so
-  that they arrive at any moment of a frame.
+- Keys come 200 ms after the last change and up to one more frame. These parts of
+  a frame cover it evenly: Godot takes keys once in a frame, so a key waits there
+  for up to a whole one.
 - `test/fixtures/webview-race/times.m` is loaded into the app of Godot and into
   the graphics process of Blink, so the end is the same for both. Metal tells it
   on a thread of its own, so no frame waits for it. `--no-records` leaves this and

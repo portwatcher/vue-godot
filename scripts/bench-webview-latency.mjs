@@ -9,14 +9,24 @@
 import fs from 'node:fs'
 import { at, cell, median, table, verdict } from './bench-webview-report.mjs'
 
-/** The shortest time between two keys, and the most that is added by chance, so that keys arrive at any moment of a frame. */
+/** The shortest time between two keys, and what is added to it: a part of a frame, so that keys arrive at any moment of it. */
 const REST = 200
-const CHANCE = 1000 / 60
+const FRAME = 1000 / 60
+
+/**
+ * Parts of a frame that cover it evenly, however many are used. An engine that takes keys once in a frame lets them wait
+ * for up to a whole one, and with parts by chance the median of 60 changes is wrong by 1 ms from that alone.
+ */
+export function* phases(first = Math.random()) {
+  for (let part = first; ; part = (part + (Math.sqrt(5) - 1) / 2) % 1)
+    yield part
+}
 
 /** What the runner of an engine needs for the keys. `send(text)` presses one that counts. */
 export function presser(send) {
+  const parts = phases()
   return () => {
-    setTimeout(() => void send('a'), REST + Math.random() * CHANCE)
+    setTimeout(() => void send('a'), REST + parts.next().value * FRAME)
   }
 }
 
