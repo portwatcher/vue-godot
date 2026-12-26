@@ -7,8 +7,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
-import { godotCommandArguments, runAsync } from '../smoke-utils.mjs'
 import { adb, adbCommand } from './adb.mjs'
+import { exportRelease, INCLUDED } from './export-suite.mjs'
 
 const APP = 'org.vuegodot.suite'
 const PLUGIN = 'addons/vuegodot_android/plugin.cfg'
@@ -40,7 +40,7 @@ name="Android"
 platform="Android"
 runnable=true
 export_filter="all_resources"
-include_filter="dist/*,trusted.crt"
+include_filter="${INCLUDED}"
 exclude_filter="android/*"
 export_path=""
 script_export_mode=2
@@ -61,21 +61,16 @@ permissions/internet=true
 /** Exports a release app, signed with GODOT_ANDROID_KEYSTORE_RELEASE_PATH, _USER and _PASSWORD, or with the debug key of the SDK. */
 async function exportApp(godot, projectDir, suiteEnv, usesGradle) {
   const apk = path.join(projectDir, 'suite.apk')
-  const env = {
-    GODOT_ANDROID_KEYSTORE_RELEASE_PATH: path.join(os.homedir(), '.android/debug.keystore'),
-    GODOT_ANDROID_KEYSTORE_RELEASE_USER: 'androiddebugkey',
-    GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: 'android',
-    ...process.env,
-    // Godot runs the script of the suite when it saves the scene, and leaves it out if that fails.
-    ...suiteEnv,
+  await exportRelease(godot, projectDir, 'Android', apk, {
+    env: {
+      GODOT_ANDROID_KEYSTORE_RELEASE_PATH: path.join(os.homedir(), '.android/debug.keystore'),
+      GODOT_ANDROID_KEYSTORE_RELEASE_USER: 'androiddebugkey',
+      GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: 'android',
+    },
     // Godot stops the adb server when it ends, and other programs use the one of the usual port.
-    ANDROID_ADB_SERVER_PORT: '5039',
-  }
-  const run = (...args) =>
-    runAsync(godot, godotCommandArguments(['--headless', '--audio-driver', 'Dummy', '--path', projectDir, ...args]), { env, timeout: 300_000 })
-  await run('--import')
-  const { stdout, stderr } = await run(...(usesGradle ? ['--install-android-build-template'] : []), '--export-release', 'Android', apk)
-  if (!fs.existsSync(apk) || !stdout.includes('SCRIPT_LOADED')) throw new Error(`Godot wrote no app with the suite\n${stdout}\n${stderr}`)
+    suiteEnv: { ...suiteEnv, ANDROID_ADB_SERVER_PORT: '5039' },
+    options: usesGradle ? ['--install-android-build-template'] : [],
+  })
   console.log(`[android-suite] ${(fs.statSync(apk).size / 1e6).toFixed(1)} MB`)
   return apk
 }

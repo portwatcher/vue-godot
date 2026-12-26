@@ -18,6 +18,7 @@ import type { Pressable } from './components/Pressable.js'
 import type { Progress } from './components/Progress.js'
 import type { SafeAreaView } from './components/SafeAreaView.js'
 import type { Screen } from './components/Screen.js'
+import type { Screen3D } from './components/Screen3D.js'
 import type { ScreenStack } from './components/ScreenStack.js'
 import type { ScrollView } from './components/ScrollView.js'
 import type { Span } from './components/Span.js'
@@ -48,6 +49,7 @@ export interface VueGodotHtmlComponents {
   Progress: typeof Progress
   SafeAreaView: typeof SafeAreaView
   Screen: typeof Screen
+  Screen3D: typeof Screen3D
   ScreenStack: typeof ScreenStack
   ScrollView: typeof ScrollView
   Select: typeof Select
@@ -78,6 +80,7 @@ export interface VueGodotHtmlComponents {
   progress: typeof Progress
   safeareaview: typeof SafeAreaView
   screen: typeof Screen
+  screen3d: typeof Screen3D
   screenstack: typeof ScreenStack
   scrollview: typeof ScrollView
   select: typeof Select

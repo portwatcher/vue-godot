@@ -36,6 +36,7 @@ const htmlTags = [
   'progress',
   'safeareaview',
   'screen',
+  'screen3d',
   'screenstack',
   'scrollview',
   'switch',

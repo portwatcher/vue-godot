@@ -232,6 +232,7 @@ and node ordering under [`apps`](./apps). See the
 - [Permissions and exports](./docs/permissions.md) and
   [native plugins](./docs/plugins.md)
 - [Routing](./docs/routing.md) and [migration](./docs/migration.md)
+- [Screens in the 3D world](./docs/screen-3d.md)
 - Platform guides for [desktop](./docs/platforms/desktop.md),
   [Android](./docs/platforms/android.md), and [iOS](./docs/platforms/ios.md)
 - [Troubleshooting](./docs/troubleshooting.md)

@@ -1,10 +1,12 @@
-// Runs the @vue-godot/browser and @vue-godot/intl runtime suites in a headless
+// Runs the runtime suites of the packages, such as @vue-godot/browser, in a headless
 // stock Godot with the real JavaScript runtime, against local test servers.
 //
 //   GODOT_BIN=<godot> [GODOT_JS_RUNTIME_ADDON=<addon dir>] \
 //     node scripts/smoke-browser-runtime.mjs [suite.ts ...]
 //
-// Without a suite argument, every packages/*/test/runtime/*.suite.ts runs.
+// Without a suite argument, every packages/*/test/runtime/*.suite.ts runs. EXPORTED=1
+// exports each as a release app of this Mac, and with ANDROID_SERIAL, the serial number
+// of a device or an emulator, as one for Android.
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -39,7 +41,15 @@ async function main() {
     // One at a time: the suites measure time and share the test servers.
     let ok = true
     for (const suite of suites) {
-      ok = (await runSuite(godot, suite, servers)) && ok
+      const passed = await runSuite(godot, suite, {
+        ...servers,
+        isExported: process.env.EXPORTED === '1',
+        ...(process.env.ANDROID_SERIAL && {
+          android: { ports: Object.values(servers.env).map((url) => new URL(url).port) },
+          timeout: 300_000,
+        }),
+      })
+      ok = passed && ok
     }
     if (!ok) process.exitCode = 1
   } finally {
