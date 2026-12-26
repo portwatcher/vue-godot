@@ -15,6 +15,7 @@ on:
       - 'packages/desktop/**'
       - 'packages/godot-js-runtime/**'
       - 'packages/browser/**'
+      - 'packages/html/**'
       - 'packages/intl/**'
       - 'packages/device/**'
       - 'packages/runtime-tscn/**'
@@ -29,6 +30,7 @@ on:
       - 'packages/desktop/**'
       - 'packages/godot-js-runtime/**'
       - 'packages/browser/**'
+      - 'packages/html/**'
       - 'packages/intl/**'
       - 'packages/device/**'
       - 'packages/runtime-tscn/**'
@@ -80,9 +82,13 @@ jobs:
           VGD_SMOKE_SKIP_KEYCHAIN: '1'
         run: npm run smoke --workspace=desktop-companion-demo
 
-      # The web API suites of @vue-godot/browser and @vue-godot/intl, in the same
-      # runtime and against local servers.
+      # The suites of @vue-godot/browser, @vue-godot/html and @vue-godot/intl, in
+      # the same runtime and against local servers.
       - name: Browser API runtime suites
         run: |
-          npx turbo run build --filter=@vue-godot/browser --filter=@vue-godot/intl
+          npx turbo run build --filter=@vue-godot/browser --filter=@vue-godot/html --filter=@vue-godot/intl
           npm run smoke:browser-runtime
+
+      # What a camera sees of a screen in the 3D world, with all three renderers.
+      - name: Pictures of a 3D screen
+        run: npm run smoke:screen-3d-picture

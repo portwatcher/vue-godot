@@ -1,4 +1,5 @@
 import type { VNode } from '@vue/runtime-core'
+import { Callable, CanvasItem } from 'godot'
 import {
   splitCssCommaSeparated,
   splitCssWhitespaceOutsideParens,
@@ -25,10 +26,20 @@ interface GodotPropertyTweenerLike {
   set_ease?: (ease: number) => GodotPropertyTweenerLike
 }
 
+interface GodotMethodTweenerLike {
+  set_delay?: (delay: number) => GodotMethodTweenerLike
+}
+
 interface GodotTweenLike {
   kill?: () => void
   set_loops?: (loops?: number) => GodotTweenLike
   set_parallel?: (parallel?: boolean) => GodotTweenLike
+  tween_method?: (
+    method: Callable,
+    from: number,
+    to: number,
+    duration: number,
+  ) => GodotMethodTweenerLike
   tween_property: (
     object: object,
     property: string,
@@ -689,6 +700,22 @@ function applyTargetValue(
   record[property] = value
 }
 
+/**
+ * Godot changes `modulate` without a redraw. A screen in the 3D world draws
+ * only after one, so the node asks for it while the tween runs.
+ */
+function redrawDuring(
+  tween: GodotTweenLike,
+  node: object,
+  property: string,
+  duration: number,
+  delay: number,
+): void {
+  if (property !== 'modulate' || !CanvasItem.is_instance(node)) return
+  const redraw = new Callable(node, 'queue_redraw').unbind(1)
+  tween.tween_method?.(redraw, 0, 1, duration).set_delay?.(delay)
+}
+
 function runTransitions(
   node: object & TweenableGodotNode,
   transitions: readonly ResolvedStyleTransition[],
@@ -735,6 +762,7 @@ function runTransitions(
     tweener.set_delay?.(transition.delay)
     tweener.set_trans?.(transition.godotTransitionType)
     tweener.set_ease?.(transition.godotEaseType)
+    redrawDuring(tween, node, target.godotProperty, transition.duration, transition.delay)
   }
 
   activeTweensByNode.set(node, [tween])
@@ -939,6 +967,7 @@ function runAnimation(
       tweener.set_delay?.(elapsed)
       tweener.set_trans?.(animation.godotTransitionType)
       tweener.set_ease?.(animation.godotEaseType)
+      redrawDuring(tween, node, property, segmentDuration, elapsed)
     }
 
     elapsed += segmentDuration

@@ -24,6 +24,7 @@
     "smoke:editor-reload": "node scripts/smoke-editor-reload.mjs",
     "build:runtime-contract-fixture": "node scripts/runtime-contract-fixture.mjs --build",
     "smoke:browser-runtime": "node scripts/smoke-browser-runtime.mjs",
+    "smoke:screen-3d-picture": "node scripts/smoke-screen-3d-picture.mjs",
     "smoke:window-events": "node scripts/smoke-window-events.mjs",
     "smoke:runtime-contract": "node scripts/smoke-runtime-contract.mjs",
     "smoke:godot-js-runtime": "node packages/godot-js-runtime/scripts/smoke-stock-godot.mjs",

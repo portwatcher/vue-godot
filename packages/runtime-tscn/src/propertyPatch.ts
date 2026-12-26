@@ -4,6 +4,8 @@ export type GodotPropertyTarget = {
   get?: (key: string) => unknown
   set_indexed?: (path: string, value: unknown) => void
   get_indexed?: (path: string) => unknown
+  /** Only a CanvasItem has it. */
+  queue_redraw?: () => void
 }
 
 type GodotPropertyGetter = GodotPropertyTarget & {
@@ -13,6 +15,24 @@ type GodotPropertyGetter = GodotPropertyTarget & {
 type GodotPropertySetter = GodotPropertyTarget & {
   set: (key: string, value: unknown) => void
 }
+
+/**
+ * Godot changes the picture of a CanvasItem for these without a redraw, so
+ * nobody hears of it. A screen in the 3D world draws only after a change, and
+ * the `draw` signal is how it knows.
+ */
+const SILENT_PROPERTIES = new Set([
+  'modulate',
+  'self_modulate',
+  'show_behind_parent',
+  'z_index',
+  'z_as_relative',
+  'y_sort_enabled',
+  'material',
+  'use_parent_material',
+  'texture_filter',
+  'texture_repeat',
+])
 
 const initialPropValues = new WeakMap<object, Map<string, unknown>>()
 
@@ -89,6 +109,7 @@ function trySetGodotProperty(
 ): boolean {
   try {
     writeProperty(el, key, value)
+    if (SILENT_PROPERTIES.has(key.split(':', 1)[0])) el.queue_redraw?.()
     return true
   } catch (error) {
     warn(

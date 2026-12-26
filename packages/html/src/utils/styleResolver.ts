@@ -465,6 +465,17 @@ export function createHtmlStyleContext(
   }
 }
 
+/** The styles of an app for a part of it with a size of its own: its media queries ask for that size. */
+export function createHtmlStyleContextForViewport(
+  context: HtmlStyleContext,
+  viewport: HtmlViewportSize,
+): HtmlStyleContext {
+  return {
+    ...context,
+    viewport: ref(createViewportBucket(viewport, context.mediaConditions)),
+  }
+}
+
 export function refreshHtmlStyleContextViewport(
   context: HtmlStyleContext,
   viewport: HtmlViewportSize = readHtmlViewportSize(),

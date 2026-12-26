@@ -10,6 +10,7 @@ export class NullHost implements ElementHost {
     return 0
   }
   onEvent: ((event: HostEvent) => EventAnswer) | null = null
+  onWindowBlur: (() => void) | null = null
   bytes = 0
 
   flush(): void {

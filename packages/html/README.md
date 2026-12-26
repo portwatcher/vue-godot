@@ -572,6 +572,7 @@ HTML-like components are Godot nodes, not browser DOM elements. The current inpu
 | `<Progress>`             | `ProgressBar`                                                                              | `value`, `min`, `max`, `indeterminate`, `showPercentage`                                                        |
 | `<SafeAreaView>`         | `MarginContainer` / `PanelContainer`                                                       | `edges`, `fallbackInsets`, `contentStyle`                                                                       |
 | `<Screen>`               | `Control` / `PanelContainer` plus inner `<Div>`                                            | `visible`, `fullRect`, `contentStyle`                                                                           |
+| `<Screen3D>`             | `MeshInstance3D` with a `SubViewport`                                                      | `resolution`, `width`, `mesh`, `target`, `transparent`, `keyboard`, `@keyboard`, template ref                   |
 | `<ScreenStack>`          | `<Screen>` plus active named slot                                                          | `v-model`, `routes`, `initialRouteName`, `contentStyle`                                                         |
 | `<ScrollView>`           | `ScrollContainer`                                                                          | `horizontal`, `vertical`, `scrollbarMode`, `contentStyle`                                                       |
 | `<VirtualList>`          | `ScrollContainer` plus spacer `Control` nodes                                              | `items`, `itemHeight`, `height`, `overscan`, slot props                                                         |
@@ -590,7 +591,7 @@ HTML-like components are Godot nodes, not browser DOM elements. The current inpu
 
 | API                                                                                                                                                                                                                                                                                                                                                       | Description                                                                                                                                                                   |
 | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| HTML-like components (`A`, `ActivityIndicator`, `Audio`, `Button`, `CameraView`, `Canvas`, `Dialog`, `Div`, `Form`, `Img`, `Input`, `KeyboardAvoidingView`, `Label`, `Modal`, `Option`, `Overlay`, `Pressable`, `Progress`, `SafeAreaView`, `Screen`, `ScreenStack`, `ScrollView`, `Select`, `Span`, `Svg`, `Switch`, `Textarea`, `Video`, `VirtualList`) | Vue components backed by Godot nodes                                                                                                                                          |
+| HTML-like components (`A`, `ActivityIndicator`, `Audio`, `Button`, `CameraView`, `Canvas`, `Dialog`, `Div`, `Form`, `Img`, `Input`, `KeyboardAvoidingView`, `Label`, `Modal`, `Option`, `Overlay`, `Pressable`, `Progress`, `SafeAreaView`, `Screen`, `Screen3D`, `ScreenStack`, `ScrollView`, `Select`, `Span`, `Svg`, `Switch`, `Textarea`, `Video`, `VirtualList`) | Vue components backed by Godot nodes                                                                                                                                          |
 | Shared focus props (`autoFocus`, `autofocus`, `focusNext`, `focusPrevious`, `focusNeighbor*`)                                                                                                                                                                                                                                                             | Mount-time focus and explicit Godot focus graph traversal for focusable controls                                                                                              |
 | Shared touch target prop (`minTouchTarget`)                                                                                                                                                                                                                                                                                                               | Minimum Godot Control hit size for focusable controls                                                                                                                         |
 | `listCameraFeeds`, `onCameraFeedsUpdated`, `resolveCameraFeedId`, `createCameraTexture`, `deactivateCameraTexture`                                                                                                                                                                                                                                                                | Camera feed discovery, `CameraTexture` creation, and explicit feed teardown helpers for Godot `CameraServer`                                                                  |
@@ -1002,6 +1003,26 @@ It supports `disabled`, `longPressDelay`, `minTouchTarget`, `style`, and default
 It supports `edges`, `fallbackInsets`, `style`, and `contentStyle`. `style.padding*` values are added to the platform safe-area insets; `fallbackInsets` are used when safe-area metrics are unavailable or invalid.
 
 With a platform package that reports insets, such as `@vue-godot/android`, the component follows them while it is mounted instead. The bottom inset then shrinks while the keyboard covers the navigation bar.
+
+### Screens in the 3D world
+
+`<Screen3D>` puts its slot on a mesh in the 3D world. The mouse, touches and keys work on it, and lists and dialogs open in it. Its parent has to be a node of a 3D scene; `position`, `rotation` and other attributes go to its `MeshInstance3D`:
+
+```vue
+<Screen3D
+  ref="terminal"
+  :resolution="[1280, 720]"
+  :width="1.6"
+  :position="place"
+  @keyboard="typing = $event"
+>
+  <Button @click="start">Start</Button>
+</Screen3D>
+```
+
+The props are the options of [`Screen3D` in `@vue-godot/browser`](../browser/README.md#screens-in-the-3d-world): `resolution`, `width`, `pixelRatio`, `mesh`, `target`, `surface`, `transparent`, `lit`, `doubleSided`, `update`, `keyboard`, `interactive`, `occlusionMask`, `occlusionMargin`, `occlusionIgnore` and `maxDistance`. The events are `@keyboard` (whether the keys are for the screen now), `@pointerenter` and `@pointerleave`. A template ref has `node`, `viewport`, `releaseKeyboard()`, `redraw()` and `toWorld(x, y)`.
+
+Media queries in it ask for its `resolution`. [The guide](../../docs/screen-3d.md) has the rules for pointers, keys and drawing.
 
 ### KeyboardAvoidingView layout scope
 

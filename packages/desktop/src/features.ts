@@ -35,6 +35,8 @@ export const DESKTOP_FEATURES = [
   'anchored-resize',
   'window-minimize-events',
   'tray-template-icon',
+  'input-before-frame',
+  'input-ends-pause',
   'screen-capture',
   'screen-state',
   'microphone-capture',

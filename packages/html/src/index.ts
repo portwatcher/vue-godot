@@ -25,6 +25,7 @@ export type { ProgressFillMode } from './components/Progress.js'
 export { SafeAreaView } from './components/SafeAreaView.js'
 export type { SafeAreaEdge, SafeAreaInsets } from './utils/safeArea.js'
 export { Screen } from './components/Screen.js'
+export { Screen3D } from './components/Screen3D.js'
 export { ScreenStack } from './components/ScreenStack.js'
 export type {
   ScreenRoute,

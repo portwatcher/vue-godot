@@ -63,6 +63,8 @@ Project settings (`integrate --desktop` writes the first two):
 | `vue_godot_desktop/macos/activation_policy` | `"regular"` | `"accessory"`: no Dock icon from the start |
 | `vue_godot_desktop/macos/nonactivating_windows` | `true` | `false`: no non-public AppKit call; required for Mac App Store builds (see below) |
 | `vue_godot_desktop/macos/full_screen_accessory_switch` | `true` | `false`: a regular app does not switch to the accessory policy for a moment to place an all-Spaces window on another app's full-screen Space (see below) |
+| `vue_godot_desktop/macos/input_before_frame` | `true` | `false`: Godot looks for input in its own way, and a key can wait one frame longer (see "Input before the frame") |
+| `vue_godot_desktop/macos/input_ends_pause` | `true` | `false`: input waits for the end of Godot's pause between two frames (see "Input ends the pause between two frames") |
 
 `vue-godot doctor` checks these, the Vite tags, the add-on, the Windows
 renderer for transparency and the macOS export keys.
@@ -193,6 +195,7 @@ on the same monitor at another index, or clamped on the primary screen.
 
 - `hide()` really hides: the main window with `orderOut:` through the add-on
   (Godot cannot hide a borderless main window), other windows with `Window.hide()`.
+  A [file dialog](#files) of the window counts as cancelled then.
 - `allSpaces` sets `CanJoinAllSpaces | FullScreenAuxiliary | Stationary |
   IgnoresCycle` and applies it again after Godot changes the window.
 - Over another app's full-screen Space, the read-only proof (macOS 26, Godot
@@ -222,7 +225,8 @@ on the same monitor at another index, or clamped on the primary screen.
   it was attached, or one shown with `Window.show()` directly) gets the
   placement steps below.
 - The add-on also places every shown all-Spaces window that is not on
-  the active Space (windows already there are left alone), when a window joins
+  the active Space (windows already there, and windows with an open dialog,
+  which would be lost, are left alone), when a window joins
   all Spaces (at every show), after an activation-policy change (also at the
   end of a background launch and when `activateApp()` ends it) and after every
   Space change:
@@ -313,7 +317,8 @@ release focus from the field.
 
 A page of `@vue-godot/dom` is one control for Godot. It takes the keyboard (the fallback path) while a text field in it has the
 focus or the list of a `<select>` is open, and gives it back after a click elsewhere, after a click in the list, or with Escape when
-there is nothing to close. Buttons, links, check boxes and sliders of the page never take it. A custom control can do the same: set the
+there is nothing to close. When the window loses the keyboard to another window, the page closes its list, and the app that had the
+keyboard before does not come back: the window that the user chose keeps it. Buttons, links, check boxes and sliders of the page never take it. A custom control can do the same: set the
 meta `KEYBOARD_INPUT_META` and emit the signal `KEYBOARD_INPUT_SIGNAL` (made with `add_user_signal()`) at each change. Escape then
 goes to the control, which ends the input itself.
 
@@ -680,11 +685,12 @@ For `<input type="file">` of a page see
   window of the app has it, for example after a click on a window with
   `focus: 'never'`, the dialog stands alone. With the add-on, the app then comes
   to the front for it and gives the focus back afterwards (macOS).
-- When the window of the dialog goes away first, macOS may give no answer. It
-  then counts as cancelled, so the next dialog can open. Every window but the
-  main one goes away when it hides. A hidden main window keeps its dialog, and
-  the next dialogs wait for it. On Windows and Linux the dialog stays open
-  without its window, and its answer still counts.
+- When the window of the dialog closes or hides first, macOS gives no answer and
+  does not show the dialog again. It then counts as cancelled, so the next dialog
+  can open. For the main window the add-on cancels it, and the window stays
+  hidden. This is also so for a dialog that the app opened with
+  `DisplayServer.file_dialog_show()` itself. On Windows and Linux the dialog
+  stays open without its window, and its answer still counts.
 - Dialogs open one after the other. The next one starts in the folder of the
   last one.
 - On Windows and Linux the titles are `Open` and `Save as`. Change them with
@@ -1038,6 +1044,49 @@ takes the key from then on; `checkGlobalHotkey()` tells at the time it is
 called. With add-on 0.0.2 `checkGlobalHotkey()` only applies the
 Cmd-or-Ctrl rule.
 
+## Input before the frame (macOS)
+
+Godot sleeps between two frames. A key that arrives in this time waits for the
+next frame. On macOS it sometimes waits for one more: the run loop of the app
+serves its own wake-up first, and the frame starts before anything has looked
+at the queue of the window server.
+
+With the add-on, all waiting events come before the frame (feature
+`input-before-frame`). Nothing to call, on by default.
+
+- The order of the events stays the same, and each comes once.
+- No event comes early while a frame runs or while the app starts, so
+  JavaScript is not called in the middle of a call. This is also true for code
+  that runs the run loop itself, and while a menu is open.
+- Open menus, dialogs of the system and the drag of a window edge take their
+  own events, as before.
+- At rest it does almost nothing: it looks for events only in the ten frames
+  after macOS counted new input. An event that is not in this count, such as
+  one that another program sends to this app alone, takes the usual way.
+- `vue_godot_desktop/macos/input_before_frame=false` turns it off, and the part
+  below with it.
+
+### Input ends the pause between two frames
+
+After a frame Godot pauses: 6.9 ms in the low processor mode, or as long as
+`max_fps` says (16.7 ms for 60). A key that comes right after a frame waits for
+all of it. With the add-on it starts the next frame at once (feature
+`input-ends-pause`). Nothing to call, on by default.
+
+- Keys, mouse buttons and the first turn of a wheel or a trackpad do this.
+  Moves of the mouse and the rest of a scroll wait for the next frame, or they
+  would start one all the time.
+- The number of frames each second stays that of Godot, also with more keys
+  than frames: a frame that starts early is not one more.
+- It runs until 10 seconds after the last event of the app. An app at rest does
+  what it did without the add-on, and the first key after a longer rest waits
+  for the end of the pause.
+- Open menus, dialogs of the system and the drag of a window edge have the
+  pause of Godot, and so does a film (`--write-movie`, `--fixed-fps`).
+- `Engine.max_fps` and the settings of the low processor mode are only read,
+  never changed.
+- `vue_godot_desktop/macos/input_ends_pause=false` turns it off.
+
 ## Launch without taking the focus (macOS)
 
 During a background launch the app has the prohibited policy (an app that
@@ -1200,6 +1249,14 @@ the file backend calling no Keychain method. The demo's headless smoke runs
 it on Godot's own FileAccess (`file-secure-storage`: modes 700/600, a file
 widened to 644 narrowed to 600 at the next read, no temporary file left).
 
+`GODOT_BIN=... node packages/desktop/scripts/check-early-input-godot.mjs`
+checks the input before the frame in the official Godot, with both settings
+on, with one and with none: keys, also in the pause between two frames, the
+number of frames, windows that close or go away in their own callback, a new
+size, the loops of a drag and of a dialog, composed text, code that runs the
+run loop, and the start and the end of the app. It needs a screen and shows
+two pixels in its corner. It takes no focus.
+
 `measure-screen-capture.mjs` takes pictures of the real screen through the
 add-on (5 s and 15 s periods, then the unchanged path with format `none`) in
 a headless Godot, keeps them in memory only and prints numbers: capture and
@@ -1220,7 +1277,9 @@ AppKit program (`scripts/check-godot-appkit.mjs`), with windows that are never
 ordered in: a non-activating borderless window still has
 `styleMask == NSWindowStyleMaskBorderless`, no shadow and background alpha 0,
 and the launch guard skips a stand-in for Godot's unbundled-start activation
-only while the launch runs. It also compiles `native/src/macos/space_placement.mm`
+only while the launch runs. A window that hides cancels its file dialog (a
+stand-in), and stays hidden when Godot answers and wants to bring it to the
+front; other windows and activations of the app still come through. It also compiles `native/src/macos/space_placement.mm`
 with a check program (`scripts/check-space-placement.mjs`) that runs the
 placement steps on fake windows with a virtual clock, for a window server that
 decides at each order-in and for one that keeps a window where it was made:
@@ -1233,6 +1292,20 @@ app setting its own policy or activating meanwhile (also an activation that
 macOS refuses: no second switch), the main window (no switch, failed at once,
 the 10 s limit left for the others), the status of a window hidden during a
 placement or placed after a "recreate", and a timer from before an uninstall.
+It also compiles `native/src/macos/early_input.mm`
+(`scripts/check-early-input.mjs`) with a stand-in for Godot's loop on the real
+run loop and event queue: an event right before a frame comes before it
+(without the add-on's part, all 60 wait for one more), a frame at rest costs
+no more than without it, 600 events of another thread come once and in order,
+a frame that runs the run loop gets none, also while a menu or a dialog is
+open, and neither does the start of the app, menus and dialogs keep theirs and
+frames go on meanwhile, a window that closes with an event for it on its way,
+an event that fails, and switching it off inside an event. All of this again
+with a pause that input ends, and for the pause: which input ends it, the
+number of frames and the longest time without one (at rest, with moves of the
+mouse, a wheel, more keys than frames, a picture that moves), keys that come
+in the middle of a frame, an app that gets no events, and other work of the
+main thread.
 It also compiles
 `native/src/macos/audio_blocks.mm` (`scripts/check-audio-blocks.mjs`) with a
 fake microphone: stereo buffers of uneven lengths become continuous mono

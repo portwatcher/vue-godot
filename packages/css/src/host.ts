@@ -2,7 +2,7 @@
  * `ElementHost` over the `CssSurface` of the add-on. This file runs only inside
  * Godot, so it has its own entry: `@vue-godot/css/host`.
  */
-import { Callable, ClassDB, type Control, PackedByteArray, type PackedFloat32Array, PackedInt32Array, type Rect2, type Texture2D, Vector2, Vector4 } from 'godot'
+import { Callable, ClassDB, type Control, PackedByteArray, type PackedFloat32Array, PackedInt32Array, type Rect2, type Texture2D, Vector2, Vector4, type Window } from 'godot'
 import type {
   BoxMetrics,
   ElementHost,
@@ -78,6 +78,7 @@ const LAYER = { modal: 0, auto: 1, manual: 2 } as const
 export class SurfaceHost implements ElementHost {
   readonly batch = new ChangeBatch()
   onEvent: ((event: HostEvent) => EventAnswer) | null = null
+  onWindowBlur: (() => void) | null = null
 
   /** The Godot control of the document. The caller adds it to the scene tree. */
   readonly control: Control
@@ -100,6 +101,21 @@ export class SurfaceHost implements ElementHost {
     }
   })
 
+  /** The window that shows the surface now. */
+  private window: Window | null = null
+  private blurred = false
+  private readonly windowFocused = new Callable(() => void (this.blurred = false))
+  // To open a list can bring the app and its window to the front. A window that loses the keyboard on the way and gets it back lost nothing.
+  private readonly windowBlurred = new Callable(() => {
+    this.blurred = true
+    this.tellBlur.call_deferred()
+  })
+  private readonly tellBlur = new Callable(() => {
+    if (!this.blurred) return
+    this.blurred = false
+    this.onWindowBlur?.()
+  })
+
   constructor() {
     if (!ClassDB.class_exists('CssSurface')) {
       throw new Error('The vuegodot_css add-on is not loaded. Copy it to res://addons and enable this platform in its .gdextension file.')
@@ -108,8 +124,20 @@ export class SurfaceHost implements ElementHost {
     this.surface = surface
     this.control = surface
     surface.add_user_signal(KEYBOARD_INPUT_SIGNAL)
+    surface.tree_entered.connect(new Callable(() => this.followWindow(surface.get_window())))
+    surface.tree_exiting.connect(new Callable(() => this.followWindow(null)))
     this.batch.onFirst = () => void Promise.resolve().then(() => this.flush())
     surface.set_event_listener(new Callable((json) => this.receive(JSON.parse(String(json)) as HostEvent)))
+  }
+
+  private followWindow(window: Window | null): void {
+    const { window: old, windowFocused, windowBlurred } = this
+    old?.focus_entered.disconnect(windowFocused)
+    old?.focus_exited.disconnect(windowBlurred)
+    this.window = window
+    this.blurred = false
+    window?.focus_entered.connect(windowFocused)
+    window?.focus_exited.connect(windowBlurred)
   }
 
   private receive(event: HostEvent): boolean {
@@ -290,6 +318,7 @@ export class SurfaceHost implements ElementHost {
     if (!surface) return
     this.surface = null
     this.onEvent = null
+    this.onWindowBlur = null
     this.batch.onFirst = null
     surface.set_event_listener(new Callable())
     surface.queue_free()

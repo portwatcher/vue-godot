@@ -18,7 +18,8 @@ export class Overlay {
   constructor(
     readonly root: HTMLElement,
     readonly owner: Element,
-    private readonly kind: TopLayerKind,
+    /** `manual`: a text that takes no press. */
+    readonly kind: TopLayerKind,
     private readonly closed: () => void = () => {},
   ) {
     root._dismiss = () => this.close()

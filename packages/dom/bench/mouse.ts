@@ -1,5 +1,5 @@
 // Mouse and keyboard of a desktop computer as real input events of Godot.
-import { type InputEvent, InputEventKey, InputEventMouseButton, InputEventMouseMotion, Key, MouseButton, Vector2, type Viewport } from 'godot'
+import { type InputEvent, InputEventKey, InputEventMouseButton, InputEventMouseMotion, Key, MouseButton, OS, Vector2, type Viewport } from 'godot'
 
 export const KEYS: Record<string, Key> = {
   Backspace: Key.KEY_BACKSPACE, Tab: Key.KEY_TAB, Escape: Key.KEY_ESCAPE, Enter: Key.KEY_ENTER, Home: Key.KEY_HOME, End: Key.KEY_END,
@@ -17,6 +17,9 @@ export interface Held {
   ctrl?: boolean
   shift?: boolean
 }
+
+/** Pixels of one step of the wheel. */
+export const NOTCH = OS.get_name() === 'macOS' ? 40 : 100
 interface Boxed {
   getBoundingClientRect(): { x: number; y: number; width: number; height: number }
 }

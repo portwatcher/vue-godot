@@ -26,6 +26,18 @@ function createTarget(initial = {}) {
   }
 }
 
+test('asks for a redraw after a property that changes the picture without one', () => {
+  const { target } = createTarget({ modulate: 'white', text: '' })
+  let redraws = 0
+  target.queue_redraw = () => redraws++
+  patchGodotProperty(target, 'text', 'hello')
+  assert.equal(redraws, 0)
+  patchGodotProperty(target, 'modulate', 'red')
+  patchGodotProperty(target, 'modulate:a', 0.5)
+  patchGodotProperty(target, 'modulate', undefined)
+  assert.equal(redraws, 3)
+})
+
 test('restores cached initial value when prop is removed with undefined', () => {
   const { target, state, calls } = createTarget({ visible: true })
   const warnings = []

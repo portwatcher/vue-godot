@@ -38,7 +38,11 @@ Color to_color(const VgcssRgba &c) {
 constexpr int32_t MOUSE_ID = 1;
 constexpr int32_t FIRST_TOUCH_ID = 2;
 /// Pixels for each notch of a mouse wheel, as in Chrome.
+#ifdef MACOS_ENABLED
+constexpr float WHEEL_STEP = 40.0f; // The factor of the event has the acceleration of the system.
+#else
 constexpr float WHEEL_STEP = 100.0f;
+#endif
 #ifdef ANDROID_ENABLED
 /// Not the unit of Android, which gives a fifth of the pixels of the screen. Only projects that switch the gesture on get it there.
 constexpr float PAN_SCALE = 0.03f;
@@ -47,6 +51,14 @@ constexpr float PAN_SCALE = 0.03f;
 constexpr const char *GIVEN_BEFORE = "_vuegodot_given_before";
 #endif
 constexpr float PI = 3.14159265f;
+
+#ifdef MACOS_ENABLED
+/// Whether a wheel event comes from a mouse that scrolls by pixels. Godot on macOS gives 32nds of them, and does not say so. The
+/// steps of other wheels are whole, or the acceleration gives them other fractions.
+bool is_precise(float factor) {
+	return factor != std::round(factor) && factor * 32.0f == std::round(factor * 32.0f);
+}
+#endif
 
 /// Chrome does not balance longer texts.
 constexpr size_t BALANCED_LINES = 6;
@@ -242,12 +254,17 @@ VgcssHost CssSurface::make_host() {
 	};
 	host.free_item = [](void *u, uint32_t id) {
 		CssSurface *s = self(u);
+		s->changed = true;
 		free_item_rids(s->items[id]);
 		s->items[id] = Item();
 		s->free_items.push_back(id);
 	};
-	host.update_item = [](void *u, uint32_t id, const VgcssItemState *state) { self(u)->update_item(id, *state); };
+	host.update_item = [](void *u, uint32_t id, const VgcssItemState *state) {
+		self(u)->changed = true;
+		self(u)->update_item(id, *state);
+	};
 	host.show_item = [](void *u, uint32_t id, bool shows) {
+		self(u)->changed = true;
 		Item &item = self(u)->items[id];
 		item.hidden = !shows;
 		for (const RID &rid : { item.rid, item.mask }) {
@@ -258,6 +275,8 @@ VgcssHost CssSurface::make_host() {
 	};
 	host.clear_item = [](void *u, uint32_t id) {
 		CssSurface *s = self(u);
+		// What an item draws comes after this.
+		s->changed = true;
 		RenderingServer *rs = RenderingServer::get_singleton();
 		rs->canvas_item_clear(s->items[id].rid);
 		if (s->items[id].content.is_valid()) {
@@ -1425,6 +1444,9 @@ void CssSurface::render() {
 	// The mouse can rest while the content below it moves or changes its style, so this is not only for its events. Godot
 	// looks again at what is below the mouse, which can send events, so it is the last step.
 	set_default_cursor_shape(CursorShape(vgcss_cursor(engine)));
+	if (std::exchange(changed, false)) {
+		emit_signal("picture_changed");
+	}
 }
 
 void CssSurface::send_pointer(uint32_t phase, int32_t id, uint32_t kind, Vector2 at, int32_t button, uint32_t held, uint32_t modifiers) {
@@ -1556,9 +1578,17 @@ void CssSurface::_gui_input(const Ref<InputEvent> &event) {
 		if (number < 0) {
 			if (button->is_pressed()) {
 				const float factor = button->get_factor() > 0.0f ? button->get_factor() : 1.0f;
-				wheel *= WHEEL_STEP * factor;
+				float step = WHEEL_STEP;
+				bool smooth = true;
+#ifdef MACOS_ENABLED
+				if (is_precise(factor)) {
+					step = 32.0f * point();
+					smooth = false;
+				}
+#endif
+				wheel *= step * factor;
 				touch_clock();
-				vgcss_wheel(engine, at.x, at.y, wheel.x, wheel.y, true, modifiers_of(button));
+				vgcss_wheel(engine, at.x, at.y, wheel.x, wheel.y, smooth, modifiers_of(button));
 				pump();
 			}
 		} else {
@@ -1602,7 +1632,7 @@ void CssSurface::color_chosen(uint32_t element, Object *popup) {
 }
 
 bool CssSurface::_has_point(const Vector2 &point) const {
-	return Rect2(Vector2(), get_size()).has_point(point) && vgcss_covers(engine, point.x, point.y);
+	return covers(point);
 }
 
 void CssSurface::_notification(int what) {
@@ -1847,6 +1877,15 @@ int64_t CssSurface::hit_test(Vector2 at) const {
 	return vgcss_hit_test(engine, at.x, at.y);
 }
 
+bool CssSurface::covers(Vector2 at) const {
+	return Rect2(Vector2(), get_size()).has_point(at) && vgcss_covers(engine, at.x, at.y);
+}
+
+Rect2 CssSurface::get_caret_rect() const {
+	float r[4];
+	return vgcss_caret(engine, r) ? Rect2(r[0], r[1], r[2], r[3]) : Rect2(0, 0, -1, -1);
+}
+
 void CssSurface::scroll_element_to(int64_t id, Vector2 to, int64_t behavior) {
 	touch_clock();
 	vgcss_scroll_to(engine, uint32_t(id), to.x, to.y, uint32_t(behavior));
@@ -2078,6 +2117,8 @@ void CssSurface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("blur_element"), &CssSurface::blur_element);
 	ClassDB::bind_method(D_METHOD("get_focused_element"), &CssSurface::get_focused_element);
 	ClassDB::bind_method(D_METHOD("hit_test", "position"), &CssSurface::hit_test);
+	ClassDB::bind_method(D_METHOD("covers", "position"), &CssSurface::covers);
+	ClassDB::bind_method(D_METHOD("get_caret_rect"), &CssSurface::get_caret_rect);
 	ClassDB::bind_method(D_METHOD("scroll_element_to", "id", "position", "behavior"), &CssSurface::scroll_element_to, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("scroll_element_into_view", "id", "block", "inline_axis", "smooth"), &CssSurface::scroll_element_into_view, DEFVAL(0), DEFVAL(3), DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("get_metrics", "id"), &CssSurface::get_metrics);
@@ -2096,6 +2137,7 @@ void CssSurface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_texture", "id", "texture"), &CssSurface::set_texture);
 	ClassDB::bind_method(D_METHOD("set_control", "id", "control"), &CssSurface::set_control);
 	ClassDB::bind_method(D_METHOD("get_heap_bytes"), &CssSurface::get_heap_bytes);
+	ADD_SIGNAL(MethodInfo("picture_changed"));
 }
 
 } // namespace godot

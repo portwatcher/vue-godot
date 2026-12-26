@@ -183,11 +183,14 @@ export class Window extends Viewport {
     this.focus_exited = new FakeSignal()
     this.size_changed = new FakeSignal()
     this.focusGrabs = 0
+    // Whether the window has the keyboard, for has_focus().
+    this.focused = true
   }
   get_window_id() { return this.visible ? this.windowId : -1 }
   show() { if (!this.visible) { this.visible = true; this.visibility_changed.emit() } }
   hide() { if (this.visible) { this.visible = false; this.gui_release_focus(); this.visibility_changed.emit() } }
   grab_focus() { this.focusGrabs++ }
+  has_focus() { return this.focused }
 }
 export class Color {
   constructor(r = 0, g = 0, b = 0, a = 1) { this.r = r; this.g = g; this.b = b; this.a = a }
