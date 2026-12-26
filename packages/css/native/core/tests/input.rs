@@ -1396,6 +1396,28 @@ fn a_tap_in_a_text_places_the_caret() {
 }
 
 #[test]
+fn the_place_of_the_caret_follows_the_page() {
+    let field = "font-size: 20px; line-height: 30px; padding: 0; border: 0; width: 300px";
+    let mut page = Page::new(&[
+        (1, 0, "div", "", "height: 100px; width: 400px; overflow: auto"),
+        (2, 1, "input", "", field),
+        (3, 1, "div", "", "height: 1000px"),
+    ]);
+    page.flush();
+    assert_eq!(page.engine.typing_caret(), None);
+    let node = page.engine.node_of(2);
+    page.engine.focus_by_script(node, None, false);
+    page.drain(&[]);
+    let [x, y, _, _] = page.engine.typing_caret().unwrap();
+    page.type_text("ab");
+    assert_eq!(page.engine.typing_caret().unwrap()[..2], [x + 20.0, y]);
+    page.engine.scroll_to(page.engine.node_of(1), [0.0, 12.0]);
+    assert_eq!(page.engine.typing_caret().unwrap()[..2], [x + 20.0, y - 12.0]);
+    page.engine.blur();
+    assert_eq!(page.engine.typing_caret(), None);
+}
+
+#[test]
 fn a_textarea_wraps_and_moves_by_lines() {
     let mut page = text_page("textarea", "width: 100px; height: 60px; overflow: auto");
     page.type_text("aaaa bbbb cccc");

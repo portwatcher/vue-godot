@@ -180,6 +180,8 @@ class CssSurface : public Control {
 	/// Pressed mouse buttons, as `MouseEvent.buttons`.
 	uint32_t buttons = 0;
 	bool render_queued = false;
+	/// Whether a canvas item is another one than at the last `picture_changed`.
+	bool changed = false;
 #ifndef ANDROID_ENABLED
 	/// The last gesture of the window, see `watch_gesture`.
 	Ref<InputEvent> gesture;
@@ -287,6 +289,8 @@ public:
 	void blur_element();
 	int64_t get_focused_element() const;
 	int64_t hit_test(Vector2 at) const;
+	bool covers(Vector2 at) const;
+	Rect2 get_caret_rect() const;
 	/// NaN keeps an axis. `behavior` is 0 as in CSS, 1 instant, 2 smooth.
 	void scroll_element_to(int64_t id, Vector2 to, int64_t behavior);
 	void scroll_element_into_view(int64_t id, int64_t block, int64_t inline_axis, bool smooth);

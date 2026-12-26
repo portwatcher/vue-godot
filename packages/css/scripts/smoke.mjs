@@ -182,6 +182,34 @@ const restSteps = [
 ]
 const restJob = { ...rest.job, mode: 'input', prevent: [], listen: ['pointerover', 'pointerout', 'pointermove', 'click'], texts: [box.id], scroller: box.id }
 
+// ------------------------------------------------ what a viewport asks that shows the surface
+
+const inside3D = await preparePage('viewport', {
+  html: '<main><div id="scroll"><input><p></p></div><i id="fade"></i></main>',
+  css: `body { margin: 0; background: none } #scroll { height: 100px; width: 200px; overflow: auto } input { height: 30px } p { height: 960px }
+    #fade { display: block; width: 50px; height: 50px; background: red; transition: opacity 0.3s linear } #fade.away { opacity: 0 }`,
+})
+const [scroll, entry, fading] = [(n) => n.attributes.id === 'scroll', (n) => n.tag === 'input', (n) => n.attributes.id === 'fade'].map((test) => inside3D.chrome.nodes.find((n) => n.tag && test(n)))
+let caret
+const viewportSteps = [
+  // The page itself is a picture.
+  [{ do: 'wait', seconds: 0.1 }, (s) => assert.ok(s.pictures > 0, 'the first picture')],
+  [{ do: 'wait', seconds: 0.3 }, (s) => assert.deepEqual([s.pictures, s.caret, s.covers], [0, [0, 0, -1, -1], [true, false]], 'a still page')],
+  [apply((batch) => batch.setAttribute(fading.id, 'class', 'away')), (s) => assert.ok(s.pictures > 0, 'the fade has begun')],
+  [{ do: 'wait', seconds: 0.2 }, (s) => assert.ok(s.pictures > 3, `a picture in each frame of the fade: ${s.pictures}`)],
+  [{ do: 'wait', seconds: 0.3 }, () => {}],
+  [{ do: 'wait', seconds: 0.3 }, (s) => assert.equal(s.pictures, 0, 'after the fade')],
+  [{ do: 'click', at: middle(entry) }, (s) => {
+    caret = s.caret
+    const [x, y, w, h] = entry.rect
+    assert.ok(caret[0] >= x && caret[0] < x + w && caret[1] >= y && caret[1] + caret[3] <= y + h, `in the field: ${caret}`)
+    assert.ok(s.pictures > 0)
+  }],
+  [{ do: 'type', text: 'abc' }, (s) => assert.ok(s.caret[0] > caret[0] + 10 && s.caret[1] === caret[1], `after the text: ${s.caret}`)],
+  [{ do: 'wheel', at: middle(scroll), wait: 0.4 }, (s) => assert.equal(s.caret[1], caret[1] - NOTCH, 'the caret moves with the page')],
+]
+const viewportJob = { ...inside3D.job, mode: 'input', prevent: [], listen: [], texts: [], scroller: scroll.id, covers: [middle(fading), [350, 500]] }
+
 // ------------------------------------------------ cursors, as in Chrome
 
 const FIELDS = ['checkbox', 'radio', 'range', 'color', 'file', 'submit', 'button', 'reset', 'password', 'search', 'number', 'email']
@@ -327,7 +355,7 @@ const barJob = { ...rest.job, mode: 'input', hover: true, prevent: [], listen: [
 
 let failed = 0
 let total = 0
-for (const [pageJob, list] of [[job, steps], [mediaJob, mediaSteps], [partJob, partSteps], [mouseJob, mouseSteps], [restJob, restSteps], [barJob, barSteps], [cursorJob, cursorSteps], [besideJob, besideSteps], [chosenJob, chosenSteps]]) {
+for (const [pageJob, list] of [[job, steps], [mediaJob, mediaSteps], [partJob, partSteps], [mouseJob, mouseSteps], [restJob, restSteps], [viewportJob, viewportSteps], [barJob, barSteps], [cursorJob, cursorSteps], [besideJob, besideSteps], [chosenJob, chosenSteps]]) {
   const answer = runGodot({ ...pageJob, steps: list.map(([step]) => step) })
   for (const [index, [step, check]] of list.entries()) {
     total++
