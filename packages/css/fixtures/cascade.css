@@ -68,3 +68,5 @@
 .scope:nth-child(2n + 1):hover + .late { width: 49px; }
 .wrap:empty:checked ~ .flex { width: 51px; }
 .card:active .wide ~ .deep { width: 52px; }
+:active ~ .alone { width: 53px; }
+.tick:nth-last-child(2):hover:has(~ .alone:focus) ~ .alone { width: 54px; }
