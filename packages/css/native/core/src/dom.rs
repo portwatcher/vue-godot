@@ -140,6 +140,7 @@ fn is_of_place(simple: &Simple) -> bool {
     matches!(simple, Universal | Type(_) | Id(_) | Class(_) | Attr { .. } | State(_) | Is(_) | Not(_) | Root | Never | Dir(_))
 }
 
+#[inline(always)]
 pub(crate) fn match_simple<T: Tree, const PLACE: bool>(tree: &T, simple: &Simple, node: NodeId) -> Option<bool> {
     if PLACE && !is_of_place(simple) {
         return None;
