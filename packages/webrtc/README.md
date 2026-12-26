@@ -133,9 +133,9 @@ wants it, on Android without JavaScript. `track.enabled = false` sends silence, 
   track of the microphone has `ended` then. Call `getUserMedia()` again when the app is back, and give the new track to
   `sender.replaceTrack()`: this needs no new offer.
 - **When the user takes a phone call** in a notification, the app stays in front, so picture and sound go on. Android gives the
-  microphone to the phone: its track gets `ended` at once. The app hears of the call while it rings, when it holds
+  microphone to the phone: its track gets `ended` within a second. The app hears of the call while it rings, when it holds
   `requestAudioFocus({ usage: 'voice-chat' })` of `@vue-godot/device/audio-session`: the state becomes `paused`, and `gained` after
-  the call. Take a new microphone then. When the phone covers the app, it is in the background as above.
+  the call. Take a new microphone then. A phone that covers the app puts it in the background, as above: this is not tested.
 - The connection itself goes on in the background in its own thread. When 8 MiB wait for the app, the
   other side has to wait too: while Chrome sent 105 MB, the memory of the app grew by 7 MB. All messages come after the return.
 - After some time Android also stops the threads of the app. The connection can outlive that: after 45 seconds the one with Chrome
