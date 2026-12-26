@@ -63,6 +63,7 @@ Project settings (`integrate --desktop` writes the first two):
 | `vue_godot_desktop/macos/activation_policy` | `"regular"` | `"accessory"`: no Dock icon from the start |
 | `vue_godot_desktop/macos/nonactivating_windows` | `true` | `false`: no non-public AppKit call; required for Mac App Store builds (see below) |
 | `vue_godot_desktop/macos/full_screen_accessory_switch` | `true` | `false`: a regular app does not switch to the accessory policy for a moment to place an all-Spaces window on another app's full-screen Space (see below) |
+| `vue_godot_desktop/macos/input_before_frame` | `true` | `false`: Godot looks for input in its own way, and a key can wait one frame longer (see "Input before the frame") |
 
 `vue-godot doctor` checks these, the Vite tags, the add-on, the Windows
 renderer for transparency and the macOS export keys.
@@ -994,6 +995,24 @@ takes the key from then on; `checkGlobalHotkey()` tells at the time it is
 called. With add-on 0.0.2 `checkGlobalHotkey()` only applies the
 Cmd-or-Ctrl rule.
 
+## Input before the frame (macOS)
+
+Godot sleeps between two frames. A key that arrives in this time waits for the
+next frame. On macOS it sometimes waits for one more: the run loop of the app
+serves its own wake-up first, and the frame starts before anything has looked
+at the queue of the window server.
+
+With the add-on, all waiting events come before the frame (feature
+`input-before-frame`). Nothing to call, on by default.
+
+- The order of the events stays the same, and each comes once.
+- No event comes while a frame runs, so JavaScript is never called in the
+  middle of a call. This is also true for code that runs the run loop inside a
+  frame.
+- Open menus, dialogs of the system and the drag of a window edge take their
+  own events, as before.
+- `vue_godot_desktop/macos/input_before_frame=false` turns it off.
+
 ## Launch without taking the focus (macOS)
 
 During a background launch the app has the prohibited policy (an app that
@@ -1156,6 +1175,12 @@ the file backend calling no Keychain method. The demo's headless smoke runs
 it on Godot's own FileAccess (`file-secure-storage`: modes 700/600, a file
 widened to 644 narrowed to 600 at the next read, no temporary file left).
 
+`GODOT_BIN=... node packages/desktop/scripts/check-early-input-godot.mjs`
+checks the input before the frame in the official Godot, with the setting on
+and off: keys, windows that close or go away in their own callback, a new
+size, the loops of a drag and of a dialog, composed text and the end of the
+app. It needs a screen and shows two pixels in its corner. It takes no focus.
+
 `measure-screen-capture.mjs` takes pictures of the real screen through the
 add-on (5 s and 15 s periods, then the unchanged path with format `none`) in
 a headless Godot, keeps them in memory only and prints numbers: capture and
@@ -1189,6 +1214,14 @@ app setting its own policy or activating meanwhile (also an activation that
 macOS refuses: no second switch), the main window (no switch, failed at once,
 the 10 s limit left for the others), the status of a window hidden during a
 placement or placed after a "recreate", and a timer from before an uninstall.
+It also compiles
+`native/src/macos/early_input.mm` (`scripts/check-early-input.mjs`) with a
+stand-in for Godot's loop on the real run loop and event queue: an event right
+before a frame comes before it (without the add-on's part, all 60 wait for one
+more), 600 events of another thread come once and in order, a frame that runs
+the run loop gets none, menus and dialogs keep theirs and frames go on
+meanwhile, a window that closes with an event for it on its way, an event that
+fails, and switching it off inside an event.
 It also compiles
 `native/src/macos/audio_blocks.mm` (`scripts/check-audio-blocks.mjs`) with a
 fake microphone: stereo buffers of uneven lengths become continuous mono
