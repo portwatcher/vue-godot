@@ -7,6 +7,7 @@ in a window.
 | You write | Use | From |
 | --- | --- | --- |
 | Vue components as Godot nodes | [`<Screen3D>`](#with-vue-components) | `@vue-godot/html` |
+| A web page with HTML and CSS | [`new PageScreen3D()`](#with-a-web-page) | `@vue-godot/dom/godot` |
 | Godot controls, or a scene of your own | [`new Screen3D()`](#with-godot-controls) | `@vue-godot/browser/screen-3d` |
 
 ## With Vue components
@@ -43,6 +44,40 @@ is there already, give the model as `target`:
 
 Media queries ask for the `resolution` of the screen. `<SafeAreaView>` and `<KeyboardAvoidingView>`
 add nothing in it: no notch and no keyboard of the phone covers a part of it.
+
+## With a web page
+
+`@vue-godot/dom` with the engine of `@vue-godot/css`: the page is written as for a browser, and one
+control paints all of it.
+
+```ts
+import { PageScreen3D } from '@vue-godot/dom/godot'
+import { createWindowApp } from '@vue-godot/dom/vue'
+
+const television = new PageScreen3D({
+  resolution: [1280, 720],
+  width: 1.6,
+  prepare(host) {
+    host.addFont('Inter', fontBytes)
+    host.loadTable(userAgentTable, 'user-agent')
+    host.loadTable(appTable)
+  },
+})
+const app = createWindowApp(television.document, Television) // like `createApp`
+app.mount(television.document.body)
+room.add_child(television.node)
+// …
+app.unmount()
+television.dispose()
+```
+
+Each screen has a document of its own, as [several windows](./dom.md#several-windows) do: `vw`, `vh`,
+media queries and `useWindow().innerWidth` mean this screen, and the global names mean the first
+window. `<Teleport :to="television.document.body">` in a component of that window works too. All options
+of `Screen3D` are there, and `dark`, `reducedMotion` and `hover` for the media queries of the page.
+
+The page takes the keys while a text field has the focus, and with a list or a dialog open. It
+needs version 0.0.14 or later of the `vuegodot_css` add-on.
 
 ## With Godot controls
 
@@ -141,6 +176,9 @@ These changes need nothing from you:
 | 2D nodes, a `CanvasLayer`, a `Camera2D`: place, turn, size and color | in each frame of the change |
 | `TileMapLayer`, `Light2D`, `CanvasModulate`, `Parallax2D`, 2D meshes, more than 200 2D nodes | in each frame |
 
+A web page needs nothing either: its engine tells about each change, also in an animation of the CSS and
+with each picture of a `<video>`. The nodes of a `<godot-view>` count as in the table.
+
 What is hidden counts for nothing. Godot does not tell the rest. Call `redraw()` after such a change, or
 set `update="always"` while it goes on:
 
@@ -152,10 +190,16 @@ set `update="always"` while it goes on:
 In the low processor mode Godot does not go on with an `AnimatedTexture` by itself, in a window or on a
 screen.
 
+What is not drawn still runs: `requestAnimationFrame()`, timers and CSS animations of a screen that no
+camera sees go on. Stop long animations yourself when the player is far away.
+
 ## At the end
 
 `dispose()` frees all that the screen made, and a model gets its material back. `<Screen3D>` does it when
 it is unmounted, also in a hot update. A screen that is freed with its scene needs no `dispose()`.
+
+The same goes for `PageScreen3D`. Its document leaves the engine then, but an app that is still mounted goes
+on without a picture, with its timers. Unmount it when the scene ends, for example in `_exit_tree()`.
 
 ## Not supported
 

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
+import { Document } from '../dist/index.js'
+import { FakeHost } from '../dist/testing.js'
 import { document, ENVIRONMENT, host, inStep, testClipboard } from './setup.mjs'
 
 const { body } = document
@@ -530,6 +532,43 @@ test('a window that loses the keyboard closes the lists, the palette and the men
     document.setEnvironment(ENVIRONMENT)
     board.restore()
   }
+})
+
+test('with a mouse the engine tells about the right button, also when no page listens', () => {
+  const page = new Document()
+  const host = new FakeHost()
+  page.attach(host, ENVIRONMENT)
+  const listens = () => host.listened.has(`${page.documentElement._id} contextmenu`)
+  assert.equal(listens(), false)
+  page.setEnvironment({ ...ENVIRONMENT, hover: true })
+  assert.equal(listens(), true)
+  page.detach()
+})
+
+test('a page leaves a surface that is freed without a word to it', async () => {
+  const page = new Document()
+  const host = new FakeHost()
+  page.attach(host, { ...ENVIRONMENT, hover: true })
+  page.body.innerHTML = '<input value="one"><select><option>a</option></select>'
+  const [field, select] = page.body.children
+  field.focus()
+  select.showPicker()
+  assert.equal(page._bridge.overlays.size, 1)
+  // Every method of a freed object throws.
+  const gone = new Proxy(host, {
+    get: (target, name) => {
+      if (name === 'isGone') return true
+      if (name === 'batch') return target.batch
+      throw new Error(`${String(name)} of a freed surface`)
+    },
+  })
+  page._bridge.host = gone
+  page.detach()
+  assert.deepEqual([page._bridge.host, page._bridge.overlays.size, page._bridge.size], [null, 0, 0])
+  // Its app does not know yet.
+  field.value = 'two'
+  page.body.append(page.createElement('p'))
+  await inStep(assert)
 })
 
 test('context menu of a text field', async () => {

@@ -300,6 +300,7 @@ export default createSuite(() => [
       }
       await change('a text', () => (label.text = 'WWWW'))
       await change('a color', () => (plate.color = BLUE))
+      await change('a control that is gone', () => label.free())
       // Godot does not tell this one, and nothing else changes.
       plate.set_instance_shader_parameter('none', 0)
       await change('redraw()', () => {

@@ -2,7 +2,7 @@
  * `ElementHost` over the `CssSurface` of the add-on. This file runs only inside
  * Godot, so it has its own entry: `@vue-godot/css/host`.
  */
-import { Callable, ClassDB, type Control, PackedByteArray, type PackedFloat32Array, PackedInt32Array, type Rect2, type Texture2D, Vector2, Vector4, type Window } from 'godot'
+import { Callable, ClassDB, type Control, PackedByteArray, type PackedFloat32Array, PackedInt32Array, type Rect2, type Texture2D, Vector2, Vector4, type Window, is_instance_valid } from 'godot'
 import type {
   BoxMetrics,
   ElementHost,
@@ -60,6 +60,7 @@ export interface CssSurface extends Control {
   get_computed_value(id: number, property: string, pseudo: number): string
   set_texture(id: number, texture: Texture2D | null): void
   set_control(id: number, control: Control | null): void
+  get_caret_rect(): Rect2
 }
 
 const BEHAVIOR = { auto: 0, instant: 1, smooth: 2 } as const
@@ -147,6 +148,10 @@ export class SurfaceHost implements ElementHost {
       // The engine acts on the event right after this, so it has to know what the listener changed.
       this.flush()
     }
+  }
+
+  get isGone(): boolean {
+    return !this.surface || !is_instance_valid(this.surface)
   }
 
   /** The surface with every change applied. */
@@ -297,6 +302,12 @@ export class SurfaceHost implements ElementHost {
     this.ready().edit_text(id, inputType, text)
   }
 
+  /** The text caret of the field with the focus, in the pixels of the surface. Null without one. */
+  getCaretRect(): Rect | null {
+    const { position, size } = this.ready().get_caret_rect()
+    return size.x < 0 ? null : { x: position.x, y: position.y, width: size.x, height: size.y }
+  }
+
   // ------------------------------------------------------------- selection
   getSelection(): PageSelection | null {
     const [anchor, from, focus, to] = this.ready().get_selection().toTypedArray()
@@ -316,10 +327,12 @@ export class SurfaceHost implements ElementHost {
   dispose(): void {
     const { surface } = this
     if (!surface) return
+    const { isGone } = this
     this.surface = null
     this.onEvent = null
     this.onWindowBlur = null
     this.batch.onFirst = null
+    if (isGone) return
     surface.set_event_listener(new Callable())
     surface.queue_free()
   }
