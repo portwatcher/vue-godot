@@ -104,7 +104,7 @@ Current first-party contracts:
 | --- | --- | --- |
 | `deep-links` | `DeepLinkAdapter` | Direct `@vue-godot/device/system` helpers |
 | `geolocation` | `GeolocationAdapter` | `navigator.geolocation` |
-| `media-devices` | `MediaDevicesAdapter` | `navigator.mediaDevices.getUserMedia()` and `MediaStream` subset |
+| `media-devices` | `MediaDevicesAdapter` | `navigator.mediaDevices.getUserMedia()`, `enumerateDevices()` and `MediaStream` subset |
 | `notifications` | `NotificationAdapter` | `Notification` and direct `@vue-godot/device/system` helper |
 | `permissions` | `PermissionAdapter` | `navigator.permissions.query()` adapter-first lookup, `Notification.requestPermission()`, `requestDevicePermission()` |
 | `share` | `ShareAdapter` | Direct `@vue-godot/device/system` helper |
@@ -218,7 +218,8 @@ installBrowserAPIs()
 
 The bridge expects a native stream with an optional `id`, `tracks` or
 `getTracks()`, and tracks with `id`, `kind` (`audio` or `video`), optional
-`label`, and optional `stop()`. It maps plugin availability, permission,
+`label`, and optional `stop()`. An optional `enumerateDevices()` lists the
+devices without a question to the user. It maps plugin availability, permission,
 export setup, and platform checks to the device capability states that
 `navigator.mediaDevices.getUserMedia()` already understands. Android plugins
 still own camera/microphone runtime permission prompts, manifest entries, and

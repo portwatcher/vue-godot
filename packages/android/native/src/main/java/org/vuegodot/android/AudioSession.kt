@@ -100,7 +100,29 @@ internal class AudioSession(
 
     fun output(): String = outputOf(manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).map { it.type })
 
+    /** What can record, without a question for the permission. */
+    fun microphones(): List<Map<String, String>> =
+        microphonesOf(manager.getDevices(AudioManager.GET_DEVICES_INPUTS).map { it.type to it.productName.toString() })
+
     companion object {
+        /**
+         * Inputs with their type and name: the one that Android takes first is the
+         * first. A phone has several built-in ones, which are one for the app.
+         */
+        fun microphonesOf(inputs: List<Pair<Int, String>>): List<Map<String, String>> =
+            inputs.filter { it.first in MICROPHONES }.sortedBy { MICROPHONES.indexOf(it.first) }.map { (type, name) ->
+                when (type) {
+                    AudioDeviceInfo.TYPE_BUILTIN_MIC -> mapOf("id" to "built-in", "name" to "Microphone")
+                    else -> mapOf("id" to "$type:$name", "name" to name)
+                }
+            }.distinct()
+
+        // A Bluetooth one is last: it needs a connection for calls, which the capture does not open.
+        private val MICROPHONES = listOf(
+            AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE,
+            AudioDeviceInfo.TYPE_BUILTIN_MIC, AudioDeviceInfo.TYPE_BLUETOOTH_SCO, AudioDeviceInfo.TYPE_BLE_HEADSET,
+        )
+
         /** Android plays media on the first of these that is connected. */
         fun outputOf(types: List<Int>): String = when {
             types.any { it in BLUETOOTH } -> "bluetooth"

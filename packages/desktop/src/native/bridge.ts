@@ -7,6 +7,8 @@
 // that touches the singleton; everything else uses `nativeDesktop`.
 import * as godot from 'godot'
 import { packedStringArrayToStrings } from '@vue-godot/device'
+import type { MicrophoneDescription } from '@vue-godot/device/microphone-stream'
+import { toList } from '../utils/collections.js'
 import { connectSignal } from '../utils/signals.js'
 import { readBoolean, readField, readNumber, readString } from '../utils/variant.js'
 
@@ -35,6 +37,7 @@ export type NativeDesktopFeature =
   | 'screen-capture'
   | 'screen-state'
   | 'microphone-capture'
+  | 'microphone-list'
   | 'click-region'
   | 'pointer-outside-press'
   | 'screen-capture-picker'
@@ -210,6 +213,8 @@ interface VueGodotDesktopSingleton {
   microphone_capture_stop?(): boolean
   microphone_capture_drain?(session: number): unknown
   microphone_capture_state?(): unknown
+  /** Feature microphone-list. */
+  microphone_devices?(): unknown
   /** Add-on 0.0.3+ (feature screen-state). */
   get_screen_state?(): unknown
   /** Add-on 0.0.3+ (feature screen-capture). */
@@ -568,6 +573,11 @@ export const nativeDesktop = {
   },
   microphoneCaptureState(): unknown {
     return withNative((desktop) => desktop.microphone_capture_state?.())
+  },
+  // The standard one first. Opens none and asks for nothing.
+  microphoneDevices(): MicrophoneDescription[] {
+    const devices = toList(withNative((desktop) => desktop.microphone_devices?.()))
+    return devices.map((device) => ({ id: readString(device, 'id'), name: readString(device, 'name') }))
   },
   screenState(): unknown {
     return withNative((desktop) => desktop.get_screen_state?.())

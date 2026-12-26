@@ -99,6 +99,9 @@ export function installNative(overrides = {}) {
           dropped = 0
           return batch
         }
+        // Not in an add-on of this version. The text is the one of a real add-on 0.0.3 on Android.
+        case 'readMicrophones':
+          throw new TypeError('Godot call Object.call failed: invalid method (code=1, argument=0, expected_variant_type=0)')
         default:
           return null
       }

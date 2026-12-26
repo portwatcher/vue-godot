@@ -1,7 +1,7 @@
 # CSS Engine
 
 Status: **prototype**, package `@vue-godot/css` (on npm; the native add-on is the
-GitHub release [`vuegodot_css-v0.0.9`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.9)). It gives
+GitHub release [`vuegodot_css-v0.0.11`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.11)). It gives
 Vue Godot apps the CSS that web apps already have: Tailwind, daisyUI, `<style scoped>`,
 custom properties, flex, grid, block and inline layout. CSS is compiled at build
 time. Cascade, layout and paint are native.
@@ -24,9 +24,10 @@ run     Vue renderer / DOM subset (JavaScript)
 The path of one element: `createElement` adds an operation to the batch. The flush
 sends the buffer in one native call. The core matches the element against an index of
 the rules by id, class, tag and attribute, and shares the computed style with equal elements, also for pseudo elements. It then
-builds a box, and Taffy lays it out. The box gets one canvas item in Godot. A class change marks only the
-elements that a rule with this class can reach, and only changed items are recorded
-again. A clipped box has a second canvas item for its content. Scrolling will be a
+builds a box, and Taffy lays it out. The box gets one canvas item in Godot. A change of a class, an
+attribute or a state such as `:hover` marks only the elements that a rule with it can reach. What is beside or inside
+the element counts only when the element also has the rest of what the rule asks of it, so the mouse over a long list
+restyles two rows. Only changed items are recorded again. A clipped box has a second canvas item for its content. Scrolling will be a
 transform on that item, without JavaScript, cascade or layout.
 
 ### Package layout
@@ -117,7 +118,8 @@ library through the shipped `.gdextension`, and sends real input events.
   starts again below those that got another one, at most six rounds. The first mount below a container therefore needs two.
 - Taffy takes only lengths and percentages as minimum and maximum width. The engine measures a box with `min-content`,
   `max-content` or `fit-content` there first. As a minimum or maximum height these keywords are no limit.
-- The first `<legend>` of a `<fieldset>` stands above the padding and is no flex or grid item. It does not lie over the border. A
+- The first `<legend>` of a `<fieldset>` stands above the padding and is no flex or grid item. As in Chrome its margin
+  above does not count, and a negative one below takes no more than its height. It does not lie over the border. A
   legend with `float` or an absolute position is a plain child, as in browsers. Boxes do not float yet.
 
 ### Transforms
@@ -327,7 +329,8 @@ Special attributes:
   shows. A notch that comes before the end goes on with the speed of the content, and the box that moves keeps the wheel until it
   stops. When its `overflow` becomes `hidden` on the way, the notch still ends there, and the next one is for the box around it.
   A script that sets the position moves the rest of the way along, as with a throw. Shift turns the wheel sideways, in `deltaX` and
-  `deltaY` too. A touch pad moves the content at once, and so does a wheel with reduced motion.
+  `deltaY` too. A touch pad moves the content at once, and so does a wheel with reduced motion. On macOS the content goes exactly
+  as far as the fingers.
 - A list of 8 or more boxes in a scroll container hides those that are more than 200 px outside of it, so the renderer does not
   look at them. A box whose transform changes without a paint shows from then on until the next paint, and boxes with
   something `sticky` in them always show. So does a list that is in a transformed or `sticky` box of the scroll container, or in
@@ -511,6 +514,8 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
   the same frame, without a timer. A host of your own needs the method too. It is only TypeScript, so the library stays as it is.
 - 2026-12-25: a mouse that rests gets `pointerout` and `pointerover` when the content below it moves, without a `pointermove`. A notch
   of the wheel sends a `scroll` in each frame of its way, not only one. No call has changed.
+- 2026-12-26: two fingers on the touch pad of a Mac move the content as far as in Chrome; it went much too far. `deltaX` and `deltaY`
+  of `wheel` are smaller by as much. No call has changed.
 
 ### Errors
 
@@ -591,6 +596,9 @@ Pages that were added on 2026-12-25 and 2026-12-26, at 412x915:
 `npm run smoke` sends real Godot input events to the controls page and checks events, focus, text and scroll position. On the
 pictures page it checks a hosted control, a transition and an animation. It also checks that texts from the cache look as new ones, in
 several scripts, and that another font or density and the limit empty it, and it compares `cursor` of each kind of element with Chrome.
+It also moves the mouse, the focus and a tick over rules with `~`, `+` and `:has()`, and compares the widths with Chrome after each
+step. One case is left out: `.a:has(:is(.b:hover .c))` applies here as soon as the mouse is over a `.b` around `.a`, but in Chrome 159
+only when something else restyles `.a`.
 
 ## Speed
 

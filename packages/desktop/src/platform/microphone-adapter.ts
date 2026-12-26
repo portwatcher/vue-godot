@@ -18,6 +18,7 @@ import type {
 } from '@vue-godot/device'
 import { createMicrophoneMediaDevicesAdapter } from '@vue-godot/device/microphone-stream'
 import { getDesktopFeatureStatus } from '../features.js'
+import { nativeDesktop } from '../native/bridge.js'
 import { isMicrophoneCaptureError, startMicrophoneCapture } from './microphone-capture.js'
 import type { MicrophoneBlock, MicrophoneCapture, MicrophoneCaptureFailureReason } from './microphone-capture.js'
 import { DESKTOP_PLUGIN_NAME } from './secure-storage.js'
@@ -145,5 +146,10 @@ function statusAs<TName extends string>(capability: TName): DeviceCapabilityStat
 
 /** `getUserMedia({ audio })`. It asks for the permission when the user has not decided yet, as a browser does. */
 export function createDesktopMediaDevicesAdapter(): MediaDevicesAdapter {
-  return createMicrophoneMediaDevicesAdapter(DESKTOP_PLUGIN_NAME, () => statusAs('media-devices'))
+  const canList = nativeDesktop.hasFeature('microphone-list')
+  return createMicrophoneMediaDevicesAdapter(
+    DESKTOP_PLUGIN_NAME,
+    () => statusAs('media-devices'),
+    canList ? () => nativeDesktop.microphoneDevices() : undefined,
+  )
 }
