@@ -15,14 +15,12 @@ import {
   CPUParticles2D,
   Color,
   ColorRect,
-  Engine,
   GPUParticles2D,
   Image,
   ImageTexture,
   Label,
   Node2D,
   NodePath,
-  OS,
   ParticleProcessMaterial,
   Shader,
   ShaderMaterial,
@@ -40,6 +38,7 @@ import {
 } from 'godot'
 import '@vue-godot/browser/register'
 import { assert, equal, frames, Room, root } from './screen-3d-world'
+import { drawnByGodot, inBothModes, type Mode, type Movement, pictureOf, problemOf } from './screen-3d-moving'
 import { createSuite, type RuntimeCase } from './suite-runner'
 
 const RED = new Color(1, 0, 0, 1)
@@ -80,17 +79,8 @@ const shaded = (code: string): ShaderMaterial => {
   return material
 }
 
-interface Moving {
+interface Moving extends Movement {
   node: Node
-  /** What the test does in each frame. */
-  step?: (frame: number) => void
-  stop: () => void
-  /** Godot itself does not go on with it in the low processor mode. */
-  needsFrames?: boolean
-  /** How many different pictures there are at least. */
-  least?: number
-  /** Seconds until the last of it is gone. */
-  end?: number
 }
 
 /** What changes its picture in each frame or so, and most of it without a signal. */
@@ -228,13 +218,14 @@ const MOVING: Record<string, () => Moving> = {
     node.add_child(rect(RED))
     return { node, step: (frame) => (node.offset = new Vector2((frame % 10) * 10, 0)), stop: () => {} }
   },
-  'a Camera2D that a script moves': () => {
+  // Unlike its position, the offset of a camera moves no node. The same goes for its smoothing.
+  'the offset of a Camera2D': () => {
     const node = new Node2D()
     const camera = new Camera2D()
     camera.anchor_mode = Camera2D.AnchorMode.ANCHOR_MODE_FIXED_TOP_LEFT
     node.add_child(sprite())
     node.add_child(camera)
-    return { node, step: (frame) => (camera.position = new Vector2((frame % 10) * -10, 0)), stop: () => {} }
+    return { node, step: (frame) => (camera.offset = new Vector2((frame % 10) * -10, 0)), stop: () => {} }
   },
   VideoStreamPlayer: () => {
     const node = new VideoStreamPlayer()
@@ -250,66 +241,22 @@ const MOVING: Record<string, () => Moving> = {
   },
 }
 
-const picturesOf = (screen: Screen3D): string => {
-  const image = screen.texture.get_image()
-  image.resize(40, 20, Image.Interpolation.INTERPOLATE_NEAREST)
-  return image.get_data().hex_encode()
-}
-
-async function moves({ room, isLow }: { room: Room; isLow: boolean }, name: string, make: () => Moving): Promise<string | null> {
-  const screen = new Screen3D({ resolution: [200, 100], width: 1 })
-  screen.node.position = new Vector3(0, 0, 0)
-  room.node.add_child(screen.node)
-  const wall = rect(new Color(0.2, 0.2, 0.2, 1), 0, 0, 200, 100)
-  screen.viewport.add_child(wall)
+async function moves({ room, isLow }: Mode<Room>, name: string, make: () => Moving): Promise<string | null> {
+  const screen = room.add(new Screen3D({ resolution: [200, 100], width: 1 }))
+  screen.viewport.add_child(rect(new Color(0.2, 0.2, 0.2, 1), 0, 0, 200, 100))
   await frames(3)
-  const { node, step, stop, needsFrames, least = 3, end = 0.05 } = make()
-  screen.viewport.add_child(node)
+  const moving = make()
+  screen.viewport.add_child(moving.node)
   try {
-    const seen = new Set<string>()
-    const most = isLow && needsFrames ? 20 : 150
-    for (let frame = 0; frame < most && seen.size < least; frame++) {
-      step?.(frame)
-      await frames(1)
-      if (frame % 4 === 3) seen.add(picturesOf(screen))
-    }
-    if (seen.size < least && !(isLow && needsFrames)) return `${name}: only ${seen.size} pictures`
-    stop()
-    await new Promise((resolve) => setTimeout(resolve, end * 1000))
-    const before = screen.drawCount
-    await frames(20)
-    if (screen.drawCount !== before) return `${name}: drawn ${screen.drawCount - before} times after its end`
-    // Godot draws once more than the screen does, for the last change.
-    const last = picturesOf(screen)
-    screen.redraw()
-    await frames(3)
-    return picturesOf(screen) === last ? null : `${name}: the last picture is old`
+    return await problemOf(screen, isLow, name, moving)
   } finally {
     screen.dispose()
     await frames(2)
   }
 }
 
-/** With and without the low processor mode. */
-const inBoth =
-  (run: (at: { room: Room; isLow: boolean }) => unknown): RuntimeCase[1] =>
-  async () => {
-    for (const isLow of [false, true]) {
-      OS.low_processor_usage_mode = isLow
-      await frames(2)
-      const room = new Room()
-      try {
-        await run({ room, isLow })
-      } catch (error) {
-        throw new Error(`low processor mode ${isLow ? 'on' : 'off'}: ${error instanceof Error ? error.message : String(error)}`)
-      } finally {
-        await room.close()
-        OS.low_processor_usage_mode = false
-      }
-    }
-  }
+const inBoth = (run: (mode: Mode<Room>) => unknown): RuntimeCase[1] => inBothModes(() => new Room(), run)
 
-const drawnByGodot = (): number => Number(Engine.get_frames_drawn())
 
 export default createSuite(() => [
   [
@@ -344,11 +291,11 @@ export default createSuite(() => [
       }
       await still('at first')
       const change = async (what: string, act: () => void): Promise<void> => {
-        const [draws, before] = [screen.drawCount, picturesOf(screen)]
+        const [draws, before] = [screen.drawCount, pictureOf(screen)]
         act()
         await frames(2)
         equal(screen.drawCount - draws, 1, `drawings after ${what}`)
-        assert(picturesOf(screen) !== before, `${what} is not in the picture`)
+        assert(pictureOf(screen) !== before, `${what} is not in the picture`)
         await still(`after ${what}`)
       }
       await change('a text', () => (label.text = 'WWWW'))
@@ -388,12 +335,12 @@ export default createSuite(() => [
         'another material': () => (plate.material = shaded('void fragment() { COLOR = vec4(fract(TIME), 0.0, 0.0, 1.0); }')),
       }
       for (const [name, change] of Object.entries(silent)) {
-        const before = picturesOf(screen)
+        const before = pictureOf(screen)
         change()
         equal(await drawings(4), 0, `drawings after ${name}`)
         screen.redraw()
         assert((await drawings(2)) > 0, `${name}: not drawn after redraw()`)
-        assert(picturesOf(screen) !== before, `${name} is not in the picture`)
+        assert(pictureOf(screen) !== before, `${name} is not in the picture`)
       }
       // `redraw()` looks at the material again, and this one never rests.
       assert((await drawings(20)) >= 18, 'the shader with TIME stands still')

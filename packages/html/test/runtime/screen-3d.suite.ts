@@ -41,17 +41,14 @@ import {
   equal,
   frames,
   gone,
+  idsOf,
   inputNode,
   near,
   Room,
   root,
 } from '../../../browser/test/runtime/screen-3d-world'
+import { type HotComponent, hotUpdates } from '../../../browser/test/runtime/hot-updates'
 import { createSuite, type RuntimeCase } from '../../../browser/test/runtime/suite-runner'
-
-interface HotUpdates {
-  createRecord(id: string, component: Component): boolean
-  reload(id: string, component: Component): void
-}
 
 interface Handle {
   node: MeshInstance3D
@@ -353,11 +350,10 @@ export default createSuite(() => [
     'a hot update, an unmount and the end of the scene leave nothing behind',
     async () => {
       const nodes = (): number => Number(Performance.get_monitor(Performance.Monitor.OBJECT_NODE_COUNT))
-      const hot = (globalThis as { __VUE_HMR_RUNTIME__?: HotUpdates }).__VUE_HMR_RUNTIME__
-      assert(hot, 'Vue is not in development mode')
+      const hot = hotUpdates()
       const screen = ref<Handle | null>(null)
       const clicks: string[] = []
-      const version = (id: string, name: string): Component & { __hmrId: string } => ({
+      const version = (id: string, name: string): HotComponent => ({
         __hmrId: id,
         render: () =>
           h(Screen3D, { ref: screen, resolution: [400, 200], width: 1 }, () => [
@@ -376,8 +372,7 @@ export default createSuite(() => [
         await frames(2)
         assert(list.get_popup().visible, 'the list is not open')
         const material = handle.node.get_surface_override_material(0)
-        const objects = { node: handle.node, viewport: handle.viewport, painter: handle.viewport.get_child(0, true), list, material }
-        return Object.fromEntries(Object.entries(objects).map(([name, object]) => [name, object.get_instance_id()]))
+        return idsOf({ node: handle.node, viewport: handle.viewport, painter: handle.viewport.get_child(0, true), list, material })
       }
 
       await frames(2)

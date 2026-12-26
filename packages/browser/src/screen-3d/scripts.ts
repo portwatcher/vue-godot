@@ -355,7 +355,8 @@ func goes_on(node: CanvasItem, why: Variant) -> bool:
 	return true
 
 func is_seen() -> bool:
-	if not is_instance_valid(target) or not target.is_visible_in_tree():
+	if (not is_instance_valid(target) or not target.is_inside_tree()
+			or not target.is_visible_in_tree()):
 		return false
 	# One frame late, but it knows the cameras of all the other viewports.
 	if notifier.is_on_screen():

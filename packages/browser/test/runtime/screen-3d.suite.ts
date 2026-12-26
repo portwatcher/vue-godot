@@ -32,12 +32,11 @@ import {
   Vector3,
   CollisionShape3D,
   Array as GodotArray,
-  type GodotObject,
   type Rect2i,
   type Vector2i,
 } from 'godot'
 import '@vue-godot/browser/register'
-import { assert, drawFrame, equal, frames, gone, inputNode, near, nodeWithScript, Room, root } from './screen-3d-world'
+import { assert, drawFrame, equal, frames, gone, idsOf, inputListener, inputNode, near, Room, root } from './screen-3d-world'
 import { createSuite, type RuntimeCase } from './suite-runner'
 
 function place<Item extends Control>(control: Item, x: number, y: number, width: number, height: number): Item {
@@ -389,20 +388,9 @@ export default createSuite(() => [
     inRoom(async (room) => {
       const { screen, field } = form()
       room.add(screen)
-      const game = nodeWithScript(`extends Node
-var seen := ""
-func _input(event: InputEvent) -> void:
-	if event is InputEventKey:
-		seen += ("+" if event.pressed else "-") + OS.get_keycode_string(event.keycode)
-func take() -> String:
-	var all := seen
-	seen = ""
-	return all
-`)
-      const saw = (): string => String(game.call('take'))
       // Godot asks the last node first. This one comes later than the screen.
       await frames(2)
-      root().add_child(game)
+      const { saw, node: game } = inputListener()
       room.type(Key.KEY_W)
       equal(saw(), '+W-W', 'before the typing')
       room.click(room.spot(screen, 500, 130))
@@ -972,7 +960,10 @@ func take() -> String:
           screen.dispose()
         },
         'dispose() out of the tree': (screen, parent) => {
+          const painter = screen.viewport.get_child(0, true)
           parent.remove_child(screen.node)
+          // An error in the script would give `null`.
+          equal(painter.call('is_seen'), false, 'seen out of the tree')
           screen.dispose()
           if (!screen.node.is_queued_for_deletion()) parent.add_child(screen.node)
         },
@@ -999,7 +990,7 @@ func take() -> String:
         const { screen, field } = form(model ? { target: model } : {})
         if (!model) parent.add_child(screen.node)
         await frames(2)
-        const objects: Record<string, GodotObject> = {
+        const ids = idsOf({
           input: inputNode(),
           field,
           viewport: screen.viewport,
@@ -1007,8 +998,7 @@ func take() -> String:
           texture: screen.texture,
           material: screen.node.get_surface_override_material(0),
           ...(model ? {} : { node: screen.node, mesh: screen.node.mesh }),
-        }
-        const ids = Object.fromEntries(Object.entries(objects).map(([key, object]) => [key, object.get_instance_id()]))
+        })
         // It ends in the middle of a drag and of typing.
         const spot = room.spot(screen, 500, 130)
         room.button(spot, true)

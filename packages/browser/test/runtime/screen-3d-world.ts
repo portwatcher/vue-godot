@@ -77,7 +77,28 @@ export function inputNode(): Node {
   throw new Error('no node listens for the screens')
 }
 
-/** Which of these objects of Godot are still there. */
+/** A node of the game that reads the keys in `_input()`, as the last node of the tree. Godot asks that one first. */
+export function inputListener(): { node: Node; saw: () => string } {
+  const node = nodeWithScript(`extends Node
+var seen := ""
+func _input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		seen += ("+" if event.pressed else "-") + OS.get_keycode_string(event.keycode)
+func take() -> String:
+	var all := seen
+	seen = ""
+	return all
+`)
+  root().add_child(node)
+  return { node, saw: () => String(node.call('take')) }
+}
+
+/** The numbers of objects of Godot, which do not keep them. */
+export function idsOf(objects: Record<string, { get_instance_id(): unknown }>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(objects).map(([name, object]) => [name, object.get_instance_id()]))
+}
+
+/** Which of these objects are still there. */
 export function alive(ids: Record<string, unknown>): string[] {
   const helper = nodeWithScript('extends Node\nfunc has(id: int) -> bool:\n\treturn is_instance_id_valid(id)\n')
   const found = Object.keys(ids).filter((name) => helper.call('has', ids[name]) === true)
