@@ -28,6 +28,7 @@
 #include "desktop_platform.h"
 #include "audio_blocks.h"
 #include "capture_image.h"
+#include "early_input.h"
 #include "mic_stream.h"
 #include "godot_appkit.h"
 #include "input_panel.h"
@@ -649,6 +650,9 @@ void core_init(const LaunchSettings &settings) {
 		g_last_other_app = front;
 	}
 	install_app_observers();
+	if (settings.input_before_frame) {
+		vgd_macos::early_input_install();
+	}
 	if (settings.launch_in_background) {
 		// A prohibited app cannot be activated: Godot's activation when it
 		// shows the main window is refused. finish_launch() restores the
@@ -704,6 +708,7 @@ void shutdown() {
 	}
 	g_observers = nil;
 	vgd_macos::space_placement_uninstall();
+	vgd_macos::early_input_uninstall();
 	if (g_wheel_monitor != nil) {
 		[NSEvent removeMonitor:g_wheel_monitor];
 		g_wheel_monitor = nil;
@@ -759,6 +764,9 @@ PackedStringArray supported_features() {
 		features.push_back("anchored-resize");
 		features.push_back("window-minimize-events");
 		features.push_back("tray-template-icon");
+	}
+	if (vgd_macos::early_input_installed()) {
+		features.push_back("input-before-frame");
 	}
 	if (NSApp != nil) {
 		features.push_back("screen-state");

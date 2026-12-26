@@ -1,0 +1,25 @@
+// Input before the frame (macOS).
+//
+// Godot runs one frame each time the run loop of the app is about to sleep, and its pause between two frames is a plain
+// sleep. A key that arrives in this pause waits in the queue of the window server. After the pause the run loop often serves
+// its own wake-up first and comes to the next frame before it looks at that queue: the key then waits one more frame.
+//
+// So this takes all waiting events first. It hands them to -[NSApplication sendEvent:] as -[NSApplication run] does, in the
+// same order, right before Godot starts its frame.
+//
+// - Only in the default mode of the run loop. A menu, a dialog of the system and the drag of a window edge have modes of
+//   their own, and take their events themselves.
+// - Never during a frame. Code in a frame can run the run loop too, and JavaScript would get events in the middle of a call.
+//
+// Plain AppKit (no Godot types): scripts/check-early-input.mjs compiles early_input.mm with
+// native/tests/early_input_check.mm and checks it.
+#pragma once
+
+namespace vgd_macos {
+
+// On the main thread, after the application object exists. True when it runs now.
+bool early_input_install();
+bool early_input_installed();
+void early_input_uninstall();
+
+} // namespace vgd_macos
