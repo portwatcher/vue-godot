@@ -88,6 +88,17 @@ function complete(options: Screen3DSettings): Settings {
   }
 }
 
+/** An array counts by its elements: a template makes a new one in each render. */
+function isSame(a: Settings, b: Settings): boolean {
+  const left: unknown[] = Object.values(a)
+  const right: unknown[] = Object.values(b)
+  return left.every((value, index) => {
+    const other = right[index]
+    if (!Array.isArray(value) || !Array.isArray(other)) return Object.is(value, other)
+    return value.length === other.length && value.every((item, at) => Object.is(item, other[at]))
+  })
+}
+
 /**
  * Not in browsers: a user interface on a mesh in the 3D world. Add the content
  * to `viewport` and `node` to the scene. The mouse, touches, the wheel and the
@@ -183,7 +194,9 @@ export class Screen3D {
 
   /** Changes some of the settings. `undefined` brings a default back. */
   configure(changes: Screen3DSettings): void {
-    this.settings = complete({ ...this.settings, ...changes })
+    const next = complete({ ...this.settings, ...changes })
+    if (isSame(next, this.settings)) return
+    this.settings = next
     this.apply()
   }
 

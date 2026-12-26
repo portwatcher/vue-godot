@@ -322,6 +322,7 @@ export class ScreenInput {
     if (hit) held.hit = hit
     // Without a hit the pointer looks away from the screen: it stays where it was.
     const at = hit ? screen.place(hit) : (pointer.at ?? screen.place(held.hit))
+    const hadWindow = screen.focus.hasWindow()
     if (!pointer.isBlocked) this.push(screen, moveEvent(event, at, pointer.at))
     pointer.at = at
 
@@ -333,6 +334,7 @@ export class ScreenInput {
     }
     pointer.buttons.delete(button)
     if (pointer.buttons.size > 0) return true
+    if (hadWindow) screen.focus.forgetPress()
     this.letGo(pointer)
     this.focusPressed(screen)
     // A finger is gone, also as the mouse that Godot makes of it.

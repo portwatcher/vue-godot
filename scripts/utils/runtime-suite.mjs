@@ -120,6 +120,8 @@ export async function runSuite(
       configFile: false,
       logLevel: 'warn',
       plugins: [commonJsBundleFormat()],
+      // Vue asks for it.
+      define: { 'process.env.NODE_ENV': '"development"' },
       build: {
         lib: { entry: suite, formats: ['cjs'], fileName: () => 'app.js' },
         outDir: path.join(projectDir, 'dist'),

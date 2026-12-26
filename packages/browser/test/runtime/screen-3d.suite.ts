@@ -7,6 +7,7 @@ import {
   Color,
   ColorRect,
   Control,
+  DisplayServer,
   HSlider,
   Input,
   Key,
@@ -27,6 +28,8 @@ import {
   CollisionShape3D,
   Array as GodotArray,
   type GodotObject,
+  type Rect2i,
+  type Vector2i,
 } from 'godot'
 import '@vue-godot/browser/register'
 import { assert, drawFrame, equal, frames, near, Room, root } from './screen-3d-world'
@@ -238,6 +241,32 @@ export default createSuite(() => [
       await frames(1)
       assert(Number(scroll.scroll_vertical) > 0, 'the list did not move')
       equal(room.gameSaw(), '', 'the game')
+    }),
+  ],
+  [
+    'the wheel after a choice in a list is for what is under it',
+    inRoom(async (room) => {
+      const { screen } = form()
+      const select = place(new OptionButton(), 0, 200, 200, 40)
+      for (const name of ['one', 'two']) select.add_item(name)
+      const scroll = place(new ScrollContainer(), 300, 200, 500, 200)
+      const list = new ColorRect()
+      list.custom_minimum_size = new Vector2(400, 2000)
+      scroll.add_child(list)
+      screen.viewport.add_child(select)
+      screen.viewport.add_child(scroll)
+      room.add(screen)
+      await frames(3)
+      room.click(room.spot(screen, 100, 220))
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      const popup = select.get_popup()
+      equal(popup.visible, true, 'the list')
+      room.click(room.spot(screen, popup.position.x + 20, popup.position.y + popup.size.y * 0.75))
+      await frames(2)
+      equal([select.selected, popup.visible], [1, false], 'the choice')
+      room.button(room.spot(screen, 500, 300), true, 5)
+      room.button(room.spot(screen, 500, 300), false, 5)
+      assert(Number(scroll.scroll_vertical) > 0, 'the first wheel did not scroll')
     }),
   ],
   [
@@ -823,6 +852,52 @@ export default createSuite(() => [
     }),
   ],
   [
+    'the window of the input method follows the caret on the screen',
+    inRoom(async (room) => {
+      const places: Vector2i[] = []
+      const rects: Rect2i[] = []
+      // Without a display there is no input method.
+      const restore = replaceMethods(DisplayServer, {
+        has_feature: (feature: number) => feature === Number(DisplayServer.Feature.FEATURE_IME),
+        window_set_ime_position: (place: Vector2i) => places.push(place),
+        window_set_ime_rect: (rect: Rect2i) => rects.push(rect),
+      })
+      try {
+        const { screen } = form()
+        room.add(screen)
+        screen.node.rotation = new Vector3(0, 0.4, 0)
+        await frames(2)
+        room.click(room.spot(screen, 500, 130))
+        const check = (what: string): void => {
+          const caret = screen.focus.caret()
+          assert(caret, 'no caret')
+          drawFrame()
+          const below = room.spot(screen, caret.position.x, caret.position.y + caret.size.y)
+          const last = places.at(-1)
+          const rect = rects.at(-1)
+          assert(last && rect, `${what}: no place`)
+          near(last.x, below.x, `${what}: x`, 1)
+          near(last.y, below.y, `${what}: y`, 1)
+          assert(rect.position.y < last.y && rect.size.y > 0, `${what}: the caret is above it`)
+        }
+        check('after the click')
+        const first = places.at(-1)
+        for (const letter of 'HELLO') room.type(letter.charCodeAt(0))
+        check('after a text')
+        assert(first && Number(places.at(-1)?.x) > first.x, 'the text did not move it')
+        room.camera.position = new Vector3(0.3, 0.2, 2.5)
+        await frames(1)
+        check('after the camera moved')
+        room.type(Key.KEY_ESCAPE)
+        const count = places.length
+        drawFrame()
+        equal(places.length, count, 'after Escape')
+      } finally {
+        restore()
+      }
+    }),
+  ],
+  [
     'the content has the size of the screen, with more pixels for a higher ratio',
     inRoom(async (room) => {
       const screen = room.add(new Screen3D({ resolution: [800, 400], pixelRatio: 2 }))
@@ -837,6 +912,16 @@ export default createSuite(() => [
     }),
   ],
 ])
+
+/** Puts other methods in the place of those of a singleton of Godot, until the returned function runs. */
+function replaceMethods(object: object, methods: Record<string, unknown>): () => void {
+  for (const [name, value] of Object.entries(methods)) {
+    Object.defineProperty(object, name, { configurable: true, value })
+  }
+  return () => {
+    for (const name of Object.keys(methods)) Reflect.deleteProperty(object, name)
+  }
+}
 
 function isAlive(object: GodotObject): boolean {
   try {

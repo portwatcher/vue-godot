@@ -3,6 +3,7 @@ import {
   Control,
   HorizontalAlignment,
   LineEdit,
+  Node,
   Rect2,
   Side,
   TextEdit,
@@ -174,6 +175,19 @@ export class ScreenFocus {
     )
     if (isInside) return
     for (const popup of popups) if (popup.visible) popup.hide()
+  }
+
+  hasWindow(): boolean {
+    return openWindows(this.viewport).length > 0
+  }
+
+  /**
+   * A list that opens at a press gets the release. The main window loses the
+   * focus then, and Godot forgets the press. A viewport has no focus to lose:
+   * without this, the next wheel or right click goes to the button of the list.
+   */
+  forgetPress(): void {
+    this.viewport.notification(Number(Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT))
   }
 
   closeLayers(): void {

@@ -19,6 +19,7 @@ import { Pressable } from './components/Pressable.js'
 import { Progress } from './components/Progress.js'
 import { SafeAreaView } from './components/SafeAreaView.js'
 import { Screen } from './components/Screen.js'
+import { Screen3D } from './components/Screen3D.js'
 import { ScreenStack } from './components/ScreenStack.js'
 import { ScrollView } from './components/ScrollView.js'
 import { Span } from './components/Span.js'
@@ -56,6 +57,7 @@ const components: Record<string, Component> = {
   Progress,
   SafeAreaView,
   Screen,
+  Screen3D,
   ScreenStack,
   ScrollView,
   Canvas,
