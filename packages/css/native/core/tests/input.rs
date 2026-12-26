@@ -1859,3 +1859,71 @@ fn a_textarea_scrolls_to_the_letters_of_the_caret_line() {
     };
     assert_eq!([at("ArrowUp"), at("ArrowUp"), at("ArrowUp"), at("ArrowUp")], [57.0, 57.0, 43.0, 0.0]);
 }
+
+/// A page with a box that a finger scrolls, and one that a script scrolls after `leave` changed the page. Gives the
+/// `scrollend` of both: while the finger may still be down, and after its release if there is one.
+fn scrollends_after(leave: impl Fn(&mut Page), release: bool) -> [Vec<String>; 2] {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", ""),
+        (3, 2, "div", "", "height: 300px; overflow-y: auto"),
+        (4, 3, "div", "", "height: 9000px"),
+        (5, 1, "div", "", "height: 300px; overflow-y: auto"),
+        (6, 5, "div", "", "height: 9000px"),
+    ]);
+    page.flush();
+    page.listen_to_all();
+    let mut now = 0.0;
+    let mut frames = |page: &mut Page| {
+        let mut out = Vec::new();
+        for _ in 0..200 {
+            now += 16.0;
+            out.extend(page.frame(now).into_iter().filter(|e| e.starts_with("scrollend")));
+        }
+        out
+    };
+    page.point(0, PointerKind::Touch, 50.0, 250.0);
+    for y in [230.0, 200.0, 170.0] {
+        page.point(1, PointerKind::Touch, 50.0, y);
+    }
+    page.drain(&[]);
+    assert_eq!((page.scroll(3)[1] > 0.0, frames(&mut page)), (true, vec![]));
+    leave(&mut page);
+    page.flush();
+    let node = page.engine.node_of(5);
+    page.engine.scroll_to(node, [0.0, 500.0]);
+    let held = frames(&mut page);
+    if release {
+        page.point(2, PointerKind::Touch, 50.0, 170.0);
+        page.drain(&[]);
+    }
+    [held, frames(&mut page)]
+}
+
+#[test]
+fn a_finger_holds_back_only_the_scrollend_of_its_own_box() {
+    let hide = |page: &mut Page| page.engine.set_attribute(2, "style", Some("display: none"));
+    for release in [true, false] {
+        let own: &[&str] = if release { &["scrollend:3"] } else { &[] };
+        assert_eq!(scrollends_after(|_| {}, release), [vec!["scrollend:5".to_string()], own.iter().map(|e| e.to_string()).collect()], "release {release}");
+        // A box that left the page never ends, and nobody waits for a release that does not come.
+        for (how, leave) in [("taken out", &(|page: &mut Page| page.engine.take_out(2)) as &dyn Fn(&mut Page)), ("freed", &|page: &mut Page| page.engine.remove(2)), ("hidden", &hide)] {
+            assert_eq!(scrollends_after(leave, release), [vec!["scrollend:5".to_string()], vec![]], "{how}, release {release}");
+        }
+    }
+}
+
+#[test]
+fn a_new_document_under_a_finger_gets_its_scrollend() {
+    let leave = |page: &mut Page| {
+        page.engine.take_out(5);
+        page.engine.take_out(1);
+        page.engine.create_element(10, "div");
+        page.engine.insert(5, 10, 0);
+        page.engine.set_root(10);
+        page.engine.listen(10, "scrollend", true);
+    };
+    for release in [true, false] {
+        assert_eq!(scrollends_after(leave, release), [vec!["scrollend:5".to_string()], vec![]], "release {release}");
+    }
+}

@@ -121,5 +121,10 @@ jobs:
           xvfb-run -a --server-args="-screen 0 1280x720x24"
           npm run smoke:editor-reload
 
+      - name: Window events
+        run: >-
+          xvfb-run -a --server-args="-screen 0 1280x720x24"
+          npm run smoke:window-events
+
       - name: Performance budgets
         run: npm run bench:performance

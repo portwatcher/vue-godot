@@ -514,7 +514,8 @@ impl Engine {
             self.root = NONE;
         }
         let list = &mut self.nodes[parent as usize].children;
-        let at = list.iter().position(|n| *n == before).unwrap_or(list.len());
+        // Most nodes go to the end, and a list can be long.
+        let at = if before == NONE { list.len() } else { list.iter().position(|n| *n == before).unwrap_or(list.len()) };
         list.insert(at, child);
         self.nodes[child as usize].parent = parent;
         self.follow_document(parent);
@@ -1065,6 +1066,12 @@ impl Engine {
         }
     }
 
+    /// Whether a box out of the flow that was inline-level is next to the blocks of `node`, in no line.
+    fn has_loose_inline(&self, node: NodeId) -> bool {
+        let boxes = self.nodes[node as usize].layout.as_ref().map_or(&[][..], |l| &l.boxes);
+        boxes.iter().any(|&n| self.nodes[n as usize].style.was_inline)
+    }
+
     fn anonymous_style(owner: &Style) -> Rc<Style> {
         let mut style = style::initial(owner.text.clone(), None);
         style.outer = Outer::Block;
@@ -1124,6 +1131,7 @@ impl Engine {
 
     pub fn changed(&mut self, node: NodeId, old: &Style, next: &Style) {
         let change = if old.outer != next.outer
+            || old.was_inline != next.was_inline
             || old.floats != next.floats
             || old.layout.display != next.layout.display
             || old.layout.position.is_out_of_flow() != next.layout.position.is_out_of_flow()
@@ -1137,6 +1145,8 @@ impl Engine {
             || (matches!(next.layout.display, Display::Flex | Display::Grid)
                 && (self.nodes[node as usize].kind == Kind::Pseudo || self.shows_alt(node))
                 && !old.same_layout(next))
+            // An empty line begins elsewhere now, and a box that stands in none gets one. See `collect_boxes`.
+            || (next.text.align.moves() && !old.text.align.moves() && self.has_loose_inline(node))
             // The run list of the block holds the margins and paddings of its inline elements.
             || (self.nodes[node as usize].layout.is_none() && old.layout != next.layout)
         {
@@ -1188,9 +1198,10 @@ impl Engine {
             let slot = &self.nodes[up as usize];
             let (parent, wrapper, anonymous) = (slot.parent, slot.box_parent, slot.kind == Kind::Anonymous);
             self.forget_size(up);
-            // `box_parent` can be out of date until the next layout. The document tree is
-            // always right, so climb that one, and take the anonymous boxes along the way.
-            let wrapped = wrapper != NONE && self.nodes[wrapper as usize].kind == Kind::Anonymous;
+            // `box_parent` can be out of date: until the next layout, and in a text without a box for longer. The document tree is
+            // always right, so climb that one, and take the anonymous boxes along the way. The number of one that is gone can
+            // belong to another box by now, and that one has to stay as it is, because nothing would lay it out again.
+            let wrapped = wrapper != NONE && self.nodes[wrapper as usize].kind == Kind::Anonymous && self.is_inside(up, self.nodes[wrapper as usize].box_parent);
             if wrapped {
                 self.forget_size(wrapper);
             }
@@ -1676,12 +1687,14 @@ impl Engine {
                 let mixed = items || !top.is_empty() || flat.iter().any(|n| blocky(self, *n));
                 if mixed {
                     let mut run: Vec<NodeId> = Vec::new();
-                    let mut flush = |e: &mut Engine, run: &mut Vec<NodeId>, boxes: &mut Vec<NodeId>| {
-                        let visible = run.iter().any(|n| {
+                    let visible = |e: &Engine, run: &[NodeId]| {
+                        run.iter().any(|n| {
                             let s = &e.nodes[*n as usize];
                             s.kind != Kind::Text || s.style.text.preserve || s.text.as_deref().is_some_and(|t| !t.trim().is_empty())
-                        });
-                        if visible {
+                        })
+                    };
+                    let mut flush = |e: &mut Engine, run: &mut Vec<NodeId>, boxes: &mut Vec<NodeId>| {
+                        if visible(e, run) {
                             let anonymous = spare.pop().unwrap_or_else(|| e.alloc(Kind::Anonymous));
                             used.push(anonymous);
                             e.ensure_box(anonymous, node);
@@ -1701,10 +1714,13 @@ impl Engine {
                     };
                     for child in flat {
                         let slot = &self.nodes[child as usize];
-                        let own_box = slot.kind != Kind::Text
-                            && child != node
-                            && (items || slot.style.outer == Outer::Block || slot.style.layout.position.is_out_of_flow());
-                        if own_box {
+                        let is_box = slot.kind != Kind::Text && child != node;
+                        let outside = is_box && slot.style.layout.position.is_out_of_flow();
+                        let own_box = is_box && (items || slot.style.outer == Outer::Block || outside);
+                        // It ends no line, and its place is next to the content before it. An empty line can have its start elsewhere.
+                        if outside && !items && (visible(self, &run) || slot.style.was_inline && style.text.align.moves()) {
+                            run.push(child);
+                        } else if own_box {
                             flush(self, &mut run, &mut boxes);
                             self.ensure_box(child, node);
                             boxes.push(child);

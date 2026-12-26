@@ -174,12 +174,18 @@ test('reports the gesture to the handler on top and always ends it', () => {
   assert.deepEqual(log, [[0.25, 'right'], 'cancel', [0.5, 'left'], 'back', 'cancel'])
 })
 
-test('without the add-on, back comes from the window event', () => {
+test('without the add-on, back comes from the root window, and Godot does not quit at it', () => {
   install()
   let count = 0
-  subscriptions.push(device.onBack(() => (count++, true)))
-  engine().windowEvents.handler(5)
+  const { root } = engine().tree
+  const back = device.onBack(() => (count++, true))
+  assert.equal(engine().tree.quit_on_go_back, false)
+  root.go_back_requested.emit()
   assert.equal(count, 1)
+  back.disconnect()
+  root.go_back_requested.emit()
+  assert.equal(count, 1)
+  assert.equal(engine().tree.quit_on_go_back, true)
 })
 
 // Before Android 13, and without the predictive back option also after it, the view of Godot takes the
@@ -202,7 +208,6 @@ test('takes a back key that only Godot gets', () => {
   const { presses, signal } = listenForBack()
   signal()
   assert.equal(presses.length, 1)
-  assert.equal(engine().windowEvents, null, 'the root window keeps its event callback')
 })
 
 test('takes a back action that only the add-on gets', () => {

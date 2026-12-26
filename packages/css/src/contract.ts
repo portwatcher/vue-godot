@@ -258,6 +258,8 @@ export interface ElementHost {
   focus(id: NodeId, options?: { preventScroll?: boolean; focusVisible?: boolean }): boolean
   blur(): void
   readonly focused: NodeId
+  /** Whether the user works with the keys on the page now. A window that takes the keyboard only on demand asks for it. */
+  setKeyboardInput(on: boolean): void
 
   // ------------------------------------------------------------- top layer
   /** Paints the element and its `::backdrop` above the whole document, in the order of the calls. */
