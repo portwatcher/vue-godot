@@ -4,7 +4,7 @@
 import { nativeDesktop } from '@vue-godot/desktop'
 import type { NativeDesktopFeature } from '@vue-godot/desktop'
 import { createKeyboardFocusController } from '../../../../packages/desktop/dist/window/keyboard.js'
-import { Callable, LineEdit, SceneTree, TextEdit, Window } from 'godot'
+import { Callable, Input, InputEventMouseButton, LineEdit, MouseButton, SceneTree, TextEdit, Vector2, Window } from 'godot'
 
 export interface KeyboardSmokeResult {
   ok: boolean
@@ -335,6 +335,32 @@ export async function runKeyboardFocusSmoke(tree: SceneTree): Promise<KeyboardSm
         isEditing: lineA.is_editing(),
       },
     })
+
+    // A press beside the field: the keyboard goes back when the mouse button is up, not before.
+    const setButton = (pressed: boolean) => {
+      const event = new InputEventMouseButton()
+      event.button_index = MouseButton.MOUSE_BUTTON_LEFT
+      // In the window, below the fields.
+      event.position = event.global_position = new Vector2(90, 90)
+      event.pressed = pressed
+      Input.parse_input_event(event)
+      Input.flush_buffered_events()
+    }
+    resetCounters()
+    textA.grab_focus()
+    await nextProcessFrame(tree)
+    setButton(true)
+    textA.release_focus()
+    for (let frame = 0; frame < 8; frame++) await nextProcessFrame(tree)
+    const whileDown = { active: controller.active, fallbackEnds }
+    setButton(false)
+    await nextProcessFrame(tree)
+    await nextProcessFrame(tree)
+    check(
+      'keyboard-waits-for-the-release',
+      whileDown.active && whileDown.fallbackEnds === 0 && !controller.active && fallbackEnds === 1,
+      { whileDown, active: controller.active, fallbackEnds },
+    )
 
     // 6. Mode change cancels pending deferred focus release.
     resetCounters()

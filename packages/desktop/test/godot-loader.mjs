@@ -27,13 +27,16 @@ export function resetGodot() {
     singletons: {},
     display: {
       name: 'macOS',
-      features: new Set([22, 27]),
+      features: new Set([3, 22, 27]),
       screens: [
         { position: [0, 0], size: [3456, 2234], usable: [0, 76, 3456, 2158], scale: 2, dpi: 144 },
       ],
       maxScale: 2,
       primary: 0,
       mouse: { x: 0, y: 0 },
+      // The buttons that the system says are down, and those whose events Godot had.
+      buttons: 0,
+      inputButtons: 0,
       drags: [],
       modes: {},
       indicators: {},
@@ -384,7 +387,7 @@ export class DirAccess {
 
 function screen(index) { return state.display.screens[index] }
 export class DisplayServer {
-  static Feature = { FEATURE_STATUS_INDICATOR: 22, FEATURE_NATIVE_DIALOG_FILE: 25, FEATURE_WINDOW_DRAG: 27 }
+  static Feature = { FEATURE_MOUSE: 3, FEATURE_STATUS_INDICATOR: 22, FEATURE_NATIVE_DIALOG_FILE: 25, FEATURE_WINDOW_DRAG: 27 }
   static FileDialogMode = { FILE_DIALOG_MODE_OPEN_FILE: 0, FILE_DIALOG_MODE_OPEN_FILES: 1, FILE_DIALOG_MODE_SAVE_FILE: 4 }
   static INVALID_WINDOW_ID = -1
   static HandleType = { WINDOW_HANDLE: 1 }
@@ -410,6 +413,7 @@ export class DisplayServer {
   static window_get_flag(flag, id = 0) { return flag === 5 && Boolean(state.display.popups?.includes(id)) }
   static get_window_list() { return [0, ...(state.display.windowIds ?? [])] }
   static file_dialog_show(...values) { state.display.dialogs = [...(state.display.dialogs ?? []), values]; return state.display.dialogError ?? 0 }
+  static mouse_get_button_state() { return state.display.buttons }
   static mouse_get_position() { return new Vector2i(state.display.mouse.x, state.display.mouse.y) }
   static is_window_transparency_available() { return state.display.transparency }
   static create_status_indicator(icon, tooltip, callback) {
@@ -529,7 +533,7 @@ export class AudioEffectCapture extends GodotObject {}
 export class AudioStreamMicrophone extends GodotObject {}
 export class AudioStreamPlayer extends Node {}
 export const AudioServer = { get_input_device_list() { return [] } }
-export const Input = {}
+export const Input = { get_mouse_button_mask() { return state.display.inputButtons } }
 export class HTTPClient extends GodotObject {}
 export class WebSocketPeer extends GodotObject {}
 export const TLSOptions = { client() { return {} } }

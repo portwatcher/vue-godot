@@ -311,6 +311,98 @@ test('on-demand keyboard: a page takes and gives the keyboard while it keeps the
   assert.deepEqual(changes, [true, false, true, false, true, false])
 })
 
+test('on-demand keyboard: it goes back when the mouse button is up, so that the press is a click', () => {
+  const { clock, native } = setup()
+  const { display } = state()
+  const win = desktop.openDesktopWindow({ size: { width: 300, height: 200 }, focus: 'on-demand' })
+  const { node } = win
+  const page = new godot.Control()
+  page.window = node
+  page.add_user_signal(desktop.KEYBOARD_INPUT_SIGNAL)
+  const told = (on) => {
+    page.set_meta(desktop.KEYBOARD_INPUT_META, on)
+    page.emit_signal(desktop.KEYBOARD_INPUT_SIGNAL)
+  }
+  const press = (control) => {
+    display.buttons = display.inputButtons = 1
+    node.hovered = control
+    node.window_input.emit(new godot.InputEventMouseButton(1, true, 5, 5))
+  }
+  const release = () => {
+    display.buttons = display.inputButtons = 0
+    node.window_input.emit(new godot.InputEventMouseButton(1, false, 5, 5))
+  }
+  /** A field of the page has the keys, and the user presses a button of the page. */
+  const pressBeside = () => {
+    node.focus(page)
+    told(true)
+    clock.flushFrames()
+    assert.equal(win.keyboard.active, true)
+    press(page)
+    told(false)
+  }
+  const ended = () => native.called('end_keyboard_input').map((call) => call[2])
+  pressBeside()
+  // However long the user holds it.
+  for (let i = 0; i < 5; i++) clock.flushFrames()
+  assert.deepEqual([win.keyboard.active, node.unfocusable, ended()], [true, false, []])
+  release()
+  assert.equal(win.keyboard.active, true, 'the page is in the middle of the release')
+  clock.flushFrames(1)
+  assert.deepEqual([win.keyboard.active, node.unfocusable, ended()], [false, true, [true]])
+  assert.equal(clock.pendingFrameCount(), 0)
+  // The click opens a field: the keyboard stays.
+  pressBeside()
+  clock.flushFrames()
+  release()
+  node.focus(page)
+  told(true)
+  clock.flushFrames()
+  assert.deepEqual([win.keyboard.active, ended()], [true, [true]])
+  // The system knows of the release some frames before its event is here.
+  press(page)
+  told(false)
+  display.buttons = 0
+  clock.flushFrames(3)
+  assert.equal(win.keyboard.active, true)
+  display.inputButtons = 0
+  clock.flushFrames(1)
+  assert.deepEqual(ended(), [true, true])
+  // The event never comes: the system moved the window with this press.
+  pressBeside()
+  clock.flushFrames()
+  display.buttons = 0
+  clock.flushFrames()
+  assert.deepEqual([win.keyboard.active, ended()], [false, [true, true, true]])
+  // The window hides while the button is down.
+  pressBeside()
+  clock.flushFrames()
+  win.hide()
+  assert.deepEqual([win.keyboard.active, ended().length], [false, 4])
+  win.show()
+  release()
+  // The user goes to another app meanwhile, which keeps the keyboard.
+  pressBeside()
+  clock.flushFrames()
+  native.emit('app_activation_changed', false)
+  assert.deepEqual([win.keyboard.active, ended().at(-1), ended().length], [false, false, 5])
+  release()
+  // Controls of Godot: a slider that is dragged after a text field.
+  const field = new godot.TextEdit()
+  const slider = new godot.Range()
+  field.window = slider.window = node
+  node.focus(field)
+  assert.equal(win.keyboard.active, true)
+  press(slider)
+  node.focus(slider)
+  clock.flushFrames()
+  assert.deepEqual([win.keyboard.active, slider.has_focus(), ended().length], [true, false, 5])
+  release()
+  clock.flushFrames()
+  assert.deepEqual([win.keyboard.active, ended().length], [false, 6])
+  assert.equal(clock.pendingFrameCount(), 0)
+})
+
 test('drag starts past the threshold on non-interactive areas; a still press is a click', () => {
   const { tree } = setup()
   const win = desktop.openDesktopWindow({ size: { width: 300, height: 200 } })
