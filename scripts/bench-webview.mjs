@@ -13,7 +13,8 @@
 // `--phases latency` measures from a key to its picture, and runs alone. `--waste 20`, `--square` and `--no-records` check
 // the measurement itself. `--no-steady` lets macOS lower the clock of the processor, as on a computer with nothing to do.
 //
-// More engines for single questions: blink-jitless, godot-low (only with --phases idle), godot-default (only with latency).
+// More engines for single questions: blink-jitless, godot-low (only with --phases idle), godot-default and
+// godot-wake (only with latency).
 //
 // CHROME_BIN is Chrome for Testing, never the browser of the user. Needs Xcode for the host of WKWebView, and
 // `npm run build:native --workspace=packages/css`. No engine shows a window that somebody would notice.
@@ -167,7 +168,12 @@ const engines = {
   godot(
     server,
     config,
-    { fps = values.profile ? 0 : 60, lowProcessor = false, vapor = false } = {},
+    {
+      fps = values.profile ? 0 : 60,
+      lowProcessor = false,
+      vapor = false,
+      flags = [],
+    } = {},
   ) {
     let program
     const pid = () => program.child.pid
@@ -198,6 +204,7 @@ const engines = {
           corner(),
           '--resolution',
           VIEWPORT.map((length) => length * RATIO).join('x'),
+          ...flags,
           '--',
           job,
         ]
@@ -374,6 +381,8 @@ const variants = {
   'blink-jitless': [engines.blink, { flags: ['--js-flags=--jitless'] }],
   // As a new project runs: no limit for the frames, and a pause of 6.9 ms when nothing changed. Only with `latency`.
   'godot-default': [engines.godot, { fps: 0 }],
+  // Godot waits for the next frame in a way that a key can end. It does so only while its support for screen readers is on.
+  'godot-wake': [engines.godot, { flags: ['--accessibility', 'always'] }],
   // Godot draws only when something changed. The tests of single changes wait for each frame, so only `idle` works.
   'godot-low': [engines.godot, { lowProcessor: true }],
 }
@@ -466,7 +475,7 @@ try {
               !result.errors.length &&
               (await readLatency(engine, result, {
                 ...values,
-                anyRate: name === 'godot-default',
+                anyRate: ['godot-default', 'godot-wake'].includes(name),
               }))),
             log: engine.log(),
           })
