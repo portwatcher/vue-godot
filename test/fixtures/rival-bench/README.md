@@ -17,12 +17,13 @@ app and with made-up numbers. The Vue files compile with Vue 3.6.0-rc.20, Pocket
 
 Nothing here downloads anything. `RIVALS_HOME` (`~/.cache/rival-bench` without it) needs:
 
-| folder              | what                                                                                                |
-| ------------------- | --------------------------------------------------------------------------------------------------- |
-| `nsh/`              | the unpacked `nsh-macos-arm64.tar.gz` of the release, with `bin/nsh`. `NSH_BIN` names another place |
-| `pocketjs/`         | the source of the tag `v0.18.0`, after `bun install --frozen-lockfile` and `cargo fetch --locked`   |
-| `bun/`              | the program `bun`                                                                                   |
-| `rustup/`, `cargo/` | Rust 1.98.1, installed with `RUSTUP_HOME` and `CARGO_HOME` set to these two                         |
+| folder                   | what                                                                                                                                                          |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `nsh/`                   | the unpacked `nsh-macos-arm64.tar.gz` of the release, so that `nsh/nsh/bin/nsh` is there. `NSH_BIN` names another place                                       |
+| `pocketjs/`              | the source of the tag `v0.18.0`, after `bun install --production --frozen-lockfile --ignore-scripts` and `cargo fetch --locked --target aarch64-apple-darwin` |
+| `bun/`                   | the program `bun`                                                                                                                                             |
+| `rust/`                  | Rust 1.98.1 without rustup: the folders inside the archives `rustc`, `rust-std` and `cargo` of static.rust-lang.org, copied into one                          |
+| `cargo/`, `bun-install/` | `CARGO_HOME` and `BUN_INSTALL` for the two commands above                                                                                                     |
 
 The build sets `HOME` and the folders of all tools to places inside `RIVALS_HOME`, and Cargo to offline. `nsh package` would
 download the component `macos-linker` at its first use. `NSH_LLD` gives it the same linker from the toolchain of PocketJS.

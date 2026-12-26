@@ -113,6 +113,28 @@ static void write_picture(NSString *name) {
 
 // ---- Marks ----
 
+/** A picture of the page after each step. A step has 50 ms, and one row changes its class 250 ms after the mark. */
+static void picture_after(const char *text, dispatch_queue_t queue) {
+	static const struct {
+		const char *mark, *name;
+		int after;
+	} pictures[] = {
+		{ "step cold theme", "theme", 40 },
+		{ "step cold texts", "texts", 40 },
+		{ "step cold reverse", "reverse", 40 },
+		{ "step cold unmount", "unmount", 40 },
+		{ "use class:start", "class", 285 },
+	};
+	for (size_t i = 0; i < sizeof(pictures) / sizeof(*pictures); i++) {
+		if (!strcmp(text, pictures[i].mark)) {
+			NSString *name = @(pictures[i].name);
+			dispatch_after(dispatch_time(DISPATCH_TIME_NOW, pictures[i].after * NSEC_PER_MSEC), queue, ^{
+				write_picture(name);
+			});
+		}
+	}
+}
+
 static void mark(const char *from, size_t size) {
 	char text[200];
 	size_t length = 0;
@@ -130,14 +152,12 @@ static void mark(const char *from, size_t size) {
 		// After the script outside has read the counters, and before the next step.
 		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_MSEC), queue, ^{
 			write_counts();
-			write_picture(@"light");
-		});
-	} else if (!strcmp(text, "step cold theme") && getenv("RIVAL_PICTURE")) {
-		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 40 * NSEC_PER_MSEC), queue, ^{
-			write_picture(@"dark");
+			write_picture(@"mount");
 		});
 	} else if (!strcmp(text, "over")) {
 		write_turns();
+	} else if (getenv("RIVAL_PICTURE")) {
+		picture_after(text, queue);
 	}
 }
 

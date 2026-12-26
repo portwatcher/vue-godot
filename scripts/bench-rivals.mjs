@@ -62,7 +62,19 @@ const sizeOf = (folder) =>
 
 /** One process of a rival. It does all steps by itself, and this script reads the counters when it says so. */
 async function race(name) {
-  const { command, args, env, size } = rivals[name]()
+  const { command, args, env, size, pictures } = rivals[name]()
+  const picture = path.join(work, name)
+  if (values.picture && pictures)
+    for (const [step, turns] of Object.entries(pictures))
+      execFileSync(
+        command,
+        [
+          ...args,
+          ...['--frames', String(turns)],
+          ...['--screenshot', `${picture}-${step}.png`],
+        ],
+        { env: { ...process.env, ...env }, stdio: 'ignore' },
+      )
   const said = path.join(work, `${name}.jsonl`)
   fs.rmSync(said, { force: true })
   const usage = {}
@@ -75,7 +87,7 @@ async function race(name) {
       ...env,
       DYLD_INSERT_LIBRARIES: `${quiet}:${meter}`,
       RIVAL_OUT: said,
-      ...(values.picture && { RIVAL_PICTURE: path.join(work, name) }),
+      ...(values.picture && !pictures && { RIVAL_PICTURE: picture }),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
