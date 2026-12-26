@@ -307,6 +307,33 @@ export class AnimationEvent extends Event {
     this.pseudoElement = init.pseudoElement ?? ''
   }
 }
+/** The text part of the DOM class, because the clipboard of Godot takes only text. */
+export class DataTransfer {
+  private readonly entries = new Map<string, string>()
+
+  get types(): string[] {
+    return [...this.entries.keys()]
+  }
+  getData(format: string): string {
+    return this.entries.get(typeOf(format)) ?? ''
+  }
+  setData(format: string, data: string): void {
+    this.entries.set(typeOf(format), String(data))
+  }
+  clearData(format?: string): void {
+    if (format === undefined) this.entries.clear()
+    else this.entries.delete(typeOf(format))
+  }
+}
+const typeOf = (format: string): string => (/^text$/i.test(format) ? 'text/plain' : format.toLowerCase())
+
+export class ClipboardEvent extends Event {
+  readonly clipboardData: DataTransfer | null
+  constructor(type: string, init: EventInit & { clipboardData?: DataTransfer | null } = {}) {
+    super(type, init)
+    this.clipboardData = init.clipboardData ?? null
+  }
+}
 export class SubmitEvent extends Event {
   readonly submitter: EventTarget | null
   constructor(type: string, init: EventInit & { submitter?: EventTarget | null } = {}) {

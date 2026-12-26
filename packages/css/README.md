@@ -68,8 +68,7 @@ host.onEvent = (event) => ({ prevented: false })
 
 host.batch.createElement(1, 'button')
 host.batch.setAttribute(1, 'class', 'btn btn-primary')
-host.batch.createText(2, 'Save')
-host.batch.insert(2, 1)
+host.batch.addText(2, 'Save', 1)
 host.batch.setRoot(1)
 host.listen(1, 'click', true)
 ```
@@ -118,6 +117,9 @@ The Godot class of the add-on, a `Control`.
 | `show_top_layer(id, kind)`, `hide_top_layer(id)`, `go_back()` | Modal dialogs and popovers. `go_back()` is the Back button |
 | `get_text_state(id)`, `set_text_value(id, value)`, `set_text_selection(id, start, end)` | Value and selection of a text control |
 | `edit_text(id, input_type, text)` | Cut or paste over the selection (`deleteByCut`, `insertFromPaste`), with the events and the limits of an edit by the user, and with undo. It does not touch the clipboard |
+| `get_selection()`, `set_selection(anchor, anchor_offset, focus, focus_offset)` | Both ends of the text of the page that is selected, as in the DOM: a node, and UTF-16 units in a text or child nodes in an element. Empty without one; 0 for the nodes takes it away |
+| `get_selected_text()` | The selected text as it goes to the clipboard |
+| `get_text_rects(start, start_offset, end, end_offset)` | x, y, width and height of each line of the text between two such places |
 | `take_stats()`, `get_heap_bytes()` | Counters for the benchmark. `texts` is the number of shaped texts, `idle_text_bytes` the memory of those that no element shows, at most 4 MiB |
 
 ## Tests and tools
@@ -130,6 +132,7 @@ The Godot class of the add-on, a `Control`.
 | `npm run parity` | Compares every box with headless Chrome. `--picture` also compares the pixels. `--viewport 1000x700`, `--ratio 2.625`, `--html` with `--css`, `--font family=file`. `--min 95` makes it a test that fails below 95 %, `--shipped` loads the add-on as an app does |
 | `npm run fonts` | Checks the reader of font collections with the fonts of this computer: the names, every table, and with `--letters PingFang` every letter in Godot |
 | `npm run smoke` | Sends real input events to a page and checks events, focus, text and scrolling, line ends, the boxes of legends, a change of the density and the cache of shaped texts |
+| `npm run selection` | Selects text with the mouse at random places in headless Chrome and in the engine, and compares the ends, the copied text and the boxes, on a page with many kinds of boxes and one with hard texts. `-- --page letters --count 400 --seed 1` |
 | `npm run blur` | Checks in every frame that a picture with `filter: blur()` never shows sharp; prints what it costs |
 | `npm run bench` | Compile, first mount, single changes, memory. `--count` gives the instructions of a mount instead, on a Mac |
 | `npm run reuse` | What it costs to give a cell of a long list another item, and to mount a page again. `-- --count` also counts instructions, on a Mac only |
@@ -139,7 +142,7 @@ The Godot class of the add-on, a `Control`.
 On a Mac these scripts show no window, no icon in the Dock, and do not come to the front: `scripts/windowless.mjs` runs an
 editor build of Godot in the mode of the game view, from a copy of the app in `~/Library/Caches/vue-godot`.
 
-`parity`, `smoke` and `bench` need `GODOT_BIN`, an installed Google Chrome and the native build. They run on macOS and Windows; on Windows Godot opens a window for `--picture`. `bench:android` also needs the
+`parity`, `smoke`, `selection` and `bench` need `GODOT_BIN`, an installed Google Chrome (or another build of it in `CHROME_BIN`) and the native build. They run on macOS and Windows; on Windows Godot opens a window for `--picture`. `bench:android` also needs the
 Android build, the Android export templates of Godot and a keystore in the `GODOT_ANDROID_KEYSTORE_RELEASE_*` variables.
 
 ## Third-party software

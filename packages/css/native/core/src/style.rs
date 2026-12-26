@@ -117,7 +117,7 @@ props! {
     BoxShadow = "box-shadow", Outline = "outline", OutlineWidth = "outline-width", OutlineStyle = "outline-style",
     OutlineColor = "outline-color", OutlineOffset = "outline-offset",
     Transform = "transform", TransformOrigin = "transform-origin" | "-webkit-transform-origin", Translate = "translate", Scale = "scale", Rotate = "rotate",
-    PointerEvents = "pointer-events", Cursor = "cursor", ObjectFit = "object-fit", ObjectPosition = "object-position",
+    PointerEvents = "pointer-events", UserSelect = "user-select" | "-webkit-user-select", Cursor = "cursor", ObjectFit = "object-fit", ObjectPosition = "object-position",
     Transition = "transition", TransitionProperty = "transition-property", TransitionDuration = "transition-duration",
     TransitionDelay = "transition-delay", TransitionTiming = "transition-timing-function",
     Animation = "animation", AnimationName = "animation-name", AnimationDuration = "animation-duration",
@@ -163,9 +163,7 @@ impl Case {
             Case::Capitalize => {
                 let (mut start, mut out) = (true, String::with_capacity(text.len()));
                 for c in text.chars() {
-                    let upper = start && c.is_alphabetic();
-                    start = !c.is_alphanumeric() && c != '\'';
-                    match upper {
+                    match begins_word(c, &mut start) {
                         true if keeps_count => out.push(single(c, c.to_uppercase())),
                         true => out.extend(c.to_uppercase()),
                         false => out.push(c),
@@ -174,6 +172,18 @@ impl Case {
                 out
             }
         }
+    }
+
+    /// How many letters each letter becomes, without `keeps_count`.
+    pub fn widths(self, text: impl Iterator<Item = char>) -> impl Iterator<Item = usize> {
+        let mut start = true;
+        text.map(move |c| match self {
+            Case::None => 1,
+            Case::Upper => c.to_uppercase().count(),
+            Case::Lower => c.to_lowercase().count(),
+            Case::Capitalize if begins_word(c, &mut start) => c.to_uppercase().count(),
+            Case::Capitalize => 1,
+        })
     }
 }
 
@@ -195,6 +205,13 @@ impl Shadow {
     }
 }
 
+/// Whether `capitalize` changes the letter. `start` says it for the letter after it.
+fn begins_word(c: char, start: &mut bool) -> bool {
+    let upper = *start && c.is_alphabetic();
+    *start = !c.is_alphanumeric() && c != '\'';
+    upper
+}
+
 /// The keywords of `cursor`, each with the closest `Control.CursorShape` of Godot.
 pub const CURSORS: [(&str, u8); 36] = [
     ("auto", 0), ("default", 0), ("none", 0), ("context-menu", 0), ("help", 16), ("pointer", 2), ("progress", 5), ("wait", 4),
@@ -204,6 +221,9 @@ pub const CURSORS: [(&str, u8); 36] = [
     ("nesw-resize", 11), ("nwse-resize", 12), ("col-resize", 15), ("row-resize", 14), ("all-scroll", 13), ("zoom-in", 2),
     ("zoom-out", 2),
 ];
+
+/// The keywords of `user-select`. Only `none` has a meaning of its own.
+pub const USER_SELECT: [&str; 5] = ["auto", "text", "all", "contain", "none"];
 
 /// Inherited values.
 #[derive(Debug, Clone, PartialEq)]
@@ -232,6 +252,8 @@ pub struct Text {
     pub pointer_events: bool,
     /// Index in `CURSORS`.
     pub cursor: u8,
+    /// Index in `USER_SELECT`.
+    pub select: u8,
     /// `None` is `auto`: the text colour.
     pub caret: Option<Rgba>,
     /// `None` is `auto`.
@@ -281,6 +303,11 @@ pub enum OverflowWrap { Normal, BreakWord, Anywhere }
 pub enum WrapStyle { Auto, Balance, Pretty }
 
 impl Text {
+    /// The user can mark it with the mouse and copy it.
+    pub fn is_selectable(&self) -> bool {
+        self.visible && USER_SELECT[usize::from(self.select)] != "none"
+    }
+
     pub fn same_layout(&self, other: &Text) -> bool {
         self.size == other.size
             && self.weight == other.weight
@@ -524,6 +551,7 @@ pub fn initial_text() -> Text {
         visible: true,
         pointer_events: true,
         cursor: 0,
+        select: 0,
         caret: None,
         underline_offset: None,
         lines: None,
@@ -1300,6 +1328,7 @@ fn copy(s: &mut Style, from: &Style, prop: Prop) {
         Prop::BoxShadow => fields!(shadows),
         Prop::Outline => fields!(outline_width, outline_on, outline_color),
         Prop::PointerEvents => fields!(text.pointer_events),
+        Prop::UserSelect => fields!(text.select),
         Prop::Cursor => fields!(text.cursor),
         Prop::ObjectFit => fields!(fit),
         Prop::ObjectPosition => fields!(fit_at),
@@ -1320,7 +1349,7 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         let inherited = matches!(prop, Prop::Color | Prop::Font | Prop::FontSize | Prop::FontFamily | Prop::FontWeight
             | Prop::FontStyle | Prop::LineHeight | Prop::LetterSpacing | Prop::TextAlign | Prop::TextTransform
             | Prop::WhiteSpace | Prop::TextWrap | Prop::TextWrapStyle | Prop::OverflowWrap | Prop::WordBreak | Prop::LineBreak
-            | Prop::Visibility | Prop::PointerEvents | Prop::Cursor | Prop::CaretColor | Prop::UnderlineOffset
+            | Prop::Visibility | Prop::PointerEvents | Prop::UserSelect | Prop::Cursor | Prop::CaretColor | Prop::UnderlineOffset
             | Prop::ListStyle | Prop::ListStyleType | Prop::ListStylePosition);
         match &**w {
             "inherit" => {
@@ -1934,6 +1963,7 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         Prop::ScrollBehavior => s.smooth_scroll = word(Some(first)) == "smooth",
         Prop::CaretColor => s.text.caret = if word(Some(first)) == "auto" { None } else { Some(paint(first)?) },
         Prop::PointerEvents => s.text.pointer_events = word(Some(first)) != "none",
+        Prop::UserSelect => s.text.select = USER_SELECT.iter().position(|known| *known == word(Some(first)))? as u8,
         Prop::Cursor => {
             // Pictures of a page are not used, only the keyword that has to follow them.
             let mut parts: Vec<&[Tok]> = crate::value::split_commas(toks).collect();

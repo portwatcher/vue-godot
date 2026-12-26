@@ -16,7 +16,7 @@ export const ClassDB = { class_exists: () => true, instantiate: () => globalThis
 function fakeSurface() {
   const calls = []
   const packed = (...numbers) => ({ toTypedArray: () => Float32Array.from(numbers) })
-  const answers = { get_element_rects: packed(1, 2, 3, 4, -1, -1, -1, -1), get_metrics: packed(9, ...Array.from({ length: 12 }, (_, index) => index)), apply: 1, load_table: true, get_element_rect: { position: { x: 1, y: 2 }, size: { x: 3, y: 4 } }, focus_element: true }
+  const answers = { get_element_rects: packed(1, 2, 3, 4, -1, -1, -1, -1), get_metrics: packed(9, ...Array.from({ length: 12 }, (_, index) => index)), apply: 1, load_table: true, get_text_rects: packed(1, 2, 3, 4, 5, 6, 7, 8), get_selection: packed(3, 1, 5, 2), get_element_rect: { position: { x: 1, y: 2 }, size: { x: 3, y: 4 } }, focus_element: true }
   const target = { calls, answers }
   return new Proxy(target, {
     get: (_, name) => target[name] ?? ((...args) => (calls.push([name, ...args]), answers[name])),
@@ -59,6 +59,21 @@ test('SurfaceHost', { skip: !registerHooks && 'needs module.registerHooks' }, as
     host.editText(1, 'insertFromPaste', 'text')
     assert.deepEqual(surface.calls.map(([name]) => name), ['apply', 'edit_text'])
     assert.deepEqual(surface.calls[1], ['edit_text', 1, 'insertFromPaste', 'text'])
+  })
+
+  await t.test('the selection goes to the engine and comes back', () => {
+    const { host, surface } = create()
+    const [anchor, focus] = [{ node: 3, offset: 1 }, { node: 5, offset: 2 }]
+    host.batch.createText(3, 'one')
+    host.setSelection({ anchor, focus })
+    assert.deepEqual(surface.calls.map(([name]) => name), ['apply', 'set_selection'])
+    assert.deepEqual(surface.calls[1], ['set_selection', 3, 1, 5, 2])
+    assert.deepEqual(host.getSelection(), { anchor, focus })
+    surface.answers.get_selection = { toTypedArray: () => new Int32Array() }
+    assert.equal(host.getSelection(), null)
+    host.setSelection(null)
+    assert.deepEqual(surface.calls.at(-1), ['set_selection', 0, 0, 0, 0])
+    assert.deepEqual(host.getTextRects(anchor, focus), [{ x: 1, y: 2, width: 3, height: 4 }, { x: 5, y: 6, width: 7, height: 8 }])
   })
 
   await t.test('changes go to the engine without a call, once', async () => {

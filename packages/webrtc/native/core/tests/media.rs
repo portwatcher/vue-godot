@@ -31,6 +31,8 @@ struct Call {
     speaks: bool,
     /// Something takes the sound, as an audio thread does.
     listens: bool,
+    /// Something takes the pictures, as Godot does for each frame.
+    looks: bool,
     screen: Arc<VideoSink>,
     loudspeaker: Arc<AudioSink>,
     pulled: Instant,
@@ -73,6 +75,7 @@ impl Call {
             rate: 30,
             speaks: true,
             listens: true,
+            looks: true,
             screen,
             loudspeaker,
             pulled: start,
@@ -134,7 +137,7 @@ impl Call {
             self.pulled += BLOCK;
         }
         while self.refreshed <= now {
-            if let Some(picture) = self.screen.take(now) {
+            if let Some(picture) = self.looks.then(|| self.screen.take(now)).flatten() {
                 self.shown.push((time(self.refreshed), picture.ticks as f64 / 90_000.0));
                 let size = (picture.width, picture.height);
                 if self.sizes.last() != Some(&size) {
@@ -362,6 +365,37 @@ fn nobody_listens_for_a_time() {
         assert!(apart.len() >= 3 && apart.iter().all(|apart| apart.abs() < 0.045), "after {seconds} s: {apart:?}");
         let old = call.shown.last().map(|shown| shown.0 - shown.1).unwrap();
         assert!(old < 0.3, "{old} s after {seconds} s");
+    }
+}
+
+/// The app is not on the screen: nothing decodes then, and the sound goes on.
+#[test]
+fn nobody_looks_for_a_time() {
+    for seconds in [0.5, 1.5, 20.0] {
+        let mut call = Call::new(0);
+        call.run(6.5);
+        let before = call.stats();
+        call.looks = false;
+        call.run(seconds);
+        let after = call.stats();
+        let decoded = after["video"]["video"]["decoded"].as_u64().unwrap() - before["video"]["video"]["decoded"].as_u64().unwrap();
+        assert!(decoded < 40, "{decoded} pictures in {seconds} s that nobody sees");
+        assert_eq!(IMAGES.get() == 0, seconds > 1.0, "{} pictures in memory after {seconds} s", IMAGES.get());
+        assert_eq!(after["audio"]["audio"]["concealed"], before["audio"]["audio"]["concealed"]);
+        call.looks = true;
+        let shown = call.shown.len();
+        call.run(1.0);
+        // The sender makes a key frame for it.
+        let back = call.shown[shown].0 - (6.5 + seconds);
+        assert!(back < 0.2, "a picture {back} s after {seconds} s");
+        assert!(call.shown.len() - shown > 24, "{} pictures in the second after {seconds} s", call.shown.len() - shown);
+        let asked = call.stats()["video"]["video"]["asked"].as_u64().unwrap();
+        assert_eq!(asked, u64::from(seconds > 1.0), "after {seconds} s");
+        call.run(3.0);
+        let apart = call.apart(6.5 + seconds + 0.5, 0.2);
+        assert!(apart.len() >= 3 && apart.iter().all(|apart| apart.abs() < 0.045), "after {seconds} s: {apart:?}");
+        // Each second had its beep.
+        assert!(call.beeps.len() as f64 >= 6.5 + seconds + 2.0, "{} beeps", call.beeps.len());
     }
 }
 

@@ -68,7 +68,8 @@ elements, and `isNativeTag` and `isCustomElement` keep their defaults.
 | `document.handleBack()`, `document.canHandleBack` | The Back button of Android: closes the topmost dialog or list. False when nothing is open |
 | `document.platform` | What the platform provides: `loadImage`, `loadAudio`, `playStream`, `pickFiles`, `pickDate`, `pickColor` |
 | `document.validationMessage` | `(reason, control) => string \| null`: own or translated texts for form validation |
-| `document.menuText` | `(command) => string \| null`: words for `cut`, `copy`, `paste` and `selectAll` in the context menu of a text field |
+| `document.menuText` | `(command) => string \| null`: words for `cut`, `copy`, `paste` and `selectAll` in the context menu of a text field and of selected text |
+| `getSelection()`, `document.createRange()` | The selected text of the page: ends, text, boxes, and a script can select. See [With a mouse](#with-a-mouse) |
 | `Element`, `HTMLDialogElement`, `PointerEvent`, … | The classes that `installDom` makes global |
 | `<godot-view>` | An element that shows its `control`, a Godot `Control` |
 | `createImageLoader(options?)` from `@vue-godot/dom/godot` | `platform.loadImage`: worker decoding, sizes, memory and disk cache |
@@ -77,7 +78,7 @@ elements, and `isNativeTag` and `isCustomElement` keep their defaults.
 | `keepCookies(store)`, `createCookieFile(path?)` from `@vue-godot/dom/godot` | Cookies with an end stay for the next start |
 | `SceneView` from `@vue-godot/dom/godot` | A 3D scene for a `<godot-view>`. It renders only while it is on the screen. `AudioStreamPlayer3D` is heard from its camera |
 | `vaporCompiler(compiler, options?)` from `@vue-godot/dom/vapor` | For the build: compiles a whole app to [Vapor](#vapor) components without a change in its files |
-| `FakeHost` from `@vue-godot/dom/testing` | An `ElementHost` without an engine for unit tests: tree, focus, text, top layer, events |
+| `FakeHost` from `@vue-godot/dom/testing` | An `ElementHost` without an engine for unit tests: tree, focus, text, selection, top layer, events |
 
 ### Pictures, sounds, files and Back
 
@@ -148,6 +149,17 @@ Where `hover` of the environment is true, the DOM does what a desktop browser do
 ```ts
 const words = { cut: 'Ausschneiden', copy: 'Kopieren', paste: 'Einfügen', selectAll: 'Alles auswählen' }
 document.menuText = (command) => words[command]
+```
+
+`getSelection()`, `selectstart`, `selectionchange` and `copy` work as in a browser for the text of the page that the mouse selects. Cmd+C,
+Ctrl+C or the right button copies it. A page that moves things with the mouse sets `user-select: none` on them, or prevents
+`pointerdown`: [these pages change](../../docs/dom.md#pages-that-change-with-the-selection-of-text). To copy something else than the text:
+
+```ts
+document.addEventListener('copy', (event) => {
+  event.clipboardData.setData('text/plain', toMarkdown(getSelection()))
+  event.preventDefault()
+})
 ```
 
 ### Cookies

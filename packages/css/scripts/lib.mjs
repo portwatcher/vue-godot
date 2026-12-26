@@ -124,10 +124,15 @@ export function pageDocument(html, css, fonts = [FONT]) {
 <style>${css}</style></head><body>${html}</body></html>`
 }
 
+/** Headless Chrome: the one of `CHROME_BIN`, or the installed one. */
+export async function launchChrome(args = []) {
+  const { chromium } = await import('playwright-core')
+  return chromium.launch({ ...(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: 'chrome' }), headless: true, args })
+}
+
 /** Opens the page in headless Chrome and returns its source tree and its boxes. `play` gets the page of Playwright after that, and what it returns is `played`. */
 export async function readInChrome(documentHtml, { width = 412, height = 915, ratio = 1, play } = {}) {
-  const { chromium } = await import('playwright-core')
-  const browser = await chromium.launch({ channel: 'chrome', headless: true, args: [`--force-device-scale-factor=${ratio}`] })
+  const browser = await launchChrome([`--force-device-scale-factor=${ratio}`])
   try {
     const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: ratio, isMobile: true, hasTouch: true })
     const page = await context.newPage()
