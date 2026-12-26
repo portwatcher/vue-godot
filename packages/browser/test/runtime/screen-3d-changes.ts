@@ -41,6 +41,10 @@ import { assert, equal, frames, Room, root } from './screen-3d-world'
 import { drawnByGodot, inBothModes, type Mode, type Movement, pictureOf, problemOf } from './screen-3d-moving'
 import { createSuite, type RuntimeCase } from './suite-runner'
 
+/** Seconds that particles live here. The painter draws for 0.1 more, for the last picture without any of them. */
+const LIFETIME = 0.2
+const PARTICLES_END = LIFETIME + 0.1
+
 const RED = new Color(1, 0, 0, 1)
 const BLUE = new Color(0, 0, 1, 1)
 const FOUR = [RED, BLUE, new Color(0, 1, 0, 1), new Color(1, 1, 1, 1)]
@@ -105,20 +109,20 @@ const MOVING: Record<string, () => Moving> = {
   CPUParticles2D: () => {
     const node = new CPUParticles2D()
     node.position = new Vector2(50, 50)
-    node.lifetime = 0.2
+    node.lifetime = LIFETIME
     node.texture = plain(RED)
     node.initial_velocity_max = 400
-    return { node, stop: () => (node.emitting = false), end: 0.45 }
+    return { node, stop: () => (node.emitting = false), end: PARTICLES_END }
   },
   GPUParticles2D: () => {
     const node = new GPUParticles2D()
     node.position = new Vector2(50, 50)
-    node.lifetime = 0.2
+    node.lifetime = LIFETIME
     node.texture = plain(RED)
     const material = new ParticleProcessMaterial()
     material.initial_velocity_max = 400
     node.process_material = material
-    return { node, stop: () => (node.emitting = false), end: 0.45 }
+    return { node, stop: () => (node.emitting = false), end: PARTICLES_END }
   },
   'a SubViewportContainer': () => {
     const node = new SubViewportContainer()
@@ -262,13 +266,16 @@ export default createSuite(() => [
   [
     'what moves by itself is drawn, and nothing is drawn after its end',
     inBoth(async (at) => {
-      const wrong: string[] = []
-      // One after the other: in the low processor mode the frames of one would help the next.
-      for (const [name, make] of Object.entries(MOVING)) {
-        const problem = await moves(at, name, make)
-        if (problem) wrong.push(problem)
+      const all = Object.entries(MOVING)
+      const problems: (string | null)[] = []
+      if (at.isLow) {
+        // One after the other: the frames of one would help the next.
+        for (const [name, make] of all) problems.push(await moves(at, name, make))
+      } else {
+        // Godot draws each frame anyway, and each screen has a painter of its own.
+        problems.push(...(await Promise.all(all.map(([name, make]) => moves(at, name, make)))))
       }
-      equal(wrong, [], 'wrong')
+      equal(problems.filter(Boolean), [], 'wrong')
     }),
   ],
   [
