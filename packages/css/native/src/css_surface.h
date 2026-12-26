@@ -13,6 +13,7 @@
 #include <godot_cpp/classes/texture2d.hpp>
 #include <godot_cpp/templates/hash_map.hpp>
 
+#include <deque>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -137,6 +138,10 @@ class CssSurface : public Control {
 		/// Parent of `rid` when the box has a mask: its drawing says with its alpha what of the box shows.
 		RID mask;
 		bool hidden = false;
+		/// The engine does not know it any more, see `sweep`.
+		bool gone = false;
+		/// The item that this one is in, or 0.
+		uint32_t parent = 0;
 		/// Where drawing goes now: 0 the box, 1 `mask`, 2 `cut`, 3 `content`.
 		uint32_t part = 0;
 		/// Textures of drawings that move, in the order of the drawing, and how many are in use.
@@ -158,6 +163,12 @@ class CssSurface : public Control {
 	std::vector<uint32_t> free_segments;
 	std::vector<Item> items;
 	std::vector<uint32_t> free_items;
+	/// What is gone and waits for `sweep`. The items in the order in which they went.
+	std::deque<uint32_t> old_items;
+	std::vector<uint32_t> old_paragraphs;
+	/// `sweep` runs after the next picture. And the frame that asked for it, or that did the last part without a picture.
+	bool sweep_queued = false;
+	uint64_t sweep_asked = 0;
 	Shapes shapes;
 	Blurs blurs;
 	/// The frame that last made blurred pictures.
@@ -196,6 +207,9 @@ class CssSurface : public Control {
 	void make_blurs();
 	void render();
 	void queue_render();
+	size_t waiting() const;
+	void sweep(bool everything = false);
+	void sweep_after_draw();
 	void send_pointer(uint32_t phase, int32_t id, uint32_t kind, Vector2 at, int32_t button, uint32_t held, uint32_t modifiers);
 #ifndef ANDROID_ENABLED
 	float point() const;
@@ -244,6 +258,7 @@ class CssSurface : public Control {
 	void color_picked(const Color &color, uint32_t element);
 	void color_chosen(uint32_t element, Object *popup);
 	static void free_item_rids(const Item &item);
+	void drop_item(uint32_t id);
 	void draw_text(uint32_t id, uint32_t segment, Vector2 position, Color color);
 	void draw_blurred(uint32_t id, uint32_t element, const Blurs::Look &look);
 	void draw_picture(uint32_t id, const Ref<Texture2D> &texture, const Rect2 &rect, const Rect2 &part, const float (*radius)[2]);

@@ -4,7 +4,7 @@
 //! A bar exists only while it shows, so a page at rest and a device without a mouse have nothing to do here.
 
 use crate::dom::{NodeId, NONE};
-use crate::engine::Engine;
+use crate::engine::{is_gone, Engine};
 use crate::host::{mask, BoxPaint, ItemState};
 use crate::input::Gesture;
 use crate::paint::{borders, unmapped};
@@ -115,18 +115,17 @@ impl Engine {
         }
     }
 
-    /// The node goes away.
-    pub fn forget_bars(&mut self, node: NodeId) {
-        if self.holds_bar(node) {
-            self.release_bar();
-        }
-        for bar in std::mem::take(&mut self.scroll.bars) {
-            if bar.id.0 != node {
-                self.scroll.bars.push(bar);
-            } else if bar.item != 0 {
-                self.host.free_item(bar.item);
+    /// Nodes went away.
+    pub fn forget_bars(&mut self) {
+        let (nodes, host) = (&self.nodes, &mut self.host);
+        self.scroll.grip.take_if(|grip| is_gone(nodes, grip.id.0));
+        self.scroll.bars.retain(|bar| {
+            let stays = !is_gone(nodes, bar.id.0);
+            if !stays && bar.item != 0 {
+                host.free_item(bar.item);
             }
-        }
+            stays
+        });
     }
 
     /// Whether the user wants scroll bars at all.

@@ -529,7 +529,7 @@ node scripts/bench-webview.mjs --phases latency --rounds 40
 
 - Keys come 200 ms after the last change and up to one more frame. These parts of
   a frame cover it evenly: Godot takes keys once in a frame, so a key waits there
-  for up to a whole one.
+  for up to a whole one. `--rest 10500` waits 10.5 seconds instead of 200 ms.
 - `test/fixtures/webview-race/times.m` is loaded into the app of Godot and into
   the graphics process of Blink, so the end is the same for both. Metal tells it
   on a thread of its own, so no frame waits for it. `--no-records` leaves this and
@@ -585,10 +585,77 @@ medians, with the 95 % of all keys behind it:
 - Of these times a key waits 0.24 ms for its handler, 4.6 ms at most in 2,400 keys.
   Without the add-on for the desktop it waits for the next frame: 8 to 10 ms
   in the middle with 60 frames.
-- The screen was off, so there was no V-Sync. A lit screen shows the picture with
-  its next refresh, in every engine.
-- These keys come in a row. The first key after 10 seconds without input can wait
-  for a whole pause of Godot: 16.7 ms with 60 frames, 6.9 ms without a limit.
+- The screen was off, so there was no V-Sync. V-Sync did not change these times: on a lit
+  screen with it, a computer at rest needed 29.5 to 32.1 ms for the mount of `list`, 13.7
+  to 14.5 ms for one class and 11.5 to 12.7 ms for the unmount. With the screen off the
+  same app needed 30.0 to 31.1, 13.7 to 14.3 and 11.4 to 12.1 ms.
+- These keys come in a row, and the clock of the processor is high. A computer at rest is
+  slower in every engine, see [A Computer At Rest](#a-computer-at-rest).
+
+Since then the CSS engine shows the picture without a page before it frees the page.
+2026-12-27, 60 frames, three processes with 75 keys for each cell of vue-godot, in turns
+with the version before it, a load of 1.3 to 4.1. The other steps did not change:
+
+|                | before     | after      | before, Vapor | after, Vapor | Blink       |
+| -------------- | ---------- | ---------- | ------------- | ------------ | ----------- |
+| list: unmount  | 3.69 (4.6) | 2.25 (2.8) | 3.64 (4.6)    | 2.24 (2.9)   | 1.38 (1.7)  |
+| mixed: unmount | 3.54 (4.3) | 2.10 (2.5) | 3.38 (4.1)    | 2.06 (2.5)   | 1.34 (18.3) |
+
+Of the 2.25 ms, the picture needs 1.05 ms from the first command of Godot: the OpenGL
+driver of macOS takes one half, and the graphics processor needs the other half to wake up.
+
+Blink does not have this second half: after the unmount the page is empty, and for a page
+without text and pictures Blink gives the graphics processor nothing to do. In an app
+something usually stays on the screen. With `--label` a short text stays, and changes with
+each key. 2026-12-27, `list`, three processes with 75 keys for each cell, a load of 1.6 to
+2.9:
+
+|                       | vue-godot, 60 frames | Vapor, 60 frames | Blink     |
+| --------------------- | -------------------- | ---------------- | --------- |
+| unmount, a text stays | 2.3 (2.7)            | 2.2 (2.7)        | 1.9 (2.5) |
+
+#### A Computer At Rest
+
+The tables above compare the engines with a high clock. With little else to do, macOS lowers
+the clock to about 2 GHz and runs an app on the slow cores for more than half of the time.
+This is what somebody has who only uses the app:
+
+```bash
+node scripts/bench-webview.mjs --phases latency --no-steady --pages list --rounds 25 --engines godot-free,godot-vapor-free,blink
+node scripts/bench-webview.mjs --phases latency --no-steady --pages list --rounds 5 --rest 10500 --engines godot,godot-free,godot-vapor-free,blink
+```
+
+2026-12-27, the page `list`, the screen off, three processes for each cell, a load of 2.2
+to 3.9, with the faster unmount. The last row of each table is with `--label`, at a load
+of 1.2 to 4.3. Milliseconds from the key to its picture, the median of
+all keys. Processes of the same engine differ by up to 60 %, so small differences here say
+nothing.
+
+Keys in a row, 75 for each cell:
+
+|                       | vue-godot, no limit | Vapor, no limit | Blink |
+| --------------------- | ------------------- | --------------- | ----- |
+| mount                 | 27.8                | 26.1            | 22.7  |
+| one class             | 14.1                | 7.6             | 6.9   |
+| unmount               | 6.2                 | 6.9             | 5.8   |
+| unmount, a text stays | 8.3                 | 8.6             | 6.6   |
+
+The first key after 10.5 seconds without input, 15 for each cell:
+
+|                       | vue-godot, 60 frames | no limit | Vapor, no limit | Blink |
+| --------------------- | -------------------- | -------- | --------------- | ----- |
+| mount                 | 45.5                 | 38.2     | 35.9            | 32.2  |
+| one class             | 27.8                 | 26.9     | 21.8            | 20.7  |
+| unmount               | 26.9                 | 19.5     | 21.2            | 5.8   |
+| unmount, a text stays | not measured         | 21.3     | 23.2            | 22.8  |
+
+After such a pause the graphics processor starts the first work of vue-godot 8 to 12 ms after
+it gets it, and Godot waits for that. In Blink the picture then comes 10 to 18 ms after the
+main thread is done, except for a page without anything on it.
+
+After 10 seconds without input, a key no longer ends the pause of Godot. It then waited 5 to
+6 ms for its handler without a limit, 8.4 ms at most in 45 keys with the virtual DOM, and 7
+to 10 ms with 60 frames, 20.3 ms at most. In Blink it waited 1.0 ms.
 
 ### Where The Instructions Of vue-godot Go
 
@@ -634,8 +701,9 @@ What this says about the steps that lose:
   text server of Godot. Browsers keep the glyphs of words they have seen; here the
   same word on 143 buttons is shaped 143 times. Then comes the script, and
   then the paint: all boxes get drawing commands, also those far below the screen.
-- **Unmount** is the release of boxes and paragraphs. It has few instructions but
-  is slow, because every paragraph takes locks and frees memory.
+- **Unmount** was the release of drawings, boxes and paragraphs. The engine now frees
+  them in parts after the picture without them is drawn, so a key does not wait for it.
+  See [the element interface](css-engine.md#writes-changebatch-works).
 - **At rest** Godot draws 60 frames in a second whether or not something changed.
   New projects do not, see [Draw Only What Changed](#draw-only-what-changed). The
   tables show Godot without that setting. `--engines godot,godot-low --phases idle`

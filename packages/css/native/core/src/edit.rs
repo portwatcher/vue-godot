@@ -147,7 +147,6 @@ impl Engine {
             for paragraph in control.paragraphs {
                 self.host.free_paragraph(paragraph);
             }
-            self.controls.retain(|n| *n != node);
         }
     }
 

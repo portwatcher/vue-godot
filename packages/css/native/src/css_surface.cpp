@@ -70,6 +70,12 @@ bool is_plain(char32_t c) {
 
 /// Memory for shaped texts that no element shows.
 constexpr size_t IDLE_TEXT_BYTES = 4 << 20;
+/// Items, texts, boxes and nodes that `sweep` frees at least, of each kind. This many of all take about 0.25 ms on a computer.
+constexpr size_t SWEEP_LEAST = 256;
+/// More of one kind does not wait: a script can change the page and read its layout again and again before the next frame.
+constexpr size_t MOST_WAITING = 16384;
+/// A text needs some KB.
+constexpr size_t MOST_WAITING_TEXTS = 1024;
 /// Widths that a text remembers its lines for. The layout asks for the narrowest lines, and then once or twice for the real ones.
 constexpr size_t REMEMBERED_WRAPS = 4;
 /// What the process needs for a shaped text and for each of its characters. Godot itself counts only about half of it.
@@ -237,7 +243,14 @@ VgcssHost CssSurface::make_host() {
 	host.wrap = [](void *u, uint32_t id, float width, uint32_t flags, VgcssSeg *out, size_t capacity) -> size_t {
 		return self(u)->wrap(id, width, flags, out, capacity);
 	};
-	host.free_paragraph = [](void *u, uint32_t id) { self(u)->free_paragraph(id); };
+	host.free_paragraph = [](void *u, uint32_t id) {
+		CssSurface *s = self(u);
+		if (s->old_paragraphs.size() < MOST_WAITING_TEXTS) {
+			s->old_paragraphs.push_back(id);
+		} else {
+			s->free_paragraph(id);
+		}
+	};
 	host.new_item = [](void *u) -> uint32_t {
 		CssSurface *s = self(u);
 		uint32_t id;
@@ -253,11 +266,8 @@ VgcssHost CssSurface::make_host() {
 		return id;
 	};
 	host.free_item = [](void *u, uint32_t id) {
-		CssSurface *s = self(u);
-		s->changed = true;
-		free_item_rids(s->items[id]);
-		s->items[id] = Item();
-		s->free_items.push_back(id);
+		self(u)->changed = true;
+		self(u)->drop_item(id);
 	};
 	host.update_item = [](void *u, uint32_t id, const VgcssItemState *state) {
 		self(u)->changed = true;
@@ -1072,9 +1082,55 @@ RID CssSurface::canvas_of(uint32_t item) const {
 	return items[item].content.is_valid() ? items[item].content : items[item].rid;
 }
 
+/// Hides an item at once. To free it takes longer, so that waits for `sweep`.
+void CssSurface::drop_item(uint32_t id) {
+	Item &item = items[id];
+	// What is in an item that is gone does not show either, and the engine gives the outer one back first.
+	if (!items[item.parent].gone) {
+		RenderingServer::get_singleton()->canvas_item_set_visible(item.mask.is_valid() ? item.mask : item.rid, false);
+	}
+	item.gone = true;
+	item.blurred.clear();
+	old_items.push_back(id);
+}
+
+size_t CssSurface::waiting() const {
+	return MAX(MAX(old_items.size(), old_paragraphs.size()), vgcss_sweep(engine, 0));
+}
+
+/// Frees a part of what is gone, or everything. A page that goes has thousands of items, texts and boxes: the picture
+/// without it does not wait until each one is freed.
+void CssSurface::sweep(bool everything) {
+	const size_t all = waiting();
+	if (all == 0) {
+		return;
+	}
+	// With a share of all, there is a limit for what waits when a page changes in each frame.
+	const size_t most = everything ? all : MAX(SWEEP_LEAST, all / 16);
+	for (size_t i = MIN(most, old_items.size()); i > 0; i--) {
+		// The outer one goes first: Godot looks for an item in the list of its parent, one by one.
+		const uint32_t id = old_items.front();
+		old_items.pop_front();
+		free_item_rids(items[id]);
+		items[id] = Item();
+		free_items.push_back(id);
+	}
+	for (size_t i = MIN(most, old_paragraphs.size()); i > 0; i--) {
+		free_paragraph(old_paragraphs.back());
+		old_paragraphs.pop_back();
+	}
+	vgcss_sweep(engine, most);
+}
+
+void CssSurface::sweep_after_draw() {
+	sweep_queued = false;
+	sweep();
+}
+
 void CssSurface::update_item(uint32_t id, const VgcssItemState &state) {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	Item &item = items[id];
+	item.parent = state.parent;
 	if (state.masked != 0 && !item.mask.is_valid()) {
 		item.mask = rs->canvas_item_create();
 		// Nothing of the mask shows itself, and its children show only where it has alpha.
@@ -1444,7 +1500,21 @@ void CssSurface::render() {
 	// The mouse can rest while the content below it moves or changes its style, so this is not only for its events. Godot
 	// looks again at what is below the mouse, which can send events, so it is the last step.
 	set_default_cursor_shape(CursorShape(vgcss_cursor(engine)));
-	if (std::exchange(changed, false)) {
+	const bool news = std::exchange(changed, false);
+	if (waiting() > 0) {
+		const uint64_t frame = Engine::get_singleton()->get_process_frames();
+		if (news && !sweep_queued) {
+			// The new picture goes first.
+			sweep_queued = true;
+			sweep_asked = frame;
+			RenderingServer::get_singleton()->connect("frame_post_draw", callable_mp(this, &CssSurface::sweep_after_draw), CONNECT_ONE_SHOT);
+		} else if (frame > sweep_asked + (sweep_queued ? 1 : 0)) {
+			// The picture stays, or Godot draws nothing, as for a window that is minimized.
+			sweep_asked = frame;
+			sweep();
+		}
+	}
+	if (news) {
 		// In its low processor mode Godot draws only after a change, and an item that went is none for it, such as the last
 		// step of a scroll bar that fades. This call counts, and writes what is there.
 		RenderingServer::get_singleton()->canvas_item_set_light_mask(get_canvas_item(), get_light_mask());
@@ -1672,6 +1742,9 @@ void CssSurface::_notification(int what) {
 			// The release will not come here. The events wait for the next frame, because this can be the middle of a call.
 			buttons = 0;
 			vgcss_cancel_pointers(engine);
+			if (what == NOTIFICATION_EXIT_TREE) {
+				sweep(true);
+			}
 			break;
 		case NOTIFICATION_OS_IME_UPDATE:
 			if (has_focus()) {
@@ -2025,6 +2098,10 @@ int64_t CssSurface::apply(const PackedByteArray &numbers, const String &texts) {
 	let_go();
 	ERR_FAIL_COND_V_MSG(count < 0, -1, "CssSurface: malformed change batch.");
 	queue_render();
+	// Outside the tree no frame comes that could do it.
+	if (!is_inside_tree() || waiting() > MOST_WAITING) {
+		sweep(true);
+	}
 	return count;
 }
 
@@ -2091,6 +2168,7 @@ Dictionary CssSurface::take_stats() {
 	// Texts that are shaped, and the memory of those that no element shows.
 	out["texts"] = int64_t(texts.size());
 	out["idle_text_bytes"] = int64_t(texts.idle_bytes());
+	out["waiting"] = int64_t(waiting());
 	return out;
 }
 

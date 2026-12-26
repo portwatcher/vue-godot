@@ -74,6 +74,11 @@ pub mod flag {
     pub const MOVING: u8 = 128;
 }
 
+/// Whether the slot of a node waits for another one. `NONE` is no slot.
+pub fn is_gone(nodes: &[Node], node: NodeId) -> bool {
+    nodes.get(node as usize).is_some_and(|slot| slot.flags & flag::LIVE == 0)
+}
+
 /// What the host shows in the content box of a node.
 pub mod hosted {
     pub const PICTURE: u8 = 1;
@@ -115,6 +120,10 @@ pub struct Engine {
     pub sheet: Sheet,
     pub nodes: Vec<Node>,
     free: Vec<NodeId>,
+    /// Boxes that are gone. To give their memory back takes longer than to take a page away, so it waits for `sweep`.
+    old_boxes: Vec<Box<BoxState>>,
+    /// Free nodes that still hold their attributes, text and style.
+    old_nodes: Vec<NodeId>,
     /// Public ids from the renderer to node slots.
     pub ids: Vec<NodeId>,
     pub root: NodeId,
@@ -160,9 +169,9 @@ pub struct Engine {
     /// A style with a counter was seen.
     pub uses_counters: bool,
     /// The numbers of list items, as they show.
-    pub markers: HashMap<NodeId, Rc<str>>,
+    pub markers: QuickMap<NodeId, Rc<str>>,
     /// The list items with rules for `::marker`.
-    pub(crate) marker_styles: HashMap<NodeId, Rc<Style>>,
+    pub(crate) marker_styles: QuickMap<NodeId, Rc<Style>>,
     /// Nodes that show an SVG document with animations, and when they were last drawn.
     pub moving_pictures: Vec<NodeId>,
     pub pictures_at: f64,
@@ -301,6 +310,8 @@ impl Engine {
             sheet: Sheet::default(),
             nodes: Vec::new(),
             free: Vec::new(),
+            old_boxes: Vec::new(),
+            old_nodes: Vec::new(),
             ids: Vec::new(),
             root: NONE,
             env: Env { width: 412.0, height: 915.0, dark: false, reduced_motion: false, hover: false },
@@ -331,8 +342,8 @@ impl Engine {
             layout_dirty: true,
             paint_dirty: true,
             uses_counters: false,
-            markers: HashMap::new(),
-            marker_styles: HashMap::new(),
+            markers: QuickMap::default(),
+            marker_styles: QuickMap::default(),
             moving_pictures: Vec::new(),
             pictures_at: 0.0,
             blank: Rc::new(style::initial(style::initial_text(), None)),
@@ -709,26 +720,37 @@ impl Engine {
     /// Frees a subtree. A list instead of a call for each level: a document can be deeper than the stack.
     pub fn release(&mut self, node: NodeId) {
         let mut open = vec![node];
+        let (mut moving, mut controls) = (false, false);
         while let Some(node) = open.pop() {
-            self.release_one(node, &mut open);
+            let slot = &self.nodes[node as usize];
+            if slot.flags & flag::LIVE != 0 {
+                moving |= slot.flags & flag::MOVING != 0;
+                controls |= slot.control.is_some();
+                self.release_one(node, &mut open);
+            }
         }
+        // The slots go to other nodes soon, so no list may hold their numbers. One look for all: most of these lists are short, and
+        // a page that goes has thousands of nodes.
+        let nodes = &self.nodes;
+        if moving {
+            self.moving.retain(|n| !is_gone(nodes, *n));
+        }
+        if controls {
+            self.controls.retain(|n| !is_gone(nodes, *n));
+        }
+        self.containers.retain(|n| !is_gone(nodes, *n));
+        self.forget_scroll();
+        self.forget_gestures();
+        self.forget_spots();
     }
 
     fn release_one(&mut self, node: NodeId, open: &mut Vec<NodeId>) {
-        let slot = &mut self.nodes[node as usize];
-        if slot.flags & flag::LIVE == 0 {
-            return;
+        if !self.markers.is_empty() {
+            self.markers.remove(&node);
         }
-        // The slot goes to another node soon, so no list may hold its number.
-        if slot.flags & flag::MOVING != 0 {
-            self.moving.retain(|n| *n != node);
+        if !self.marker_styles.is_empty() {
+            self.marker_styles.remove(&node);
         }
-        self.containers.retain(|n| *n != node);
-        self.markers.remove(&node);
-        self.marker_styles.remove(&node);
-        self.forget_scroll(node);
-        self.forget_gestures(node);
-        self.forget_spots(node);
         if self.root == node {
             self.root = NONE;
             self.layout_dirty = true;
@@ -740,8 +762,7 @@ impl Engine {
         let slot = &mut self.nodes[node as usize];
         let public = std::mem::take(&mut slot.public);
         let holds = std::mem::take(&mut slot.hosted) != 0;
-        let children = std::mem::take(&mut slot.children);
-        let pseudos = slot.pseudos;
+        open.extend(slot.children.drain(..).chain(slot.pseudos.into_iter().filter(|p| *p != NONE)));
         if public != 0 {
             self.ids[public as usize] = NONE;
         }
@@ -750,24 +771,23 @@ impl Engine {
         }
         // A node that left this subtree a moment ago can still have its box in here.
         self.drop_box(node);
-        open.extend(children.into_iter().chain(pseudos.into_iter().filter(|p| *p != NONE)));
         self.free.push(node);
+        self.old_nodes.push(node);
     }
 
-    pub fn release_box(&mut self, state: BoxState) {
-        for item in [state.sleeve.map_or(0, |s| s.item), state.item, state.parts, state.front] {
-            if item != 0 {
-                self.host.free_item(item);
+    /// Gives back the memory of up to `most` boxes, and of as many nodes, that are gone. Returns how many wait at most.
+    pub fn sweep(&mut self, most: usize) -> usize {
+        self.old_boxes.truncate(self.old_boxes.len().saturating_sub(most));
+        let rest = self.old_nodes.len().saturating_sub(most);
+        for node in self.old_nodes.drain(rest..) {
+            let slot = &mut self.nodes[node as usize];
+            // It can be another node again.
+            if slot.flags & flag::LIVE == 0 {
+                (slot.element, slot.text, slot.inline, slot.children) = (None, None, None, Vec::new());
+                slot.style = self.blank.clone();
             }
         }
-        if let Some(ifc) = state.ifc {
-            self.free_text(&ifc);
-        }
-        for anonymous in state.anonymous {
-            // Its run list points at nodes that somebody else owns.
-            self.nodes[anonymous as usize].children.clear();
-            self.release(anonymous);
-        }
+        self.old_boxes.len().max(self.old_nodes.len())
     }
 
     pub fn set_text(&mut self, id: u32, text: &str) {
@@ -1596,10 +1616,9 @@ impl Engine {
 
     /// Removes the box of `node` and the boxes below it. The nodes stay.
     pub fn drop_box(&mut self, node: NodeId) {
-        if let Some(mut state) = self.nodes[node as usize].layout.take() {
+        if let Some(state) = self.nodes[node as usize].layout.take() {
             // The parent goes first: Godot looks for a child in the list of its parent, one by one.
-            let sleeve = state.sleeve.take().map_or(0, |s| s.item);
-            for item in [sleeve, std::mem::take(&mut state.item), std::mem::take(&mut state.parts), std::mem::take(&mut state.front)] {
+            for item in [state.sleeve.as_ref().map_or(0, |s| s.item), state.item, state.parts, state.front] {
                 if item != 0 {
                     self.host.free_item(item);
                 }
@@ -1612,7 +1631,15 @@ impl Engine {
             for &anonymous in &state.anonymous {
                 self.drop_box(anonymous);
             }
-            self.release_box(*state);
+            if let Some(ifc) = &state.ifc {
+                self.free_text(ifc);
+            }
+            for &anonymous in &state.anonymous {
+                // Its run list points at nodes that somebody else owns.
+                self.nodes[anonymous as usize].children.clear();
+                self.release(anonymous);
+            }
+            self.old_boxes.push(state);
         }
         self.nodes[node as usize].box_parent = NONE;
     }

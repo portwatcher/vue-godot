@@ -2,7 +2,7 @@
 
 use crate::bars::{Bar, Grip};
 use crate::dom::{Kind, NodeId, NONE};
-use crate::engine::{Engine, PAGE_VISIBLE};
+use crate::engine::{is_gone, Engine, PAGE_VISIBLE};
 use crate::motion::Easing;
 use crate::paint::{borders, matrix, multiply};
 use taffy::geometry::Point;
@@ -519,14 +519,15 @@ impl Engine {
         self.scroll.motions.iter().filter(|m| m.node == node).find_map(to).unwrap_or_else(|| self.scroll_of(node))
     }
 
-    /// The node goes away: nothing here may hold its number.
-    pub fn forget_scroll(&mut self, node: NodeId) {
-        self.forget_bars(node);
-        self.scroll.motions.retain(|m| m.node != node);
+    /// Nodes went away: nothing here may hold their numbers.
+    pub fn forget_scroll(&mut self) {
+        self.forget_bars();
+        let nodes = &self.nodes;
+        self.scroll.motions.retain(|m| !is_gone(nodes, m.node));
         for list in [&mut self.scroll.pinned, &mut self.scroll.sleeved, &mut self.scroll.ending] {
-            list.retain(|n| *n != node);
+            list.retain(|n| !is_gone(nodes, *n));
         }
-        self.scroll.moved.retain(|(n, _)| *n != node);
+        self.scroll.moved.retain(|(n, _)| !is_gone(nodes, *n));
     }
 
     pub fn stop_motion(&mut self, node: NodeId) -> bool {

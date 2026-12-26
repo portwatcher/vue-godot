@@ -917,6 +917,14 @@ pub unsafe extern "C" fn vgcss_slot(engine: *const Engine, id: u32, out: *mut f3
     item
 }
 
+/// Gives back the memory of up to `most` boxes and nodes that are gone. Returns how many still wait.
+/// # Safety
+/// `engine` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_sweep(engine: *mut Engine, most: usize) -> usize {
+    (*engine).sweep(most)
+}
+
 #[no_mangle]
 pub extern "C" fn vgcss_heap_bytes() -> usize {
     crate::heap::live()

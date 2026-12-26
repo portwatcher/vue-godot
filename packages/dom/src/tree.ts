@@ -163,6 +163,8 @@ export abstract class Node extends EventTarget {
   }
   /** @internal Writes the node and everything below it to the engine. */
   abstract _materialize(bridge: Bridge, parent: number, before: number): void
+  /** @internal The engine dropped the node. Only for classes that have to do something then. */
+  _released?(): void
 }
 Node.prototype.firstChild = null
 Node.prototype.lastChild = null
@@ -756,8 +758,6 @@ export class Element extends ParentNode {
   }
   /** @internal */
   _writeState(_bridge: Bridge): void {}
-  /** @internal The engine dropped the element. */
-  _released(): void {}
   /** @internal Direct calls that need the id in the engine; runs after the batch. */
   _settle(_bridge: Bridge): void {}
   /** @internal Checkboxes change before their listeners run. Returns the way back. */
@@ -906,7 +906,10 @@ Object.assign(Element.prototype, {
   _activates: false,
   _observed: false,
   _hasState: false,
+  // A page that goes asks each node, and does not have to look further up for the answer.
+  _released: undefined,
 })
+CharacterData.prototype._released = undefined
 
 defineHandlers(
   Element.prototype,
