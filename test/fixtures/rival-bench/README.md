@@ -84,11 +84,14 @@ A step also differs in these ways:
 
 Less work is not the same as faster work. Compare a number only after the pictures (`--picture`) show the same page.
 
-## The display has to be on
+## The display
 
-With a locked screen macOS turns the display off, and NSH then gets no frames from it. One class change cost 2 million
-instructions instead of 9, and nothing at rest. Mount, theme and reverse stay within 4 %. `pmset -g log | grep "Display is turned"`
-tells when the display was off.
+The race can run with the display on or off. For the lines with all rows, the instructions of both have
+ranges that overlap or lie less than 3 % apart. One time differs:
+the main thread of NSH needs 12 ms for an unmount with the display on, and 4 ms with it off.
+
+Never compare a run with `--picture` with one without. In the one that took pictures, a class change in NSH cost 9 million
+instructions instead of 2, and rest was not at zero. Nobody has looked for the exact cause.
 
 ## Windows
 

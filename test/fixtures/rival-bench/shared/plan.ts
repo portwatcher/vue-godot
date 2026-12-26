@@ -23,7 +23,7 @@ export interface RivalPage {
 const PACE = 50
 /** Long enough for all work of the last change to end, and for the script outside to read the counters. */
 const CALM = 250
-// The short plan is for the few minutes in which somebody lends the lit screen. It has only what a dark one changes.
+// The short plan is for a few minutes in which somebody lends the screen: one class, reverse and rest.
 const [WARM, HOT, IDLE] = SHORT ? [2, 5, 3000] : [20, 30, 5000]
 
 /** `scripts/bench-rivals.mjs` looks for this word in what the process writes. */

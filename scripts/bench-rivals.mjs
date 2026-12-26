@@ -5,7 +5,7 @@
 //     [--engines nsh,pocketjs,godot-vapor,godot,blink,webkit] [--starts 3] [--skip-build] [--picture]
 //     [--out file.json] [--report a.json,b.json] [--short]
 //
-// `--short` measures only what a screen that is off changes: one class, reverse and rest.
+// `--short` measures only one class, reverse and rest, for a few minutes with a lit screen.
 //
 // `test/fixtures/rival-bench/README.md` says what starts and what ends each number.
 import { execFileSync, spawn } from 'node:child_process'
