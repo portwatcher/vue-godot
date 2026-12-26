@@ -1,6 +1,8 @@
 // Measures the compile, the first mount and single class changes.
 //
-//   GODOT_BIN=… node scripts/bench.mjs [fixture …] [--html file --css file] [--rounds 15]
+//   GODOT_BIN=… node scripts/bench.mjs [fixture …] [--html file --css file] [--rounds 15] [--count]
+//
+// `--count` counts the instructions of a mount instead, on a Mac only: they are nearly the same in each run, also on a busy computer.
 import fs from 'node:fs'
 import { parseArgs } from 'node:util'
 import { compileCss } from '../dist/compiler/index.js'
@@ -9,7 +11,7 @@ import { BENCH_CLASSES, preparePage, runGodot } from './lib.mjs'
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { html: { type: 'string' }, css: { type: 'string' }, rounds: { type: 'string', default: '15' } },
+  options: { html: { type: 'string' }, css: { type: 'string' }, rounds: { type: 'string', default: '15' }, count: { type: 'boolean', default: false } },
 })
 const names = positionals.length ? positionals : values.html ? ['page'] : ['login-card', 'list']
 const ms = (value) => value.toFixed(2)
@@ -20,6 +22,12 @@ for (const name of names) {
     css: values.css && fs.readFileSync(values.css, 'utf8'),
     extraClasses: BENCH_CLASSES,
   })
+  if (values.count) {
+    // What the start of Godot and the first mount take is in both runs.
+    const [few, many] = [20, 120].map((mounts) => runGodot({ ...page.job, mode: 'reuse', mounts, steps: [] }, { count: true }).instructions)
+    console.log(`${name}: ${((many - few) / 100 / 1e6).toFixed(2)} million instructions for each mount`)
+    continue
+  }
   const compiles = Array.from({ length: 9 }, () => {
     const start = performance.now()
     compileCss(page.css)
