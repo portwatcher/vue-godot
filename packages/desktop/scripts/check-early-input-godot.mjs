@@ -1,6 +1,7 @@
 // Input before the frame, in the official Godot with the add-on: keys, a window that closes, one that goes away while it gets
 // a key, a new size, menus and dialogs, composed text, code that runs the run loop, and the start and the end of the app, each
-// with the events right before a frame. It runs with the setting on and off. Everything must be the same, except that without it the events wait for one more frame.
+// with the events right before a frame, and keys in the pause between two frames. It runs with both settings on, without the end
+// of the pause by input, and without both. Everything must be the same, except how long the events wait for their frame.
 //
 //   GODOT_BIN=... node scripts/check-early-input-godot.mjs
 //
@@ -14,7 +15,8 @@ import { installAddon, packageRoot, repoRoot, requireGodotExecutable } from './l
 
 const script = `extends SceneTree
 
-var report := {"on": false, "failures": [], "late": {}}
+var report := {"features": [], "failures": [], "late": {}}
+var started := {} # process frame: its start, in microseconds
 var busy := false # a frame runs script code now
 var got: Array = [] # [what, process frame]
 var sent := 0
@@ -31,7 +33,9 @@ func note(what: String) -> void:
 	got.append([what, Engine.get_process_frames()])
 
 func _init() -> void:
-	report["on"] = Engine.get_singleton("VueGodotDesktop").get_supported_features().has("input-before-frame")
+	for feature in Engine.get_singleton("VueGodotDesktop").get_supported_features():
+		if feature.begins_with("input-"):
+			report["features"].append(feature)
 	root.close_requested.connect(func() -> void: note("main closes"))
 	process_frame.connect(frame)
 	root.ready.connect(start)
@@ -53,6 +57,7 @@ func run_loop() -> void:
 # Each frame has some work in it, so an event that comes in the middle would be seen.
 func frame() -> void:
 	busy = true
+	started[Engine.get_process_frames()] = Time.get_ticks_usec()
 	OS.delay_usec(500)
 	if in_frame.is_valid() and OS.get_environment("EARLY_INPUT_OPEN") == only_while:
 		var work := in_frame
@@ -111,6 +116,19 @@ func run() -> void:
 		await expect("a key", ["main a"])
 	send(";".join(range(26).map(func(i: int) -> String: return "key main " + char(97 + i))))
 	await expect("26 keys", range(26).map(func(i: int) -> String: return "main " + char(97 + i)))
+
+	# Keys in the pause between two frames, and the number of frames while they come.
+	var gaps: Array = []
+	var first := Engine.get_process_frames()
+	for i in 40:
+		send("pause key main a")
+		await expect("a key in the pause", ["main a"])
+		gaps.append((started[got[0][1]] - started[sent]) / 1000.0)
+	var last := Engine.get_process_frames()
+	gaps.sort()
+	report["ms_to_the_frame_of_a_key_in_the_pause"] = gaps[20]
+	report["ms_for_a_frame"] = (started[last] - started[first]) / 1000.0 / (last - first)
+	report["late"].erase("a key in the pause")
 
 	# A frame that asks for the events itself.
 	send("key main p")
@@ -204,8 +222,10 @@ try {
     ],
     { encoding: 'utf-8' },
   ).trim()
-  const reports = [true, false].map((on) => {
-    const project = path.join(dir, String(on))
+  const settings = { both: '', 'before the frame': 'macos/input_ends_pause=false\n', none: 'macos/input_before_frame=false\n' }
+  const reports = Object.entries(settings).map(([name, setting]) => {
+    const on = name !== 'none'
+    const project = path.join(dir, name)
     fs.mkdirSync(path.join(project, '.godot'), { recursive: true })
     fs.writeFileSync(
       path.join(project, 'project.godot'),
@@ -223,7 +243,7 @@ renderer/rendering_method="gl_compatibility"
 
 [vue_godot_desktop]
 macos/activation_policy="accessory"
-${on ? '' : 'macos/input_before_frame=false\n'}`,
+${setting}`,
     )
     fs.writeFileSync(path.join(project, 'check.gd'), script)
     installAddon(project)
@@ -237,14 +257,20 @@ ${on ? '' : 'macos/input_before_frame=false\n'}`,
     const line = output.split('\n').find((entry) => entry.startsWith('EARLY_INPUT_GODOT '))
     if (!line) return { failures: [`no report, status ${run.status}, signal ${run.signal}: ${output.slice(-3000)}`] }
     const report = JSON.parse(line.slice(line.indexOf('{')))
-    if (report.on !== on) report.failures.push(`the feature is ${report.on}`)
+    const features = { both: 'input-before-frame,input-ends-pause', 'before the frame': 'input-before-frame', none: '' }[name]
+    if (String(report.features) !== features) report.failures.push(`the features are ${report.features}`)
+    // The low processor mode has a frame each 6.9 ms, and the key comes after 3 ms.
+    if (name === 'both' ? report.ms_to_the_frame_of_a_key_in_the_pause > 6.5 : report.ms_to_the_frame_of_a_key_in_the_pause < 6.5) {
+      report.failures.push(`a key in the pause has its frame after ${report.ms_to_the_frame_of_a_key_in_the_pause} ms`)
+    }
+    if (report.ms_for_a_frame < 6.8) report.failures.push(`a frame each ${report.ms_for_a_frame} ms`)
     if (run.status !== 0) report.failures.push(`status ${run.status}, signal ${run.signal}`)
     report.failures.push(...output.split('\n').filter((entry) => /^(SCRIPT |USER )?ERROR/.test(entry)))
     for (const [name, late] of Object.entries(report.late)) {
       // process_events() takes them in its frame.
       if (on || name.includes('process_events') ? late > 0 : late < 1) report.failures.push(`${name}: ${late} frames late`)
     }
-    return report
+    return { settings: name, ...report }
   })
   console.log(JSON.stringify({ godot: version, reports }, null, 2))
   const ok = reports.every((report) => report.failures.length === 0)

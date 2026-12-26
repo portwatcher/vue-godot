@@ -630,6 +630,27 @@ bool key_code_for(const String &key, UInt32 &code) {
 	return true;
 }
 
+// Seconds from one frame to the next that OS::add_frame_delay() keeps now. Godot also pauses while no window can draw. Then it is
+// longer than this in some apps without the low processor mode, and Godot sleeps for the rest.
+double pause_of_godot() {
+	const godot::OS *os = godot::OS::get_singleton();
+	int64_t microseconds = 0;
+	if (os->is_in_low_processor_usage_mode()) {
+		microseconds = os->get_low_processor_usage_mode_sleep_usec();
+	}
+	const int64_t max_fps = godot::Engine::get_singleton()->get_max_fps();
+	if (max_fps > 0) {
+		microseconds = std::max(microseconds, int64_t(1000000) / max_fps);
+	}
+	return double(microseconds) / 1e6;
+}
+
+// Godot makes a film, or counts its frames and not the time. It does not pause then.
+bool has_fixed_frame_rate() {
+	NSArray<NSString *> *arguments = NSProcessInfo.processInfo.arguments;
+	return [arguments containsObject:@"--fixed-fps"] || [arguments containsObject:@"--write-movie"];
+}
+
 } // namespace
 
 namespace vgd {
@@ -653,7 +674,13 @@ void core_init(const LaunchSettings &settings) {
 	}
 	install_app_observers();
 	if (settings.input_before_frame) {
-		vgd_macos::early_input_install([] { return godot::Engine::get_singleton()->get_process_frames() > 0; });
+		vgd_macos::EarlyInputOptions options;
+		options.had_frame = [] { return godot::Engine::get_singleton()->get_process_frames() > 0; };
+		if (settings.input_ends_pause && !has_fixed_frame_rate()) {
+			options.pause = pause_of_godot;
+			options.frames_drawn = [] { return int64_t(godot::Engine::get_singleton()->get_frames_drawn()); };
+		}
+		vgd_macos::early_input_install(options);
 	}
 	if (settings.launch_in_background) {
 		// A prohibited app cannot be activated: Godot's activation when it
@@ -769,6 +796,9 @@ PackedStringArray supported_features() {
 	}
 	if (vgd_macos::early_input_installed()) {
 		features.push_back("input-before-frame");
+	}
+	if (vgd_macos::early_input_ends_pause()) {
+		features.push_back("input-ends-pause");
 	}
 	if (NSApp != nil) {
 		features.push_back("screen-state");
