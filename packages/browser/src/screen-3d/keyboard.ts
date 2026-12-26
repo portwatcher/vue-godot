@@ -11,6 +11,7 @@ import {
   type SubViewport,
   type Viewport,
 } from 'godot'
+import { MODAL_META } from './scripts.js'
 
 /** Content that paints itself and is one Control to Godot, such as a page of `@vue-godot/dom`. */
 export interface ScreenContent {
@@ -59,6 +60,20 @@ function contains({ position, size }: Rect2, at: Vector2, origin?: Vector2): boo
 }
 
 const isPopup = (window: Window): boolean => window.get_flag(Window.Flags.FLAG_POPUP)
+const isModal = (window: Window): boolean => window.has_meta(MODAL_META)
+
+/** The place of a window with its title and its border. */
+function frameOf(window: Window): Rect2 {
+  const position = new Vector2(window.position)
+  const size = new Vector2(window.size)
+  const hasFrame = !window.get_flag(Window.Flags.FLAG_BORDERLESS)
+  const title = hasFrame ? Number(window.get_theme_constant('title_height')) : 0
+  const border = hasFrame ? Number(window.get_theme_constant('resize_margin')) : 0
+  return new Rect2(
+    new Vector2(position.x - border, position.y - title - border),
+    new Vector2(size.x + border * 2, size.y + title + border * 2),
+  )
+}
 
 function isTextControl(control: Control | null): control is LineEdit | TextEdit {
   return (
@@ -91,8 +106,21 @@ export class ScreenFocus {
     return { control, host, origin: inside ? new Vector2(inside.position) : new Vector2(0, 0) }
   }
 
+  /** Whether a list, a menu or a dialog is open. It has the keys, and Escape is for it. */
   hasOpenLayer(): boolean {
-    return openWindows(this.viewport).length > 0 || this.content?.hasOpenLayer() === true
+    return (
+      openWindows(this.viewport).some((window) => isPopup(window) || isModal(window)) ||
+      this.content?.hasOpenLayer() === true
+    )
+  }
+
+  /** Whether an open dialog keeps a press away from this place. */
+  isBlocked(at: Vector2): boolean {
+    for (const window of openWindows(this.viewport).reverse()) {
+      if (contains(frameOf(window), at)) return false
+      if (isModal(window)) return true
+    }
+    return false
   }
 
   private wants(): boolean {

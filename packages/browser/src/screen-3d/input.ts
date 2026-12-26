@@ -53,6 +53,8 @@ export class Pointer {
   found: Found | null = null
   /** The screen of a press: everything until the release is for it. */
   held: Found | null = null
+  /** A dialog kept that press away from the content. */
+  isBlocked = false
   readonly buttons = new Set<number>()
   /** Where it was on `held` or `found`, in pixels of the screen. */
   at: Vector2 | null = null
@@ -260,9 +262,11 @@ export class ScreenInput {
     const press = isPress(event)
     // The press of this release was for the game.
     if (button !== null && !press) return false
+    const isMove = InputEventMouseMotion.is_instance(event)
 
     const over: Screen3D[] = []
     let taken: Found | null = null
+    let isBlocked = false
     for (const found of this.find(ray)) {
       const { screen } = found
       over.push(screen)
@@ -272,9 +276,12 @@ export class ScreenInput {
       }
       const at = screen.place(found.hit)
       const last = pointer.found?.screen === screen ? pointer.at : null
-      const took = press
-        ? this.press(screen, event, at, pointer)
-        : this.push(screen, moveEvent(event, at, last))
+      isBlocked = !isMove && screen.focus.isBlocked(at)
+      const took =
+        isBlocked ||
+        (press
+          ? this.press(screen, event, at, pointer)
+          : this.push(screen, moveEvent(event, at, last)))
       if (!took && screen.isTransparent && !this.isTouched(screen, event, at)) continue
       taken = found
       pointer.at = at
@@ -285,12 +292,13 @@ export class ScreenInput {
     if (press) {
       if (taken && button !== null) {
         pointer.held = taken
+        pointer.isBlocked = isBlocked
         pointer.buttons.add(button)
       }
       this.pressedOn(taken?.screen ?? null)
     }
     this.listen()
-    return taken !== null && !InputEventMouseMotion.is_instance(event)
+    return taken !== null && !isMove
   }
 
   /** Godot does not say that a control took a touch. */
@@ -314,7 +322,7 @@ export class ScreenInput {
     if (hit) held.hit = hit
     // Without a hit the pointer looks away from the screen: it stays where it was.
     const at = hit ? screen.place(hit) : (pointer.at ?? screen.place(held.hit))
-    this.push(screen, moveEvent(event, at, pointer.at))
+    if (!pointer.isBlocked) this.push(screen, moveEvent(event, at, pointer.at))
     pointer.at = at
 
     const button = changedButton(event)

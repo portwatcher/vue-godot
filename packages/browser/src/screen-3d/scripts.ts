@@ -6,6 +6,9 @@ import { GDScript, Node } from 'godot'
  * do both, and the engine compiles them once.
  */
 
+/** Meta data of a dialog that blocks the rest of its screen. */
+export const MODAL_META = 'vue_godot_screen_3d_modal'
+
 /** Hands events to JavaScript: the last node of a viewport, so before the ones of the game. */
 export const INPUT_SCRIPT = `extends Node
 
@@ -132,7 +135,9 @@ func watch(node: Node) -> void:
 	elif node is Window:
 		if not node.visibility_changed.is_connected(mark):
 			node.visibility_changed.connect(mark)
+			node.visibility_changed.connect(keep_inside.bind(node))
 			node.size_changed.connect(mark)
+			keep_inside(node)
 	if node is SubViewport:
 		return
 	if not node.child_entered_tree.is_connected(watch):
@@ -150,10 +155,23 @@ func forget(node: Node) -> void:
 	elif node is Window:
 		if node.visibility_changed.is_connected(mark):
 			node.visibility_changed.disconnect(mark)
+			node.visibility_changed.disconnect(keep_inside.bind(node))
 			node.size_changed.disconnect(mark)
 	if node.child_entered_tree.is_connected(watch):
 		node.child_entered_tree.disconnect(watch)
 		node.child_exiting_tree.disconnect(forget)
+
+# Godot finds the window around the screen for a dialog that blocks its parent, so it
+# would stop the whole game. Such a dialog blocks its screen instead, see ScreenFocus.
+func keep_inside(window: Window) -> void:
+	if not window.visible:
+		return
+	if window.exclusive:
+		window.exclusive = false
+		window.set_meta("${MODAL_META}", true)
+	if (window.initial_position == Window.WINDOW_INITIAL_POSITION_ABSOLUTE
+			and window.position == Vector2i.ZERO and not window.popup_window):
+		window.move_to_center.call_deferred()
 
 # Nodes that change their picture without a signal.
 func is_moving() -> bool:
@@ -162,7 +180,8 @@ func is_moving() -> bool:
 			if node.is_playing() and not node.paused and node.is_visible_in_tree():
 				return true
 		elif node is TextureRect:
-			if node.texture is ViewportTexture and node.is_visible_in_tree():
+			if ((node.texture is ViewportTexture or node.texture is CameraTexture)
+					and node.is_visible_in_tree()):
 				return true
 		elif node.is_visible_in_tree():
 			return true

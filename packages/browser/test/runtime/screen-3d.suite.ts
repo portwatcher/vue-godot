@@ -1,5 +1,6 @@
 import { Screen3D, ScreenPointer3D, type Screen3DOptions } from '@vue-godot/browser/screen-3d'
 import {
+  AcceptDialog,
   ArrayMesh,
   BoxShape3D,
   Button,
@@ -415,6 +416,54 @@ export default createSuite(() => [
       equal(Number(root().get_embedded_subwindows().size()), 0, 'windows outside')
       room.click(room.spot(screen, 100, 30))
       assert(!menu.visible, 'the menu is still open')
+    }),
+  ],
+  [
+    'a dialog blocks its screen and not the game',
+    inRoom(async (room) => {
+      const { screen, take } = form()
+      const dialog = new AcceptDialog()
+      dialog.dialog_text = 'Hello'
+      let answers = 0
+      dialog.confirmed.connect(() => void answers++)
+      screen.viewport.add_child(dialog)
+      room.add(screen)
+      await frames(2)
+      assert(dialog.exclusive, 'the dialog blocks nothing')
+      dialog.visible = true
+      await frames(2)
+      equal([popupsIn(screen), Number(root().get_embedded_subwindows().size())], [1, 0], 'the window')
+      const { position, size } = dialog
+      near(position.x + size.x / 2, 400, 'the middle', 2)
+      room.click(room.spot(screen, 110, 105))
+      equal(take(), 'enter keys', 'a button behind the dialog')
+      room.click(new Vector2(3, 3))
+      room.type(Key.KEY_W)
+      equal(room.gameSaw(), 'move move +button1 -button1 +W -W', 'the game')
+      const ok = dialog.get_ok_button()
+      const inside = ok.get_global_rect().get_center()
+      room.click(room.spot(screen, position.x + inside.x, position.y + inside.y))
+      await frames(2)
+      equal([answers, dialog.visible], [1, false], 'the button of the dialog')
+      take()
+      room.click(room.spot(screen, 200, 130))
+      equal(take(), 'pressed', 'after the dialog')
+    }),
+  ],
+  [
+    'a tooltip appears in its screen',
+    inRoom(async (room) => {
+      const { screen, button } = form()
+      button.tooltip_text = 'What it does'
+      room.add(screen)
+      await frames(2)
+      room.move(room.spot(screen, 200, 130))
+      await new Promise((resolve) => setTimeout(resolve, 900))
+      equal([popupsIn(screen), Number(root().get_embedded_subwindows().size())], [1, 0], 'the tooltip')
+      assert(!screen.hasKeyboard, 'the tooltip has the keys')
+      room.move(new Vector2(3, 3))
+      await frames(2)
+      equal(popupsIn(screen), 0, 'after the pointer has left')
     }),
   ],
   [

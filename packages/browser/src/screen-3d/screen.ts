@@ -345,7 +345,7 @@ export class Screen3D {
   push(event: InputEvent): boolean {
     this.viewport.push_input(event, true)
     // Godot does not tell when a window inside of the viewport moves.
-    if (this.focus.hasOpenLayer()) this.redraw()
+    if (Number(this.viewport.get_embedded_subwindows().size()) > 0) this.redraw()
     return this.viewport.is_input_handled()
   }
 
