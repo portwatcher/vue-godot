@@ -65,6 +65,9 @@ struct Turn {
     sockets: Vec<SocketAddr>,
 }
 
+/// What the buffer of a socket has room for, about.
+const SOCKET_PACKETS: usize = 100;
+
 /// How long a packet takes. None for one that gets lost.
 pub type Fate = Box<dyn FnMut(&[u8]) -> Option<Duration>>;
 
@@ -81,6 +84,9 @@ pub struct World {
     /// Packets arrive only at multiples of this time, all that are due together.
     pub batch: Duration,
     pub cut: bool,
+    /// The system has stopped this side, as Android does with an app in the background. Its sockets take some packets.
+    pub stopped: Option<usize>,
+    kept: Vec<Packet>,
     /// Decides about each RTP packet: how much later it comes, or None for never. RTCP does not count.
     pub fate: Option<Fate>,
     seed: u64,
@@ -120,6 +126,8 @@ impl World {
             loss: 0,
             batch: Duration::ZERO,
             cut: false,
+            stopped: None,
+            kept: vec![],
             fate: None,
             seed: 7,
             next_port: 40000,
@@ -298,6 +306,12 @@ impl World {
 
     fn deliver(&mut self, packet: Packet) {
         if let Some(at) = self.sides.iter().position(|side| [side.public.ip(), side.private.ip()].contains(&packet.to.ip())) {
+            if self.stopped == Some(at) {
+                if self.kept.len() < SOCKET_PACKETS {
+                    self.kept.push(packet);
+                }
+                return;
+            }
             let side = &mut self.sides[at];
             let link = side.links.iter().find(|(_, link)| link.0 == packet.way && (link.1.port() == packet.to.port() || side.moved == Some(packet.to.port())) && link.2.is_none_or(|server| server == packet.from));
             if let Some(link) = link.map(|(link, _)| *link) {
@@ -388,8 +402,13 @@ impl World {
                 return Some((self.now - from).as_secs_f64());
             }
             let mut next = end;
+            if self.stopped.is_none() {
+                for packet in std::mem::take(&mut self.kept) {
+                    self.deliver(packet);
+                }
+            }
             for at in 0..2 {
-                loop {
+                while self.stopped != Some(at) {
                     let due = self.sides[at].peer.poll(self.now);
                     if !self.act(at) {
                         next = next.min(due);

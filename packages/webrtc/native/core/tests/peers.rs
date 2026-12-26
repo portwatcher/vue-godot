@@ -324,6 +324,51 @@ fn lost_network_and_restart() {
     assert!(world.run(20.0, |world| !world.messages(1).is_empty()).is_some());
 }
 
+/// Android stops the threads of an app that is in the background for a while.
+#[test]
+fn the_system_stops_one_side() {
+    for seconds in [3.0, 10.0, 25.0, 45.0, 120.0] {
+        let mut world = World::new();
+        connected(&mut world);
+        states(&mut world, 1);
+        world.stopped = Some(1);
+        for _ in 0..200 {
+            world.sides[0].peer.send(0, true, vec![1; 60_000]);
+        }
+        world.run(seconds, |_| false);
+        world.stopped = None;
+        let mut messages = 0;
+        let back = world.run(20.0, |world| {
+            messages += world.messages(1).len();
+            messages == 200
+        });
+        assert!(back.is_some(), "{messages} of 200 messages after {seconds} s");
+        world.run(1.0, |_| false);
+        for side in 0..2 {
+            let last = states(&mut world, side).pop();
+            assert!(last.as_deref().is_none_or(|last| ["connected", "completed"].contains(&last)), "{last:?} after {seconds} s");
+        }
+    }
+}
+
+/// The app hears of it when the other side has left meanwhile, also with old packets of it in the socket.
+#[test]
+fn the_other_side_is_gone_after_a_stop() {
+    let mut world = World::new();
+    connected(&mut world);
+    states(&mut world, 1);
+    world.stopped = Some(1);
+    world.run(45.0, |_| false);
+    world.stopped = None;
+    world.cut = true;
+    let mut seen = vec![];
+    world.run(60.0, |world| {
+        seen.extend(states(world, 1));
+        seen.last().is_some_and(|last| last == "failed")
+    });
+    assert_eq!(seen, ["disconnected", "failed"]);
+}
+
 #[test]
 fn data_on_the_old_way_after_a_restart() {
     let mut world = World::new();

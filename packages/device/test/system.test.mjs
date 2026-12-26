@@ -14,6 +14,8 @@ const {
   registerDeviceCapability,
 } = await import('../dist/index.js')
 
+const { SceneTree, Window } = await import('godot')
+
 const {
   getColorScheme,
   getDisplayServerName,
@@ -42,11 +44,33 @@ function resetDisplayServer(state = {}) {
     features: new Set([5, 18]),
     primaryClipboard: '',
     throwOnClipboard: false,
-    throwOnWindowCallbacks: false,
-    windowCallbackCalls: [],
-    windowCallbacks: new Map(),
+    focusedWindows: new Set([0]),
+    windowCallbackCalls: 0,
+    windowInstances: new Map(),
     ...state,
   }
+}
+
+function resetTree() {
+  const tree = new SceneTree()
+  globalThis.__vueGodotDeviceMockMainLoop = tree
+  return tree
+}
+
+/** The system gives the focus to a window, or takes it; its node then sends the signal. */
+function setWindowFocus(window, focused) {
+  const { focusedWindows, windowInstances } =
+    globalThis.__vueGodotDeviceMockDisplayServer
+  const id = [...windowInstances].find(([, node]) => node === window)?.[0] ?? 0
+  focusedWindows[focused ? 'add' : 'delete'](id)
+  window[focused ? 'focus_entered' : 'focus_exited'].emit()
+}
+
+function countListeners(window) {
+  return Object.values(window).reduce(
+    (sum, { callables }) => sum + callables.length,
+    0,
+  )
 }
 
 function resetOS(state = {}) {
@@ -114,46 +138,168 @@ test('openExternalUrl delegates to OS.shell_open and reports failure', () => {
   assert.equal(openExternalUrl('bad://url'), false)
 })
 
-test('window lifecycle callbacks normalize Godot window events', () => {
+test('window lifecycle events come from the signals of the window node', () => {
   resetDisplayServer()
+  const { root } = resetTree()
 
   assert.equal(isWindowLifecycleSupported(), true)
   assert.equal(toAppLifecycleEventType(2), 'focus')
   assert.equal(toAppLifecycleEventType(999), null)
 
   const events = []
-  const subscription = onAppLifecycleEvent((event) => {
-    events.push(event)
-  })
-
+  const subscription = onAppLifecycleEvent((event) => events.push(event))
   assert.notEqual(subscription, null)
-  const callback =
-    globalThis.__vueGodotDeviceMockDisplayServer.windowCallbacks.get(0)
-  callback.handler(2)
-  callback.handler(3)
-  callback.handler(4)
-  callback.handler(5)
+  root.mouse_entered.emit()
+  setWindowFocus(root, false)
+  setWindowFocus(root, true)
+  root.mouse_exited.emit()
+  root.close_requested.emit()
+  root.go_back_requested.emit()
+  root.dpi_changed.emit()
+  root.titlebar_changed.emit()
 
   assert.deepEqual(
-    events.map((event) => event.type),
-    ['focus', 'blur', 'quit-request', 'back-request'],
+    events.map(({ type, windowEvent }) => [type, windowEvent]),
+    [
+      ['mouse-enter', 0],
+      ['blur', 3],
+      ['focus', 2],
+      ['mouse-exit', 1],
+      ['quit-request', 4],
+      ['back-request', 5],
+      ['dpi-change', 6],
+      ['titlebar-change', 7],
+    ],
   )
   assert.equal(events[0].windowId, 0)
 
   subscription.disconnect()
-  const replacement =
-    globalThis.__vueGodotDeviceMockDisplayServer.windowCallbacks.get(0)
-  replacement.handler(2)
-  assert.equal(events.length, 4)
+  subscription.disconnect()
+  root.close_requested.emit()
+  assert.equal(events.length, 8)
+  assert.equal(countListeners(root), 0)
+  assert.equal(
+    globalThis.__vueGodotDeviceMockDisplayServer.windowCallbackCalls,
+    0,
+    'the window node keeps its event callback',
+  )
 })
 
-test('window lifecycle callbacks report unavailable DisplayServer hooks', () => {
-  resetDisplayServer({
-    throwOnWindowCallbacks: true,
-  })
+test('window lifecycle events of another window', () => {
+  resetDisplayServer()
+  resetTree()
+  const other = new Window()
+  globalThis.__vueGodotDeviceMockDisplayServer.windowInstances.set(3, other)
+
+  const events = []
+  const subscription = onAppLifecycleEvent(
+    ({ type, windowId }) => events.push([type, windowId]),
+    { windowId: 3 },
+  )
+  // The window opened without the focus.
+  setWindowFocus(other, true)
+  other.close_requested.emit()
+  assert.deepEqual(events, [
+    ['focus', 3],
+    ['quit-request', 3],
+  ])
+  subscription.disconnect()
+  assert.equal(countListeners(other), 0)
 
   assert.equal(
+    onAppLifecycleEvent(() => undefined, { windowId: 4 }),
+    null,
+  )
+})
+
+test('a window inside the main window does not take the focus of the app', () => {
+  resetDisplayServer()
+  const { root } = resetTree()
+  const states = []
+  const subscription = onAppStateChange(({ state }) => states.push(state))
+
+  // An open menu: the system still has the focus on the main window.
+  root.focus_exited.emit()
+  root.focus_entered.emit()
+  assert.deepEqual(states, [])
+  setWindowFocus(root, false)
+  setWindowFocus(root, true)
+  assert.deepEqual(states, ['inactive', 'active'])
+  subscription.disconnect()
+
+  // Wayland answers for the window under the pointer.
+  globalThis.__vueGodotDeviceMockDisplayServer.displayServerName = 'Wayland'
+  const wayland = onAppStateChange(({ state }) => states.push(state))
+  root.focus_entered.emit()
+  root.focus_exited.emit()
+  assert.deepEqual(states.slice(2), ['active', 'inactive'])
+  wayland.disconnect()
+})
+
+for (const displayServerName of ['Wayland', 'web']) {
+  test(`the first change of the focus counts where the system does not say who has it: ${displayServerName}`, () => {
+    resetDisplayServer()
+    const { root } = resetTree()
+    globalThis.__vueGodotDeviceMockDisplayServer.displayServerName = displayServerName
+    // Most apps listen when they already have the focus, and no event tells them so.
+    for (const [first, second, expected] of [
+      ['focus_exited', 'focus_entered', ['inactive', 'active']],
+      ['focus_entered', 'focus_exited', ['active', 'inactive']],
+    ]) {
+      const states = []
+      const subscription = onAppStateChange(({ state }) => states.push(state))
+      root[first].emit()
+      root[first].emit()
+      assert.deepEqual(states, expected.slice(0, 1))
+      root[second].emit()
+      assert.deepEqual(states, expected)
+      subscription.disconnect()
+    }
+  })
+}
+
+test('a handler that another one disconnects does not get the event', () => {
+  resetDisplayServer()
+  const { root } = resetTree()
+  const calls = []
+  const first = onAppLifecycleEvent(() => {
+    calls.push('first')
+    second.disconnect()
+  })
+  const second = onAppLifecycleEvent(() => calls.push('second'))
+  root.close_requested.emit()
+  assert.deepEqual(calls, ['first'])
+  first.disconnect()
+})
+
+test('Godot does not quit at a back request that a handler gets', () => {
+  resetDisplayServer()
+  const tree = resetTree()
+  const appState = onAppStateChange(() => undefined)
+  assert.equal(tree.quit_on_go_back, true)
+
+  const first = onAppLifecycleEvent(() => undefined)
+  const second = onAppLifecycleEvent(() => undefined)
+  assert.equal(tree.quit_on_go_back, false)
+  first.disconnect()
+  first.disconnect()
+  assert.equal(tree.quit_on_go_back, false)
+  second.disconnect()
+  assert.equal(tree.quit_on_go_back, true)
+  appState.disconnect()
+})
+
+test('without a window there are no window lifecycle events', () => {
+  resetDisplayServer()
+  globalThis.__vueGodotDeviceMockMainLoop = {}
+
+  assert.equal(isWindowLifecycleSupported(), false)
+  assert.equal(
     onAppLifecycleEvent(() => undefined),
+    null,
+  )
+  assert.equal(
+    onAppStateChange(() => undefined),
     null,
   )
 })
@@ -294,6 +440,7 @@ test('languages, color scheme, screen and app state work without an adapter', ()
   deviceCapabilities.clear()
   resetOS()
   resetDisplayServer()
+  const { root } = resetTree()
   const display = globalThis.__vueGodotDeviceMockDisplayServer
   assert.deepEqual(getPreferredLocales(), ['en-US'])
 
@@ -313,9 +460,8 @@ test('languages, color scheme, screen and app state work without an adapter', ()
 
   const states = []
   const appState = onAppStateChange(({ state }) => states.push(state))
-  const callback = [...display.windowCallbacks.values()][0]
-  callback.handler(3)
-  callback.handler(2)
+  setWindowFocus(root, false)
+  setWindowFocus(root, true)
   appState.disconnect()
   assert.deepEqual(states, ['inactive', 'active'])
 })

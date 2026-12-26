@@ -5,7 +5,7 @@ use crate::dom::{Tree, Kind, NodeId, NONE};
 use crate::engine::{flag, hosted, Engine, LAYOUT_STACK};
 use crate::host::{features, hold, object, wrap, Run, Seg};
 use crate::parts::Parts;
-use crate::style::{Align, Case, Ident, LineHeight, OverflowWrap, Style, VAlign, WordBreak, WrapStyle};
+use crate::style::{Case, Ident, LineHeight, OverflowWrap, Style, VAlign, WordBreak, WrapStyle};
 use crate::value::Calc;
 use std::rc::Rc;
 use taffy::geometry::{Point, Rect, Size};
@@ -100,7 +100,8 @@ pub struct Ifc {
     /// The parts in `placed` belong to the paragraph.
     set: bool,
     edges: Vec<f32>,
-    outside: Vec<NodeId>,
+    /// The boxes out of the flow, each with the number of items before it.
+    outside: Vec<(NodeId, u32)>,
     /// The inline elements and pseudo elements, those further out first.
     pub inlines: Vec<Inline>,
     /// The innermost of them for each item, or `NONE`. Empty when there are none.
@@ -304,7 +305,7 @@ impl Engine {
         if style.layout.position.is_out_of_flow() {
             self.ensure_box(node, owner);
             boxes.push(node);
-            ifc.outside.push(node);
+            ifc.outside.push((node, ifc.items.len() as u32));
             return;
         }
         if self.is_br(node) {
@@ -642,7 +643,8 @@ impl Engine {
     fn style_with_legend(&mut self, node: usize, legend: NodeId) -> TStyle<Ident> {
         let mut style = self.nodes[node].style.layout.clone();
         self.resolve_limit(legend as usize);
-        let height = self.atom_size(legend, AvailableSpace::MaxContent).height;
+        // As in Chrome, its margin above does not count, and the one below takes no more than its height.
+        let height = (self.atom_size(legend, AvailableSpace::MaxContent).height - self.margins(legend, 0.0).top).max(0.0);
         let padding = LengthPercentageAuto::from(style.padding.top).resolve_to_option(0.0, |h, b| self.calcs.borrow().resolve(h, b));
         style.padding.top = LengthPercentage::length(padding.unwrap_or(0.0) + height);
         style
@@ -662,6 +664,7 @@ impl Engine {
             size.width = own.maybe_resolve(space, |h, b| calcs.resolve(h, b)).map_or(size.width, |w| w + margins.left + margins.right);
         }
         size.width = size.width.min(space.max(0.0));
+        let top = top - self.margins(legend, space).top;
         let mut inner = self.place_atom(legend, size, left, top, 0, space);
         output.oof_candidates.append(&mut inner);
     }
@@ -1091,11 +1094,7 @@ impl Engine {
             // Where the ellipsis stands, as soon as something does not fit.
             let (mut end, mut full, placed) = (0.0f32, false, ifc.placed.len());
             let free = content - (line.width + dots.map_or(0.0, |d| d.width));
-            let shift = match style.text.align {
-                Align::Center => (free / 2.0).max(0.0),
-                Align::End | Align::Right => free.max(0.0),
-                _ => 0.0,
-            };
+            let shift = style.text.align.shift(free);
             let slices = ifc.slices.len();
             for seg in &segs[line.first..line.last] {
                 let mut x = left + shift + seg.x;
@@ -1163,6 +1162,7 @@ impl Engine {
                 slice.ends[1] = true;
             }
         }
+        let spots = self.spots(node, ifc, &all, [left, top], content);
         self.keep_lines(all);
         // A leaf reports no positioning area, but an inline context can hold out-of-flow boxes.
         let border = {
@@ -1180,20 +1180,52 @@ impl Engine {
         output.baselines.first = first_baseline;
         ifc.baseline = first_baseline;
         output.baselines.last = last_baseline;
-        for (order, &outside) in ifc.outside.iter().enumerate() {
-            output.oof_candidates.push(OofCandidate {
-                node: TId::from(outside as usize),
-                order: order as u32,
-                position: self.nodes[outside as usize].style.layout.position,
-                static_position: Point {
-                    x: AxisStaticPosition::from_edge(left, AxisStaticEdge::Start),
-                    y: AxisStaticPosition::from_edge(top, AxisStaticEdge::Start),
-                },
-            });
+        for (order, (&(outside, _), static_position)) in ifc.outside.iter().zip(spots).enumerate() {
+            let position = self.nodes[outside as usize].style.layout.position;
+            output.oof_candidates.push(OofCandidate { node: TId::from(outside as usize), order: order as u32, position, static_position });
         }
         if let Some(state) = self.nodes[node as usize].layout.as_mut() {
             state.version += 1;
         }
+    }
+
+    /// Where the boxes out of the flow stand without `top` and `left`, as in Chrome: one that was inline-level comes after
+    /// the content before it, and another one below the line of that content.
+    fn spots(&self, node: NodeId, ifc: &Ifc, Lines { segs, boxes: lines }: &Lines, [left, top]: [f32; 2], content: f32) -> Vec<Point<AxisStaticPosition>> {
+        if ifc.outside.is_empty() {
+            return Vec::new();
+        }
+        let slot = &self.nodes[node as usize];
+        let align = slot.style.text.align;
+        // An anonymous box has no direction of its own.
+        let block = if slot.kind == Kind::Anonymous { slot.box_parent } else { node };
+        let rtl = self.nodes[block as usize].style.layout.direction == taffy::style::Direction::Rtl;
+        let start_of = |line: usize| left + align.shift(content - lines.get(line).map_or(0.0, |l| l.width));
+        let top_of = |line: usize| top + lines[..line].iter().map(|l| l.ascent + l.descent).sum::<f32>();
+        let spot = |&(outside, before): &(NodeId, u32)| {
+            let inline = self.nodes[outside as usize].style.was_inline;
+            // The line that it would begin.
+            let mut begins = 0;
+            if let Some(last) = segs.partition_point(|s| s.run < before).checked_sub(1) {
+                let (seg, line) = (&segs[last], lines.partition_point(|l| l.last <= last));
+                let ended = || {
+                    let from = if seg.run == 0 { 0 } else { ifc.ends[seg.run as usize - 1] };
+                    ifc.text[from..ifc.ends[before as usize - 1]].chars().skip(seg.start as usize).any(|c| c == '\n')
+                };
+                if inline && !ended() {
+                    return (start_of(line) + seg.x + seg.width, top_of(line), AxisStaticEdge::Start);
+                }
+                begins = line + 1;
+            }
+            let (x, edge) = match inline && align.moves() {
+                true => (start_of(begins), AxisStaticEdge::Start),
+                false if rtl => (left + content, AxisStaticEdge::End),
+                false => (left, AxisStaticEdge::Start),
+            };
+            (x, top_of(begins), edge)
+        };
+        let point = |(x, y, edge)| Point { x: AxisStaticPosition::from_edge(x, edge), y: AxisStaticPosition::from_edge(y, AxisStaticEdge::Start) };
+        ifc.outside.iter().map(spot).map(point).collect()
     }
 
     /// Whether an item is in an inline element, also in one further out.

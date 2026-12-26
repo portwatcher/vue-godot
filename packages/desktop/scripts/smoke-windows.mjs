@@ -19,6 +19,7 @@ const headlessChecks = `
 	check("unknown key", d.hotkey_register("Nope", 2).error == "unknown-key")
 	check("no window", not d.order_out_window(0) and not d.set_window_click_region(0, true, PackedVector2Array()))
 	check("microphone status", d.microphone_status() in ["granted", "denied"])
+	check("microphones", d.microphone_devices().all(func(one): return one.id.length() == 64 and not one.name.is_empty()))
 	check("microphone closed", not d.microphone_capture_state().running)
 	check("screen state", d.get_screen_state().ok)
 	check("no screen selection", not d.screen_capture_status().granted and not d.screen_capture_pick(0))

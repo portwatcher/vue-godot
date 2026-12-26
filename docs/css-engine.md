@@ -1,7 +1,7 @@
 # CSS Engine
 
 Status: **prototype**, package `@vue-godot/css` (on npm; the native add-on is the
-GitHub release [`vuegodot_css-v0.0.9`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.9)). It gives
+GitHub release [`vuegodot_css-v0.0.11`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.11)). It gives
 Vue Godot apps the CSS that web apps already have: Tailwind, daisyUI, `<style scoped>`,
 custom properties, flex, grid, block and inline layout. CSS is compiled at build
 time. Cascade, layout and paint are native.
@@ -24,9 +24,10 @@ run     Vue renderer / DOM subset (JavaScript)
 The path of one element: `createElement` adds an operation to the batch. The flush
 sends the buffer in one native call. The core matches the element against an index of
 the rules by id, class, tag and attribute, and shares the computed style with equal elements, also for pseudo elements. It then
-builds a box, and Taffy lays it out. The box gets one canvas item in Godot. A class change marks only the
-elements that a rule with this class can reach, and only changed items are recorded
-again. A clipped box has a second canvas item for its content. Scrolling will be a
+builds a box, and Taffy lays it out. The box gets one canvas item in Godot. A change of a class, an
+attribute or a state such as `:hover` marks only the elements that a rule with it can reach. What is beside or inside
+the element counts only when the element also has the rest of what the rule asks of it, so the mouse over a long list
+restyles two rows. Only changed items are recorded again. A clipped box has a second canvas item for its content. Scrolling will be a
 transform on that item, without JavaScript, cascade or layout.
 
 ### Package layout
@@ -117,8 +118,35 @@ library through the shipped `.gdextension`, and sends real input events.
   starts again below those that got another one, at most six rounds. The first mount below a container therefore needs two.
 - Taffy takes only lengths and percentages as minimum and maximum width. The engine measures a box with `min-content`,
   `max-content` or `fit-content` there first. As a minimum or maximum height these keywords are no limit.
-- The first `<legend>` of a `<fieldset>` stands above the padding and is no flex or grid item. It does not lie over the border. A
+- The first `<legend>` of a `<fieldset>` stands above the padding and is no flex or grid item. As in Chrome its margin
+  above does not count, and a negative one below takes no more than its height. It does not lie over the border. A
   legend with `float` or an absolute position is a plain child, as in browsers. Boxes do not float yet.
+
+### Transforms
+
+`transform`, `translate`, `rotate` and `scale` make one matrix, `matrix()` in `core/src/paint.rs`. The canvas item, `getRect`, hit testing
+and the rows that a list hides all use it.
+
+- `transform-origin` is the point that stays in its place for all four. It takes one or two keywords, lengths and percentages of the
+  border box, and the middle is the default. A third value, the depth, is read and has no effect. Chrome shows it in the
+  computed value, and the engine does not. `-webkit-transform-origin` is the same property.
+- A percentage follows the size of the box. The computed value is in pixels, as in Chrome.
+- Without a transform it changes nothing. It starts no stacking context and holds no `fixed` boxes.
+
+### Absolute and fixed boxes without `top` or `left`
+
+Such a box stands where the content before it ends, for each side that is not set (`spots()` in `core/src/layout.rs`).
+
+- A block stands below the line of that content, at the start of its container: on the right with `direction: rtl`, and
+  `text-align` does not count. The menu of a dropdown comes out below its button.
+- A box that would be inline-level without its position (`<span>`, `inline-block`, `inline-flex`) stands right after that content
+  and at the top of its line. When it is the first on its line, it begins where `text-align` lets the line begin.
+- White space alone and other absolute boxes are no content. The box does not break the line that it is in.
+- A child of a flex or grid container follows the rules of that container, and the content before it does not count.
+- Differences from Chrome: lines begin on the left here also with `direction: rtl`, and `text-align: justify` does not widen
+  them, so a box that was inline-level stands where the text before it ends here. And when the text before such a box is wider
+  than the line, also only with its last white space, Chrome puts the box at the start of the next line, and the engine at the
+  end of this one.
 
 ### Rounded boxes and pixels of the screen
 
@@ -165,12 +193,14 @@ letter spacing, OpenType features and the widths of boxes in the lines.
 
 - Elements with the same text share it, and each text remembers its lines for the last four widths. The layout asks for the
   narrowest lines first and then for the real ones, and both `measure` and `place` use the same width.
-- A text that no element shows stays until such texts need more than **2 MiB**, then the oldest go first. That is about 50 cells of a
-  list with a name, a description of two lines and some labels. A text of more than 256 KiB, about 500 characters, does not stay.
-  The sizes are estimates: 1,840 bytes for each text and 230 for each character, for the text and for its lines. Measured with 480
-  items on a Mac, the process has 2.1 MiB more in use than without the cache. Godot counts only about half of that.
-- 2 MiB are enough for a page that goes and comes back. More would only help on the way back in a long list: with twice as much and
-  more, a cell that gets its old item back takes 1.7 instead of 1.9 million instructions, and 2.1 without the cache.
+- A text that no element shows stays until such texts need more than **4 MiB**, then the oldest go first. That is about 100 cells of a
+  list with a name, a description of two lines and some labels. A text of more than 512 KiB, about 1,000 characters, does not stay.
+  The sizes are estimates: 1,840 bytes for each text and 230 for each character, for the text and for its lines.
+- The memory grows only with the texts that were on the screen: a form leaves 0.1 to 0.2 MiB. A long list fills the 4 MiB: Godot
+  has 3.0 MiB more in use after 480 items.
+- The limit must be larger than one page, because a page that goes takes all of its texts out of use at once. The `mixed` page of
+  `bench-webview.mjs` has a little more than 2 MiB. With 2 MiB it takes 161 million instructions to come back with Vapor, with 4 or
+  more it takes 131. For a page that fits, and for a list that scrolls on, a larger limit changes nothing.
 - `add_font` and another density forget all of them. What shows keeps its text until the engine shapes it again.
 - Godot adds glyphs to a text when it looks for the ends of lines, such as the hyphen of a soft hyphen. An element that does not wrap
   must not see them, so a text with letters of other scripts than Latin, Chinese and Japanese keeps a second copy from before.
@@ -280,14 +310,14 @@ Special attributes:
 
 ### Transitions and animations (work)
 
-- `transition` runs for the properties of the list in `core/src/motion.rs`: opacity, transforms, colours, shadows, sizes, insets,
+- `transition` runs for the properties of the list in `core/src/motion.rs`: opacity, transforms and `transform-origin`, colours, shadows, sizes, insets,
   margins, padding, borders, radii, gaps, flex factors, grid tracks of the same number, font size, line height, letter spacing
   and `visibility`. `auto` and other keywords change at once, and other properties do not animate.
 - `@keyframes` run with every `animation-*` property except `animation-composition` and `animation-timeline`.
 - The events are `transitionrun`, `transitionstart`, `transitionend`, `transitioncancel`, `animationstart`,
   `animationiteration`, `animationend` and `animationcancel`. The property name is the long form, such as `border-top-color`.
 - A change back in the middle takes only the time that has passed, as in a browser.
-- Opacity and transforms change the canvas item only: no layout, and nothing is drawn again. Every other property computes the
+- Opacity, transforms and `transform-origin` change the canvas item only: no layout, and nothing is drawn again. Every other property computes the
   style of the element for each frame, and its layout when the property moves boxes.
 - `color-mix(in oklch, …)` uses the hue of a colour that is written in `oklch()` or comes from such a mix, even when it has no chroma, as
   Chrome does. All other greys, and `none`, take the hue of the other side. `currentcolor` counts as one of the other greys.
@@ -299,7 +329,8 @@ Special attributes:
 - An element scrolls when `overflow-x` or `overflow-y` is `auto` or `scroll`. `hidden`
   scrolls only by script. The root scrolls the page.
 - Touch, wheel and inertia run in the native frame step. JavaScript is not needed for a frame.
-- `scroll` arrives at most once for each frame and only if somebody listens. `scrollend` arrives once.
+- `scroll` arrives at most once for each frame and only if somebody listens. `scrollend` arrives once. A
+  finger holds back only the one of the box that it scrolls, and a box that left the page gets none, as in Chrome.
 - `scrollTo` clamps to the valid range. `sticky` follows natively.
 - A step of a scroll changes one transform and one clip rectangle. It lays out and paints nothing.
 - Frames start a little early or late, but the display shows them evenly. A throw and a smooth scroll therefore follow an even
@@ -316,7 +347,8 @@ Special attributes:
   shows. A notch that comes before the end goes on with the speed of the content, and the box that moves keeps the wheel until it
   stops. When its `overflow` becomes `hidden` on the way, the notch still ends there, and the next one is for the box around it.
   A script that sets the position moves the rest of the way along, as with a throw. Shift turns the wheel sideways, in `deltaX` and
-  `deltaY` too. A touch pad moves the content at once, and so does a wheel with reduced motion.
+  `deltaY` too. A touch pad moves the content at once, and so does a wheel with reduced motion. On macOS the content goes exactly
+  as far as the fingers.
 - A list of 8 or more boxes in a scroll container hides those that are more than 200 px outside of it, so the renderer does not
   look at them. A box whose transform changes without a paint shows from then on until the next paint, and boxes with
   something `sticky` in them always show. So does a list that is in a transformed or `sticky` box of the scroll container, or in
@@ -500,6 +532,11 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
   the same frame, without a timer. A host of your own needs the method too. It is only TypeScript, so the library stays as it is.
 - 2026-12-25: a mouse that rests gets `pointerout` and `pointerover` when the content below it moves, without a `pointermove`. A notch
   of the wheel sends a `scroll` in each frame of its way, not only one. No call has changed.
+- 2026-12-26: two fingers on the touch pad of a Mac move the content as far as in Chrome; it went much too far. `deltaX` and `deltaY`
+  of `wheel` are smaller by as much. No call has changed.
+- 2026-12-26: `setKeyboardInput(on)` on the host, asked by the DOM layer: the user works with the keys on the page, so a window that
+  takes the keyboard only on demand has to take it. A host of your own needs the method too. It is only TypeScript, so the library stays
+  as it is.
 
 ### Errors
 
@@ -562,7 +599,7 @@ nodes with the most differences. This finds what box positions cannot show, such
 | SVG icons and select arrows | 0.01 % | 0.03 % | 0.01 % | 0.01 % |
 | Gradients | 0.00 % | 0.00 % | 0.00 % | 0.00 % |
 
-Pages that were added on 2026-12-25, at 412x915:
+Pages that were added on 2026-12-25 and 2026-12-26, at 412x915:
 
 | Page | Elements within 1 px | Texts within 1 px | Pixels, ratio 1 | Pixels, ratio 2.625 |
 |---|---|---|---|---|
@@ -575,10 +612,14 @@ Pages that were added on 2026-12-25, at 412x915:
 | Closing brackets at the end of a line | 58 of 58 | 61 of 61 | 0.23 % | 0.53 % |
 | `summary` and `::marker` | 33 of 33 | 17 of 17 | 0.09 % | 0.17 % |
 | Text areas | 6 of 6 | no text | 0.02 % | 0.02 % |
+| `transform-origin` | 135 of 135 | 1 of 1 | 1.03 % | 0.53 % |
 
 `npm run smoke` sends real Godot input events to the controls page and checks events, focus, text and scroll position. On the
 pictures page it checks a hosted control, a transition and an animation. It also checks that texts from the cache look as new ones, in
 several scripts, and that another font or density and the limit empty it, and it compares `cursor` of each kind of element with Chrome.
+It also moves the mouse, the focus and a tick over rules with `~`, `+` and `:has()`, and compares the widths with Chrome after each
+step. One case is left out: `.a:has(:is(.b:hover .c))` applies here as soon as the mouse is over a `.b` around `.a`, but in Chrome 159
+only when something else restyles `.a`.
 
 ## Speed
 
@@ -630,6 +671,10 @@ the CPU cores of the Mac and translates every OpenGL call. There are no numbers 
   knows only the plain sum and `intersect` of layers that need no real cut, and an SVG background has no rounded corners.
   `background-clip: text` leaves the background out. Radial and conic gradients are sampled at small triangles, so
   their hard stops are not sharp. The middle hint of a gradient (a length without a colour) counts as the default.
+- **Transforms**: the order of the functions of a `transform` does not count, and a second translation replaces the first. That is
+  right for one translation, then the rotations, then the scales. `rotate(90deg) translateX(10px)` moves to the right here and
+  down in a browser. `skew()`, `matrix()` and functions of the third dimension do nothing. A transform or an opacity without a
+  `position` does not lift a box above the plain boxes that come after it.
 - **Behaviour**: `scroll-margin` and `scroll-padding` do nothing. Touch selection handles, the list of a `select`.
   `cursor: none` shows an arrow, `cursor: auto` does so over text too (Chrome shows the shape of text there, and here it comes with the
   selection of text on a page), and a `cursor` of a pseudo element is not used.

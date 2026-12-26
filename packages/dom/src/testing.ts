@@ -149,6 +149,8 @@ export class FakeHost implements ElementHost {
   readonly batch = new MirrorBatch()
   onEvent: ((event: HostEvent) => EventAnswer) | null = null
   focused: NodeId = 0
+  /** What `setKeyboardInput` got last. */
+  keyboardInput = false
   environment: Environment | null = null
   readonly rects = new Map<NodeId, Rect>()
   readonly metrics = new Map<NodeId, Partial<BoxMetrics>>()
@@ -251,6 +253,9 @@ export class FakeHost implements ElementHost {
     this.tellChange()
     this.focused = 0
     if (target) this.send({ type: 'focusout', target, related: 0 } satisfies FocusHostEvent)
+  }
+  setKeyboardInput(on: boolean): void {
+    this.keyboardInput = on
   }
   showTopLayer(id: NodeId, kind: TopLayerKind): void {
     this.flush()

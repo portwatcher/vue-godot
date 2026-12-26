@@ -15,11 +15,13 @@ export class FakeSignal {
   disconnect(callable) { this.listeners = this.listeners.filter((entry) => entry !== callable) }
   emit(...args) { for (const listener of [...this.listeners]) listener.handler(...args) }
 }
+export const instance_from_id = () => null
 export class Callable {
   constructor(from) { this.handler = from.handler }
   static create(handler) { return { handler } }
 }
 export class SceneTree {
+  quit_on_go_back = true
   process_frame = new FakeSignal()
   /** The timers that run; a test ends them itself. */
   timers = []
@@ -33,7 +35,14 @@ export class SceneTree {
     scale: 1,
     margin: 0,
     size_changed: new FakeSignal(),
+    mouse_entered: new FakeSignal(),
+    mouse_exited: new FakeSignal(),
+    focus_entered: new FakeSignal(),
+    focus_exited: new FakeSignal(),
+    close_requested: new FakeSignal(),
     go_back_requested: new FakeSignal(),
+    dpi_changed: new FakeSignal(),
+    titlebar_changed: new FakeSignal(),
     get_final_transform() {
       return { x: { x: this.scale, y: 0 }, y: { x: 0, y: this.scale }, origin: { x: 0, y: this.margin } }
     },
@@ -44,7 +53,7 @@ export class SceneTree {
 }
 export function resetGodot() {
   for (const key of Object.keys(state)) delete state[key]
-  Object.assign(state, { os: 'Android', singletons: {}, settings: {}, tree: new SceneTree(), keyboard: 0, dpi: 420, keys: new Set(), windowEvents: null, files: {}, removed: [] })
+  Object.assign(state, { os: 'Android', singletons: {}, settings: {}, tree: new SceneTree(), keyboard: 0, dpi: 420, keys: new Set(), files: {}, removed: [] })
 }
 resetGodot()
 
@@ -92,7 +101,7 @@ export class DisplayServer {
   static get_display_safe_area() { return { position: { x: 0, y: 100 }, size: { x: 1080, y: 2250 } } }
   static window_get_size() { return { x: 1080, y: 2400 } }
   static window_get_position() { return { x: 0, y: 0 } }
-  static window_set_window_event_callback(callable) { state.windowEvents = callable }
+  static window_is_focused() { return true }
   static get_name() { return 'Android' }
   static has_feature() { return false }
 }

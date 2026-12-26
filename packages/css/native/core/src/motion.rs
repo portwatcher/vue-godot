@@ -607,6 +607,7 @@ macro_rules! channels {
 channels! {
     Opacity = "opacity": opacity,
     Transform = "transform": transform,
+    TransformOrigin = "transform-origin": origin,
     Translate = "translate": translate,
     Scale = "scale": scale,
     Rotate = "rotate": rotate,
@@ -670,7 +671,7 @@ fn channels_of(prop: Prop) -> &'static [Channel] {
         };
     }
     map! {
-        Opacity => [Opacity], Transform => [Transform], Translate => [Translate], Scale => [Scale], Rotate => [Rotate],
+        Opacity => [Opacity], Transform => [Transform], TransformOrigin => [TransformOrigin], Translate => [Translate], Scale => [Scale], Rotate => [Rotate],
         Color => [Color], Background => [Background, BackgroundPosition], BackgroundColor => [Background], BackgroundImage | BackgroundPosition | BackgroundPositionX | BackgroundPositionY | BackgroundSize => [BackgroundPosition],
         BoxShadow => [BoxShadow], Visibility => [Visibility],
         ObjectPosition => [ObjectPosition],
@@ -706,7 +707,7 @@ fn channels_of(prop: Prop) -> &'static [Channel] {
 }
 
 /// Properties that change the canvas item and nothing that is drawn in it.
-const LIGHT: [Channel; 5] = [Channel::Opacity, Channel::Transform, Channel::Translate, Channel::Scale, Channel::Rotate];
+const LIGHT: [Channel; 6] = [Channel::Opacity, Channel::Transform, Channel::TransformOrigin, Channel::Translate, Channel::Scale, Channel::Rotate];
 
 // ---------------------------------------------------------------- running
 
@@ -1033,6 +1034,7 @@ impl Engine {
         // What started since the last frame was shown at its start, so it has moved for one frame already.
         let begin = now - (now - self.motion_now).clamp(0.0, 1000.0 / 60.0);
         self.motion_now = now;
+        self.input.ran = false;
         let mut inherited = false;
         let moving = std::mem::take(&mut self.moving);
         for &node in &moving {
@@ -1065,7 +1067,7 @@ impl Engine {
                 }
                 continue;
             }
-            self.scroll.adrift = true;
+            (self.scroll.adrift, self.input.ran) = (true, true);
             self.step_animations(node, &mut effects, now, begin);
             let mut runs = std::mem::take(&mut effects.transitions);
             for run in &mut runs {

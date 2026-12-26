@@ -263,6 +263,9 @@ class VueGodotAndroidPlugin(godot: Godot) : GodotPlugin(godot) {
     fun readAudioOutput(): String = audio.output()
 
     @UsedByGodot
+    fun readMicrophones(): Dictionary = dictionary(mapOf("devices" to audio.microphones()))
+
+    @UsedByGodot
     fun watchAudioRoute(on: Boolean) = runOnHostThread { audio.watchRoute(on) }
 
     /** Language tags of the user, best first, separated by commas. */

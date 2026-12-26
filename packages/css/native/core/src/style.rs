@@ -116,7 +116,7 @@ props! {
     Fill = "fill", Stroke = "stroke", StrokeWidth = "stroke-width",
     BoxShadow = "box-shadow", Outline = "outline", OutlineWidth = "outline-width", OutlineStyle = "outline-style",
     OutlineColor = "outline-color", OutlineOffset = "outline-offset",
-    Transform = "transform", Translate = "translate", Scale = "scale", Rotate = "rotate",
+    Transform = "transform", TransformOrigin = "transform-origin" | "-webkit-transform-origin", Translate = "translate", Scale = "scale", Rotate = "rotate",
     PointerEvents = "pointer-events", Cursor = "cursor", ObjectFit = "object-fit", ObjectPosition = "object-position",
     Transition = "transition", TransitionProperty = "transition-property", TransitionDuration = "transition-duration",
     TransitionDelay = "transition-delay", TransitionTiming = "transition-timing-function",
@@ -130,6 +130,22 @@ pub enum Outer { None, Block, Inline, Contents }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Align { Start, End, Center, Left, Right, Justify }
+
+impl Align {
+    /// Whether a line that is not full begins somewhere else than on the left.
+    pub fn moves(self) -> bool {
+        matches!(self, Align::Center | Align::End | Align::Right)
+    }
+
+    /// How far a line begins from the left, with this much room left.
+    pub fn shift(self, free: f32) -> f32 {
+        match self {
+            Align::Center => (free / 2.0).max(0.0),
+            Align::End | Align::Right => free.max(0.0),
+            _ => 0.0,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Case { None, Upper, Lower, Capitalize }
@@ -318,6 +334,8 @@ impl Transform {
 pub struct Style {
     pub text: Text,
     pub outer: Outer,
+    /// It would be inline-level without its absolute position. That decides where it stands without `top` and `left`.
+    pub was_inline: bool,
     /// `display: list-item`.
     pub list_item: bool,
     pub layout: TStyle<Ident>,
@@ -353,6 +371,8 @@ pub struct Style {
     pub outline_color: Rgba,
     pub outline_offset: f32,
     pub transform: Transform,
+    /// `transform-origin`, for the four properties together.
+    pub origin: (Lp, Lp),
     pub translate: (Lp, Lp),
     pub scale: (f32, f32),
     pub rotate: f32,
@@ -431,6 +451,7 @@ impl Style {
     /// Same boxes and same text shape: a change between the two needs paint only.
     pub fn same_layout(&self, other: &Style) -> bool {
         self.outer == other.outer
+            && self.was_inline == other.was_inline
             && self.layout == other.layout
             && self.holds_fixed() == other.holds_fixed()
             && self.order == other.order
@@ -519,6 +540,7 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
     Style {
         text,
         outer: Outer::Inline,
+        was_inline: false,
         list_item: false,
         layout,
         order: 0,
@@ -538,6 +560,7 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
         outline_color: current,
         outline_offset: 0.0,
         transform: Transform::IDENTITY,
+        origin: (Lp { px: 0.0, pct: 50.0 }, Lp { px: 0.0, pct: 50.0 }),
         translate: (Lp::default(), Lp::default()),
         scale: (1.0, 1.0),
         rotate: 0.0,
@@ -1094,6 +1117,26 @@ fn transform(toks: &[Tok], u: &Units) -> Option<Transform> {
     Some(out)
 }
 
+/// `transform-origin`. A third value is a depth. It is read and has no effect, because a page is flat.
+fn origin(toks: &[Tok], u: &Units) -> Option<(Lp, Lp)> {
+    let (place, depth) = toks.split_at(toks.len().min(2));
+    match depth {
+        [] => {}
+        [z] if small(z, u)?.pct == 0.0 => {}
+        _ => return None,
+    }
+    let across = |t: &Tok| matches!(word(Some(t)), "left" | "right");
+    let down = |t: &Tok| matches!(word(Some(t)), "top" | "bottom");
+    if let [a, b] = place {
+        // Two words can stand in any order. With a length the first value is across.
+        let words = matches!((a, b), (Tok::Ident(_), Tok::Ident(_)));
+        if across(a) && across(b) || down(a) && down(b) || !words && (down(a) || across(b)) {
+            return None;
+        }
+    }
+    position(place, u)
+}
+
 fn family(toks: &[Tok]) -> Rc<str> {
     let mut out = String::new();
     for part in split_commas(toks) {
@@ -1263,6 +1306,7 @@ fn copy(s: &mut Style, from: &Style, prop: Prop) {
         Prop::Transition | Prop::Animation | Prop::TransitionProperty | Prop::AnimationName => fields!(motion),
         Prop::CaretColor => fields!(text.caret),
         Prop::Transform => fields!(transform),
+        Prop::TransformOrigin => fields!(origin),
         Prop::AlignItems => fields!(layout.align_items),
         Prop::JustifyContent => fields!(layout.justify_content),
         _ => {}
@@ -1840,6 +1884,7 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
             s.transform = transform(toks, &u)?;
             mark(s, 1);
         }
+        Prop::TransformOrigin => s.origin = origin(toks, &u)?,
         Prop::Translate => {
             mark(s, 2);
             s.translate = if word(Some(first)) == "none" {
@@ -1960,6 +2005,7 @@ pub fn finish(s: &mut Style, blockified: bool, ratio: f32) {
     s.outline_width = whole_pixels(s.outline_width, ratio);
     if s.outer == Outer::Inline && (blockified || s.layout.position.is_out_of_flow()) {
         s.outer = Outer::Block;
+        s.was_inline = !blockified;
     }
     let border = |i: usize| if s.border_look[i].shows() { s.border_width[i] } else { 0.0 };
     let from = LengthPercentage::from_length::<f32>;

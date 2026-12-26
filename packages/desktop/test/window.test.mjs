@@ -251,6 +251,57 @@ test('on-demand keyboard: key only while a text field is active, focus handed ba
   assert.equal(win.keyboard.active, false)
 })
 
+test('on-demand keyboard: a page takes and gives the keyboard while it keeps the focus of Godot', () => {
+  const { clock, native } = setup()
+  const win = desktop.openDesktopWindow({ size: { width: 300, height: 200 }, focus: 'on-demand' })
+  const { node } = win
+  const page = new godot.Control()
+  page.window = node
+  page.add_user_signal(desktop.KEYBOARD_INPUT_SIGNAL)
+  const told = (on) => {
+    page.set_meta(desktop.KEYBOARD_INPUT_META, on)
+    page.emit_signal(desktop.KEYBOARD_INPUT_SIGNAL)
+  }
+  const changes = []
+  win.keyboard.onChange((active) => changes.push(active))
+  // A button of the page.
+  node.focus(page)
+  clock.flushFrames()
+  assert.deepEqual([win.keyboard.active, native.called('begin_keyboard_input').length], [false, 0])
+  // Its list opens.
+  told(true)
+  assert.equal(win.keyboard.active, false, 'the page is in the middle of an event')
+  clock.flushFrames()
+  assert.deepEqual([win.keyboard.active, node.unfocusable], [true, false])
+  // Escape is for the page: it closes the list.
+  node.window_input.emit(new godot.InputEventKey(4194305, true))
+  clock.flushFrames()
+  assert.equal(win.keyboard.active, true)
+  // From one field to the next in one event.
+  told(false)
+  told(true)
+  clock.flushFrames()
+  assert.deepEqual(changes, [true])
+  told(false)
+  clock.flushFrames()
+  assert.deepEqual([win.keyboard.active, node.unfocusable, page.has_focus()], [false, true, true])
+  assert.deepEqual(native.called('end_keyboard_input').at(-1), ['end_keyboard_input', 1001, true])
+  // A field of the page already has the keys when the focus of Godot comes.
+  node.focus(new godot.BaseButton())
+  told(true)
+  clock.flushFrames()
+  assert.equal(win.keyboard.active, false, 'the focus is not on the page')
+  node.focus(page)
+  assert.equal(win.keyboard.active, true)
+  // The user goes to another app.
+  native.emit('app_activation_changed', false)
+  assert.deepEqual([win.keyboard.active, page.has_focus()], [false, false])
+  win.setFlags({ focus: 'normal' })
+  told(true)
+  clock.flushFrames()
+  assert.deepEqual(changes, [true, false, true, false])
+})
+
 test('drag starts past the threshold on non-interactive areas; a still press is a click', () => {
   const { tree } = setup()
   const win = desktop.openDesktopWindow({ size: { width: 300, height: 200 } })
