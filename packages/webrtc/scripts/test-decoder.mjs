@@ -52,7 +52,7 @@ function testAndroid(streams) {
 
 try {
   run('xcrun', [
-    'clang++', ...flags, '-fobjc-arc', '-fsanitize=address,undefined', ...frameworks.flatMap((name) => ['-framework', name]),
+    'clang++', ...flags, '-fobjc-arc', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', ...frameworks.flatMap((name) => ['-framework', name]),
     ...sources('tests/video_decoder.mm', 'src/macos/video_decoder.mm'), '-o', inside('video_decoder'),
   ])
   if (process.argv.includes('--android')) {

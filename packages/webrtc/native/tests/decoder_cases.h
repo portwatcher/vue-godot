@@ -1,6 +1,7 @@
 // What a decoder has to do with a stream, also with a damaged one. Each system has a program for it in this folder.
 #pragma once
 
+#include "../src/h264.h"
 #include "../src/video_decoder.h"
 
 #include <atomic>
@@ -172,6 +173,18 @@ static void run_cases(const Streams &streams) {
 		player.play(stream);
 		player.refused = 0;
 		check(player.gives(20), "a stream after that");
+	}
+	{
+		// High profile, and a scaling list whose first number is 64 zeros: the largest one that there is, 2^31. The decoder of
+		// macOS does not read the size itself, so this also asks the reader. After the list there are only ones.
+		const Bytes set = { 0x67, 100, 0, 31, 0xad, 0x80, 0, 0, 0, 0, 0, 0, 0, 0x7f };
+		h264::Sequence size;
+		const bool is_read = h264::read_sequence(set, size);
+		Player player;
+		Unit unit = stream[0];
+		unit[0] = set;
+		player.play(unit);
+		check(is_read && size.width == 16 && size.height == 16, "the largest number in a scaling list");
 	}
 	{
 		Player player;

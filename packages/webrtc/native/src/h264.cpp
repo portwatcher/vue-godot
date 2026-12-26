@@ -68,18 +68,17 @@ public:
 		return uint32_t(value - 1);
 	}
 
-	/// The same with a sign: 1, -1, 2, -2 and so on.
-	int32_t next_signed() {
-		const uint32_t value = next();
-		const int32_t half = int32_t(value / 2);
-		return value % 2 ? half + 1 : -half;
+	/// The same with a sign: 1, -1, 2, -2 and so on. The largest one, 2^31, needs more than 32 bits.
+	int64_t next_signed() {
+		const int64_t value = next();
+		return value % 2 ? value / 2 + 1 : -(value / 2);
 	}
 };
 
 void skip_scaling_list(Numbers &numbers, int size) {
 	int32_t last = 8, next = 8;
 	for (int index = 0; index < size && next != 0; index++) {
-		next = int32_t((int64_t(last) + numbers.next_signed()) & 255);
+		next = int32_t((last + numbers.next_signed()) & 255);
 		last = next ? next : last;
 	}
 }
