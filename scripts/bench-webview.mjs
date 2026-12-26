@@ -13,8 +13,8 @@
 // `--phases latency` measures from a key to its picture, and runs alone. `--waste 20`, `--square` and `--no-records` check
 // the measurement itself. `--no-steady` lets macOS lower the clock of the processor, as on a computer with nothing to do.
 //
-// More engines for single questions: blink-jitless, godot-low (only with --phases idle), and godot-default, godot-wake
-// and godot-default-wake (only with latency).
+// More engines for single questions: blink-jitless, godot-low (only with --phases idle), and godot-default,
+// godot-vapor-default, godot-wake and godot-default-wake (only with latency).
 //
 // CHROME_BIN is Chrome for Testing, never the browser of the user. Needs Xcode for the host of WKWebView, and
 // `npm run build:native --workspace=packages/css`. No engine shows a window that somebody would notice.
@@ -381,6 +381,7 @@ const variants = {
   'blink-jitless': [engines.blink, { flags: ['--js-flags=--jitless'] }],
   // As a new project runs: no limit for the frames, and a pause of 6.9 ms when nothing changed. Only with `latency`.
   'godot-default': [engines.godot, { fps: 0 }],
+  'godot-vapor-default': [engines.godot, { fps: 0, vapor: true }],
   // Godot waits for the next frame in a way that a key can end. It does so only while its support for screen readers is on.
   'godot-wake': [engines.godot, { flags: ['--accessibility', 'always'] }],
   'godot-default-wake': [
