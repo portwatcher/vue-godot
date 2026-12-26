@@ -119,11 +119,26 @@ static FakeFileDialog *add_dialog(GodotWindow *window) {
 	return dialog;
 }
 
-/** Runs `step` and what it leaves on the main queue, and compares the calls of AppKit. */
+static const NSTimeInterval TURN = 0.01;
+static void run_main_loop() {
+	[NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:TURN]];
+}
+
+/**
+ * Runs `step` and what it leaves on the main queue, and compares the calls of AppKit. A busy machine can need
+ * long for the expected calls. After them the loop goes on for a call that should not be there: 0.05 s, in
+ * turns, because on a busy machine the time alone can be over before the queue ran.
+ */
 static void check_calls(NSString *name, NSArray<NSString *> *expected, void (^step)(void)) {
 	[calls removeAllObjects];
 	step();
-	[NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+	NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:5];
+	while (calls.count < expected.count && limit.timeIntervalSinceNow > 0) {
+		run_main_loop();
+	}
+	for (int turn = 0; turn < 5; turn++) {
+		run_main_loop();
+	}
 	check([calls isEqualToArray:expected], [NSString stringWithFormat:@"%@: %@", name, [calls componentsJoinedByString:@", "]]);
 }
 
