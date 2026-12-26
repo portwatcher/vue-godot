@@ -1,7 +1,7 @@
 # CSS Engine
 
 Status: **prototype**, package `@vue-godot/css` (on npm; the native add-on is the
-GitHub release [`vuegodot_css-v0.0.9`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.9)). It gives
+GitHub release [`vuegodot_css-v0.0.11`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.11)). It gives
 Vue Godot apps the CSS that web apps already have: Tailwind, daisyUI, `<style scoped>`,
 custom properties, flex, grid, block and inline layout. CSS is compiled at build
 time. Cascade, layout and paint are native.
@@ -117,7 +117,8 @@ library through the shipped `.gdextension`, and sends real input events.
   starts again below those that got another one, at most six rounds. The first mount below a container therefore needs two.
 - Taffy takes only lengths and percentages as minimum and maximum width. The engine measures a box with `min-content`,
   `max-content` or `fit-content` there first. As a minimum or maximum height these keywords are no limit.
-- The first `<legend>` of a `<fieldset>` stands above the padding and is no flex or grid item. It does not lie over the border. A
+- The first `<legend>` of a `<fieldset>` stands above the padding and is no flex or grid item. As in Chrome its margin
+  above does not count, and a negative one below takes no more than its height. It does not lie over the border. A
   legend with `float` or an absolute position is a plain child, as in browsers. Boxes do not float yet.
 
 ### Transforms
