@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { ChangeBatch } from '../dist/index.js'
 import { caretSteps } from './carets.mjs'
-import { artifacts, FONT, NOTCH, packBatch, preparePage, runGodot } from './lib.mjs'
+import { artifacts, FONT, mountBatch, NOTCH, packBatch, preparePage, runGodot } from './lib.mjs'
 
 const page = await preparePage('controls')
 const { nodes } = page.chrome
@@ -97,6 +97,9 @@ const mediaSteps = [
   [addClass(host, ''), (s) => assert.equal(s.control.visible, true)],
   [apply((batch) => batch.remove(host.id)), (s) => assert.deepEqual([s.control, s.alive], [{}, true])],
   [{ do: 'late', id: host.id }, (s) => assert.equal(s.holders, 1, 'only the test holds the picture')],
+  // A picture and a running animation in one page that goes.
+  [{ do: 'late', id: grow.id }, (s) => assert.equal(s.holders, 2, 'the page holds it too')],
+  [apply((batch) => batch.remove(1)), (s) => assert.deepEqual([s.holders, s.events], [1, []])],
 ]
 const mediaJob = {
   ...media.job, mode: 'input', prevent: [], listen: ['transitionend', 'animationstart'], texts: [], scroller: 1,
@@ -539,6 +542,70 @@ step('texts that nobody shows have a limit', () => {
   const many = Array.from({ length: 100 }, (_, round) => ({ batch: write((index) => `${round} ${index} ${'many short words '.repeat(12)}`) }))
   const bytes = looks(many).map((look) => look.stats.idle_text_bytes)
   assert.ok(Math.max(...bytes) > 3.75 * 2 ** 20 && Math.max(...bytes) <= 4 * 2 ** 20, `${Math.max(...bytes)} bytes`)
+})
+
+// ------------------------------------------------ a page that goes
+
+const removal = (id) => {
+  const batch = new ChangeBatch()
+  batch.remove(id)
+  return packBatch(batch.take()).toString('base64')
+}
+// Boxes that Godot draws outside of the box they are in: fixed, above others, cut by round corners, with a mask, and parts of controls.
+const layers = (part) => preparePage('goes', {
+  html: `<main><p>What stays</p>${part}<ul><li>and more</li></ul></main>`,
+  css: `body { margin: 0; font: 16px Inter; background: white } #goes { position: relative; height: 0; opacity: 0.9 } #goes * { position: absolute }
+    .fixed { position: fixed !important; right: 0; bottom: 0; width: 80px; height: 80px; background: red }
+    .above { z-index: 5; top: 200px; width: 200px; height: 90px; background: green } .below { z-index: -1; top: 300px; width: 200px; height: 90px; background: blue }
+    .cut { top: 400px; width: 200px; height: 90px; overflow: hidden; border-radius: 30px; background: orange }
+    .mask { top: 500px; width: 200px; height: 90px; background: purple; mask-image: linear-gradient(black, transparent) } input { top: 600px }`,
+})
+const stays = fs.readFileSync((await layers('')).job.batch).toString('base64')
+const goes = await layers(`<section id="goes"><i class="fixed"></i><i class="above">above</i><i class="below"></i>
+  <div class="cut"><b class="above">cut</b></div><div class="mask">mask</div><input type="checkbox" checked><input type="range"></section>`)
+step('what goes does not show in the next picture', () => {
+  const shot = (name, more) => {
+    const picture = path.join(artifacts, `goes-${name}.png`)
+    fs.rmSync(picture, { force: true })
+    const { stats, log } = runGodot({ ...goes.job, mode: 'rects', picture, ...more }, { draw: true })
+    assert.deepEqual(log, [])
+    return [fs.readFileSync(picture), stats.waiting]
+  }
+  const batch = path.join(artifacts, 'goes.stays.batch')
+  fs.writeFileSync(batch, Buffer.from(stays, 'base64'))
+  const [[full], [left, waiting], [fresh]] = [shot('full'), shot('left', { leave: removal(goes.chrome.nodes.find((n) => n.attributes?.id === 'goes').id) }), shot('fresh', { batch })]
+  assert.ok(waiting > 0, 'before everything is freed')
+  assert.ok(!full.equals(fresh) && left.equals(fresh), 'the same picture as without it')
+})
+const visited = await preparePage('visited', {
+  html: `<main>${Array.from({ length: 700 }, (_, index) => `<div><p>Row ${index} <b>bold</b></p><input value="${index}"></div>`).join('')}</main>`,
+  css: 'div { border: 1px solid; overflow: hidden; border-radius: 4px }',
+})
+// The root stays, as in an app.
+const goers = visited.chrome.nodes.slice(visited.chrome.nodes.findIndex((node) => node.tag === 'main'))
+step('a change goes first while a page is freed', () => {
+  const change = new ChangeBatch()
+  change.setAttribute(1, 'style', 'color: red')
+  const next = packBatch(change.take()).toString('base64')
+  const { waiting, log } = runGodot({ ...visited.job, mode: 'rects', leave: removal(goers[0].id), next }, { draw: true })
+  assert.ok(waiting[0] > 256 && waiting[1] === waiting[0] && waiting[2] < waiting[1], `with the change, before its picture and after it: ${waiting}`)
+  assert.deepEqual(log, [])
+})
+step('a page that goes is freed in parts, and gives all of its memory back', () => {
+  const visits = { visits: 200, leave: removal(goers[0].id), again: mountBatch(goers).toString('base64') }
+  const { memory, waiting, changed, most, outside, freed, log } = runGodot({ ...visited.job, mode: 'visits', ...visits }, { timeout: 300_000 })
+  const parts = waiting.slice(1).map((left, index) => waiting[index] - left)
+  assert.ok(waiting[0] > 1400 && Math.max(...parts) <= Math.max(256, waiting[0] / 16), `in parts: ${waiting}`)
+  assert.deepEqual([...new Set(changed)], [1], 'one new picture, and none for what is freed later')
+  // The first visits fill caches.
+  const [early, late] = [memory.slice(20, 40), memory.slice(-20)].map((part) => [0, 1].map((kind) => Math.max(...part.map((bytes) => bytes[kind]))))
+  late.forEach((bytes, kind) => assert.ok(bytes <= early[kind] + 32 * 1024, `${['engine', 'Godot'][kind]}: ${early[kind]} bytes, then ${bytes}`))
+  assert.ok(most > waiting[0] && most <= 16384, `in one frame at most ${most} wait`)
+  assert.ok(outside[0] > 0 && freed > 0)
+  assert.deepEqual(outside.slice(1), [0, 0], 'outside the tree nothing waits')
+  // Godot reports an item or a text that nobody freed.
+  assert.deepEqual(log, [])
+  console.log(`     ${waiting.join(' ')} wait after each frame; KiB in the engine and in Godot: ${early.map((bytes) => bytes >> 10)}, then ${late.map((bytes) => bytes >> 10)}`)
 })
 
 // ------------------------------------------------ two fingers on a touch pad

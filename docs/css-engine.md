@@ -279,6 +279,12 @@ strings. So a document has one `ChangeBatch`, and every result of `take()` must 
 | `setNaturalSize(id, width, height)` | Intrinsic size of a replaced element, in CSS pixels |
 | `setFallbackText(id, text)` | Shows the `alt` of an `img` that failed. `null` or an empty text makes it a picture again |
 
+What `remove()` takes away is gone at once for the renderer: its events, focus, selection, transitions, textures and controls end
+in the same call, and the next picture does not show it. Only the memory comes back later, because to free the drawings and texts of a
+page takes longer than all the rest. `CssSurface` hides the outermost drawing, and frees the others in parts after the picture is
+drawn: 256 of each kind in a frame, or a sixteenth when more wait. More than 16,384 drawings or 1,024 texts do not wait, and a surface
+that leaves the tree frees everything at once.
+
 Special attributes:
 
 - `class`: a list of words. Only the words that changed cause work.

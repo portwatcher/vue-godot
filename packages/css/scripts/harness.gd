@@ -1,4 +1,4 @@
-# Loads one page in the CSS engine. Modes: "rects" (boxes, optional picture), "bench", "reuse", "texts", "blur" and "input".
+# Loads one page in the CSS engine. Modes: "rects" (boxes, optional picture), "bench", "reuse", "visits", "texts", "blur" and "input".
 # An exported app has the job inside and prints the answer to the log.
 class_name CssHarness
 extends SceneTree
@@ -33,7 +33,8 @@ func _initialize() -> void:
 		"bench": answer = await bench()
 		"input": answer = await input()
 		"reuse": answer = await reuse()
-		"texts": answer = texts()
+		"visits": answer = await visits()
+		"texts": answer = await texts()
 		"blur": answer = await blur()
 		_: answer = await rects()
 	var file := FileAccess.open(job.out, FileAccess.WRITE)
@@ -198,10 +199,25 @@ func rects() -> Dictionary:
 		var r: Rect2 = page.get_element_rect(id)
 		out.append([r.position.x, r.position.y, r.size.x, r.size.y])
 		lines.append(Array(page.get_line_rects(id)))
-	if job.has("picture"):
+	if job.has("leave"):
+		await process_frame
+		apply(page, unpack(Marshalls.base64_to_raw(job.leave)))
+		# The first picture without it, long before everything is freed.
+		await RenderingServer.frame_post_draw
+		if job.has("next"):
+			await process_frame
+			apply(page, unpack(Marshalls.base64_to_raw(job.next)))
+			var waiting := [page.take_stats().waiting]
+			for moment: Signal in [RenderingServer.frame_pre_draw, RenderingServer.frame_post_draw]:
+				await moment
+				waiting.append(page.take_stats().waiting)
+			page.free()
+			return {"waiting": waiting}
+	elif job.has("picture"):
 		# A slow computer blurs one picture in a frame.
 		for i in 30:
 			await process_frame
+	if job.has("picture"):
 		screen.get_texture().get_image().save_png(job.picture)
 	var answer := {"rects": out, "lines": lines, "stats": page.take_stats()}
 	page.free()
@@ -386,11 +402,69 @@ func reuse() -> Dictionary:
 	var memory := int(Performance.get_monitor(Performance.MEMORY_STATIC))
 	for step: String in job.steps:
 		times.append(measure.call(page, unpack(Marshalls.base64_to_raw(step))))
+	await swept(page)
 	memory = int(Performance.get_monitor(Performance.MEMORY_STATIC)) - memory
 	var rects: PackedFloat32Array = page.get_element_rects(PackedInt32Array(range(1, int(job.ids) + 1)))
 	var stats: Dictionary = page.take_stats()
 	page.free()
 	return {"mounts": mounts, "times": times, "memory": memory, "rects": rects, "stats": stats}
+
+
+## Waits until the surface has freed everything that is gone. Returns how much waited after each frame.
+func swept(page: Control) -> Array:
+	var waiting := [page.take_stats().waiting]
+	while waiting[-1] > 0:
+		await process_frame
+		waiting.append(page.take_stats().waiting)
+	return waiting
+
+
+## The page goes and comes again `visits` times on one surface, as when the user opens another page and goes back. Then the
+## surface leaves the tree, and at last it is freed, both while things wait.
+func visits() -> Dictionary:
+	var page := open_page()
+	var again := unpack(Marshalls.base64_to_raw(job.again))
+	var gone := unpack(Marshalls.base64_to_raw(job.leave))
+	var pictures := [0]
+	page.connect("picture_changed", func() -> void: pictures[0] += 1)
+	var memory := []
+	var waiting := []
+	var changed := []
+	for i in int(job.visits):
+		await process_frame
+		await process_frame
+		pictures[0] = 0
+		apply(page, gone)
+		waiting = await swept(page)
+		await process_frame
+		changed.append(pictures[0])
+		memory.append([page.get_heap_bytes(), int(Performance.get_monitor(Performance.MEMORY_STATIC))])
+		apply(page, again)
+	await process_frame
+	await process_frame
+	apply(page, gone)
+	var before: int = page.take_stats().waiting
+	# A script can change the page and ask for its layout again and again before the next frame.
+	var most := 0
+	for i in 10:
+		apply(page, again)
+		page.update_layout()
+		page.paint()
+		apply(page, gone)
+		most = maxi(most, page.take_stats().waiting)
+	root.remove_child(page)
+	var outside := [before, page.take_stats().waiting]
+	apply(page, again)
+	apply(page, gone)
+	outside.append(page.take_stats().waiting)
+	root.add_child(page)
+	apply(page, again)
+	await process_frame
+	await process_frame
+	apply(page, gone)
+	before = page.take_stats().waiting
+	page.free()
+	return {"memory": memory, "waiting": waiting, "changed": changed, "most": most, "outside": outside, "freed": before}
 
 
 ## Boxes and lines of the page after each of `steps`: a "batch", the "ratio" of another screen or one more "font".
@@ -412,6 +486,8 @@ func texts() -> Dictionary:
 			page.add_font(step.font.family, read_file(step.font.file))
 		if step.has("batch"):
 			apply(page, unpack(Marshalls.base64_to_raw(step.batch)))
+		page.update_layout()
+		await swept(page)
 		look.call()
 	page.free()
 	return {"looks": looks}

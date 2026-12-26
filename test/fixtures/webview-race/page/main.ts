@@ -319,7 +319,9 @@ async function latency(): Promise<void> {
   square.style.cssText =
     'position:fixed;left:0;top:0;width:32px;height:32px;background:#f00;will-change:transform'
   document.body.append(button)
+  const label = square.cloneNode() as HTMLElement
   if (config.square) document.body.append(square)
+  if (config.label) document.body.append(label)
   let shown = new Shown()
   // One round of these ends as it began.
   const steps: Record<string, () => void> = {
@@ -347,7 +349,7 @@ async function latency(): Promise<void> {
     new Promise((next, fail) => {
       const late = setTimeout(
         () => fail(new Error(`No picture of ${step}`)),
-        5000,
+        5000 + (config.rest ?? 0),
       )
       const onKey = (): void => {
         const seen = now()
@@ -356,6 +358,7 @@ async function latency(): Promise<void> {
         change()
         if (config.square)
           square.style.background = samples.length % 2 ? '#f00' : '#00f'
+        if (config.label) label.textContent = String(10 + samples.length)
         void host.shown().then(() => {
           const done = now()
           samples.push({
@@ -382,6 +385,7 @@ async function latency(): Promise<void> {
   answer.latency = samples
   button.remove()
   square.remove()
+  label.remove()
 }
 
 /** One step again and again, while the script takes samples of the process. */

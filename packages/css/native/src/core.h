@@ -173,6 +173,7 @@ void vgcss_computed(VgcssEngine *, uint32_t id, const uint8_t *name, size_t name
 bool vgcss_set_picture(VgcssEngine *, uint32_t id, float width, float height);
 bool vgcss_set_control(VgcssEngine *, uint32_t id, bool on);
 uint32_t vgcss_slot(const VgcssEngine *, uint32_t id, float *out);
+size_t vgcss_sweep(VgcssEngine *, size_t most);
 size_t vgcss_heap_bytes();
 }
 

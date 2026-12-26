@@ -29,6 +29,8 @@ fn visit(page: &mut Page, classes: &[&str], next: &mut u32, round: usize) {
     }
     page.engine.remove(first);
     page.flush();
+    // What the surface does in the frames after it, a part each time.
+    while page.engine.sweep(64) > 0 {}
     // The renderer gives numbers back, so the same ones come again.
     *next = 2;
 }
