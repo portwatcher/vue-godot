@@ -284,6 +284,106 @@ async function type(): Promise<void> {
   target.remove()
 }
 
+/** The time of the page and of the script at one moment: the closest of some answers. */
+function compareClocks(clock: () => number): {
+  page: number
+  script: number
+  error: number
+} {
+  const answers = Array.from({ length: 50 }, () => {
+    const start = now()
+    const script = clock()
+    const end = now()
+    return { page: (start + end) / 2, script, error: (end - start) / 2 }
+  })
+  return answers.reduce((best, next) => (next.error < best.error ? next : best))
+}
+
+/** Milliseconds from one frame to the next, the median of some. */
+async function interval(): Promise<number> {
+  const times: number[] = []
+  while (times.length < 40)
+    times.push(
+      await new Promise((done) => requestAnimationFrame(() => done(now()))),
+    )
+  const gaps = times.slice(1).map((time, index) => time - times[index])
+  return gaps.sort((a, b) => a - b)[gaps.length >> 1]
+}
+
+/** From a key to the picture with the change. The script knows the times of both, the page those between them. */
+async function latency(): Promise<void> {
+  const button = document.createElement('button')
+  button.style.cssText = 'position:fixed;right:0;bottom:0;width:8px;height:8px'
+  const square = document.createElement('div')
+  // A layer of its own, so that the host of WebKit finds its colour among the layers.
+  square.style.cssText =
+    'position:fixed;left:0;top:0;width:32px;height:32px;background:#f00;will-change:transform'
+  document.body.append(button)
+  if (config.square) document.body.append(square)
+  let shown = new Shown()
+  // One round of these ends as it began.
+  const steps: Record<string, () => void> = {
+    mount: () => (shown = new Shown()).mount(),
+    // The second row. The one in the middle, which `round` takes, is outside the window: Blink then makes no picture.
+    class: () => (shown.state.chosen = 1),
+    unmount: () => shown.unmount(),
+  }
+  for (let index = 0; index < config.warm; index++) {
+    for (const change of Object.values(steps)) {
+      change()
+      await nextTick()
+      await host.frame()
+    }
+  }
+  button.focus()
+  answer.interval = await interval()
+  const samples: {
+    step: string
+    seen: number
+    done: number
+    colour?: string
+  }[] = []
+  const pressed = (step: string, change: () => void): Promise<void> =>
+    new Promise((next, fail) => {
+      const late = setTimeout(
+        () => fail(new Error(`No picture of ${step}`)),
+        5000,
+      )
+      const onKey = (): void => {
+        const seen = now()
+        host.mark?.(`race-seen-${samples.length}`)
+        while (now() - seen < (config.waste ?? 0));
+        change()
+        if (config.square)
+          square.style.background = samples.length % 2 ? '#f00' : '#00f'
+        void host.shown().then(() => {
+          const done = now()
+          samples.push({
+            step,
+            seen,
+            done,
+            ...(config.square && { colour: host.colour?.(16, 16) }),
+          })
+          clearTimeout(late)
+          next()
+        })
+      }
+      addEventListener('keydown', onKey, { capture: true, once: true })
+      // The script answers at once and presses the key later.
+      call('press').catch(fail)
+    })
+  if (host.clock) answer.clocks = [compareClocks(host.clock)]
+  await call('times?part=start')
+  for (let index = 0; index < config.rounds; index++)
+    for (const [step, change] of Object.entries(steps))
+      await pressed(step, change)
+  await wait(300)
+  await call('times?part=end')
+  answer.latency = samples
+  button.remove()
+  square.remove()
+}
+
 /** One step again and again, while the script takes samples of the process. */
 async function profile(): Promise<void> {
   let shown = new Shown()
@@ -338,7 +438,7 @@ async function run(): Promise<void> {
   await usage('mounted')
   if (config.phases.includes('steps')) await steps(first, mounted)
   else first.unmount()
-  const phases = { cost, idle, type, profile }
+  const phases = { cost, idle, type, latency, profile }
   for (const [name, phase] of Object.entries(phases)) {
     if (!config.phases.includes(name as keyof typeof phases)) continue
     // One test that fails must not take the others away.
@@ -350,6 +450,7 @@ async function run(): Promise<void> {
     await wait(300)
   }
   await usage('end')
+  answer.renderer = host.renderer()
 }
 
 run()

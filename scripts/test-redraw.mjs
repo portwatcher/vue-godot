@@ -6,7 +6,7 @@
 //
 // The window lies behind all others, where macOS does not hold it to the pace of the display, so a clock with `--fps`
 // sets the pace. Needs the release library of `packages/css`.
-import { execFileSync, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -20,6 +20,7 @@ import {
   project,
   VIEWPORT,
 } from '../packages/dom/scripts/lib.mjs'
+import { buildLibrary, QUIET } from './bench-webview-build.mjs'
 import { at, median } from './bench-webview-report.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -84,12 +85,7 @@ if (process.platform === 'darwin') {
   // No icon in the Dock, no focus, and it draws when other windows cover it.
   const quiet = path.join(artifacts, 'quiet.dylib')
   fs.rmSync(quiet, { force: true })
-  execFileSync('clang', [
-    ...['-O2', '-dynamiclib', '-framework', 'AppKit', '-framework', 'Carbon'],
-    ...['-o', quiet],
-    path.join(root, 'test/fixtures/webview-race/godot/quiet.m'),
-  ])
-  env.DYLD_INSERT_LIBRARIES = quiet
+  env.DYLD_INSERT_LIBRARIES = buildLibrary(quiet, QUIET)
 }
 let output = ''
 const started = Date.now()
