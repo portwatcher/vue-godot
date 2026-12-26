@@ -148,8 +148,8 @@ pub struct Engine {
     pub rem: f32,
     /// `overflow` of `html` and `body`: the first that is set belongs to the page.
     pub page_overflow: [taffy::geometry::Point<taffy::style::Overflow>; 2],
-    /// Background of `html` and `body`: the first that is set covers the page.
-    pub canvas: [Rgba; 2],
+    /// What the last paint drew as the background of the page, see `page_background`.
+    pub canvas: (NodeId, Rgba),
     pub scroll: Scrolling,
     pub input: Input,
     pub(crate) selection: Selection,
@@ -329,7 +329,7 @@ impl Engine {
             host,
             rem: 16.0,
             page_overflow: [PAGE_VISIBLE; 2],
-            canvas: [Rgba::TRANSPARENT; 2],
+            canvas: (NONE, Rgba::TRANSPARENT),
             scroll: Scrolling::default(),
             input: Input::default(),
             selection: Selection::default(),
@@ -1074,7 +1074,13 @@ impl Engine {
         children.iter().find(is_body).copied().unwrap_or(NONE)
     }
 
-    /// `overflow` and the background of `html`, or else of `body`, belong to the whole page.
+    /// The background of `html`, or else of `body`, belongs to the whole page. Without one the node is `NONE`.
+    pub fn page_background(&self) -> (NodeId, Rgba) {
+        let shown = |node: NodeId| self.nodes.get(node as usize).map(|n| (node, n.style.background)).filter(|(_, color)| color.a > 0.0);
+        shown(self.root).or_else(|| shown(self.body())).unwrap_or((NONE, Rgba::TRANSPARENT))
+    }
+
+    /// `overflow` of `html`, or else of `body`, belongs to the whole page.
     fn move_to_page(&mut self, node: NodeId, style: Rc<Style>) -> Rc<Style> {
         let is_body = self.nodes[node as usize].parent == self.root
             && self.nodes[node as usize].element.as_ref().is_some_and(|e| e.tag == self.names.body);
@@ -1086,9 +1092,6 @@ impl Engine {
         if slot == 0 || self.page_overflow[0] == PAGE_VISIBLE {
             self.page_overflow[slot] = std::mem::replace(&mut own.layout.overflow, PAGE_VISIBLE);
             own.clips = false;
-        }
-        if slot == 0 || self.canvas[0].a == 0.0 {
-            self.canvas[slot] = std::mem::replace(&mut own.background, Rgba::TRANSPARENT);
         }
         Rc::new(own)
     }

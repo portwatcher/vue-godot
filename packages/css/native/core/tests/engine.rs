@@ -6,6 +6,7 @@ use vuegodot_css_core::engine::{flag, hosted, Env};
 use vuegodot_css_core::host::hold;
 use vuegodot_css_core::style::Case;
 use vuegodot_css_core::table::{media_matches, MediaEnv};
+use vuegodot_css_core::value::Rgba;
 
 #[test]
 fn a_node_goes_before_a_child_or_to_the_end() {
@@ -412,6 +413,47 @@ fn a_colour_change_repaints_one_box_and_does_not_lay_out() {
     page.flush();
     assert_eq!(page.log.borrow().boxes, 1);
     assert_eq!((page.engine.stats.painted, page.engine.stats.measured, page.engine.stats.boxes_built), (1, 0, 0));
+}
+
+/// The fills that the items of `html` and `body` hold.
+fn fills(page: &mut Page) -> [Vec<Rgba>; 2] {
+    page.flush();
+    [1, 2].map(|id| {
+        let item = page.engine.item_of(page.engine.node_of(id));
+        page.log.borrow().boxes_in.get(&item).into_iter().flatten().map(|b| b.fill).filter(|f| f.a > 0.0).collect()
+    })
+}
+
+#[test]
+fn the_background_of_the_page_follows_html_and_body() {
+    const RED: Rgba = Rgba { r: 1.0, g: 0.0, b: 0.0, a: 1.0 };
+    const LIME: Rgba = Rgba { r: 0.0, g: 1.0, b: 0.0, a: 1.0 };
+    const BLUE: Rgba = Rgba { r: 0.0, g: 0.0, b: 1.0, a: 1.0 };
+    let mut page = Page::new(&[(1, 0, "html", "", "display: block"), (2, 1, "body", "", "display: block; height: 9px; background: red"), (3, 2, "div", "", "height: 5px")]);
+    let look = |page: &mut Page, id: u32, style: &str| page.engine.set_attribute(id, "style", Some(style));
+    assert_eq!(fills(&mut page), [vec![RED], vec![]]);
+    // The other boxes stay as they are.
+    page.engine.stats = Default::default();
+    look(&mut page, 2, "display: block; height: 9px; background: lime");
+    assert_eq!(fills(&mut page), [vec![LIME], vec![]]);
+    assert_eq!((page.engine.stats.painted, page.engine.stats.measured), (2, 0));
+    assert_eq!(page.engine.computed(2, "background-color", 0), "rgb(0, 255, 0)");
+    // With a background of `html`, `body` draws its own.
+    look(&mut page, 1, "display: block; background: blue");
+    assert_eq!(fills(&mut page), [vec![BLUE], vec![LIME]]);
+    look(&mut page, 1, "display: block; background: red");
+    assert_eq!(fills(&mut page), [vec![RED], vec![LIME]]);
+    look(&mut page, 1, "display: block");
+    assert_eq!(fills(&mut page), [vec![LIME], vec![]]);
+    look(&mut page, 2, "display: block; height: 9px");
+    assert_eq!(fills(&mut page), [vec![], vec![]]);
+    // It goes and comes with `body`.
+    look(&mut page, 2, "display: block; height: 9px; background: red");
+    assert_eq!(fills(&mut page), [vec![RED], vec![]]);
+    page.engine.take_out(2);
+    assert_eq!(fills(&mut page)[0], []);
+    page.engine.insert(2, 1, 0);
+    assert_eq!(fills(&mut page), [vec![RED], vec![]]);
 }
 
 #[test]

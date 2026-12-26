@@ -59,6 +59,20 @@ fn an_opacity_transition_runs_without_drawing_and_sends_its_events() {
 }
 
 #[test]
+fn the_background_of_the_page_moves() {
+    let mut page = Page::new(&[(1, 0, "html", "", "display: block"), (2, 1, "body", "", "display: block; background: black; transition: background-color 100ms linear")]);
+    page.listen();
+    page.frame(0.0);
+    page.style(2, "display: block; background: white; transition: background-color 100ms linear");
+    page.flush();
+    assert_eq!(kinds(&page.frame(16.0)), ["transitionrun background-color", "transitionstart background-color"]);
+    page.frame(66.0);
+    let item = page.engine.item_of(page.engine.node_of(1));
+    let fill = page.log.borrow().boxes_in[&item][0].fill;
+    assert!(fill.r > 0.1 && fill.r < 0.9, "{fill:?}");
+}
+
+#[test]
 fn a_new_element_does_not_move_and_a_change_back_takes_the_time_that_passed() {
     let mut page = one("width: 100px; transition: width 100ms linear");
     assert!(page.engine.moving.is_empty());
