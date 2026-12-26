@@ -54,13 +54,15 @@ permissions/internet=true
 }
 
 /** Exports a release app, signed with GODOT_ANDROID_KEYSTORE_RELEASE_PATH, _USER and _PASSWORD, or with the debug key of the SDK. */
-async function exportApp(godot, projectDir) {
+async function exportApp(godot, projectDir, suiteEnv) {
   const apk = path.join(projectDir, 'suite.apk')
   const env = {
     GODOT_ANDROID_KEYSTORE_RELEASE_PATH: path.join(os.homedir(), '.android/debug.keystore'),
     GODOT_ANDROID_KEYSTORE_RELEASE_USER: 'androiddebugkey',
     GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD: 'android',
     ...process.env,
+    // Godot runs the script of the suite when it saves the scene, and leaves it out if that fails.
+    ...suiteEnv,
     // Godot stops the adb server when it ends, and other programs use the one of the usual port.
     ANDROID_ADB_SERVER_PORT: '5039',
   }
@@ -68,7 +70,7 @@ async function exportApp(godot, projectDir) {
     runAsync(godot, godotCommandArguments(['--headless', '--audio-driver', 'Dummy', '--path', projectDir, ...args]), { env, timeout: 300_000 })
   await run('--import')
   const { stdout, stderr } = await run('--export-release', 'Android', apk)
-  if (!fs.existsSync(apk)) throw new Error(`Godot wrote no APK\n${stdout}\n${stderr}`)
+  if (!fs.existsSync(apk) || !stdout.includes('SCRIPT_LOADED')) throw new Error(`Godot wrote no app with the suite\n${stdout}\n${stderr}`)
   console.log(`[android-suite] ${(fs.statSync(apk).size / 1e6).toFixed(1)} MB`)
   return apk
 }
@@ -88,7 +90,7 @@ export const app = {
 /** Resolves to the output of the app. It has `ports` of this computer as its own, for TCP. */
 export async function runOnAndroid(godot, projectDir, { env, ports = [], timeout }) {
   writeAndroidProject(projectDir, env)
-  const apk = await exportApp(godot, projectDir)
+  const apk = await exportApp(godot, projectDir, env)
   const lines = []
   let log
   try {
