@@ -509,6 +509,11 @@ node scripts/bench-webview.mjs --phases latency --rounds 40
   WebKit has a table of its own.
 - All times use one clock of macOS. The page compares its clock with it: the error
   is below 0.02 ms.
+- One core is kept busy during the whole measurement (`steady.c`), and the report has the
+  clock of the processor. With little to do, macOS lowers the clock and moves an app to
+  the slow cores and back. On an M3 Pro the same mount then took 6.5 ms in one process of
+  Blink and 20 ms in another, 12 to 32 ms in vue-godot and 18 to 40 ms in WebKit. With a
+  busy core they differ by about 10 % at most. `--no-steady` measures the computer as it is at rest.
 - A run counts only with a frame each 16.7 ms and with a real graphics processor.
   Blink without a window could also draw in software.
 - `class` changes the second row. The other tests take the one in the middle, which

@@ -11,7 +11,7 @@
 // virtual DOM. This needs `vue-vapor` and a DOM that supports it; VAPOR_CHECKOUT names another checkout that has them.
 //
 // `--phases latency` measures from a key to its picture, and runs alone. `--waste 20`, `--square` and `--no-records` check
-// the measurement itself.
+// the measurement itself. `--no-steady` lets macOS lower the clock of the processor, as on a computer with nothing to do.
 //
 // More engines for single questions: blink-jitless, godot-low (only with --phases idle), godot-default (only with latency).
 //
@@ -67,6 +67,7 @@ const { values } = parseArgs({
     waste: { type: 'string', default: '0' },
     square: { type: 'boolean', default: false },
     records: { type: 'boolean', default: true },
+    steady: { type: 'boolean', default: true },
   },
   allowNegative: true,
 })
@@ -393,6 +394,8 @@ if (!values['skip-build']) {
 
 const server = await startServer(site)
 const runs = []
+const steady =
+  latency && values.steady && start(path.join(artifacts, 'steady'), [])
 process.on('SIGINT', () => process.exit(130))
 try {
   for (let round = 0; round < Number(values.starts); round++) {
@@ -503,5 +506,6 @@ try {
   }
 } finally {
   server.close()
+  if (steady) await steady.stop()
 }
 if (!values.profile) (latency ? printLatency : printReport)(runs)

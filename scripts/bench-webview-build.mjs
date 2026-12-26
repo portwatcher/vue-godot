@@ -401,9 +401,7 @@ export function buildLibrary(target, sources) {
 
 /** The host of WKWebView, the tool that reads processor time and memory, and the app of Godot without an icon in the Dock. */
 export async function buildMacHosts(css, { vapor = false } = {}) {
-  const [host, usage] = ['webview-host', 'usage'].map((name) =>
-    path.join(artifacts, name),
-  )
+  const host = path.join(artifacts, 'webview-host')
   for (const mode of vapor ? [false, true] : [false]) {
     const app = path.join(artifacts, mode ? 'race-vapor.app' : 'race.app')
     exportGodot(await buildGodotProject(css, { vapor: mode }), 'macos', app)
@@ -420,9 +418,17 @@ export async function buildMacHosts(css, { vapor = false } = {}) {
     ['-O', '-o', host, path.join(fixture, 'webkit/main.swift')],
     { stdio: 'inherit' },
   )
-  execFileSync('clang', ['-O2', '-o', usage, path.join(fixture, 'usage.c')], {
-    stdio: 'inherit',
-  })
+  for (const name of ['usage', 'steady'])
+    execFileSync(
+      'clang',
+      [
+        '-O2',
+        '-o',
+        path.join(artifacts, name),
+        path.join(fixture, `${name}.c`),
+      ],
+      { stdio: 'inherit' },
+    )
 }
 
 /** The app around the WebView of Android: a manifest, one class and the page. It needs no Gradle. */
