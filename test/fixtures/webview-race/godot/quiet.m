@@ -73,7 +73,17 @@ static void send_to_window(id app, SEL name, NSEvent *event) {
 	}
 }
 
+/** macOS counts the input of the keyboard and the mouse, and these keys are to be like it. */
+static uint32_t pressed = 1;
+static uint32_t count_pressed(CGEventSourceStateID state, CGEventType type) {
+	return pressed;
+}
+__attribute__((used, section("__DATA,__interpose"))) static struct {
+	const void *replacement, *original;
+} counter = { (const void *)count_pressed, (const void *)CGEventSourceCounterForEventType };
+
 static void press(NSString *text) {
+	pressed++;
 	NSWindow *window = NSApp.windows.firstObject;
 	for (NSNumber *type in @[ @(NSEventTypeKeyDown), @(NSEventTypeKeyUp) ]) {
 		// Key code 0 is the A of an American keyboard.
