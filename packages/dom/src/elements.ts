@@ -219,6 +219,9 @@ abstract class TextControl extends FormControl {
   private get isText(): boolean {
     return this.native && /^(textarea|text|search|tel|url|password|email|number)$/.test(this.type) && !this._matchesState('disabled')
   }
+  override _takesKeys(): boolean {
+    return this.isText && !this.hasAttribute('readonly')
+  }
   override _keepSelection(): (() => void) | null {
     const { _bridge: bridge } = this.ownerDocument
     const old = this.isText && this.ownerDocument.activeElement === this ? bridge.read()?.getTextState(this._id) : null
@@ -714,8 +717,17 @@ export class HTMLSelectElement extends FormControl {
   showPicker(): void {
     if (isDisabled(this)) throw new DOMException('The control is disabled', 'InvalidStateError')
     if (this.list) return
-    this.list = openOptions(this, () => (this.list = null))
+    const { _bridge: bridge } = this.ownerDocument
+    this.list = openOptions(this, () => {
+      this.list = null
+      bridge.checkKeys()
+    })
     this.list.show()
+    bridge.checkKeys()
+  }
+  /** The list opens when the press ends. */
+  override _takesKeys(pressed: boolean): boolean {
+    return this.list !== null || pressed
   }
   override _activate(): void {
     if (this.isConnected) this.showPicker()

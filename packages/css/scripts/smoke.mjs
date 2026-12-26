@@ -201,6 +201,68 @@ const cursorSteps = [
 ]
 const cursorJob = { ...cursors.job, mode: 'input', prevent: [], listen: [], texts: [], scroller: 1, values: pointed.map((node) => [node.id, 'cursor']) }
 
+// ------------------------------------------------ states that restyle other elements, as in Chrome
+
+/** Rules with `~`, `+` and `:has()`, and elements that have the state and no such rule. The first one is of daisyUI. */
+const BESIDE = [
+  '.menu:not(:hover) [tabindex]:first-child:focus:not(:checked) ~ .list { width: 61px }',
+  '.over:hover ~ .later { width: 62px }',
+  '.over:hover + .next { width: 63px }',
+  '.box:has(.on:checked) ~ .far { width: 64px }',
+  '.before:has(+ .over:hover) { width: 65px }',
+  '.box:has(~ .later:focus) + .far { width: 66px }',
+  // With a class: Chrome does not look again at such a rule when a state changes outside of the element with `:has()`.
+  '.pane:has(:is(.named .leaf)) { width: 67px }',
+  '.pane:has(:is(.named ~ .around .leaf)) { width: 68px }',
+]
+const block = (id, inside = '', more = '') => `<div id="${id}" class="${id.replace(/-?\d*$/, '')}" ${more}>${inside}</div>`
+/** The mouse goes over the first ones, then `focus()`, a tick and a class. Most come twice, and other elements between. */
+const DEEDS = ['over', 'plain', 'over', 'later', 'menu', 'focus trigger', 'over', 'trigger', 'plain', 'focus later-3', 'focus plain', 'focus trigger', 'focus later-3', 'tick on', 'over', 'untick on', 'tick on', 'tick off', 'focus trigger', 'untick on', 'name around', 'unname around', 'name plain', 'unname plain']
+const beside = await preparePage('beside', {
+  html: `<main>${block('menu', block('trigger', '', 'tabindex="0"') + block('list') + block('row', block('list-2')))}${block('before')}${block('over')}${block('next')}${block('later', '', 'tabindex="0"')}${block('row-2', block('later-2'))}
+    ${block('plain', '', 'tabindex="0"')}${block('around', block('pane', block('leaf')))}${block('box', '<input type="checkbox" id="on" class="on"><input type="checkbox" id="off">')}${block('far')}${block('far-2')}${block('later-3', '', 'tabindex="0"')}</main>`,
+  // The boxes stay in their rows, so each deed finds its element in the middle of its first box. The rows are low, because
+  // Godot without a window sends a move of the mouse only within the first 64 pixels.
+  css: `* { cursor: default } body { margin: 0 } div { width: 60px; min-height: 4px } input { display: block; margin: 0; width: 4px; height: 4px } ${BESIDE.join(' ')}`,
+  async play(tab, all) {
+    const played = []
+    for (const deed of DEEDS) {
+      const [id, what] = deed.split(' ').reverse()
+      const at = middle(all.find((node) => node.attributes?.id === id) ?? assert.fail(`no element ${id}`))
+      if (!what) await tab.mouse.move(...at)
+      else {
+        await tab.evaluate(([id, what]) => {
+          const node = document.getElementById(id)
+          if (what === 'focus') node.focus()
+          else if (what.endsWith('tick')) node.checked = what === 'tick'
+          else node.classList.toggle('named', what === 'name')
+        }, [id, what])
+      }
+      played.push(await tab.evaluate(() => Object.fromEntries([...document.querySelectorAll('main div')].map((node) => [node.id, getComputedStyle(node).width]))))
+    }
+    return played
+  },
+})
+const { nodes: besideNodes, played } = beside.chrome
+const boxes = besideNodes.filter((node) => node.tag === 'div')
+const CHECKED = 1 << 6
+const inputOf = (node, what) => {
+  if (!what) return { do: 'move', at: middle(node) }
+  if (what === 'focus') return { do: 'focus', id: node.id }
+  if (what.endsWith('tick')) return apply((batch) => batch.setState(node.id, CHECKED, what === 'tick'))
+  return addClass(node, what === 'name' ? 'named' : '')
+}
+const besideSteps = DEEDS.map((deed, index) => {
+  const [id, what] = deed.split(' ').reverse()
+  return [inputOf(besideNodes.find((node) => node.attributes?.id === id), what), (s) => assert.deepEqual(Object.fromEntries(boxes.map((node) => [node.attributes.id, s.values[`${node.id} width`]])), played[index], deed)]
+})
+const besideJob = { ...beside.job, mode: 'input', prevent: [], listen: [], texts: [], scroller: 1, values: boxes.map((node) => [node.id, 'width']) }
+// Each rule begins and ends to be true at least once in Chrome, or the steps prove nothing.
+for (const [index, rule] of BESIDE.entries()) {
+  const seen = played.map((widths) => Object.values(widths).includes(`${61 + index}px`))
+  assert.ok(seen.some((is, at) => is && !seen[at - 1]) && seen.some((is, at) => !is && seen[at - 1]), `Chrome shows ${rule} in some steps: ${seen}`)
+}
+
 // ------------------------------------------------ text that the mouse selects
 
 const chosen = await preparePage('chosen', {
@@ -239,7 +301,7 @@ chosenJob.errors = ['WARNING: This display has no clipboard, so copy, cut and pa
 
 let failed = 0
 let total = 0
-for (const [pageJob, list] of [[job, steps], [mediaJob, mediaSteps], [partJob, partSteps], [mouseJob, mouseSteps], [restJob, restSteps], [cursorJob, cursorSteps], [chosenJob, chosenSteps]]) {
+for (const [pageJob, list] of [[job, steps], [mediaJob, mediaSteps], [partJob, partSteps], [mouseJob, mouseSteps], [restJob, restSteps], [cursorJob, cursorSteps], [besideJob, besideSteps], [chosenJob, chosenSteps]]) {
   const answer = runGodot({ ...pageJob, steps: list.map(([step]) => step) })
   for (const [index, [step, check]] of list.entries()) {
     total++
@@ -332,6 +394,60 @@ for (const [from, to] of [[420, 480], [420, 320], [160, 420]]) {
     assert.deepEqual(moved, fresh)
   })
 }
+// ------------------------------------------------ absolute boxes without `top` or `left`
+
+const BUTTON = '<button>Open</button>'
+/** `@` is the absolute box, once as a block and once as inline content. */
+const PLACED = [
+  // The menu of a dropdown is below its button.
+  ['', `<div class="dropdown">${BUTTON}@</div>`],
+  ['text-align: right', `<div class="dropdown">${BUTTON}@</div>`],
+  ['display: flex', `<div class="dropdown">${BUTTON}@</div>`],
+  ['position: relative', `${BUTTON}@`],
+  ['position: relative; text-align: right', `${BUTTON}@`],
+  ['position: relative', 'Some words before @ and some after it'],
+  ['position: relative', 'Many words that need more than one line, and a last one@'],
+  ['position: relative', 'Many words that need more than@ one line, and a last one'],
+  ['position: relative; text-align: center', 'Many words that need <b>more than one line@</b>, and a last one'],
+  ['position: relative; text-align: center', 'One line<br>@'],
+  ['position: relative; text-align: center', 'Words before @ a block<p>and in it</p>'],
+  ['position: relative; text-align: center', '<p>After a block</p> @ <p>and before one</p>'],
+  ['position: relative; padding: 7px 11px', ' \n @'],
+  ['position: relative', 'One<i class="placed" style="display: block; top: 0; left: 0"></i>@'],
+  ['position: relative; direction: rtl', '@'],
+  // Each side counts alone.
+  ['position: relative', `${BUTTON}@`, 'left: 3px'],
+  ['position: relative', `${BUTTON}@`, 'right: 3px'],
+  ['position: relative', `${BUTTON}@`, 'left: 0; right: 0; width: auto'],
+  ['position: relative', `${BUTTON}@`, 'top: 3px'],
+  ['position: relative', `${BUTTON}@`, 'top: 100%'],
+  // Other rules: the content does not count.
+  ['position: relative; display: flex', `${BUTTON}@`],
+  ['position: relative; display: flex; justify-content: center; align-items: center', `${BUTTON}@`],
+  ['position: relative; display: grid', `Words${BUTTON}@`],
+]
+const placed = await preparePage('placed', {
+  html: `<main>${PLACED.flatMap(([around, content, own = '']) => ['block', 'inline'].map((display) => `<section style="${around}">${content.replace('@', `<i class="placed" style="display: ${display}; ${own}"></i>`)}</section>`)).join('')}</main>`,
+  css: `body { margin: 0; font: 16px / 20px "${FONT.family}" } main { display: grid; gap: 40px; width: 200px; padding: 10px } p { margin: 0 } b { font-weight: inherit }
+    button { box-sizing: border-box; width: 60px; height: 40px; border: 0; padding: 0; font: inherit; vertical-align: top } .dropdown { position: relative; display: inline-block }
+    .placed { position: absolute; margin-top: 4px; width: 30px; height: 12px }`,
+})
+const placedRects = runGodot({ ...placed.job, mode: 'rects' }).rects
+const sections = placed.chrome.nodes.filter((node) => node.tag === 'section')
+for (const [index, section] of sections.entries()) {
+  const [around, content, own = ''] = PLACED[index >> 1]
+  step(`an absolute ${index % 2 ? 'inline element' : 'block'} (${own}) in "${around}": ${content}`, () => {
+    const boxes = placed.chrome.nodes.filter((node) => node.id >= section.id && node.id < (sections[index + 1]?.id ?? Infinity) && node.attributes?.class === 'placed')
+    assert.ok(boxes.length > 0)
+    const inSection = (rects, { id }) => rects(id).map((value, i) => value - (i < 2 ? rects(section.id)[i] : 0))
+    for (const box of [section, ...boxes]) {
+      const [here, chrome] = [inSection((id) => placedRects[id - 1], box), inSection((id) => placed.chrome.nodes[id - 1].rect, box)]
+      // Letters can be some hundredths of a pixel wider here.
+      assert.ok(chrome.every((value, i) => Math.abs(value - here[i]) < 0.3), `${here} and in Chrome ${chrome}`)
+    }
+  })
+}
+
 // ------------------------------------------------ texts that are shaped already
 
 const shown = await preparePage('same-texts')
@@ -365,6 +481,31 @@ step('texts that nobody shows have a limit', () => {
   const bytes = looks(many).map((look) => look.stats.idle_text_bytes)
   assert.ok(Math.max(...bytes) > 3.75 * 2 ** 20 && Math.max(...bytes) <= 4 * 2 ** 20, `${Math.max(...bytes)} bytes`)
 })
+
+// ------------------------------------------------ two fingers on a touch pad
+
+const long = await preparePage('fingers', {
+  html: '<main><div id="long"><p></p></div></main>',
+  css: 'body { margin: 0 } #long { height: 300px; overflow: auto } p { margin: 0; height: 90000px }',
+})
+const [longBox, longText] = [(n) => n.attributes?.id === 'long', (n) => n.tag === 'p'].map((test) => long.chrome.nodes.find((n) => n.tag && test(n)).id)
+/** Points of the system for each event: one step, slow, fast, and the way after the fingers are up. */
+const PANS = [[30], Array(40).fill(0.25), Array(10).fill(120), [...Array(5).fill(20), ...Array.from({ length: 30 }, (_, index) => 20 * 0.875 ** (index + 1))], [-30]]
+// A page of twice the size moves by half as many of its pixels, so that it stays below the fingers. The screen has the scale 1 here.
+for (const scale of [1, 2]) {
+  step(`two fingers move a page of scale ${scale} exactly as far, once for each event`, () => {
+    const answer = runGodot({ ...long.job, mode: 'input', prevent: [], listen: ['wheel'], texts: [], scroller: longBox, steps: PANS.map((deltas) => ({ do: 'pan', at: [30, 30], deltas, scale, wait: 0.2 })) })
+    let way = 0
+    for (const [index, deltas] of PANS.entries()) {
+      way += deltas.reduce((sum, delta) => sum + delta, 0) / scale
+      const { scroll, events } = answer.steps[index]
+      assert.ok(Math.abs(scroll - way) < 0.01, `${scroll} and not ${way} after gesture ${index}`)
+      assert.deepEqual(events.filter((event) => event.startsWith('wheel')), Array(deltas.length).fill(`wheel:${longText}`))
+    }
+  })
+}
+
+// ------------------------------------------------ another density
 
 const hidden = await preparePage('blurs')
 step('a new density makes the blurred pictures again', () => {

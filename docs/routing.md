@@ -210,6 +210,10 @@ Use `onAppLifecycleEvent()` for Android back requests and window close
 requests. Route back through the highest-priority UI layer first: open modal,
 screen stack, router history, then app-specific quit/confirm behavior.
 
+For a close request that waits for the user, set `application/config/auto_accept_quit=false`
+in the project settings and call `get_tree().quit()` when the user agrees. Godot ends
+the app at the request otherwise.
+
 ```ts
 import { onAppLifecycleEvent } from '@vue-godot/device/system'
 

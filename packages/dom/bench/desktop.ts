@@ -276,6 +276,29 @@ export default class Desktop extends Control {
     equal('list: Page Down, and a letter that starts again at the top', [last, marked().slice(0, 5)], ['Row 59', 'Row 0'])
     await mouse.key('Escape')
 
+    // A window that takes the keyboard only on demand, as of `@vue-godot/desktop`, reads this of the control.
+    const keys = (): boolean => host.control.get_meta('vue_godot_keyboard_input', false) === true
+    const [press, choice, line] = await show('<button class="btn m-4">Go</button><select class="select m-4 w-40"><option>One</option><option>Two</option></select><input class="input m-4 w-60">')
+    let changes = 0
+    host.control.connect('vue_godot_keyboard_input_changed', new Callable(() => changes++))
+    const after = async (element: HTMLElement): Promise<boolean> => {
+      await mouse.click(element)
+      return keys()
+    }
+    equal('keys: a button leaves them to the other app', [await after(press), changes], [false, 0])
+    equal('keys: a list takes them', [await after(choice), overlay() !== undefined], [true, true])
+    await mouse.key('Escape')
+    equal('keys: Escape closes the list first', [overlay() === undefined, keys()], [true, true])
+    await mouse.key('Escape')
+    equal('keys: then it gives them back', keys(), false)
+    await after(choice)
+    await mouse.click(overlay()!.querySelectorAll('button')[1] as HTMLElement)
+    equal('keys: a click takes an entry and gives them back', [(choice as HTMLSelectElement).value, keys()], ['Two', false])
+    equal('keys: a field takes them', await after(line), true)
+    await mouse.key('Tab', { shift: true })
+    equal('keys: they stay on the way with Tab', [document.activeElement === choice, keys()], [true, true])
+    equal('keys: a button after it', await after(press), false)
+
     const [input] = (await show('<input type="color" value="#ff0000" class="m-4">')) as HTMLInputElement[]
     await mouse.click(input)
     equal('palette: beside its field', round(overlay()!.getBoundingClientRect()).slice(0, 2), [Math.round(input.getBoundingClientRect().x), Math.round(input.getBoundingClientRect().bottom + 4)])

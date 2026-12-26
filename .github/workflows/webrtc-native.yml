@@ -41,6 +41,68 @@ jobs:
       - name: Core tests
         run: npm run test:core --workspace=packages/webrtc
 
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            rust: aarch64-linux-android
+          - arch: x86_64
+            rust: x86_64-linux-android
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Install the locked NDK
+        run: |
+          version=$(node -p "require('./packages/godot-js-runtime/native/deps.lock.json').toolchains.androidNdk")
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$version" > /dev/null
+          test -d "$ANDROID_HOME/ndk/$version"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$version" >> "$GITHUB_ENV"
+
+      - name: Add the Rust target
+        working-directory: packages/webrtc/native
+        run: rustup target add ${{ matrix.rust }}
+
+      - name: Build (debug + release)
+        run: |
+          for target in template_debug template_release; do
+            npm run build:native --workspace=packages/webrtc -- --platform android --arch ${{ matrix.arch }} --target "$target"
+          done
+
+      # Without this the linker keeps all of the core, half as much again.
+      - name: Only the entry function is visible
+        run: |
+          for library in packages/webrtc/addon/vuegodot_webrtc/bin/*.so; do
+            test "$("$ANDROID_NDK_ROOT"/toolchains/llvm/prebuilt/*/bin/llvm-nm -D --defined-only --format=just-symbols "$library")" = vuegodot_webrtc_library_init
+            echo "$(basename "$library"): $(stat -c %s "$library") bytes, $(gzip -9c "$library" | wc -c) with gzip" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Keep the libraries
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-webrtc-android-${{ matrix.arch }}
+          path: packages/webrtc/addon/vuegodot_webrtc/bin/*.so
+          if-no-files-found: error
+
   macos:
     runs-on: macos-15
     timeout-minutes: 45

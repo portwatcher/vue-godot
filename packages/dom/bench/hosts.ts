@@ -45,6 +45,7 @@ export class NullHost implements ElementHost {
   queueTask(): void {}
   setPointerCapture(_id: number, _pointerId: number): void {}
   releasePointerCapture(_id: number, _pointerId: number): void {}
+  setKeyboardInput(_on: boolean): void {}
   focus(_id: number, _options?: { preventScroll?: boolean; focusVisible?: boolean }): boolean {
     return false
   }

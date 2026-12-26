@@ -63,7 +63,14 @@ export interface CssSurface extends Control {
 const BEHAVIOR = { auto: 0, instant: 1, smooth: 2 } as const
 const ALIGN = { start: 0, center: 1, end: 2, nearest: 3 } as const
 const PSEUDO = { '::before': 1, '::after': 2 } as const
+/**
+ * Meta data and signal of the control: the user works with the keys on the page now. A window of `@vue-godot/desktop` with
+ * `focus: 'on-demand'` reads them, under the same names.
+ */
+const KEYBOARD_INPUT_META = 'vue_godot_keyboard_input'
+const KEYBOARD_INPUT_SIGNAL = 'vue_godot_keyboard_input_changed'
 const NOWHERE: TextPlace = { node: 0, offset: 0 }
+
 const LAYER = { modal: 0, auto: 1, manual: 2 } as const
 
 export class SurfaceHost implements ElementHost {
@@ -98,6 +105,7 @@ export class SurfaceHost implements ElementHost {
     const surface = ClassDB.instantiate('CssSurface') as unknown as CssSurface
     this.surface = surface
     this.control = surface
+    surface.add_user_signal(KEYBOARD_INPUT_SIGNAL)
     this.batch.onFirst = () => void Promise.resolve().then(() => this.flush())
     surface.set_event_listener(new Callable((json) => this.receive(JSON.parse(String(json)) as HostEvent)))
   }
@@ -214,6 +222,11 @@ export class SurfaceHost implements ElementHost {
   }
   get focused(): NodeId {
     return this.ready().get_focused_element()
+  }
+  setKeyboardInput(on: boolean): void {
+    // The page can still close its lists while it goes.
+    this.surface?.set_meta(KEYBOARD_INPUT_META, on)
+    this.surface?.emit_signal(KEYBOARD_INPUT_SIGNAL)
   }
 
   // ------------------------------------------------------------- top layer

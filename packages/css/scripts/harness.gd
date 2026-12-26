@@ -558,6 +558,15 @@ func perform(page: Control, step: Dictionary) -> void:
 			event.pressed = true
 			send(event, step.at)
 			await create_timer(step.wait).timeout
+		"pan":
+			# Through `Input`, as from the system: Godot 4.8 gives it to the window twice.
+			root.content_scale_factor = step.scale
+			for delta: float in step.deltas:
+				var event := InputEventPanGesture.new()
+				event.position = Vector2(step.at[0], step.at[1])
+				event.delta = Vector2(0, delta)
+				Input.parse_input_event(event)
+			await create_timer(step.wait).timeout
 		"key":
 			for pressed: bool in [true, false]:
 				var event := InputEventKey.new()

@@ -24,9 +24,10 @@ run     Vue renderer / DOM subset (JavaScript)
 The path of one element: `createElement` adds an operation to the batch. The flush
 sends the buffer in one native call. The core matches the element against an index of
 the rules by id, class, tag and attribute, and shares the computed style with equal elements, also for pseudo elements. It then
-builds a box, and Taffy lays it out. The box gets one canvas item in Godot. A class change marks only the
-elements that a rule with this class can reach, and only changed items are recorded
-again. A clipped box has a second canvas item for its content. Scrolling will be a
+builds a box, and Taffy lays it out. The box gets one canvas item in Godot. A change of a class, an
+attribute or a state such as `:hover` marks only the elements that a rule with it can reach. What is beside or inside
+the element counts only when the element also has the rest of what the rule asks of it, so the mouse over a long list
+restyles two rows. Only changed items are recorded again. A clipped box has a second canvas item for its content. Scrolling will be a
 transform on that item, without JavaScript, cascade or layout.
 
 ### Package layout
@@ -131,6 +132,21 @@ and the rows that a list hides all use it.
   computed value, and the engine does not. `-webkit-transform-origin` is the same property.
 - A percentage follows the size of the box. The computed value is in pixels, as in Chrome.
 - Without a transform it changes nothing. It starts no stacking context and holds no `fixed` boxes.
+
+### Absolute and fixed boxes without `top` or `left`
+
+Such a box stands where the content before it ends, for each side that is not set (`spots()` in `core/src/layout.rs`).
+
+- A block stands below the line of that content, at the start of its container: on the right with `direction: rtl`, and
+  `text-align` does not count. The menu of a dropdown comes out below its button.
+- A box that would be inline-level without its position (`<span>`, `inline-block`, `inline-flex`) stands right after that content
+  and at the top of its line. When it is the first on its line, it begins where `text-align` lets the line begin.
+- White space alone and other absolute boxes are no content. The box does not break the line that it is in.
+- A child of a flex or grid container follows the rules of that container, and the content before it does not count.
+- Differences from Chrome: lines begin on the left here also with `direction: rtl`, and `text-align: justify` does not widen
+  them, so a box that was inline-level stands where the text before it ends here. And when the text before such a box is wider
+  than the line, also only with its last white space, Chrome puts the box at the start of the next line, and the engine at the
+  end of this one.
 
 ### Rounded boxes and pixels of the screen
 
@@ -311,7 +327,8 @@ Special attributes:
 - An element scrolls when `overflow-x` or `overflow-y` is `auto` or `scroll`. `hidden`
   scrolls only by script. The root scrolls the page.
 - Touch, wheel and inertia run in the native frame step. JavaScript is not needed for a frame.
-- `scroll` arrives at most once for each frame and only if somebody listens. `scrollend` arrives once.
+- `scroll` arrives at most once for each frame and only if somebody listens. `scrollend` arrives once. A
+  finger holds back only the one of the box that it scrolls, and a box that left the page gets none, as in Chrome.
 - `scrollTo` clamps to the valid range. `sticky` follows natively.
 - A step of a scroll changes one transform and one clip rectangle. It lays out and paints nothing.
 - Frames start a little early or late, but the display shows them evenly. A throw and a smooth scroll therefore follow an even
@@ -328,7 +345,8 @@ Special attributes:
   shows. A notch that comes before the end goes on with the speed of the content, and the box that moves keeps the wheel until it
   stops. When its `overflow` becomes `hidden` on the way, the notch still ends there, and the next one is for the box around it.
   A script that sets the position moves the rest of the way along, as with a throw. Shift turns the wheel sideways, in `deltaX` and
-  `deltaY` too. A touch pad moves the content at once, and so does a wheel with reduced motion.
+  `deltaY` too. A touch pad moves the content at once, and so does a wheel with reduced motion. On macOS the content goes exactly
+  as far as the fingers.
 - A list of 8 or more boxes in a scroll container hides those that are more than 200 px outside of it, so the renderer does not
   look at them. A box whose transform changes without a paint shows from then on until the next paint, and boxes with
   something `sticky` in them always show. So does a list that is in a transformed or `sticky` box of the scroll container, or in
@@ -540,6 +558,11 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
   the same frame, without a timer. A host of your own needs the method too. It is only TypeScript, so the library stays as it is.
 - 2026-12-25: a mouse that rests gets `pointerout` and `pointerover` when the content below it moves, without a `pointermove`. A notch
   of the wheel sends a `scroll` in each frame of its way, not only one. No call has changed.
+- 2026-12-26: two fingers on the touch pad of a Mac move the content as far as in Chrome; it went much too far. `deltaX` and `deltaY`
+  of `wheel` are smaller by as much. No call has changed.
+- 2026-12-26: `setKeyboardInput(on)` on the host, asked by the DOM layer: the user works with the keys on the page, so a window that
+  takes the keyboard only on demand has to take it. A host of your own needs the method too. It is only TypeScript, so the library stays
+  as it is.
 - 2026-12-26: text of the page can be selected. `getSelection`, `setSelection`, `getSelectedText` and `getTextRects` on the host, and the
   events `selectstart` and `copy`. `selectionchange` also comes for the page, with the root as its target. A host of your own needs the
   four methods too. A mouse now selects where it did nothing before: `user-select: none` keeps a part of the page as it was.
@@ -623,6 +646,9 @@ Pages that were added on 2026-12-25 and 2026-12-26, at 412x915:
 `npm run smoke` sends real Godot input events to the controls page and checks events, focus, text and scroll position. On the
 pictures page it checks a hosted control, a transition and an animation. It also checks that texts from the cache look as new ones, in
 several scripts, and that another font or density and the limit empty it, and it compares `cursor` of each kind of element with Chrome.
+It also moves the mouse, the focus and a tick over rules with `~`, `+` and `:has()`, and compares the widths with Chrome after each
+step. One case is left out: `.a:has(:is(.b:hover .c))` applies here as soon as the mouse is over a `.b` around `.a`, but in Chrome 159
+only when something else restyles `.a`.
 
 ## Speed
 
