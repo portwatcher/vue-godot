@@ -8,6 +8,7 @@
 // window becomes key while editing and gives focus back when dismissed.
 import {
   BaseButton,
+  Callable,
   Color,
   Control,
   DisplayServer,
@@ -27,6 +28,11 @@ export type KeyboardFocusMode = 'normal' | 'never' | 'on-demand'
 
 /** Node meta key: a Control with this meta set to true counts as a text field. */
 export const KEYBOARD_INPUT_META = 'vue_godot_keyboard_input'
+/**
+ * Signal of a Control that changes the meta while it has the focus. The page of
+ * `@vue-godot/dom` has both: its elements move the focus inside one Control.
+ */
+export const KEYBOARD_INPUT_SIGNAL = 'vue_godot_keyboard_input_changed'
 
 const KEY_ESCAPE = 4194305
 const MOUSE_BUTTON_LEFT = 1
@@ -282,6 +288,11 @@ export function isTextInputControl(control: unknown): control is Control {
   }
 }
 
+/** A page with elements of its own, see `KEYBOARD_INPUT_SIGNAL`. */
+const isPageControl = function (control: Control | null): control is Control {
+  return control?.has_signal(KEYBOARD_INPUT_SIGNAL) === true
+}
+
 type KeyboardSessionKind = 'none' | 'panel' | 'fallback'
 
 export function createKeyboardFocusController(
@@ -300,6 +311,8 @@ export function createKeyboardFocusController(
   let modeCleanups: Array<() => void> = []
   let fieldCleanups: Array<() => void> = []
   let panelCleanups: Array<() => void> = []
+  let watchedPage: Control | null = null
+  let stopWatchingPage: () => void = () => undefined
   const pendingFocusReleases = new Set<() => void>()
 
   const notify = (value: boolean, detail: { restoredApp?: string } = {}) => {
@@ -615,67 +628,109 @@ export function createKeyboardFocusController(
     return 'ok'
   }
 
+  /** Follows a page: the keyboard comes and goes while the focus of Godot stays on its Control. */
+  const watchPage = (control: Control | null) => {
+    if (watchedPage === control) {
+      return
+    }
+    stopWatchingPage()
+    if (!isPageControl(control)) {
+      return
+    }
+    watchedPage = control
+    let cancel: () => void = () => undefined
+    const changed = new Callable(() => {
+      cancel()
+      // The page is in the middle of an event, and its focus can still move on.
+      cancel = scheduler().nextFrame(() => {
+        if (!is_instance_valid(control) || !control.has_focus()) {
+          return
+        }
+        if (isTextInputControl(control)) {
+          takeKeyboard(control)
+        } else if (field === control) {
+          controller.end({ restoreFocus: true })
+        }
+      })
+    })
+    control.connect(KEYBOARD_INPUT_SIGNAL, changed)
+    stopWatchingPage = () => {
+      stopWatchingPage = () => undefined
+      watchedPage = null
+      cancel()
+      if (is_instance_valid(control)) {
+        control.disconnect(KEYBOARD_INPUT_SIGNAL, changed)
+      }
+    }
+  }
+
+  const takeKeyboard = (control: Control) => {
+    if (!isHostVisible()) {
+      if (sessionKind !== 'none') {
+        controller.end({ restoreFocus: false })
+      }
+      releaseControlFocus(control)
+      return
+    }
+    if (sessionKind !== 'none' && field !== control) {
+      const wantPanel = canUsePanel(control)
+      const sameKind =
+        (sessionKind === 'panel' && wantPanel) ||
+        (sessionKind === 'fallback' && !wantPanel)
+      if (!sameKind) {
+        // No in-place move between panel and fallback kinds: end the active
+        // session by its normal end path, release focus from the new field,
+        // and start nothing; the next click begins a fresh session.
+        controller.end({ restoreFocus: true })
+        releaseControlFocus(control)
+        return
+      }
+      if (sessionKind === 'panel' && canUsePanel(control)) {
+        // Same kind: Panel -> Panel (LineEdit A -> LineEdit B).
+        watchField(control)
+        cleanupPanelState(true)
+        sessionKind = 'none'
+        const started = startPanel(control)
+        if (started === 'ok') {
+          return
+        }
+        abortHidden(control)
+        notify(false, {})
+        return
+      }
+      // Same kind: Fallback -> Fallback (TextEdit A -> TextEdit B).
+      watchField(control)
+    } else {
+      watchField(control)
+      if (sessionKind === 'none') {
+        controller.begin()
+      }
+    }
+    // Godot 4.3+ LineEdit: focused is not editing; Return would only start editing.
+    // Skip when the native non-activating NSPanel handles text entry.
+    if (LineEdit.is_instance(control) && sessionKind === 'fallback') {
+      scheduler().nextFrame(() => {
+        if (
+          sessionKind === 'fallback' &&
+          field === control &&
+          is_instance_valid(control) &&
+          control.has_focus() &&
+          !control.is_editing()
+        ) {
+          control.edit()
+        }
+      })
+    }
+  }
+
   const installOnDemand = () => {
+    modeCleanups.push(() => stopWatchingPage())
+    watchPage(host.node.gui_get_focus_owner())
     modeCleanups.push(
       connectSignal(host.node.gui_focus_changed, (control: Control) => {
-        if (!isTextInputControl(control)) {
-          return
-        }
-        if (!isHostVisible()) {
-          if (sessionKind !== 'none') {
-            controller.end({ restoreFocus: false })
-          }
-          releaseControlFocus(control)
-          return
-        }
-        if (sessionKind !== 'none' && field !== control) {
-          const wantPanel = canUsePanel(control)
-          const sameKind =
-            (sessionKind === 'panel' && wantPanel) ||
-            (sessionKind === 'fallback' && !wantPanel)
-          if (!sameKind) {
-            // No in-place move between panel and fallback kinds: end the active
-            // session by its normal end path, release focus from the new field,
-            // and start nothing; the next click begins a fresh session.
-            controller.end({ restoreFocus: true })
-            releaseControlFocus(control)
-            return
-          }
-          if (sessionKind === 'panel' && canUsePanel(control)) {
-            // Same kind: Panel -> Panel (LineEdit A -> LineEdit B).
-            watchField(control)
-            cleanupPanelState(true)
-            sessionKind = 'none'
-            const started = startPanel(control)
-            if (started === 'ok') {
-              return
-            }
-            abortHidden(control)
-            notify(false, {})
-            return
-          }
-          // Same kind: Fallback -> Fallback (TextEdit A -> TextEdit B).
-          watchField(control)
-        } else {
-          watchField(control)
-          if (sessionKind === 'none') {
-            controller.begin()
-          }
-        }
-        // Godot 4.3+ LineEdit: focused is not editing; Return would only start editing.
-        // Skip when the native non-activating NSPanel handles text entry.
-        if (LineEdit.is_instance(control) && sessionKind === 'fallback') {
-          scheduler().nextFrame(() => {
-            if (
-              sessionKind === 'fallback' &&
-              field === control &&
-              is_instance_valid(control) &&
-              control.has_focus() &&
-              !control.is_editing()
-            ) {
-              control.edit()
-            }
-          })
+        watchPage(control)
+        if (isTextInputControl(control)) {
+          takeKeyboard(control)
         }
       }),
     )
@@ -690,6 +745,10 @@ export function createKeyboardFocusController(
           !event.echo &&
           Number(event.keycode) === KEY_ESCAPE
         ) {
+          // A page closes its list or its dialog first, and says when it is done with the keys.
+          if (isPageControl(field)) {
+            return
+          }
           host.node.gui_release_focus()
           return
         }
