@@ -1445,6 +1445,9 @@ void CssSurface::render() {
 	// looks again at what is below the mouse, which can send events, so it is the last step.
 	set_default_cursor_shape(CursorShape(vgcss_cursor(engine)));
 	if (std::exchange(changed, false)) {
+		// In its low processor mode Godot draws only after a change, and an item that went is none for it, such as the last
+		// step of a scroll bar that fades. This call counts, and writes what is there.
+		RenderingServer::get_singleton()->canvas_item_set_light_mask(get_canvas_item(), get_light_mask());
 		emit_signal("picture_changed");
 	}
 }

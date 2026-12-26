@@ -207,8 +207,13 @@ const viewportSteps = [
   }],
   [{ do: 'type', text: 'abc' }, (s) => assert.ok(s.caret[0] > caret[0] + 10 && s.caret[1] === caret[1], `after the text: ${s.caret}`)],
   [{ do: 'wheel', at: middle(scroll), wait: 0.4 }, (s) => assert.equal(s.caret[1], caret[1] - NOTCH, 'the caret moves with the page')],
-]
-const viewportJob = { ...inside3D.job, mode: 'input', prevent: [], listen: [], texts: [], scroller: scroll.id, covers: [middle(fading), [350, 500]] }
+  // The last step only takes the bar away.
+  [{ do: 'wait', seconds: 1.6 }, (s) => assert.ok(s.pictures > 5, `the bar fades: ${s.pictures}`)],
+].map(([step, check]) => [step, (s) => {
+  check(s)
+  assert.equal(s.unseen, 0, 'Godot draws a frame for each picture')
+}])
+const viewportJob = { ...inside3D.job, mode: 'input', hover: true, prevent: [], listen: [], texts: [], scroller: scroll.id, covers: [middle(fading), [350, 500]] }
 
 // ------------------------------------------------ cursors, as in Chrome
 
