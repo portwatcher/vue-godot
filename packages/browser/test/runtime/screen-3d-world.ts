@@ -140,52 +140,18 @@ func take() -> String:
 	return all
 `
 
-/** One room for each test. `close()` frees all of it. */
-export class Room {
-  readonly node = new Node3D()
-  readonly camera = new Camera3D()
-  private readonly game = nodeWithScript(GAME)
-  private readonly screens: Screen3D[] = []
+/** What has places in the world: a `Screen3D`, or a part of the interface around one. */
+interface Places {
+  toWorld(x: number, y: number): Vector3 | null
+}
+
+/** A player in front of a camera, with a mouse, a keyboard and fingers. */
+export class Player {
   private mask = 0
-
-  constructor() {
-    // Without a display the window has 64 × 64 pixels.
-    root().size = new Vector2i(960, 640)
-    this.node.add_child(this.camera)
-    this.node.add_child(this.game)
-    root().add_child(this.node)
-    this.camera.position = new Vector3(0, 0, 2)
-    this.camera.make_current()
-  }
-
-  add<Item extends Screen3D>(screen: Item, x = 0, y = 0, z = 0): Item {
-    screen.node.position = new Vector3(x, y, z)
-    this.node.add_child(screen.node)
-    this.screens.push(screen)
-    return screen
-  }
-
-  /** A phone sees as much to the left and the right then as a window of 16:9. */
-  seeWide(): void {
-    const { size } = root().get_visible_rect()
-    if (size.x >= size.y) return
-    this.camera.keep_aspect = Camera3D.KeepAspect.KEEP_WIDTH
-    this.camera.fov = 107.5
-  }
-
-  async close(): Promise<void> {
-    for (const screen of this.screens) screen.dispose()
-    this.node.queue_free()
-    await frames(2)
-  }
-
-  /** What reached the game since the last call. */
-  gameSaw(): string {
-    return String(this.game.call('take'))
-  }
+  constructor(readonly camera: Camera3D) {}
 
   /** Where a point of a screen is in the window. */
-  spot(screen: Screen3D, x: number, y: number): Vector2 {
+  spot(screen: Places, x: number, y: number): Vector2 {
     const place = screen.toWorld(x, y)
     assert(place, `the screen does not show ${x}, ${y}`)
     return this.camera.unproject_position(place)
@@ -245,5 +211,49 @@ export class Room {
   type(keycode: number): void {
     this.key(keycode, true)
     this.key(keycode, false)
+  }
+}
+
+/** One room for each test. `close()` frees all of it. */
+export class Room extends Player {
+  readonly node = new Node3D()
+  private readonly game = nodeWithScript(GAME)
+  private readonly screens: Screen3D[] = []
+
+  constructor() {
+    super(new Camera3D())
+    // Without a display the window has 64 × 64 pixels.
+    root().size = new Vector2i(960, 640)
+    this.node.add_child(this.camera)
+    this.node.add_child(this.game)
+    root().add_child(this.node)
+    this.camera.position = new Vector3(0, 0, 2)
+    this.camera.make_current()
+  }
+
+  add<Item extends Screen3D>(screen: Item, x = 0, y = 0, z = 0): Item {
+    screen.node.position = new Vector3(x, y, z)
+    this.node.add_child(screen.node)
+    this.screens.push(screen)
+    return screen
+  }
+
+  /** A phone sees as much to the left and the right then as a window of 16:9. */
+  seeWide(): void {
+    const { size } = root().get_visible_rect()
+    if (size.x >= size.y) return
+    this.camera.keep_aspect = Camera3D.KeepAspect.KEEP_WIDTH
+    this.camera.fov = 107.5
+  }
+
+  async close(): Promise<void> {
+    for (const screen of this.screens) screen.dispose()
+    this.node.queue_free()
+    await frames(2)
+  }
+
+  /** What reached the game since the last call. */
+  gameSaw(): string {
+    return String(this.game.call('take'))
   }
 }
