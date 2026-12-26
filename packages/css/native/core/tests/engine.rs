@@ -1088,6 +1088,54 @@ fn a_state_alone_reaches_the_later_siblings() {
 }
 
 #[test]
+fn a_list_in_has_reaches_from_outside() {
+    // `.tile:has(:is(.around .leaf))`, and with `:hover` for the height. The changed element is around the one that has it.
+    let tree: &[(u32, u32, &str, &str, &str)] = &[
+        (1, 0, "div", "", ""), (2, 1, "div", "", ""), (3, 1, "div", "", ""), (4, 3, "div", "", ""), (5, 4, "div", "tile", ""), (6, 5, "div", "leaf", ""), (7, 4, "div", "", ""), (8, 4, "div", "behind", ""),
+    ];
+    let mut page = Page::new(tree);
+    let mut size = |change: &dyn Fn(&mut Page)| {
+        change(&mut page);
+        let [_, _, width, height] = page.rect(5);
+        [width, height]
+    };
+    let class = |id, class| move |p: &mut Page| p.engine.set_attribute(id, "class", class);
+    assert_eq!(size(&|_| ()), [400.0, 0.0]);
+    assert_eq!(size(&class(3, Some("around"))), [55.0, 0.0]);
+    assert_eq!(size(&|p| p.engine.set_state(3, state::HOVER, true)), [55.0, 57.0]);
+    assert_eq!(size(&|p| p.engine.set_state(3, state::HOVER, false)), [55.0, 0.0]);
+    assert_eq!(size(&class(3, Some("middle"))), [400.0, 0.0]);
+    // `.tile:has(:is(.ahead ~ .middle .leaf))`: it is beside one that is around.
+    assert_eq!(size(&class(2, Some("ahead"))), [56.0, 0.0]);
+    assert_eq!(size(&class(2, None)), [400.0, 0.0]);
+    // It is the one that has it.
+    assert_eq!(size(&class(5, Some("tile around"))), [55.0, 0.0]);
+    assert_eq!(size(&class(5, Some("tile"))), [400.0, 0.0]);
+
+    // `.tile:has(:not(.hides *)) ~ .behind`: the same, and what comes after that one.
+    let mut page = Page::new(tree);
+    let mut width = |change: &dyn Fn(&mut Page)| {
+        change(&mut page);
+        page.rect(8)[2]
+    };
+    assert_eq!(width(&|_| ()), 58.0);
+    for (around, with, without) in [(3, "hides", ""), (5, "tile hides", "tile")] {
+        assert_eq!(width(&class(around, Some(with))), 400.0, "{around}");
+        assert_eq!(width(&class(around, Some(without))), 58.0, "{around}");
+    }
+
+    // `.tile:has(~ :is(.close + .middle)) + .behind`
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "tile", ""), (3, 1, "div", "behind", ""), (4, 1, "div", "middle", "")]);
+    let mut width = |change: &dyn Fn(&mut Page)| {
+        change(&mut page);
+        page.rect(3)[2]
+    };
+    assert_eq!(width(&|_| ()), 400.0);
+    assert_eq!(width(&class(3, Some("behind close"))), 59.0);
+    assert_eq!(width(&class(3, Some("behind"))), 400.0);
+}
+
+#[test]
 fn lists_of_selectors_reach_siblings_too() {
     let mut page = Page::new(&[
         (1, 0, "div", "", ""),

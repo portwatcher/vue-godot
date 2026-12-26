@@ -115,6 +115,15 @@ pub struct Reach {
     pub asked: Vec<u32>,
 }
 
+/// The `:has()` around a selector.
+#[derive(Clone, Copy)]
+struct InHas {
+    /// What the element that has it reaches.
+    reached: u8,
+    /// The selector stands in the list itself, not in an `:is()` or `:not()` there.
+    listed: bool,
+}
+
 /// A part of a selector that is about one element, without `:has()`. While it does not match, nothing beyond the element
 /// depends on this element.
 #[derive(Debug, PartialEq)]
@@ -372,7 +381,7 @@ impl Sheet {
                 decls,
             });
             for selector in selectors {
-                self.record_reach(&selector, reach::SELF, &[], None);
+                self.record_reach(&selector, reach::SELF, &[], None, None);
                 self.index(rule, Rc::new(selector));
             }
         }
@@ -399,22 +408,25 @@ impl Sheet {
 
     /// Notes what each part of a selector asks. When it stands in `:is()`, `:not()` or `:has()`, `base` is what the part
     /// around it reaches. In the first two its first compound is about the same element: `outer` holds what else is asked of
-    /// that one, and `whole` is the index of the part around it.
-    fn record_reach(&mut self, selector: &Selector, base: u8, outer: &[Simple], whole: Option<u32>) {
-        // In a `:has()`, only the element that has it can have another answer. `mark_subjects` finds it.
-        let inside = base & (reach::ANCESTORS | reach::EARLIER);
+    /// that one, and `whole` is the index of the part around it. `has` is about the `:has()` around all of it.
+    fn record_reach(&mut self, selector: &Selector, base: u8, outer: &[Simple], whole: Option<u32>, has: Option<InHas>) {
         let mut reached = base;
         for (index, compound) in selector.compounds.iter().enumerate() {
             if index > 0 {
                 // `combinator` is stored on the right-hand compound. The nearest one says where everything further right is.
                 let joined = selector.compounds[index - 1].combinator;
-                reached = match joined {
-                    _ if inside != 0 => inside,
-                    3 if reached & (reach::SIBLINGS | reach::NEXT) == 0 => reach::NEXT,
-                    3 | 4 => reach::SIBLINGS,
-                    _ => reach::DESCENDANTS,
+                let beside = matches!(joined, 3 | 4);
+                reached = match has {
+                    // Every element that the list of `:has()` names is in the one that has it, or beside it. `mark_subjects`
+                    // finds that one, and only that one can have another answer.
+                    Some(has) if has.listed => base,
+                    // In an `:is()` of that list, this part can also be about an element around that one, or about itself.
+                    Some(has) => (reached | has.reached) & !reach::SELF | if beside { reach::SIBLINGS } else { reach::DESCENDANTS },
+                    None if joined == 3 && reached & (reach::SIBLINGS | reach::NEXT) == 0 => reach::NEXT,
+                    None if beside => reach::SIBLINGS,
+                    None => reach::DESCENDANTS,
                 };
-                if matches!(joined, 3 | 4) {
+                if beside {
                     self.structure_reach |= reach::SIBLINGS;
                 }
             }
@@ -445,7 +457,7 @@ impl Sheet {
                     Simple::Is(list) | Simple::Not(list) => {
                         let around = around(compound);
                         for inner in list {
-                            self.record_reach(inner, reached, &around, part);
+                            self.record_reach(inner, reached, &around, part, has.map(|has| InHas { listed: false, ..has }));
                         }
                     }
                     Simple::Has(list) => {
@@ -455,7 +467,7 @@ impl Sheet {
                             if matches!(first, 3 | 4) {
                                 up |= reach::EARLIER;
                             }
-                            self.record_reach(inner, up, &[], None);
+                            self.record_reach(inner, up, &[], None, Some(InHas { reached, listed: true }));
                         }
                         self.structure_reach |= up;
                         let mut compounds = vec![Compound { combinator: compound.combinator, simples: around(compound) }];

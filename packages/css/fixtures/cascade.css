@@ -70,3 +70,9 @@
 .card:active .wide ~ .deep { width: 52px; }
 :active ~ .alone { width: 53px; }
 .tick:nth-last-child(2):hover:has(~ .alone:focus) ~ .alone { width: 54px; }
+/* In the `:is()` of a `:has()`, an element can also be around the one that has it, or be that one. No other rule has these classes. */
+.tile:has(:is(.around .leaf)) { width: 55px; }
+.tile:has(:is(.ahead ~ .middle .leaf)) { width: 56px; }
+.tile:has(:is(.around:hover .leaf)) { height: 57px; }
+.tile:has(:not(.hides *)) ~ .behind { width: 58px; }
+.tile:has(~ :is(.close + .middle)) + .behind { width: 59px; }

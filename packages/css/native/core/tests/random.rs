@@ -34,6 +34,8 @@ const BESIDE: [&str; 21] = [
     "label", "icon", "error", "after", "sign", "off", "deep", "press", "wrap", "panel", "top", "on", "tick", "grow", "label icon", "icon sign",
     "alone", "error deep", "label on", "scope late", "wrap flex",
 ];
+/// What the rules with a list in `:has()` want. They need several elements in one place.
+const AROUND: [&str; 10] = ["tile", "around", "leaf", "ahead", "middle", "hides", "behind", "close", "tile around", "middle leaf"];
 const BESIDE_ATTRIBUTES: [&str; 3] = ["tabindex", "id", "type"];
 const BESIDE_VALUES: [&str; 2] = ["open", "0"];
 const BESIDE_STATES: [u32; 4] = [state::HOVER, state::ACTIVE, state::FOCUS, state::CHECKED];
@@ -104,7 +106,7 @@ impl Run {
             page.engine.listen(1, event, true);
         }
         let few = seed % 4 == 1;
-        let classes = if app { include_str!("app.classes.txt").lines().collect() } else if few { BESIDE.to_vec() } else { CASCADE.to_vec() };
+        let classes = if app { include_str!("app.classes.txt").lines().collect() } else if seed % 8 == 5 { AROUND.to_vec() } else if few { BESIDE.to_vec() } else { CASCADE.to_vec() };
         Run { page, random: Random::new(seed), classes, few, live: vec![1], next: 2, now: 0.0, log }
     }
 
