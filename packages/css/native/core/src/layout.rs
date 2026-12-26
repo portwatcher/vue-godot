@@ -677,7 +677,8 @@ impl Engine {
     fn style_with_legend(&mut self, node: usize, legend: NodeId) -> TStyle<Ident> {
         let mut style = self.nodes[node].style.layout.clone();
         self.resolve_limit(legend as usize);
-        let height = self.atom_size(legend, AvailableSpace::MaxContent).height;
+        // As in Chrome, its margin above does not count, and the one below takes no more than its height.
+        let height = (self.atom_size(legend, AvailableSpace::MaxContent).height - self.margins(legend, 0.0).top).max(0.0);
         let padding = LengthPercentageAuto::from(style.padding.top).resolve_to_option(0.0, |h, b| self.calcs.borrow().resolve(h, b));
         style.padding.top = LengthPercentage::length(padding.unwrap_or(0.0) + height);
         style
@@ -697,6 +698,7 @@ impl Engine {
             size.width = own.maybe_resolve(space, |h, b| calcs.resolve(h, b)).map_or(size.width, |w| w + margins.left + margins.right);
         }
         size.width = size.width.min(space.max(0.0));
+        let top = top - self.margins(legend, space).top;
         let mut inner = self.place_atom(legend, size, left, top, 0, space);
         output.oof_candidates.append(&mut inner);
     }

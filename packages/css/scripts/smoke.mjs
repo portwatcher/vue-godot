@@ -330,6 +330,21 @@ for (const [index, [letters, text, wanted, more = '']] of LINES.entries()) {
   })
 }
 
+/** The margins of a legend: above the content most do not count, but those of one that floats or is absolute do. */
+const LEGENDS = ['margin: 10px 0 6px', 'margin: -60px 0 -30px', 'float: inline-start; margin: 10px 0 6px', 'position: absolute; margin: 10px 0 0 4px']
+const AROUND = ['display: grid', 'display: flex', 'display: flex; flex-direction: column']
+const legends = await preparePage('legends', {
+  html: `<main>${AROUND.flatMap((around) => LEGENDS.map((legend) => `<fieldset style="${around}"><legend style="${legend}"></legend><p></p></fieldset>`)).join('')}</main>`,
+  css: `body { margin: 0 } main { display: grid; gap: 70px; padding: 70px 10px } p { margin: 0; width: 30px; height: 16px }
+    fieldset { position: relative; gap: 6px; min-width: 0; margin: 0; border: 0; padding: 3px 4px } legend { padding: 0; width: 50px; height: 20px }`,
+})
+step('the margins of legends', () => {
+  const { rects } = runGodot({ ...legends.job, mode: 'rects' })
+  const boxes = legends.chrome.nodes.filter((node) => ['fieldset', 'legend', 'p'].includes(node.tag))
+  assert.equal(boxes.length, 3 * AROUND.length * LEGENDS.length)
+  assert.deepEqual(boxes.map(({ id, tag }) => [id, tag, rects[id - 1]]), boxes.map(({ id, tag, rect }) => [id, tag, rect]))
+})
+
 const screen = (dpi) => ({ ratio: dpi / 160, viewport: [1080, 2400].map((pixels) => (pixels * 160) / dpi) })
 const dense = await preparePage('wrapping')
 for (const [from, to] of [[420, 480], [420, 320], [160, 420]]) {
