@@ -78,6 +78,11 @@ class GodotObject {
   has_meta(name) { return name in this.__meta }
   get_meta(name) { return this.__meta[name] }
   set_meta(name, value) { this.__meta[name] = value }
+  add_user_signal(name) { (this.__signals ??= {})[name] = new FakeSignal() }
+  has_signal(name) { return name in (this.__signals ?? {}) }
+  connect(name, callable) { this.__signals[name].connect(callable) }
+  disconnect(name, callable) { this.__signals[name].disconnect(callable) }
+  emit_signal(name, ...args) { this.__signals[name].emit(...args) }
 }
 
 export class Vector2 { constructor(x = 0, y = 0) { this.x = x; this.y = y } }
@@ -313,6 +318,8 @@ export class InputEventPanGesture extends InputEvent {
 export class InputEventMagnifyGesture extends InputEvent {
   constructor(factor = 1, x = 0, y = 0) { super(); this.factor = factor; this.position = new Vector2(x, y) }
 }
+
+export const instance_from_id = () => null
 
 export class SceneTree extends GodotObject {
   constructor() { super(); this.root = new Window(); this.root.windowId = 0; this.process_frame = new FakeSignal() }

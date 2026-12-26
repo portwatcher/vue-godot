@@ -2,6 +2,8 @@ export {
   DeviceCapabilityError,
   createDeviceCapabilityError,
   isDeviceCapabilityError,
+  DeviceConstraintError,
+  isDeviceConstraintError,
 } from './errors.js'
 export type {
   DeviceCapabilityErrorCode,
@@ -118,6 +120,7 @@ export type {
   HapticsAdapter,
   InsetEdges,
   InsetsAdapter,
+  DeviceMediaDevice,
   MediaDevicesAdapter,
   MicrophoneBlock,
   MicrophoneCaptureAdapter,

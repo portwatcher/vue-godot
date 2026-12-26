@@ -96,6 +96,11 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 - **Keys of a `<select>`** are those of Chrome on Windows and Linux, on every system. Closed: arrows, Home, End, the Page keys and the first letters change the value;
   Space, Enter, F4 and Alt with an arrow open the list. Open: the same keys and the mouse move a mark, Enter, Space, Tab or a click take it, and Escape,
   Alt with an arrow or a click beside the list change nothing. Chrome on macOS opens the list of the system instead.
+- **A window that takes the keyboard only on demand** (`focus: 'on-demand'` in `@vue-godot/desktop`) learns from the page when the user works with the
+  keys: while a text field has the focus, while the list of a `<select>` is open, and while the focus is on an element with `role="listbox"`, `option`,
+  `textbox`, `searchbox` or `spinbutton`. A button, a link, a check box and a slider are done with the mouse and leave the keyboard to the other app.
+  Who came with the keys keeps them, for example with Tab from a field to its button. A click elsewhere gives them back, and so does Escape when
+  there is nothing to close.
 - **`title`**: where `Environment.hover` is true, the text comes below the mouse when it rests for half a second. A press, a key, the wheel or
   ten seconds hide it. A `title` that changes meanwhile shows the new text the next time. Class for the app: `vg-tooltip`.
 - **The context menu of a text field** has Cut, Copy, Paste and Select all. It opens where `Environment.hover` is true, with the right button, the menu

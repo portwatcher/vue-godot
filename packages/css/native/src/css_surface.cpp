@@ -39,8 +39,13 @@ constexpr int32_t MOUSE_ID = 1;
 constexpr int32_t FIRST_TOUCH_ID = 2;
 /// Pixels for each notch of a mouse wheel, as in Chrome.
 constexpr float WHEEL_STEP = 100.0f;
-/// Godot on macOS multiplies the pixels of a trackpad by this.
+#ifdef ANDROID_ENABLED
+/// Not the unit of Android, which gives a fifth of the pixels of the screen. Only projects that switch the gesture on get it there.
 constexpr float PAN_SCALE = 0.03f;
+#else
+/// Meta data of a gesture that the window has given before.
+constexpr const char *GIVEN_BEFORE = "_vuegodot_given_before";
+#endif
 constexpr float PI = 3.14159265f;
 
 /// Chrome does not balance longer texts.
@@ -52,7 +57,7 @@ bool is_plain(char32_t c) {
 }
 
 /// Memory for shaped texts that no element shows.
-constexpr size_t IDLE_TEXT_BYTES = 2 << 20;
+constexpr size_t IDLE_TEXT_BYTES = 4 << 20;
 /// Widths that a text remembers its lines for. The layout asks for the narrowest lines, and then once or twice for the real ones.
 constexpr size_t REMEMBERED_WRAPS = 4;
 /// What the process needs for a shaped text and for each of its characters. Godot itself counts only about half of it.
@@ -1348,6 +1353,46 @@ void CssSurface::send_pointer(uint32_t phase, int32_t id, uint32_t kind, Vector2
 	}
 }
 
+#ifndef ANDROID_ENABLED
+/// CSS pixels for each point of the system. The content follows the fingers also on a page that is larger than the system asks for.
+float CssSurface::point() const {
+	// Godot on macOS makes the pixels of all windows with the largest scale.
+	const float pixels = DisplayServer::get_singleton()->screen_get_max_scale();
+	return pixels / (get_viewport()->get_final_transform() * get_global_transform_with_canvas()).get_scale().y;
+}
+
+void CssSurface::watch_gestures(bool on) {
+	Window *window = get_window();
+	// Events come to the window of the system first.
+	while (window && window->is_embedded() && window->get_parent()) {
+		window = window->get_parent()->get_window();
+	}
+	if (!window) {
+		return;
+	}
+	const Callable watcher = callable_mp(this, &CssSurface::watch_gesture);
+	if (on != window->is_connected("window_input", watcher)) {
+		if (on) {
+			window->connect("window_input", watcher);
+		} else {
+			window->disconnect("window_input", watcher);
+		}
+	}
+	gesture.unref();
+}
+
+/// `Input` of Godot 4.8 gives each gesture to the window twice, as the same object. The surface gets copies, which have its meta data.
+void CssSurface::watch_gesture(const Ref<InputEvent> &event) {
+	if (!Object::cast_to<InputEventPanGesture>(event.ptr())) {
+		return;
+	}
+	if (event == gesture) {
+		event->set_meta(GIVEN_BEFORE, true);
+	}
+	gesture = event;
+}
+#endif
+
 void CssSurface::_gui_input(const Ref<InputEvent> &event) {
 	const Ref<InputEventKey> key = event;
 	if (key.is_valid()) {
@@ -1376,8 +1421,18 @@ void CssSurface::_gui_input(const Ref<InputEvent> &event) {
 	}
 	const Ref<InputEventPanGesture> pan = event;
 	if (pan.is_valid()) {
+#ifndef ANDROID_ENABLED
+		if (pan->has_meta(GIVEN_BEFORE)) {
+			accept_event();
+			return;
+		}
+#endif
 		touch_clock();
+#ifdef ANDROID_ENABLED
 		const Vector2 delta = pan->get_delta() / PAN_SCALE;
+#else
+		const Vector2 delta = pan->get_delta() * point();
+#endif
 		vgcss_wheel(engine, pan->get_position().x, pan->get_position().y, delta.x, delta.y, false, modifiers_of(pan));
 		pump();
 		accept_event();
@@ -1466,6 +1521,9 @@ void CssSurface::_notification(int what) {
 	switch (what) {
 		case NOTIFICATION_ENTER_TREE:
 			set_process_internal(true);
+#ifndef ANDROID_ENABLED
+			watch_gestures(true);
+#endif
 			break;
 		case NOTIFICATION_INTERNAL_PROCESS:
 			vgcss_frame(engine, now());
@@ -1485,6 +1543,11 @@ void CssSurface::_notification(int what) {
 			}
 			[[fallthrough]];
 		case NOTIFICATION_EXIT_TREE:
+#ifndef ANDROID_ENABLED
+			if (what == NOTIFICATION_EXIT_TREE) {
+				watch_gestures(false);
+			}
+#endif
 			// The release will not come here. The events wait for the next frame, because this can be the middle of a call.
 			buttons = 0;
 			vgcss_cancel_pointers(engine);

@@ -11,11 +11,14 @@ import {
   repoRoot,
   runAsync,
 } from '../smoke-utils.mjs'
+import { runOnAndroid } from './android-suite.mjs'
 
 const RUN_TIMEOUT_MS = 90_000
 
 function writeProject(projectDir, trustedCertificate, renderer) {
-  fs.writeFileSync(path.join(projectDir, 'trusted.crt'), trustedCertificate)
+  if (trustedCertificate) {
+    fs.writeFileSync(path.join(projectDir, 'trusted.crt'), trustedCertificate)
+  }
   fs.writeFileSync(
     path.join(projectDir, 'project.godot'),
     [
@@ -25,8 +28,12 @@ function writeProject(projectDir, trustedCertificate, renderer) {
       'run/main_scene="res://app.tscn"',
       '[rendering]',
       `renderer/rendering_method="${renderer}"`,
-      '[network]',
-      'tls/certificate_bundle_override="res://trusted.crt"',
+      ...(trustedCertificate
+        ? [
+            '[network]',
+            'tls/certificate_bundle_override="res://trusted.crt"',
+          ]
+        : []),
       '',
     ].join('\n'),
   )
@@ -52,12 +59,42 @@ export function installAddon(projectDir, source) {
   )
 }
 
+async function runHere(
+  godot,
+  projectDir,
+  { env, godotArguments, renderer, timeout },
+) {
+  const command = [
+    godot,
+    godotCommandArguments([
+      ...(renderer ? [] : ['--headless']),
+      '--audio-driver',
+      'Dummy',
+      ...godotArguments,
+      '--path',
+      projectDir,
+    ]),
+  ]
+  const result = await runAsync(
+    ...(renderer ? windowless(...command, [640, 360]) : command),
+    {
+      allowFailure: true,
+      timeout,
+      env: { ...process.env, ...env },
+    },
+  )
+  return `${result.stdout}\n${result.stderr}`
+}
+
 /**
  * Resolves to whether every case passed.
  *
- * `trustedCertificate` is the PEM text that Godot trusts, `env` what the suite
+ * `trustedCertificate` is the PEM text of one that Godot trusts, `env` what the suite
  * reads, `addons` the directories of more add-ons. Godot draws only with a
  * `renderer`, such as `mobile`, and shows no window then on a Mac.
+ *
+ * With `android` the suite is an app on the device of `ANDROID_SERIAL`, and
+ * `android.ports` of this computer are there at 127.0.0.1 for TCP.
  */
 export async function runSuite(
   godot,
@@ -69,6 +106,7 @@ export async function runSuite(
     godotArguments = [],
     renderer,
     timeout = RUN_TIMEOUT_MS,
+    android,
   },
 ) {
   const name = path.relative(repoRoot, suite)
@@ -92,26 +130,14 @@ export async function runSuite(
     installBuiltRuntime(projectDir)
     for (const addon of addons) installAddon(projectDir, addon)
 
-    const command = [
-      godot,
-      godotCommandArguments([
-        ...(renderer ? [] : ['--headless']),
-        '--audio-driver',
-        'Dummy',
-        ...godotArguments,
-        '--path',
-        projectDir,
-      ]),
-    ]
-    const result = await runAsync(
-      ...(renderer ? windowless(...command, [640, 360]) : command),
-      {
-        allowFailure: true,
-        timeout,
-        env: { ...process.env, ...env },
-      },
-    )
-    const output = `${result.stdout}\n${result.stderr}`
+    const output = android
+      ? await runOnAndroid(godot, projectDir, { env, timeout, ...android })
+      : await runHere(godot, projectDir, {
+          env,
+          godotArguments,
+          renderer,
+          timeout,
+        })
     const summary = /\[runtime-suite\] DONE passed=(\d+) failed=(\d+)/.exec(
       output,
     )

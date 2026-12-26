@@ -64,6 +64,7 @@ unregister()
 | `DeviceCapabilityError`                            | Typed error with `code` and `capability` fields.                                                                                                                                                       |
 | `createDeviceCapabilityError()`                    | Constructs a typed capability error.                                                                                                                                                                   |
 | `normalizeDeviceCapabilityError()`                 | Preserves typed errors and wraps unknown errors.                                                                                                                                                       |
+| `DeviceConstraintError`, `isDeviceConstraintError()` | What the `getUserMedia()` of an adapter throws when no device fits, e.g. an exact `deviceId`. It has the name of the `constraint`, and becomes an `OverconstrainedError` in `navigator.mediaDevices`. |
 | Adapter interfaces                                 | `AudioSessionAdapter`, `DeepLinkAdapter`, `FilesAdapter`, `GeolocationAdapter`, `HapticsAdapter`, `MediaDevicesAdapter`, `MicrophoneCaptureAdapter`, `MotionSensorsAdapter`, `NetworkAdapter`, `SystemAdapter`, `NotificationAdapter`, `PermissionAdapter`, `ShareAdapter`, and generic `DeviceCapabilityAdapter`.                                     |
 | Adapter type guards                                | One `is…Adapter()` for each adapter except geolocation and media devices, e.g. `isFilesAdapter()`, for safely narrowing registry adapters.                                                                                       |
 | `packedStringArrayToStrings()`                     | Normalizes stock-runtime indexed `PackedStringArray` values and compatible array-like values into JavaScript strings.                                                                                  |
@@ -76,12 +77,12 @@ unregister()
 | `@vue-godot/device/secure-storage` | `getSecureItem()`, `setSecureItem()`, `removeSecureItem()` on a registered `SecureStorageAdapter`, and `SecureStorageError` with a `reason` (`key-lost`, `locked`, `denied`, `cancelled`, `timeout`, `failed`, …). |
 | `@vue-godot/device/browser-session` | `openBrowserSession()` for sign-in and payment pages that come back with a link, `openInAppBrowser()`, `matchesRedirectPrefix()`. Needs a `BrowserSessionAdapter`. |
 | `@vue-godot/device/insets` | `readInsets()`, `onInsetsChange()`, `setSystemBars()`: system bars, cutout and keyboard in Control units. Without an adapter it gives the safe area and the keyboard height of Godot. |
-| `@vue-godot/device/back` | `onBack()` and `leaveApp()`: back button and back gesture, from the adapter and from the `go_back_requested` signal of the root window. Without an adapter it uses the `back-request` window event. |
+| `@vue-godot/device/back` | `onBack()` and `leaveApp()`: back button and back gesture, from the adapter and from the `go_back_requested` signal of the root window. Without an adapter it uses only the signal. |
 | `@vue-godot/device/files` | `pickFiles()`, `saveFile()` on a registered `FilesAdapter`, and `readFileBytes()`. Failures are a `FileExchangeError` with a `reason` (`too-large`, `wrong-type`, `unreadable`, `no-app`, `failed`). |
 | `@vue-godot/device/camera` | `openCamera({ facing, width, height, onResize, onEnd, signal })`: a live, upright Godot texture with `takeJpeg({ maxWidth, maxHeight, quality })`, `readGrey(width, height)`, `facing`, `hasOtherFacing` and `stop()`. It asks for the permission. Failures are a `CameraError` with a `reason` (`refused`, `in-use`, `no-camera`, `background`, `replaced`, `failed`). Needs a `CameraAdapter`. |
 | `@vue-godot/device/microphone-capture` | `startMicrophoneCapture({ sampleRate, blockMs, maxQueueMs, voiceProcessing, keepWhileInactive, target, onBlock, onLevel, onEnd })`: 16-bit mono blocks with a level, for speech recognition and voice chat. It ends when the app is not in front any more, unless `keepWhileInactive` is `true`. `target` hands the sound to a Godot object without JavaScript, `onLevel` gives only the level; `connect()` of the handle adds a receiver, `setMuted()` records silence. `@vue-godot/desktop` gives the sample rate of the device, goes on while the app is not in front, and has no voice processing: `sampleRate`, `echoCancellation` and `noiseSuppression` of the handle say what it is. Needs a `MicrophoneCaptureAdapter`. |
 | `@vue-godot/device/audio-session` | `requestAudioFocus({ usage, mayDuck })` gives an `AudioFocus`, or `null` when the system refuses. `getAudioRoute()`, `onAudioRouteChange()`. |
-| `@vue-godot/device/microphone-stream` | `createMicrophoneMediaDevicesAdapter(pluginName, getStatus)`: `getUserMedia({ audio })` over the registered microphone capture and permission adapters, for platform packages. |
+| `@vue-godot/device/microphone-stream` | `createMicrophoneMediaDevicesAdapter(pluginName, getStatus, listMicrophones?)`: `getUserMedia({ audio })` over the registered microphone capture and permission adapters, for platform packages. `listMicrophones` returns `{ id, name }` of each microphone, the standard one first, for `enumerateDevices()`; `null` from an add-on that is too old. |
 | `@vue-godot/device/network` | `getNetworkState()` and `onNetworkChange()`: online, validated, type, metered. `null` without an adapter. |
 | `@vue-godot/device/native` | Variant readers, signal connection and scheduler for packages that bridge a native add-on. Apps do not need it. |
 | `@vue-godot/device/sensors`                        | Godot-backed accelerometer, gravity, gyroscope, magnetometer, motion, and orientation snapshot helpers. Imported from a subpath so the root package stays backend-neutral outside Godot.               |
@@ -236,6 +237,11 @@ permission, and missing export settings to typed capability states, and
 implements the `MediaDevicesAdapter` contract consumed by
 `navigator.mediaDevices.getUserMedia()`.
 
+A plugin that knows its devices can also have `enumerateDevices()`. It returns `{ deviceId, kind, label }`
+of each one, the standard one of a kind first, always with the names. It must not ask for a permission
+and must not open a device. `navigator.mediaDevices.enumerateDevices()` takes the names away until the
+registered `PermissionAdapter` says `granted` for `microphone` or `camera`.
+
 A track of a source that comes from the network or from a native plugin can have two optional
 methods for its media: `openVideo()` returns a `DeviceVideoOutput` (`texture`, `width`, `height`,
 `update()` for each frame, `follow(sound)` and `close()`), and `openAudio()` a `DeviceAudioOutput`
@@ -333,7 +339,9 @@ import {
 } from '@vue-godot/device/system'
 
 const platform = readPlatformInfo()
-openExternalUrl('https://example.com')
+
+const url = 'https://example.com' // for example from a message or a feed
+if (/^(https?|mailto):/i.test(url)) openExternalUrl(url)
 
 const subscription = onAppLifecycleEvent((event) => {
   if (event.type === 'back-request') {
@@ -354,12 +362,24 @@ Platform helpers wrap `OS.get_name()`, `OS.has_feature()`, command-line
 argument reads, locale/model/debug/sandbox probes, and
 `DisplayServer.get_name()`. `openExternalUrl()` wraps `OS.shell_open()`.
 
-`onAppLifecycleEvent()` installs a shared dispatcher through
-`DisplayServer.window_set_window_event_callback()` and normalizes window focus,
-blur, close-request, Android back-request, mouse-enter/exit, DPI-change, and
-titlebar-change events. Godot exposes that as one callback slot per window; keep
-all app-level listeners on this helper instead of installing competing callbacks.
-Mobile pause/resume notifications are not synthesized by this helper.
+`openExternalUrl()` does not check the address. `OS.shell_open()` also opens `file:` addresses and paths of programs, so let only the
+schemes through that you expect when an address does not come from your own code.
+
+`onAppLifecycleEvent()` listens to the signals of the `Window` node: focus, blur, close request, Android back request,
+mouse enter and exit, DPI change and title bar change. `windowId` picks another window than the main one; the result is
+null when there is no such window. Any number of listeners can be there at once, and `disconnect()` only takes its own
+signals away.
+
+- Do not call `DisplayServer.window_set_window_event_callback()` in an app. Each window has one place for it, and the
+  `Window` node of Godot needs it: without it the window does not close, and gets no hover and no cursor.
+- A close request ends the app also while you listen, as everywhere in Godot. To ask the user first, set
+  `application/config/auto_accept_quit=false` in the project settings and call `get_tree().quit()` yourself.
+- A back request does not end the app while `onAppLifecycleEvent()` listens to the main window: `quit_on_go_back` of the
+  SceneTree is false for that time, and has its old value again after it. `onBack()` without an adapter does the same.
+- `blur` and `focus` follow the window of the system. A window that Godot draws inside it, such as an open menu, does not
+  count. On Wayland and on the Web Godot cannot tell the two apart, so there it counts.
+- `mouse-enter` comes with the first move of the pointer in the window.
+- Mobile pause and resume are not among these events.
 
 `readInitialOpenUrl()` and `onOpenUrl()` use a registered `DeepLinkAdapter`.
 `share()` uses a registered `ShareAdapter`. `showNativeNotification()` uses a

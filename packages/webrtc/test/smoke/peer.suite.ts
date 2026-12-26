@@ -1,12 +1,11 @@
 /** Runs in Godot with the add-on. scripts/smoke.mjs has Chrome, the servers and the way to it. */
 import { check, equal } from '../../../browser/test/runtime/shared-cases.mjs'
-import { createSuite } from '../../../browser/test/runtime/suite-runner'
 import {
   GodotRTCPeerConnection,
   type GodotRTCDataChannel,
   type GodotRTCSessionDescriptionInit,
 } from '@vue-godot/webrtc'
-import { chrome, delay, performance, TURN, turn, until, withChrome, type Kind } from './session'
+import { chrome, createChosenSuite, delay, performance, TURN, turn, until, withChrome, type Kind } from './session'
 
 /** Two connections in this app, each with the candidates of the other. */
 function withPair(
@@ -84,7 +83,7 @@ const greetedInBatches = (milliseconds: number): [string, () => Promise<unknown>
   },
 ]
 
-export default createSuite(() => [
+export default createChosenSuite([
   [
     'the classes are global',
     () => {
@@ -243,7 +242,7 @@ export default createSuite(() => [
         const types = [...(await pc.getStats()).values()].filter(({ type }) => type === 'local-candidate')
         return `connected in ${ms} ms, ${await session.path()}, ${types.length} candidates`
       },
-      { iceServers: [{ urls: `stun:127.0.0.1:${TURN.udp}` }] },
+      { iceServers: [{ urls: `stun:${TURN.host}:${TURN.udp}` }] },
       true,
     ),
   ],

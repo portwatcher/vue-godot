@@ -85,8 +85,6 @@ pub struct Scrolling {
     pub adrift: bool,
     /// Boxes that moved and wait for `scrollend`.
     pub ending: Vec<NodeId>,
-    /// A finger holds the content: `scrollend` has to wait.
-    pub held: bool,
 }
 
 pub struct Motion {

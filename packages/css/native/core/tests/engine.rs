@@ -1,10 +1,32 @@
 mod common;
 
 use common::Page;
+use vuegodot_css_core::dom::state;
 use vuegodot_css_core::engine::{flag, hosted, Env};
 use vuegodot_css_core::host::hold;
 use vuegodot_css_core::style::Case;
 use vuegodot_css_core::table::{media_matches, MediaEnv};
+
+#[test]
+fn a_node_goes_before_a_child_or_to_the_end() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", ""), (3, 2, "p", "", "")]);
+    // The id of a child, 0, an id that nobody has, and the id of a child of another parent.
+    for (id, before) in [(4, 3), (5, 0), (6, 99), (7, 2), (8, 5)] {
+        page.engine.create_element(id, "p");
+        page.engine.insert(id, 2, before);
+    }
+    let children = |page: &Page, id: u32| -> Vec<u32> {
+        let node = page.engine.node_of(id);
+        page.engine.nodes[node as usize].children.iter().map(|n| page.engine.nodes[*n as usize].public).collect()
+    };
+    assert_eq!(children(&page, 2), [4, 3, 8, 5, 6, 7]);
+    // A move to the end of the same parent, and an insert into itself and below itself.
+    page.engine.insert(4, 2, 0);
+    page.engine.insert(2, 2, 0);
+    page.engine.insert(2, 3, 0);
+    assert_eq!(children(&page, 2), [3, 8, 5, 6, 7, 4]);
+    assert_eq!(children(&page, 1), [2]);
+}
 
 #[test]
 fn a_later_layer_wins_over_specificity_and_order() {
@@ -100,6 +122,37 @@ fn grid_absolute_and_transform() {
     ]);
     assert_eq!(page.rect(4), [100.0, 0.0, 200.0, 40.0]);
     assert_eq!(page.rect(5), [130.0, -10.0, 40.0, 40.0]);
+}
+
+#[test]
+fn a_transform_turns_around_its_origin() {
+    let turned = "transform: rotate(90deg) scale(1.5, 0.5)";
+    // The border box is 120 x 80 pixels and starts at 100, 100. Its place after the transform is that of Chrome.
+    for (origin, transform, place) in [
+        ("50%", turned, [140.0, 50.0, 40.0, 180.0]),
+        ("top left", turned, [60.0, 100.0, 40.0, 180.0]),
+        ("right", turned, [200.0, -40.0, 40.0, 180.0]),
+        ("bottom", turned, [160.0, 90.0, 40.0, 180.0]),
+        ("10px 25%", turned, [80.0, 105.0, 40.0, 180.0]),
+        ("calc(100% + 10px) -20px", turned, [180.0, -115.0, 40.0, 180.0]),
+        ("left top", "translate: 10px 20px; scale: 2 1", [110.0, 120.0, 240.0, 80.0]),
+        ("100% 0", "scale: 0.5; rotate: 180deg", [220.0, 60.0, 60.0, 40.0]),
+        ("0 0 9px", "transform: translate(50%, 10px) rotate(90deg)", [80.0, 110.0, 80.0, 120.0]),
+        ("0 0", "color: red", [100.0, 100.0, 120.0, 80.0]),
+    ] {
+        let style = format!("box-sizing: content-box; width: 100px; height: 60px; border: 10px solid; {transform}; transform-origin: {origin}");
+        let mut page = Page::new(&[(1, 0, "div", "", "padding: 100px"), (2, 1, "div", "", &style)]);
+        let found = page.rect(2);
+        assert!(found.iter().zip(place).all(|(a, b)| (a - b).abs() < 0.01), "{origin}, {transform}: {found:?}");
+        // The mouse finds it there.
+        let hit = |page: &Page, x: f32, y: f32| page.engine.public(page.engine.hit_test([x, y]));
+        let [x, y, w, h] = place;
+        assert_eq!([hit(&page, x + w - 2.0, y.max(0.0) + 2.0), hit(&page, x + w / 2.0, y + h - 2.0), hit(&page, x + w / 2.0, y + h + 2.0)], [2, 2, 1], "{origin}, {transform}");
+        // A percentage follows the size of the box.
+        page.engine.set_attribute(2, "style", Some(&style.replace("100px", "200px")));
+        let mut wide = Page::new(&[(1, 0, "div", "", "padding: 100px"), (2, 1, "div", "", &style.replace("100px", "200px"))]);
+        assert_eq!(page.rect(2), wide.rect(2), "{origin}, {transform}, a wider box");
+    }
 }
 
 #[test]
@@ -829,6 +882,28 @@ fn a_legend_is_no_item_of_its_fieldset() {
 }
 
 #[test]
+fn the_margins_of_a_legend_never_pull_its_fieldset_up() {
+    // Margins above and below, and where the text begins below a legend with 20 pixels. All as in Chrome.
+    let cases = [
+        ([0, 0], 20.0), ([-10, 0], 20.0), ([-60, 0], 20.0), ([10, 0], 20.0), ([0, -10], 10.0), ([0, -20], 0.0), ([0, -60], 0.0),
+        ([-60, 30], 50.0), ([10, -60], 0.0), ([10, 10], 30.0),
+    ];
+    for (padding, ([above, below], text)) in [0.0, 10.0].into_iter().flat_map(|p| cases.map(|c| (p, c))) {
+        let (around, legend) = (format!("display: block; padding: {padding}px"), format!("display: block; height: 20px; margin: {above}px 0 {below}px"));
+        let mut page = Page::new(&[(1, 0, "div", "", "display: block"), (2, 1, "fieldset", "", &around), (3, 2, "legend", "", &legend), (4, 2, "div", "", "display: block; height: 16px")]);
+        assert_eq!((page.rect(2)[1], page.rect(2)[3]), (0.0, text + 16.0 + 2.0 * padding), "{around}, {legend}");
+        assert_eq!((page.rect(3)[1], page.rect(3)[3], page.rect(4)[1]), (0.0, 20.0, text + padding), "{around}, {legend}");
+        // Text of the fieldset itself, in a flex container too.
+        page.engine.remove(4);
+        page.engine.create_text(5, "x");
+        page.engine.insert(5, 2, 0);
+        let line = page.rect(2)[3] - text - 2.0 * padding;
+        page.engine.set_attribute(2, "style", Some(&format!("display: flex; padding: {padding}px")));
+        assert_eq!((page.rect(2)[3], line > 0.0), (text + line + 2.0 * padding, true), "{around}, {legend}");
+    }
+}
+
+#[test]
 fn a_floating_legend_is_an_item() {
     for around in ["display: grid; gap: 6px", "display: flex; flex-direction: column; gap: 6px"] {
         let mut page = Page::new(&[
@@ -843,6 +918,59 @@ fn a_floating_legend_is_an_item() {
         assert_eq!((page.rect(2)[3], page.rect(3)[2]), (86.0, 0.0), "{around}");
         page.engine.set_attribute(3, "style", Some("display: block; float: left; height: 20px"));
         assert_eq!((page.rect(2)[3], page.rect(3)[2]), (92.0, 400.0), "{around}");
+    }
+}
+
+#[test]
+fn the_margins_of_a_legend_that_floats_or_is_absolute_count() {
+    // Such a legend is a plain child. The margin, the height of the fieldset, the places of the legend and of the box after it.
+    // All as in Chrome.
+    type Case = (&'static str, f32, [f32; 2], [f32; 2]);
+    let grid: [Case; 5] = [
+        ("0", 48.0, [4.0, 3.0], [4.0, 29.0]),
+        ("10px 0 6px", 64.0, [4.0, 13.0], [4.0, 45.0]),
+        ("-10px 0 6px", 44.0, [4.0, -7.0], [4.0, 25.0]),
+        ("10px 0 -6px", 52.0, [4.0, 13.0], [4.0, 33.0]),
+        ("10px 0 0 4px", 58.0, [8.0, 13.0], [4.0, 39.0]),
+    ];
+    let row: [Case; 5] = [
+        ("0", 26.0, [4.0, 3.0], [60.0, 3.0]),
+        ("10px 0 6px", 42.0, [4.0, 13.0], [60.0, 3.0]),
+        ("-10px 0 6px", 22.0, [4.0, -7.0], [60.0, 3.0]),
+        ("10px 0 -6px", 30.0, [4.0, 13.0], [60.0, 3.0]),
+        ("10px 0 0 4px", 36.0, [8.0, 13.0], [64.0, 3.0]),
+    ];
+    let outside: [Case; 5] = [
+        ("0", 22.0, [4.0, 3.0], [4.0, 3.0]),
+        ("10px 0 6px", 22.0, [4.0, 13.0], [4.0, 3.0]),
+        ("-10px 0 6px", 22.0, [4.0, -7.0], [4.0, 3.0]),
+        ("10px 0 -6px", 22.0, [4.0, 13.0], [4.0, 3.0]),
+        ("10px 0 0 4px", 22.0, [8.0, 13.0], [4.0, 3.0]),
+    ];
+    // In a grid it starts at the padding.
+    let in_grid = outside.map(|(margin, height, [x, y], after)| (margin, height, [x - 4.0, y - 3.0], after));
+    let column = "display: flex; flex-direction: column; gap: 6px";
+    for (around, how, cases) in [
+        ("display: grid; gap: 6px", "float: inline-start", grid),
+        (column, "float: inline-start", grid),
+        ("display: flex; gap: 6px", "float: inline-start", row),
+        ("display: grid; gap: 6px", "position: absolute", in_grid),
+        (column, "position: absolute", outside),
+        ("display: flex; gap: 6px", "position: absolute", outside),
+        ("display: block", "position: absolute", outside),
+    ] {
+        for (margin, height, legend, after) in cases {
+            let styles = (format!("{around}; padding: 3px 4px; position: relative"), format!("display: block; {how}; width: 50px; height: 20px; margin: {margin}"));
+            let mut page = Page::new(&[
+                (1, 0, "div", "", "display: block"),
+                (2, 1, "fieldset", "", &styles.0),
+                (3, 2, "legend", "", &styles.1),
+                (4, 2, "div", "", "display: block; width: 30px; height: 16px"),
+            ]);
+            let (own, first, second) = (page.rect(2), page.rect(3), page.rect(4));
+            assert_eq!((own[1], own[3], [first[0], first[1]], [second[0], second[1]]), (0.0, height, legend, after), "{styles:?}");
+            assert_eq!([first[2], first[3]], [50.0, 20.0], "{styles:?}");
+        }
     }
 }
 
@@ -866,6 +994,210 @@ fn an_id_reaches_siblings_and_ancestors() {
     assert_eq!((page.rect(3)[2], page.rect(1)[3]), (11.0, 99.0));
     page.engine.set_attribute(2, "id", None);
     assert_eq!((page.rect(3)[2], page.rect(1)[3]), (400.0, 0.0));
+}
+
+/// The elements that the next restyle looks at with everything in them.
+fn marked(page: &Page) -> Vec<u32> {
+    page.engine.nodes.iter().filter(|n| n.flags & flag::SUBTREE != 0 && n.public != 0).map(|n| n.public).collect()
+}
+
+#[test]
+fn a_change_marks_siblings_only_when_a_rule_asks_for_this_element() {
+    let mut page = Page::new(&[(1, 0, "ul", "", ""), (2, 1, "li", "on", ""), (3, 1, "li", "icon", ""), (4, 1, "li", "icon sign", ""), (5, 1, "li", "", ""), (6, 1, "li", "", "")]);
+    page.engine.create_text(7, "between");
+    page.engine.insert(7, 1, 5);
+    page.flush();
+    let mut after = |change: &dyn Fn(&mut Page)| {
+        change(&mut page);
+        let marked = marked(&page);
+        page.flush();
+        marked
+    };
+    // Rules want siblings of something that is hovered, focused or checked, but not of this one.
+    assert_eq!(after(&|p| p.engine.set_state(2, state::HOVER | state::FOCUS | state::CHECKED, true)), []);
+    assert_eq!(after(&|p| p.engine.set_state(3, state::HOVER, true)), []);
+    // `~` is about all later ones, and `+` about the next one.
+    assert_eq!(after(&|p| p.engine.set_state(3, state::CHECKED, true)), [4, 5, 6]);
+    assert_eq!(after(&|p| p.engine.set_state(4, state::HOVER, true)), [5]);
+    assert_eq!(after(&|p| p.engine.set_state(4, state::HOVER, false)), [5]);
+    // Classes and attributes. Without a state, `.icon` is only about what is in it: `.icon > .sign`.
+    assert_eq!(after(&|p| p.engine.set_attribute(5, "class", Some("icon"))), [5]);
+    assert_eq!(after(&|p| p.engine.set_attribute(5, "tabindex", Some("0"))), []);
+    assert_eq!(after(&|p| p.engine.set_attribute(3, "class", None)), [3, 4, 5, 6]);
+    assert_eq!(after(&|p| p.engine.set_state(3, state::CHECKED, false)), []);
+    // The class marks what is in the element, and then the state has to mark the others.
+    let both = |p: &mut Page| {
+        p.engine.set_attribute(3, "class", Some("icon"));
+        p.engine.set_state(3, state::CHECKED, true);
+    };
+    assert_eq!(after(&both), [3, 4, 5, 6]);
+}
+
+#[test]
+fn rules_reach_siblings_from_the_elements_that_they_ask_for() {
+    // The rule of a menu that opens under the mouse, as daisyUI has it.
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "label icon", ""), (3, 2, "div", "", ""), (4, 2, "div", "", ""), (5, 2, "div", "error", "")]);
+    page.engine.set_attribute(3, "tabindex", Some("0"));
+    let mut width = |change: &dyn Fn(&mut Page)| {
+        change(&mut page);
+        page.rect(5)[2]
+    };
+    assert_eq!(width(&|_| ()), 400.0);
+    assert_eq!(width(&|p| p.engine.set_state(3, state::FOCUS, true)), 41.0);
+    // The states of the element, and of the one above it, inside `:not()`.
+    assert_eq!(width(&|p| p.engine.set_state(3, state::CHECKED, true)), 400.0);
+    assert_eq!(width(&|p| p.engine.set_state(3, state::CHECKED, false)), 41.0);
+    assert_eq!(width(&|p| p.engine.set_state(2, state::HOVER, true)), 400.0);
+    assert_eq!(width(&|p| p.engine.set_state(2, state::HOVER, false)), 41.0);
+    // Its attribute, and the classes of the one above.
+    assert_eq!(width(&|p| p.engine.set_attribute(3, "tabindex", None)), 400.0);
+    assert_eq!(width(&|p| p.engine.set_attribute(3, "tabindex", Some("-1"))), 41.0);
+    assert_eq!(width(&|p| p.engine.set_attribute(2, "class", Some("label"))), 400.0);
+    assert_eq!(width(&|p| p.engine.set_attribute(2, "class", Some("icon label"))), 41.0);
+    // Two classes at once: neither the old ones nor the new ones have only one of them.
+    assert_eq!(width(&|p| p.engine.set_attribute(2, "class", None)), 400.0);
+    assert_eq!(width(&|p| p.engine.set_attribute(2, "class", Some("label icon"))), 41.0);
+    // Its place, which is not a change of the element.
+    assert_eq!(width(&|p| p.engine.insert(4, 2, 3)), 400.0);
+    assert_eq!(width(&|p| p.engine.insert(3, 2, 4)), 41.0);
+}
+
+#[test]
+fn changes_in_one_batch_reach_siblings_in_any_order() {
+    // `.icon:checked ~ .after`
+    let new = |class| Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", class, ""), (3, 1, "div", "", ""), (4, 1, "div", "after", "")]);
+    type Change = fn(&mut Page, bool);
+    let class: Change = |p, on| p.engine.set_attribute(2, "class", on.then_some("icon"));
+    let checked: Change = |p, on| p.engine.set_state(2, state::CHECKED, on);
+    for changes in [[class, checked], [checked, class]] {
+        let mut page = new("");
+        for (on, width) in [(true, 42.0), (false, 400.0), (true, 42.0)] {
+            changes.iter().for_each(|change| change(&mut page, on));
+            assert_eq!(page.rect(4)[2], width);
+        }
+        // One goes and the other comes, so the rule is never true at the end.
+        changes[0](&mut page, false);
+        assert_eq!(page.rect(4)[2], 400.0);
+        changes[0](&mut page, true);
+        changes[1](&mut page, false);
+        assert_eq!(page.rect(4)[2], 400.0);
+    }
+    // On and off again before the page looks at it.
+    let mut page = new("icon");
+    checked(&mut page, true);
+    checked(&mut page, false);
+    assert_eq!(page.rect(4)[2], 400.0);
+}
+
+#[test]
+fn a_state_alone_reaches_the_later_siblings() {
+    // `:active ~ .alone`
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "alone", ""), (3, 1, "div", "", ""), (4, 3, "div", "", ""), (5, 1, "div", "tick", ""), (6, 1, "div", "alone", "")]);
+    let mut widths = |id, bits, on| {
+        page.engine.set_state(id, bits, on);
+        [page.rect(2)[2], page.rect(6)[2]]
+    };
+    assert_eq!(widths(4, state::ACTIVE, true), [400.0, 400.0]);
+    assert_eq!(widths(3, state::ACTIVE, true), [400.0, 53.0]);
+    assert_eq!(widths(3, state::ACTIVE, false), [400.0, 400.0]);
+    // `.tick:nth-last-child(2):hover:has(~ .alone:focus) ~ .alone`
+    assert_eq!(widths(5, state::HOVER, true), [400.0, 400.0]);
+    assert_eq!(widths(6, state::FOCUS, true), [400.0, 54.0]);
+    assert_eq!(widths(5, state::HOVER, false), [400.0, 400.0]);
+    assert_eq!(widths(5, state::HOVER, true), [400.0, 54.0]);
+    assert_eq!(widths(6, state::FOCUS, false), [400.0, 400.0]);
+}
+
+#[test]
+fn a_list_in_has_reaches_from_outside() {
+    // `.tile:has(:is(.around .leaf))`, and with `:hover` for the height. The changed element is around the one that has it.
+    let tree: &[(u32, u32, &str, &str, &str)] = &[
+        (1, 0, "div", "", ""), (2, 1, "div", "", ""), (3, 1, "div", "", ""), (4, 3, "div", "", ""), (5, 4, "div", "tile", ""), (6, 5, "div", "leaf", ""), (7, 4, "div", "", ""), (8, 4, "div", "behind", ""),
+    ];
+    let mut page = Page::new(tree);
+    let mut size = |change: &dyn Fn(&mut Page)| {
+        change(&mut page);
+        let [_, _, width, height] = page.rect(5);
+        [width, height]
+    };
+    let class = |id, class| move |p: &mut Page| p.engine.set_attribute(id, "class", class);
+    assert_eq!(size(&|_| ()), [400.0, 0.0]);
+    assert_eq!(size(&class(3, Some("around"))), [55.0, 0.0]);
+    assert_eq!(size(&|p| p.engine.set_state(3, state::HOVER, true)), [55.0, 57.0]);
+    assert_eq!(size(&|p| p.engine.set_state(3, state::HOVER, false)), [55.0, 0.0]);
+    assert_eq!(size(&class(3, Some("middle"))), [400.0, 0.0]);
+    // `.tile:has(:is(.ahead ~ .middle .leaf))`: it is beside one that is around.
+    assert_eq!(size(&class(2, Some("ahead"))), [56.0, 0.0]);
+    assert_eq!(size(&class(2, None)), [400.0, 0.0]);
+    // It is the one that has it.
+    assert_eq!(size(&class(5, Some("tile around"))), [55.0, 0.0]);
+    assert_eq!(size(&class(5, Some("tile"))), [400.0, 0.0]);
+
+    // `.tile:has(:not(.hides *)) ~ .behind`: the same, and what comes after that one.
+    let mut page = Page::new(tree);
+    let mut width = |change: &dyn Fn(&mut Page)| {
+        change(&mut page);
+        page.rect(8)[2]
+    };
+    assert_eq!(width(&|_| ()), 58.0);
+    for (around, with, without) in [(3, "hides", ""), (5, "tile hides", "tile")] {
+        assert_eq!(width(&class(around, Some(with))), 400.0, "{around}");
+        assert_eq!(width(&class(around, Some(without))), 58.0, "{around}");
+    }
+
+    // `.tile:has(~ :is(.close + .middle)) + .behind`
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "tile", ""), (3, 1, "div", "behind", ""), (4, 1, "div", "middle", "")]);
+    let mut width = |change: &dyn Fn(&mut Page)| {
+        change(&mut page);
+        page.rect(3)[2]
+    };
+    assert_eq!(width(&|_| ()), 400.0);
+    assert_eq!(width(&class(3, Some("behind close"))), 59.0);
+    assert_eq!(width(&class(3, Some("behind"))), 400.0);
+}
+
+#[test]
+fn a_new_size_of_the_root_reaches_rem_below_an_element_that_stays() {
+    let mut page = Page::new(&[(1, 0, "div", "", "font-size: 16px"), (2, 1, "div", "", "font-size: 12px"), (3, 2, "div", "", ""), (4, 3, "div", "", "width: 2rem")]);
+    assert_eq!(page.rect(4)[2], 32.0);
+    page.engine.set_attribute(1, "style", Some("font-size: 20px"));
+    assert_eq!(page.rect(4)[2], 40.0);
+}
+
+#[test]
+fn lists_of_selectors_reach_siblings_too() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "off", ""),
+        (3, 1, "div", "", ""),
+        (4, 1, "div", "deep error", ""),
+        (5, 1, "div", "icon", ""),
+        (6, 5, "div", "sign", ""),
+    ]);
+    // `.error:is(.press .wrap, .off ~ .deep):active + .icon > .sign`
+    assert_eq!(page.rect(6)[2], 400.0);
+    page.engine.set_state(4, state::ACTIVE, true);
+    assert_eq!(page.rect(6)[2], 44.0);
+    page.engine.set_attribute(2, "class", None);
+    assert_eq!(page.rect(6)[2], 400.0);
+    page.engine.set_attribute(3, "class", Some("off"));
+    assert_eq!(page.rect(6)[2], 44.0);
+    page.engine.set_attribute(3, "class", None);
+    page.engine.set_attribute(4, "class", Some("wrap error"));
+    assert_eq!(page.rect(6)[2], 400.0);
+    page.engine.set_attribute(1, "class", Some("press"));
+    assert_eq!(page.rect(6)[2], 44.0);
+    // `.label:is(.on, #open):not([type]) + .tick + .grow`
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "label", ""), (3, 1, "div", "tick", ""), (4, 1, "div", "grow", "")]);
+    assert_eq!(page.rect(4)[2], 400.0);
+    page.engine.set_attribute(2, "id", Some("open"));
+    assert_eq!(page.rect(4)[2], 46.0);
+    page.engine.set_attribute(2, "type", Some("x"));
+    assert_eq!(page.rect(4)[2], 400.0);
+    page.engine.set_attribute(2, "type", None);
+    assert_eq!(page.rect(4)[2], 46.0);
+    page.engine.set_attribute(2, "id", Some("other"));
+    assert_eq!(page.rect(4)[2], 400.0);
 }
 
 #[test]
@@ -1868,7 +2200,8 @@ fn missing_rows(page: &mut Page) -> Vec<u32> {
 
 #[test]
 fn a_root_that_is_moved_shows_its_rows() {
-    for root in ["translate: 0 -2000px", "transform: translateY(-2000px)", "scale: 0.2", "scale: 1 -1", "rotate: 90deg", "transform: rotate(180deg)", "translate: 0 0"] {
+    for root in ["translate: 0 -2000px", "transform: translateY(-2000px)", "scale: 0.2", "scale: 1 -1", "rotate: 90deg", "transform: rotate(180deg)", "translate: 0 0",
+        "scale: 0.2; transform-origin: 0 0", "scale: 1 -1; transform-origin: top", "rotate: 180deg; transform-origin: 50% 1500px"] {
         for scrolled in [0.0, 900.0] {
             let mut nodes = vec![(1, 0, "div", "", root)];
             nodes.extend((10..50).map(|id| (id, 1, "div", "", "height: 100px; background: red")));
@@ -1884,7 +2217,8 @@ fn a_root_that_is_moved_shows_its_rows() {
 #[test]
 fn a_box_that_moves_by_itself_shows_the_rows_in_it() {
     for (parent, id) in [(0, 1), (1, 2)] {
-        for (from, to) in [("translate: 0 0", "translate: 0 -2000px"), ("transform: scale(1)", "transform: scale(0.2)")] {
+        for (from, to) in [("translate: 0 0", "translate: 0 -2000px"), ("transform: scale(1)", "transform: scale(0.2)"),
+            ("rotate: 180deg; transform-origin: 50% 2000px", "rotate: 180deg; transform-origin: 50% 300px")] {
             let moves = |look: &str| format!("{look}; transition: all 100ms linear");
             let first = moves(from);
             let mut nodes = if parent == 0 { vec![] } else { vec![(1, 0, "div", "", "")] };
@@ -1969,4 +2303,29 @@ fn only_the_white_space_of_html_divides_classes() {
     page.flush();
     let has = |page: &Page, id: u32| page.engine.nodes[page.engine.node_of(id) as usize].pseudos[0] != vuegodot_css_core::dom::NONE;
     assert_eq!([has(&page, 2), has(&page, 3), has(&page, 4)], [false, true, false]);
+}
+
+#[test]
+fn a_text_that_lost_its_anonymous_box_leaves_the_next_one_with_that_number_alone() {
+    let mut page = Page::new(&[(1, 0, "div", "", "display: block"), (4, 1, "div", "", "display: block"), (5, 4, "div", "", "display: block; height: 5px")]);
+    page.engine.create_text(6, " ");
+    page.engine.create_text(7, "beside");
+    page.engine.create_text(8, "another");
+    page.engine.insert(6, 1, 0);
+    page.engine.insert(7, 1, 0);
+    page.flush();
+    // White space alone gets no box in a flex box, and the anonymous box of the two is free.
+    page.engine.set_attribute(1, "style", Some("display: flex"));
+    page.engine.remove(7);
+    page.flush();
+    page.engine.insert(8, 4, 0);
+    page.flush();
+    let (old, new) = (page.engine.node_of(6), page.engine.node_of(8));
+    let nodes = &page.engine.nodes;
+    assert_eq!(nodes[old as usize].box_parent, nodes[new as usize].box_parent, "the number is in use again");
+    let other = nodes[new as usize].box_parent as usize;
+    page.engine.dirty_layout(old);
+    // The box around the other one still has its layout, so nothing would shape this text again.
+    let cached = page.engine.nodes[other].layout.as_ref().is_some_and(|state| !state.cache.is_empty());
+    assert!(cached, "the layout of the other box stays");
 }

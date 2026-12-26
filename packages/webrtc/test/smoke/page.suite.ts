@@ -20,9 +20,8 @@ import {
   type Viewport,
 } from 'godot'
 import { check, equal } from '../../../browser/test/runtime/shared-cases.mjs'
-import { createSuite } from '../../../browser/test/runtime/suite-runner'
 import { BUS, Ear, perFrame, pictures, reader, readMark, round } from './media'
-import { chrome, delay, performance, until, withChrome, type Session } from './session'
+import { chrome, createChosenSuite, delay, performance, until, withChrome, type Session } from './session'
 
 const [WIDTH, HEIGHT] = [640, 480]
 const { root } = Engine.get_main_loop() as SceneTree
@@ -304,5 +303,4 @@ const all: [string, () => Promise<unknown>][] = [
   ],
 ]
 
-const wanted = new RegExp(OS.get_environment('VG_CASES'))
-export default createSuite(() => all.filter(([name]) => wanted.test(name)))
+export default createChosenSuite(all)

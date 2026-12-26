@@ -1216,7 +1216,7 @@ pub fn radii(style: &Style, size: [f32; 2]) -> [[f32; 2]; 4] {
     r.map(|corner| corner.map(|v| v * k))
 }
 
-/// Local matrix with the transform origin at the centre of the box.
+/// Local matrix of a box at `x` and `y`. `transform-origin` stays where it is, and the translations move it.
 pub fn matrix(style: &Style, x: f32, y: f32, size: [f32; 2]) -> [f32; 6] {
     let t = &style.transform;
     let dx = style.translate.0.at(size[0]) + t.tx.at(size[0]);
@@ -1224,6 +1224,6 @@ pub fn matrix(style: &Style, x: f32, y: f32, size: [f32; 2]) -> [f32; 6] {
     let (sx, sy) = (style.scale.0 * t.sx, style.scale.1 * t.sy);
     let (sin, cos) = (style.rotate + t.rotate).to_radians().sin_cos();
     let (a, b, c, d) = (cos * sx, sin * sx, -sin * sy, cos * sy);
-    let (ox, oy) = (size[0] / 2.0, size[1] / 2.0);
+    let (ox, oy) = (style.origin.0.at(size[0]), style.origin.1.at(size[1]));
     [a, b, c, d, x + dx + ox - a * ox - c * oy, y + dy + oy - b * ox - d * oy]
 }
