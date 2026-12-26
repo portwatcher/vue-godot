@@ -70,10 +70,33 @@ export function load(url, context, nextLoad) {
           }
 
           emit(name, granted) {
-            for (const callable of this.callables) {
+            // Like Godot, also a callable that another one disconnects meanwhile.
+            for (const callable of [...this.callables]) {
               callable.handler(name, granted)
             }
           }
+        }
+
+        export class Window {
+          constructor() {
+            for (const name of [
+              'mouse_entered', 'mouse_exited', 'focus_entered', 'focus_exited',
+              'close_requested', 'go_back_requested', 'dpi_changed', 'titlebar_changed',
+            ]) {
+              this[name] = new MockSignal2()
+            }
+          }
+        }
+
+        export class SceneTree {
+          constructor() {
+            this.root = new Window()
+            this.quit_on_go_back = true
+          }
+        }
+
+        export function instance_from_id(id) {
+          return mockDisplayServerState().windowInstances.get(id) ?? null
         }
 
         function mockAudioServerState() {
@@ -100,9 +123,9 @@ export function load(url, context, nextLoad) {
               shellOpenCalls: [],
               shellOpenResult: 0,
               throwOnClipboard: false,
-              throwOnWindowCallbacks: false,
-              windowCallbackCalls: [],
-              windowCallbacks: new Map(),
+              focusedWindows: new Set([0]),
+              windowCallbackCalls: 0,
+              windowInstances: new Map(),
             }
           }
           return globalThis[key]
@@ -363,13 +386,16 @@ export function load(url, context, nextLoad) {
             return String(state.primaryClipboard ?? '')
           }
 
-          static window_set_window_event_callback(callable, window_id = 0) {
-            const state = mockDisplayServerState()
-            if (state.throwOnWindowCallbacks) {
-              throw new Error('window callbacks unavailable')
-            }
-            state.windowCallbackCalls.push({ callable, windowId: window_id })
-            state.windowCallbacks.set(window_id, callable)
+          static window_set_window_event_callback() {
+            mockDisplayServerState().windowCallbackCalls += 1
+          }
+
+          static window_get_attached_instance_id(window_id = 0) {
+            return window_id
+          }
+
+          static window_is_focused(window_id = 0) {
+            return mockDisplayServerState().focusedWindows.has(window_id)
           }
 
           static WindowEvent = {
