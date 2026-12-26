@@ -604,6 +604,16 @@ with the version before it, a load of 1.3 to 4.1. The other steps did not change
 Of the 2.25 ms, the picture needs 1.05 ms from the first command of Godot: the OpenGL
 driver of macOS takes one half, and the graphics processor needs the other half to wake up.
 
+Blink does not have this second half: after the unmount the page is empty, and for a page
+without text and pictures Blink gives the graphics processor nothing to do. In an app
+something usually stays on the screen. With `--label` a short text stays, and changes with
+each key. 2026-12-27, `list`, three processes with 75 keys for each cell, a load of 1.6 to
+2.9:
+
+|                       | vue-godot, 60 frames | Vapor, 60 frames | Blink     |
+| --------------------- | -------------------- | ---------------- | --------- |
+| unmount, a text stays | 2.3 (2.7)            | 2.2 (2.7)        | 1.9 (2.5) |
+
 #### A Computer At Rest
 
 The tables above compare the engines with a high clock. With little else to do, macOS lowers
@@ -616,25 +626,32 @@ node scripts/bench-webview.mjs --phases latency --no-steady --pages list --round
 ```
 
 2026-12-27, the page `list`, the screen off, three processes for each cell, a load of 2.2
-to 3.9, with the faster unmount. Milliseconds from the key to its picture, the median of
+to 3.9, with the faster unmount. The last row of each table is with `--label`, at a load
+of 1.2 to 4.3. Milliseconds from the key to its picture, the median of
 all keys. Processes of the same engine differ by up to 60 %, so small differences here say
 nothing.
 
 Keys in a row, 75 for each cell:
 
-|           | vue-godot, no limit | Vapor, no limit | Blink |
-| --------- | ------------------- | --------------- | ----- |
-| mount     | 27.8                | 26.1            | 22.7  |
-| one class | 14.1                | 7.6             | 6.9   |
-| unmount   | 6.2                 | 6.9             | 5.8   |
+|                       | vue-godot, no limit | Vapor, no limit | Blink |
+| --------------------- | ------------------- | --------------- | ----- |
+| mount                 | 27.8                | 26.1            | 22.7  |
+| one class             | 14.1                | 7.6             | 6.9   |
+| unmount               | 6.2                 | 6.9             | 5.8   |
+| unmount, a text stays | 8.3                 | 8.6             | 6.6   |
 
 The first key after 10.5 seconds without input, 15 for each cell:
 
-|           | vue-godot, 60 frames | no limit | Vapor, no limit | Blink |
-| --------- | -------------------- | -------- | --------------- | ----- |
-| mount     | 45.5                 | 38.2     | 35.9            | 32.2  |
-| one class | 27.8                 | 26.9     | 21.8            | 20.7  |
-| unmount   | 26.9                 | 19.5     | 21.2            | 5.8   |
+|                       | vue-godot, 60 frames | no limit | Vapor, no limit | Blink |
+| --------------------- | -------------------- | -------- | --------------- | ----- |
+| mount                 | 45.5                 | 38.2     | 35.9            | 32.2  |
+| one class             | 27.8                 | 26.9     | 21.8            | 20.7  |
+| unmount               | 26.9                 | 19.5     | 21.2            | 5.8   |
+| unmount, a text stays | not measured         | 21.3     | 23.2            | 22.8  |
+
+After such a pause the graphics processor starts the first work of vue-godot 8 to 12 ms after
+it gets it, and Godot waits for that. In Blink the picture then comes 10 to 18 ms after the
+main thread is done, except for a page without anything on it.
 
 After 10 seconds without input, a key no longer ends the pause of Godot. It then waited 5 to
 6 ms for its handler without a limit, 8.4 ms at most in 45 keys with the virtual DOM, and 7

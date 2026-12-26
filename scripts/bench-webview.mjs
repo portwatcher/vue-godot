@@ -13,6 +13,7 @@
 // `--phases latency` measures from a key to its picture, and runs alone. `--waste 20`, `--square` and `--no-records` check
 // the measurement itself. `--no-steady` lets macOS lower the clock of the processor, as on a computer with nothing to do.
 // `--rest 10500` lets 10.5 s pass between a change and the next key instead of 0.2.
+// `--label` keeps a short text on the page that changes with each key, so that no picture is without text.
 //
 // More engines for single questions: blink-jitless, godot-low (only with --phases idle), and godot-default,
 // godot-vapor-default, godot-free, godot-vapor-free, godot-wake and godot-default-wake (only with latency).
@@ -69,6 +70,7 @@ const { values } = parseArgs({
     waste: { type: 'string', default: '0' },
     rest: { type: 'string', default: '200' },
     square: { type: 'boolean', default: false },
+    label: { type: 'boolean', default: false },
     records: { type: 'boolean', default: true },
     steady: { type: 'boolean', default: true },
     // Other exports in place of `race.app` and `race-vapor.app`, to compare two of them.
@@ -466,6 +468,7 @@ try {
           step: values.profile,
           waste: Number(values.waste),
           square: values.square,
+          label: values.label,
           rest: Number(values.rest),
         }
         engine = create(name, server, config)

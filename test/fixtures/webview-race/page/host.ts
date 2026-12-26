@@ -28,6 +28,8 @@ export interface RaceConfig {
   waste?: number
   /** `latency` only: a square changes its colour with each key, for the check that the picture shows the change. */
   square?: boolean
+  /** `latency` only: a short text stays on the page and changes with each key, so that no picture is without text. */
+  label?: boolean
   /** `latency` only: the milliseconds between a change and the next key. */
   rest?: number
 }
