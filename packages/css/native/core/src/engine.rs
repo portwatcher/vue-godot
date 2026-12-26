@@ -966,7 +966,7 @@ impl Engine {
             self.nodes[node as usize].style = parent_style.clone();
             return;
         }
-        let deep = flags & flag::SUBTREE != 0;
+        let mut deep = flags & flag::SUBTREE != 0;
         let mut below = deep;
         if force || flags & (flag::STYLE | flag::SUBTREE) != 0 {
             let old = self.nodes[node as usize].style.clone();
@@ -992,7 +992,8 @@ impl Engine {
                 if rem != self.rem {
                     self.rem = rem;
                     self.share.clear();
-                    below = true;
+                    // Also below an element that has the same style as before.
+                    (deep, below) = (true, true);
                 }
             }
             self.restyle_pseudos(node);
