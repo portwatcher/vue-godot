@@ -480,13 +480,19 @@ func input() -> Dictionary:
 		return event.type in job.prevent)
 	for type: String in job.listen:
 		page.listen(1, type, true)
-	var pictures := [0]
-	page.connect("picture_changed", func() -> void: pictures[0] += 1)
+	# How often the picture changed, and how often Godot would draw no frame for it in its low processor mode.
+	var pictures := [0, 0]
+	page.connect("picture_changed", func() -> void:
+		pictures[0] += 1
+		pictures[1] += int(not RenderingServer.has_changed()))
+	if job.has("covers"):
+		# Then `has_changed` is only about the picture of this frame.
+		process_frame.connect(RenderingServer.force_draw.bind(false))
 	await process_frame
 	var out := []
 	for step: Dictionary in job.steps:
 		seen.clear()
-		pictures[0] = 0
+		pictures.fill(0)
 		await perform(page, step)
 		var states := {}
 		for id: float in job.texts:
@@ -501,9 +507,11 @@ func input() -> Dictionary:
 		out.append({"cursor": page.mouse_default_cursor_shape, "holders": late.get_reference_count() if late else 0, "closed": closed, "values": values, "control": held, "alive": is_instance_valid(control), "events": seen.duplicate(), "focused": page.get_focused_element(), "texts": states, "scroll": page.get_metrics(int(job.scroller))[10], "aside": page.get_metrics(int(job.texts[0]))[9] if job.texts else 0.0})
 		if job.has("covers"):
 			var caret: Rect2 = page.get_caret_rect()
-			out[-1].merge({"pictures": pictures[0], "caret": [caret.position.x, caret.position.y, caret.size.x, caret.size.y], "covers": job.covers.map(func(at: Array) -> bool: return page.covers(Vector2(at[0], at[1])))})
+			out[-1].merge({"pictures": pictures[0], "unseen": pictures[1], "caret": [caret.position.x, caret.position.y, caret.size.x, caret.size.y], "covers": job.covers.map(func(at: Array) -> bool: return page.covers(Vector2(at[0], at[1])))})
 		if job.get("selection", false):
 			out[-1].merge({"selection": Array(page.get_selection()), "selected": page.get_selected_text(), "boxes": boxes, "handled": handled})
+	if job.has("covers"):
+		process_frame.disconnect(RenderingServer.force_draw.bind(false))
 	page.free()
 	if control:
 		# The surface must leave the control to its owner.

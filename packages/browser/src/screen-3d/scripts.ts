@@ -149,11 +149,6 @@ func end() -> void:
 func mark() -> void:
 	changed = true
 
-# Something can only be gone from a page, such as its scroll bar. For Godot that is no change.
-func show_page() -> void:
-	changed = true
-	ask_for_frame()
-
 # After a change that Godot did not tell.
 func redraw() -> void:
 	changed = true
@@ -187,7 +182,7 @@ func watch(node: Node) -> void:
 			node.visibility_changed.connect(mark)
 			# A page of @vue-godot/dom draws past the signals of Godot.
 			if node.has_signal("picture_changed"):
-				node.picture_changed.connect(show_page)
+				node.picture_changed.connect(mark)
 			look(node)
 	elif node is CanvasLayer:
 		if not node.visibility_changed.is_connected(mark):
@@ -226,7 +221,7 @@ func forget(node: Node) -> void:
 			node.item_rect_changed.disconnect(mark)
 			node.visibility_changed.disconnect(mark)
 			if node.has_signal("picture_changed"):
-				node.picture_changed.disconnect(show_page)
+				node.picture_changed.disconnect(mark)
 	elif node is CanvasLayer:
 		if node.visibility_changed.is_connected(mark):
 			node.visibility_changed.disconnect(mark)
