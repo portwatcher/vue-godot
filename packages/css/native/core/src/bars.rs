@@ -480,10 +480,11 @@ impl Engine {
         }
     }
 
-    /// The way of one page: some of what shows stays. macOS leaves 40 pixels at most.
+    /// The way of one page: some of what shows stays. On macOS at most 40 pixels of the
+    /// screen stay, as in Chrome: half as much of the page on a screen with two pixels for each.
     pub fn page_step(&self, node: NodeId, axis: usize) -> f32 {
         let port = self.port(node)[axis];
-        let least = if cfg!(target_vendor = "apple") { port - 40.0 } else { 1.0 };
+        let least = if cfg!(target_vendor = "apple") { port - 40.0 / self.pixel_ratio } else { 1.0 };
         (port * 0.875).max(least)
     }
 }

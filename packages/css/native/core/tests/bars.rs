@@ -9,9 +9,8 @@ use vuegodot_css_core::input::{Modifiers, PointerInput, PointerKind, TopKind, EV
 use vuegodot_css_core::value::Rgba;
 
 const APPLE: bool = cfg!(target_vendor = "apple");
-/// The way of a press on the track of a box with 300 pixels, and of one with 480.
+/// The way of a press on the track of a box with 300 pixels.
 const PAGE_300: f32 = 262.5;
-const PAGE_480: f32 = if APPLE { 440.0 } else { 420.0 };
 
 const BLACK: Rgba = Rgba { r: 0.0, g: 0.0, b: 0.0, a: 0.5 };
 const WHITE: Rgba = Rgba { r: 1.0, g: 1.0, b: 1.0, a: 0.5 };
@@ -471,13 +470,21 @@ fn a_press_on_the_track_turns_pages() {
     page.wait(1000.0);
     assert_eq!(page.top(2), 900.0);
     page.up(195.0, 290.0);
-    // A larger box keeps more of what shows on macOS.
-    let mut page = list("width: 200px; height: 480px; overflow: auto", &[(4, 2, "div", "", "height: 4000px")]);
-    page.wake(2);
-    page.down(195.0, 400.0);
-    page.up(195.0, 400.0);
-    page.wait(300.0);
-    assert_eq!(page.top(2), PAGE_480);
+}
+
+#[test]
+fn a_page_leaves_some_pixels_of_the_screen_on_macos() {
+    // A box with 500 pixels at three densities, as in Chrome.
+    for (ratio, way) in [(1.0, 460.0), (2.0, 480.0), (3.0, 486.666_66)] {
+        let mut page = list("width: 200px; height: 500px; overflow: auto", &[(4, 2, "div", "", "height: 4000px")]);
+        page.engine.set_screen(ratio, [0.0; 4]);
+        page.wake(2);
+        page.down(195.0, 400.0);
+        page.up(195.0, 400.0);
+        page.wait(300.0);
+        let wanted = if APPLE { way } else { 437.5 };
+        assert!((page.top(2) - wanted).abs() < 0.01, "{ratio}: {} and not {wanted}", page.top(2));
+    }
 }
 
 #[test]

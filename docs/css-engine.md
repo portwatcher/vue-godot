@@ -352,7 +352,8 @@ Special attributes:
 - The mouse drags the thumb, and a press on the track turns pages as long as it lasts. With Alt on macOS, or Shift elsewhere, the thumb
   comes to the mouse. The scroller gets `pointerdown` and `pointerup`, but no `pointermove` and no `click`, and `preventDefault()` does not
   stop the scroll. A bar that does not show leaves the mouse to the content.
-- A page is 87.5 % of what shows, on macOS at least all but 40 px. Page Up, Page Down and the space bar go as far.
+- A page is 87.5 % of what shows, on macOS at least all but 40 pixels of the screen, which are 20 px at a density of 2. Page Up, Page
+  Down and the space bar go as far.
 - A bar is above all boxes in its scroller, also those with a `z-index`, and below the boxes around it that cover the scroller. That of
   the page is above everything. A Godot control of the app (`setControl`) is above the whole page, so it covers a bar.
 - Not there: bars that take room, as Chrome has them on Windows, with `scrollbar-gutter`, and the parts and sizes of `::-webkit-scrollbar`.
