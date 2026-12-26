@@ -68,6 +68,36 @@ For code that runs before browser APIs install, use `Date.now()` or Godot
 timing helpers and convert to the same log format. Always include the target
 platform, export mode, and hardware class with recorded numbers.
 
+## Two Versions On Android
+
+How to tell whether a new version of the CSS engine is slower than the last one. The numbers of a device change from run to run, so
+a rule has to say how often it is wrong. This one is for a collected version, not for each change.
+
+**1. Instructions on a Mac.** `npm run bench --workspace=packages/css -- login-card layout-mix text-looks lists --count` with the
+library of each version. A mount may take at most 2 % more on each of the four pages. More needs an explanation.
+
+**2. The two versions on the device**, in turns: old, new, old, new. Ten runs of `scripts/scroll-device.sh` for each version, as many
+of the old one as of the new one each time that the device is started, and 20 first mounts of each page with `npm run bench:android`.
+Runs with other heavy work beside them do not count and go again.
+`node packages/dom/scripts/scroll-compare.mjs <old> <new> <folder>...` then deals the labels again, 20,000 times, only within one start
+of the device, and counts how often chance alone gives a loss as large as the real one:
+
+| Group | Slower when p is at most |
+| --- | --- |
+| The long list: mean of its two medians | 0.025 |
+| The 14 other scroll numbers and the pictures that the finger of the system lost, the largest loss of all | 0.015 |
+| The first mount of four pages, the largest loss of all | 0.01 |
+
+One group is enough to fail. Native memory and the pictures have rules of their own, without chance.
+
+**Why not simply "the median of the new runs is above the highest old run".** That was the rule before, with four runs each. On 17
+numbers it called one of two **equal** versions slower in 84 % of the cases. This one does so in at most 5 %, and in 4.6 % of
+the cases in a simulation. Both numbers come from the noise in 26 runs of equal versions on an Android emulator, with the numbers of
+one run kept together.
+
+What it sees, with ten runs each: a loss of 5 % in the long list in 90 % of the cases, and one of 10 % in the median of a dragged list
+in 72 %. A first mount that takes 25 % longer shows in 81 %, one of 15 % only in 31 %. That is why the instructions are a gate too.
+
 ## Android Baseline
 
 `test/fixtures/android-baseline` is a small app that measures an EXPORTED APK:
