@@ -967,6 +967,52 @@ fn rules_reach_siblings_from_the_elements_that_they_ask_for() {
 }
 
 #[test]
+fn changes_in_one_batch_reach_siblings_in_any_order() {
+    // `.icon:checked ~ .after`
+    let new = |class| Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", class, ""), (3, 1, "div", "", ""), (4, 1, "div", "after", "")]);
+    type Change = fn(&mut Page, bool);
+    let class: Change = |p, on| p.engine.set_attribute(2, "class", on.then_some("icon"));
+    let checked: Change = |p, on| p.engine.set_state(2, state::CHECKED, on);
+    for changes in [[class, checked], [checked, class]] {
+        let mut page = new("");
+        for (on, width) in [(true, 42.0), (false, 400.0), (true, 42.0)] {
+            changes.iter().for_each(|change| change(&mut page, on));
+            assert_eq!(page.rect(4)[2], width);
+        }
+        // One goes and the other comes, so the rule is never true at the end.
+        changes[0](&mut page, false);
+        assert_eq!(page.rect(4)[2], 400.0);
+        changes[0](&mut page, true);
+        changes[1](&mut page, false);
+        assert_eq!(page.rect(4)[2], 400.0);
+    }
+    // On and off again before the page looks at it.
+    let mut page = new("icon");
+    checked(&mut page, true);
+    checked(&mut page, false);
+    assert_eq!(page.rect(4)[2], 400.0);
+}
+
+#[test]
+fn a_state_alone_reaches_the_later_siblings() {
+    // `:active ~ .alone`
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "alone", ""), (3, 1, "div", "", ""), (4, 3, "div", "", ""), (5, 1, "div", "tick", ""), (6, 1, "div", "alone", "")]);
+    let mut widths = |id, bits, on| {
+        page.engine.set_state(id, bits, on);
+        [page.rect(2)[2], page.rect(6)[2]]
+    };
+    assert_eq!(widths(4, state::ACTIVE, true), [400.0, 400.0]);
+    assert_eq!(widths(3, state::ACTIVE, true), [400.0, 53.0]);
+    assert_eq!(widths(3, state::ACTIVE, false), [400.0, 400.0]);
+    // `.tick:nth-last-child(2):hover:has(~ .alone:focus) ~ .alone`
+    assert_eq!(widths(5, state::HOVER, true), [400.0, 400.0]);
+    assert_eq!(widths(6, state::FOCUS, true), [400.0, 54.0]);
+    assert_eq!(widths(5, state::HOVER, false), [400.0, 400.0]);
+    assert_eq!(widths(5, state::HOVER, true), [400.0, 54.0]);
+    assert_eq!(widths(6, state::FOCUS, false), [400.0, 400.0]);
+}
+
+#[test]
 fn lists_of_selectors_reach_siblings_too() {
     let mut page = Page::new(&[
         (1, 0, "div", "", ""),

@@ -592,6 +592,8 @@ Pages that were added on 2026-12-25 and 2026-12-26, at 412x915:
 `npm run smoke` sends real Godot input events to the controls page and checks events, focus, text and scroll position. On the
 pictures page it checks a hosted control, a transition and an animation. It also checks that texts from the cache look as new ones, in
 several scripts, and that another font or density and the limit empty it, and it compares `cursor` of each kind of element with Chrome.
+It also moves the mouse, the focus and a tick over rules with `~`, `+` and `:has()`, and compares the widths with Chrome after each
+step.
 
 ## Speed
 

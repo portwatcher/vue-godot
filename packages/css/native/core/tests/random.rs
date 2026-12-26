@@ -30,9 +30,9 @@ const CASCADE: [&str; 24] = [
     "after", "panel", "wrap", "icon", "label", "error", "press",
 ];
 /// Those in the rules about siblings at the end of `fixtures/cascade.css`, with what else they ask for.
-const BESIDE: [&str; 20] = [
+const BESIDE: [&str; 21] = [
     "label", "icon", "error", "after", "sign", "off", "deep", "press", "wrap", "panel", "top", "on", "tick", "grow", "label icon", "icon sign",
-    "error deep", "label on", "scope late", "wrap flex",
+    "alone", "error deep", "label on", "scope late", "wrap flex",
 ];
 const BESIDE_ATTRIBUTES: [&str; 3] = ["tabindex", "id", "type"];
 const BESIDE_VALUES: [&str; 2] = ["open", "0"];
