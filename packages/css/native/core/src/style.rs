@@ -131,6 +131,22 @@ pub enum Outer { None, Block, Inline, Contents }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Align { Start, End, Center, Left, Right, Justify }
 
+impl Align {
+    /// Whether a line that is not full begins somewhere else than on the left.
+    pub fn moves(self) -> bool {
+        matches!(self, Align::Center | Align::End | Align::Right)
+    }
+
+    /// How far a line begins from the left, with this much room left.
+    pub fn shift(self, free: f32) -> f32 {
+        match self {
+            Align::Center => (free / 2.0).max(0.0),
+            Align::End | Align::Right => free.max(0.0),
+            _ => 0.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Case { None, Upper, Lower, Capitalize }
 
@@ -318,6 +334,8 @@ impl Transform {
 pub struct Style {
     pub text: Text,
     pub outer: Outer,
+    /// It would be inline-level without its absolute position. That decides where it stands without `top` and `left`.
+    pub was_inline: bool,
     /// `display: list-item`.
     pub list_item: bool,
     pub layout: TStyle<Ident>,
@@ -433,6 +451,7 @@ impl Style {
     /// Same boxes and same text shape: a change between the two needs paint only.
     pub fn same_layout(&self, other: &Style) -> bool {
         self.outer == other.outer
+            && self.was_inline == other.was_inline
             && self.layout == other.layout
             && self.holds_fixed() == other.holds_fixed()
             && self.order == other.order
@@ -521,6 +540,7 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
     Style {
         text,
         outer: Outer::Inline,
+        was_inline: false,
         list_item: false,
         layout,
         order: 0,
@@ -1985,6 +2005,7 @@ pub fn finish(s: &mut Style, blockified: bool, ratio: f32) {
     s.outline_width = whole_pixels(s.outline_width, ratio);
     if s.outer == Outer::Inline && (blockified || s.layout.position.is_out_of_flow()) {
         s.outer = Outer::Block;
+        s.was_inline = !blockified;
     }
     let border = |i: usize| if s.border_look[i].shows() { s.border_width[i] } else { 0.0 };
     let from = LengthPercentage::from_length::<f32>;
