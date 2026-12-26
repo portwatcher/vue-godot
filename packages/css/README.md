@@ -12,8 +12,8 @@ npm install @vue-godot/css
 ```
 
 The npm package has the compiler and the JavaScript host. At run time an app also needs the native add-on
-`vuegodot_css`. Unpack `vuegodot-css-v0.0.11.zip` of the GitHub release
-[`vuegodot_css-v0.0.11`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.11) (Android arm64
+`vuegodot_css`. Unpack `vuegodot-css-v0.0.13.zip` of the GitHub release
+[`vuegodot_css-v0.0.13`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.13) (Android arm64
 and x86_64, macOS universal, Windows x64) into `addons/` and check it against `SHA256SUMS`. To build both in this repository:
 
 ```bash
