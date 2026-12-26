@@ -321,8 +321,12 @@ export class HTMLInputElement extends TextControl {
   declare min: string
   declare max: string
   declare step: string
+  declare accept: string
+  declare multiple: boolean
   /** Files that the user picked. */
   files: unknown[] | null = null
+  /** The dialog is open. On Windows the page below it still gets clicks. */
+  private picking = false
 
   override get type(): string {
     const type = this.getAttribute('type')?.toLowerCase() ?? ''
@@ -424,7 +428,10 @@ export class HTMLInputElement extends TextControl {
     const { type } = this
     if (type === 'file') {
       if (!platform.pickFiles) return warn('`document.platform.pickFiles` is not set')
+      if (this.picking) return
+      this.picking = true
       void asked(() => platform.pickFiles!(this)).then((files) => {
+        this.picking = false
         if (!files?.length) return void this.dispatchEvent(new Event('cancel', { bubbles: true }))
         this.files = [...files]
         this._check()

@@ -6,6 +6,8 @@ import { DESKTOP_FEATURES, getDesktopFeatureStatus, getDesktopFeatureStatuses } 
 import type { DesktopFeature } from './features.js'
 import { nativeDesktop } from './native/bridge.js'
 import { finishBackgroundLaunch } from './platform/app.js'
+import { createDesktopFilesAdapter } from './platform/files.js'
+import type { DesktopFilesOptions } from './platform/files.js'
 import { unregisterAllGlobalHotkeys } from './platform/hotkey.js'
 import { createDesktopMediaDevicesAdapter, createMicrophoneCaptureAdapter } from './platform/microphone-adapter.js'
 import { createMicrophonePermissionAdapter } from './platform/permissions.js'
@@ -42,6 +44,11 @@ export interface InstallDesktopOptions {
    * registered before stays. Default true where supported.
    */
   microphoneCapture?: boolean
+  /**
+   * Register the file dialogs of the system for `pickFiles()` and `saveFile()` of
+   * `@vue-godot/device/files`. An object sets their titles. Default true where supported.
+   */
+  files?: boolean | DesktopFilesOptions
 }
 
 export interface DesktopInstallation {
@@ -102,6 +109,9 @@ export function installDesktop(options: InstallDesktopOptions = {}): DesktopInst
     if (!deviceCapabilities.getAdapter('media-devices')) {
       cleanups.push(registerDeviceCapability(createDesktopMediaDevicesAdapter()))
     }
+  }
+  if (options.files !== false && !deviceCapabilities.getAdapter('files')) {
+    cleanups.push(registerDeviceCapability(createDesktopFilesAdapter(typeof options.files === 'object' ? options.files : {})))
   }
   // End a background launch once the first frames are drawn.
   if (nativeDesktop.hasFeature('launch-in-background')) {

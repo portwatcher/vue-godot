@@ -6,6 +6,7 @@ export {
   readNumber,
   readString,
 } from './utils/variant.js'
+export { createSerialQueue } from './utils/serialQueue.js'
 export { connectSignal } from './utils/signals.js'
 export {
   getSceneTree,

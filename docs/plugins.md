@@ -112,7 +112,7 @@ Current first-party contracts:
 | `browser-session` | `BrowserSessionAdapter` | `openBrowserSession()` / `openInAppBrowser()` from `@vue-godot/device/browser-session` |
 | `insets` | `InsetsAdapter` | `readInsets()` / `onInsetsChange()` / `setSystemBars()`; `<SafeAreaView>` and `<KeyboardAvoidingView>` follow it |
 | `back` | `BackAdapter` | `onBack()` / `leaveApp()` from `@vue-godot/device/back` |
-| `files` | `FilesAdapter` | `pickFiles()` / `saveFile()` from `@vue-godot/device/files` |
+| `files` | `FilesAdapter` | `pickFiles()` / `saveFile()` from `@vue-godot/device/files`; the dialogs of the system in `@vue-godot/desktop` (no add-on), Android in `@vue-godot/android` |
 | `microphone-capture` | `MicrophoneCaptureAdapter` | `startMicrophoneCapture()` from `@vue-godot/device/microphone-capture` |
 | `audio-session` | `AudioSessionAdapter` | `requestAudioFocus()` / `onAudioRouteChange()` from `@vue-godot/device/audio-session` |
 | `network` | `NetworkAdapter` | `getNetworkState()` / `onNetworkChange()` from `@vue-godot/device/network` |

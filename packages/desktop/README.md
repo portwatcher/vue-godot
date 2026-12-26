@@ -117,7 +117,7 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 
 | API | Kind | Notes |
 | --- | --- | --- |
-| `installDesktop(options?)` | function | Registers every desktop feature with `@vue-godot/device` (`isSupported('tray')`…), the Keychain (or, with `secureStorageBackend: 'file'`, a file: `secureStorageFile`) as the `secure-storage` adapter (`secureStorageService`, `secureStorageTimeoutMs`, `secureStorageAllowPrompt`) and the microphone permission adapter; ends a background launch. Idempotent. |
+| `installDesktop(options?)` | function | Registers every desktop feature with `@vue-godot/device` (`isSupported('tray')`…), the Keychain (or, with `secureStorageBackend: 'file'`, a file: `secureStorageFile`) as the `secure-storage` adapter (`secureStorageService`, `secureStorageTimeoutMs`, `secureStorageAllowPrompt`), the microphone permission adapter and the [file dialogs](#files) (`files`); ends a background launch. Idempotent. |
 | `getDesktopFeatureStatus(feature)` / `getDesktopFeatureStatuses()` | function | `DeviceCapabilityStatus` per feature: `supported`, `unsupported-platform`, `missing-plugin`, `export-misconfiguration`. |
 | `openDesktopWindow(options)` / `getMainDesktopWindow(options)` / `attachDesktopWindow(node, options)` | function | `DesktopWindow` controller: `show({ activate })`, `hide()`, `getFrame()`/`setFrame()` in points, `resize(size, { anchor, keepOnScreen })` (see "Wheel and resize around an anchor"), `setFlags()`, `startDrag()`, `keyboard`, `onVisibilityChange()`, `onNativeWindow()` (each new OS window, with its handle), `handle`, `dispose()`. |
 | `<DesktopWindow>` | component | Props: `main`, `v-model:visible`, `title`, `size`, `position`, `margin`, `transparent`, `borderless`, `always-on-top`, `resizable`, `focus`, `all-spaces`, `content-scale`, `remember`, `pause-when-hidden`, `drag`, `drag-threshold`, `hit-shapes`, `hit-region-hz`, `when-empty`. Events: `close-request`, `click`, `wheel` (`DesktopWheelEvent`, inside the hit region), `keyboard-change`, `ready`. |
@@ -148,6 +148,7 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | `getMicrophonePermission()`, `requestMicrophonePermission()` | function | `AVCaptureDevice` status and request; also through `navigator.permissions` / `queryPermission({ name: 'microphone' })`. |
 | `createKeychainSecureStorageAdapter(service, { timeoutMs, allowPrompt })` | function | The asynchronous `SecureStorageAdapter` that `installDesktop()` registers: the Keychain call runs off the main thread, so a Keychain prompt never blocks the app; `allowPrompt: false` fails a request that would prompt with `interaction-required` (see [Secure storage](#secure-storage-keychain)). |
 | `createFileSecureStorageAdapter(service, { directory, widePermissions, fileSystem })` | function | A `SecureStorageAdapter` on a file in the user data directory (modes 0700/0600, checked at every request; atomic replace; never calls the Keychain); not encrypted, readable by the user's other programs (see [Secure storage in a file](#secure-storage-in-a-file)). |
+| `createDesktopFilesAdapter({ openTitle, saveTitle })` | function | The `FilesAdapter` that `installDesktop()` registers: the file dialogs of the system for `pickFiles()` and `saveFile()` of `@vue-godot/device/files` (see [Files](#files)). No add-on. |
 | `createGodotSecureFileSystem()`, `secureStorageFileName(service)`, `parseSecureStorageFile(text)`, `SECURE_DIRECTORY_MODE`, `SECURE_FILE_MODE`, `DEFAULT_SECURE_STORAGE_DIRECTORY_NAME` | function / constant | The parts of the file backend: Godot's file operations, the file name of a service, the parser (a damaged file is `{}`), the modes and the directory name. |
 | `readKeychainWithoutPrompt(service, key)` | function | One read that never shows the Keychain prompt: `found` (with the value), `not-found` or `interaction-required`. macOS with add-on 0.0.4+ (feature `keychain-interaction-control`). |
 | `SecureStorageError`, `isSecureStorageError()`, `keychainFailureReason(status)`, `DEFAULT_KEYCHAIN_TIMEOUT_MS` | class, function, constant | A failed Keychain request: `reason` (`denied`, `cancelled`, `interaction-not-allowed`, `timeout`, `failed`), `operation` (`read`, `write`, `delete`) and the macOS `status`. |
@@ -647,6 +648,49 @@ must stay out of reach of the user's other programs.
 - One process at a time: two instances of the app writing at once can lose
   one's write.
 - `fileSystem` replaces Godot's FileAccess/DirAccess (tests, other runtimes).
+
+## Files
+
+`installDesktop()` registers the file dialogs of the system for
+`@vue-godot/device/files`. They come from Godot, so they need no add-on. An
+adapter that the app registered before stays; `files: false` leaves them out.
+
+```ts
+import { pickFiles, readFileBytes, saveFile } from '@vue-godot/device/files'
+
+const [picture] = await pickFiles({ accept: 'image/*,.pdf', maxBytes: 20_000_000 }) // [] when the user cancels
+if (picture) upload(picture.name, picture.type, readFileBytes(picture.path))
+
+await saveFile({ name: 'card.png', data: bytes })            // into the downloads folder
+await saveFile({ name: 'card.png', data: bytes, ask: true }) // where the user chooses; `saved` is false on cancel
+```
+
+For `<input type="file">` of a page see
+[`createFilePicker`](../dom/README.md#pictures-sounds-files-and-back).
+
+- **`path` is the file of the user**, not a copy as on Android. Copy it when the
+  app wants to keep it, and never move or change it.
+- `accept` takes endings, MIME types and `image/*` as in HTML. The dialog shows
+  the files that match. With a type that the package does not know it shows all
+  files. A file that does not match fails with `wrong-type`.
+- `saveFile()` without `ask` never replaces a file: the next one is
+  `card (1).png`. The first time, macOS asks the user whether the app may use
+  the downloads folder.
+- The dialog belongs to the window with the focus, on macOS as a sheet. When no
+  window of the app has it, for example after a click on a window with
+  `focus: 'never'`, the dialog stands alone. With the add-on, the app then comes
+  to the front for it and gives the focus back afterwards (macOS).
+- When the window of the dialog goes away first, macOS may give no answer. It
+  then counts as cancelled, so the next dialog can open. Every window but the
+  main one goes away when it hides. A hidden main window keeps its dialog, and
+  the next dialogs wait for it. On Windows and Linux the dialog stays open
+  without its window, and its answer still counts.
+- Dialogs open one after the other. The next one starts in the folder of the
+  last one.
+- On Windows and Linux the titles are `Open` and `Save as`. Change them with
+  `files: { openTitle, saveTitle }`.
+- Linux needs a desktop portal; without one `isSupported('files')` is false. So
+  it is in the game view of the editor.
 
 ## macOS add-on and signing notes
 
