@@ -125,13 +125,20 @@ wants it, on Android without JavaScript. `track.enabled = false` sends silence, 
   before it until it ends. A sender that sends damaged pictures twice and then good ones can cause that too. The pictures still
   come then, but they need more of the processor.
 - Godot 4.8 does not say how long its sound needs on Android. The picture waits 46 ms for the two buffers of Godot. What the system
-  needs after them is not in that, so the picture is early, and more with Bluetooth. `receiver.jitterBufferTarget` does not change
-  that. On the emulator Android said that it needs 132 to 180 ms for the sound, and that a picture is on the screen 63 to 67 ms after
-  the add-on chose it, with 32 to 36 frames a second.
-- Measured on the emulator with OpenGL, 1280 x 720 and 30 pictures a second, between Godot's sound and its picture: when Godot drew
-  45 frames a second, 99.7 to 100 % of the pictures were within 45 ms, half of them within 8 to 12 ms. With 20 to 30 frames they were
-  10 to 20 ms later. After five seconds without a viewer a picture is there after 120 to 270 ms. The emulator draws without a
-  graphics processor, so a phone has other numbers.
+  needs after them is not in that, and `receiver.jitterBufferTarget` does not change that. On the emulator, while the computer had
+  little else to do, the system needed 175 to 180 ms more for the sound. So the picture was on the screen before its sound:
+
+  | Renderer | Frames of Godot a second | Runs | Picture before the sound (median of each run) |
+  | --- | --- | --- | --- |
+  | OpenGL | 42 to 45 | 3 | 101 to 105 ms |
+  | Vulkan | 30 to 34 | 4 | 65 to 93 ms |
+  | Vulkan, busy computer | 10 to 22 | 10 | from 70 ms before to 27 ms after it |
+
+  These are the times that Android gives, not a recording. A phone has other numbers, and Bluetooth needs more time for the sound.
+- Measured on the emulator, 1280 x 720 and 30 pictures a second, between Godot's sound and the picture that the add-on chose for it:
+  medians of -8 to 1 ms in five runs with OpenGL, and of -4 to 12 ms in five runs with Vulkan. In each run 90 % of the pictures were
+  within 22 ms. After five seconds without a viewer a picture is there after 120 to 270 ms. The emulator draws without a graphics
+  processor.
 - The app needs `permissions/internet` in the export settings of Godot, and for `getUserMedia()` the add-on of `@vue-godot/android`
   with its service `microphone`.
 - **A call stops in the background.** Godot stops, and JavaScript with it: nothing plays the sound, nothing decodes after a second,
