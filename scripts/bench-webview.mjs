@@ -123,12 +123,17 @@ const usage = (pids) =>
       )
     : []
 
+const running = new Set()
+let stopping = false
 /** Starts a program and ends it, and all that it started, when the run is over. */
 function start(command, args, options = {}) {
+  if (stopping) throw new Error('Stopped')
   const child = spawn(command, args, {
     stdio: ['pipe', 'pipe', 'pipe'],
     ...options,
   })
+  running.add(child)
+  child.on('close', () => running.delete(child))
   let output = ''
   for (const stream of [child.stdout, child.stderr])
     stream.on('data', (data) => (output += data))
@@ -420,7 +425,16 @@ const server = await startServer(site)
 const runs = []
 const steady =
   latency && values.steady && start(path.join(artifacts, 'steady'), [])
-process.on('SIGINT', () => process.exit(130))
+// Stopped from outside, it first closes the browser and the apps that it started.
+let engine
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'])
+  process.on(signal, async () => {
+    if (stopping) return
+    stopping = true
+    await Promise.allSettled([engine?.stop(), steady && steady.stop()])
+    process.exit(130)
+  })
+process.on('exit', () => running.forEach((child) => child.kill('SIGKILL')))
 try {
   for (let round = 0; round < Number(values.starts); round++) {
     for (const page of values.pages.split(',')) {
@@ -448,7 +462,7 @@ try {
           waste: Number(values.waste),
           square: values.square,
         }
-        const engine = create(name, server, config)
+        engine = create(name, server, config)
         const { hello } = engine
         // The page waits for the answer, so it still shows its first content.
         engine.hello = async (pid) => {
