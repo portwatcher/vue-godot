@@ -114,8 +114,7 @@ wants it, on Android without JavaScript. `track.enabled = false` sends silence, 
 - **In the background** Godot stops, and JavaScript with it. The connection goes on in its own thread. When 8 MiB wait for the app, the
   other side has to wait too: while Chrome sent 105 MB, the memory of the app grew by 7 MB. All messages come after the return.
 - After some time Android also stops the threads of the app. The connection can outlive that: after 45 seconds the one with Chrome
-  went on, and all messages came, the last ones half a minute after the return, because Chrome waits longer and longer between
-  its attempts.
+  went on, and all messages came, the last ones half a minute after the return.
 - When the other side or the network is gone meanwhile, the app hears it only after the return: `connectionState` becomes
   `disconnected` after about 20 seconds, and `failed` after 20 more. Until then it is `connected`. An app that cannot wait
   asks the other side for an answer over a channel when it comes back.
