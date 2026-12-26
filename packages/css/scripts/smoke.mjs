@@ -153,7 +153,7 @@ mouseJob.errors = ['ERROR: edit_text() does not know the input type "insertText"
 
 const rest = await preparePage('rest', {
   html: '<main><div id="box"><a href="#"></a><p></p></div></main>',
-  css: 'body { margin: 0 } #box { height: 100px; overflow: auto } a { display: block; height: 40px } p { margin: 0; width: 5000px; height: 900px; cursor: text }',
+  css: 'body { margin: 0 } #box { height: 100px; overflow: auto } a { display: block; height: 40px } p { margin: 0; width: 5000px; height: 960px; cursor: text }',
 })
 const [box, link, wide] = [(n) => n.attributes.id === 'box', (n) => n.tag === 'a', (n) => n.tag === 'p'].map((test) => rest.chrome.nodes.find((n) => n.tag && test(n)))
 /** The shapes of Godot. */
