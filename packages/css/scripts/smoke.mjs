@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { ChangeBatch } from '../dist/index.js'
 import { caretSteps } from './carets.mjs'
-import { artifacts, FONT, packBatch, preparePage, runGodot } from './lib.mjs'
+import { artifacts, FONT, NOTCH, packBatch, preparePage, runGodot } from './lib.mjs'
 
 const page = await preparePage('controls')
 const { nodes } = page.chrome
@@ -48,11 +48,11 @@ const steps = [
   [{ do: 'key', key: 'Enter' }, (s) => assert.ok(s.events.includes(`click:${save.id}`))],
   [{ do: 'slow tap', at: middle(save) }, (s) => assert.ok(s.events.includes(`click:${save.id}`), `no long press: ${s.events}`)],
   [{ do: 'wheel', at: middle(scroller), wait: 0.4 }, (s) => {
-    assert.equal(s.scroll, 100)
+    assert.equal(s.scroll, NOTCH)
     assert.ok(s.events.filter((e) => e.startsWith('scroll:')).length > 5, `in small steps: ${s.events}`)
   }],
   [{ do: 'drag', at: middle(scroller), by: [0, -60], wait: 2.5 }, (s) => {
-    assert.ok(s.scroll > 152, `a throw goes on after the finger: ${s.scroll}`)
+    assert.ok(s.scroll > NOTCH + 52, `a throw goes on after the finger: ${s.scroll}`)
     assert.ok(!s.events.some((e) => e.startsWith('click')))
     assert.equal(s.events.filter((e) => e.startsWith('scrollend')).length, 1)
   }],
@@ -153,7 +153,7 @@ mouseJob.errors = ['ERROR: edit_text() does not know the input type "insertText"
 
 const rest = await preparePage('rest', {
   html: '<main><div id="box"><a href="#"></a><p></p></div></main>',
-  css: 'body { margin: 0 } #box { height: 100px; overflow: auto } a { display: block; height: 100px } p { margin: 0; width: 5000px; height: 900px; cursor: text }',
+  css: 'body { margin: 0 } #box { height: 100px; overflow: auto } a { display: block; height: 40px } p { margin: 0; width: 5000px; height: 960px; cursor: text }',
 })
 const [box, link, wide] = [(n) => n.attributes.id === 'box', (n) => n.tag === 'a', (n) => n.tag === 'p'].map((test) => rest.chrome.nodes.find((n) => n.tag && test(n)))
 /** The shapes of Godot. */
@@ -164,10 +164,12 @@ const restSteps = [
   [{ do: 'click', at: corner }, (s) => assert.deepEqual([s.cursor, s.events], [HAND, [`pointerover:${link.id}`, `click:${link.id}`]])],
   // The content moves below the mouse, and that is no move of the mouse.
   [{ do: 'wheel', at: corner, wait: 0.4 }, (s) => {
-    assert.deepEqual([s.cursor, s.scroll, s.aside], [IBEAM, 100, 0])
+    assert.deepEqual([s.cursor, s.scroll, s.aside], [IBEAM, NOTCH, 0])
     assert.deepEqual(s.events, [`pointerout:${link.id}`, `pointerover:${wide.id}`])
   }],
-  [{ do: 'wheel', at: corner, shift: true, wait: 0.4 }, (s) => assert.deepEqual([s.scroll, s.aside, s.events], [100, 100, []])],
+  [{ do: 'wheel', at: corner, shift: true, wait: 0.4 }, (s) => assert.deepEqual([s.scroll, s.aside, s.events], [NOTCH, NOTCH, []])],
+  // A mouse that scrolls by pixels: Godot on macOS gives it in 32nds, and there the page moves by the pixels at once.
+  [{ do: 'wheel', at: corner, factor: 7 / 32, wait: 0.4 }, (s) => assert.deepEqual([s.scroll, s.aside], [NOTCH + (NOTCH === 40 ? 7 : 21.875), NOTCH])],
   // Godot sends a motion to itself at each change of the cursor. The page must not see one: it listens to `pointermove`.
   ...[['pointer', HAND], ['text', IBEAM], ['default', ARROW], ['pointer', HAND]].flatMap(([cursor, shape]) => [
     [apply((batch) => batch.setAttribute(wide.id, 'style', `cursor: ${cursor}`)), (s) => assert.deepEqual([s.cursor, s.events], [shape, []])],
@@ -304,19 +306,19 @@ chosenJob.errors = ['WARNING: This display has no clipboard, so copy, cut and pa
 /** The box of the page above: 100 of 1,000 pixels show, so the thumb has its smallest length on a track of 84 pixels. */
 const BAR = box.rect[0] + box.rect[2] - 7
 const press = (from, to) => ({ do: 'mouse', events: [['move', BAR, from, 1, false], ['down', BAR, from, 1, false], ['move', BAR, to, 1, false], ['up', BAR, to, 1, false]] })
-const wheel = [{ do: 'wheel', at: [100, 50], wait: 0.4 }, (s) => assert.ok(s.scroll >= 100, `${s.scroll}`)]
+const wheel = [{ do: 'wheel', at: [100, 50], wait: 0.4 }, (s) => assert.ok(s.scroll >= NOTCH, `${s.scroll}`)]
 const barSteps = [
   wheel,
   [press(15, 35), (s) => {
-    assert.ok(Math.abs(s.scroll - 410) < 2, `20 of 58 pixels are 310 of 900: ${s.scroll}`)
+    assert.ok(Math.abs(s.scroll - NOTCH - 310) < 2, `20 of 58 pixels are 310 of 900: ${s.scroll}`)
     assert.deepEqual([s.cursor, s.events.filter((e) => !e.startsWith('pointerover'))], [ARROW, [`pointerdown:${box.id}`, `pointerup:${box.id}`]])
   }],
   [press(80, 80), (s) => assert.deepEqual(s.events, [`pointerdown:${box.id}`, `pointerup:${box.id}`])],
-  [{ do: 'wait', seconds: 0.4 }, (s) => assert.ok(Math.abs(s.scroll - 497.5) < 2, `a page more: ${s.scroll}`)],
+  [{ do: 'wait', seconds: 0.4 }, (s) => assert.ok(Math.abs(s.scroll - NOTCH - 397.5) < 2, `a page more: ${s.scroll}`)],
   // Away from the bar it goes, and leaves the place to the content.
   [{ do: 'move', at: [100, 50] }, () => {}],
   [{ do: 'wait', seconds: 1 }, () => {}],
-  [press(15, 35), (s) => assert.ok(s.events.includes(`click:${wide.id}`) && Math.abs(s.scroll - 497.5) < 2, `${s.scroll} ${s.events}`)],
+  [press(15, 35), (s) => assert.ok(s.events.includes(`click:${wide.id}`) && Math.abs(s.scroll - NOTCH - 397.5) < 2, `${s.scroll} ${s.events}`)],
   [{ do: 'scrollbars', on: false }, () => {}],
   wheel,
   [press(80, 80), (s) => assert.ok(s.events.includes(`click:${wide.id}`), `${s.events}`)],

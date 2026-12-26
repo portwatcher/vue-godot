@@ -344,12 +344,13 @@ Special attributes:
   come back before a frame do nothing. The smooth scroll of a script goes on in such a box.
 - A script that sets the scroll position does not end a throw: it goes on from there with the way that is left, as in Chrome. A
   list can correct its position while it moves. `behavior: 'smooth'` and a new finger end it.
-- A notch of a mouse wheel scrolls 100 px in 200 ms with the curve of Chrome, a longer way in less time, and at most by what
-  shows. A notch that comes before the end goes on with the speed of the content, and the box that moves keeps the wheel until it
+- A notch of a mouse wheel scrolls as far as in Chrome: 40 px on macOS, which adds its acceleration, and 100 px elsewhere. It
+  takes 200 ms with the curve of Chrome, or less for a longer way, and goes at most as far as what shows. Chrome on macOS moves by the
+  notch at once. A notch that comes before the end goes on with the speed of the content, and the box that moves keeps the wheel until it
   stops. When its `overflow` becomes `hidden` on the way, the notch still ends there, and the next one is for the box around it.
   A script that sets the position moves the rest of the way along, as with a throw. Shift turns the wheel sideways, in `deltaX` and
   `deltaY` too. A touch pad moves the content at once, and so does a wheel with reduced motion. On macOS the content goes exactly
-  as far as the fingers.
+  as far as the fingers, and by the pixels of a mouse that scrolls by pixels.
 - A list of 8 or more boxes in a scroll container hides those that are more than 200 px outside of it, so the renderer does not
   look at them. A box whose transform changes without a paint shows from then on until the next paint, and boxes with
   something `sticky` in them always show. So does a list that is in a transformed or `sticky` box of the scroll container, or in
@@ -594,6 +595,7 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
   four methods too. A mouse now selects where it did nothing before: `user-select: none` keeps a part of the page as it was.
 - 2026-12-26: scroll bars for a mouse, on by default, and `setScrollbars('overlay' | 'none')` on the host. A host of your own needs the
   method too. They change no layout and no event, but for a press on a bar that shows: its target is the scroller.
+- 2026-12-26: a notch of the wheel is 40 px on macOS, in `deltaX` and `deltaY` too. No call has changed.
 
 ### Errors
 
