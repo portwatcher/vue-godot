@@ -31,6 +31,7 @@ static void initialize_vuegodot_desktop(ModuleInitializationLevel p_level) {
 		settings.nonactivating_windows = bool(project_setting("vue_godot_desktop/macos/nonactivating_windows", true));
 		settings.full_screen_accessory_switch = bool(project_setting("vue_godot_desktop/macos/full_screen_accessory_switch", true));
 		settings.input_before_frame = bool(project_setting("vue_godot_desktop/macos/input_before_frame", true));
+		settings.input_ends_pause = bool(project_setting("vue_godot_desktop/macos/input_ends_pause", true));
 		vgd::core_init(settings);
 		return;
 	}
