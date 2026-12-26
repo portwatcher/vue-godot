@@ -201,6 +201,41 @@ it is unmounted, also in a hot update. A screen that is freed with its scene nee
 The same goes for `PageScreen3D`. Its document leaves the engine then, but an app that is still mounted goes
 on without a picture, with its timers. Unmount it when the scene ends, for example in `_exit_tree()`.
 
+## What it costs
+
+The time of a whole frame in milliseconds, with screens of 1280 × 720 pixels next to each other. *Moving*
+means that Vue changes a text and the width of a bar on every screen in every frame; the rest of the page, 10
+rows with two texts, two buttons and a field, stays. The number in front is the median frame of the middle run,
+those in brackets are the median frames of the fastest and the slowest of 5 runs.
+
+| Screens | | Forward+ | Mobile | Compatibility |
+| --- | --- | --- | --- | --- |
+| 0 | | 0.33 (0.30–0.36) | 0.18 (0.17–0.18) | 0.34 (0.34–0.38) |
+| 1 still | `<Screen3D>` | 0.38 (0.34–0.39) | 0.18 (0.18–0.20) | 0.38 (0.38–0.40) |
+| | `PageScreen3D` | 0.38 (0.34–0.39) | 0.18 (0.15–0.20) | 0.38 (0.38–0.40) |
+| 4 still | `<Screen3D>` | 0.42 (0.41–0.43) | 0.25 (0.24–0.26) | 0.49 (0.48–0.50) |
+| | `PageScreen3D` | 0.42 (0.41–0.42) | 0.24 (0.23–0.25) | 0.49 (0.48–0.50) |
+| 9 still | `<Screen3D>` | 0.60 (0.60–0.60) | 0.39 (0.38–0.41) | 0.66 (0.65–0.67) |
+| | `PageScreen3D` | 0.60 (0.60–0.60) | 0.39 (0.38–0.42) | 0.65 (0.65–0.67) |
+| 1 moving | `<Screen3D>` | 0.58 (0.58–0.61) | 0.49 (0.47–0.50) | 0.81 (0.80–0.91) |
+| | `PageScreen3D` | 0.46 (0.44–0.48) | 0.31 (0.29–0.32) | 0.47 (0.43–0.48) |
+| 4 moving | `<Screen3D>` | 1.69 (1.66–1.86) | 1.70 (1.67–1.90) | 2.54 (2.45–3.04) |
+| | `PageScreen3D` | 0.78 (0.77–0.78) | 0.59 (0.59–0.68) | 0.98 (0.96–0.99) |
+| 9 moving | `<Screen3D>` | 3.66 (3.64–4.45) | 3.98 (3.61–4.04) | 5.44 (5.34–6.09) |
+| | `PageScreen3D` | 1.31 (1.28–1.36) | 1.08 (1.03–1.21) | 2.08 (1.88–2.68) |
+| 9 moving, out of view | `<Screen3D>` | 3.72 (3.30–3.81) | 3.42 (3.31–3.73) | 3.70 (3.54–4.02) |
+| | `PageScreen3D` | 0.50 (0.49–0.56) | 0.48 (0.48–0.50) | 0.65 (0.64–0.71) |
+
+The slowest single frame took 13.4 ms with 9 moving `<Screen3D>` and 4.1 ms with 9 moving `PageScreen3D`.
+Measured on 2026-12-27 on an Apple M3 Pro with Godot 4.8, 300 frames for each case and run, the order of the
+cases mixed, no window and no limit of the frame rate. Another program worked on the computer now and then. A
+phone was not measured. `npm run bench --workspace=screen-3d-demo` repeats it.
+
+- A still screen costs only its place in the picture of the room.
+- With nodes most of the time is Vue and its components: 0.35 ms for each screen here. It stays when nobody
+  looks. So put what changes often into a small component of its own: in the component with all of the rows, the
+  same change took Vue 4.6 ms for each screen.
+
 ## Not supported
 
 - A build of Godot without GDScript. Two small scripts of a screen come from GDScript, which is in all
