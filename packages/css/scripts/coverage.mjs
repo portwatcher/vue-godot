@@ -22,9 +22,9 @@ const read = new Set(macro)
 
 const NOT_NEEDED = new Set([
   '-webkit-tap-highlight-color', '-webkit-text-size-adjust', 'text-size-adjust', 'will-change', 'appearance', '-webkit-appearance',
-  '-webkit-font-smoothing', '-moz-osx-font-smoothing', 'print-color-adjust', '-webkit-print-color-adjust', 'forced-color-adjust', 'color-scheme',
+  '-webkit-font-smoothing', '-moz-osx-font-smoothing', 'print-color-adjust', '-webkit-print-color-adjust', 'forced-color-adjust',
   'contain', 'content-visibility', 'speak', 'resize', 'touch-callout', '-webkit-touch-callout', 'font-synthesis',
-  'text-rendering', 'scrollbar-width', 'scrollbar-color', 'scrollbar-gutter', 'backface-visibility', '-moz-appearance', 'interpolate-size', 'break-inside', '-webkit-user-drag', 'color-adjust', 'image-rendering',
+  'text-rendering', 'scrollbar-gutter', 'backface-visibility', '-moz-appearance', 'interpolate-size', 'break-inside', '-webkit-user-drag', 'color-adjust', 'image-rendering',
 ])
 const DEGRADED = {
   background: 'colour and gradients; pictures by address are ignored',
@@ -39,6 +39,7 @@ const DEGRADED = {
   'border-color': 'one colour for all four sides',
   float: 'boxes do not float; it only makes a legend a plain child',
   'z-index': 'a box that clips keeps the boxes inside; auto and 0 sort in the parent',
+  'color-scheme': 'only the scroll bars look at it',
   'clip-path': 'polygon() cuts the own background only; other shapes are ignored',
   'text-wrap': 'nowrap only; balance and pretty break like wrap',
   transform: '2D only, origin always at the centre',

@@ -357,6 +357,29 @@ Special attributes:
 - To be fast in a list: a fixed size for each picture (`width` and `height` in pixels, with `flex-shrink: 0` in a flex box) means no
   layout when it loads.
 
+### Scroll bars for a mouse (work)
+
+- They look and act like the ones that Chrome shows on a Mac by default, on every system: they lie over the content and take no room, so
+  they change no layout. `npm run scrollbars` compares both. The bar of an axis shows when the content moves on that axis, by a
+  wheel, a key or a script, and goes away half a second later. It stays and gets wide below the mouse.
+- A device without a mouse (`hover: false`) has none, and `host.setScrollbars('none')` turns them off. A bar exists only while it
+  shows, so a page at rest does no work for them. A step of a scroll only moves the item of the thumb.
+- `scrollbar-width` is `auto`, `thin` or `none`. `scrollbar-color` is inherited as it is written: `currentcolor`, also in
+  `color-mix()`, is the text colour of the box that shows the bar. Without it the bar is dark or light: the background colour of the box
+  decides, and for a box without one its `color-scheme`. Nothing else looks at `color-scheme` yet.
+- The page takes these properties from `<html>`, not from `<body>`, as in Chrome.
+- `::-webkit-scrollbar` only hides: with `display: none` or a size of 0. As in Chrome it does nothing when `scrollbar-width` or
+  `scrollbar-color` has another value than `auto`, also an inherited one. daisyUI sets `scrollbar-color` on
+  `:root`, so a box without a bar needs `scrollbar-width: none` itself: this property is not inherited.
+- The mouse drags the thumb, and a press on the track turns pages as long as it lasts. With Alt on macOS, or Shift elsewhere, the thumb
+  comes to the mouse. The scroller gets `pointerdown` and `pointerup`, but no `pointermove` and no `click`, and `preventDefault()` does not
+  stop the scroll. A bar that does not show leaves the mouse to the content.
+- A page is 87.5 % of what shows, on macOS at least all but 40 pixels of the screen, which are 20 px at a density of 2. Page Up, Page
+  Down and the space bar go as far. When a long press on the track ends, the engine still ends the page, and Chrome stops in the middle.
+- A bar is above all boxes in its scroller, also those with a `z-index`, and below the boxes around it that cover the scroller. That of
+  the page is above everything. A Godot control of the app (`setControl`) is above the whole page, so it covers a bar.
+- Not there: bars that take room, as Chrome has them on Windows, with `scrollbar-gutter`, and the parts and sizes of `::-webkit-scrollbar`.
+
 ### Events (work, except `load` and `resize`)
 
 - The engine finds the target and sends one `HostEvent`. **The caller** runs capture, target and
@@ -569,13 +592,17 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
 - 2026-12-26: text of the page can be selected. `getSelection`, `setSelection`, `getSelectedText` and `getTextRects` on the host, and the
   events `selectstart` and `copy`. `selectionchange` also comes for the page, with the root as its target. A host of your own needs the
   four methods too. A mouse now selects where it did nothing before: `user-select: none` keeps a part of the page as it was.
+- 2026-12-26: scroll bars for a mouse, on by default, and `setScrollbars('overlay' | 'none')` on the host. A host of your own needs the
+  method too. They change no layout and no event, but for a press on a bar that shows: its target is the scroller.
 
 ### Errors
 
-A table of another format version is refused before anything changes, so build the app again. A malformed batch is refused
-at the broken operation: the operations before it are applied, and an error is printed. An
-operation that makes no sense, such as an unknown id, does nothing. That includes a picture or a control for an element
-that is gone, a child for a text, and the root or an element outside the document in the top layer.
+A table of another format version is refused before anything changes, so build the app again. Build the tables with the
+package of the same commit as the native library: the format can stay the same while the compiler learns a new pseudo
+element. A library skips the selectors of one that it does not know. Older ones, from 0.0.9 on, take them for
+`::marker`. A malformed batch is refused at the broken operation: the operations before it are applied, and an error is
+printed. An operation that makes no sense, such as an unknown id, does nothing. That includes a picture or a control for
+an element that is gone, a child for a text, and the root or an element outside the document in the top layer.
 
 The core is built with `panic = "abort"`, so no style and no document may make it fail. Results of `calc()` stay finite, and
 values that CSS does not allow count as missing. A document can be 256 elements deep: what is deeper has no box. The
@@ -707,7 +734,8 @@ the CPU cores of the Mac and translates every OpenGL call. There are no numbers 
   right for one translation, then the rotations, then the scales. `rotate(90deg) translateX(10px)` moves to the right here and
   down in a browser. `skew()`, `matrix()` and functions of the third dimension do nothing. A transform or an opacity without a
   `position` does not lift a box above the plain boxes that come after it.
-- **Behaviour**: `scroll-margin` and `scroll-padding` do nothing. Touch selection handles, the list of a `select`.
+- **Behaviour**: `scroll-margin` and `scroll-padding` do nothing. Scroll bars take no room on any system, `scrollbar-gutter` does
+  nothing, and `::-webkit-scrollbar` can only hide them. Touch selection handles, the list of a `select`.
   `cursor: none` shows an arrow, and a `cursor` of a pseudo element is not used.
 - **Selected text**: Shift with the arrow keys does not move an end, selected text cannot be dragged away, `user-select: all` and `contain`
   count as `text`, an empty line has no mark, and pictures and SVG drawings are never marked. Text in an SVG drawing cannot be selected.

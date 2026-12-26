@@ -1070,7 +1070,8 @@ void CssSurface::update_item(uint32_t id, const VgcssItemState &state) {
 		item.mask = RID();
 	}
 	const RID outer = item.mask.is_valid() ? item.mask : item.rid;
-	rs->canvas_item_set_parent(outer, state.parent == 0 ? get_canvas_item() : canvas_of(state.parent));
+	// Each copy of a RID is a call to Godot, so there is only one.
+	rs->canvas_item_set_parent(outer, state.parent == 0 ? get_canvas_item() : state.above != 0 ? RID(items[state.parent].rid) : canvas_of(state.parent));
 	rs->canvas_item_set_draw_index(outer, state.index);
 	const float *m = state.matrix;
 	rs->canvas_item_set_transform(outer, Transform2D(m[0], m[1], m[2], m[3], m[4], m[5]));
@@ -1959,6 +1960,11 @@ void CssSurface::set_environment(Vector2 viewport, bool dark, bool reduced_motio
 	queue_render();
 }
 
+void CssSurface::set_scrollbars(bool shows) {
+	vgcss_set_scrollbars(engine, shows);
+	queue_render();
+}
+
 void CssSurface::set_screen(double ratio, const Vector4 &safe_area) {
 	const float area[4] = { float(safe_area.x), float(safe_area.y), float(safe_area.z), float(safe_area.w) };
 	const float next = ratio > 0.0 ? float(ratio) : 1.0f;
@@ -2055,6 +2061,7 @@ void CssSurface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("warm_fonts", "languages"), &CssSurface::warm_fonts);
 	ClassDB::bind_method(D_METHOD("load_table", "table", "user_agent"), &CssSurface::load_table);
 	ClassDB::bind_method(D_METHOD("set_environment", "viewport", "dark", "reduced_motion", "hover"), &CssSurface::set_environment);
+	ClassDB::bind_method(D_METHOD("set_scrollbars", "shows"), &CssSurface::set_scrollbars);
 	ClassDB::bind_method(D_METHOD("set_screen", "pixel_ratio", "safe_area"), &CssSurface::set_screen);
 	ClassDB::bind_method(D_METHOD("apply", "numbers", "texts"), &CssSurface::apply);
 	ClassDB::bind_method(D_METHOD("restyle"), &CssSurface::restyle);

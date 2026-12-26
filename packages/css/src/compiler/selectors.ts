@@ -54,6 +54,8 @@ export const PSEUDO_ELEMENTS = {
   'file-selector-button': 11,
   '-webkit-file-upload-button': 11,
   marker: 12,
+  /** Only to hide the scroll bars of an element, see `bars.rs`. */
+  '-webkit-scrollbar': 13,
 } as const
 const ATTRIBUTE_OPERATORS = ['', '=', '~=', '|=', '^=', '$=', '*=']
 const COMBINATORS: Record<string, number> = { ' ': 1, '>': 2, '+': 3, '~': 4 }
