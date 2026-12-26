@@ -54,7 +54,17 @@ static void hand_out(id app, SEL name, NSEvent *event) {
 	}
 }
 
+// macOS counts the input of the keyboard and the mouse, and these events are to be like it.
+static uint32_t posted = 1;
+static uint32_t count_posted(CGEventSourceStateID state, CGEventType type) {
+	return posted;
+}
+__attribute__((used, section("__DATA,__interpose"))) static struct {
+	const void *replacement, *original;
+} counter = { (const void *)count_posted, (const void *)CGEventSourceCounterForEventType };
+
 static void post(NSArray<NSString *> *words) {
+	posted++;
 	if (![words[0] isEqualToString:@"key"]) {
 		[actions addObject:words];
 		[NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:9 data1:actions.count - 1 data2:0] atStart:NO];

@@ -14,6 +14,28 @@ static CFRunLoopObserverRef g_after = nullptr; // Godot's frame is over
 // calls both of them again. One inside take_events() calls only g_after, as an observer does not run inside itself.
 static int g_frames = 0;
 
+// An event reaches the app a moment after it was counted, so this looks for it in some more frames.
+static const int kFramesAfterInput = 10;
+static uint32_t (*g_input_count)() = nullptr;
+static uint32_t g_last_count = 0;
+static int g_frames_to_look = 0;
+
+static uint32_t input_of_session() {
+	return CGEventSourceCounterForEventType(kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType);
+}
+
+static bool look_for_input() {
+	const uint32_t count = g_input_count();
+	if (count == 0) {
+		return true; // macOS does not tell
+	}
+	if (count != g_last_count) {
+		g_last_count = count;
+		g_frames_to_look = kFramesAfterInput;
+	}
+	return g_frames_to_look > 0 && g_frames_to_look-- > 0;
+}
+
 static void take_events() {
 	bool any = false;
 	// An event can end the app, and with it this observer.
@@ -34,7 +56,7 @@ static void take_events() {
 	}
 }
 
-bool early_input_install() {
+bool early_input_install(uint32_t (*input_count)()) {
 	if (g_before != nullptr) {
 		return true;
 	}
@@ -42,8 +64,9 @@ bool early_input_install() {
 		return false;
 	}
 	g_frames = 0;
+	g_input_count = input_count != nullptr ? input_count : input_of_session;
 	g_before = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, kCFRunLoopBeforeWaiting, true, -1, ^(CFRunLoopObserverRef, CFRunLoopActivity) {
-		if (g_frames == 0) {
+		if (g_frames == 0 && look_for_input()) {
 			@autoreleasepool {
 				take_events();
 			}

@@ -45,7 +45,12 @@ static int updates = 0;
 }
 @end
 
+static uint32_t inputs = 1;
+static bool counted = true;
+static uint32_t input_count() { return inputs; }
+
 static void post(NSInteger number) {
+	if (counted) inputs++;
 	[NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:7 data1:number data2:0] atStart:NO];
 }
 
@@ -150,9 +155,17 @@ int main() {
 		const int late_without = late_events(60);
 		check(late_without == 60, [NSString stringWithFormat:@"without it, %d of 60 events wait for one more frame", late_without]);
 		const double cost_without = cost_at_rest();
-		check(vgd_macos::early_input_install() && vgd_macos::early_input_installed(), @"installed");
-		check(vgd_macos::early_input_install(), @"install is idempotent");
+		check(vgd_macos::early_input_install(input_count) && vgd_macos::early_input_installed(), @"installed");
+		check(vgd_macos::early_input_install(input_count), @"install is idempotent");
 		const double cost_with = cost_at_rest();
+		check(cost_with < cost_without + 8, [NSString stringWithFormat:@"%.1f thousand instructions for a frame at rest, %.1f without it", cost_with, cost_without]);
+		const uint32_t inputs_before = inputs;
+		inputs = 0;
+		const double cost_uncounted = cost_at_rest();
+		counted = false;
+		check(late_events(20) == 0, @"it always looks when macOS does not count");
+		counted = true;
+		inputs = inputs_before;
 
 		// 1. No event waits for a second frame.
 		const int late_with = late_events(60);
@@ -183,6 +196,27 @@ int main() {
 				break;
 			}
 		}
+
+		// An event that macOS did not count takes the usual way. One that comes some frames after its number is on time.
+		run_until(^{ return false; });
+		counted = false;
+		check(late_events(20) == 20, @"an event that is not counted takes the usual way");
+		for (const int later : { 1, 5, 9 }) {
+			start();
+			inputs++;
+			__block int then = 0;
+			const int counted_at = frame;
+			CFRunLoopObserverRef wait = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, kCFRunLoopBeforeWaiting, true, -3, ^(CFRunLoopObserverRef, CFRunLoopActivity) {
+				if (then != 0 || frame < counted_at + later) return;
+				then = frame;
+				post(later);
+			});
+			CFRunLoopAddObserver(CFRunLoopGetMain(), wait, kCFRunLoopDefaultMode);
+			check(run_until(^{ return taken.size() == 1; }) && taken[0].frame == then, [NSString stringWithFormat:@"on time %d frames after it was counted", later]);
+			CFRunLoopObserverInvalidate(wait);
+			CFRelease(wait);
+		}
+		counted = true;
 
 		// 3. A frame that runs the run loop gets no event in the middle of its work.
 		start();
@@ -286,7 +320,7 @@ int main() {
 		check(!vgd_macos::early_input_installed(), @"switched off");
 		check(taken.size() == 5 && taken[1].frame > taken[0].frame, @"nothing is taken early after it was switched off");
 		vgd_macos::early_input_uninstall();
-		check(vgd_macos::early_input_install(), @"on again");
+		check(vgd_macos::early_input_install(input_count), @"on again");
 		check(late_events(20) == 0, @"on time after it was switched on again");
 
 		NSDictionary *report = @{
@@ -295,6 +329,7 @@ int main() {
 			@"late_of_60_with" : @(late_with),
 			@"thousand_instructions_a_frame_without" : @(round(cost_without * 10) / 10),
 			@"thousand_instructions_a_frame_with" : @(round(cost_with * 10) / 10),
+			@"thousand_instructions_a_frame_that_looks" : @(round(cost_uncounted * 10) / 10),
 		};
 		NSData *json = [NSJSONSerialization dataWithJSONObject:report options:NSJSONWritingSortedKeys error:nil];
 		printf("EARLY_INPUT %s\n", [[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding].UTF8String);

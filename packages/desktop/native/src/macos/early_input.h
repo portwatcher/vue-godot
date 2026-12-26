@@ -9,16 +9,22 @@
 //
 // - Only in the default mode of the run loop. A menu, a dialog of the system and the drag of a window edge have modes of
 //   their own, and take their events themselves.
+// - Only while there is input. To look costs about 25,000 instructions, and macOS counts all input of the session: a number that
+//   costs a hundredth of that. An event that is not in the number, such as one that a program sends to this process alone, takes
+//   the usual way.
 // - Never during a frame. Code in a frame can run the run loop too, and JavaScript would get events in the middle of a call.
 //
 // Plain AppKit (no Godot types): scripts/check-early-input.mjs compiles early_input.mm with
 // native/tests/early_input_check.mm and checks it.
 #pragma once
 
+#include <cstdint>
+
 namespace vgd_macos {
 
-// On the main thread, after the application object exists. True when it runs now.
-bool early_input_install();
+// On the main thread, after the application object exists. True when it runs now. `input_count` stands in for the number of
+// macOS in a check.
+bool early_input_install(uint32_t (*input_count)() = nullptr);
 bool early_input_installed();
 void early_input_uninstall();
 
