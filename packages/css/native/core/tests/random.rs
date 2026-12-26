@@ -7,13 +7,14 @@
 mod common;
 
 use common::Page;
+use std::rc::Rc;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
-use vuegodot_css_core::dom::NONE;
+use vuegodot_css_core::dom::{state, NONE};
 use vuegodot_css_core::engine::{flag, hosted, Env};
 use vuegodot_css_core::input::{Align, Modifiers, PointerInput, PointerKind, TopKind, EVENTS};
 use vuegodot_css_core::keys::Key;
-use vuegodot_css_core::style::Prop;
+use vuegodot_css_core::style::{Prop, Style};
 
 /// One document with all its steps has to end in this time.
 const LIMIT: Duration = Duration::from_secs(30);
@@ -28,6 +29,14 @@ const CASCADE: [&str; 24] = [
     "w-20", "themed", "card", "grow", "mark", "late", "scope", "on", "sign", "tick", "flex", "off", "narrow", "top", "deep", "wide", "badge",
     "after", "panel", "wrap", "icon", "label", "error", "press",
 ];
+/// Those in the rules about siblings at the end of `fixtures/cascade.css`, with what else they ask for.
+const BESIDE: [&str; 20] = [
+    "label", "icon", "error", "after", "sign", "off", "deep", "press", "wrap", "panel", "top", "on", "tick", "grow", "label icon", "icon sign",
+    "error deep", "label on", "scope late", "wrap flex",
+];
+const BESIDE_ATTRIBUTES: [&str; 3] = ["tabindex", "id", "type"];
+const BESIDE_VALUES: [&str; 2] = ["open", "0"];
+const BESIDE_STATES: [u32; 4] = [state::HOVER, state::ACTIVE, state::FOCUS, state::CHECKED];
 const TOKENS: [&str; 104] = [
     "0", "1", "-1", "2", "0.5", "1e9", "-1e9", "1e39", "0px", "1px", "-3px", "20px", "1e7px", "50%", "-20%", "100%", "3e5%", "1fr", "0fr", "auto",
     "none", "inherit", "initial", "unset", "normal", "red", "currentcolor", "#12", "#1234", "rgb(1 2 3)", "rgb(1,2)", "rgb(1% 2% 3% 4% 5%)",
@@ -75,6 +84,8 @@ struct Run {
     page: Page,
     random: Random,
     classes: Vec<&'static str>,
+    /// A dozen elements that change again and again, with the classes, attributes and states that rules about siblings want.
+    few: bool,
     live: Vec<u32>,
     next: u32,
     now: f64,
@@ -92,8 +103,9 @@ impl Run {
         for event in EVENTS.iter().filter(|e| !e.is_empty()) {
             page.engine.listen(1, event, true);
         }
-        let classes = if app { include_str!("app.classes.txt").lines().collect() } else { CASCADE.to_vec() };
-        Run { page, random: Random::new(seed), classes, live: vec![1], next: 2, now: 0.0, log }
+        let few = seed % 4 == 1;
+        let classes = if app { include_str!("app.classes.txt").lines().collect() } else if few { BESIDE.to_vec() } else { CASCADE.to_vec() };
+        Run { page, random: Random::new(seed), classes, few, live: vec![1], next: 2, now: 0.0, log }
     }
 
     fn say(&self, step: String) {
@@ -105,7 +117,7 @@ impl Run {
     }
 
     fn class_list(&mut self) -> String {
-        let count = self.random.below(5);
+        let count = self.random.below(if self.few { 3 } else { 5 });
         (0..count).map(|_| self.classes[self.random.below(self.classes.len())]).collect::<Vec<_>>().join(" ")
     }
 
@@ -140,7 +152,7 @@ impl Run {
     /// Changes the document. `styles` also allows every property with any value.
     fn change(&mut self, styles: bool) {
         let (id, other) = (self.node(), self.node());
-        let kind = self.random.below(if styles { 20 } else { 15 });
+        let kind = if self.few && self.live.len() > 12 { [7, 9, 9, 12, 12, 14, 14, 14][self.random.below(8)] } else { self.random.below(if styles { 20 } else { 15 }) };
         match kind {
             0..=4 => {
                 let (tag, class, id) = (self.random.pick(&TAGS), self.class_list(), self.next);
@@ -183,7 +195,8 @@ impl Run {
                 self.page.engine.set_attribute(id, "class", Some(&class));
             }
             12 => {
-                let (name, value) = (self.random.pick(&ATTRIBUTES), self.random.pick(&VALUES));
+                let (names, values): (&[_], &[_]) = if self.few { (&BESIDE_ATTRIBUTES, &BESIDE_VALUES) } else { (&ATTRIBUTES, &VALUES) };
+                let (name, value) = (self.random.pick(names), self.random.pick(values));
                 let value = (!self.random.one_in(3)).then_some(value);
                 self.say(format!("attribute {id} {name} {value:?}"));
                 self.page.engine.set_attribute(id, name, value);
@@ -199,7 +212,8 @@ impl Run {
                 }
             }
             14 => {
-                let (bits, on) = (1 << self.random.below(12), self.random.one_in(2));
+                let bits = if self.few { BESIDE_STATES[self.random.below(4)] } else { 1 << self.random.below(12) };
+                let on = self.random.one_in(2);
                 self.say(format!("state {id} {bits} {on}"));
                 self.page.engine.set_state(id, bits, on);
             }
@@ -389,6 +403,7 @@ impl Run {
         self.page.flush();
         self.check_boxes();
         let before = self.rects();
+        let styles = self.styles();
         let tree = self.describe();
         let env = Env { width: self.page.engine.env.width, height: 800.0, dark: false, reduced_motion: true, hover: true };
         self.page.engine.set_env(env);
@@ -407,6 +422,27 @@ impl Run {
                 panic!("{id} has {before:?} and should have {after:?}");
             }
         }
+        for ((id, before), (_, after)) in styles.into_iter().zip(self.styles()) {
+            if before != after {
+                let (old, new) = (format!("{before:#?}"), format!("{after:#?}"));
+                let other: Vec<_> = old.lines().zip(new.lines()).filter(|(a, b)| a != b).take(9).collect();
+                panic!("the style of {id} has and should have {other:#?}");
+            }
+        }
+    }
+
+    /// The styles of the elements in the document. What was taken out keeps an old one, and a text only follows what it inherits.
+    fn styles(&self) -> Vec<(u32, Rc<Style>)> {
+        let engine = &self.page.engine;
+        let mut out = Vec::new();
+        let mut open = vec![engine.root];
+        while let Some(slot) = open.pop().map(|node| &engine.nodes[node as usize]) {
+            if slot.element.is_some() {
+                out.push((slot.public, slot.style.clone()));
+            }
+            open.extend(&slot.children);
+        }
+        out
     }
 
     fn close(mut self) {

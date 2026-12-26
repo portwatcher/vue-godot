@@ -55,3 +55,16 @@
 .told::after { content: var(--told); }
 .star::before { content: "*"; width: 5px; }
 .spare::before, .spare::after { box-sizing: border-box; }
+
+/* States, classes, ids and attributes that reach siblings, but only from some elements (`Sheet::asked`). The first is a rule of daisyUI. */
+.label.icon:not(:hover) [tabindex]:first-child:focus:not(:checked) ~ .error { width: 41px; }
+.icon:checked ~ .after { width: 42px; }
+.icon.sign:hover + .label { width: 43px; }
+.error:is(.press .wrap, .off ~ .deep):active + .icon > .sign { width: 44px; }
+.deep:not(.top + .sign):focus ~ .panel .error { width: 45px; }
+.label:is(.on, #open):not([type]) + .tick + .grow { width: 46px; }
+.icon:not(:has(.mark)):focus ~ .press { width: 47px; }
+.sign:has(+ .icon:hover, .press > .off) ~ .error { width: 48px; }
+.scope:nth-child(2n + 1):hover + .late { width: 49px; }
+.wrap:empty:checked ~ .flex { width: 51px; }
+.card:active .wide ~ .deep { width: 52px; }

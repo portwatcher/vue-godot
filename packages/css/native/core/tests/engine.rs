@@ -1,6 +1,7 @@
 mod common;
 
 use common::Page;
+use vuegodot_css_core::dom::state;
 use vuegodot_css_core::engine::{flag, hosted, Env};
 use vuegodot_css_core::host::hold;
 use vuegodot_css_core::style::Case;
@@ -972,6 +973,108 @@ fn an_id_reaches_siblings_and_ancestors() {
     assert_eq!((page.rect(3)[2], page.rect(1)[3]), (11.0, 99.0));
     page.engine.set_attribute(2, "id", None);
     assert_eq!((page.rect(3)[2], page.rect(1)[3]), (400.0, 0.0));
+}
+
+/// The elements that the next restyle looks at with everything in them.
+fn marked(page: &Page) -> Vec<u32> {
+    page.engine.nodes.iter().filter(|n| n.flags & flag::SUBTREE != 0 && n.public != 0).map(|n| n.public).collect()
+}
+
+#[test]
+fn a_change_marks_siblings_only_when_a_rule_asks_for_this_element() {
+    let mut page = Page::new(&[(1, 0, "ul", "", ""), (2, 1, "li", "on", ""), (3, 1, "li", "icon", ""), (4, 1, "li", "icon sign", ""), (5, 1, "li", "", ""), (6, 1, "li", "", "")]);
+    page.engine.create_text(7, "between");
+    page.engine.insert(7, 1, 5);
+    page.flush();
+    let mut after = |change: &dyn Fn(&mut Page)| {
+        change(&mut page);
+        let marked = marked(&page);
+        page.flush();
+        marked
+    };
+    // Rules want siblings of something that is hovered, focused or checked, but not of this one.
+    assert_eq!(after(&|p| p.engine.set_state(2, state::HOVER | state::FOCUS | state::CHECKED, true)), []);
+    assert_eq!(after(&|p| p.engine.set_state(3, state::HOVER, true)), []);
+    // `~` is about all later ones, and `+` about the next one.
+    assert_eq!(after(&|p| p.engine.set_state(3, state::CHECKED, true)), [4, 5, 6]);
+    assert_eq!(after(&|p| p.engine.set_state(4, state::HOVER, true)), [5]);
+    assert_eq!(after(&|p| p.engine.set_state(4, state::HOVER, false)), [5]);
+    // Classes and attributes. Without a state, `.icon` is only about what is in it: `.icon > .sign`.
+    assert_eq!(after(&|p| p.engine.set_attribute(5, "class", Some("icon"))), [5]);
+    assert_eq!(after(&|p| p.engine.set_attribute(5, "tabindex", Some("0"))), []);
+    assert_eq!(after(&|p| p.engine.set_attribute(3, "class", None)), [3, 4, 5, 6]);
+    assert_eq!(after(&|p| p.engine.set_state(3, state::CHECKED, false)), []);
+    // The class marks what is in the element, and then the state has to mark the others.
+    let both = |p: &mut Page| {
+        p.engine.set_attribute(3, "class", Some("icon"));
+        p.engine.set_state(3, state::CHECKED, true);
+    };
+    assert_eq!(after(&both), [3, 4, 5, 6]);
+}
+
+#[test]
+fn rules_reach_siblings_from_the_elements_that_they_ask_for() {
+    // The rule of a menu that opens under the mouse, as daisyUI has it.
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "label icon", ""), (3, 2, "div", "", ""), (4, 2, "div", "", ""), (5, 2, "div", "error", "")]);
+    page.engine.set_attribute(3, "tabindex", Some("0"));
+    let mut width = |change: &dyn Fn(&mut Page)| {
+        change(&mut page);
+        page.rect(5)[2]
+    };
+    assert_eq!(width(&|_| ()), 400.0);
+    assert_eq!(width(&|p| p.engine.set_state(3, state::FOCUS, true)), 41.0);
+    // The states of the element, and of the one above it, inside `:not()`.
+    assert_eq!(width(&|p| p.engine.set_state(3, state::CHECKED, true)), 400.0);
+    assert_eq!(width(&|p| p.engine.set_state(3, state::CHECKED, false)), 41.0);
+    assert_eq!(width(&|p| p.engine.set_state(2, state::HOVER, true)), 400.0);
+    assert_eq!(width(&|p| p.engine.set_state(2, state::HOVER, false)), 41.0);
+    // Its attribute, and the classes of the one above.
+    assert_eq!(width(&|p| p.engine.set_attribute(3, "tabindex", None)), 400.0);
+    assert_eq!(width(&|p| p.engine.set_attribute(3, "tabindex", Some("-1"))), 41.0);
+    assert_eq!(width(&|p| p.engine.set_attribute(2, "class", Some("label"))), 400.0);
+    assert_eq!(width(&|p| p.engine.set_attribute(2, "class", Some("icon label"))), 41.0);
+    // Two classes at once: neither the old ones nor the new ones have only one of them.
+    assert_eq!(width(&|p| p.engine.set_attribute(2, "class", None)), 400.0);
+    assert_eq!(width(&|p| p.engine.set_attribute(2, "class", Some("label icon"))), 41.0);
+    // Its place, which is not a change of the element.
+    assert_eq!(width(&|p| p.engine.insert(4, 2, 3)), 400.0);
+    assert_eq!(width(&|p| p.engine.insert(3, 2, 4)), 41.0);
+}
+
+#[test]
+fn lists_of_selectors_reach_siblings_too() {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "off", ""),
+        (3, 1, "div", "", ""),
+        (4, 1, "div", "deep error", ""),
+        (5, 1, "div", "icon", ""),
+        (6, 5, "div", "sign", ""),
+    ]);
+    // `.error:is(.press .wrap, .off ~ .deep):active + .icon > .sign`
+    assert_eq!(page.rect(6)[2], 400.0);
+    page.engine.set_state(4, state::ACTIVE, true);
+    assert_eq!(page.rect(6)[2], 44.0);
+    page.engine.set_attribute(2, "class", None);
+    assert_eq!(page.rect(6)[2], 400.0);
+    page.engine.set_attribute(3, "class", Some("off"));
+    assert_eq!(page.rect(6)[2], 44.0);
+    page.engine.set_attribute(3, "class", None);
+    page.engine.set_attribute(4, "class", Some("wrap error"));
+    assert_eq!(page.rect(6)[2], 400.0);
+    page.engine.set_attribute(1, "class", Some("press"));
+    assert_eq!(page.rect(6)[2], 44.0);
+    // `.label:is(.on, #open):not([type]) + .tick + .grow`
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "label", ""), (3, 1, "div", "tick", ""), (4, 1, "div", "grow", "")]);
+    assert_eq!(page.rect(4)[2], 400.0);
+    page.engine.set_attribute(2, "id", Some("open"));
+    assert_eq!(page.rect(4)[2], 46.0);
+    page.engine.set_attribute(2, "type", Some("x"));
+    assert_eq!(page.rect(4)[2], 400.0);
+    page.engine.set_attribute(2, "type", None);
+    assert_eq!(page.rect(4)[2], 46.0);
+    page.engine.set_attribute(2, "id", Some("other"));
+    assert_eq!(page.rect(4)[2], 400.0);
 }
 
 #[test]

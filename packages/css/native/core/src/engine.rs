@@ -8,7 +8,7 @@ use crate::input::Input;
 use crate::layout::{BoxState, Ifc};
 use crate::motion::Effects;
 use crate::style::{self, CalcPool, Cx, Outer, Prop, Style, Vars};
-use crate::table::{media_matches, parse_inline, reach, Decl, HasSubject, MediaEnv, Sheet};
+use crate::table::{media_matches, parse_inline, reach, Decl, HasSubject, MediaEnv, Reach, Sheet};
 use crate::scroll::Scrolling;
 use crate::value::{self, Rgba, Tok, Toks, Unit};
 use std::cell::{Cell, RefCell};
@@ -577,6 +577,58 @@ impl Engine {
         self.sheet.has_subjects = subjects;
     }
 
+    /// What a change beyond the element itself can restyle, as `node` is now: before or after the change.
+    fn reach_of(&self, node: NodeId, asked: &[u32]) -> u8 {
+        let mut reached = 0;
+        if asked.is_empty() || self.is_marked(node) {
+            return 0;
+        }
+        for part in asked.iter().map(|index| &self.sheet.asked[*index as usize]) {
+            if reached | part.reached != reached && matches(self, &part.selector, node, None) {
+                reached |= part.reached;
+            }
+        }
+        reached
+    }
+
+    /// The same for a change of these states.
+    fn reach_of_states(&self, node: NodeId, changed: u32) -> u8 {
+        let states = self.sheet.state_reach.iter().enumerate().filter(|(bit, _)| changed & (1 << bit) != 0);
+        states.fold(0, |reached, (_, reach)| reached | reach.always | self.reach_of(node, &reach.asked))
+    }
+
+    /// What a change of this attribute restyles for every element, and the parts of selectors that ask for it.
+    fn asked_for(&self, node: NodeId, name: Atom, classes: &[Atom], id: Atom) -> (u8, Vec<u32>) {
+        let (mut always, mut asked, marked) = (0, Vec::new(), self.is_marked(node));
+        let mut note = |reach: Option<&Reach>| {
+            let Some(reach) = reach else { return };
+            always |= reach.always;
+            if !marked {
+                asked.extend_from_slice(&reach.asked);
+            }
+        };
+        note(self.sheet.attr_reach.get(&name));
+        if let Some(element) = self.element(node) {
+            if name == self.names.class {
+                let old = &element.classes;
+                for class in old.iter().filter(|c| !classes.contains(c)).chain(classes.iter().filter(|c| !old.contains(c))) {
+                    note(self.sheet.class_reach.get(class));
+                }
+            }
+            if name == self.names.id {
+                note(self.sheet.id_reach.get(&element.id));
+                note(self.sheet.id_reach.get(&id));
+            }
+        }
+        (always, asked)
+    }
+
+    /// Whether the element, what is in it and what comes after it are marked already, as in a page that is being built.
+    fn is_marked(&self, node: NodeId) -> bool {
+        let slot = &self.nodes[node as usize];
+        slot.flags & flag::SUBTREE != 0 && (slot.parent == NONE || self.nodes[slot.parent as usize].flags & flag::SUBTREE != 0)
+    }
+
     fn mark_subject(&mut self, node: NodeId, subjects: &[HasSubject], earlier: bool) {
         // A new element is marked already, with everything below it.
         let known = if self.nodes[node as usize].flags & flag::SUBTREE != 0 { reach::SELF | reach::DESCENDANTS } else { 0 };
@@ -726,7 +778,19 @@ impl Engine {
         if node == NONE || self.nodes[node as usize].element.is_none() {
             return;
         }
-        let mut reached = self.sheet.attr_reach.get(&name).copied().unwrap_or(0);
+        let mut classes: Vec<Atom> = Vec::new();
+        if name == self.names.class {
+            for word in value.unwrap_or("").split_ascii_whitespace() {
+                let atom = self.atoms.intern(word);
+                if !classes.contains(&atom) {
+                    classes.push(atom);
+                }
+            }
+        }
+        let is_id = name == self.names.id;
+        let id_atom = if is_id { self.atoms.intern(value.unwrap_or("")) } else { 0 };
+        let (mut reached, asked) = self.asked_for(node, name, &classes, id_atom);
+        reached |= self.reach_of(node, &asked);
         if self.attrs_asked.borrow().contains(&**self.atoms.name(name)) {
             reached |= reach::SELF;
         }
@@ -734,20 +798,6 @@ impl Engine {
             self.nodes[node as usize].inline =
                 value.filter(|v| !v.trim().is_empty()).map(|v| parse_inline(v, &mut self.atoms));
             reached |= reach::SELF;
-        }
-        if name == self.names.class {
-            let mut next: Vec<Atom> = Vec::new();
-            for word in value.unwrap_or("").split_ascii_whitespace() {
-                let atom = self.atoms.intern(word);
-                if !next.contains(&atom) {
-                    next.push(atom);
-                }
-            }
-            let Some(element) = self.nodes[node as usize].element.as_mut() else { return };
-            let old = std::mem::replace(&mut element.classes, next.clone());
-            for class in old.iter().filter(|c| !next.contains(c)).chain(next.iter().filter(|c| !old.contains(c))) {
-                reached |= self.sheet.class_reach.get(class).copied().unwrap_or(0);
-            }
         }
         if name == self.names.width || name == self.names.height {
             reached |= reach::SELF;
@@ -770,19 +820,18 @@ impl Engine {
         if self.uses_counters && self.element(node).is_some_and(|e| e.tag == self.names.li || self.names.lists.contains(&e.tag)) {
             self.layout_dirty = true;
         }
-        let is_id = name == self.names.id;
-        let id_atom = if is_id { self.atoms.intern(value.unwrap_or("")) } else { 0 };
         let Some(element) = self.nodes[node as usize].element.as_mut() else { return };
         if is_id {
-            for id in [std::mem::replace(&mut element.id, id_atom), id_atom] {
-                reached |= self.sheet.id_reach.get(&id).copied().unwrap_or(0);
-            }
+            element.id = id_atom;
+        }
+        if name == self.names.class {
+            element.classes = classes;
         }
         element.attrs.retain(|(n, _)| *n != name);
         if let Some(value) = &shared {
             element.attrs.push((name, value.clone()));
         }
-        self.invalidate(node, reached);
+        self.invalidate(node, reached | self.reach_of(node, &asked));
         if name == self.names.kind && self.nodes[node as usize].control.is_some() {
             // Check boxes and radio buttons can have `::before` and `::after`, like a plain box.
             let is_input = self.element(node).is_some_and(|e| e.tag == self.names.input);
@@ -818,12 +867,13 @@ impl Engine {
     }
 
     pub fn set_state_of(&mut self, node: NodeId, bits: u32, on: bool) {
-        let Some(element) = self.nodes[node as usize].element.as_mut() else { return };
-        let next = if on { element.state | bits } else { element.state & !bits };
-        let changed = next ^ element.state;
-        element.state = next;
-        let reached = (0..32).filter(|b| changed & (1 << b) != 0).fold(0, |r, b| r | self.sheet.state_reach[b]);
-        self.invalidate(node, reached);
+        let Some(old) = self.element(node).map(|e| e.state) else { return };
+        let next = if on { old | bits } else { old & !bits };
+        let reached = self.reach_of_states(node, old ^ next);
+        if let Some(element) = self.nodes[node as usize].element.as_mut() {
+            element.state = next;
+        }
+        self.invalidate(node, reached | self.reach_of_states(node, old ^ next));
     }
 
     fn invalidate(&mut self, node: NodeId, reached: u8) {
@@ -832,17 +882,22 @@ impl Engine {
         } else if reached & reach::SELF != 0 {
             self.mark(node, flag::STYLE);
         }
-        if reached & reach::SIBLINGS != 0 {
-            let parent = self.nodes[node as usize].parent;
-            if parent != NONE {
-                for index in 0..self.nodes[parent as usize].children.len() {
-                    let sibling = self.nodes[parent as usize].children[index];
-                    self.mark(sibling, flag::SUBTREE);
+        let parent = self.nodes[node as usize].parent;
+        if reached & (reach::SIBLINGS | reach::NEXT) != 0 && parent != NONE {
+            let list = &self.nodes[parent as usize].children;
+            for index in list.iter().position(|n| *n == node).map_or(0, |at| at + 1)..list.len() {
+                let sibling = self.nodes[parent as usize].children[index];
+                if self.element(sibling).is_none() {
+                    continue;
+                }
+                self.mark(sibling, flag::SUBTREE);
+                if reached & reach::SIBLINGS == 0 {
+                    break;
                 }
             }
         }
         if reached & reach::ANCESTORS != 0 {
-            self.note_change(self.nodes[node as usize].parent);
+            self.note_change(parent);
         }
     }
 
