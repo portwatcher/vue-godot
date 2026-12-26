@@ -34,6 +34,7 @@ export type NativeDesktopFeature =
   | 'anchored-resize'
   | 'window-minimize-events'
   | 'tray-template-icon'
+  | 'input-before-frame'
   | 'screen-capture'
   | 'screen-state'
   | 'microphone-capture'

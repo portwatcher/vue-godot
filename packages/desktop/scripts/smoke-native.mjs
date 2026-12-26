@@ -13,6 +13,7 @@ import { runInputPanelCheck } from './check-input-panel.mjs'
 import { runTrayIconCheck } from './check-tray-icon.mjs'
 import { runAudioBlocksCheck } from './check-audio-blocks.mjs'
 import { runCaptureImageCheck } from './check-capture-image.mjs'
+import { runEarlyInputCheck } from './check-early-input.mjs'
 import { runWindowsPictureCheck } from './check-windows-picture.mjs'
 import { runMicStreamCheck } from './check-mic-stream.mjs'
 import { runSpacePlacementCheck } from './check-space-placement.mjs'
@@ -599,6 +600,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     // Placement of all-Spaces windows on the active Space (fake windows, virtual clock).
     const spacePlacement = process.platform === 'darwin' ? runSpacePlacementCheck() : { ok: true, skipped: true }
     if (!spacePlacement.ok) failures.push(`space placement: ${spacePlacement.failures.join('; ')}`)
+    // Waiting events come before the next frame: the real run loop and event queue of AppKit, frames as Godot runs them.
+    const earlyInput = process.platform === 'darwin' ? runEarlyInputCheck() : { ok: true, skipped: true }
+    if (!earlyInput.ok) failures.push(`early input: ${earlyInput.failures.join('; ')}`)
     // Capture image steps on synthetic pictures: size, brightness grid, change, encoding and their cost.
     const captureImage = process.platform === 'darwin' ? runCaptureImageCheck() : { ok: true, skipped: true }
     if (!captureImage.ok) failures.push(`capture image: ${captureImage.failures.join('; ')}`)
@@ -612,7 +616,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     if (!micStream.ok) failures.push(`mic stream: ${micStream.failures.join('; ')}`)
     console.log(
       JSON.stringify(
-        { godot: version, ...report, packedPackageInsideProject: packed, godotAppKit, inputPanel, trayIcon, spacePlacement, captureImage, windowsPicture, audioBlocks, micStream },
+        { godot: version, ...report, packedPackageInsideProject: packed, godotAppKit, inputPanel, trayIcon, spacePlacement, earlyInput, captureImage, windowsPicture, audioBlocks, micStream },
         null,
         2,
       ),
