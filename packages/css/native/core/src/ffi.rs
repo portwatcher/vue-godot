@@ -681,6 +681,20 @@ pub unsafe extern "C" fn vgcss_covers(engine: *mut Engine, x: f32, y: f32) -> bo
     engine.covers([x, y])
 }
 
+/// Writes x, y, width, height of the caret of the text control that has the focus. Returns false without one.
+/// # Safety
+/// `engine` must be live and `out` must hold four floats.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_caret(engine: *mut Engine, out: *mut f32) -> bool {
+    match (*engine).typing_caret() {
+        Some(rect) => {
+            std::ptr::copy_nonoverlapping(rect.as_ptr(), out, 4);
+            true
+        }
+        None => false,
+    }
+}
+
 /// Scrolls a box. NaN keeps an axis; `behavior` is 0 as in CSS, 1 instant, 2 smooth.
 /// # Safety
 /// `engine` must be live, and pointers must hold what their length says.
