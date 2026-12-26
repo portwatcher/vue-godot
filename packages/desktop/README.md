@@ -1011,6 +1011,9 @@ With the add-on, all waiting events come before the frame (feature
   frame.
 - Open menus, dialogs of the system and the drag of a window edge take their
   own events, as before.
+- At rest it does almost nothing: it looks for events only in the ten frames
+  after macOS counted new input. An event that is not in this count, such as
+  one that another program sends to this app alone, takes the usual way.
 - `vue_godot_desktop/macos/input_before_frame=false` turns it off.
 
 ## Launch without taking the focus (macOS)
@@ -1214,14 +1217,14 @@ app setting its own policy or activating meanwhile (also an activation that
 macOS refuses: no second switch), the main window (no switch, failed at once,
 the 10 s limit left for the others), the status of a window hidden during a
 placement or placed after a "recreate", and a timer from before an uninstall.
-It also compiles
-`native/src/macos/early_input.mm` (`scripts/check-early-input.mjs`) with a
-stand-in for Godot's loop on the real run loop and event queue: an event right
-before a frame comes before it (without the add-on's part, all 60 wait for one
-more), 600 events of another thread come once and in order, a frame that runs
-the run loop gets none, menus and dialogs keep theirs and frames go on
-meanwhile, a window that closes with an event for it on its way, an event that
-fails, and switching it off inside an event.
+It also compiles `native/src/macos/early_input.mm`
+(`scripts/check-early-input.mjs`) with a stand-in for Godot's loop on the real
+run loop and event queue: an event right before a frame comes before it
+(without the add-on's part, all 60 wait for one more), a frame at rest costs
+no more than without it, 600 events of another thread come once and in order,
+a frame that runs the run loop gets none, menus and dialogs keep theirs and
+frames go on meanwhile, a window that closes with an event for it on its way,
+an event that fails, and switching it off inside an event.
 It also compiles
 `native/src/macos/audio_blocks.mm` (`scripts/check-audio-blocks.mjs`) with a
 fake microphone: stereo buffers of uneven lengths become continuous mono
