@@ -65,6 +65,8 @@ const onBar = (index, along) => {
 
 // The page stays where it is, but in the shots of its own bar: else the boxes would move away.
 const PAGE = ids.length - 1
+// A press on the track turns more pages after a quarter of a second. One that took nearly as long, on a busy computer, is made again.
+const LONGEST_MS = 220
 // Each shot begins with all boxes at `tops`, moves there from one pixel away, uses the mouse, and waits.
 const shots = [
   { label: 'idle', tops: ids.map(() => 0), mouse: [], wait: 0.1, picture: true },
@@ -94,15 +96,16 @@ try {
     await tab.mouse.move(AWAY[1], AWAY[2])
     await tab.evaluate((tops) => boxes.forEach((box, i) => { box.scrollTop = tops[i] + 1; box.scrollTop = tops[i] }), shot.tops)
     await tab.waitForTimeout(60)
-    const start = performance.now()
+    let [down, took] = [0, 0]
     for (const [what, x, y] of shot.mouse) {
       await tab.mouse.move(x, y)
+      if (what === 'down') down = performance.now()
       if (what !== 'move') await tab.mouse[what]()
+      if (what === 'up') took = performance.now() - down
       // One step in each frame, as in the engine.
       await tab.waitForTimeout(34)
     }
-    // Chrome turns more pages after a quarter of a second, so a press that took too long on a busy computer counts for nothing.
-    if (performance.now() - start > 34 * shot.mouse.length + 150 && ++tries < 100) {
+    if (took > LONGEST_MS && ++tries < 100) {
       await tab.mouse.move(AWAY[1], AWAY[2])
       await tab.waitForTimeout(500)
       n--
@@ -116,7 +119,7 @@ try {
   await browser.close()
 }
 
-const job = { ...page.job, mode: 'rects', hover: true, scrollers: ids, away: AWAY.slice(1), shots }
+const job = { ...page.job, mode: 'rects', hover: true, scrollers: ids, away: AWAY.slice(1), longest: LONGEST_MS, shots }
 const { shots: engine, log } = runGodot(job, { draw: true, timeout: 60_000 + shots.length * 2000 })
 assert.equal(engine.length, shots.length, log.join('\n'))
 

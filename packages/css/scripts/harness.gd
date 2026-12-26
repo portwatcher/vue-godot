@@ -213,18 +213,31 @@ func shoot(page: Control, screen: SubViewport) -> Array:
 	var out := []
 	# Else a viewport of its own gets no motion without a button.
 	screen.notify_mouse_entered()
-	for shot: Dictionary in job.shots:
+	var tries := 0
+	while out.size() < job.shots.size():
+		var shot: Dictionary = job.shots[out.size()]
 		point(screen, "move", job.away[0], job.away[1], false)
 		for i in len(job.scrollers):
 			for more: int in [1, 0]:
 				page.scroll_element_to(int(job.scrollers[i]), Vector2(0, shot.tops[i] + more))
 		await create_timer(0.06).timeout
 		var held := false
+		var down := 0
+		var took := 0
 		for part: Array in shot.mouse:
+			if part[0] == "down":
+				down = Time.get_ticks_msec()
 			point(screen, part[0], part[1], part[2], held)
+			if part[0] == "up":
+				took = Time.get_ticks_msec() - down
 			held = held and part[0] != "up" or part[0] == "down"
 			await process_frame
 			await process_frame
+		# On a busy computer it would turn more pages.
+		if took > job.longest and tries < 100:
+			tries += 1
+			await create_timer(0.5).timeout
+			continue
 		await create_timer(shot.wait).timeout
 		out.append(job.scrollers.map(func(id: float) -> float: return page.get_metrics(int(id))[10]))
 		if shot.has("picture"):
