@@ -286,6 +286,15 @@ test('on-demand keyboard: a page takes and gives the keyboard while it keeps the
   clock.flushFrames()
   assert.deepEqual([win.keyboard.active, node.unfocusable, page.has_focus()], [false, true, true])
   assert.deepEqual(native.called('end_keyboard_input').at(-1), ['end_keyboard_input', 1001, true])
+  // The user goes to another window of this app, so the page closes its list. The app before must not come back over that window.
+  told(true)
+  clock.flushFrames()
+  node.focused = false
+  told(false)
+  clock.flushFrames()
+  assert.deepEqual([win.keyboard.active, node.unfocusable], [false, true])
+  assert.deepEqual(native.called('end_keyboard_input').at(-1), ['end_keyboard_input', 1001, false])
+  node.focused = true
   // A field of the page already has the keys when the focus of Godot comes.
   node.focus(new godot.BaseButton())
   told(true)
@@ -299,7 +308,7 @@ test('on-demand keyboard: a page takes and gives the keyboard while it keeps the
   win.setFlags({ focus: 'normal' })
   told(true)
   clock.flushFrames()
-  assert.deepEqual(changes, [true, false, true, false])
+  assert.deepEqual(changes, [true, false, true, false, true, false])
 })
 
 test('drag starts past the threshold on non-interactive areas; a still press is a click', () => {

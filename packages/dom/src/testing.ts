@@ -150,6 +150,7 @@ const POINTER: Omit<PointerHostEvent, 'type' | 'target'> = {
 export class FakeHost implements ElementHost {
   readonly batch = new MirrorBatch()
   onEvent: ((event: HostEvent) => EventAnswer) | null = null
+  onWindowBlur: (() => void) | null = null
   focused: NodeId = 0
   /** What `setKeyboardInput` got last. */
   keyboardInput = false

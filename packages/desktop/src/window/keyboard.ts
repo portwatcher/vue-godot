@@ -54,7 +54,10 @@ export interface KeyboardFocusController {
   setMode(mode: KeyboardFocusMode): void
   /** Make the window (or non-activating input panel) key for typing now. */
   begin(): boolean
-  /** Give up the keyboard; `restoreFocus` hands the focus back to the previous app (macOS fallback). */
+  /**
+   * Give up the keyboard; `restoreFocus` hands the focus back to the previous app (macOS fallback), but
+   * not when the user has gone on to another window meanwhile.
+   */
   end(options?: { restoreFocus?: boolean }): void
   onChange(
     handler: (active: boolean, detail: { restoredApp?: string }) => void,
@@ -845,13 +848,15 @@ export function createKeyboardFocusController(
         return
       }
       const prevKind = sessionKind
+      // A page closes its list when its window loses the keyboard. The window that has it now keeps it.
+      const restore = options.restoreFocus !== false && host.node.has_focus()
       sessionKind = 'none'
       cleanupPanelState(true)
       releaseField()
       host.node.unfocusable = mode !== 'normal'
       const restoredApp =
         prevKind === 'fallback'
-          ? endFallback(options.restoreFocus !== false)
+          ? endFallback(restore)
           : undefined
       notify(false, restoredApp ? { restoredApp } : {})
     },

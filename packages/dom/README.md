@@ -155,6 +155,9 @@ const words = { cut: 'Ausschneiden', copy: 'Kopieren', paste: 'Einfügen', selec
 document.menuText = (command) => words[command]
 ```
 
+An open list of a `<select>`, a palette and this menu close when the window loses the keyboard, for example to another app. The value
+stays, and the page gets no event. A `<dialog>` stays open. What `document.platform` opens, such as a date picker, is for the app to close.
+
 `getSelection()`, `selectstart`, `selectionchange` and `copy` work as in a browser for the text of the page that the mouse selects. Cmd+C,
 Ctrl+C or the right button copies it. A page that moves things with the mouse sets `user-select: none` on them, or prevents
 `pointerdown`: [these pages change](../../docs/dom.md#pages-that-change-with-the-selection-of-text). To copy something else than the text:
@@ -295,7 +298,7 @@ Vue Router 4 does not accept the release candidate as a peer: npm needs an `over
 | `npm run test:slice` | Two Vue pages in Chrome and on the engine with real taps, drags and keys: HTML, every box, events and focus after each step. Then checks on the engine alone. `-- --vapor` compiles both pages to Vapor components |
 | `npm run bench` | Cost of the renderers in `godot-js-runtime` |
 | `npm run bench:vapor` | The same pages with the virtual DOM of Vue 3.5 and 3.6, with Vapor, and mixed: time, heap and bundle. `-- --engine` adds the steps of the engine, `--starts`, `--rounds`, `--pages` and `--variants` choose the amount |
-| `npm run test:windows` | Two Godot windows with a document each, without a display: real input into both, dialogs, focus, sizes, nodes that move, and a window that closes |
+| `npm run test:windows` | Two Godot windows with a document each, without a display: real input into both, dialogs, focus, lists that close when the other window gets the keyboard, sizes, nodes that move, and a window that closes |
 | `npm run test:desktop` | One page with a real mouse and real keys, without a display: lists beside their control, their keys and places, also in a dialog, and scrolling by a script. A part of it also runs in Chrome (or `CHROME_BIN`) and has to give the same answers. `-- --draw` also takes pictures, without a window on a Mac |
 | `npm run test:phone` | One app that mounts 1,002 elements, scrolls a virtual list, types, counts the frames from a key to the update of Vue, opens a dialog and plays whole sounds from `http:`, `data:` and `blob:`, with the time of each part. `-- --export` makes the APK, `-- --run` runs it on the device in `ANDROID_SERIAL` |
 

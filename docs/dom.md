@@ -94,6 +94,11 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
   when there is more space, with the font and the colors of the control, and the page behind does not get darker. On a touch screen they are a sheet in the middle.
   A list stays inside the window of its document, so a small window gets a list that scrolls. A new size of the window closes it.
   When something scrolls below it, it goes with its control. In a modal dialog it opens above the dialog, may be larger, and closes first.
+- **When the window loses the keyboard**, for example to another app, the list of a `<select>`, the palette of a color field, the context menu and
+  the text of a `title` close, as in Chrome. The value stays as it was, the page gets no event, and the control keeps the focus. A `<dialog>` and the
+  message below a control stay. The host listens to `focus_exited` of the Godot `Window`, so this needs no other package. On Android the signal
+  comes when the app goes to the background. A window that never takes the keyboard (`focus: 'never'` in `@vue-godot/desktop`) cannot lose it: there a press
+  beside the list closes it. What `document.platform` opens belongs to the app.
 - **Keys of a `<select>`** are those of Chrome on Windows and Linux, on every system. Closed: arrows, Home, End, the Page keys and the first letters change the value;
   Space, Enter, F4 and Alt with an arrow open the list. Open: the same keys and the mouse move a mark, Enter, Space, Tab or a click take it, and Escape,
   Alt with an arrow or a click beside the list change nothing. Chrome on macOS opens the list of the system instead.
@@ -101,7 +106,7 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
   keys: while a text field has the focus, while the list of a `<select>` is open, and while the focus is on an element with `role="listbox"`, `option`,
   `textbox`, `searchbox` or `spinbutton`. A button, a link, a check box and a slider are done with the mouse and leave the keyboard to the other app.
   Who came with the keys keeps them, for example with Tab from a field to its button. A click elsewhere gives them back, and so does Escape when
-  there is nothing to close.
+  there is nothing to close. When the window loses the keyboard while a list is open, the page is done with the keys too.
 - **`title`**: where `Environment.hover` is true, the text comes below the mouse when it rests for half a second. A press, a key, the wheel or
   ten seconds hide it. A `title` that changes meanwhile shows the new text the next time. Class for the app: `vg-tooltip`.
 - **The context menu of a text field** has Cut, Copy, Paste and Select all. It opens where `Environment.hover` is true, with the right button, the menu
@@ -467,6 +472,7 @@ every week. Or a `document` whose elements own Godot nodes, as this package does
 | A tap on a range slider makes no mouse events and no focus in Chrome | Here a range is like the other controls |
 | `getBoundingClientRect()`, `getClientRects()` and `offsetWidth` of an element with `display: inline` cover its text only: no padding, no border, no box inside. With a box and no text (a link around a picture) all numbers are 0, and `IntersectionObserver` never reports it | The engine reports the lines of the text. What is drawn is right. Give an element that is measured `inline-block`, `inline-flex` or `block`; buttons, fields and items of a flex or grid box are right without it |
 | `IntersectionObserver` compares with its root only | A scroll container in between does not clip |
+| When the window loses the keyboard, Chrome sends `blur` to the element with the focus and to `window`, and `document.hasFocus()` is false. Here the lists of the DOM close, and the page gets no event | The DOM does not pass it on yet |
 | Chrome sends `focusout` when the focused element is removed | The contract of the engine leaves it out |
 | Chrome sends `beforeinput` for Enter in a field with one line | Left out by the engine |
 | Chrome sends `scrollend` together with the `scroll` of a script, here it comes one frame later | The engine sends it, with its own frame |

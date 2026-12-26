@@ -4,7 +4,7 @@ import { document } from '../src/install'
 import { SurfaceHost } from '@vue-godot/css/host'
 import { ColorRect, Control, Engine, FileAccess, ImageTexture, Image as Picture, OS, Vector2, Vector2i, type Viewport, Window } from 'godot'
 import { createApp, defineComponent, h, nextTick, onMounted, reactive, ref, Teleport, Transition, vModelText, withDirectives } from 'vue'
-import { Document, type GodotViewElement, type HTMLDialogElement, type HTMLElement, type HTMLInputElement } from '../src/index'
+import { Document, type GodotViewElement, type HTMLDialogElement, type HTMLElement, type HTMLInputElement, type HTMLSelectElement } from '../src/index'
 import { createWindowApp, useWindow } from '../src/vue'
 import { createHost, type SurfaceJob } from './hosts'
 import { Mouse } from './mouse'
@@ -168,6 +168,46 @@ export default class Windows extends Control {
     ;(find('second', 'select') as HTMLElement & { showPicker(): void }).showPicker()
     await this.frames(3)
     equal('the list of a select opens in its window', [lists(), pages.second.handleBack(), lists()], [[0, 1], true, [0, 0]])
+
+    // Godot itself moves the keyboard between the two windows here, with the signals of a window on the screen.
+    const choice = find('second', 'select') as HTMLSelectElement
+    const page = document.createElement('div')
+    page.innerHTML = '<select class="select w-full"><option>one</option><option>two</option></select><p class="h-40 mt-80">Text</p>'
+    document.body.append(page)
+    const [own, text] = page.children as unknown as [HTMLSelectElement, HTMLElement]
+    const told: string[] = []
+    const TOLD = ['input', 'change', 'blur', 'focus'] as const
+    const tell = (event: { type: string }): void => void told.push(event.type)
+    for (const list of [choice, own]) for (const type of TOLD) list.addEventListener(type, tell)
+    window.grab_focus()
+    await press('second', choice)
+    await mice.second.key('ArrowDown')
+    const state = (list: HTMLSelectElement): unknown[] => [lists(), list.value, list.ownerDocument.activeElement === list, window.has_focus(), told.splice(0)]
+    equal('the first press opens a list and moves the mark', state(choice), [[0, 1], 'a', true, true, ['focus']])
+    await press('first', text)
+    equal('a press in another window closes the list and takes nothing', state(choice), [[0, 0], 'a', true, false, []])
+    await press('first', own)
+    equal('a list in the first window', state(own), [[1, 0], 'one', true, false, ['focus']])
+    window.grab_focus()
+    await this.frames(3)
+    equal('it closes when the second window gets the keyboard', state(own), [[0, 0], 'one', true, true, []])
+    choice.showPicker()
+    window.focus_exited.emit()
+    window.focus_entered.emit()
+    await this.frames(3)
+    equal('a list stays when its window gets the keyboard back at once', lists(), [0, 1])
+    pages.second.handleBack()
+    ;(find('second', 'dialog') as HTMLDialogElement).showModal()
+    choice.showPicker()
+    window.focus_exited.emit()
+    await this.frames(3)
+    equal('a dialog stays without the keyboard', [lists(), open()], [[0, 0], [false, true]])
+    ;(find('second', 'dialog') as HTMLDialogElement).close()
+    window.focus_entered.emit()
+    for (const list of [choice, own]) for (const type of TOLD) list.removeEventListener(type, tell)
+    page.remove()
+    log.length = 0
+
     shown.value = false
     await this.frames(2)
     const leaving = pages.second.querySelector('.extra')?.className ?? 'gone'
