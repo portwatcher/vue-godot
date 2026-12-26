@@ -392,6 +392,31 @@ step('texts that nobody shows have a limit', () => {
   assert.ok(Math.max(...bytes) > 3.75 * 2 ** 20 && Math.max(...bytes) <= 4 * 2 ** 20, `${Math.max(...bytes)} bytes`)
 })
 
+// ------------------------------------------------ two fingers on a touch pad
+
+const long = await preparePage('fingers', {
+  html: '<main><div id="long"><p></p></div></main>',
+  css: 'body { margin: 0 } #long { height: 300px; overflow: auto } p { margin: 0; height: 90000px }',
+})
+const [longBox, longText] = [(n) => n.attributes?.id === 'long', (n) => n.tag === 'p'].map((test) => long.chrome.nodes.find((n) => n.tag && test(n)).id)
+/** Points of the system for each event: one step, slow, fast, and the way after the fingers are up. */
+const PANS = [[30], Array(40).fill(0.25), Array(10).fill(120), [...Array(5).fill(20), ...Array.from({ length: 30 }, (_, index) => 20 * 0.875 ** (index + 1))], [-30]]
+// A page of twice the size moves by half as many of its pixels, so that it stays below the fingers. The screen has the scale 1 here.
+for (const scale of [1, 2]) {
+  step(`two fingers move a page of scale ${scale} exactly as far, once for each event`, () => {
+    const answer = runGodot({ ...long.job, mode: 'input', prevent: [], listen: ['wheel'], texts: [], scroller: longBox, steps: PANS.map((deltas) => ({ do: 'pan', at: [30, 30], deltas, scale, wait: 0.2 })) })
+    let way = 0
+    for (const [index, deltas] of PANS.entries()) {
+      way += deltas.reduce((sum, delta) => sum + delta, 0) / scale
+      const { scroll, events } = answer.steps[index]
+      assert.ok(Math.abs(scroll - way) < 0.01, `${scroll} and not ${way} after gesture ${index}`)
+      assert.deepEqual(events.filter((event) => event.startsWith('wheel')), Array(deltas.length).fill(`wheel:${longText}`))
+    }
+  })
+}
+
+// ------------------------------------------------ another density
+
 const hidden = await preparePage('blurs')
 step('a new density makes the blurred pictures again', () => {
   const shot = (name, more) => {
