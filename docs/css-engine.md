@@ -1,7 +1,7 @@
 # CSS Engine
 
 Status: **prototype**, package `@vue-godot/css` (on npm; the native add-on is the
-GitHub release [`vuegodot_css-v0.0.11`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.11)). It gives
+GitHub release [`vuegodot_css-v0.0.13`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.13)). It gives
 Vue Godot apps the CSS that web apps already have: Tailwind, daisyUI, `<style scoped>`,
 custom properties, flex, grid, block and inline layout. CSS is compiled at build
 time. Cascade, layout and paint are native.
