@@ -195,6 +195,7 @@ on the same monitor at another index, or clamped on the primary screen.
 
 - `hide()` really hides: the main window with `orderOut:` through the add-on
   (Godot cannot hide a borderless main window), other windows with `Window.hide()`.
+  A [file dialog](#files) of the window counts as cancelled then.
 - `allSpaces` sets `CanJoinAllSpaces | FullScreenAuxiliary | Stationary |
   IgnoresCycle` and applies it again after Godot changes the window.
 - Over another app's full-screen Space, the read-only proof (macOS 26, Godot
@@ -224,7 +225,8 @@ on the same monitor at another index, or clamped on the primary screen.
   it was attached, or one shown with `Window.show()` directly) gets the
   placement steps below.
 - The add-on also places every shown all-Spaces window that is not on
-  the active Space (windows already there are left alone), when a window joins
+  the active Space (windows already there, and windows with an open dialog,
+  which would be lost, are left alone), when a window joins
   all Spaces (at every show), after an activation-policy change (also at the
   end of a background launch and when `activateApp()` ends it) and after every
   Space change:
@@ -315,7 +317,8 @@ release focus from the field.
 
 A page of `@vue-godot/dom` is one control for Godot. It takes the keyboard (the fallback path) while a text field in it has the
 focus or the list of a `<select>` is open, and gives it back after a click elsewhere, after a click in the list, or with Escape when
-there is nothing to close. Buttons, links, check boxes and sliders of the page never take it. A custom control can do the same: set the
+there is nothing to close. When the window loses the keyboard to another window, the page closes its list, and the app that had the
+keyboard before does not come back: the window that the user chose keeps it. Buttons, links, check boxes and sliders of the page never take it. A custom control can do the same: set the
 meta `KEYBOARD_INPUT_META` and emit the signal `KEYBOARD_INPUT_SIGNAL` (made with `add_user_signal()`) at each change. Escape then
 goes to the control, which ends the input itself.
 
@@ -682,11 +685,12 @@ For `<input type="file">` of a page see
   window of the app has it, for example after a click on a window with
   `focus: 'never'`, the dialog stands alone. With the add-on, the app then comes
   to the front for it and gives the focus back afterwards (macOS).
-- When the window of the dialog goes away first, macOS may give no answer. It
-  then counts as cancelled, so the next dialog can open. Every window but the
-  main one goes away when it hides. A hidden main window keeps its dialog, and
-  the next dialogs wait for it. On Windows and Linux the dialog stays open
-  without its window, and its answer still counts.
+- When the window of the dialog closes or hides first, macOS gives no answer and
+  does not show the dialog again. It then counts as cancelled, so the next dialog
+  can open. For the main window the add-on cancels it, and the window stays
+  hidden. This is also so for a dialog that the app opened with
+  `DisplayServer.file_dialog_show()` itself. On Windows and Linux the dialog
+  stays open without its window, and its answer still counts.
 - Dialogs open one after the other. The next one starts in the folder of the
   last one.
 - On Windows and Linux the titles are `Open` and `Save as`. Change them with
@@ -1273,7 +1277,9 @@ AppKit program (`scripts/check-godot-appkit.mjs`), with windows that are never
 ordered in: a non-activating borderless window still has
 `styleMask == NSWindowStyleMaskBorderless`, no shadow and background alpha 0,
 and the launch guard skips a stand-in for Godot's unbundled-start activation
-only while the launch runs. It also compiles `native/src/macos/space_placement.mm`
+only while the launch runs. A window that hides cancels its file dialog (a
+stand-in), and stays hidden when Godot answers and wants to bring it to the
+front; other windows and activations of the app still come through. It also compiles `native/src/macos/space_placement.mm`
 with a check program (`scripts/check-space-placement.mjs`) that runs the
 placement steps on fake windows with a virtual clock, for a window server that
 decides at each order-in and for one that keeps a window where it was made:

@@ -13,11 +13,16 @@ export const PackedInt32Array = { fromTypedArray: (numbers) => numbers }
 export const ClassDB = { class_exists: () => true, instantiate: () => globalThis.fakeSurface }
 `
 
+const signal = () => {
+  const targets = new Set()
+  return { targets, connect: (target) => void targets.add(target), disconnect: (target) => void targets.delete(target), emit: () => [...targets].forEach((target) => target.call()) }
+}
+
 function fakeSurface() {
   const calls = []
   const packed = (...numbers) => ({ toTypedArray: () => Float32Array.from(numbers) })
   const answers = { get_element_rects: packed(1, 2, 3, 4, -1, -1, -1, -1), get_metrics: packed(9, ...Array.from({ length: 12 }, (_, index) => index)), apply: 1, load_table: true, get_text_rects: packed(1, 2, 3, 4, 5, 6, 7, 8), get_selection: packed(3, 1, 5, 2), get_element_rect: { position: { x: 1, y: 2 }, size: { x: 3, y: 4 } }, focus_element: true }
-  const target = { calls, answers }
+  const target = { calls, answers, tree_entered: signal(), tree_exiting: signal() }
   return new Proxy(target, {
     get: (_, name) => target[name] ?? ((...args) => (calls.push([name, ...args]), answers[name])),
   })
@@ -110,6 +115,42 @@ test('SurfaceHost', { skip: !registerHooks && 'needs module.registerHooks' }, as
     }
     return { errors, calls }
   }
+
+  await t.test('it says when its window lost the keyboard', () => {
+    globalThis.fakeQueue = []
+    const { host, surface } = create()
+    const window = () => ({ focus_entered: signal(), focus_exited: signal() })
+    const [first, second] = [window(), window()]
+    let count = 0
+    host.onWindowBlur = () => count++
+    const told = () => (flushQueue(), count)
+    const enter = (next) => {
+      surface.answers.get_window = next
+      surface.tree_entered.emit()
+    }
+    enter(first)
+    first.focus_exited.emit()
+    assert.equal(count, 0, 'the window can get it back')
+    assert.equal(told(), 1)
+    // As when the app comes to the front and gives the keyboard to one of its windows after the other.
+    first.focus_exited.emit()
+    first.focus_entered.emit()
+    assert.equal(told(), 1)
+    first.focus_exited.emit()
+    first.focus_entered.emit()
+    first.focus_exited.emit()
+    assert.equal(told(), 2, 'once for each time')
+    // Out of the tree, and into another window.
+    first.focus_exited.emit()
+    surface.tree_exiting.emit()
+    assert.deepEqual([told(), first.focus_entered.targets.size, first.focus_exited.targets.size], [2, 0, 0])
+    enter(second)
+    second.focus_exited.emit()
+    assert.equal(told(), 3)
+    second.focus_exited.emit()
+    host.dispose()
+    assert.equal(told(), 3)
+  })
 
   await t.test('a task runs once, after the promises of the event, with one pair of calls for all', () => {
     const queue = (globalThis.fakeQueue = [])

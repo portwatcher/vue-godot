@@ -145,6 +145,7 @@ export class Bridge {
     if (this.host) throw new Error('The document already has a host')
     this.host = host
     host.onEvent = (event) => this.receive(event)
+    host.onWindowBlur = () => this.closeLists()
     const root = this.document.documentElement
     root._materialize(this, 0, 0)
     host.batch.setRoot(root._id)
@@ -166,6 +167,7 @@ export class Bridge {
     }
     host.flush()
     host.onEvent = null
+    host.onWindowBlur = null
     this.host = null
     this.captures.clear()
     this.heard.clear()
@@ -270,6 +272,19 @@ export class Bridge {
     const top = this.layers[this.layers.length - 1]
     top?._dismiss('back')
     return top !== undefined
+  }
+  /**
+   * The window lost the keyboard. As in Chrome, a list, a palette, a menu and the text of a `title` close, and the page learns nothing
+   * of it. Its dialogs and the message below a control stay.
+   */
+  private closeLists(): void {
+    this.tooltip.leave()
+    const lists = [...this.overlays].filter(({ kind }) => kind !== 'manual')
+    if (!lists.length) return
+    // The keys go to another window now. One that borrowed the keyboard for the list has to know that it is done.
+    this.byKeys = false
+    for (const list of lists) list.close()
+    this.checkKeys()
   }
   private inOverlay(element: Element | null): boolean {
     return element !== null && element.getRootNode() !== this.document

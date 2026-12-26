@@ -494,8 +494,9 @@ void remove_window_observers(NSNumber *key) {
 // it is ordered in after its behaviour, its non-activating style or the app's
 // policy changed. Godot orders a sub-window that takes no focus relative to
 // the main window, which puts it on the main window's (desktop) Space.
+// A window with a dialog stays where it is: ordered out, it would lose it.
 void bring_to_active_space(NSWindow *window) {
-	if (window != nil && window.isVisible) {
+	if (window != nil && window.isVisible && !vgd_macos::has_dialog(window)) {
 		NSWindowCollectionBehavior behavior = window.collectionBehavior;
 		[window orderOut:nil];
 		window.collectionBehavior = NSWindowCollectionBehaviorDefault;
@@ -530,7 +531,7 @@ void install_space_placement() {
 	hooks.windows = ^NSArray * {
 		NSMutableArray *shown = [NSMutableArray array];
 		for (NSWindow *window in g_all_spaces_original.keyEnumerator) {
-			if (window.isVisible) {
+			if (window.isVisible && !vgd_macos::has_dialog(window)) {
 				[shown addObject:window];
 			}
 		}
@@ -866,7 +867,7 @@ bool order_out_window(int64_t handle) {
 	}
 	// Close any active input panel attached to this parent before hiding it.
 	vgd_macos::input_panel_end_for_parent(window, "parent-hidden");
-	[window orderOut:nil];
+	vgd_macos::order_out(window);
 	return true;
 }
 
@@ -875,11 +876,7 @@ bool order_front_window(int64_t handle, bool make_key) {
 	if (window == nil) {
 		return false;
 	}
-	if (make_key && window.canBecomeKeyWindow) {
-		[window makeKeyAndOrderFront:nil];
-	} else {
-		[window orderFrontRegardless];
-	}
+	vgd_macos::order_front(window, make_key);
 	return true;
 }
 
