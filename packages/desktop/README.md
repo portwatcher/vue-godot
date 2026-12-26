@@ -311,6 +311,12 @@ next click on a field starts a new session by the normal begin path). Hidden or 
 release focus from the field.
 `win.keyboard.begin()` / `end({ restoreFocus })` do the same by hand.
 
+A page of `@vue-godot/dom` is one control for Godot. It takes the keyboard (the fallback path) while a text field in it has the
+focus or the list of a `<select>` is open, and gives it back after a click elsewhere, after a click in the list, or with Escape when
+there is nothing to close. Buttons, links, check boxes and sliders of the page never take it. A custom control can do the same: set the
+meta `KEYBOARD_INPUT_META` and emit the signal `KEYBOARD_INPUT_SIGNAL` (made with `add_user_signal()`) at each change. Escape then
+goes to the control, which ends the input itself.
+
 Known limit: focus release after a cross-kind move or a refused begin is deferred to the
 next `process_frame` so Godot finishes focus-enter before releasing the field. A second
 click on the same field in the same event batch before `process_frame` (for example a fast

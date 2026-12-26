@@ -27,7 +27,7 @@ from an exported app.
 | Clipboard             | Text clipboard uses `DisplayServer`; primary selection support is platform/display-server dependent.                      |
 | Networking            | `fetch()`, `WebSocket`, and reachability probes depend on network access and host firewall/proxy policy.                  |
 | External URLs         | `openExternalUrl()` delegates to Godot `OS.shell_open()`, which also opens files and programs: check the address first.   |
-| Window lifecycle      | `onAppLifecycleEvent()` maps supported `DisplayServer` window events such as focus, blur, close request, and DPI changes. |
+| Window lifecycle      | `onAppLifecycleEvent()` maps the signals of the `Window` node, such as focus, blur, close request, and DPI changes.       |
 | Desktop windows, tray | `@vue-godot/desktop`: see [Desktop Layer](#desktop-layer) below.                                                        |
 | Camera and microphone | Core Godot APIs and plugins vary by platform; use adapter status checks before showing capture UI.                        |
 | Sensors and vibration | Handheld sensors and vibration are usually unavailable on desktop; report unsupported states instead of faking data.      |

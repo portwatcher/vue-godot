@@ -133,6 +133,21 @@ and the rows that a list hides all use it.
 - A percentage follows the size of the box. The computed value is in pixels, as in Chrome.
 - Without a transform it changes nothing. It starts no stacking context and holds no `fixed` boxes.
 
+### Absolute and fixed boxes without `top` or `left`
+
+Such a box stands where the content before it ends, for each side that is not set (`spots()` in `core/src/layout.rs`).
+
+- A block stands below the line of that content, at the start of its container: on the right with `direction: rtl`, and
+  `text-align` does not count. The menu of a dropdown comes out below its button.
+- A box that would be inline-level without its position (`<span>`, `inline-block`, `inline-flex`) stands right after that content
+  and at the top of its line. When it is the first on its line, it begins where `text-align` lets the line begin.
+- White space alone and other absolute boxes are no content. The box does not break the line that it is in.
+- A child of a flex or grid container follows the rules of that container, and the content before it does not count.
+- Differences from Chrome: lines begin on the left here also with `direction: rtl`, and `text-align: justify` does not widen
+  them, so a box that was inline-level stands where the text before it ends here. And when the text before such a box is wider
+  than the line, also only with its last white space, Chrome puts the box at the start of the next line, and the engine at the
+  end of this one.
+
 ### Rounded boxes and pixels of the screen
 
 `StyleBoxFlat` uploads GPU buffers for each box. So a rounded box, a ring or a shadow is a nine-patch from a shared texture of white
@@ -329,7 +344,8 @@ Special attributes:
   shows. A notch that comes before the end goes on with the speed of the content, and the box that moves keeps the wheel until it
   stops. When its `overflow` becomes `hidden` on the way, the notch still ends there, and the next one is for the box around it.
   A script that sets the position moves the rest of the way along, as with a throw. Shift turns the wheel sideways, in `deltaX` and
-  `deltaY` too. A touch pad moves the content at once, and so does a wheel with reduced motion.
+  `deltaY` too. A touch pad moves the content at once, and so does a wheel with reduced motion. On macOS the content goes exactly
+  as far as the fingers.
 - A list of 8 or more boxes in a scroll container hides those that are more than 200 px outside of it, so the renderer does not
   look at them. A box whose transform changes without a paint shows from then on until the next paint, and boxes with
   something `sticky` in them always show. So does a list that is in a transformed or `sticky` box of the scroll container, or in
@@ -513,6 +529,11 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
   the same frame, without a timer. A host of your own needs the method too. It is only TypeScript, so the library stays as it is.
 - 2026-12-25: a mouse that rests gets `pointerout` and `pointerover` when the content below it moves, without a `pointermove`. A notch
   of the wheel sends a `scroll` in each frame of its way, not only one. No call has changed.
+- 2026-12-26: two fingers on the touch pad of a Mac move the content as far as in Chrome; it went much too far. `deltaX` and `deltaY`
+  of `wheel` are smaller by as much. No call has changed.
+- 2026-12-26: `setKeyboardInput(on)` on the host, asked by the DOM layer: the user works with the keys on the page, so a window that
+  takes the keyboard only on demand has to take it. A host of your own needs the method too. It is only TypeScript, so the library stays
+  as it is.
 
 ### Errors
 
