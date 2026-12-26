@@ -3,6 +3,7 @@
 use crate::atoms::{Atom, Atoms};
 use crate::style::Prop;
 use crate::value::{has_var, tokenize, Toks};
+use crate::quick::QuickMap;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -75,9 +76,9 @@ pub struct IndexedSelector {
 
 #[derive(Default)]
 pub struct Buckets {
-    pub ids: HashMap<Atom, Vec<IndexedSelector>>,
-    pub classes: HashMap<Atom, Vec<IndexedSelector>>,
-    pub types: HashMap<Atom, Vec<IndexedSelector>>,
+    pub ids: QuickMap<Atom, Vec<IndexedSelector>>,
+    pub classes: QuickMap<Atom, Vec<IndexedSelector>>,
+    pub types: QuickMap<Atom, Vec<IndexedSelector>>,
     pub other: Vec<IndexedSelector>,
 }
 
@@ -113,12 +114,14 @@ pub struct Sheet {
     pub registered: HashMap<Atom, Registered>,
     pub keyframes: HashMap<Atom, Vec<Keyframe>>,
     pub font_faces: Vec<Rc<[Decl]>>,
-    pub class_reach: HashMap<Atom, u8>,
-    pub id_reach: HashMap<Atom, u8>,
-    pub attr_reach: HashMap<Atom, u8>,
+    pub class_reach: QuickMap<Atom, u8>,
+    pub id_reach: QuickMap<Atom, u8>,
+    pub attr_reach: QuickMap<Atom, u8>,
     /// The different `Simple::Attr` about each attribute.
-    pub attr_questions: HashMap<Atom, Vec<Simple>>,
+    pub attr_questions: QuickMap<Atom, Vec<Simple>>,
     pub state_reach: [u8; 32],
+    /// The same the other way round: the states whose change can restyle the element, and those for what is below it.
+    pub states_of: [u32; 2],
     /// Reach of a change of an element's children (`:nth-child`, sibling combinators, `:has()`).
     pub structure_reach: u8,
     /// A rule counts siblings from the end, so a new one at the end changes all before it. `:last-child` alone does not.
@@ -359,11 +362,6 @@ impl Sheet {
         Ok(())
     }
 
-    /// The states whose change has this reach.
-    pub fn states_with(&self, wanted: u8) -> u32 {
-        (0..32).filter(|bit| self.state_reach[*bit] & wanted != 0).fold(0, |bits, bit| bits | 1 << bit)
-    }
-
     fn index(&mut self, rule: u32, selector: Rc<Selector>) {
         let bucket = &mut self.buckets[usize::from(selector.pseudo).min(PSEUDOS - 1)];
         let entry = || IndexedSelector { rule, selector: selector.clone() };
@@ -415,6 +413,9 @@ impl Sheet {
                         }
                     }
                     Simple::State(bits) => {
+                        for (states, wanted) in self.states_of.iter_mut().zip([reach::SELF, reach::DESCENDANTS]) {
+                            *states |= if reached & wanted != 0 { *bits } else { 0 };
+                        }
                         for bit in 0..32 {
                             if bits & (1 << bit) != 0 {
                                 self.state_reach[bit] |= reached;

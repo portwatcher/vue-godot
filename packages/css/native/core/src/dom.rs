@@ -86,14 +86,15 @@ pub fn matches_place<T: Tree>(tree: &T, selector: &Selector, node: NodeId) -> Op
     match_from::<T, true>(tree, selector, 0, node, None)
 }
 
-/// Whether one of the answers is yes. `None` when nobody says yes, but somebody does not know.
-fn any(answers: impl Iterator<Item = Option<bool>>) -> Option<bool> {
+/// Whether one of the answers is yes. `None` when nobody says yes, but somebody does not know, which only happens with `PLACE`.
+fn any<const PLACE: bool>(answers: impl Iterator<Item = Option<bool>>) -> Option<bool> {
     let mut found = Some(false);
     for answer in answers {
         match answer {
             Some(true) => return answer,
             Some(false) => {}
-            None => found = None,
+            None if PLACE => found = None,
+            None => {}
         }
     }
     found
@@ -111,21 +112,22 @@ fn match_from<T: Tree, const PLACE: bool>(tree: &T, selector: &Selector, at: usi
         match match_simple::<T, PLACE>(tree, simple, node) {
             Some(true) => {}
             Some(false) => return Some(false),
-            None => sure = false,
+            None if PLACE => sure = false,
+            None => return Some(false),
         }
     }
     let above = |node: NodeId| Some(tree.parent(node)).filter(|up| *up != NONE);
     let next = |other: NodeId| match_from::<T, PLACE>(tree, selector, at + 1, other, scope);
     let rest = match compound.combinator {
         _ if last => Some(true),
-        1 => any(std::iter::successors(above(node), |up| above(*up)).map(next)),
+        1 => any::<PLACE>(std::iter::successors(above(node), |up| above(*up)).map(next)),
         2 => above(node).map_or(Some(false), next),
         3 | 4 if PLACE => None,
         3 => previous(tree, node).map_or(Some(false), next),
         4 => {
             let list = siblings(tree, node);
             let before = list.iter().position(|n| *n == node).unwrap_or(0);
-            any(list[..before].iter().rev().filter(|p| tree.element(**p).is_some()).map(|p| next(*p)))
+            any::<PLACE>(list[..before].iter().rev().filter(|p| tree.element(**p).is_some()).map(|p| next(*p)))
         }
         _ => Some(false),
     };
@@ -156,7 +158,7 @@ pub(crate) fn match_simple<T: Tree, const PLACE: bool>(tree: &T, simple: &Simple
         let (a, past) = (i64::from(a), i64::from(position) - i64::from(b));
         if a == 0 { past == 0 } else { past % a == 0 && past / a >= 0 }
     };
-    let one_of = |list: &[Selector]| any(list.iter().map(|s| match_from::<T, PLACE>(tree, s, 0, node, None)));
+    let one_of = |list: &[Selector]| any::<PLACE>(list.iter().map(|s| match_from::<T, PLACE>(tree, s, 0, node, None)));
     Some(match simple {
         Simple::Universal => true,
         Simple::Type(tag) => element.tag == *tag,

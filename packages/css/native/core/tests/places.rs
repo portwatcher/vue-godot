@@ -208,10 +208,11 @@ fn every_change_of_a_place_reaches_its_element() {
 
 #[test]
 fn the_tables_have_a_limit() {
+    use vuegodot_css_core::places::LIMIT;
     let mut page = page(&[(1, 0, "div", "", "")]);
     page.flush();
     // A chain of three elements with other states makes other places: more than the tables hold.
-    let mut most = 0;
+    let (mut most, mut cleared, mut last) = (0, 0, 0);
     for round in 0..40u32 {
         let first = 2 + round * 300;
         for index in 0..300 {
@@ -228,10 +229,14 @@ fn the_tables_have_a_limit() {
             page.engine.insert(id, 1, 0);
         }
         page.flush();
-        most = most.max(page.engine.places.count());
+        let (bytes, count) = (page.engine.places.bytes(), page.engine.places.count());
+        most = most.max(bytes);
+        cleared += u32::from(count < last);
+        last = count;
         for index in 0..300 {
             page.engine.remove(first + index);
         }
     }
-    assert!(most > 4000 && most <= 4096, "{most} places");
+    assert!(most > LIMIT / 2 && most <= LIMIT, "{most} bytes");
+    assert!(cleared > 0, "the tables are never full");
 }

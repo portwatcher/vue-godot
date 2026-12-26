@@ -8,6 +8,7 @@ use crate::input::Input;
 use crate::layout::{BoxState, Ifc};
 use crate::motion::Effects;
 use crate::places::{Places, RuleSet};
+use crate::quick::QuickMap;
 use crate::style::{self, CalcPool, Cx, Outer, Prop, Style, Vars};
 use crate::table::{media_matches, parse_inline, reach, Decl, HasSubject, MediaEnv, Sheet};
 use crate::scroll::Scrolling;
@@ -121,7 +122,7 @@ pub struct Engine {
     /// `env(safe-area-inset-*)`: top, right, bottom, left.
     safe_area: [f32; 4],
     pub calcs: Rc<RefCell<CalcPool>>,
-    share: HashMap<ShareKey, (Rc<Style>, Rc<Style>)>,
+    share: QuickMap<ShareKey, (Rc<Style>, Rc<Style>)>,
     pub places: Places,
     /// The style that `cascade` makes asked for an attribute, so it is only for this element.
     asked_attr: Cell<bool>,
@@ -305,7 +306,7 @@ impl Engine {
             calcs: Rc::default(),
             asked_attr: Cell::new(false),
             attrs_asked: RefCell::default(),
-            share: HashMap::new(),
+            share: QuickMap::default(),
             places: Places::default(),
             changed_in: Vec::new(),
             fonts: HashMap::new(),

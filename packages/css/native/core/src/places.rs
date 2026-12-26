@@ -10,13 +10,17 @@
 
 use crate::dom::{match_simple, matches, matches_place, Element, NodeId, Tree, NONE};
 use crate::engine::Engine;
+use crate::quick::{QuickMap, QuickSet};
 use crate::table::{reach, IndexedSelector, Selector};
-use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-/// Places, and lists of rules, that the engine keeps. That is about 1.5 MB, and a page needs a few dozen.
-const LIMIT: usize = 4096;
+/// Bytes of the places and their lists that the engine keeps. A page needs about 20 KB. When there is more, all of it goes:
+/// numbers are never used again, so what elements still have of them is only a place that nobody else gets.
+pub const LIMIT: usize = 1 << 20;
+/// What an entry needs in its table and in the heap, besides the content of the lists.
+const PLACE_BYTES: usize = 64;
+const LIST_BYTES: usize = 128;
 
 /// Layer, specificity and id of a rule that matches: the order of the cascade.
 type Found = (u32, u32, u32);
@@ -43,9 +47,9 @@ impl Hash for RuleSet {
 }
 
 struct Matched {
-    sure: Vec<Found>,
+    sure: Box<[Found]>,
     /// Selectors that each element has to test.
-    open: Vec<(Rc<Selector>, u32)>,
+    open: Box<[(Rc<Selector>, u32)]>,
     /// The rules when none of the open ones matches.
     rules: RuleSet,
 }
@@ -61,12 +65,14 @@ struct Current {
 #[derive(Default)]
 pub struct Places {
     /// What a rule can see of an element, to the number of the place. Numbers are never used again.
-    known: HashMap<Box<[u32]>, u64>,
+    known: QuickMap<Box<[u32]>, u64>,
     last: u64,
     key: Vec<u32>,
     /// By place and pseudo element.
-    matched: HashMap<(u64, u8), Rc<Matched>>,
-    sets: HashSet<Rc<[u32]>>,
+    matched: QuickMap<(u64, u8), Rc<Matched>>,
+    /// Bytes of these two tables, about.
+    held: usize,
+    sets: QuickSet<Rc<[u32]>>,
     current: Option<Current>,
     /// Tests look through the rules also when a list is there, and compare.
     pub checked: bool,
@@ -78,13 +84,19 @@ impl Places {
         if let Some(place) = self.known.get(&self.key[..]) {
             return (*place, false);
         }
-        if self.known.len() >= LIMIT {
-            self.known.clear();
-            self.matched.clear();
-        }
+        self.hold(PLACE_BYTES + std::mem::size_of_val(&self.key[..]));
         self.last += 1;
         self.known.insert(self.key[..].into(), self.last);
         (self.last, true)
+    }
+
+    /// Makes room for an entry with these bytes.
+    fn hold(&mut self, bytes: usize) {
+        if self.held + bytes > LIMIT {
+            // New tables, because `clear` keeps the room of the old ones.
+            (self.known, self.matched, self.held) = Default::default();
+        }
+        self.held += bytes;
     }
 
     fn set(&mut self, mut found: Vec<Found>) -> RuleSet {
@@ -115,22 +127,21 @@ impl Places {
 
     /// Forgets the lists, for a change of what matches.
     pub fn forget_rules(&mut self) {
+        // Only the places stay.
+        self.held = self.known.keys().map(|key| PLACE_BYTES + std::mem::size_of_val(&key[..])).sum();
         self.matched.clear();
         self.sets.clear();
     }
 
     /// Forgets the places too, for another style sheet: it asks other questions.
     pub fn clear(&mut self) {
-        self.forget_rules();
-        self.known.clear();
+        (self.known, self.matched, self.held) = Default::default();
+        self.sets.clear();
     }
 
-    /// Bytes of the tables, about.
+    /// Bytes of the places and their lists, about.
     pub fn bytes(&self) -> usize {
-        let known: usize = self.known.keys().map(|k| k.len() * 4 + 24).sum();
-        let sets: usize = self.sets.iter().map(|s| s.len() * 4 + 32).sum();
-        let lists: usize = self.matched.values().map(|m| 88 + m.sure.capacity() * 12 + m.open.capacity() * 16).sum();
-        known + sets + lists + (self.known.capacity() + self.matched.capacity()) * 24 + self.sets.capacity() * 17
+        self.held
     }
 }
 
@@ -172,7 +183,7 @@ impl Engine {
             let sheet = &self.sheet;
             let counts = |reached: Option<&u8>| reached.is_some_and(|r| r & wanted != 0);
             let id = if element.id != 0 && counts(sheet.id_reach.get(&element.id)) { element.id } else { 0 };
-            key.extend([u32::from(wanted), above as u32, (above >> 32) as u32, element.tag, id, element.state & sheet.states_with(wanted), 0]);
+            key.extend([u32::from(wanted), above as u32, (above >> 32) as u32, element.tag, id, element.state & sheet.states_of[usize::from(wanted == reach::DESCENDANTS)], 0]);
             let start = key.len();
             key.extend(element.classes.iter().filter(|c| counts(sheet.class_reach.get(c))));
             key[start - 1] = (key.len() - start) as u32;
@@ -210,9 +221,8 @@ impl Engine {
             Some(matched) => matched.clone(),
             None => {
                 let matched = Rc::new(self.match_place(node, pseudo));
-                if self.places.matched.len() >= LIMIT {
-                    self.places.matched.clear();
-                }
+                let lists = std::mem::size_of_val(&matched.sure[..]) + std::mem::size_of_val(&matched.open[..]);
+                self.places.hold(LIST_BYTES + lists);
                 self.places.matched.insert((place, pseudo), matched.clone());
                 matched
             }
@@ -286,6 +296,6 @@ impl Engine {
             });
         }
         let rules = self.places.set(sure.clone());
-        Matched { sure, open, rules }
+        Matched { sure: sure.into(), open: open.into(), rules }
     }
 }
