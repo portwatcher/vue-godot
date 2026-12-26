@@ -95,7 +95,7 @@ screen.dispose()
   ```
 
 - `keyboard="focus"` gives the screen the keys as soon as anything in it has the focus, for example
-  for a form that is used with Tab. `keyboard="never"` gives it none.
+  for a form that is used with Tab.
 - The window with the candidates of an input method stands next to the caret on the mesh and follows
   the camera.
 

@@ -689,7 +689,7 @@ room.add_child(screen.node)
 | `lit` | `false` | Lights and shadows of the room change the picture |
 | `doubleSided` | `false` | Shows and takes the pointer from behind too |
 | `update` | `'auto'` | `'always'` draws in each frame, for changes that Godot does not tell |
-| `keyboard` | `'text'` | When the screen gets the keys: `'text'`, `'focus'` or `'never'` |
+| `keyboard` | `'text'` | When the screen gets the keys: `'text'` while the user types or a list is open, `'focus'` also while a button has the focus |
 | `interactive` | `true` | `false`: the pointer goes through it |
 | `occlusionMask`, `occlusionMargin`, `occlusionIgnore` | all, `0.05`, none | Which bodies keep the pointer away: their layers, how close to the screen they do not count, and which never do |
 | `maxDistance` | no limit | How far away a pointer can use it, in meters |
