@@ -6,13 +6,13 @@
 
 mod common;
 
-use common::Page;
+use common::{Page, LOST};
 use std::rc::Rc;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 use vuegodot_css_core::dom::{state, NONE};
 use vuegodot_css_core::engine::{flag, hosted, Env};
-use vuegodot_css_core::input::{Align, Modifiers, PointerInput, PointerKind, TopKind, EVENTS};
+use vuegodot_css_core::input::{Align, Gesture, Modifiers, PointerInput, PointerKind, TopKind, EVENTS};
 use vuegodot_css_core::keys::Key;
 use vuegodot_css_core::style::{Prop, Style};
 
@@ -60,8 +60,8 @@ const ATTRIBUTES: [&str; 21] = [
 const VALUES: [&str; 22] = [
     "0", "-1", "3", "checkbox", "radio", "password", "range", "file", "number", "abc", "open", "0 0 24 24", "0 0 0 0", "", "red", "1e9", "color", "0.1", "any", "-1e300", "zh-CN", "ja",
 ];
-const KEYS: [u32; 14] = [
-    0x400002, 0x400004, 0x400005, 0x400008, 0x40000d, 0x40000e, 0x40000f, 0x400010, 0x400011, 0x400012, 0x400013, 0x400001, 65, 32,
+const KEYS: [u32; 15] = [
+    0x400002, 0x400004, 0x400005, 0x400008, 0x40000d, 0x40000e, 0x40000f, 0x400010, 0x400011, 0x400012, 0x400013, 0x400001, 65, 67, 32,
 ];
 
 struct Random(u64);
@@ -234,16 +234,35 @@ impl Run {
     fn act(&mut self) {
         let id = self.node();
         let node = self.page.engine.node_of(id);
-        let at = [self.random.below(420) as f32, self.random.below(820) as f32];
+        let mut at = [self.random.below(420) as f32, self.random.below(820) as f32];
         let modifiers =
             Modifiers { alt: self.random.one_in(6), ctrl: self.random.one_in(6), meta: self.random.one_in(6), shift: self.random.one_in(4) };
+        let other = self.node();
+        if self.random.one_in(3) {
+            at = self.place_on_a_bar().unwrap_or(at);
+        }
         let engine = &mut self.page.engine;
-        match self.random.below(16) {
+        match self.random.below(18) {
             0..=4 => {
                 let (phase, finger) = (self.random.below(8), self.random.one_in(2));
                 self.log.lock().unwrap().push(format!("pointer {phase} {at:?} finger {finger}"));
                 let kind = if finger { PointerKind::Touch } else { PointerKind::Mouse };
                 let input = PointerInput { id: i32::from(finger), kind, at, button: 0, buttons: u32::from(phase < 5), modifiers };
+                if phase == 0 && !finger && !modifiers.shift {
+                    // Three presses at one place: the paragraph has the word.
+                    engine.cancel_pointers();
+                    engine.input.now += 5000.0;
+                    let mut texts = [(); 3].map(|()| {
+                        engine.pointer_down(input);
+                        engine.pointer_up(PointerInput { buttons: 0, ..input });
+                        while engine.next_event().is_some() {
+                            engine.answer(false);
+                        }
+                        engine.selected_text()
+                    });
+                    let paragraph = texts[2].split_off(0);
+                    assert!(paragraph.contains(texts[1].trim()), "{:?} is not in {paragraph:?}", texts[1]);
+                }
                 match phase {
                     0 | 1 => engine.pointer_down(input),
                     2..=4 => engine.pointer_move(input),
@@ -297,6 +316,11 @@ impl Run {
                     }
                 }
             }
+            15 | 16 => {
+                let ends = [id, self.random.below(12) as u32, other, self.random.below(12) as u32];
+                self.log.lock().unwrap().push(format!("select {ends:?}"));
+                engine.set_page_selection(ends);
+            }
             _ => {
                 let width = [0.0, 1.0, 320.0, 400.0, 3000.0][self.random.below(5)];
                 self.log.lock().unwrap().push(format!("resize {width}, picture {id}"));
@@ -307,6 +331,26 @@ impl Run {
         }
     }
 
+    /// A point on the thumb or the track of a scroll bar that shows.
+    fn place_on_a_bar(&mut self) -> Option<[f32; 2]> {
+        let log = self.page.log.borrow();
+        let mut items: Vec<u32> = log.states.iter().filter(|(_, s)| s.above != 0).map(|(item, _)| *item).collect();
+        items.sort_unstable();
+        let item = *items.get(self.random.below(items.len().max(1)))?;
+        let [x, y, w, h] = log.states[&item].clip_rect;
+        let (m, way) = (log.matrix_of(item), self.random.below(100) as f32 / 100.0);
+        let p = if w > h { [x + w * way, y + h / 2.0] } else { [x + w / 2.0, y + h * way] };
+        Some([m[0] * p[0] + m[2] * p[1] + m[4], m[1] * p[0] + m[3] * p[1] + m[5]])
+    }
+
+    /// Every item is in one that is there, and only the mouse holds a bar.
+    fn check_items(&self) {
+        let log = self.page.log.borrow();
+        assert_eq!(log.states.values().filter(|s| s.above != 0).count(), self.page.engine.bar_count());
+        assert!(log.states.values().all(|s| s.parent != LOST), "an item without a place");
+        assert_eq!(self.page.engine.scroll.grip.is_some(), self.page.engine.input.pointers.iter().any(|p| p.gesture == Gesture::Bar));
+    }
+
     fn frame(&mut self) {
         self.now += self.random.below(300) as f64;
         self.say(format!("frame {}", self.now));
@@ -314,9 +358,52 @@ impl Run {
         self.page.flush();
         self.page.engine.observe();
         while self.page.engine.next_event().is_some() {
+            // The listener changes the page, and sometimes takes all of it away.
+            if self.random.one_in(4) {
+                self.change(true);
+            }
+            if self.random.one_in(12) {
+                self.say("no root".into());
+                self.page.engine.set_root(0);
+            }
             let prevented = self.random.one_in(3);
             self.page.engine.answer(prevented);
         }
+        self.keep_a_root(self.live[0]);
+        self.page.flush();
+        self.check_items();
+        self.check_selection();
+    }
+
+    /// The marks on the screen are those of a new paint, and the text between the ends is the same from both sides.
+    fn check_selection(&mut self) {
+        if !self.page.engine.has_selection() {
+            return;
+        }
+        let drawn = |page: &Page| -> [Vec<String>; 2] {
+            page.log.borrow().shown([3000.0, 800.0]).iter().map(|part| format!("{part:?}")).partition::<Vec<_>, _>(|line| line.contains("a: 0.6 }")).into()
+        };
+        let [before, rest] = drawn(&self.page);
+        self.page.engine.refresh_selection();
+        self.page.engine.repaint();
+        self.page.flush();
+        let [marks, others] = drawn(&self.page);
+        // A text at the edge of two pixels can take the other one, and its marks go with it.
+        if rest == others {
+            assert_eq!(before, marks, "marks");
+        }
+        // A drag goes on, unless a script sets the selection.
+        if !self.random.one_in(8) {
+            return;
+        }
+        let engine = &mut self.page.engine;
+        let Some(ends @ [anchor, from, head, to]) = engine.selection() else { return };
+        let text = engine.selected_text();
+        engine.text_rects(ends);
+        engine.set_page_selection([head, to, anchor, from]);
+        assert_eq!(engine.selection(), Some([head, to, anchor, from]));
+        assert_eq!(engine.selected_text(), text);
+        engine.set_page_selection(ends);
         self.page.flush();
     }
 

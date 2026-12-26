@@ -10,7 +10,7 @@ use std::rc::Rc;
 const VERSION: u32 = 1;
 
 /// The element itself and the pseudo elements that a selector can name.
-pub const PSEUDOS: usize = 13;
+pub const PSEUDOS: usize = 14;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Simple {
@@ -358,9 +358,11 @@ impl Sheet {
             let layer = r.u16()?;
             let media = r.str()?;
             let container = r.str()?.replace("inline-size", "width").replace("block-size", "height");
-            let selectors = r.selectors(atoms)?;
+            let mut selectors = r.selectors(atoms)?;
+            // A newer compiler can name pseudo elements that this engine does not have.
+            selectors.retain(|s| usize::from(s.pseudo) < PSEUDOS);
             let decls = r.decls(atoms, &mut tokens, &mut unknown)?;
-            if decls.is_empty() {
+            if decls.is_empty() || selectors.is_empty() {
                 continue;
             }
             let media = match self.media.iter().position(|m| *m == media) {
@@ -397,7 +399,7 @@ impl Sheet {
     }
 
     fn index(&mut self, rule: u32, selector: Rc<Selector>) {
-        let bucket = &mut self.buckets[usize::from(selector.pseudo).min(PSEUDOS - 1)];
+        let bucket = &mut self.buckets[usize::from(selector.pseudo)];
         let entry = || IndexedSelector { rule, selector: selector.clone() };
         let mut keys = Vec::new();
         if selector.compounds.first().is_some_and(|c| compound_keys(c, &mut keys)) {

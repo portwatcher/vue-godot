@@ -22,9 +22,15 @@ test('@supports is decided at build time', () => {
 })
 
 test('an unknown selector drops itself with a warning', () => {
-  const result = compileCss('.a::-webkit-scrollbar, .b { color: red }')
+  const result = compileCss('.a::-webkit-scrollbar-thumb, .b { color: red }')
   assert.equal(result.stats.rules, 1)
   assert.equal(result.warnings.length, 1)
+})
+
+test('::-webkit-scrollbar has rules, so that a page can hide its scroll bars', () => {
+  const result = compileCss('.a::-webkit-scrollbar, ::-webkit-scrollbar { display: none }')
+  assert.equal(result.stats.selectors, 2)
+  assert.equal(result.warnings.length, 0)
 })
 
 test('::marker is a pseudo element with rules of its own', () => {

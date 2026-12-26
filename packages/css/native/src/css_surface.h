@@ -233,6 +233,9 @@ class CssSurface : public Control {
 	float cut_segment(uint32_t segment, float width, bool keep_one);
 	float caret_x(uint32_t segment_id, uint32_t character) const;
 	uint32_t hit_char(uint32_t segment_id, float x) const;
+	uint32_t hit_whole(uint32_t segment_id, uint32_t count, float x) const;
+	uint32_t hit_in(const RID &shaped, const Segment &segment, float x) const;
+	std::vector<std::array<float, 2>> selection_of(uint32_t segment_id, uint32_t start, uint32_t end) const;
 	void update_item(uint32_t id, const VgcssItemState &state);
 	void draw_box(uint32_t id, const VgcssBox &box);
 	void pick_color(uint32_t element, const String &value);
@@ -259,6 +262,7 @@ public:
 	void warm_fonts(const String &languages);
 	bool load_table(const PackedByteArray &table, bool user_agent);
 	void set_environment(Vector2 viewport, bool dark, bool reduced_motion, bool hover);
+	void set_scrollbars(bool shows);
 	/// Physical pixels for each CSS pixel, and the safe area: top, right, bottom, left.
 	void set_screen(double ratio, const Vector4 &safe_area);
 	/// Applies a batch of tree changes. Returns the number of operations, or -1.
@@ -297,6 +301,14 @@ public:
 	void set_text_value(int64_t id, const String &value);
 	void set_text_selection(int64_t id, int64_t start, int64_t end);
 	void edit_text(int64_t id, const String &input_type, const String &text);
+	/// Where the selection of the page began, and where it ends: each a node and a place in it, as in the DOM. Empty without one.
+	PackedInt32Array get_selection() const;
+	/// Two times 0 for the nodes takes the selection away.
+	void set_selection(int64_t anchor, int64_t anchor_offset, int64_t focus, int64_t focus_offset);
+	/// The selected text as it goes to the clipboard.
+	String get_selected_text();
+	/// Four numbers for each box of the text between two places, in the viewport.
+	PackedFloat32Array get_text_rects(int64_t start, int64_t start_offset, int64_t end, int64_t end_offset);
 	/// Resolved value of a property. `pseudo` is 0 for the element, 1 for `::before`, 2 for `::after`.
 	String get_computed_value(int64_t id, const String &property, int64_t pseudo);
 	/// Shows a texture in the content box of an element; null takes it away.

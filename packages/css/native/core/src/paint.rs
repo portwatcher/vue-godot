@@ -1,6 +1,7 @@
 //! Paint: one canvas item for each box, updated only where something changed.
 
 use crate::background::{self, Layers, Piece};
+use crate::bars::Bar;
 use crate::dom::{Kind, NodeId, NONE};
 use crate::engine::{flag, hosted, Engine};
 use crate::dashes::{self, Mark};
@@ -45,6 +46,13 @@ pub struct Sleeve {
     round: Option<(NodeId, Corners)>,
 }
 
+impl Sleeve {
+    /// Its place among the items around it.
+    pub fn index(&self) -> i32 {
+        self.state.index
+    }
+}
+
 /// Boxes with a `z-index` that a box further out paints, because no box between them starts a stacking context.
 #[derive(Default)]
 pub struct Lifts {
@@ -67,6 +75,7 @@ impl Engine {
         for painted in self.nodes.iter_mut().filter_map(|n| n.layout.as_deref_mut()?.painted.as_mut()) {
             painted.size = [f32::NAN; 2];
         }
+        self.scroll.bars.iter_mut().for_each(Bar::forget);
     }
 
     /// Records the item of one node again.
@@ -81,9 +90,17 @@ impl Engine {
     }
 
     pub fn paint(&mut self) {
-        if !self.paint_dirty || self.root == NONE || self.nodes[self.root as usize].layout.is_none() {
+        if self.root == NONE || self.nodes[self.root as usize].layout.is_none() {
             return;
         }
+        self.refresh_marks();
+        if self.paint_dirty {
+            self.paint_boxes();
+        }
+        self.paint_bars();
+    }
+
+    fn paint_boxes(&mut self) {
         self.paint_dirty = false;
         self.scroll.pinned.clear();
         self.scroll.sleeved.clear();
@@ -114,7 +131,7 @@ impl Engine {
 
     /// Where the box is in its parent item, and how it holds its content. `from` is the place of the paint parent, and
     /// `base` the place of the box that holds the item.
-    fn item_state(&self, node: NodeId, parent: u32, index: i32, from: [f32; 2], base: [f32; 2]) -> ItemState {
+    pub fn item_state(&self, node: NodeId, parent: u32, index: i32, from: [f32; 2], base: [f32; 2]) -> ItemState {
         let slot = &self.nodes[node as usize];
         let (scroll, size) = slot.layout.as_deref().map_or(([0.0; 2], [0.0; 2]), |s| (s.scroll, [s.layout.size.width, s.layout.size.height]));
         let [top, right, bottom, left] = borders(&slot.style);
@@ -153,6 +170,7 @@ impl Engine {
             },
             masked: u32::from(slot.style.mask.as_deref().is_some_and(Layers::masks) && !self.is_silhouette(node)),
             scroll: scroll.map(|v| self.snap(v)),
+            above: 0,
         }
     }
 
@@ -294,7 +312,7 @@ impl Engine {
             if front == 0 {
                 front = self.host.new_item();
             }
-            let state = ItemState { parent: item, index: behind as i32, matrix: IDENTITY, opacity: 1.0, clip: 0, clip_rect: [0.0; 4], masked: 0, scroll: [0.0; 2] };
+            let state = ItemState { parent: item, index: behind as i32, matrix: IDENTITY, opacity: 1.0, clip: 0, clip_rect: [0.0; 4], masked: 0, scroll: [0.0; 2], above: 0 };
             self.host.update_item(front, &state);
         } else if front != 0 {
             self.host.free_item(std::mem::take(&mut front));
@@ -413,7 +431,7 @@ impl Engine {
     // -------------------------------------------------------------- sleeves
 
     /// The boxes from `holder`, without it, down to the paint parent of `node`.
-    fn way_to(&self, holder: NodeId, node: NodeId) -> Vec<NodeId> {
+    pub fn way_to(&self, holder: NodeId, node: NodeId) -> Vec<NodeId> {
         let mut way = Vec::new();
         let mut up = self.paint_parent(node);
         while up != NONE && up != holder {
@@ -426,7 +444,7 @@ impl Engine {
 
     /// The clips and the scroll positions of the boxes on the way, in the content of `holder`. Then the rectangle of
     /// `round`, a box on the way.
-    fn sleeve_state(&self, holder: NodeId, way: &[NodeId], parent: u32, index: i32, round: Option<NodeId>) -> (ItemState, [f32; 4]) {
+    pub fn sleeve_state(&self, holder: NodeId, way: &[NodeId], parent: u32, index: i32, round: Option<NodeId>) -> (ItemState, [f32; 4]) {
         let base = self.place_of(holder);
         let mut scroll = [0.0f32; 2];
         let (mut from, mut to) = ([f32::NEG_INFINITY; 2], [f32::INFINITY; 2]);
@@ -451,7 +469,7 @@ impl Engine {
         }
         let clip_rect = [from[0], from[1], (to[0] - from[0]).max(0.0), (to[1] - from[1]).max(0.0)];
         let clip = 1 + u32::from(round.is_some());
-        (ItemState { parent, index, matrix: IDENTITY, opacity: 1.0, clip, clip_rect, masked: 0, scroll }, hole)
+        (ItemState { parent, index, matrix: IDENTITY, opacity: 1.0, clip, clip_rect, masked: 0, scroll, above: 0 }, hole)
     }
 
     /// The round corners that a box with a sleeve passes. The corners of `holder` count too: they did not look at boxes in
@@ -632,7 +650,7 @@ impl Engine {
     }
 
     /// The `z-index` of a box that is not 0 or `auto`. It counts for positioned boxes and for flex and grid items.
-    fn depth_of(&self, node: NodeId) -> Option<i32> {
+    pub fn depth_of(&self, node: NodeId) -> Option<i32> {
         let slot = &self.nodes[node as usize];
         let z = slot.style.z_index.filter(|z| *z != 0)?;
         let is_item = || slot.box_parent != NONE && matches!(self.nodes[slot.box_parent as usize].style.layout.display, Display::Flex | Display::Grid);
@@ -640,7 +658,7 @@ impl Engine {
     }
 
     /// Whether boxes inside with a `z-index` sort with the boxes outside.
-    fn lets_through(&self, node: NodeId) -> bool {
+    pub fn lets_through(&self, node: NodeId) -> bool {
         let slot = &self.nodes[node as usize];
         node != self.root && slot.flags & flag::TOP == 0 && slot.style.lets_through() && self.depth_of(node).is_none()
     }
@@ -946,6 +964,7 @@ impl Engine {
         let shown = |s: &Slice| self.nodes[ifc.inlines[s.inline as usize].node as usize].style.is_decorated();
         let slices = if ifc.slices.iter().any(shown) { ifc.slices.clone() } else { Vec::new() };
         let count = ifc.placed.len();
+        let marks = self.marks_of(node);
         for index in 0..=count {
             if slices.iter().any(|s| s.before == index as u32) {
                 self.host.mask(item, mask::INSIDE);
@@ -970,6 +989,10 @@ impl Engine {
             let text = &style.text;
             if !text.visible {
                 continue;
+            }
+            let placed = *placed;
+            if let Some(marks) = &marks {
+                self.draw_marks(item, node, index, marks, &style, level);
             }
             let baseline = level(placed.baseline);
             let rect = |line: &TextLine, y: f32| {
@@ -1157,6 +1180,13 @@ pub fn multiply(m: &[f32; 6], n: &[f32; 6]) -> [f32; 6] {
         m[0] * n[4] + m[2] * n[5] + m[4],
         m[1] * n[4] + m[3] * n[5] + m[5],
     ]
+}
+
+/// The point that the matrix brings to `p`. Nothing when it brings everything to one line.
+pub fn unmapped(m: &[f32; 6], p: [f32; 2]) -> Option<[f32; 2]> {
+    let det = m[0] * m[3] - m[1] * m[2];
+    let (dx, dy) = (p[0] - m[4], p[1] - m[5]);
+    (det != 0.0).then(|| [(m[3] * dx - m[2] * dy) / det, (m[0] * dy - m[1] * dx) / det])
 }
 
 /// Bounding x, y, width, height of the corners `x0, y0, x1, y1` after a transform.

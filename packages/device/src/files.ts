@@ -30,8 +30,9 @@ export function getRegisteredFilesAdapter(): FilesAdapter | null {
 
 /**
  * Let the user choose files. Returns [] when the user closes the picker.
- * `path` is a copy in the app's cache: it is gone after the next start of the
- * app, so move a file that the app wants to keep.
+ * On Android `path` is a copy in the app's cache, which is gone after the next
+ * start of the app. On a desktop it is the file of the user itself. So copy a
+ * file that the app wants to keep, and never move or change it.
  */
 export async function pickFiles(
   options: PickFilesOptions = {},

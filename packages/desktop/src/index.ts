@@ -99,6 +99,9 @@ export {
 export type { AuthorizationUrlInput, LoopbackAuthorizationOptions, LoopbackAuthorizationResult, PkcePair } from './loopback/oauth.js'
 export { escapeHtml, isAllowedHost, parseRequestHead } from './loopback/http.js'
 
+export { createDesktopFilesAdapter } from './platform/files.js'
+export type { DesktopFilesOptions } from './platform/files.js'
+
 export {
   activateApp,
   finishBackgroundLaunch,

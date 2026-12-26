@@ -263,9 +263,69 @@ for (const [index, rule] of BESIDE.entries()) {
   assert.ok(seen.some((is, at) => is && !seen[at - 1]) && seen.some((is, at) => !is && seen[at - 1]), `Chrome shows ${rule} in some steps: ${seen}`)
 }
 
+// ------------------------------------------------ text that the mouse selects
+
+const chosen = await preparePage('chosen', {
+  html: '<main><p id="one">one two three</p><p>four five</p><input type="range"><div id="host"></div><p class="none">not this</p></main>',
+  css: 'body { margin: 0; font: 20px/30px "Inter Variable" } p { margin: 0 } input { display: block; width: 200px; height: 30px; margin: 0 } #host { width: 200px; height: 30px } .none { user-select: none }',
+})
+const [first, second, range, holder, barred] = [(n) => n.attributes.id === 'one', (n) => n.tag === 'p' && !n.attributes.id, (n) => n.tag === 'input', (n) => n.attributes.id === 'host', (n) => n.attributes.class === 'none'].map((test) => chosen.chrome.nodes.find((n) => n.tag && test(n)))
+const START = [1, 15]
+const END = [390, 45]
+/** A drag of the mouse. */
+const mouse = (from, to) => ({ do: 'mouse', events: [['down', ...from, 1, false], ['move', ...to, 1, false], ['up', ...to, 1, false]] })
+const both = 'one two three\n\nfour five'
+const nothing = (s) => assert.deepEqual([s.selected, s.events.filter((e) => e.startsWith('select'))], ['', []])
+const chosenSteps = [
+  // Without a selection the shortcuts are for the app.
+  [{ do: 'key', key: 'C', command: true }, (s) => assert.equal(s.handled, false)],
+  [{ do: 'drag', at: START, by: [200, 30], wait: 0.1 }, nothing],
+  [{ do: 'control', id: holder.id }, nothing],
+  ...[range, holder, barred].map((node) => [mouse(middle(node), START), nothing]),
+  [mouse(START, END), (s) => {
+    assert.deepEqual([s.selected, s.focused], [both, 0])
+    assert.deepEqual(s.selection, [first.id + 1, 0, second.id + 1, 9])
+    assert.deepEqual(s.events, [`selectstart:${first.id + 1}`, 'selectionchange:1'])
+  }],
+  // Two times, and one warning: there is no clipboard here.
+  ...[1, 2].map(() => [{ do: 'key', key: 'C', command: true }, (s) => assert.deepEqual([s.events, s.handled, s.selected], [[`copy:${first.id}`], true, both])]),
+  [{ do: 'key', key: 'K', command: true }, (s) => assert.equal(s.handled, false)],
+  // A finger leaves it alone.
+  [{ do: 'drag', at: START, by: [100, 0], wait: 0.1 }, (s) => assert.equal(s.selected, both)],
+  [apply((batch) => batch.setText(second.id + 1, 'other')), (s) => assert.deepEqual([s.selected, s.events], ['one two three\n\n', ['selectionchange:1']])],
+  [mouse(START, START), (s) => assert.equal(s.selected, '')],
+  [{ do: 'key', key: 'A', command: true }, (s) => assert.deepEqual([s.selected, s.handled], ['one two three\n\nother', true])],
+]
+const chosenJob = { ...chosen.job, mode: 'input', prevent: [], listen: ['selectstart', 'selectionchange', 'copy'], texts: [], scroller: 1, selection: true }
+chosenJob.errors = ['WARNING: This display has no clipboard, so copy, cut and paste do nothing.']
+
+// ------------------------------------------------ scroll bars
+
+/** The box of the page above: 100 of 1,000 pixels show, so the thumb has its smallest length on a track of 84 pixels. */
+const BAR = box.rect[0] + box.rect[2] - 7
+const press = (from, to) => ({ do: 'mouse', events: [['move', BAR, from, 1, false], ['down', BAR, from, 1, false], ['move', BAR, to, 1, false], ['up', BAR, to, 1, false]] })
+const wheel = [{ do: 'wheel', at: [100, 50], wait: 0.4 }, (s) => assert.ok(s.scroll >= 100, `${s.scroll}`)]
+const barSteps = [
+  wheel,
+  [press(15, 35), (s) => {
+    assert.ok(Math.abs(s.scroll - 410) < 2, `20 of 58 pixels are 310 of 900: ${s.scroll}`)
+    assert.deepEqual([s.cursor, s.events.filter((e) => !e.startsWith('pointerover'))], [ARROW, [`pointerdown:${box.id}`, `pointerup:${box.id}`]])
+  }],
+  [press(80, 80), (s) => assert.deepEqual(s.events, [`pointerdown:${box.id}`, `pointerup:${box.id}`])],
+  [{ do: 'wait', seconds: 0.4 }, (s) => assert.ok(Math.abs(s.scroll - 497.5) < 2, `a page more: ${s.scroll}`)],
+  // Away from the bar it goes, and leaves the place to the content.
+  [{ do: 'move', at: [100, 50] }, () => {}],
+  [{ do: 'wait', seconds: 1 }, () => {}],
+  [press(15, 35), (s) => assert.ok(s.events.includes(`click:${wide.id}`) && Math.abs(s.scroll - 497.5) < 2, `${s.scroll} ${s.events}`)],
+  [{ do: 'scrollbars', on: false }, () => {}],
+  wheel,
+  [press(80, 80), (s) => assert.ok(s.events.includes(`click:${wide.id}`), `${s.events}`)],
+]
+const barJob = { ...rest.job, mode: 'input', hover: true, prevent: [], listen: ['pointerover', 'pointerdown', 'pointerup', 'click'], texts: [box.id], scroller: box.id }
+
 let failed = 0
 let total = 0
-for (const [pageJob, list] of [[job, steps], [mediaJob, mediaSteps], [partJob, partSteps], [mouseJob, mouseSteps], [restJob, restSteps], [cursorJob, cursorSteps], [besideJob, besideSteps]]) {
+for (const [pageJob, list] of [[job, steps], [mediaJob, mediaSteps], [partJob, partSteps], [mouseJob, mouseSteps], [restJob, restSteps], [barJob, barSteps], [cursorJob, cursorSteps], [besideJob, besideSteps], [chosenJob, chosenSteps]]) {
   const answer = runGodot({ ...pageJob, steps: list.map(([step]) => step) })
   for (const [index, [step, check]] of list.entries()) {
     total++

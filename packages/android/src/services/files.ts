@@ -1,9 +1,9 @@
 import { FileExchangeError } from '@vue-godot/device'
 import type { FileExchangeFailureReason, FilesAdapter, ShareAdapter } from '@vue-godot/device'
 import { toSystemPath } from '@vue-godot/device/files'
-import { readBoolean, readString } from '@vue-godot/device/native'
+import { createSerialQueue, readBoolean, readString } from '@vue-godot/device/native'
 import { ANDROID_PLUGIN_NAME, nativeAndroid } from '../native/bridge.js'
-import { createNativeReplies, createSerialQueue } from '../native/replies.js'
+import { createNativeReplies } from '../native/replies.js'
 import { androidStatus } from '../status.js'
 import type { AndroidServicePart } from './part.js'
 

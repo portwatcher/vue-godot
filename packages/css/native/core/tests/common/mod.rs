@@ -6,7 +6,11 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use vuegodot_css_core::engine::{Engine, Env};
 use vuegodot_css_core::host::{wrap, BoxPaint, Host, ItemState, Run, Seg, TextInput};
+use vuegodot_css_core::paint::{bounds, multiply, IDENTITY};
 use vuegodot_css_core::value::Rgba;
+
+/// The parent of an item that lost its parent.
+pub const LOST: u32 = u32::MAX;
 
 #[derive(Default)]
 pub struct Log {
@@ -35,6 +39,10 @@ pub struct Log {
     pub triangles: usize,
     /// The last state of each item.
     pub states: HashMap<u32, ItemState>,
+    /// The texts and plain rectangles that each item holds: where, and what it is.
+    pub content: HashMap<u32, Vec<([f32; 4], String)>>,
+    /// The boxes that each item holds.
+    pub boxes_in: HashMap<u32, Vec<BoxPaint>>,
     pub masks: usize,
     /// Shapes that cut the content of a round box.
     pub cuts: usize,
@@ -58,8 +66,12 @@ pub struct Double {
     last_paragraph: u32,
     items: HashSet<u32>,
     last_item: u32,
+    /// The renderer gives the numbers of items that are gone to new ones.
+    free_items: Vec<u32>,
     /// Widths of the characters of each committed part.
     parts: HashMap<u32, Vec<f32>>,
+    /// And the characters themselves. An ellipsis cuts off the widths only.
+    letters: HashMap<u32, String>,
     last_part: u32,
 }
 
@@ -72,6 +84,56 @@ struct Paragraph {
 impl Double {
     fn item(&self, item: u32) {
         assert!(self.items.contains(&item), "item {item} is gone");
+    }
+    fn draw(&self, item: u32, rect: [f32; 4], what: String) {
+        self.item(item);
+        self.log.borrow_mut().content.entry(item).or_default().push((rect, what));
+    }
+}
+
+/// Left, top, right and bottom of x, y, width and height.
+fn corners([x, y, w, h]: [f32; 4]) -> [f32; 4] {
+    [x, y, x + w, y + h]
+}
+
+impl Log {
+    /// The texts and plain rectangles that show in a window with this size, from the back to the front: x, y, width and height,
+    /// and what it is.
+    pub fn shown(&self, size: [f32; 2]) -> Vec<([f32; 4], &str)> {
+        let mut inside: HashMap<u32, Vec<(i32, u32)>> = HashMap::new();
+        for (item, state) in &self.states {
+            inside.entry(state.parent).or_default().push((state.index, *item));
+        }
+        inside.values_mut().for_each(|list| list.sort_unstable());
+        let mut out = Vec::new();
+        self.look(0, &inside, IDENTITY, corners([0.0, 0.0, size[0], size[1]]), &mut out);
+        out
+    }
+    /// Where an item is in the window.
+    pub fn matrix_of(&self, item: u32) -> [f32; 6] {
+        let state = &self.states[&item];
+        let Some(parent) = self.states.get(&state.parent) else { return state.matrix };
+        let scroll = if state.above != 0 { [0.0; 2] } else { parent.scroll };
+        multiply(&self.matrix_of(state.parent), &multiply(&[1.0, 0.0, 0.0, 1.0, -scroll[0], -scroll[1]], &state.matrix))
+    }
+
+    fn look<'a>(&'a self, item: u32, inside: &HashMap<u32, Vec<(i32, u32)>>, at: [f32; 6], clip: [f32; 4], out: &mut Vec<([f32; 4], &'a str)>) {
+        for (_, child) in inside.get(&item).into_iter().flatten().filter(|(_, child)| !self.hidden.contains(child)) {
+            let state = &self.states[child];
+            let at = multiply(&at, &state.matrix);
+            let cut = |rect: [f32; 4]| -> Option<[f32; 4]> {
+                let [left, top, right, bottom] = corners(bounds(&at, corners(rect)));
+                let part = [left.max(clip[0]), top.max(clip[1]), right.min(clip[2]), bottom.min(clip[3])];
+                (part[0] < part[2] && part[1] < part[3]).then_some(part)
+            };
+            for (rect, what) in self.content.get(child).into_iter().flatten().filter(|(rect, _)| cut(*rect).is_some()) {
+                out.push((bounds(&at, corners(*rect)).map(|v| (v * 10.0).round() / 10.0), what));
+            }
+            if let Some(clip) = if state.clip == 0 { Some(clip) } else { cut(state.clip_rect) } {
+                let moved = multiply(&at, &[1.0, 0.0, 0.0, 1.0, -state.scroll[0], -state.scroll[1]]);
+                self.look(*child, inside, moved, clip, out);
+            }
+        }
     }
 }
 
@@ -93,7 +155,7 @@ impl Host for Double {
             if run.text.is_empty() {
                 out.push(('\u{fffc}', i as u32, run.width));
             }
-            out.extend(run.text.chars().map(|c| (c, i as u32, run.size * 0.5 + run.letter_spacing)));
+            out.extend(run.text.chars().map(|c| (c, i as u32, if c == '\n' { 0.0 } else { run.size * 0.5 + run.letter_spacing })));
         }
         let width = out.iter().map(|c| c.2).sum();
         self.last_paragraph += 1;
@@ -105,17 +167,17 @@ impl Host for Double {
         let Paragraph { text, parts } = self.paragraphs.get_mut(&paragraph).expect("a paragraph");
         // A new commit takes the place of the old one.
         if flags & wrap::COMMIT != 0 {
-            parts.drain(..).for_each(|part| drop(self.parts.remove(&part)));
+            parts.drain(..).for_each(|part| drop((self.parts.remove(&part), self.letters.remove(&part))));
         }
         let (mut line, mut x, mut start) = (0, 0.0, 0);
         while start < text.len() {
-            let end = text[start..].iter().position(|c| c.0 == ' ').map_or(text.len(), |n| start + n + 1);
+            let end = text[start..].iter().position(|c| matches!(c.0, ' ' | '\n')).map_or(text.len(), |n| start + n + 1);
             let word: f32 = text[start..end].iter().filter(|c| c.0 != ' ').map(|c| c.2).sum();
-            if x > 0.0 && x + word > width {
+            if start > 0 && text[start - 1].0 == '\n' || x > 0.0 && x + word > width {
                 line += 1;
                 x = 0.0;
             }
-            for (_, run, w) in &text[start..end] {
+            for (letter, run, w) in &text[start..end] {
                 let commit = flags & wrap::COMMIT != 0;
                 match out.last_mut() {
                     Some(s) if s.line == line && s.run == *run => {
@@ -134,6 +196,7 @@ impl Host for Double {
                 }
                 if commit {
                     self.parts.entry(self.last_part).or_default().push(*w);
+                    self.letters.entry(self.last_part).or_default().push(*letter);
                 }
                 x += w;
             }
@@ -144,7 +207,7 @@ impl Host for Double {
         // 0 is a paragraph that was never shaped.
         if paragraph != 0 {
             let gone = self.paragraphs.remove(&paragraph).expect("a paragraph that is freed once");
-            gone.parts.iter().for_each(|part| drop(self.parts.remove(part)));
+            gone.parts.iter().for_each(|part| drop((self.parts.remove(part), self.letters.remove(part))));
             self.log.borrow_mut().live_paragraphs -= 1;
         }
     }
@@ -160,14 +223,22 @@ impl Host for Double {
     }
     fn new_item(&mut self) -> u32 {
         self.log.borrow_mut().live_items += 1;
-        self.last_item += 1;
-        self.items.insert(self.last_item);
-        self.last_item
+        let item = self.free_items.pop().unwrap_or_else(|| {
+            self.last_item += 1;
+            self.last_item
+        });
+        self.items.insert(item);
+        item
     }
     fn free_item(&mut self, item: u32) {
         self.log.borrow_mut().states.remove(&item);
         self.log.borrow_mut().hidden.remove(&item);
+        self.log.borrow_mut().content.remove(&item);
+        self.log.borrow_mut().boxes_in.remove(&item);
         assert!(self.items.remove(&item), "item {item} is freed once");
+        self.free_items.push(item);
+        // What is in it stays without a place until it gets another one.
+        self.log.borrow_mut().states.values_mut().filter(|s| s.parent == item).for_each(|s| s.parent = LOST);
         self.log.borrow_mut().live_items -= 1;
     }
     fn show_item(&mut self, item: u32, shows: bool) {
@@ -177,10 +248,15 @@ impl Host for Double {
     }
     fn update_item(&mut self, item: u32, state: &ItemState) {
         self.item(item);
+        if state.above != 0 {
+            self.item(state.parent);
+        }
         self.log.borrow_mut().states.insert(item, *state);
     }
     fn clear_item(&mut self, item: u32) {
         self.item(item);
+        self.log.borrow_mut().content.remove(&item);
+        self.log.borrow_mut().boxes_in.remove(&item);
     }
     fn draw_box(&mut self, item: u32, paint: &BoxPaint) {
         if paint.shadow {
@@ -189,11 +265,13 @@ impl Host for Double {
         self.item(item);
         let mut log = self.log.borrow_mut();
         log.boxes += 1;
+        log.boxes_in.entry(item).or_default().push(*paint);
         log.last_box = [paint.w, paint.h];
     }
-    fn draw_text(&mut self, item: u32, part: u32, x: f32, _: f32, ink: Rgba) {
-        self.item(item);
-        assert!(self.parts.contains_key(&part), "part {part} is gone");
+    fn draw_text(&mut self, item: u32, part: u32, x: f32, baseline: f32, ink: Rgba) {
+        let widths = self.parts.get(&part).unwrap_or_else(|| panic!("part {part} is gone"));
+        let letters: String = self.letters[&part].chars().take(widths.len()).collect();
+        self.draw(item, [x, baseline - 1.0, widths.iter().sum(), 1.0], format!("{letters} {ink:?}"));
         let mut log = self.log.borrow_mut();
         log.texts += 1;
         log.inks.push(ink);
@@ -212,7 +290,8 @@ impl Host for Double {
     fn draw_vector(&mut self, _: u32, markup: &str, rect: [f32; 4], tone: Option<Rgba>, _: bool) {
         self.log.borrow_mut().vectors.push((markup.into(), rect, tone));
     }
-    fn draw_rect(&mut self, _: u32, rect: [f32; 4], color: Rgba) {
+    fn draw_rect(&mut self, item: u32, rect: [f32; 4], color: Rgba) {
+        self.draw(item, rect, format!("{color:?}"));
         self.log.borrow_mut().rects.push((rect, color));
     }
     fn draw_picture(&mut self, _: u32, _: u32, rect: [f32; 4], part: [f32; 4], _: &[[f32; 2]; 4]) {
@@ -231,21 +310,23 @@ impl Host for Double {
         let widths = &self.parts[&seg];
         (x / widths[0]).round().clamp(0.0, widths.len() as f32) as u32
     }
+    fn hit_whole(&mut self, seg: u32, count: u32, x: f32) -> u32 {
+        assert_eq!(self.letters[&seg].chars().count(), count as usize);
+        // Every letter of a part has the same width, also those that are cut off.
+        (x / self.parts[&seg][0]).round().clamp(0.0, count as f32) as u32
+    }
+    fn selection(&mut self, seg: u32, start: u32, end: u32) -> Vec<[f32; 2]> {
+        let (from, to) = (self.caret_x(seg, start), self.caret_x(seg, end));
+        if from < to { vec![[from, to]] } else { Vec::new() }
+    }
     fn breaks(&mut self, text: &str, words: bool) -> Vec<u32> {
         let chars: Vec<char> = text.chars().collect();
         if !words {
             return (1..=chars.len() as u32).collect();
         }
-        let mut out = Vec::new();
-        for i in 0..chars.len() {
-            if chars[i] != ' ' && (i == 0 || chars[i - 1] == ' ') {
-                out.push(i as u32);
-            }
-            if chars[i] != ' ' && chars.get(i + 1).is_none_or(|c| *c == ' ') {
-                out.push(i as u32 + 1);
-            }
-        }
-        out
+        // As Godot: only letters and digits, so `don't` is two words here.
+        let is_word = |at: usize| chars.get(at).is_some_and(|c| c.is_alphanumeric());
+        (0..=chars.len()).filter(|at| is_word(*at) != (*at > 0 && is_word(at - 1))).map(|at| at as u32).collect()
     }
     fn clipboard_get(&mut self) -> String {
         self.log.borrow().clipboard.clone()
@@ -258,9 +339,13 @@ impl Host for Double {
     }
 }
 
+pub type Change = fn(&mut Engine);
+
 pub struct Page {
     pub engine: Engine,
     pub log: Rc<RefCell<Log>>,
+    /// What a listener does, and how many events come before.
+    pub listener: Option<(usize, Change)>,
 }
 
 impl Page {
@@ -280,7 +365,7 @@ impl Page {
             }
         }
         engine.set_root(nodes[0].0);
-        Page { engine, log }
+        Page { engine, log, listener: None }
     }
     pub fn flush(&mut self) {
         self.engine.update();

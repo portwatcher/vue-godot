@@ -4,23 +4,24 @@
 //! and returns the answer. No part of the engine is borrowed while a listener runs, so a listener
 //! can change and measure the document.
 
+use crate::bars::BarId;
 use crate::dom::{state, Kind, NodeId, NONE};
 use crate::engine::{flag, Engine};
 use crate::parts::Parts;
 use crate::keys;
 use crate::layout::Item;
-use crate::paint::{radii, Lifts};
+use crate::paint::{radii, unmapped, Lifts};
 use crate::style::{Outer, CURSORS};
 use std::collections::VecDeque;
 use std::fmt::Write;
 
 /// Names in the order of the bits in `Node::listens`.
-pub const EVENTS: [&str; 35] = [
+pub const EVENTS: [&str; 37] = [
     "pointerover", "pointerout", "pointerdown", "pointermove", "pointerup", "pointercancel", "click", "contextmenu", "wheel",
     "keydown", "keyup", "focusin", "focusout", "beforeinput", "input", "change", "compositionstart", "compositionupdate",
     "compositionend", "selectionchange", "scroll", "scrollend", "load", "error", "transitionrun", "transitionstart",
     "transitionend", "transitioncancel", "animationstart", "animationiteration", "animationend", "animationcancel", "resize",
-    "dismiss", "",
+    "dismiss", "selectstart", "copy", "",
 ];
 /// An act without an event for the caller.
 /// Milliseconds.
@@ -61,7 +62,7 @@ pub struct PointerInput {
 /// What the engine does when nobody prevents it.
 pub enum Act {
     None,
-    PointerDown { pointer: i32, node: u32 },
+    PointerDown { pointer: i32, node: u32, on_bar: bool },
     /// The listeners can keep the focus until the finger has left.
     TapEnd,
     TapFocus { node: u32, at: [f32; 2] },
@@ -71,6 +72,10 @@ pub enum Act {
     Edit { node: u32, edit: crate::edit::Edit },
     /// A click on a colour field.
     PickColor { node: u32 },
+    /// The press of a mouse on the page.
+    SelectText { pointer: i32, at: [f32; 2], button: i32, count: u32, shift: bool },
+    SelectAll,
+    Copy,
 }
 
 struct Pending {
@@ -88,14 +93,18 @@ pub enum Gesture {
     Free,
     Scroll { node: NodeId, axes: [bool; 2] },
     Select { node: NodeId },
+    /// The mouse selects text of the page.
+    Text,
     /// The thumb of a slider follows.
     Slide { node: NodeId },
+    /// The mouse holds a scroll bar, see `Scrolling::grip`.
+    Bar,
     /// The press stopped a fling or opened a menu.
     Spent,
 }
 
 pub struct Pointer {
-    input: PointerInput,
+    pub input: PointerInput,
     over: u32,
     down: u32,
     captured: u32,
@@ -103,6 +112,10 @@ pub struct Pointer {
     since: f64,
     /// The time of a long press is over.
     due: bool,
+    /// A mouse is over text that it can select.
+    on_text: bool,
+    /// A mouse is over a scroll bar.
+    bar: Option<BarId>,
     pub gesture: Gesture,
     keep_focus: bool,
     samples: Vec<(f64, [f32; 2])>,
@@ -135,6 +148,15 @@ fn slope(points: impl Iterator<Item = (f64, f64)> + Clone, bent: bool) -> f64 {
 }
 
 impl Pointer {
+    /// The scroll bar below a mouse that holds nothing.
+    pub fn rests_on(&self) -> Option<BarId> {
+        self.bar.filter(|_| self.down == 0)
+    }
+
+    pub fn is_down(&self) -> bool {
+        self.down != 0
+    }
+
     /// Keeps the last three places too when frames are so slow that they are old.
     fn remember(&mut self, now: f64) {
         self.samples.push((now, self.input.at));
@@ -206,8 +228,8 @@ pub struct Input {
     observed: Vec<(u32, [f32; 6])>,
     keyboard: bool,
     tap_prevented: bool,
-    /// The last paint that `follow_content` knows.
-    seen: u32,
+    /// The last paint that `follow_content` knows, and how many scroll bars there were.
+    seen: (u32, usize),
     /// Whether a transition or an animation ran in the last frame. One that is over stays in `Engine::moving`, but does not count.
     pub ran: bool,
 }
@@ -230,7 +252,7 @@ impl Default for Input {
             observed: Vec::new(),
             keyboard: false,
             tap_prevented: false,
-            seen: 0,
+            seen: (0, 0),
             ran: false,
         }
     }
@@ -346,14 +368,22 @@ impl Engine {
     fn run(&mut self, act: Act, prevented: bool) {
         match act {
             Act::None => {}
-            Act::PointerDown { pointer, node } => {
+            Act::PointerDown { pointer, node, on_bar } => {
                 let Some(p) = self.input.pointers.iter_mut().find(|p| p.input.id == pointer) else { return };
                 p.keep_focus = prevented;
                 if !prevented && p.input.kind != PointerKind::Touch {
-                    let (at, button) = (p.input.at, p.input.button);
+                    let PointerInput { at, button, kind, modifiers: Modifiers { shift, .. }, .. } = p.input;
+                    // Another press can have come before the answer.
+                    if on_bar || p.gesture == Gesture::Bar {
+                        self.focus_around(node);
+                        return;
+                    }
                     let count = if button == 0 { self.click_count(at) } else { 1 };
                     self.focus_from_press(node, at, count, button);
                     self.press_slider(pointer, node, at, button);
+                    if kind == PointerKind::Mouse {
+                        self.press_text(pointer, at, button, count, shift);
+                    }
                 }
             }
             Act::TapEnd => self.input.tap_prevented |= prevented,
@@ -368,6 +398,9 @@ impl Engine {
             }
             Act::Edit { node, edit } if !prevented => self.apply_edit(self.node_of(node), edit),
             Act::PickColor { node } if !prevented => self.pick_color(node),
+            Act::SelectText { pointer, at, button, count, shift } if !prevented => self.start_text(pointer, at, button, count, shift),
+            Act::SelectAll if !prevented => self.select_page(),
+            Act::Copy if !prevented => self.copy_text(),
             Act::Edit { node, .. } => self.sync_text_input(self.node_of(node)),
             _ => {}
         }
@@ -398,13 +431,7 @@ impl Engine {
         if state.hidden && !self.paint_dirty {
             return NONE;
         }
-        let m = self.local_matrix(node);
-        let det = m[0] * m[3] - m[1] * m[2];
-        if det == 0.0 {
-            return NONE;
-        }
-        let (dx, dy) = (point[0] - m[4], point[1] - m[5]);
-        let p = [(m[3] * dx - m[2] * dy) / det, (m[0] * dy - m[1] * dx) / det];
+        let Some(p) = unmapped(&self.local_matrix(node), point) else { return NONE };
         let is_root = node == self.root;
         let [top, _, _, left] = crate::paint::borders(&slot.style);
         let port = self.port(node);
@@ -485,12 +512,25 @@ impl Engine {
 
     /// The topmost element at a viewport position. The page itself when nothing else is there.
     pub fn hit_test(&self, at: [f32; 2]) -> NodeId {
+        self.element_of(self.hit_inside(at))
+    }
+
+    /// The same, but the text or the pseudo element itself.
+    pub fn hit_inside(&self, at: [f32; 2]) -> NodeId {
+        self.look_at(at, true).0
+    }
+
+    /// The same, and the scroll bar there. A bar belongs to the box that it scrolls.
+    fn look_at(&self, at: [f32; 2], bars: bool) -> (NodeId, Option<BarId>) {
         if self.root == NONE || self.nodes[self.root as usize].layout.is_none() {
-            return NONE;
+            return (NONE, None);
         }
-        let hit = self.element_of(self.hit_box(self.root, at, &self.lifts()));
+        let hit = self.hit_box(self.root, at, &self.lifts());
         let hit = if hit == NONE { self.root } else { hit };
-        if self.is_inert(hit) { self.modal().map_or(hit, |i| self.input.top[i].node) } else { hit }
+        if let Some(bar) = self.bar_at(hit, at).filter(|_| bars) {
+            return (bar.0, Some(bar));
+        }
+        (if self.is_inert(self.element_of(hit)) { self.modal_node().unwrap_or(hit) } else { hit }, None)
     }
 
     /// Whether a press at this position belongs to the document, and not to what is behind it.
@@ -500,6 +540,11 @@ impl Engine {
 
     fn modal(&self) -> Option<usize> {
         self.input.top.iter().rposition(|t| t.kind == TopKind::Modal)
+    }
+
+    /// The topmost modal dialog.
+    pub fn modal_node(&self) -> Option<NodeId> {
+        self.modal().map(|index| self.input.top[index].node)
     }
 
     pub fn is_inside(&self, node: NodeId, ancestor: NodeId) -> bool {
@@ -580,29 +625,40 @@ impl Engine {
 
     /// Content that moves below a mouse at rest changes what the mouse is over, as in browsers. Not while a button is down.
     fn follow_content(&mut self) {
-        let painted = std::mem::replace(&mut self.input.seen, self.scroll.paints) != self.scroll.paints;
+        let now = (self.scroll.paints, self.bar_count());
+        let painted = std::mem::replace(&mut self.input.seen, now) != now;
         if !painted && !self.input.ran && self.scroll.moved.is_empty() {
             return;
         }
         for index in 0..self.input.pointers.len() {
             let p = &self.input.pointers[index];
             if p.input.kind == PointerKind::Mouse && p.down == 0 {
-                let hit = self.hit_test(p.input.at);
+                let hit = self.look_below(index);
                 self.move_over(index, self.public(hit));
             }
         }
+    }
+
+    /// The element below a pointer.
+    fn look_below(&mut self, index: usize) -> NodeId {
+        let PointerInput { at, kind, .. } = self.input.pointers[index].input;
+        // Fingers go through to the content.
+        let (hit, bar) = self.look_at(at, kind == PointerKind::Mouse);
+        self.input.pointers[index].bar = bar;
+        self.input.pointers[index].on_text = hit != NONE && self.nodes[hit as usize].kind == Kind::Text && self.nodes[hit as usize].style.text.is_selectable();
+        self.element_of(hit)
     }
 
     /// The `Control.CursorShape` for what is below the mouse. An arrow when there is no mouse.
     pub fn cursor(&self) -> u8 {
         let Some(p) = self.input.pointers.iter().find(|p| p.input.kind == PointerKind::Mouse) else { return 0 };
         let node = self.node_of(p.over);
-        if node == NONE {
+        if node == NONE || p.gesture == Gesture::Bar || p.rests_on().is_some() {
             return 0;
         }
         let (name, shape) = CURSORS[usize::from(self.nodes[node as usize].style.text.cursor)];
         // A drag that selects text keeps the shape of text everywhere, as in Chrome.
-        if name == "auto" && matches!(p.gesture, Gesture::Select { .. }) { 1 } else { shape }
+        if name == "auto" && (p.on_text || matches!(p.gesture, Gesture::Select { .. } | Gesture::Text)) { 1 } else { shape }
     }
 
     fn pointer_index(&mut self, input: &PointerInput) -> usize {
@@ -618,6 +674,8 @@ impl Engine {
             start: input.at,
             since: self.input.now,
             due: false,
+            on_text: false,
+            bar: None,
             gesture: Gesture::Open,
             keep_focus: false,
             samples: Vec::new(),
@@ -638,8 +696,8 @@ impl Engine {
             self.pointer_cancel(input.id);
         }
         self.input.keyboard = false;
-        let hit = self.hit_test(input.at);
         let index = self.pointer_index(&input);
+        let hit = self.look_below(index);
         let first = self.input.pointers[index].down == 0;
         let target = self.target_of(index, hit);
         self.move_over(index, target);
@@ -650,7 +708,10 @@ impl Engine {
         }
         let now = self.input.now;
         let mut stopped = false;
-        if input.kind != PointerKind::Mouse {
+        if input.kind == PointerKind::Mouse {
+            // The page can have gone below a mouse that held a bar, and its release was not told.
+            self.release_bar();
+        } else {
             let mut up = hit;
             while up != NONE {
                 stopped |= self.stop_motion(up);
@@ -670,9 +731,15 @@ impl Engine {
         p.still = 0;
         self.set_chain(hit, state::ACTIVE, true);
         self.dismiss_outside(hit);
-        self.send_pointer("pointerdown", target, &input, 0, 0, Act::PointerDown { pointer: input.id, node: target });
+        let on_bar = self.input.pointers[index].bar.is_some();
+        self.send_pointer("pointerdown", target, &input, 0, 0, Act::PointerDown { pointer: input.id, node: target, on_bar });
         if input.kind == PointerKind::Mouse && input.button == 2 {
             self.send_pointer("contextmenu", target, &input, 0, 0, Act::None);
+        } else if let Some(bar) = self.input.pointers[index].bar {
+            let jumps = if cfg!(target_vendor = "apple") { input.modifiers.alt } else { input.modifiers.shift && input.button == 0 };
+            if self.press_bar(bar, input.at, jumps) {
+                self.input.pointers[index].gesture = Gesture::Bar;
+            }
         }
     }
 
@@ -693,7 +760,12 @@ impl Engine {
             Gesture::Select { node } => {
                 self.select_to_point(node, input.at);
             }
+            Gesture::Text => self.drag_text(input.id, input.at),
             Gesture::Slide { node } => self.slide_to(node, input.at),
+            Gesture::Bar => {
+                self.drag_bar(input.at);
+                return;
+            }
             Gesture::Spent | Gesture::Open if input.kind == PointerKind::Touch && down != 0 => {
                 let moved = [start[0] - input.at[0], start[1] - input.at[1]];
                 if moved[0].hypot(moved[1]) < SLOP {
@@ -716,7 +788,7 @@ impl Engine {
             }
             _ => {}
         }
-        let hit = self.hit_test(input.at);
+        let hit = self.look_below(index);
         let mut target = self.target_of(index, hit);
         let holds = input.kind == PointerKind::Touch || matches!(gesture, Gesture::Slide { .. });
         if holds && down != 0 && self.input.pointers[index].captured == 0 {
@@ -808,8 +880,15 @@ impl Engine {
             self.input.pointers.remove(index);
             return;
         }
-        let hit = self.hit_test(input.at);
-        let target = if touch && down != 0 { down } else { self.target_of(index, hit) };
+        if gesture == Gesture::Text {
+            self.release_text(true);
+        }
+        let on_bar = gesture == Gesture::Bar;
+        if on_bar {
+            self.release_bar();
+        }
+        let hit = self.look_below(index);
+        let target = if (touch || on_bar) && down != 0 { down } else { self.target_of(index, hit) };
         if !touch {
             self.move_over(index, target);
         }
@@ -820,6 +899,8 @@ impl Engine {
         self.send_pointer("pointerup", target, &input, 0, 0, if touch { Act::TapEnd } else { Act::None });
         if touch {
             self.move_over(index, 0);
+        } else if on_bar {
+            self.move_over(index, self.public(hit));
         }
         if matches!(gesture, Gesture::Open) && touch && input.button == 0 {
             self.slide_to(pressed, input.at);
@@ -834,7 +915,7 @@ impl Engine {
         while common != NONE && !self.is_inside(hit, common) {
             common = self.nodes[common as usize].parent;
         }
-        let clicks = matches!(gesture, Gesture::Open | Gesture::Select { .. } | Gesture::Slide { .. }) && input.button == 0 && common != NONE;
+        let clicks = matches!(gesture, Gesture::Open | Gesture::Select { .. } | Gesture::Text | Gesture::Slide { .. }) && input.button == 0 && common != NONE;
         if clicks {
             let id = self.public(common);
             if touch && !keep_focus {
@@ -862,6 +943,11 @@ impl Engine {
             let p = &self.input.pointers[index];
             (p.down, p.input, p.gesture)
         };
+        match gesture {
+            Gesture::Text => self.release_text(false),
+            Gesture::Bar => self.release_bar(),
+            _ => {}
+        }
         if !matches!(gesture, Gesture::Scroll { .. }) && down != 0 {
             self.set_chain(self.node_of(down), state::ACTIVE, false);
             self.send_pointer("pointercancel", down, &input, 0, 0, Act::None);
@@ -880,10 +966,14 @@ impl Engine {
     /// The node goes away: no gesture may hold its number.
     pub fn forget_gestures(&mut self, node: NodeId) {
         for pointer in &mut self.input.pointers {
+            if pointer.bar.is_some_and(|b| b.0 == node) {
+                pointer.bar = None;
+            }
             match pointer.gesture {
                 Gesture::Scroll { node: held, .. } | Gesture::Select { node: held } | Gesture::Slide { node: held } if held == node => {
                     pointer.gesture = Gesture::Spent;
                 }
+                Gesture::Bar if self.scroll.grip.is_none() => pointer.gesture = Gesture::Spent,
                 _ => {}
             }
         }
@@ -1037,7 +1127,7 @@ impl Engine {
             self.focus_next(key.modifiers.shift);
             return;
         }
-        if self.edit_key(node, key) {
+        if self.edit_key(node, key) || self.text_key(node, key) {
             return;
         }
         let plain = !key.modifiers.ctrl && !key.modifiers.alt && !key.modifiers.meta;
@@ -1052,7 +1142,7 @@ impl Engine {
         let kind = self.attribute(node, "type").unwrap_or_default().to_ascii_lowercase();
         let presses = matches!(&*tag, "button" | "summary") || (tag == "input" && !self.is_text_control(node));
         let toggles = tag == "input" && matches!(&*kind, "checkbox" | "radio");
-        let links = tag == "a" && self.attribute(node, "href").is_some();
+        let links = self.is_link(node);
         match &*key.key {
             "Enter" if (presses && !toggles) || links => {
                 if !key.repeat {
@@ -1089,7 +1179,7 @@ impl Engine {
         let scroller = self.find_scroller(node, axis, step + pages);
         if scroller != NONE {
             let mut to = self.scroll_goal(scroller);
-            to[axis] += step + pages * self.port(scroller)[axis] * 0.875;
+            to[axis] += step + pages * self.page_step(scroller, axis);
             self.scroll_toward(scroller, to, true, self.input.now);
         }
     }
@@ -1159,6 +1249,10 @@ impl Engine {
         false
     }
 
+    pub fn is_link(&self, node: NodeId) -> bool {
+        &*self.tag(node) == "a" && self.attribute(node, "href").is_some()
+    }
+
     pub fn is_focusable(&self, node: NodeId) -> bool {
         if self.nodes[node as usize].element.is_none() {
             return false;
@@ -1166,7 +1260,7 @@ impl Engine {
         let native = match &*self.tag(node) {
             "button" | "select" | "textarea" | "summary" => true,
             "input" => self.attribute(node, "type").as_deref() != Some("hidden"),
-            "a" => self.attribute(node, "href").is_some(),
+            "a" => self.is_link(node),
             // A press on its empty space, or a dialog without controls. Tab passes it by.
             "dialog" => self.has_state(node, state::OPEN | state::MODAL),
             _ => false,
@@ -1214,8 +1308,8 @@ impl Engine {
         self.select_all(stops[next]);
     }
 
-    /// `button` is that of a mouse, or -1 for a finger.
-    fn focus_from_press(&mut self, id: u32, at: [f32; 2], count: u32, button: i32) {
+    /// The nearest element around a press that takes the focus, and whether it had it.
+    fn focus_around(&mut self, id: u32) -> Option<(NodeId, bool)> {
         self.update();
         let mut node = self.node_of(id);
         while node != NONE && !self.is_focusable(node) {
@@ -1223,12 +1317,18 @@ impl Engine {
         }
         if node == NONE {
             self.blur();
-            return;
+            return None;
         }
         let had_focus = node == self.input.focused;
         if !had_focus {
             self.focus(node, false, true);
         }
+        Some((node, had_focus))
+    }
+
+    /// `button` is that of a mouse, or -1 for a finger.
+    fn focus_from_press(&mut self, id: u32, at: [f32; 2], count: u32, button: i32) {
+        let Some((node, had_focus)) = self.focus_around(id) else { return };
         // The menu of the right button is for the selection below it.
         let keeps = button == 2 && had_focus && self.is_selected(node, at);
         if self.is_text_control(node) && !keeps {
@@ -1252,6 +1352,10 @@ impl Engine {
         self.set_chain(node, state::FOCUS_WITHIN, true);
         let id = self.public(node);
         self.push_event("focusin", id, &format!("\"related\":{old}"), Act::None);
+        if self.is_text_control(node) {
+            // It has a selection of its own.
+            self.clear_selection();
+        }
         self.start_editing(node);
         if !keep_scroll {
             self.scroll_into_view(node, [Align::CenterIfHidden; 2], false);
@@ -1390,6 +1494,7 @@ impl Engine {
         self.input.now = now;
         self.update();
         let shown = self.scroll.pace.next(now);
+        self.turn_pages();
         self.advance_scrolls(shown);
         self.follow_content();
         self.advance_motions(now);
@@ -1409,6 +1514,7 @@ impl Engine {
                 self.send_pointer("contextmenu", target, &input, 0, 0, Act::None);
             }
         }
+        self.follow_text(now);
         // Who watches where elements are has nothing to do until they went far enough.
         let adrift = !self.scroll.moved.is_empty() && std::mem::take(&mut self.scroll.adrift);
         for (node, before) in std::mem::take(&mut self.scroll.moved) {
@@ -1420,13 +1526,13 @@ impl Engine {
                 self.scroll.ending.push(node);
             }
         }
-        // As in Chrome, a finger holds only the box that it scrolls, and a box that left the page never ends.
+        // As in Chrome, a finger or a bar holds only the box that it scrolls, and a box that left the page never ends.
         for node in std::mem::take(&mut self.scroll.ending) {
             let held = |p: &Pointer| matches!(p.gesture, Gesture::Scroll { node: held, .. } if held == node);
             if self.nodes[node as usize].layout.is_none() {
                 continue;
             }
-            if self.input.pointers.iter().any(held) || self.scroll.motions.iter().any(|m| m.node == node) {
+            if self.input.pointers.iter().any(held) || self.holds_bar(node) || self.scroll.motions.iter().any(|m| m.node == node) {
                 self.scroll.ending.push(node);
             } else {
                 let id = self.public(node);

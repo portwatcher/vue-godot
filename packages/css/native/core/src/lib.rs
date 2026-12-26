@@ -2,6 +2,7 @@
 
 pub mod atoms;
 pub mod background;
+pub mod bars;
 pub mod computed;
 pub mod counters;
 pub mod dashes;
@@ -22,8 +23,10 @@ pub mod parts;
 pub mod places;
 pub mod quick;
 pub mod scroll;
+pub mod select;
 pub mod style;
 pub mod svg;
 pub mod table;
+pub mod units;
 pub mod value;
 pub mod vector;

@@ -2,10 +2,10 @@ import type { KeyboardEvent } from './events.js'
 import { make, type Overlay, popup } from './overlay.js'
 import { Element, type HTMLElement } from './tree.js'
 
-/** The entries of the menu of a text field. */
+/** The entries of the menu of a text field. The one of selected text has only `copy`. */
 export type MenuCommand = 'cut' | 'copy' | 'paste' | 'selectAll'
-/** What each entry does. Null for one that cannot do anything now. */
-export type MenuActions = Record<MenuCommand, (() => void) | null>
+/** The entries, and what each one does. Null for one that cannot do anything now. */
+export type MenuActions = Partial<Record<MenuCommand, (() => void) | null>>
 
 /** English texts. An app sets `document.menuText` for other languages. */
 const TEXTS: Record<MenuCommand, string> = { cut: 'Cut', copy: 'Copy', paste: 'Paste', selectAll: 'Select all' }
@@ -14,25 +14,25 @@ const MARKED = 'rgba(128, 128, 128, 0.25)'
 /**
  * The menu of the right button. Class names for the app: `vg-menu`, `vg-menu-item`.
  *
- * The field keeps the focus, so its selection stays on the screen and it gets no `change`. The bridge gives the keys to
- * the menu meanwhile.
+ * The owner is a text field, or the body for text of the page. A field keeps the focus, so its selection stays on the screen
+ * and it gets no `change`. The bridge gives the keys to the menu meanwhile.
  */
 export class Menu {
   private readonly rows = new Map<HTMLElement, () => void>()
   private readonly overlay: Overlay
   private marked: HTMLElement | null = null
 
-  constructor(field: HTMLElement, actions: MenuActions, x: number, y: number) {
-    const bridge = field.ownerDocument._bridge
-    const content = (Object.keys(TEXTS) as MenuCommand[]).map((command) => {
+  constructor(owner: HTMLElement, actions: MenuActions, x: number, y: number) {
+    const bridge = owner.ownerDocument._bridge
+    const content = (Object.keys(actions) as MenuCommand[]).map((command) => {
       const act = actions[command]
-      const row = make(field, 'div', 'vg-menu-item', { padding: '4px 28px 4px 12px', 'border-radius': '4px', 'white-space': 'nowrap', opacity: act ? '1' : '0.4' }, field.ownerDocument.menuText?.(command) ?? TEXTS[command])
+      const row = make(owner, 'div', 'vg-menu-item', { padding: '4px 28px 4px 12px', 'border-radius': '4px', 'white-space': 'nowrap', opacity: act ? '1' : '0.4' }, owner.ownerDocument.menuText?.(command) ?? TEXTS[command])
       row.setAttribute('role', 'menuitem')
       if (act) this.rows.set(row, act)
       else row.setAttribute('aria-disabled', 'true')
       return row
     })
-    this.overlay = popup(field, 'vg-menu', { 'min-width': '140px', 'font-size': '14px', 'line-height': '20px', 'user-select': 'none' }, content, { left: x, right: x, top: y, bottom: y }, 0, () => {
+    this.overlay = popup(owner, 'vg-menu', { 'min-width': '140px', 'font-size': '14px', 'line-height': '20px', 'user-select': 'none' }, content, { left: x, right: x, top: y, bottom: y }, 0, () => {
       if (bridge.menu === this) bridge.menu = null
     }, false)
     const { root } = this.overlay

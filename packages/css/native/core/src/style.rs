@@ -117,7 +117,9 @@ props! {
     BoxShadow = "box-shadow", Outline = "outline", OutlineWidth = "outline-width", OutlineStyle = "outline-style",
     OutlineColor = "outline-color", OutlineOffset = "outline-offset",
     Transform = "transform", TransformOrigin = "transform-origin" | "-webkit-transform-origin", Translate = "translate", Scale = "scale", Rotate = "rotate",
-    PointerEvents = "pointer-events", Cursor = "cursor", ObjectFit = "object-fit", ObjectPosition = "object-position",
+    PointerEvents = "pointer-events", UserSelect = "user-select" | "-webkit-user-select", Cursor = "cursor",
+    ScrollbarColor = "scrollbar-color", ScrollbarWidth = "scrollbar-width", ColorScheme = "color-scheme",
+    ObjectFit = "object-fit", ObjectPosition = "object-position",
     Transition = "transition", TransitionProperty = "transition-property", TransitionDuration = "transition-duration",
     TransitionDelay = "transition-delay", TransitionTiming = "transition-timing-function",
     Animation = "animation", AnimationName = "animation-name", AnimationDuration = "animation-duration",
@@ -163,9 +165,7 @@ impl Case {
             Case::Capitalize => {
                 let (mut start, mut out) = (true, String::with_capacity(text.len()));
                 for c in text.chars() {
-                    let upper = start && c.is_alphabetic();
-                    start = !c.is_alphanumeric() && c != '\'';
-                    match upper {
+                    match begins_word(c, &mut start) {
                         true if keeps_count => out.push(single(c, c.to_uppercase())),
                         true => out.extend(c.to_uppercase()),
                         false => out.push(c),
@@ -174,6 +174,18 @@ impl Case {
                 out
             }
         }
+    }
+
+    /// How many letters each letter becomes, without `keeps_count`.
+    pub fn widths(self, text: impl Iterator<Item = char>) -> impl Iterator<Item = usize> {
+        let mut start = true;
+        text.map(move |c| match self {
+            Case::None => 1,
+            Case::Upper => c.to_uppercase().count(),
+            Case::Lower => c.to_lowercase().count(),
+            Case::Capitalize if begins_word(c, &mut start) => c.to_uppercase().count(),
+            Case::Capitalize => 1,
+        })
     }
 }
 
@@ -195,6 +207,26 @@ impl Shadow {
     }
 }
 
+/// Whether `capitalize` changes the letter. `start` says it for the letter after it.
+fn begins_word(c: char, start: &mut bool) -> bool {
+    let upper = *start && c.is_alphabetic();
+    *start = !c.is_alphanumeric() && c != '\'';
+    upper
+}
+
+/// The keywords of `scrollbar-width`.
+pub const BAR_WIDTHS: [&str; 3] = ["auto", "thin", "none"];
+
+/// `color-scheme`, without `only`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scheme { Normal, Light, Dark, Both }
+
+impl Scheme {
+    pub fn is_dark(self, prefers_dark: bool) -> bool {
+        self == Scheme::Dark || self == Scheme::Both && prefers_dark
+    }
+}
+
 /// The keywords of `cursor`, each with the closest `Control.CursorShape` of Godot.
 pub const CURSORS: [(&str, u8); 36] = [
     ("auto", 0), ("default", 0), ("none", 0), ("context-menu", 0), ("help", 16), ("pointer", 2), ("progress", 5), ("wait", 4),
@@ -204,6 +236,9 @@ pub const CURSORS: [(&str, u8); 36] = [
     ("nesw-resize", 11), ("nwse-resize", 12), ("col-resize", 15), ("row-resize", 14), ("all-scroll", 13), ("zoom-in", 2),
     ("zoom-out", 2),
 ];
+
+/// The keywords of `user-select`. Only `none` has a meaning of its own.
+pub const USER_SELECT: [&str; 5] = ["auto", "text", "all", "contain", "none"];
 
 /// Inherited values.
 #[derive(Debug, Clone, PartialEq)]
@@ -232,8 +267,15 @@ pub struct Text {
     pub pointer_events: bool,
     /// Index in `CURSORS`.
     pub cursor: u8,
+    /// Index in `USER_SELECT`.
+    pub select: u8,
     /// `None` is `auto`: the text colour.
     pub caret: Option<Rgba>,
+    /// `scrollbar-color`, the thumb and the track. As written, because `currentcolor` in it is the colour of each element that
+    /// inherits it.
+    pub bar_color: Option<Rc<[Tok; 2]>>,
+    /// Only the scroll bars look at it.
+    pub scheme: Scheme,
     /// `None` is `auto`.
     pub underline_offset: Option<f32>,
     /// The lines of this element and of those around it.
@@ -281,6 +323,11 @@ pub enum OverflowWrap { Normal, BreakWord, Anywhere }
 pub enum WrapStyle { Auto, Balance, Pretty }
 
 impl Text {
+    /// The user can mark it with the mouse and copy it.
+    pub fn is_selectable(&self) -> bool {
+        self.visible && USER_SELECT[usize::from(self.select)] != "none"
+    }
+
     pub fn same_layout(&self, other: &Text) -> bool {
         self.size == other.size
             && self.weight == other.weight
@@ -390,6 +437,8 @@ pub struct Style {
     /// Axes that a finger may scroll.
     pub pan: [bool; 2],
     pub smooth_scroll: bool,
+    /// Index in `BAR_WIDTHS`.
+    pub bar_width: u8,
     /// One bit for each transform property that is not `none`: the box holds its fixed and absolute descendants.
     pub transforms: u8,
     pub fit: Fit,
@@ -524,7 +573,10 @@ pub fn initial_text() -> Text {
         visible: true,
         pointer_events: true,
         cursor: 0,
+        select: 0,
         caret: None,
+        bar_color: None,
+        scheme: Scheme::Normal,
         underline_offset: None,
         lines: None,
         list: None,
@@ -581,6 +633,7 @@ pub fn initial(text: Text, vars: Option<Rc<Vars>>) -> Style {
         contain_scroll: [false; 2],
         pan: [true; 2],
         smooth_scroll: false,
+        bar_width: 0,
         transforms: 0,
         fit: Fit::Fill,
         fit_at: (Lp { px: 0.0, pct: 50.0 }, Lp { px: 0.0, pct: 50.0 }),
@@ -1300,11 +1353,15 @@ fn copy(s: &mut Style, from: &Style, prop: Prop) {
         Prop::BoxShadow => fields!(shadows),
         Prop::Outline => fields!(outline_width, outline_on, outline_color),
         Prop::PointerEvents => fields!(text.pointer_events),
+        Prop::UserSelect => fields!(text.select),
         Prop::Cursor => fields!(text.cursor),
         Prop::ObjectFit => fields!(fit),
         Prop::ObjectPosition => fields!(fit_at),
         Prop::Transition | Prop::Animation | Prop::TransitionProperty | Prop::AnimationName => fields!(motion),
         Prop::CaretColor => fields!(text.caret),
+        Prop::ScrollbarColor => fields!(text.bar_color),
+        Prop::ScrollbarWidth => fields!(bar_width),
+        Prop::ColorScheme => fields!(text.scheme),
         Prop::Transform => fields!(transform),
         Prop::TransformOrigin => fields!(origin),
         Prop::AlignItems => fields!(layout.align_items),
@@ -1320,7 +1377,8 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         let inherited = matches!(prop, Prop::Color | Prop::Font | Prop::FontSize | Prop::FontFamily | Prop::FontWeight
             | Prop::FontStyle | Prop::LineHeight | Prop::LetterSpacing | Prop::TextAlign | Prop::TextTransform
             | Prop::WhiteSpace | Prop::TextWrap | Prop::TextWrapStyle | Prop::OverflowWrap | Prop::WordBreak | Prop::LineBreak
-            | Prop::Visibility | Prop::PointerEvents | Prop::Cursor | Prop::CaretColor | Prop::UnderlineOffset
+            | Prop::Visibility | Prop::PointerEvents | Prop::UserSelect | Prop::Cursor | Prop::CaretColor | Prop::ScrollbarColor
+            | Prop::ColorScheme | Prop::UnderlineOffset
             | Prop::ListStyle | Prop::ListStyleType | Prop::ListStylePosition);
         match &**w {
             "inherit" => {
@@ -1933,7 +1991,29 @@ pub fn apply(s: &mut Style, prop: Prop, toks: &[Tok], cx: &mut Cx) -> Option<()>
         }
         Prop::ScrollBehavior => s.smooth_scroll = word(Some(first)) == "smooth",
         Prop::CaretColor => s.text.caret = if word(Some(first)) == "auto" { None } else { Some(paint(first)?) },
+        Prop::ScrollbarColor => {
+            s.text.bar_color = match toks {
+                [Tok::Ident(name)] if &**name == "auto" => None,
+                [thumb, track] => {
+                    color(thumb, current, &u)?;
+                    color(track, current, &u)?;
+                    Some(Rc::new([thumb.clone(), track.clone()]))
+                }
+                _ => return None,
+            }
+        }
+        Prop::ScrollbarWidth => s.bar_width = BAR_WIDTHS.iter().position(|known| *known == word(Some(first)))? as u8,
+        Prop::ColorScheme => {
+            let has = |name: &str| toks.iter().any(|t| word(Some(t)) == name);
+            s.text.scheme = match (has("light"), has("dark")) {
+                (true, true) => Scheme::Both,
+                (true, false) => Scheme::Light,
+                (false, true) => Scheme::Dark,
+                (false, false) => Scheme::Normal,
+            }
+        }
         Prop::PointerEvents => s.text.pointer_events = word(Some(first)) != "none",
+        Prop::UserSelect => s.text.select = USER_SELECT.iter().position(|known| *known == word(Some(first)))? as u8,
         Prop::Cursor => {
             // Pictures of a page are not used, only the keyword that has to follow them.
             let mut parts: Vec<&[Tok]> = crate::value::split_commas(toks).collect();
