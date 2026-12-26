@@ -96,6 +96,14 @@ browser.
 While nobody takes the sound, for example because the scene tree is paused, nothing piles up: after 200 ms the old sound is
 dropped, and later it goes on with the newest.
 
+When the frames of Godot stop for more than a second, as in an app that hangs, nothing decodes the video, and the sound goes on. The
+next frame asks the sender for a key frame. In the tests on a Mac a picture was there after 50 to 90 ms, and over a network it takes
+a round trip longer. What is not on the screen does not stop the frames, and its picture is there at once when it comes back:
+
+- A `<video>` that is hidden goes on decoding. To stop that, take its stream away, or close the `GodotMediaStreamPlayer`.
+- A `<video>` that is out of view, as in a list that was scrolled, goes on too.
+- A window that is minimised goes on too: on a Mac Godot still ran 60 frames a second.
+
 The sender changes the size of the pictures with the bandwidth. The texture stays the same object, and `player.width` and
 `player.height` are new in the `onFrame` of the first picture with another size. With `application/run/low_processor_mode` Godot
 draws a frame for each new picture, and none without one.
@@ -236,7 +244,7 @@ the wait short.
 | `npm run test:core` | The native core without Godot, in a simulated network with address translation, loss, damage, STUN and TURN, and with real sockets. `tests/hostile.rs` has what a wrong or hostile other side can send |
 | `npm run test:decoder` | The decoder of macOS without Godot, with streams of the encoder of macOS: several parameter sets, other sizes, damaged units. Only on a Mac |
 | `npm run smoke -- --android` | The suite for connections and data channels as an app on an emulator, with Chrome and the TURN server on the computer, and what happens while the app is not on the screen. Without the case where Chrome hides its addresses, as nobody can reach an app in an emulator first. Needs also `ANDROID_SERIAL`, the export templates of Godot, and `build:native -- --platform android` with the release library. Godot stops the adb server of the computer after each export for Android, so use another one with `ANDROID_ADB_SERVER_PORT` while other programs export |
-| `npm run smoke` | The add-on in Godot with Chrome: both directions, hidden addresses, packets that come in batches, TURN over UDP, TCP and TLS, new media, ICE restarts and offers of both sides at once; 720p video with sound, also with 5 % loss, how far they are apart, the first picture, other sizes in the middle, a microphone, that Godot draws only for a new picture with `low_processor_mode`, and that no picture and no thread is left. With the native build of `@vue-godot/css`, or another one in `VUEGODOT_CSS_ADDON`, also `<video>` in a page, with other sizes and in two windows. With the one of `@vue-godot/desktop`, or another one in `VUEGODOT_DESKTOP_ADDON`, also its `getUserMedia()`, with a tone in place of the microphone. `SUITES` and `CASES` choose some of it. Needs `GODOT_BIN`, `CHROME_BIN` (a Chrome for tests) and the native build. It makes no sound and uses no camera or microphone |
+| `npm run smoke` | The add-on in Godot with Chrome: both directions, hidden addresses, packets that come in batches, TURN over UDP, TCP and TLS, new media, ICE restarts and offers of both sides at once; 720p video with sound, also with 5 % loss, how far they are apart, the first picture, other sizes in the middle, a microphone, that Godot draws only for a new picture with `low_processor_mode`, that nothing decodes while nobody takes the pictures, and that no picture and no thread is left. With the native build of `@vue-godot/css`, or another one in `VUEGODOT_CSS_ADDON`, also `<video>` in a page, with other sizes, in two windows, and hidden or out of view for a time. With the one of `@vue-godot/desktop`, or another one in `VUEGODOT_DESKTOP_ADDON`, also its `getUserMedia()`, with a tone in place of the microphone. `SUITES` and `CASES` choose some of it. Needs `GODOT_BIN`, `CHROME_BIN` (a Chrome for tests) and the native build. It makes no sound and uses no camera or microphone |
 
 ## Third-party software
 

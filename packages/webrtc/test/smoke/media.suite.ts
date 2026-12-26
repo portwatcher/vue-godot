@@ -112,9 +112,7 @@ async function watch(session: Session, seconds: number, run?: (eye: Eye, ear: Ea
     const sorted = apart.map(({ ms }) => ms).sort((a, b) => a - b)
     const inside = sorted.filter((ms) => Math.abs(ms) <= LIMIT).length / sorted.length
     const gaps = eye.times.slice(1).map((time, index) => time - eye.times[index])
-    const report = [...(await session.pc.getStats()).values()]
-    const line = (kind: Kind) => report.find((one) => one.type === 'inbound-rtp' && one.kind === kind)!
-    const [video, audio] = [line('video'), line('audio')]
+    const [video, audio] = [(await session.line('video'))!, (await session.line('audio'))!]
     const sent = await chrome<Record<Kind, Record<string, unknown>>>('sent')
     const text = [
       `connected ${connected} ms, first picture ${first} ms later`,
@@ -165,7 +163,7 @@ const all: [string, () => Promise<unknown>][] = [
           const encoded = until('a picture of Chrome', async () => (await chrome<Record<Kind, { frames: number }>>('sent')).video?.frames > 0)
           await until('the first picture', () => player.frames > 0)
           const time = Math.round(performance.now() - start)
-          const line = [...(await session.pc.getStats()).values()].find((one) => one.type === 'inbound-rtp' && one.kind === 'video')
+          const line = await session.line('video')
           times.push(`${transport} ${time} (Chrome has one after ${await encoded}, PLI ${String(line?.pliCount)}, NACK ${String(line?.nackCount)})`)
           slowest = Math.max(slowest, time)
           player.close()
@@ -370,6 +368,65 @@ all.push([
       return `${last} beeps`
     } finally {
       player.close()
+      ear.end()
+    }
+  }),
+], [
+  'nothing decodes while nobody takes the pictures, and the sound goes on',
+  withChrome(async (session) => {
+    const ear = new Ear()
+    await chrome('sendMedia', ['video', 'audio'])
+    await session.accept()
+    const { process_frame } = Engine.get_main_loop() as SceneTree
+    const sound = new GodotMediaStreamPlayer(session.stream!, { bus: BUS, video: false })
+    const video = session.stream!.getVideoTracks()[0].openVideo()!
+    let count = 0
+    const take = new Callable(() => void (count += Number(video.update())))
+    process_frame.connect(take)
+    /** The numbers of now, and not of up to 250 ms ago. */
+    const numbers = async () => {
+      await delay(300)
+      const [picture, sound] = [await session.line('video'), await session.line('audio')]
+      const { keys } = (await chrome<Record<Kind, { keys: number }>>('sent')).video
+      return { decoded: Number(picture?.framesDecoded), asked: Number(picture?.pliCount), concealed: Number(sound?.concealedSamples), keys }
+    }
+    try {
+      await until('some pictures', () => count > 30 && ear.times().length > 4)
+      const rounds: string[] = []
+      for (const seconds of [0.5, 5, 5, 5, 5, 5]) {
+        const before = await numbers()
+        const start = performance.now()
+        process_frame.disconnect(take)
+        await delay(seconds * 1000)
+        const [left, end] = [pictures(), performance.now()]
+        const during = await numbers()
+        count = 0
+        const back = performance.now()
+        process_frame.connect(take)
+        const first = await until('a picture', () => count > 0, 5000)
+        await until('pictures that go on', () => count > 20, 5000)
+        const after = await numbers()
+        const beeps = ear.times().filter(({ at }) => at > start && at < back)
+        const longest = Math.round(Math.max(...beeps.slice(1).map(({ at }, index) => at - beeps[index].at)))
+        const [asked, keys, decoded] = [after.asked - before.asked, after.keys - before.keys, during.decoded - before.decoded]
+        const text =
+          `${seconds} s: ${decoded} decoded, ${left} in memory after ${Math.round(end - start)} ms, ${beeps.length} beeps with at most ${longest} ms between them, ` +
+          `${after.concealed - before.concealed} samples concealed; back after ${first} ms, asked ${asked}, key frames ${keys}`
+        rounds.push(text)
+        if (seconds > 1) {
+          // The one on the screen stays, with the few that the graphics processor may still read.
+          check(left <= 4 && decoded < 45, text)
+          check(beeps.length >= seconds * 4 - 2 && longest < 450, text)
+          check(asked >= 1 && keys >= 1 && first < 1000, text)
+        } else {
+          check(left > 0 && asked === 0 && first < 100, text)
+        }
+      }
+      return rounds.join('; ')
+    } finally {
+      if (process_frame.is_connected(take)) process_frame.disconnect(take)
+      video.close()
+      sound.close()
       ear.end()
     }
   }),

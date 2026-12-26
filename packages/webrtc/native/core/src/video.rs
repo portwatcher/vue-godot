@@ -36,6 +36,8 @@ const BURST: i64 = 20_000;
 const LATE: i64 = 100_000;
 /// The first key frame comes without a question, unless a packet of it is lost.
 const KEY_PATIENCE: Duration = Duration::from_millis(200);
+/// Nobody has taken a picture for that long, as when the app is not on the screen. Then nothing decodes.
+const UNSEEN: i64 = 1_000_000;
 /// Packets come, but no whole picture.
 const STALL: Duration = Duration::from_millis(400);
 
@@ -182,6 +184,8 @@ struct Show {
     delay: i64,
     shown: u64,
     dropped: u64,
+    /// When somebody last asked for a picture.
+    looked: Option<i64>,
 }
 
 impl Show {
@@ -244,6 +248,17 @@ impl VideoSink {
         locked(&self.show).closed
     }
 
+    /// Whether somebody looks at the pictures. Else none of them stay in memory.
+    fn is_seen(&self, now: i64) -> bool {
+        let mut show = locked(&self.show);
+        // A new one gets the same time.
+        let is_seen = now - *show.looked.get_or_insert(now) < UNSEEN;
+        if !is_seen {
+            show.waiting.clear();
+        }
+        is_seen
+    }
+
     /// Pictures shown and left out.
     pub fn counts(&self) -> (u64, u64) {
         let show = locked(&self.show);
@@ -288,6 +303,7 @@ impl VideoSink {
     pub fn take(&self, now: Instant) -> Option<Picture> {
         let now = micros(now);
         let mut show = locked(&self.show);
+        show.looked = Some(now);
         let place = show.current(now) + AHEAD;
         let mut newest = None;
         while let Some((due, _)) = show.waiting.front() {
@@ -375,21 +391,28 @@ impl VideoTrack {
         self.sinks.push(sink);
     }
 
-    /// Without a sink there is no decoder.
-    fn is_shown(&mut self) -> bool {
+    /// Without a sink that somebody looks at there is no decoder.
+    fn is_shown(&mut self, now: Instant) -> bool {
         let count = self.sinks.len();
         self.sinks.retain(|sink| !sink.is_closed());
         if self.sinks.len() < count {
             locked(&self.output.sinks).retain(|sink| sink.upgrade().is_some_and(|sink| !sink.is_closed()));
         }
-        if self.sinks.is_empty() {
+        let mut is_seen = false;
+        for sink in &self.sinks {
+            is_seen |= sink.is_seen(micros(now));
+        }
+        if !is_seen {
             self.decoder = None;
             self.units.clear();
             self.bytes = 0;
             self.needs_key = true;
             self.asked = None;
+            self.tries = 0;
+            // These pictures are no answer to the next question.
+            self.decoded = self.output.decoded.load(Ordering::Relaxed);
         }
-        !self.sinks.is_empty()
+        is_seen
     }
 
     /// The decoder is of no use now. The next one starts with the next key frame.
@@ -441,7 +464,7 @@ impl VideoTrack {
         *locked(&self.output.clock) = clock;
         self.newest = Some(unit.ticks);
         self.dry_since = None;
-        if !self.is_shown() {
+        if !self.is_shown(now) {
             return;
         }
         if self.output.failed.swap(false, Ordering::Relaxed) {
@@ -468,7 +491,7 @@ impl VideoTrack {
     /// packet and `trip` the time to the sender and back.
     pub fn poll(&mut self, now: Instant, arrived: Option<i64>, trip: Duration) -> (bool, Option<Instant>) {
         let more = arrived.is_some_and(|arrived| self.newest.is_none_or(|newest| arrived > newest));
-        if !self.is_shown() {
+        if !self.is_shown(now) {
             return (false, None);
         }
         let feed = self.feed(now);
@@ -546,6 +569,7 @@ mod tests {
                 assert!(sink.take(now).is_some());
                 sink.set_delay(1000);
             }
+            assert!(sink.take(now).is_none(), "somebody looks, but there is nothing");
         }
         let held = locked(&track.output.held).clone();
         assert_eq!(held.len(), MAX_HELD);
