@@ -17,9 +17,8 @@ import {
   WorkerThreadPool,
 } from 'godot'
 import { check, equal } from '../../../browser/test/runtime/shared-cases.mjs'
-import { createSuite } from '../../../browser/test/runtime/suite-runner'
 import { BUS, Ear, perFrame, pictures, reader, readMark, round, threads } from './media'
-import { chrome, delay, performance, turn, until, withChrome, type Kind, type Session, type Transport } from './session'
+import { chrome, createChosenSuite, delay, performance, turn, until, withChrome, type Kind, type Session, type Transport } from './session'
 
 /** In milliseconds. A busy computer delays single pictures, so not all of them have to be inside. */
 const LIMIT = 45
@@ -394,5 +393,4 @@ all.push([
   },
 ])
 
-const wanted = new RegExp(OS.get_environment('VG_CASES'))
-export default createSuite(() => all.filter(([name]) => wanted.test(name)))
+export default createChosenSuite(all)

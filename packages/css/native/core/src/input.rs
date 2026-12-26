@@ -228,8 +228,10 @@ pub struct Input {
     observed: Vec<(u32, [f32; 6])>,
     keyboard: bool,
     tap_prevented: bool,
-    /// The last paint that `follow_content` knows, and whether a transition or an animation ran after it.
-    seen: (u32, usize, bool),
+    /// The last paint that `follow_content` knows, and how many scroll bars there were.
+    seen: (u32, usize),
+    /// Whether a transition or an animation ran in the last frame. One that is over stays in `Engine::moving`, but does not count.
+    pub ran: bool,
 }
 
 impl Default for Input {
@@ -250,7 +252,8 @@ impl Default for Input {
             observed: Vec::new(),
             keyboard: false,
             tap_prevented: false,
-            seen: (0, 0, false),
+            seen: (0, 0),
+            ran: false,
         }
     }
 }
@@ -622,9 +625,9 @@ impl Engine {
 
     /// Content that moves below a mouse at rest changes what the mouse is over, as in browsers. Not while a button is down.
     fn follow_content(&mut self) {
-        let now = (self.scroll.paints, self.bar_count(), !self.moving.is_empty());
-        let (paints, bars, ran) = std::mem::replace(&mut self.input.seen, now);
-        if (paints, bars) == (now.0, now.1) && !ran && self.scroll.moved.is_empty() {
+        let now = (self.scroll.paints, self.bar_count());
+        let painted = std::mem::replace(&mut self.input.seen, now) != now;
+        if !painted && !self.input.ran && self.scroll.moved.is_empty() {
             return;
         }
         for index in 0..self.input.pointers.len() {
@@ -837,14 +840,12 @@ impl Engine {
         let p = &mut self.input.pointers[index];
         p.gesture = Gesture::Scroll { node, axes };
         p.captured = 0;
-        self.scroll.held = true;
         true
     }
 
     fn drag_scroll(&mut self, index: usize, node: NodeId, axes: [bool; 2], delta: [f32; 2]) {
         if self.nodes[node as usize].layout.is_none() {
             self.input.pointers[index].gesture = Gesture::Spent;
-            self.scroll.held = false;
             return;
         }
         let at = self.scroll_of(node);
@@ -867,7 +868,6 @@ impl Engine {
         p.down = 0;
         let touch = input.kind != PointerKind::Mouse;
         if let Gesture::Scroll { node, axes } = gesture {
-            self.scroll.held = false;
             let p = &self.input.pointers[index];
             // A finger that rests before it goes up does not throw the content. In slow frames the release comes late, so
             // only a whole frame without a move is a rest.
@@ -948,9 +948,7 @@ impl Engine {
             Gesture::Bar => self.release_bar(),
             _ => {}
         }
-        if matches!(gesture, Gesture::Scroll { .. }) {
-            self.scroll.held = false;
-        } else if down != 0 {
+        if !matches!(gesture, Gesture::Scroll { .. }) && down != 0 {
             self.set_chain(self.node_of(down), state::ACTIVE, false);
             self.send_pointer("pointercancel", down, &input, 0, 0, Act::None);
         }
@@ -972,12 +970,10 @@ impl Engine {
                 pointer.bar = None;
             }
             match pointer.gesture {
-                Gesture::Scroll { node: held, .. } if held == node => {
-                    self.scroll.held = false;
+                Gesture::Scroll { node: held, .. } | Gesture::Select { node: held } | Gesture::Slide { node: held } if held == node => {
                     pointer.gesture = Gesture::Spent;
                 }
                 Gesture::Bar if self.scroll.grip.is_none() => pointer.gesture = Gesture::Spent,
-                Gesture::Select { node: held } | Gesture::Slide { node: held } if held == node => pointer.gesture = Gesture::Spent,
                 _ => {}
             }
         }
@@ -1530,14 +1526,17 @@ impl Engine {
                 self.scroll.ending.push(node);
             }
         }
-        if !self.scroll.held {
-            for node in std::mem::take(&mut self.scroll.ending) {
-                if self.scroll.motions.iter().any(|m| m.node == node) {
-                    self.scroll.ending.push(node);
-                } else {
-                    let id = self.public(node);
-                    self.push_event("scrollend", id, "", Act::None);
-                }
+        // As in Chrome, a finger or a bar holds only the box that it scrolls, and a box that left the page never ends.
+        for node in std::mem::take(&mut self.scroll.ending) {
+            let held = |p: &Pointer| matches!(p.gesture, Gesture::Scroll { node: held, .. } if held == node);
+            if self.nodes[node as usize].layout.is_none() {
+                continue;
+            }
+            if self.input.pointers.iter().any(held) || self.holds_bar(node) || self.scroll.motions.iter().any(|m| m.node == node) {
+                self.scroll.ending.push(node);
+            } else {
+                let id = self.public(node);
+                self.push_event("scrollend", id, "", Act::None);
             }
         }
         let focused = self.input.focused;

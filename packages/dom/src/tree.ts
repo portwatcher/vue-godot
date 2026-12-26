@@ -752,6 +752,14 @@ export class Element extends ParentNode {
   _keepSelection(): (() => void) | null {
     return null
   }
+  /**
+   * @internal Whether the user goes on with the keys while this element has the focus. A window that takes the keyboard only on demand
+   * takes it then. Buttons, links, check boxes and sliders are done with the mouse, so they leave it to the other app. `pressed` is
+   * whether the user holds the element down.
+   */
+  _takesKeys(_pressed: boolean): boolean {
+    return /^(listbox|option|textbox|searchbox|spinbutton)$/.test(this.getAttribute('role') ?? '')
+  }
   /** @internal Default action of a key that no listener prevented. True when the engine must not scroll or move the focus with it. */
   _keyDefault(_key: string, _event: KeyboardEvent): boolean {
     return false

@@ -117,7 +117,7 @@ impl Engine {
 
     /// The node goes away.
     pub fn forget_bars(&mut self, node: NodeId) {
-        if self.scroll.grip.as_ref().is_some_and(|g| g.id.0 == node) {
+        if self.holds_bar(node) {
             self.release_bar();
         }
         for bar in std::mem::take(&mut self.scroll.bars) {
@@ -421,7 +421,6 @@ impl Engine {
         }
         let turns = (!on_thumb && !jumps).then_some((if at < begin { -1.0 } else { 1.0 }, self.input.now + WAIT_MS));
         self.scroll.grip = Some(Grip { id, at, from: self.scroll_of(node)[axis], sizes: [track.length, track.range], turns });
-        self.scroll.held = true;
         if let Some((way, _)) = turns {
             self.turn_page(id, way, at);
         }
@@ -449,9 +448,12 @@ impl Engine {
     }
 
     pub fn release_bar(&mut self) {
-        if self.scroll.grip.take().is_some() {
-            self.scroll.held = false;
-        }
+        self.scroll.grip = None;
+    }
+
+    /// Whether the mouse holds a bar of this box.
+    pub fn holds_bar(&self, node: NodeId) -> bool {
+        self.scroll.grip.as_ref().is_some_and(|g| g.id.0 == node)
     }
 
     /// Scrolls by a page, as long as the thumb is not below the mouse.

@@ -180,6 +180,10 @@ class CssSurface : public Control {
 	/// Pressed mouse buttons, as `MouseEvent.buttons`.
 	uint32_t buttons = 0;
 	bool render_queued = false;
+#ifndef ANDROID_ENABLED
+	/// The last gesture of the window, see `watch_gesture`.
+	Ref<InputEvent> gesture;
+#endif
 	/// Pictures and controls of the elements, by their id.
 	HashMap<uint32_t, Ref<Texture2D>> pictures;
 	HashMap<uint32_t, CssSlot *> slots;
@@ -191,6 +195,11 @@ class CssSurface : public Control {
 	void render();
 	void queue_render();
 	void send_pointer(uint32_t phase, int32_t id, uint32_t kind, Vector2 at, int32_t button, uint32_t held, uint32_t modifiers);
+#ifndef ANDROID_ENABLED
+	float point() const;
+	void watch_gestures(bool on);
+	void watch_gesture(const Ref<InputEvent> &event);
+#endif
 	void touch_clock();
 	void text_input(const VgcssTextInput &input);
 	void follow_typing();

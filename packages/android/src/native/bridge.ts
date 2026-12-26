@@ -66,6 +66,19 @@ function call(method: string, ...args: Array<string | number | boolean>): unknow
   return singleton()?.call(method, ...args)
 }
 
+/**
+ * Call a method that older add-ons do not have, which gives `undefined` then.
+ * Godot throws there, and `has_method()` is false for every method of an Android plugin.
+ */
+function callNewer(...request: Parameters<typeof call>): unknown {
+  try {
+    return call(...request)
+  } catch (error) {
+    if (String(error).includes('invalid method')) return undefined
+    throw error
+  }
+}
+
 /** Call a method that returns a boolean: Godot gives the ones of Android plugins as 1 and 0. */
 function ask(...request: Parameters<typeof call>): boolean {
   return Number(call(...request) ?? 0) === 1
@@ -286,7 +299,7 @@ export const nativeAndroid = {
   },
   /** The one that Android takes first is the first; null from an older add-on. */
   readMicrophones(): MicrophoneDescription[] | null {
-    const reply = call('readMicrophones')
+    const reply = callNewer('readMicrophones')
     if (typeof reply !== 'object' || reply === null) return null
     return readList(readField(reply, 'devices')).map((device) => ({ id: readString(device, 'id'), name: readString(device, 'name') }))
   },

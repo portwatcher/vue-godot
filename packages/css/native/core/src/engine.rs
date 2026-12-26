@@ -8,7 +8,7 @@ use crate::input::Input;
 use crate::layout::{BoxState, Ifc};
 use crate::motion::Effects;
 use crate::style::{self, CalcPool, Cx, Outer, Prop, Style, Vars};
-use crate::table::{media_matches, parse_inline, reach, Decl, HasSubject, MediaEnv, Sheet};
+use crate::table::{media_matches, parse_inline, reach, Decl, HasSubject, MediaEnv, Reach, Sheet};
 use crate::scroll::Scrolling;
 use crate::select::Selection;
 use crate::value::{self, Rgba, Tok, Toks, Unit};
@@ -519,7 +519,8 @@ impl Engine {
             self.root = NONE;
         }
         let list = &mut self.nodes[parent as usize].children;
-        let at = list.iter().position(|n| *n == before).unwrap_or(list.len());
+        // Most nodes go to the end, and a list can be long.
+        let at = if before == NONE { list.len() } else { list.iter().position(|n| *n == before).unwrap_or(list.len()) };
         list.insert(at, child);
         self.nodes[child as usize].parent = parent;
         self.follow_child(parent, child, at, true);
@@ -581,6 +582,58 @@ impl Engine {
             }
         }
         self.sheet.has_subjects = subjects;
+    }
+
+    /// What a change beyond the element itself can restyle, as `node` is now: before or after the change.
+    fn reach_of(&self, node: NodeId, asked: &[u32]) -> u8 {
+        let mut reached = 0;
+        if asked.is_empty() || self.is_marked(node) {
+            return 0;
+        }
+        for part in asked.iter().map(|index| &self.sheet.asked[*index as usize]) {
+            if reached | part.reached != reached && matches(self, &part.selector, node, None) {
+                reached |= part.reached;
+            }
+        }
+        reached
+    }
+
+    /// The same for a change of these states.
+    fn reach_of_states(&self, node: NodeId, changed: u32) -> u8 {
+        let states = self.sheet.state_reach.iter().enumerate().filter(|(bit, _)| changed & (1 << bit) != 0);
+        states.fold(0, |reached, (_, reach)| reached | reach.always | self.reach_of(node, &reach.asked))
+    }
+
+    /// What a change of this attribute restyles for every element, and the parts of selectors that ask for it.
+    fn asked_for(&self, node: NodeId, name: Atom, classes: &[Atom], id: Atom) -> (u8, Vec<u32>) {
+        let (mut always, mut asked, marked) = (0, Vec::new(), self.is_marked(node));
+        let mut note = |reach: Option<&Reach>| {
+            let Some(reach) = reach else { return };
+            always |= reach.always;
+            if !marked {
+                asked.extend_from_slice(&reach.asked);
+            }
+        };
+        note(self.sheet.attr_reach.get(&name));
+        if let Some(element) = self.element(node) {
+            if name == self.names.class {
+                let old = &element.classes;
+                for class in old.iter().filter(|c| !classes.contains(c)).chain(classes.iter().filter(|c| !old.contains(c))) {
+                    note(self.sheet.class_reach.get(class));
+                }
+            }
+            if name == self.names.id {
+                note(self.sheet.id_reach.get(&element.id));
+                note(self.sheet.id_reach.get(&id));
+            }
+        }
+        (always, asked)
+    }
+
+    /// Whether the element, what is in it and what comes after it are marked already, as in a page that is being built.
+    fn is_marked(&self, node: NodeId) -> bool {
+        let slot = &self.nodes[node as usize];
+        slot.flags & flag::SUBTREE != 0 && (slot.parent == NONE || self.nodes[slot.parent as usize].flags & flag::SUBTREE != 0)
     }
 
     fn mark_subject(&mut self, node: NodeId, subjects: &[HasSubject], earlier: bool) {
@@ -735,7 +788,19 @@ impl Engine {
         if node == NONE || self.nodes[node as usize].element.is_none() {
             return;
         }
-        let mut reached = self.sheet.attr_reach.get(&name).copied().unwrap_or(0);
+        let mut classes: Vec<Atom> = Vec::new();
+        if name == self.names.class {
+            for word in value.unwrap_or("").split_ascii_whitespace() {
+                let atom = self.atoms.intern(word);
+                if !classes.contains(&atom) {
+                    classes.push(atom);
+                }
+            }
+        }
+        let is_id = name == self.names.id;
+        let id_atom = if is_id { self.atoms.intern(value.unwrap_or("")) } else { 0 };
+        let (mut reached, asked) = self.asked_for(node, name, &classes, id_atom);
+        reached |= self.reach_of(node, &asked);
         if self.attrs_asked.borrow().contains(&**self.atoms.name(name)) {
             reached |= reach::SELF;
         }
@@ -743,20 +808,6 @@ impl Engine {
             self.nodes[node as usize].inline =
                 value.filter(|v| !v.trim().is_empty()).map(|v| parse_inline(v, &mut self.atoms));
             reached |= reach::SELF;
-        }
-        if name == self.names.class {
-            let mut next: Vec<Atom> = Vec::new();
-            for word in value.unwrap_or("").split_ascii_whitespace() {
-                let atom = self.atoms.intern(word);
-                if !next.contains(&atom) {
-                    next.push(atom);
-                }
-            }
-            let Some(element) = self.nodes[node as usize].element.as_mut() else { return };
-            let old = std::mem::replace(&mut element.classes, next.clone());
-            for class in old.iter().filter(|c| !next.contains(c)).chain(next.iter().filter(|c| !old.contains(c))) {
-                reached |= self.sheet.class_reach.get(class).copied().unwrap_or(0);
-            }
         }
         if name == self.names.width || name == self.names.height {
             reached |= reach::SELF;
@@ -779,19 +830,18 @@ impl Engine {
         if self.uses_counters && self.element(node).is_some_and(|e| e.tag == self.names.li || self.names.lists.contains(&e.tag)) {
             self.layout_dirty = true;
         }
-        let is_id = name == self.names.id;
-        let id_atom = if is_id { self.atoms.intern(value.unwrap_or("")) } else { 0 };
         let Some(element) = self.nodes[node as usize].element.as_mut() else { return };
         if is_id {
-            for id in [std::mem::replace(&mut element.id, id_atom), id_atom] {
-                reached |= self.sheet.id_reach.get(&id).copied().unwrap_or(0);
-            }
+            element.id = id_atom;
+        }
+        if name == self.names.class {
+            element.classes = classes;
         }
         element.attrs.retain(|(n, _)| *n != name);
         if let Some(value) = &shared {
             element.attrs.push((name, value.clone()));
         }
-        self.invalidate(node, reached);
+        self.invalidate(node, reached | self.reach_of(node, &asked));
         if name == self.names.kind && self.nodes[node as usize].control.is_some() {
             // Check boxes and radio buttons can have `::before` and `::after`, like a plain box.
             let is_input = self.element(node).is_some_and(|e| e.tag == self.names.input);
@@ -827,12 +877,13 @@ impl Engine {
     }
 
     pub fn set_state_of(&mut self, node: NodeId, bits: u32, on: bool) {
-        let Some(element) = self.nodes[node as usize].element.as_mut() else { return };
-        let next = if on { element.state | bits } else { element.state & !bits };
-        let changed = next ^ element.state;
-        element.state = next;
-        let reached = (0..32).filter(|b| changed & (1 << b) != 0).fold(0, |r, b| r | self.sheet.state_reach[b]);
-        self.invalidate(node, reached);
+        let Some(old) = self.element(node).map(|e| e.state) else { return };
+        let next = if on { old | bits } else { old & !bits };
+        let reached = self.reach_of_states(node, old ^ next);
+        if let Some(element) = self.nodes[node as usize].element.as_mut() {
+            element.state = next;
+        }
+        self.invalidate(node, reached | self.reach_of_states(node, old ^ next));
     }
 
     fn invalidate(&mut self, node: NodeId, reached: u8) {
@@ -841,17 +892,22 @@ impl Engine {
         } else if reached & reach::SELF != 0 {
             self.mark(node, flag::STYLE);
         }
-        if reached & reach::SIBLINGS != 0 {
-            let parent = self.nodes[node as usize].parent;
-            if parent != NONE {
-                for index in 0..self.nodes[parent as usize].children.len() {
-                    let sibling = self.nodes[parent as usize].children[index];
-                    self.mark(sibling, flag::SUBTREE);
+        let parent = self.nodes[node as usize].parent;
+        if reached & (reach::SIBLINGS | reach::NEXT) != 0 && parent != NONE {
+            let list = &self.nodes[parent as usize].children;
+            for index in list.iter().position(|n| *n == node).map_or(0, |at| at + 1)..list.len() {
+                let sibling = self.nodes[parent as usize].children[index];
+                if self.element(sibling).is_none() {
+                    continue;
+                }
+                self.mark(sibling, flag::SUBTREE);
+                if reached & reach::SIBLINGS == 0 {
+                    break;
                 }
             }
         }
         if reached & reach::ANCESTORS != 0 {
-            self.note_change(self.nodes[node as usize].parent);
+            self.note_change(parent);
         }
     }
 
@@ -920,7 +976,7 @@ impl Engine {
             self.nodes[node as usize].style = parent_style.clone();
             return;
         }
-        let deep = flags & flag::SUBTREE != 0;
+        let mut deep = flags & flag::SUBTREE != 0;
         let mut below = deep;
         if force || flags & (flag::STYLE | flag::SUBTREE) != 0 {
             let old = self.nodes[node as usize].style.clone();
@@ -946,7 +1002,8 @@ impl Engine {
                 if rem != self.rem {
                     self.rem = rem;
                     self.share.clear();
-                    below = true;
+                    // Also below an element that has the same style as before.
+                    (deep, below) = (true, true);
                 }
             }
             self.restyle_pseudos(node);
@@ -1025,6 +1082,12 @@ impl Engine {
         }
     }
 
+    /// Whether a box out of the flow that was inline-level is next to the blocks of `node`, in no line.
+    fn has_loose_inline(&self, node: NodeId) -> bool {
+        let boxes = self.nodes[node as usize].layout.as_ref().map_or(&[][..], |l| &l.boxes);
+        boxes.iter().any(|&n| self.nodes[n as usize].style.was_inline)
+    }
+
     fn anonymous_style(owner: &Style) -> Rc<Style> {
         let mut style = style::initial(owner.text.clone(), None);
         style.outer = Outer::Block;
@@ -1084,6 +1147,7 @@ impl Engine {
 
     pub fn changed(&mut self, node: NodeId, old: &Style, next: &Style) {
         let change = if old.outer != next.outer
+            || old.was_inline != next.was_inline
             || old.floats != next.floats
             || old.layout.display != next.layout.display
             || old.layout.position.is_out_of_flow() != next.layout.position.is_out_of_flow()
@@ -1097,6 +1161,8 @@ impl Engine {
             || (matches!(next.layout.display, Display::Flex | Display::Grid)
                 && (self.nodes[node as usize].kind == Kind::Pseudo || self.shows_alt(node))
                 && !old.same_layout(next))
+            // An empty line begins elsewhere now, and a box that stands in none gets one. See `collect_boxes`.
+            || (next.text.align.moves() && !old.text.align.moves() && self.has_loose_inline(node))
             // The run list of the block holds the margins and paddings of its inline elements.
             || (self.nodes[node as usize].layout.is_none() && old.layout != next.layout)
         {
@@ -1151,9 +1217,10 @@ impl Engine {
             let slot = &self.nodes[up as usize];
             let (parent, wrapper, anonymous) = (slot.parent, slot.box_parent, slot.kind == Kind::Anonymous);
             self.forget_size(up);
-            // `box_parent` can be out of date until the next layout. The document tree is
-            // always right, so climb that one, and take the anonymous boxes along the way.
-            let wrapped = wrapper != NONE && self.nodes[wrapper as usize].kind == Kind::Anonymous;
+            // `box_parent` can be out of date: until the next layout, and in a text without a box for longer. The document tree is
+            // always right, so climb that one, and take the anonymous boxes along the way. The number of one that is gone can
+            // belong to another box by now, and that one has to stay as it is, because nothing would lay it out again.
+            let wrapped = wrapper != NONE && self.nodes[wrapper as usize].kind == Kind::Anonymous && self.is_inside(up, self.nodes[wrapper as usize].box_parent);
             if wrapped {
                 self.forget_size(wrapper);
             }
@@ -1639,12 +1706,14 @@ impl Engine {
                 let mixed = items || !top.is_empty() || flat.iter().any(|n| blocky(self, *n));
                 if mixed {
                     let mut run: Vec<NodeId> = Vec::new();
-                    let mut flush = |e: &mut Engine, run: &mut Vec<NodeId>, boxes: &mut Vec<NodeId>| {
-                        let visible = run.iter().any(|n| {
+                    let visible = |e: &Engine, run: &[NodeId]| {
+                        run.iter().any(|n| {
                             let s = &e.nodes[*n as usize];
                             s.kind != Kind::Text || s.style.text.preserve || s.text.as_deref().is_some_and(|t| !t.trim().is_empty())
-                        });
-                        if visible {
+                        })
+                    };
+                    let mut flush = |e: &mut Engine, run: &mut Vec<NodeId>, boxes: &mut Vec<NodeId>| {
+                        if visible(e, run) {
                             let anonymous = spare.pop().unwrap_or_else(|| e.alloc(Kind::Anonymous));
                             used.push(anonymous);
                             e.ensure_box(anonymous, node);
@@ -1664,10 +1733,13 @@ impl Engine {
                     };
                     for child in flat {
                         let slot = &self.nodes[child as usize];
-                        let own_box = slot.kind != Kind::Text
-                            && child != node
-                            && (items || slot.style.outer == Outer::Block || slot.style.layout.position.is_out_of_flow());
-                        if own_box {
+                        let is_box = slot.kind != Kind::Text && child != node;
+                        let outside = is_box && slot.style.layout.position.is_out_of_flow();
+                        let own_box = is_box && (items || slot.style.outer == Outer::Block || outside);
+                        // It ends no line, and its place is next to the content before it. An empty line can have its start elsewhere.
+                        if outside && !items && (visible(self, &run) || slot.style.was_inline && style.text.align.moves()) {
+                            run.push(child);
+                        } else if own_box {
                             flush(self, &mut run, &mut boxes);
                             self.ensure_box(child, node);
                             boxes.push(child);

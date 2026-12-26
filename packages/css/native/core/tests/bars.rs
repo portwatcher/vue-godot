@@ -611,6 +611,21 @@ fn the_bar_of_the_page_is_above_everything() {
 }
 
 #[test]
+fn a_held_bar_holds_only_its_own_box() {
+    let mut page = list(LIST, &[(5, 1, "div", "", LIST), (6, 5, "div", "", "height: 900px")]);
+    page.wake(2);
+    page.wait(100.0);
+    page.down(195.0, 40.0);
+    let mut held = page.go(195.0, 70.0);
+    page.scroll(5, [0.0, 100.0]);
+    held.extend(page.wait(100.0));
+    assert!(held.contains(&"scrollend:5".into()) && !held.contains(&"scrollend:2".into()), "{held:?}");
+    page.up(195.0, 70.0);
+    let after = page.wait(100.0);
+    assert!(after.contains(&"scrollend:2".into()), "{after:?}");
+}
+
+#[test]
 fn a_box_can_go_while_the_mouse_holds_its_bar() {
     let mut page = list(LIST, &[(5, 1, "div", "", "width: 200px; height: 300px; overflow: auto"), (6, 5, "div", "", "height: 900px")]);
     let items = page.log.borrow().live_items;
@@ -648,7 +663,7 @@ fn a_box_can_go_while_the_mouse_holds_its_bar() {
     page.down(195.0, 40.0);
     page.engine.cancel_pointers();
     page.wait(1000.0);
-    assert!(page.bars().is_empty() && !page.engine.scroll.held);
+    assert!(page.bars().is_empty() && page.engine.scroll.grip.is_none());
     // The whole page goes for a while, and so does the release.
     let mut page = list(LIST, &[]);
     page.wake(2);
@@ -659,7 +674,7 @@ fn a_box_can_go_while_the_mouse_holds_its_bar() {
     page.engine.set_root(1);
     page.wait(16.0);
     page.down(100.0, 40.0);
-    assert!(!page.engine.scroll.held);
+    assert!(page.engine.scroll.grip.is_none());
     page.go(100.0, 90.0);
     assert_eq!(page.top(2), 0.0);
 }
@@ -678,7 +693,7 @@ fn a_late_answer_does_not_take_the_bar_from_the_mouse() {
     page.go(195.0, 50.0);
     assert!(page.top(2) > 0.0);
     page.up(195.0, 50.0);
-    assert!(page.engine.scroll.grip.is_none() && !page.engine.scroll.held);
+    assert!(page.engine.scroll.grip.is_none());
 }
 
 #[test]
