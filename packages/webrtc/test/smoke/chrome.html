@@ -156,6 +156,10 @@
     closeChannel() {
       channel.close()
     },
+    /** The other side is gone after so many seconds. */
+    leave(seconds) {
+      setTimeout(() => pc.close(), seconds * 1000)
+    },
     async offer(options) {
       await pc.setLocalDescription(await pc.createOffer(options))
       return pc.localDescription.toJSON()

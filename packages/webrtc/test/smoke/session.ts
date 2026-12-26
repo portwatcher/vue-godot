@@ -1,5 +1,6 @@
 /** What the suites need to talk with Chrome. */
 import { equal } from '../../../browser/test/runtime/shared-cases.mjs'
+import { createSuite, type RuntimeCase } from '../../../browser/test/runtime/suite-runner'
 import '@vue-godot/browser/register'
 import '@vue-godot/webrtc/register'
 import * as browser from '@vue-godot/browser'
@@ -14,6 +15,12 @@ import type {
 import { OS } from 'godot'
 
 export type Kind = 'audio' | 'video'
+
+/** The suite of the cases that `VG_CASES` chooses, a regular expression for their names. */
+export function createChosenSuite(cases: readonly RuntimeCase[]) {
+  const wanted = new RegExp(OS.get_environment('VG_CASES'))
+  return createSuite(() => cases.filter(([name]) => wanted.test(name)))
+}
 type ChromeEvent =
   | ['candidate', GodotRTCIceCandidateInit]
   | ['state' | 'open' | 'close' | 'track', string]

@@ -111,7 +111,15 @@ wants it, on Android without JavaScript. `track.enabled = false` sends silence, 
 - What works: connections, data channels, STUN, and TURN over UDP, TCP and TLS. Received pictures are not decoded yet, and sound and
   the microphone are not checked.
 - The app needs `permissions/internet` in the export settings of Godot.
-@@BACKGROUND@@
+- **In the background** Godot stops, and JavaScript with it. The connection goes on in its own thread. When 8 MiB wait for the app, the
+  other side has to wait too: while Chrome sent 105 MB, the memory of the app grew by 7 MB. All messages come after the return.
+- After some time Android also stops the threads of the app. The connection can outlive that: after 45 seconds the one with Chrome
+  went on, and all messages came, the last ones half a minute after the return, because Chrome waits longer and longer between
+  its attempts.
+- When the other side or the network is gone meanwhile, the app hears it only after the return: `connectionState` becomes
+  `disconnected` after about 20 seconds, and `failed` after 20 more. Until then it is `connected`. An app that cannot wait
+  asks the other side for an answer over a channel when it comes back.
+
 ## Provided APIs
 
 | Export | Global | Description |
@@ -210,7 +218,7 @@ the wait short.
 - An error inside the native part ends one connection, not the app: its `connectionState` becomes `failed`, its channels close, and
   its open requests fail with an `OperationError`.
 - A look-up of a host name cannot be stopped. When the app ends during one, its thread can live a little longer than the add-on. On
-  macOS the app ends normally. Android and Windows are not tested yet.
+  macOS the app ends normally. This is not tested on Android and Windows.
 - A stopped transceiver keeps its media line, as `inactive`. The received track of `transceiver.stop()` gets no `ended` event, as
   after its own `stop()`. Chrome sends one.
 - When an answer refuses the line for data channels, all channels close, as in Chrome, but without its `error` event. Chrome then
@@ -228,7 +236,7 @@ the wait short.
 | `npm test` | The JavaScript part, with a stand-in for the native one |
 | `npm run test:core` | The native core without Godot, in a simulated network with address translation, loss, damage, STUN and TURN, and with real sockets. `tests/hostile.rs` has what a wrong or hostile other side can send |
 | `npm run test:decoder` | The decoder of macOS without Godot, with streams of the encoder of macOS: several parameter sets, other sizes, damaged units. Only on a Mac |
-| `npm run smoke -- --android` | The suite for connections and data channels as an app on an emulator, with Chrome and the TURN server on the computer, and what happens while the app is not on the screen. Needs also `ANDROID_SERIAL`, the export templates of Godot, and `build:native -- --platform android` with the release library |
+| `npm run smoke -- --android` | The suite for connections and data channels as an app on an emulator, with Chrome and the TURN server on the computer, and what happens while the app is not on the screen. Without the case where Chrome hides its addresses, as nobody can reach an app in an emulator first. Needs also `ANDROID_SERIAL`, the export templates of Godot, and `build:native -- --platform android` with the release library. Godot stops the adb server of the computer after each export for Android, so use another one with `ANDROID_ADB_SERVER_PORT` while other programs export |
 | `npm run smoke` | The add-on in Godot with Chrome: both directions, hidden addresses, packets that come in batches, TURN over UDP, TCP and TLS, new media, ICE restarts and offers of both sides at once; 720p video with sound, also with 5 % loss, how far they are apart, the first picture, other sizes in the middle, a microphone, that Godot draws only for a new picture with `low_processor_mode`, and that no picture and no thread is left. With the native build of `@vue-godot/css`, or another one in `VUEGODOT_CSS_ADDON`, also `<video>` in a page, with other sizes and in two windows. With the one of `@vue-godot/desktop`, or another one in `VUEGODOT_DESKTOP_ADDON`, also its `getUserMedia()`, with a tone in place of the microphone. `SUITES` and `CASES` choose some of it. Needs `GODOT_BIN`, `CHROME_BIN` (a Chrome for tests) and the native build. It makes no sound and uses no camera or microphone |
 
 ## Third-party software

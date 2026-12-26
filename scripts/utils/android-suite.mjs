@@ -83,8 +83,19 @@ export const app = {
   memory: () => Math.round(Number(adb('shell', `ps -o RSS= -p ${processId()}`)) / 1024),
   toBackground: () => adb('shell', 'input', 'keyevent', 'HOME'),
   toFront: () => adb('shell', 'am', 'start', '-n', adb('shell', 'cmd', 'package', 'resolve-activity', '--brief', APP).trim().split('\n').at(-1)),
-  /** What the system does itself with an app that is in the background for a while. Needs Android 14. */
-  freeze: () => adb('shell', 'am', 'freeze', APP),
+  /**
+   * What the system does itself with an app that is in the background for a while. Needs Android 14. The system ends an app
+   * that still talks with others then, as one does that has just left the screen.
+   */
+  freeze: () => adb('shell', 'am', 'freeze', '--sticky', APP),
+  unfreeze: () => adb('shell', 'am', 'unfreeze', APP),
+  /** How long all its threads have worked, in hundredths of a second. */
+  workTime: () => {
+    const [user, system] = adb('shell', 'cat', `/proc/${processId()}/stat`).split(') ')[1].split(' ').slice(11, 13)
+    return Number(user) + Number(system)
+  },
+  /** The way to this computer through `ports` stays. */
+  setOnline: (isOnline) => adb('shell', 'cmd', 'connectivity', 'airplane-mode', isOnline ? 'disable' : 'enable'),
 }
 
 /** Resolves to the output of the app. It has `ports` of this computer as its own, for TCP. */
@@ -99,7 +110,7 @@ export async function runOnAndroid(godot, projectDir, { env, ports = [], timeout
     app.toFront()
     const end = Date.now() + timeout
     let pid = ''
-    while (!(pid = processId())) {
+    while (!/^\d+$/.test((pid = processId()))) {
       if (Date.now() > end) throw new Error('The app does not start')
       await delay(200)
     }
@@ -109,13 +120,26 @@ export async function runOnAndroid(godot, projectDir, { env, ports = [], timeout
       lines.push(line)
       isDone ||= line.includes('[runtime-suite] DONE')
     })
-    while (!isDone && processId() === pid && Date.now() < end) await delay(1000)
+    // While the app starts, its name can come and go.
+    const isRunning = () => adb('shell', `[ -d /proc/${pid} ] && echo yes || true`) !== ''
+    while (!isDone && isRunning() && Date.now() < end) {
+      if (log.exitCode !== null) {
+        throw new Error('The adb server stopped. Godot stops it after each export for Android. ANDROID_ADB_SERVER_PORT chooses another one')
+      }
+      await delay(1000)
+    }
     // The last lines of an app that has ended.
     await delay(500)
   } finally {
     log?.kill()
-    for (const port of ports) adb('reverse', '--remove', `tcp:${port}`)
-    adb('uninstall', APP)
+    // An error here would hide the one before it.
+    for (const args of [...ports.map((port) => ['reverse', '--remove', `tcp:${port}`]), ['uninstall', APP]]) {
+      try {
+        adb(...args)
+      } catch (error) {
+        console.error(`[android-suite] ${error.message}`)
+      }
+    }
   }
   return lines.join('\n')
 }

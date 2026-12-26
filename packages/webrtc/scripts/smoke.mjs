@@ -33,7 +33,8 @@ const desktop = { file: 'desktop.suite.ts', addon: process.env.VUEGODOT_DESKTOP_
 const page = { file: 'page.suite.ts', addon: process.env.VUEGODOT_CSS_ADDON ?? path.join(root, '../css/addon/vuegodot_css'), cases: '' }
 const isAndroid = process.argv.includes('--android')
 const SUITES = {
-  peer: { file: 'peer.suite.ts', isForAndroid: true },
+  // Nobody can reach an app in an emulator before it has sent something there, and it does not know a hidden address.
+  peer: { file: 'peer.suite.ts', isForAndroid: true, cases: isAndroid ? '^(?!.*Chrome hides its addresses)' : '' },
   // The pictures stay in the memory of the decoder.
   media: { file: 'media.suite.ts', renderer: 'mobile', cases: '' },
   // Godot gets a copy of each picture.
@@ -58,16 +59,30 @@ function hasLibrary(addon) {
   return fs.existsSync(folder) && fs.readdirSync(folder).some((name) => name.includes('template_debug'))
 }
 
-/** The app is not on the screen for so many seconds. Its memory is in MB, before and then for each second. */
-async function leaveScreen(seconds, isFrozen) {
+/**
+ * The app is not on the screen for so many seconds. Its memory is in MB, before and then for each second. When it loses the
+ * network there, it gets it back with `online`.
+ */
+async function leaveScreen(seconds, { isFrozen = false, losesNetwork = false }) {
   const memory = [app.memory()]
   app.toBackground()
-  if (isFrozen) app.freeze()
+  let work = 0
+  if (isFrozen) {
+    await delay(5000)
+    app.freeze()
+    work = app.workTime()
+  }
+  if (losesNetwork) app.setOnline(false)
   for (let second = 0; second < seconds; second++) {
     await delay(1000)
     memory.push(app.memory())
   }
+  if (isFrozen) {
+    work = app.workTime() - work
+    app.unfreeze()
+  }
   app.toFront()
+  if (isFrozen && work > 1) throw new Error(`the system did not stop the app, which worked for ${work} hundredths of a second`)
   return memory
 }
 
@@ -131,7 +146,7 @@ async function startChrome(executablePath) {
   await tab.goto(chromePage)
   const batches = new Batches()
   /** What this script does, and not the page. */
-  const CALLS = { through: (...values) => batches.through(...values), leaveScreen }
+  const CALLS = { through: (...values) => batches.through(...values), leaveScreen, online: async () => void app.setOnline(true) }
   const server = http.createServer(async (request, response) => {
     const call = JSON.parse(await text(request))
     const [name, ...values] = call
@@ -184,13 +199,14 @@ if (!godot || !chromePath) {
         // As on a screen: the events of the connection come once for each frame.
         godotArguments: ['--max-fps', '60'],
         renderer,
-        timeout: 240_000,
+        timeout: isAndroid ? 480_000 : 240_000,
         android: isAndroid && { ports: [chrome.port, turn.settings.tls] },
       })
       if (folder) fs.rmSync(folder, { recursive: true })
       if (!ok) process.exitCode = 1
     }
   } finally {
+    if (isAndroid) app.setOnline(true)
     await chrome?.stop()
     turn.stop()
     fs.rmSync(work, { recursive: true })
