@@ -129,6 +129,12 @@ test('enumerateDevices: an add-on from before the list says that it is too old',
   assert.equal('deviceId' in (await request).getTracks()[0].getSettings(), false)
 })
 
+test('enumerateDevices: only a missing method means an older add-on', async () => {
+  installNative({ readMicrophones: () => { throw new TypeError('something else') } })
+  install()
+  await assert.rejects(device.deviceCapabilities.getAdapter('media-devices').enumerateDevices(), /something else/)
+})
+
 test('getUserMedia: a refusal, a camera and a service that is off reject', async () => {
   const native = installNative()
   native.permissions.microphone = 'denied'
