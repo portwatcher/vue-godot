@@ -4,7 +4,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { chromium } from 'playwright-core'
-import { pageDocument } from '../../css/scripts/lib.mjs'
+import { NOTCH, pageDocument } from '../../css/scripts/lib.mjs'
 import { artifacts, bundle, createProject, report, root, runProject, surfaceJob, VIEWPORT } from './lib.mjs'
 
 const source = ['desktop.ts', 'desktop-page.ts'].map((name) => fs.readFileSync(path.join(root, 'bench', name), 'utf8')).join('\n')
@@ -21,7 +21,7 @@ async function inChrome() {
       const { mouse, keyboard } = page
       if (kind === 'move') return mouse.move(...values)
       if (kind === 'down' || kind === 'up') return mouse[kind]({ button: values[0] })
-      if (kind === 'wheel') return mouse.wheel(0, 100)
+      if (kind === 'wheel') return mouse.wheel(0, NOTCH)
       const [name, held] = values
       const keys = Object.entries({ alt: 'Alt', ctrl: 'Control', shift: 'Shift' }).filter(([key]) => held[key]).map(([, key]) => key)
       return keyboard.press([...keys, name].join('+'))

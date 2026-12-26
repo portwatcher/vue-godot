@@ -25,6 +25,8 @@ const EXTRA_FONTS = {
   'text-looks': [{ family: 'Inter Optical', file: require.resolve('@fontsource-variable/inter/files/inter-latin-opsz-normal.woff2') }],
 }
 
+/** Pixels that a notch of a mouse wheel scrolls, as in Chrome on the same system. */
+export const NOTCH = process.platform === 'darwin' ? 40 : 100
 /** The public pages, which every tool uses by default. */
 export const FIXTURES = ['login-card', 'layout-mix', 'controls', 'list', 'pictures', 'blurs', 'shadows', 'wrapping', 'languages', 'icons', 'gradients', 'parts', 'text-looks', 'borders', 'grid-areas', 'shorthands', 'line-ends', 'long-options', 'z-index-clip', 'inline-boxes', 'lists', 'input-case', 'underlines', 'bold-faces', 'text-areas', 'markers', 'nowrap', 'punctuation', 'same-texts', 'scrolled', 'origins']
 /** Tailwind only writes classes that it sees; these are the ones the benchmark adds. */

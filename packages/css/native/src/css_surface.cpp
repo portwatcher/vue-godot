@@ -38,7 +38,11 @@ Color to_color(const VgcssRgba &c) {
 constexpr int32_t MOUSE_ID = 1;
 constexpr int32_t FIRST_TOUCH_ID = 2;
 /// Pixels for each notch of a mouse wheel, as in Chrome.
+#ifdef MACOS_ENABLED
+constexpr float WHEEL_STEP = 40.0f; // The factor of the event has the acceleration of the system.
+#else
 constexpr float WHEEL_STEP = 100.0f;
+#endif
 #ifdef ANDROID_ENABLED
 /// Not the unit of Android, which gives a fifth of the pixels of the screen. Only projects that switch the gesture on get it there.
 constexpr float PAN_SCALE = 0.03f;
@@ -47,6 +51,14 @@ constexpr float PAN_SCALE = 0.03f;
 constexpr const char *GIVEN_BEFORE = "_vuegodot_given_before";
 #endif
 constexpr float PI = 3.14159265f;
+
+#ifdef MACOS_ENABLED
+/// Whether a wheel event comes from a mouse that scrolls by pixels. Godot on macOS gives 32nds of them, and does not say so. The
+/// steps of other wheels are whole, or the acceleration gives them other fractions.
+bool is_precise(float factor) {
+	return factor != std::round(factor) && factor * 32.0f == std::round(factor * 32.0f);
+}
+#endif
 
 /// Chrome does not balance longer texts.
 constexpr size_t BALANCED_LINES = 6;
@@ -1468,9 +1480,17 @@ void CssSurface::_gui_input(const Ref<InputEvent> &event) {
 		if (number < 0) {
 			if (button->is_pressed()) {
 				const float factor = button->get_factor() > 0.0f ? button->get_factor() : 1.0f;
-				wheel *= WHEEL_STEP * factor;
+				float step = WHEEL_STEP;
+				bool smooth = true;
+#ifdef MACOS_ENABLED
+				if (is_precise(factor)) {
+					step = 32.0f * point();
+					smooth = false;
+				}
+#endif
+				wheel *= step * factor;
 				touch_clock();
-				vgcss_wheel(engine, at.x, at.y, wheel.x, wheel.y, true, modifiers_of(button));
+				vgcss_wheel(engine, at.x, at.y, wheel.x, wheel.y, smooth, modifiers_of(button));
 				pump();
 			}
 		} else {

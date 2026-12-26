@@ -7,7 +7,7 @@ import { createApp, h, reactive, vModelText, withDirectives } from 'vue'
 import type { HTMLDialogElement, HTMLElement, HTMLInputElement, HTMLSelectElement } from '../src/index'
 import { runDesktopPage } from './desktop-page'
 import { createHost, type SurfaceJob } from './hosts'
-import { middle, Mouse } from './mouse'
+import { middle, Mouse, NOTCH } from './mouse'
 
 interface Check {
   name: string
@@ -295,13 +295,13 @@ export default class Desktop extends Control {
         await mouse.move(...within)
         await mouse.wheel()
         await this.frames(20)
-        equal(`${kind}: ${title}, and with the wheel`, [holder.scrollTop, gap(control)], [440, [0, 4]])
+        equal(`${kind}: ${title}, and with the wheel`, [holder.scrollTop, gap(control)], [400 + NOTCH, [0, 4]])
         await mouse.key('Escape')
         await mouse.wheel(false)
         await this.frames(60)
         const scrolled = holder.scrollTop
         await open(control)
-        equal(`${kind}: ${title} beside its control after the wheel`, [scrolled < 440, gap(control)], [true, [0, 4]])
+        equal(`${kind}: ${title} beside its control after the wheel`, [scrolled < 400 + NOTCH, gap(control)], [true, [0, 4]])
         await mouse.key('Escape')
         heard.length = 0
         holder.scrollTop = 400
