@@ -57,9 +57,21 @@ A step also differs in these ways:
 
 ## What is not the same
 
-- **NSH makes only some rows in its `Scroll`.** It starts with 32 rows and adds others when they come near. The page
-  therefore has a plain view that cuts what does not fit, where `Each` makes every row. `--engines nsh-lazy` is the same list
-  in a `Scroll`. It belongs in a line of its own, never in the place of the first one.
+- **Only `nsh`, `pocketjs` and `pocketjs-solid` make all 143 rows.** The other lines are what the two projects recommend for long
+  lists. They answer another question and never stand in the place of the first ones:
+
+  | line             | what it is                                                                                   | rows that exist             |
+  | ---------------- | -------------------------------------------------------------------------------------------- | --------------------------- |
+  | `nsh`            | `Each` in a plain view that cuts what does not fit                                           | 143                         |
+  | `nsh-lazy`       | `Each` in the `Scroll` of NSH, which starts with 32 rows and adds others when they come near | 28 as views                 |
+  | `nsh-list`       | `List`, which NSH recommends for data that can grow                                          | 48 as views                 |
+  | `pocketjs`       | `v-for` with the mode for Vue Vapor                                                          | 143                         |
+  | `pocketjs-solid` | `Key` with Solid, the framework that PocketJS uses by default                                | 143                         |
+  | `pocketjs-list`  | `VirtualList`, which PocketJS has for Solid only                                             | those near the visible part |
+
+- **A mount in PocketJS is script.** 94 % of the samples of `pocketjs` are in QuickJS, 26 % of all in its garbage collector: with
+  Vue each `View` and each `Text` is a component of its own, 1,573 for the page. Solid needs a third of the time for the same
+  2,146 nodes. Its MicroTS mode compiles Vue to Rust, but has no finished host for macOS. It is not measured.
 - **The window server draws for NSH.** Core Animation puts the layers together in a process of the system that nobody
   can count for one app. To a smaller part that is also true for WebKit.
 - **PocketJS** has no ellipsis, no border on one side, no semibold face (Inter Bold is in its place), no colors as variables and
@@ -71,6 +83,12 @@ A step also differs in these ways:
 - **Times**: the milliseconds of NSH and PocketJS do not contain waiting. Those of the others are on the clock.
 
 Less work is not the same as faster work. Compare a number only after the pictures (`--picture`) show the same page.
+
+## The display has to be on
+
+With a locked screen macOS turns the display off, and NSH then gets no frames from it. One class change cost 2 million
+instructions instead of 9, and nothing at rest. Mount, theme and reverse stay within 4 %. `pmset -g log | grep "Display is turned"`
+tells when the display was off.
 
 ## Windows
 

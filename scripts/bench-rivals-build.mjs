@@ -12,7 +12,9 @@ const home =
   process.env.RIVALS_HOME ?? path.join(os.homedir(), '.cache/rival-bench')
 const pocket = path.join(home, 'pocketjs')
 const rust = path.join(home, 'rust')
-export const work = path.join(home, 'work')
+/** `bench-rivals.mjs --short` sets it: other apps with a short plan, in a folder of their own. */
+const short = process.env.RIVAL_SHORT === '1'
+export const work = path.join(home, short ? 'short' : 'work')
 export const [usageTool, quiet, meter] = [
   'usage',
   'quiet.dylib',
@@ -49,12 +51,12 @@ function copyPage(name, target, kind) {
   )
   fs.writeFileSync(
     path.join(target, 'shared/case.ts'),
-    `export const CASE: string = '${kind}'\n`,
+    `export const CASE: string = '${kind}'\nexport const SHORT: boolean = ${short}\n`,
   )
 }
 
 /** All pages use one folder, so that the core compiles once. */
-const packed = path.join(work, 'pocketjs-build')
+const packed = path.join(home, 'work/pocketjs-build')
 
 /** The list in a plain view with all rows, in the scroll view of NSH and in its recycling `List`. */
 const NSH_CASES = { nsh: 'all', 'nsh-lazy': 'scroll', 'nsh-list': 'list' }

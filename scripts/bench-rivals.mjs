@@ -3,7 +3,9 @@
 //
 //   RIVALS_HOME=~/.cache/rival-bench GODOT_BIN=… GODOT_JS_RUNTIME=… CHROME_BIN=… node scripts/bench-rivals.mjs
 //     [--engines nsh,pocketjs,godot-vapor,godot,blink,webkit] [--starts 3] [--skip-build] [--picture]
-//     [--out file.json] [--report a.json,b.json]
+//     [--out file.json] [--report a.json,b.json] [--short]
+//
+// `--short` measures only what a screen that is off changes: one class, reverse and rest.
 //
 // `test/fixtures/rival-bench/README.md` says what starts and what ends each number.
 import { execFileSync, spawn } from 'node:child_process'
@@ -26,6 +28,7 @@ const { values } = parseArgs({
     picture: { type: 'boolean', default: false },
     out: { type: 'string', default: 'rivals.json' },
     report: { type: 'string' },
+    short: { type: 'boolean', default: false },
   },
 })
 if (values.report) {
@@ -37,6 +40,7 @@ if (values.report) {
   process.exit()
 }
 
+if (values.short) process.env.RIVAL_SHORT = '1'
 // Only a report works without the packages of the repository.
 const { artifacts, buildMacHosts, buildSite } =
   await import('./bench-webview-build.mjs')
@@ -173,18 +177,24 @@ async function raceBrowser(name) {
       script,
       ...['--engines', name, '--starts', '1', '--pages', 'list'],
       ...['--phases', 'steps,cost,idle', '--skip-build', '--out', out],
+      ...(values.short ? ['--idle', '3'] : []),
       ...(values.picture ? ['--picture'] : []),
     ],
-    { stdio: ['ignore', 'ignore', 'inherit'] },
+    // A group of its own: when this script is interrupted, its browser has to end too.
+    { stdio: ['ignore', 'ignore', 'inherit'], detached: true },
   )
+  const kill = () => process.kill(-child.pid, 'SIGTERM')
+  process.once('exit', kill)
   await new Promise((done) => child.on('close', done))
+  process.off('exit', kill)
   const [run] = JSON.parse(fs.readFileSync(out, 'utf8')).runs
   const app = { godot: 'race.app', 'godot-vapor': 'race-vapor.app' }[name]
   return { ...run, ...(app && { size: sizeOf(path.join(artifacts, app)) }) }
 }
 
 const runs = []
-process.on('SIGINT', () => process.exit(130))
+for (const signal of ['SIGINT', 'SIGTERM'])
+  process.on(signal, () => process.exit(130))
 for (let round = 0; round < Number(values.starts); round++) {
   // Another order in each round: the load of the computer and its heat change slowly.
   for (const name of names.map(

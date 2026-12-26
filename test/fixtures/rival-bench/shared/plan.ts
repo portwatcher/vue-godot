@@ -3,7 +3,8 @@
 //
 // The steps, their numbers and their pace are those of `test/fixtures/webview-race/page/main.ts`. That page runs only
 // where there is a DOM, so its driver cannot be used here.
-// `scripts/bench-rivals-build.mjs` puts `packages/dom/bench/rows.ts` beside this file.
+// `scripts/bench-rivals-build.mjs` puts `packages/dom/bench/rows.ts` and `case.ts` beside this file.
+import { SHORT } from './case'
 import { createRows, type Row, ROWS } from './rows'
 
 export type Theme = 'light' | 'dark'
@@ -22,8 +23,8 @@ export interface RivalPage {
 const PACE = 50
 /** Long enough for all work of the last change to end, and for the script outside to read the counters. */
 const CALM = 250
-const [WARM, HOT] = [20, 30]
-const IDLE = 5000
+// The short plan is for the few minutes in which somebody lends the lit screen. It has only what a dark one changes.
+const [WARM, HOT, IDLE] = SHORT ? [2, 5, 3000] : [20, 30, 5000]
 
 /** `scripts/bench-rivals.mjs` looks for this word in what the process writes. */
 const mark = (text: string): void => console.log(`@race ${text}`)
@@ -97,17 +98,25 @@ export function* plan(page: RivalPage): Generator<number, void> {
   page.open(true)
   yield 500
   yield* paced('class', 40, (index) => page.choose((index * 7) % ROWS))
-  yield* paced('theme', 30, (index) => page.theme(index % 2 ? 'light' : 'dark'))
-  yield* paced('texts', 40, (index) => page.change(renamed(`Changed ${index}`)))
+  if (!SHORT) {
+    yield* paced('theme', 30, (index) =>
+      page.theme(index % 2 ? 'light' : 'dark'),
+    )
+    yield* paced('texts', 40, (index) =>
+      page.change(renamed(`Changed ${index}`)),
+    )
+  }
   yield* paced('reverse', 30, () => page.change(reversed))
   page.open(false)
   yield PACE
-  let there = false
-  yield* paced('mount and unmount', 40, () => {
-    if (!there) reset()
-    there = !there
-    page.open(there)
-  })
+  if (!SHORT) {
+    let there = false
+    yield* paced('mount and unmount', 40, () => {
+      if (!there) reset()
+      there = !there
+      page.open(there)
+    })
+  }
 
   reset()
   page.open(true)
