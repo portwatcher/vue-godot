@@ -860,6 +860,28 @@ fn a_legend_is_no_item_of_its_fieldset() {
 }
 
 #[test]
+fn the_margins_of_a_legend_never_pull_its_fieldset_up() {
+    // Margins above and below, and where the text begins below a legend with 20 pixels. All as in Chrome.
+    let cases = [
+        ([0, 0], 20.0), ([-10, 0], 20.0), ([-60, 0], 20.0), ([10, 0], 20.0), ([0, -10], 10.0), ([0, -20], 0.0), ([0, -60], 0.0),
+        ([-60, 30], 50.0), ([10, -60], 0.0), ([10, 10], 30.0),
+    ];
+    for (padding, ([above, below], text)) in [0.0, 10.0].into_iter().flat_map(|p| cases.map(|c| (p, c))) {
+        let (around, legend) = (format!("display: block; padding: {padding}px"), format!("display: block; height: 20px; margin: {above}px 0 {below}px"));
+        let mut page = Page::new(&[(1, 0, "div", "", "display: block"), (2, 1, "fieldset", "", &around), (3, 2, "legend", "", &legend), (4, 2, "div", "", "display: block; height: 16px")]);
+        assert_eq!((page.rect(2)[1], page.rect(2)[3]), (0.0, text + 16.0 + 2.0 * padding), "{around}, {legend}");
+        assert_eq!((page.rect(3)[1], page.rect(3)[3], page.rect(4)[1]), (0.0, 20.0, text + padding), "{around}, {legend}");
+        // Text of the fieldset itself, in a flex container too.
+        page.engine.remove(4);
+        page.engine.create_text(5, "x");
+        page.engine.insert(5, 2, 0);
+        let line = page.rect(2)[3] - text - 2.0 * padding;
+        page.engine.set_attribute(2, "style", Some(&format!("display: flex; padding: {padding}px")));
+        assert_eq!((page.rect(2)[3], line > 0.0), (text + line + 2.0 * padding, true), "{around}, {legend}");
+    }
+}
+
+#[test]
 fn a_floating_legend_is_an_item() {
     for around in ["display: grid; gap: 6px", "display: flex; flex-direction: column; gap: 6px"] {
         let mut page = Page::new(&[
@@ -874,6 +896,59 @@ fn a_floating_legend_is_an_item() {
         assert_eq!((page.rect(2)[3], page.rect(3)[2]), (86.0, 0.0), "{around}");
         page.engine.set_attribute(3, "style", Some("display: block; float: left; height: 20px"));
         assert_eq!((page.rect(2)[3], page.rect(3)[2]), (92.0, 400.0), "{around}");
+    }
+}
+
+#[test]
+fn the_margins_of_a_legend_that_floats_or_is_absolute_count() {
+    // Such a legend is a plain child. The margin, the height of the fieldset, the places of the legend and of the box after it.
+    // All as in Chrome.
+    type Case = (&'static str, f32, [f32; 2], [f32; 2]);
+    let grid: [Case; 5] = [
+        ("0", 48.0, [4.0, 3.0], [4.0, 29.0]),
+        ("10px 0 6px", 64.0, [4.0, 13.0], [4.0, 45.0]),
+        ("-10px 0 6px", 44.0, [4.0, -7.0], [4.0, 25.0]),
+        ("10px 0 -6px", 52.0, [4.0, 13.0], [4.0, 33.0]),
+        ("10px 0 0 4px", 58.0, [8.0, 13.0], [4.0, 39.0]),
+    ];
+    let row: [Case; 5] = [
+        ("0", 26.0, [4.0, 3.0], [60.0, 3.0]),
+        ("10px 0 6px", 42.0, [4.0, 13.0], [60.0, 3.0]),
+        ("-10px 0 6px", 22.0, [4.0, -7.0], [60.0, 3.0]),
+        ("10px 0 -6px", 30.0, [4.0, 13.0], [60.0, 3.0]),
+        ("10px 0 0 4px", 36.0, [8.0, 13.0], [64.0, 3.0]),
+    ];
+    let outside: [Case; 5] = [
+        ("0", 22.0, [4.0, 3.0], [4.0, 3.0]),
+        ("10px 0 6px", 22.0, [4.0, 13.0], [4.0, 3.0]),
+        ("-10px 0 6px", 22.0, [4.0, -7.0], [4.0, 3.0]),
+        ("10px 0 -6px", 22.0, [4.0, 13.0], [4.0, 3.0]),
+        ("10px 0 0 4px", 22.0, [8.0, 13.0], [4.0, 3.0]),
+    ];
+    // In a grid it starts at the padding.
+    let in_grid = outside.map(|(margin, height, [x, y], after)| (margin, height, [x - 4.0, y - 3.0], after));
+    let column = "display: flex; flex-direction: column; gap: 6px";
+    for (around, how, cases) in [
+        ("display: grid; gap: 6px", "float: inline-start", grid),
+        (column, "float: inline-start", grid),
+        ("display: flex; gap: 6px", "float: inline-start", row),
+        ("display: grid; gap: 6px", "position: absolute", in_grid),
+        (column, "position: absolute", outside),
+        ("display: flex; gap: 6px", "position: absolute", outside),
+        ("display: block", "position: absolute", outside),
+    ] {
+        for (margin, height, legend, after) in cases {
+            let styles = (format!("{around}; padding: 3px 4px; position: relative"), format!("display: block; {how}; width: 50px; height: 20px; margin: {margin}"));
+            let mut page = Page::new(&[
+                (1, 0, "div", "", "display: block"),
+                (2, 1, "fieldset", "", &styles.0),
+                (3, 2, "legend", "", &styles.1),
+                (4, 2, "div", "", "display: block; width: 30px; height: 16px"),
+            ]);
+            let (own, first, second) = (page.rect(2), page.rect(3), page.rect(4));
+            assert_eq!((own[1], own[3], [first[0], first[1]], [second[0], second[1]]), (0.0, height, legend, after), "{styles:?}");
+            assert_eq!([first[2], first[3]], [50.0, 20.0], "{styles:?}");
+        }
     }
 }
 
