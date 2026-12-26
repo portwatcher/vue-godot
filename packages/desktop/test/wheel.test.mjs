@@ -130,6 +130,22 @@ test('without the add-on events come from Godot: wheel lines, pan gestures, pinc
   assert.equal(events.length, 7, 'stopped')
 })
 
+test('Godot delivers a gesture twice, and it counts once', () => {
+  const { clock } = setup()
+  const win = desktop.openDesktopWindow({ size: { width: 300, height: 450 } })
+  const steps = []
+  const stop = desktop.onWindowWheel(win, (event) => steps.push(`${event.source}:${Math.round(event.steps * 10) / 10}`))
+  const deliver = (event) => [event, event].forEach((same) => win.node.window_input.emit(same))
+  for (let count = 0; count < 3; count++) deliver(new godot.InputEventPanGesture(0, -32, 20, 30))
+  clock.tick(500)
+  deliver(new godot.InputEventMagnifyGesture(1.1, 20, 30))
+  clock.tick(500)
+  // Two notches of a wheel are two events, and Godot gives each one once.
+  for (let count = 0; count < 2; count++) win.node.window_input.emit(new godot.InputEventMouseButton(4, true, 20, 30, 1))
+  assert.deepEqual(steps, ['trackpad:1', 'trackpad:1', 'trackpad:1', 'trackpad:0', 'pinch:1', 'pinch:0', 'wheel:1', 'wheel:1'])
+  stop()
+})
+
 test('with the add-on the window reports its own events, with phases, on every new native window', () => {
   const { clock, native } = setup([...ALL_NATIVE_FEATURES, 'wheel-phases'])
   const win = desktop.openDesktopWindow({ size: { width: 300, height: 450 } })

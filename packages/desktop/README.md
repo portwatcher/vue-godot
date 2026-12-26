@@ -414,7 +414,7 @@ not key and an app that is not active:
 | Device | Godot event | With the add-on (`wheel-phases`) |
 | --- | --- | --- |
 | Mouse wheel | `InputEventMouseButton` `WHEEL_UP`/`WHEEL_DOWN` (and left/right), `factor` in lines (accelerated: a fast turn gives several lines per event), a release after each | `scroll`, `precise: false`, `dy` in lines, phase `none` |
-| Trackpad, Magic Mouse | `InputEventPanGesture`, `delta` = minus the scrolling delta in points; the momentum after the fingers lift comes the same way, without a flag | `scroll`, `precise: true`, `dy` in points, `phase` began/changed/ended, then `momentum` began/changed/ended; `inverted` = natural scrolling |
+| Trackpad, Magic Mouse | `InputEventPanGesture`, `delta` = minus the scrolling delta in points, delivered twice as the same object (the package counts it once; so with a pinch); the momentum after the fingers lift comes the same way, without a flag | `scroll`, `precise: true`, `dy` in points, `phase` began/changed/ended, then `momentum` began/changed/ended; `inverted` = natural scrolling |
 | Pinch | `InputEventMagnifyGesture`, `factor` = 1 + magnification | `magnify`, `magnification`, `phase` |
 
 macOS sends a scroll event to the window under the pointer whether or not the
