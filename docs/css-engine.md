@@ -268,6 +268,8 @@ strings. So a document has one `ChangeBatch`, and every result of `take()` must 
 | `createText(id, text)` | A detached text node. White space collapses by the rules of CSS |
 | `createComment(id)` | A node without a box, for the anchors of Vue. `:empty` and `:nth-child` ignore it |
 | `insert(child, parent, before = 0)` | Puts `child` before `before`, or at the end if `before` is 0 or not a child of `parent`. A child that has a parent moves, and keeps its state. `parent` can be detached. An insert into its own subtree does nothing |
+| `addElement(id, tag, attributes, parent, before = 0)` | The same as `createElement`, `setAttribute` for each name and value of the list, and `insert`, but cheaper for script. With `parent` 0 it stays detached |
+| `addText(id, text, parent, before = 0)` | The same as `createText` and `insert` |
 | `detach(id)` | Takes the subtree out and keeps nodes, attributes and states. DOM `removeChild` uses this |
 | `remove(id)` | Takes the subtree out and destroys it. The `remove` of the Vue renderer uses this |
 | `setText(id, text)` | New content of a text node. Does nothing on an element |
