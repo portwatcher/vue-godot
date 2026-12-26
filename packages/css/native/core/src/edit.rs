@@ -353,8 +353,24 @@ impl Engine {
         self.report_text_input(node, true);
     }
 
+    /// Whether the user types into the control now.
+    fn takes_typing(&self, node: NodeId) -> bool {
+        node != NONE && self.input.focused == node && self.is_text_control(node) && !self.has_state(node, state::READ_ONLY)
+    }
+
+    /// Where the user types, in the viewport. It moves with the page and not only with the text, so nobody tells it.
+    pub fn typing_caret(&mut self) -> Option<[f32; 4]> {
+        let node = self.input.focused;
+        if !self.takes_typing(node) {
+            return None;
+        }
+        self.update();
+        self.layout_controls();
+        self.caret_rect(node).map(|r| self.map_rect(node, r))
+    }
+
     fn report_text_input(&mut self, node: NodeId, restart: bool) {
-        if node == NONE || self.input.focused != node || !self.is_text_control(node) || self.has_state(node, state::READ_ONLY) {
+        if !self.takes_typing(node) {
             return;
         }
         self.layout_controls();

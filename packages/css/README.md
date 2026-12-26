@@ -108,6 +108,8 @@ The Godot class of the add-on, a `Control`.
 | `get_line_rects(id)` | x, y, width and height of each line of inline content |
 | `get_metrics(id)` | Client, scroll and offset sizes, and the scroll position |
 | `hit_test(position)` | The element at a point |
+| `covers(position)` | Whether the document takes a press there. `false` where it has no element, or only ones with `pointer-events: none`: the press is for what is behind the surface |
+| `get_caret_rect()` | The caret of the text control that has the focus, in the viewport. The size is -1 without one |
 | `get_computed_value(id, property, pseudo)` | The resolved value as text. `pseudo` is 0 for the element, 1 for `::before`, 2 for `::after` |
 | `set_texture(id, texture)` | Shows a `Texture2D` in the content box, with `object-fit` and rounded corners. `null` takes it away |
 | `set_control(id, control)` | Keeps a `Control` on the content box. `null`, removing the element or freeing the surface only takes it out of the tree: the caller frees it |
@@ -121,6 +123,7 @@ The Godot class of the add-on, a `Control`.
 | `get_selection()`, `set_selection(anchor, anchor_offset, focus, focus_offset)` | Both ends of the text of the page that is selected, as in the DOM: a node, and UTF-16 units in a text or child nodes in an element. Empty without one; 0 for the nodes takes it away |
 | `get_selected_text()` | The selected text as it goes to the clipboard |
 | `get_text_rects(start, start_offset, end, end_offset)` | x, y, width and height of each line of the text between two such places |
+| `picture_changed` | A signal, at most once in a frame and before Godot draws: the picture of the document is another one. A `SubViewport` that shows the surface has to draw only then, or after the `draw` signal, which tells about blurred backgrounds. A new frame of a video texture and what a control of `set_control()` draws do not count |
 | `take_stats()`, `get_heap_bytes()` | Counters for the benchmark. `texts` is the number of shaped texts, `idle_text_bytes` the memory of those that no element shows, at most 4 MiB |
 
 ## Tests and tools
