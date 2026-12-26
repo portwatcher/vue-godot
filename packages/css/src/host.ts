@@ -11,10 +11,13 @@ import type {
   HostEvent,
   HostEventType,
   MenuEdit,
+  PageSelection,
   Rect,
   ScrollIntoViewOptions,
+  Scrollbars,
   ScrollTarget,
   TextControlState,
+  TextPlace,
   TopLayerKind,
 } from './contract.js'
 import { ChangeBatch, type NodeId } from './ops.js'
@@ -25,6 +28,7 @@ export interface CssSurface extends Control {
   warm_fonts(languages: string): void
   load_table(table: PackedByteArray, userAgent: boolean): boolean
   set_environment(viewport: Vector2, dark: boolean, reducedMotion: boolean, hover: boolean): void
+  set_scrollbars(shows: boolean): void
   set_screen(pixelRatio: number, safeArea: Vector4): void
   apply(numbers: PackedByteArray, texts: string): number
   update_layout(): void
@@ -49,6 +53,10 @@ export interface CssSurface extends Control {
   set_text_value(id: number, value: string): void
   set_text_selection(id: number, start: number, end: number): void
   edit_text(id: number, inputType: string, text: string): void
+  get_selection(): PackedInt32Array
+  set_selection(anchor: number, anchorOffset: number, focus: number, focusOffset: number): void
+  get_selected_text(): string
+  get_text_rects(start: number, startOffset: number, end: number, endOffset: number): PackedFloat32Array
   get_computed_value(id: number, property: string, pseudo: number): string
   set_texture(id: number, texture: Texture2D | null): void
   set_control(id: number, control: Control | null): void
@@ -57,6 +65,14 @@ export interface CssSurface extends Control {
 const BEHAVIOR = { auto: 0, instant: 1, smooth: 2 } as const
 const ALIGN = { start: 0, center: 1, end: 2, nearest: 3 } as const
 const PSEUDO = { '::before': 1, '::after': 2 } as const
+/**
+ * Meta data and signal of the control: the user works with the keys on the page now. A window of `@vue-godot/desktop` with
+ * `focus: 'on-demand'` reads them, under the same names.
+ */
+const KEYBOARD_INPUT_META = 'vue_godot_keyboard_input'
+const KEYBOARD_INPUT_SIGNAL = 'vue_godot_keyboard_input_changed'
+const NOWHERE: TextPlace = { node: 0, offset: 0 }
+
 const LAYER = { modal: 0, auto: 1, manual: 2 } as const
 
 export class SurfaceHost implements ElementHost {
@@ -91,6 +107,7 @@ export class SurfaceHost implements ElementHost {
     const surface = ClassDB.instantiate('CssSurface') as unknown as CssSurface
     this.surface = surface
     this.control = surface
+    surface.add_user_signal(KEYBOARD_INPUT_SIGNAL)
     this.batch.onFirst = () => void Promise.resolve().then(() => this.flush())
     surface.set_event_listener(new Callable((json) => this.receive(JSON.parse(String(json)) as HostEvent)))
   }
@@ -131,6 +148,9 @@ export class SurfaceHost implements ElementHost {
     surface.set_screen(pixelRatio, new Vector4(...safeArea))
     surface.set_environment(size, dark, reducedMotion, hover)
   }
+  setScrollbars(kind: Scrollbars): void {
+    this.ready().set_scrollbars(kind !== 'none')
+  }
 
   // ------------------------------------------------------------------ tree
   flush(): void {
@@ -154,8 +174,7 @@ export class SurfaceHost implements ElementHost {
   getLineRects(id: NodeId): Rect[] {
     const surface = this.ready()
     surface.update_layout()
-    const numbers = surface.get_line_rects(id).toTypedArray()
-    return Array.from({ length: numbers.length / 4 }, (_, line) => rectAt(numbers, line * 4))
+    return rectsOf(surface.get_line_rects(id))
   }
   getMetrics(id: NodeId): BoxMetrics {
     // One call for all numbers: a page reads `scrollTop` in each frame of a scroll.
@@ -209,6 +228,11 @@ export class SurfaceHost implements ElementHost {
   get focused(): NodeId {
     return this.ready().get_focused_element()
   }
+  setKeyboardInput(on: boolean): void {
+    // The page can still close its lists while it goes.
+    this.surface?.set_meta(KEYBOARD_INPUT_META, on)
+    this.surface?.emit_signal(KEYBOARD_INPUT_SIGNAL)
+  }
 
   // ------------------------------------------------------------- top layer
   showTopLayer(id: NodeId, kind: TopLayerKind): void {
@@ -245,6 +269,22 @@ export class SurfaceHost implements ElementHost {
     this.ready().edit_text(id, inputType, text)
   }
 
+  // ------------------------------------------------------------- selection
+  getSelection(): PageSelection | null {
+    const [anchor, from, focus, to] = this.ready().get_selection().toTypedArray()
+    return anchor === undefined ? null : { anchor: { node: anchor, offset: from }, focus: { node: focus, offset: to } }
+  }
+  setSelection(selection: PageSelection | null): void {
+    const { anchor, focus } = selection ?? { anchor: NOWHERE, focus: NOWHERE }
+    this.ready().set_selection(anchor.node, anchor.offset, focus.node, focus.offset)
+  }
+  getSelectedText(): string {
+    return this.ready().get_selected_text()
+  }
+  getTextRects(start: TextPlace, end: TextPlace): Rect[] {
+    return rectsOf(this.ready().get_text_rects(start.node, start.offset, end.node, end.offset))
+  }
+
   dispose(): void {
     const { surface } = this
     if (!surface) return
@@ -254,6 +294,11 @@ export class SurfaceHost implements ElementHost {
     surface.set_event_listener(new Callable())
     surface.queue_free()
   }
+}
+
+function rectsOf(boxes: PackedFloat32Array): Rect[] {
+  const numbers = boxes.toTypedArray()
+  return Array.from({ length: numbers.length / 4 }, (_, box) => rectAt(numbers, box * 4))
 }
 
 function rectAt(numbers: Float32Array, at: number): Rect {

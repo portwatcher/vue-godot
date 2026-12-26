@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
-import { document, ENVIRONMENT, host, inStep } from './setup.mjs'
+import { document, ENVIRONMENT, host, inStep, testClipboard } from './setup.mjs'
 
 const { body } = document
 const task = () => new Promise((done) => setTimeout(done, 1))
@@ -166,6 +166,16 @@ test('file: pick, cancel, and a label for a hidden field', async () => {
   assert.deepEqual(log, ['change', 'cancel'])
   input.value = ''
   assert.equal(input.files, null)
+  // One dialog, also after a second click while it is open.
+  let dialogs = 0
+  document.platform = { pickFiles: () => (dialogs++, task().then(() => files)) }
+  input.click()
+  input.click()
+  await task(20)
+  assert.deepEqual([dialogs, log.length], [1, 3])
+  input.click()
+  assert.equal(dialogs, 2)
+  await task(20)
 })
 
 test('a picker of the app that fails counts as cancelled', async () => {
@@ -393,11 +403,61 @@ test('keys of a closed select: value, list, and no scroll of the page', () => {
   assert.deepEqual(press('ArrowDown'), [true, 'c'])
 })
 
+test('the host knows when the user works with the keys', async () => {
+  document.setEnvironment({ ...ENVIRONMENT, hover: true })
+  const mouse = { pointerType: 'mouse' }
+  try {
+    body.innerHTML = '<input><textarea></textarea><input readonly><select><option>one</option><option>two</option></select><button>go</button><input type="checkbox"><input type="range"><a href="#">link</a><div role="listbox" tabindex="0"></div><p>text</p>'
+    await inStep(assert)
+    const [field, area, fixed, choice, button, box, slider, link, list, plain] = body.children
+    /** As the engine: the focus moves after the press. */
+    const click = (element, meanwhile) => {
+      host.pointer('pointerdown', element._id, { ...mouse, buttons: 1 })
+      if (element === plain) host.blur()
+      else host.focus(element._id)
+      const held = host.keyboardInput
+      meanwhile?.()
+      host.pointer('pointerup', element._id, mouse)
+      host.pointer('click', element._id, { ...mouse, detail: 1 })
+      return [held, host.keyboardInput]
+    }
+    const row = (index) => [...document._bridge.overlays].at(-1).root.querySelectorAll('[role=option]')[index]
+    for (const element of [button, box, slider, link, fixed, plain]) assert.deepEqual(click(element), [false, false], element.localName)
+    for (const element of [field, area, list]) assert.deepEqual(click(element), [true, true], element.localName)
+    assert.deepEqual(click(button), [false, false], 'a button after a field')
+
+    // The list of a select, closed by the mouse and by the keys.
+    assert.deepEqual(click(choice), [true, true])
+    host.tap(row(1)._id, mouse)
+    assert.deepEqual([choice.value, document.activeElement, host.keyboardInput], ['two', choice, false])
+    click(choice)
+    const first = row(0)._id
+    host.key(first, 'Enter')
+    host.pointer('click', first, { pointerId: -1, pointerType: '' })
+    assert.deepEqual([document._bridge.overlays.size, host.keyboardInput], [0, true], 'the arrow keys go on')
+
+    // With Tab from a field to its button, and back with the mouse.
+    click(field)
+    host.key(field._id, 'Tab')
+    host.focus(button._id)
+    assert.equal(host.keyboardInput, true)
+    assert.deepEqual(click(button), [false, false])
+    // Escape with nothing to close. The next click in the field takes the keys again.
+    click(field)
+    host.key(field._id, 'Escape')
+    assert.deepEqual([document.activeElement, host.keyboardInput], [field, false])
+    assert.deepEqual(click(field), [true, true])
+    field.remove()
+    host.flush()
+    assert.equal(host.keyboardInput, false)
+  } finally {
+    document.setEnvironment(ENVIRONMENT)
+    body.innerHTML = ''
+  }
+})
+
 test('context menu of a text field', async () => {
-  // A clipboard of the test, not the one of the computer.
-  const board = { text: '', readText: async () => board.text, writeText: async (text) => void (board.text = text) }
-  const had = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
-  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: board } })
+  const board = testClipboard()
   document.setEnvironment({ ...ENVIRONMENT, hover: true })
   try {
     body.innerHTML = '<input value="one two" maxlength="9"><textarea readonly>text</textarea><input type="password" value="secret"><input type="checkbox"><p>plain</p>'
@@ -535,7 +595,7 @@ test('context menu of a text field', async () => {
     assert.equal(menu(), null)
   } finally {
     document.setEnvironment(ENVIRONMENT)
-    if (had) Object.defineProperty(globalThis, 'navigator', had)
+    board.restore()
   }
   await inStep(assert)
 })

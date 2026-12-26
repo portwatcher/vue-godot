@@ -2,15 +2,15 @@ import type { MenuEdit, NodeId } from '@vue-godot/css'
 import { HTMLAudioElement } from './audio.js'
 import type { Bridge } from './bridge.js'
 import type { Document } from './document.js'
-import { clipboard, type ParsedUrl, queueTask, resolveUrl, warn } from './env.js'
-import { Event, InputEvent, type KeyboardEvent, SubmitEvent } from './events.js'
+import { clipboard, clipboardRefused, copyText, type ParsedUrl, queueTask, resolveUrl, warn } from './env.js'
+import { Event, InputEvent, type KeyboardEvent, PointerEvent, SubmitEvent } from './events.js'
 import { HTMLImageElement } from './image.js'
 import { Menu } from './menu.js'
 import type { Overlay } from './overlay.js'
 import { openColors, openOptions, tellChange } from './pickers.js'
 import { reflect, type Prototype } from './reflect.js'
 import { isLetter, stepTo, TypeAhead } from './rows.js'
-import { DocumentFragment, DOMException, Element, HTMLElement, type ParentNode } from './tree.js'
+import { DocumentFragment, DOMException, Element, type ElementMaker, HTMLElement, type ParentNode, quickElement, QuickSvg } from './tree.js'
 import { defaultMessage, EMAIL, firstReason, hideMessage, noProblems, showMessage, URL_TEXT, type ValidityState } from './validation.js'
 import { HTMLVideoElement } from './video.js'
 import { GodotViewElement } from './view.js'
@@ -219,6 +219,9 @@ abstract class TextControl extends FormControl {
   private get isText(): boolean {
     return this.native && /^(textarea|text|search|tel|url|password|email|number)$/.test(this.type) && !this._matchesState('disabled')
   }
+  override _takesKeys(): boolean {
+    return this.isText && !this.hasAttribute('readonly')
+  }
   override _keepSelection(): (() => void) | null {
     const { _bridge: bridge } = this.ownerDocument
     const old = this.isText && this.ownerDocument.activeElement === this ? bridge.read()?.getTextState(this._id) : null
@@ -229,20 +232,20 @@ abstract class TextControl extends FormControl {
       bridge.host?.setTextState(this._id, { selectionStart: old.selectionStart, selectionEnd: old.selectionEnd })
     }
   }
-  override _contextMenu(x: number, y: number): void {
+  override _contextMenu(x: number, y: number): boolean {
     const state = this.isText ? this.ownerDocument._bridge.read()?.getTextState(this._id) : null
-    if (!state) return
+    if (!state) return false
     const board = clipboard()
     const fixed = this.hasAttribute('readonly')
     const chosen = this.type === 'password' ? '' : state.value.slice(state.selectionStart, state.selectionEnd)
-    const failed = (error: unknown): void => warn(`The clipboard refused: ${error instanceof Error ? error.message : String(error)}`)
-    const copy = (): void => void board?.writeText(chosen).catch(failed)
+    const copy = (): void => copyText(chosen)
     new Menu(this, {
       cut: board && chosen && !fixed ? () => (copy(), this.edit('deleteByCut', '')) : null,
       copy: board && chosen ? copy : null,
-      paste: board && !fixed ? () => void board.readText().then((text) => this.edit('insertFromPaste', text), failed) : null,
+      paste: board && !fixed ? () => void board.readText().then((text) => this.edit('insertFromPaste', text), clipboardRefused) : null,
       selectAll: state.value ? () => this.setSelectionRange(0, state.value.length) : null,
     }, x, y)
+    return true
   }
   /** The engine writes `text` over the selection as the user does: with the events and limits of typing, and one step to undo. */
   private edit(inputType: MenuEdit, text: string): void {
@@ -318,8 +321,12 @@ export class HTMLInputElement extends TextControl {
   declare min: string
   declare max: string
   declare step: string
+  declare accept: string
+  declare multiple: boolean
   /** Files that the user picked. */
   files: unknown[] | null = null
+  /** The dialog is open. On Windows the page below it still gets clicks. */
+  private picking = false
 
   override get type(): string {
     const type = this.getAttribute('type')?.toLowerCase() ?? ''
@@ -421,7 +428,10 @@ export class HTMLInputElement extends TextControl {
     const { type } = this
     if (type === 'file') {
       if (!platform.pickFiles) return warn('`document.platform.pickFiles` is not set')
+      if (this.picking) return
+      this.picking = true
       void asked(() => platform.pickFiles!(this)).then((files) => {
+        this.picking = false
         if (!files?.length) return void this.dispatchEvent(new Event('cancel', { bubbles: true }))
         this.files = [...files]
         this._check()
@@ -714,8 +724,17 @@ export class HTMLSelectElement extends FormControl {
   showPicker(): void {
     if (isDisabled(this)) throw new DOMException('The control is disabled', 'InvalidStateError')
     if (this.list) return
-    this.list = openOptions(this, () => (this.list = null))
+    const { _bridge: bridge } = this.ownerDocument
+    this.list = openOptions(this, () => {
+      this.list = null
+      bridge.checkKeys()
+    })
     this.list.show()
+    bridge.checkKeys()
+  }
+  /** The list opens when the press ends. */
+  override _takesKeys(pressed: boolean): boolean {
+    return this.list !== null || pressed
   }
   override _activate(): void {
     if (this.isConnected) this.showPicker()
@@ -853,6 +872,9 @@ export class HTMLLabelElement extends HTMLElement {
     const { control } = this
     // A click on the control itself has already done its work.
     if (!control || isDisabled(control)) return
+    // The user selected some of its text. A second or third click selects too, but does its work in Chrome.
+    const selection = this.ownerDocument.getSelection()
+    if (event instanceof PointerEvent && event.pointerType === 'mouse' && event.detail === 1 && !selection.isCollapsed && selection.containsNode(this, true)) return
     // The same holds for a link or another control in the label.
     const inner = event.target instanceof Element ? event.target.closest('a[href],button,input,select,textarea,summary,label') : null
     if (inner && inner !== this) return
@@ -1043,39 +1065,53 @@ class HTMLFieldSetElement extends HTMLElement {
   declare disabled: boolean
 }
 
-type HTMLElementClass = new (document: Document, tag: string) => HTMLElement
-const CLASSES = new Map<string, HTMLElementClass>([
-  ['a', HTMLAnchorElement],
+type HTMLElementMaker = ElementMaker<HTMLElement>
+const QuickHtml = quickElement(HTMLElement)
+const QuickHidden = quickElement(HiddenElement)
+/** A class with fields of its own makes its elements itself. */
+const MAKERS = new Map<string, HTMLElementMaker>([
+  ['a', quickElement(HTMLAnchorElement)],
   ['audio', HTMLAudioElement],
-  ['button', HTMLButtonElement],
-  ['details', HTMLDetailsElement],
+  ['button', quickElement(HTMLButtonElement)],
+  ['details', quickElement(HTMLDetailsElement)],
   ['dialog', HTMLDialogElement],
-  ['fieldset', HTMLFieldSetElement],
-  ['form', HTMLFormElement],
+  ['fieldset', quickElement(HTMLFieldSetElement)],
+  ['form', quickElement(HTMLFormElement)],
   ['godot-view', GodotViewElement],
-  ['head', HiddenElement],
+  ['head', QuickHidden],
   ['img', HTMLImageElement],
   ['input', HTMLInputElement],
-  ['label', HTMLLabelElement],
-  ['optgroup', HTMLOptGroupElement],
+  ['label', quickElement(HTMLLabelElement)],
+  ['optgroup', quickElement(HTMLOptGroupElement)],
   ['option', HTMLOptionElement],
-  ['progress', HTMLProgressElement],
-  ['script', HiddenElement],
+  ['progress', quickElement(HTMLProgressElement)],
+  ['script', QuickHidden],
   ['select', HTMLSelectElement],
-  ['style', HiddenElement],
-  ['summary', HTMLSummaryElement],
+  ['style', QuickHidden],
+  ['summary', quickElement(HTMLSummaryElement)],
   ['template', HTMLTemplateElement],
   ['textarea', HTMLTextAreaElement],
   ['video', HTMLVideoElement],
 ])
+// A clone needs no look into this table.
+for (const maker of [QuickHtml, QuickSvg, ...MAKERS.values()]) Object.defineProperty(maker.prototype, '_make', { value: maker })
+
+// The usual elements without a class of their own. They work without this list too, but then `createElement` writes their names in lower case.
+const USUAL = 'article aside b br code div em footer h1 h2 h3 h4 h5 h6 header hr i li main nav ol p pre section small span strong table tbody td th thead tr ul'
+for (const tag of USUAL.split(' ')) MAKERS.set(tag, QuickHtml)
 
 export function createHtmlElement(document: Document, tag: string): HTMLElement {
-  return new (CLASSES.get(tag) ?? HTMLElement)(document, tag)
+  return new (MAKERS.get(tag) ?? QuickHtml)(document, tag)
+}
+/** For a name as a script writes it. Vue gives lower case, and `toLowerCase()` costs a tenth of an element. */
+export function createWritten(document: Document, name: string): HTMLElement {
+  const known = MAKERS.get(name)
+  return known ? new known(document, name) : createHtmlElement(document, name.toLowerCase())
 }
 
 /** Elements that are an `HTMLElement` without members of their own. Their classes are only for `instanceof`, which looks at the tag. */
 const PLAIN = { HTMLDivElement: 'div', HTMLSpanElement: 'span', HTMLParagraphElement: 'p', HTMLUListElement: 'ul', HTMLOListElement: 'ol', HTMLLIElement: 'li', HTMLHeadingElement: 'h1 h2 h3 h4 h5 h6' }
-export const plainClasses: Record<string, HTMLElementClass> = Object.fromEntries(Object.entries(PLAIN).map(([name, tags]) => {
+export const plainClasses: Record<string, HTMLElementMaker> = Object.fromEntries(Object.entries(PLAIN).map(([name, tags]) => {
   const names = tags.split(' ')
   return [name, class extends HTMLElement {
     static override [Symbol.hasInstance](value: unknown): boolean {

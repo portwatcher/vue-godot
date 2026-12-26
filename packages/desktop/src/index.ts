@@ -32,7 +32,7 @@ export type {
   WindowAnchor,
 } from './window/geometry.js'
 export { listScreens } from './window/screens.js'
-export { KEYBOARD_INPUT_META, isTextInputControl } from './window/keyboard.js'
+export { KEYBOARD_INPUT_META, KEYBOARD_INPUT_SIGNAL, isTextInputControl } from './window/keyboard.js'
 export type { KeyboardFocusController, KeyboardFocusMode } from './window/keyboard.js'
 export { NO_DRAG_META, enableWindowDrag, isInteractiveControl } from './window/drag.js'
 export type { WindowDragOptions } from './window/drag.js'
@@ -98,6 +98,9 @@ export {
 } from './loopback/oauth.js'
 export type { AuthorizationUrlInput, LoopbackAuthorizationOptions, LoopbackAuthorizationResult, PkcePair } from './loopback/oauth.js'
 export { escapeHtml, isAllowedHost, parseRequestHead } from './loopback/http.js'
+
+export { createDesktopFilesAdapter } from './platform/files.js'
+export type { DesktopFilesOptions } from './platform/files.js'
 
 export {
   activateApp,

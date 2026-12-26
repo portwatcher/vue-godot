@@ -1,4 +1,5 @@
-import { Callable, DisplayServer, OS } from 'godot'
+import { Callable, DisplayServer, instance_from_id, OS } from 'godot'
+import type { Window } from 'godot'
 import {
   isDeepLinkAdapter,
   isNotificationAdapter,
@@ -21,6 +22,8 @@ import {
   hasDisplayServerFeature,
 } from './utils/displayServer.js'
 import { registeredAdapter } from './utils/adapterAccess.js'
+import { getRootWindow, getSceneTree } from './utils/scheduler.js'
+import { connectSignal } from './utils/signals.js'
 
 export type { AppState, AppStateEvent, NotificationChannel } from './adapters.js'
 
@@ -114,12 +117,10 @@ export interface GodotOpenUrlSubscription {
 
 export type GodotOpenUrlHandler = (event: NativeOpenUrlEvent) => void
 
-interface WindowLifecycleDispatcher {
-  callable: Callable
-  handlers: Set<GodotAppLifecycleHandler>
-}
+const MAIN_WINDOW_ID = 0
 
-const windowLifecycleDispatchers = new Map<number, WindowLifecycleDispatcher>()
+/** Wayland answers `window_is_focused()` for the window under the pointer, and the Web always with true. */
+const DISPLAYS_WITHOUT_FOCUS_ANSWER: readonly string[] = ['Wayland', 'web']
 
 function safeString(read: () => string): string {
   try {
@@ -148,7 +149,7 @@ function safePackedStrings(read: () => unknown): string[] {
 function normalizeWindowId(windowId: number | undefined): number {
   return typeof windowId === 'number' && Number.isFinite(windowId)
     ? Math.trunc(windowId)
-    : 0
+    : MAIN_WINDOW_ID
 }
 
 function normalizeOpenUrlEvent(event: NativeOpenUrlEvent): NativeOpenUrlEvent {
@@ -170,69 +171,84 @@ function normalizeShareData(data: NativeShareData): NativeShareData {
   }
 }
 
-function dispatchWindowLifecycleEvent(
-  windowId: number,
-  windowEvent: DisplayServer.WindowEvent,
-): void {
-  const dispatcher = windowLifecycleDispatchers.get(windowId)
-  const type = toAppLifecycleEventType(windowEvent)
-  if (!dispatcher || !type) {
-    return
-  }
-
-  const event: GodotAppLifecycleEvent = {
-    type,
-    windowEvent,
-    windowId,
-    timestamp: Date.now(),
-  }
-
-  for (const handler of dispatcher.handlers) {
-    handler(event)
-  }
-}
-
-function installWindowLifecycleDispatcher(
-  windowId: number,
-): WindowLifecycleDispatcher | null {
-  const existing = windowLifecycleDispatchers.get(windowId)
-  if (existing) {
-    return existing
-  }
-
-  const callable = new Callable(
-    Callable.create((windowEvent: DisplayServer.WindowEvent) => {
-      dispatchWindowLifecycleEvent(windowId, windowEvent)
-    }),
-  )
-
+function findWindow(windowId: number): Window | null {
+  if (windowId === MAIN_WINDOW_ID) return getRootWindow()
   try {
-    DisplayServer.window_set_window_event_callback(callable, windowId)
+    // DisplayServer knows the instance only for a window that a Window node made.
+    return instance_from_id(
+      DisplayServer.window_get_attached_instance_id(windowId),
+    ) as Window | null
   } catch {
     return null
   }
-
-  const dispatcher = {
-    callable,
-    handlers: new Set<GodotAppLifecycleHandler>(),
-  }
-  windowLifecycleDispatchers.set(windowId, dispatcher)
-  return dispatcher
 }
 
-function clearWindowLifecycleDispatcher(windowId: number): void {
-  windowLifecycleDispatchers.delete(windowId)
-  try {
-    DisplayServer.window_set_window_event_callback(
-      new Callable(
-        Callable.create(
-          (_windowEvent: DisplayServer.WindowEvent) => undefined,
-        ),
-      ),
-      windowId,
-    )
-  } catch {
-    return
+/** Null where the system does not say. */
+function readSystemFocus(windowId: number): boolean | null {
+  return DISPLAYS_WITHOUT_FOCUS_ANSWER.includes(getDisplayServerName())
+    ? null
+    : safeBoolean(() => DisplayServer.window_is_focused(windowId))
+}
+
+/**
+ * Listens to the signals of the Window node. `DisplayServer.window_set_window_event_callback()` has one place for each
+ * window, and the node needs it: without it the window does not close, and gets no hover and no cursor.
+ */
+function connectWindow(
+  windowId: number,
+  handler: (type: GodotAppLifecycleEventType, windowEvent: DisplayServer.WindowEvent) => void,
+): (() => void) | null {
+  const node = findWindow(windowId)
+  if (!node) return null
+
+  let connected = true
+  // While it is not known, the first event always counts: most apps listen when they already have the focus.
+  let focused = readSystemFocus(windowId)
+  const dispatch = (windowEvent: DisplayServer.WindowEvent) => {
+    // Godot still calls a handler that another one disconnected during the same event.
+    if (!connected) return
+    const type = toAppLifecycleEventType(windowEvent)
+    if (type === 'focus' || type === 'blur') {
+      // A window that Godot draws inside this one, for example an open menu, takes only the focus of the node.
+      const now = type === 'focus' || readSystemFocus(windowId) === true
+      if (now === focused) return
+      focused = now
+    }
+    if (type) handler(type, windowEvent)
+  }
+  const { WindowEvent } = DisplayServer
+  const signals: [unknown, DisplayServer.WindowEvent][] = [
+    [node.mouse_entered, WindowEvent.WINDOW_EVENT_MOUSE_ENTER],
+    [node.mouse_exited, WindowEvent.WINDOW_EVENT_MOUSE_EXIT],
+    [node.focus_entered, WindowEvent.WINDOW_EVENT_FOCUS_IN],
+    [node.focus_exited, WindowEvent.WINDOW_EVENT_FOCUS_OUT],
+    [node.close_requested, WindowEvent.WINDOW_EVENT_CLOSE_REQUEST],
+    [node.go_back_requested, WindowEvent.WINDOW_EVENT_GO_BACK_REQUEST],
+    [node.dpi_changed, WindowEvent.WINDOW_EVENT_DPI_CHANGE],
+    [node.titlebar_changed, WindowEvent.WINDOW_EVENT_TITLEBAR_CHANGE],
+  ]
+  const disconnects = signals.map(([signal, windowEvent]) =>
+    connectSignal(signal, () => dispatch(windowEvent)),
+  )
+  return () => {
+    connected = false
+    for (const disconnect of disconnects) disconnect()
+  }
+}
+
+let backListeners = 0
+let quitOnGoBack = true
+
+/** With `quit_on_go_back` Godot ends the app at a back request, before a handler can take it. */
+function keepAppAtBackRequest(): () => void {
+  const tree = getSceneTree()
+  if (!tree) return () => undefined
+  if (backListeners++ === 0) {
+    quitOnGoBack = tree.quit_on_go_back
+    tree.quit_on_go_back = false
+  }
+  return () => {
+    if (--backListeners === 0) tree.quit_on_go_back = quitOnGoBack
   }
 }
 
@@ -337,11 +353,7 @@ export function openExternalUrl(uri: string): boolean {
 }
 
 export function isWindowLifecycleSupported(): boolean {
-  try {
-    return typeof DisplayServer.window_set_window_event_callback === 'function'
-  } catch {
-    return false
-  }
+  return findWindow(MAIN_WINDOW_ID) !== null
 }
 
 export function toAppLifecycleEventType(
@@ -369,30 +381,29 @@ export function toAppLifecycleEventType(
   }
 }
 
+/**
+ * Calls the handler at the events of a window, the main window by default. Null when there is no such window.
+ *
+ * Godot does what it always does at these events: a close request ends the app unless `auto_accept_quit` of the
+ * SceneTree is false. Only a back request of the main window waits for the handler: `quit_on_go_back` is false while one
+ * is there.
+ */
 export function onAppLifecycleEvent(
   handler: GodotAppLifecycleHandler,
   options: GodotAppLifecycleOptions = {},
 ): GodotAppLifecycleSubscription | null {
   const windowId = normalizeWindowId(options.windowId)
-  const dispatcher = installWindowLifecycleDispatcher(windowId)
-  if (!dispatcher) {
-    return null
-  }
-
-  dispatcher.handlers.add(handler)
-  let connected = true
+  const disconnect = connectWindow(windowId, (type, windowEvent) => {
+    handler({ type, windowEvent, windowId, timestamp: Date.now() })
+  })
+  if (!disconnect) return null
+  let release = windowId === MAIN_WINDOW_ID ? keepAppAtBackRequest() : null
 
   return {
     disconnect() {
-      if (!connected) {
-        return
-      }
-
-      connected = false
-      dispatcher.handlers.delete(handler)
-      if (dispatcher.handlers.size === 0) {
-        clearWindowLifecycleDispatcher(windowId)
-      }
+      disconnect()
+      release?.()
+      release = null
     },
   }
 }
@@ -547,8 +558,9 @@ export function onAppStateChange(
 ): DeviceSubscription | null {
   const adapter = registeredAdapter('system', isSystemAdapter)
   if (adapter) return adapter.subscribeAppState(handler)
-  return onAppLifecycleEvent(({ type, timestamp }) => {
-    if (type === 'focus') handler({ state: 'active', at: timestamp })
-    if (type === 'blur') handler({ state: 'inactive', at: timestamp })
+  const disconnect = connectWindow(MAIN_WINDOW_ID, (type) => {
+    if (type === 'focus') handler({ state: 'active', at: Date.now() })
+    if (type === 'blur') handler({ state: 'inactive', at: Date.now() })
   })
+  return disconnect && { disconnect }
 }

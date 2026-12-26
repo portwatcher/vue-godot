@@ -4,7 +4,8 @@ import { document } from '../src/install'
 import { SurfaceHost } from '@vue-godot/css/host'
 import { Callable, Control, DisplayServer, Engine, FileAccess, OS, RenderingServer, Vector2, Vector2i } from 'godot'
 import { createApp, h, reactive, vModelText, withDirectives } from 'vue'
-import type { HTMLDialogElement, HTMLElement, HTMLInputElement, HTMLSelectElement } from '../src/index'
+import type { ClipboardEvent, HTMLDialogElement, HTMLElement, HTMLInputElement, HTMLSelectElement } from '../src/index'
+import { createFilePicker } from '../src/godot'
 import { runDesktopPage } from './desktop-page'
 import { createHost, type SurfaceJob } from './hosts'
 import { middle, Mouse, NOTCH } from './mouse'
@@ -94,6 +95,53 @@ async function checkMenuEdits(root: HTMLElement, mouse: Mouse, frames: (count: n
   await mouse.key('d')
   equal('menu: a listener writes the value first', [pasted, first.value], ['ab', 'cd'])
   app.unmount()
+}
+
+/** Text of the page that is selected: the menu of the right button, the key that copies, and what a page makes of both. */
+async function checkCopy(root: HTMLElement, mouse: Mouse, menu: () => HTMLElement | undefined, frames: (count: number) => Promise<void>, equal: (name: string, found: unknown, expected: unknown) => void): Promise<void> {
+  let board = ''
+  Object.assign(globalThis.navigator.clipboard, { writeText: async (text: string) => void (board = text) })
+  root.innerHTML = '<p class="m-4">one <b>two</b></p><p class="m-4">three</p><nav class="m-4 select-none">bar</nav><canvas class="m-4 block h-10 w-40"></canvas>'
+  await frames(3)
+  const [first, second, bar, picture] = root.children as HTMLElement[]
+  const selection = document.getSelection()
+  const items = (): string[] => (menu()?.firstElementChild!.children ?? []).map((row) => row.textContent!)
+  const told: string[] = []
+  const tell = (event: { type: string; target: unknown }): void => void told.push(`${event.type} ${(event.target as HTMLElement).localName}`)
+  root.addEventListener('copy', tell)
+  const bold = first.querySelector('b') as HTMLElement
+  const select = (): void => selection.setBaseAndExtent(second.firstChild, 5, bold.firstChild, 0)
+
+  select()
+  // Beside the letters the right button takes the selection away, as in Chrome.
+  const letters = document.createRange()
+  letters.selectNodeContents(second.firstChild)
+  await mouse.click(letters, 'right')
+  equal('page menu: only Copy, and the selection stays', [items(), String(selection)], [['Copy'], 'two\n\nthree'])
+  await mouse.click(menu()!.firstElementChild!.firstElementChild as HTMLElement)
+  equal('page menu: Copy', [board, told.splice(0), menu() === undefined, String(selection)], ['two\n\nthree', ['copy b'], true, 'two\n\nthree'])
+  await mouse.click(bar, 'right')
+  equal('page menu: none where nothing can be selected', [items(), String(selection)], [[], 'two\n\nthree'])
+  await mouse.key('ContextMenu')
+  const [box, line] = [menu()?.firstElementChild!.getBoundingClientRect(), selection.getRangeAt(0).getClientRects()[0]]
+  equal('page menu: a key opens it below the text', [items(), box && [Math.round(box.x - line.left), Math.round(box.y - line.bottom)]], [['Copy'], [0, 0]])
+  await mouse.key('Escape')
+  await mouse.click(picture, 'right')
+  equal('page menu: none on a picture, which takes the selection away', [items(), selection.isCollapsed], [[], true])
+
+  // Always prevented: otherwise the engine writes to the clipboard of the computer.
+  root.addEventListener('copy', (event) => {
+    const { clipboardData } = event as ClipboardEvent
+    clipboardData!.setData('text/plain', `${String(selection).length} letters`)
+    event.preventDefault()
+  })
+  select()
+  await mouse.key('c', { command: true })
+  equal('copy by a key: the page writes something else', [board, told.splice(0)], ['10 letters', ['copy b']])
+  selection.removeAllRanges()
+  await mouse.key('c', { command: true })
+  equal('copy by a key: not without a selection', [board, told.splice(0)], ['10 letters', []])
+  root.replaceChildren()
 }
 
 export default class Desktop extends Control {
@@ -228,6 +276,29 @@ export default class Desktop extends Control {
     await mouse.key('r')
     equal('list: Page Down, and a letter that starts again at the top', [last, marked().slice(0, 5)], ['Row 59', 'Row 0'])
     await mouse.key('Escape')
+
+    // A window that takes the keyboard only on demand, as of `@vue-godot/desktop`, reads this of the control.
+    const keys = (): boolean => host.control.get_meta('vue_godot_keyboard_input', false) === true
+    const [press, choice, line] = await show('<button class="btn m-4">Go</button><select class="select m-4 w-40"><option>One</option><option>Two</option></select><input class="input m-4 w-60">')
+    let changes = 0
+    host.control.connect('vue_godot_keyboard_input_changed', new Callable(() => changes++))
+    const after = async (element: HTMLElement): Promise<boolean> => {
+      await mouse.click(element)
+      return keys()
+    }
+    equal('keys: a button leaves them to the other app', [await after(press), changes], [false, 0])
+    equal('keys: a list takes them', [await after(choice), overlay() !== undefined], [true, true])
+    await mouse.key('Escape')
+    equal('keys: Escape closes the list first', [overlay() === undefined, keys()], [true, true])
+    await mouse.key('Escape')
+    equal('keys: then it gives them back', keys(), false)
+    await after(choice)
+    await mouse.click(overlay()!.querySelectorAll('button')[1] as HTMLElement)
+    equal('keys: a click takes an entry and gives them back', [(choice as HTMLSelectElement).value, keys()], ['Two', false])
+    equal('keys: a field takes them', await after(line), true)
+    await mouse.key('Tab', { shift: true })
+    equal('keys: they stay on the way with Tab', [document.activeElement === choice, keys()], [true, true])
+    equal('keys: a button after it', await after(press), false)
 
     const [input] = (await show('<input type="color" value="#ff0000" class="m-4">')) as HTMLInputElement[]
     await mouse.click(input)
@@ -383,6 +454,7 @@ export default class Desktop extends Control {
     equal('menu: `change` after Paste, when the focus leaves', [field.value, told.splice(0)], ['first', ['input insertFromPaste', 'change', 'blur']])
     const [holder] = await show('<div></div>')
     await checkMenuEdits(holder, mouse, this.frames, equal)
+    await checkCopy(holder, mouse, overlay, this.frames, equal)
     Object.assign(globalThis.navigator.clipboard, { readText: async () => board })
     page.replaceChildren(field, other)
     await this.frames(3)
@@ -479,6 +551,22 @@ export default class Desktop extends Control {
     const made = await this.count(this.frames(40))
     equal('scroll by the engine: timers, frame callbacks and promises', [events > 10, made], [true, { timers: 0, frames: 0, promises: 0 }])
 
+    // A scroll bar: the box gets the press and the release, and nothing in between.
+    const onBar: string[] = []
+    const types = ['pointerdown', 'mousedown', 'pointermove', 'mousemove', 'pointerup', 'mouseup', 'click']
+    const note = (event: Event): void => void onBar.push(`${event.type} ${event.target === view}`)
+    for (const type of types) document.addEventListener(type, note)
+    const viewed = view.getBoundingClientRect()
+    view.scrollTop = 1
+    await mouse.move(viewed.right - 7, viewed.top + 12)
+    onBar.length = 0
+    await mouse.down()
+    await mouse.move(viewed.right - 7, viewed.top + 112)
+    const dragged = view.scrollTop
+    await mouse.up()
+    for (const type of types) document.removeEventListener(type, note)
+    equal('scroll bar: a drag moves the content, and its events', [Math.round(dragged / 1000), onBar], [27, ['pointerdown true', 'mousedown true', 'pointerup true', 'mouseup true']])
+
     // `<KeepAlive>` takes a box away in the frame in which a script scrolled it. The engine sends no event for that any more.
     const heard: number[] = []
     view.addEventListener('scroll', () => heard.push(view.scrollTop))
@@ -494,6 +582,33 @@ export default class Desktop extends Control {
     await this.frames(6)
     page.append(view)
     equal('scroll by a script: at once, also when the box was away', [first, await scrolled(900)], [[500], [900]])
+
+    // -------------------------------------------------------- file field
+    const store = (name: string, text: string): string => {
+      const path = `user://${name}`
+      const written = FileAccess.open(path, FileAccess.ModeFlags.WRITE)!
+      written.store_string(text)
+      written.close()
+      return path
+    }
+    const asked: unknown[] = []
+    const chosenFiles = [['a.txt', 'Grüße'], ['empty.txt', '']].map(([name, text]) => ({ name, type: 'text/plain', lastModified: 1000, path: store(`desktop-${name}`, text) }))
+    document.platform = {
+      pickFiles: createFilePicker(async (options) => {
+        asked.push(options)
+        return chosenFiles
+      }, { maxBytes: 100 }),
+    }
+    const [chooser] = (await show('<input type="file" accept=".txt" multiple class="m-4">')) as HTMLInputElement[]
+    const changed = new Promise<void>((done) => chooser.addEventListener('change', () => done()))
+    await mouse.click(chooser)
+    await changed
+    const picked = chooser.files as File[]
+    equal('file field: the picked files', [asked, await Promise.all(picked.map(async (entry) => [entry.name, entry.type, entry.size, entry.lastModified, await entry.text()]))], [
+      [{ accept: '.txt', multiple: true, maxBytes: 100 }],
+      [['a.txt', 'text/plain', 7, 1000, 'Grüße'], ['empty.txt', 'text/plain', 0, 1000, '']],
+    ])
+    document.platform = {}
 
     page.remove()
     const found = await runDesktopPage(document as unknown as Parameters<typeof runDesktopPage>[0], mouse)

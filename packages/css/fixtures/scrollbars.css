@@ -1,0 +1,5 @@
+.hide::-webkit-scrollbar { display: none }
+.flat::-webkit-scrollbar { width: 0; height: 0 }
+.slim::-webkit-scrollbar { width: 8px; background: red }
+/* As daisyUI has it. An engine that does not know `if()` keeps the rest of the rule. */
+.page { scrollbar-gutter: if(style(--page-has-scroll: 1): stable; else: unset); scrollbar-color: color-mix(in srgb, currentColor 50%, #0000) #0000 }

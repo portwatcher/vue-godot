@@ -8,10 +8,12 @@ import type {
   HostEventType,
   MenuEdit,
   NodeId,
+  PageSelection,
   PointerHostEvent,
   Rect,
   ScrollTarget,
   TextControlState,
+  TextPlace,
   TopLayerKind,
 } from '@vue-godot/css'
 import { ChangeBatch } from '@vue-godot/css'
@@ -56,6 +58,15 @@ class MirrorBatch extends ChangeBatch {
   private unlink(node: FakeNode): void {
     if (node.parent) node.parent.children.splice(node.parent.children.indexOf(node), 1)
     node.parent = null
+  }
+  override addElement(id: NodeId, tag: string, attributes: readonly string[], parent: NodeId, before: NodeId): void {
+    this.createElement(id, tag)
+    for (let at = 0; at < attributes.length; at += 2) this.setAttribute(id, attributes[at], attributes[at + 1])
+    if (parent) this.insert(id, parent, before)
+  }
+  override addText(id: NodeId, text: string, parent: NodeId, before: NodeId): void {
+    this.createText(id, text)
+    this.insert(id, parent, before)
   }
   override createElement(id: NodeId, tag: string): void {
     super.createElement(id, tag)
@@ -140,6 +151,8 @@ export class FakeHost implements ElementHost {
   readonly batch = new MirrorBatch()
   onEvent: ((event: HostEvent) => EventAnswer) | null = null
   focused: NodeId = 0
+  /** What `setKeyboardInput` got last. */
+  keyboardInput = false
   environment: Environment | null = null
   readonly rects = new Map<NodeId, Rect>()
   readonly metrics = new Map<NodeId, Partial<BoxMetrics>>()
@@ -154,12 +167,14 @@ export class FakeHost implements ElementHost {
   readonly captured = new Map<number, NodeId>()
   /** The control that `editText` changed, until its `change`. */
   private edited: NodeId = 0
+  selection: PageSelection | null = null
   flushes = 0
   bytes = 0
 
   loadTable(): void {}
   addFont(): void {}
   warmFonts(): void {}
+  setScrollbars(): void {}
   setEnvironment(environment: Environment): void {
     this.environment = environment
   }
@@ -243,6 +258,9 @@ export class FakeHost implements ElementHost {
     this.focused = 0
     if (target) this.send({ type: 'focusout', target, related: 0 } satisfies FocusHostEvent)
   }
+  setKeyboardInput(on: boolean): void {
+    this.keyboardInput = on
+  }
   showTopLayer(id: NodeId, kind: TopLayerKind): void {
     this.flush()
     if (!this.topLayer.some((entry) => entry.id === id)) this.topLayer.push({ id, kind })
@@ -294,6 +312,43 @@ export class FakeHost implements ElementHost {
     const target = this.edited
     this.edited = 0
     if (target && target === this.focused) this.send({ type: 'change', target, data: null, inputType: '' })
+  }
+  getSelection(): PageSelection | null {
+    return this.selection
+  }
+  setSelection(selection: PageSelection | null): void {
+    this.flush()
+    this.selection = selection
+  }
+  getSelectedText(): string {
+    const { selection } = this
+    return selection ? this.textsBetween(selection.anchor, selection.focus).map(({ node, from, to }) => node.text.slice(from, to)).join('') : ''
+  }
+  /** The box of each text that a test put into `rects`. */
+  getTextRects(start: TextPlace, end: TextPlace): Rect[] {
+    this.flush()
+    return this.textsBetween(start, end).flatMap(({ node }) => this.rects.get(node.id) ?? [])
+  }
+  private textsBetween(...places: TextPlace[]): { node: FakeNode; from: number; to: number }[] {
+    const found: { node: FakeNode; from: number; to: number }[] = []
+    let passed = 0
+    const visit = (node: FakeNode): void => {
+      const here = places.filter((place) => place.node === node.id).map((place) => place.offset).sort((a, b) => a - b)
+      if (node.tag === '#text') {
+        const from = passed ? 0 : (here[0] ?? node.text.length)
+        const to = passed + here.length < 2 ? node.text.length : (here.at(-1) ?? 0)
+        passed += here.length
+        if (from < to) found.push({ node, from, to })
+        return
+      }
+      for (let index = 0; index <= node.children.length; index++) {
+        passed += here.filter((offset) => offset === index).length
+        if (index < node.children.length) visit(node.children[index])
+      }
+    }
+    const root = this.batch.nodes.get(this.batch.root)
+    if (root) visit(root)
+    return found
   }
   dispose(): void {}
 

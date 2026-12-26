@@ -78,6 +78,11 @@ class GodotObject {
   has_meta(name) { return name in this.__meta }
   get_meta(name) { return this.__meta[name] }
   set_meta(name, value) { this.__meta[name] = value }
+  add_user_signal(name) { (this.__signals ??= {})[name] = new FakeSignal() }
+  has_signal(name) { return name in (this.__signals ?? {}) }
+  connect(name, callable) { this.__signals[name].connect(callable) }
+  disconnect(name, callable) { this.__signals[name].disconnect(callable) }
+  emit_signal(name, ...args) { this.__signals[name].emit(...args) }
 }
 
 export class Vector2 { constructor(x = 0, y = 0) { this.x = x; this.y = y } }
@@ -314,6 +319,8 @@ export class InputEventMagnifyGesture extends InputEvent {
   constructor(factor = 1, x = 0, y = 0) { super(); this.factor = factor; this.position = new Vector2(x, y) }
 }
 
+export const instance_from_id = () => null
+
 export class SceneTree extends GodotObject {
   constructor() { super(); this.root = new Window(); this.root.windowId = 0; this.process_frame = new FakeSignal() }
 }
@@ -332,6 +339,8 @@ export const Engine = {
 
 export const OS = {
   has_feature(name) { return state.features.has(name) },
+  SystemDir: { SYSTEM_DIR_DOCUMENTS: 2, SYSTEM_DIR_DOWNLOADS: 3 },
+  get_system_dir(dir) { return dir === 3 ? '/home/Downloads' : '/home/Documents' },
   get_environment(name) { return state.env[name] ?? '' },
   get_executable_path() { return state.env.__executable ?? '/Applications/Demo.app/Contents/MacOS/Demo' },
   get low_processor_usage_mode() { return state.os.low_processor_usage_mode },
@@ -357,6 +366,8 @@ export class FileAccess {
   static ModeFlags = { READ: 1, WRITE: 2 }
   static file_exists(path) { return path in state.files }
   static get_file_as_string(path) { return state.files[path] ?? '' }
+  static get_size(path) { return path in state.files ? state.files[path].length : -1 }
+  static get_modified_time() { return 1700000000 }
   static open(path) {
     return { store_string(text) { state.files[path] = text }, close() {} }
   }
@@ -364,13 +375,18 @@ export class FileAccess {
 export class DirAccess {
   static make_dir_recursive_absolute() { return 0 }
   static remove_absolute(path) { delete state.files[path]; return 0 }
+  static dir_exists_absolute() { return false }
+  static copy_absolute(from, to) { if (!(from in state.files)) return 7; state.files[to] = state.files[from]; return 0 }
 }
 
 function screen(index) { return state.display.screens[index] }
 export class DisplayServer {
-  static Feature = { FEATURE_STATUS_INDICATOR: 22, FEATURE_WINDOW_DRAG: 27 }
+  static Feature = { FEATURE_STATUS_INDICATOR: 22, FEATURE_NATIVE_DIALOG_FILE: 25, FEATURE_WINDOW_DRAG: 27 }
+  static FileDialogMode = { FILE_DIALOG_MODE_OPEN_FILE: 0, FILE_DIALOG_MODE_OPEN_FILES: 1, FILE_DIALOG_MODE_SAVE_FILE: 4 }
+  static INVALID_WINDOW_ID = -1
   static HandleType = { WINDOW_HANDLE: 1 }
   static WindowMode = { WINDOW_MODE_WINDOWED: 0, WINDOW_MODE_MINIMIZED: 1 }
+  static WindowFlags = { WINDOW_FLAG_POPUP: 5 }
   static WindowEvent = {}
   static get_name() { return state.display.name }
   static has_feature(feature) { return state.display.features.has(feature) }
@@ -387,7 +403,10 @@ export class DisplayServer {
   static window_get_mode(id) { return state.display.modes[id] ?? 0 }
   static window_set_mode(mode, id = 0) { state.display.modes[id] = mode }
   static window_move_to_foreground(id = 0) { state.display.foreground.push(id) }
-  static window_is_focused() { return true }
+  static window_is_focused(id = 0) { return state.display.focusedWindow === undefined || state.display.focusedWindow === id }
+  static window_get_flag(flag, id = 0) { return flag === 5 && Boolean(state.display.popups?.includes(id)) }
+  static get_window_list() { return [0, ...(state.display.windowIds ?? [])] }
+  static file_dialog_show(...values) { state.display.dialogs = [...(state.display.dialogs ?? []), values]; return state.display.dialogError ?? 0 }
   static mouse_get_position() { return new Vector2i(state.display.mouse.x, state.display.mouse.y) }
   static is_window_transparency_available() { return state.display.transparency }
   static create_status_indicator(icon, tooltip, callback) {

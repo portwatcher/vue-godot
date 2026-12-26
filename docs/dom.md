@@ -46,6 +46,7 @@ runtime 0.3.0 that brought the mount in the phone test from 7.9 to 5.7 ms of Jav
 `node scripts/scroll.mjs` drags and throws a list of 200 cards and writes the time of each part of a frame. With `--export` it makes an
 APK and the same page for a browser, and `scripts/scroll-device.sh` runs both on a device and takes the times at which the display
 showed each picture. `scripts/scroll-sum.mjs` makes the tables.
+`scripts/scroll-compare.mjs` compares two versions, see [Two versions on Android](./performance.md#two-versions-on-android).
 `godot-js-runtime` 0.3.0 runs promise jobs once for each frame, after drawing. So Vue answers an event of the engine one frame late.
 The test `delay` shows it: it sends keys through the input queue of Godot and counts the pictures drawn between the event and the update of Vue.
 With 0.3.0 on a MacBook that is 1 for each key; 0 would be an update in the same frame.
@@ -62,6 +63,9 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 
 - **The engine only knows nodes that are in the document.** Vue builds a tree detached. When it is inserted, one walk writes
   it to the batch. A template, a clone or a tree that nobody inserts costs no native call.
+- **One function makes a node, not its class.** The constructor of `HTMLElement` runs those of the four classes above it, for each node of a
+  mount. The function sets the same fields on an object with the same prototype, so `instanceof`, `constructor` and `new Text(document, …)` stay as they are.
+  A class with fields of its own, such as `HTMLInputElement`, still makes its elements itself. A test compares both ways for each tag.
 - **`removeChild` destroys the nodes in the engine**, and a later insert writes them again. So nothing leaks, and no finalizer
   is needed. A number of a destroyed node comes back only in a microtask, because the engine can still have events for it in its queue. As in a browser, scroll position and running transitions are lost. A move keeps the node, and a move into a
   detached parent keeps it too (`detach`): `<KeepAlive>` does that.
@@ -93,6 +97,11 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 - **Keys of a `<select>`** are those of Chrome on Windows and Linux, on every system. Closed: arrows, Home, End, the Page keys and the first letters change the value;
   Space, Enter, F4 and Alt with an arrow open the list. Open: the same keys and the mouse move a mark, Enter, Space, Tab or a click take it, and Escape,
   Alt with an arrow or a click beside the list change nothing. Chrome on macOS opens the list of the system instead.
+- **A window that takes the keyboard only on demand** (`focus: 'on-demand'` in `@vue-godot/desktop`) learns from the page when the user works with the
+  keys: while a text field has the focus, while the list of a `<select>` is open, and while the focus is on an element with `role="listbox"`, `option`,
+  `textbox`, `searchbox` or `spinbutton`. A button, a link, a check box and a slider are done with the mouse and leave the keyboard to the other app.
+  Who came with the keys keeps them, for example with Tab from a field to its button. A click elsewhere gives them back, and so does Escape when
+  there is nothing to close.
 - **`title`**: where `Environment.hover` is true, the text comes below the mouse when it rests for half a second. A press, a key, the wheel or
   ten seconds hide it. A `title` that changes meanwhile shows the new text the next time. Class for the app: `vg-tooltip`.
 - **The context menu of a text field** has Cut, Copy, Paste and Select all. It opens where `Environment.hover` is true, with the right button, the menu
@@ -102,6 +111,12 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
   `insertFromPaste`), `change` when the focus leaves, `maxlength`, and each is one step to undo. The text goes through `navigator.clipboard`
   of `@vue-godot/browser`; without it, and where there is nothing to do, an entry is grey. A password cannot be cut or copied. Other
   words: `document.menuText`. Classes: `vg-menu`, `vg-menu-item`. A touch screen has no such menu.
+- **Text of the page** that the mouse selects is in the engine, with [its rules](./css-engine.md#selected-text-of-the-page-works), and `getSelection()` asks for
+  it. The events are those of Chrome: `selectstart` bubbles from the text below the mouse, or from the element where there is none.
+  `selectionchange` goes to the document and does not bubble, and that of a text field goes to the field. `copy` goes to the element with the start of the text. When a listener prevents it, the `text/plain` that it gave to
+  `clipboardData.setData()` goes to `navigator.clipboard`. Other formats are lost, because the clipboard of Godot has only text. The context menu on selected text has
+  one entry, Copy, which sends the same event. A drag in the text of a `<label>` does not press its control. Methods that change the document, such as
+  `range.insertNode()` and `selection.deleteFromDocument()`, throw a `NotSupportedError`.
 - **What the page does not see** — the list of a `<select>`, the palette of a color field, a validation message, a `title`, a context menu — is a small
   tree outside the document. The engine gets it as a part of `<html>` in the top layer. Queries and `activeElement` do not show it.
 - **The DOM has no Godot code.** What needs the platform comes through `document.platform`: pictures, file, date and
@@ -118,7 +133,8 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 | `src/elements.ts` | Elements with behaviour: form controls, `<dialog>`, `<details>`, `<label>`, `<a>`, `<template>` |
 | `src/overlay.ts`, `src/pickers.ts`, `src/rows.ts`, `src/validation.ts` | What is outside the document: select list, palette, validation message; `rows.ts` has the keys of a list |
 | `src/tooltip.ts` | The text of a `title` below the mouse |
-| `src/menu.ts` | The context menu of a text field |
+| `src/selection.ts`, `src/copy.ts` | `Selection` and `Range`, which ask the engine; the `copy` event and the menu of selected text |
+| `src/menu.ts` | The context menu |
 | `src/image.ts`, `src/audio.ts`, `src/video.ts`, `src/view.ts` | `<img>`, `<audio>`, `<video>` and `<godot-view>` |
 | `src/observers.ts`, `src/mutations.ts` | `ResizeObserver`, `IntersectionObserver`, `MutationObserver` |
 | `src/platform.ts`, `src/godot` | What the platform provides, and its Godot part: loaders for pictures and sounds, `SceneView` |
@@ -185,13 +201,14 @@ or because no test on the engine uses them.
 
 | Area | In | Later | Out |
 |---|---|---|---|
-| Tree | `append`, `prepend`, `before`, `after`, `replaceWith`, `insertBefore`, `appendChild`, `removeChild`, `replaceChild`, `replaceChildren`, `remove`, `cloneNode`, `contains`, `isConnected`, `getRootNode`, `compareDocumentPosition`, `insertAdjacentElement`, `insertAdjacentHTML`, `children` and siblings, fragments, `<template>` | | Live collections (`childNodes` and `children` are snapshots), shadow DOM, custom elements, `Range`, `TreeWalker` |
+| Tree | `append`, `prepend`, `before`, `after`, `replaceWith`, `insertBefore`, `appendChild`, `removeChild`, `replaceChild`, `replaceChildren`, `remove`, `cloneNode`, `contains`, `isConnected`, `getRootNode`, `compareDocumentPosition`, `insertAdjacentElement`, `insertAdjacentHTML`, `children` and siblings, fragments, `<template>` | | Live collections (`childNodes` and `children` are snapshots), shadow DOM, custom elements, `TreeWalker` |
 | Text | `textContent`, `innerText`, `innerHTML`, `outerHTML` (read) | | Repair of broken HTML, `document.write` |
+| Selection | `getSelection()` with its ends, `type`, `toString`, `getRangeAt`, `addRange`, `removeAllRanges`, `setBaseAndExtent`, `selectAllChildren`, `collapse`, `extend`, `containsNode`; `createRange()` with `setStart`, `setEnd`, `selectNode`, `selectNodeContents`, `collapse`, `cloneRange`, `toString`, `getClientRects`, `getBoundingClientRect` | `::selection`, Shift and an arrow, a finger | What changes the document: `insertNode`, `extractContents` and the like |
 | Attributes | `get`/`set`/`has`/`remove`/`toggleAttribute`, `…NS`, `id`, `className`, `classList`, `dataset`, `style`, `hidden`, `title` with its text below the mouse, `lang`, `dir`, `tabIndex` | `inert`, `contentEditable` | Code in `on…` attributes, `Attr` nodes |
 | Queries | `querySelector(All)`, `matches`, `closest`, `getElementById`, `getElementsBy…`, `elementFromPoint` (contract); all combinators, attributes, `:not`, `:is`, `:where`, `:has`, `:nth-child`, form states, `:hover`, `:active` | `:nth-of-type`, `:has(> x)` | Pseudo elements |
-| Measure | `getBoundingClientRect`, `scrollTop`; `getClientRects`, `offset…`, `client…` (contract); `getComputedStyle` | Rects of an inline text range | |
+| Measure | `getBoundingClientRect`, `scrollTop`; `getClientRects`, `offset…`, `client…` (contract); `getComputedStyle` | | |
 | Scroll | `scrollIntoView`, `scrollTop =`, `scrollTo`, `scrollBy`, `window.scrollTo` | | |
-| Events | All event classes of the contract, capture, `once`, `passive`, `signal`, `on…` properties, `CustomEvent`, `click()` | `ClipboardEvent`, `DragEvent` and `DataTransfer`, touch events | `document.createEvent` |
+| Events | All event classes of the contract, capture, `once`, `passive`, `signal`, `on…` properties, `CustomEvent`, `click()` | `cut`, `paste`, `DragEvent`, touch events | `document.createEvent` |
 | Pointer | Pointer and mouse events, enter and leave, capture, `auxclick`, `contextmenu` | More than one primary pointer | |
 | Focus | `focus`, `blur`, `activeElement`, focus events | `autofocus` outside a dialog | |
 | `<dialog>` | `showModal`, `show`, `close`, `requestClose`, `returnValue`, `cancel`, `close`, dialogs in dialogs, a press on the backdrop, Back, `method="dialog"` | Popover attributes | |
@@ -205,6 +222,24 @@ or because no test on the engine uses them.
 | Observers | `ResizeObserver`, `IntersectionObserver`, `MutationObserver` | | |
 | Classes for `instanceof` | Those of the elements in this table, `HTMLDivElement`, `HTMLSpanElement`, `HTMLParagraphElement`, the lists and `HTMLHeadingElement`; `ShadowRoot`, which nothing is an instance of | | The classes of other elements |
 | Document | `title`, `URL`, `baseURI`, `location`, `cookie` (memory; `keepCookies(createCookieFile())` keeps those with `Max-Age` or `Expires` for the next start), `visibilityState`, `hidden`, `head`, `body`, `defaultView`, `adoptNode`, `importNode`, `matchMedia`, `innerWidth`, `devicePixelRatio` | `execCommand('copy')` | Frames, `document.open` |
+
+### Pages that change with the selection of text
+
+With a mouse only, but for the last row, and as in Chrome. What a finger does stays as it was.
+
+| Page | What happens now | What to do against it |
+|---|---|---|
+| It moves something with the mouse itself: a splitter, a list to sort, a board, a map, a slider made of `<div>`s. Also with `setPointerCapture()` or `touch-action: none` | The drag selects the text that it passes | `user-select: none` on what starts the drag, or `preventDefault()` on `pointerdown`, `mousedown` or `selectstart` |
+| A double click opens or renames something | It also selects the word, a third one the paragraph | `user-select: none` |
+| It prevents `pointerdown` | A press no longer gives the focus to a field or a button, and does not move an `<input type="range">` | Do not prevent it there |
+| It uses the right button | On selected text the menu with Copy opens. On macOS the press selects the word below it first, so the menu opens on all text, also of a button | `preventDefault()` on `contextmenu`, as for a text field |
+| It has its own Cmd+A, Ctrl+A, Cmd+C or Ctrl+C | The key also selects the page, or copies what is selected | `preventDefault()` on `keydown` |
+| Its text has no `cursor` of its own | The mouse is an I-beam on it | `cursor: default`. `user-select: none` does it too |
+| A `<label>` with text | A drag in the text does not press the control. A click does | |
+| It looks for `getSelection`, `createRange`, `Range` or `ClipboardEvent` | It finds them, and goes the way of a browser | |
+
+A drag selects nothing when it starts on a link, a button, a control, a picture, a `<canvas>`, a `<godot-view>`, `draggable="true"` or
+`user-select: none`. An app without text to select sets `user-select: none` on `<html>`, and `user-select: text` where the user may copy.
 
 ### Parts that the engine draws
 
@@ -379,7 +414,7 @@ every week. Or a `document` whose elements own Godot nodes, as this package does
 
 ## Tests
 
-- `npm test`: 81 tests on `FakeHost`. One makes 6,000 random changes, one 60 random orders of a keyed list. The tree in
+- `npm test`: unit tests on `FakeHost`. One makes 6,000 random changes, one 60 random orders of a keyed list. The tree in
   the engine must equal the document, every operation must name a known node, and no id may stay behind. `test/pages.test.mjs` changes the page 50 times and
   asks the garbage collector for the old elements; it also has teleported dialogs, removal during an event and composition.
 - `npm run test:vue`: the unit tests of `@vue/runtime-dom` 3.5.48. All of them pass on jsdom (302 of 302).
@@ -414,9 +449,9 @@ every week. Or a `document` whose elements own Godot nodes, as this package does
 
 - `npm run test:desktop`: one page with a mouse and a keyboard. `bench/desktop-page.ts` runs in Chrome too, with the input of Playwright, and
   every answer has to be the same: the order of `scroll` and frame callbacks after each way in which a script scrolls, `:hover` and `:active`, a press of the right button
-  in a selection, the events of each button, a notch of the wheel and a mouse that rests. `bench/desktop.ts` runs on the engine alone: the lists of `<select>`,
+  in a selection, the events of each button, a notch of the wheel, a mouse that rests, and the text that the mouse or a script selects, with its events and boxes. `bench/desktop.ts` runs on the engine alone: the lists of `<select>`,
   the same list and the palette from inside a modal dialog and an entry that a press outside closes, the text of a `title`, the context menu with a clipboard of its
-  own, undo after its Cut and Paste, and that the first picture after a jump in a long list has its rows.
+  own, undo after its Cut and Paste, the menu and the `copy` event of selected text, and that the first picture after a jump in a long list has its rows.
 
 - `npm run test:nuxt -- <folder with nuxt>`: the client bundle of a small Nuxt app (`bench/nuxt`) runs unchanged on `FakeHost`,
   and with `--godot` on the engine with real taps. A CommonJS bundle has to define `import.meta.url`, because Vite resolves its chunks against it.
@@ -439,8 +474,10 @@ every week. Or a `document` whose elements own Godot nodes, as this package does
 | When a callback of `requestAnimationFrame` scrolls, Chrome sends `scroll` in the next frame. Here it comes before the picture of this one | A list that fills itself is never drawn empty |
 | `matches(':active')` is true while any button is down, as in Chrome. In CSS `:active` is only for the main button | The engine sets its state itself |
 | When the mouse goes to another element, Chrome sends the pointer events of both elements and then the mouse events. Here one element comes after the other | The engine sends one event for each element |
-| The side buttons of a mouse send no events | The engine does not pass them on yet |
-| Paste sends no `paste` event, Cut no `cut` | There is no `ClipboardEvent` |
+| In a text field Copy sends no `copy` event, Paste no `paste`, Cut no `cut` | The engine does these itself |
+| While a text field has the focus, `getSelection()` is empty. In Chrome it has a caret beside the field | The engine has one selection, and the field has it |
+| `getRangeAt(0)` is a new `Range` each time, and does not change with the document or the selection | A script that keeps it calls `addRange()` or `setBaseAndExtent()` |
+| A drag that starts in selected text selects anew, with a `selectstart` when the mouse moves. Chrome drags the text | There is no `DragEvent` |
 | `close` of a dialog and `toggle` need `setTimeout` | `@vue-godot/browser` has to be installed before the DOM |
 
 The end-to-end tests of `Transition` in vuejs/core need a real browser and did not run. A unit test covers one leave transition.

@@ -5,8 +5,8 @@ declare const sendInput: (kind: string, ...values: unknown[]) => Promise<void>
 
 const input: DesktopInput = {
   move: (x, y) => sendInput('move', x, y),
-  down: (button = 'left') => sendInput('down', button),
-  up: (button = 'left') => sendInput('up', button),
+  down: (button = 'left', count = 1) => sendInput('down', button, count),
+  up: (button = 'left', count = 1) => sendInput('up', button, count),
   wheel: () => sendInput('wheel'),
   key: (name, held = {}) => sendInput('key', name, held),
 }

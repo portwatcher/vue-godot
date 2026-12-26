@@ -55,6 +55,8 @@ struct VgcssItemState {
 	float clip_rect[4];
 	uint32_t masked;
 	float scroll[2];
+	/// The item is in the box of its parent and not in the content: above it, not moved and not cut with it.
+	uint32_t above;
 };
 
 struct VgcssTextInput {
@@ -99,6 +101,10 @@ struct VgcssHost {
 	/// Item, element, standard deviation, box, place and visible part of the picture, its corners.
 	void (*draw_blurred)(void *, uint32_t, uint32_t, float, const VgcssBox *, const float *, const float *, const float (*)[2]);
 	void (*show_item)(void *, uint32_t, bool);
+	/// As `hit_char`, for a part that `cut` made shorter: its number of characters before that comes first.
+	uint32_t (*hit_whole)(void *, uint32_t, uint32_t, float);
+	/// Left and right of the characters from one to another. Text in two directions can have several pairs.
+	size_t (*selection)(void *, uint32_t, uint32_t, uint32_t, float (*)[2], size_t);
 };
 
 struct VgcssStats {
@@ -111,6 +117,7 @@ VgcssEngine *vgcss_new(const VgcssHost *);
 void vgcss_free(VgcssEngine *);
 int32_t vgcss_load(VgcssEngine *, const uint8_t *, size_t, bool user_agent);
 void vgcss_set_env(VgcssEngine *, float width, float height, bool dark, bool reduced_motion, bool hover);
+void vgcss_set_scrollbars(VgcssEngine *, bool shows);
 void vgcss_set_screen(VgcssEngine *, float pixel_ratio, const float *safe_area);
 int32_t vgcss_apply(VgcssEngine *, const uint8_t *numbers, size_t length, const uint8_t *texts, size_t texts_length);
 void vgcss_restyle(VgcssEngine *);
@@ -153,6 +160,14 @@ void vgcss_picked(VgcssEngine *, uint32_t id, const uint8_t *data, size_t length
 void vgcss_set_text_state(VgcssEngine *, uint32_t id, const uint8_t *data, size_t length, int32_t start, int32_t end);
 /// False for an unknown `kind`, which is an `InputEvent.inputType`.
 bool vgcss_edit_text(VgcssEngine *, uint32_t id, const uint8_t *kind, size_t kind_length, const uint8_t *data, size_t length);
+/// Something of the page is selected.
+bool vgcss_has_selection(const VgcssEngine *);
+/// Where the selection of the page began and where it ends, each a node and a place in it: UTF-16 units of a text, or children.
+bool vgcss_selection(const VgcssEngine *, uint32_t *ends);
+/// Without two nodes of the document nothing is selected.
+void vgcss_set_selection(VgcssEngine *, const uint32_t *ends);
+void vgcss_selected_text(VgcssEngine *, const uint8_t **data, size_t *length);
+size_t vgcss_text_rects(VgcssEngine *, const uint32_t *ends, float (*out)[4], size_t capacity);
 void vgcss_computed(VgcssEngine *, uint32_t id, const uint8_t *name, size_t name_length, uint32_t pseudo, const uint8_t **data, size_t *length);
 bool vgcss_set_picture(VgcssEngine *, uint32_t id, float width, float height);
 bool vgcss_set_control(VgcssEngine *, uint32_t id, bool on);

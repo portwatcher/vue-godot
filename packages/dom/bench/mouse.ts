@@ -17,6 +17,7 @@ export interface Held {
   ctrl?: boolean
   shift?: boolean
 }
+
 /** Pixels of one step of the wheel. */
 export const NOTCH = OS.get_name() === 'macOS' ? 40 : 100
 interface Boxed {

@@ -55,6 +55,9 @@ pub struct Vtable {
     cut: extern "C" fn(*mut c_void, u32, f32, bool) -> f32,
     draw_blurred: extern "C" fn(*mut c_void, u32, u32, f32, *const BoxPaint, *const f32, *const f32, *const [f32; 2]),
     show_item: extern "C" fn(*mut c_void, u32, bool),
+    hit_whole: extern "C" fn(*mut c_void, u32, u32, f32) -> u32,
+    /// Fills at most `capacity` pairs and returns how many there are.
+    selection: extern "C" fn(*mut c_void, u32, u32, u32, *mut [f32; 2], usize) -> usize,
 }
 
 #[repr(C)]
@@ -188,6 +191,12 @@ impl Host for ForeignHost {
     }
     fn hit_char(&mut self, seg: u32, x: f32) -> u32 {
         (self.table.hit_char)(self.table.user, seg, x)
+    }
+    fn hit_whole(&mut self, seg: u32, count: u32, x: f32) -> u32 {
+        (self.table.hit_whole)(self.table.user, seg, count, x)
+    }
+    fn selection(&mut self, seg: u32, start: u32, end: u32) -> Vec<[f32; 2]> {
+        collect(|out, capacity| (self.table.selection)(self.table.user, seg, start, end, out, capacity))
     }
     fn breaks(&mut self, text: &str, words: bool) -> Vec<u32> {
         collect(|out, capacity| (self.table.breaks)(self.table.user, text.as_ptr(), text.len(), words, out, capacity))
@@ -359,6 +368,14 @@ pub unsafe extern "C" fn vgcss_load(engine: *mut Engine, data: *const u8, length
 #[no_mangle]
 pub unsafe extern "C" fn vgcss_set_env(engine: *mut Engine, width: f32, height: f32, dark: bool, reduced_motion: bool, hover: bool) {
     (*engine).set_env(Env { width, height, dark, reduced_motion, hover });
+}
+
+/// Scroll bars for a mouse. On by default.
+/// # Safety
+/// `engine` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_set_scrollbars(engine: *mut Engine, shows: bool) {
+    (*engine).show_bars(shows);
 }
 
 /// Physical pixels for each CSS pixel, and the safe area: top, right, bottom, left.
@@ -797,6 +814,52 @@ pub unsafe extern "C" fn vgcss_edit_text(engine: *mut Engine, id: u32, kind: *co
     let node = engine.node_of(id);
     let [kind, text] = [(kind, kind_length), (data, length)].map(|(data, length)| std::str::from_utf8(bytes(data, length)).unwrap_or(""));
     engine.edit_text(node, kind, text)
+}
+
+/// Whether something of the page is selected.
+/// # Safety
+/// `engine` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_has_selection(engine: *const Engine) -> bool {
+    (*engine).has_selection()
+}
+
+/// Where the selection of the page began and where it ends: a node and a place in it, in UTF-16 units or children. False without one.
+/// # Safety
+/// `engine` must be live, and `out` must hold 4 numbers.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_selection(engine: *const Engine, out: *mut u32) -> bool {
+    let Some(ends) = (*engine).selection() else { return false };
+    std::ptr::copy_nonoverlapping(ends.as_ptr(), out, 4);
+    true
+}
+
+/// The same places as `vgcss_selection` gives them. Without two nodes of the document nothing is selected.
+/// # Safety
+/// `engine` must be live, and `ends` must hold 4 numbers.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_set_selection(engine: *mut Engine, ends: *const [u32; 4]) {
+    (*engine).set_page_selection(*ends);
+}
+
+/// # Safety
+/// `engine` must be live. The text stays until the next call that returns one.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_selected_text(engine: *mut Engine, data: *mut *const u8, length: *mut usize) {
+    let engine = &mut *engine;
+    engine.answer = engine.selected_text();
+    *data = engine.answer.as_ptr();
+    *length = engine.answer.len();
+}
+
+/// Fills at most `capacity` boxes of the text between two places, and returns how many there are.
+/// # Safety
+/// `engine` must be live, `ends` must hold 4 numbers, and `out` the boxes.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_text_rects(engine: *mut Engine, ends: *const [u32; 4], out: *mut [f32; 4], capacity: usize) -> usize {
+    let rects = (*engine).text_rects(*ends);
+    std::ptr::copy_nonoverlapping(rects.as_ptr(), out, rects.len().min(capacity));
+    rects.len()
 }
 
 /// `getComputedStyle`: `pseudo` is 0 for the element, 1 for `::before` and 2 for `::after`. The text lives until the next call.

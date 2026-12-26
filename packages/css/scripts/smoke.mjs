@@ -265,9 +265,69 @@ for (const [index, rule] of BESIDE.entries()) {
   assert.ok(seen.some((is, at) => is && !seen[at - 1]) && seen.some((is, at) => !is && seen[at - 1]), `Chrome shows ${rule} in some steps: ${seen}`)
 }
 
+// ------------------------------------------------ text that the mouse selects
+
+const chosen = await preparePage('chosen', {
+  html: '<main><p id="one">one two three</p><p>four five</p><input type="range"><div id="host"></div><p class="none">not this</p></main>',
+  css: 'body { margin: 0; font: 20px/30px "Inter Variable" } p { margin: 0 } input { display: block; width: 200px; height: 30px; margin: 0 } #host { width: 200px; height: 30px } .none { user-select: none }',
+})
+const [first, second, range, holder, barred] = [(n) => n.attributes.id === 'one', (n) => n.tag === 'p' && !n.attributes.id, (n) => n.tag === 'input', (n) => n.attributes.id === 'host', (n) => n.attributes.class === 'none'].map((test) => chosen.chrome.nodes.find((n) => n.tag && test(n)))
+const START = [1, 15]
+const END = [390, 45]
+/** A drag of the mouse. */
+const mouse = (from, to) => ({ do: 'mouse', events: [['down', ...from, 1, false], ['move', ...to, 1, false], ['up', ...to, 1, false]] })
+const both = 'one two three\n\nfour five'
+const nothing = (s) => assert.deepEqual([s.selected, s.events.filter((e) => e.startsWith('select'))], ['', []])
+const chosenSteps = [
+  // Without a selection the shortcuts are for the app.
+  [{ do: 'key', key: 'C', command: true }, (s) => assert.equal(s.handled, false)],
+  [{ do: 'drag', at: START, by: [200, 30], wait: 0.1 }, nothing],
+  [{ do: 'control', id: holder.id }, nothing],
+  ...[range, holder, barred].map((node) => [mouse(middle(node), START), nothing]),
+  [mouse(START, END), (s) => {
+    assert.deepEqual([s.selected, s.focused], [both, 0])
+    assert.deepEqual(s.selection, [first.id + 1, 0, second.id + 1, 9])
+    assert.deepEqual(s.events, [`selectstart:${first.id + 1}`, 'selectionchange:1'])
+  }],
+  // Two times, and one warning: there is no clipboard here.
+  ...[1, 2].map(() => [{ do: 'key', key: 'C', command: true }, (s) => assert.deepEqual([s.events, s.handled, s.selected], [[`copy:${first.id}`], true, both])]),
+  [{ do: 'key', key: 'K', command: true }, (s) => assert.equal(s.handled, false)],
+  // A finger leaves it alone.
+  [{ do: 'drag', at: START, by: [100, 0], wait: 0.1 }, (s) => assert.equal(s.selected, both)],
+  [apply((batch) => batch.setText(second.id + 1, 'other')), (s) => assert.deepEqual([s.selected, s.events], ['one two three\n\n', ['selectionchange:1']])],
+  [mouse(START, START), (s) => assert.equal(s.selected, '')],
+  [{ do: 'key', key: 'A', command: true }, (s) => assert.deepEqual([s.selected, s.handled], ['one two three\n\nother', true])],
+]
+const chosenJob = { ...chosen.job, mode: 'input', prevent: [], listen: ['selectstart', 'selectionchange', 'copy'], texts: [], scroller: 1, selection: true }
+chosenJob.errors = ['WARNING: This display has no clipboard, so copy, cut and paste do nothing.']
+
+// ------------------------------------------------ scroll bars
+
+/** The box of the page above: 100 of 1,000 pixels show, so the thumb has its smallest length on a track of 84 pixels. */
+const BAR = box.rect[0] + box.rect[2] - 7
+const press = (from, to) => ({ do: 'mouse', events: [['move', BAR, from, 1, false], ['down', BAR, from, 1, false], ['move', BAR, to, 1, false], ['up', BAR, to, 1, false]] })
+const wheel = [{ do: 'wheel', at: [100, 50], wait: 0.4 }, (s) => assert.ok(s.scroll >= NOTCH, `${s.scroll}`)]
+const barSteps = [
+  wheel,
+  [press(15, 35), (s) => {
+    assert.ok(Math.abs(s.scroll - NOTCH - 310) < 2, `20 of 58 pixels are 310 of 900: ${s.scroll}`)
+    assert.deepEqual([s.cursor, s.events.filter((e) => !e.startsWith('pointerover'))], [ARROW, [`pointerdown:${box.id}`, `pointerup:${box.id}`]])
+  }],
+  [press(80, 80), (s) => assert.deepEqual(s.events, [`pointerdown:${box.id}`, `pointerup:${box.id}`])],
+  [{ do: 'wait', seconds: 0.4 }, (s) => assert.ok(Math.abs(s.scroll - NOTCH - 397.5) < 2, `a page more: ${s.scroll}`)],
+  // Away from the bar it goes, and leaves the place to the content.
+  [{ do: 'move', at: [100, 50] }, () => {}],
+  [{ do: 'wait', seconds: 1 }, () => {}],
+  [press(15, 35), (s) => assert.ok(s.events.includes(`click:${wide.id}`) && Math.abs(s.scroll - NOTCH - 397.5) < 2, `${s.scroll} ${s.events}`)],
+  [{ do: 'scrollbars', on: false }, () => {}],
+  wheel,
+  [press(80, 80), (s) => assert.ok(s.events.includes(`click:${wide.id}`), `${s.events}`)],
+]
+const barJob = { ...rest.job, mode: 'input', hover: true, prevent: [], listen: ['pointerover', 'pointerdown', 'pointerup', 'click'], texts: [box.id], scroller: box.id }
+
 let failed = 0
 let total = 0
-for (const [pageJob, list] of [[job, steps], [mediaJob, mediaSteps], [partJob, partSteps], [mouseJob, mouseSteps], [restJob, restSteps], [cursorJob, cursorSteps], [besideJob, besideSteps]]) {
+for (const [pageJob, list] of [[job, steps], [mediaJob, mediaSteps], [partJob, partSteps], [mouseJob, mouseSteps], [restJob, restSteps], [barJob, barSteps], [cursorJob, cursorSteps], [besideJob, besideSteps], [chosenJob, chosenSteps]]) {
   const answer = runGodot({ ...pageJob, steps: list.map(([step]) => step) })
   for (const [index, [step, check]] of list.entries()) {
     total++
@@ -360,6 +420,60 @@ for (const [from, to] of [[420, 480], [420, 320], [160, 420]]) {
     assert.deepEqual(moved, fresh)
   })
 }
+// ------------------------------------------------ absolute boxes without `top` or `left`
+
+const BUTTON = '<button>Open</button>'
+/** `@` is the absolute box, once as a block and once as inline content. */
+const PLACED = [
+  // The menu of a dropdown is below its button.
+  ['', `<div class="dropdown">${BUTTON}@</div>`],
+  ['text-align: right', `<div class="dropdown">${BUTTON}@</div>`],
+  ['display: flex', `<div class="dropdown">${BUTTON}@</div>`],
+  ['position: relative', `${BUTTON}@`],
+  ['position: relative; text-align: right', `${BUTTON}@`],
+  ['position: relative', 'Some words before @ and some after it'],
+  ['position: relative', 'Many words that need more than one line, and a last one@'],
+  ['position: relative', 'Many words that need more than@ one line, and a last one'],
+  ['position: relative; text-align: center', 'Many words that need <b>more than one line@</b>, and a last one'],
+  ['position: relative; text-align: center', 'One line<br>@'],
+  ['position: relative; text-align: center', 'Words before @ a block<p>and in it</p>'],
+  ['position: relative; text-align: center', '<p>After a block</p> @ <p>and before one</p>'],
+  ['position: relative; padding: 7px 11px', ' \n @'],
+  ['position: relative', 'One<i class="placed" style="display: block; top: 0; left: 0"></i>@'],
+  ['position: relative; direction: rtl', '@'],
+  // Each side counts alone.
+  ['position: relative', `${BUTTON}@`, 'left: 3px'],
+  ['position: relative', `${BUTTON}@`, 'right: 3px'],
+  ['position: relative', `${BUTTON}@`, 'left: 0; right: 0; width: auto'],
+  ['position: relative', `${BUTTON}@`, 'top: 3px'],
+  ['position: relative', `${BUTTON}@`, 'top: 100%'],
+  // Other rules: the content does not count.
+  ['position: relative; display: flex', `${BUTTON}@`],
+  ['position: relative; display: flex; justify-content: center; align-items: center', `${BUTTON}@`],
+  ['position: relative; display: grid', `Words${BUTTON}@`],
+]
+const placed = await preparePage('placed', {
+  html: `<main>${PLACED.flatMap(([around, content, own = '']) => ['block', 'inline'].map((display) => `<section style="${around}">${content.replace('@', `<i class="placed" style="display: ${display}; ${own}"></i>`)}</section>`)).join('')}</main>`,
+  css: `body { margin: 0; font: 16px / 20px "${FONT.family}" } main { display: grid; gap: 40px; width: 200px; padding: 10px } p { margin: 0 } b { font-weight: inherit }
+    button { box-sizing: border-box; width: 60px; height: 40px; border: 0; padding: 0; font: inherit; vertical-align: top } .dropdown { position: relative; display: inline-block }
+    .placed { position: absolute; margin-top: 4px; width: 30px; height: 12px }`,
+})
+const placedRects = runGodot({ ...placed.job, mode: 'rects' }).rects
+const sections = placed.chrome.nodes.filter((node) => node.tag === 'section')
+for (const [index, section] of sections.entries()) {
+  const [around, content, own = ''] = PLACED[index >> 1]
+  step(`an absolute ${index % 2 ? 'inline element' : 'block'} (${own}) in "${around}": ${content}`, () => {
+    const boxes = placed.chrome.nodes.filter((node) => node.id >= section.id && node.id < (sections[index + 1]?.id ?? Infinity) && node.attributes?.class === 'placed')
+    assert.ok(boxes.length > 0)
+    const inSection = (rects, { id }) => rects(id).map((value, i) => value - (i < 2 ? rects(section.id)[i] : 0))
+    for (const box of [section, ...boxes]) {
+      const [here, chrome] = [inSection((id) => placedRects[id - 1], box), inSection((id) => placed.chrome.nodes[id - 1].rect, box)]
+      // Letters can be some hundredths of a pixel wider here.
+      assert.ok(chrome.every((value, i) => Math.abs(value - here[i]) < 0.3), `${here} and in Chrome ${chrome}`)
+    }
+  })
+}
+
 // ------------------------------------------------ texts that are shaped already
 
 const shown = await preparePage('same-texts')

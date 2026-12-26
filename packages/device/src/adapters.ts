@@ -302,7 +302,7 @@ export interface PickedFile {
   size: number
   /** Milliseconds since 1970. */
   lastModified: number
-  /** Godot's FileAccess can open it. */
+  /** Godot's FileAccess can open it. A copy for the app on Android, the file of the user itself on a desktop. */
   path: string
 }
 
