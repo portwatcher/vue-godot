@@ -634,8 +634,9 @@ What this says about the steps that lose:
   text server of Godot. Browsers keep the glyphs of words they have seen; here the
   same word on 143 buttons is shaped 143 times. Then comes the script, and
   then the paint: all boxes get drawing commands, also those far below the screen.
-- **Unmount** is the release of boxes and paragraphs. It has few instructions but
-  is slow, because every paragraph takes locks and frees memory.
+- **Unmount** was the release of drawings, boxes and paragraphs. The engine now frees
+  them in parts after the picture without them is drawn, so a key does not wait for it.
+  See [the element interface](css-engine.md#writes-changebatch-works).
 - **At rest** Godot draws 60 frames in a second whether or not something changed.
   New projects do not, see [Draw Only What Changed](#draw-only-what-changed). The
   tables show Godot without that setting. `--engines godot,godot-low --phases idle`

@@ -6,7 +6,7 @@
 
 use crate::dom::{Kind, NodeId, Tree, NONE};
 use crate::edit::run_of;
-use crate::engine::{flag, Engine};
+use crate::engine::{flag, is_gone, Engine};
 use crate::input::{Act, Gesture, PointerKind};
 use crate::layout::{Ifc, Item, Placed};
 use crate::paint::{borders, unmapped};
@@ -1141,9 +1141,10 @@ impl Engine {
         }
     }
 
-    /// The node is gone. No place may hold its number.
-    pub fn forget_spots(&mut self, node: NodeId) {
-        if self.selection.spots().any(|s| s.node == node) {
+    /// Nodes are gone. No place may hold their numbers.
+    pub fn forget_spots(&mut self) {
+        let nodes = &self.nodes;
+        if self.selection.spots().any(|s| is_gone(nodes, s.node)) {
             self.clear_selection();
         }
     }
