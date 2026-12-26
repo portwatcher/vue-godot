@@ -594,7 +594,8 @@ Pages that were added on 2026-12-25 and 2026-12-26, at 412x915:
 pictures page it checks a hosted control, a transition and an animation. It also checks that texts from the cache look as new ones, in
 several scripts, and that another font or density and the limit empty it, and it compares `cursor` of each kind of element with Chrome.
 It also moves the mouse, the focus and a tick over rules with `~`, `+` and `:has()`, and compares the widths with Chrome after each
-step.
+step. One case is left out: `.a:has(:is(.b:hover .c))` applies here as soon as the mouse is over a `.b` around `.a`, but in Chrome 159
+only when something else restyles `.a`.
 
 ## Speed
 
