@@ -7,7 +7,14 @@
 // `WKWebView` for WebKit, and the records that Blink keeps of itself. All times are milliseconds of one clock, the one that
 // macOS calls CLOCK_UPTIME_RAW. `docs/performance.md` says what each time means.
 import fs from 'node:fs'
-import { at, cell, median, table, verdict } from './bench-webview-report.mjs'
+import {
+  at,
+  cell,
+  clockOf,
+  median,
+  table,
+  verdict,
+} from './bench-webview-report.mjs'
 
 /** The shortest time between two keys, and what is added to it: a part of a frame, so that keys arrive at any moment of it. */
 const REST = 200
@@ -258,6 +265,10 @@ export function printLatency(all) {
     const about = [...new Set(own.map((run) => run.drawn ?? run.renderer))]
     console.log(
       `${name}: ${own.length} processes, ${about.join(' and ')}; a frame each ${cell(own.map((run) => run.interval))} ms`,
+    )
+    const clocks = own.map(clockOf)
+    console.log(
+      `  ${cell(clocks.map(({ clock }) => clock))} GHz, ${cell(clocks.map(({ fast }) => fast * 100))} % of the time on fast cores`,
     )
   }
   // WebKit tells when it hands the picture over, and does not wait for the graphics processor. That is an earlier moment.

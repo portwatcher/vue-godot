@@ -42,6 +42,28 @@ export function verdict(ours, theirs) {
   return `${digits(ratio)}x${clear ? (ratio > 1 ? ' win' : ' lose') : ' even'}`
 }
 
+/** What all processes used between two readings. */
+function spentBetween(start, end, key) {
+  const before = new Map(
+    start.processes.map((process) => [process.pid, process[key]]),
+  )
+  return end.processes.reduce(
+    (sum, process) => sum + process[key] - (before.get(process.pid) ?? 0),
+    0,
+  )
+}
+
+/**
+ * The clock of the cores that did the work, in GHz, and the part of the time on fast cores. macOS changes both from one
+ * minute to the next, and the same work then takes up to twice as long, in every engine.
+ */
+export function clockOf({ usage: { mounted, end } }) {
+  const [time, fast, cycles] = ['cpuMs', 'fastMs', 'cycles'].map((key) =>
+    spentBetween(mounted, end, key),
+  )
+  return { clock: cycles / time / 1e6, fast: fast / time }
+}
+
 /** Processor time, instructions and memory between two labels, summed over all processes. */
 export function used({ usage }, name) {
   const start = usage?.[`${name}:start`]
@@ -50,15 +72,7 @@ export function used({ usage }, name) {
       key.startsWith(`${name}:end:`),
     ) ?? []
   if (!start || !end) return null
-  const before = new Map(
-    start.processes.map((process) => [process.pid, process]),
-  )
-  const spent = (key) =>
-    end.processes.reduce(
-      (sum, process) =>
-        sum + process[key] - (before.get(process.pid)?.[key] ?? 0),
-      0,
-    )
+  const spent = (key) => spentBetween(start, end, key)
   return {
     count: Number(label.split(':').at(-1)),
     wall: end.time - start.time,
