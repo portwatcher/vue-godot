@@ -61,9 +61,24 @@ static void flush_and_note(id context, SEL name) {
 	race_note("swap", start, race_uptime());
 }
 
+/** AppKit shows a key to the monitors of the app first. An add-on can have one. */
+static NSMutableArray<NSEvent * (^)(NSEvent *)> *monitors;
+static id (*add_monitor)(id, SEL, NSEventMask, NSEvent * (^)(NSEvent *));
+static id keep_monitor(id class, SEL name, NSEventMask mask, NSEvent * (^handler)(NSEvent *)) {
+	if (mask & NSEventMaskKeyDown) {
+		[monitors addObject:[[handler copy] autorelease]];
+	}
+	return add_monitor(class, name, mask, handler);
+}
+
 /** The last step of a key in the app: AppKit gives it to the window in front, and this one never is. */
 static void (*send_event)(id, SEL, NSEvent *);
 static void send_to_window(id app, SEL name, NSEvent *event) {
+	if (event.type == NSEventTypeKeyDown || event.type == NSEventTypeKeyUp) {
+		for (NSEvent * (^monitor)(NSEvent *) in monitors) {
+			monitor(event);
+		}
+	}
 	if (event.type == NSEventTypeKeyDown) {
 		[event.window.firstResponder keyDown:event];
 	} else if (event.type == NSEventTypeKeyUp) {
@@ -110,6 +125,8 @@ static void *obey(void *nothing) {
 static void take_keys(void) {
 	pthread_t thread;
 	pthread_create(&thread, NULL, obey, NULL);
+	monitors = [NSMutableArray new];
+	add_monitor = (void *)method_setImplementation(class_getClassMethod(NSEvent.class, @selector(addLocalMonitorForEventsMatchingMask:handler:)), (IMP)keep_monitor);
 	send_event = (void *)method_setImplementation(class_getInstanceMethod(NSApplication.class, @selector(sendEvent:)), (IMP)send_to_window);
 	flush_buffer = (void *)method_setImplementation(class_getInstanceMethod(objc_getClass("NSOpenGLContext"), @selector(flushBuffer)), (IMP)flush_and_note);
 }
