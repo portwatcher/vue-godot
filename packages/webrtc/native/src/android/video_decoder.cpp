@@ -2,6 +2,7 @@
 // makes RGBA of it at once, in memory that Godot takes as it is.
 #include "../h264.h"
 #include "../video_decoder.h"
+#include "../ways.h"
 
 #include <media/NdkImageReader.h>
 #include <media/NdkMediaCodec.h>
@@ -24,9 +25,25 @@ using h264::Part;
 using Clock = std::chrono::steady_clock;
 
 constexpr const char *MIME = "video/avc";
-/// The first one of the system, which has hardware when there is some. Then the ones of Android itself: another app can
-/// have all of the hardware.
-constexpr const char *CODECS[] = { nullptr, "c2.android.avc.decoder", "OMX.google.h264.decoder" };
+struct Way {
+	/// Null for the first one of the system.
+	const char *codec;
+	/// Whether it has to give a picture as soon as it has it.
+	bool is_quick;
+};
+/// The first one of the system has hardware when there is some. Then the ones of Android itself: another app can have all of
+/// the hardware.
+constexpr Way WAYS[] = {
+	{ nullptr, true },
+	{ nullptr, false },
+	{ "c2.android.avc.decoder", true },
+	{ "c2.android.avc.decoder", false },
+	{ "OMX.google.h264.decoder", true },
+	{ "OMX.google.h264.decoder", false },
+};
+constexpr size_t WAY_COUNT = sizeof(WAYS) / sizeof(WAYS[0]);
+/// For all streams of the app.
+Ways ways(WAY_COUNT);
 constexpr int32_t BUFFERS = 3;
 /// How long a thread waits for the decoder before it looks whether it has to end, in microseconds.
 constexpr int64_t LOOK = 10'000;
@@ -94,6 +111,9 @@ struct Decoder {
 	std::thread thread;
 	std::atomic<bool> is_ending = false;
 	std::atomic<bool> is_broken = false;
+	/// Its place in WAYS, and whether `ways` knows how this one went.
+	size_t way = 0;
+	std::atomic<bool> is_judged = false;
 	std::mutex lock;
 	std::condition_variable changed;
 	/// The units in the codec: their time for it, which only rises, and their RTP time.
@@ -102,7 +122,8 @@ struct Decoder {
 	bool has_end = false;
 
 	bool open(const std::vector<Bytes> &new_sets);
-	bool open_codec(const char *name, bool is_quick, const std::vector<Bytes> &with, const h264::Sequence &size);
+	bool open_codec(const std::vector<Bytes> &with, const h264::Sequence &size);
+	void judge(bool has_picture);
 	void close(bool finish);
 	bool put(const Bytes &data, int64_t ticks, uint32_t flags);
 	void take_pictures();
@@ -115,7 +136,8 @@ void append(Bytes &data, const uint8_t *from, size_t size) {
 	data.insert(data.end(), from, from + size);
 }
 
-bool Decoder::open_codec(const char *name, bool is_quick, const std::vector<Bytes> &with, const h264::Sequence &size) {
+bool Decoder::open_codec(const std::vector<Bytes> &with, const h264::Sequence &size) {
+	const auto [name, is_quick] = WAYS[way];
 	const int32_t width = int32_t(size.width), height = int32_t(size.height);
 	ANativeWindow *window = nullptr;
 	if (AImageReader_new(width, height, AIMAGE_FORMAT_YUV_420_888, BUFFERS, &reader) != AMEDIA_OK || AImageReader_getWindow(reader, &window) != AMEDIA_OK) {
@@ -138,7 +160,7 @@ bool Decoder::open_codec(const char *name, bool is_quick, const std::vector<Byte
 	AMediaFormat_setBuffer(format, "csd-0", first.data(), first.size());
 	AMediaFormat_setBuffer(format, "csd-1", others.data(), others.size());
 	if (is_quick) {
-		// Gives a picture as soon as it has it, from Android 11. Before that nothing reads it.
+		// From Android 11. Before that nothing reads it.
 		AMediaFormat_setInt32(format, "low-latency", 1);
 		AMediaFormat_setInt32(format, "priority", 0);
 	}
@@ -153,18 +175,29 @@ bool Decoder::open(const std::vector<Bytes> &new_sets) {
 	if (!h264::read_sequence(new_sets[0], size) || int64_t(size.width) * size.height > VGW_MAX_PIXELS) {
 		return false;
 	}
-	for (const char *name : CODECS) {
-		for (const bool is_quick : { true, false }) {
-			if (open_codec(name, is_quick, new_sets, size)) {
-				sets = new_sets;
-				sequence = size;
-				thread = std::thread(&Decoder::take_pictures, this);
-				return true;
-			}
-			close(false);
+	for (way = ways.next(0); way < WAY_COUNT; way = ways.next(way + 1)) {
+		if (open_codec(new_sets, size)) {
+			sets = new_sets;
+			sequence = size;
+			thread = std::thread(&Decoder::take_pictures, this);
+			return true;
 		}
+		close(false);
 	}
+	ways.start_again();
 	return false;
+}
+
+/// Its first picture counts, or its end without one. That is known here first: the core lets go of a decoder that fails.
+void Decoder::judge(bool has_picture) {
+	if (is_judged.exchange(true)) {
+		return;
+	}
+	if (has_picture) {
+		ways.gave_picture(way);
+	} else {
+		ways.gave_none(way);
+	}
 }
 
 /// `finish` waits for the pictures that are still in the codec.
@@ -193,7 +226,7 @@ void Decoder::close(bool finish) {
 	units.clear();
 	sets.clear();
 	last_time = 0;
-	is_ending = is_broken = has_end = false;
+	is_ending = is_broken = is_judged = has_end = false;
 }
 
 /// Gives the codec a unit.
@@ -272,6 +305,7 @@ bool Decoder::draw(int64_t time, int64_t ticks) {
 	if (!pixels) {
 		return false;
 	}
+	judge(true);
 	vgw_decoded(output, pixels, ticks, width, height);
 	return true;
 }
@@ -316,6 +350,7 @@ void Decoder::take_pictures() {
 			continue;
 		}
 		if (!done && !is_ending) {
+			judge(false);
 			vgw_decoded(output, nullptr, 0, 0, 0);
 		}
 		{
@@ -371,6 +406,7 @@ bool decode(void *handle, const uint8_t *data, size_t length, int64_t ticks) {
 	if (decoder.put(bytes, ticks, 0)) {
 		return true;
 	}
+	decoder.judge(false);
 	decoder.close(false);
 	return false;
 }

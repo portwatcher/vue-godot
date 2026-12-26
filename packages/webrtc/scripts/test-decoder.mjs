@@ -62,11 +62,13 @@ try {
   } else {
     run(inside('video_decoder'), [])
     console.log('the one of Android, with a fake system:')
-    run('xcrun', [
-      'clang++', ...flags, ...checked, '-I', path.join(native, 'tests/fake_android'),
-      ...sources('tests/android_failures.cpp', 'src/android/video_decoder.cpp'), '-o', inside('android_failures'),
-    ])
-    run(inside('android_failures'), [])
+    for (const checks of [checked, ['-fsanitize=thread']]) {
+      run('xcrun', [
+        'clang++', ...flags, ...checks, '-I', path.join(native, 'tests/fake_android'),
+        ...sources('tests/android_failures.cpp', 'src/android/video_decoder.cpp'), '-o', inside('android_failures'),
+      ])
+      run(inside('android_failures'), [])
+    }
   }
 } finally {
   rmSync(folder, { recursive: true, force: true })

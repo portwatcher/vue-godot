@@ -30,7 +30,19 @@ static std::atomic<uint32_t> last_width = 0;
 static std::atomic<bool> is_open = false;
 static std::atomic<int> late = 0;
 
-void vgw_decoded(const VgwOutput *, void *image, int64_t, uint32_t width, uint32_t) {
+/// Of one decoder, for a test with several at the same time. The others have none.
+struct VgwOutput {
+	mutable std::atomic<int> pictures = 0, failures = 0;
+};
+
+void vgw_decoded(const VgwOutput *output, void *image, int64_t, uint32_t width, uint32_t) {
+	if (output) {
+		(image ? output->pictures : output->failures)++;
+		if (image) {
+			system_decoder()->release(image);
+		}
+		return;
+	}
 	late += !is_open;
 	if (image) {
 		pictures++;
