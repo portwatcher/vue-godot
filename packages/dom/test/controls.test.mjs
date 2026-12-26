@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
-import { document, ENVIRONMENT, host, inStep } from './setup.mjs'
+import { document, ENVIRONMENT, host, inStep, testClipboard } from './setup.mjs'
 
 const { body } = document
 const task = () => new Promise((done) => setTimeout(done, 1))
@@ -447,10 +447,7 @@ test('the host knows when the user works with the keys', async () => {
 })
 
 test('context menu of a text field', async () => {
-  // A clipboard of the test, not the one of the computer.
-  const board = { text: '', readText: async () => board.text, writeText: async (text) => void (board.text = text) }
-  const had = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
-  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: board } })
+  const board = testClipboard()
   document.setEnvironment({ ...ENVIRONMENT, hover: true })
   try {
     body.innerHTML = '<input value="one two" maxlength="9"><textarea readonly>text</textarea><input type="password" value="secret"><input type="checkbox"><p>plain</p>'
@@ -588,7 +585,7 @@ test('context menu of a text field', async () => {
     assert.equal(menu(), null)
   } finally {
     document.setEnvironment(ENVIRONMENT)
-    if (had) Object.defineProperty(globalThis, 'navigator', had)
+    board.restore()
   }
   await inStep(assert)
 })

@@ -44,6 +44,7 @@
     "bench": "node scripts/bench.mjs",
     "bench:android": "node scripts/bench-android.mjs",
     "smoke": "node scripts/smoke.mjs",
+    "selection": "node scripts/selection.mjs",
     "blur": "node scripts/blur.mjs",
     "parity": "node scripts/parity.mjs",
     "reuse": "node scripts/reuse.mjs",

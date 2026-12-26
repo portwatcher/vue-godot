@@ -10,6 +10,7 @@ use crate::host::{wrap, Run, Seg, TextInput};
 use crate::input::{quoted, Act};
 use crate::keys::Key;
 use crate::style::{Align, Style};
+use crate::units::{from_utf16, join_words, utf16};
 use crate::value::Rgba;
 use std::rc::Rc;
 
@@ -106,21 +107,6 @@ impl Control {
     fn snapshot(&self) -> (String, usize, usize) {
         (self.value.clone(), self.anchor, self.head)
     }
-}
-
-fn utf16(text: &str, byte: usize) -> u32 {
-    text[..byte].encode_utf16().count() as u32
-}
-
-fn from_utf16(text: &str, units: u32) -> usize {
-    let mut seen = 0;
-    for (index, c) in text.char_indices() {
-        if seen >= units {
-            return index;
-        }
-        seen += c.len_utf16() as u32;
-    }
-    text.len()
 }
 
 pub fn run_of<'a>(text: &'a str, font: u32, style: &Style) -> Run<'a> {
@@ -402,12 +388,11 @@ impl Engine {
         let apple = cfg!(target_vendor = "apple");
         let m = key.modifiers;
         let (word, line) = if apple { (m.alt, m.meta) } else { (m.ctrl, false) };
-        let primary = if apple { m.meta && !m.ctrl } else { m.ctrl && !m.alt };
         let multiline = self.is_multiline(node);
         let Some(control) = self.control(node) else { return false };
         let (start, end) = control.range();
         let (head, length) = (control.head, control.value.len());
-        if primary && key.key.chars().count() == 1 {
+        if key.is_command() {
             match &*key.key.to_ascii_lowercase() {
                 "a" => self.set_selection(node, 0, length),
                 "c" | "x" => {
@@ -511,6 +496,11 @@ impl Engine {
         true
     }
 
+    /// The words of a text: pairs of a start and an end, in letters.
+    pub fn words(&mut self, text: &str) -> Vec<u32> {
+        join_words(text, &self.host.breaks(text, true))
+    }
+
     /// Next caret position by character or by word.
     fn step(&mut self, node: NodeId, from: usize, forward: bool, word: bool) -> usize {
         let Some(control) = self.control(node) else { return from };
@@ -521,7 +511,7 @@ impl Engine {
         let offsets: Vec<usize> = text.char_indices().map(|(i, _)| i).chain([text.len()]).collect();
         let at = offsets.partition_point(|o| *o < from) as u32;
         // Word breaks come as pairs of start and end.
-        let breaks = self.host.breaks(&text, word);
+        let breaks = if word { self.words(&text) } else { self.host.breaks(&text, false) };
         let found = if word {
             let mut edges = breaks.chunks_exact(2);
             if forward { edges.find(|w| w[1] > at).map(|w| w[1]) } else { edges.rev().find(|w| w[0] < at).map(|w| w[0]) }
@@ -777,13 +767,11 @@ impl Engine {
 
     fn offset_at(&mut self, node: NodeId, at: [f32; 2]) -> usize {
         self.layout_controls();
-        let m = self.to_viewport(node);
-        let det = m[0] * m[3] - m[1] * m[2];
-        let (dx, dy) = (at[0] - m[4], at[1] - m[5]);
+        let [x, y] = crate::paint::unmapped(&self.to_viewport(node), at).unwrap_or_default();
         let content = self.content_box(node);
         let scroll = self.scroll_of(node);
-        let x = (m[3] * dx - m[2] * dy) / det - content[0] + scroll[0];
-        let y = (m[0] * dy - m[1] * dx) / det - self.text_top(node) + scroll[1];
+        let x = x - content[0] + scroll[0];
+        let y = y - self.text_top(node) + scroll[1];
         let Some(control) = self.control(node) else { return 0 };
         let line = (y / control.line_height).floor().max(0.0) as usize;
         self.offset_in_line(node, line.min(control.lines.len().saturating_sub(1)), x)

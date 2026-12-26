@@ -81,7 +81,11 @@ impl Engine {
     }
 
     pub fn paint(&mut self) {
-        if !self.paint_dirty || self.root == NONE || self.nodes[self.root as usize].layout.is_none() {
+        if self.root == NONE || self.nodes[self.root as usize].layout.is_none() {
+            return;
+        }
+        self.refresh_marks();
+        if !self.paint_dirty {
             return;
         }
         self.paint_dirty = false;
@@ -946,6 +950,7 @@ impl Engine {
         let shown = |s: &Slice| self.nodes[ifc.inlines[s.inline as usize].node as usize].style.is_decorated();
         let slices = if ifc.slices.iter().any(shown) { ifc.slices.clone() } else { Vec::new() };
         let count = ifc.placed.len();
+        let marks = self.marks_of(node);
         for index in 0..=count {
             if slices.iter().any(|s| s.before == index as u32) {
                 self.host.mask(item, mask::INSIDE);
@@ -970,6 +975,10 @@ impl Engine {
             let text = &style.text;
             if !text.visible {
                 continue;
+            }
+            let placed = *placed;
+            if let Some(marks) = &marks {
+                self.draw_marks(item, node, index, marks, &style, level);
             }
             let baseline = level(placed.baseline);
             let rect = |line: &TextLine, y: f32| {
@@ -1157,6 +1166,13 @@ pub fn multiply(m: &[f32; 6], n: &[f32; 6]) -> [f32; 6] {
         m[0] * n[4] + m[2] * n[5] + m[4],
         m[1] * n[4] + m[3] * n[5] + m[5],
     ]
+}
+
+/// The point that the matrix brings to `p`. Nothing when it brings everything to one line.
+pub fn unmapped(m: &[f32; 6], p: [f32; 2]) -> Option<[f32; 2]> {
+    let det = m[0] * m[3] - m[1] * m[2];
+    let (dx, dy) = (p[0] - m[4], p[1] - m[5]);
+    (det != 0.0).then(|| [(m[3] * dx - m[2] * dy) / det, (m[0] * dy - m[1] * dx) / det])
 }
 
 /// Bounding x, y, width, height of the corners `x0, y0, x1, y1` after a transform.

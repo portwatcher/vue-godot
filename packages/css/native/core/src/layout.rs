@@ -119,9 +119,11 @@ pub struct Ifc {
 }
 
 impl Ifc {
-    fn text_of(&self, item: usize) -> &str {
+    /// The text of an item, as it shows. The ellipsis has none.
+    pub fn text_of(&self, item: usize) -> &str {
+        let Some(&end) = self.ends.get(item) else { return "" };
         let start = if item == 0 { 0 } else { self.ends[item - 1] };
-        &self.text[start..self.ends[item]]
+        &self.text[start..end]
     }
 }
 
@@ -132,6 +134,11 @@ pub const DOTS: u32 = u32::MAX;
 pub struct Placed {
     pub item: u32,
     pub seg: u32,
+    /// Its letters in the text of the item, also those that an ellipsis takes away. For the ellipsis itself: the last item with
+    /// text in the line, and where the line ends in there.
+    pub letters: [u32; 2],
+    /// Top and bottom of the line. Two lines have different ones.
+    pub line: [f32; 2],
     pub x: f32,
     pub width: f32,
     pub baseline: f32,
@@ -258,6 +265,34 @@ impl Engine {
             }
         }
         ifc
+    }
+
+    /// Where each letter that shows comes from: its start and end in the text of the node.
+    pub fn letters_of(&self, ifc: &Ifc, item: usize) -> Vec<[usize; 2]> {
+        let Some(&Item::Text(node)) = ifc.items.get(item) else { return Vec::new() };
+        let slot = &self.nodes[node as usize];
+        let (raw, text) = (slot.text.as_deref().unwrap_or_default(), &slot.style.text);
+        let mut space = self.follows_space(ifc, item);
+        let left: Vec<(usize, char)> = if text.preserve { raw.char_indices().collect() } else { left_over(raw, &mut space).collect() };
+        // White space at the end of the block is cut off.
+        let shown = ifc.text_of(item).chars().count();
+        let widths = text.case.widths(left.iter().map(|(_, c)| *c));
+        left.iter().zip(widths).flat_map(|((at, _), count)| std::iter::repeat_n([*at, *at + raw[*at..].chars().next().map_or(0, char::len_utf8)], count)).take(shown).collect()
+    }
+
+    /// Whether white space at the start of an item disappears.
+    fn follows_space(&self, ifc: &Ifc, item: usize) -> bool {
+        for index in (0..item).rev() {
+            match ifc.items[index] {
+                // The marker of a list item stands for itself.
+                Item::Text(node) if self.nodes[node as usize].kind == Kind::Element => {}
+                Item::Text(node) => return !self.nodes[node as usize].style.text.preserve && ifc.text_of(index).ends_with(' '),
+                Item::Atom(_) => return false,
+                Item::Break => return true,
+                Item::Bullet(_) | Item::Opening | Item::Closing => {}
+            }
+        }
+        true
     }
 
     fn gather_node(&mut self, owner: NodeId, node: NodeId, own_text: bool, within: u32, ifc: &mut Ifc, boxes: &mut Vec<NodeId>, space: &mut bool) {
@@ -1096,6 +1131,7 @@ impl Engine {
             let free = content - (line.width + dots.map_or(0.0, |d| d.width));
             let shift = style.text.align.shift(free);
             let slices = ifc.slices.len();
+            let (extent, mut line_end) = ([y, y + line.ascent + line.descent], [0; 2]);
             for seg in &segs[line.first..line.last] {
                 let mut x = left + shift + seg.x;
                 let mut width = seg.width;
@@ -1125,15 +1161,17 @@ impl Engine {
                         let mut inner = self.place_atom(atom, size, x + dx, baseline - above + dy, seg.run, content);
                         output.oof_candidates.append(&mut inner);
                     }
-                    Item::Text(_) if width <= 0.0 && seg.width > 0.0 => {}
+                    Item::Text(_) if width <= 0.0 && seg.width > 0.0 => line_end = [seg.run, seg.end],
                     Item::Text(text) => {
+                        line_end = [seg.run, seg.end];
                         let text_style = self.text_style(text).clone();
                         let (_, _, ascent, descent) = self.text_extent(&text_style);
                         let [dx, dy] = self.relative_shift(text, content);
                         let baseline = baseline - self.inline_shift(text) + dy;
-                        ifc.placed.push(Placed { item: seg.run, seg: seg.handle, x: x + dx, width, baseline, ascent, descent });
+                        let (letters, line) = ([seg.start, seg.end], extent.map(|v| v + dy));
+                        ifc.placed.push(Placed { item: seg.run, seg: seg.handle, letters, line, x: x + dx, width, baseline, ascent, descent });
                     }
-                    Item::Bullet(_) => ifc.placed.push(Placed { item: seg.run, seg: 0, x, width, baseline, ascent: 0.0, descent: 0.0 }),
+                    Item::Bullet(_) => ifc.placed.push(Placed { item: seg.run, seg: 0, letters: [0; 2], line: extent, x, width, baseline, ascent: 0.0, descent: 0.0 }),
                     _ => {}
                 }
             }
@@ -1145,7 +1183,7 @@ impl Engine {
             }
             if let Some(dots) = dots {
                 let (_, _, ascent, descent) = self.text_extent(style);
-                ifc.placed.push(Placed { item: DOTS, seg: dots.handle, x: left + shift + end, width: dots.width, baseline, ascent, descent });
+                ifc.placed.push(Placed { item: DOTS, seg: dots.handle, letters: line_end, line: extent, x: left + shift + end, width: dots.width, baseline, ascent, descent });
             }
             y += line.ascent + line.descent;
         }
@@ -1488,6 +1526,7 @@ impl Engine {
         self.resolve_limit(self.root as usize);
         compute_root_layout(self, TId::from(self.root as usize), space);
         self.clamp_scrolls();
+        self.refresh_selection();
     }
 
     /// The boxes that Taffy lays out.
@@ -1548,22 +1587,24 @@ fn collapse(raw: &str, style: &Style, space: &mut bool, out: &mut String) {
         out.push_str(raw);
         *space = false;
     } else {
-        for ch in raw.chars() {
-            if matches!(ch, ' ' | '\n' | '\t' | '\r') {
-                if !*space {
-                    out.push(' ');
-                }
-                *space = true;
-            } else {
-                out.push(ch);
-                *space = false;
-            }
+        for (_, ch) in left_over(raw, space) {
+            out.push(ch);
         }
     }
     if style.text.case != Case::None {
         let text = out.split_off(start);
         out.push_str(&style.text.case.apply(text, false));
     }
+}
+
+/// The letters of a text that white space leaves, and their places in it. `space` says that there is white space before.
+fn left_over<'a>(raw: &'a str, space: &'a mut bool) -> impl Iterator<Item = (usize, char)> + 'a {
+    raw.char_indices().filter_map(|(at, ch)| {
+        let blank = matches!(ch, ' ' | '\n' | '\t' | '\r');
+        let stays = !blank || !*space;
+        *space = blank;
+        stays.then_some((at, if blank { ' ' } else { ch }))
+    })
 }
 
 // ------------------------------------------------------------ Taffy traits

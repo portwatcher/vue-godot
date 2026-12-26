@@ -4,7 +4,7 @@ import { document } from '../src/install'
 import { SurfaceHost } from '@vue-godot/css/host'
 import { Callable, Control, DisplayServer, Engine, FileAccess, OS, RenderingServer, Vector2, Vector2i } from 'godot'
 import { createApp, h, reactive, vModelText, withDirectives } from 'vue'
-import type { HTMLDialogElement, HTMLElement, HTMLInputElement, HTMLSelectElement } from '../src/index'
+import type { ClipboardEvent, HTMLDialogElement, HTMLElement, HTMLInputElement, HTMLSelectElement } from '../src/index'
 import { runDesktopPage } from './desktop-page'
 import { createHost, type SurfaceJob } from './hosts'
 import { middle, Mouse } from './mouse'
@@ -94,6 +94,53 @@ async function checkMenuEdits(root: HTMLElement, mouse: Mouse, frames: (count: n
   await mouse.key('d')
   equal('menu: a listener writes the value first', [pasted, first.value], ['ab', 'cd'])
   app.unmount()
+}
+
+/** Text of the page that is selected: the menu of the right button, the key that copies, and what a page makes of both. */
+async function checkCopy(root: HTMLElement, mouse: Mouse, menu: () => HTMLElement | undefined, frames: (count: number) => Promise<void>, equal: (name: string, found: unknown, expected: unknown) => void): Promise<void> {
+  let board = ''
+  Object.assign(globalThis.navigator.clipboard, { writeText: async (text: string) => void (board = text) })
+  root.innerHTML = '<p class="m-4">one <b>two</b></p><p class="m-4">three</p><nav class="m-4 select-none">bar</nav><canvas class="m-4 block h-10 w-40"></canvas>'
+  await frames(3)
+  const [first, second, bar, picture] = root.children as HTMLElement[]
+  const selection = document.getSelection()
+  const items = (): string[] => (menu()?.firstElementChild!.children ?? []).map((row) => row.textContent!)
+  const told: string[] = []
+  const tell = (event: { type: string; target: unknown }): void => void told.push(`${event.type} ${(event.target as HTMLElement).localName}`)
+  root.addEventListener('copy', tell)
+  const bold = first.querySelector('b') as HTMLElement
+  const select = (): void => selection.setBaseAndExtent(second.firstChild, 5, bold.firstChild, 0)
+
+  select()
+  // Beside the letters the right button takes the selection away, as in Chrome.
+  const letters = document.createRange()
+  letters.selectNodeContents(second.firstChild)
+  await mouse.click(letters, 'right')
+  equal('page menu: only Copy, and the selection stays', [items(), String(selection)], [['Copy'], 'two\n\nthree'])
+  await mouse.click(menu()!.firstElementChild!.firstElementChild as HTMLElement)
+  equal('page menu: Copy', [board, told.splice(0), menu() === undefined, String(selection)], ['two\n\nthree', ['copy b'], true, 'two\n\nthree'])
+  await mouse.click(bar, 'right')
+  equal('page menu: none where nothing can be selected', [items(), String(selection)], [[], 'two\n\nthree'])
+  await mouse.key('ContextMenu')
+  const [box, line] = [menu()?.firstElementChild!.getBoundingClientRect(), selection.getRangeAt(0).getClientRects()[0]]
+  equal('page menu: a key opens it below the text', [items(), box && [Math.round(box.x - line.left), Math.round(box.y - line.bottom)]], [['Copy'], [0, 0]])
+  await mouse.key('Escape')
+  await mouse.click(picture, 'right')
+  equal('page menu: none on a picture, which takes the selection away', [items(), selection.isCollapsed], [[], true])
+
+  // Always prevented: otherwise the engine writes to the clipboard of the computer.
+  root.addEventListener('copy', (event) => {
+    const { clipboardData } = event as ClipboardEvent
+    clipboardData!.setData('text/plain', `${String(selection).length} letters`)
+    event.preventDefault()
+  })
+  select()
+  await mouse.key('c', { command: true })
+  equal('copy by a key: the page writes something else', [board, told.splice(0)], ['10 letters', ['copy b']])
+  selection.removeAllRanges()
+  await mouse.key('c', { command: true })
+  equal('copy by a key: not without a selection', [board, told.splice(0)], ['10 letters', []])
+  root.replaceChildren()
 }
 
 export default class Desktop extends Control {
@@ -406,6 +453,7 @@ export default class Desktop extends Control {
     equal('menu: `change` after Paste, when the focus leaves', [field.value, told.splice(0)], ['first', ['input insertFromPaste', 'change', 'blur']])
     const [holder] = await show('<div></div>')
     await checkMenuEdits(holder, mouse, this.frames, equal)
+    await checkCopy(holder, mouse, overlay, this.frames, equal)
     Object.assign(globalThis.navigator.clipboard, { readText: async () => board })
     page.replaceChildren(field, other)
     await this.frames(3)

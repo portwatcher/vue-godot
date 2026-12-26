@@ -2,8 +2,8 @@ import type { MenuEdit, NodeId } from '@vue-godot/css'
 import { HTMLAudioElement } from './audio.js'
 import type { Bridge } from './bridge.js'
 import type { Document } from './document.js'
-import { clipboard, type ParsedUrl, queueTask, resolveUrl, warn } from './env.js'
-import { Event, InputEvent, type KeyboardEvent, SubmitEvent } from './events.js'
+import { clipboard, clipboardRefused, copyText, type ParsedUrl, queueTask, resolveUrl, warn } from './env.js'
+import { Event, InputEvent, type KeyboardEvent, PointerEvent, SubmitEvent } from './events.js'
 import { HTMLImageElement } from './image.js'
 import { Menu } from './menu.js'
 import type { Overlay } from './overlay.js'
@@ -232,20 +232,20 @@ abstract class TextControl extends FormControl {
       bridge.host?.setTextState(this._id, { selectionStart: old.selectionStart, selectionEnd: old.selectionEnd })
     }
   }
-  override _contextMenu(x: number, y: number): void {
+  override _contextMenu(x: number, y: number): boolean {
     const state = this.isText ? this.ownerDocument._bridge.read()?.getTextState(this._id) : null
-    if (!state) return
+    if (!state) return false
     const board = clipboard()
     const fixed = this.hasAttribute('readonly')
     const chosen = this.type === 'password' ? '' : state.value.slice(state.selectionStart, state.selectionEnd)
-    const failed = (error: unknown): void => warn(`The clipboard refused: ${error instanceof Error ? error.message : String(error)}`)
-    const copy = (): void => void board?.writeText(chosen).catch(failed)
+    const copy = (): void => copyText(chosen)
     new Menu(this, {
       cut: board && chosen && !fixed ? () => (copy(), this.edit('deleteByCut', '')) : null,
       copy: board && chosen ? copy : null,
-      paste: board && !fixed ? () => void board.readText().then((text) => this.edit('insertFromPaste', text), failed) : null,
+      paste: board && !fixed ? () => void board.readText().then((text) => this.edit('insertFromPaste', text), clipboardRefused) : null,
       selectAll: state.value ? () => this.setSelectionRange(0, state.value.length) : null,
     }, x, y)
+    return true
   }
   /** The engine writes `text` over the selection as the user does: with the events and limits of typing, and one step to undo. */
   private edit(inputType: MenuEdit, text: string): void {
@@ -865,6 +865,9 @@ export class HTMLLabelElement extends HTMLElement {
     const { control } = this
     // A click on the control itself has already done its work.
     if (!control || isDisabled(control)) return
+    // The user selected some of its text. A second or third click selects too, but does its work in Chrome.
+    const selection = this.ownerDocument.getSelection()
+    if (event instanceof PointerEvent && event.pointerType === 'mouse' && event.detail === 1 && !selection.isCollapsed && selection.containsNode(this, true)) return
     // The same holds for a link or another control in the label.
     const inner = event.target instanceof Element ? event.target.closest('a[href],button,input,select,textarea,summary,label') : null
     if (inner && inner !== this) return

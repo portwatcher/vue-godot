@@ -11,10 +11,12 @@ import type {
   HostEvent,
   HostEventType,
   MenuEdit,
+  PageSelection,
   Rect,
   ScrollIntoViewOptions,
   ScrollTarget,
   TextControlState,
+  TextPlace,
   TopLayerKind,
 } from './contract.js'
 import { ChangeBatch, type NodeId } from './ops.js'
@@ -49,6 +51,10 @@ export interface CssSurface extends Control {
   set_text_value(id: number, value: string): void
   set_text_selection(id: number, start: number, end: number): void
   edit_text(id: number, inputType: string, text: string): void
+  get_selection(): PackedInt32Array
+  set_selection(anchor: number, anchorOffset: number, focus: number, focusOffset: number): void
+  get_selected_text(): string
+  get_text_rects(start: number, startOffset: number, end: number, endOffset: number): PackedFloat32Array
   get_computed_value(id: number, property: string, pseudo: number): string
   set_texture(id: number, texture: Texture2D | null): void
   set_control(id: number, control: Control | null): void
@@ -63,6 +69,7 @@ const PSEUDO = { '::before': 1, '::after': 2 } as const
  */
 const KEYBOARD_INPUT_META = 'vue_godot_keyboard_input'
 const KEYBOARD_INPUT_SIGNAL = 'vue_godot_keyboard_input_changed'
+const NOWHERE: TextPlace = { node: 0, offset: 0 }
 
 const LAYER = { modal: 0, auto: 1, manual: 2 } as const
 
@@ -162,8 +169,7 @@ export class SurfaceHost implements ElementHost {
   getLineRects(id: NodeId): Rect[] {
     const surface = this.ready()
     surface.update_layout()
-    const numbers = surface.get_line_rects(id).toTypedArray()
-    return Array.from({ length: numbers.length / 4 }, (_, line) => rectAt(numbers, line * 4))
+    return rectsOf(surface.get_line_rects(id))
   }
   getMetrics(id: NodeId): BoxMetrics {
     // One call for all numbers: a page reads `scrollTop` in each frame of a scroll.
@@ -258,6 +264,22 @@ export class SurfaceHost implements ElementHost {
     this.ready().edit_text(id, inputType, text)
   }
 
+  // ------------------------------------------------------------- selection
+  getSelection(): PageSelection | null {
+    const [anchor, from, focus, to] = this.ready().get_selection().toTypedArray()
+    return anchor === undefined ? null : { anchor: { node: anchor, offset: from }, focus: { node: focus, offset: to } }
+  }
+  setSelection(selection: PageSelection | null): void {
+    const { anchor, focus } = selection ?? { anchor: NOWHERE, focus: NOWHERE }
+    this.ready().set_selection(anchor.node, anchor.offset, focus.node, focus.offset)
+  }
+  getSelectedText(): string {
+    return this.ready().get_selected_text()
+  }
+  getTextRects(start: TextPlace, end: TextPlace): Rect[] {
+    return rectsOf(this.ready().get_text_rects(start.node, start.offset, end.node, end.offset))
+  }
+
   dispose(): void {
     const { surface } = this
     if (!surface) return
@@ -267,6 +289,11 @@ export class SurfaceHost implements ElementHost {
     surface.set_event_listener(new Callable())
     surface.queue_free()
   }
+}
+
+function rectsOf(boxes: PackedFloat32Array): Rect[] {
+  const numbers = boxes.toTypedArray()
+  return Array.from({ length: numbers.length / 4 }, (_, box) => rectAt(numbers, box * 4))
 }
 
 function rectAt(numbers: Float32Array, at: number): Rect {

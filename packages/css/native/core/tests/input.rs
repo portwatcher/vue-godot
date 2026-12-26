@@ -570,7 +570,7 @@ fn a_row_that_moved_in_is_found_before_the_next_paint() {
     page.engine.update();
     assert_eq!(below(&page), 11);
     page.point(0, PointerKind::Mouse, 50.0, 150.0);
-    assert_eq!(page.drain(&[]), ["pointerover:11", "pointerdown:11"]);
+    assert_eq!(page.drain(&[]), ["pointerover:11", "pointerdown:11", "selectstart:11"]);
     page.flush();
     assert_eq!(below(&page), 11);
 }
@@ -1029,7 +1029,7 @@ fn a_mouse_at_rest_follows_what_moves_below_it() {
     page.point(0, PointerKind::Mouse, 50.0, 50.0);
     page.drain(&[]);
     page.engine.scroll_to(scroller, [0.0, 80.0]);
-    assert_eq!(after(&mut page), moved(&[], 16));
+    assert_eq!(after(&mut page), moved(&["selectionchange:1"], 16));
     page.point(2, PointerKind::Mouse, 50.0, 50.0);
     assert_eq!(page.drain(&[])[..2], ["pointerout:3", "pointerover:4"]);
 }
@@ -1258,6 +1258,23 @@ fn double_click_selects_a_word_and_drag_selects_a_range() {
     page.engine.pointer_move(input);
     page.drain(&[]);
     assert_eq!((page.text(2).1, page.text(2).2), (1, 6));
+}
+
+#[test]
+fn a_word_has_the_marks_in_it() {
+    let mut page = text_page("input", "width: 300px");
+    page.type_text("don't 3.14 a.b");
+    let mut double = |letter: u32| {
+        page.engine.input.now += 5000.0;
+        (0..2).for_each(|_| _ = page.tap(PointerKind::Mouse, letter as f32 * 10.0 + 2.0, 10.0));
+        page.range(2)
+    };
+    assert_eq!([1, 4, 6, 8, 11, 13].map(&mut double), [(0, 5), (0, 5), (6, 10), (6, 10), (11, 12), (13, 14)]);
+    let word = if cfg!(target_vendor = "apple") { Modifiers { alt: true, ..Default::default() } } else { primary() };
+    page.engine.set_text_state(page.engine.node_of(2), None, Some((10, 10)));
+    page.press("Backspace", word);
+    page.press("Backspace", word);
+    assert_eq!(page.text(2).0, " a.b");
 }
 
 #[test]
