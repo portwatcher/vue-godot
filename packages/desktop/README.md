@@ -1297,8 +1297,9 @@ frames go on meanwhile, a window that closes with an event for it on its way,
 an event that fails, and switching it off inside an event. All of this again
 with a pause that input ends, and for the pause: which input ends it, the
 number of frames and the longest time without one (at rest, with moves of the
-mouse, a wheel, more keys than frames, a picture that moves), a key that comes
-in a frame, an app that gets no events, and other work of the main thread.
+mouse, a wheel, more keys than frames, a picture that moves), keys that come
+in the middle of a frame, an app that gets no events, and other work of the
+main thread.
 It also compiles
 `native/src/macos/audio_blocks.mm` (`scripts/check-audio-blocks.mjs`) with a
 fake microphone: stereo buffers of uneven lengths become continuous mono

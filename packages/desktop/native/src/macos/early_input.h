@@ -29,8 +29,10 @@
 //   event wakes it: AppKit reads the events on a thread of its own, which wakes the run loop in each mode.
 // - Keys, buttons and the first turn of a wheel end the pause. Moves of the mouse and further turns wait for the frame, or they
 //   would start one all the time.
-// - It costs about 40,000 instructions for each frame, so it stops 10 seconds after the last event of the app. An app at rest does
-//   what it did before. The first event after that waits for the end of the pause.
+// - Input never waits longer than with the sleep of Godot. It can wait as long in two cases: when it comes in the sleep of Godot
+//   after a frame that started early, and when it comes in the 30 microseconds in which this looks for events.
+// - It costs 25,000 to 40,000 instructions for each frame, so it stops 10 seconds after the last event of the app. An app at rest
+//   does what it did before. The first event after that waits for the end of the pause.
 //
 // Plain AppKit (no Godot types): scripts/check-early-input.mjs compiles early_input.mm with
 // native/tests/early_input_check.mm and checks it.

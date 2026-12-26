@@ -393,6 +393,44 @@ static void check_pauses(vgd_macos::EarlyInputOptions without_pause) {
 		report[@"without"] = @(later[0]);
 		return later[1] <= later[0];
 	});
+	pause_s = 0.02;
+	// 6. A key that comes in the middle of a frame starts the next one, although its wake-up can be over then. The loop of the app is
+	// the one of Godot here: one that asks for events with a limit of time looks for them more often. This comes last, as other work
+	// waits longer in `run_until` after it.
+	check_times(@"keys that come in a frame", ^(NSMutableDictionary *report) {
+		switch_on();
+		start();
+		received.clear();
+		const int count = 40;
+		__block std::vector<double> ends;
+		__block int frames = 0;
+		__block void (^work)(void) = nil;
+		work = ^{
+			if (frames++ % 2 == 0) {
+				in_background(^{
+					usleep(1000);
+					post_input(NSEventTypeKeyUp);
+				});
+				usleep(4000);
+				ends.push_back(uptime());
+			}
+			if (received.size() < size_t(count) - 1) {
+				in_next_frame = work;
+			} else {
+				vgd_macos::early_input_uninstall();
+				[NSApp stop:nil];
+				post(1); // it stops after an event that it takes itself
+			}
+		};
+		in_next_frame = work;
+		[NSApp run];
+		work = nil;
+		int late = 0;
+		for (size_t i = 0; i < received.size() && i < ends.size(); i++) late += received[i] - ends[i] > 0.008;
+		report[@"late"] = @(late);
+		report[@"of"] = @(received.size());
+		return late == 0; // one can come in the middle of a look, but not in three tries
+	});
 	pause_s = 0.004;
 }
 

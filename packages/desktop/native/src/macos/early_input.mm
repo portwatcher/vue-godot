@@ -40,19 +40,24 @@ static double g_frame_start = 0;
 static int64_t g_frames_drawn = 0;
 static bool g_drew = false; // the last frame drew something
 static double g_tick = 0; // `target_ticks` of OS::add_frame_delay(), or a bit later. 0: not known
-static double g_next_frame = 0; // 0: Godot keeps the pause
+static double g_next_frame = 0; // 0: Godot keeps the pause, or a frame runs now
 
 static double uptime() {
 	return double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9;
 }
 
-static bool may_have_input() {
+static bool has_new_input() {
 	const uint32_t count = g_options.input_count();
-	if (count != g_last_count || count == 0) { // 0: macOS does not tell
-		g_last_count = count;
-		g_frames_to_look = kFramesAfterInput;
+	if (count == g_last_count && count != 0) { // 0: macOS does not tell
+		return false;
 	}
-	return g_frames_to_look > 0;
+	g_last_count = count;
+	g_frames_to_look = kFramesAfterInput;
+	return true;
+}
+
+static bool may_have_input() {
+	return has_new_input() || g_frames_to_look > 0;
 }
 
 static bool in_default_mode() {
@@ -145,18 +150,27 @@ static void plan_next_frame() {
 	g_next_frame = (animates ? std::min(g_tick, g_frame_start) : g_tick) + pause;
 }
 
-// Right before a frame of Godot.
-static void wait_for_input() {
-	double left = 0;
-	// An event can end the app, and with it this observer. One that opens a menu has frames in it, which plan anew.
-	while (g_before != nullptr && !g_input_for_frame && (left = g_next_frame - uptime()) > kShortestPause) {
-		CFRunLoopTimerSetNextFireDate(g_pause_timer, CFAbsoluteTimeGetCurrent() + left);
-		CFRunLoopRunInMode((__bridge CFRunLoopMode)kPauseMode, 1e10, false); // a run loop with a time limit costs a timer more
-		if (g_next_frame - uptime() > kShortestPause) {
+// Right before a frame of Godot. False when it did not look for events.
+static bool wait_for_input() {
+	// The event wakes the run loop only once. When it came during the last frame, this can be over.
+	bool looks = may_have_input();
+	bool looked = false;
+	while (true) {
+		if (looks) {
 			@autoreleasepool {
 				take_events();
 			}
+			looked = true;
 		}
+		// An event can end the app, and with it this observer. One that opens a menu has frames in it, which plan anew.
+		const double left = g_next_frame - uptime();
+		if (g_before == nullptr || g_input_for_frame || left <= kShortestPause) {
+			return looked;
+		}
+		CFRunLoopTimerSetNextFireDate(g_pause_timer, CFAbsoluteTimeGetCurrent() + left);
+		CFRunLoopRunInMode((__bridge CFRunLoopMode)kPauseMode, 1e10, false); // a run loop with a time limit costs a timer more
+		looks = g_next_frame - uptime() > kShortestPause || has_new_input();
+		looked = true; // all that came before the end of the pause
 	}
 }
 
@@ -189,10 +203,8 @@ bool early_input_install(const EarlyInputOptions &options) {
 	}
 	g_before = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, kCFRunLoopBeforeWaiting, true, -1, ^(CFRunLoopObserverRef, CFRunLoopActivity) {
 		const bool in_a_frame = g_frames > 0;
-		if (!in_a_frame && g_next_frame > 0 && in_default_mode()) {
-			wait_for_input();
-		}
-		if (may_take_events()) {
+		const bool looked = g_next_frame > 0 && in_default_mode() && wait_for_input();
+		if (!looked && may_take_events()) {
 			@autoreleasepool {
 				take_events();
 			}
