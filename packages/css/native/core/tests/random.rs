@@ -40,7 +40,7 @@ const AROUND: [&str; 14] = [
 ];
 const BESIDE_ATTRIBUTES: [&str; 3] = ["tabindex", "id", "type"];
 const BESIDE_VALUES: [&str; 2] = ["open", "0"];
-const BESIDE_STATES: [u32; 4] = [state::HOVER, state::ACTIVE, state::FOCUS, state::CHECKED];
+const BESIDE_STATES: [u32; 5] = [state::HOVER, state::ACTIVE, state::FOCUS, state::CHECKED, state::FOCUS_WITHIN];
 const TOKENS: [&str; 104] = [
     "0", "1", "-1", "2", "0.5", "1e9", "-1e9", "1e39", "0px", "1px", "-3px", "20px", "1e7px", "50%", "-20%", "100%", "3e5%", "1fr", "0fr", "auto",
     "none", "inherit", "initial", "unset", "normal", "red", "currentcolor", "#12", "#1234", "rgb(1 2 3)", "rgb(1,2)", "rgb(1% 2% 3% 4% 5%)",
@@ -216,7 +216,7 @@ impl Run {
                 }
             }
             14 => {
-                let bits = if self.few { BESIDE_STATES[self.random.below(4)] } else { 1 << self.random.below(12) };
+                let bits = if self.few { BESIDE_STATES[self.random.below(BESIDE_STATES.len())] } else { 1 << self.random.below(12) };
                 let on = self.random.one_in(2);
                 self.say(format!("state {id} {bits} {on}"));
                 self.page.engine.set_state(id, bits, on);

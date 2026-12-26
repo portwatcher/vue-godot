@@ -5,6 +5,7 @@ mod common;
 
 use common::Page;
 use std::rc::Rc;
+use vuegodot_css_core::dom::state;
 use vuegodot_css_core::engine::Env;
 use vuegodot_css_core::style::Style;
 
@@ -186,6 +187,29 @@ fn a_change_that_marks_nothing_makes_another_place() {
         }
         assert_eq!([above(&mut page, 10), above(&mut page, 11), above(&mut page, 22)], [0.0, 0.0, 16.0], "deep: {deep}");
     }
+}
+
+#[test]
+fn a_state_counts_where_a_rule_asks_for_it() {
+    let mut page = page(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "p", "", ""),
+        (3, 1, "div", "stem", ""),
+        (4, 3, "div", "bud", ""),
+        (5, 3, "div", "bud", ""),
+        (6, 1, "div", "stem", ""),
+        (7, 6, "div", "bud", ""),
+        (8, 6, "div", "bud", ""),
+        (9, 3, "div", "bud", ""),
+    ]);
+    page.engine.set_state(6, state::FOCUS_WITHIN, true);
+    page.engine.set_state(9, state::REQUIRED, true);
+    assert_eq!([4, 5, 7, 8, 9].map(|id| above(&mut page, id)), [0.0, 0.0, 17.0, 17.0, 18.0]);
+    // A rule asks for this state only above an element, so it is no reason for another place of the element itself.
+    let before = page.engine.places.count();
+    page.engine.set_state(5, state::FOCUS_WITHIN, true);
+    page.flush();
+    assert_eq!(page.engine.places.count(), before);
 }
 
 #[test]

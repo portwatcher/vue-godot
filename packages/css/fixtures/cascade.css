@@ -92,6 +92,9 @@
 @container (width >= 100px) { .row .pick { margin-top: 12px; } }
 /* The class changes the answer only for an element that is the first, so for others its change marks nothing. */
 .stem:not(.shut):first-child .bud { margin-top: 16px; }
+/* One state counts only for what is below an element, the other one only for the element itself. No other rule asks for them. */
+.stem:focus-within .bud { margin-top: 17px; }
+.bud:required { margin-top: 18px; }
 /* One rule matches through two selectors. The second one lifts it above the rule that comes next. */
 .twice, .row .twice.kin:first-child { margin-top: 13px; }
 .twice.kin { margin-top: 14px; }
