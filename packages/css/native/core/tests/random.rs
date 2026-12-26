@@ -25,20 +25,22 @@ const TAGS: [&str; 24] = [
     "br", "label", "progress", "dialog", "details", "summary", "li", "ol",
 ];
 const TEXTS: [&str; 8] = ["", " ", "a", "hello big world", "US$5.00，通过、好", "e\u{301}👨‍👩‍👧 x", "a\n\nb", "한국어 テキスト"];
-const CASCADE: [&str; 24] = [
+const CASCADE: [&str; 30] = [
     "w-20", "themed", "card", "grow", "mark", "late", "scope", "on", "sign", "tick", "flex", "off", "narrow", "top", "deep", "wide", "badge",
-    "after", "panel", "wrap", "icon", "label", "error", "press",
+    "after", "panel", "wrap", "icon", "label", "error", "press", "row", "row", "kin", "kin", "pick", "twice",
 ];
 /// Those in the rules about siblings at the end of `fixtures/cascade.css`, with what else they ask for.
 const BESIDE: [&str; 21] = [
     "label", "icon", "error", "after", "sign", "off", "deep", "press", "wrap", "panel", "top", "on", "tick", "grow", "label icon", "icon sign",
     "alone", "error deep", "label on", "scope late", "wrap flex",
 ];
-/// What the rules with a list in `:has()` want. They need several elements in one place.
-const AROUND: [&str; 10] = ["tile", "around", "leaf", "ahead", "middle", "hides", "behind", "close", "tile around", "middle leaf"];
+/// What the rules with a list in `:has()` want, and the one with `.shut`. They need several elements in one place.
+const AROUND: [&str; 14] = [
+    "tile", "around", "leaf", "ahead", "middle", "hides", "behind", "close", "tile around", "middle leaf", "stem", "stem shut", "bud", "bud",
+];
 const BESIDE_ATTRIBUTES: [&str; 3] = ["tabindex", "id", "type"];
 const BESIDE_VALUES: [&str; 2] = ["open", "0"];
-const BESIDE_STATES: [u32; 4] = [state::HOVER, state::ACTIVE, state::FOCUS, state::CHECKED];
+const BESIDE_STATES: [u32; 5] = [state::HOVER, state::ACTIVE, state::FOCUS, state::CHECKED, state::FOCUS_WITHIN];
 const TOKENS: [&str; 104] = [
     "0", "1", "-1", "2", "0.5", "1e9", "-1e9", "1e39", "0px", "1px", "-3px", "20px", "1e7px", "50%", "-20%", "100%", "3e5%", "1fr", "0fr", "auto",
     "none", "inherit", "initial", "unset", "normal", "red", "currentcolor", "#12", "#1234", "rgb(1 2 3)", "rgb(1,2)", "rgb(1% 2% 3% 4% 5%)",
@@ -55,8 +57,8 @@ const ATTRIBUTES: [&str; 21] = [
     "type", "value", "rows", "size", "viewBox", "disabled", "checked", "tabindex", "placeholder", "open", "width", "height", "id", "lang", "d", "fill",
     "selected", "readonly", "min", "max", "step",
 ];
-const VALUES: [&str; 20] = [
-    "0", "-1", "3", "checkbox", "radio", "password", "range", "file", "number", "abc", "open", "0 0 24 24", "0 0 0 0", "", "red", "1e9", "color", "0.1", "any", "-1e300",
+const VALUES: [&str; 22] = [
+    "0", "-1", "3", "checkbox", "radio", "password", "range", "file", "number", "abc", "open", "0 0 24 24", "0 0 0 0", "", "red", "1e9", "color", "0.1", "any", "-1e300", "zh-CN", "ja",
 ];
 const KEYS: [u32; 14] = [
     0x400002, 0x400004, 0x400005, 0x400008, 0x40000d, 0x40000e, 0x40000f, 0x400010, 0x400011, 0x400012, 0x400013, 0x400001, 65, 32,
@@ -214,7 +216,7 @@ impl Run {
                 }
             }
             14 => {
-                let bits = if self.few { BESIDE_STATES[self.random.below(4)] } else { 1 << self.random.below(12) };
+                let bits = if self.few { BESIDE_STATES[self.random.below(BESIDE_STATES.len())] } else { 1 << self.random.below(12) };
                 let on = self.random.one_in(2);
                 self.say(format!("state {id} {bits} {on}"));
                 self.page.engine.set_state(id, bits, on);
