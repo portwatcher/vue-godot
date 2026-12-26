@@ -347,7 +347,7 @@ async function latency(): Promise<void> {
     new Promise((next, fail) => {
       const late = setTimeout(
         () => fail(new Error(`No picture of ${step}`)),
-        5000,
+        5000 + (config.rest ?? 0),
       )
       const onKey = (): void => {
         const seen = now()

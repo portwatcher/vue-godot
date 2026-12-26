@@ -529,7 +529,7 @@ node scripts/bench-webview.mjs --phases latency --rounds 40
 
 - Keys come 200 ms after the last change and up to one more frame. These parts of
   a frame cover it evenly: Godot takes keys once in a frame, so a key waits there
-  for up to a whole one.
+  for up to a whole one. `--rest 10500` waits 10.5 seconds instead of 200 ms.
 - `test/fixtures/webview-race/times.m` is loaded into the app of Godot and into
   the graphics process of Blink, so the end is the same for both. Metal tells it
   on a thread of its own, so no frame waits for it. `--no-records` leaves this and
@@ -585,10 +585,12 @@ medians, with the 95 % of all keys behind it:
 - Of these times a key waits 0.24 ms for its handler, 4.6 ms at most in 2,400 keys.
   Without the add-on for the desktop it waits for the next frame: 8 to 10 ms
   in the middle with 60 frames.
-- The screen was off, so there was no V-Sync. A lit screen shows the picture with
-  its next refresh, in every engine.
-- These keys come in a row. The first key after 10 seconds without input can wait
-  for a whole pause of Godot: 16.7 ms with 60 frames, 6.9 ms without a limit.
+- The screen was off, so there was no V-Sync. V-Sync did not change these times: on a lit
+  screen with it, a computer at rest needed 29.5 to 32.1 ms for the mount of `list`, 13.7
+  to 14.5 ms for one class and 11.5 to 12.7 ms for the unmount. With the screen off the
+  same app needed 30.0 to 31.1, 13.7 to 14.3 and 11.4 to 12.1 ms.
+- These keys come in a row, and the clock of the processor is high. A computer at rest is
+  slower in every engine, see [A Computer At Rest](#a-computer-at-rest).
 
 Since then the CSS engine shows the picture without a page before it frees the page.
 2026-12-27, 60 frames, three processes with 75 keys for each cell of vue-godot, in turns
@@ -601,6 +603,42 @@ with the version before it, a load of 1.3 to 4.1. The other steps did not change
 
 Of the 2.25 ms, the picture needs 1.05 ms from the first command of Godot: the OpenGL
 driver of macOS takes one half, and the graphics processor needs the other half to wake up.
+
+#### A Computer At Rest
+
+The tables above compare the engines with a high clock. With little else to do, macOS lowers
+the clock to about 2 GHz and runs an app on the slow cores for more than half of the time.
+This is what somebody has who only uses the app:
+
+```bash
+node scripts/bench-webview.mjs --phases latency --no-steady --pages list --rounds 25 --engines godot-free,godot-vapor-free,blink
+node scripts/bench-webview.mjs --phases latency --no-steady --pages list --rounds 5 --rest 10500 --engines godot,godot-free,godot-vapor-free,blink
+```
+
+2026-12-27, the page `list`, the screen off, three processes for each cell, a load of 2.2
+to 3.9, with the faster unmount. Milliseconds from the key to its picture, the median of
+all keys. Processes of the same engine differ by up to 60 %, so small differences here say
+nothing.
+
+Keys in a row, 75 for each cell:
+
+|           | vue-godot, no limit | Vapor, no limit | Blink |
+| --------- | ------------------- | --------------- | ----- |
+| mount     | 27.8                | 26.1            | 22.7  |
+| one class | 14.1                | 7.6             | 6.9   |
+| unmount   | 6.2                 | 6.9             | 5.8   |
+
+The first key after 10.5 seconds without input, 15 for each cell:
+
+|           | vue-godot, 60 frames | no limit | Vapor, no limit | Blink |
+| --------- | -------------------- | -------- | --------------- | ----- |
+| mount     | 45.5                 | 38.2     | 35.9            | 32.2  |
+| one class | 27.8                 | 26.9     | 21.8            | 20.7  |
+| unmount   | 26.9                 | 19.5     | 21.2            | 5.8   |
+
+After 10 seconds without input, a key no longer ends the pause of Godot. It then waited 5 to
+6 ms for its handler without a limit, 8.4 ms at most in 45 keys with the virtual DOM, and 7
+to 10 ms with 60 frames, 20.3 ms at most. In Blink it waited 1.0 ms.
 
 ### Where The Instructions Of vue-godot Go
 

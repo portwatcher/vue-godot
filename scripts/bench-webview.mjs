@@ -12,6 +12,7 @@
 //
 // `--phases latency` measures from a key to its picture, and runs alone. `--waste 20`, `--square` and `--no-records` check
 // the measurement itself. `--no-steady` lets macOS lower the clock of the processor, as on a computer with nothing to do.
+// `--rest 10500` lets 10.5 s pass between a change and the next key instead of 0.2.
 //
 // More engines for single questions: blink-jitless, godot-low (only with --phases idle), and godot-default,
 // godot-vapor-default, godot-free, godot-vapor-free, godot-wake and godot-default-wake (only with latency).
@@ -66,6 +67,7 @@ const { values } = parseArgs({
     report: { type: 'string', multiple: true },
     profile: { type: 'string' },
     waste: { type: 'string', default: '0' },
+    rest: { type: 'string', default: '200' },
     square: { type: 'boolean', default: false },
     records: { type: 'boolean', default: true },
     steady: { type: 'boolean', default: true },
@@ -78,6 +80,7 @@ const { values } = parseArgs({
 const latency = values.phases === LATENCY
 if (!latency && values.phases.includes(LATENCY))
   throw new Error('`latency` runs alone')
+const keys = (send) => presser(send, Number(values.rest))
 /** The environment for `times.m`, which writes into a new file for each process. */
 const timesFile = path.join(artifacts, 'times.txt')
 const recording = () => {
@@ -237,7 +240,7 @@ const engines = {
           },
         )
       },
-      press: presser((text) => tell(`key ${text}`)),
+      press: keys((text) => tell(`key ${text}`)),
       times: () => {},
       latency: (result) => timesOfGodot(readTimes(timesFile), result),
       usage: () => usage([pid()]),
@@ -312,7 +315,7 @@ const engines = {
       usage: () => usage(pids),
       page: () => pids[0],
       key: (text) => page.keyboard.press(text === ' ' ? 'Space' : text),
-      press: presser((text) => page.keyboard.press(text)),
+      press: keys((text) => page.keyboard.press(text)),
       times: (part) => records[part](),
       latency: (result) => records.read(readTimes(timesFile), result),
       picture: (file) => page.screenshot({ path: file }),
@@ -361,7 +364,7 @@ const engines = {
           (a, b) => b.cpuMs - a.cpuMs,
         )[0].pid,
       key: (text) => void program.child.stdin.write(`key ${text}\n`),
-      press: presser((text) => program.child.stdin.write(`press ${text}\n`)),
+      press: keys((text) => program.child.stdin.write(`press ${text}\n`)),
       times: async (part) => {
         program.child.stdin.write(part === 'end' ? 'clock\ntimes\n' : 'clock\n')
         for (
@@ -463,6 +466,7 @@ try {
           step: values.profile,
           waste: Number(values.waste),
           square: values.square,
+          rest: Number(values.rest),
         }
         engine = create(name, server, config)
         const { hello } = engine
@@ -501,7 +505,12 @@ try {
             return on
           }
           const before = latency && lit()
-          const result = await server.race(engine, engine.launch)
+          const result = await server.race(
+            engine,
+            engine.launch,
+            // Three steps in each round.
+            120_000 + 3 * config.rounds * config.rest,
+          )
           runs.push({
             name,
             page,

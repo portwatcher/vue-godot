@@ -16,8 +16,7 @@ import {
   verdict,
 } from './bench-webview-report.mjs'
 
-/** The shortest time between two keys, and what is added to it: a part of a frame, so that keys arrive at any moment of it. */
-const REST = 200
+/** Added to the time between two keys: a part of a frame, so that keys arrive at any moment of it. */
 const FRAME = 1000 / 60
 
 /**
@@ -29,11 +28,11 @@ export function* phases(first = Math.random()) {
     yield part
 }
 
-/** What the runner of an engine needs for the keys. `send(text)` presses one that counts. */
-export function presser(send) {
+/** What the runner of an engine needs for the keys. `send(text)` presses one that counts, at least `rest` ms after the last change. */
+export function presser(send, rest) {
   const parts = phases()
   return () => {
-    setTimeout(() => void send('a'), REST + parts.next().value * FRAME)
+    setTimeout(() => void send('a'), rest + parts.next().value * FRAME)
   }
 }
 
