@@ -2,6 +2,21 @@
 #include "decoder_cases.h"
 #include "plain_pixels.h"
 
+#include <media/NdkMediaCodec.h>
+
+/// So many of the next decoders does the system refuse. The linker gives each call of the first function to the second.
+static int refusals = 0;
+extern "C" {
+media_status_t __real_AMediaCodec_configure(AMediaCodec *, const AMediaFormat *, ANativeWindow *, AMediaCrypto *, uint32_t);
+media_status_t __wrap_AMediaCodec_configure(AMediaCodec *codec, const AMediaFormat *format, ANativeWindow *window, AMediaCrypto *crypto, uint32_t flags) {
+	if (refusals > 0) {
+		refusals--;
+		return AMEDIA_ERROR_UNSUPPORTED;
+	}
+	return __real_AMediaCodec_configure(codec, format, window, crypto, flags);
+}
+}
+
 static std::vector<Unit> read(FILE *file) {
 	const auto next = [&] {
 		uint32_t value = 0;
@@ -32,4 +47,19 @@ int main(int, char **names) {
 	}
 	fclose(file);
 	run_cases(streams);
+	for (const int count : { 1, 2, 3 }) {
+		refusals = count;
+		Player player;
+		player.play(streams.stream);
+		check(player.gives(20) && refusals == 0, "the system refuses some decoders");
+	}
+	{
+		refusals = 100;
+		Player player;
+		player.play(streams.stream[0]);
+		check(player.refused == 1 && refusals < 100, "the system refuses all of them");
+		refusals = player.refused = 0;
+		player.play(streams.stream);
+		check(player.gives(20), "a stream after that");
+	}
 }

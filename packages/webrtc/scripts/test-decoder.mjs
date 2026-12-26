@@ -42,7 +42,7 @@ function testAndroid(streams) {
     adb('push', streams, DEVICE_FOLDER)
     for (const [name, apiLevel, more] of programs) {
       const compiler = androidCompilers(ANDROID_NDK_ROOT, target, apiLevel)[`CXX_${target.replaceAll('-', '_')}`]
-      run(compiler, [...flags, ...more, '-static-libstdc++', ...sources('tests/android_decoder.cpp', 'src/android/video_decoder.cpp'), '-lmediandk', '-o', inside(name)])
+      run(compiler, [...flags, ...more, '-static-libstdc++', ...sources('tests/android_decoder.cpp', 'src/android/video_decoder.cpp'), '-lmediandk', '-Wl,--wrap=AMediaCodec_configure', '-o', inside(name)])
       adb('push', inside(name), DEVICE_FOLDER)
       console.log(`${name}:\n${adb('shell', `cd ${DEVICE_FOLDER} && ./${name} ${path.basename(streams)} 2>&1`)}`)
     }
