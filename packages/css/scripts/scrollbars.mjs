@@ -88,15 +88,25 @@ try {
     window.boxes = [...document.querySelectorAll('main > div'), document.documentElement]
     if (boxes.some((box) => box.clientWidth && box.offsetWidth - box.clientLeft * 2 !== box.clientWidth)) throw new Error('This Chrome has scroll bars that take room')
   })
-  for (const shot of shots) {
+  let tries = 0
+  for (let n = 0; n < shots.length; n++) {
+    const shot = shots[n]
     await tab.mouse.move(AWAY[1], AWAY[2])
     await tab.evaluate((tops) => boxes.forEach((box, i) => { box.scrollTop = tops[i] + 1; box.scrollTop = tops[i] }), shot.tops)
     await tab.waitForTimeout(60)
+    const start = performance.now()
     for (const [what, x, y] of shot.mouse) {
       await tab.mouse.move(x, y)
       if (what !== 'move') await tab.mouse[what]()
       // One step in each frame, as in the engine.
       await tab.waitForTimeout(34)
+    }
+    // Chrome turns more pages after a quarter of a second, so a press that took too long on a busy computer counts for nothing.
+    if (performance.now() - start > 34 * shot.mouse.length + 150 && ++tries < 100) {
+      await tab.mouse.move(AWAY[1], AWAY[2])
+      await tab.waitForTimeout(500)
+      n--
+      continue
     }
     await tab.waitForTimeout(shot.wait * 1000)
     chrome.push(await tab.evaluate(() => boxes.map((box) => box.scrollTop)))
