@@ -590,6 +590,18 @@ medians, with the 95 % of all keys behind it:
 - These keys come in a row. The first key after 10 seconds without input can wait
   for a whole pause of Godot: 16.7 ms with 60 frames, 6.9 ms without a limit.
 
+Since then the CSS engine shows the picture without a page before it frees the page.
+2026-12-27, 60 frames, three processes with 75 keys for each cell of vue-godot, in turns
+with the version before it, a load of 1.3 to 4.1. The other steps did not change:
+
+|                | before     | after      | before, Vapor | after, Vapor | Blink       |
+| -------------- | ---------- | ---------- | ------------- | ------------ | ----------- |
+| list: unmount  | 3.69 (4.6) | 2.25 (2.8) | 3.64 (4.6)    | 2.24 (2.9)   | 1.38 (1.7)  |
+| mixed: unmount | 3.54 (4.3) | 2.10 (2.5) | 3.38 (4.1)    | 2.06 (2.5)   | 1.34 (18.3) |
+
+Of the 2.25 ms, the picture needs 1.05 ms from the first command of Godot: the OpenGL
+driver of macOS takes one half, and the graphics processor needs the other half to wake up.
+
 ### Where The Instructions Of vue-godot Go
 
 Million instructions of the main thread, hot. They differ by less than 1 %
