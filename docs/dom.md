@@ -142,7 +142,7 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 | `src/menu.ts` | The context menu |
 | `src/image.ts`, `src/audio.ts`, `src/video.ts`, `src/view.ts` | `<img>`, `<audio>`, `<video>` and `<godot-view>` |
 | `src/observers.ts`, `src/mutations.ts` | `ResizeObserver`, `IntersectionObserver`, `MutationObserver` |
-| `src/platform.ts`, `src/godot` | What the platform provides, and its Godot part: loaders for pictures and sounds, `SceneView` |
+| `src/platform.ts`, `src/godot` | What the platform provides, and its Godot part: loaders for pictures and sounds, `SceneView`, and `PageScreen3D` for a page in the 3D world |
 | `src/events.ts` | Event classes and the dispatch |
 | `src/bridge.ts` | The only file that talks to `ElementHost` |
 | `src/document.ts`, `src/window.ts`, `src/media.ts` | `document`, `matchMedia`, `getComputedStyle`, environment |

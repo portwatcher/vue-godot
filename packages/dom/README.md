@@ -77,6 +77,7 @@ elements, and `isNativeTag` and `isCustomElement` keep their defaults.
 | `createFilePicker(pickFiles, options?)` from `@vue-godot/dom/godot` | `platform.pickFiles` for `<input type="file">`: asks with `accept` and `multiple` of the field and reads the files |
 | `createStreamPlayer(options?)` from `@vue-godot/dom/godot` | `platform.playStream`: a `MediaStream` in `srcObject` of [`<video>` and `<audio>`](#video-of-a-call) |
 | `keepCookies(store)`, `createCookieFile(path?)` from `@vue-godot/dom/godot` | Cookies with an end stay for the next start |
+| `PageScreen3D` from `@vue-godot/dom/godot` | A page [on a mesh in the 3D world](#a-page-in-the-3d-world), with its own document |
 | `SceneView` from `@vue-godot/dom/godot` | A 3D scene for a `<godot-view>`. It renders only while it is on the screen. `AudioStreamPlayer3D` is heard from its camera |
 | `vaporCompiler(compiler, options?)` from `@vue-godot/dom/vapor` | For the build: compiles a whole app to [Vapor](#vapor) components without a change in its files |
 | `FakeHost` from `@vue-godot/dom/testing` | An `ElementHost` without an engine for unit tests: tree, focus, text, selection, top layer, events |
@@ -204,6 +205,39 @@ onBeforeUnmount(() => view.dispose())
 Set `isCustomElement: (tag) => tag === 'godot-view'` in the options of the Vue compiler. Pointer events arrive at the element.
 The scene and its `_process` stop while the element is outside the screen or the app is in the background.
 
+### A page in the 3D world
+
+The other way round: the page is in the scene, for example on a television in a room. The mouse, touches, the wheel and the
+keys work on it.
+
+```ts
+import { PageScreen3D } from '@vue-godot/dom/godot'
+import { createWindowApp } from '@vue-godot/dom/vue'
+
+const television = new PageScreen3D({ resolution: [1280, 720], width: 1.6, prepare: (host) => host.loadTable(appTable) })
+const app = createWindowApp(television.document, Television)
+app.mount(television.document.body)
+room.add_child(television.node)
+```
+
+| Option | Default | Description |
+|---|---|---|
+| `prepare(host)` | required | Gives the `SurfaceHost` its fonts and tables |
+| `document` | a new one | Its `platform` is that of the global document |
+| `dark`, `reducedMotion`, `hover` | `false`, `false`, `true` | For the media queries of the page |
+| the others | | Those of [`Screen3D`](../browser/README.md#screens-in-the-3d-world): `resolution`, `width`, `pixelRatio`, `target`, `mesh`, `transparent`, `keyboard`, `onKeyboard(active)`, … |
+
+| Member | Description |
+|---|---|
+| `document`, `host`, `node`, `screen` | The page, its engine, the `MeshInstance3D`, and the `Screen3D` |
+| `configure(changes)` | Another size, density, look or theme. The page gets its `resize` and the changes of `matchMedia` |
+| `releaseKeyboard()` | The keys go back to the game, and open lists close |
+| `toWorld(x, y)` | The place of a point of the page in the world |
+| `dispose()` | Frees the mesh and the engine. Unmount the app before |
+
+[The guide](../../docs/screen-3d.md) has the rules for pointers, keys and when the picture is drawn. A page on a
+screen needs version 0.0.14 or later of the engine add-on.
+
 ### Several windows
 
 The windows of an app share one script. Each one has its own `Document`, on its own `SurfaceHost`:
@@ -299,10 +333,11 @@ Vue Router 4 does not accept the release candidate as a peer: npm needs an `over
 | `npm run bench` | Cost of the renderers in `godot-js-runtime` |
 | `npm run bench:vapor` | The same pages with the virtual DOM of Vue 3.5 and 3.6, with Vapor, and mixed: time, heap and bundle. `-- --engine` adds the steps of the engine, `--starts`, `--rounds`, `--pages` and `--variants` choose the amount |
 | `npm run test:windows` | Two Godot windows with a document each, without a display: real input into both, dialogs, focus, lists that close when the other window gets the keyboard, sizes, nodes that move, and a window that closes |
+| `npm run test:screens` | Pages on 3D screens, without a display: a real mouse, fingers and keys, lists, sizes, and when a picture is drawn. `-- --pictures` draws with the three renderers of Godot and looks at the pixels, without a window on a Mac |
 | `npm run test:desktop` | One page with a real mouse and real keys, without a display: lists beside their control, their keys and places, also in a dialog, and scrolling by a script. A part of it also runs in Chrome (or `CHROME_BIN`) and has to give the same answers. `-- --draw` also takes pictures, without a window on a Mac |
 | `npm run test:phone` | One app that mounts 1,002 elements, scrolls a virtual list, types, counts the frames from a key to the update of Vue, opens a dialog and plays whole sounds from `http:`, `data:` and `blob:`, with the time of each part. `-- --export` makes the APK, `-- --run` runs it on the device in `ANDROID_SERIAL` |
 
-`test:slice`, `test:windows`, `test:desktop`, `bench` and `bench:vapor` need `GODOT_BIN`, `GODOT_JS_RUNTIME` (an unpacked `addons/godot_js_runtime` of a release) and
+`test:slice`, `test:windows`, `test:screens`, `test:desktop`, `bench` and `bench:vapor` need `GODOT_BIN`, `GODOT_JS_RUNTIME` (an unpacked `addons/godot_js_runtime` of a release) and
 the native build of `packages/css`. `test:slice` also needs Google Chrome. The package needs the build of `packages/browser`, and that one of `packages/device`. They run on macOS only for now.
 The APK also needs the Android build of `packages/css`, the Android export templates of Godot and a debug keystore. Its options come from a file that `--run` writes
 (`--tests`, `--rounds`, `--frames`), so a second run needs no other package.

@@ -1515,6 +1515,9 @@ void CssSurface::render() {
 		}
 	}
 	if (news) {
+		// In its low processor mode Godot draws only after a change, and an item that went is none for it, such as the last
+		// step of a scroll bar that fades. This call counts, and writes what is there.
+		RenderingServer::get_singleton()->canvas_item_set_light_mask(get_canvas_item(), get_light_mask());
 		emit_signal("picture_changed");
 	}
 }

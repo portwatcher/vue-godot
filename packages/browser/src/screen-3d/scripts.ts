@@ -64,7 +64,9 @@ func is_covered(at: Vector2, parent: Node) -> bool:
 		if child is Control:
 			var local: Vector2 = child.get_global_transform_with_canvas().affine_inverse() * at
 			if Rect2(Vector2.ZERO, child.size).has_point(local):
-				if child.mouse_filter == Control.MOUSE_FILTER_STOP:
+				# A page of @vue-godot/dom is one control, and can have places without content.
+				if (child.mouse_filter == Control.MOUSE_FILTER_STOP
+						and (not child.has_method("covers") or child.covers(local))):
 					return true
 			elif child.clip_contents:
 				continue
@@ -178,6 +180,9 @@ func watch(node: Node) -> void:
 			node.draw.connect(look.bind(node))
 			node.item_rect_changed.connect(mark)
 			node.visibility_changed.connect(mark)
+			# A page of @vue-godot/dom draws past the signals of Godot.
+			if node.has_signal("picture_changed"):
+				node.picture_changed.connect(mark)
 			look(node)
 	elif node is CanvasLayer:
 		if not node.visibility_changed.is_connected(mark):
@@ -215,6 +220,8 @@ func forget(node: Node) -> void:
 			node.draw.disconnect(look)
 			node.item_rect_changed.disconnect(mark)
 			node.visibility_changed.disconnect(mark)
+			if node.has_signal("picture_changed"):
+				node.picture_changed.disconnect(mark)
 	elif node is CanvasLayer:
 		if node.visibility_changed.is_connected(mark):
 			node.visibility_changed.disconnect(mark)

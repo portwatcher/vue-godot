@@ -214,6 +214,8 @@ builds, exports, and platform constraints.
 - [`apps/game-ui-demo`](./apps/game-ui-demo) — HUD, input, media, settings, and
   inventory
 - [`apps/html-demo`](./apps/html-demo) — HTML-like components and browser APIs
+- [`apps/screen-3d-demo`](./apps/screen-3d-demo) — a room with two screens to click
+  and type on: one of Godot nodes, one with a web page
 
 Smaller examples cover Vue events, `v-model`, template refs, lifecycle hooks,
 and node ordering under [`apps`](./apps). See the

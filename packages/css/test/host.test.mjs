@@ -11,6 +11,7 @@ export class Callable { constructor(f) { this.call = f } call_deferred() { globa
 export const PackedByteArray = { fromTypedArray: (bytes) => bytes }
 export const PackedInt32Array = { fromTypedArray: (numbers) => numbers }
 export const ClassDB = { class_exists: () => true, instantiate: () => globalThis.fakeSurface }
+export const is_instance_valid = (object) => !object.isFreed
 `
 
 const signal = () => {
@@ -22,7 +23,7 @@ function fakeSurface() {
   const calls = []
   const packed = (...numbers) => ({ toTypedArray: () => Float32Array.from(numbers) })
   const answers = { get_element_rects: packed(1, 2, 3, 4, -1, -1, -1, -1), get_metrics: packed(9, ...Array.from({ length: 12 }, (_, index) => index)), apply: 1, load_table: true, get_text_rects: packed(1, 2, 3, 4, 5, 6, 7, 8), get_selection: packed(3, 1, 5, 2), get_element_rect: { position: { x: 1, y: 2 }, size: { x: 3, y: 4 } }, focus_element: true }
-  const target = { calls, answers, tree_entered: signal(), tree_exiting: signal() }
+  const target = { calls, answers, isFreed: false, tree_entered: signal(), tree_exiting: signal() }
   return new Proxy(target, {
     get: (_, name) => target[name] ?? ((...args) => (calls.push([name, ...args]), answers[name])),
   })
@@ -215,5 +216,15 @@ test('SurfaceHost', { skip: !registerHooks && 'needs module.registerHooks' }, as
     host.flush()
     assert.deepEqual(names(), ['set_event_listener', 'queue_free'])
     assert.throws(() => host.getRect(1), /disposed/)
+  })
+
+  await t.test('dispose after the scene has freed the control calls nothing of it', () => {
+    const { surface, host, names } = create()
+    assert.equal(host.isGone, false)
+    surface.calls.push = () => assert.fail('a call of a freed object')
+    Object.defineProperty(surface, 'isFreed', { value: true })
+    assert.equal(host.isGone, true)
+    host.dispose()
+    assert.deepEqual([host.isGone, names()], [true, []])
   })
 })

@@ -7,6 +7,7 @@ in a window.
 | You write | Use | From |
 | --- | --- | --- |
 | Vue components as Godot nodes | [`<Screen3D>`](#with-vue-components) | `@vue-godot/html` |
+| A web page with HTML and CSS | [`new PageScreen3D()`](#with-a-web-page) | `@vue-godot/dom/godot` |
 | Godot controls, or a scene of your own | [`new Screen3D()`](#with-godot-controls) | `@vue-godot/browser/screen-3d` |
 
 ## With Vue components
@@ -43,6 +44,40 @@ is there already, give the model as `target`:
 
 Media queries ask for the `resolution` of the screen. `<SafeAreaView>` and `<KeyboardAvoidingView>`
 add nothing in it: no notch and no keyboard of the phone covers a part of it.
+
+## With a web page
+
+`@vue-godot/dom` with the engine of `@vue-godot/css`: the page is written as for a browser, and one
+control paints all of it.
+
+```ts
+import { PageScreen3D } from '@vue-godot/dom/godot'
+import { createWindowApp } from '@vue-godot/dom/vue'
+
+const television = new PageScreen3D({
+  resolution: [1280, 720],
+  width: 1.6,
+  prepare(host) {
+    host.addFont('Inter', fontBytes)
+    host.loadTable(userAgentTable, 'user-agent')
+    host.loadTable(appTable)
+  },
+})
+const app = createWindowApp(television.document, Television) // like `createApp`
+app.mount(television.document.body)
+room.add_child(television.node)
+// …
+app.unmount()
+television.dispose()
+```
+
+Each screen has a document of its own, as [several windows](./dom.md#several-windows) do: `vw`, `vh`,
+media queries and `useWindow().innerWidth` mean this screen, and the global names mean the first
+window. `<Teleport :to="television.document.body">` in a component of that window works too. All options
+of `Screen3D` are there, and `dark`, `reducedMotion` and `hover` for the media queries of the page.
+
+The page takes the keys while a text field has the focus, and with a list or a dialog open. It
+needs version 0.0.14 or later of the `vuegodot_css` add-on.
 
 ## With Godot controls
 
@@ -141,6 +176,9 @@ These changes need nothing from you:
 | 2D nodes, a `CanvasLayer`, a `Camera2D`: place, turn, size and color | in each frame of the change |
 | `TileMapLayer`, `Light2D`, `CanvasModulate`, `Parallax2D`, 2D meshes, more than 200 2D nodes | in each frame |
 
+A web page needs nothing either: its engine tells about each change, also in an animation of the CSS and
+with each picture of a `<video>`. The nodes of a `<godot-view>` count as in the table.
+
 What is hidden counts for nothing. Godot does not tell the rest. Call `redraw()` after such a change, or
 set `update="always"` while it goes on:
 
@@ -152,10 +190,51 @@ set `update="always"` while it goes on:
 In the low processor mode Godot does not go on with an `AnimatedTexture` by itself, in a window or on a
 screen.
 
+What is not drawn still runs: `requestAnimationFrame()`, timers and CSS animations of a screen that no
+camera sees go on. Stop long animations yourself when the player is far away.
+
 ## At the end
 
 `dispose()` frees all that the screen made, and a model gets its material back. `<Screen3D>` does it when
 it is unmounted, also in a hot update. A screen that is freed with its scene needs no `dispose()`.
+
+The same goes for `PageScreen3D`. Its document leaves the engine then, but an app that is still mounted goes
+on without a picture, with its timers. Unmount it when the scene ends, for example in `_exit_tree()`.
+
+## What it costs
+
+The time of a whole frame in milliseconds, with screens of 1280 × 720 pixels next to each other. *Moving*
+means that Vue changes a text and the width of a bar on every screen in every frame; the rest of the page, 10
+rows with two texts, two buttons and a field, stays. The number in front is the median frame of the middle run,
+those in brackets are the median frames of the fastest and the slowest of 5 runs.
+
+| Screens | | Forward+ | Mobile | Compatibility |
+| --- | --- | --- | --- | --- |
+| 0 | | 0.33 (0.30–0.36) | 0.18 (0.17–0.18) | 0.34 (0.34–0.38) |
+| 1 still | `<Screen3D>` | 0.38 (0.34–0.39) | 0.18 (0.18–0.20) | 0.38 (0.38–0.40) |
+| | `PageScreen3D` | 0.38 (0.34–0.39) | 0.18 (0.15–0.20) | 0.38 (0.38–0.40) |
+| 4 still | `<Screen3D>` | 0.42 (0.41–0.43) | 0.25 (0.24–0.26) | 0.49 (0.48–0.50) |
+| | `PageScreen3D` | 0.42 (0.41–0.42) | 0.24 (0.23–0.25) | 0.49 (0.48–0.50) |
+| 9 still | `<Screen3D>` | 0.60 (0.60–0.60) | 0.39 (0.38–0.41) | 0.66 (0.65–0.67) |
+| | `PageScreen3D` | 0.60 (0.60–0.60) | 0.39 (0.38–0.42) | 0.65 (0.65–0.67) |
+| 1 moving | `<Screen3D>` | 0.58 (0.58–0.61) | 0.49 (0.47–0.50) | 0.81 (0.80–0.91) |
+| | `PageScreen3D` | 0.46 (0.44–0.48) | 0.31 (0.29–0.32) | 0.47 (0.43–0.48) |
+| 4 moving | `<Screen3D>` | 1.69 (1.66–1.86) | 1.70 (1.67–1.90) | 2.54 (2.45–3.04) |
+| | `PageScreen3D` | 0.78 (0.77–0.78) | 0.59 (0.59–0.68) | 0.98 (0.96–0.99) |
+| 9 moving | `<Screen3D>` | 3.66 (3.64–4.45) | 3.98 (3.61–4.04) | 5.44 (5.34–6.09) |
+| | `PageScreen3D` | 1.31 (1.28–1.36) | 1.08 (1.03–1.21) | 2.08 (1.88–2.68) |
+| 9 moving, out of view | `<Screen3D>` | 3.72 (3.30–3.81) | 3.42 (3.31–3.73) | 3.70 (3.54–4.02) |
+| | `PageScreen3D` | 0.50 (0.49–0.56) | 0.48 (0.48–0.50) | 0.65 (0.64–0.71) |
+
+The slowest single frame took 13.4 ms with 9 moving `<Screen3D>` and 4.1 ms with 9 moving `PageScreen3D`.
+Measured on 2026-12-27 on an Apple M3 Pro with Godot 4.8, 300 frames for each case and run, the order of the
+cases mixed, no window and no limit of the frame rate. Another program worked on the computer now and then. A
+phone was not measured. `npm run bench --workspace=screen-3d-demo` repeats it.
+
+- A still screen costs only its place in the picture of the room.
+- With nodes most of the time is Vue and its components: 0.35 ms for each screen here. It stays when nobody
+  looks. So put what changes often into a small component of its own: in the component with all of the rows, the
+  same change took Vue 4.6 ms for each screen.
 
 ## Not supported
 

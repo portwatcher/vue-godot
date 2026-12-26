@@ -222,6 +222,9 @@ export interface PageSelection {
  * All calls run on the JavaScript thread, which is Godot's main thread.
  */
 export interface ElementHost {
+  /** The surface is freed, for example with its scene. A page that leaves it then tells it nothing. */
+  readonly isGone?: boolean
+
   // ------------------------------------------------------------- resources
   /**
    * Loads a table from `compileCss`. An app has one author table, because the

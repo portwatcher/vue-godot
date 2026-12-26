@@ -71,6 +71,14 @@ const MOUSE_TWIN: Partial<Record<HostEventType, string>> = {
   pointerup: 'mouseup',
 }
 
+/** The 3D screen that shows the document, see `PageScreen3D`. */
+export interface ScreenLink {
+  /** `usesKeys` changed. */
+  keysChanged(): void
+  /** A texture of the page has a new picture. The engine draws nothing for it. */
+  pictureChanged(): void
+}
+
 /**
  * Connects one document with one engine surface.
  *
@@ -84,7 +92,7 @@ export class Bridge {
   /** The element with the focus, or null for the body. */
   active: Element | null = null
   /** Whether the user works with the keys on the page, as the host knows it. */
-  private keys = false
+  usesKeys = false
   /** The last thing that the user did was a key, not a press. */
   private byKeys = false
   /** What Escape and Back close, topmost last: modal dialogs and the sheets of the DOM itself. */
@@ -92,6 +100,7 @@ export class Bridge {
   readonly overlays = new Set<Overlay>()
   /** The open context menu. It gets the keys, but not the focus. */
   menu: Menu | null = null
+  screen: ScreenLink | null = null
   /** Called once after something was written, until it is set again. */
   onWrite: (() => void) | null = null
 
@@ -131,13 +140,17 @@ export class Bridge {
   /** The finger that can still make a tap. */
   private tap: { x: number; y: number; up: Element | null } | null = null
 
+  /** Takes the last writes for a surface that Godot has freed. Nobody reads them. */
+  private lost: ChangeBatch | null = null
+
   constructor(private readonly document: Document) {}
 
   // -------------------------------------------------------------- writes
   get batch(): ChangeBatch {
-    if (!this.host) throw new Error('The document has no host')
+    const batch = this.host?.batch ?? this.lost
+    if (!batch) throw new Error('The document has no host')
     if (this.onWrite) this.written()
-    return this.host.batch
+    return batch
   }
 
   private written(): void {
@@ -162,6 +175,10 @@ export class Bridge {
   detach(): void {
     const { host } = this
     if (!host) return
+    if (host.isGone) {
+      this.lost = host.batch
+      this.host = null
+    }
     for (const overlay of [...this.overlays]) overlay.close()
     this.destroy(this.document.documentElement)
     // What left the document but was kept, as `<KeepAlive>` does.
@@ -170,10 +187,11 @@ export class Bridge {
       while (top?.parentNode?._id) top = top.parentNode
       if (top?._id) this.destroy(top)
     }
-    host.flush()
+    this.host?.flush()
     host.onEvent = null
     host.onWindowBlur = null
     this.host = null
+    this.lost = null
     this.captures.clear()
     this.heard.clear()
   }
@@ -261,12 +279,18 @@ export class Bridge {
   /** After the focus moved, a press or a click, or a list opened or closed. Who works with the keys keeps them on the way from a field to its button. */
   checkKeys(): void {
     const { active, pressed } = this
-    this.setKeys(active !== null && (active._takesKeys(pressed !== null && active.contains(pressed)) || (this.keys && this.byKeys)))
+    this.setKeys(active !== null && (active._takesKeys(pressed !== null && active.contains(pressed)) || (this.usesKeys && this.byKeys)))
+  }
+  /** Who only closed a list with a key does not work with the keys. */
+  forgetKeys(): void {
+    this.byKeys = false
+    this.checkKeys()
   }
   private setKeys(on: boolean): void {
-    if (on === this.keys) return
-    this.keys = on
+    if (on === this.usesKeys) return
+    this.usesKeys = on
     this.host?.setKeyboardInput(on)
+    this.screen?.keysChanged()
   }
 
   // ----------------------------------------------------------- top layer
@@ -288,10 +312,10 @@ export class Bridge {
     return top !== undefined
   }
   /**
-   * The window lost the keyboard. As in Chrome, a list, a palette, a menu and the text of a `title` close, and the page learns nothing
+   * The window lost the keyboard, or the user pressed next to the 3D screen. As in Chrome, a list, a palette, a menu and the text of a `title` close, and the page learns nothing
    * of it. Its dialogs and the message below a control stay.
    */
-  private closeLists(): void {
+  closeLists(): void {
     this.tooltip.leave()
     const lists = [...this.overlays].filter(({ kind }) => kind !== 'manual')
     if (!lists.length) return
@@ -389,6 +413,11 @@ export class Bridge {
   }
 
   // ------------------------------------------------------ hover and press
+  /** With a mouse the DOM has a menu of its own for the right button. */
+  watchMouse(): void {
+    this.watchStates()
+    this.want('contextmenu')
+  }
   watchStates(): void {
     for (const type of STATES) this.want(type)
   }

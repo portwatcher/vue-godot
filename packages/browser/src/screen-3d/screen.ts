@@ -128,6 +128,7 @@ export class Screen3D {
   readonly focus: ScreenFocus
   private settings: Settings
   private readonly surface: number
+  private readonly content: ScreenContent | null
   private readonly painter: Node
   private readonly notifier = new VisibleOnScreenNotifier3D()
   private readonly ownsNode: boolean
@@ -148,6 +149,7 @@ export class Screen3D {
     const { target, viewport, surface = 0, content = null } = options
     this.settings = complete(options)
     this.surface = surface
+    this.content = content
     this.onKeyboard = options.onKeyboard ?? null
     this.onPointerEnter = options.onPointerEnter ?? null
     this.onPointerLeave = options.onPointerLeave ?? null
@@ -195,6 +197,9 @@ export class Screen3D {
   }
   get resolution(): readonly [width: number, height: number] {
     return this.settings.resolution
+  }
+  get pixelRatio(): number {
+    return this.settings.pixelRatio
   }
   /** Whether the keys are for this screen now. */
   get hasKeyboard(): boolean {
@@ -255,6 +260,7 @@ export class Screen3D {
     if (isShown) this.giveBack()
     // Somebody can still hold this object.
     this.quad = this.shape = this.before = this.meshBefore = null
+    this.content?.ended()
   }
 
   private giveBack(): void {
