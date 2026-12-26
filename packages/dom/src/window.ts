@@ -6,6 +6,7 @@ import { defineHandlers, Event, EventTarget, MediaQueryListEvent } from './event
 import type { HTMLImageElement } from './image.js'
 import { matchesMedia } from './media.js'
 import { checkIntersections } from './observers.js'
+import type { Selection } from './selection.js'
 import { ComputedStyle } from './style.js'
 import type { Element, ScrollOptions } from './tree.js'
 
@@ -69,6 +70,7 @@ export interface DocumentWindow extends Pick<EventTarget, 'addEventListener' | '
   readonly Audio: new (src?: string) => HTMLAudioElement
   matchMedia(query: string): MediaQueryList
   getComputedStyle(element: Element, pseudoElement?: string | null): ComputedStyle
+  getSelection(): Selection
   scrollTo(target: ScrollOptions | number, top?: number): void
   scrollBy(target: ScrollOptions | number, top?: number): void
   /** Asks `document.onNavigate`. There is no window to return. */
@@ -119,6 +121,7 @@ export class WindowTarget extends EventTarget {
       dispatchEvent: this.dispatchEvent.bind(this),
       matchMedia: this.matchMedia.bind(this),
       getComputedStyle: this.getComputedStyle.bind(this),
+      getSelection: () => document.getSelection(),
       scrollTo: this.scrollTo.bind(this),
       scrollBy: this.scrollBy.bind(this),
       open: (url = '', name = '_blank') => {

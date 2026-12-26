@@ -570,7 +570,7 @@ fn a_row_that_moved_in_is_found_before_the_next_paint() {
     page.engine.update();
     assert_eq!(below(&page), 11);
     page.point(0, PointerKind::Mouse, 50.0, 150.0);
-    assert_eq!(page.drain(&[]), ["pointerover:11", "pointerdown:11"]);
+    assert_eq!(page.drain(&[]), ["pointerover:11", "pointerdown:11", "selectstart:11"]);
     page.flush();
     assert_eq!(below(&page), 11);
 }
@@ -1029,7 +1029,7 @@ fn a_mouse_at_rest_follows_what_moves_below_it() {
     page.point(0, PointerKind::Mouse, 50.0, 50.0);
     page.drain(&[]);
     page.engine.scroll_to(scroller, [0.0, 80.0]);
-    assert_eq!(after(&mut page), moved(&[], 16));
+    assert_eq!(after(&mut page), moved(&["selectionchange:1"], 16));
     page.point(2, PointerKind::Mouse, 50.0, 50.0);
     assert_eq!(page.drain(&[])[..2], ["pointerout:3", "pointerover:4"]);
 }
@@ -1258,6 +1258,23 @@ fn double_click_selects_a_word_and_drag_selects_a_range() {
     page.engine.pointer_move(input);
     page.drain(&[]);
     assert_eq!((page.text(2).1, page.text(2).2), (1, 6));
+}
+
+#[test]
+fn a_word_has_the_marks_in_it() {
+    let mut page = text_page("input", "width: 300px");
+    page.type_text("don't 3.14 a.b");
+    let mut double = |letter: u32| {
+        page.engine.input.now += 5000.0;
+        (0..2).for_each(|_| _ = page.tap(PointerKind::Mouse, letter as f32 * 10.0 + 2.0, 10.0));
+        page.range(2)
+    };
+    assert_eq!([1, 4, 6, 8, 11, 13].map(&mut double), [(0, 5), (0, 5), (6, 10), (6, 10), (11, 12), (13, 14)]);
+    let word = if cfg!(target_vendor = "apple") { Modifiers { alt: true, ..Default::default() } } else { primary() };
+    page.engine.set_text_state(page.engine.node_of(2), None, Some((10, 10)));
+    page.press("Backspace", word);
+    page.press("Backspace", word);
+    assert_eq!(page.text(2).0, " a.b");
 }
 
 #[test]
@@ -1858,4 +1875,72 @@ fn a_textarea_scrolls_to_the_letters_of_the_caret_line() {
         page.scroll(2)[1]
     };
     assert_eq!([at("ArrowUp"), at("ArrowUp"), at("ArrowUp"), at("ArrowUp")], [57.0, 57.0, 43.0, 0.0]);
+}
+
+/// A page with a box that a finger scrolls, and one that a script scrolls after `leave` changed the page. Gives the
+/// `scrollend` of both: while the finger may still be down, and after its release if there is one.
+fn scrollends_after(leave: impl Fn(&mut Page), release: bool) -> [Vec<String>; 2] {
+    let mut page = Page::new(&[
+        (1, 0, "div", "", ""),
+        (2, 1, "div", "", ""),
+        (3, 2, "div", "", "height: 300px; overflow-y: auto"),
+        (4, 3, "div", "", "height: 9000px"),
+        (5, 1, "div", "", "height: 300px; overflow-y: auto"),
+        (6, 5, "div", "", "height: 9000px"),
+    ]);
+    page.flush();
+    page.listen_to_all();
+    let mut now = 0.0;
+    let mut frames = |page: &mut Page| {
+        let mut out = Vec::new();
+        for _ in 0..200 {
+            now += 16.0;
+            out.extend(page.frame(now).into_iter().filter(|e| e.starts_with("scrollend")));
+        }
+        out
+    };
+    page.point(0, PointerKind::Touch, 50.0, 250.0);
+    for y in [230.0, 200.0, 170.0] {
+        page.point(1, PointerKind::Touch, 50.0, y);
+    }
+    page.drain(&[]);
+    assert_eq!((page.scroll(3)[1] > 0.0, frames(&mut page)), (true, vec![]));
+    leave(&mut page);
+    page.flush();
+    let node = page.engine.node_of(5);
+    page.engine.scroll_to(node, [0.0, 500.0]);
+    let held = frames(&mut page);
+    if release {
+        page.point(2, PointerKind::Touch, 50.0, 170.0);
+        page.drain(&[]);
+    }
+    [held, frames(&mut page)]
+}
+
+#[test]
+fn a_finger_holds_back_only_the_scrollend_of_its_own_box() {
+    let hide = |page: &mut Page| page.engine.set_attribute(2, "style", Some("display: none"));
+    for release in [true, false] {
+        let own: &[&str] = if release { &["scrollend:3"] } else { &[] };
+        assert_eq!(scrollends_after(|_| {}, release), [vec!["scrollend:5".to_string()], own.iter().map(|e| e.to_string()).collect()], "release {release}");
+        // A box that left the page never ends, and nobody waits for a release that does not come.
+        for (how, leave) in [("taken out", &(|page: &mut Page| page.engine.take_out(2)) as &dyn Fn(&mut Page)), ("freed", &|page: &mut Page| page.engine.remove(2)), ("hidden", &hide)] {
+            assert_eq!(scrollends_after(leave, release), [vec!["scrollend:5".to_string()], vec![]], "{how}, release {release}");
+        }
+    }
+}
+
+#[test]
+fn a_new_document_under_a_finger_gets_its_scrollend() {
+    let leave = |page: &mut Page| {
+        page.engine.take_out(5);
+        page.engine.take_out(1);
+        page.engine.create_element(10, "div");
+        page.engine.insert(5, 10, 0);
+        page.engine.set_root(10);
+        page.engine.listen(10, "scrollend", true);
+    };
+    for release in [true, false] {
+        assert_eq!(scrollends_after(leave, release), [vec!["scrollend:5".to_string()], vec![]], "release {release}");
+    }
 }

@@ -44,8 +44,21 @@ void RtcSpeaker::set_delay(int64_t milliseconds) {
 	look_at_latency();
 }
 
+/// In seconds, from Godot to the ear.
+static double output_latency() {
+	const AudioServer *server = AudioServer::get_singleton();
+	const double latency = server->get_output_latency();
+#ifdef __ANDROID__
+	// Godot 4.8 says 0, and has two buffers of 1024 frames. How long the system needs after them is not known.
+	if (latency <= 0) {
+		return 2 * 1024 / double(server->get_mix_rate());
+	}
+#endif
+	return latency;
+}
+
 void RtcSpeaker::look_at_latency() {
-	vgw_speaker_delay(speaker, AudioServer::get_singleton()->get_output_latency(), delay);
+	vgw_speaker_delay(speaker, output_latency(), delay);
 }
 
 Ref<AudioStreamPlayback> RtcSpeaker::_instantiate_playback() const {

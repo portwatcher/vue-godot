@@ -24,7 +24,7 @@ const NOT_NEEDED = new Set([
   '-webkit-tap-highlight-color', '-webkit-text-size-adjust', 'text-size-adjust', 'will-change', 'appearance', '-webkit-appearance',
   '-webkit-font-smoothing', '-moz-osx-font-smoothing', 'print-color-adjust', '-webkit-print-color-adjust', 'forced-color-adjust', 'color-scheme',
   'contain', 'content-visibility', 'speak', 'resize', 'touch-callout', '-webkit-touch-callout', 'font-synthesis',
-  'text-rendering', 'user-select', '-webkit-user-select', 'scrollbar-width', 'scrollbar-color', 'scrollbar-gutter', 'backface-visibility', '-moz-appearance', 'interpolate-size', 'break-inside', '-webkit-user-drag', 'color-adjust', 'image-rendering',
+  'text-rendering', 'scrollbar-width', 'scrollbar-color', 'scrollbar-gutter', 'backface-visibility', '-moz-appearance', 'interpolate-size', 'break-inside', '-webkit-user-drag', 'color-adjust', 'image-rendering',
 ])
 const DEGRADED = {
   background: 'colour and gradients; pictures by address are ignored',

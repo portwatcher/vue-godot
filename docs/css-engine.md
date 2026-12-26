@@ -23,7 +23,8 @@ run     Vue renderer / DOM subset (JavaScript)
 
 The path of one element: `createElement` adds an operation to the batch. The flush
 sends the buffer in one native call. The core matches the element against an index of
-the rules by id, class, tag and attribute, and shares the computed style with equal elements, also for pseudo elements. It then
+the rules by id, class, tag and attribute. Elements that the style sheet cannot tell apart share the rules that match
+(`places.rs`), and elements with the same rules and parent style share the computed style, also for pseudo elements. It then
 builds a box, and Taffy lays it out. The box gets one canvas item in Godot. A change of a class, an
 attribute or a state such as `:hover` marks only the elements that a rule with it can reach. What is beside or inside
 the element counts only when the element also has the rest of what the rule asks of it, so the mouse over a long list
@@ -267,6 +268,8 @@ strings. So a document has one `ChangeBatch`, and every result of `take()` must 
 | `createText(id, text)` | A detached text node. White space collapses by the rules of CSS |
 | `createComment(id)` | A node without a box, for the anchors of Vue. `:empty` and `:nth-child` ignore it |
 | `insert(child, parent, before = 0)` | Puts `child` before `before`, or at the end if `before` is 0 or not a child of `parent`. A child that has a parent moves, and keeps its state. `parent` can be detached. An insert into its own subtree does nothing |
+| `addElement(id, tag, attributes, parent, before = 0)` | The same as `createElement`, `setAttribute` for each name and value of the list, and `insert`, but cheaper for script. With `parent` 0 it stays detached |
+| `addText(id, text, parent, before = 0)` | The same as `createText` and `insert` |
 | `detach(id)` | Takes the subtree out and keeps nodes, attributes and states. DOM `removeChild` uses this |
 | `remove(id)` | Takes the subtree out and destroys it. The `remove` of the Vue renderer uses this |
 | `setText(id, text)` | New content of a text node. Does nothing on an element |
@@ -327,7 +330,8 @@ Special attributes:
 - An element scrolls when `overflow-x` or `overflow-y` is `auto` or `scroll`. `hidden`
   scrolls only by script. The root scrolls the page.
 - Touch, wheel and inertia run in the native frame step. JavaScript is not needed for a frame.
-- `scroll` arrives at most once for each frame and only if somebody listens. `scrollend` arrives once.
+- `scroll` arrives at most once for each frame and only if somebody listens. `scrollend` arrives once. A
+  finger holds back only the one of the box that it scrolls, and a box that left the page gets none, as in Chrome.
 - `scrollTo` clamps to the valid range. `sticky` follows natively.
 - A step of a scroll changes one transform and one clip rectangle. It lays out and paints nothing.
 - Frames start a little early or late, but the display shows them evenly. A throw and a smooth scroll therefore follow an even
@@ -373,8 +377,10 @@ Special attributes:
   the keyword after them counts.
 - `button` and `buttons` are those of the DOM, with the side buttons of a mouse: 3 and 4, and the bits 8 and 16. `click` is for the main
   button; the caller makes `auxclick`. `:active` is for each of them.
-- The right button keeps the selection of a text field below it, as in Chrome, for the menu that `contextmenu` opens. Elsewhere it
-  places the caret, as in Chrome when the page prevents `contextmenu`. With the menu of the system, Chrome on macOS selects the word there.
+- A word is one of Chrome, for a double click and for the keys: `don't`, `3.14` and `a_b` are one, `example.com` is not.
+- The right button keeps the selection of a text field below it, as in Chrome, for the menu that `contextmenu` opens. Elsewhere in the
+  field it places the caret, as in Chrome when the page prevents `contextmenu`. With the menu of the system, Chrome on macOS selects the
+  word there.
 - Enter and Space on a focused button or link make a `click` with `pointerId` -1 and `detail` 0.
 - Order of a tap: `pointerdown`, `pointerup`, `click`. When the engine starts to scroll, it sends
   `pointercancel` and no `click`. `touch-action` decides who gets the gesture.
@@ -398,6 +404,32 @@ Special attributes:
   scrolls it into view unless `preventScroll` is set.
 - An open `dialog` takes the focus when the user presses its empty space, or when it has nothing else to focus. It is no Tab stop.
 - A destroyed or detached element loses the focus without `focusout`, as in browsers.
+
+### Selected text of the page (works)
+
+A mouse selects text of the page as in Chrome, and Cmd+C or Ctrl+C copies it. `scripts/selection.mjs` compares both.
+
+- A press starts a selection on text and next to it, but not on a link, a button, a control, a picture, a canvas, a Godot control,
+  `draggable="true"` or `user-select: none`. A finger selects nothing.
+- A double click takes a word, a third click the paragraph, and with the button down the selection then grows by words or paragraphs.
+  A paragraph goes on around an inline block and ends behind a `<br>`. Shift and a click move one end: on macOS the closer one, elsewhere the one that moved
+  last. The middle button only sets the place.
+- At the edge of a scroll container, and outside of it, the drag scrolls: the further away, the faster.
+- Cmd+A or Ctrl+A takes the page, or the modal dialog above it. Copy and select all are for a text control as long as it has the focus.
+  The focus of a control takes the selection of the page away, and a press on the page ends that focus.
+- The right button keeps the selection when it is below the mouse. Elsewhere it goes away; on macOS the word below the mouse is selected.
+- `getSelectedText()` comes from the document, not from the lines: it has what an ellipsis hides and what is scrolled away, and leaves
+  out `user-select: none`, hidden text, controls, `::before` and markers. Between blocks is a line break, after a `p` an empty line, and
+  between the cells of a table a tab, as in Chrome.
+- `selectstart` and `copy` come before the act, and `prevented` stops it. The target of `selectstart` is the text below the mouse, or the
+  element where there is no text. A press on selected text sends it only when the mouse moves.
+- `selectionchange` with the root as its target comes in the frame after a change, once for all changes of a frame.
+- The two ends are places in the document. They stay with their text when something else changes: a text that gets another content has its
+  end at the start, and an end whose node goes away moves to the place where it was, as in the DOM.
+- The colour is that of Chrome, 60 % opaque below the letters. `::selection` is not read yet.
+- The clipboard is that of Godot. Without one, copy, cut and paste do nothing, and there is one warning.
+
+It costs nothing while nothing is selected: a paint looks at one flag.
 
 ### Top layer (works)
 
@@ -534,6 +566,9 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
 - 2026-12-26: `setKeyboardInput(on)` on the host, asked by the DOM layer: the user works with the keys on the page, so a window that
   takes the keyboard only on demand has to take it. A host of your own needs the method too. It is only TypeScript, so the library stays
   as it is.
+- 2026-12-26: text of the page can be selected. `getSelection`, `setSelection`, `getSelectedText` and `getTextRects` on the host, and the
+  events `selectstart` and `copy`. `selectionchange` also comes for the page, with the root as its target. A host of your own needs the
+  four methods too. A mouse now selects where it did nothing before: `user-select: none` keeps a part of the page as it was.
 
 ### Errors
 
@@ -673,8 +708,11 @@ the CPU cores of the Mac and translates every OpenGL call. There are no numbers 
   down in a browser. `skew()`, `matrix()` and functions of the third dimension do nothing. A transform or an opacity without a
   `position` does not lift a box above the plain boxes that come after it.
 - **Behaviour**: `scroll-margin` and `scroll-padding` do nothing. Touch selection handles, the list of a `select`.
-  `cursor: none` shows an arrow, `cursor: auto` does so over text too (Chrome shows the shape of text there, and here it comes with the
-  selection of text on a page), and a `cursor` of a pseudo element is not used.
+  `cursor: none` shows an arrow, and a `cursor` of a pseudo element is not used.
+- **Selected text**: Shift with the arrow keys does not move an end, selected text cannot be dragged away, `user-select: all` and `contain`
+  count as `text`, an empty line has no mark, and pictures and SVG drawings are never marked. Text in an SVG drawing cannot be selected.
+  A press on an empty line sets the place at the start of the line behind it, so a copy from there has one line break less than in Chrome.
+  When the end of a selection gets hidden and nothing follows in the page, the copied text keeps a line break that Chrome leaves out.
 - **Cascade**: `@container` knows sizes only, not `style()` or `scroll-state()`. `@starting-style` and `@font-face` are not
   read, and of the vendor pseudo elements only the parts of controls match. `z-index` sorts in the stacking context, also out
   of a box that clips or scrolls, but `z-index: auto` and `0` sort in the parent.

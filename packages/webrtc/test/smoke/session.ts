@@ -166,12 +166,14 @@ export class Session {
     return until('the connection', () => this.pc.connectionState === 'connected')
   }
 
+  /** The numbers of a medium that comes in. They can be 250 ms old. */
+  async line(kind: Kind) {
+    return [...(await this.pc.getStats()).values()].find((one) => one.type === 'inbound-rtp' && one.kind === kind)
+  }
+
   /** The bytes of a medium that arrive in half a second. */
   async flow(kind: Kind): Promise<number> {
-    const read = async () => {
-      const all = [...(await this.pc.getStats()).values()]
-      return Number(all.find((one) => one.type === 'inbound-rtp' && one.kind === kind)?.bytesReceived ?? 0)
-    }
+    const read = async () => Number((await this.line(kind))?.bytesReceived ?? 0)
     await until('the first packets', read)
     const before = await read()
     await delay(500)
