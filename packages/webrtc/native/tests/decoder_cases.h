@@ -127,7 +127,7 @@ struct Player {
 	}
 };
 
-static void run_cases(const Streams &streams) {
+[[maybe_unused]] static void run_cases(const Streams &streams) {
 	const auto &[stream, other, large, huge] = streams;
 	const Bytes sequence = stream[0][0], picture = stream[0][1];
 	const Bytes second = with_numbers(picture, 1, { 1 });

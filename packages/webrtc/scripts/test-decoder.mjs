@@ -1,6 +1,6 @@
 // Builds and runs the tests of the video decoder without Godot, on a Mac.
 //
-//   npm run test:decoder                  native/tests/video_decoder.mm, the one of macOS
+//   npm run test:decoder                  native/tests/video_decoder.mm, the one of macOS, and native/tests/android_failures.cpp
 //   npm run test:decoder -- --android     native/tests/android_decoder.cpp, on the device or emulator of ANDROID_SERIAL
 //
 // The streams are always from the encoder of macOS. Both look for wrong use of memory: on Android with HWASan, which needs
@@ -26,6 +26,7 @@ const inside = (name) => path.join(folder, name)
 const frameworks = ['Accelerate', 'CoreMedia', 'CoreVideo', 'Foundation', 'Metal', 'VideoToolbox']
 const run = (command, args) => execFileSync(command, args, { stdio: 'inherit' })
 const flags = ['-std=c++17', '-Wall', '-Wextra', '-Werror', '-g', '-O1']
+const checked = ['-fsanitize=address,undefined', '-fno-sanitize-recover=all']
 const sources = (...names) => [...names, 'src/h264.cpp'].map((name) => path.join(native, name))
 
 function testAndroid(streams) {
@@ -52,7 +53,7 @@ function testAndroid(streams) {
 
 try {
   run('xcrun', [
-    'clang++', ...flags, '-fobjc-arc', '-fsanitize=address,undefined', '-fno-sanitize-recover=all', ...frameworks.flatMap((name) => ['-framework', name]),
+    'clang++', ...flags, '-fobjc-arc', ...checked, ...frameworks.flatMap((name) => ['-framework', name]),
     ...sources('tests/video_decoder.mm', 'src/macos/video_decoder.mm'), '-o', inside('video_decoder'),
   ])
   if (process.argv.includes('--android')) {
@@ -60,6 +61,12 @@ try {
     testAndroid(inside('streams'))
   } else {
     run(inside('video_decoder'), [])
+    console.log('the one of Android, with a fake system:')
+    run('xcrun', [
+      'clang++', ...flags, ...checked, '-I', path.join(native, 'tests/fake_android'),
+      ...sources('tests/android_failures.cpp', 'src/android/video_decoder.cpp'), '-o', inside('android_failures'),
+    ])
+    run(inside('android_failures'), [])
   }
 } finally {
   rmSync(folder, { recursive: true, force: true })

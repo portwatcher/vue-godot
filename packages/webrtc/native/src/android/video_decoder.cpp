@@ -102,7 +102,7 @@ struct Decoder {
 	bool has_end = false;
 
 	bool open(const std::vector<Bytes> &new_sets);
-	bool open_codec(const char *name, bool is_quick, const h264::Sequence &size);
+	bool open_codec(const char *name, bool is_quick, const std::vector<Bytes> &with, const h264::Sequence &size);
 	void close(bool finish);
 	bool put(const Bytes &data, int64_t ticks, uint32_t flags);
 	void take_pictures();
@@ -115,7 +115,7 @@ void append(Bytes &data, const uint8_t *from, size_t size) {
 	data.insert(data.end(), from, from + size);
 }
 
-bool Decoder::open_codec(const char *name, bool is_quick, const h264::Sequence &size) {
+bool Decoder::open_codec(const char *name, bool is_quick, const std::vector<Bytes> &with, const h264::Sequence &size) {
 	const int32_t width = int32_t(size.width), height = int32_t(size.height);
 	ANativeWindow *window = nullptr;
 	if (AImageReader_new(width, height, AIMAGE_FORMAT_YUV_420_888, BUFFERS, &reader) != AMEDIA_OK || AImageReader_getWindow(reader, &window) != AMEDIA_OK) {
@@ -126,9 +126,9 @@ bool Decoder::open_codec(const char *name, bool is_quick, const h264::Sequence &
 		return false;
 	}
 	Bytes first, others;
-	append(first, sets[0].data(), sets[0].size());
-	for (size_t index = 1; index < sets.size(); index++) {
-		append(others, sets[index].data(), sets[index].size());
+	append(first, with[0].data(), with[0].size());
+	for (size_t index = 1; index < with.size(); index++) {
+		append(others, with[index].data(), with[index].size());
 	}
 	AMediaFormat *format = AMediaFormat_new();
 	AMediaFormat_setString(format, AMEDIAFORMAT_KEY_MIME, MIME);
@@ -153,11 +153,11 @@ bool Decoder::open(const std::vector<Bytes> &new_sets) {
 	if (!h264::read_sequence(new_sets[0], size) || int64_t(size.width) * size.height > VGW_MAX_PIXELS) {
 		return false;
 	}
-	sets = new_sets;
-	sequence = size;
 	for (const char *name : CODECS) {
 		for (const bool is_quick : { true, false }) {
-			if (open_codec(name, is_quick, size)) {
+			if (open_codec(name, is_quick, new_sets, size)) {
+				sets = new_sets;
+				sequence = size;
 				thread = std::thread(&Decoder::take_pictures, this);
 				return true;
 			}
@@ -258,7 +258,9 @@ bool Decoder::draw(int64_t time, int64_t ticks) {
 		const int64_t part = index ? 2 : 1;
 		const int64_t last = int64_t((crop.bottom - 1) / part) * plane.row + int64_t((crop.right - 1) / part) * plane.step;
 		done = done && data && plane.row > 0 && (plane.step == 1 || (index && plane.step == 2)) && last < size;
-		plane.data = data + int64_t(crop.top / part) * plane.row + int64_t(crop.left / part) * plane.step;
+		if (done) {
+			plane.data = data + int64_t(crop.top / part) * plane.row + int64_t(crop.left / part) * plane.step;
+		}
 	}
 	const uint32_t width = uint32_t(crop.right - crop.left), height = uint32_t(crop.bottom - crop.top);
 	uint8_t *out = nullptr;

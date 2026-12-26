@@ -1,19 +1,6 @@
 // The decoder of Android with the streams that video_decoder.mm has written. scripts/test-decoder.mjs runs it on a device.
 #include "decoder_cases.h"
-
-struct Pixels {
-	Bytes data;
-};
-
-Pixels *new_pixels(size_t size, uint8_t *&data) {
-	Pixels *pixels = new Pixels{ Bytes(size) };
-	data = pixels->data.data();
-	return pixels;
-}
-
-void free_pixels(Pixels *pixels) {
-	delete pixels;
-}
+#include "plain_pixels.h"
 
 static std::vector<Unit> read(FILE *file) {
 	const auto next = [&] {
