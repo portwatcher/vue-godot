@@ -269,6 +269,74 @@ test('instanceof knows the classes of plain elements', () => {
   assert.equal(document instanceof ShadowRoot, false)
 })
 
+// Every tag of the HTML standard, so a class that gets fields later is compared too.
+const TAGS =
+  'a abbr address area article aside audio b base bdi bdo blockquote body br button canvas caption cite code col colgroup ' +
+  'data datalist dd del details dfn dialog div dl dt em embed fieldset figcaption figure footer form godot-view h1 h2 h3 h4 ' +
+  'h5 h6 head header hgroup hr html i iframe img input ins kbd label legend li link main map mark menu meta meter nav ' +
+  'noscript object ol optgroup option output p picture pre progress q rp rt ruby s samp script search section select slot ' +
+  'small source span strong style sub summary sup table tbody td template textarea tfoot th thead time title tr track u ul ' +
+  'var video wbr x-custom'
+
+test('a node is the same whoever makes it: the DOM, a clone or its class', () => {
+  /** Names in their order and simple values. */
+  const fields = (node) => Object.entries(node).map(([name, value]) => [name, value === document ? 'document' : value instanceof Object ? value.constructor : value])
+  const check = (node, ...given) => {
+    const { constructor } = node
+    const own = new constructor(document, ...given)
+    for (const made of [node, node.cloneNode(), node.cloneNode(true)]) {
+      assert.equal(Object.getPrototypeOf(made), constructor.prototype, node.nodeName)
+      assert.ok(made instanceof constructor && made instanceof Node && made instanceof EventTarget)
+      assert.deepEqual(Object.keys(made), Object.keys(own), node.nodeName)
+      assert.deepEqual([made.nodeType, made.nodeName, String(made)], [own.nodeType, own.nodeName, String(own)])
+    }
+    assert.deepEqual(fields(node), fields(own), node.nodeName)
+  }
+  for (const tag of TAGS.split(' ')) {
+    check(document.createElement(tag.toUpperCase()), tag)
+    check(document.createElementNS('http://www.w3.org/1999/xhtml', tag), tag)
+  }
+  for (const tag of ['svg', 'path', 'foreignObject', 'a', 'iframe']) check(document.createElementNS('http://www.w3.org/2000/svg', tag), tag)
+  check(document.createTextNode('text'), 'text')
+  check(document.createComment('note'), 'note')
+  const parent = document.createElement('p')
+  parent.append('one')
+  check(parent.removeChild(parent.firstChild), 'one')
+  parent.textContent = 'two'
+  check(parent.removeChild(parent.firstChild), 'two')
+
+  const math = document.createElementNS('http://www.w3.org/1998/Math/MathML', 'mi')
+  assert.deepEqual([math.constructor, math.cloneNode().constructor, math.cloneNode().namespaceURI], [Element, Element, math.namespaceURI])
+  const classes = { a: HTMLAnchorElement, button: HTMLButtonElement, div: HTMLElement, form: HTMLFormElement, input: HTMLInputElement, label: HTMLLabelElement }
+  for (const [tag, one] of Object.entries(classes)) assert.equal(document.createElement(tag).constructor, one)
+})
+
+test('a page can build on the classes of the DOM', async () => {
+  class Card extends HTMLElement {
+    count = 1
+    get double() {
+      return this.count * 2
+    }
+  }
+  const card = new Card(document, 'my-card')
+  card.append(new Text(document, 'a'), new Comment(document, 'b'), new HTMLElement(document, 'hr'))
+  assert.ok(card instanceof Card && card instanceof HTMLElement)
+  assert.deepEqual([card.double, card.outerHTML], [2, '<my-card>a<!--b--><hr></my-card>'])
+  assert.deepEqual([card.cloneNode().constructor, card.cloneNode(true).outerHTML], [HTMLElement, card.outerHTML])
+  body.append(card)
+  await inStep(assert)
+  // Libraries add methods to the prototypes, also after the first nodes exist.
+  const nodes = [card.firstChild, document.createTextNode(''), document.createElement('div'), document.createElement('input'), document.createElementNS('http://www.w3.org/2000/svg', 'g')]
+  Node.prototype.lateMethod = () => 'late'
+  try {
+    for (const node of nodes) assert.equal(node.lateMethod(), 'late')
+  } finally {
+    delete Node.prototype.lateMethod
+  }
+  card.remove()
+  await inStep(assert)
+})
+
 test('a template keeps every node, and its clones are in step with the engine', async () => {
   const template = document.createElement('template')
   template.innerHTML = '<div><style>a > b { c: "&amp;" }</style><iframe src=x><p></iframe><link><!><b only=1>x</b><select><option>1<option selected>2</select>'

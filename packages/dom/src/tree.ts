@@ -29,6 +29,20 @@ export function setNodeType(owner: { prototype: Node }, value: number): void {
 
 export type Child = Node | string
 
+/**
+ * A constructor for what `new Class()` makes, without one `super()` call for each class above it: a mount makes a
+ * thousand nodes. `fill` sets the fields of those classes, in the same order. So it fits only a class that adds no
+ * fields. A test compares the objects of both.
+ */
+function quick<Made extends Node, Given extends unknown[]>(
+  { prototype }: { prototype: Made },
+  fill: (this: never, ...given: Given) => void,
+): new (...given: Given) => Made {
+  fill.prototype = prototype
+  return fill as unknown as new (...given: Given) => Made
+}
+type Writable<T> = { -readonly [Key in keyof T]: T[Key] }
+
 export abstract class Node extends EventTarget {
   static readonly ELEMENT_NODE = 1
   static readonly TEXT_NODE = 3
@@ -174,7 +188,7 @@ export function adopt(node: Node, document: Document): void {
 }
 
 function toNode(document: Document, child: Child): Node {
-  return typeof child === 'string' ? new Text(document, child) : child
+  return typeof child === 'string' ? new QuickText(document, child) : child
 }
 
 export abstract class CharacterData extends Node {
@@ -218,7 +232,7 @@ export class Text extends CharacterData {
     return '#text'
   }
   cloneNode(): Text {
-    return new Text(this.ownerDocument, this._data)
+    return new QuickText(this.ownerDocument, this._data)
   }
   _materialize(bridge: Bridge, parent: number, before: number): void {
     const id = bridge.allocate(this)
@@ -232,7 +246,7 @@ export class Comment extends CharacterData {
     return '#comment'
   }
   cloneNode(): Comment {
-    return new Comment(this.ownerDocument, this._data)
+    return new QuickComment(this.ownerDocument, this._data)
   }
   _materialize(bridge: Bridge, parent: number, before: number): void {
     const id = bridge.allocate(this)
@@ -240,6 +254,18 @@ export class Comment extends CharacterData {
     bridge.batch.insert(id, parent, before)
   }
 }
+
+const quickData = <Made extends CharacterData>(Class: { prototype: Made }) =>
+  quick(Class, function (this: Writable<CharacterData>, ownerDocument: Document, data: string) {
+    this.parentNode = null
+    this.previousSibling = null
+    this.nextSibling = null
+    this._id = 0
+    this.ownerDocument = ownerDocument
+    this._data = data
+  })
+export const QuickText = quickData(Text)
+export const QuickComment = quickData(Comment)
 
 export abstract class ParentNode extends Node {
   /** @internal The children never go to the engine: `<select>`, `<textarea>`, `<template>`, `<iframe>`. */
@@ -362,7 +388,7 @@ export abstract class ParentNode extends Node {
     }
     while (this.lastChild) this.removeChild(this.lastChild)
     if (!text) return
-    const child = new Text(this.ownerDocument, text)
+    const child = new QuickText(this.ownerDocument, text)
     if (mutations.active || this._id) this.insertBefore(child, null)
     else {
       // The first text of a detached element, which every mount writes: no move, no reference node.
@@ -496,6 +522,8 @@ export class Element extends ParentNode {
   declare _observed: boolean
   /** @internal The subclass has state for the engine that is not an attribute. */
   declare readonly _hasState: boolean
+  /** @internal Makes a clone. On the prototype of each class that `document` makes elements of, so an element of another namespace has none. */
+  declare readonly _make?: ElementMaker<Element>
 
   constructor(ownerDocument: Document, localName: string) {
     super(ownerDocument)
@@ -699,19 +727,20 @@ export class Element extends ParentNode {
 
   cloneNode(deep = false): Element {
     if (this._styleDirty) this._writeStyle()
-    const clone = this.ownerDocument.createElementNS(this.namespaceURI, this.localName)
+    const { _make, ownerDocument, localName } = this
+    const clone = _make ? new _make(ownerDocument, localName) : ownerDocument.createElementNS(this.namespaceURI, localName)
     this._attributes.shared = true
     clone._attributes = this._attributes
-    this._cloneInto(clone)
-    if (deep) this.cloneChildren(clone)
+    this._cloneInto?.(clone)
+    if (deep && this.firstChild) this.cloneChildren(clone)
     return clone
   }
   /** @internal Where HTML text puts the children; `<template>` has its own fragment. */
   _contentRoot(): ParentNode {
     return this
   }
-  /** @internal */
-  _cloneInto(_clone: Element): void {}
+  /** @internal For elements with a state that is not an attribute. */
+  _cloneInto?(clone: Element): void
 
   // -------------------------------------------------------------- engine
   _materialize(bridge: Bridge, parent: number, before: number): void {
@@ -930,3 +959,18 @@ export class HTMLElement extends Element {
   }
 }
 
+export type ElementMaker<Made extends Element> = new (ownerDocument: Document, localName: string) => Made
+export const quickElement = <Made extends Element>(Class: { prototype: Made }): ElementMaker<Made> =>
+  quick(Class, function (this: Writable<Element>, ownerDocument: Document, localName: string) {
+    this.parentNode = null
+    this.previousSibling = null
+    this.nextSibling = null
+    this._id = 0
+    this.ownerDocument = ownerDocument
+    this.firstChild = null
+    this.lastChild = null
+    this.localName = localName
+    this._attributes = NONE
+    if (localName === 'iframe') this._leaf = true
+  })
+export const QuickSvg = quickElement(SVGElement)

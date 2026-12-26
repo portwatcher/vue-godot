@@ -63,6 +63,9 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 
 - **The engine only knows nodes that are in the document.** Vue builds a tree detached. When it is inserted, one walk writes
   it to the batch. A template, a clone or a tree that nobody inserts costs no native call.
+- **One function makes a node, not its class.** The constructor of `HTMLElement` runs those of the four classes above it, for each node of a
+  mount. The function sets the same fields on an object with the same prototype, so `instanceof`, `constructor` and `new Text(document, …)` stay as they are.
+  A class with fields of its own, such as `HTMLInputElement`, still makes its elements itself. A test compares both ways for each tag.
 - **`removeChild` destroys the nodes in the engine**, and a later insert writes them again. So nothing leaks, and no finalizer
   is needed. A number of a destroyed node comes back only in a microtask, because the engine can still have events for it in its queue. As in a browser, scroll position and running transitions are lost. A move keeps the node, and a move into a
   detached parent keeps it too (`detach`): `<KeepAlive>` does that.
