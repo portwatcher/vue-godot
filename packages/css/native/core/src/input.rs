@@ -206,8 +206,10 @@ pub struct Input {
     observed: Vec<(u32, [f32; 6])>,
     keyboard: bool,
     tap_prevented: bool,
-    /// The last paint that `follow_content` knows, and whether a transition or an animation ran after it.
-    seen: (u32, bool),
+    /// The last paint that `follow_content` knows.
+    seen: u32,
+    /// Whether a transition or an animation ran in the last frame. One that is over stays in `Engine::moving`, but does not count.
+    pub ran: bool,
 }
 
 impl Default for Input {
@@ -228,7 +230,8 @@ impl Default for Input {
             observed: Vec::new(),
             keyboard: false,
             tap_prevented: false,
-            seen: (0, false),
+            seen: 0,
+            ran: false,
         }
     }
 }
@@ -577,9 +580,8 @@ impl Engine {
 
     /// Content that moves below a mouse at rest changes what the mouse is over, as in browsers. Not while a button is down.
     fn follow_content(&mut self) {
-        let now = (self.scroll.paints, !self.moving.is_empty());
-        let (paints, ran) = std::mem::replace(&mut self.input.seen, now);
-        if paints == now.0 && !ran && self.scroll.moved.is_empty() {
+        let painted = std::mem::replace(&mut self.input.seen, self.scroll.paints) != self.scroll.paints;
+        if !painted && !self.input.ran && self.scroll.moved.is_empty() {
             return;
         }
         for index in 0..self.input.pointers.len() {

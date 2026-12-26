@@ -329,7 +329,8 @@ Special attributes:
   shows. A notch that comes before the end goes on with the speed of the content, and the box that moves keeps the wheel until it
   stops. When its `overflow` becomes `hidden` on the way, the notch still ends there, and the next one is for the box around it.
   A script that sets the position moves the rest of the way along, as with a throw. Shift turns the wheel sideways, in `deltaX` and
-  `deltaY` too. A touch pad moves the content at once, and so does a wheel with reduced motion.
+  `deltaY` too. A touch pad moves the content at once, and so does a wheel with reduced motion. On macOS the content goes exactly
+  as far as the fingers.
 - A list of 8 or more boxes in a scroll container hides those that are more than 200 px outside of it, so the renderer does not
   look at them. A box whose transform changes without a paint shows from then on until the next paint, and boxes with
   something `sticky` in them always show. So does a list that is in a transformed or `sticky` box of the scroll container, or in
@@ -513,6 +514,8 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
   the same frame, without a timer. A host of your own needs the method too. It is only TypeScript, so the library stays as it is.
 - 2026-12-25: a mouse that rests gets `pointerout` and `pointerover` when the content below it moves, without a `pointermove`. A notch
   of the wheel sends a `scroll` in each frame of its way, not only one. No call has changed.
+- 2026-12-26: two fingers on the touch pad of a Mac move the content as far as in Chrome; it went much too far. `deltaX` and `deltaY`
+  of `wheel` are smaller by as much. No call has changed.
 - 2026-12-26: `setKeyboardInput(on)` on the host, asked by the DOM layer: the user works with the keys on the page, so a window that
   takes the keyboard only on demand has to take it. A host of your own needs the method too. It is only TypeScript, so the library stays
   as it is.
