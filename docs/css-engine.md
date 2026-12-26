@@ -596,6 +596,8 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
 - 2026-12-26: scroll bars for a mouse, on by default, and `setScrollbars('overlay' | 'none')` on the host. A host of your own needs the
   method too. They change no layout and no event, but for a press on a bar that shows: its target is the scroller.
 - 2026-12-26: a notch of the wheel is 40 px on macOS, in `deltaX` and `deltaY` too. No call has changed.
+- 2026-12-26: `onWindowBlur` on the host, asked by the DOM layer: the window lost the keyboard, and did not get it back in the same
+  frame. A host of your own needs the member too, and can leave it `null`. It is only TypeScript, so the library stays as it is.
 
 ### Errors
 

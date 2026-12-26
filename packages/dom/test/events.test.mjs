@@ -511,6 +511,18 @@ test('title: a mouse that rests shows it, a press, a key or another element hide
   move(button)
   assert.deepEqual([after(button, 500), after(button, 10_000)], [['Saved'], []])
 
+  // It goes when the window loses the keyboard, also while the mouse still waits.
+  move(p)
+  move(button)
+  after(button, 500)
+  host.onWindowBlur()
+  assert.deepEqual([tips(), rest()], [[], []])
+  move(p)
+  move(button)
+  after(button, 400)
+  host.onWindowBlur()
+  assert.deepEqual(after(button, 1000), [])
+
   // It goes with its element, and the parent takes the place.
   move(p)
   move(button)

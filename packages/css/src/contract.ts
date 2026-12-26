@@ -288,6 +288,11 @@ export interface ElementHost {
   readonly focused: NodeId
   /** Whether the user works with the keys on the page now. A window that takes the keyboard only on demand asks for it. */
   setKeyboardInput(on: boolean): void
+  /**
+   * The window of the surface lost the keyboard, for example to another app, and did not get it back in the same frame. The focus in
+   * the document stays where it is.
+   */
+  onWindowBlur: (() => void) | null
 
   // ------------------------------------------------------------- top layer
   /** Paints the element and its `::backdrop` above the whole document, in the order of the calls. */

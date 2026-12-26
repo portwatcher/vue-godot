@@ -456,6 +456,82 @@ test('the host knows when the user works with the keys', async () => {
   }
 })
 
+test('a window that loses the keyboard closes the lists, the palette and the menu, and nothing of the page', async () => {
+  const mouse = { pointerType: 'mouse' }
+  const board = testClipboard()
+  const log = []
+  const TYPES = ['input', 'change', 'cancel', 'close', 'click', 'focusin', 'focusout', 'toggle']
+  const hear = (event) => log.push(event.type)
+  for (const type of TYPES) document.addEventListener(type, hear, true)
+  const open = () => document._bridge.overlays.size
+  const row = (index) => [...document._bridge.overlays].at(-1).root.querySelectorAll('[role=option]')[index]
+  try {
+    for (const hover of [true, false]) {
+      document.setEnvironment({ ...ENVIRONMENT, hover })
+      body.innerHTML = '<dialog><select><option>one</option><option>two</option></select><select multiple><option>a</option><option>b</option></select><input type="color" value="#ff0000"><input value="text"><input required></dialog>'
+      await inStep(assert)
+      const dialog = body.firstChild
+      const [choice, many, color, field] = dialog.children
+      dialog.showModal()
+      /** What is open and what the page heard, after the window lost the keyboard. */
+      const leave = () => {
+        log.length = 0
+        host.onWindowBlur()
+        return [open(), log.splice(0), dialog.open, host.topLayer.map(({ id }) => id)]
+      }
+      const DIALOG = [0, [], true, [dialog._id]]
+
+      // The mark is on another entry than the value, by the mouse and by the keys.
+      for (const byKeys of [false, true]) {
+        choice.focus()
+        host.tap(choice._id, mouse)
+        host.focus(row(0)._id)
+        if (byKeys) host.key(row(0)._id, 'ArrowDown')
+        assert.deepEqual([open(), host.keyboardInput], [1, true])
+        assert.deepEqual(leave(), DIALOG)
+        assert.deepEqual([choice.value, document.activeElement, host.keyboardInput], ['one', choice, false])
+      }
+      // What the user has taken in a list of many stays, and the page knows of it already.
+      many.focus()
+      host.tap(many._id, mouse)
+      log.length = 0
+      host.tap(row(1)._id, mouse)
+      assert.deepEqual([many.value, log], ['b', ['input', 'change']])
+      assert.deepEqual([leave(), many.value], [DIALOG, 'b'])
+      color.focus()
+      host.tap(color._id, mouse)
+      assert.equal(open(), 1)
+      assert.deepEqual([leave(), color.value], [DIALOG, '#ff0000'])
+
+      // The message below a control takes no press and goes alone. Chrome keeps it too.
+      const [empty] = dialog.querySelectorAll('input:invalid')
+      empty.reportValidity()
+      assert.deepEqual([leave()[0], document._bridge.overlays.values().next().value.root.className], [1, 'vg-validation'])
+      host.type(empty._id, 'x')
+      assert.equal(open(), 0)
+
+      // A field has nothing to close, so it stays as it is.
+      field.focus()
+      assert.deepEqual([leave(), document.activeElement, host.keyboardInput], [DIALOG, field, true])
+      if (hover) {
+        host.pointer('contextmenu', field._id, { ...mouse, button: 2, buttons: 2 })
+        assert.equal(open(), 1)
+        assert.deepEqual([leave(), document._bridge.menu, document.activeElement, host.keyboardInput], [DIALOG, null, field, true])
+      }
+      // The next list opens as before.
+      host.tap(choice._id, mouse)
+      host.tap(row(1)._id, mouse)
+      assert.deepEqual([choice.value, open()], ['two', 0])
+      dialog.close()
+      await inStep(assert)
+    }
+  } finally {
+    for (const type of TYPES) document.removeEventListener(type, hear, true)
+    document.setEnvironment(ENVIRONMENT)
+    board.restore()
+  }
+})
+
 test('context menu of a text field', async () => {
   const board = testClipboard()
   document.setEnvironment({ ...ENVIRONMENT, hover: true })
