@@ -40,7 +40,7 @@ defineEmits<{ choose: [id: number] }>()
         >
       </View>
       <View
-        class="h-5 shrink-0 flex-row items-center px-[9] rounded-lg"
+        class="h-5 shrink-0 flex-row items-center px-[10] rounded-lg"
         :class="
           row.id % 3
             ? dark

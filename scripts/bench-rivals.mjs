@@ -119,6 +119,8 @@ async function race(name) {
           Object.assign(facts, fact)
           continue
         }
+        // NSH writes each line of the console to two places. The second one is nearer to the step.
+        if (fact.mark === marks.at(-1)?.mark) marks.pop()
         marks.push(fact)
         const [, label] = /^use (.*)$/.exec(fact.mark) ?? []
         if (label)

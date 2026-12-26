@@ -10,8 +10,10 @@ also run QuickJS and Taffy, beside vue-godot, Blink and WebKit:
 `shared/plan.ts` is the same for both. It repeats the steps of `test/fixtures/webview-race/page/main.ts`: a cold round, 20
 warm rounds, 30 rounds that count, then each step 30 or 40 times at 50 ms, then 5 seconds at rest.
 
-**State: neither page has run in its framework yet.** The script, the meter and the report are tested with a small AppKit
-app and with made-up numbers. The Vue files compile with Vue 3.6.0-rc.20, PocketJS has rc.1.
+**What is proven.** With `--picture` the scripts write a picture of the page after each step (`work/<name>-<step>.png`). All
+six show the right state in both. PocketJS draws only when its picture changes: in the 39 seconds of all changes it
+drew 475 frames for 472 changes of the visible part, with one pixel of the window on the screen (`--auto-quit 39` with
+`RUST_LOG=info` prints the count). NSH has 1,152 native views, 8 for each of the 143 rows.
 
 ## What has to be there
 
@@ -49,7 +51,9 @@ A step also differs in these ways:
   report shows them.
 - **theme**: NSH has variables for colors and changes them in its core (`setColorScheme`). PocketJS has none: each element
   with a color gets another class from the script.
-- **class, texts, reverse**: the same change of the same data.
+- **class, texts, reverse**: the same change of the same data. The steps choose row 72, which is below the visible part.
+  The 40 changes at a fixed pace go through all rows.
+- **A mount of PocketJS needs more than its 50 ms.** The next step then starts later. No step is left out.
 
 ## What is not the same
 
@@ -59,7 +63,8 @@ A step also differs in these ways:
 - **The window server draws for NSH.** Core Animation puts the layers together in a process of the system that nobody
   can count for one app. To a smaller part that is also true for WebKit.
 - **PocketJS** has no ellipsis, no border on one side, no semibold face (Inter Bold is in its place), no colors as variables and
-  no opacity of a group: it multiplies the opacity into each color. Its fonts are pictures that the build makes, so it does
+  no opacity of a group: it multiplies the opacity into each color. It mixes translucent colors in linear light, so they
+  are lighter than in a browser: the second text line, the avatar and the lines. Small texts are 1 point lower. Its fonts are pictures that the build makes, so it does
   not shape text at run time.
 - **Neither has a cascade or a DOM.** Classes are resolved without selectors, inheritance is limited to text, and a script cannot
   read styles. `::after` is an extra view in both, and the rounded ends of the line below a row are missing in PocketJS.

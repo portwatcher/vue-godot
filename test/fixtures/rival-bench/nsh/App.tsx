@@ -34,7 +34,7 @@ function Entry(props: { row: Accessor<Row> }) {
         <Text class="truncate text-xs text-base-content/60">{row().text}</Text>
       </View>
       <Text
-        class="rounded-(--radius-box) px-[9px] py-px text-[12px] leading-[18px]"
+        class="rounded-(--radius-box) px-[10px] py-px text-[12px] leading-[18px]"
         classList={{
           'bg-base-200': row().id % 3 !== 0,
           'bg-primary text-primary-content': row().id % 3 === 0,
