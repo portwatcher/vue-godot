@@ -7,7 +7,7 @@ import PageMeter from './PageMeter.vue'
   <header>
     <button>Start</button>
     <button>Stop</button>
-    <input placeholder="Name" />
+    <input placeholder="Name">
   </header>
   <PageMeter></PageMeter>
   <p v-for="row in ROWS" :key="row.name">

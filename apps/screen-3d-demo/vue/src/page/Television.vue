@@ -19,7 +19,7 @@ function sign(): void {
       <button class="about" title="What is this?" @click="about?.showModal()">About</button>
     </header>
     <form @submit.prevent="sign">
-      <input v-model="name" class="name" placeholder="Your name" />
+      <input v-model="name" class="name" placeholder="Your name">
       <button class="sign">Sign the guest book</button>
       <label>
         Light
