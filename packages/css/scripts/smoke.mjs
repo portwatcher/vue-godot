@@ -337,6 +337,58 @@ const chosenSteps = [
 const chosenJob = { ...chosen.job, mode: 'input', prevent: [], listen: ['selectstart', 'selectionchange', 'copy'], texts: [], scroller: 1, selection: true }
 chosenJob.errors = ['WARNING: This display has no clipboard, so copy, cut and paste do nothing.']
 
+// ------------------------------------------------ a window that loses the keyboard while a button is down
+
+const kept = await preparePage('kept', {
+  html: '<main><button>Go</button><p>one two three</p><div id="box"><div></div></div></main>',
+  css: 'body { margin: 0; font: 20px/30px "Inter Variable" } button { display: block; width: 100px; height: 40px; border: 0; padding: 0 } p { margin: 0 } #box { width: 200px; height: 100px; overflow: auto } #box div { height: 1000px }',
+})
+const [go, line, tall] = [(n) => n.tag === 'button', (n) => n.tag === 'p', (n) => n.attributes.id === 'box'].map((test) => kept.chrome.nodes.find((n) => n.tag && test(n)))
+const LEAVE = ['leave']
+/** A press at the first place, moves over the others, and a release at the last one. The keyboard goes after the first `before` places. */
+const hold = (places, before) => {
+  const events = [['down', ...places[0], 1, false], ...places.slice(1).map((at) => ['move', ...at, 1, false]), ['up', ...places.at(-1), 1, false]]
+  return { do: 'mouse', events: before ? events.toSpliced(before, 0, LEAVE) : events }
+}
+const ofGo = ['pointerdown', 'pointerup', 'click'].map((type) => `${type}:${go.id}`)
+const [onGo, onLine] = [middle(go), (x) => [line.rect[0] + x, line.rect[1] + 15]]
+/** On the scroll bar of the box, some pixels below its top. */
+const grip = (y) => [tall.rect[0] + tall.rect[2] - 7, tall.rect[1] + y]
+const pressGo = [hold([onGo]), (s) => assert.deepEqual(s.events, ofGo)]
+let outside
+const keptSteps = [
+  // As in Chrome: the page gets the release and the click, and the next press is one too.
+  [hold([onGo], 1), (s) => assert.deepEqual(s.events, ofGo)],
+  pressGo,
+  [{ do: 'mouse', events: [LEAVE] }, (s) => assert.deepEqual(s.events, [])],
+  pressGo,
+  // A release outside the window is the same with and without the keyboard.
+  [hold([onGo, [-30, -30]]), (s) => { outside = s.events }],
+  [hold([onGo, [-30, -30]], 1), (s) => assert.deepEqual([s.events, s.events.slice(0, 2)], [outside, [ofGo[0], 'pointerup:1']])],
+  pressGo,
+  [hold([onLine(1), onLine(60), onLine(-30), onLine(390)], 2), (s) => assert.equal(s.selected, 'one two three')],
+  // The wheel shows the bar.
+  [{ do: 'wheel', at: middle(tall), wait: 0.4 }, () => {}],
+  [hold([grip(15), grip(20), grip(35)], 2), (s) => assert.ok(Math.abs(s.scroll - NOTCH - 243) < 2, `20 of 74 pixels are 243 of 900: ${s.scroll}`)],
+  // The other button meanwhile.
+  [{ do: 'mouse', events: [['down', ...onGo, 1, false], LEAVE, ['down', ...onGo, 2, false], ['up', ...onGo, 2, false], ['up', ...onGo, 1, false]] }, (s) => assert.deepEqual(s.events, ofGo)],
+  pressGo,
+  // A release that never comes, with and without the keyboard: the next press counts.
+  ...[[LEAVE], []].flatMap((lost) => [
+    [{ do: 'mouse', events: [['down', ...onGo, 1, false], ...lost] }, (s) => assert.deepEqual(s.events, ofGo.slice(0, 1))],
+    [hold([onGo]), (s) => assert.deepEqual(s.events, [`pointercancel:${go.id}`, ...ofGo])],
+  ]),
+  // The release of the right button goes to a menu of the system, and the next press is one of the left button.
+  [{ do: 'mouse', events: [['down', ...onGo, 2, false], LEAVE] }, (s) => assert.deepEqual(s.events, ofGo.slice(0, 1))],
+  [hold([onGo]), (s) => assert.deepEqual(s.events, [`pointercancel:${go.id}`, ...ofGo])],
+  // The surface goes, and the release is not for it any more.
+  [{ do: 'mouse', events: [['down', ...onGo, 1, false], LEAVE] }, () => {}],
+  [{ do: 'rehang' }, (s) => assert.deepEqual(s.events, [`pointercancel:${go.id}`])],
+  [{ do: 'mouse', events: [['up', ...onGo, 1, false]] }, (s) => assert.deepEqual(s.events, [])],
+  pressGo,
+]
+const keptJob = { ...kept.job, mode: 'input', prevent: [], hover: true, listen: ['pointerdown', 'pointerup', 'pointercancel', 'click'], texts: [], scroller: tall.id, selection: true }
+
 // ------------------------------------------------ scroll bars
 
 /** The box of the page above: 100 of 1,000 pixels show, so the thumb has its smallest length on a track of 84 pixels. */
@@ -363,7 +415,7 @@ const barJob = { ...rest.job, mode: 'input', hover: true, prevent: [], listen: [
 
 let failed = 0
 let total = 0
-for (const [pageJob, list] of [[job, steps], [mediaJob, mediaSteps], [partJob, partSteps], [mouseJob, mouseSteps], [restJob, restSteps], [viewportJob, viewportSteps], [barJob, barSteps], [cursorJob, cursorSteps], [besideJob, besideSteps], [chosenJob, chosenSteps]]) {
+for (const [pageJob, list] of [[job, steps], [mediaJob, mediaSteps], [partJob, partSteps], [mouseJob, mouseSteps], [restJob, restSteps], [viewportJob, viewportSteps], [barJob, barSteps], [cursorJob, cursorSteps], [besideJob, besideSteps], [chosenJob, chosenSteps], [keptJob, keptSteps]]) {
   const answer = runGodot({ ...pageJob, steps: list.map(([step]) => step) })
   for (const [index, [step, check]] of list.entries()) {
     total++

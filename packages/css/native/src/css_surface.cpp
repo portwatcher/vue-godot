@@ -145,6 +145,11 @@ uint32_t buttons_of(int64_t mask) {
 	return uint32_t((mask & 7) | (mask >> 4 & 24));
 }
 
+/// The place of one button in it, or 0 for the wheel.
+uint32_t button_bit(MouseButton button) {
+	return buttons_of(int64_t(1) << (int64_t(button) - 1));
+}
+
 uint32_t modifiers_of(const Ref<InputEventWithModifiers> &event) {
 	return (event->is_alt_pressed() ? 1 : 0) | (event->is_ctrl_pressed() ? 2 : 0) | (event->is_meta_pressed() ? 4 : 0) | (event->is_shift_pressed() ? 8 : 0);
 }
@@ -1522,9 +1527,9 @@ void CssSurface::render() {
 	}
 }
 
-void CssSurface::send_pointer(uint32_t phase, int32_t id, uint32_t kind, Vector2 at, int32_t button, uint32_t held, uint32_t modifiers) {
+void CssSurface::send_pointer(uint32_t phase, int32_t id, uint32_t kind, Vector2 at, int32_t button, uint32_t pressed, uint32_t modifiers) {
 	touch_clock();
-	vgcss_pointer(engine, phase, id, kind, at.x, at.y, button, held, modifiers);
+	vgcss_pointer(engine, phase, id, kind, at.x, at.y, button, pressed, modifiers);
 	pump();
 	// Keys arrive only where Godot has its focus. A finger or a control without text does not bring it here, but selected text does.
 	const bool keys = vgcss_focused(engine) != 0 || (kind == 0 && vgcss_has_selection(engine));
@@ -1665,12 +1670,50 @@ void CssSurface::_gui_input(const Ref<InputEvent> &event) {
 				pump();
 			}
 		} else {
-			const uint32_t bit = buttons_of(int64_t(1) << (int64_t(button->get_button_index()) - 1));
+			const uint32_t bit = button_bit(button->get_button_index());
+			if (button->is_pressed() && (held & (bit | ~buttons_of(int64_t(button->get_button_mask())))) != 0) {
+				// One went up and nobody told us, for example because a menu of the system took the release.
+				forget_buttons();
+				vgcss_pointer(engine, 3, MOUSE_ID, 0, 0, 0, -1, 0, 0);
+			}
+			held = button->is_pressed() ? held | bit : held & ~bit;
 			buttons = button->is_pressed() ? buttons | bit : buttons & ~bit;
 			send_pointer(button->is_pressed() ? 0 : 2, MOUSE_ID, 0, at, number, buttons, modifiers_of(button));
 		}
 		accept_event();
 	}
+}
+
+/// The mouse after the window lost the keyboard while a button was down. Godot then forgets which control has the button, and
+/// its own release does not reach an extension. The system still tells this window of each move and of the release, and in a
+/// browser the page gets them: a press is a click, and a drag goes on.
+void CssSurface::_input(const Ref<InputEvent> &event) {
+	const Ref<InputEventMouse> mouse = event;
+	if (dropped == 0 || mouse.is_null() || mouse->get_device() == InputEvent::DEVICE_ID_EMULATION) {
+		return;
+	}
+	const Ref<InputEventMouseButton> button = event;
+	if (button.is_valid()) {
+		const uint32_t bit = button_bit(button->get_button_index());
+		const bool ours = !button->is_pressed() && (dropped & bit) != 0;
+		// Godot gives a new press to the control below it. The press also tells which of the others are still down.
+		dropped &= button->is_pressed() ? buttons_of(int64_t(button->get_button_mask())) & ~bit : ~bit;
+		set_process_input(dropped != 0);
+		if (!ours) {
+			return;
+		}
+	} else if (buttons_of(int64_t(mouse->get_button_mask())) == 0) {
+		return;
+	}
+	_gui_input(make_input_local(event));
+	if (is_inside_tree()) {
+		get_viewport()->set_input_as_handled();
+	}
+}
+
+void CssSurface::forget_buttons() {
+	buttons = held = dropped = 0;
+	set_process_input(false);
 }
 
 /// The colour picker of Godot in a window of its own. It lives until the user closes it.
@@ -1716,6 +1759,14 @@ void CssSurface::_notification(int what) {
 			watch_gestures(true);
 #endif
 			break;
+		case NOTIFICATION_READY:
+			// Godot turns it on for each class that has `_input`.
+			set_process_input(false);
+			break;
+		case NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+			dropped = held;
+			set_process_input(dropped != 0);
+			break;
 		case NOTIFICATION_INTERNAL_PROCESS:
 			vgcss_frame(engine, now());
 			pump();
@@ -1723,6 +1774,7 @@ void CssSurface::_notification(int what) {
 			break;
 		case NOTIFICATION_MOUSE_EXIT:
 			if (buttons == 0) {
+				forget_buttons();
 				touch_clock();
 				vgcss_pointer(engine, 3, MOUSE_ID, 0, 0, 0, -1, 0, 0);
 				pump();
@@ -1740,7 +1792,7 @@ void CssSurface::_notification(int what) {
 			}
 #endif
 			// The release will not come here. The events wait for the next frame, because this can be the middle of a call.
-			buttons = 0;
+			forget_buttons();
 			vgcss_cancel_pointers(engine);
 			if (what == NOTIFICATION_EXIT_TREE) {
 				sweep(true);

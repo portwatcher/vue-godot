@@ -131,6 +131,23 @@ export default class Windows extends Control {
     await nextTick()
     equal('typing in the second window', [store.text, (find('first', 'input') as HTMLInputElement).value, find('first', 'p').textContent], ['ab', 'ab', 'ab'])
 
+    // The keyboard goes to the first window while the button is down in the second one, and the press is still a click.
+    const title = find('second', 'h1')
+    const presses: string[] = []
+    const PRESS = ['pointerdown', 'pointercancel', 'pointerup', 'click'] as const
+    const note = (event: { type: string }): void => void presses.push(event.type)
+    for (const type of PRESS) title.addEventListener(type, note)
+    window.grab_focus()
+    await mice.second.over(title)
+    await mice.second.down()
+    await press('first', find('first', 'h1'))
+    const kept = window.has_focus()
+    await mice.second.up()
+    equal('a press is a click when the window loses the keyboard meanwhile', [kept, presses.splice(0)], [false, ['pointerdown', 'pointerup', 'click']])
+    await press('second', title)
+    equal('so is the next one', presses, ['pointerdown', 'pointerup', 'click'])
+    for (const type of PRESS) title.removeEventListener(type, note)
+
     for (const name of ['first', 'second'] as const) await press(name, find(name, '.btn:not(.btn-primary)'))
     const open = (): boolean[] => [pages.first, pages.second].map((page) => (page.querySelector('dialog') as HTMLDialogElement).open)
     equal('a dialog in each window', open(), [true, true])

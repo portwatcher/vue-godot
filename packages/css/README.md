@@ -135,7 +135,7 @@ The Godot class of the add-on, a `Control`.
 | `npm run build:fixtures` | Compiles the tables that the Rust tests load: a small one, and one with Tailwind and daisyUI |
 | `npm run parity` | Compares every box with headless Chrome. `--picture` also compares the pixels. `--viewport 1000x700`, `--ratio 2.625`, `--html` with `--css`, `--font family=file`. `--min 95` makes it a test that fails below 95 %, `--shipped` loads the add-on as an app does |
 | `npm run fonts` | Checks the reader of font collections with the fonts of this computer: the names, every table, and with `--letters PingFang` every letter in Godot |
-| `npm run smoke` | Sends real input events to a page and checks events, focus, text and scrolling, line ends, the boxes of legends, a change of the density and the cache of shaped texts |
+| `npm run smoke` | Sends real input events to a page and checks events, focus, text and scrolling, a window that loses the keyboard during a press, line ends, the boxes of legends, a change of the density and the cache of shaped texts |
 | `npm run selection` | Selects text with the mouse at random places in headless Chrome and in the engine, and compares the ends, the copied text and the boxes, on a page with many kinds of boxes and one with hard texts. `-- --page letters --count 400 --seed 1` |
 | `npm run scrollbars` | Shows, drags and presses the scroll bars of many kinds of boxes in headless Chrome and in the engine, and compares the pictures and the scroll positions. Needs a Mac, because Chrome has bars over the content only there. `--seed 1`, `--count 60`, `--ratio 2` |
 | `npm run blur` | Checks in every frame that a picture with `filter: blur()` never shows sharp; prints what it costs |

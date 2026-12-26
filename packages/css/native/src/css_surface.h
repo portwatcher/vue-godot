@@ -188,8 +188,12 @@ class CssSurface : public Control {
 		Rect2 caret;
 	};
 	std::optional<Typing> typing;
-	/// Pressed mouse buttons, as `MouseEvent.buttons`.
+	/// Pressed mouse buttons, as `MouseEvent.buttons`. A move tells them too, and it can know of a release before its event is here.
 	uint32_t buttons = 0;
+	/// Those that went down here and whose release did not come yet.
+	uint32_t held = 0;
+	/// Those of them that Godot does not give to the surface any more, see `_input`.
+	uint32_t dropped = 0;
 	bool render_queued = false;
 	/// Whether a canvas item is another one than at the last `picture_changed`.
 	bool changed = false;
@@ -210,7 +214,8 @@ class CssSurface : public Control {
 	size_t waiting() const;
 	void sweep(bool everything = false);
 	void sweep_after_draw();
-	void send_pointer(uint32_t phase, int32_t id, uint32_t kind, Vector2 at, int32_t button, uint32_t held, uint32_t modifiers);
+	void send_pointer(uint32_t phase, int32_t id, uint32_t kind, Vector2 at, int32_t button, uint32_t pressed, uint32_t modifiers);
+	void forget_buttons();
 #ifndef ANDROID_ENABLED
 	float point() const;
 	void watch_gestures(bool on);
@@ -294,6 +299,7 @@ public:
 	Dictionary take_stats();
 
 	void _gui_input(const Ref<InputEvent> &event) override;
+	void _input(const Ref<InputEvent> &event) override;
 	bool _has_point(const Vector2 &point) const override;
 
 	void set_event_listener(const Callable &callable);
