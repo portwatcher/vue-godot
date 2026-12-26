@@ -1136,6 +1136,14 @@ fn a_list_in_has_reaches_from_outside() {
 }
 
 #[test]
+fn a_new_size_of_the_root_reaches_rem_below_an_element_that_stays() {
+    let mut page = Page::new(&[(1, 0, "div", "", "font-size: 16px"), (2, 1, "div", "", "font-size: 12px"), (3, 2, "div", "", ""), (4, 3, "div", "", "width: 2rem")]);
+    assert_eq!(page.rect(4)[2], 32.0);
+    page.engine.set_attribute(1, "style", Some("font-size: 20px"));
+    assert_eq!(page.rect(4)[2], 40.0);
+}
+
+#[test]
 fn lists_of_selectors_reach_siblings_too() {
     let mut page = Page::new(&[
         (1, 0, "div", "", ""),
@@ -2274,12 +2282,4 @@ fn only_the_white_space_of_html_divides_classes() {
     page.flush();
     let has = |page: &Page, id: u32| page.engine.nodes[page.engine.node_of(id) as usize].pseudos[0] != vuegodot_css_core::dom::NONE;
     assert_eq!([has(&page, 2), has(&page, 3), has(&page, 4)], [false, true, false]);
-}
-
-#[test]
-fn a_new_size_of_the_root_reaches_rem_below_an_element_that_stays() {
-    let mut page = Page::new(&[(1, 0, "div", "", "font-size: 16px"), (2, 1, "div", "", "font-size: 12px"), (3, 2, "div", "", ""), (4, 3, "div", "", "width: 2rem")]);
-    assert_eq!(page.rect(4)[2], 32.0);
-    page.engine.set_attribute(1, "style", Some("font-size: 20px"));
-    assert_eq!(page.rect(4)[2], 40.0);
 }
