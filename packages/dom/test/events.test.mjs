@@ -139,6 +139,48 @@ test('focus events and activeElement', () => {
   assert.equal(document.activeElement, body)
 })
 
+test('a page that goes takes its focus, its layers and what is below the mouse along', async () => {
+  mount('<main><p>Text <b>bold</b></p><section><input value="x"><select><option>One</option></select><button>Go</button><dialog>Sure?</dialog></section></main><aside></aside>')
+  const [page, aside] = body.children
+  const [input, select, button, dialog] = page.querySelector('section').children
+  dialog.showModal()
+  dialog.close()
+  select.focus()
+  host.tap(select._id)
+  const { _bridge: bridge } = document
+  assert.equal(bridge.overlays.size, 1)
+  dialog.showModal()
+  input.focus()
+  host.pointer('pointerover', button._id)
+  host.pointer('pointerdown', button._id)
+  await Promise.resolve()
+  host.flush()
+  const nodes = [page, ...page.querySelectorAll('*'), page.querySelector('b').firstChild]
+  const known = nodes.filter((node) => node._id)
+  const [size, ids] = [bridge.size, known.map((node) => node._id)]
+  const log = []
+  for (const type of ['focusout', 'blur', 'click', 'pointerout', 'close']) page.addEventListener(type, (event) => log.push(event.type), true)
+
+  page.remove()
+  assert.deepEqual([document.activeElement, bridge.layers.length, bridge.overlays.size], [body, 0, 0])
+  assert.deepEqual(known.filter((node) => node._id), [], 'no node has its number')
+  assert.ok(bridge.size <= size - known.length)
+  // The engine can still have an event for one of the numbers in its queue: a new node of this turn does not get it.
+  for (const id of ids) host.pointer('click', id)
+  aside.innerHTML = '<i></i>'.repeat(ids.length)
+  assert.deepEqual([...aside.children].filter((node) => ids.includes(node._id)), [])
+  assert.deepEqual(log, [])
+  await inStep(assert)
+  // From the next turn on the numbers come back, and the engine learns of the page as of a new one.
+  const top = Math.max(...ids, ...[...aside.children].map((node) => node._id))
+  body.append(page)
+  assert.ok(known.every((node) => node._id && node._id <= top + 1), 'no new numbers')
+  assert.equal(select.value, 'One')
+  await inStep(assert)
+  body.replaceChildren()
+  await inStep(assert)
+})
+
 test('checkbox, radio and label', () => {
   const form = mount('<form><label>x<input type="checkbox"></label><input type="radio" name="r" checked><input type="radio" name="r" id="two"><label for="two">2</label></form>')
   const [box, one, two] = form.querySelectorAll('input')

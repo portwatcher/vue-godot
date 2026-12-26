@@ -95,10 +95,15 @@ export class Bridge {
   /** Called once after something was written, until it is set again. */
   onWrite: (() => void) | null = null
 
-  private readonly nodes: (Node | null)[] = [null]
-  private readonly free: NodeId[] = []
-  /** Ids of this turn. The engine can still have an event for them in its queue, which must not reach a new node. */
-  private freed: NodeId[] = []
+  /** At a free id is the next free one, 0 at the end: a mount and the end of a page need one step for each node. */
+  private readonly nodes: (Node | NodeId)[] = [0]
+  private free: NodeId = 0
+  /**
+   * The free ids of this turn, from the last one to the first. The engine can still have an event for them in its queue, which must not
+   * reach a new node.
+   */
+  private freed: NodeId = 0
+  private firstFreed: NodeId = 0
   private readonly wanted = new Set<HostEventType>(ALWAYS)
   /** DOM event types that `want()` has seen. Every listener of a page asks. */
   private readonly asked = new Set<string>()
@@ -161,7 +166,7 @@ export class Bridge {
     this.destroy(this.document.documentElement)
     // What left the document but was kept, as `<KeepAlive>` does.
     for (const node of this.nodes) {
-      let top = node
+      let top = typeof node === 'object' ? node : null
       while (top?.parentNode?._id) top = top.parentNode
       if (top?._id) this.destroy(top)
     }
@@ -174,59 +179,77 @@ export class Bridge {
   }
 
   allocate(node: Node): NodeId {
-    const id = this.free.pop() ?? this.nodes.length
-    this.nodes[id] = node
-    node._id = id
-    return id
+    return (node._id = this.allocateInner(node))
   }
 
   /** An extra node that only the engine has. Its events go to `owner`. */
   allocateInner(owner: Node): NodeId {
-    const id = this.free.pop() ?? this.nodes.length
-    this.nodes[id] = owner
+    const { free, nodes } = this
+    const id = free || nodes.length
+    if (free) this.free = nodes[free] as NodeId
+    nodes[id] = owner
     return id
   }
   releaseInner(id: NodeId): void {
-    this.nodes[id] = null
-    this.recycle(id)
-  }
-  private recycle(id: NodeId): void {
-    if (this.freed.push(id) > 1) return
+    this.nodes[id] = this.freed
+    this.freed = id
+    if (this.firstFreed) return
+    this.firstFreed = id
     void Promise.resolve().then(() => {
-      for (const old of this.freed) this.free.push(old)
-      this.freed = []
+      this.nodes[this.firstFreed] = this.free
+      this.free = this.freed
+      this.freed = this.firstFreed = 0
     })
   }
 
   /** `parent` takes the place of the node under a pointer, as in the engine. */
   destroy(node: Node, parent: Element | null = null): void {
-    const { over, pressed } = this
     this.batch.remove(node._id)
+    this.leave(node, parent)
+    if (this.hovered && node.contains(this.hovered)) this.hovered = null
+    if (this.composing && node.contains(this.composing)) this.composing = null
     this.forget(node)
-    if (over && !this.over) this.moveOver(parent)
-    if (pressed && !this.pressed) this.pressed = parent
   }
-  private forget(node: Node): void {
-    const known = node._id
-    if (known) {
-      this.nodes[node._id] = null
-      this.recycle(node._id)
-      node._id = 0
-      if (node instanceof Element) {
-        if (this.active === node) this.setActive(null)
-        if (this.over === node) this.over = null
-        if (this.pressed === node) this.pressed = null
-        if (this.hovered === node) this.hovered = null
-        if (this.composing === node) this.composing = null
-        this.scrolled.delete(node)
-        if (this.layers.length) this.leaveTopLayer(node)
-        node._released()
+  /** A page that goes has thousands of nodes, so this makes no call for a node that has nothing to give back. */
+  private forget(top: Node): void {
+    const { nodes } = this
+    let node = top
+    while (true) {
+      const id = node._id
+      let next = node.firstChild
+      if (id) {
+        if (this.freed) {
+          nodes[id] = this.freed
+          this.freed = id
+        } else this.releaseInner(id)
+        node._id = 0
+        if (node._released) node._released()
+      } else if (next) {
+        for (let child: Node | null = next; child; child = child.nextSibling) {
+          // Kept below a node that the engine does not know, for example `<option>`: it is no part of the tree that goes.
+          if (child._id) this.batch.remove(child._id)
+          this.forget(child)
+        }
+        next = null
       }
+      while (!next) {
+        if (node === top) return
+        next = node.nextSibling
+        if (!next) node = node.parentNode!
+      }
+      node = next
     }
-    for (let child = node.firstChild; child; child = child.nextSibling) {
-      // Kept below a node that the engine does not know, for example `<option>`: it is no part of the tree that goes.
-      if (!known && child._id) this.batch.remove(child._id)
-      this.forget(child)
+  }
+  /** A subtree leaves the document. The engine drops all of this without an event. */
+  private leave(node: Node, parent: Element | null): void {
+    if (this.over && node.contains(this.over)) this.moveOver(parent)
+    if (this.pressed && node.contains(this.pressed)) this.pressed = parent
+    if (this.active && node.contains(this.active)) this.setActive(null)
+    for (const box of [...this.scrolled.keys()]) if (node.contains(box)) this.scrolled.delete(box)
+    for (const layer of [...this.layers]) {
+      if (!node.contains(layer)) continue
+      this.leaveTopLayer(layer)
+      layer._released?.()
     }
   }
 
@@ -254,18 +277,9 @@ export class Bridge {
   /** A subtree leaves the document but stays in the engine, which hides its dialogs. */
   detachNode(node: Node, parent: Element | null): void {
     this.batch.detach(node._id)
-    if (this.over && node.contains(this.over)) this.moveOver(parent)
-    if (this.pressed && node.contains(this.pressed)) this.pressed = parent
-    // The engine drops these without an event.
-    if (this.active && node.contains(this.active)) this.setActive(null)
-    for (const box of [...this.scrolled.keys()]) if (node.contains(box)) this.scrolled.delete(box)
+    this.leave(node, parent)
     const { composing } = this
     if (composing && node.contains(composing)) void Promise.resolve().then(() => this.endComposition(composing))
-    for (const layer of [...this.layers]) {
-      if (!node.contains(layer)) continue
-      this.leaveTopLayer(layer)
-      layer._released()
-    }
   }
   /** Asks the topmost entry to close, as Escape does. False when there is none. */
   back(): boolean {
@@ -291,10 +305,11 @@ export class Bridge {
   }
 
   node(id: NodeId): Node | null {
-    return this.nodes[id] ?? null
+    const node = this.nodes[id]
+    return typeof node === 'object' ? node : null
   }
   get size(): number {
-    return this.nodes.length - 1 - this.free.length - this.freed.length
+    return this.nodes.filter((node) => typeof node === 'object').length
   }
 
   /** Runs `element._settle()` before the next read or in a microtask. */
