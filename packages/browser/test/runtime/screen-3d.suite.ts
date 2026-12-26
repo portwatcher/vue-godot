@@ -4,6 +4,7 @@ import {
   ArrayMesh,
   BoxShape3D,
   Button,
+  CanvasLayer,
   Color,
   ColorRect,
   Control,
@@ -14,11 +15,14 @@ import {
   LineEdit,
   Mesh,
   MeshInstance3D,
+  Node3D,
   OptionButton,
   PackedFloat32Array,
   PackedInt32Array,
   PackedVector2Array,
   PackedVector3Array,
+  Panel,
+  Performance,
   QuadMesh,
   ScrollContainer,
   StandardMaterial3D,
@@ -33,7 +37,7 @@ import {
   type Vector2i,
 } from 'godot'
 import '@vue-godot/browser/register'
-import { assert, drawFrame, equal, frames, near, Room, root } from './screen-3d-world'
+import { assert, drawFrame, equal, frames, gone, inputNode, near, nodeWithScript, Room, root } from './screen-3d-world'
 import { createSuite, type RuntimeCase } from './suite-runner'
 
 function place<Item extends Control>(control: Item, x: number, y: number, width: number, height: number): Item {
@@ -381,6 +385,60 @@ export default createSuite(() => [
     }),
   ],
   [
+    'the screen has a key before the _input() of the game',
+    inRoom(async (room) => {
+      const { screen, field } = form()
+      room.add(screen)
+      const game = nodeWithScript(`extends Node
+var seen := ""
+func _input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		seen += ("+" if event.pressed else "-") + OS.get_keycode_string(event.keycode)
+func take() -> String:
+	var all := seen
+	seen = ""
+	return all
+`)
+      const saw = (): string => String(game.call('take'))
+      // Godot asks the last node first. This one comes later than the screen.
+      await frames(2)
+      root().add_child(game)
+      room.type(Key.KEY_W)
+      equal(saw(), '+W-W', 'before the typing')
+      room.click(room.spot(screen, 500, 130))
+      room.type(Key.KEY_W)
+      room.type(Key.KEY_SPACE)
+      equal([saw(), field.text], ['', 'w '], 'while the user types')
+      room.type(Key.KEY_ESCAPE)
+      equal(saw(), '', 'Escape')
+      room.type(Key.KEY_W)
+      equal(saw(), '+W-W', 'after Escape')
+      game.free()
+    }),
+  ],
+  [
+    'a key that comes up unseen is not kept from the game later',
+    inRoom(async (room) => {
+      const { screen } = form()
+      room.add(screen)
+      await frames(2)
+      const press = async (lose: () => void): Promise<void> => {
+        room.click(room.spot(screen, 500, 130))
+        room.key(Key.KEY_W, true)
+        lose()
+        await frames(2)
+        room.click(new Vector2(3, 3))
+        room.gameSaw()
+        room.type(Key.KEY_W)
+        equal(room.gameSaw(), '+W -W', 'the game')
+      }
+      // A Mac does not tell a release while the Command key is down.
+      await press(() => {})
+      await press(() => root().focus_exited.emit())
+      root().focus_entered.emit()
+    }),
+  ],
+  [
     'a list opens in its screen, and a press somewhere else closes it',
     inRoom(async (room) => {
       const { screen } = form()
@@ -421,6 +479,21 @@ export default createSuite(() => [
       room.click(new Vector2(3, 3))
       assert(!popup.visible, 'open after a press in the room')
       await open('after a press in the room')
+      const hud = place(new Button(), 0, 0, 40, 20)
+      let presses = 0
+      hud.pressed.connect(() => void presses++)
+      root().add_child(hud)
+      await frames(1)
+      room.click(new Vector2(20, 10))
+      await frames(1)
+      equal([popup.visible, presses], [false, 1], 'after a press on the interface of the game')
+      hud.free()
+      await open('after a press on the interface of the game')
+      root().focus_exited.emit()
+      await frames(1)
+      equal([popup.visible, screen.hasKeyboard], [false, false], 'after the window lost the keyboard')
+      root().focus_entered.emit()
+      await open('after the window lost the keyboard')
       room.gameSaw()
       room.type(Key.KEY_ESCAPE)
       await frames(2)
@@ -664,6 +737,39 @@ export default createSuite(() => [
     }),
   ],
   [
+    'the keyboard of a phone comes with the text field, and goes with it',
+    inRoom(async (room) => {
+      if (!DisplayServer.has_feature(DisplayServer.Feature.FEATURE_VIRTUAL_KEYBOARD)) return 'only on a phone'
+      const { screen } = form()
+      room.add(screen)
+      await frames(2)
+      const height = (): number => Number(DisplayServer.virtual_keyboard_get_height())
+      const waitUntil = async (isThere: boolean): Promise<void> => {
+        const end = Date.now() + 5000
+        while (height() > 0 !== isThere) {
+          // A new emulator shows a hint in front of the app first, until
+          // adb shell settings put secure immersive_mode_confirmations confirmed
+          assert(Date.now() < end, `the keyboard is ${height()} pixels high`)
+          await frames(5)
+        }
+      }
+      const tap = (at: Vector2): void => {
+        room.touch(0, at, true)
+        room.button(at, true)
+        room.touch(0, at, false)
+        room.button(at, false)
+      }
+      tap(room.spot(screen, 500, 130))
+      assert(screen.hasKeyboard, 'the screen has no keys')
+      await waitUntil(true)
+      const shown = height()
+      tap(new Vector2(3, 3))
+      assert(!screen.hasKeyboard, 'the screen keeps the keys')
+      await waitUntil(false)
+      return `${shown} pixels high`
+    }),
+  ],
+  [
     'rays of the game are pointers of their own',
     inRoom(async (room) => {
       const { screen, button, take } = form()
@@ -737,6 +843,31 @@ export default createSuite(() => [
       equal([presses, take()], [1, 'enter leave'], 'a press on the interface')
       assert(!button.is_hovered(), 'the button is still hovered')
       hud.queue_free()
+
+      // The same for the wheel and for a finger, in front of a part that takes them.
+      let events = 0
+      const pad = place(new Control(), 0, 200, 800, 200)
+      pad.gui_input.connect(() => void events++)
+      screen.viewport.add_child(pad)
+      const layer = new CanvasLayer()
+      const at = room.spot(screen, 400, 300)
+      const panel = place(new Panel(), at.x - 20, at.y - 20, 40, 40)
+      layer.add_child(panel)
+      root().add_child(layer)
+      await frames(2)
+      const act = (): void => {
+        room.button(at, true, 4)
+        room.button(at, false, 4)
+        room.touch(0, at, true)
+        room.touch(0, at, false)
+      }
+      act()
+      equal(events, 0, 'events through the interface')
+      layer.visible = false
+      await frames(1)
+      act()
+      assert(events >= 4, `${events} events without the interface`)
+      layer.queue_free()
     }),
   ],
   [
@@ -771,6 +902,8 @@ export default createSuite(() => [
   [
     'the picture is drawn after a change, and only while a camera sees it',
     inRoom(async (room) => {
+      // `screen-3d-changes.ts` does this with a renderer.
+      if (DisplayServer.get_name() !== 'headless') return 'only without a display'
       const { screen, button } = form()
       room.add(screen)
       await frames(3)
@@ -824,6 +957,87 @@ export default createSuite(() => [
       room.type(Key.KEY_B)
       equal([take(), field.text], ['enter keys', 'b'], 'back again')
     }),
+  ],
+  [
+    'a screen that is gone leaves nothing behind',
+    async () => {
+      const count = (): number[] =>
+        [Performance.Monitor.OBJECT_NODE_COUNT, Performance.Monitor.OBJECT_ORPHAN_NODE_COUNT].map((monitor) =>
+          Number(Performance.get_monitor(monitor)),
+        )
+      const ends: Record<string, (screen: Screen3D, parent: Node3D) => void> = {
+        'dispose()': (screen) => screen.dispose(),
+        'dispose() twice': (screen) => {
+          screen.dispose()
+          screen.dispose()
+        },
+        'dispose() out of the tree': (screen, parent) => {
+          parent.remove_child(screen.node)
+          screen.dispose()
+          if (!screen.node.is_queued_for_deletion()) parent.add_child(screen.node)
+        },
+        // As in a change of the scene. The owner of the screen can hear of it later.
+        'the scene, then dispose()': (screen, parent) => {
+          parent.free()
+          screen.dispose()
+        },
+        'the scene': (_screen, parent) => parent.free(),
+      }
+      /** A screen from its beginning to its end. Resolves to the numbers of its objects. */
+      const live = async (name: string, model: MeshInstance3D | null, when: string) => {
+        const room = new Room()
+        const parent = new Node3D()
+        room.node.add_child(parent)
+        const own = new StandardMaterial3D()
+        if (model) {
+          const quad = new QuadMesh()
+          quad.size = new Vector2(1, 0.5)
+          model.mesh = quad
+          model.set_surface_override_material(0, own)
+          parent.add_child(model)
+        }
+        const { screen, field } = form(model ? { target: model } : {})
+        if (!model) parent.add_child(screen.node)
+        await frames(2)
+        const objects: Record<string, GodotObject> = {
+          input: inputNode(),
+          field,
+          viewport: screen.viewport,
+          painter: screen.viewport.get_child(0, true),
+          texture: screen.texture,
+          material: screen.node.get_surface_override_material(0),
+          ...(model ? {} : { node: screen.node, mesh: screen.node.mesh }),
+        }
+        const ids = Object.fromEntries(Object.entries(objects).map(([key, object]) => [key, object.get_instance_id()]))
+        // It ends in the middle of a drag and of typing.
+        const spot = room.spot(screen, 500, 130)
+        room.button(spot, true)
+        drawFrame()
+        assert(screen.hasKeyboard, `${when}: the screen has no keys`)
+        ends[name](screen, parent)
+        await frames(2)
+        drawFrame()
+        room.button(spot, false)
+        room.gameSaw()
+        room.type(Key.KEY_W)
+        equal(room.gameSaw(), '+W -W', `${when}: the keys`)
+        if (model && name.startsWith('dispose()')) {
+          const material = model.get_surface_override_material(0)
+          assert(material.get_instance_id() === own.get_instance_id(), `${when}: the model has another material`)
+        }
+        await room.close()
+        return ids
+      }
+      await frames(2)
+      const before = count()
+      for (const name of Object.keys(ends)) {
+        for (const isModel of [false, true]) {
+          const when = `${name}${isModel ? ', on a model' : ''}`
+          await gone(await live(name, isModel ? new MeshInstance3D() : null, when), when)
+        }
+      }
+      equal(count(), before, 'nodes of Godot')
+    },
   ],
   [
     'the caret of a text field has a place in the world',

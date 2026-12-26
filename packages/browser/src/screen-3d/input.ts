@@ -29,6 +29,7 @@ import {
   isPress,
   motionEvent,
   moveEvent,
+  passesControls,
   type PointerInputEvent,
 } from './pointer-events.js'
 import type { Screen3D } from './screen.js'
@@ -113,6 +114,7 @@ export class ScreenInput {
     node.set('on_covered', new Callable(() => this.covered()))
     node.set('on_aim', new Callable(() => this.cameraMoved()))
     node.set('on_focus', new Callable(() => this.typing && this.focusMoved(this.typing)))
+    node.set('on_away', new Callable(() => this.windowLeft()))
     // Behind all the other children: Godot asks the last node first.
     // The viewport can be busy with the children that it has.
     viewport.call_deferred('add_child', node, false, Node.InternalMode.INTERNAL_MODE_BACK)
@@ -176,10 +178,10 @@ export class ScreenInput {
     }
     const { position } = event
     if (pointer === this.mouse) pointer.inWindow = position
-    if (!InputEventMouse.is_instance(event) && this.isCovered(position)) return false
+    if (passesControls(event) && this.isCovered(position)) return false
     return this.sendFrom(pointer, event, position)
   }
-  /** Whether a finger is on the interface of the game, in front of a screen. */
+  /** Whether the interface of the game is there, in front of a screen. */
   private isCovered(at: Vector2): boolean {
     const ray = this.rayAt(at)
     return ray !== null && this.find(ray).length > 0 && this.covers(at, this.viewport)
@@ -301,9 +303,9 @@ export class ScreenInput {
     return taken !== null && !isMove
   }
 
-  /** Godot does not say that a control took a touch. */
+  /** Godot does not say that a control took such an event. */
   private isTouched(screen: Screen3D, event: PointerInputEvent, at: Vector2): boolean {
-    return !InputEventMouse.is_instance(event) && this.covers(at, screen.viewport)
+    return passesControls(event) && this.covers(at, screen.viewport)
   }
 
   private press(screen: Screen3D, event: PointerInputEvent, at: Vector2, pointer: Pointer): boolean {
@@ -423,7 +425,11 @@ export class ScreenInput {
       return true
     }
     const screen = this.typing
-    if (!screen) return false
+    if (!screen) {
+      // Its last release did not come, as those next to the Command key of a Mac.
+      if (!event.echo && this.keysDown.delete(id)) this.listen()
+      return false
+    }
     // The player walked with this key when the text field got the focus.
     if (event.echo && !this.keysDown.has(id)) return false
 
@@ -434,6 +440,14 @@ export class ScreenInput {
     if (Number(event.keycode) === Key.KEY_ESCAPE && !hadLayer) screen.releaseKeyboard()
     else if (this.typing === screen && !screen.focus.afterKey(hadLayer)) this.setTyping(null)
     return true
+  }
+
+  /** Another window has the keyboard: lists close, and the keys that are down come up unseen. */
+  private windowLeft(): void {
+    this.keysDown.clear()
+    for (const screen of this.screens) screen.focus.closeLists()
+    if (this.typing) this.focusMoved(this.typing)
+    this.listen()
   }
 
   /** A press on a screen, or on none of them. */

@@ -1,4 +1,4 @@
-import { GDScript, Node } from 'godot'
+import { ClassDB, GDScript, Node } from 'godot'
 
 /**
  * JavaScript of a bundle cannot give a node `_input()` or `_process()`, and a
@@ -17,6 +17,7 @@ var on_event: Callable
 var on_covered: Callable
 var on_aim: Callable
 var on_focus: Callable
+var on_away: Callable
 var typing: SubViewport
 var focus_seen := 0
 var windows_seen := 0
@@ -28,6 +29,7 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	process_priority = 1 << 30
 	set_process_input(false)
+	get_window().focus_exited.connect(func(): on_away.call())
 
 func settle() -> void:
 	if is_pending:
@@ -54,7 +56,7 @@ func _notification(what: int) -> void:
 		settle()
 		on_covered.call()
 
-# Godot shows a touch or a gesture to the control under it and then goes on with it.
+# Godot shows a touch, a gesture or a wheel to the control under it and then goes on with it.
 func is_covered(at: Vector2, parent: Node) -> bool:
 	for child in parent.get_children(true):
 		if child is Viewport or ((child is CanvasItem or child is CanvasLayer) and not child.visible):
@@ -92,13 +94,36 @@ func _process(_delta: float) -> void:
 /** Draws a screen when its content has changed and a camera sees it. */
 export const PAINTER_SCRIPT = `extends Node
 
+# With more 2D nodes than this, to ask each of them would cost more than to draw.
+const MANY := 200
+const MOVING_TEXTURES := ["ViewportTexture", "CameraTexture", "ExternalTexture", "Texture2DRD"]
+
 var target: GeometryInstance3D
 var viewport: SubViewport
-var always := false
-var changed := true
-var drawn := 0
-var moving := {}
 var notifier: VisibleOnScreenNotifier3D
+var always := false:
+	set(on):
+		always = on
+		set_process(on)
+var changed := true
+var was_moving := false
+var drawn := 0
+
+# Godot does not tell each change of a picture. These are asked in each frame:
+# where a 2D node or a layer was,
+var places := {}
+var canvas_place := Transform2D()
+# how many seconds the last particles live,
+var particles := {}
+# and what else can move, with the player, the container, the material or the texture to ask,
+# or with true for always.
+var moving := {}
+# The names of the properties with a texture, for each class.
+var texture_names := {}
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	set_process(always)
 
 func begin(mesh: GeometryInstance3D, content: SubViewport) -> void:
 	target = mesh
@@ -107,13 +132,35 @@ func begin(mesh: GeometryInstance3D, content: SubViewport) -> void:
 	viewport.child_exiting_tree.connect(forget)
 	for child in viewport.get_children():
 		watch_all(child)
+	notifier.screen_entered.connect(ask_for_frame)
 	RenderingServer.frame_pre_draw.connect(paint)
 
 func end() -> void:
+	if is_instance_valid(notifier):
+		notifier.screen_entered.disconnect(ask_for_frame)
 	RenderingServer.frame_pre_draw.disconnect(paint)
+	viewport.child_entered_tree.disconnect(watch)
+	viewport.child_exiting_tree.disconnect(forget)
+	for child in viewport.get_children():
+		forget_all(child)
 
 func mark() -> void:
 	changed = true
+
+# After a change that Godot did not tell.
+func redraw() -> void:
+	changed = true
+	look_all(viewport)
+	ask_for_frame()
+
+# In its low processor mode Godot draws only after a change, and this counts as one.
+func ask_for_frame() -> void:
+	RenderingServer.viewport_set_transparent_background(viewport.get_viewport_rid(),
+			viewport.transparent_bg)
+
+func _process(_delta: float) -> void:
+	if is_seen():
+		ask_for_frame()
 
 func watch_all(node: Node) -> void:
 	watch(node)
@@ -123,15 +170,22 @@ func watch_all(node: Node) -> void:
 		watch_all(child)
 
 func watch(node: Node) -> void:
+	if node == self:
+		return
 	changed = true
-	if (node is Node2D or node is SubViewportContainer or node is VideoStreamPlayer
-			or node is TextureRect):
-		moving[node] = true
 	if node is CanvasItem:
-		if not node.draw.is_connected(mark):
-			node.draw.connect(mark)
+		if not node.draw.is_connected(look):
+			node.draw.connect(look.bind(node))
 			node.item_rect_changed.connect(mark)
 			node.visibility_changed.connect(mark)
+			look(node)
+	elif node is CanvasLayer:
+		if not node.visibility_changed.is_connected(mark):
+			node.visibility_changed.connect(mark)
+			places[node] = place_of(node)
+	elif node is AnimationMixer:
+		if not node.mixer_applied.is_connected(mark):
+			node.mixer_applied.connect(mark)
 	elif node is Window:
 		if not node.visibility_changed.is_connected(mark):
 			node.visibility_changed.connect(mark)
@@ -144,22 +198,99 @@ func watch(node: Node) -> void:
 		node.child_entered_tree.connect(watch)
 		node.child_exiting_tree.connect(forget)
 
+func forget_all(node: Node) -> void:
+	forget(node)
+	if node is SubViewport:
+		return
+	for child in node.get_children(true):
+		forget_all(child)
+
 func forget(node: Node) -> void:
 	changed = true
+	places.erase(node)
+	particles.erase(node)
 	moving.erase(node)
 	if node is CanvasItem:
-		if node.draw.is_connected(mark):
-			node.draw.disconnect(mark)
+		if node.draw.is_connected(look):
+			node.draw.disconnect(look)
 			node.item_rect_changed.disconnect(mark)
 			node.visibility_changed.disconnect(mark)
+	elif node is CanvasLayer:
+		if node.visibility_changed.is_connected(mark):
+			node.visibility_changed.disconnect(mark)
+	elif node is AnimationMixer:
+		if node.mixer_applied.is_connected(mark):
+			node.mixer_applied.disconnect(mark)
 	elif node is Window:
 		if node.visibility_changed.is_connected(mark):
 			node.visibility_changed.disconnect(mark)
-			node.visibility_changed.disconnect(keep_inside.bind(node))
+			node.visibility_changed.disconnect(keep_inside)
 			node.size_changed.disconnect(mark)
 	if node.child_entered_tree.is_connected(watch):
 		node.child_entered_tree.disconnect(watch)
 		node.child_exiting_tree.disconnect(forget)
+
+func look_all(node: Node) -> void:
+	for child in node.get_children(true):
+		if child is SubViewport:
+			continue
+		if child is CanvasItem:
+			look(child)
+		look_all(child)
+
+# Each time that a node draws itself: does its picture go on to change without that?
+func look(node: CanvasItem) -> void:
+	changed = true
+	if node is CPUParticles2D or node is GPUParticles2D:
+		if not particles.has(node):
+			particles[node] = 0.0
+	if node is Node2D and not places.has(node):
+		places[node] = place_of(node)
+	var why: Variant = moves_by(node)
+	if why:
+		moving[node] = why
+	else:
+		moving.erase(node)
+
+func moves_by(node: CanvasItem) -> Variant:
+	if has_clock(node.material):
+		return node.material
+	if node is VideoStreamPlayer or node is SubViewportContainer:
+		return node
+	if (node is Light2D or node is CanvasModulate or node is MeshInstance2D
+			or node is MultiMeshInstance2D or node is TileMapLayer or node is Parallax2D):
+		return true
+	var type := node.get_class()
+	if not texture_names.has(type):
+		var names: Array[StringName] = []
+		for property in ClassDB.class_get_property_list(type):
+			if property.type == TYPE_OBJECT and property.hint_string.begins_with("Texture2D"):
+				names.append(property.name)
+		texture_names[type] = names
+	for property: StringName in texture_names[type]:
+		var texture: Variant = node.get(property)
+		while texture is AtlasTexture:
+			texture = texture.atlas
+		if texture is CanvasTexture:
+			texture = texture.diffuse_texture
+		if texture == null:
+			continue
+		if texture.is_class("AnimatedTexture"):
+			return texture
+		if texture.get_class() in MOVING_TEXTURES:
+			return true
+	return null
+
+func has_clock(material: Material) -> bool:
+	if not (material is ShaderMaterial) or material.shader == null:
+		return false
+	var code: String = material.shader.code
+	return code.contains("TIME") or code.contains("#include")
+
+func place_of(node: Node) -> Variant:
+	if node is CanvasLayer:
+		return node.get_final_transform()
+	return [node.transform, node.modulate, node.self_modulate]
 
 # Godot finds the window around the screen for a dialog that blocks its parent, so it
 # would stop the whole game. Such a dialog blocks its screen instead, see ScreenFocus.
@@ -173,25 +304,61 @@ func keep_inside(window: Window) -> void:
 			and window.position == Vector2i.ZERO and not window.popup_window):
 		window.move_to_center.call_deferred()
 
-# Nodes that change their picture without a signal.
 func is_moving() -> bool:
+	var found := has_moved()
+	for node in particles:
+		if not node.is_visible_in_tree():
+			continue
+		if node.emitting:
+			# A little more, for the last picture without any of them.
+			particles[node] = node.lifetime + 0.1
+			found = true
+		elif particles[node] > 0.0:
+			particles[node] -= get_process_delta_time() * node.speed_scale
+			found = true
+	if found:
+		return true
 	for node in moving:
-		if node is VideoStreamPlayer:
-			if node.is_playing() and not node.paused and node.is_visible_in_tree():
-				return true
-		elif node is TextureRect:
-			if ((node.texture is ViewportTexture or node.texture is CameraTexture)
-					and node.is_visible_in_tree()):
-				return true
-		elif node.is_visible_in_tree():
+		if node.is_visible_in_tree() and goes_on(node, moving[node]):
 			return true
 	return false
+
+func has_moved() -> bool:
+	if places.size() > MANY:
+		return true
+	var found := false
+	if viewport.canvas_transform != canvas_place:
+		canvas_place = viewport.canvas_transform
+		found = true
+	for node in places:
+		if node is Node2D and not node.is_visible_in_tree():
+			continue
+		var place: Variant = place_of(node)
+		if place != places[node]:
+			places[node] = place
+			found = true
+	return found
+
+func goes_on(node: CanvasItem, why: Variant) -> bool:
+	if why is Material:
+		return has_clock(node.material)
+	if why is VideoStreamPlayer:
+		return why.is_playing() and not why.paused
+	if why is SubViewportContainer:
+		for child in why.get_children():
+			if (child is SubViewport
+					and child.render_target_update_mode > SubViewport.UPDATE_ONCE):
+				return true
+		return false
+	if why is Texture2D:
+		return not why.pause
+	return true
 
 func is_seen() -> bool:
 	if not is_instance_valid(target) or not target.is_visible_in_tree():
 		return false
 	# One frame late, but it knows the cameras of all the other viewports.
-	if notifier != null and notifier.is_on_screen():
+	if notifier.is_on_screen():
 		return true
 	var camera := target.get_viewport().get_camera_3d()
 	if camera == null or not (camera.cull_mask & target.layers):
@@ -209,7 +376,12 @@ func is_seen() -> bool:
 	return true
 
 func paint() -> void:
-	if not (changed or always or is_moving()) or not is_seen():
+	var moves := is_moving()
+	# Once more after its end, for the last picture.
+	if moves or was_moving:
+		changed = true
+	was_moving = moves
+	if not (changed or always) or not is_seen():
 		return
 	changed = false
 	drawn += 1
@@ -222,6 +394,11 @@ const compiled = new Map<string, GDScript>()
 export function createScriptNode(source: string, name: string): Node {
   let script = compiled.get(source)
   if (!script) {
+    if (!ClassDB.class_exists('GDScript')) {
+      throw new Error(
+        'A 3D screen needs GDScript, and this build of Godot has none. Use an official export template, or build yours with module_gdscript_enabled=yes.',
+      )
+    }
     script = new GDScript()
     script.source_code = source
     const error = script.reload()

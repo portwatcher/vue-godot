@@ -88,6 +88,16 @@ function complete(options: Screen3DSettings): Settings {
   }
 }
 
+/** Whether Godot has freed a node, for example with its scene. Every call throws then. */
+function isFreed(node: Node): boolean {
+  try {
+    node.get_instance_id()
+    return false
+  } catch {
+    return true
+  }
+}
+
 /** An array counts by its elements: a template makes a new one in each render. */
 function isSame(a: Settings, b: Settings): boolean {
   const left: unknown[] = Object.values(a)
@@ -123,8 +133,8 @@ export class Screen3D {
   private readonly ownsNode: boolean
   private readonly ownsViewport: boolean
   /** The mesh and the material of a `target`. */
-  private readonly meshBefore: Mesh | null
-  private readonly before: Material | null
+  private meshBefore: Mesh | null
+  private before: Material | null
   private readonly disconnect: (() => void)[]
   private shape: ScreenSurface | null = null
   private quad: QuadMesh | null = null
@@ -167,7 +177,11 @@ export class Screen3D {
 
     this.disconnect = [
       connectSignal(this.node.tree_entered, () => this.join()),
-      connectSignal(this.node.tree_exiting, () => this.part()),
+      connectSignal(this.node.tree_exiting, () => {
+        this.part()
+        // Only out of the tree, or gone with its scene?
+        void Promise.resolve().then(() => isFreed(this.node) && this.dispose())
+      }),
       // Before the one above when it is a child: Godot tells it only inside of the tree that the mouse has left.
       connectSignal(this.viewport.tree_exiting, () => this.part()),
       connectSignal(this.viewport.gui_focus_changed, () => this.updateKeyboard()),
@@ -203,9 +217,9 @@ export class Screen3D {
     this.apply()
   }
 
-  /** After a change that Godot does not tell, such as a new `modulate` or an animated shader. */
+  /** After a change that Godot does not tell, such as a new `modulate` or a new parameter of a shader. */
   redraw(): void {
-    this.painter.call('mark')
+    this.painter.call('redraw')
   }
 
   /** The keys go back to the game, and open lists close. */
@@ -229,12 +243,22 @@ export class Screen3D {
   dispose(): void {
     if (this.isDisposed) return
     this.isDisposed = true
-    this.releaseKeyboard()
-    this.part()
-    for (const stop of this.disconnect) stop()
-    this.painter.call('end')
-    if (this.ownsNode) {
+    const isShown = !isFreed(this.node)
+    if (!isFreed(this.viewport)) {
+      this.releaseKeyboard()
+      this.part()
+      this.painter.call('end')
       if (!this.ownsViewport) this.painter.queue_free()
+    }
+    for (const stop of this.disconnect) stop()
+    // Without this node there is nothing left to free: it went with its scene.
+    if (isShown) this.giveBack()
+    // Somebody can still hold this object.
+    this.quad = this.shape = this.before = this.meshBefore = null
+  }
+
+  private giveBack(): void {
+    if (this.ownsNode) {
       this.node.queue_free()
       return
     }
@@ -244,7 +268,6 @@ export class Screen3D {
     this.node.mesh = this.meshBefore as Mesh
     this.notifier.queue_free()
     if (this.ownsViewport) this.viewport.queue_free()
-    else this.painter.queue_free()
   }
 
   private apply(): void {
@@ -362,7 +385,7 @@ export class Screen3D {
   push(event: InputEvent): boolean {
     this.viewport.push_input(event, true)
     // Godot does not tell when a window inside of the viewport moves.
-    if (Number(this.viewport.get_embedded_subwindows().size()) > 0) this.redraw()
+    if (Number(this.viewport.get_embedded_subwindows().size()) > 0) this.painter.call('mark')
     return this.viewport.is_input_handled()
   }
 

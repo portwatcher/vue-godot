@@ -29,15 +29,23 @@ export function moveEvent(event: PointerInputEvent, at: Vector2, last: Vector2 |
   return copy
 }
 
-const isWheel = (button: number): boolean =>
+const isWheelButton = (button: number): boolean =>
   button >= MouseButton.MOUSE_BUTTON_WHEEL_UP && button <= MouseButton.MOUSE_BUTTON_WHEEL_RIGHT
+
+/** Whether Godot goes on with an event that a control has already had: a touch, a gesture or a wheel. */
+export function passesControls(event: InputEvent): boolean {
+  return (
+    !InputEventMouse.is_instance(event) ||
+    (InputEventMouseButton.is_instance(event) && isWheelButton(Number(event.button_index)))
+  )
+}
 
 /** The button that an event presses or releases; 0 for a finger, `null` for a move or a wheel. */
 export function changedButton(event: InputEvent): number | null {
   if (InputEventScreenTouch.is_instance(event)) return 0
   if (!InputEventMouseButton.is_instance(event)) return null
   const button = Number(event.button_index)
-  return isWheel(button) ? null : button
+  return isWheelButton(button) ? null : button
 }
 
 export function isPress(event: InputEvent): boolean {

@@ -190,8 +190,12 @@ export class ScreenFocus {
     this.viewport.notification(Number(Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT))
   }
 
-  closeLayers(): void {
+  /** The lists and menus of Godot. Content that paints itself knows of its window and closes its own. */
+  closeLists(): void {
     for (const popup of this.openPopups()) popup.hide()
+  }
+  closeLayers(): void {
+    this.closeLists()
     this.content?.closeLayers()
   }
 

@@ -263,6 +263,9 @@ export function load(url, context, nextLoad) {
         }
 
         export class SceneTree {}
+        export class GDScript {}
+        export class Node {}
+        export const ClassDB = { class_exists: (name) => name !== 'GDScript' }
         export class Callable {}
 
         export class FileAccess {

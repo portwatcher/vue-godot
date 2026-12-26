@@ -67,6 +67,41 @@ export function nodeWithScript(source: string): Node {
   return node
 }
 
+/** The node that listens for all screens of the window. */
+export function inputNode(): Node {
+  const window = root()
+  for (let index = Number(window.get_child_count(true)) - 1; index >= 0; index--) {
+    const child = window.get_child(index, true)
+    if (child.has_method('is_covered') && !child.is_queued_for_deletion()) return child
+  }
+  throw new Error('no node listens for the screens')
+}
+
+/** Which of these objects of Godot are still there. */
+export function alive(ids: Record<string, unknown>): string[] {
+  const helper = nodeWithScript('extends Node\nfunc has(id: int) -> bool:\n\treturn is_instance_id_valid(id)\n')
+  const found = Object.keys(ids).filter((name) => helper.call('has', ids[name]) === true)
+  helper.free()
+  return found
+}
+
+/** Waits until none is there. JavaScript frees a resource in its next collection of garbage. */
+export async function gone(ids: Record<string, unknown>, when: string): Promise<void> {
+  const end = Date.now() + 10_000
+  let left = alive(ids)
+  while (left.length > 0) {
+    assert(Date.now() < end, `${when}: still there: ${left.join(', ')}`)
+    const garbage: unknown[][] = []
+    for (let index = 0; index < 20_000; index++) {
+      const item: unknown[] = [garbage[index - 1]]
+      item.push(item)
+      garbage.push(item)
+    }
+    await frames(5)
+    left = alive(ids)
+  }
+}
+
 const GAME = `extends Node
 var seen: Array[String] = []
 func _unhandled_input(event: InputEvent) -> void:
@@ -107,6 +142,14 @@ export class Room {
     this.node.add_child(screen.node)
     this.screens.push(screen)
     return screen
+  }
+
+  /** A phone sees as much to the left and the right then as a window of 16:9. */
+  seeWide(): void {
+    const { size } = root().get_visible_rect()
+    if (size.x >= size.y) return
+    this.camera.keep_aspect = Camera3D.KeepAspect.KEEP_WIDTH
+    this.camera.fov = 107.5
   }
 
   async close(): Promise<void> {

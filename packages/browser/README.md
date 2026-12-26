@@ -701,14 +701,15 @@ room.add_child(screen.node)
 | `configure(options)` | Changes the settings, except `target`, `surface` and `viewport` |
 | `hasKeyboard`, `isHovered`, `drawCount` | Whether it has the keys, whether a pointer is on it, and how often it was drawn |
 | `releaseKeyboard()` | The keys go back to the game, and open lists close |
-| `redraw()` | After a change that Godot does not tell |
+| `redraw()` | After a change that [Godot does not tell](../../docs/screen-3d.md#when-it-is-drawn) |
 | `toWorld(x, y)` | The place in the world of a point of the content |
-| `dispose()` | Frees what it made |
+| `dispose()` | Frees what it made. A screen that is freed with its scene does it by itself |
 
 `new ScreenPointer3D(viewport?)` is a pointer that is not the mouse: `aim(origin, direction)`, `press()`,
 `release()`, `wheel(deltaY, deltaX)`, `leave()`, `hit` (`screen`, `position`, `distance`) and `dispose()`.
 
-It has a path of its own, because its types need those of Godot.
+It has a path of its own, because its types need those of Godot. It needs GDScript, which all official
+export templates of Godot have. A build with `module_gdscript_enabled=no` throws an error that says so.
 
 ## Notifications
 
@@ -818,7 +819,10 @@ GODOT_BIN=/path/to/Godot npm run smoke:browser-runtime
 ```
 
 `npm run smoke:screen-3d-picture` draws a 3D screen with the three renderers of Godot and looks at
-the pixels. On a Mac it opens no window.
+the pixels, and at when it is drawn. On a Mac it opens no window.
+
+Both run in a release app too: with `ANDROID_SERIAL=<device>` on Android, and the runtime suites with
+`EXPORTED=1` on a Mac. They need the export templates of Godot.
 
 The second command runs `test/runtime/*.suite.ts` in a headless stock Godot
 with the real JavaScript runtime and local servers. It uses the runtime add-on

@@ -19,9 +19,11 @@ import { registerDeviceCapability } from '@vue-godot/device'
 import { createApp } from '@vue-godot/runtime-tscn'
 import { h, nextTick, reactive, ref, type Component } from '@vue/runtime-core'
 import {
+  DisplayServer,
   Key,
   MeshInstance3D,
   Node3D,
+  Performance,
   QuadMesh,
   Vector2,
   Vector3,
@@ -38,11 +40,18 @@ import {
   drawFrame,
   equal,
   frames,
+  gone,
+  inputNode,
   near,
   Room,
   root,
 } from '../../../browser/test/runtime/screen-3d-world'
 import { createSuite, type RuntimeCase } from '../../../browser/test/runtime/suite-runner'
+
+interface HotUpdates {
+  createRecord(id: string, component: Component): boolean
+  reload(id: string, component: Component): void
+}
 
 interface Handle {
   node: MeshInstance3D
@@ -305,6 +314,8 @@ export default createSuite(() => [
   [
     'an opacity that changes slowly is drawn in each frame, and then no more',
     inRoom(async (room) => {
+      // It counts the frames itself.
+      if (DisplayServer.get_name() !== 'headless') return 'only without a display'
       const screen = ref<Handle | null>(null)
       const opacity = ref(1)
       await room.show(() =>
@@ -337,6 +348,78 @@ export default createSuite(() => [
       drawFrame()
       equal(drawn(), after, 'after the change')
     }),
+  ],
+  [
+    'a hot update, an unmount and the end of the scene leave nothing behind',
+    async () => {
+      const nodes = (): number => Number(Performance.get_monitor(Performance.Monitor.OBJECT_NODE_COUNT))
+      const hot = (globalThis as { __VUE_HMR_RUNTIME__?: HotUpdates }).__VUE_HMR_RUNTIME__
+      assert(hot, 'Vue is not in development mode')
+      const screen = ref<Handle | null>(null)
+      const clicks: string[] = []
+      const version = (id: string, name: string): Component & { __hmrId: string } => ({
+        __hmrId: id,
+        render: () =>
+          h(Screen3D, { ref: screen, resolution: [400, 200], width: 1 }, () => [
+            h(Div, { style: { flexDirection: 'column' } }, () => [
+              h(Button, { style: { width: 400, height: 100 }, onClick: () => clicks.push(name) }, () => name),
+              h(Select, {}, () => ['a', 'b'].map((value) => h(Option, { value }, () => value))),
+            ]),
+          ]),
+      })
+      /** The numbers of the objects of the screen, with its list open. */
+      const open = async (room: ScreenRoom): Promise<Record<string, unknown>> => {
+        const handle = screen.value
+        assert(handle, 'no screen')
+        const [list] = findAll<OptionButton>(handle.viewport, 'OptionButton')
+        room.click(room.middle(handle, list))
+        await frames(2)
+        assert(list.get_popup().visible, 'the list is not open')
+        const material = handle.node.get_surface_override_material(0)
+        const objects = { node: handle.node, viewport: handle.viewport, painter: handle.viewport.get_child(0, true), list, material }
+        return Object.fromEntries(Object.entries(objects).map(([name, object]) => [name, object.get_instance_id()]))
+      }
+
+      await frames(2)
+      const before = nodes()
+      const live = async (id: string, end: (room: ScreenRoom) => void): Promise<Record<string, unknown>[]> => {
+        const room = new ScreenRoom()
+        const first = version(id, 'first')
+        hot.createRecord(id, first)
+        await room.show({ render: () => h(first) })
+        const old = await open(room)
+        hot.reload(id, version(id, 'second'))
+        await frames(3)
+        const handle = screen.value
+        assert(handle, 'no screen after the update')
+        clicks.length = 0
+        room.click(room.on(handle, 200, 20))
+        equal(clicks, ['second'], 'a click after the update')
+        const now = { ...(await open(room)), input: inputNode().get_instance_id() }
+        end(room)
+        await frames(2)
+        room.gameSaw()
+        room.type(Key.KEY_W)
+        equal(room.gameSaw(), '+W -W', 'the keys')
+        await room.close()
+        return [old, now]
+      }
+      const ends: Record<string, (room: ScreenRoom) => void> = {
+        'the unmount': (room) => room.leave(),
+        // The node of an app calls `unmount()` in its `_exit_tree()`.
+        'the end of the scene': (room) => {
+          const host = room.node.get_child(-1)
+          host.tree_exiting.connect(() => room.leave())
+          host.free()
+        },
+      }
+      for (const [name, end] of Object.entries(ends)) {
+        const [old, now] = await live(name, end)
+        await gone(old, `${name}: the screen before the update`)
+        await gone(now, name)
+      }
+      equal(nodes(), before, 'nodes of Godot')
+    },
   ],
   [
     'the surface of a model that comes later shows the screen until it is unmounted',

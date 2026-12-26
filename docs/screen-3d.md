@@ -62,7 +62,8 @@ screen.dispose()
   that starts on a screen stays with it until the button goes up, also next to the screen.
 - An event first belongs to the interface of the game in front of the world, then to the nearest
   screen in its way, then to the game (`_unhandled_input()`). A plain move goes to the screen and to
-  the game.
+  the game. Nothing goes through a control with `MOUSE_FILTER_STOP` to a screen behind it, also not
+  the wheel, which Godot sends on to the game.
 - With a captured mouse (`Input.MOUSE_MODE_CAPTURED`) the middle of the view points, as in a
   first-person game.
 - For everything else, such as the controller of a headset, there is `ScreenPointer3D`:
@@ -85,8 +86,12 @@ screen.dispose()
 
 ## Keys
 
-- After a press on a text field the keys are for the screen, and the game does not get them. A press
-  somewhere else or Escape gives them back. While a list or a dialog is open, Escape closes that first.
+- After a press on a text field the keys are for the screen, and the game does not get them, also not
+  in `_input()`. A press somewhere else or Escape gives them back. While a list or a dialog is open,
+  Escape closes that first.
+- Two cannot be kept from the game: function keys that the content does not use, and an `_input()` of a
+  node that comes after all screens in the tree as an internal node
+  (`INTERNAL_MODE_BACK` of the same window).
 - `@keyboard` (`onKeyboard`) tells it. Use it where the game asks for `Input.is_action_pressed()` in
   each frame: no event can hide a key from that.
 
@@ -104,6 +109,9 @@ screen.dispose()
 Everything that opens stays in the picture of its screen: lists, menus, tooltips and dialogs. A dialog
 keeps the rest of its screen away, and not the game.
 
+A list or a menu closes by Escape, and by a press anywhere else: on its own screen, on another one, on
+the interface of the game or in the world. It also closes when the window loses the keyboard.
+
 ## The picture
 
 - The colors are those of a window: no light, shadow or fog changes them. With `lit` the lights of
@@ -117,18 +125,42 @@ keeps the rest of its screen away, and not the game.
 ## When it is drawn
 
 A picture is drawn only after a change of its content, and only while a camera sees the screen. When it
-comes back into view, its first frame shows the latest content.
+comes back into view, its first frame shows the latest content. With the low processor mode of Godot
+(`application/run/low_processor_mode`) a still screen does not even make Godot draw a frame.
 
-Godot does not tell some changes. Call `redraw()` after them, or set `update="always"` while they go on:
+These changes need nothing from you:
 
-- an animated shader on a control,
-- an `AnimationPlayer` or a `Tween` of your own that changes `modulate`.
+| In the content | It is drawn |
+| --- | --- |
+| Controls: text, place, size, theme, a new or a hidden node | once for each change |
+| Props and CSS transitions of the Vue components, also `modulate` and `opacity` | in each frame of the change |
+| An `AnimationPlayer` or an `AnimationTree` in the content, whatever it changes | while it plays |
+| `VideoStreamPlayer`, `AnimatedTexture`, 2D particles | while they run |
+| A shader of a node whose code has `TIME` or an `#include` | in each frame |
+| A `SubViewportContainer` whose viewport draws in each frame, a `ViewportTexture`, a `CameraTexture` | in each frame |
+| 2D nodes, a `CanvasLayer`, a `Camera2D`: place, turn, size and color | in each frame of the change |
+| `TileMapLayer`, `Light2D`, `CanvasModulate`, `Parallax2D`, 2D meshes, more than 200 2D nodes | in each frame |
 
-Changes by the props and the CSS transitions of the Vue components, `VideoStreamPlayer` and
-`AnimatedSprite2D` need nothing.
+What is hidden counts for nothing. Godot does not tell the rest. Call `redraw()` after such a change, or
+set `update="always"` while it goes on:
+
+- `modulate`, `self_modulate`, `z_index` or `material` of a control that a script or a `Tween` of your own changes,
+- a new parameter of a shader, also a global one,
+- a moving texture in a theme, a style box or your own `_draw()`,
+- a viewport in the content that draws only once, such as another 3D screen.
+
+In the low processor mode Godot does not go on with an `AnimatedTexture` by itself, in a window or on a
+screen.
+
+## At the end
+
+`dispose()` frees all that the screen made, and a model gets its material back. `<Screen3D>` does it when
+it is unmounted, also in a hot update. A screen that is freed with its scene needs no `dispose()`.
 
 ## Not supported
 
+- A build of Godot without GDScript. Two small scripts of a screen come from GDScript, which is in all
+  official export templates. With `module_gdscript_enabled=no` a screen throws an error that says so.
 - Buttons and sticks of a gamepad do not reach a screen.
 - All pointers on one screen share one mouse: two lasers can drag on two screens, but not on one.
 - A 3D world inside of the picture: its viewport draws only 2D. Put it into a `SubViewport` of its own
