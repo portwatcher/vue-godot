@@ -2,7 +2,8 @@
 // before a frame, after the run loop has looked at its sources. The script puts them into EARLY_INPUT_EVENTS, separated by `;`.
 // `key <window> <letter>` is a key as AppKit gives it to a view. All others are events that do something when AppKit hands
 // them out, as a click on a button of the title bar does. `uncounted` before an event: macOS did not count it, so it takes the
-// usual way. EARLY_INPUT_RUN_LOOP=<seconds> runs the run loop at once, as native code that waits for something does.
+// usual way. `pause` before a key: it arrives 3 ms later, from another thread, in the pause before the next frame.
+// EARLY_INPUT_RUN_LOOP=<seconds> runs the run loop at once, as native code that waits for something does.
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
 
@@ -44,8 +45,19 @@ static void act(NSArray<NSString *> *words) {
 	}
 }
 
+// AppKit gives each event to the monitors of the app first. Keys do not come to AppKit here.
+static NSMutableArray<NSEvent * (^)(NSEvent *)> *monitors;
+static id (*add_monitor)(id, SEL, NSEventMask, NSEvent * (^)(NSEvent *));
+static id keep_monitor(id class, SEL name, NSEventMask mask, NSEvent * (^handler)(NSEvent *)) {
+	if (mask & NSEventMaskKeyDown) [monitors addObject:handler];
+	return add_monitor(class, name, mask, handler);
+}
+
 static void (*send_event)(id, SEL, NSEvent *);
 static void hand_out(id app, SEL name, NSEvent *event) {
+	if (event.type == NSEventTypeKeyDown || event.type == NSEventTypeKeyUp) {
+		for (NSEvent * (^monitor)(NSEvent *) in monitors) monitor(event);
+	}
 	if (event.type == NSEventTypeApplicationDefined && event.subtype == 9) {
 		act(actions[event.data1]);
 	} else if (event.type == NSEventTypeKeyDown) { // AppKit gives keys to the window in front, and this app never has it
@@ -75,11 +87,10 @@ __attribute__((used, section("__DATA,__interpose"))) static struct {
 } variables = { (const void *)set_variable, (const void *)setenv };
 
 static void post(NSArray<NSString *> *words) {
-	if ([words[0] isEqualToString:@"uncounted"]) {
-		words = [words subarrayWithRange:NSMakeRange(1, words.count - 1)];
-	} else {
-		posted++;
-	}
+	const bool in_pause = [words[0] isEqualToString:@"pause"];
+	const bool uncounted = [words[0] isEqualToString:@"uncounted"];
+	if (in_pause || uncounted) words = [words subarrayWithRange:NSMakeRange(1, words.count - 1)];
+	if (!uncounted) posted++;
 	if (![words[0] isEqualToString:@"key"]) {
 		[actions addObject:words];
 		[NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil subtype:9 data1:actions.count - 1 data2:0] atStart:NO];
@@ -87,12 +98,19 @@ static void post(NSArray<NSString *> *words) {
 	}
 	for (NSNumber *type in @[ @(NSEventTypeKeyDown), @(NSEventTypeKeyUp) ]) {
 		// Key code 0 is the A of an American keyboard. The letter tells the keys apart.
-		[NSApp postEvent:[NSEvent keyEventWithType:type.unsignedIntegerValue location:NSZeroPoint modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window_named(words[1]).windowNumber context:nil characters:words[2] charactersIgnoringModifiers:words[2] isARepeat:NO keyCode:0] atStart:NO];
+		NSEvent *event = [NSEvent keyEventWithType:type.unsignedIntegerValue location:NSZeroPoint modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window_named(words[1]).windowNumber context:nil characters:words[2] charactersIgnoringModifiers:words[2] isARepeat:NO keyCode:0];
+		if (in_pause) {
+			dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_MSEC), dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{ [NSApp postEvent:event atStart:NO]; });
+		} else {
+			[NSApp postEvent:event atStart:NO];
+		}
 	}
 }
 
 __attribute__((constructor)) static void install(void) {
 	actions = [NSMutableArray array];
+	monitors = [NSMutableArray array];
+	add_monitor = (void *)method_setImplementation(class_getClassMethod(NSEvent.class, @selector(addLocalMonitorForEventsMatchingMask:handler:)), (IMP)keep_monitor);
 	send_event = (void *)method_setImplementation(class_getInstanceMethod(NSApplication.class, @selector(sendEvent:)), (IMP)hand_out);
 	CFRunLoopObserverRef gap = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, kCFRunLoopBeforeWaiting, true, -2, ^(CFRunLoopObserverRef observer, CFRunLoopActivity activity) {
 		const char *wanted = getenv("EARLY_INPUT_EVENTS");

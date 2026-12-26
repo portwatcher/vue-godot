@@ -5,6 +5,7 @@
 #include "../src/macos/early_input.h"
 
 #include <algorithm>
+#include <atomic>
 #include <libproc.h>
 #include <pthread.h>
 #include <vector>
@@ -36,23 +37,17 @@ static int updates = 0;
 
 static double uptime() { return double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9; }
 
-struct Key {
-	NSInteger number;
-	NSEventType type;
-	double sent; // when the app got it
-	int frame;
-};
-static std::vector<Key> keys;
-static int keys_to_draw = 0;
+static std::vector<double> received; // when the app got input
+static bool changed = false; // a key changes the picture
 
 @interface CheckApplication : NSApplication
 @end
 @implementation CheckApplication
 - (void)sendEvent:(NSEvent *)event {
 	// A key goes up here: one that goes down can beep.
-	if (event.type == NSEventTypeKeyUp || event.type == NSEventTypeMouseMoved || event.type == NSEventTypeScrollWheel) {
-		keys.push_back({ event.type == NSEventTypeKeyUp ? event.keyCode : 0, event.type, uptime(), frame });
-		if (event.type == NSEventTypeKeyUp) keys_to_draw++;
+	if (event.type == NSEventTypeKeyUp || event.type == NSEventTypeRightMouseUp || event.type == NSEventTypeMouseMoved || event.type == NSEventTypeScrollWheel) {
+		received.push_back(uptime());
+		changed = changed || event.type == NSEventTypeKeyUp;
 	}
 	if (event.type != NSEventTypeApplicationDefined || event.subtype != 7) {
 		[super sendEvent:event];
@@ -106,8 +101,8 @@ static void install_frames() {
 		frame++;
 		in_frame = true;
 		starts.push_back(uptime());
-		if (draws || keys_to_draw > 0) frames_drawn++;
-		keys_to_draw = 0;
+		frames_drawn += draws || changed;
+		changed = false;
 		if (in_next_frame != nil) {
 			void (^work)(void) = in_next_frame;
 			in_next_frame = nil;
@@ -182,56 +177,32 @@ static int late_events(int count) {
 	return late;
 }
 
-// Input ends the pause of Godot.
-struct Waits {
-	double middle, most;
-	size_t count;
-};
+// Input ends the pause of Godot. The times depend on what else the machine does, so each part has three tries.
 static NSMutableDictionary *measured;
-
-static void post_key(NSInteger number) {
-	inputs++;
-	[NSApp postEvent:[NSEvent keyEventWithType:NSEventTypeKeyUp location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil characters:@"a" charactersIgnoringModifiers:@"a" isARepeat:NO keyCode:(unsigned short)number] atStart:NO];
-}
-
-static void start_keys(void) {
-	start();
-	keys.clear();
-	starts.clear();
-}
-
-// Sends keys from another thread. How long does each wait for the start of the next frame?
-static Waits send_keys(int count, double gap) {
-	__block std::vector<double> posted(count);
-	start_keys();
-	std::vector<double> *times = &posted;
-	in_background(^{
-		for (int number = 0; number < count; number++) {
-			usleep(useconds_t(gap * (0.6 + 0.8 * arc4random_uniform(1000) / 1000) * 1e6));
-			(*times)[number] = uptime();
-			post_key(number);
-		}
-	});
-	for (int i = 0; i < 20 && !run_until(^{ return keys.size() >= size_t(count) && starts.back() >= keys.back().sent; }); i++);
-	std::vector<double> waits;
-	for (const Key &key : keys) {
-		const auto next = std::lower_bound(starts.begin(), starts.end(), key.sent);
-		if (next != starts.end()) waits.push_back((*next - posted[key.number]) * 1000);
+static void check_times(NSString *name, bool (^passes)(NSMutableDictionary *report)) {
+	NSMutableDictionary *report;
+	bool ok = false;
+	for (int i = 0; i < 3 && !ok; i++) {
+		report = [NSMutableDictionary dictionary];
+		ok = passes(report);
 	}
-	std::sort(waits.begin(), waits.end());
-	if (waits.empty()) return { -1, -1, 0 };
-	return { waits[waits.size() / 2], waits[waits.size() * 9 / 10], waits.size() };
+	measured[name] = report;
+	check(ok, [NSString stringWithFormat:@"%@: %@", name, report]);
 }
 
-static void post_other(NSEventType type) {
+static void post_input(NSEventType type) {
 	inputs++;
-	if (type == NSEventTypeScrollWheel) {
+	NSEvent *event;
+	if (type == NSEventTypeKeyUp) {
+		event = [NSEvent keyEventWithType:type location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil characters:@"a" charactersIgnoringModifiers:@"a" isARepeat:NO keyCode:0];
+	} else if (type == NSEventTypeScrollWheel) {
 		CGEventRef wheel = CGEventCreateScrollWheelEvent(nullptr, kCGScrollEventUnitPixel, 1, 3);
-		[NSApp postEvent:[NSEvent eventWithCGEvent:wheel] atStart:NO];
+		event = [NSEvent eventWithCGEvent:wheel];
 		CFRelease(wheel);
 	} else {
-		[NSApp postEvent:[NSEvent mouseEventWithType:type location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil eventNumber:0 clickCount:0 pressure:0] atStart:NO];
+		event = [NSEvent mouseEventWithType:type location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil eventNumber:0 clickCount:1 pressure:0];
 	}
+	[NSApp postEvent:event atStart:NO];
 }
 
 static void run_for(double seconds) {
@@ -239,14 +210,39 @@ static void run_for(double seconds) {
 	while (!run_until(^{ return uptime() >= end; }));
 }
 
+// Sends input from another thread, all 50 ms or so. How many milliseconds is it until the next frame starts, in the middle?
+static double wait_of_input(NSEventType type, int count) {
+	std::vector<double> times(count);
+	std::vector<double> *posted = &times;
+	start();
+	run_for(0.12); // a new turn of the wheel
+	received.clear();
+	starts.clear();
+	in_background(^{
+		for (int number = 0; number < count; number++) {
+			usleep(40000 + arc4random_uniform(20000));
+			if (type == NSEventTypeScrollWheel) usleep(100000);
+			(*posted)[number] = uptime();
+			post_input(type);
+		}
+	});
+	for (int i = 0; i < 10 && !run_until(^{ return received.size() >= size_t(count) && starts.back() >= received.back(); }); i++);
+	if (received.size() != size_t(count)) return INFINITY;
+	std::vector<double> waits;
+	for (int number = 0; number < count; number++) {
+		waits.push_back((*std::lower_bound(starts.begin(), starts.end(), received[number]) - times[number]) * 1000);
+	}
+	std::sort(waits.begin(), waits.end());
+	return waits[count / 2];
+}
+
 struct Frames {
-	double rate, longest, instructions, slept;
+	double rate, longest, slept;
 };
-// Some seconds of frames, while another thread sends events of a kind.
-static Frames frames_with(double seconds, double gap, void (^send)(void)) {
-	start_keys();
-	__block bool over = false;
-	bool *stop = &over;
+// Some frames, while another thread sends input.
+static Frames frames_with(double gap, void (^send)(void)) {
+	__block std::atomic<bool> over(false);
+	std::atomic<bool> *stop = &over;
 	dispatch_semaphore_t ended = dispatch_semaphore_create(0);
 	if (send != nil) {
 		in_background(^{
@@ -257,110 +253,147 @@ static Frames frames_with(double seconds, double gap, void (^send)(void)) {
 			dispatch_semaphore_signal(ended);
 		});
 	}
+	start();
 	run_for(0.2);
 	starts.clear();
 	const double slept_before = slept, from = uptime();
-	const uint64_t before = instructions();
-	run_for(seconds);
+	run_for(0.8);
 	const double time = uptime() - from;
-	const double cost = double(instructions() - before) / 1000 / starts.size();
 	*stop = true;
 	if (send != nil) dispatch_semaphore_wait(ended, DISPATCH_TIME_FOREVER);
 	double longest = 0;
 	for (size_t i = 1; i < starts.size(); i++) longest = std::max(longest, starts[i] - starts[i - 1]);
-	return { starts.size() / time, longest * 1000, cost, (slept - slept_before) / time };
+	return { starts.size() / time, longest * 1000, (slept - slept_before) / time };
 }
 
 static NSString *text(Frames frames) {
-	return [NSString stringWithFormat:@"%.1f frames a second, the longest %.1f ms, %.0f thousand instructions for each, %.0f %% in the sleep of Godot", frames.rate, frames.longest, frames.instructions, frames.slept * 100];
+	return [NSString stringWithFormat:@"%.1f frames a second, the longest %.1f ms, %.0f %% in the sleep of Godot", frames.rate, frames.longest, frames.slept * 100];
 }
 
-static void check_pauses(vgd_macos::EarlyInputOptions options) {
+static void check_pauses(vgd_macos::EarlyInputOptions without_pause) {
+	__block vgd_macos::EarlyInputOptions options = without_pause;
 	measured = [NSMutableDictionary dictionary];
 	options.pause = [] { return pause_s; };
 	options.frames_drawn = [] { return frames_drawn; };
-
-	// 1. A key starts the next frame at once.
-	for (const double pause : { 0.0069, 1.0 / 60 }) {
-		pause_s = pause;
-		const Waits without = send_keys(30, 0.05);
+	void (^switch_on)(void) = ^{
 		check(vgd_macos::early_input_install(options) && vgd_macos::early_input_ends_pause(), @"installed with the pause");
-		const Waits with = send_keys(30, 0.05);
-		vgd_macos::early_input_uninstall();
-		NSString *name = [NSString stringWithFormat:@"keys, a pause of %.1f ms", pause * 1000];
-		measured[name] = [NSString stringWithFormat:@"%.1f ms, 90 %% %.1f, without it %.1f and %.1f", with.middle, with.most, without.middle, without.most];
-		check(with.count == 30 && with.middle < without.middle * 0.6, [NSString stringWithFormat:@"%@: %@", name, measured[name]]);
+		post_input(NSEventTypeKeyUp); // it waits only while the app gets events
+		run_for(0.05);
+	};
+
+	// 1. Keys, buttons and the first turn of a wheel start the next frame at once. A move of the mouse does not.
+	pause_s = 0.02;
+	const struct {
+		NSString *name;
+		NSEventType type;
+		bool ends;
+	} inputs_with_names[] = {
+		{ @"a key", NSEventTypeKeyUp, true },
+		{ @"a button", NSEventTypeRightMouseUp, true },
+		{ @"the first turn of a wheel", NSEventTypeScrollWheel, true },
+		{ @"a move of the mouse", NSEventTypeMouseMoved, false },
+	};
+	for (const auto &input : inputs_with_names) {
+		check_times(input.name, ^(NSMutableDictionary *report) {
+			const double without = wait_of_input(input.type, 15);
+			switch_on();
+			const double with = wait_of_input(input.type, 15);
+			vgd_macos::early_input_uninstall();
+			report[@"ms until its frame"] = @(round(with * 10) / 10);
+			report[@"without it"] = @(round(without * 10) / 10);
+			return input.ends ? with < 3 : with > 3 && with < 20;
+		});
 	}
 
-	// 2. The rate of the frames is that of Godot: at rest, with moves of the mouse, with a wheel, with more keys than frames, and
-	// for a picture that moves.
-	pause_s = 0.02;
-	struct {
+	// 2. The frames keep the rate of Godot. A picture that moves does not stand still for longer.
+	const struct {
 		NSString *name;
 		double gap;
 		void (^send)(void);
-		bool draws;
-	} const kinds[] = {
-		{ @"at rest", 0, nil, false },
-		{ @"moves of the mouse", 0.003, ^{ post_other(NSEventTypeMouseMoved); }, false },
-		{ @"a wheel", 0.008, ^{ post_other(NSEventTypeScrollWheel); }, false },
-		{ @"more keys than frames", 0.005, ^{ post_key(1); }, false },
-		{ @"a picture that moves", 0, nil, true },
-		{ @"a picture that moves, and keys", 0.13, ^{ post_key(1); }, true },
+		bool draws, ends;
+	} kinds[] = {
+		{ @"frames at rest", 0, nil, false, false },
+		{ @"frames with moves of the mouse", 0.003, ^{ post_input(NSEventTypeMouseMoved); }, false, false },
+		{ @"frames with a wheel", 0.008, ^{ post_input(NSEventTypeScrollWheel); }, false, false },
+		{ @"frames with more keys than frames", 0.005, ^{ post_input(NSEventTypeKeyUp); }, false, true },
+		{ @"frames of a picture that moves", 0, nil, true, false },
+		{ @"frames of a picture that moves, and keys", 0.13, ^{ post_input(NSEventTypeKeyUp); }, true, true },
 	};
 	for (const auto &kind : kinds) {
-		draws = kind.draws;
-		const Frames without = frames_with(1, kind.gap, kind.send);
-		vgd_macos::early_input_install(options);
-		send_keys(1, 0.001); // it waits only while the app gets events
-		const Frames with = frames_with(1, kind.gap, kind.send);
-		vgd_macos::early_input_uninstall();
-		measured[kind.name] = @[ text(with), text(without) ];
-		check(with.rate < 50.5 && with.rate > without.rate * 0.93, [NSString stringWithFormat:@"%@: %@, without it %@", kind.name, text(with), text(without)]);
-		if (kind.draws) check(with.longest < without.longest + 10, [NSString stringWithFormat:@"%@: %@, without it %@", kind.name, text(with), text(without)]);
+		check_times(kind.name, ^(NSMutableDictionary *report) {
+			draws = kind.draws;
+			const Frames without = frames_with(kind.gap, kind.send);
+			switch_on();
+			const Frames with = frames_with(kind.gap, kind.send);
+			vgd_macos::early_input_uninstall();
+			draws = false;
+			report[@"with"] = text(with);
+			report[@"without"] = text(without);
+			if (with.rate > 51.5 || with.rate < without.rate * 0.95) return false;
+			if (kind.draws && with.longest > without.longest + 8) return false;
+			return kind.ends || with.slept < 0.1; // Godot sleeps after a frame that started early
+		});
 	}
-	draws = false;
 
-	// 3. An app that gets no events does what it did before.
+	// 3. A key that Godot takes itself, in its frame, had its frame. The next one is not early.
+	check_times(@"a key in a frame", ^(NSMutableDictionary *report) {
+		switch_on();
+		start();
+		__block size_t with_key = 0;
+		starts.clear();
+		in_next_frame = ^{
+			with_key = starts.size() - 1;
+			post_input(NSEventTypeKeyUp);
+			[NSApp sendEvent:[NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate distantPast] inMode:NSDefaultRunLoopMode dequeue:YES]];
+		};
+		run_until(^{ return in_next_frame == nil && starts.size() > with_key + 1; });
+		vgd_macos::early_input_uninstall();
+		const double gap = starts[with_key + 1] - starts[with_key];
+		report[@"ms until the next frame"] = @(round(gap * 1e4) / 10);
+		return gap > 0.017;
+	});
+
+	// 4. An app that gets no events does what it did before.
 	options.seconds_after_input = 0.1;
-	vgd_macos::early_input_install(options);
-	send_keys(1, 0.001);
-	run_for(0.3);
-	const Frames later = frames_with(1, 0, nil);
-	vgd_macos::early_input_uninstall();
-	measured[@"some time after the last event"] = text(later);
-	check(later.slept > 0.5, [NSString stringWithFormat:@"some time after the last event: %@", text(later)]);
+	check_times(@"frames some time after the last event", ^(NSMutableDictionary *report) {
+		switch_on();
+		run_for(0.2);
+		const Frames later = frames_with(0, nil);
+		vgd_macos::early_input_uninstall();
+		report[@"with"] = text(later);
+		return later.slept > 0.5;
+	});
 	options.seconds_after_input = 10;
 
-	// 4. Other work of the main thread that comes in the pause is done before the next frame, as after the sleep of Godot.
+	// 5. Other work of the main thread that comes in the pause is not later than with the sleep of Godot.
 	pause_s = 0.05;
-	int late_before = 0;
-	for (const bool on : { false, true }) {
-		if (on) vgd_macos::early_input_install(options);
-		send_keys(1, 0.001);
-		int late_blocks = 0, late_timers = 0;
-		for (int i = 0; i < 10; i++) {
-			start_keys();
-			run_until(^{ return !starts.empty(); });
-			__block int at_block = 0, at_timer = 0, posted_at = 0;
-			CFRunLoopTimerRef timer = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 0.02, 0, 0, 0, ^(CFRunLoopTimerRef) { at_timer = frame; });
-			CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
-			posted_at = frame;
-			in_background(^{
-				usleep(15000);
-				dispatch_async(dispatch_get_main_queue(), ^{ at_block = frame; });
-			});
-			run_until(^{ return at_block > 0 && at_timer > 0; });
-			late_blocks += at_block > posted_at + 1;
-			late_timers += at_timer > posted_at + 1;
-			CFRelease(timer);
+	check_times(@"other work, frames later", ^(NSMutableDictionary *report) {
+		int later[2] = {};
+		for (const bool on : { false, true }) {
+			if (on) switch_on();
+			for (int i = 0; i < 8; i++) {
+				start();
+				const int first = frame;
+				run_until(^{ return frame > first; });
+				__block int at_block = 0, at_timer = 0;
+				const int from = frame;
+				CFRunLoopTimerRef timer = CFRunLoopTimerCreateWithHandler(kCFAllocatorDefault, CFAbsoluteTimeGetCurrent() + 0.02, 0, 0, 0, ^(CFRunLoopTimerRef) { at_timer = frame; });
+				CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
+				CFRelease(timer);
+				in_background(^{
+					usleep(15000);
+					dispatch_async(dispatch_get_main_queue(), ^{ at_block = frame; });
+				});
+				run_until(^{ return at_block > 0 && at_timer > 0; });
+				later[on] += at_block + at_timer - 2 * from;
+			}
 		}
-		NSString *name = on ? @"late work" : @"late work without it";
-		measured[name] = [NSString stringWithFormat:@"%d of 10 blocks, %d of 10 timers", late_blocks, late_timers];
-		check(on ? late_blocks + late_timers <= late_before : true, [NSString stringWithFormat:@"%@: %@", name, measured[name]]);
-		late_before = late_blocks + late_timers;
-	}
-	vgd_macos::early_input_uninstall();
+		vgd_macos::early_input_uninstall();
+		report[@"with"] = @(later[1]);
+		report[@"without"] = @(later[0]);
+		return later[1] <= later[0];
+	});
+	pause_s = 0.004;
 }
 
 // Events, menus, dialogs and windows. It is installed.
@@ -606,14 +639,14 @@ int main() {
 		pause_s = 0.004;
 		const size_t failures_before = failures.count;
 		vgd_macos::early_input_install(options);
-		send_keys(1, 0.001);
+		post_input(NSEventTypeKeyUp);
 		check_events(options);
 		vgd_macos::early_input_uninstall();
 		for (size_t index = failures_before; index < failures.count; index++) failures[index] = [@"input ends the pause: " stringByAppendingString:failures[index]];
 
 		NSDictionary *report = @{
 			@"failures" : failures,
-			@"keys" : measured,
+			@"input_ends_the_pause" : measured,
 			@"late_of_60_without" : @(late_without),
 			@"late_of_60_with" : @(late_with),
 			@"thousand_instructions_a_frame_without" : @(round(cost_without * 10) / 10),

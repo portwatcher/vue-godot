@@ -22,7 +22,6 @@
 #include <map>
 #include <mutex>
 
-#include <godot_cpp/classes/display_server.hpp>
 #include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
@@ -630,11 +629,12 @@ bool key_code_for(const String &key, UInt32 &code) {
 	return true;
 }
 
-// Seconds from one frame to the next that OS::add_frame_delay() keeps now.
+// Seconds from one frame to the next that OS::add_frame_delay() keeps now. Godot also pauses while no window can draw. Then it is
+// longer than this in some apps without the low processor mode, and Godot sleeps for the rest.
 double pause_of_godot() {
 	const godot::OS *os = godot::OS::get_singleton();
 	int64_t microseconds = 0;
-	if (os->is_in_low_processor_usage_mode() || !godot::DisplayServer::get_singleton()->window_can_draw()) {
+	if (os->is_in_low_processor_usage_mode()) {
 		microseconds = os->get_low_processor_usage_mode_sleep_usec();
 	}
 	const int64_t max_fps = godot::Engine::get_singleton()->get_max_fps();

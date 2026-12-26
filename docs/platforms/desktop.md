@@ -112,6 +112,7 @@ runtime's earlier name) the add-on loads but counts as missing
 | `vue_godot_desktop/macos/nonactivating_windows` | `true` / `false` | `false` avoids the non-public `_setPreventsActivation:` call; **required for Mac App Store builds** |
 | `vue_godot_desktop/macos/full_screen_accessory_switch` | `true` / `false` | `false`: a regular app does not switch to the accessory policy for a moment to place an all-Spaces window on another app's full-screen Space |
 | `vue_godot_desktop/macos/input_before_frame` | `true` / `false` | `false`: input is not taken right before each frame, and a key can wait one frame longer |
+| `vue_godot_desktop/macos/input_ends_pause` | `true` / `false` | `false`: a key waits for the end of Godot's pause between two frames |
 
 macOS export options for desktop companions: `privacy/microphone_usage_description`
 (and `codesign/entitlements/audio_input=true` with the hardened runtime) for

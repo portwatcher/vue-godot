@@ -35,7 +35,7 @@ static CFRunLoopObserverRef g_pause_woken = nullptr;
 static id g_event_monitor = nil;
 static double g_wait_until = 0; // no input any more after this time
 static double g_last_wheel = 0;
-static bool g_input_for_frame = false; // since the last frame started
+static bool g_input_for_frame = false; // since the last frame ended: one that came in it had its frame
 static double g_frame_start = 0;
 static int64_t g_frames_drawn = 0;
 static bool g_drew = false; // the last frame drew something
@@ -125,8 +125,9 @@ static void event_came(NSEvent *event) {
 // Right after a frame of Godot, with its sleep: when does the next one start?
 static void plan_next_frame() {
 	g_next_frame = 0;
+	g_input_for_frame = false;
 	const double now = uptime();
-	const double pause = now < g_wait_until && in_default_mode() ? g_options.pause() : 0;
+	const double pause = now < g_wait_until ? g_options.pause() : 0;
 	if (pause <= 0) {
 		g_tick = 0;
 		return;
@@ -199,7 +200,6 @@ bool early_input_install(const EarlyInputOptions &options) {
 		g_frames++;
 		if (!in_a_frame) {
 			g_next_frame = 0;
-			g_input_for_frame = false;
 			g_frame_start = uptime();
 		}
 	});
