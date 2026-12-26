@@ -124,8 +124,8 @@ export function pageDocument(html, css, fonts = [FONT]) {
 <style>${css}</style></head><body>${html}</body></html>`
 }
 
-/** Opens the page in headless Chrome and returns its source tree and its boxes. */
-export async function readInChrome(documentHtml, { width = 412, height = 915, ratio = 1 } = {}) {
+/** Opens the page in headless Chrome and returns its source tree and its boxes. `play` gets the page of Playwright after that, and what it returns is `played`. */
+export async function readInChrome(documentHtml, { width = 412, height = 915, ratio = 1, play } = {}) {
   const { chromium } = await import('playwright-core')
   const browser = await chromium.launch({ channel: 'chrome', headless: true, args: [`--force-device-scale-factor=${ratio}`] })
   try {
@@ -181,7 +181,7 @@ export async function readInChrome(documentHtml, { width = 412, height = 915, ra
     // macOS makes text bolder; phones do not.
     await page.addStyleTag({ content: '* { -webkit-font-smoothing: antialiased }' })
     const { data } = await devtools.send('Page.captureScreenshot', { format: 'png' })
-    return { nodes, screenshot: Buffer.from(data, 'base64'), version: browser.version() }
+    return { nodes, screenshot: Buffer.from(data, 'base64'), version: browser.version(), played: await play?.(page, nodes) }
   } finally {
     await browser.close()
   }
@@ -269,14 +269,14 @@ export function runGodot(job, { draw = false, shipped = false, count = false } =
 }
 
 /** Compiles one page and writes everything the harness needs. */
-export async function preparePage(name, { css, html, extraClasses, viewport = [412, 915], ratio = 1, fonts = [] } = {}) {
+export async function preparePage(name, { css, html, extraClasses, viewport = [412, 915], ratio = 1, fonts = [], play } = {}) {
   fs.mkdirSync(artifacts, { recursive: true })
   const source = html ?? fixtureHtml(name)
   const loaded = [FONT, ...(EXTRA_FONTS[name] ?? []), ...fonts]
   const sheet = css ?? (await tailwind(source, extraClasses))
   const compiled = compileCss(sheet)
   const ua = compileCss(fs.readFileSync(path.join(packageRoot, 'src/ua.css'), 'utf8'))
-  const chrome = await readInChrome(pageDocument(source, sheet, loaded), { width: viewport[0], height: viewport[1], ratio })
+  const chrome = await readInChrome(pageDocument(source, sheet, loaded), { width: viewport[0], height: viewport[1], ratio, play })
   const file = (suffix, data) => {
     const target = path.join(artifacts, `${name}.${suffix}`)
     fs.writeFileSync(target, data)

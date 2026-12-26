@@ -201,9 +201,71 @@ const cursorSteps = [
 ]
 const cursorJob = { ...cursors.job, mode: 'input', prevent: [], listen: [], texts: [], scroller: 1, values: pointed.map((node) => [node.id, 'cursor']) }
 
+// ------------------------------------------------ states that restyle other elements, as in Chrome
+
+/** Rules with `~`, `+` and `:has()`, and elements that have the state and no such rule. The first one is of daisyUI. */
+const BESIDE = [
+  '.menu:not(:hover) [tabindex]:first-child:focus:not(:checked) ~ .list { width: 61px }',
+  '.over:hover ~ .later { width: 62px }',
+  '.over:hover + .next { width: 63px }',
+  '.box:has(.on:checked) ~ .far { width: 64px }',
+  '.before:has(+ .over:hover) { width: 65px }',
+  '.box:has(~ .later:focus) + .far { width: 66px }',
+  // With a class: Chrome does not look again at such a rule when a state changes outside of the element with `:has()`.
+  '.pane:has(:is(.named .leaf)) { width: 67px }',
+  '.pane:has(:is(.named ~ .around .leaf)) { width: 68px }',
+]
+const block = (id, inside = '', more = '') => `<div id="${id}" class="${id.replace(/-?\d*$/, '')}" ${more}>${inside}</div>`
+/** The mouse goes over the first ones, then `focus()`, a tick and a class. Most come twice, and other elements between. */
+const DEEDS = ['over', 'plain', 'over', 'later', 'menu', 'focus trigger', 'over', 'trigger', 'plain', 'focus later-3', 'focus plain', 'focus trigger', 'focus later-3', 'tick on', 'over', 'untick on', 'tick on', 'tick off', 'focus trigger', 'untick on', 'name around', 'unname around', 'name plain', 'unname plain']
+const beside = await preparePage('beside', {
+  html: `<main>${block('menu', block('trigger', '', 'tabindex="0"') + block('list') + block('row', block('list-2')))}${block('before')}${block('over')}${block('next')}${block('later', '', 'tabindex="0"')}${block('row-2', block('later-2'))}
+    ${block('plain', '', 'tabindex="0"')}${block('around', block('pane', block('leaf')))}${block('box', '<input type="checkbox" id="on" class="on"><input type="checkbox" id="off">')}${block('far')}${block('far-2')}${block('later-3', '', 'tabindex="0"')}</main>`,
+  // The boxes stay in their rows, so each deed finds its element in the middle of its first box. The rows are low, because
+  // Godot without a window sends a move of the mouse only within the first 64 pixels.
+  css: `* { cursor: default } body { margin: 0 } div { width: 60px; min-height: 4px } input { display: block; margin: 0; width: 4px; height: 4px } ${BESIDE.join(' ')}`,
+  async play(tab, all) {
+    const played = []
+    for (const deed of DEEDS) {
+      const [id, what] = deed.split(' ').reverse()
+      const at = middle(all.find((node) => node.attributes?.id === id) ?? assert.fail(`no element ${id}`))
+      if (!what) await tab.mouse.move(...at)
+      else {
+        await tab.evaluate(([id, what]) => {
+          const node = document.getElementById(id)
+          if (what === 'focus') node.focus()
+          else if (what.endsWith('tick')) node.checked = what === 'tick'
+          else node.classList.toggle('named', what === 'name')
+        }, [id, what])
+      }
+      played.push(await tab.evaluate(() => Object.fromEntries([...document.querySelectorAll('main div')].map((node) => [node.id, getComputedStyle(node).width]))))
+    }
+    return played
+  },
+})
+const { nodes: besideNodes, played } = beside.chrome
+const boxes = besideNodes.filter((node) => node.tag === 'div')
+const CHECKED = 1 << 6
+const inputOf = (node, what) => {
+  if (!what) return { do: 'move', at: middle(node) }
+  if (what === 'focus') return { do: 'focus', id: node.id }
+  if (what.endsWith('tick')) return apply((batch) => batch.setState(node.id, CHECKED, what === 'tick'))
+  return addClass(node, what === 'name' ? 'named' : '')
+}
+const besideSteps = DEEDS.map((deed, index) => {
+  const [id, what] = deed.split(' ').reverse()
+  return [inputOf(besideNodes.find((node) => node.attributes?.id === id), what), (s) => assert.deepEqual(Object.fromEntries(boxes.map((node) => [node.attributes.id, s.values[`${node.id} width`]])), played[index], deed)]
+})
+const besideJob = { ...beside.job, mode: 'input', prevent: [], listen: [], texts: [], scroller: 1, values: boxes.map((node) => [node.id, 'width']) }
+// Each rule begins and ends to be true at least once in Chrome, or the steps prove nothing.
+for (const [index, rule] of BESIDE.entries()) {
+  const seen = played.map((widths) => Object.values(widths).includes(`${61 + index}px`))
+  assert.ok(seen.some((is, at) => is && !seen[at - 1]) && seen.some((is, at) => !is && seen[at - 1]), `Chrome shows ${rule} in some steps: ${seen}`)
+}
+
 let failed = 0
 let total = 0
-for (const [pageJob, list] of [[job, steps], [mediaJob, mediaSteps], [partJob, partSteps], [mouseJob, mouseSteps], [restJob, restSteps], [cursorJob, cursorSteps]]) {
+for (const [pageJob, list] of [[job, steps], [mediaJob, mediaSteps], [partJob, partSteps], [mouseJob, mouseSteps], [restJob, restSteps], [cursorJob, cursorSteps], [besideJob, besideSteps]]) {
   const answer = runGodot({ ...pageJob, steps: list.map(([step]) => step) })
   for (const [index, [step, check]] of list.entries()) {
     total++

@@ -24,9 +24,10 @@ run     Vue renderer / DOM subset (JavaScript)
 The path of one element: `createElement` adds an operation to the batch. The flush
 sends the buffer in one native call. The core matches the element against an index of
 the rules by id, class, tag and attribute, and shares the computed style with equal elements, also for pseudo elements. It then
-builds a box, and Taffy lays it out. The box gets one canvas item in Godot. A class change marks only the
-elements that a rule with this class can reach, and only changed items are recorded
-again. A clipped box has a second canvas item for its content. Scrolling will be a
+builds a box, and Taffy lays it out. The box gets one canvas item in Godot. A change of a class, an
+attribute or a state such as `:hover` marks only the elements that a rule with it can reach. What is beside or inside
+the element counts only when the element also has the rest of what the rule asks of it, so the mouse over a long list
+restyles two rows. Only changed items are recorded again. A clipped box has a second canvas item for its content. Scrolling will be a
 transform on that item, without JavaScript, cascade or layout.
 
 ### Package layout
@@ -592,6 +593,9 @@ Pages that were added on 2026-12-25 and 2026-12-26, at 412x915:
 `npm run smoke` sends real Godot input events to the controls page and checks events, focus, text and scroll position. On the
 pictures page it checks a hosted control, a transition and an animation. It also checks that texts from the cache look as new ones, in
 several scripts, and that another font or density and the limit empty it, and it compares `cursor` of each kind of element with Chrome.
+It also moves the mouse, the focus and a tick over rules with `~`, `+` and `:has()`, and compares the widths with Chrome after each
+step. One case is left out: `.a:has(:is(.b:hover .c))` applies here as soon as the mouse is over a `.b` around `.a`, but in Chrome 159
+only when something else restyles `.a`.
 
 ## Speed
 
