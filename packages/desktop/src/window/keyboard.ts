@@ -31,6 +31,8 @@ export const KEYBOARD_INPUT_META = 'vue_godot_keyboard_input'
 /**
  * Signal of a Control that changes the meta while it has the focus. The page of
  * `@vue-godot/dom` has both: its elements move the focus inside one Control.
+ * `packages/css/src/host.ts` has the same two names. Neither package needs the
+ * other, so change them together.
  */
 export const KEYBOARD_INPUT_SIGNAL = 'vue_godot_keyboard_input_changed'
 
