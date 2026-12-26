@@ -21,7 +21,6 @@ import {
   Label,
   Node2D,
   NodePath,
-  ParticleProcessMaterial,
   Shader,
   ShaderMaterial,
   Sprite2D,
@@ -76,10 +75,10 @@ function blinking(): AnimatedTexture {
   }
   return texture
 }
-const shaded = (code: string): ShaderMaterial => {
+const shaded = (code: string, type = 'canvas_item'): ShaderMaterial => {
   const material = new ShaderMaterial()
   material.shader = new Shader()
-  material.shader.code = `shader_type canvas_item;\n${code}`
+  material.shader.code = `shader_type ${type};\n${code}`
   return material
 }
 
@@ -119,9 +118,8 @@ const MOVING: Record<string, () => Moving> = {
     node.position = new Vector2(50, 50)
     node.lifetime = LIFETIME
     node.texture = plain(RED)
-    const material = new ParticleProcessMaterial()
-    material.initial_velocity_max = 400
-    node.process_material = material
+    // The shader of a ParticleProcessMaterial takes the OpenGL of a virtual Mac 10 s, and the next app waits 2 minutes.
+    node.process_material = shaded('void start() { VELOCITY = vec3(400.0 * fract(float(NUMBER) * 0.37), 0.0, 0.0); }', 'particles')
     return { node, stop: () => (node.emitting = false), end: PARTICLES_END }
   },
   'a SubViewportContainer': () => {
@@ -245,8 +243,10 @@ const MOVING: Record<string, () => Moving> = {
   },
 }
 
-async function moves({ room, isLow }: Mode<Room>, name: string, make: () => Moving): Promise<string | null> {
-  const screen = room.add(new Screen3D({ resolution: [200, 100], width: 1 }))
+/** `place` counts the screens of a room. They are next to each other, because Godot would draw all of a pile. */
+async function moves({ room, isLow }: Mode<Room>, name: string, make: () => Moving, place = 0): Promise<string | null> {
+  const [x, y] = [(place % 4) - 1.5, Math.floor(place / 4) - 2]
+  const screen = room.add(new Screen3D({ resolution: [200, 100], width: 1 }), x * 1.1, y * 0.6, -2)
   screen.viewport.add_child(rect(new Color(0.2, 0.2, 0.2, 1), 0, 0, 200, 100))
   await frames(3)
   const moving = make()
@@ -273,7 +273,7 @@ export default createSuite(() => [
         for (const [name, make] of all) problems.push(await moves(at, name, make))
       } else {
         // Godot draws each frame anyway, and each screen has a painter of its own.
-        problems.push(...(await Promise.all(all.map(([name, make]) => moves(at, name, make)))))
+        problems.push(...(await Promise.all(all.map(([name, make], place) => moves(at, name, make, place)))))
       }
       equal(problems.filter(Boolean), [], 'wrong')
     }),
