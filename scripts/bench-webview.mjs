@@ -147,21 +147,25 @@ function start(command, args, options = {}) {
   }
 }
 
+const askMac = (script) =>
+  execFileSync('osascript', ['-l', 'JavaScript', '-e', script], {
+    encoding: 'utf8',
+  }).trim()
+
 /** The last pixels of the screen. macOS stops drawing a window that nobody can see, and one pixel is enough. */
 let lastPixels = ''
 function corner() {
-  lastPixels ||= execFileSync(
-    'osascript',
-    [
-      '-l',
-      'JavaScript',
-      '-e',
-      "ObjC.import('AppKit'); const s = $.NSScreen.mainScreen, r = s.backingScaleFactor; (s.frame.size.width * r - 2) + ',' + (s.frame.size.height * r - 2)",
-    ],
-    { encoding: 'utf8' },
-  ).trim()
+  lastPixels ||= askMac(
+    "ObjC.import('AppKit'); const s = $.NSScreen.mainScreen, r = s.backingScaleFactor; (s.frame.size.width * r - 2) + ',' + (s.frame.size.height * r - 2)",
+  )
   return lastPixels
 }
+
+/** Without a lit screen nothing waits for its next picture, also with V-Sync. */
+const screenIsOn = () =>
+  askMac(
+    "ObjC.import('CoreGraphics'); ObjC.bindFunction('CGMainDisplayID', ['unsigned int', []]); ObjC.bindFunction('CGDisplayIsAsleep', ['int', ['unsigned int']]); $.CGDisplayIsAsleep($.CGMainDisplayID())",
+  ) === '0'
 
 const engines = {
   /** The export with the release template. An editor without a window gets a lower priority from macOS than the browsers have. */
@@ -172,6 +176,7 @@ const engines = {
       fps = values.profile ? 0 : 60,
       lowProcessor = false,
       vapor = false,
+      vsync = false,
       flags = [],
     } = {},
   ) {
@@ -199,7 +204,7 @@ const engines = {
         const args = [
           '--audio-driver',
           'Dummy',
-          '--disable-vsync',
+          ...(vsync ? [] : ['--disable-vsync']),
           '--position',
           corner(),
           '--resolution',
@@ -379,14 +384,15 @@ const variants = {
   ),
   // What is left of Blink without its compilers.
   'blink-jitless': [engines.blink, { flags: ['--js-flags=--jitless'] }],
-  // As a new project runs: no limit for the frames, and a pause of 6.9 ms when nothing changed. Only with `latency`.
-  'godot-default': [engines.godot, { fps: 0 }],
-  'godot-vapor-default': [engines.godot, { fps: 0, vapor: true }],
+  // As a new project runs: V-Sync, no other limit for the frames, and a pause of 6.9 ms after each. Only with `latency`, and only
+  // while the screen is on.
+  'godot-default': [engines.godot, { fps: 0, vsync: true }],
+  'godot-vapor-default': [engines.godot, { fps: 0, vsync: true, vapor: true }],
   // Godot waits for the next frame in a way that a key can end. It does so only while its support for screen readers is on.
   'godot-wake': [engines.godot, { flags: ['--accessibility', 'always'] }],
   'godot-default-wake': [
     engines.godot,
-    { fps: 0, flags: ['--accessibility', 'always'] },
+    { fps: 0, vsync: true, flags: ['--accessibility', 'always'] },
   ],
   // Godot draws only when something changed. The tests of single changes wait for each frame, so only `idle` works.
   'godot-low': [engines.godot, { lowProcessor: true }],
@@ -466,7 +472,15 @@ try {
         }
         const load = os.loadavg()[0]
         const started = Date.now()
+        const needsScreen = name.includes('-default')
         try {
+          const lit = () => {
+            const on = screenIsOn()
+            if (needsScreen && !on)
+              throw new Error('The screen is off, so V-Sync does nothing')
+            return on
+          }
+          const before = latency && lit()
           const result = await server.race(engine, engine.launch)
           runs.push({
             name,
@@ -474,6 +488,7 @@ try {
             round,
             started,
             load: [load, os.loadavg()[0]],
+            ...(latency && { screen: [before, lit()] }),
             presented: engine.told?.presented,
             ...result,
             ...(latency &&
@@ -489,7 +504,9 @@ try {
           )
         } catch (error) {
           console.error(
-            `${config.run}: ${error.message}\n${engine.log()?.join('\n')}`,
+            [`${config.run}: ${error.message}`, ...(engine.log() ?? [])].join(
+              '\n',
+            ),
           )
           runs.push({
             name,
