@@ -14,7 +14,7 @@
 // the measurement itself. `--no-steady` lets macOS lower the clock of the processor, as on a computer with nothing to do.
 //
 // More engines for single questions: blink-jitless, godot-low (only with --phases idle), and godot-default,
-// godot-vapor-default, godot-free, godot-wake and godot-default-wake (only with latency).
+// godot-vapor-default, godot-free, godot-vapor-free, godot-wake and godot-default-wake (only with latency).
 //
 // CHROME_BIN is Chrome for Testing, never the browser of the user. Needs Xcode for the host of WKWebView, and
 // `npm run build:native --workspace=packages/css`. No engine shows a window that somebody would notice.
@@ -69,8 +69,9 @@ const { values } = parseArgs({
     square: { type: 'boolean', default: false },
     records: { type: 'boolean', default: true },
     steady: { type: 'boolean', default: true },
-    // Another export in place of `race.app`, to compare two of them.
+    // Other exports in place of `race.app` and `race-vapor.app`, to compare two of them.
     'godot-app': { type: 'string' },
+    'godot-vapor-app': { type: 'string' },
   },
   allowNegative: true,
 })
@@ -222,7 +223,7 @@ const engines = {
         ]
         program = start(
           path.join(
-            values['godot-app'] ??
+            values[vapor ? 'godot-vapor-app' : 'godot-app'] ??
               path.join(artifacts, vapor ? 'race-vapor.app' : 'race.app'),
             'Contents/MacOS/race',
           ),
@@ -397,6 +398,7 @@ const variants = {
   'godot-vapor-default': [engines.godot, { fps: 0, vsync: true, vapor: true }],
   // The same without V-Sync, so the screen can be off.
   'godot-free': [engines.godot, { fps: 0 }],
+  'godot-vapor-free': [engines.godot, { fps: 0, vapor: true }],
   // Godot waits for the next frame in a way that a key can end. It does so only while its support for screen readers is on.
   'godot-wake': [engines.godot, { flags: ['--accessibility', 'always'] }],
   'godot-default-wake': [
