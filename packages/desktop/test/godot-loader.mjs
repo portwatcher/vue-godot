@@ -314,6 +314,8 @@ export class InputEventMagnifyGesture extends InputEvent {
   constructor(factor = 1, x = 0, y = 0) { super(); this.factor = factor; this.position = new Vector2(x, y) }
 }
 
+export const instance_from_id = () => null
+
 export class SceneTree extends GodotObject {
   constructor() { super(); this.root = new Window(); this.root.windowId = 0; this.process_frame = new FakeSignal() }
 }
