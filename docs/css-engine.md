@@ -131,6 +131,21 @@ and the rows that a list hides all use it.
 - A percentage follows the size of the box. The computed value is in pixels, as in Chrome.
 - Without a transform it changes nothing. It starts no stacking context and holds no `fixed` boxes.
 
+### Absolute and fixed boxes without `top` or `left`
+
+Such a box stands where the content before it ends, for each side that is not set (`spots()` in `core/src/layout.rs`).
+
+- A block stands below the line of that content, at the start of its container: on the right with `direction: rtl`, and
+  `text-align` does not count. The menu of a dropdown comes out below its button.
+- A box that would be inline-level without its position (`<span>`, `inline-block`, `inline-flex`) stands right after that content
+  and at the top of its line. When it is the first on its line, it begins where `text-align` lets the line begin.
+- White space alone and other absolute boxes are no content. The box does not break the line that it is in.
+- A child of a flex or grid container follows the rules of that container, and the content before it does not count.
+- Differences from Chrome: lines begin on the left here also with `direction: rtl`, and `text-align: justify` does not widen
+  them, so a box that was inline-level stands where the text before it ends here. And when the text before such a box is wider
+  than the line, also only with its last white space, Chrome puts the box at the start of the next line, and the engine at the
+  end of this one.
+
 ### Rounded boxes and pixels of the screen
 
 `StyleBoxFlat` uploads GPU buffers for each box. So a rounded box, a ring or a shadow is a nine-patch from a shared texture of white
