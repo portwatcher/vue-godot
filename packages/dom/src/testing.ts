@@ -174,6 +174,7 @@ export class FakeHost implements ElementHost {
   loadTable(): void {}
   addFont(): void {}
   warmFonts(): void {}
+  setScrollbars(): void {}
   setEnvironment(environment: Environment): void {
     this.environment = environment
   }

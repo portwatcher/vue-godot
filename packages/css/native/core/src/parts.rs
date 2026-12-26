@@ -269,6 +269,7 @@ impl Engine {
             clip_rect: [0.0; 4],
             masked: u32::from(cuts),
             scroll: [0.0; 2],
+            above: 0,
         };
         self.host.update_item(parts, &state);
         self.host.clear_item(parts);

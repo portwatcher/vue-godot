@@ -4,7 +4,7 @@ use crate::dom::{Kind, NONE};
 use crate::engine::Engine;
 use crate::lists::Look;
 use crate::motion::{Easing, Motion, Way};
-use crate::style::{LineLook, line, Align, Case, Fit, LineHeight, Lp, Outer, Prop, Style, VAlign};
+use crate::style::{LineLook, line, Align, Case, Fit, LineHeight, Lp, Outer, Prop, Scheme, Style, VAlign};
 use crate::value::{Calc, Rgba, Tok, Unit};
 use taffy::geometry::Rect;
 use taffy::style::{AlignContent, AlignItems, BoxSizing, CompactLength, Display, FlexDirection, FlexWrap, Overflow, Position};
@@ -417,6 +417,15 @@ impl Engine {
             Prop::PointerEvents => if s.text.pointer_events { "auto".into() } else { "none".into() },
             Prop::UserSelect => crate::style::USER_SELECT[usize::from(s.text.select)].into(),
             Prop::Cursor => crate::style::CURSORS[usize::from(s.text.cursor)].0.into(),
+            Prop::ScrollbarColor => self.bar_colors(node).map_or("auto".into(), |[thumb, track]| format!("{} {}", rgb(thumb), rgb(track))),
+            Prop::ScrollbarWidth => crate::style::BAR_WIDTHS[usize::from(s.bar_width)].into(),
+            Prop::ColorScheme => match s.text.scheme {
+                Scheme::Normal => "normal",
+                Scheme::Light => "light",
+                Scheme::Dark => "dark",
+                Scheme::Both => "light dark",
+            }
+            .into(),
             Prop::ScrollBehavior => if s.smooth_scroll { "smooth".into() } else { "auto".into() },
             Prop::CaretColor => rgb(s.text.caret.unwrap_or(s.text.color)),
             Prop::ObjectFit => match s.fit {

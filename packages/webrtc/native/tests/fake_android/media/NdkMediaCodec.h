@@ -22,10 +22,15 @@ namespace fake {
 /// What happens when the app wants a decoder.
 enum class Answer { WORKS,
 	IS_MISSING,
-	REFUSES };
+	REFUSES,
+	/// These two open, and then give no picture: one says nothing, the other has an error.
+	IS_SILENT,
+	BREAKS };
 
 /// Asked for each decoder, with its name, or "system" for the first one of the system.
 inline std::function<Answer(const std::string &name, bool is_quick)> answer = [](const std::string &, bool) { return Answer::WORKS; };
+/// For `attempts`, and for what `answer` needs.
+inline std::mutex lock;
 /// The decoders that the app has set up or tried to, and the parameters that it gave them.
 struct Attempt {
 	std::string name;
@@ -44,6 +49,7 @@ struct Counted {
 } // namespace fake
 
 enum media_status_t { AMEDIA_OK = 0,
+	AMEDIA_ERROR_UNKNOWN = -10000,
 	AMEDIA_ERROR_UNSUPPORTED = -10002,
 	AMEDIA_IMGREADER_NO_BUFFER_AVAILABLE = -30001 };
 enum { AIMAGE_FORMAT_YUV_420_888 = 0x23 };
@@ -83,6 +89,7 @@ struct AMediaFormat : fake::Counted {
 };
 struct AMediaCodec : fake::Counted {
 	std::string name;
+	fake::Answer answer = fake::Answer::WORKS;
 	AImageReader *reader = nullptr;
 	std::mutex lock;
 	std::condition_variable changed;
@@ -161,6 +168,7 @@ inline void AMediaFormat_setBuffer(AMediaFormat *format, const char *name, const
 }
 
 inline AMediaCodec *AMediaCodec_createCodecByName(const char *name) {
+	std::lock_guard<std::mutex> hold(fake::lock);
 	if (fake::answer(name, false) == fake::Answer::IS_MISSING) {
 		return nullptr;
 	}
@@ -172,11 +180,13 @@ inline AMediaCodec *AMediaCodec_createDecoderByType(const char *) {
 	return AMediaCodec_createCodecByName("system");
 }
 inline media_status_t AMediaCodec_configure(AMediaCodec *codec, const AMediaFormat *format, ANativeWindow *window, AMediaCrypto *, uint32_t) {
+	std::lock_guard<std::mutex> hold(fake::lock);
 	const bool is_quick = format->numbers.count("low-latency") > 0;
 	fake::attempts.push_back({ codec->name, is_quick, format->buffers.at("csd-0"), format->buffers.at("csd-1") });
 	codec->reader = window;
 	codec->input.resize(size_t(format->numbers.at(AMEDIAFORMAT_KEY_MAX_INPUT_SIZE)));
-	return fake::answer(codec->name, is_quick) == fake::Answer::WORKS ? AMEDIA_OK : AMEDIA_ERROR_UNSUPPORTED;
+	codec->answer = fake::answer(codec->name, is_quick);
+	return codec->answer == fake::Answer::REFUSES ? AMEDIA_ERROR_UNSUPPORTED : AMEDIA_OK;
 }
 inline media_status_t AMediaCodec_start(AMediaCodec *) {
 	return AMEDIA_OK;
@@ -188,8 +198,11 @@ inline media_status_t AMediaCodec_delete(AMediaCodec *codec) {
 	delete codec;
 	return AMEDIA_OK;
 }
-inline ssize_t AMediaCodec_dequeueInputBuffer(AMediaCodec *, int64_t) {
-	return 0;
+/// It works on four units at a time. The silent one takes all of them.
+inline ssize_t AMediaCodec_dequeueInputBuffer(AMediaCodec *codec, int64_t microseconds) {
+	std::unique_lock<std::mutex> hold(codec->lock);
+	const bool is_free = codec->changed.wait_for(hold, std::chrono::microseconds(microseconds), [codec] { return codec->outputs.size() < 4 || codec->answer == fake::Answer::IS_SILENT; });
+	return is_free ? 0 : AMEDIACODEC_INFO_TRY_AGAIN_LATER;
 }
 inline uint8_t *AMediaCodec_getInputBuffer(AMediaCodec *codec, size_t, size_t *size) {
 	*size = codec->input.size();
@@ -205,8 +218,11 @@ inline media_status_t AMediaCodec_queueInputBuffer(AMediaCodec *codec, size_t, o
 }
 inline ssize_t AMediaCodec_dequeueOutputBuffer(AMediaCodec *codec, AMediaCodecBufferInfo *info, int64_t microseconds) {
 	std::unique_lock<std::mutex> hold(codec->lock);
-	if (!codec->changed.wait_for(hold, std::chrono::microseconds(microseconds), [codec] { return !codec->outputs.empty(); })) {
+	if (!codec->changed.wait_for(hold, std::chrono::microseconds(microseconds), [codec] { return !codec->outputs.empty() && codec->answer != fake::Answer::IS_SILENT; })) {
 		return AMEDIACODEC_INFO_TRY_AGAIN_LATER;
+	}
+	if (codec->answer == fake::Answer::BREAKS) {
+		return AMEDIA_ERROR_UNKNOWN;
 	}
 	*info = codec->outputs.front();
 	return 0;
@@ -218,6 +234,7 @@ inline media_status_t AMediaCodec_releaseOutputBuffer(AMediaCodec *codec, size_t
 		time = codec->outputs.front().presentationTimeUs;
 		codec->outputs.pop_front();
 	}
+	codec->changed.notify_all();
 	if (is_drawn) {
 		AImage *image = new AImage;
 		image->width = codec->reader->width;

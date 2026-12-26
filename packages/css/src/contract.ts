@@ -41,6 +41,9 @@ export interface Environment {
   safeArea: readonly [number, number, number, number]
 }
 
+/** `overlay`: over the content, while it scrolls and below the mouse. `none`: the user scrolls without them. */
+export type Scrollbars = 'overlay' | 'none'
+
 export interface ScrollTarget {
   left?: number
   top?: number
@@ -237,6 +240,8 @@ export interface ElementHost {
    */
   warmFonts(languages: readonly string[]): void
   setEnvironment(environment: Environment): void
+  /** `overlay` by default. Devices without a mouse (`Environment.hover`) have none. */
+  setScrollbars(kind: Scrollbars): void
 
   // ------------------------------------------------------------------ tree
   /** All writes to the tree go in here. */

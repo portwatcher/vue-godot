@@ -299,9 +299,33 @@ const chosenSteps = [
 const chosenJob = { ...chosen.job, mode: 'input', prevent: [], listen: ['selectstart', 'selectionchange', 'copy'], texts: [], scroller: 1, selection: true }
 chosenJob.errors = ['WARNING: This display has no clipboard, so copy, cut and paste do nothing.']
 
+// ------------------------------------------------ scroll bars
+
+/** The box of the page above: 100 of 1,000 pixels show, so the thumb has its smallest length on a track of 84 pixels. */
+const BAR = box.rect[0] + box.rect[2] - 7
+const press = (from, to) => ({ do: 'mouse', events: [['move', BAR, from, 1, false], ['down', BAR, from, 1, false], ['move', BAR, to, 1, false], ['up', BAR, to, 1, false]] })
+const wheel = [{ do: 'wheel', at: [100, 50], wait: 0.4 }, (s) => assert.ok(s.scroll >= 100, `${s.scroll}`)]
+const barSteps = [
+  wheel,
+  [press(15, 35), (s) => {
+    assert.ok(Math.abs(s.scroll - 410) < 2, `20 of 58 pixels are 310 of 900: ${s.scroll}`)
+    assert.deepEqual([s.cursor, s.events.filter((e) => !e.startsWith('pointerover'))], [ARROW, [`pointerdown:${box.id}`, `pointerup:${box.id}`]])
+  }],
+  [press(80, 80), (s) => assert.deepEqual(s.events, [`pointerdown:${box.id}`, `pointerup:${box.id}`])],
+  [{ do: 'wait', seconds: 0.4 }, (s) => assert.ok(Math.abs(s.scroll - 497.5) < 2, `a page more: ${s.scroll}`)],
+  // Away from the bar it goes, and leaves the place to the content.
+  [{ do: 'move', at: [100, 50] }, () => {}],
+  [{ do: 'wait', seconds: 1 }, () => {}],
+  [press(15, 35), (s) => assert.ok(s.events.includes(`click:${wide.id}`) && Math.abs(s.scroll - 497.5) < 2, `${s.scroll} ${s.events}`)],
+  [{ do: 'scrollbars', on: false }, () => {}],
+  wheel,
+  [press(80, 80), (s) => assert.ok(s.events.includes(`click:${wide.id}`), `${s.events}`)],
+]
+const barJob = { ...rest.job, mode: 'input', hover: true, prevent: [], listen: ['pointerover', 'pointerdown', 'pointerup', 'click'], texts: [box.id], scroller: box.id }
+
 let failed = 0
 let total = 0
-for (const [pageJob, list] of [[job, steps], [mediaJob, mediaSteps], [partJob, partSteps], [mouseJob, mouseSteps], [restJob, restSteps], [cursorJob, cursorSteps], [besideJob, besideSteps], [chosenJob, chosenSteps]]) {
+for (const [pageJob, list] of [[job, steps], [mediaJob, mediaSteps], [partJob, partSteps], [mouseJob, mouseSteps], [restJob, restSteps], [barJob, barSteps], [cursorJob, cursorSteps], [besideJob, besideSteps], [chosenJob, chosenSteps]]) {
   const answer = runGodot({ ...pageJob, steps: list.map(([step]) => step) })
   for (const [index, [step, check]] of list.entries()) {
     total++

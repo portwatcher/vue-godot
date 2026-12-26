@@ -370,6 +370,14 @@ pub unsafe extern "C" fn vgcss_set_env(engine: *mut Engine, width: f32, height: 
     (*engine).set_env(Env { width, height, dark, reduced_motion, hover });
 }
 
+/// Scroll bars for a mouse. On by default.
+/// # Safety
+/// `engine` must be live.
+#[no_mangle]
+pub unsafe extern "C" fn vgcss_set_scrollbars(engine: *mut Engine, shows: bool) {
+    (*engine).show_bars(shows);
+}
+
 /// Physical pixels for each CSS pixel, and the safe area: top, right, bottom, left.
 /// # Safety
 /// `engine` must be live and `safe_area` must hold four floats.

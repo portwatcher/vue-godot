@@ -124,10 +124,10 @@ export function pageDocument(html, css, fonts = [FONT]) {
 <style>${css}</style></head><body>${html}</body></html>`
 }
 
-/** Headless Chrome: the one of `CHROME_BIN`, or the installed one. */
-export async function launchChrome(args = []) {
+/** Headless Chrome: the one of `CHROME_BIN`, or the installed one. Playwright hides its scroll bars unless told not to. */
+export async function launchChrome(args = [], { scrollbars = false } = {}) {
   const { chromium } = await import('playwright-core')
-  return chromium.launch({ ...(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: 'chrome' }), headless: true, args })
+  return chromium.launch({ ...(process.env.CHROME_BIN ? { executablePath: process.env.CHROME_BIN } : { channel: 'chrome' }), headless: true, args, ignoreDefaultArgs: scrollbars ? ['--hide-scrollbars'] : [] })
 }
 
 /** Opens the page in headless Chrome and returns its source tree and its boxes. `play` gets the page of Playwright after that, and what it returns is `played`. */
@@ -249,7 +249,7 @@ export function godotProject({ shipped = false } = {}) {
  * Runs the harness and returns its JSON answer. `draw` renders pictures, without a window on a Mac. `count` adds the
  * `instructions` of the whole process, on a Mac only: they are nearly the same in each run, also on a busy computer.
  */
-export function runGodot(job, { draw = false, shipped = false, count = false } = {}) {
+export function runGodot(job, { draw = false, shipped = false, count = false, timeout = 90_000 } = {}) {
   const godot = process.env.GODOT_BIN
   if (!godot) throw new Error('Set GODOT_BIN to a Godot 4.8 or later binary')
   const project = godotProject({ shipped })
@@ -262,7 +262,7 @@ export function runGodot(job, { draw = false, shipped = false, count = false } =
   const drawing = ['--disable-vsync', ...(process.platform === 'win32' ? ['--rendering-driver', 'opengl3_angle'] : [])]
   const args = ['--path', project, '--audio-driver', 'Dummy', ...(draw ? drawing : ['--headless']), '--script', 'res://harness.gd', '--', jobFile]
   const command = draw ? windowless(godot, args, job.viewport) : count ? ['/usr/bin/time', ['-l', godot, ...args]] : [godot, args]
-  const result = spawnSync(...command, { encoding: 'utf8', timeout: 90_000 })
+  const result = spawnSync(...command, { encoding: 'utf8', timeout })
   if (!fs.existsSync(outFile)) {
     throw new Error(`Godot gave no answer (${result.status ?? result.signal})\n${result.stdout}\n${result.stderr}`)
   }

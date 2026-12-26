@@ -153,7 +153,7 @@ func open_page(parent: Node = root) -> Control:
 	page.load_table(bytes("table"), false)
 	# A screen that the page has before the one of the job.
 	var first: Dictionary = job.get("first", {"viewport": job.viewport, "ratio": ratio()})
-	page.set_environment(Vector2(first.viewport[0], first.viewport[1]), false, false, false)
+	page.set_environment(Vector2(first.viewport[0], first.viewport[1]), false, false, job.get("hover", false))
 	page.set_screen(first.ratio, Vector4())
 	apply(page, unpack(bytes("batch")))
 	for picture: Dictionary in job.get("pictures", []):
@@ -190,6 +190,8 @@ func rects() -> Dictionary:
 		for scroll in job.scrolls:
 			page.scroll_element_to(int(scroll[0]), Vector2(0, scroll[1]))
 		await process_frame
+	if job.has("shots"):
+		return {"shots": await shoot(page, screen)}
 	var out := []
 	var lines := []
 	for id in range(1, int(job.ids) + 1):
@@ -204,6 +206,55 @@ func rects() -> Dictionary:
 	var answer := {"rects": out, "lines": lines, "stats": page.take_stats()}
 	page.free()
 	return answer
+
+
+## Scrolls, uses the mouse, and takes a picture or only the scroll positions (number 10 of the metrics), one shot after the other.
+func shoot(page: Control, screen: SubViewport) -> Array:
+	var out := []
+	# Else a viewport of its own gets no motion without a button.
+	screen.notify_mouse_entered()
+	var tries := 0
+	while out.size() < job.shots.size():
+		var shot: Dictionary = job.shots[out.size()]
+		point(screen, "move", job.away[0], job.away[1], false)
+		for i in len(job.scrollers):
+			for more: int in [1, 0]:
+				page.scroll_element_to(int(job.scrollers[i]), Vector2(0, shot.tops[i] + more))
+		await create_timer(0.06).timeout
+		var held := false
+		var down := 0
+		var took := 0
+		for part: Array in shot.mouse:
+			if part[0] == "down":
+				down = Time.get_ticks_msec()
+			point(screen, part[0], part[1], part[2], held)
+			if part[0] == "up":
+				took = Time.get_ticks_msec() - down
+			held = held and part[0] != "up" or part[0] == "down"
+			await process_frame
+			await process_frame
+		# On a busy computer it would turn more pages.
+		if took > job.longest and tries < 100:
+			tries += 1
+			await create_timer(0.5).timeout
+			continue
+		await create_timer(shot.wait).timeout
+		out.append(job.scrollers.map(func(id: float) -> float: return page.get_metrics(int(id))[10]))
+		if shot.has("picture"):
+			screen.get_texture().get_image().save_png(shot.picture)
+	page.free()
+	return out
+
+
+## The left button or only the mouse, at a place of the page.
+func point(screen: Viewport, what: String, x: float, y: float, held: bool) -> void:
+	var event: InputEventMouse = InputEventMouseMotion.new() if what == "move" else InputEventMouseButton.new()
+	event.button_mask = MOUSE_BUTTON_MASK_LEFT if what == "down" or (held and what != "up") else 0
+	event.position = Vector2(x, y) * ratio()
+	if event is InputEventMouseButton:
+		event.button_index = MOUSE_BUTTON_LEFT
+		event.pressed = what == "down"
+	screen.push_input(event)
 
 
 func timed(what: Callable) -> float:
@@ -551,6 +602,8 @@ func perform(page: Control, step: Dictionary) -> void:
 			page.set_selection(int(step.ends[0]), int(step.ends[1]), int(step.ends[2]), int(step.ends[3]))
 		"boxes":
 			boxes = Array(page.get_text_rects(int(step.ends[0]), int(step.ends[1]), int(step.ends[2]), int(step.ends[3])))
+		"scrollbars":
+			page.set_scrollbars(step.on)
 		"wheel":
 			var event := InputEventMouseButton.new()
 			event.button_index = MOUSE_BUTTON_WHEEL_DOWN
