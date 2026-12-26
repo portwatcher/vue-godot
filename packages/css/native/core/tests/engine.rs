@@ -2078,3 +2078,28 @@ fn only_the_white_space_of_html_divides_classes() {
     let has = |page: &Page, id: u32| page.engine.nodes[page.engine.node_of(id) as usize].pseudos[0] != vuegodot_css_core::dom::NONE;
     assert_eq!([has(&page, 2), has(&page, 3), has(&page, 4)], [false, true, false]);
 }
+
+#[test]
+fn a_text_that_lost_its_anonymous_box_leaves_the_next_one_with_that_number_alone() {
+    let mut page = Page::new(&[(1, 0, "div", "", "display: block"), (4, 1, "div", "", "display: block"), (5, 4, "div", "", "display: block; height: 5px")]);
+    page.engine.create_text(6, " ");
+    page.engine.create_text(7, "beside");
+    page.engine.create_text(8, "another");
+    page.engine.insert(6, 1, 0);
+    page.engine.insert(7, 1, 0);
+    page.flush();
+    // White space alone gets no box in a flex box, and the anonymous box of the two is free.
+    page.engine.set_attribute(1, "style", Some("display: flex"));
+    page.engine.remove(7);
+    page.flush();
+    page.engine.insert(8, 4, 0);
+    page.flush();
+    let (old, new) = (page.engine.node_of(6), page.engine.node_of(8));
+    let nodes = &page.engine.nodes;
+    assert_eq!(nodes[old as usize].box_parent, nodes[new as usize].box_parent, "the number is in use again");
+    let other = nodes[new as usize].box_parent as usize;
+    page.engine.dirty_layout(old);
+    // The box around the other one still has its layout, so nothing would shape this text again.
+    let cached = page.engine.nodes[other].layout.as_ref().is_some_and(|state| !state.cache.is_empty());
+    assert!(cached, "the layout of the other box stays");
+}

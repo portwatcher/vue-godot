@@ -1132,9 +1132,10 @@ impl Engine {
             let slot = &self.nodes[up as usize];
             let (parent, wrapper, anonymous) = (slot.parent, slot.box_parent, slot.kind == Kind::Anonymous);
             self.forget_size(up);
-            // `box_parent` can be out of date until the next layout. The document tree is
-            // always right, so climb that one, and take the anonymous boxes along the way.
-            let wrapped = wrapper != NONE && self.nodes[wrapper as usize].kind == Kind::Anonymous;
+            // `box_parent` can be out of date: until the next layout, and in a text without a box for longer. The document tree is
+            // always right, so climb that one, and take the anonymous boxes along the way. The number of one that is gone can
+            // belong to another box by now, and that one has to stay as it is, because nothing would lay it out again.
+            let wrapped = wrapper != NONE && self.nodes[wrapper as usize].kind == Kind::Anonymous && self.is_inside(up, self.nodes[wrapper as usize].box_parent);
             if wrapped {
                 self.forget_size(wrapper);
             }
