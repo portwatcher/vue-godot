@@ -47,6 +47,8 @@ function writeProject(projectDir, trustedCertificate, renderer) {
 export function installAddon(projectDir, source) {
   const name = path.basename(source)
   fs.cpSync(source, path.join(projectDir, 'addons', name), { recursive: true })
+  // The one of `@vue-godot/android` is a plugin for the export.
+  if (!fs.existsSync(path.join(source, `${name}.gdextension`))) return
   fs.appendFileSync(
     path.join(projectDir, '.godot/extension_list.cfg'),
     `res://addons/${name}/${name}.gdextension\n`,
@@ -125,7 +127,7 @@ export async function runSuite(
     for (const addon of addons) installAddon(projectDir, addon)
 
     const output = android
-      ? await runOnAndroid(godot, projectDir, { env, timeout, ...android })
+      ? await runOnAndroid(godot, projectDir, { env, renderer, timeout, ...android })
       : await runHere(godot, projectDir, {
           env,
           godotArguments,

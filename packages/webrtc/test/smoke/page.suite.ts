@@ -10,7 +10,7 @@ import {
   ColorRect,
   Control,
   Engine,
-  FileAccess,
+  Marshalls,
   OS,
   RenderingServer,
   Vector2,
@@ -25,7 +25,7 @@ import { chrome, createChosenSuite, delay, performance, until, withChrome, type 
 
 const [WIDTH, HEIGHT] = [640, 480]
 const { root } = Engine.get_main_loop() as SceneTree
-const styles = new Uint8Array(FileAccess.get_file_as_bytes(OS.get_environment('VG_UA')).to_array_buffer())
+const styles = new Uint8Array(Marshalls.base64_to_raw(OS.get_environment('VG_UA')).to_array_buffer())
 const EVENTS = ['loadstart', 'resize', 'loadedmetadata', 'play', 'playing', 'pause', 'ended', 'emptied', 'error']
 
 /** A document on a surface in a viewport, and what Godot draws there. */

@@ -17,7 +17,7 @@ import {
   WorkerThreadPool,
 } from 'godot'
 import { check, equal } from '../../../browser/test/runtime/shared-cases.mjs'
-import { BUS, Ear, perFrame, pictures, reader, readMark, round, threads } from './media'
+import { BUS, Ear, perFrame, pictures, PLAYING, reader, readMark, round, threads } from './media'
 import { chrome, createChosenSuite, delay, performance, turn, until, withChrome, type Kind, type Session, type Transport } from './session'
 
 /** In milliseconds. A busy computer delays single pictures, so not all of them have to be inside. */
@@ -28,6 +28,8 @@ const INSIDE = 0.95
 const at = (sorted: number[], share: number) => Math.round(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))] ?? NaN)
 
 const [WIDTH, HEIGHT] = [128, 72]
+/** At the bottom of the pictures of Chrome. */
+const BARS = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0]]
 
 /** Shows a stream, and notes when Godot has drawn each picture, and when Chrome had. */
 class Eye {
@@ -128,7 +130,10 @@ async function watch(session: Session, seconds: number, run?: (eye: Eye, ear: Ea
       await session.path(),
     ].join('; ')
     check(apart.length >= seconds * 20, `too few pictures with their time: ${text}`)
-    check(inside >= INSIDE && Math.abs(at(sorted, 0.5)) <= 20, `sound and picture are apart: ${text}`)
+    // A picture shows with a frame of Godot, so it is later by that much when Godot draws less than 60 in a second.
+    const late = Math.max(0, (performance.now() - since) / frames - 1000 / 60)
+    check(inside >= INSIDE && Math.abs(at(sorted, 0.5)) <= 20 + late, `sound and picture are apart: ${text}`)
+    check(eye.bars.length === BARS.length && eye.bars.flat().every((value, index) => Math.abs(value - BARS.flat()[index]) <= 12), `wrong colors: ${text}`)
     await run?.(eye, ear)
     return text
   } finally {
@@ -262,7 +267,7 @@ const all: [string, () => Promise<unknown>][] = [
           await until('the end of the pictures', () => pictures() === 0)
         }
       })()
-      equal(during, ['webrtc', 'webrtc-video'])
+      equal(during, PLAYING)
       await until('the end of the threads', () => threads().length === 0)
       check(counts.every((count) => count > 0), 'pictures')
       equal([before, perFrame()], [[], idle])
