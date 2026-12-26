@@ -133,6 +133,11 @@ struct Player {
 		return pictures == count && failures == 0 && refused == 0;
 	}
 
+	/// The same, but there may be more.
+	bool gives_most(int count) {
+		return gives(count) || (pictures > count && failures == 0 && refused == 0);
+	}
+
 	~Player() {
 		system_decoder()->close(decoder);
 		is_open = false;

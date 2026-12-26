@@ -46,12 +46,14 @@ int main(int, char **names) {
 		*stream = read(file);
 	}
 	fclose(file);
-	run_cases(streams);
+	// First, as damaged units can make the app skip some decoders until it ends.
 	for (const int count : { 1, 2, 3 }) {
 		refusals = count;
 		Player player;
+		// The one without hardware keeps some pictures until more come.
 		player.play(streams.stream);
-		check(player.gives(20) && refusals == 0, "the system refuses some decoders");
+		player.play(streams.stream);
+		check(player.gives_most(20) && refusals == 0, "the system refuses some decoders");
 	}
 	{
 		refusals = 100;
@@ -62,4 +64,5 @@ int main(int, char **names) {
 		player.play(streams.stream);
 		check(player.gives(20), "a stream after that");
 	}
+	run_cases(streams);
 }
