@@ -59,6 +59,15 @@ class MirrorBatch extends ChangeBatch {
     if (node.parent) node.parent.children.splice(node.parent.children.indexOf(node), 1)
     node.parent = null
   }
+  override addElement(id: NodeId, tag: string, attributes: readonly string[], parent: NodeId, before: NodeId): void {
+    this.createElement(id, tag)
+    for (let at = 0; at < attributes.length; at += 2) this.setAttribute(id, attributes[at], attributes[at + 1])
+    if (parent) this.insert(id, parent, before)
+  }
+  override addText(id: NodeId, text: string, parent: NodeId, before: NodeId): void {
+    this.createText(id, text)
+    this.insert(id, parent, before)
+  }
   override createElement(id: NodeId, tag: string): void {
     super.createElement(id, tag)
     this.make(id, tag)

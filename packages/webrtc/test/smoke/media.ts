@@ -4,8 +4,11 @@ import { AudioEffectCapture, AudioServer, ClassDB, Engine, FileAccess, OS, type 
 import { performance } from './session'
 
 export const BUS = 'Test'
-/** The silent driver of Godot mixes so many samples at once. */
-const BLOCK = 4096
+const isAndroid = OS.get_name() === 'Android'
+/** The driver of Godot mixes so many samples at once: the silent one, or the one of Android, which has two such buffers. */
+const BLOCK = isAndroid ? 1024 : 4096
+/** In milliseconds, from Godot to the system. How long that needs to the ear is not in it. */
+const latency = () => (isAndroid ? (2 * BLOCK * 1000) / AudioServer.get_mix_rate() : 0)
 
 export const round = (value: number) => Math.round(value * 10) / 10
 
@@ -18,7 +21,14 @@ function ask(command: (id: number) => string): string {
 }
 
 /** The threads of the add-on. The system keeps some of its own for a while. */
-export const threads = () => [...ask((id) => `sample ${id} 1 -mayDie`).matchAll(/Thread_\w+: (webrtc\S*)/g)].map(([, name]) => name).sort()
+export function threads(): string[] {
+  const names = isAndroid
+    ? ask((id) => `cat /proc/${id}/task/*/comm`).matchAll(/^(webrtc\S*)$/gm)
+    : ask((id) => `sample ${id} 1 -mayDie`).matchAll(/Thread_\w+: (webrtc\S*)/g)
+  return [...names].map(([, name]) => name).sort()
+}
+/** The ones while a video plays. On Android one more takes the pictures from the decoder. */
+export const PLAYING = ['webrtc', ...(isAndroid ? ['webrtc-pictures'] : []), 'webrtc-video']
 
 /** The decoded pictures that are still in memory. */
 export const pictures = () => Number(ClassDB.class_call_static('RtcScreen', 'count_pictures'))
@@ -49,7 +59,7 @@ export class Ear {
     if (frames === 0) return
     const samples = new Float32Array(this.capture.get_buffer(frames).to_byte_array().to_array_buffer())
     // The silent driver mixes 93 ms at once, and a loudspeaker would begin to play them then.
-    const mixed = performance.now() - AudioServer.get_time_since_last_mix() * 1000
+    const mixed = performance.now() - AudioServer.get_time_since_last_mix() * 1000 + latency()
     const last = Math.floor((frames - 1) / BLOCK) * BLOCK
     for (let index = 0; index < frames; index++) {
       if (Math.abs(samples[index * 2]) < 0.05) this.quiet++

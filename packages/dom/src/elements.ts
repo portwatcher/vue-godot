@@ -10,7 +10,7 @@ import type { Overlay } from './overlay.js'
 import { openColors, openOptions, tellChange } from './pickers.js'
 import { reflect, type Prototype } from './reflect.js'
 import { isLetter, stepTo, TypeAhead } from './rows.js'
-import { DocumentFragment, DOMException, Element, HTMLElement, type ParentNode } from './tree.js'
+import { DocumentFragment, DOMException, Element, type ElementMaker, HTMLElement, type ParentNode, quickElement, QuickSvg } from './tree.js'
 import { defaultMessage, EMAIL, firstReason, hideMessage, noProblems, showMessage, URL_TEXT, type ValidityState } from './validation.js'
 import { HTMLVideoElement } from './video.js'
 import { GodotViewElement } from './view.js'
@@ -1058,39 +1058,53 @@ class HTMLFieldSetElement extends HTMLElement {
   declare disabled: boolean
 }
 
-type HTMLElementClass = new (document: Document, tag: string) => HTMLElement
-const CLASSES = new Map<string, HTMLElementClass>([
-  ['a', HTMLAnchorElement],
+type HTMLElementMaker = ElementMaker<HTMLElement>
+const QuickHtml = quickElement(HTMLElement)
+const QuickHidden = quickElement(HiddenElement)
+/** A class with fields of its own makes its elements itself. */
+const MAKERS = new Map<string, HTMLElementMaker>([
+  ['a', quickElement(HTMLAnchorElement)],
   ['audio', HTMLAudioElement],
-  ['button', HTMLButtonElement],
-  ['details', HTMLDetailsElement],
+  ['button', quickElement(HTMLButtonElement)],
+  ['details', quickElement(HTMLDetailsElement)],
   ['dialog', HTMLDialogElement],
-  ['fieldset', HTMLFieldSetElement],
-  ['form', HTMLFormElement],
+  ['fieldset', quickElement(HTMLFieldSetElement)],
+  ['form', quickElement(HTMLFormElement)],
   ['godot-view', GodotViewElement],
-  ['head', HiddenElement],
+  ['head', QuickHidden],
   ['img', HTMLImageElement],
   ['input', HTMLInputElement],
-  ['label', HTMLLabelElement],
-  ['optgroup', HTMLOptGroupElement],
+  ['label', quickElement(HTMLLabelElement)],
+  ['optgroup', quickElement(HTMLOptGroupElement)],
   ['option', HTMLOptionElement],
-  ['progress', HTMLProgressElement],
-  ['script', HiddenElement],
+  ['progress', quickElement(HTMLProgressElement)],
+  ['script', QuickHidden],
   ['select', HTMLSelectElement],
-  ['style', HiddenElement],
-  ['summary', HTMLSummaryElement],
+  ['style', QuickHidden],
+  ['summary', quickElement(HTMLSummaryElement)],
   ['template', HTMLTemplateElement],
   ['textarea', HTMLTextAreaElement],
   ['video', HTMLVideoElement],
 ])
+// A clone needs no look into this table.
+for (const maker of [QuickHtml, QuickSvg, ...MAKERS.values()]) Object.defineProperty(maker.prototype, '_make', { value: maker })
+
+// The usual elements without a class of their own. They work without this list too, but then `createElement` writes their names in lower case.
+const USUAL = 'article aside b br code div em footer h1 h2 h3 h4 h5 h6 header hr i li main nav ol p pre section small span strong table tbody td th thead tr ul'
+for (const tag of USUAL.split(' ')) MAKERS.set(tag, QuickHtml)
 
 export function createHtmlElement(document: Document, tag: string): HTMLElement {
-  return new (CLASSES.get(tag) ?? HTMLElement)(document, tag)
+  return new (MAKERS.get(tag) ?? QuickHtml)(document, tag)
+}
+/** For a name as a script writes it. Vue gives lower case, and `toLowerCase()` costs a tenth of an element. */
+export function createWritten(document: Document, name: string): HTMLElement {
+  const known = MAKERS.get(name)
+  return known ? new known(document, name) : createHtmlElement(document, name.toLowerCase())
 }
 
 /** Elements that are an `HTMLElement` without members of their own. Their classes are only for `instanceof`, which looks at the tag. */
 const PLAIN = { HTMLDivElement: 'div', HTMLSpanElement: 'span', HTMLParagraphElement: 'p', HTMLUListElement: 'ul', HTMLOListElement: 'ol', HTMLLIElement: 'li', HTMLHeadingElement: 'h1 h2 h3 h4 h5 h6' }
-export const plainClasses: Record<string, HTMLElementClass> = Object.fromEntries(Object.entries(PLAIN).map(([name, tags]) => {
+export const plainClasses: Record<string, HTMLElementMaker> = Object.fromEntries(Object.entries(PLAIN).map(([name, tags]) => {
   const names = tags.split(' ')
   return [name, class extends HTMLElement {
     static override [Symbol.hasInstance](value: unknown): boolean {

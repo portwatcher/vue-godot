@@ -6,7 +6,14 @@
 /// Null when this build has no decoder.
 const VgwDecoder *system_decoder();
 
-/// Copies an image of the decoder as RGBA, 8 bits each.
+/// Memory with RGBA, 8 bits each, that Godot can take without a copy. rtc_screen.cpp has it.
+struct Pixels;
+Pixels *new_pixels(size_t size, uint8_t *&data);
+void free_pixels(Pixels *pixels);
+
+/// What an image of the decoder is, where the decoder makes such memory itself. Else null.
+Pixels *ready_pixels(void *image);
+/// Copies any other image as RGBA.
 bool copy_image(void *image, uint8_t *out, uint32_t width, uint32_t height);
 
 /// Makes textures on the memory of the decoder, for the render thread.

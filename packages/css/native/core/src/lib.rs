@@ -20,6 +20,8 @@ pub mod input;
 pub mod keys;
 pub mod paint;
 pub mod parts;
+pub mod places;
+pub mod quick;
 pub mod scroll;
 pub mod select;
 pub mod style;

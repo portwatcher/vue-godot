@@ -77,3 +77,25 @@
 .tile:has(:is(.around:hover .leaf)) { height: 57px; }
 .tile:has(:not(.hides *)) ~ .behind { width: 58px; }
 .tile:has(~ :is(.close + .middle)) + .behind { width: 59px; }
+/* Rules that depend on more than the place of an element (native/core/src/places.rs): alone, inside others and next to others. */
+.kin:nth-child(2n + 1) { margin-top: 1px; }
+.row .kin:not(:last-child) { margin-top: 2px; }
+.row > :not(.kin, :first-child) { margin-top: 3px; }
+.row:hover + .kin, .kin:checked ~ .row .pick { margin-top: 4px; }
+.past ~ .kin { margin-top: 8px; }
+.kin:has(> .pick:nth-of-type(2)) > .pick { margin-top: 5px; }
+.pick:lang(zh), .row:lang(ja, zh) > .kin, .kin:not(:lang(zh, ja)) .pick { margin-top: 6px; }
+.pick:is(:empty, .row) { margin-top: 7px; }
+.row .pick:not([type^="ra"], .off) { margin-top: 9px; }
+[type] > .pick, [type="RANGE" i] .kin { margin-top: 10px; }
+.kin#open, #open > .pick { margin-top: 15px; }
+:root.row .kin, :not(:root).row > .row { margin-top: 11px; }
+@container (width >= 100px) { .row .pick { margin-top: 12px; } }
+/* The class changes the answer only for an element that is the first, so for others its change marks nothing. */
+.stem:not(.shut):first-child .bud { margin-top: 16px; }
+/* One state counts only for what is below an element, the other one only for the element itself. No other rule asks for them. */
+.stem:focus-within .bud { margin-top: 17px; }
+.bud:required { margin-top: 18px; }
+/* One rule matches through two selectors. The second one lifts it above the rule that comes next. */
+.twice, .row .twice.kin:first-child { margin-top: 13px; }
+.twice.kin { margin-top: 14px; }

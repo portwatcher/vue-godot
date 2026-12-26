@@ -46,6 +46,7 @@ runtime 0.3.0 that brought the mount in the phone test from 7.9 to 5.7 ms of Jav
 `node scripts/scroll.mjs` drags and throws a list of 200 cards and writes the time of each part of a frame. With `--export` it makes an
 APK and the same page for a browser, and `scripts/scroll-device.sh` runs both on a device and takes the times at which the display
 showed each picture. `scripts/scroll-sum.mjs` makes the tables.
+`scripts/scroll-compare.mjs` compares two versions, see [Two versions on Android](./performance.md#two-versions-on-android).
 `godot-js-runtime` 0.3.0 runs promise jobs once for each frame, after drawing. So Vue answers an event of the engine one frame late.
 The test `delay` shows it: it sends keys through the input queue of Godot and counts the pictures drawn between the event and the update of Vue.
 With 0.3.0 on a MacBook that is 1 for each key; 0 would be an update in the same frame.
@@ -62,6 +63,9 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 
 - **The engine only knows nodes that are in the document.** Vue builds a tree detached. When it is inserted, one walk writes
   it to the batch. A template, a clone or a tree that nobody inserts costs no native call.
+- **One function makes a node, not its class.** The constructor of `HTMLElement` runs those of the four classes above it, for each node of a
+  mount. The function sets the same fields on an object with the same prototype, so `instanceof`, `constructor` and `new Text(document, …)` stay as they are.
+  A class with fields of its own, such as `HTMLInputElement`, still makes its elements itself. A test compares both ways for each tag.
 - **`removeChild` destroys the nodes in the engine**, and a later insert writes them again. So nothing leaks, and no finalizer
   is needed. A number of a destroyed node comes back only in a microtask, because the engine can still have events for it in its queue. As in a browser, scroll position and running transitions are lost. A move keeps the node, and a move into a
   detached parent keeps it too (`detach`): `<KeepAlive>` does that.

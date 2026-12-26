@@ -23,7 +23,8 @@ run     Vue renderer / DOM subset (JavaScript)
 
 The path of one element: `createElement` adds an operation to the batch. The flush
 sends the buffer in one native call. The core matches the element against an index of
-the rules by id, class, tag and attribute, and shares the computed style with equal elements, also for pseudo elements. It then
+the rules by id, class, tag and attribute. Elements that the style sheet cannot tell apart share the rules that match
+(`places.rs`), and elements with the same rules and parent style share the computed style, also for pseudo elements. It then
 builds a box, and Taffy lays it out. The box gets one canvas item in Godot. A change of a class, an
 attribute or a state such as `:hover` marks only the elements that a rule with it can reach. What is beside or inside
 the element counts only when the element also has the rest of what the rule asks of it, so the mouse over a long list
@@ -267,6 +268,8 @@ strings. So a document has one `ChangeBatch`, and every result of `take()` must 
 | `createText(id, text)` | A detached text node. White space collapses by the rules of CSS |
 | `createComment(id)` | A node without a box, for the anchors of Vue. `:empty` and `:nth-child` ignore it |
 | `insert(child, parent, before = 0)` | Puts `child` before `before`, or at the end if `before` is 0 or not a child of `parent`. A child that has a parent moves, and keeps its state. `parent` can be detached. An insert into its own subtree does nothing |
+| `addElement(id, tag, attributes, parent, before = 0)` | The same as `createElement`, `setAttribute` for each name and value of the list, and `insert`, but cheaper for script. With `parent` 0 it stays detached |
+| `addText(id, text, parent, before = 0)` | The same as `createText` and `insert` |
 | `detach(id)` | Takes the subtree out and keeps nodes, attributes and states. DOM `removeChild` uses this |
 | `remove(id)` | Takes the subtree out and destroys it. The `remove` of the Vue renderer uses this |
 | `setText(id, text)` | New content of a text node. Does nothing on an element |

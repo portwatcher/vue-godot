@@ -68,8 +68,7 @@ host.onEvent = (event) => ({ prevented: false })
 
 host.batch.createElement(1, 'button')
 host.batch.setAttribute(1, 'class', 'btn btn-primary')
-host.batch.createText(2, 'Save')
-host.batch.insert(2, 1)
+host.batch.addText(2, 'Save', 1)
 host.batch.setRoot(1)
 host.listen(1, 'click', true)
 ```
@@ -137,7 +136,7 @@ The Godot class of the add-on, a `Control`.
 | `npm run selection` | Selects text with the mouse at random places in headless Chrome and in the engine, and compares the ends, the copied text and the boxes, on a page with many kinds of boxes and one with hard texts. `-- --page letters --count 400 --seed 1` |
 | `npm run scrollbars` | Shows, drags and presses the scroll bars of many kinds of boxes in headless Chrome and in the engine, and compares the pictures and the scroll positions. Needs a Mac, because Chrome has bars over the content only there. `--seed 1`, `--count 60`, `--ratio 2` |
 | `npm run blur` | Checks in every frame that a picture with `filter: blur()` never shows sharp; prints what it costs |
-| `npm run bench` | Compile, first mount, single changes, memory |
+| `npm run bench` | Compile, first mount, single changes, memory. `--count` gives the instructions of a mount instead, on a Mac |
 | `npm run reuse` | What it costs to give a cell of a long list another item, and to mount a page again. `-- --count` also counts instructions, on a Mac only |
 | `npm run bench:android` | The same in one exported release APK with all pages. `--export-only` writes it. `--device <serial>` runs it, `--installed` without a new install, `--show 5` only shows a page. The app reads its options from `/sdcard/Android/data/org.vuegodot.cssbench/files/options.json`: `pages`, `rounds`, `show`, and `dir` for pages outside the package |
 | `npm run coverage -- <final.css>` | Counts selectors, properties and functions with their status |
