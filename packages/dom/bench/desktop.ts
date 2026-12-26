@@ -528,11 +528,11 @@ export default class Desktop extends Control {
       return path
     }
     const asked: unknown[] = []
-    const choice = [['a.txt', 'Grüße'], ['empty.txt', '']].map(([name, text]) => ({ name, type: 'text/plain', lastModified: 1000, path: store(`desktop-${name}`, text) }))
+    const chosenFiles = [['a.txt', 'Grüße'], ['empty.txt', '']].map(([name, text]) => ({ name, type: 'text/plain', lastModified: 1000, path: store(`desktop-${name}`, text) }))
     document.platform = {
       pickFiles: createFilePicker(async (options) => {
         asked.push(options)
-        return choice
+        return chosenFiles
       }, { maxBytes: 100 }),
     }
     const [chooser] = (await show('<input type="file" accept=".txt" multiple class="m-4">')) as HTMLInputElement[]
