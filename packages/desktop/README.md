@@ -1216,7 +1216,7 @@ What stays with the app:
 ## Requirements
 
 - Godot 4.8+, godot-js-runtime 0.1.0+ (it
-  exports GDExtension singletons from `godot`), `@vue/runtime-core` 3.3+.
+  exports GDExtension singletons from `godot`), `@vue/runtime-core` 3.6.0-rc.21+.
 - macOS 12+ for the add-on (launch at login: 13+; screen capture: 14+). The add-on is built from
   `native/` with the same godot-cpp commit as godot-js-runtime.
 

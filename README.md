@@ -223,7 +223,8 @@ and node ordering under [`apps`](./apps). See the
 
 ## Requirements
 
-- Node.js 20 or newer
+- Node.js 20.19 or newer, or 22.12 or newer
+- Vue 3.6.0-rc.21. It is a release candidate, so write the exact version: npm takes 3.5 for a range
 - Official Godot 4.8 or newer
 - godot-js-runtime extracted under `addons/godot_js_runtime`
 

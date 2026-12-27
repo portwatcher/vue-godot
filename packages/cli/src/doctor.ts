@@ -66,7 +66,8 @@ interface MigrationFinding {
   suggestion: string
 }
 
-const MIN_NODE_MAJOR = 18
+/** What Vite 7 needs. */
+const NODE_VERSIONS = '20.19 or newer, or 22.12 or newer'
 
 const TEXT_EXTENSIONS = new Set([
   '.js',
@@ -784,17 +785,20 @@ function findMissingRequirements(
 }
 
 function diagnoseNode(checks: DoctorCheck[], nodeVersion: string): void {
-  const majorText = nodeVersion.split('.')[0]
-  const major = Number.parseInt(majorText, 10)
+  const [major, minor] = nodeVersion
+    .split('.')
+    .map((part) => Number.parseInt(part, 10))
   if (Number.isNaN(major)) {
     addCheck(checks, 'warning', 'Unable to parse Node.js version', [
       `process.versions.node reported ${nodeVersion}`,
     ])
     return
   }
-  if (major < MIN_NODE_MAJOR) {
+  const isSupported =
+    major > 22 || (major === 22 && minor >= 12) || (major === 20 && minor >= 19)
+  if (!isSupported) {
     addCheck(checks, 'error', 'Node.js version is too old', [
-      `Found ${nodeVersion}; vue-godot requires Node.js ${MIN_NODE_MAJOR} or newer.`,
+      `Found ${nodeVersion}; vue-godot requires Node.js ${NODE_VERSIONS}.`,
     ])
     return
   }

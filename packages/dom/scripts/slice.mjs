@@ -2,18 +2,18 @@
 // compares the HTML, every box, the events, the focus and the scroll position after each step.
 // Then the engine runs `bench/checks.ts` alone.
 // Both get real touch and key input. Needs what `bench.mjs` needs and Google Chrome.
-// `--vapor` compiles the same pages with Vue 3.6 to Vapor components, for Chrome and for the engine.
+// `--vapor` compiles the same pages to Vapor components, for Chrome and for the engine.
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import zlib from 'node:zlib'
 import { chromium } from 'playwright-core'
 import { pageDocument } from '../../css/scripts/lib.mjs'
-import { appAlias, bundle, VUE_VAPOR } from './bundle.mjs'
+import { appAlias, bundle } from './bundle.mjs'
 import { firstDifference } from './difference.mjs'
 import { artifacts, createProject, project, root, runProject, surfaceJob, VIEWPORT } from './lib.mjs'
 
-const mode = process.argv.includes('--vapor') ? { vue: VUE_VAPOR, vapor: {}, app: 'vapor' } : {}
+const mode = process.argv.includes('--vapor') ? { vapor: {}, app: 'vapor' } : {}
 const pages = ['slice', 'controls', 'tab'].map((name) => fs.readFileSync(path.join(root, `bench/${name}.vue`), 'utf8'))
 const { sheet, job } = await surfaceJob([...pages, fs.readFileSync(path.join(root, 'bench/checks.ts'), 'utf8')].join('\n'), ['badge-primary', 'transition-opacity', 'duration-200', 'ease-linear'])
 const script = path.join(artifacts, 'slice-browser.js')

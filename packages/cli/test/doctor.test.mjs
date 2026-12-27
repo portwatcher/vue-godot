@@ -59,7 +59,7 @@ test('project diagnostics accept a minimal generated project shape', () => {
       },
       dependencies: {
         '@vue-godot/runtime-tscn': '^0.0.2',
-        '@vue/runtime-core': '^3.5.14',
+        '@vue/runtime-core': '3.6.0-rc.21',
       },
       devDependencies: {
         '@vue-godot/cli': '^0.0.3',
@@ -88,7 +88,7 @@ test('project diagnostics accept a minimal generated project shape', () => {
 
     const report = diagnoseProject({
       targetDir: tempDir,
-      nodeVersion: '20.0.0',
+      nodeVersion: '20.19.0',
     })
 
     assert.equal(report.errorCount, 0)
@@ -165,7 +165,7 @@ test('migration diagnostics distinguish small, medium, and rewrite areas', () =>
         '@vue-godot/device': '^0.0.2',
         '@vue-godot/html': '^0.0.2',
         '@vue-godot/runtime-tscn': '^0.0.2',
-        '@vue/runtime-core': '^3.5.14',
+        '@vue/runtime-core': '3.6.0-rc.21',
         'godot-js-runtime': '^0.0.1',
       },
       devDependencies: {
@@ -214,7 +214,7 @@ const selected: HTMLElement | null = null
     const report = diagnoseProject({
       targetDir: tempDir,
       migration: true,
-      nodeVersion: '20.0.0',
+      nodeVersion: '20.19.0',
     })
     const audit = report.checks.find((check) =>
       check.label.startsWith('Migration audit:'),

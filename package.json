@@ -51,11 +51,11 @@
     "prettier": "^3.5.3",
     "turbo": "^2.4.4",
     "typescript": "5.8.2",
-    "vue": "^3.5.29",
+    "vue": "3.6.0-rc.21",
     "vue-tsc": "3.4.4"
   },
   "engines": {
-    "node": ">=20"
+    "node": "^20.19.0 || >=22.12.0"
   },
   "author": {
     "name": "portwatcher",
@@ -66,5 +66,10 @@
   "workspaces": [
     "apps/*",
     "packages/*"
-  ]
+  ],
+  "overrides": {
+    "@vue/compiler-core": "$vue",
+    "@vue/compiler-dom": "$vue",
+    "@vue/shared": "$vue"
+  }
 }

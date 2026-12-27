@@ -66,6 +66,16 @@ When `--html` is set, the scaffolded project includes:
 - Volar plugin in `tsconfig.json` (`vueCompilerOptions.plugins`) so the IDE resolves lowercase tags as `@vue-godot/html` components with full type-checking and hover info
 - Vite output with stable secondary chunk paths under `dist/chunks/` so Godot editor reloads do not chase content-hash filenames
 
+New projects get the exact version 3.6.0-rc.21 of `@vue/runtime-core` and `vue` (the compiler). Vue 3.6 is a release
+candidate, so npm takes the last 3.5 for a range such as `^3.5.14`. `integrate` does not change versions that a project already has. To
+move an older project, set them yourself, because two versions of Vue in one bundle do not share their state:
+
+```bash
+npm install @vue/runtime-core@3.6.0-rc.21
+npm install -D vue@3.6.0-rc.21 @vitejs/plugin-vue@^6.1.2 vite@^7.3.8
+npm install vue-router@5.7.7 # only with Vue Router
+```
+
 When `--device` is set without `--html`, the scaffolded project includes
 `@vue-godot/device` for direct native/device adapter APIs, but it does not add
 browser globals or HTML components.

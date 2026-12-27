@@ -1,4 +1,4 @@
-// Compares the virtual DOM of Vue 3.5 and 3.6 with Vapor, in godot-js-runtime (QuickJS) inside Godot.
+// Compares the virtual DOM of Vue with Vapor, in godot-js-runtime (QuickJS) inside Godot.
 //
 //   GODOT_BIN=… GODOT_JS_RUNTIME=<folder of the add-on> node scripts/vapor.mjs
 //       [--starts 5] [--rounds 15] [--pages list,cards,feed] [--variants …] [--engine] [--out result.json]
@@ -11,20 +11,19 @@ import path from 'node:path'
 import zlib from 'node:zlib'
 import { parseArgs } from 'node:util'
 import { fixtureHtml } from '../../css/scripts/lib.mjs'
-import { appAlias, bundle, VUE, VUE_VAPOR } from './bundle.mjs'
+import { appAlias, bundle } from './bundle.mjs'
 import { firstDifference } from './difference.mjs'
 import { artifacts, createProject, project, root, runProject, surfaceJob } from './lib.mjs'
 
 const VARIANTS = {
-  'vdom-3.5': { vue: VUE, app: 'vdom' },
-  'vdom-3.6': { vue: VUE_VAPOR, app: 'vdom' },
-  vapor: { vue: VUE_VAPOR, app: 'vapor', vapor: {} },
+  vdom: { app: 'vdom' },
+  vapor: { app: 'vapor', vapor: {} },
   // All components are Vapor in an app that can take VDOM ones too, as the README says.
-  'vapor+interop': { vue: VUE_VAPOR, app: 'vdom-interop', vapor: {} },
+  'vapor+interop': { app: 'vdom-interop', vapor: {} },
   // Two of the three components of a row come from a VDOM library.
-  'vapor+vdom-leaves': { vue: VUE_VAPOR, app: 'vdom-interop', vapor: { exclude: [/(badge|action)\.vue$/] } },
+  'vapor+vdom-leaves': { app: 'vdom-interop', vapor: { exclude: [/(badge|action)\.vue$/] } },
   // The page is still VDOM, and its rows are Vapor.
-  'vdom+vapor-rows': { vue: VUE_VAPOR, app: 'vdom-interop', vapor: { exclude: [/(page|cards|feed)\.vue$/] } },
+  'vdom+vapor-rows': { app: 'vdom-interop', vapor: { exclude: [/(page|cards|feed)\.vue$/] } },
 }
 const { values } = parseArgs({
   options: {
@@ -51,7 +50,7 @@ await Promise.all(variants.map(async (name) => {
   const small = file(`${name}.min`)
   const { metafile } = await bundle('bench/vapor/main.ts', small, { ...options, minify: true })
   const [{ inputs }] = Object.values(metafile.outputs)
-  const vueBytes = Object.entries(inputs).filter(([input]) => /node_modules\/(vue|@vue|vue-vapor)\//.test(input)).reduce((sum, [, { bytesInOutput }]) => sum + bytesInOutput, 0)
+  const vueBytes = Object.entries(inputs).filter(([input]) => /node_modules\/(vue|@vue)\//.test(input)).reduce((sum, [, { bytesInOutput }]) => sum + bytesInOutput, 0)
   const pageBytes = Object.entries(inputs).filter(([input]) => input.endsWith('.vue')).reduce((sum, [, { bytesInOutput }]) => sum + bytesInOutput, 0)
   sizes[name] = { all: fs.statSync(small).size, gzip: zlib.gzipSync(fs.readFileSync(small)).length, vue: vueBytes, pages: pageBytes }
 }))

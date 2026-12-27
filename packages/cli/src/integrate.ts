@@ -64,6 +64,12 @@ export type HtmlStarterProfile = 'default' | 'app' | 'game-ui'
 const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 
+/**
+ * The version of Vue that the packages are tested with. It is exact: npm would take the last 3.5 for a range, because
+ * 3.6 is a release candidate.
+ */
+export const VUE_VERSION = '3.6.0-rc.21'
+
 const PACKAGE_SPECS = {
   '@vue-godot/android': '^0.0.2',
   '@vue-godot/browser': '^0.0.4',
@@ -72,8 +78,16 @@ const PACKAGE_SPECS = {
   '@vue-godot/device': '^0.0.3',
   '@vue-godot/html': '^0.0.8',
   '@vue-godot/runtime-tscn': '^0.0.5',
-  '@vue/runtime-core': '^3.5.14',
-  'vue-router': '~4.5.1',
+  '@vue/runtime-core': VUE_VERSION,
+  'vue-router': '5.7.7',
+} as const
+
+const BUILD_TOOLS = {
+  '@types/node': '^20.11.18',
+  '@vitejs/plugin-vue': '^6.1.2',
+  vite: '^7.3.8',
+  // The compiler of the `.vue` files. Without it, npm takes the one of the last 3.5 for `@vitejs/plugin-vue`.
+  vue: VUE_VERSION,
 } as const
 
 const PROJECT_SCRIPTS = {
@@ -406,9 +420,7 @@ export function newPackageJson(
     }),
     devDependencies: {
       '@vue-godot/cli': packageSpec('@vue-godot/cli', packageOverrides),
-      '@types/node': '^20.11.18',
-      '@vitejs/plugin-vue': '^5.2.4',
-      vite: '^6.3.5',
+      ...BUILD_TOOLS,
     },
     dependencies: deps,
   }
@@ -1290,9 +1302,7 @@ export async function integrate(options: IntegrateOptions): Promise<void> {
       '@vue-godot/cli',
       packageOverrides,
     )
-    existing.devDependencies['@types/node'] ??= '^20.11.18'
-    existing.devDependencies['@vitejs/plugin-vue'] ??= '^5.2.4'
-    existing.devDependencies['vite'] ??= '^6.3.5'
+    existing.devDependencies = { ...BUILD_TOOLS, ...existing.devDependencies }
 
     existing.dependencies = existing.dependencies || {}
     existing.dependencies['@vue-godot/runtime-tscn'] ??= packageSpec(

@@ -8,7 +8,7 @@ native CSS engine of [`@vue-godot/css`](../css/README.md), with the stock `vue` 
 ## Installation
 
 ```bash
-npm install @vue-godot/dom vue
+npm install @vue-godot/dom vue@3.6.0-rc.21
 ```
 
 An app also needs the native add-on of [`@vue-godot/css`](../css/README.md#installation). To build the package in this
@@ -320,7 +320,7 @@ the template, and every file in `node_modules`. The `vapor` marker of Vue in a f
 The compiler sees one file at a time. Exclude a component yourself when a composable of it needs `getCurrentInstance()`
 (`tryOnMounted()` of VueUse then runs at once, not at the mount), or when a parent reads `$el` and other members of the
 public instance through a ref to it.
-Vue Router 4 does not accept the release candidate as a peer: npm needs an `overrides` entry for it.
+Use Vue Router 5.7.7 or later: version 4 does not accept the release candidate as a peer.
 
 ## Tests and tools
 
@@ -331,7 +331,7 @@ Vue Router 4 does not accept the release candidate as a peer: npm needs an `over
 | `npm run test:nuxt -- <folder with nuxt>` | A small Nuxt app with `<NuxtLink>` on this DOM, with the client bundle that `nuxt build` makes. `--godot` runs it on the engine with real taps |
 | `npm run test:slice` | Two Vue pages in Chrome and on the engine with real taps, drags and keys: HTML, every box, events and focus after each step. Then checks on the engine alone. `-- --vapor` compiles both pages to Vapor components |
 | `npm run bench` | Cost of the renderers in `godot-js-runtime` |
-| `npm run bench:vapor` | The same pages with the virtual DOM of Vue 3.5 and 3.6, with Vapor, and mixed: time, heap and bundle. `-- --engine` adds the steps of the engine, `--starts`, `--rounds`, `--pages` and `--variants` choose the amount |
+| `npm run bench:vapor` | The same pages with the virtual DOM, with Vapor, and mixed: time, heap and bundle. `-- --engine` adds the steps of the engine, `--starts`, `--rounds`, `--pages` and `--variants` choose the amount |
 | `npm run test:windows` | Two Godot windows with a document each, without a display: real input into both, dialogs, focus, lists that close when the other window gets the keyboard, a press during which it goes there, sizes, nodes that move, and a window that closes |
 | `npm run test:screens` | Pages on 3D screens, without a display: a real mouse, fingers and keys, lists, sizes, and when a picture is drawn. `-- --pictures` draws with the three renderers of Godot and looks at the pixels, without a window on a Mac |
 | `npm run test:desktop` | One page with a real mouse and real keys, without a display: lists beside their control, their keys and places, also in a dialog, and scrolling by a script. A part of it also runs in Chrome (or `CHROME_BIN`) and has to give the same answers. `-- --draw` also takes pictures, without a window on a Mac |
@@ -344,7 +344,9 @@ The APK also needs the Android build of `packages/css`, the Android export templ
 
 ## Requirements
 
-- Vue 3.5. For Vapor: Vue 3.6.0-rc.20 or later, and `@vitejs/plugin-vue` 5.2.4 or later
+- Vue 3.6.0-rc.21 or later, and `@vitejs/plugin-vue` 6.1.2 or later. Vue 3.6 is a release candidate: write the exact version
+- A package that takes only Vue 3.5 as a peer, or brings its own `@vue/shared`, needs an entry in `overrides` of the app:
+  `"overrides": { "@vue/shared": "$vue" }`. Two copies of Vue in one bundle do not share their state
 - `godot-js-runtime` 0.4.0 or later, with `new Callable(object, name)`, and Godot 4.8 or later
 
 ## License

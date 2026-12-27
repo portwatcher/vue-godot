@@ -1,10 +1,9 @@
 // Runs the unit tests of @vue/runtime-dom on this DOM instead of jsdom.
 //
-//   git clone --depth 1 --branch v3.5.29 https://github.com/vuejs/core vue-core
+//   git clone --depth 1 --branch v3.6.0-rc.21 https://github.com/vuejs/core vue-core
 //   (cd vue-core && pnpm install --ignore-scripts)
 //   node scripts/vue-tests.mjs vue-core [--jsdom] [--package runtime-vapor] [--out result.json] [--shard 1/3]
 //
-// `runtime-vapor` needs a checkout of 3.6, for example v3.6.0-rc.20.
 // Nothing in the checkout changes except one config file, which is removed again.
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'

@@ -11,8 +11,8 @@
   "devDependencies": {
     "@vue-godot/cli": "*",
     "@types/node": "^20.11.18",
-    "@vitejs/plugin-vue": "^5.2.4",
-    "vite": "^6.3.5"
+    "@vitejs/plugin-vue": "^6.1.2",
+    "vite": "^7.3.8"
   },
   "dependencies": {
     "@vue-godot/browser": "*",
@@ -21,6 +21,6 @@
     "@vue-godot/html": "*",
     "@vue-godot/intl": "*",
     "@vue-godot/runtime-tscn": "*",
-    "@vue/runtime-core": "^3.5.14"
+    "@vue/runtime-core": "3.6.0-rc.21"
   }
 }

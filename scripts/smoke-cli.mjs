@@ -132,7 +132,7 @@ function assertGodotJsBoundary(target) {
 function assertStarterFeatureFilesConfigured(target) {
   const packageJsonPath = path.join(target, 'package.json')
   const packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf-8'))
-  if (packageJson.dependencies?.['vue-router'] !== '~4.5.1') {
+  if (packageJson.dependencies?.['vue-router'] !== '5.7.7') {
     throw new Error(`${packageJsonPath} must include vue-router`)
   }
 

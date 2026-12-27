@@ -1,4 +1,4 @@
-// One app compiled four ways: with the virtual DOM of Vue 3.5, as Vapor components, and mixed. Each step has to leave
+// One app compiled four ways: with the virtual DOM, as Vapor components, and mixed. Each step has to leave
 // the same document. The router is a stock library with VDOM components.
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -6,7 +6,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { vaporCompiler } from '../dist/vapor.js'
-import { bundle, VUE, VUE_VAPOR } from '../scripts/bundle.mjs'
+import { bundle } from '../scripts/bundle.mjs'
 import { document, host, inStep, task } from './setup.mjs'
 
 // `@vue-godot/browser` provides it in an app. The router reads the state.
@@ -42,7 +42,7 @@ async function settled() {
 async function run(variant) {
   const { app, vapor, components = [] } = VARIANTS[variant]
   const file = path.join(artifacts, `${variant.replace(/\W+/g, '-')}.mjs`)
-  await bundle('test/vapor/main.ts', file, { format: 'esm', vue: vapor ? VUE_VAPOR : VUE, app, vapor })
+  await bundle('test/vapor/main.ts', file, { format: 'esm', app, vapor })
   const { compiled, entries, start } = await import(`${pathToFileURL(file)}?${Date.now()}`)
   const root = document.createElement('div')
   document.body.replaceChildren(root)
@@ -88,7 +88,7 @@ test('the steps do something', () => {
   assert.match(expected[0].html, /Home/)
 })
 for (const variant of Object.keys(VARIANTS).slice(1)) {
-  test(`${variant}: the same document as with the virtual DOM of Vue 3.5`, async () => {
+  test(`${variant}: the same document as with the virtual DOM`, async () => {
     const steps = await run(variant)
     // A `<KeepAlive>` in a Vapor component that gets its child from a VDOM one, here `<RouterView>`, does not call
     // `onActivated` at the first mount. It is the same in jsdom.
@@ -100,8 +100,8 @@ for (const variant of Object.keys(VARIANTS).slice(1)) {
 test('the compiler leaves components alone that Vapor cannot run', () => {
   const skipped = []
   const require = createRequire(import.meta.url)
-  assert.throws(() => vaporCompiler(require('vue/compiler-sfc')), /needs Vue 3\.6/)
-  const stock = require('vue-vapor/compiler-sfc')
+  const stock = require('vue/compiler-sfc')
+  assert.throws(() => vaporCompiler({ ...stock, version: '3.5.48' }), /needs Vue 3\.6/)
   const { compileScript, parse } = vaporCompiler(stock, { exclude: [/legacy/], onSkip: (file, reason) => skipped.push(`${file}: ${reason}`) })
   const vapor = (source, filename = 'a.vue') => parse(source, { filename }).descriptor.vapor === true
   const setup = '<script setup>let $own</script>'

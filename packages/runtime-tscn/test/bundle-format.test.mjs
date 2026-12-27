@@ -16,10 +16,10 @@ import {
 const require = createRequire(import.meta.url)
 
 // The Vite majors that vue-godot projects build with: the repository's own
-// Vite 6 and Vite 7 (installed as the "vite7" alias).
+// Vite 7 and Vite 6 (installed as the "vite6" alias).
 const viteMajors = [
-  { name: 'vite', major: 6 },
-  { name: 'vite7', major: 7 },
+  { name: 'vite', major: 7 },
+  { name: 'vite6', major: 6 },
 ]
 
 test('banner detection follows the godot-js-runtime module loader', () => {

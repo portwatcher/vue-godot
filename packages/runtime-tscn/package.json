@@ -40,11 +40,11 @@
     "test": "npm run build && node --test test/*.test.mjs"
   },
   "dependencies": {
-    "@vue/runtime-core": "^3.3.0",
-    "@vue/shared": "^3.3.0"
+    "@vue/runtime-core": "^3.6.0-rc.21",
+    "@vue/shared": "^3.6.0-rc.21"
   },
   "peerDependencies": {
-    "vue": "^3.3.0"
+    "vue": "^3.6.0-rc.21"
   },
   "keywords": [
     "vue",
@@ -58,6 +58,6 @@
     "@types/node": "^22.13.10",
     "ts-node": "^10.9.2",
     "typescript": "^5.8.2",
-    "vite7": "npm:vite@^7.3.8"
+    "vite6": "npm:vite@^6.4.6"
   }
 }

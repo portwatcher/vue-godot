@@ -4,7 +4,7 @@ import { beforeEach, test } from 'node:test'
 import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { document, ENVIRONMENT, host, inStep, task } from './setup.mjs'
-import { createApp, nextTick, reactive } from 'vue/dist/vue.esm-bundler.js'
+import { createApp, nextTick, reactive } from 'vue'
 
 setFlagsFromString('--expose-gc')
 const gc = runInNewContext('gc')

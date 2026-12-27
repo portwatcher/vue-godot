@@ -73,7 +73,7 @@
     "@vue-godot/css": "^0.0.2"
   },
   "peerDependencies": {
-    "vue": "^3.5.0"
+    "vue": "^3.6.0-rc.21"
   },
   "peerDependenciesMeta": {
     "vue": {
@@ -85,8 +85,7 @@
     "esbuild": "^0.25.0",
     "playwright-core": "^1.60.0",
     "typescript": "^5.8.2",
-    "vue": "^3.5.29",
-    "vue-router": "^4.5.1",
-    "vue-vapor": "npm:vue@3.6.0-rc.20"
+    "vue": "3.6.0-rc.21",
+    "vue-router": "5.7.7"
   }
 }

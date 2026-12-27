@@ -55,7 +55,7 @@ test('newPackageJson adds router starter dependencies', () => {
   assert.equal(pkg.dependencies['@vue-godot/browser'], '^0.0.4')
   assert.equal(pkg.dependencies['@vue-godot/device'], '^0.0.3')
   assert.equal(pkg.dependencies['@vue-godot/html'], '^0.0.8')
-  assert.equal(pkg.dependencies['vue-router'], '~4.5.1')
+  assert.equal(pkg.dependencies['vue-router'], '5.7.7')
 })
 
 test('project feature flags imply html starter mode', () => {
@@ -212,7 +212,7 @@ test('integrate writes router and helper starter files', async () => {
       'utf-8',
     )
 
-    assert.equal(pkg.dependencies['vue-router'], '~4.5.1')
+    assert.equal(pkg.dependencies['vue-router'], '5.7.7')
     assert.match(viteConfig, /vueGodotHtmlCss\(\)/)
     assert.match(
       viteConfig,
