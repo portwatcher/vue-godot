@@ -97,7 +97,8 @@ The Godot class of the add-on, a `Control`.
 |---|---|
 | `warm_fonts(languages)` | Reads the system fonts for East Asian languages ahead, in other threads: `"zh-Hans,ja"`. They stay in memory. Of a font collection (`.ttc`, `.otc`) the engine reads only the faces that share the letters of the wanted one: 14 of the 75 MB of PingFang on macOS for each weight that is used. Some Macs, such as new ones with macOS 15 or 26, have a PingFang that Godot cannot open. The engine then reads the font that stands in for it. All faces of the font of Android share their letters, so the engine reads all of its 32 MB. On Android the engine reads `/system/etc/fonts.xml` itself, because the first question to Godot takes 0.2 s on a phone. For Japanese it also loads the rules of `line-break: strict` |
 | `add_font(family, data, unicode_range)` | Adds a font file. A variable font covers every weight. `unicode_range` is the CSS descriptor and can be empty; the files of one family then share the text |
-| `load_table(table, user_agent)` | Loads a compiled table: one user-agent table and one for the app |
+| `load_table(table, user_agent)` | Loads a compiled table: one user-agent table and one for the app. Its rules come after those of the tables before it |
+| `clear_tables()` | Forgets every table, and the elements get their styles from the ones that you load next. Scroll positions, typed text and the focus stay. For the [hot update](../../docs/hot-update.md) of a page. Since 0.0.17 |
 | `set_environment(viewport, dark, reduced_motion, hover)` | Values for media queries and viewport units |
 | `set_scrollbars(shows)` | Scroll bars for a mouse. On by default; `SurfaceHost.setScrollbars('none')` turns them off |
 | `set_screen(pixel_ratio, safe_area)` | Physical pixels for each CSS pixel, and `env(safe-area-inset-*)`: top, right, bottom, left |

@@ -499,6 +499,28 @@ fn a_broken_table_is_refused() {
 }
 
 #[test]
+fn new_tables_take_the_place_of_the_old_ones() {
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", "display: block; height: 100px; overflow: auto"), (3, 2, "div", "w-20", "display: block; height: 500px")]);
+    assert_eq!(page.rect(3)[2], 20.0);
+    page.engine.scroll_to(page.engine.node_of(2), [0.0, 40.0]);
+    assert_eq!(page.rect(3)[1], -40.0);
+    // Without `w-20` the box is as wide as the one around it, which stays where it was scrolled to.
+    page.engine.clear_tables();
+    page.engine.load(include_bytes!("counters.vgcss"), false).unwrap();
+    let [_, y, width, _] = page.rect(3);
+    assert!(y == -40.0 && width > 100.0, "{y} {width}");
+    // And back, many times: the sheet does not grow.
+    let mut sizes = Vec::new();
+    for _ in 0..3 {
+        page.engine.clear_tables();
+        page.engine.load(include_bytes!("cascade.vgcss"), false).unwrap();
+        assert_eq!(page.rect(3)[1..3], [-40.0, 20.0]);
+        sizes.push((page.engine.sheet.rules.len(), page.engine.sheet.media.len(), page.engine.sheet.asked.len()));
+    }
+    assert!(sizes.iter().all(|size| *size == sizes[0]));
+}
+
+#[test]
 fn a_batch_uses_the_string_table() {
     let mut page = Page::new(&[(1, 0, "div", "", "")]);
     let mut numbers: Vec<u8> = Vec::new();
