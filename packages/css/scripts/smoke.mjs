@@ -709,8 +709,9 @@ step('the first picture of a long page is complete, and the rest of the page is 
   }
   const { cases: answers, rest, log } = runGodot({ ...waiting.job, mode: 'late', cases }, { draw: true })
   assert.deepEqual(log, [])
-  const wrong = Object.entries(answers).flatMap(([name, { same, states: [waits, ready] }]) => [
-    ...(same ? [] : [`${name}: the pictures differ`]),
+  const wrong = Object.entries(answers).flatMap(([name, { others, states: [waits, ready] }]) => [
+    // The first picture, the one after the rest was drawn, and the same two of a page that had everything.
+    ...others.flatMap((other, index) => (other ? [`${name}: picture ${index + 1} of 4 is not the last one, ${other}`] : [])),
     ...(waits.late && !ready.late ? [] : [`${name}: nothing waits, or too much`]),
     // A change of a far row waits for its own picture, also in a page that had everything.
     ...(waits.after && !ready.after ? [`${name}: something still waits after the picture`] : []),

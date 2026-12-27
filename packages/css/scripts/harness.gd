@@ -510,7 +510,8 @@ func long_page() -> Dictionary:
 			pictures.append(picture_of(page))
 			states.append(state)
 			page.get_parent().free()
-		out[name] = {"same": pictures.all(func(picture: PackedByteArray) -> bool: return picture == pictures[0]), "picture": hash(pictures[0]), "states": states}
+		var others := pictures.map(func(picture: PackedByteArray) -> String: return difference(picture, pictures[-1]))
+		out[name] = {"others": others, "picture": hash(pictures[-1]), "states": states}
 	return {"cases": out, "rest": rest}
 
 
@@ -525,6 +526,32 @@ func drawn(page: Control) -> void:
 
 func picture_of(page: Control) -> PackedByteArray:
 	return page.get_viewport().get_texture().get_image().get_data()
+
+
+## How many pixels of a picture are not those of another one, in which rectangle, by how much at most, and one of them. Empty when
+## the pictures are the same.
+func difference(one: PackedByteArray, two: PackedByteArray) -> String:
+	if one == two:
+		return ""
+	var width := roundi(job.viewport[0] * ratio())
+	var size := one.size() / (width * roundi(job.viewport[1] * ratio()))
+	var count := 0
+	var most := 0
+	var place := Rect2i()
+	var example := ""
+	for start in range(0, mini(one.size(), two.size()), size):
+		var far := 0
+		for i in range(start, start + size):
+			far = maxi(far, absi(one[i] - two[i]))
+		if far == 0:
+			continue
+		var at := Rect2i(start / size % width, start / size / width, 1, 1)
+		place = at if count == 0 else place.merge(at)
+		count += 1
+		if far > most:
+			most = far
+			example = "%s is %s and not %s" % [at.position, one.slice(start, start + size), two.slice(start, start + size)]
+	return "%d pixels in %s, at most %d of 255: %s" % [count, place, most, example]
 
 
 ## The low processor mode of Godot, which draws nothing while nothing changes: whether something waits when the first picture
