@@ -138,6 +138,13 @@ screen.dispose()
   for a form that is used with Tab.
 - The window with the candidates of an input method stands next to the caret on the mesh and follows
   the camera.
+- On a phone the keyboard opens with a press on a text field and closes with a press beside it. Enter
+  closes it for an `<Input>`, because the `LineEdit` of Godot does that. **On a web page Enter leaves it
+  open**, in a window too, as in a browser: call `blur()` on the field, for example when its form gets
+  `submit`.
+
+Fingers, the keyboard and a Pinyin input method were checked by hand on a phone with Android 11, with Vue
+components and with a web page. An iPhone was not tried, and the engine for web pages has no library for iOS.
 
 ## Lists, menus and dialogs
 
