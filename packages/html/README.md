@@ -786,6 +786,15 @@ const volume = ref(50)
 </template>
 ```
 
+### Text fields and `v-model`
+
+`<Input>` and `<Textarea>` keep the caret, the selection, the undo history and the scroll position while a person types, and letters that come faster than the app updates are not lost.
+
+- The app can change what was typed, for example to capitals. The caret then stays at its column, or at the end if it was there.
+- When the app keeps its old value, the field still shows what was typed, as `<input>` does with Vue in a browser. Use `maxLength` for a limit.
+- `v-model.trim` and `v-model.number` change only the value of the app. The field shows the typed text until it loses the focus, so `1.` can become `1.5`.
+- A text that the app sets during a composition of the keyboard is written after it, or not at all when the composition has changed the text.
+
 ### Canvas drawing scope
 
 `<Canvas>` maps to a Godot `Control` with `width` / `height` reflected as `custom_minimum_size` and `clip_contents` enabled. For the current beta, this is the supported drawing path:

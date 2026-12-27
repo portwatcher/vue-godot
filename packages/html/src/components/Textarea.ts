@@ -13,6 +13,7 @@ import {
   applyFocusTraversalProps,
   focusPropOptions,
 } from '../utils/focus.js'
+import { modelModifiersProp, useModelText } from '../utils/modelText.js'
 import {
   warnUnsupportedStyleProps,
 } from '../utils/styleMapping.js'
@@ -84,6 +85,7 @@ export const Textarea = defineComponent({
       type: Number,
       default: undefined,
     },
+    modelModifiers: modelModifiersProp,
     ...focusPropOptions,
     ...touchTargetPropOptions,
     style: htmlStyleProp,
@@ -92,6 +94,7 @@ export const Textarea = defineComponent({
   setup(props, { attrs, emit }) {
     const resolveStyle = useHtmlComponentStyleResolver('Textarea', attrs)
     const focused = ref(false)
+    const modelText = useModelText(props)
     let textEditNode: unknown = null
 
     return () => {
@@ -107,7 +110,7 @@ export const Textarea = defineComponent({
 
       // Current value → Godot `text` property
       if (props.modelValue !== undefined) {
-        nodeProps['text'] = props.modelValue
+        nodeProps['text'] = modelText.current()
       }
 
       // text_changed signal → v-model update
@@ -115,7 +118,9 @@ export const Textarea = defineComponent({
       // the current text directly from the host node captured by vnode hooks.
       nodeProps['onTextChanged'] = () => {
         if (!props.disabled && !props.readonly && hasTextProperty(textEditNode)) {
-          emit('update:modelValue', textEditNode.text)
+          const { text } = textEditNode
+          modelText.note(text)
+          emit('update:modelValue', text)
         }
       }
 
@@ -135,6 +140,7 @@ export const Textarea = defineComponent({
       }
       nodeProps['onFocusExited'] = () => {
         focused.value = false
+        modelText.end()
       }
 
       // rows → custom_minimum_size:y

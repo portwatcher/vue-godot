@@ -1,7 +1,12 @@
 import { RendererOptions } from '@vue/runtime-core'
 import { Callable, Node } from 'godot'
+import { isTextField, noteReportedText, setFieldText } from './fieldText.js'
 import { patchGodotProperty } from './propertyPatch.js'
-import { clearSignalHandlers, patchSignalHandlers } from './signalEvents.js'
+import {
+  clearSignalHandlers,
+  patchSignalHandlers,
+  vueEventKeyToGodotSignalName,
+} from './signalEvents.js'
 
 type TSCNRendererOptions = RendererOptions<Node, Node>
 
@@ -26,11 +31,25 @@ function createGodotSignalCallable(
   return Callable.create(target, handler)
 }
 
+function createTextChangedCallable(
+  target: Node,
+  handler: (...args: unknown[]) => unknown,
+) {
+  return createGodotSignalCallable(target, (...args) => {
+    if (isTextField(target)) noteReportedText(target, args[0])
+    return handler(...args)
+  })
+}
+
 type GodotSignalCallable = ReturnType<typeof createGodotSignalCallable>
 
 function signalPatchOperations(el: Node, eventKey: string) {
   return {
-    createCallable: createGodotSignalCallable,
+    createCallable:
+      isTextField(el) &&
+      vueEventKeyToGodotSignalName(eventKey) === 'text_changed'
+        ? createTextChangedCallable
+        : createGodotSignalCallable,
     connect: (
       target: Node,
       signalName: string,
@@ -58,6 +77,17 @@ export function clearGodotSignalHandlers(el: Node): void {
   clearSignalHandlers(el, signalPatchOperations(el, '<unmount>'))
 }
 
+function setProperty(el: Node, key: string, next: unknown): void {
+  patchGodotProperty(el, key, next, (message) => {
+    const targetName = safeNodeName(el)
+    if (message === `object has no method "set"`) {
+      console.warn(`object ${targetName} has no method "set"`)
+      return
+    }
+    console.warn(`${message} on ${targetName}`)
+  })
+}
+
 export const patchProp: TSCNRendererOptions['patchProp'] = function (
   el: Node,
   key: string,
@@ -66,14 +96,9 @@ export const patchProp: TSCNRendererOptions['patchProp'] = function (
 ) {
   if (key.startsWith('on')) {
     patchSignalHandlers(el, key, next, signalPatchOperations(el, key))
+  } else if (key === 'text' && isTextField(el)) {
+    setFieldText(el, next, (text) => setProperty(el, key, text))
   } else {
-    patchGodotProperty(el, key, next, (message) => {
-      const targetName = safeNodeName(el)
-      if (message === `object has no method "set"`) {
-        console.warn(`object ${targetName} has no method "set"`)
-        return
-      }
-      console.warn(`${message} on ${targetName}`)
-    })
+    setProperty(el, key, next)
   }
 }
