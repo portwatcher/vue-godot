@@ -13,19 +13,19 @@ document scroll restoration, server fallback, or page reload navigation.
 
 ## Vue Router Setup
 
-Install browser globals before creating the router. `createWebHistory()` works
-against the in-memory history/location pair supplied by `@vue-godot/browser`.
+Install browser globals before creating the router: import
+`@vue-godot/browser/register` first in the file that creates it.
+`createWebHistory()` works against the in-memory history/location pair supplied
+by `@vue-godot/browser`. There is no DOM, so the app opens the first page itself.
 For a generated starter with this wiring, run `vue-godot create app my-app
 --router`; add `--storage`, `--network`, and `--device-api` when you also want
 those helper modules scaffolded.
 
 ```ts
+import '@vue-godot/browser/register'
 import { createApp } from '@vue-godot/runtime-tscn'
-import { installBrowserAPIs } from '@vue-godot/browser'
 import { createRouter, createWebHistory } from 'vue-router'
 import Root from './Root.vue'
-
-installBrowserAPIs()
 
 const router = createRouter({
   history: createWebHistory('/'),
@@ -41,7 +41,12 @@ const router = createRouter({
 
 const app = createApp(Root)
 app.use(router)
+void router.push(router.options.history.location)
 ```
+
+`history.location` is `/` when the app starts. While you develop with
+`vue-godot dev` it is the page that was open before the app opened again (see
+[Hot update](hot-update.md)), so do not write `'/'` there.
 
 Use `createMemoryHistory()` instead when you explicitly do not want URL-shaped
 paths. `createWebHistory()` is the better default for migration from Vue web

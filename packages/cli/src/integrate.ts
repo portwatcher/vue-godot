@@ -510,6 +510,11 @@ function normalizeStarterModuleOptions(
   return { ...defaultStarterModuleOptions, ...(options ?? {}) }
 }
 
+const ROUTER_SETUP = `    app.use(router)
+    // Without a DOM the router does not open the first page by itself
+    void router.push(router.options.history.location)
+`
+
 export function generateHtmlMainTs(
   options?: Partial<StarterModuleOptions>,
 ): string {
@@ -531,7 +536,7 @@ export default class Root extends VBoxContainer {
     this.app?.unmount()
     const app = createApp(App)
     app.use(htmlPlugin)
-${features.router ? '    app.use(router)\n' : ''}    app.mount(this)
+${features.router ? ROUTER_SETUP : ''}    app.mount(this)
     this.app = app
   }
 
@@ -855,7 +860,9 @@ export function generateHtmlAppVue(
 }
 
 function generateRouterTs(): string {
-  return `import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+  return `// First: the router looks for \`window\` and \`history\` as soon as this file runs
+import '@vue-godot/browser/register'
+import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import HomeScreen from '../screens/HomeScreen.vue'
 import SettingsScreen from '../screens/SettingsScreen.vue'
 
