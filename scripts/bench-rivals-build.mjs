@@ -5,7 +5,14 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { FONT } from '../packages/css/scripts/lib.mjs'
-import { fixture as race, root, run, VIEWPORT } from './bench-webview-build.mjs'
+import {
+  buildLibrary,
+  fixture as race,
+  QUIET,
+  root,
+  run,
+  VIEWPORT,
+} from './bench-webview-build.mjs'
 
 const fixture = path.join(root, 'test/fixtures/rival-bench')
 const home =
@@ -169,21 +176,12 @@ export function buildRivals(names) {
   fs.mkdirSync(work, { recursive: true })
   const clang = (target, ...args) =>
     execFileSync('clang', ['-O2', '-o', target, ...args], { stdio: 'inherit' })
-  const library = ['-dynamiclib', '-framework', 'AppKit']
   clang(usageTool, path.join(race, 'usage.c'))
-  clang(
-    quiet,
-    ...library,
-    '-framework',
-    'Carbon',
-    path.join(race, 'godot/quiet.m'),
-  )
+  buildLibrary(quiet, QUIET)
   clang(
     meter,
     '-fobjc-arc',
-    ...library,
-    '-framework',
-    'QuartzCore',
+    ...['-dynamiclib', '-framework', 'AppKit', '-framework', 'QuartzCore'],
     path.join(fixture, 'meter.m'),
   )
   for (const name of names) if (NSH_CASES[name]) buildNsh(name)
