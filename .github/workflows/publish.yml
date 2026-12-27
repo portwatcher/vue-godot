@@ -12,6 +12,11 @@ on:
         required: true
         default: latest
         type: string
+      trial:
+        description: Do every step but the publish itself, which stays a dry-run.
+        required: true
+        default: true
+        type: boolean
       skip_public_smoke:
         description: Skip post-publish public CLI smoke.
         required: true
@@ -83,8 +88,10 @@ jobs:
         env:
           NPM_DIST_TAG: ${{ inputs.dist_tag || 'latest' }}
           SKIP_PUBLIC_SMOKE: ${{ inputs.skip_public_smoke || false }}
+          # A tag publishes. A manual run does only when `trial` is off.
+          MODE: ${{ (github.event_name == 'push' || inputs.trial == false) && '--yes' || '--trial' }}
         run: |
-          args=(--yes --tag "$NPM_DIST_TAG")
+          args=("$MODE" --tag "$NPM_DIST_TAG")
           if [ "$SKIP_PUBLIC_SMOKE" = "true" ]; then
             args+=(--skip-public-smoke)
           fi
