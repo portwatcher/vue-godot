@@ -623,6 +623,11 @@ has no root until the next `setRoot`.
 
 When the surface is hidden or leaves the tree, every pointer ends with `pointercancel`, because Godot sends no release.
 
+When the window loses the keyboard while a mouse button is down, nothing ends, as in Chrome: the page gets the release
+and the click, and a drag of text or of a scroll bar goes on. Godot itself forgets such a press, so the surface follows
+the mouse in `_input` until the release. When a release never comes, for example because a menu of the system took it,
+the next press ends the old one with `pointercancel` and counts.
+
 ## Parity with Chrome
 
 ```bash

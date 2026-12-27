@@ -677,12 +677,24 @@ func perform(page: Control, step: Dictionary) -> void:
 			await perform(page, {"do": "tap", "at": step.at})
 		"move":
 			send(InputEventMouseMotion.new(), step.at)
+		"rehang":
+			# The surface goes out of the tree and comes back while a button is down.
+			root.remove_child(page)
+			root.add_child(page)
 		"mouse":
 			# Events of one drag: what happens, where, and then the number of the button and whether Shift is down.
+			var down := 0
 			for part: Array in step.events:
+				if part[0] == "leave":
+					# The keyboard goes to another window, as `Window::_event_callback` tells it.
+					root.propagate_notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT)
+					continue
 				var index := int(part[3]) as MouseButton
 				var event: InputEventMouse = InputEventMouseMotion.new() if part[0] == "move" else InputEventMouseButton.new()
-				event.button_mask = 0 if part[0] == "up" else 1 << (index - 1)
+				var bit := 1 << (index - 1)
+				if event is InputEventMouseButton:
+					down = down | bit if part[0] == "down" else down & ~bit
+				event.button_mask = bit if part[0] == "move" else down
 				event.shift_pressed = part[4]
 				if event is InputEventMouseButton:
 					event.button_index = index

@@ -322,6 +322,12 @@ keyboard before does not come back: the window that the user chose keeps it. But
 meta `KEYBOARD_INPUT_META` and emit the signal `KEYBOARD_INPUT_SIGNAL` (made with `add_user_signal()`) at each change. Escape then
 goes to the control, which ends the input itself.
 
+The fallback path gives the keyboard back only when no mouse button is down: another app that comes to the front during a press can take
+the press away, and then the click is lost. So a press on a button beside the field is a click, and the other app has its keyboard back
+one frame after the release. This also holds for a click beside a `TextEdit`. A release that the app never hears of does not keep the
+keyboard: the controller asks the system whether a button is down. Escape, `end()`, a window that hides and an app that the user leaves do
+not wait.
+
 Known limit: focus release after a cross-kind move or a refused begin is deferred to the
 next `process_frame` so Godot finishes focus-enter before releasing the field. A second
 click on the same field in the same event batch before `process_frame` (for example a fast
