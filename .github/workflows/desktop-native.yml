@@ -6,7 +6,9 @@ on:
       - '.github/workflows/desktop-native.yml'
       - 'package*.json'
       - 'packages/desktop/**'
+      - 'scripts/setup-runtime-release.mjs'
       - 'scripts/utils/native-addon.mjs'
+      - 'scripts/utils/runtime-suite.mjs'
   push:
     branches:
       - develop
@@ -15,7 +17,9 @@ on:
       - '.github/workflows/desktop-native.yml'
       - 'package*.json'
       - 'packages/desktop/**'
+      - 'scripts/setup-runtime-release.mjs'
       - 'scripts/utils/native-addon.mjs'
+      - 'scripts/utils/runtime-suite.mjs'
   workflow_dispatch:
 
 permissions:
@@ -73,6 +77,18 @@ jobs:
           VGD_SMOKE_SKIP_KEYCHAIN: '1'
         run: npm run smoke:native --workspace=packages/desktop
 
+      # The package in the released runtime, with real windows.
+      - name: Get the released runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/setup-runtime-release.mjs
+
+      - name: Build the packages
+        run: npx turbo run build --filter=@vue-godot/desktop --filter=@vue-godot/runtime-tscn
+
+      - name: Title bars are on the screen
+        run: npm run smoke:title-bar --workspace=packages/desktop -- --window
+
   windows-build-and-smoke:
     # Visual Studio 2022 with the x64 C++ tools and the Windows SDK.
     runs-on: windows-2022
@@ -106,6 +122,18 @@ jobs:
 
       - name: Stock-Godot smoke, headless and with a window
         run: npm run smoke:windows --workspace=packages/desktop -- --window
+
+      # The package in the released runtime, with real windows.
+      - name: Get the released runtime
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/setup-runtime-release.mjs
+
+      - name: Build the packages
+        run: npx turbo run build --filter=@vue-godot/desktop --filter=@vue-godot/runtime-tscn
+
+      - name: Title bars are on the screen
+        run: npm run smoke:title-bar --workspace=packages/desktop -- --window
 
   linux-stub-build:
     runs-on: ubuntu-22.04
