@@ -1,7 +1,7 @@
 // What moves on a screen, for the suites that look at when a screen is drawn.
 import type { Screen3D } from '@vue-godot/browser/screen-3d'
 import { Engine, HashingContext, OS } from 'godot'
-import { frames, type Room } from './screen-3d-world'
+import { frames, type Room, tree } from './screen-3d-world'
 import type { RuntimeCase } from './suite-runner'
 
 export interface Movement {
@@ -12,9 +12,16 @@ export interface Movement {
   needsFrames?: boolean
   /** How many different pictures there are at least. */
   least?: number
-  /** Seconds until the last of it is gone. */
+  /** Seconds until the last of it is gone, if that takes more than a frame. */
   end?: number
 }
+
+/**
+ * Waits by the clock of the frames, which the particles and the painter go by too. Godot counts at most 8 steps of its
+ * physics for one frame, so after a long one this clock is behind the real one, which a page goes by.
+ */
+const secondsOfGodot = (seconds: number): Promise<void> =>
+  new Promise((resolve) => tree().create_timer(seconds).timeout.connect(() => resolve()))
 
 /** One text for each different picture of a screen. */
 export function pictureOf(screen: Screen3D): string {
@@ -29,7 +36,7 @@ export async function problemOf(
   screen: Screen3D,
   isLow: boolean,
   name: string,
-  { step, stop, needsFrames, least = 3, end = 0.05 }: Movement,
+  { step, stop, needsFrames, least = 3, end }: Movement,
 ): Promise<string | null> {
   const seen = new Set<string>()
   // Without a window the frames can be much shorter than on a screen.
@@ -41,7 +48,9 @@ export async function problemOf(
   }
   if (seen.size < least && !(isLow && needsFrames)) return `${name}: only ${seen.size} pictures`
   stop()
-  await new Promise((resolve) => setTimeout(resolve, end * 1000))
+  if (end) await secondsOfGodot(end)
+  // Its last picture is there now, however long the frames are.
+  await frames(4)
   const before = screen.drawCount
   await frames(20)
   if (screen.drawCount !== before) return `${name}: drawn ${screen.drawCount - before} times after its end`
