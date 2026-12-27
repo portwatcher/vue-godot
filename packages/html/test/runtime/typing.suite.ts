@@ -2,8 +2,15 @@
 import '@vue-godot/browser/register'
 import { htmlPlugin, Input, Textarea } from '@vue-godot/html'
 import { createApp } from '@vue-godot/runtime-tscn'
-import { h, ref, type Component, type Ref } from '@vue/runtime-core'
-import { Camera3D, Control, Key, LineEdit, TextEdit } from 'godot'
+import {
+  defineComponent,
+  h,
+  ref,
+  shallowRef,
+  type Component,
+  type Ref,
+} from '@vue/runtime-core'
+import { Camera3D, Control, Key, LineEdit, TextEdit, Vector2 } from 'godot'
 import {
   equal,
   frames,
@@ -17,6 +24,24 @@ const { KEY_LEFT, KEY_BACKSPACE, KEY_ENTER, KEY_SPACE, KEY_PERIOD } = Key
 const keysOf = (word: string): number[] =>
   [...word.toUpperCase()].map((letter) => letter.charCodeAt(0))
 
+/** The node of Godot itself, with `:text` and `@text_changed`. */
+const nodeOf = (tag: 'LineEdit' | 'TextEdit') =>
+  defineComponent({
+    name: tag,
+    props: { modelValue: { type: String, required: true } },
+    emits: ['update:modelValue'],
+    setup(props, { emit }) {
+      const node = shallowRef<LineEdit | TextEdit | null>(null)
+      return () =>
+        h(tag, {
+          ref: node,
+          text: props.modelValue,
+          custom_minimum_size: new Vector2(200, 60),
+          onText_changed: () => emit('update:modelValue', node.value?.text),
+        })
+    },
+  })
+
 /** One text field of an app, and a person at the keyboard. */
 class Desk {
   private readonly parent = new Control()
@@ -27,7 +52,7 @@ class Desk {
     root().add_child(this.parent)
     this.app = createApp({
       render: () =>
-        h(component, { style: { width: 200, height: 60 }, ...props() }),
+        h(component, props()),
     })
     this.app.use(htmlPlugin)
     this.app.mount(this.parent)
@@ -178,7 +203,7 @@ const three = (value: string): string => value.slice(0, 3)
 const digits = (value: string, before: string): string =>
   /^\d*$/.test(value) ? value : before
 
-const both: [name: string, work: Work, answer?: typeof digits][] = [
+const all: [name: string, work: Work, answer?: typeof digits][] = [
   ['letters keep their order', plain],
   ['words of an Android keyboard', composed],
   ['a key in each frame', quick],
@@ -216,8 +241,8 @@ function withModifiers(
 }
 
 const cases: readonly RuntimeCase[] = [
-  ...[Input, Textarea].flatMap((component) =>
-    both.map(
+  ...[Input, Textarea, nodeOf('LineEdit'), nodeOf('TextEdit')].flatMap((component) =>
+    all.map(
       ([name, work, answer]): RuntimeCase => [
         `${component.name}: ${name}`,
         withField(component, work, answer),
