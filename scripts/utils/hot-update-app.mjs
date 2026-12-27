@@ -17,7 +17,10 @@ func _ready() -> void:
 func _texts(node: Node, found: Array) -> Array:
 \tif node is CanvasItem and not node.visible:
 \t\treturn found
-\tif "text" in node and str(node.text) != "":
+\tif node.is_class("CssSurface"):
+\t\tfor run in node.get_used_fonts():
+\t\t\tfound.append(run.text)
+\telif "text" in node and str(node.text) != "":
 \t\tfound.append(str(node.text))
 \tfor child in node.get_children(true):
 \t\t_texts(child, found)
@@ -51,7 +54,9 @@ func _process(_delta: float) -> void:
 \tvar answer = null
 \tmatch order.name:
 \t\t"press":
-\t\t\tanswer = _press(scene, order.text)
+\t\t\tanswer = scene.press(order.text) if scene.has_method("press") else _press(scene, order.text)
+\t\t"look":
+\t\t\tanswer = scene.look()
 \t\t"count":
 \t\t\tanswer = {
 \t\t\t\t"nodes": Performance.get_monitor(Performance.OBJECT_NODE_COUNT),
