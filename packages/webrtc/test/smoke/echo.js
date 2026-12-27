@@ -5,6 +5,8 @@
   /** In frames. A room still sounds for a while after a word. */
   const AFTER = 25
   const MOST = 150
+  /** In seconds: how much later than its number a voice is here. A person needs a moment to read, and so does the call. */
+  const LATE = 0.3
   let voice, kept
 
   /** Words of a voice that is no recording: a tone like that of a throat, through two filters that make its vowels. */
@@ -100,13 +102,24 @@
         pause: decibels(mean(later((index) => !talks.slice(index - AFTER, index + 1).some(Boolean)))),
       }
     },
-    /** Keeps what comes for `repeat()`, and says how loud it is. */
-    async keep(seconds) {
-      const [, came] = await record(seconds)
-      kept = audio.createBuffer(1, came.length, audio.sampleRate)
-      kept.copyToChannel(came, 0)
-      const frames = powers(came).sort((a, b) => a - b)
-      return { loudest: decibels(frames[Math.floor(frames.length * 0.95)]), quietest: decibels(frames[Math.floor(frames.length * 0.05)]) }
+    /**
+     * Listens to a user who reads numbers aloud: `before` of them are the countdown, and each one takes so many seconds. Says
+     * how loud each number is, and the quiet moments, in dB. Keeps the sound of the numbers for `repeat()`.
+     */
+    async keep(before, count, seconds) {
+      const [, came] = await record((before + count) * seconds + LATE + 0.2)
+      const start = Math.round((before * seconds + LATE) * audio.sampleRate)
+      kept = audio.createBuffer(1, came.length - start, audio.sampleRate)
+      kept.copyToChannel(came.subarray(start), 0)
+      const frames = powers(came)
+      const at = (values, part) => decibels(values.toSorted((a, b) => a - b)[Math.floor(values.length * part)])
+      const [first, size] = [start / audio.sampleRate / FRAME, seconds / FRAME].map(Math.round)
+      return {
+        // Not the countdown: some read that aloud too. Between two words there is always a quiet moment.
+        quiet: at(frames, 0.1),
+        // What the loudest 100 ms of a second have. A short word is that long.
+        numbers: Array.from({ length: count }, (_, index) => at(frames.slice(first + index * size, first + (index + 1) * size), 0.9)),
+      }
     },
     /** Plays it back to where it came from, with its loudest place at a good volume. */
     async repeat() {
