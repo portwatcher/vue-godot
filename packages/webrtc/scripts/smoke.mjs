@@ -6,7 +6,7 @@
 // scripts/utils/android-suite.mjs. `call` runs only there, and needs the add-on of `@vue-godot/android` and an emulator
 // that was started with `-grpc 8554`, or another port in EMULATOR_GRPC_PORT. It hears a tone, and no real microphone.
 //
-// It needs `npm run build:native` and a Rust toolchain. CHROME_BIN is a Chrome for tests, not the one of your desktop.
+// It needs `npm run build:native`, or the unpacked add-on of a release in VUEGODOT_WEBRTC_ADDON, and a Rust toolchain. CHROME_BIN is a Chrome for tests, not the one of your desktop.
 // SUITES=peer,media,copy,page,pageCopy,desktop runs only some of the suites, CASES='TCP|TLS' only some cases of the pictures. SUITES=microphone
 // opens the real microphone and needs a person. For pictures Godot draws, but shows no window on a Mac.
 // There is no sound: Chrome is muted, and Godot uses its silent driver.
@@ -31,6 +31,8 @@ import { runSuite } from '../../../scripts/utils/runtime-suite.mjs'
 import { preparePatchedCrates } from './patched-crates.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
+/** The one of a release, or the build of this folder. */
+const webrtc = process.env.VUEGODOT_WEBRTC_ADDON ?? path.join(root, 'addon/vuegodot_webrtc')
 const desktop = { file: 'desktop.suite.ts', addon: process.env.VUEGODOT_DESKTOP_ADDON ?? path.join(root, '../desktop/addon/vuegodot_desktop') }
 const page = { file: 'page.suite.ts', addon: process.env.VUEGODOT_CSS_ADDON ?? path.join(root, '../css/addon/vuegodot_css'), cases: '' }
 const android = process.env.VUEGODOT_ANDROID_ADDON ?? path.join(root, '../android/addon/vuegodot_android')
@@ -223,7 +225,7 @@ if (!godot || !chromePath) {
       const ok = await runSuite(folder ? throughLaunchServices(godot, folder) : godot, path.join(root, 'test/smoke', file), {
         trustedCertificate: turn.authority,
         env: { ...env, VG_CASES: process.env.CASES ?? cases, VG_CHROME: chrome.url, VG_TURN: JSON.stringify(turn.settings), VG_UA: Buffer.from(userAgentStyles).toString('base64') },
-        addons: [path.join(root, 'addon/vuegodot_webrtc'), ...(addon ? [addon] : [])],
+        addons: [webrtc, ...(addon ? [addon] : [])],
         // As on a screen: the events of the connection come once for each frame.
         godotArguments: ['--max-fps', '60'],
         renderer,

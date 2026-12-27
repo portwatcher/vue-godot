@@ -13,6 +13,7 @@ import {
   runtimeAddonDir,
   runtimeAddonState,
 } from './runtime-addon.js'
+import { applyWebrtcIntegration } from './webrtc.js'
 
 export interface IntegrateOptions {
   targetDir: string
@@ -27,6 +28,8 @@ export interface IntegrateOptions {
   desktop?: boolean
   /** Add @vue-godot/android: browser sign-in, links, Keystore storage, insets, back. */
   android?: boolean
+  /** Add @vue-godot/webrtc: RTCPeerConnection, received video and sound, a microphone. */
+  webrtc?: boolean
   /** Only migrate a GodotJS 0.0.x project to godot-js-runtime; no scaffold. */
   migrateRuntime?: boolean
   /** Delete the old add-on folder without asking. */
@@ -42,6 +45,7 @@ export interface ProjectFeatureOptions {
   deviceApi?: boolean
   desktop?: boolean
   android?: boolean
+  webrtc?: boolean
 }
 
 export interface ResolvedProjectFeatures {
@@ -53,6 +57,7 @@ export interface ResolvedProjectFeatures {
   deviceApi: boolean
   desktop: boolean
   android: boolean
+  webrtc: boolean
 }
 
 export type HtmlStarterProfile = 'default' | 'app' | 'game-ui'
@@ -72,6 +77,7 @@ const PACKAGE_SPECS = {
   '@vue-godot/device': '^0.0.3',
   '@vue-godot/html': '^0.0.8',
   '@vue-godot/runtime-tscn': '^0.0.5',
+  '@vue-godot/webrtc': '^0.0.1',
   '@vue/runtime-core': '^3.5.14',
   'vue-router': '~4.5.1',
 } as const
@@ -355,6 +361,7 @@ export function resolveProjectFeatures(
     deviceApi,
     desktop,
     android,
+    webrtc: normalized.webrtc === true,
   }
 }
 
@@ -362,7 +369,7 @@ export function newPackageJson(
   name: string,
   options?: boolean | ProjectFeatureOptions,
 ): Record<string, unknown> {
-  const { html, device, router, desktop, android } = resolveProjectFeatures(options)
+  const { html, device, router, desktop, android, webrtc } = resolveProjectFeatures(options)
   const packageOverrides = readPackageSpecOverrides()
   const deps: Record<string, string> = {
     '@vue-godot/runtime-tscn': packageSpec(
@@ -393,6 +400,10 @@ export function newPackageJson(
   }
   if (android) {
     deps['@vue-godot/android'] = packageSpec('@vue-godot/android', packageOverrides)
+  }
+  if (webrtc) {
+    deps['@vue-godot/browser'] = packageSpec('@vue-godot/browser', packageOverrides)
+    deps['@vue-godot/webrtc'] = packageSpec('@vue-godot/webrtc', packageOverrides)
   }
   return {
     name,
@@ -1144,7 +1155,7 @@ export async function migrateRuntimeAddon(
 
 export async function integrate(options: IntegrateOptions): Promise<void> {
   const { targetDir, force } = options
-  const { html, device, router, storage, network, deviceApi, desktop, android } =
+  const { html, device, router, storage, network, deviceApi, desktop, android, webrtc } =
     resolveProjectFeatures(options)
   const absTarget = path.resolve(targetDir)
   const vueDir = path.join(absTarget, 'vue')
@@ -1271,6 +1282,9 @@ export async function integrate(options: IntegrateOptions): Promise<void> {
   if (android) {
     applyAndroidIntegration(absTarget, vueDir, process.cwd())
   }
+  if (webrtc) {
+    applyWebrtcIntegration(vueDir, process.cwd())
+  }
 
   /* --- package.json --- */
   const pkgJsonPath = path.join(absTarget, 'package.json')
@@ -1332,6 +1346,10 @@ export async function integrate(options: IntegrateOptions): Promise<void> {
     if (android) {
       existing.dependencies['@vue-godot/android'] ??= packageSpec('@vue-godot/android', packageOverrides)
     }
+    if (webrtc) {
+      existing.dependencies['@vue-godot/browser'] ??= packageSpec('@vue-godot/browser', packageOverrides)
+      existing.dependencies['@vue-godot/webrtc'] ??= packageSpec('@vue-godot/webrtc', packageOverrides)
+    }
 
     fs.writeFileSync(pkgJsonPath, JSON.stringify(existing, null, 2) + '\n')
     console.log(`  updated ${path.relative(process.cwd(), pkgJsonPath)}`)
@@ -1349,6 +1367,7 @@ export async function integrate(options: IntegrateOptions): Promise<void> {
           deviceApi,
           desktop,
           android,
+          webrtc,
         }),
         null,
         2,
@@ -1373,6 +1392,11 @@ export async function integrate(options: IntegrateOptions): Promise<void> {
   if (android) {
     console.log(
       `     and the vuegodot_android add-on (addons/vuegodot_android), then install the Android build template (Project > Install Android Build Template); see docs/platforms/android.md`,
+    )
+  }
+  if (webrtc) {
+    console.log(
+      `     and the vuegodot_webrtc add-on (addons/vuegodot_webrtc), for macOS and Android; see the README of @vue-godot/webrtc`,
     )
   }
   console.log(

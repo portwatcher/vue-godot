@@ -1,0 +1,238 @@
+name: WebRTC Native Add-on Release
+
+# Builds the vuegodot_webrtc add-on archive (Android and macOS) and connects it with Chrome. It publishes a GitHub release
+# only for a `vuegodot_webrtc-v*` tag; a manual run uploads the archive as a workflow artifact.
+
+on:
+  push:
+    tags:
+      - 'vuegodot_webrtc-v*'
+  pull_request:
+    paths:
+      - '.github/workflows/webrtc-native-release.yml'
+      - 'packages/webrtc/addon/**'
+      - 'scripts/package-addon.mjs'
+      - 'scripts/utils/native-addon.mjs'
+      - 'scripts/utils/rust-addon.mjs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        include:
+          - arch: arm64
+            rust: aarch64-linux-android
+          - arch: x86_64
+            rust: x86_64-linux-android
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Install the locked NDK
+        run: |
+          version=$(node -p "require('./packages/godot-js-runtime/native/deps.lock.json').toolchains.androidNdk")
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$version" > /dev/null
+          test -d "$ANDROID_HOME/ndk/$version"
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/$version" >> "$GITHUB_ENV"
+
+      - name: Add the Rust target
+        working-directory: packages/webrtc/native
+        run: rustup target add ${{ matrix.rust }}
+
+      - name: Build (debug + release)
+        run: npm run build:native --workspace=packages/webrtc -- --platform android --arch ${{ matrix.arch }} --target all
+
+      - name: Hand the libraries to the archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-webrtc-bin-android-${{ matrix.arch }}
+          path: packages/webrtc/addon/vuegodot_webrtc/bin/*.so
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Add the Rust targets
+        working-directory: packages/webrtc/native
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Build (universal, debug + release) and sign ad hoc
+        run: npm run build:native --workspace=packages/webrtc -- --arch universal --target all
+
+      - name: Hand the libraries to the archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-webrtc-bin-macos
+          path: packages/webrtc/addon/vuegodot_webrtc/bin/*.dylib
+          if-no-files-found: error
+
+  build:
+    needs: [android, macos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Collect the libraries
+        uses: actions/download-artifact@v8
+        with:
+          pattern: vuegodot-webrtc-bin-*
+          path: packages/webrtc/addon/vuegodot_webrtc/bin
+          merge-multiple: true
+
+      - name: Package
+        run: |
+          node scripts/package-addon.mjs packages/webrtc/addon/vuegodot_webrtc --platform android.arm64 --platform android.x86_64 --platform macos.universal
+          cat .artifacts/addon/SHA256SUMS
+
+      - name: Upload archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: vuegodot-webrtc
+          path: .artifacts/addon/
+          if-no-files-found: error
+
+  # The archive in the released runtime, with Chrome on the other side. The editor takes the debug library, and an exported
+  # app the release one.
+  try:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            suite: media
+            cases: the first picture|a microphone|the size changes|nothing is left
+          # Godot ends at once on this one with its renderer `mobile`, so this is OpenGL. It is slow, so at times no picture is in memory.
+          - os: macos-15-intel
+            suite: copy
+            cases: the first picture|a microphone|the size changes
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Build the packages
+        run: npx turbo run build --filter=@vue-godot/webrtc --filter=@vue-godot/css --filter=@vue-godot/runtime-tscn
+
+      - name: Setup official Godot
+        uses: ./.github/actions/setup-godot
+        with:
+          version: 4.8-stable
+
+      - name: Download archive
+        uses: actions/download-artifact@v8
+        with:
+          name: vuegodot-webrtc
+          path: release
+
+      - name: Unpack it and the released runtime into addons/
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./packages/godot-js-runtime/package.json').version")
+          tag=$(gh release list --limit 100 --json tagName --jq ".[].tagName | select(startswith(\"godot-js-runtime-v$version-\"))" | head -1)
+          gh release download "$tag" --dir runtime --pattern '*.zip' --pattern SHA256SUMS
+          for folder in release runtime; do (cd "$folder" && shasum -a 256 --check --ignore-missing SHA256SUMS); done
+          mkdir -p app/addons
+          unzip -q release/*.zip -d app/addons
+          unzip -q runtime/*.zip -d app
+          echo "GODOT_JS_RUNTIME_ADDON=$PWD/app/addons/godot_js_runtime" >> "$GITHUB_ENV"
+          echo "VUEGODOT_WEBRTC_ADDON=$PWD/app/addons/vuegodot_webrtc" >> "$GITHUB_ENV"
+          echo "CHROME_BIN=/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" >> "$GITHUB_ENV"
+
+      - name: Connect with Chrome
+        env:
+          SUITES: peer
+        run: npm run smoke --workspace=packages/webrtc
+
+      # These computers have no graphics processor and draw about 15 pictures a second, so the cases that count pictures
+      # or measure their time do not fit here.
+      - name: Get pictures from Chrome, and send a microphone
+        env:
+          SUITES: ${{ matrix.suite }}
+          CASES: ${{ matrix.cases }}
+        run: npm run smoke --workspace=packages/webrtc
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/vuegodot_webrtc-v')
+    needs: try
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download archive
+        uses: actions/download-artifact@v8
+        with:
+          name: vuegodot-webrtc
+          path: release
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME"
+          --repo "$GITHUB_REPOSITORY"
+          --latest=false
+          --title "vuegodot_webrtc ${GITHUB_REF_NAME#vuegodot_webrtc-v}"
+          --notes "RTCPeerConnection for @vue-godot/webrtc (Android arm64 and x86_64, macOS universal). Unpack it into addons/. Verify with SHA256SUMS."
+          release/*
