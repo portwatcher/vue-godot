@@ -20,6 +20,7 @@ function mainUsage(): never {
 Commands:
   create      Create a new Godot project with vue-godot set up and ready to go
   integrate   Scaffold a vue/ folder with Vite + Vue configs for an existing Godot project
+  dev         Update the running app after each save, with its state when Vue can keep it
   gen-types   Generate Godot and GDExtension declarations and Vue GlobalComponents types
   doctor      Check setup, packages, exports, migration risks, and plugin APIs
 
@@ -361,6 +362,38 @@ function parseIntegrateArgs(argv: string[]) {
   }
 }
 
+function devUsage(): never {
+  console.error(
+    `Usage: vue-godot dev [options]
+
+Build the app for development and follow the source files. A running app shows
+each saved change without a restart. Stop it with Ctrl+C, and run "npm run build"
+before you export.
+
+Options:
+  -c, --config  The Vite config of the app. Defaults to vue/vite.config.ts
+`,
+  )
+  process.exit(1)
+}
+
+function parseDevArgs(argv: string[]) {
+  let config = 'vue/vite.config.ts'
+  for (let i = 0; i < argv.length; i++) {
+    const value = argv[i + 1]
+    if ((argv[i] === '-c' || argv[i] === '--config') && value) {
+      config = value
+      i++
+      continue
+    }
+    if (argv[i] !== '--help' && argv[i] !== '-h') {
+      console.error(`Unknown option: ${argv[i]}`)
+    }
+    devUsage()
+  }
+  return { config }
+}
+
 function doctorUsage(): never {
   console.error(
     `Usage: vue-godot doctor [dir] [options]
@@ -497,6 +530,12 @@ switch (command) {
       migrateRuntime: parsed.migrateRuntime,
       yes: parsed.yes,
     })
+    break
+  }
+  case 'dev': {
+    const { config } = parseDevArgs(args.slice(1))
+    const { runDev } = await import('./dev/command.js')
+    await runDev(config)
     break
   }
   case 'doctor': {
