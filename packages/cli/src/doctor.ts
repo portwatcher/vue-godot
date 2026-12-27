@@ -2,6 +2,7 @@ import * as fs from 'node:fs'
 import * as path from 'node:path'
 import { diagnoseAndroidProject } from './android.js'
 import { diagnoseDesktopProject } from './desktop.js'
+import { addonLibraries } from './godotConfig.js'
 
 import {
   legacyRuntimeAddonDir,
@@ -9,6 +10,7 @@ import {
   runtimeAddonDir,
   runtimeAddonState,
 } from './runtime-addon.js'
+import { diagnoseWebrtcProject } from './webrtc.js'
 
 export type DoctorStatus = 'ok' | 'warning' | 'error'
 
@@ -179,10 +181,11 @@ const SUPPORTED_SELECTOR_PSEUDO_CLASSES = new Set([
 const EXPORT_FEATURE_RULES: FeatureRule[] = [
   {
     id: 'network',
-    label: 'network requests, WebSocket, or reachability probes',
+    label: 'network requests, WebSocket, WebRTC, or reachability probes',
     patterns: [
       /\bfetch\s*\(/,
       /\bWebSocket\b/,
+      /\bRTCPeerConnection\b/,
       /\bcheckNetworkReachability\b/,
       /\bconfigureNetworkReachability\b/,
     ],
@@ -893,36 +896,25 @@ function diagnoseRuntimeInstallation(
   targetDir: string,
 ): void {
   const legacyInstalled = diagnoseRuntimeMigration(checks, targetDir)
-  const descriptor = path.join(targetDir, runtimeAddonDescriptor)
-  if (!fs.existsSync(descriptor)) {
+  const libraries = addonLibraries(targetDir, runtimeAddonDir)
+  if (!libraries) {
     if (!legacyInstalled) {
       addCheck(checks, 'warning', 'godot-js-runtime is not installed', [
         'Download the godot-js-runtime ZIP from the GitHub release and extract it at the project root.',
         `Expected: ${runtimeAddonDescriptor}`,
       ])
     }
+  } else if (libraries.all.length === 0 || libraries.missing.length > 0) {
+    addCheck(checks, 'error', 'godot-js-runtime installation is incomplete', [
+      ...(libraries.all.length === 0
+        ? ['The GDExtension descriptor has no native libraries.']
+        : libraries.missing.map((entry) => `Missing or invalid: ${entry}`)),
+      'Extract the complete release ZIP again; do not copy a platform subset.',
+    ])
   } else {
-    const source = fs.readFileSync(descriptor, 'utf-8')
-    const libraryPaths = [...source.matchAll(/"res:\/\/([^"\n]+)"/g)].map(
-      (match) => match[1],
-    )
-    const invalidPaths = libraryPaths.filter(
-      (relativePath) =>
-        !relativePath.startsWith(`${runtimeAddonDir}/bin/`) ||
-        !fs.existsSync(path.join(targetDir, ...relativePath.split('/'))),
-    )
-    if (libraryPaths.length === 0 || invalidPaths.length > 0) {
-      addCheck(checks, 'error', 'godot-js-runtime installation is incomplete', [
-        ...(libraryPaths.length === 0
-          ? ['The GDExtension descriptor has no native libraries.']
-          : invalidPaths.map((entry) => `Missing or invalid: ${entry}`)),
-        'Extract the complete release ZIP again; do not copy a platform subset.',
-      ])
-    } else {
-      addCheck(checks, 'ok', 'godot-js-runtime installation verified', [
-        `${libraryPaths.length} platform library mapping(s) found.`,
-      ])
-    }
+    addCheck(checks, 'ok', 'godot-js-runtime installation verified', [
+      `${libraries.all.length} platform library mapping(s) found.`,
+    ])
   }
 
   const typingsDir = path.join(targetDir, 'typings')
@@ -1348,6 +1340,7 @@ function diagnosePlatforms(checks: DoctorCheck[], targetDir: string, source: str
   for (const check of [
     ...diagnoseDesktopProject(targetDir, source, uses('@vue-godot/desktop')),
     ...diagnoseAndroidProject(targetDir, source, uses('@vue-godot/android')),
+    ...diagnoseWebrtcProject(targetDir, uses('@vue-godot/webrtc')),
   ]) {
     addCheck(checks, check.status, check.label, check.details)
   }

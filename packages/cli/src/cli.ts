@@ -263,6 +263,7 @@ Options:
   --device-api Add a native/device adapter status helper module
   --desktop   Add @vue-godot/desktop (desktop windows, tray, sign-in) and its project settings
   --android   Add @vue-godot/android (browser sign-in, links, secure storage, insets, back) and its settings
+  --webrtc    Add @vue-godot/webrtc (RTCPeerConnection: data channels, received video and sound, a microphone)
   --migrate-runtime
               Only migrate a GodotJS 0.0.x project (addons/godotjs) to
               godot-js-runtime: settings, extension list, export presets,
@@ -284,6 +285,7 @@ function parseIntegrateArgs(argv: string[]) {
   let deviceApi = false
   let desktop = false
   let android = false
+  let webrtc = false
   let migrateRuntime = false
   let yes = false
 
@@ -297,6 +299,9 @@ function parseIntegrateArgs(argv: string[]) {
         break
       case '--android':
         android = true
+        break
+      case '--webrtc':
+        webrtc = true
         break
       case '--migrate-runtime':
         migrateRuntime = true
@@ -350,6 +355,7 @@ function parseIntegrateArgs(argv: string[]) {
     deviceApi,
     desktop,
     android,
+    webrtc,
     migrateRuntime,
     yes,
   }
@@ -487,6 +493,7 @@ switch (command) {
       deviceApi: parsed.deviceApi,
       desktop: parsed.desktop,
       android: parsed.android,
+      webrtc: parsed.webrtc,
       migrateRuntime: parsed.migrateRuntime,
       yes: parsed.yes,
     })
