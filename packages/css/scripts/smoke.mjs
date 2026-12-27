@@ -671,6 +671,57 @@ step('a page that goes is freed in parts, and gives all of its memory back', () 
   console.log(`     ${waiting.join(' ')} wait after each frame; KiB in the engine and in Godot: ${early.map((bytes) => bytes >> 10)}, then ${late.map((bytes) => bytes >> 10)}`)
 })
 
+// ------------------------------------------------ a page that is longer than the window
+
+const row = (index) => `<li><b>Row ${index}</b><span class="cut"><i></i></span><input type="checkbox" ${index % 2 ? 'checked' : ''}><p>${'Some words of this row. '.repeat(1 + (index % 4))}</p></li>`
+const waiting = await preparePage('late', {
+  html: `<main><h1>Top</h1><div id="box"><ul>${Array.from({ length: 120 }, (_, index) => row(index)).join('')}</ul></div><footer>End</footer></main>`,
+  css: `body { margin: 0; font: 16px Inter; background: white } #box { height: 600px; overflow-y: auto; border: 1px solid } ul { margin: 0; padding: 8px }
+    li { display: flex; gap: 8px; margin: 8px 0; padding: 8px; border-radius: 8px; box-shadow: 0 2px 6px #0006; background: linear-gradient(90deg, #fde68a, #93c5fd) }
+    li:nth-child(3n) { background: #dcfce7; transform: rotate(0.5deg) } .cut { flex: none; width: 40px; height: 30px; overflow: hidden; border-radius: 12px } i { display: block; height: 60px; background: tomato }`,
+})
+step('the first picture of a long page is complete, and the rest of the page is drawn after it', () => {
+  const nodes = waiting.chrome.nodes.filter((node) => node.tag)
+  const box = nodes.find((node) => node.attributes.id === 'box').id
+  const list = nodes.find((node) => node.tag === 'ul').id
+  const rows = nodes.filter((node) => node.tag === 'li').map((node) => node.id)
+  const change = (write) => {
+    const batch = new ChangeBatch()
+    write(batch)
+    return { apply: packBatch(batch.take()).toString('base64') }
+  }
+  const to = (top) => ({ scroll: [box, top] })
+  const green = (batch) => batch.setAttribute(rows[60], 'style', 'height: 300px; background: green')
+  const cases = {
+    'no change': {},
+    'a short scroll': to(150),
+    'a scroll to the middle': to(4000),
+    'a scroll to the end': to(1e6),
+    'another style of a far row': change(green),
+    'another style of a far row, and a scroll to it': { ...change(green), ...to(4000) },
+    'a far row that goes, and a scroll to its place': { ...change((batch) => batch.remove(rows[60])), ...to(4000) },
+    'the first rows go': change((batch) => rows.slice(0, 50).forEach((id) => batch.remove(id))),
+    'the last row comes to the front': change((batch) => batch.insert(rows.at(-1), list, rows[0])),
+    'a list that no longer scrolls': change((batch) => batch.setAttribute(box, 'style', 'height: auto; overflow: visible')),
+    'the list goes': change((batch) => batch.remove(list)),
+  }
+  const { cases: answers, frames, log } = runGodot({ ...waiting.job, mode: 'late', cases }, { draw: true })
+  assert.deepEqual(log, [])
+  const wrong = Object.entries(answers).flatMap(([name, { same, states: [waits, ready] }]) => [
+    ...(same ? [] : [`${name}: the pictures differ`]),
+    ...(waits.late && !ready.late ? [] : [`${name}: nothing waits, or too much`]),
+    ...(waits.after ? [`${name}: something still waits after the picture`] : []),
+    ...(waits.changes === ready.changes ? [] : [`${name}: ${waits.changes} new pictures and not ${ready.changes}`]),
+  ])
+  assert.deepEqual(wrong, [])
+  // Only what is far away is another one.
+  const pictures = new Set(Object.values(answers).map(({ picture }) => picture))
+  assert.equal(pictures.size, Object.keys(cases).length - 1, 'different pictures')
+  const [waited, first, soon, late] = frames
+  assert.ok(waited <= 3 && first >= 1, `drawn ${waited} frames later, with ${first} frames of Godot`)
+  assert.ok(soon <= first + 1 && late === soon, `in the low processor mode Godot rests after that: ${frames}`)
+})
+
 // ------------------------------------------------ two fingers on a touch pad
 
 const long = await preparePage('fingers', {

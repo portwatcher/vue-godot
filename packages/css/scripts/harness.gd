@@ -1,4 +1,4 @@
-# Loads one page in the CSS engine. Modes: "rects" (boxes, optional picture), "bench", "reuse", "visits", "texts", "blur" and "input".
+# Loads one page in the CSS engine. Modes: "rects" (boxes, optional picture), "late", "bench", "reuse", "visits", "texts", "blur" and "input".
 # An exported app has the job inside and prints the answer to the log.
 class_name CssHarness
 extends SceneTree
@@ -34,6 +34,7 @@ func _initialize() -> void:
 		"input": answer = await input()
 		"reuse": answer = await reuse()
 		"visits": answer = await visits()
+		"late": answer = await long_page()
 		"texts": answer = await texts()
 		"blur": answer = await blur()
 		_: answer = await rects()
@@ -164,8 +165,8 @@ func open_page(parent: Node = root) -> Control:
 	return page
 
 
-func rects() -> Dictionary:
-	# A window has the pixels of the screen, a viewport has exactly the size of the page.
+## The page on white. A window has the pixels of the screen, a viewport has exactly the size of the page.
+func on_screen() -> Control:
 	var screen := SubViewport.new()
 	screen.size = Vector2i((Vector2(job.viewport[0], job.viewport[1]) * ratio()).round())
 	screen.render_target_update_mode = SubViewport.UPDATE_ALWAYS
@@ -175,6 +176,12 @@ func rects() -> Dictionary:
 	screen.add_child(white)
 	var page := open_page(screen)
 	page.scale = Vector2.ONE * ratio()
+	return page
+
+
+func rects() -> Dictionary:
+	var page := on_screen()
+	var screen: SubViewport = page.get_parent()
 	page.update_layout()
 	page.paint()
 	if job.has("first"):
@@ -465,6 +472,80 @@ func visits() -> Dictionary:
 	before = page.take_stats().waiting
 	page.free()
 	return {"memory": memory, "waiting": waiting, "changed": changed, "most": most, "outside": outside, "freed": before}
+
+
+## What does not show of a long page is drawn after the picture. For each of `cases` the picture before that, the one after it
+## and the one of a page that had everything when the change came: whether they are the same. `apply` and `scroll` come
+## between the paint and the picture.
+func long_page() -> Dictionary:
+	var out := {}
+	var frames := await resting()
+	for name: String in job.cases:
+		var case: Dictionary = job.cases[name]
+		var pictures := []
+		var states := []
+		for waits: bool in [true, false]:
+			var page := on_screen()
+			# They fade by the clock.
+			page.set_scrollbars(false)
+			var changes := []
+			page.connect("picture_changed", func() -> void: changes.append(Engine.get_process_frames()))
+			if not waits:
+				await drawn(page)
+			await RenderingServer.frame_pre_draw
+			var state := {"late": page.take_stats().late}
+			if case.has("apply"):
+				apply(page, unpack(Marshalls.base64_to_raw(case.apply)))
+			if case.has("scroll"):
+				page.scroll_element_to(int(case.scroll[0]), Vector2(0, case.scroll[1]))
+			await RenderingServer.frame_post_draw
+			if case.has("apply"):
+				# This picture is still the one before the change.
+				await RenderingServer.frame_post_draw
+			pictures.append(picture_of(page))
+			state.after = page.take_stats().late
+			var count := changes.size()
+			await drawn(page)
+			state.changes = changes.size() - count
+			pictures.append(picture_of(page))
+			states.append(state)
+			page.get_parent().free()
+		out[name] = {"same": pictures.all(func(picture: PackedByteArray) -> bool: return picture == pictures[0]), "picture": hash(pictures[0]), "states": states}
+	return {"cases": out, "frames": frames}
+
+
+## Waits until everything is drawn, and then for some more frames.
+func drawn(page: Control) -> void:
+	await process_frame
+	while page.take_stats().late:
+		await process_frame
+	for i in 3:
+		await process_frame
+
+
+func picture_of(page: Control) -> PackedByteArray:
+	return page.get_viewport().get_texture().get_image().get_data()
+
+
+## The low processor mode of Godot, which draws nothing while nothing changes: how many frames went by until everything of
+## the page was drawn, how many of them Godot drew, how many until some frames later, and until the end.
+func resting() -> Array:
+	OS.low_processor_usage_mode = true
+	var page := open_page()
+	var frames := [Engine.get_frames_drawn()]
+	await process_frame
+	var tries := 0
+	while page.take_stats().late and tries < 100:
+		tries += 1
+		await process_frame
+	frames.append(Engine.get_frames_drawn())
+	for count: int in [5, 60]:
+		for i in count:
+			await process_frame
+		frames.append(Engine.get_frames_drawn())
+	page.free()
+	OS.low_processor_usage_mode = false
+	return [tries] + frames.slice(1).map(func(all: int) -> int: return all - frames[0])
 
 
 ## Boxes and lines of the page after each of `steps`: a "batch", the "ratio" of another screen or one more "font".

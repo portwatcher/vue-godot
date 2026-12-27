@@ -6,7 +6,7 @@
 
 mod common;
 
-use common::{Page, LOST};
+use common::{Page, Undrawn, LOST};
 use std::rc::Rc;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -488,6 +488,17 @@ impl Run {
         }
     }
 
+    /// Of what shows, nothing waits for the picture to be out. The rest is drawn at some other time, or a change comes first.
+    fn check_late(&mut self) {
+        let engine = &self.page.engine;
+        if engine.paint_dirty || engine.layout_dirty || !engine.has_late_boxes() || self.random.one_in(3) {
+            return;
+        }
+        self.say("draw the rest".into());
+        assert_eq!(self.page.finish(), Undrawn::default());
+        assert!(!self.page.engine.has_late_boxes());
+    }
+
     /// What the changes left has to look like the same document styled from the start.
     fn check_styles(&mut self) {
         self.page.engine.input.now = self.now;
@@ -555,12 +566,14 @@ fn any(seed: u64, log: Arc<Mutex<Vec<String>>>) {
     let mut run = Run::new(seed, log);
     for _ in 0..STEPS {
         if run.random.one_in(3) { run.act() } else { run.change(true) }
+        run.check_late();
         if run.random.one_in(4) {
             run.page.engine.sweep(run.random.below(20));
             run.frame();
             run.check_places();
             run.check_boxes();
             run.check_hidden();
+            run.check_late();
         }
     }
     run.close();

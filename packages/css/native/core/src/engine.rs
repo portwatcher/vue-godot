@@ -7,6 +7,7 @@ use crate::host::Host;
 use crate::input::Input;
 use crate::layout::{BoxState, Ifc};
 use crate::motion::Effects;
+use crate::paint::LateBoxes;
 use crate::places::{Places, RuleSet};
 use crate::quick::QuickMap;
 use crate::style::{self, CalcPool, Cx, Outer, Prop, Style, Vars};
@@ -150,6 +151,7 @@ pub struct Engine {
     pub page_overflow: [taffy::geometry::Point<taffy::style::Overflow>; 2],
     /// What the last paint drew as the background of the page, see `page_background`.
     pub canvas: (NodeId, Rgba),
+    pub(crate) late: LateBoxes,
     pub scroll: Scrolling,
     pub input: Input,
     pub(crate) selection: Selection,
@@ -330,6 +332,7 @@ impl Engine {
             rem: 16.0,
             page_overflow: [PAGE_VISIBLE; 2],
             canvas: (NONE, Rgba::TRANSPARENT),
+            late: LateBoxes::default(),
             scroll: Scrolling::default(),
             input: Input::default(),
             selection: Selection::default(),

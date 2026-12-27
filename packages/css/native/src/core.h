@@ -123,6 +123,8 @@ int32_t vgcss_apply(VgcssEngine *, const uint8_t *numbers, size_t length, const 
 void vgcss_restyle(VgcssEngine *);
 void vgcss_update(VgcssEngine *);
 void vgcss_paint(VgcssEngine *);
+bool vgcss_is_late(const VgcssEngine *);
+void vgcss_paint_late(VgcssEngine *);
 void vgcss_repaint(VgcssEngine *);
 bool vgcss_rect(const VgcssEngine *, uint32_t id, float *out);
 size_t vgcss_line_rects(const VgcssEngine *, uint32_t id, float (*out)[4], size_t capacity);

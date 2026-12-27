@@ -429,6 +429,7 @@ impl Engine {
             self.refresh_sleeve(self.scroll.sleeved[index]);
         }
         self.hide_rows(Some(node));
+        self.draw_shown_now();
         self.wake_bars(node, before);
         if !self.scroll.moved.iter().any(|(n, _)| *n == node) {
             self.scroll.moved.push((node, before));
@@ -662,15 +663,20 @@ impl Engine {
     /// The box moved without a paint, so nobody knows what the row around it covers now.
     pub fn show_row_of(&mut self, node: NodeId) {
         let mut up = node;
+        let mut shown = false;
         while up != NONE {
             if let Some(state) = self.nodes[up as usize].layout.as_deref_mut().filter(|s| s.row_of != 0) {
                 state.row_of = 0;
                 if std::mem::take(&mut state.hidden) {
                     let item = state.item;
                     self.host.show_item(item, true);
+                    shown = true;
                 }
             }
             up = self.stack_parent(up);
+        }
+        if shown {
+            self.draw_shown_now();
         }
     }
 

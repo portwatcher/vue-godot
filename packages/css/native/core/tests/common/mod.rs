@@ -341,6 +341,10 @@ impl Host for Double {
 
 pub type Change = fn(&mut Engine);
 
+/// Items with what they hold.
+#[derive(Debug, Default, PartialEq)]
+pub struct Undrawn(pub Vec<(u32, String)>);
+
 pub struct Page {
     pub engine: Engine,
     pub log: Rc<RefCell<Log>>,
@@ -370,6 +374,40 @@ impl Page {
     pub fn flush(&mut self) {
         self.engine.update();
         self.engine.paint();
+    }
+    /// What each item holds, by the public number of its box.
+    pub fn contents(&self) -> Vec<(u32, String)> {
+        let log = self.log.borrow();
+        let boxes = self.engine.nodes.iter().filter_map(|n| Some((n.public, n.layout.as_deref()?)));
+        let mut out: Vec<(u32, String)> = boxes
+            .flat_map(|(id, l)| [(id, l.item), (id, l.front)])
+            .filter(|(_, item)| *item != 0)
+            .map(|(id, item)| (id, format!("{:?} {:?}", log.content.get(&item), log.boxes_in.get(&item))))
+            .collect();
+        out.sort();
+        out
+    }
+    /// Draws what waits for the picture to be out. Returns what should not have waited: what changed in items that are not hidden.
+    pub fn finish(&mut self) -> Undrawn {
+        let look = |page: &Page| -> HashMap<u32, String> {
+            let log = page.log.borrow();
+            let hidden = |item: &u32| {
+                let mut up = *item;
+                while up != 0 && up != LOST {
+                    if log.hidden.contains(&up) {
+                        return true;
+                    }
+                    up = log.states.get(&up).map_or(0, |s| s.parent);
+                }
+                false
+            };
+            log.states.keys().filter(|item| !hidden(item)).map(|item| (*item, format!("{:?} {:?}", log.content.get(item), log.boxes_in.get(item)))).collect()
+        };
+        let before = look(self);
+        self.engine.draw_late();
+        let mut out: Vec<_> = look(self).into_iter().filter(|(item, after)| before.get(item) != Some(after)).collect();
+        out.sort();
+        Undrawn(out)
     }
     pub fn rect(&mut self, id: u32) -> [f32; 4] {
         self.flush();

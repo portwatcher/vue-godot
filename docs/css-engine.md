@@ -361,6 +361,10 @@ Special attributes:
   look at them. A box whose transform changes without a paint shows from then on until the next paint, and boxes with
   something `sticky` in them always show. So does a list that is in a transformed or `sticky` box of the scroll container, or in
   a transformed `<html>`. `getRect` knows nothing of this, and hit testing skips the hidden ones as long as nothing waits for a paint.
+- Boxes in a hidden row get their drawings after the picture is out, in the same frame, so the first picture of a long page does not
+  wait for them. A row that shows before that gets them at once, so nothing on the screen is ever incomplete. The picture stays the
+  same: `picture_changed` tells nothing, and in its low processor mode Godot draws at most one more frame. When the page changes
+  before they are drawn, the next paint draws everything.
 - To be fast in a list: a fixed size for each picture (`width` and `height` in pixels, with `flex-shrink: 0` in a flex box) means no
   layout when it loads.
 

@@ -700,7 +700,8 @@ What this says about the steps that lose:
 - **Mount** is text first: 60 % of the layout is shaping and line breaking in the
   text server of Godot. Browsers keep the glyphs of words they have seen; here the
   same word on 143 buttons is shaped 143 times. Then comes the script, and
-  then the paint: all boxes get drawing commands, also those far below the screen.
+  then the paint. Boxes far below the window get their drawing commands after the
+  picture is out, see [Scroll](css-engine.md#scroll-works).
 - **Unmount** was the release of drawings, boxes and paragraphs. The engine now frees
   them in parts after the picture without them is drawn, so a key does not wait for it.
   See [the element interface](css-engine.md#writes-changebatch-works).

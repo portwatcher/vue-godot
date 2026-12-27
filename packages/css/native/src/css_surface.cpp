@@ -1127,9 +1127,27 @@ void CssSurface::sweep(bool everything) {
 	vgcss_sweep(engine, most);
 }
 
-void CssSurface::sweep_after_draw() {
-	sweep_queued = false;
+void CssSurface::work_after_draw() {
+	work_queued = false;
+	paint_late();
 	sweep();
+}
+
+/// Draws the rest of a long page, which does not show, so that a scroll finds it ready.
+void CssSurface::paint_late() {
+	if (!vgcss_is_late(engine)) {
+		return;
+	}
+	const bool news = changed;
+	vgcss_paint_late(engine);
+	if (shapes.is_full()) {
+		// The next frame draws everything again.
+		shapes.clear();
+		vgcss_repaint(engine);
+	}
+	shapes.flush();
+	// The picture is the same, so nobody has to draw it again.
+	changed = news;
 }
 
 void CssSurface::update_item(uint32_t id, const VgcssItemState &state) {
@@ -1506,16 +1524,17 @@ void CssSurface::render() {
 	// looks again at what is below the mouse, which can send events, so it is the last step.
 	set_default_cursor_shape(CursorShape(vgcss_cursor(engine)));
 	const bool news = std::exchange(changed, false);
-	if (waiting() > 0) {
+	if (waiting() > 0 || vgcss_is_late(engine)) {
 		const uint64_t frame = Engine::get_singleton()->get_process_frames();
-		if (news && !sweep_queued) {
+		if (news && !work_queued) {
 			// The new picture goes first.
-			sweep_queued = true;
-			sweep_asked = frame;
-			RenderingServer::get_singleton()->connect("frame_post_draw", callable_mp(this, &CssSurface::sweep_after_draw), CONNECT_ONE_SHOT);
-		} else if (frame > sweep_asked + (sweep_queued ? 1 : 0)) {
+			work_queued = true;
+			work_asked = frame;
+			RenderingServer::get_singleton()->connect("frame_post_draw", callable_mp(this, &CssSurface::work_after_draw), CONNECT_ONE_SHOT);
+		} else if (frame > work_asked + (work_queued ? 1 : 0)) {
 			// The picture stays, or Godot draws nothing, as for a window that is minimized.
-			sweep_asked = frame;
+			work_asked = frame;
+			paint_late();
 			sweep();
 		}
 	}
@@ -2221,6 +2240,7 @@ Dictionary CssSurface::take_stats() {
 	out["texts"] = int64_t(texts.size());
 	out["idle_text_bytes"] = int64_t(texts.idle_bytes());
 	out["waiting"] = int64_t(waiting());
+	out["late"] = vgcss_is_late(engine);
 	return out;
 }
 
