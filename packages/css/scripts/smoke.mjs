@@ -563,19 +563,30 @@ const layers = (part) => preparePage('goes', {
 const stays = fs.readFileSync((await layers('')).job.batch).toString('base64')
 const goes = await layers(`<section id="goes"><i class="fixed"></i><i class="above">above</i><i class="below"></i>
   <div class="cut"><b class="above">cut</b></div><div class="mask">mask</div><input type="checkbox" checked><input type="range"></section>`)
+/** The picture of a page, or with `leave` the first one after that change, and what is not freed by then. */
+const shoot = ({ job }, name, more) => {
+  const picture = path.join(artifacts, `${name}.png`)
+  fs.rmSync(picture, { force: true })
+  const { stats, log } = runGodot({ ...job, mode: 'rects', picture, ...more }, { draw: true })
+  assert.deepEqual(log, [])
+  return [fs.readFileSync(picture), stats.waiting]
+}
 step('what goes does not show in the next picture', () => {
-  const shot = (name, more) => {
-    const picture = path.join(artifacts, `goes-${name}.png`)
-    fs.rmSync(picture, { force: true })
-    const { stats, log } = runGodot({ ...goes.job, mode: 'rects', picture, ...more }, { draw: true })
-    assert.deepEqual(log, [])
-    return [fs.readFileSync(picture), stats.waiting]
-  }
+  const shot = (name, more) => shoot(goes, `goes-${name}`, more)
   const batch = path.join(artifacts, 'goes.stays.batch')
   fs.writeFileSync(batch, Buffer.from(stays, 'base64'))
   const [[full], [left, waiting], [fresh]] = [shot('full'), shot('left', { leave: removal(goes.chrome.nodes.find((n) => n.attributes?.id === 'goes').id) }), shot('fresh', { batch })]
   assert.ok(waiting > 0, 'before everything is freed')
   assert.ok(!full.equals(fresh) && left.equals(fresh), 'the same picture as without it')
+})
+const canvas = (color) => preparePage('canvas', { html: '<p>Text</p>', css: `body { background: ${color} }` })
+const lime = shoot(await canvas('lime'), 'canvas-lime')[0]
+const red = await canvas('red')
+step('a new background of body is in the next picture', () => {
+  const change = new ChangeBatch()
+  change.setAttribute(red.chrome.nodes.find((node) => node.tag === 'body').id, 'style', 'background: lime')
+  const [before, after] = [{}, { leave: packBatch(change.take()).toString('base64') }].map((more, index) => shoot(red, `canvas-${index}`, more)[0])
+  assert.ok(!before.equals(lime) && after.equals(lime), 'the same picture as with this background from the start')
 })
 const visited = await preparePage('visited', {
   html: `<main>${Array.from({ length: 700 }, (_, index) => `<div><p>Row ${index} <b>bold</b></p><input value="${index}"></div>`).join('')}</main>`,

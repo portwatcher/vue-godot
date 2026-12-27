@@ -229,10 +229,7 @@ impl Engine {
     /// Whether the thumb has to be light. The background of the box says so, whatever is behind it.
     fn is_dark(&self, node: NodeId) -> bool {
         let style = &self.nodes[node as usize].style;
-        let back = match self.canvas {
-            _ if node != self.root => style.background,
-            [html, body] => if html.a > 0.0 { html } else { body },
-        };
+        let back = if node == self.root { self.canvas.1 } else { style.background };
         if back.a > 0.0 {
             let Rgba { r, g, b, .. } = back.clamped();
             return r.max(g).max(b) + r.min(g).min(b) <= 1.0;
