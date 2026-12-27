@@ -38,7 +38,11 @@ Color to_color(const VgcssRgba &c) {
 constexpr int32_t MOUSE_ID = 1;
 constexpr int32_t FIRST_TOUCH_ID = 2;
 /// Pixels for each notch of a mouse wheel, as in Chrome.
+#ifdef MACOS_ENABLED
+constexpr float WHEEL_STEP = 40.0f; // The factor of the event has the acceleration of the system.
+#else
 constexpr float WHEEL_STEP = 100.0f;
+#endif
 #ifdef ANDROID_ENABLED
 /// Not the unit of Android, which gives a fifth of the pixels of the screen. Only projects that switch the gesture on get it there.
 constexpr float PAN_SCALE = 0.03f;
@@ -47,6 +51,14 @@ constexpr float PAN_SCALE = 0.03f;
 constexpr const char *GIVEN_BEFORE = "_vuegodot_given_before";
 #endif
 constexpr float PI = 3.14159265f;
+
+#ifdef MACOS_ENABLED
+/// Whether a wheel event comes from a mouse that scrolls by pixels. Godot on macOS gives 32nds of them, and does not say so. The
+/// steps of other wheels are whole, or the acceleration gives them other fractions.
+bool is_precise(float factor) {
+	return factor != std::round(factor) && factor * 32.0f == std::round(factor * 32.0f);
+}
+#endif
 
 /// Chrome does not balance longer texts.
 constexpr size_t BALANCED_LINES = 6;
@@ -58,6 +70,12 @@ bool is_plain(char32_t c) {
 
 /// Memory for shaped texts that no element shows.
 constexpr size_t IDLE_TEXT_BYTES = 4 << 20;
+/// Items, texts, boxes and nodes that `sweep` frees at least, of each kind. This many of all take about 0.25 ms on a computer.
+constexpr size_t SWEEP_LEAST = 256;
+/// More of one kind does not wait: a script can change the page and read its layout again and again before the next frame.
+constexpr size_t MOST_WAITING = 16384;
+/// A text needs some KB.
+constexpr size_t MOST_WAITING_TEXTS = 1024;
 /// Widths that a text remembers its lines for. The layout asks for the narrowest lines, and then once or twice for the real ones.
 constexpr size_t REMEMBERED_WRAPS = 4;
 /// What the process needs for a shaped text and for each of its characters. Godot itself counts only about half of it.
@@ -125,6 +143,11 @@ double now() {
 /// `MouseEvent.buttons` from the mask of Godot, which has the side buttons four places further.
 uint32_t buttons_of(int64_t mask) {
 	return uint32_t((mask & 7) | (mask >> 4 & 24));
+}
+
+/// The place of one button in it, or 0 for the wheel.
+uint32_t button_bit(MouseButton button) {
+	return buttons_of(int64_t(1) << (int64_t(button) - 1));
 }
 
 uint32_t modifiers_of(const Ref<InputEventWithModifiers> &event) {
@@ -225,7 +248,14 @@ VgcssHost CssSurface::make_host() {
 	host.wrap = [](void *u, uint32_t id, float width, uint32_t flags, VgcssSeg *out, size_t capacity) -> size_t {
 		return self(u)->wrap(id, width, flags, out, capacity);
 	};
-	host.free_paragraph = [](void *u, uint32_t id) { self(u)->free_paragraph(id); };
+	host.free_paragraph = [](void *u, uint32_t id) {
+		CssSurface *s = self(u);
+		if (s->old_paragraphs.size() < MOST_WAITING_TEXTS) {
+			s->old_paragraphs.push_back(id);
+		} else {
+			s->free_paragraph(id);
+		}
+	};
 	host.new_item = [](void *u) -> uint32_t {
 		CssSurface *s = self(u);
 		uint32_t id;
@@ -241,13 +271,15 @@ VgcssHost CssSurface::make_host() {
 		return id;
 	};
 	host.free_item = [](void *u, uint32_t id) {
-		CssSurface *s = self(u);
-		free_item_rids(s->items[id]);
-		s->items[id] = Item();
-		s->free_items.push_back(id);
+		self(u)->changed = true;
+		self(u)->drop_item(id);
 	};
-	host.update_item = [](void *u, uint32_t id, const VgcssItemState *state) { self(u)->update_item(id, *state); };
+	host.update_item = [](void *u, uint32_t id, const VgcssItemState *state) {
+		self(u)->changed = true;
+		self(u)->update_item(id, *state);
+	};
 	host.show_item = [](void *u, uint32_t id, bool shows) {
+		self(u)->changed = true;
 		Item &item = self(u)->items[id];
 		item.hidden = !shows;
 		for (const RID &rid : { item.rid, item.mask }) {
@@ -258,6 +290,8 @@ VgcssHost CssSurface::make_host() {
 	};
 	host.clear_item = [](void *u, uint32_t id) {
 		CssSurface *s = self(u);
+		// What an item draws comes after this.
+		s->changed = true;
 		RenderingServer *rs = RenderingServer::get_singleton();
 		rs->canvas_item_clear(s->items[id].rid);
 		if (s->items[id].content.is_valid()) {
@@ -1053,9 +1087,55 @@ RID CssSurface::canvas_of(uint32_t item) const {
 	return items[item].content.is_valid() ? items[item].content : items[item].rid;
 }
 
+/// Hides an item at once. To free it takes longer, so that waits for `sweep`.
+void CssSurface::drop_item(uint32_t id) {
+	Item &item = items[id];
+	// What is in an item that is gone does not show either, and the engine gives the outer one back first.
+	if (!items[item.parent].gone) {
+		RenderingServer::get_singleton()->canvas_item_set_visible(item.mask.is_valid() ? item.mask : item.rid, false);
+	}
+	item.gone = true;
+	item.blurred.clear();
+	old_items.push_back(id);
+}
+
+size_t CssSurface::waiting() const {
+	return MAX(MAX(old_items.size(), old_paragraphs.size()), vgcss_sweep(engine, 0));
+}
+
+/// Frees a part of what is gone, or everything. A page that goes has thousands of items, texts and boxes: the picture
+/// without it does not wait until each one is freed.
+void CssSurface::sweep(bool everything) {
+	const size_t all = waiting();
+	if (all == 0) {
+		return;
+	}
+	// With a share of all, there is a limit for what waits when a page changes in each frame.
+	const size_t most = everything ? all : MAX(SWEEP_LEAST, all / 16);
+	for (size_t i = MIN(most, old_items.size()); i > 0; i--) {
+		// The outer one goes first: Godot looks for an item in the list of its parent, one by one.
+		const uint32_t id = old_items.front();
+		old_items.pop_front();
+		free_item_rids(items[id]);
+		items[id] = Item();
+		free_items.push_back(id);
+	}
+	for (size_t i = MIN(most, old_paragraphs.size()); i > 0; i--) {
+		free_paragraph(old_paragraphs.back());
+		old_paragraphs.pop_back();
+	}
+	vgcss_sweep(engine, most);
+}
+
+void CssSurface::sweep_after_draw() {
+	sweep_queued = false;
+	sweep();
+}
+
 void CssSurface::update_item(uint32_t id, const VgcssItemState &state) {
 	RenderingServer *rs = RenderingServer::get_singleton();
 	Item &item = items[id];
+	item.parent = state.parent;
 	if (state.masked != 0 && !item.mask.is_valid()) {
 		item.mask = rs->canvas_item_create();
 		// Nothing of the mask shows itself, and its children show only where it has alpha.
@@ -1425,11 +1505,31 @@ void CssSurface::render() {
 	// The mouse can rest while the content below it moves or changes its style, so this is not only for its events. Godot
 	// looks again at what is below the mouse, which can send events, so it is the last step.
 	set_default_cursor_shape(CursorShape(vgcss_cursor(engine)));
+	const bool news = std::exchange(changed, false);
+	if (waiting() > 0) {
+		const uint64_t frame = Engine::get_singleton()->get_process_frames();
+		if (news && !sweep_queued) {
+			// The new picture goes first.
+			sweep_queued = true;
+			sweep_asked = frame;
+			RenderingServer::get_singleton()->connect("frame_post_draw", callable_mp(this, &CssSurface::sweep_after_draw), CONNECT_ONE_SHOT);
+		} else if (frame > sweep_asked + (sweep_queued ? 1 : 0)) {
+			// The picture stays, or Godot draws nothing, as for a window that is minimized.
+			sweep_asked = frame;
+			sweep();
+		}
+	}
+	if (news) {
+		// In its low processor mode Godot draws only after a change, and an item that went is none for it, such as the last
+		// step of a scroll bar that fades. This call counts, and writes what is there.
+		RenderingServer::get_singleton()->canvas_item_set_light_mask(get_canvas_item(), get_light_mask());
+		emit_signal("picture_changed");
+	}
 }
 
-void CssSurface::send_pointer(uint32_t phase, int32_t id, uint32_t kind, Vector2 at, int32_t button, uint32_t held, uint32_t modifiers) {
+void CssSurface::send_pointer(uint32_t phase, int32_t id, uint32_t kind, Vector2 at, int32_t button, uint32_t pressed, uint32_t modifiers) {
 	touch_clock();
-	vgcss_pointer(engine, phase, id, kind, at.x, at.y, button, held, modifiers);
+	vgcss_pointer(engine, phase, id, kind, at.x, at.y, button, pressed, modifiers);
 	pump();
 	// Keys arrive only where Godot has its focus. A finger or a control without text does not bring it here, but selected text does.
 	const bool keys = vgcss_focused(engine) != 0 || (kind == 0 && vgcss_has_selection(engine));
@@ -1556,18 +1656,64 @@ void CssSurface::_gui_input(const Ref<InputEvent> &event) {
 		if (number < 0) {
 			if (button->is_pressed()) {
 				const float factor = button->get_factor() > 0.0f ? button->get_factor() : 1.0f;
-				wheel *= WHEEL_STEP * factor;
+				float step = WHEEL_STEP;
+				bool smooth = true;
+#ifdef MACOS_ENABLED
+				if (is_precise(factor)) {
+					step = 32.0f * point();
+					smooth = false;
+				}
+#endif
+				wheel *= step * factor;
 				touch_clock();
-				vgcss_wheel(engine, at.x, at.y, wheel.x, wheel.y, true, modifiers_of(button));
+				vgcss_wheel(engine, at.x, at.y, wheel.x, wheel.y, smooth, modifiers_of(button));
 				pump();
 			}
 		} else {
-			const uint32_t bit = buttons_of(int64_t(1) << (int64_t(button->get_button_index()) - 1));
+			const uint32_t bit = button_bit(button->get_button_index());
+			if (button->is_pressed() && (held & (bit | ~buttons_of(int64_t(button->get_button_mask())))) != 0) {
+				// One went up and nobody told us, for example because a menu of the system took the release.
+				forget_buttons();
+				vgcss_pointer(engine, 3, MOUSE_ID, 0, 0, 0, -1, 0, 0);
+			}
+			held = button->is_pressed() ? held | bit : held & ~bit;
 			buttons = button->is_pressed() ? buttons | bit : buttons & ~bit;
 			send_pointer(button->is_pressed() ? 0 : 2, MOUSE_ID, 0, at, number, buttons, modifiers_of(button));
 		}
 		accept_event();
 	}
+}
+
+/// The mouse after the window lost the keyboard while a button was down. Godot then forgets which control has the button, and
+/// its own release does not reach an extension. The system still tells this window of each move and of the release, and in a
+/// browser the page gets them: a press is a click, and a drag goes on.
+void CssSurface::_input(const Ref<InputEvent> &event) {
+	const Ref<InputEventMouse> mouse = event;
+	if (dropped == 0 || mouse.is_null() || mouse->get_device() == InputEvent::DEVICE_ID_EMULATION) {
+		return;
+	}
+	const Ref<InputEventMouseButton> button = event;
+	if (button.is_valid()) {
+		const uint32_t bit = button_bit(button->get_button_index());
+		const bool ours = !button->is_pressed() && (dropped & bit) != 0;
+		// Godot gives a new press to the control below it. The press also tells which of the others are still down.
+		dropped &= button->is_pressed() ? buttons_of(int64_t(button->get_button_mask())) & ~bit : ~bit;
+		set_process_input(dropped != 0);
+		if (!ours) {
+			return;
+		}
+	} else if (buttons_of(int64_t(mouse->get_button_mask())) == 0) {
+		return;
+	}
+	_gui_input(make_input_local(event));
+	if (is_inside_tree()) {
+		get_viewport()->set_input_as_handled();
+	}
+}
+
+void CssSurface::forget_buttons() {
+	buttons = held = dropped = 0;
+	set_process_input(false);
 }
 
 /// The colour picker of Godot in a window of its own. It lives until the user closes it.
@@ -1602,7 +1748,7 @@ void CssSurface::color_chosen(uint32_t element, Object *popup) {
 }
 
 bool CssSurface::_has_point(const Vector2 &point) const {
-	return Rect2(Vector2(), get_size()).has_point(point) && vgcss_covers(engine, point.x, point.y);
+	return covers(point);
 }
 
 void CssSurface::_notification(int what) {
@@ -1613,6 +1759,14 @@ void CssSurface::_notification(int what) {
 			watch_gestures(true);
 #endif
 			break;
+		case NOTIFICATION_READY:
+			// Godot turns it on for each class that has `_input`.
+			set_process_input(false);
+			break;
+		case NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+			dropped = held;
+			set_process_input(dropped != 0);
+			break;
 		case NOTIFICATION_INTERNAL_PROCESS:
 			vgcss_frame(engine, now());
 			pump();
@@ -1620,6 +1774,7 @@ void CssSurface::_notification(int what) {
 			break;
 		case NOTIFICATION_MOUSE_EXIT:
 			if (buttons == 0) {
+				forget_buttons();
 				touch_clock();
 				vgcss_pointer(engine, 3, MOUSE_ID, 0, 0, 0, -1, 0, 0);
 				pump();
@@ -1637,8 +1792,11 @@ void CssSurface::_notification(int what) {
 			}
 #endif
 			// The release will not come here. The events wait for the next frame, because this can be the middle of a call.
-			buttons = 0;
+			forget_buttons();
 			vgcss_cancel_pointers(engine);
+			if (what == NOTIFICATION_EXIT_TREE) {
+				sweep(true);
+			}
 			break;
 		case NOTIFICATION_OS_IME_UPDATE:
 			if (has_focus()) {
@@ -1847,6 +2005,15 @@ int64_t CssSurface::hit_test(Vector2 at) const {
 	return vgcss_hit_test(engine, at.x, at.y);
 }
 
+bool CssSurface::covers(Vector2 at) const {
+	return Rect2(Vector2(), get_size()).has_point(at) && vgcss_covers(engine, at.x, at.y);
+}
+
+Rect2 CssSurface::get_caret_rect() const {
+	float r[4];
+	return vgcss_caret(engine, r) ? Rect2(r[0], r[1], r[2], r[3]) : Rect2(0, 0, -1, -1);
+}
+
 void CssSurface::scroll_element_to(int64_t id, Vector2 to, int64_t behavior) {
 	touch_clock();
 	vgcss_scroll_to(engine, uint32_t(id), to.x, to.y, uint32_t(behavior));
@@ -1983,6 +2150,10 @@ int64_t CssSurface::apply(const PackedByteArray &numbers, const String &texts) {
 	let_go();
 	ERR_FAIL_COND_V_MSG(count < 0, -1, "CssSurface: malformed change batch.");
 	queue_render();
+	// Outside the tree no frame comes that could do it.
+	if (!is_inside_tree() || waiting() > MOST_WAITING) {
+		sweep(true);
+	}
 	return count;
 }
 
@@ -2049,6 +2220,7 @@ Dictionary CssSurface::take_stats() {
 	// Texts that are shaped, and the memory of those that no element shows.
 	out["texts"] = int64_t(texts.size());
 	out["idle_text_bytes"] = int64_t(texts.idle_bytes());
+	out["waiting"] = int64_t(waiting());
 	return out;
 }
 
@@ -2078,6 +2250,8 @@ void CssSurface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("blur_element"), &CssSurface::blur_element);
 	ClassDB::bind_method(D_METHOD("get_focused_element"), &CssSurface::get_focused_element);
 	ClassDB::bind_method(D_METHOD("hit_test", "position"), &CssSurface::hit_test);
+	ClassDB::bind_method(D_METHOD("covers", "position"), &CssSurface::covers);
+	ClassDB::bind_method(D_METHOD("get_caret_rect"), &CssSurface::get_caret_rect);
 	ClassDB::bind_method(D_METHOD("scroll_element_to", "id", "position", "behavior"), &CssSurface::scroll_element_to, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("scroll_element_into_view", "id", "block", "inline_axis", "smooth"), &CssSurface::scroll_element_into_view, DEFVAL(0), DEFVAL(3), DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("get_metrics", "id"), &CssSurface::get_metrics);
@@ -2096,6 +2270,7 @@ void CssSurface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_texture", "id", "texture"), &CssSurface::set_texture);
 	ClassDB::bind_method(D_METHOD("set_control", "id", "control"), &CssSurface::set_control);
 	ClassDB::bind_method(D_METHOD("get_heap_bytes"), &CssSurface::get_heap_bytes);
+	ADD_SIGNAL(MethodInfo("picture_changed"));
 }
 
 } // namespace godot

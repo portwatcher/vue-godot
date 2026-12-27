@@ -13,6 +13,7 @@
 #include <godot_cpp/classes/texture2d.hpp>
 #include <godot_cpp/templates/hash_map.hpp>
 
+#include <deque>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -137,6 +138,10 @@ class CssSurface : public Control {
 		/// Parent of `rid` when the box has a mask: its drawing says with its alpha what of the box shows.
 		RID mask;
 		bool hidden = false;
+		/// The engine does not know it any more, see `sweep`.
+		bool gone = false;
+		/// The item that this one is in, or 0.
+		uint32_t parent = 0;
 		/// Where drawing goes now: 0 the box, 1 `mask`, 2 `cut`, 3 `content`.
 		uint32_t part = 0;
 		/// Textures of drawings that move, in the order of the drawing, and how many are in use.
@@ -158,6 +163,12 @@ class CssSurface : public Control {
 	std::vector<uint32_t> free_segments;
 	std::vector<Item> items;
 	std::vector<uint32_t> free_items;
+	/// What is gone and waits for `sweep`. The items in the order in which they went.
+	std::deque<uint32_t> old_items;
+	std::vector<uint32_t> old_paragraphs;
+	/// `sweep` runs after the next picture. And the frame that asked for it, or that did the last part without a picture.
+	bool sweep_queued = false;
+	uint64_t sweep_asked = 0;
 	Shapes shapes;
 	Blurs blurs;
 	/// The frame that last made blurred pictures.
@@ -177,9 +188,15 @@ class CssSurface : public Control {
 		Rect2 caret;
 	};
 	std::optional<Typing> typing;
-	/// Pressed mouse buttons, as `MouseEvent.buttons`.
+	/// Pressed mouse buttons, as `MouseEvent.buttons`. A move tells them too, and it can know of a release before its event is here.
 	uint32_t buttons = 0;
+	/// Those that went down here and whose release did not come yet.
+	uint32_t held = 0;
+	/// Those of them that Godot does not give to the surface any more, see `_input`.
+	uint32_t dropped = 0;
 	bool render_queued = false;
+	/// Whether a canvas item is another one than at the last `picture_changed`.
+	bool changed = false;
 #ifndef ANDROID_ENABLED
 	/// The last gesture of the window, see `watch_gesture`.
 	Ref<InputEvent> gesture;
@@ -194,7 +211,11 @@ class CssSurface : public Control {
 	void make_blurs();
 	void render();
 	void queue_render();
-	void send_pointer(uint32_t phase, int32_t id, uint32_t kind, Vector2 at, int32_t button, uint32_t held, uint32_t modifiers);
+	size_t waiting() const;
+	void sweep(bool everything = false);
+	void sweep_after_draw();
+	void send_pointer(uint32_t phase, int32_t id, uint32_t kind, Vector2 at, int32_t button, uint32_t pressed, uint32_t modifiers);
+	void forget_buttons();
 #ifndef ANDROID_ENABLED
 	float point() const;
 	void watch_gestures(bool on);
@@ -242,6 +263,7 @@ class CssSurface : public Control {
 	void color_picked(const Color &color, uint32_t element);
 	void color_chosen(uint32_t element, Object *popup);
 	static void free_item_rids(const Item &item);
+	void drop_item(uint32_t id);
 	void draw_text(uint32_t id, uint32_t segment, Vector2 position, Color color);
 	void draw_blurred(uint32_t id, uint32_t element, const Blurs::Look &look);
 	void draw_picture(uint32_t id, const Ref<Texture2D> &texture, const Rect2 &rect, const Rect2 &part, const float (*radius)[2]);
@@ -277,6 +299,7 @@ public:
 	Dictionary take_stats();
 
 	void _gui_input(const Ref<InputEvent> &event) override;
+	void _input(const Ref<InputEvent> &event) override;
 	bool _has_point(const Vector2 &point) const override;
 
 	void set_event_listener(const Callable &callable);
@@ -287,6 +310,8 @@ public:
 	void blur_element();
 	int64_t get_focused_element() const;
 	int64_t hit_test(Vector2 at) const;
+	bool covers(Vector2 at) const;
+	Rect2 get_caret_rect() const;
 	/// NaN keeps an axis. `behavior` is 0 as in CSS, 1 instant, 2 smooth.
 	void scroll_element_to(int64_t id, Vector2 to, int64_t behavior);
 	void scroll_element_into_view(int64_t id, int64_t block, int64_t inline_axis, bool smooth);

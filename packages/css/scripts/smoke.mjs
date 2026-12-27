@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { ChangeBatch } from '../dist/index.js'
 import { caretSteps } from './carets.mjs'
-import { artifacts, FONT, packBatch, preparePage, runGodot } from './lib.mjs'
+import { artifacts, FONT, mountBatch, NOTCH, packBatch, preparePage, runGodot } from './lib.mjs'
 
 const page = await preparePage('controls')
 const { nodes } = page.chrome
@@ -48,11 +48,11 @@ const steps = [
   [{ do: 'key', key: 'Enter' }, (s) => assert.ok(s.events.includes(`click:${save.id}`))],
   [{ do: 'slow tap', at: middle(save) }, (s) => assert.ok(s.events.includes(`click:${save.id}`), `no long press: ${s.events}`)],
   [{ do: 'wheel', at: middle(scroller), wait: 0.4 }, (s) => {
-    assert.equal(s.scroll, 100)
+    assert.equal(s.scroll, NOTCH)
     assert.ok(s.events.filter((e) => e.startsWith('scroll:')).length > 5, `in small steps: ${s.events}`)
   }],
   [{ do: 'drag', at: middle(scroller), by: [0, -60], wait: 2.5 }, (s) => {
-    assert.ok(s.scroll > 152, `a throw goes on after the finger: ${s.scroll}`)
+    assert.ok(s.scroll > NOTCH + 52, `a throw goes on after the finger: ${s.scroll}`)
     assert.ok(!s.events.some((e) => e.startsWith('click')))
     assert.equal(s.events.filter((e) => e.startsWith('scrollend')).length, 1)
   }],
@@ -97,6 +97,9 @@ const mediaSteps = [
   [addClass(host, ''), (s) => assert.equal(s.control.visible, true)],
   [apply((batch) => batch.remove(host.id)), (s) => assert.deepEqual([s.control, s.alive], [{}, true])],
   [{ do: 'late', id: host.id }, (s) => assert.equal(s.holders, 1, 'only the test holds the picture')],
+  // A picture and a running animation in one page that goes.
+  [{ do: 'late', id: grow.id }, (s) => assert.equal(s.holders, 2, 'the page holds it too')],
+  [apply((batch) => batch.remove(1)), (s) => assert.deepEqual([s.holders, s.events], [1, []])],
 ]
 const mediaJob = {
   ...media.job, mode: 'input', prevent: [], listen: ['transitionend', 'animationstart'], texts: [], scroller: 1,
@@ -153,7 +156,7 @@ mouseJob.errors = ['ERROR: edit_text() does not know the input type "insertText"
 
 const rest = await preparePage('rest', {
   html: '<main><div id="box"><a href="#"></a><p></p></div></main>',
-  css: 'body { margin: 0 } #box { height: 100px; overflow: auto } a { display: block; height: 100px } p { margin: 0; width: 5000px; height: 900px; cursor: text }',
+  css: 'body { margin: 0 } #box { height: 100px; overflow: auto } a { display: block; height: 40px } p { margin: 0; width: 5000px; height: 960px; cursor: text }',
 })
 const [box, link, wide] = [(n) => n.attributes.id === 'box', (n) => n.tag === 'a', (n) => n.tag === 'p'].map((test) => rest.chrome.nodes.find((n) => n.tag && test(n)))
 /** The shapes of Godot. */
@@ -164,10 +167,12 @@ const restSteps = [
   [{ do: 'click', at: corner }, (s) => assert.deepEqual([s.cursor, s.events], [HAND, [`pointerover:${link.id}`, `click:${link.id}`]])],
   // The content moves below the mouse, and that is no move of the mouse.
   [{ do: 'wheel', at: corner, wait: 0.4 }, (s) => {
-    assert.deepEqual([s.cursor, s.scroll, s.aside], [IBEAM, 100, 0])
+    assert.deepEqual([s.cursor, s.scroll, s.aside], [IBEAM, NOTCH, 0])
     assert.deepEqual(s.events, [`pointerout:${link.id}`, `pointerover:${wide.id}`])
   }],
-  [{ do: 'wheel', at: corner, shift: true, wait: 0.4 }, (s) => assert.deepEqual([s.scroll, s.aside, s.events], [100, 100, []])],
+  [{ do: 'wheel', at: corner, shift: true, wait: 0.4 }, (s) => assert.deepEqual([s.scroll, s.aside, s.events], [NOTCH, NOTCH, []])],
+  // A mouse that scrolls by pixels: Godot on macOS gives it in 32nds, and there the page moves by the pixels at once.
+  [{ do: 'wheel', at: corner, factor: 7 / 32, wait: 0.4 }, (s) => assert.deepEqual([s.scroll, s.aside], [NOTCH + (NOTCH === 40 ? 7 : 21.875), NOTCH])],
   // Godot sends a motion to itself at each change of the cursor. The page must not see one: it listens to `pointermove`.
   ...[['pointer', HAND], ['text', IBEAM], ['default', ARROW], ['pointer', HAND]].flatMap(([cursor, shape]) => [
     [apply((batch) => batch.setAttribute(wide.id, 'style', `cursor: ${cursor}`)), (s) => assert.deepEqual([s.cursor, s.events], [shape, []])],
@@ -179,6 +184,39 @@ const restSteps = [
   [apply((batch) => batch.setAttribute(box.id, 'style', 'display: none')), (s) => assert.deepEqual([s.cursor, s.events.filter((e) => e.startsWith('pointerout'))], [ARROW, [`pointerout:${wide.id}`, 'pointerout:1']])],
 ]
 const restJob = { ...rest.job, mode: 'input', prevent: [], listen: ['pointerover', 'pointerout', 'pointermove', 'click'], texts: [box.id], scroller: box.id }
+
+// ------------------------------------------------ what a viewport asks that shows the surface
+
+const inside3D = await preparePage('viewport', {
+  html: '<main><div id="scroll"><input><p></p></div><i id="fade"></i></main>',
+  css: `body { margin: 0; background: none } #scroll { height: 100px; width: 200px; overflow: auto } input { height: 30px } p { height: 960px }
+    #fade { display: block; width: 50px; height: 50px; background: red; transition: opacity 0.3s linear } #fade.away { opacity: 0 }`,
+})
+const [scroll, entry, fading] = [(n) => n.attributes.id === 'scroll', (n) => n.tag === 'input', (n) => n.attributes.id === 'fade'].map((test) => inside3D.chrome.nodes.find((n) => n.tag && test(n)))
+let caret
+const viewportSteps = [
+  // The page itself is a picture.
+  [{ do: 'wait', seconds: 0.1 }, (s) => assert.ok(s.pictures > 0, 'the first picture')],
+  [{ do: 'wait', seconds: 0.3 }, (s) => assert.deepEqual([s.pictures, s.caret, s.covers], [0, [0, 0, -1, -1], [true, false]], 'a still page')],
+  [apply((batch) => batch.setAttribute(fading.id, 'class', 'away')), (s) => assert.ok(s.pictures > 0, 'the fade has begun')],
+  [{ do: 'wait', seconds: 0.2 }, (s) => assert.ok(s.pictures > 3, `a picture in each frame of the fade: ${s.pictures}`)],
+  [{ do: 'wait', seconds: 0.3 }, () => {}],
+  [{ do: 'wait', seconds: 0.3 }, (s) => assert.equal(s.pictures, 0, 'after the fade')],
+  [{ do: 'click', at: middle(entry) }, (s) => {
+    caret = s.caret
+    const [x, y, w, h] = entry.rect
+    assert.ok(caret[0] >= x && caret[0] < x + w && caret[1] >= y && caret[1] + caret[3] <= y + h, `in the field: ${caret}`)
+    assert.ok(s.pictures > 0)
+  }],
+  [{ do: 'type', text: 'abc' }, (s) => assert.ok(s.caret[0] > caret[0] + 10 && s.caret[1] === caret[1], `after the text: ${s.caret}`)],
+  [{ do: 'wheel', at: middle(scroll), wait: 0.4 }, (s) => assert.equal(s.caret[1], caret[1] - NOTCH, 'the caret moves with the page')],
+  // The last step only takes the bar away.
+  [{ do: 'wait', seconds: 1.6 }, (s) => assert.ok(s.pictures > 5, `the bar fades: ${s.pictures}`)],
+].map(([step, check]) => [step, (s) => {
+  check(s)
+  assert.equal(s.unseen, 0, 'Godot draws a frame for each picture')
+}])
+const viewportJob = { ...inside3D.job, mode: 'input', hover: true, prevent: [], listen: [], texts: [], scroller: scroll.id, covers: [middle(fading), [350, 500]] }
 
 // ------------------------------------------------ cursors, as in Chrome
 
@@ -299,24 +337,76 @@ const chosenSteps = [
 const chosenJob = { ...chosen.job, mode: 'input', prevent: [], listen: ['selectstart', 'selectionchange', 'copy'], texts: [], scroller: 1, selection: true }
 chosenJob.errors = ['WARNING: This display has no clipboard, so copy, cut and paste do nothing.']
 
+// ------------------------------------------------ a window that loses the keyboard while a button is down
+
+const kept = await preparePage('kept', {
+  html: '<main><button>Go</button><p>one two three</p><div id="box"><div></div></div></main>',
+  css: 'body { margin: 0; font: 20px/30px "Inter Variable" } button { display: block; width: 100px; height: 40px; border: 0; padding: 0 } p { margin: 0 } #box { width: 200px; height: 100px; overflow: auto } #box div { height: 1000px }',
+})
+const [go, line, tall] = [(n) => n.tag === 'button', (n) => n.tag === 'p', (n) => n.attributes.id === 'box'].map((test) => kept.chrome.nodes.find((n) => n.tag && test(n)))
+const LEAVE = ['leave']
+/** A press at the first place, moves over the others, and a release at the last one. The keyboard goes after the first `before` places. */
+const hold = (places, before) => {
+  const events = [['down', ...places[0], 1, false], ...places.slice(1).map((at) => ['move', ...at, 1, false]), ['up', ...places.at(-1), 1, false]]
+  return { do: 'mouse', events: before ? events.toSpliced(before, 0, LEAVE) : events }
+}
+const ofGo = ['pointerdown', 'pointerup', 'click'].map((type) => `${type}:${go.id}`)
+const [onGo, onLine] = [middle(go), (x) => [line.rect[0] + x, line.rect[1] + 15]]
+/** On the scroll bar of the box, some pixels below its top. */
+const grip = (y) => [tall.rect[0] + tall.rect[2] - 7, tall.rect[1] + y]
+const pressGo = [hold([onGo]), (s) => assert.deepEqual(s.events, ofGo)]
+let outside
+const keptSteps = [
+  // As in Chrome: the page gets the release and the click, and the next press is one too.
+  [hold([onGo], 1), (s) => assert.deepEqual(s.events, ofGo)],
+  pressGo,
+  [{ do: 'mouse', events: [LEAVE] }, (s) => assert.deepEqual(s.events, [])],
+  pressGo,
+  // A release outside the window is the same with and without the keyboard.
+  [hold([onGo, [-30, -30]]), (s) => { outside = s.events }],
+  [hold([onGo, [-30, -30]], 1), (s) => assert.deepEqual([s.events, s.events.slice(0, 2)], [outside, [ofGo[0], 'pointerup:1']])],
+  pressGo,
+  [hold([onLine(1), onLine(60), onLine(-30), onLine(390)], 2), (s) => assert.equal(s.selected, 'one two three')],
+  // The wheel shows the bar.
+  [{ do: 'wheel', at: middle(tall), wait: 0.4 }, () => {}],
+  [hold([grip(15), grip(20), grip(35)], 2), (s) => assert.ok(Math.abs(s.scroll - NOTCH - 243) < 2, `20 of 74 pixels are 243 of 900: ${s.scroll}`)],
+  // The other button meanwhile.
+  [{ do: 'mouse', events: [['down', ...onGo, 1, false], LEAVE, ['down', ...onGo, 2, false], ['up', ...onGo, 2, false], ['up', ...onGo, 1, false]] }, (s) => assert.deepEqual(s.events, ofGo)],
+  pressGo,
+  // A release that never comes, with and without the keyboard: the next press counts.
+  ...[[LEAVE], []].flatMap((lost) => [
+    [{ do: 'mouse', events: [['down', ...onGo, 1, false], ...lost] }, (s) => assert.deepEqual(s.events, ofGo.slice(0, 1))],
+    [hold([onGo]), (s) => assert.deepEqual(s.events, [`pointercancel:${go.id}`, ...ofGo])],
+  ]),
+  // The release of the right button goes to a menu of the system, and the next press is one of the left button.
+  [{ do: 'mouse', events: [['down', ...onGo, 2, false], LEAVE] }, (s) => assert.deepEqual(s.events, ofGo.slice(0, 1))],
+  [hold([onGo]), (s) => assert.deepEqual(s.events, [`pointercancel:${go.id}`, ...ofGo])],
+  // The surface goes, and the release is not for it any more.
+  [{ do: 'mouse', events: [['down', ...onGo, 1, false], LEAVE] }, () => {}],
+  [{ do: 'rehang' }, (s) => assert.deepEqual(s.events, [`pointercancel:${go.id}`])],
+  [{ do: 'mouse', events: [['up', ...onGo, 1, false]] }, (s) => assert.deepEqual(s.events, [])],
+  pressGo,
+]
+const keptJob = { ...kept.job, mode: 'input', prevent: [], hover: true, listen: ['pointerdown', 'pointerup', 'pointercancel', 'click'], texts: [], scroller: tall.id, selection: true }
+
 // ------------------------------------------------ scroll bars
 
 /** The box of the page above: 100 of 1,000 pixels show, so the thumb has its smallest length on a track of 84 pixels. */
 const BAR = box.rect[0] + box.rect[2] - 7
 const press = (from, to) => ({ do: 'mouse', events: [['move', BAR, from, 1, false], ['down', BAR, from, 1, false], ['move', BAR, to, 1, false], ['up', BAR, to, 1, false]] })
-const wheel = [{ do: 'wheel', at: [100, 50], wait: 0.4 }, (s) => assert.ok(s.scroll >= 100, `${s.scroll}`)]
+const wheel = [{ do: 'wheel', at: [100, 50], wait: 0.4 }, (s) => assert.ok(s.scroll >= NOTCH, `${s.scroll}`)]
 const barSteps = [
   wheel,
   [press(15, 35), (s) => {
-    assert.ok(Math.abs(s.scroll - 410) < 2, `20 of 58 pixels are 310 of 900: ${s.scroll}`)
+    assert.ok(Math.abs(s.scroll - NOTCH - 310) < 2, `20 of 58 pixels are 310 of 900: ${s.scroll}`)
     assert.deepEqual([s.cursor, s.events.filter((e) => !e.startsWith('pointerover'))], [ARROW, [`pointerdown:${box.id}`, `pointerup:${box.id}`]])
   }],
   [press(80, 80), (s) => assert.deepEqual(s.events, [`pointerdown:${box.id}`, `pointerup:${box.id}`])],
-  [{ do: 'wait', seconds: 0.4 }, (s) => assert.ok(Math.abs(s.scroll - 497.5) < 2, `a page more: ${s.scroll}`)],
+  [{ do: 'wait', seconds: 0.4 }, (s) => assert.ok(Math.abs(s.scroll - NOTCH - 397.5) < 2, `a page more: ${s.scroll}`)],
   // Away from the bar it goes, and leaves the place to the content.
   [{ do: 'move', at: [100, 50] }, () => {}],
   [{ do: 'wait', seconds: 1 }, () => {}],
-  [press(15, 35), (s) => assert.ok(s.events.includes(`click:${wide.id}`) && Math.abs(s.scroll - 497.5) < 2, `${s.scroll} ${s.events}`)],
+  [press(15, 35), (s) => assert.ok(s.events.includes(`click:${wide.id}`) && Math.abs(s.scroll - NOTCH - 397.5) < 2, `${s.scroll} ${s.events}`)],
   [{ do: 'scrollbars', on: false }, () => {}],
   wheel,
   [press(80, 80), (s) => assert.ok(s.events.includes(`click:${wide.id}`), `${s.events}`)],
@@ -325,7 +415,7 @@ const barJob = { ...rest.job, mode: 'input', hover: true, prevent: [], listen: [
 
 let failed = 0
 let total = 0
-for (const [pageJob, list] of [[job, steps], [mediaJob, mediaSteps], [partJob, partSteps], [mouseJob, mouseSteps], [restJob, restSteps], [barJob, barSteps], [cursorJob, cursorSteps], [besideJob, besideSteps], [chosenJob, chosenSteps]]) {
+for (const [pageJob, list] of [[job, steps], [mediaJob, mediaSteps], [partJob, partSteps], [mouseJob, mouseSteps], [restJob, restSteps], [viewportJob, viewportSteps], [barJob, barSteps], [cursorJob, cursorSteps], [besideJob, besideSteps], [chosenJob, chosenSteps], [keptJob, keptSteps]]) {
   const answer = runGodot({ ...pageJob, steps: list.map(([step]) => step) })
   for (const [index, [step, check]] of list.entries()) {
     total++
@@ -504,6 +594,81 @@ step('texts that nobody shows have a limit', () => {
   const many = Array.from({ length: 100 }, (_, round) => ({ batch: write((index) => `${round} ${index} ${'many short words '.repeat(12)}`) }))
   const bytes = looks(many).map((look) => look.stats.idle_text_bytes)
   assert.ok(Math.max(...bytes) > 3.75 * 2 ** 20 && Math.max(...bytes) <= 4 * 2 ** 20, `${Math.max(...bytes)} bytes`)
+})
+
+// ------------------------------------------------ a page that goes
+
+const removal = (id) => {
+  const batch = new ChangeBatch()
+  batch.remove(id)
+  return packBatch(batch.take()).toString('base64')
+}
+// Boxes that Godot draws outside of the box they are in: fixed, above others, cut by round corners, with a mask, and parts of controls.
+const layers = (part) => preparePage('goes', {
+  html: `<main><p>What stays</p>${part}<ul><li>and more</li></ul></main>`,
+  css: `body { margin: 0; font: 16px Inter; background: white } #goes { position: relative; height: 0; opacity: 0.9 } #goes * { position: absolute }
+    .fixed { position: fixed !important; right: 0; bottom: 0; width: 80px; height: 80px; background: red }
+    .above { z-index: 5; top: 200px; width: 200px; height: 90px; background: green } .below { z-index: -1; top: 300px; width: 200px; height: 90px; background: blue }
+    .cut { top: 400px; width: 200px; height: 90px; overflow: hidden; border-radius: 30px; background: orange }
+    .mask { top: 500px; width: 200px; height: 90px; background: purple; mask-image: linear-gradient(black, transparent) } input { top: 600px }`,
+})
+const stays = fs.readFileSync((await layers('')).job.batch).toString('base64')
+const goes = await layers(`<section id="goes"><i class="fixed"></i><i class="above">above</i><i class="below"></i>
+  <div class="cut"><b class="above">cut</b></div><div class="mask">mask</div><input type="checkbox" checked><input type="range"></section>`)
+/** The picture of a page, or with `leave` the first one after that change, and what is not freed by then. */
+const shoot = ({ job }, name, more) => {
+  const picture = path.join(artifacts, `${name}.png`)
+  fs.rmSync(picture, { force: true })
+  const { stats, log } = runGodot({ ...job, mode: 'rects', picture, ...more }, { draw: true })
+  assert.deepEqual(log, [])
+  return [fs.readFileSync(picture), stats.waiting]
+}
+step('what goes does not show in the next picture', () => {
+  const shot = (name, more) => shoot(goes, `goes-${name}`, more)
+  const batch = path.join(artifacts, 'goes.stays.batch')
+  fs.writeFileSync(batch, Buffer.from(stays, 'base64'))
+  const [[full], [left, waiting], [fresh]] = [shot('full'), shot('left', { leave: removal(goes.chrome.nodes.find((n) => n.attributes?.id === 'goes').id) }), shot('fresh', { batch })]
+  assert.ok(waiting > 0, 'before everything is freed')
+  assert.ok(!full.equals(fresh) && left.equals(fresh), 'the same picture as without it')
+})
+const canvas = (color) => preparePage('canvas', { html: '<p>Text</p>', css: `body { background: ${color} }` })
+const lime = shoot(await canvas('lime'), 'canvas-lime')[0]
+const red = await canvas('red')
+step('a new background of body is in the next picture', () => {
+  const change = new ChangeBatch()
+  change.setAttribute(red.chrome.nodes.find((node) => node.tag === 'body').id, 'style', 'background: lime')
+  const [before, after] = [{}, { leave: packBatch(change.take()).toString('base64') }].map((more, index) => shoot(red, `canvas-${index}`, more)[0])
+  assert.ok(!before.equals(lime) && after.equals(lime), 'the same picture as with this background from the start')
+})
+const visited = await preparePage('visited', {
+  html: `<main>${Array.from({ length: 700 }, (_, index) => `<div><p>Row ${index} <b>bold</b></p><input value="${index}"></div>`).join('')}</main>`,
+  css: 'div { border: 1px solid; overflow: hidden; border-radius: 4px }',
+})
+// The root stays, as in an app.
+const goers = visited.chrome.nodes.slice(visited.chrome.nodes.findIndex((node) => node.tag === 'main'))
+step('a change goes first while a page is freed', () => {
+  const change = new ChangeBatch()
+  change.setAttribute(1, 'style', 'color: red')
+  const next = packBatch(change.take()).toString('base64')
+  const { waiting, log } = runGodot({ ...visited.job, mode: 'rects', leave: removal(goers[0].id), next }, { draw: true })
+  assert.ok(waiting[0] > 256 && waiting[1] === waiting[0] && waiting[2] < waiting[1], `with the change, before its picture and after it: ${waiting}`)
+  assert.deepEqual(log, [])
+})
+step('a page that goes is freed in parts, and gives all of its memory back', () => {
+  const visits = { visits: 200, leave: removal(goers[0].id), again: mountBatch(goers).toString('base64') }
+  const { memory, waiting, changed, most, outside, freed, log } = runGodot({ ...visited.job, mode: 'visits', ...visits }, { timeout: 300_000 })
+  const parts = waiting.slice(1).map((left, index) => waiting[index] - left)
+  assert.ok(waiting[0] > 1400 && Math.max(...parts) <= Math.max(256, waiting[0] / 16), `in parts: ${waiting}`)
+  assert.deepEqual([...new Set(changed)], [1], 'one new picture, and none for what is freed later')
+  // The first visits fill caches.
+  const [early, late] = [memory.slice(20, 40), memory.slice(-20)].map((part) => [0, 1].map((kind) => Math.max(...part.map((bytes) => bytes[kind]))))
+  late.forEach((bytes, kind) => assert.ok(bytes <= early[kind] + 32 * 1024, `${['engine', 'Godot'][kind]}: ${early[kind]} bytes, then ${bytes}`))
+  assert.ok(most > waiting[0] && most <= 16384, `in one frame at most ${most} wait`)
+  assert.ok(outside[0] > 0 && freed > 0)
+  assert.deepEqual(outside.slice(1), [0, 0], 'outside the tree nothing waits')
+  // Godot reports an item or a text that nobody freed.
+  assert.deepEqual(log, [])
+  console.log(`     ${waiting.join(' ')} wait after each frame; KiB in the engine and in Godot: ${early.map((bytes) => bytes >> 10)}, then ${late.map((bytes) => bytes >> 10)}`)
 })
 
 // ------------------------------------------------ two fingers on a touch pad

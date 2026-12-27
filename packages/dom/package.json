@@ -64,8 +64,10 @@
     "test:nuxt": "node scripts/nuxt-test.mjs",
     "test:phone": "node scripts/phone.mjs",
     "test:windows": "node scripts/windows.mjs",
+    "test:screens": "node scripts/screens.mjs",
     "test:desktop": "node scripts/desktop.mjs",
-    "test:cookies": "node scripts/cookies.mjs"
+    "test:cookies": "node scripts/cookies.mjs",
+    "by-hand": "node scripts/by-hand.mjs"
   },
   "dependencies": {
     "@vue-godot/browser": "^0.0.4",

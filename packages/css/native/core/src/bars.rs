@@ -4,7 +4,7 @@
 //! A bar exists only while it shows, so a page at rest and a device without a mouse have nothing to do here.
 
 use crate::dom::{NodeId, NONE};
-use crate::engine::Engine;
+use crate::engine::{is_gone, Engine};
 use crate::host::{mask, BoxPaint, ItemState};
 use crate::input::Gesture;
 use crate::paint::{borders, unmapped};
@@ -115,18 +115,17 @@ impl Engine {
         }
     }
 
-    /// The node goes away.
-    pub fn forget_bars(&mut self, node: NodeId) {
-        if self.holds_bar(node) {
-            self.release_bar();
-        }
-        for bar in std::mem::take(&mut self.scroll.bars) {
-            if bar.id.0 != node {
-                self.scroll.bars.push(bar);
-            } else if bar.item != 0 {
-                self.host.free_item(bar.item);
+    /// Nodes went away.
+    pub fn forget_bars(&mut self) {
+        let (nodes, host) = (&self.nodes, &mut self.host);
+        self.scroll.grip.take_if(|grip| is_gone(nodes, grip.id.0));
+        self.scroll.bars.retain(|bar| {
+            let stays = !is_gone(nodes, bar.id.0);
+            if !stays && bar.item != 0 {
+                host.free_item(bar.item);
             }
-        }
+            stays
+        });
     }
 
     /// Whether the user wants scroll bars at all.
@@ -230,10 +229,7 @@ impl Engine {
     /// Whether the thumb has to be light. The background of the box says so, whatever is behind it.
     fn is_dark(&self, node: NodeId) -> bool {
         let style = &self.nodes[node as usize].style;
-        let back = match self.canvas {
-            _ if node != self.root => style.background,
-            [html, body] => if html.a > 0.0 { html } else { body },
-        };
+        let back = if node == self.root { self.canvas.1 } else { style.background };
         if back.a > 0.0 {
             let Rgba { r, g, b, .. } = back.clamped();
             return r.max(g).max(b) + r.min(g).min(b) <= 1.0;

@@ -4,7 +4,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { chromium } from 'playwright-core'
-import { pageDocument } from '../../css/scripts/lib.mjs'
+import { NOTCH, pageDocument } from '../../css/scripts/lib.mjs'
 import { artifacts, bundle, createProject, report, root, runProject, surfaceJob, VIEWPORT } from './lib.mjs'
 
 const source = ['desktop.ts', 'desktop-page.ts'].map((name) => fs.readFileSync(path.join(root, 'bench', name), 'utf8')).join('\n')
@@ -25,7 +25,7 @@ async function inChrome() {
       // Playwright has no side buttons.
       if (values[0] === 'back') return session.send('Input.dispatchMouseEvent', { type: kind === 'down' ? 'mousePressed' : 'mouseReleased', x: at[0], y: at[1], button: 'back', buttons: kind === 'down' ? 8 : 0, clickCount: 1 })
       if (kind === 'down' || kind === 'up') return mouse[kind]({ button: values[0], clickCount: values[1] })
-      if (kind === 'wheel') return mouse.wheel(0, 100)
+      if (kind === 'wheel') return mouse.wheel(0, NOTCH)
       const [name, held] = values
       const keys = Object.entries({ alt: 'Alt', command: 'ControlOrMeta', ctrl: 'Control', shift: 'Shift' }).filter(([key]) => held[key]).map(([, key]) => key)
       return keyboard.press([...keys, name].join('+'))

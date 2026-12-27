@@ -7,7 +7,7 @@ export interface DesktopInput {
   /** `count` is for Chrome: which press in a row it is. Godot counts itself. */
   down(button?: ButtonName, count?: number): Promise<void>
   up(button?: ButtonName, count?: number): Promise<void>
-  /** One notch down, of 100 pixels. */
+  /** One notch down, of as many pixels as in Chrome on the system. */
   wheel(): Promise<void>
   key(name: string, held?: Held): Promise<void>
 }
@@ -156,7 +156,7 @@ export async function runDesktopPage(document: Document, input: DesktopInput): P
   const cross = (event: Event): void => void crossed.push(`${event.type} ${name(event.target)}`)
   const crossings = ['pointerover', 'pointerout', 'mouseover', 'mouseout', 'pointermove', 'mousemove']
   const under = (): unknown => [Array.from(document.querySelectorAll('p:hover'), name), apart(crossed.splice(0))]
-  await input.move(middle(list)[0], list.getBoundingClientRect().y + 150)
+  await input.move(middle(list)[0], list.getBoundingClientRect().y + 180)
   for (const type of crossings) list.addEventListener(type, cross)
   const turned: unknown[] = []
   const turn = (event: WheelEvent): void => void turned.push([event.deltaX, event.deltaY, event.deltaMode, event.cancelable, name(event.target)])

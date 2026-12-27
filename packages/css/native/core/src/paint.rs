@@ -100,7 +100,27 @@ impl Engine {
         self.paint_bars();
     }
 
+    /// `html` draws the background of the page, and `body` its own only while it is not that one.
+    fn follow_canvas(&mut self) {
+        let canvas = self.page_background();
+        if canvas == self.canvas {
+            return;
+        }
+        self.canvas = canvas;
+        for node in [self.root, self.body()] {
+            if node != NONE {
+                self.redraw(node);
+            }
+        }
+    }
+
+    /// The background that a box draws itself.
+    fn own_background(&self, node: NodeId, style: &Style) -> Rgba {
+        if node == self.canvas.0 { Rgba::TRANSPARENT } else { style.background.clamped() }
+    }
+
     fn paint_boxes(&mut self) {
+        self.follow_canvas();
         self.paint_dirty = false;
         self.scroll.pinned.clear();
         self.scroll.sleeved.clear();
@@ -339,7 +359,7 @@ impl Engine {
                 let cover = style.mask.clone().filter(|m| m.masks());
                 match cover {
                     Some(cover) if next.masked == 0 => {
-                        self.draw_layers(node, item, &cover, &style, [0.0; 2], size, [0.0; 4], Some(style.background.clamped()));
+                        self.draw_layers(node, item, &cover, &style, [0.0; 2], size, [0.0; 4], Some(self.own_background(node, &style)));
                     }
                     cover => {
                         if let Some(cover) = cover {
@@ -746,12 +766,12 @@ impl Engine {
     pub fn draw_decoration(&mut self, node: NodeId, item: u32, style: &Style, at: [f32; 2], size: [f32; 2]) {
         let radius = radii(style, size);
         let plain = BoxPaint { x: at[0], y: at[1], radius, ..BoxPaint::plain(size) };
-        let canvas = if self.canvas[0].a > 0.0 { self.canvas[0] } else { self.canvas[1] };
-        if node == self.root && canvas.a > 0.0 {
-            self.host.draw_box(item, &BoxPaint { fill: canvas.clamped(), radius: [[0.0; 2]; 4], ..plain });
+        if node == self.root && self.canvas.1.a > 0.0 {
+            self.host.draw_box(item, &BoxPaint { fill: self.canvas.1.clamped(), radius: [[0.0; 2]; 4], ..plain });
         }
+        let background = self.own_background(node, style);
         // Below an opaque background nobody sees the difference.
-        let hollow = style.background.a < 1.0 && !self.is_blurred(node);
+        let hollow = background.a < 1.0 && !self.is_blurred(node);
         for shadow in style.shadows.iter().rev().filter(|s| !s.inset && s.is_visible()) {
             self.host.draw_box(
                 item,
@@ -760,8 +780,8 @@ impl Engine {
         }
         if let Some(polygon) = &style.polygon {
             let corners: Vec<[f32; 2]> = polygon.iter().map(|(x, y)| [at[0] + x.at(size[0]), at[1] + y.at(size[1])]).collect();
-            if style.background.a > 0.0 {
-                self.host.draw_polygon(item, &corners, style.background.clamped());
+            if background.a > 0.0 {
+                self.host.draw_polygon(item, &corners, background);
             }
             return;
         }
@@ -774,7 +794,7 @@ impl Engine {
         let has_border = border.iter().zip(&border_color).any(|(w, c)| *w > 0.0 && c.a > 0.0);
         let layers = style.layers.as_deref();
         // The background shows only through the letters, which is not possible here: leave it out.
-        let fill = if layers.is_some_and(|l| l.text_only) { Rgba::TRANSPARENT } else { style.background.clamped() };
+        let fill = if layers.is_some_and(|l| l.text_only) { Rgba::TRANSPARENT } else { background };
         if let Some(layers) = layers.filter(|l| l.shows() && !l.text_only) {
             if fill.a > 0.0 {
                 self.host.draw_box(item, &BoxPaint { fill, ..plain });

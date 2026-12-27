@@ -2,7 +2,7 @@
  * `ElementHost` over the `CssSurface` of the add-on. This file runs only inside
  * Godot, so it has its own entry: `@vue-godot/css/host`.
  */
-import { Callable, ClassDB, type Control, PackedByteArray, type PackedFloat32Array, PackedInt32Array, type Rect2, type Texture2D, Vector2, Vector4 } from 'godot'
+import { Callable, ClassDB, type Control, PackedByteArray, type PackedFloat32Array, PackedInt32Array, type Rect2, type Texture2D, Vector2, Vector4, type Window, is_instance_valid } from 'godot'
 import type {
   BoxMetrics,
   ElementHost,
@@ -60,6 +60,7 @@ export interface CssSurface extends Control {
   get_computed_value(id: number, property: string, pseudo: number): string
   set_texture(id: number, texture: Texture2D | null): void
   set_control(id: number, control: Control | null): void
+  get_caret_rect(): Rect2
 }
 
 const BEHAVIOR = { auto: 0, instant: 1, smooth: 2 } as const
@@ -78,6 +79,7 @@ const LAYER = { modal: 0, auto: 1, manual: 2 } as const
 export class SurfaceHost implements ElementHost {
   readonly batch = new ChangeBatch()
   onEvent: ((event: HostEvent) => EventAnswer) | null = null
+  onWindowBlur: (() => void) | null = null
 
   /** The Godot control of the document. The caller adds it to the scene tree. */
   readonly control: Control
@@ -100,6 +102,21 @@ export class SurfaceHost implements ElementHost {
     }
   })
 
+  /** The window that shows the surface now. */
+  private window: Window | null = null
+  private blurred = false
+  private readonly windowFocused = new Callable(() => void (this.blurred = false))
+  // To open a list can bring the app and its window to the front. A window that loses the keyboard on the way and gets it back lost nothing.
+  private readonly windowBlurred = new Callable(() => {
+    this.blurred = true
+    this.tellBlur.call_deferred()
+  })
+  private readonly tellBlur = new Callable(() => {
+    if (!this.blurred) return
+    this.blurred = false
+    this.onWindowBlur?.()
+  })
+
   constructor() {
     if (!ClassDB.class_exists('CssSurface')) {
       throw new Error('The vuegodot_css add-on is not loaded. Copy it to res://addons and enable this platform in its .gdextension file.')
@@ -108,8 +125,20 @@ export class SurfaceHost implements ElementHost {
     this.surface = surface
     this.control = surface
     surface.add_user_signal(KEYBOARD_INPUT_SIGNAL)
+    surface.tree_entered.connect(new Callable(() => this.followWindow(surface.get_window())))
+    surface.tree_exiting.connect(new Callable(() => this.followWindow(null)))
     this.batch.onFirst = () => void Promise.resolve().then(() => this.flush())
     surface.set_event_listener(new Callable((json) => this.receive(JSON.parse(String(json)) as HostEvent)))
+  }
+
+  private followWindow(window: Window | null): void {
+    const { window: old, windowFocused, windowBlurred } = this
+    old?.focus_entered.disconnect(windowFocused)
+    old?.focus_exited.disconnect(windowBlurred)
+    this.window = window
+    this.blurred = false
+    window?.focus_entered.connect(windowFocused)
+    window?.focus_exited.connect(windowBlurred)
   }
 
   private receive(event: HostEvent): boolean {
@@ -119,6 +148,10 @@ export class SurfaceHost implements ElementHost {
       // The engine acts on the event right after this, so it has to know what the listener changed.
       this.flush()
     }
+  }
+
+  get isGone(): boolean {
+    return !this.surface || !is_instance_valid(this.surface)
   }
 
   /** The surface with every change applied. */
@@ -269,6 +302,12 @@ export class SurfaceHost implements ElementHost {
     this.ready().edit_text(id, inputType, text)
   }
 
+  /** The text caret of the field with the focus, in the pixels of the surface. Null without one. */
+  getCaretRect(): Rect | null {
+    const { position, size } = this.ready().get_caret_rect()
+    return size.x < 0 ? null : { x: position.x, y: position.y, width: size.x, height: size.y }
+  }
+
   // ------------------------------------------------------------- selection
   getSelection(): PageSelection | null {
     const [anchor, from, focus, to] = this.ready().get_selection().toTypedArray()
@@ -288,9 +327,12 @@ export class SurfaceHost implements ElementHost {
   dispose(): void {
     const { surface } = this
     if (!surface) return
+    const { isGone } = this
     this.surface = null
     this.onEvent = null
+    this.onWindowBlur = null
     this.batch.onFirst = null
+    if (isGone) return
     surface.set_event_listener(new Callable())
     surface.queue_free()
   }

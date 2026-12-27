@@ -30,6 +30,13 @@ const exampleSmokeApps = [
     marker: '[vue-godot-smoke] game-ui-demo passed',
   },
   {
+    // Without the add-on of `@vue-godot/css`, so only the screen of Godot nodes.
+    id: 'screen-3d-demo',
+    workspace: 'screen-3d-demo',
+    dir: path.join(repoRoot, 'apps/screen-3d-demo'),
+    marker: '[vue-godot-smoke] screen-3d-demo passed',
+  },
+  {
     id: 'template-ref',
     workspace: '@vue-godot/example-template-ref',
     dir: path.join(repoRoot, 'apps/template-ref'),

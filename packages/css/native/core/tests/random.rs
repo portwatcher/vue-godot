@@ -541,8 +541,10 @@ impl Run {
             self.page.engine.remove(id);
         }
         self.page.flush();
+        assert_eq!(self.page.engine.sweep(usize::MAX), 0);
         let engine = &self.page.engine;
         assert!(engine.nodes.iter().all(|n| n.flags & flag::LIVE == 0), "nodes stay");
+        assert!(engine.nodes.iter().all(|n| n.element.is_none() && n.text.is_none() && n.layout.is_none()), "their memory stays");
         assert!(engine.moving.is_empty() && engine.containers.is_empty() && engine.controls.is_empty(), "lists stay");
         let log = self.page.log.borrow();
         assert_eq!((log.live_items, log.live_paragraphs), (0, 0), "items and paragraphs stay");
@@ -554,6 +556,7 @@ fn any(seed: u64, log: Arc<Mutex<Vec<String>>>) {
     for _ in 0..STEPS {
         if run.random.one_in(3) { run.act() } else { run.change(true) }
         if run.random.one_in(4) {
+            run.page.engine.sweep(run.random.below(20));
             run.frame();
             run.check_places();
             run.check_boxes();

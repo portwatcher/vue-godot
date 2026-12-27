@@ -66,8 +66,8 @@ export function installManualScheduler() {
       }
       now = end
     },
-    flushFrames() {
-      for (let i = 0; i < 10 && frames.length; i++) {
+    flushFrames(most = 10) {
+      for (let i = 0; i < most && frames.length; i++) {
         const batch = frames
         frames = []
         for (const entry of batch) if (!entry.cancelled) entry.callback()

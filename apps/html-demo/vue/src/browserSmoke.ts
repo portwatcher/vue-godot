@@ -20,6 +20,7 @@ import {
   stopDeviceSensorEvents,
 } from '@vue-godot/browser'
 import { GodotMediaStreamPlayer } from '@vue-godot/browser/media-player'
+import { Screen3D } from '@vue-godot/browser/screen-3d'
 import {
   DeviceCapabilityError,
   DeviceCapabilityRegistry,
@@ -60,6 +61,7 @@ export const requiredBrowserSmokeNames = [
   'MessageChannel',
   'BroadcastChannel',
   'MediaStream',
+  'Screen3D',
   'AbortSignal',
   'navigator.languages',
   'window',
@@ -225,6 +227,20 @@ export async function runBrowserSmokeTests(
     )
   } catch (error) {
     results.push(failFromError('MediaStream', error))
+  }
+
+  try {
+    const screen = new Screen3D({ resolution: [640, 360], width: 1.6 })
+    const size = screen.texture.get_size()
+    const height = screen.node.get_aabb().size.y
+    screen.dispose()
+    results.push(
+      size.x === 640 && size.y === 360 && Math.abs(height - 0.9) < 0.001
+        ? pass('Screen3D', 'ok')
+        : fail('Screen3D', `${size.x} x ${size.y}, ${height} m`),
+    )
+  } catch (error) {
+    results.push(failFromError('Screen3D', error))
   }
 
   try {

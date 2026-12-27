@@ -12,8 +12,12 @@ import {
   runAsync,
 } from '../smoke-utils.mjs'
 import { runOnAndroid } from './android-suite.mjs'
+import { runAsMacApp } from './export-suite.mjs'
 
 const RUN_TIMEOUT_MS = 90_000
+
+/** What `rendering_method` of Godot can be. */
+export const RENDERERS = ['forward_plus', 'mobile', 'gl_compatibility']
 
 function writeProject(projectDir, trustedCertificate, renderer) {
   if (trustedCertificate) {
@@ -88,14 +92,58 @@ async function runHere(
   return `${result.stdout}\n${result.stderr}`
 }
 
+/** Puts the suite into an empty folder as a project of Godot. The options are the ones of runSuite(). */
+export async function writeSuite(
+  projectDir,
+  suite,
+  { trustedCertificate, addons = [], files = {}, renderer = 'gl_compatibility' },
+) {
+  writeProject(projectDir, trustedCertificate, renderer)
+  await build({
+    root: path.dirname(suite),
+    configFile: false,
+    logLevel: 'warn',
+    plugins: [commonJsBundleFormat()],
+    // Vue asks for it.
+    define: {
+      'process.env.NODE_ENV': '"development"',
+      __VUE_OPTIONS_API__: 'true',
+      __VUE_PROD_DEVTOOLS__: 'false',
+      __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: 'false',
+    },
+    build: {
+      lib: { entry: suite, formats: ['cjs'], fileName: () => 'app.js' },
+      outDir: path.join(projectDir, 'dist'),
+      emptyOutDir: true,
+      minify: process.env.MINIFY === '1',
+      target: 'es2020',
+      rollupOptions: { external: ['godot'], output: { exports: 'named' } },
+    },
+  })
+  installBuiltRuntime(projectDir)
+  for (const addon of addons) installAddon(projectDir, addon)
+  for (const [name, source] of Object.entries(files)) {
+    fs.copyFileSync(source, path.join(projectDir, name))
+  }
+}
+
+/** Whether every case passed, without an error in a script of Godot. */
+export function hasPassed(output) {
+  const summary = /\[runtime-suite\] DONE passed=(\d+) failed=(\d+)/.exec(output)
+  // Godot goes on after an error in GDScript, and the function returns the zero of its type.
+  return summary !== null && summary[2] === '0' && summary[1] !== '0' && !output.includes('SCRIPT ERROR')
+}
+
 /**
- * Resolves to whether every case passed.
+ * Resolves to whether every case passed, without an error in a script of Godot.
  *
  * `trustedCertificate` is the PEM text of one that Godot trusts, `env` what the suite
- * reads, `addons` the directories of more add-ons. Godot draws only with a
+ * reads, `addons` the directories of more add-ons, and `files` has more files of the
+ * project, by their name in it. Godot draws only with a
  * `renderer`, such as `mobile`, and shows no window then on a Mac.
  *
- * With `android` the suite is an app on the device of `ANDROID_SERIAL`, and
+ * With `isExported` the suite is a release app of this Mac, without a renderer.
+ * With `android` it is an app on the device of `ANDROID_SERIAL`, and
  * `android.ports` of this computer are there at 127.0.0.1 for TCP.
  */
 export async function runSuite(
@@ -105,45 +153,35 @@ export async function runSuite(
     trustedCertificate,
     env = {},
     addons = [],
+    files = {},
     godotArguments = [],
     renderer,
     timeout = RUN_TIMEOUT_MS,
     android,
+    isExported = false,
   },
 ) {
   const name = path.relative(repoRoot, suite)
   const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-browser-'))
   try {
-    writeProject(projectDir, trustedCertificate, renderer ?? 'gl_compatibility')
-    await build({
-      root: path.dirname(suite),
-      configFile: false,
-      logLevel: 'warn',
-      plugins: [commonJsBundleFormat()],
-      build: {
-        lib: { entry: suite, formats: ['cjs'], fileName: () => 'app.js' },
-        outDir: path.join(projectDir, 'dist'),
-        emptyOutDir: true,
-        minify: process.env.MINIFY === '1',
-        target: 'es2020',
-        rollupOptions: { external: ['godot'], output: { exports: 'named' } },
-      },
+    await writeSuite(projectDir, suite, {
+      trustedCertificate,
+      addons,
+      files,
+      renderer,
     })
-    installBuiltRuntime(projectDir)
-    for (const addon of addons) installAddon(projectDir, addon)
 
     const output = android
       ? await runOnAndroid(godot, projectDir, { env, renderer, timeout, ...android })
-      : await runHere(godot, projectDir, {
-          env,
-          godotArguments,
-          renderer,
-          timeout,
-        })
-    const summary = /\[runtime-suite\] DONE passed=(\d+) failed=(\d+)/.exec(
-      output,
-    )
-    const failed = !summary || summary[2] !== '0' || summary[1] === '0'
+      : isExported
+        ? await runAsMacApp(godot, projectDir, { env, timeout })
+        : await runHere(godot, projectDir, {
+            env,
+            godotArguments,
+            renderer,
+            timeout,
+          })
+    const failed = !hasPassed(output)
     console.log(
       failed || process.env.VERBOSE
         ? output

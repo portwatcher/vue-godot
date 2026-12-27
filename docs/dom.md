@@ -51,7 +51,8 @@ showed each picture. `scripts/scroll-sum.mjs` makes the tables.
 The test `delay` shows it: it sends keys through the input queue of Godot and counts the pictures drawn between the event and the update of Vue.
 With 0.3.0 on a MacBook that is 1 for each key; 0 would be an update in the same frame.
 
-No number comes from a phone yet.
+On a phone with Android 11 and 90 Hz, fingers of the system dragged and threw that list with the Compatibility renderer: 1,129 pictures,
+a median of 11.1 ms from one to the next, and none dropped.
 
 ## Architecture
 
@@ -94,14 +95,19 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
   when there is more space, with the font and the colors of the control, and the page behind does not get darker. On a touch screen they are a sheet in the middle.
   A list stays inside the window of its document, so a small window gets a list that scrolls. A new size of the window closes it.
   When something scrolls below it, it goes with its control. In a modal dialog it opens above the dialog, may be larger, and closes first.
+- **When the window loses the keyboard**, for example to another app, the list of a `<select>`, the palette of a color field, the context menu and
+  the text of a `title` close, as in Chrome. The value stays as it was, the page gets no event, and the control keeps the focus. A `<dialog>` and the
+  message below a control stay. The host listens to `focus_exited` of the Godot `Window`, so this needs no other package. On Android the signal
+  comes when the app goes to the background. A window that never takes the keyboard (`focus: 'never'` in `@vue-godot/desktop`) cannot lose it: there a press
+  beside the list closes it. What `document.platform` opens belongs to the app.
 - **Keys of a `<select>`** are those of Chrome on Windows and Linux, on every system. Closed: arrows, Home, End, the Page keys and the first letters change the value;
   Space, Enter, F4 and Alt with an arrow open the list. Open: the same keys and the mouse move a mark, Enter, Space, Tab or a click take it, and Escape,
   Alt with an arrow or a click beside the list change nothing. Chrome on macOS opens the list of the system instead.
 - **A window that takes the keyboard only on demand** (`focus: 'on-demand'` in `@vue-godot/desktop`) learns from the page when the user works with the
   keys: while a text field has the focus, while the list of a `<select>` is open, and while the focus is on an element with `role="listbox"`, `option`,
   `textbox`, `searchbox` or `spinbutton`. A button, a link, a check box and a slider are done with the mouse and leave the keyboard to the other app.
-  Who came with the keys keeps them, for example with Tab from a field to its button. A click elsewhere gives them back, and so does Escape when
-  there is nothing to close.
+  Who came with the keys keeps them, for example with Tab from a field to its button. A click elsewhere gives them back when the button is up,
+  and so does Escape when there is nothing to close. When the window loses the keyboard while a list is open, the page is done with the keys too.
 - **`title`**: where `Environment.hover` is true, the text comes below the mouse when it rests for half a second. A press, a key, the wheel or
   ten seconds hide it. A `title` that changes meanwhile shows the new text the next time. Class for the app: `vg-tooltip`.
 - **The context menu of a text field** has Cut, Copy, Paste and Select all. It opens where `Environment.hover` is true, with the right button, the menu
@@ -137,7 +143,7 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 | `src/menu.ts` | The context menu |
 | `src/image.ts`, `src/audio.ts`, `src/video.ts`, `src/view.ts` | `<img>`, `<audio>`, `<video>` and `<godot-view>` |
 | `src/observers.ts`, `src/mutations.ts` | `ResizeObserver`, `IntersectionObserver`, `MutationObserver` |
-| `src/platform.ts`, `src/godot` | What the platform provides, and its Godot part: loaders for pictures and sounds, `SceneView` |
+| `src/platform.ts`, `src/godot` | What the platform provides, and its Godot part: loaders for pictures and sounds, `SceneView`, and `PageScreen3D` for a page in the 3D world |
 | `src/events.ts` | Event classes and the dispatch |
 | `src/bridge.ts` | The only file that talks to `ElementHost` |
 | `src/document.ts`, `src/window.ts`, `src/media.ts` | `document`, `matchMedia`, `getComputedStyle`, environment |
@@ -302,13 +308,23 @@ and counts their nodes. The elements that are left out elsewhere do nothing here
 
 ## Vapor
 
-Vapor is the compile mode of Vue 3.6 without a virtual DOM. A template becomes HTML text that is cloned, and one effect for each
-binding. `runtime-vapor` works on `document` directly, so it runs on this DOM without a renderer of ours. Tested with 3.6.0-rc.20.
+**Experimental and paused: nothing here is promised to work.** Vapor is the compile mode of Vue 3.6 without a virtual DOM, and
+[`vaporCompiler`](../packages/dom/README.md#vapor) compiles an app to it. The code and its tests stay in the package, off by default, and get
+no further work. Apps use the virtual DOM of Vue 3.5.
 
-**Decision: an option of the build, off by default.** [`vaporCompiler`](../packages/dom/README.md#vapor) compiles a whole app to Vapor
-without a change in its `.vue` files. The default stays the virtual DOM of Vue 3.5, for three reasons: 3.6 is a release candidate, Vue itself
-recommends Vapor for parts of an app or small new ones, and a page that mixes both modes in each row becomes slower.
-Look at the default again when Vue 3.6 is stable, Vue Router accepts it as a peer, and a phone has shown the gain. Nothing here was measured on a phone.
+The release candidates of Vue 3.6 still change the compiled format. 3.6.0-rc.21 reads the props of a component in another form than rc.20, so a
+package that was compiled before gets them wrong there: the pages in the Vapor `<RouterView>` of Vue Router 5.7.7, for example. And most component and icon
+libraries have no Vapor version, while a page that mixes both modes in each row becomes slower. Look at it again when Vue 3.6 is stable
+and the common component libraries have Vapor versions.
+
+`vaporCompiler` has two known problems, and they are not fixed during the pause:
+
+- It takes a name in a template as given when the script has that word anywhere: in a comment, in a string, or as `app.$t`. So a component with `$t()`
+  in its template becomes a Vapor component, and fails when it runs.
+- It compiles a component that gives its slot to a child as a function. When the child has a virtual DOM, the mount ends with an error.
+
+What follows is the evaluation with 3.6.0-rc.20. A template becomes HTML text that is cloned, and one effect for each binding.
+`runtime-vapor` works on `document` directly, so it runs on this DOM without a renderer of ours. Nothing was measured on a phone.
 
 ### What it costs and saves
 
@@ -467,6 +483,7 @@ every week. Or a `document` whose elements own Godot nodes, as this package does
 | A tap on a range slider makes no mouse events and no focus in Chrome | Here a range is like the other controls |
 | `getBoundingClientRect()`, `getClientRects()` and `offsetWidth` of an element with `display: inline` cover its text only: no padding, no border, no box inside. With a box and no text (a link around a picture) all numbers are 0, and `IntersectionObserver` never reports it | The engine reports the lines of the text. What is drawn is right. Give an element that is measured `inline-block`, `inline-flex` or `block`; buttons, fields and items of a flex or grid box are right without it |
 | `IntersectionObserver` compares with its root only | A scroll container in between does not clip |
+| When the window loses the keyboard, Chrome sends `blur` to the element with the focus and to `window`, and `document.hasFocus()` is false. Here the lists of the DOM close, and the page gets no event | The DOM does not pass it on yet |
 | Chrome sends `focusout` when the focused element is removed | The contract of the engine leaves it out |
 | Chrome sends `beforeinput` for Enter in a field with one line | Left out by the engine |
 | Chrome sends `scrollend` together with the `scroll` of a script, here it comes one frame later | The engine sends it, with its own frame |

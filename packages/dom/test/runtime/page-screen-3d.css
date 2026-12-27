@@ -1,0 +1,16 @@
+body { margin: 0; font-family: 'Inter Variable'; font-size: 20px; line-height: 30px; background: #eee }
+.clear { background: transparent }
+.page { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 16px }
+.button { padding: 8px 16px; background: #ddd }
+.button:hover { background: #0a0 }
+.field { width: 240px; padding: 4px 8px; background: #fff }
+.choice { width: 240px }
+.list { width: 240px; height: 90px; overflow-y: auto; background: #fff }
+.row { height: 30px }
+.half { width: 50vw; height: 10vh; background: #ccc }
+.track { width: 200px; height: 30px; background: #bbb; touch-action: none }
+.turning { width: 30px; height: 30px; background: #00f; animation: turn 1s linear infinite }
+.picture { width: 80px; height: 60px }
+@keyframes turn { to { transform: rotate(360deg) } }
+.wide { display: none }
+@media (min-width: 700px) { .wide { display: block } }

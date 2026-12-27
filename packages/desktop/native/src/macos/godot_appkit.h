@@ -25,4 +25,17 @@ bool prevents_activation(NSWindow *window);
 // no such method (the guard then does nothing).
 bool install_unbundled_activation_guard(bool (*skip)(void), void (*skipped)(void));
 
+// Hides the window and cancels its file dialogs. AppKit never answers a dialog
+// whose window was hidden, and does not show it again with the window
+// (measured on macOS 26), so whoever asked would wait forever.
+// Godot answers a dialog and then, one message later, activates the app and
+// shows the window (DisplayServer.window_move_to_foreground). That would undo
+// the hide and take the keyboard from another app, so it is left out once for
+// each dialog.
+void order_out(NSWindow *window);
+// Shows the window for the app itself, also while such an answer is on its way.
+void order_front(NSWindow *window, bool make_key);
+// A dialog hangs on the window. To order the window out would end it.
+bool has_dialog(NSWindow *window);
+
 } // namespace vgd_macos

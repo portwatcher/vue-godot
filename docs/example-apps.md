@@ -79,3 +79,19 @@ its test bed. It has no service code and no network access. It demonstrates:
   microphone permission, frame cap and idle mode
 - `npm run smoke` (headless), `npm run proof:macos` (real windows) and
   `npm run export:macos` (exported, signed app)
+
+## 3D Screen Demo
+
+`apps/screen-3d-demo` is a room with two [screens in the 3D world](screen-3d.md): a
+terminal of `@vue-godot/html` components and a curved television with a web page of
+`@vue-godot/dom`. It demonstrates:
+
+- a button, a text field, a list that scrolls and a select on each screen, and a
+  dialog on the television, with one state for both screens and the lamp
+- keys that belong to a screen while the player types, and to the game otherwise
+- a free mouse, and the first person with a captured mouse
+- `npm run smoke` (both screens with real input events, no window) and
+  `npm run bench` (the time of a frame with 0, 1, 4 and 9 screens)
+
+The smoke run of all demos has no add-on of `@vue-godot/css`: there the television
+stays empty.

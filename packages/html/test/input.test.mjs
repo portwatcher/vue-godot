@@ -210,3 +210,46 @@ test('Input falls back unsupported types to text behavior', () => {
   vnode.props.onTextChanged('grace@example.com')
   assert.deepEqual(emitted, [['update:modelValue', 'grace@example.com']])
 })
+
+/** An Input whose app keeps what it gets, as with `v-model.trim` and `v-model.number`. */
+function typeInto(modelModifiers, toModel) {
+  const props = { type: 'text', modelValue: '', modelModifiers }
+  const render = Input.setup(props, {
+    emit: (_event, value) => {
+      props.modelValue = toModel(value)
+    },
+  })
+  return {
+    props,
+    text: () => render().props.text,
+    type: (value) => render().props.onTextChanged(value),
+    leave: () => render().props.onFocusExited(),
+  }
+}
+
+test('v-model.trim leaves the spaces in the field until the focus has left', () => {
+  const field = typeInto({ trim: true }, (value) => value.trim())
+  field.type('a ')
+  assert.equal(field.props.modelValue, 'a')
+  assert.equal(field.text(), 'a ')
+  field.type('a b')
+  assert.equal(field.text(), 'a b')
+  field.type('a ')
+  field.leave()
+  assert.equal(field.text(), 'a')
+})
+
+test('v-model.number leaves the text of an unfinished number in the field', () => {
+  const field = typeInto({ number: true }, Number.parseFloat)
+  field.type('1.')
+  assert.equal(field.props.modelValue, 1)
+  assert.equal(field.text(), '1.')
+  field.type('1.50')
+  assert.equal(field.props.modelValue, 1.5)
+  assert.equal(field.text(), '1.50')
+  field.props.modelValue = 7
+  assert.equal(field.text(), 7)
+  field.type('2.')
+  field.leave()
+  assert.equal(field.text(), 2)
+})

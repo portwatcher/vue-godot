@@ -18,6 +18,7 @@ const expectedSmokeNames = [
   'MessageChannel',
   'BroadcastChannel',
   'MediaStream',
+  'Screen3D',
   'AbortSignal',
   'navigator.languages',
   'window',

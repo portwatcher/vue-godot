@@ -197,6 +197,29 @@ const fixtureApps = [
     },
   },
   {
+    id: 'screen-3d-demo',
+    entryComponent: 'App.vue',
+    requiredDependencies: [
+      '@vue-godot/browser',
+      '@vue-godot/css',
+      '@vue-godot/dom',
+      '@vue-godot/html',
+      '@vue-godot/runtime-tscn',
+      'vue',
+    ],
+    usesHtmlPlugin: true,
+    hasWebPage: true,
+    sources: {
+      'vue/src/main.ts': ["import './platform'", 'app.use(htmlPlugin', 'this.app?.unmount()'],
+      'vue/src/platform.ts': ['installBrowserAPIs()', 'installDom()'],
+      'vue/src/App.vue': ['<Screen3D', '@keyboard=', 'openPage(Television'],
+      'vue/src/Terminal.vue': ['<Input', '<Button', '<Select', '<ScrollView'],
+      'vue/src/page/television.ts': ['new PageScreen3D(', 'createWindowApp(', 'screen.dispose()'],
+      'vue/src/page/Television.vue': ['<input', '<button', '<select', '<ul', '<dialog'],
+      'vue/src/smoke.ts': ['screen-3d-demo passed'],
+    },
+  },
+  {
     id: 'godot-js-runtime-demo',
     standalone: true,
     requiredDependencies: [],
@@ -536,7 +559,10 @@ test('fixture app workspaces expose the regression build contract', () => {
       "import { commonJsBundleFormat } from '@vue-godot/runtime-tscn/bundle-format'",
       'commonJsBundleFormat(),',
       "chunkFileNames: 'chunks/[name].js'",
-      "alias: { vue: '@vue/runtime-core' }",
+      // A web page needs the DOM part of `vue`.
+      fixture.hasWebPage
+        ? 'vue({ include: pages })'
+        : "alias: { vue: '@vue/runtime-core' }",
     ]) {
       assertIncludes(viteConfig, marker, viteConfigPath)
     }

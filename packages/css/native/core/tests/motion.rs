@@ -59,6 +59,20 @@ fn an_opacity_transition_runs_without_drawing_and_sends_its_events() {
 }
 
 #[test]
+fn the_background_of_the_page_moves() {
+    let mut page = Page::new(&[(1, 0, "html", "", "display: block"), (2, 1, "body", "", "display: block; background: black; transition: background-color 100ms linear")]);
+    page.listen();
+    page.frame(0.0);
+    page.style(2, "display: block; background: white; transition: background-color 100ms linear");
+    page.flush();
+    assert_eq!(kinds(&page.frame(16.0)), ["transitionrun background-color", "transitionstart background-color"]);
+    page.frame(66.0);
+    let item = page.engine.item_of(page.engine.node_of(1));
+    let fill = page.log.borrow().boxes_in[&item][0].fill;
+    assert!(fill.r > 0.1 && fill.r < 0.9, "{fill:?}");
+}
+
+#[test]
 fn a_new_element_does_not_move_and_a_change_back_takes_the_time_that_passed() {
     let mut page = one("width: 100px; transition: width 100ms linear");
     assert!(page.engine.moving.is_empty());
@@ -291,6 +305,37 @@ fn a_moving_pseudo_element_is_on_the_list_once() {
         page.frame(f64::from(time) * 16.0);
         assert_eq!(page.engine.moving.len(), 2, "frame {time}");
     }
+}
+
+#[test]
+fn what_moves_goes_with_its_page_and_nobody_gets_its_place() {
+    let moving = "opacity: 0; background: red; height: 9px; transition: opacity 100ms linear";
+    let mut page = Page::new(&[(1, 0, "div", "", ""), (2, 1, "div", "", ""), (3, 2, "div", "", ""), (4, 2, "div", "", "animation: fade 100ms linear infinite"), (5, 1, "div", "", "")]);
+    page.listen();
+    for id in [3, 5] {
+        page.style(id, "opacity: 1; background: red; height: 9px; transition: opacity 100ms linear");
+    }
+    page.frame(0.0);
+    for id in [3, 5] {
+        page.style(id, moving);
+    }
+    page.flush();
+    page.frame(16.0);
+    assert_eq!(page.engine.moving.len(), 3);
+    page.engine.remove(2);
+    assert_eq!(page.engine.moving.len(), 1, "at once");
+    // New nodes take the slots while the memory of the old ones waits.
+    for id in [2, 3, 4] {
+        page.engine.create_element(id, "div");
+        page.engine.set_attribute(id, "style", Some("opacity: 0.5"));
+        page.engine.insert(id, 1, 0);
+    }
+    page.flush();
+    assert!(page.engine.sweep(1) > 0);
+    assert_eq!(page.engine.sweep(usize::MAX), 0);
+    assert!(kinds(&page.frame(50.0)).is_empty(), "no event of what went");
+    assert_eq!([2, 3, 4].map(|id| page.value(id, "opacity")), ["0.5"; 3]);
+    assert_eq!(kinds(&page.frame(120.0)), ["transitionend opacity"], "the other one goes on");
 }
 
 #[test]

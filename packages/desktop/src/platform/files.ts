@@ -79,7 +79,8 @@ function focusedWindow(): number | undefined {
 
 /**
  * Calls `closed` when the window goes away. On macOS the dialog hangs on its window, and Godot closes the window without
- * ending the dialog, so no answer may ever come. On Windows and Linux the dialog stays open without the window, and answers.
+ * ending the dialog, so no answer ever comes. The main window only hides, and the add-on cancels its dialog (`order_out` in
+ * godot_appkit.mm). On Windows and Linux the dialog stays open without the window, and answers.
  */
 function watchOwner(window: number | undefined, closed: () => void): () => void {
   if (window === undefined || currentDesktopPlatform() !== 'macos') return () => {}

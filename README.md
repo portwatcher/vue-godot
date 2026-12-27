@@ -196,7 +196,7 @@ builds, exports, and platform constraints.
 | [`@vue-godot/css`](./packages/css/README.md)                   | Style Godot apps with a native CSS engine (prototype)       |
 | [`@vue-godot/dom`](./packages/dom/README.md)                   | Run Vue web templates on the native CSS engine (prototype)  |
 | [`@vue-godot/browser`](./packages/browser/README.md)           | Use browser-like APIs such as `fetch`, `URL`, and `history` |
-| [`@vue-godot/webrtc`](./packages/webrtc/README.md)             | Connect to browsers with `RTCPeerConnection` (in progress)  |
+| [`@vue-godot/webrtc`](./packages/webrtc/README.md)             | WebRTC with `RTCPeerConnection`, on macOS and Android       |
 | [`@vue-godot/intl`](./packages/intl/README.md)                 | Format numbers, dates, and lists with `Intl`                |
 | [`@vue-godot/device`](./packages/device/README.md)             | Register typed native capability adapters                   |
 | [`@vue-godot/desktop`](./packages/desktop/README.md)           | Desktop windows, click passthrough, tray, browser sign-in   |
@@ -214,6 +214,8 @@ builds, exports, and platform constraints.
 - [`apps/game-ui-demo`](./apps/game-ui-demo) — HUD, input, media, settings, and
   inventory
 - [`apps/html-demo`](./apps/html-demo) — HTML-like components and browser APIs
+- [`apps/screen-3d-demo`](./apps/screen-3d-demo) — a room with two screens to click
+  and type on: one of Godot nodes, one with a web page
 
 Smaller examples cover Vue events, `v-model`, template refs, lifecycle hooks,
 and node ordering under [`apps`](./apps). See the
@@ -232,6 +234,7 @@ and node ordering under [`apps`](./apps). See the
 - [Permissions and exports](./docs/permissions.md) and
   [native plugins](./docs/plugins.md)
 - [Routing](./docs/routing.md) and [migration](./docs/migration.md)
+- [Screens in the 3D world](./docs/screen-3d.md)
 - Platform guides for [desktop](./docs/platforms/desktop.md),
   [Android](./docs/platforms/android.md), and [iOS](./docs/platforms/ios.md)
 - [Troubleshooting](./docs/troubleshooting.md)

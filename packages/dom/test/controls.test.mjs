@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
+import { Document } from '../dist/index.js'
+import { FakeHost } from '../dist/testing.js'
 import { document, ENVIRONMENT, host, inStep, testClipboard } from './setup.mjs'
 
 const { body } = document
@@ -229,6 +231,60 @@ test('validation: message on the screen, own texts, the invalid state', async ()
   await inStep(assert)
 })
 
+test('checkValidity: what limits a control, and what takes it out', async () => {
+  const cases = [
+    // Nothing limits these.
+    ['<input>', true], ['<input type="checkbox">', true], ['<input type="radio">', true], ['<textarea></textarea>', true],
+    ['<select><option value="">-</option></select>', true], ['<input type="range">', true], ['<input type="email">', true],
+    ['<input required>', false], ['<input required value="a">', true], ['<textarea required></textarea>', false],
+    ['<select required><option value="">-</option><option>1</option></select>', false], ['<select required><option>1</option></select>', true],
+    ['<input type="checkbox" required>', false], ['<input type="checkbox" required checked>', true],
+    ['<input pattern="[a-z]+" value="1">', false], ['<input pattern="[a-z]+" value="a">', true],
+    ['<input type="email" value="nobody">', false], ['<input type="url" value="nowhere">', false],
+    ['<input type="number" min="3" value="1">', false], ['<input type="number" max="3" value="4">', false],
+    ['<input type="number" value="1.5">', false], ['<input type="number" step="0.5" value="1.5">', true],
+    // The user cannot change these.
+    ['<input required disabled>', true], ['<input required readonly>', true], ['<fieldset disabled><p><input required></p></fieldset>', true],
+    ['<fieldset disabled><input type="checkbox"></fieldset>', true], ['<button required>b</button>', true],
+  ]
+  for (const [html, valid] of cases) {
+    const top = mount(html)
+    const control = top.localName === 'fieldset' ? top.querySelector('input') : top
+    const invalid = () => (host.flush(), (host.batch.nodes.get(control._id).state & 1024) !== 0)
+    const log = record(control, 'invalid')
+    assert.deepEqual([control.checkValidity(), log.length, invalid()], [valid, valid ? 0 : 1, !valid], html)
+    // A text of the page makes each control invalid that the user can change.
+    const changes = control.willValidate
+    control.setCustomValidity('No')
+    assert.deepEqual([control.checkValidity(), invalid(), control.validationMessage], [!changes, changes, changes ? 'No' : ''], html)
+    control.setCustomValidity('')
+    assert.deepEqual([control.checkValidity(), invalid()], [valid, !valid], html)
+  }
+  // A limit that comes and goes while the control is on the page.
+  const box = mount('<input type="checkbox">')
+  const state = () => (host.flush(), [box.checkValidity(), (host.batch.nodes.get(box._id).state & 1024) !== 0])
+  assert.deepEqual(state(), [true, false])
+  box.required = true
+  assert.deepEqual(state(), [false, true])
+  box.disabled = true
+  assert.deepEqual(state(), [true, false])
+  box.disabled = false
+  assert.deepEqual(state(), [false, true])
+  box.checked = true
+  assert.deepEqual(state(), [true, false])
+  box.checked = false
+  box.required = false
+  assert.deepEqual(state(), [true, false])
+  // A form asks all of its controls.
+  const form = mount('<form><input required><input type="checkbox"><input required></form>')
+  const log = record(form, 'invalid')
+  form.addEventListener('invalid', () => log.push('caught'), true)
+  assert.deepEqual([form.checkValidity(), log], [false, ['caught', 'caught']])
+  for (const input of form.elements) input.value = 'a'
+  assert.equal(form.checkValidity(), true)
+  await inStep(assert)
+})
+
 test('Enter submits without a button only from a single field', () => {
   let submits = 0
   const count = (event) => (event.preventDefault(), submits++)
@@ -454,6 +510,119 @@ test('the host knows when the user works with the keys', async () => {
     document.setEnvironment(ENVIRONMENT)
     body.innerHTML = ''
   }
+})
+
+test('a window that loses the keyboard closes the lists, the palette and the menu, and nothing of the page', async () => {
+  const mouse = { pointerType: 'mouse' }
+  const board = testClipboard()
+  const log = []
+  const TYPES = ['input', 'change', 'cancel', 'close', 'click', 'focusin', 'focusout', 'toggle']
+  const hear = (event) => log.push(event.type)
+  for (const type of TYPES) document.addEventListener(type, hear, true)
+  const open = () => document._bridge.overlays.size
+  const row = (index) => [...document._bridge.overlays].at(-1).root.querySelectorAll('[role=option]')[index]
+  try {
+    for (const hover of [true, false]) {
+      document.setEnvironment({ ...ENVIRONMENT, hover })
+      body.innerHTML = '<dialog><select><option>one</option><option>two</option></select><select multiple><option>a</option><option>b</option></select><input type="color" value="#ff0000"><input value="text"><input required></dialog>'
+      await inStep(assert)
+      const dialog = body.firstChild
+      const [choice, many, color, field] = dialog.children
+      dialog.showModal()
+      /** What is open and what the page heard, after the window lost the keyboard. */
+      const leave = () => {
+        log.length = 0
+        host.onWindowBlur()
+        return [open(), log.splice(0), dialog.open, host.topLayer.map(({ id }) => id)]
+      }
+      const DIALOG = [0, [], true, [dialog._id]]
+
+      // The mark is on another entry than the value, by the mouse and by the keys.
+      for (const byKeys of [false, true]) {
+        choice.focus()
+        host.tap(choice._id, mouse)
+        host.focus(row(0)._id)
+        if (byKeys) host.key(row(0)._id, 'ArrowDown')
+        assert.deepEqual([open(), host.keyboardInput], [1, true])
+        assert.deepEqual(leave(), DIALOG)
+        assert.deepEqual([choice.value, document.activeElement, host.keyboardInput], ['one', choice, false])
+      }
+      // What the user has taken in a list of many stays, and the page knows of it already.
+      many.focus()
+      host.tap(many._id, mouse)
+      log.length = 0
+      host.tap(row(1)._id, mouse)
+      assert.deepEqual([many.value, log], ['b', ['input', 'change']])
+      assert.deepEqual([leave(), many.value], [DIALOG, 'b'])
+      color.focus()
+      host.tap(color._id, mouse)
+      assert.equal(open(), 1)
+      assert.deepEqual([leave(), color.value], [DIALOG, '#ff0000'])
+
+      // The message below a control takes no press and goes alone. Chrome keeps it too.
+      const [empty] = dialog.querySelectorAll('input:invalid')
+      empty.reportValidity()
+      assert.deepEqual([leave()[0], document._bridge.overlays.values().next().value.root.className], [1, 'vg-validation'])
+      host.type(empty._id, 'x')
+      assert.equal(open(), 0)
+
+      // A field has nothing to close, so it stays as it is.
+      field.focus()
+      assert.deepEqual([leave(), document.activeElement, host.keyboardInput], [DIALOG, field, true])
+      if (hover) {
+        host.pointer('contextmenu', field._id, { ...mouse, button: 2, buttons: 2 })
+        assert.equal(open(), 1)
+        assert.deepEqual([leave(), document._bridge.menu, document.activeElement, host.keyboardInput], [DIALOG, null, field, true])
+      }
+      // The next list opens as before.
+      host.tap(choice._id, mouse)
+      host.tap(row(1)._id, mouse)
+      assert.deepEqual([choice.value, open()], ['two', 0])
+      dialog.close()
+      await inStep(assert)
+    }
+  } finally {
+    for (const type of TYPES) document.removeEventListener(type, hear, true)
+    document.setEnvironment(ENVIRONMENT)
+    board.restore()
+  }
+})
+
+test('with a mouse the engine tells about the right button, also when no page listens', () => {
+  const page = new Document()
+  const host = new FakeHost()
+  page.attach(host, ENVIRONMENT)
+  const listens = () => host.listened.has(`${page.documentElement._id} contextmenu`)
+  assert.equal(listens(), false)
+  page.setEnvironment({ ...ENVIRONMENT, hover: true })
+  assert.equal(listens(), true)
+  page.detach()
+})
+
+test('a page leaves a surface that is freed without a word to it', async () => {
+  const page = new Document()
+  const host = new FakeHost()
+  page.attach(host, { ...ENVIRONMENT, hover: true })
+  page.body.innerHTML = '<input value="one"><select><option>a</option></select>'
+  const [field, select] = page.body.children
+  field.focus()
+  select.showPicker()
+  assert.equal(page._bridge.overlays.size, 1)
+  // Every method of a freed object throws.
+  const gone = new Proxy(host, {
+    get: (target, name) => {
+      if (name === 'isGone') return true
+      if (name === 'batch') return target.batch
+      throw new Error(`${String(name)} of a freed surface`)
+    },
+  })
+  page._bridge.host = gone
+  page.detach()
+  assert.deepEqual([page._bridge.host, page._bridge.overlays.size, page._bridge.size], [null, 0, 0])
+  // Its app does not know yet.
+  field.value = 'two'
+  page.body.append(page.createElement('p'))
+  await inStep(assert)
 })
 
 test('context menu of a text field', async () => {

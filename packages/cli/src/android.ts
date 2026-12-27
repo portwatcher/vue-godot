@@ -1,9 +1,11 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import {
+  MICROPHONE_STREAM,
   parseExportPresets,
   parseGodotProjectSettings,
   parsePackedStrings,
+  readIfPresent,
   setGodotProjectSetting,
   settingIs,
 } from './godotConfig.js'
@@ -18,7 +20,7 @@ const FRAME_PACING = 'display/window/frame_pacing/android'
 /** Services that add a permission, and the calls that need them. */
 const SERVICES: ReadonlyArray<{ setting: string; calls: RegExp }> = [
   { setting: 'vue_godot_android/services/camera', calls: /\bopenCamera\b|requestDevicePermission\(\s*['"]camera/ },
-  { setting: 'vue_godot_android/services/microphone', calls: /\bstartMicrophoneCapture\b|requestDevicePermission\(\s*['"]microphone/ },
+  { setting: 'vue_godot_android/services/microphone', calls: new RegExp(`\\bstartMicrophoneCapture\\b|requestDevicePermission\\(\\s*['"]microphone|${MICROPHONE_STREAM.source}`) },
   { setting: 'vue_godot_android/services/notifications', calls: /\bshowNativeNotification\b|\bnew Notification\(|requestDevicePermission\(\s*['"]notifications/ },
   { setting: 'vue_godot_android/services/network_state', calls: /\b(getNetworkState|onNetworkChange)\b/ },
 ]
@@ -123,10 +125,6 @@ function readJavaVersion(home: string | undefined): string | null {
   const release = path.join(home, 'release')
   if (!fs.existsSync(release)) return null
   return /JAVA_VERSION="(\d+)/.exec(fs.readFileSync(release, 'utf-8'))?.[1] ?? null
-}
-
-function readIfPresent(file: string): string {
-  return fs.existsSync(file) ? fs.readFileSync(file, 'utf-8') : ''
 }
 
 /**

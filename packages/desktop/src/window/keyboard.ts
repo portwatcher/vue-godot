@@ -12,6 +12,7 @@ import {
   Color,
   Control,
   DisplayServer,
+  Input,
   InputEventKey,
   InputEventMouseButton,
   is_instance_valid,
@@ -38,6 +39,8 @@ export const KEYBOARD_INPUT_SIGNAL = 'vue_godot_keyboard_input_changed'
 
 const KEY_ESCAPE = 4194305
 const MOUSE_BUTTON_LEFT = 1
+/** The system knows that a mouse button is up before its event is here. After this many frames no event comes any more. */
+const LOST_RELEASE_FRAMES = 5
 const PANEL_HIDDEN_COLORS = [
   'font_color',
   'font_selected_color',
@@ -54,7 +57,10 @@ export interface KeyboardFocusController {
   setMode(mode: KeyboardFocusMode): void
   /** Make the window (or non-activating input panel) key for typing now. */
   begin(): boolean
-  /** Give up the keyboard; `restoreFocus` hands the focus back to the previous app (macOS fallback). */
+  /**
+   * Give up the keyboard; `restoreFocus` hands the focus back to the previous app (macOS fallback), but
+   * not when the user has gone on to another window meanwhile.
+   */
   end(options?: { restoreFocus?: boolean }): void
   onChange(
     handler: (active: boolean, detail: { restoredApp?: string }) => void,
@@ -315,6 +321,7 @@ export function createKeyboardFocusController(
   let panelCleanups: Array<() => void> = []
   let watchedPage: Control | null = null
   let stopWatchingPage: () => void = () => undefined
+  let stopWaiting: () => void = () => undefined
   const pendingFocusReleases = new Set<() => void>()
 
   const notify = (value: boolean, detail: { restoredApp?: string } = {}) => {
@@ -458,14 +465,33 @@ export function createKeyboardFocusController(
     }
   }
 
-  const endIfFocusLeftTextInput = () => {
-    if (sessionKind === 'none') {
+  /**
+   * Gives the keyboard back if no text field has the focus now. While a mouse button is down it asks again in the next
+   * frame: Godot takes the mouse away from a window that loses the keyboard, so a press would be no click and a drag
+   * would end. The release can get lost, for example when the system moves the window with this press.
+   */
+  const endIfFocusLeftTextInput = (framesUp = 0): void => {
+    stopWaiting()
+    if (
+      sessionKind === 'none' ||
+      isTextInputControl(host.node.gui_get_focus_owner())
+    ) {
       return
     }
-    const owner = host.node.gui_get_focus_owner()
-    if (!isTextInputControl(owner)) {
-      controller.end({ restoreFocus: true })
+    if (
+      sessionKind === 'fallback' &&
+      Number(Input.get_mouse_button_mask()) !== 0 &&
+      framesUp < LOST_RELEASE_FRAMES
+    ) {
+      const isUp =
+        DisplayServer.has_feature(DisplayServer.Feature.FEATURE_MOUSE) &&
+        Number(DisplayServer.mouse_get_button_state()) === 0
+      stopWaiting = scheduler().nextFrame(() =>
+        endIfFocusLeftTextInput(isUp ? framesUp + 1 : 0),
+      )
+      return
     }
+    controller.end({ restoreFocus: true })
   }
 
   const watchField = (control: Control) => {
@@ -473,7 +499,7 @@ export function createKeyboardFocusController(
     field = control
     fieldCleanups.push(
       connectSignal(control.focus_exited, () =>
-        scheduler().nextFrame(endIfFocusLeftTextInput),
+        scheduler().nextFrame(() => endIfFocusLeftTextInput()),
       ),
     )
     if (control.tree_exited) {
@@ -651,7 +677,7 @@ export function createKeyboardFocusController(
         if (isTextInputControl(control)) {
           takeKeyboard(control)
         } else if (field === control) {
-          controller.end({ restoreFocus: true })
+          endIfFocusLeftTextInput()
         }
       })
     })
@@ -845,13 +871,16 @@ export function createKeyboardFocusController(
         return
       }
       const prevKind = sessionKind
+      // A page closes its list when its window loses the keyboard. The window that has it now keeps it.
+      const restore = options.restoreFocus !== false && host.node.has_focus()
       sessionKind = 'none'
+      stopWaiting()
       cleanupPanelState(true)
       releaseField()
       host.node.unfocusable = mode !== 'normal'
       const restoredApp =
         prevKind === 'fallback'
-          ? endFallback(options.restoreFocus !== false)
+          ? endFallback(restore)
           : undefined
       notify(false, restoredApp ? { restoredApp } : {})
     },

@@ -77,8 +77,9 @@ elements, and `isNativeTag` and `isCustomElement` keep their defaults.
 | `createFilePicker(pickFiles, options?)` from `@vue-godot/dom/godot` | `platform.pickFiles` for `<input type="file">`: asks with `accept` and `multiple` of the field and reads the files |
 | `createStreamPlayer(options?)` from `@vue-godot/dom/godot` | `platform.playStream`: a `MediaStream` in `srcObject` of [`<video>` and `<audio>`](#video-of-a-call) |
 | `keepCookies(store)`, `createCookieFile(path?)` from `@vue-godot/dom/godot` | Cookies with an end stay for the next start |
+| `PageScreen3D` from `@vue-godot/dom/godot` | A page [on a mesh in the 3D world](#a-page-in-the-3d-world), with its own document |
 | `SceneView` from `@vue-godot/dom/godot` | A 3D scene for a `<godot-view>`. It renders only while it is on the screen. `AudioStreamPlayer3D` is heard from its camera |
-| `vaporCompiler(compiler, options?)` from `@vue-godot/dom/vapor` | For the build: compiles a whole app to [Vapor](#vapor) components without a change in its files |
+| `vaporCompiler(compiler, options?)` from `@vue-godot/dom/vapor` | Experimental and paused, do not build on it: compiles an app to [Vapor](#vapor) |
 | `FakeHost` from `@vue-godot/dom/testing` | An `ElementHost` without an engine for unit tests: tree, focus, text, selection, top layer, events |
 
 ### Pictures, sounds, files and Back
@@ -155,6 +156,9 @@ const words = { cut: 'Ausschneiden', copy: 'Kopieren', paste: 'Einfügen', selec
 document.menuText = (command) => words[command]
 ```
 
+An open list of a `<select>`, a palette and this menu close when the window loses the keyboard, for example to another app. The value
+stays, and the page gets no event. A `<dialog>` stays open. What `document.platform` opens, such as a date picker, is for the app to close.
+
 `getSelection()`, `selectstart`, `selectionchange` and `copy` work as in a browser for the text of the page that the mouse selects. Cmd+C,
 Ctrl+C or the right button copies it. A page that moves things with the mouse sets `user-select: none` on them, or prevents
 `pointerdown`: [these pages change](../../docs/dom.md#pages-that-change-with-the-selection-of-text). To copy something else than the text:
@@ -201,6 +205,39 @@ onBeforeUnmount(() => view.dispose())
 Set `isCustomElement: (tag) => tag === 'godot-view'` in the options of the Vue compiler. Pointer events arrive at the element.
 The scene and its `_process` stop while the element is outside the screen or the app is in the background.
 
+### A page in the 3D world
+
+The other way round: the page is in the scene, for example on a television in a room. The mouse, touches, the wheel and the
+keys work on it.
+
+```ts
+import { PageScreen3D } from '@vue-godot/dom/godot'
+import { createWindowApp } from '@vue-godot/dom/vue'
+
+const television = new PageScreen3D({ resolution: [1280, 720], width: 1.6, prepare: (host) => host.loadTable(appTable) })
+const app = createWindowApp(television.document, Television)
+app.mount(television.document.body)
+room.add_child(television.node)
+```
+
+| Option | Default | Description |
+|---|---|---|
+| `prepare(host)` | required | Gives the `SurfaceHost` its fonts and tables |
+| `document` | a new one | Its `platform` is that of the global document |
+| `dark`, `reducedMotion`, `hover` | `false`, `false`, `true` | For the media queries of the page |
+| the others | | Those of [`Screen3D`](../browser/README.md#screens-in-the-3d-world): `resolution`, `width`, `pixelRatio`, `target`, `mesh`, `transparent`, `keyboard`, `onKeyboard(active)`, … |
+
+| Member | Description |
+|---|---|
+| `document`, `host`, `node`, `screen` | The page, its engine, the `MeshInstance3D`, and the `Screen3D` |
+| `configure(changes)` | Another size, density, look or theme. The page gets its `resize` and the changes of `matchMedia` |
+| `releaseKeyboard()` | The keys go back to the game, and open lists close |
+| `toWorld(x, y)` | The place of a point of the page in the world |
+| `dispose()` | Frees the mesh and the engine. Unmount the app before |
+
+[The guide](../../docs/screen-3d.md) has the rules for pointers, keys and when the picture is drawn. A page on a
+screen needs version 0.0.14 or later of the engine add-on.
+
 ### Several windows
 
 The windows of an app share one script. Each one has its own `Document`, on its own `SurfaceHost`:
@@ -243,47 +280,10 @@ A `<template>` element keeps all of them, because Vue finds the nodes of a compi
 
 ### Vapor
 
-Vapor is the second compile mode of Vue 3.6: components without a virtual DOM. It is **off by default**, and Vue 3.6 is a
-release candidate. The [design document](../../docs/dom.md#vapor) has the measurements and says when it pays off.
-
-To compile a whole app with it, change the build and one line of the entry. The `.vue` files stay as they are:
-
-```ts
-// vite.config.ts
-import vue from '@vitejs/plugin-vue'
-import { vaporCompiler } from '@vue-godot/dom/vapor'
-import * as compiler from 'vue/compiler-sfc'
-
-export default {
-  plugins: [vue({
-    compiler: vaporCompiler(compiler, {
-      exclude: [/\/charts\//],
-      onSkip: (file, reason) => console.info(`${file} keeps the virtual DOM: ${reason}`),
-    }),
-  })],
-}
-```
-
-```ts
-// main.ts
-import { createApp, vaporInteropPlugin } from 'vue'
-
-createApp(App).use(vaporInteropPlugin).use(router).mount(document.body)
-```
-
-| Option | Description |
-|---|---|
-| `exclude` | Patterns for the paths of components that keep the virtual DOM |
-| `onSkip(file, reason)` | Hears of each component that keeps it for another reason |
-
-These keep the virtual DOM by themselves, because Vapor cannot run them: a component without `<script setup>`, with
-`getCurrentInstance()`, with a custom directive, with `@vue:mounted` and its relatives, with a property such as `$route` or `$t` in
-the template, and every file in `node_modules`. The `vapor` marker of Vue in a file always counts.
-
-The compiler sees one file at a time. Exclude a component yourself when a composable of it needs `getCurrentInstance()`
-(`tryOnMounted()` of VueUse then runs at once, not at the mount), or when a parent reads `$el` and other members of the
-public instance through a ref to it.
-Vue Router 4 does not accept the release candidate as a peer: npm needs an `overrides` entry for it.
+`vaporCompiler` from `@vue-godot/dom/vapor` compiles an app to Vapor, the mode of Vue 3.6 without a virtual DOM. It is **experimental and
+paused**: off by default, with two known problems that stay, and nothing is promised to work. The release candidates of Vue 3.6 still change the
+compiled format, and most component libraries have no Vapor version. We look at it again when Vue 3.6 is stable and the common
+component libraries have one. The [design document](../../docs/dom.md#vapor) has the problems and the measurements.
 
 ## Tests and tools
 
@@ -295,18 +295,20 @@ Vue Router 4 does not accept the release candidate as a peer: npm needs an `over
 | `npm run test:slice` | Two Vue pages in Chrome and on the engine with real taps, drags and keys: HTML, every box, events and focus after each step. Then checks on the engine alone. `-- --vapor` compiles both pages to Vapor components |
 | `npm run bench` | Cost of the renderers in `godot-js-runtime` |
 | `npm run bench:vapor` | The same pages with the virtual DOM of Vue 3.5 and 3.6, with Vapor, and mixed: time, heap and bundle. `-- --engine` adds the steps of the engine, `--starts`, `--rounds`, `--pages` and `--variants` choose the amount |
-| `npm run test:windows` | Two Godot windows with a document each, without a display: real input into both, dialogs, focus, sizes, nodes that move, and a window that closes |
+| `npm run test:windows` | Two Godot windows with a document each, without a display: real input into both, dialogs, focus, lists that close when the other window gets the keyboard, a press during which it goes there, sizes, nodes that move, and a window that closes |
+| `npm run test:screens` | Pages on 3D screens, without a display: a real mouse, fingers and keys, lists, sizes, and when a picture is drawn. `-- --pictures` draws with the three renderers of Godot and looks at the pixels, without a window on a Mac |
 | `npm run test:desktop` | One page with a real mouse and real keys, without a display: lists beside their control, their keys and places, also in a dialog, and scrolling by a script. A part of it also runs in Chrome (or `CHROME_BIN`) and has to give the same answers. `-- --draw` also takes pictures, without a window on a Mac |
 | `npm run test:phone` | One app that mounts 1,002 elements, scrolls a virtual list, types, counts the frames from a key to the update of Vue, opens a dialog and plays whole sounds from `http:`, `data:` and `blob:`, with the time of each part. `-- --export` makes the APK, `-- --run` runs it on the device in `ANDROID_SERIAL` |
+| `npm run by-hand` | Two windows and a tray icon for checks with a real mouse and real keys on macOS or Windows: wheel, IME, file dialog, a small transparent window, the scale of the display. What arrives goes to `.artifacts/by-hand/log.jsonl`, with pictures of both windows. `-- --check` only looks whether both pages are there, then quits. Also needs the native build of `packages/desktop` |
 
-`test:slice`, `test:windows`, `test:desktop`, `bench` and `bench:vapor` need `GODOT_BIN`, `GODOT_JS_RUNTIME` (an unpacked `addons/godot_js_runtime` of a release) and
-the native build of `packages/css`. `test:slice` also needs Google Chrome. The package needs the build of `packages/browser`, and that one of `packages/device`. They run on macOS only for now.
+`test:slice`, `test:windows`, `test:screens`, `test:desktop`, `by-hand`, `bench` and `bench:vapor` need `GODOT_BIN`, `GODOT_JS_RUNTIME` (an unpacked `addons/godot_js_runtime` of a release) and
+the native build of `packages/css`. `test:slice` also needs Google Chrome. The package needs the build of `packages/browser`, and that one of `packages/device`. All but `by-hand` run on macOS only for now.
 The APK also needs the Android build of `packages/css`, the Android export templates of Godot and a debug keystore. Its options come from a file that `--run` writes
 (`--tests`, `--rounds`, `--frames`), so a second run needs no other package.
 
 ## Requirements
 
-- Vue 3.5. For Vapor: Vue 3.6.0-rc.20 or later, and `@vitejs/plugin-vue` 5.2.4 or later
+- Vue 3.5
 - `godot-js-runtime` 0.4.0 or later, with `new Callable(object, name)`, and Godot 4.8 or later
 
 ## License

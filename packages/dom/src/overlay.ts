@@ -18,7 +18,8 @@ export class Overlay {
   constructor(
     readonly root: HTMLElement,
     readonly owner: Element,
-    private readonly kind: TopLayerKind,
+    /** `manual`: a text that takes no press. */
+    readonly kind: TopLayerKind,
     private readonly closed: () => void = () => {},
   ) {
     root._dismiss = () => this.close()
@@ -31,7 +32,7 @@ export class Overlay {
     if (!host || !page._id || this.shown) return false
     this.shown = true
     bridge.settle()
-    this.root._materialize(bridge, page._id, 0)
+    bridge.write(this.root, page._id)
     bridge.overlays.add(this)
     if (this.kind !== 'manual') bridge.layers.push(this.root)
     host.flush()

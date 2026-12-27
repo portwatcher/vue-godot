@@ -6,7 +6,7 @@
 
 use crate::bars::BarId;
 use crate::dom::{state, Kind, NodeId, NONE};
-use crate::engine::{flag, Engine};
+use crate::engine::{flag, is_gone, Engine};
 use crate::parts::Parts;
 use crate::keys;
 use crate::layout::Item;
@@ -963,14 +963,13 @@ impl Engine {
         }
     }
 
-    /// The node goes away: no gesture may hold its number.
-    pub fn forget_gestures(&mut self, node: NodeId) {
+    /// Nodes went away: no gesture may hold their numbers.
+    pub fn forget_gestures(&mut self) {
+        let nodes = &self.nodes;
         for pointer in &mut self.input.pointers {
-            if pointer.bar.is_some_and(|b| b.0 == node) {
-                pointer.bar = None;
-            }
+            pointer.bar.take_if(|bar| is_gone(nodes, bar.0));
             match pointer.gesture {
-                Gesture::Scroll { node: held, .. } | Gesture::Select { node: held } | Gesture::Slide { node: held } if held == node => {
+                Gesture::Scroll { node, .. } | Gesture::Select { node } | Gesture::Slide { node } if is_gone(nodes, node) => {
                     pointer.gesture = Gesture::Spent;
                 }
                 Gesture::Bar if self.scroll.grip.is_none() => pointer.gesture = Gesture::Spent,

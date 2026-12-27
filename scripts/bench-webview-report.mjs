@@ -12,7 +12,7 @@ const digits = (value) =>
     : Math.abs(value) >= 10
       ? value.toFixed(1)
       : value.toFixed(2)
-const cell = (values) => {
+export const cell = (values) => {
   const known = values.filter(Number.isFinite)
   if (!known.length) return '–'
   const spread =
@@ -26,12 +26,12 @@ const cell = (values) => {
 const PARTS = ['js', 'layout', 'paint']
 const total = (times) => PARTS.reduce((sum, part) => sum + times[part], 0)
 const blocked = (times) => total(times) + times.draw
-const table = (head, rows) =>
+export const table = (head, rows) =>
   console.log(
     `\n| ${head.join(' | ')} |\n|${head.map(() => '---').join('|')}|\n${rows.map((row) => `| ${row.join(' | ')} |`).join('\n')}`,
   )
 /** Above 1, vue-godot is faster. Ranges that touch say nothing, and neither do fewer than three processes. */
-function verdict(ours, theirs) {
+export function verdict(ours, theirs) {
   const [a, b] = [ours, theirs].map((values) => values.filter(Number.isFinite))
   // After the idle time is taken away, a very small value can fall below zero. It has no ratio.
   if (!a.length || !b.length || Math.min(...a, ...b) <= 0) return '–'
@@ -42,6 +42,28 @@ function verdict(ours, theirs) {
   return `${digits(ratio)}x${clear ? (ratio > 1 ? ' win' : ' lose') : ' even'}`
 }
 
+/** What all processes used between two readings. */
+function spentBetween(start, end, key) {
+  const before = new Map(
+    start.processes.map((process) => [process.pid, process[key]]),
+  )
+  return end.processes.reduce(
+    (sum, process) => sum + process[key] - (before.get(process.pid) ?? 0),
+    0,
+  )
+}
+
+/**
+ * The clock of the cores that did the work, in GHz, and the part of the time on fast cores. macOS changes both from one
+ * minute to the next, and the same work then takes up to twice as long, in every engine.
+ */
+export function clockOf({ usage: { mounted, end } }) {
+  const [time, fast, cycles] = ['cpuMs', 'fastMs', 'cycles'].map((key) =>
+    spentBetween(mounted, end, key),
+  )
+  return { clock: cycles / time / 1e6, fast: fast / time }
+}
+
 /** Processor time, instructions and memory between two labels, summed over all processes. */
 export function used({ usage }, name) {
   const start = usage?.[`${name}:start`]
@@ -50,15 +72,7 @@ export function used({ usage }, name) {
       key.startsWith(`${name}:end:`),
     ) ?? []
   if (!start || !end) return null
-  const before = new Map(
-    start.processes.map((process) => [process.pid, process]),
-  )
-  const spent = (key) =>
-    end.processes.reduce(
-      (sum, process) =>
-        sum + process[key] - (before.get(process.pid)?.[key] ?? 0),
-      0,
-    )
+  const spent = (key) => spentBetween(start, end, key)
   return {
     count: Number(label.split(':').at(-1)),
     wall: end.time - start.time,

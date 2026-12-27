@@ -22,12 +22,14 @@
 #include <map>
 #include <mutex>
 
+#include <godot_cpp/classes/engine.hpp>
 #include <godot_cpp/classes/os.hpp>
 #include <godot_cpp/variant/utility_functions.hpp>
 
 #include "desktop_platform.h"
 #include "audio_blocks.h"
 #include "capture_image.h"
+#include "early_input.h"
 #include "mic_stream.h"
 #include "godot_appkit.h"
 #include "input_panel.h"
@@ -492,8 +494,9 @@ void remove_window_observers(NSNumber *key) {
 // it is ordered in after its behaviour, its non-activating style or the app's
 // policy changed. Godot orders a sub-window that takes no focus relative to
 // the main window, which puts it on the main window's (desktop) Space.
+// A window with a dialog stays where it is: ordered out, it would lose it.
 void bring_to_active_space(NSWindow *window) {
-	if (window != nil && window.isVisible) {
+	if (window != nil && window.isVisible && !vgd_macos::has_dialog(window)) {
 		NSWindowCollectionBehavior behavior = window.collectionBehavior;
 		[window orderOut:nil];
 		window.collectionBehavior = NSWindowCollectionBehaviorDefault;
@@ -528,7 +531,7 @@ void install_space_placement() {
 	hooks.windows = ^NSArray * {
 		NSMutableArray *shown = [NSMutableArray array];
 		for (NSWindow *window in g_all_spaces_original.keyEnumerator) {
-			if (window.isVisible) {
+			if (window.isVisible && !vgd_macos::has_dialog(window)) {
 				[shown addObject:window];
 			}
 		}
@@ -627,6 +630,27 @@ bool key_code_for(const String &key, UInt32 &code) {
 	return true;
 }
 
+// Seconds from one frame to the next that OS::add_frame_delay() keeps now. Godot also pauses while no window can draw. Then it is
+// longer than this in some apps without the low processor mode, and Godot sleeps for the rest.
+double pause_of_godot() {
+	const godot::OS *os = godot::OS::get_singleton();
+	int64_t microseconds = 0;
+	if (os->is_in_low_processor_usage_mode()) {
+		microseconds = os->get_low_processor_usage_mode_sleep_usec();
+	}
+	const int64_t max_fps = godot::Engine::get_singleton()->get_max_fps();
+	if (max_fps > 0) {
+		microseconds = std::max(microseconds, int64_t(1000000) / max_fps);
+	}
+	return double(microseconds) / 1e6;
+}
+
+// Godot makes a film, or counts its frames and not the time. It does not pause then.
+bool has_fixed_frame_rate() {
+	NSArray<NSString *> *arguments = NSProcessInfo.processInfo.arguments;
+	return [arguments containsObject:@"--fixed-fps"] || [arguments containsObject:@"--write-movie"];
+}
+
 } // namespace
 
 namespace vgd {
@@ -649,6 +673,15 @@ void core_init(const LaunchSettings &settings) {
 		g_last_other_app = front;
 	}
 	install_app_observers();
+	if (settings.input_before_frame) {
+		vgd_macos::EarlyInputOptions options;
+		options.had_frame = [] { return godot::Engine::get_singleton()->get_process_frames() > 0; };
+		if (settings.input_ends_pause && !has_fixed_frame_rate()) {
+			options.pause = pause_of_godot;
+			options.frames_drawn = [] { return int64_t(godot::Engine::get_singleton()->get_frames_drawn()); };
+		}
+		vgd_macos::early_input_install(options);
+	}
 	if (settings.launch_in_background) {
 		// A prohibited app cannot be activated: Godot's activation when it
 		// shows the main window is refused. finish_launch() restores the
@@ -704,6 +737,7 @@ void shutdown() {
 	}
 	g_observers = nil;
 	vgd_macos::space_placement_uninstall();
+	vgd_macos::early_input_uninstall();
 	if (g_wheel_monitor != nil) {
 		[NSEvent removeMonitor:g_wheel_monitor];
 		g_wheel_monitor = nil;
@@ -759,6 +793,12 @@ PackedStringArray supported_features() {
 		features.push_back("anchored-resize");
 		features.push_back("window-minimize-events");
 		features.push_back("tray-template-icon");
+	}
+	if (vgd_macos::early_input_installed()) {
+		features.push_back("input-before-frame");
+	}
+	if (vgd_macos::early_input_ends_pause()) {
+		features.push_back("input-ends-pause");
 	}
 	if (NSApp != nil) {
 		features.push_back("screen-state");
@@ -827,7 +867,7 @@ bool order_out_window(int64_t handle) {
 	}
 	// Close any active input panel attached to this parent before hiding it.
 	vgd_macos::input_panel_end_for_parent(window, "parent-hidden");
-	[window orderOut:nil];
+	vgd_macos::order_out(window);
 	return true;
 }
 
@@ -836,11 +876,7 @@ bool order_front_window(int64_t handle, bool make_key) {
 	if (window == nil) {
 		return false;
 	}
-	if (make_key && window.canBecomeKeyWindow) {
-		[window makeKeyAndOrderFront:nil];
-	} else {
-		[window orderFrontRegardless];
-	}
+	vgd_macos::order_front(window, make_key);
 	return true;
 }
 

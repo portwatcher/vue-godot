@@ -1,7 +1,7 @@
 # CSS Engine
 
 Status: **prototype**, package `@vue-godot/css` (on npm; the native add-on is the
-GitHub release [`vuegodot_css-v0.0.11`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.11)). It gives
+GitHub release [`vuegodot_css-v0.0.14`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.14)). It gives
 Vue Godot apps the CSS that web apps already have: Tailwind, daisyUI, `<style scoped>`,
 custom properties, flex, grid, block and inline layout. CSS is compiled at build
 time. Cascade, layout and paint are native.
@@ -279,6 +279,12 @@ strings. So a document has one `ChangeBatch`, and every result of `take()` must 
 | `setNaturalSize(id, width, height)` | Intrinsic size of a replaced element, in CSS pixels |
 | `setFallbackText(id, text)` | Shows the `alt` of an `img` that failed. `null` or an empty text makes it a picture again |
 
+What `remove()` takes away is gone at once for the renderer: its events, focus, selection, transitions, textures and controls end
+in the same call, and the next picture does not show it. Only the memory comes back later, because to free the drawings and texts of a
+page takes longer than all the rest. `CssSurface` hides the outermost drawing, and frees the others in parts after the picture is
+drawn: 256 of each kind in a frame, or a sixteenth when more wait. More than 16,384 drawings or 1,024 texts do not wait, and a surface
+that leaves the tree frees everything at once.
+
 Special attributes:
 
 - `class`: a list of words. Only the words that changed cause work.
@@ -344,12 +350,13 @@ Special attributes:
   come back before a frame do nothing. The smooth scroll of a script goes on in such a box.
 - A script that sets the scroll position does not end a throw: it goes on from there with the way that is left, as in Chrome. A
   list can correct its position while it moves. `behavior: 'smooth'` and a new finger end it.
-- A notch of a mouse wheel scrolls 100 px in 200 ms with the curve of Chrome, a longer way in less time, and at most by what
-  shows. A notch that comes before the end goes on with the speed of the content, and the box that moves keeps the wheel until it
+- A notch of a mouse wheel scrolls as far as in Chrome: 40 px on macOS, which adds its acceleration, and 100 px elsewhere. It
+  takes 200 ms with the curve of Chrome, or less for a longer way, and goes at most as far as what shows. Chrome on macOS moves by the
+  notch at once. A notch that comes before the end goes on with the speed of the content, and the box that moves keeps the wheel until it
   stops. When its `overflow` becomes `hidden` on the way, the notch still ends there, and the next one is for the box around it.
   A script that sets the position moves the rest of the way along, as with a throw. Shift turns the wheel sideways, in `deltaX` and
   `deltaY` too. A touch pad moves the content at once, and so does a wheel with reduced motion. On macOS the content goes exactly
-  as far as the fingers.
+  as far as the fingers, and by the pixels of a mouse that scrolls by pixels.
 - A list of 8 or more boxes in a scroll container hides those that are more than 200 px outside of it, so the renderer does not
   look at them. A box whose transform changes without a paint shows from then on until the next paint, and boxes with
   something `sticky` in them always show. So does a list that is in a transformed or `sticky` box of the scroll container, or in
@@ -594,6 +601,9 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
   four methods too. A mouse now selects where it did nothing before: `user-select: none` keeps a part of the page as it was.
 - 2026-12-26: scroll bars for a mouse, on by default, and `setScrollbars('overlay' | 'none')` on the host. A host of your own needs the
   method too. They change no layout and no event, but for a press on a bar that shows: its target is the scroller.
+- 2026-12-26: a notch of the wheel is 40 px on macOS, in `deltaX` and `deltaY` too. No call has changed.
+- 2026-12-26: `onWindowBlur` on the host, asked by the DOM layer: the window lost the keyboard, and did not get it back in the same
+  frame. A host of your own needs the member too, and can leave it `null`. It is only TypeScript, so the library stays as it is.
 
 ### Errors
 
@@ -612,6 +622,11 @@ The root has nothing above it. When the caller takes it out, removes it or puts 
 has no root until the next `setRoot`.
 
 When the surface is hidden or leaves the tree, every pointer ends with `pointercancel`, because Godot sends no release.
+
+When the window loses the keyboard while a mouse button is down, nothing ends, as in Chrome: the page gets the release
+and the click, and a drag of text or of a scroll bar goes on. Godot itself forgets such a press, so the surface follows
+the mouse in `_input` until the release. When a release never comes, for example because a menu of the system took it,
+the next press ends the old one with `pointercancel` and counts.
 
 ## Parity with Chrome
 
@@ -708,7 +723,9 @@ as while it stands still.
 
 `npm run bench:android --workspace=packages/css`: an exported release APK (arm64, Compatibility renderer) in the Android 16
 emulator on the same Mac, screen 1080x2400. First run after start, middle of five starts. **An emulator is not a phone**: it runs on
-the CPU cores of the Mac and translates every OpenGL call. There are no numbers from a phone yet.
+the CPU cores of the Mac and translates every OpenGL call. This test has not run on a phone.
+In `npm run test:phone` of `packages/dom` one with Android 11 needed 6.5 ms for the layout of 1,002 elements (median of 15 mounts;
+the first took 23 ms).
 
 | Step | Login card (33 elements) | List (1,004 elements) |
 |---|---|---|

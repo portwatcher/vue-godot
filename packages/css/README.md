@@ -12,8 +12,8 @@ npm install @vue-godot/css
 ```
 
 The npm package has the compiler and the JavaScript host. At run time an app also needs the native add-on
-`vuegodot_css`. Unpack `vuegodot-css-v0.0.11.zip` of the GitHub release
-[`vuegodot_css-v0.0.11`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.11) (Android arm64
+`vuegodot_css`. Unpack `vuegodot-css-v0.0.14.zip` of the GitHub release
+[`vuegodot_css-v0.0.14`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.14) (Android arm64
 and x86_64, macOS universal, Windows x64) into `addons/` and check it against `SHA256SUMS`. To build both in this repository:
 
 ```bash
@@ -108,6 +108,8 @@ The Godot class of the add-on, a `Control`.
 | `get_line_rects(id)` | x, y, width and height of each line of inline content |
 | `get_metrics(id)` | Client, scroll and offset sizes, and the scroll position |
 | `hit_test(position)` | The element at a point |
+| `covers(position)` | Whether the document takes a press there. `false` where it has no element, or only ones with `pointer-events: none`: the press is for what is behind the surface |
+| `get_caret_rect()` | The caret of the text control that has the focus, in the viewport. The size is -1 without one |
 | `get_computed_value(id, property, pseudo)` | The resolved value as text. `pseudo` is 0 for the element, 1 for `::before`, 2 for `::after` |
 | `set_texture(id, texture)` | Shows a `Texture2D` in the content box, with `object-fit` and rounded corners. `null` takes it away |
 | `set_control(id, control)` | Keeps a `Control` on the content box. `null`, removing the element or freeing the surface only takes it out of the tree: the caller frees it |
@@ -121,7 +123,8 @@ The Godot class of the add-on, a `Control`.
 | `get_selection()`, `set_selection(anchor, anchor_offset, focus, focus_offset)` | Both ends of the text of the page that is selected, as in the DOM: a node, and UTF-16 units in a text or child nodes in an element. Empty without one; 0 for the nodes takes it away |
 | `get_selected_text()` | The selected text as it goes to the clipboard |
 | `get_text_rects(start, start_offset, end, end_offset)` | x, y, width and height of each line of the text between two such places |
-| `take_stats()`, `get_heap_bytes()` | Counters for the benchmark. `texts` is the number of shaped texts, `idle_text_bytes` the memory of those that no element shows, at most 4 MiB |
+| `picture_changed` | A signal, at most once in a frame and before Godot draws: the picture of the document is another one. A `SubViewport` that shows the surface has to draw only then, or after the `draw` signal, which tells about blurred backgrounds. A new frame of a video texture and what a control of `set_control()` draws do not count. Godot draws a frame after each one, also in its low processor mode |
+| `take_stats()`, `get_heap_bytes()` | Counters for the benchmark. `texts` is the number of shaped texts, `idle_text_bytes` the memory of those that no element shows, at most 4 MiB. `waiting` is about how much of a page that went away is not freed yet |
 
 ## Tests and tools
 
@@ -132,7 +135,7 @@ The Godot class of the add-on, a `Control`.
 | `npm run build:fixtures` | Compiles the tables that the Rust tests load: a small one, and one with Tailwind and daisyUI |
 | `npm run parity` | Compares every box with headless Chrome. `--picture` also compares the pixels. `--viewport 1000x700`, `--ratio 2.625`, `--html` with `--css`, `--font family=file`. `--min 95` makes it a test that fails below 95 %, `--shipped` loads the add-on as an app does |
 | `npm run fonts` | Checks the reader of font collections with the fonts of this computer: the names, every table, and with `--letters PingFang` every letter in Godot |
-| `npm run smoke` | Sends real input events to a page and checks events, focus, text and scrolling, line ends, the boxes of legends, a change of the density and the cache of shaped texts |
+| `npm run smoke` | Sends real input events to a page and checks events, focus, text and scrolling, a window that loses the keyboard during a press, line ends, the boxes of legends, a change of the density and the cache of shaped texts |
 | `npm run selection` | Selects text with the mouse at random places in headless Chrome and in the engine, and compares the ends, the copied text and the boxes, on a page with many kinds of boxes and one with hard texts. `-- --page letters --count 400 --seed 1` |
 | `npm run scrollbars` | Shows, drags and presses the scroll bars of many kinds of boxes in headless Chrome and in the engine, and compares the pictures and the scroll positions. Needs a Mac, because Chrome has bars over the content only there. `--seed 1`, `--count 60`, `--ratio 2` |
 | `npm run blur` | Checks in every frame that a picture with `filter: blur()` never shows sharp; prints what it costs |

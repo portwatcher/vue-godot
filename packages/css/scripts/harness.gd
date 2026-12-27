@@ -1,4 +1,4 @@
-# Loads one page in the CSS engine. Modes: "rects" (boxes, optional picture), "bench", "reuse", "texts", "blur" and "input".
+# Loads one page in the CSS engine. Modes: "rects" (boxes, optional picture), "bench", "reuse", "visits", "texts", "blur" and "input".
 # An exported app has the job inside and prints the answer to the log.
 class_name CssHarness
 extends SceneTree
@@ -33,7 +33,8 @@ func _initialize() -> void:
 		"bench": answer = await bench()
 		"input": answer = await input()
 		"reuse": answer = await reuse()
-		"texts": answer = texts()
+		"visits": answer = await visits()
+		"texts": answer = await texts()
 		"blur": answer = await blur()
 		_: answer = await rects()
 	var file := FileAccess.open(job.out, FileAccess.WRITE)
@@ -198,10 +199,25 @@ func rects() -> Dictionary:
 		var r: Rect2 = page.get_element_rect(id)
 		out.append([r.position.x, r.position.y, r.size.x, r.size.y])
 		lines.append(Array(page.get_line_rects(id)))
-	if job.has("picture"):
+	if job.has("leave"):
+		await process_frame
+		apply(page, unpack(Marshalls.base64_to_raw(job.leave)))
+		# The first picture without it, long before everything is freed.
+		await RenderingServer.frame_post_draw
+		if job.has("next"):
+			await process_frame
+			apply(page, unpack(Marshalls.base64_to_raw(job.next)))
+			var waiting := [page.take_stats().waiting]
+			for moment: Signal in [RenderingServer.frame_pre_draw, RenderingServer.frame_post_draw]:
+				await moment
+				waiting.append(page.take_stats().waiting)
+			page.free()
+			return {"waiting": waiting}
+	elif job.has("picture"):
 		# A slow computer blurs one picture in a frame.
 		for i in 30:
 			await process_frame
+	if job.has("picture"):
 		screen.get_texture().get_image().save_png(job.picture)
 	var answer := {"rects": out, "lines": lines, "stats": page.take_stats()}
 	page.free()
@@ -386,11 +402,69 @@ func reuse() -> Dictionary:
 	var memory := int(Performance.get_monitor(Performance.MEMORY_STATIC))
 	for step: String in job.steps:
 		times.append(measure.call(page, unpack(Marshalls.base64_to_raw(step))))
+	await swept(page)
 	memory = int(Performance.get_monitor(Performance.MEMORY_STATIC)) - memory
 	var rects: PackedFloat32Array = page.get_element_rects(PackedInt32Array(range(1, int(job.ids) + 1)))
 	var stats: Dictionary = page.take_stats()
 	page.free()
 	return {"mounts": mounts, "times": times, "memory": memory, "rects": rects, "stats": stats}
+
+
+## Waits until the surface has freed everything that is gone. Returns how much waited after each frame.
+func swept(page: Control) -> Array:
+	var waiting := [page.take_stats().waiting]
+	while waiting[-1] > 0:
+		await process_frame
+		waiting.append(page.take_stats().waiting)
+	return waiting
+
+
+## The page goes and comes again `visits` times on one surface, as when the user opens another page and goes back. Then the
+## surface leaves the tree, and at last it is freed, both while things wait.
+func visits() -> Dictionary:
+	var page := open_page()
+	var again := unpack(Marshalls.base64_to_raw(job.again))
+	var gone := unpack(Marshalls.base64_to_raw(job.leave))
+	var pictures := [0]
+	page.connect("picture_changed", func() -> void: pictures[0] += 1)
+	var memory := []
+	var waiting := []
+	var changed := []
+	for i in int(job.visits):
+		await process_frame
+		await process_frame
+		pictures[0] = 0
+		apply(page, gone)
+		waiting = await swept(page)
+		await process_frame
+		changed.append(pictures[0])
+		memory.append([page.get_heap_bytes(), int(Performance.get_monitor(Performance.MEMORY_STATIC))])
+		apply(page, again)
+	await process_frame
+	await process_frame
+	apply(page, gone)
+	var before: int = page.take_stats().waiting
+	# A script can change the page and ask for its layout again and again before the next frame.
+	var most := 0
+	for i in 10:
+		apply(page, again)
+		page.update_layout()
+		page.paint()
+		apply(page, gone)
+		most = maxi(most, page.take_stats().waiting)
+	root.remove_child(page)
+	var outside := [before, page.take_stats().waiting]
+	apply(page, again)
+	apply(page, gone)
+	outside.append(page.take_stats().waiting)
+	root.add_child(page)
+	apply(page, again)
+	await process_frame
+	await process_frame
+	apply(page, gone)
+	before = page.take_stats().waiting
+	page.free()
+	return {"memory": memory, "waiting": waiting, "changed": changed, "most": most, "outside": outside, "freed": before}
 
 
 ## Boxes and lines of the page after each of `steps`: a "batch", the "ratio" of another screen or one more "font".
@@ -412,6 +486,8 @@ func texts() -> Dictionary:
 			page.add_font(step.font.family, read_file(step.font.file))
 		if step.has("batch"):
 			apply(page, unpack(Marshalls.base64_to_raw(step.batch)))
+		page.update_layout()
+		await swept(page)
 		look.call()
 	page.free()
 	return {"looks": looks}
@@ -480,10 +556,19 @@ func input() -> Dictionary:
 		return event.type in job.prevent)
 	for type: String in job.listen:
 		page.listen(1, type, true)
+	# How often the picture changed, and how often Godot would draw no frame for it in its low processor mode.
+	var pictures := [0, 0]
+	page.connect("picture_changed", func() -> void:
+		pictures[0] += 1
+		pictures[1] += int(not RenderingServer.has_changed()))
+	if job.has("covers"):
+		# Then `has_changed` is only about the picture of this frame.
+		process_frame.connect(RenderingServer.force_draw.bind(false))
 	await process_frame
 	var out := []
 	for step: Dictionary in job.steps:
 		seen.clear()
+		pictures.fill(0)
 		await perform(page, step)
 		var states := {}
 		for id: float in job.texts:
@@ -496,8 +581,13 @@ func input() -> Dictionary:
 			var at := control.get_global_rect()
 			held = {"rect": [at.position.x, at.position.y, at.size.x, at.size.y], "visible": control.is_visible_in_tree(), "pressed": presses}
 		out.append({"cursor": page.mouse_default_cursor_shape, "holders": late.get_reference_count() if late else 0, "closed": closed, "values": values, "control": held, "alive": is_instance_valid(control), "events": seen.duplicate(), "focused": page.get_focused_element(), "texts": states, "scroll": page.get_metrics(int(job.scroller))[10], "aside": page.get_metrics(int(job.texts[0]))[9] if job.texts else 0.0})
+		if job.has("covers"):
+			var caret: Rect2 = page.get_caret_rect()
+			out[-1].merge({"pictures": pictures[0], "unseen": pictures[1], "caret": [caret.position.x, caret.position.y, caret.size.x, caret.size.y], "covers": job.covers.map(func(at: Array) -> bool: return page.covers(Vector2(at[0], at[1])))})
 		if job.get("selection", false):
 			out[-1].merge({"selection": Array(page.get_selection()), "selected": page.get_selected_text(), "boxes": boxes, "handled": handled})
+	if job.has("covers"):
+		process_frame.disconnect(RenderingServer.force_draw.bind(false))
 	page.free()
 	if control:
 		# The surface must leave the control to its owner.
@@ -587,12 +677,24 @@ func perform(page: Control, step: Dictionary) -> void:
 			await perform(page, {"do": "tap", "at": step.at})
 		"move":
 			send(InputEventMouseMotion.new(), step.at)
+		"rehang":
+			# The surface goes out of the tree and comes back while a button is down.
+			root.remove_child(page)
+			root.add_child(page)
 		"mouse":
 			# Events of one drag: what happens, where, and then the number of the button and whether Shift is down.
+			var down := 0
 			for part: Array in step.events:
+				if part[0] == "leave":
+					# The keyboard goes to another window, as `Window::_event_callback` tells it.
+					root.propagate_notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT)
+					continue
 				var index := int(part[3]) as MouseButton
 				var event: InputEventMouse = InputEventMouseMotion.new() if part[0] == "move" else InputEventMouseButton.new()
-				event.button_mask = 0 if part[0] == "up" else 1 << (index - 1)
+				var bit := 1 << (index - 1)
+				if event is InputEventMouseButton:
+					down = down | bit if part[0] == "down" else down & ~bit
+				event.button_mask = bit if part[0] == "move" else down
 				event.shift_pressed = part[4]
 				if event is InputEventMouseButton:
 					event.button_index = index
@@ -607,6 +709,7 @@ func perform(page: Control, step: Dictionary) -> void:
 		"wheel":
 			var event := InputEventMouseButton.new()
 			event.button_index = MOUSE_BUTTON_WHEEL_DOWN
+			event.factor = step.get("factor", 1.0)
 			event.shift_pressed = step.get("shift", false)
 			event.pressed = true
 			send(event, step.at)

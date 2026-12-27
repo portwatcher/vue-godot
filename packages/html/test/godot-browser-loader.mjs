@@ -1,5 +1,6 @@
 const GODOT_MOCK_URL = 'mock:godot'
 const BROWSER_MOCK_URL = 'mock:vue-godot-browser'
+const SCREEN_3D_MOCK_URL = 'mock:vue-godot-screen-3d'
 
 export function resolve(specifier, context, nextResolve) {
   if (specifier === 'godot') {
@@ -7,6 +8,9 @@ export function resolve(specifier, context, nextResolve) {
   }
   if (specifier === '@vue-godot/browser') {
     return { url: BROWSER_MOCK_URL, shortCircuit: true }
+  }
+  if (specifier === '@vue-godot/browser/screen-3d') {
+    return { url: SCREEN_3D_MOCK_URL, shortCircuit: true }
   }
   return nextResolve(specifier, context)
 }
@@ -88,6 +92,12 @@ export function load(url, context, nextLoad) {
             this.__mock = true
             this.__kind = 'button-group'
             this.allow_unpress = false
+          }
+        }
+
+        export class CanvasItem {
+          static is_instance() {
+            return false
           }
         }
 
@@ -564,6 +574,15 @@ export function load(url, context, nextLoad) {
           }
         }
       `,
+    }
+  }
+
+  // `test/runtime/screen-3d.suite.ts` runs the real one in Godot.
+  if (url === SCREEN_3D_MOCK_URL) {
+    return {
+      format: 'module',
+      shortCircuit: true,
+      source: 'export class Screen3D {}',
     }
   }
 
