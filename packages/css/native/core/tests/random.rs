@@ -8,6 +8,7 @@ mod common;
 
 use common::{Page, Undrawn, LOST};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 use vuegodot_css_core::dom::{state, NONE};
@@ -19,6 +20,8 @@ use vuegodot_css_core::style::{Prop, Style};
 /// One document with all its steps has to end in this time.
 const LIMIT: Duration = Duration::from_secs(30);
 const STEPS: usize = 300;
+/// How often `check_late` found something to look at.
+static RESTS: AtomicU32 = AtomicU32::new(0);
 
 const TAGS: [&str; 24] = [
     "div", "div", "div", "span", "span", "input", "textarea", "select", "option", "optgroup", "button", "svg", "path", "img", "fieldset", "legend",
@@ -497,6 +500,7 @@ impl Run {
         self.say("draw the rest".into());
         assert_eq!(self.page.finish(), Undrawn::default());
         assert!(!self.page.engine.has_late_boxes());
+        RESTS.fetch_add(1, Ordering::Relaxed);
     }
 
     /// What the changes left has to look like the same document styled from the start.
@@ -622,6 +626,9 @@ fn repeat(name: &str, seconds: u64, one: fn(u64, Arc<Mutex<Vec<String>>>)) {
 #[test]
 fn random_changes_and_input_do_no_harm() {
     repeat("any", 10, any);
+    let rests = RESTS.load(Ordering::Relaxed);
+    println!("any: the rest of a page was drawn {rests} times");
+    assert!(rests > 0);
 }
 
 #[test]

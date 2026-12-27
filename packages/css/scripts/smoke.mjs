@@ -712,7 +712,8 @@ step('the first picture of a long page is complete, and the rest of the page is 
   const wrong = Object.entries(answers).flatMap(([name, { same, states: [waits, ready] }]) => [
     ...(same ? [] : [`${name}: the pictures differ`]),
     ...(waits.late && !ready.late ? [] : [`${name}: nothing waits, or too much`]),
-    ...(waits.after ? [`${name}: something still waits after the picture`] : []),
+    // A change of a far row waits for its own picture, also in a page that had everything.
+    ...(waits.after && !ready.after ? [`${name}: something still waits after the picture`] : []),
     ...(waits.changes === ready.changes ? [] : [`${name}: ${waits.changes} new pictures and not ${ready.changes}`]),
   ])
   assert.deepEqual(wrong, [])
