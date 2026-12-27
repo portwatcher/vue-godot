@@ -723,7 +723,9 @@ as while it stands still.
 
 `npm run bench:android --workspace=packages/css`: an exported release APK (arm64, Compatibility renderer) in the Android 16
 emulator on the same Mac, screen 1080x2400. First run after start, middle of five starts. **An emulator is not a phone**: it runs on
-the CPU cores of the Mac and translates every OpenGL call. There are no numbers from a phone yet.
+the CPU cores of the Mac and translates every OpenGL call. This test has not run on a phone.
+In `npm run test:phone` of `packages/dom` one with Android 11 needed 6.5 ms for the layout of 1,002 elements (median of 15 mounts;
+the first took 23 ms).
 
 | Step | Login card (33 elements) | List (1,004 elements) |
 |---|---|---|

@@ -35,7 +35,7 @@ background lifecycle events need exported-device validation.
 | Window insets and keyboard | `supported` | Bars, keyboard in every frame, bar style and visibility |
 | Back button and gesture | `supported` | Dialog, screen, leaving the app, gesture progress, cancelled gesture. **Needs a phone:** Android 15 and older, where the back button is a key that Godot takes |
 | Files and share sheet | `supported` | Pick, size limit, closed picker, picture, Downloads, save as, share a text and a file |
-| Microphone | `supported` | Permission dialogs, 20 ms blocks, end when the user leaves the app. **Needs a phone:** echo cancellation, noise suppression, sound quality |
+| Microphone | `supported` | Permission dialogs, 20 ms blocks, end when the user leaves the app. On a phone with Android 11: echo cancellation of the sound of the phone itself. **Needs a phone:** how a voice sounds with it, noise suppression |
 | Camera | `supported` | Permission dialogs, both directions, JPEG, end when the user leaves the app, memory over 60 cameras. **Needs a phone:** picture quality, speed of a real camera, a camera that another app holds |
 | Audio focus and output | `supported` | Phone call takes and returns the focus. **Needs a phone:** headphones and Bluetooth |
 | Languages, dark mode, screen stays on, app state | `supported` | All |

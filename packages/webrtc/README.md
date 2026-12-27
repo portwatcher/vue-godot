@@ -4,7 +4,7 @@
 W3C recommendation are in JavaScript.
 
 > **First version, for macOS and Android.** Data channels, received H.264 video and Opus sound, and a microphone that is sent.
-> **Android is only checked on an emulator so far**: see [Android](#android). There is no library for Windows, Linux, iOS and the web.
+> **Android was checked on an emulator and on one phone so far**: see [Android](#android). There is no library for Windows, Linux, iOS and the web.
 > [Limits](#limits) has the list.
 
 ## Installation
@@ -133,9 +133,12 @@ wants it, on Android without JavaScript. `track.enabled = false` sends silence, 
 
 ### Android
 
-- **Only checked on an emulator**, with Android 16 on arm64. No phone has run it, and the library for x86_64 is only built.
-- What is not known without a phone: how fast its decoder is and how warm it gets, how well its echo cancellation works with the sound
-  of Godot, and how long its loudspeaker or headphones need.
+- Checked on an emulator with Android 16 and on one phone with Android 11 and 90 Hz, both arm64. The library for x86_64 is only built.
+- On the phone, in two calls with Chrome through TURN over TCP, with OpenGL, 1280 x 720 and 30 pictures a second: Godot drew 89 frames
+  a second and dropped none of 724 pictures. The picture that the add-on chose was 3 and 5 ms before Godot's sound (medians), and
+  90 % were within 16 ms. Of the sound of its own loudspeaker the phone sent -26 dB without echo cancellation, and -85 dB with it.
+- What is not known yet: whether the voice of a person comes through the echo cancellation well, because nobody spoke in these calls;
+  how warm a phone gets; and how long its loudspeaker or headphones need, because this phone does not tell.
 - MediaCodec decodes, with hardware if there is some. A thread of the add-on makes RGBA of each picture, and Godot copies it to the
   graphics processor, with OpenGL and with Vulkan. For 1280 x 720 up to 10 pictures of 3.7 MB each wait for their sound.
 - A decoder can open and then give no picture. When one has ended like that twice, the next one gets its turn: first the same
@@ -267,8 +270,9 @@ the wait short.
 - `setLocalDescription()` takes only what `createOffer()` or `createAnswer()` returned, without changes.
 - There are no provisional answers (`pranswer`), no DTMF, no `RTCDtlsTransport` and `RTCIceTransport` objects, and no ICE over TCP
   without a TURN server.
-- TURN servers relay over IPv4. The tests use one on the same computer, from the crate `turn-server-proto`. A public one on
-  the internet is not tested yet.
+- TURN servers relay over IPv4. The tests use one on the same computer, from the crate `turn-server-proto`.
+- Not tested yet: how a person sounds to the other side of a call from a phone, the real microphone of a Mac, the Android library
+  for x86_64, and a TURN server on the internet.
 - A user name for a TURN server can have 509 bytes, as in Chrome.
 - An error inside the native part ends one connection, not the app: its `connectionState` becomes `failed`, its channels close, and
   its open requests fail with an `OperationError`.
@@ -291,7 +295,7 @@ the wait short.
 | `npm test` | The JavaScript part, with a stand-in for the native one |
 | `npm run test:core` | The native core without Godot, in a simulated network with address translation, loss, damage, STUN and TURN, and with real sockets. `tests/hostile.rs` has what a wrong or hostile other side can send |
 | `npm run test:decoder` | The decoder of macOS without Godot, with streams of the encoder of macOS: several parameter sets, other sizes, damaged units. Then the one of Android with a stand-in for the system, for what an emulator never does: it has no decoder, refuses one, or has one that gives no picture, also for two streams at the same time. Only on a Mac. With `-- --android` the same for the decoder of Android on the device of `ANDROID_SERIAL`, from Android 14 on arm64 also with the checks of HWASan |
-| `node scripts/phone.mjs` | For a person with an Android phone at a cable, in about three minutes: a flash with each beep, to see whether they come together; how much of the other side comes back through the microphone, without and with echo cancellation; and what the other side heard. `build <folder>` makes the app, `run <folder> --serial <serial>` installs it, is the other side, writes `result.txt`, and removes the app, also after Ctrl+C. With `--ask` the person allows the microphone in the window of Android. It changes nothing on a phone that has the app already. `npm run smoke` runs the same app with a microphone made of numbers. **No phone has run it yet** |
+| `node scripts/phone.mjs` | For a person with an Android phone at a cable, in about three minutes: a flash with each beep, to see whether they come together; how much of the other side comes back through the microphone, without and with echo cancellation; and what the other side heard. `build <folder>` makes the app, `run <folder> --serial <serial>` installs it, is the other side, writes `result.txt`, and removes the app, also after Ctrl+C. With `--ask` the person allows the microphone in the window of Android. It changes nothing on a phone that has the app already. `npm run smoke` runs the same app with a microphone made of numbers. It ran twice on a phone with Android 11: see [Android](#android) |
 | `npm run smoke -- --android` | The suites for connections, data channels, picture and sound as an app on an emulator, with Chrome and the TURN server on the computer, and what happens while the app is not on the screen or the user takes a phone call. Without the case where Chrome hides its addresses, as nobody can reach an app in an emulator first. Needs also `ANDROID_SERIAL`, the export templates of Godot, and `build:native -- --platform android` with the release library. The suite `call` needs the add-on of `@vue-godot/android`, or another one in `VUEGODOT_ANDROID_ADDON`, and an emulator with `-grpc 8554`, which hears a tone in place of a microphone. At times that microphone gives only silence for the rest of a recording, and the case fails: run it again. When other programs keep the computer busy, Godot draws only 8 to 28 frames a second there, and then a case that counts pictures can fail. Godot stops the adb server of the computer after each export for Android, so use another one with `ANDROID_ADB_SERVER_PORT` while other programs export |
 | `npm run smoke` | The add-on in Godot with Chrome: both directions, hidden addresses, packets that come in batches, TURN over UDP, TCP and TLS, new media, ICE restarts and offers of both sides at once; 720p video with sound, also with 5 % loss, how far they are apart, the first picture, other sizes in the middle, a microphone, that Godot draws only for a new picture with `low_processor_mode`, that nothing decodes while nobody takes the pictures, and that no picture and no thread is left. With the native build of `@vue-godot/css`, or another one in `VUEGODOT_CSS_ADDON`, also `<video>` in a page, with other sizes, in two windows, and hidden or out of view for a time. With the one of `@vue-godot/desktop`, or another one in `VUEGODOT_DESKTOP_ADDON`, also its `getUserMedia()`, with a tone in place of the microphone. `SUITES` and `CASES` choose some of it. Needs `GODOT_BIN`, `CHROME_BIN` (a Chrome for tests) and the native build, or the unpacked add-on of a release in `VUEGODOT_WEBRTC_ADDON`. It makes no sound and uses no camera or microphone |
 
