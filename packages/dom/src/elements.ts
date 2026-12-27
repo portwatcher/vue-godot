@@ -63,10 +63,17 @@ export abstract class FormControl extends HTMLElement {
   /** Tells the engine about `:invalid`, for the controls that can be invalid. */
   _check(): void {
     if (!this._id) return
-    const invalid = this.willValidate && (this.customMessage !== undefined || this.type in LIMITED || LIMITS.some((name) => this.hasAttribute(name))) && !this.validity.valid
+    const invalid = this.isLimited() && this.willValidate && !this.validity.valid
     if (invalid === this.shownInvalid) return
     this.shownInvalid = invalid
     this.ownerDocument._bridge.batch.setState(this._id, STATE.invalid, invalid)
+  }
+  /** Whether anything can make the control invalid. Most have nothing, and only this is cheap enough to ask each of them in a mount. */
+  private isLimited(): boolean {
+    if (this.customMessage !== undefined || this.type in LIMITED) return true
+    const list = this._attributes
+    for (let at = 0; at < list.length; at += 2) if (LIMITS.includes(list[at]!)) return true
+    return false
   }
   override _writeState(_bridge: Bridge): void {
     this.shownInvalid = false
@@ -625,8 +632,6 @@ export class HTMLTextAreaElement extends TextControl {
   set defaultValue(value: string) {
     this.textContent = value
   }
-  /** The text is the value of the native control, not a box. */
-  override _materializeChildren(): void {}
   override _childrenChanged(): void {
     if (this._id && this.own === null) this.ownerDocument._bridge.defer(this)
   }
@@ -780,7 +785,8 @@ export class HTMLSelectElement extends FormControl {
     this._childrenChanged()
   }
 
-  override _materializeChildren(bridge: Bridge): void {
+  override _writeState(bridge: Bridge): void {
+    super._writeState(bridge)
     this.shown = this.text()
     this.line = bridge.allocateInner(this)
     bridge.batch.createText(this.line, this.shown)
@@ -1124,6 +1130,7 @@ const mark = (key: '_hidden' | '_leaf' | '_activates' | '_hasState', ...classes:
   for (const entry of classes) Object.defineProperty(entry.prototype, key, { value: true })
 }
 mark('_hidden', HTMLAudioElement, HiddenElement, HTMLTemplateElement, HTMLOptionElement, HTMLOptGroupElement)
+// The text of a `<textarea>` is the value of the native control, not a box. A `<select>` writes its own line.
 mark('_leaf', HiddenElement, HTMLTemplateElement, HTMLOptionElement, HTMLOptGroupElement, HTMLSelectElement, HTMLTextAreaElement)
 mark('_activates', HTMLAnchorElement, HTMLButtonElement, HTMLInputElement, HTMLLabelElement, HTMLSelectElement, HTMLSummaryElement)
 mark('_hasState', HTMLInputElement, HTMLTextAreaElement, HTMLSelectElement, HTMLDialogElement)

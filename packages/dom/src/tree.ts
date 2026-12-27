@@ -21,7 +21,7 @@ export class DOMException extends Error {
   }
 }
 
-const [ELEMENT, TEXT, COMMENT, FRAGMENT] = [1, 3, 8, 11]
+export const [ELEMENT, TEXT, COMMENT, FRAGMENT] = [1, 3, 8, 11]
 /** A value and not a getter, because every insert reads it. */
 export function setNodeType(owner: { prototype: Node }, value: number): void {
   Object.defineProperty(owner.prototype, 'nodeType', { value })
@@ -161,8 +161,6 @@ export abstract class Node extends EventTarget {
   override _listenerAdded(type: string): void {
     this.ownerDocument._bridge.want(type)
   }
-  /** @internal Writes the node and everything below it to the engine. */
-  abstract _materialize(bridge: Bridge, parent: number, before: number): void
   /** @internal The engine dropped the node. Only for classes that have to do something then. */
   _released?(): void
 }
@@ -236,10 +234,6 @@ export class Text extends CharacterData {
   cloneNode(): Text {
     return new QuickText(this.ownerDocument, this._data)
   }
-  _materialize(bridge: Bridge, parent: number, before: number): void {
-    const id = bridge.allocate(this)
-    bridge.batch.addText(id, this._data, parent, before)
-  }
 }
 
 export class Comment extends CharacterData {
@@ -249,11 +243,6 @@ export class Comment extends CharacterData {
   }
   cloneNode(): Comment {
     return new QuickComment(this.ownerDocument, this._data)
-  }
-  _materialize(bridge: Bridge, parent: number, before: number): void {
-    const id = bridge.allocate(this)
-    bridge.batch.createComment(id)
-    bridge.batch.insert(id, parent, before)
   }
 }
 
@@ -309,9 +298,7 @@ export abstract class ParentNode extends Node {
       let following = next
       // The engine does not know every node, for example `<template>`.
       while (following && !following._id) following = following.nextSibling
-      const bridge = this.ownerDocument._bridge
-      if (child._id) bridge.batch.insert(child._id, this._id, following ? following._id : 0)
-      else child._materialize(bridge, this._id, following ? following._id : 0)
+      this.ownerDocument._bridge.write(child, this._id, following ? following._id : 0)
     } else if (child._id) {
       // Moved out of the document but kept, as `<KeepAlive>` does.
       const above = old instanceof Element ? old : null
@@ -431,14 +418,6 @@ export abstract class ParentNode extends Node {
     return this.querySelectorAll(words(names).map((name) => `.${escapeCss(name)}`).join(''))
   }
 
-  /** @internal */
-  _materializeChildren(bridge: Bridge): void {
-    if (this._leaf) return
-    for (let child = this.firstChild; child; child = child.nextSibling) {
-      if (child._id) bridge.batch.insert(child._id, this._id)
-      else child._materialize(bridge, this._id, 0)
-    }
-  }
   /** `into` is new: in no tree and unknown to the engine and to observers. So this only sets the links. */
   protected cloneChildren(into: ParentNode): void {
     let last: Node | null = null
@@ -478,7 +457,6 @@ export class DocumentFragment extends ParentNode {
     if (deep) this.cloneChildren(clone)
     return clone
   }
-  _materialize(): void {}
 }
 
 /** For `instanceof` in libraries, such as `v-model` of Vue. There are no shadow trees, so nothing makes one. */
@@ -745,18 +723,7 @@ export class Element extends ParentNode {
   _cloneInto?(clone: Element): void
 
   // -------------------------------------------------------------- engine
-  _materialize(bridge: Bridge, parent: number, before: number): void {
-    if (this._hidden) return
-    if (this._styleDirty) this._writeStyle()
-    const id = bridge.allocate(this)
-    const { batch } = bridge
-    batch.addElement(id, this.localName, this._attributes, parent, before)
-    if (this._hasState) this._writeState(bridge)
-    if (this._observed) bridge.watchSize(this)
-    // An empty `<select>` has its line of text too.
-    if (this.firstChild || this._leaf) this._materializeChildren(bridge)
-  }
-  /** @internal */
+  /** @internal The element is new in the engine. Only for classes with `_hasState`. */
   _writeState(_bridge: Bridge): void {}
   /** @internal Direct calls that need the id in the engine; runs after the batch. */
   _settle(_bridge: Bridge): void {}

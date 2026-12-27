@@ -231,6 +231,60 @@ test('validation: message on the screen, own texts, the invalid state', async ()
   await inStep(assert)
 })
 
+test('checkValidity: what limits a control, and what takes it out', async () => {
+  const cases = [
+    // Nothing limits these.
+    ['<input>', true], ['<input type="checkbox">', true], ['<input type="radio">', true], ['<textarea></textarea>', true],
+    ['<select><option value="">-</option></select>', true], ['<input type="range">', true], ['<input type="email">', true],
+    ['<input required>', false], ['<input required value="a">', true], ['<textarea required></textarea>', false],
+    ['<select required><option value="">-</option><option>1</option></select>', false], ['<select required><option>1</option></select>', true],
+    ['<input type="checkbox" required>', false], ['<input type="checkbox" required checked>', true],
+    ['<input pattern="[a-z]+" value="1">', false], ['<input pattern="[a-z]+" value="a">', true],
+    ['<input type="email" value="nobody">', false], ['<input type="url" value="nowhere">', false],
+    ['<input type="number" min="3" value="1">', false], ['<input type="number" max="3" value="4">', false],
+    ['<input type="number" value="1.5">', false], ['<input type="number" step="0.5" value="1.5">', true],
+    // The user cannot change these.
+    ['<input required disabled>', true], ['<input required readonly>', true], ['<fieldset disabled><p><input required></p></fieldset>', true],
+    ['<fieldset disabled><input type="checkbox"></fieldset>', true], ['<button required>b</button>', true],
+  ]
+  for (const [html, valid] of cases) {
+    const top = mount(html)
+    const control = top.localName === 'fieldset' ? top.querySelector('input') : top
+    const invalid = () => (host.flush(), (host.batch.nodes.get(control._id).state & 1024) !== 0)
+    const log = record(control, 'invalid')
+    assert.deepEqual([control.checkValidity(), log.length, invalid()], [valid, valid ? 0 : 1, !valid], html)
+    // A text of the page makes each control invalid that the user can change.
+    const changes = control.willValidate
+    control.setCustomValidity('No')
+    assert.deepEqual([control.checkValidity(), invalid(), control.validationMessage], [!changes, changes, changes ? 'No' : ''], html)
+    control.setCustomValidity('')
+    assert.deepEqual([control.checkValidity(), invalid()], [valid, !valid], html)
+  }
+  // A limit that comes and goes while the control is on the page.
+  const box = mount('<input type="checkbox">')
+  const state = () => (host.flush(), [box.checkValidity(), (host.batch.nodes.get(box._id).state & 1024) !== 0])
+  assert.deepEqual(state(), [true, false])
+  box.required = true
+  assert.deepEqual(state(), [false, true])
+  box.disabled = true
+  assert.deepEqual(state(), [true, false])
+  box.disabled = false
+  assert.deepEqual(state(), [false, true])
+  box.checked = true
+  assert.deepEqual(state(), [true, false])
+  box.checked = false
+  box.required = false
+  assert.deepEqual(state(), [true, false])
+  // A form asks all of its controls.
+  const form = mount('<form><input required><input type="checkbox"><input required></form>')
+  const log = record(form, 'invalid')
+  form.addEventListener('invalid', () => log.push('caught'), true)
+  assert.deepEqual([form.checkValidity(), log], [false, ['caught', 'caught']])
+  for (const input of form.elements) input.value = 'a'
+  assert.equal(form.checkValidity(), true)
+  await inStep(assert)
+})
+
 test('Enter submits without a button only from a single field', () => {
   let submits = 0
   const count = (event) => (event.preventDefault(), submits++)

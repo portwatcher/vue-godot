@@ -29,7 +29,7 @@ import type { Menu } from './menu.js'
 import { checkIntersections, deliverSize } from './observers.js'
 import { opensBeside, type Overlay } from './overlay.js'
 import { Tooltip } from './tooltip.js'
-import { Element, Node } from './tree.js'
+import { type CharacterData, Element, ELEMENT, Node, TEXT } from './tree.js'
 
 /** DOM event types that need another event type of the engine. */
 const SOURCES = new Map<string, readonly HostEventType[]>(Object.entries({
@@ -165,7 +165,7 @@ export class Bridge {
     host.onEvent = (event) => this.receive(event)
     host.onWindowBlur = () => this.closeLists()
     const root = this.document.documentElement
-    root._materialize(this, 0, 0)
+    this.write(root, 0)
     host.batch.setRoot(root._id)
     host.flush()
     for (const type of this.wanted) host.listen(root._id, type, true)
@@ -196,8 +196,47 @@ export class Bridge {
     this.heard.clear()
   }
 
-  allocate(node: Node): NodeId {
-    return (node._id = this.allocateInner(node))
+  /**
+   * Writes a node and everything below it, or only moves it when the engine still has it. A mount has thousands of nodes, so this makes no
+   * call for a node that has nothing special.
+   */
+  write(top: Node, parent: NodeId, before: NodeId = 0): void {
+    const { batch, nodes } = this
+    let node = top
+    let into = parent
+    while (true) {
+      const element = node.nodeType === ELEMENT ? (node as Element) : null
+      let next: Node | null = null
+      if (node._id) batch.insert(node._id, into, before)
+      else if (!element || !element._hidden) {
+        // Before the element has an id, so this only changes the attribute.
+        if (element && element._styleDirty) element._writeStyle()
+        const id = this.free || nodes.length
+        if (this.free) this.free = nodes[id] as NodeId
+        nodes[id] = node
+        node._id = id
+        if (element) {
+          batch.addElement(id, element.localName, element._attributes, into, before)
+          if (element._hasState) element._writeState(this)
+          if (element._observed) this.watchSize(element)
+          if (!element._leaf) next = element.firstChild
+          if (next) into = id
+        } else if (node.nodeType === TEXT) batch.addText(id, (node as CharacterData)._data, into, before)
+        else {
+          batch.createComment(id)
+          batch.insert(id, into, before)
+        }
+      }
+      before = 0
+      while (!next) {
+        if (node === top) return
+        next = node.nextSibling
+        if (next) continue
+        node = node.parentNode!
+        into = node === top ? parent : node.parentNode!._id
+      }
+      node = next
+    }
   }
 
   /** An extra node that only the engine has. Its events go to `owner`. */

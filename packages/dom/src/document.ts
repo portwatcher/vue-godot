@@ -170,7 +170,6 @@ export class Document extends ParentNode {
   cloneNode(): never {
     throw new Error('A document cannot be cloned')
   }
-  _materialize(): void {}
 
   // ------------------------------------------------------------- queries
   getElementById(id: string): HTMLElement | null {

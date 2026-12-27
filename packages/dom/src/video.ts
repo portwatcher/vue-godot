@@ -94,8 +94,6 @@ export class HTMLVideoElement extends HTMLMediaElement {
     bridge.batch.setNaturalSize(this._id, this.size.width || EMPTY.width, this.size.height || EMPTY.height)
     bridge.defer(this)
   }
-  /** The children are for browsers without `<video>`. */
-  override _materializeChildren(): void {}
   override _settle(bridge: Bridge): void {
     bridge.host?.setTexture(this._id, this.texture)
   }
@@ -115,4 +113,5 @@ export class HTMLVideoElement extends HTMLMediaElement {
 reflect('boolean', [HTMLVideoElement], 'playsInline')
 reflect('string', [HTMLVideoElement], 'poster')
 reflect('number', [HTMLVideoElement], 'width height')
+// The children are for browsers without `<video>`.
 for (const key of ['_hasState', '_leaf']) Object.defineProperty(HTMLVideoElement.prototype, key, { value: true })
