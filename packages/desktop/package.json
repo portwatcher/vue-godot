@@ -40,6 +40,7 @@
     "test": "npm run build && node --test test/*.test.mjs",
     "build:native": "node scripts/build-native.mjs",
     "smoke:native": "node scripts/smoke-native.mjs",
+    "smoke:title-bar": "node scripts/smoke-title-bar.mjs",
     "smoke:windows": "node scripts/smoke-windows.mjs"
   },
   "dependencies": {

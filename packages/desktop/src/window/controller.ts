@@ -6,6 +6,7 @@ import { activateApp } from '../platform/app.js'
 import { getSceneTree, scheduler } from '../utils/scheduler.js'
 import { connectSignal } from '../utils/signals.js'
 import {
+  NO_WINDOW_INSETS,
   anchorFraction,
   anchoredFrame,
   clampFrame,
@@ -17,10 +18,16 @@ import {
   screenByIndex,
   screenKey,
 } from './geometry.js'
-import type { DesktopWindowFrame, DesktopWindowPosition, Size, WindowAnchor } from './geometry.js'
+import type { DesktopWindowFrame, DesktopWindowInsets, DesktopWindowPosition, Size, WindowAnchor } from './geometry.js'
 import { createKeyboardFocusController } from './keyboard.js'
 import type { KeyboardFocusController, KeyboardFocusMode } from './keyboard.js'
-import { displayServerName, isDisplayWindowMinimized, listScreens } from './screens.js'
+import {
+  displayServerName,
+  displayWindowInsets,
+  isDisplayWindowExpanded,
+  isDisplayWindowMinimized,
+  listScreens,
+} from './screens.js'
 import { warnDesktopSettings } from './settings.js'
 import { getDefaultWindowStateStore } from './state-store.js'
 import type { WindowStateStore } from './state-store.js'
@@ -51,7 +58,10 @@ export interface DesktopWindowOptions extends DesktopWindowFlags {
   margin?: number
   /** `points` (default): content_scale_factor follows the screen, Controls are laid out in points. */
   contentScale?: 'points' | 'pixels'
-  /** Key under which the screen and position are remembered. */
+  /**
+   * Key under which the screen and the frame are remembered. `size` is then the first size of a window that the user can
+   * resize, and stays the size of one without borders or with `resizable: false`.
+   */
   remember?: string
   rememberStore?: WindowStateStore
   visible?: boolean
@@ -127,6 +137,8 @@ class DesktopWindowController implements DesktopWindow {
   private lastNativeHandle = 0
   private readonly cleanups: Array<() => void> = []
   private lastSaved: DesktopWindowFrame | null = null
+  /** The window got its frame before it was there, so nobody knew the height of its title bar. */
+  private fitsWhenShown = false
   private savedProcessModes = new Map<Node, number>()
 
   constructor(node: Window, isMain: boolean, options: DesktopWindowOptions) {
@@ -222,21 +234,51 @@ class DesktopWindowController implements DesktopWindow {
     if (options.title !== undefined) this.node.title = options.title
     this.applyFlags(options)
     const screens = listScreens()
-    let frame: DesktopWindowFrame | null = null
-    if (options.remember) {
-      const saved = (options.rememberStore ?? getDefaultWindowStateStore()).load(options.remember)
-      if (saved) frame = restoreFrame({ ...saved, ...(options.size ?? {}) }, screens)
-    }
-    if (!frame && (options.size || options.position)) {
+    const saved = options.remember
+      ? (options.rememberStore ?? getDefaultWindowStateStore()).load(options.remember)
+      : null
+    if (saved) {
+      const frame = this.userCanResize() ? saved : { ...saved, ...(options.size ?? {}) }
+      this.placeOnScreen((insets) => restoreFrame(frame, screens, insets))
+    } else if (options.size || options.position) {
       const size = options.size ?? this.currentSizeInPoints()
-      frame = resolveFrame(screens, size, options.position ?? 'center', options.margin ?? 0)
+      this.placeOnScreen((insets) => resolveFrame(screens, size, options.position ?? 'center', options.margin ?? 0, insets))
+    } else {
+      this.applyContentScale(this.getFrame().screen)
     }
-    if (frame) this.applyFrame(frame)
-    else this.applyContentScale(this.getFrame().screen)
     if (options.remember) {
       this.lastSaved = this.getFrame()
       this.cleanups.push(scheduler().every(1000, () => this.saveFrameIfMoved()))
     }
+  }
+
+  /** Without borders there is no edge to take. */
+  private userCanResize(): boolean {
+    return !this.node.borderless && !this.node.unresizable
+  }
+
+  private insets(): DesktopWindowInsets | null {
+    return this.node.borderless ? NO_WINDOW_INSETS : displayWindowInsets(this.id)
+  }
+
+  /** Apply a frame that leaves room for the title bar and the borders. */
+  private placeOnScreen(frameFor: (insets: DesktopWindowInsets) => DesktopWindowFrame): void {
+    const insets = this.insets()
+    this.fitsWhenShown = insets === null
+    this.applyFrame(frameFor(insets ?? NO_WINDOW_INSETS))
+  }
+
+  /** The room that placeOnScreen() could not leave before there was a window. */
+  private fitShownWindow(): void {
+    const insets = this.fitsWhenShown ? this.insets() : null
+    if (!insets) return
+    this.fitsWhenShown = false
+    const frame = this.getFrame()
+    const fitting = clampFrame(frame, screenByIndex(listScreens(), frame.screen), insets)
+    if (framesEqual(fitting, frame)) return
+    this.applyFrame(fitting)
+    // The user did not move it.
+    if (this.lastSaved && framesEqual(this.lastSaved, frame)) this.lastSaved = this.getFrame()
   }
 
   private currentSizeInPoints(): Size {
@@ -318,6 +360,8 @@ class DesktopWindowController implements DesktopWindow {
 
   private saveFrameIfMoved(): void {
     if (this.disposed || !this.options.remember || !this.visible) return
+    // The next start would make a window of this size that is not maximized.
+    if (this.userCanResize() && isDisplayWindowExpanded(this.id)) return
     const frame = this.getFrame()
     if (this.lastSaved && framesEqual(frame, this.lastSaved)) return
     this.lastSaved = frame
@@ -341,7 +385,7 @@ class DesktopWindowController implements DesktopWindow {
   setFrame(frame: Partial<DesktopWindowFrame>): void {
     const next = { ...this.getFrame(), ...frame }
     const screens = listScreens()
-    this.applyFrame(restoreFrame({ ...next, screenKey: '' }, screens))
+    this.placeOnScreen((insets) => restoreFrame({ ...next, screenKey: '' }, screens, insets))
   }
 
   resize(size: Size, options: DesktopWindowResizeOptions = {}): DesktopWindowFrame {
@@ -357,7 +401,12 @@ class DesktopWindowController implements DesktopWindow {
       }
     }
     const next = anchoredFrame(this.getFrame(), size, anchor)
-    this.applyFrame(keepOnScreen ? clampFrame(next, screenByIndex(listScreens(), next.screen)) : next)
+    if (keepOnScreen) {
+      this.placeOnScreen((insets) => clampFrame(next, screenByIndex(listScreens(), next.screen), insets))
+    } else {
+      this.fitsWhenShown = false
+      this.applyFrame(next)
+    }
     return this.getFrame()
   }
 
@@ -386,6 +435,7 @@ class DesktopWindowController implements DesktopWindow {
       DisplayServer.window_set_mode(DisplayServer.WindowMode.WINDOW_MODE_WINDOWED, this.id)
       this.afterVisibilityChange(true)
     }
+    this.fitShownWindow()
     this.applyNativeWindowStyle()
     if (options.activate) {
       activateApp(Math.max(0, this.id))

@@ -43,6 +43,8 @@ export function resetGodot() {
       nextIndicator: 1,
       foreground: [],
       transparency: true,
+      // Left, top, right and bottom around the content of a window with a title bar, in pixels.
+      decorations: [0, 0, 0, 0],
     },
     project: {},
     features: new Set(['macos', 'editor', 'debug', 'pc']),
@@ -386,12 +388,18 @@ export class DirAccess {
 }
 
 function screen(index) { return state.display.screens[index] }
+/** The Window node that has the OS window. */
+function windowNode(id) {
+  const find = (node) => (node instanceof Window && node.get_window_id() === id ? node : node.children.map(find).find(Boolean))
+  return find(state.tree.root)
+}
+const decorations = (id) => (windowNode(id).borderless ? [0, 0, 0, 0] : state.display.decorations)
 export class DisplayServer {
   static Feature = { FEATURE_MOUSE: 3, FEATURE_STATUS_INDICATOR: 22, FEATURE_NATIVE_DIALOG_FILE: 25, FEATURE_WINDOW_DRAG: 27 }
   static FileDialogMode = { FILE_DIALOG_MODE_OPEN_FILE: 0, FILE_DIALOG_MODE_OPEN_FILES: 1, FILE_DIALOG_MODE_SAVE_FILE: 4 }
   static INVALID_WINDOW_ID = -1
   static HandleType = { WINDOW_HANDLE: 1 }
-  static WindowMode = { WINDOW_MODE_WINDOWED: 0, WINDOW_MODE_MINIMIZED: 1 }
+  static WindowMode = { WINDOW_MODE_WINDOWED: 0, WINDOW_MODE_MINIMIZED: 1, WINDOW_MODE_MAXIMIZED: 2 }
   static WindowFlags = { WINDOW_FLAG_POPUP: 5 }
   static WindowEvent = {}
   static get_name() { return state.display.name }
@@ -405,6 +413,16 @@ export class DisplayServer {
   static screen_get_scale(i) { return screen(i).scale }
   static screen_get_dpi(i) { return screen(i).dpi }
   static window_get_native_handle(type, id) { return state.display.nativeHandles?.[id] ?? (1000 + id) }
+  static window_get_position(id = 0) { return windowNode(id).position }
+  static window_get_size(id = 0) { return windowNode(id).size }
+  static window_get_position_with_decorations(id = 0) {
+    const { position } = windowNode(id), [left, top] = decorations(id)
+    return new Vector2i(position.x - left, position.y - top)
+  }
+  static window_get_size_with_decorations(id = 0) {
+    const { size } = windowNode(id), [left, top, right, bottom] = decorations(id)
+    return new Vector2i(size.x + left + right, size.y + top + bottom)
+  }
   static window_start_drag(id) { state.display.drags.push(id) }
   static window_get_mode(id) { return state.display.modes[id] ?? 0 }
   static window_set_mode(mode, id = 0) { state.display.modes[id] = mode }
