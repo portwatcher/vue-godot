@@ -68,13 +68,15 @@ class Stage {
     label.autowrap_mode = TextServer.AutowrapMode.AUTOWRAP_WORD_SMART
     label.horizontal_alignment = 1
     const width = Number(root.get_visible_rect().size.x)
-    label.add_theme_font_size_override('font_size', Math.round(width / 16))
+    label.add_theme_font_size_override('font_size', Math.round(width / 18))
     label.add_theme_color_override('font_color', new Color(1, 0.8, 0))
     label.add_theme_color_override('font_outline_color', new Color(0, 0, 0))
     label.add_theme_constant_override('outline_size', Math.round(width / 80))
     for (const node of [this.picture, label]) this.ground.add_child(node)
     for (const node of [this.ground, this.picture, label]) node.set_anchors_and_offsets_preset(Control.LayoutPreset.PRESET_FULL_RECT)
     label.offset_top = width / 6
+    label.offset_left = width / 20
+    label.offset_right = -width / 20
   }
 
   end(): void {

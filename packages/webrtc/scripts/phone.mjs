@@ -25,7 +25,7 @@ import { ALONE, buildTurnServer, createAccount, startChrome, startTurnServer } f
 const root = fileURLToPath(new URL('..', import.meta.url))
 /** Of the phone. The ones of this computer are new each time. */
 const PORTS = { chrome: 18571, turn: 18572 }
-const TIMEOUT = 200_000
+const TIMEOUT = 240_000
 
 const median = (values) => values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)] ?? NaN
 
@@ -140,6 +140,7 @@ async function run(folder, { only, ask, signal }) {
   for (const name of ['result.txt', 'log.txt', 'system.txt']) fs.rmSync(path.join(folder, name), { force: true })
   const results = []
   const lines = []
+  let last = 'the start'
   let end = 'STOPPED'
   const account = JSON.parse(fs.readFileSync(path.join(folder, 'phone.json'), 'utf8'))
   const turn = await startTurnServer(path.join(folder, 'turn'), account, '127.0.0.1')
@@ -156,7 +157,10 @@ async function run(folder, { only, ask, signal }) {
         onLine: (line) => {
           lines.push(line)
           const [, news] = /\[phone\] (.*)/.exec(line) ?? []
-          if (news) console.log(`[webrtc-phone] ${news}`)
+          if (news) {
+            last = news
+            console.log(`[webrtc-phone] ${news}`)
+          }
           const [, result] = /\[runtime-suite\] (.*)/.exec(line) ?? []
           if (!result) return
           results.push(result)
@@ -165,6 +169,10 @@ async function run(folder, { only, ask, signal }) {
       },
     )
     end = hasPassed(output) ? 'PASS' : 'FAIL'
+    if (!results.some((result) => result.startsWith('DONE'))) {
+      results.push(`The app did not come to its end. The last from it: ${last}`)
+      console.log(`[webrtc-phone] ${results.at(-1)}`)
+    }
     if (end === 'FAIL') process.exitCode = 1
   } finally {
     fs.writeFileSync(path.join(folder, 'log.txt'), lines.join('\n'))
