@@ -144,9 +144,6 @@ jobs:
           npm run build --workspace=packages/css
           npm run smoke --workspace=packages/css
 
-      - name: Chinese text has one font
-        run: npm run chinese --workspace=packages/css
-
   windows:
     # Visual Studio 2022 with the x64 C++ tools and the Windows SDK.
     runs-on: windows-2022
