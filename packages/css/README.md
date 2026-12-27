@@ -12,8 +12,8 @@ npm install @vue-godot/css
 ```
 
 The npm package has the compiler and the JavaScript host. At run time an app also needs the native add-on
-`vuegodot_css`. Unpack `vuegodot-css-v0.0.15.zip` of the GitHub release
-[`vuegodot_css-v0.0.15`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.15) (Android arm64
+`vuegodot_css`. Unpack `vuegodot-css-v0.0.16.zip` of the GitHub release
+[`vuegodot_css-v0.0.16`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.16) (Android arm64
 and x86_64, macOS universal, Windows x64) into `addons/` and check it against `SHA256SUMS`. To build both in this repository:
 
 ```bash
@@ -95,7 +95,7 @@ The Godot class of the add-on, a `Control`.
 
 | Method | Description |
 |---|---|
-| `warm_fonts(languages)` | Reads the system fonts for East Asian languages ahead, in other threads: `"zh-Hans,ja"`. They stay in memory. Of a font collection (`.ttc`, `.otc`) the engine reads only the faces that share the letters of the wanted one: 14 of the 75 MB of PingFang on macOS for each weight that is used. All faces of the font of Android share their letters, so the engine reads all of its 32 MB. On Android the engine reads `/system/etc/fonts.xml` itself, because the first question to Godot takes 0.2 s on a phone. For Japanese it also loads the rules of `line-break: strict` |
+| `warm_fonts(languages)` | Reads the system fonts for East Asian languages ahead, in other threads: `"zh-Hans,ja"`. They stay in memory. Of a font collection (`.ttc`, `.otc`) the engine reads only the faces that share the letters of the wanted one: 14 of the 75 MB of PingFang on macOS for each weight that is used. It never reads PingFang of macOS 15, which Godot cannot open, but the font that stands in for it. All faces of the font of Android share their letters, so the engine reads all of its 32 MB. On Android the engine reads `/system/etc/fonts.xml` itself, because the first question to Godot takes 0.2 s on a phone. For Japanese it also loads the rules of `line-break: strict` |
 | `add_font(family, data, unicode_range)` | Adds a font file. A variable font covers every weight. `unicode_range` is the CSS descriptor and can be empty; the files of one family then share the text |
 | `load_table(table, user_agent)` | Loads a compiled table: one user-agent table and one for the app |
 | `set_environment(viewport, dark, reduced_motion, hover)` | Values for media queries and viewport units |
@@ -125,7 +125,7 @@ The Godot class of the add-on, a `Control`.
 | `get_selected_text()` | The selected text as it goes to the clipboard |
 | `get_text_rects(start, start_offset, end, end_offset)` | x, y, width and height of each line of the text between two such places |
 | `picture_changed` | A signal, at most once in a frame and before Godot draws: the picture of the document is another one. A `SubViewport` that shows the surface has to draw only then, or after the `draw` signal, which tells about blurred backgrounds. A new frame of a video texture and what a control of `set_control()` draws do not count. Godot draws a frame after each one, also in its low processor mode |
-| `get_used_fonts()` | Which fonts the texts of the page have, for tests: `text`, `family`, `weight` and `thicker` for each piece with one font. `thicker` says that the engine makes a font bold that has no bold file. A text of several elements can come once for each |
+| `get_used_fonts()` | Which fonts the texts of the page have, for tests: `text`, `family`, `weight` and `thicker` for each piece with one font. `family` is empty for letters that no font has. `thicker` says that the engine makes a font bold that has no bold file. A text of several elements can come once for each |
 | `take_stats()`, `get_heap_bytes()` | Counters for the benchmark. `texts` is the number of shaped texts, `idle_text_bytes` the memory of those that no element shows, at most 4 MiB. `waiting` is about how much of a page that went away is not freed yet |
 
 ## Tests and tools
@@ -137,7 +137,7 @@ The Godot class of the add-on, a `Control`.
 | `npm run build:fixtures` | Compiles the tables that the Rust tests load: a small one, and one with Tailwind and daisyUI |
 | `npm run parity` | Compares every box with headless Chrome. `--picture` also compares the pixels. `--viewport 1000x700`, `--ratio 2.625`, `--html` with `--css`, `--font family=file`. `--min 95` makes it a test that fails below 95 %, `--shipped` loads the add-on as an app does |
 | `npm run fonts` | Checks the reader of font collections with the fonts of this computer: the names, every table, and with `--letters PingFang` every letter in Godot |
-| `npm run chinese` | Checks that each Chinese text has one font and one weight, with and without a `lang`, and that all letters of a bold one are bold. Prints the fonts of headless Chrome next to a text that fails, with `-- --all` next to each |
+| `npm run chinese` | Checks that each Chinese text has one font and one weight, with and without a `lang`, and that all letters of a bold one are bold. Also checks that every letter has a glyph, in Japanese, Korean, symbols and emoji too, and that Godot prints no error about a font. Prints the fonts of headless Chrome next to a text that fails, with `-- --all` next to each |
 | `npm run smoke` | Sends real input events to a page and checks events, focus, text and scrolling, a window that loses the keyboard during a press, line ends, the boxes of legends, a change of the density and the cache of shaped texts |
 | `npm run selection` | Selects text with the mouse at random places in headless Chrome and in the engine, and compares the ends, the copied text and the boxes, on a page with many kinds of boxes and one with hard texts. `-- --page letters --count 400 --seed 1` |
 | `npm run scrollbars` | Shows, drags and presses the scroll bars of many kinds of boxes in headless Chrome and in the engine, and compares the pictures and the scroll positions. Needs a Mac, because Chrome has bars over the content only there. `--seed 1`, `--count 60`, `--ratio 2` |

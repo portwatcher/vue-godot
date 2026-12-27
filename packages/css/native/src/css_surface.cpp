@@ -2238,13 +2238,14 @@ Array CssSurface::get_used_fonts() const {
 		const RID shaped = use.text->value.shaped;
 		for (int64_t i = 0; i < ts->shaped_get_run_count(shaped); i++) {
 			const RID font = ts->shaped_get_run_font_rid(shaped, i);
-			if (!font.is_valid()) {
+			const String text = ts->shaped_get_run_text(shaped, i);
+			if (!font.is_valid() && text.replace(String::chr(0xFFFC), "").is_empty()) {
 				// A box in the text.
 				continue;
 			}
-			const Fonts::Look look = fonts->look_of(font);
+			const Fonts::Look look = font.is_valid() ? fonts->look_of(font) : Fonts::Look();
 			Dictionary run;
-			run["text"] = ts->shaped_get_run_text(shaped, i);
+			run["text"] = text;
 			run["family"] = look.family;
 			run["weight"] = look.weight;
 			run["thicker"] = look.thicker;

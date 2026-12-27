@@ -18,7 +18,7 @@ constexpr int METRICS_SIZE = 1000;
 /// of each glyph at this size when it shapes.
 constexpr int DENSE_SIZE = 16;
 /// From this weight on, a font without a bold cut is drawn thicker.
-constexpr int BOLD = 600;
+using font_collection::BOLD;
 /// Thickness that Godot adds to the outline of a glyph, as a part of the font size.
 constexpr double EMBOLDEN = 0.6;
 constexpr double SLANT = 0.25;
@@ -64,6 +64,8 @@ bool is_mark(char32_t c) {
 using Reader = std::function<int64_t(int64_t at, int bytes)>;
 
 constexpr int64_t COLLECTION = 0x74746366, OS2 = 0x4F532F32, FVAR = 0x66766172;
+/// Tables with outlines: of TrueType, of PostScript, and of Apple.
+constexpr int64_t GLYF = 0x676C7966, CFF = 0x43464620, CFF2 = 0x43464632, HVGL = 0x6876676C;
 
 Reader reader_of(const PackedByteArray &data) {
 	return [&data](int64_t at, int bytes) -> int64_t {
@@ -98,8 +100,8 @@ int weight_in(const Reader &number, int64_t face) {
 	return table > 0 ? int(number(table + 4, 2)) : 0;
 }
 
-/// Whether every face of a file says that it is not bold. Reads some bytes, not the whole file.
-bool is_light(const String &path) {
+/// Whether something is true for every face of a file. Reads some bytes, not the whole file.
+bool every_face(const String &path, const std::function<bool(const Reader &number, int64_t face)> &is) {
 	const Ref<FileAccess> file = FileAccess::open(path, FileAccess::READ);
 	if (file.is_null()) {
 		return false;
@@ -111,12 +113,26 @@ bool is_light(const String &path) {
 	};
 	const int64_t faces = number(0, 4) == COLLECTION ? number(8, 4) : 1;
 	for (int64_t i = 0; i < faces; i++) {
-		const int weight = weight_in(number, i);
-		if (weight == 0 || weight >= BOLD || table_in(number, i, FVAR) > 0) {
+		if (!is(number, i)) {
 			return false;
 		}
 	}
 	return true;
+}
+
+/// Whether every face of a file says that it is not bold.
+bool is_light(const String &path) {
+	return every_face(path, [](const Reader &number, int64_t face) {
+		const int weight = weight_in(number, face);
+		return weight > 0 && weight < BOLD && table_in(number, face, FVAR) == 0;
+	});
+}
+
+/// Whether the outlines are only in the format of Apple, which Godot cannot read. PingFang of macOS 15 is such a file.
+bool is_apple_only(const String &path) {
+	return every_face(path, [](const Reader &number, int64_t face) {
+		return table_in(number, face, HVGL) > 0 && table_in(number, face, GLYF) == 0 && table_in(number, face, CFF) == 0 && table_in(number, face, CFF2) == 0;
+	});
 }
 
 struct Script {
@@ -126,11 +142,23 @@ struct Script {
 	const char *suffix;
 	const char *mac;
 	const char *windows;
+	/// The font of macOS where Godot cannot read the first one. Only one that every Mac has: the system can wait for a
+	/// download when it is asked for another one.
+	const char *mac_spare = nullptr;
 
-	/// The font that this system always has for the script. Empty where the system has to be asked for each letter.
-	String font() const {
+	/// The fonts that this system always has for the script, best first. Empty where the system has to be asked for each letter.
+	PackedStringArray fonts() const {
 		const String system = OS::get_singleton()->get_name();
-		return system == "macOS" ? mac : (system == "Windows" ? windows : "");
+		PackedStringArray out;
+		if (system == "macOS") {
+			out.push_back(mac);
+			if (mac_spare != nullptr) {
+				out.push_back(mac_spare);
+			}
+		} else if (system == "Windows") {
+			out.push_back(windows);
+		}
+		return out;
 	}
 };
 
@@ -145,18 +173,18 @@ Script script_of(const String &language, char32_t sample) {
 			out = korean;
 		} else if (l.begins_with("zh")) {
 			if (l.contains("hk")) {
-				out = { "Hant", " hk", "PingFang HK", "Microsoft JhengHei" };
+				out = { "Hant", " hk", "PingFang HK", "Microsoft JhengHei", "Heiti TC" };
 			} else if (l.contains("hant") || l.contains("tw") || l.contains("mo")) {
-				out = { "Hant", " tc", "PingFang TC", "Microsoft JhengHei" };
+				out = { "Hant", " tc", "PingFang TC", "Microsoft JhengHei", "Heiti TC" };
 			} else {
-				out = { "Hans", " sc", "PingFang SC", "Microsoft YaHei" };
+				out = { "Hans", " sc", "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB" };
 			}
 		} else {
 			return false;
 		}
 		return true;
 	};
-	Script out = { "Hans", " sc", "PingFang SC", "Microsoft YaHei" };
+	Script out = { "Hans", " sc", "PingFang SC", "Microsoft YaHei", "Hiragino Sans GB" };
 	if (known(language, out)) {
 		return out;
 	}
@@ -247,7 +275,7 @@ RID Fonts::cut(const PackedByteArray &data, int weight, bool italic, float optic
 	ts->font_set_hinting(font, TextServer::HINTING_NONE);
 	ts->font_set_subpixel_positioning(font, TextServer::SUBPIXEL_POSITIONING_ONE_QUARTER);
 	ts->font_set_keep_rounding_remainders(font, true);
-	ts->font_set_allow_system_fallback(font, true);
+	ts->font_set_allow_system_fallback(font, !refuses);
 	// Glyphs have the pixels of the screen. Sizes and advances stay in CSS pixels.
 	ts->font_set_oversampling(font, pixel_ratio);
 	Dictionary axes;
@@ -367,6 +395,43 @@ void Fonts::set_drawing(bool now) {
 	}
 }
 
+/// Whether Godot can read a font file, as far as its list of tables tells. Asks each file once.
+bool Fonts::can_read(const String &path) {
+	if (const bool *known = readable.getptr(path)) {
+		return *known;
+	}
+	if (is_apple_only(path)) {
+		refuse(path);
+		return false;
+	}
+	readable.insert(path, true);
+	return true;
+}
+
+/// Never opens this file again.
+void Fonts::refuse(const String &path) {
+	readable.insert(path, false);
+	if (refuses) {
+		return;
+	}
+	refuses = true;
+	// For a letter that no font has, Godot would read the file by itself, and print errors for each text.
+	for (const KeyValue<String, RID> &entry : cuts) {
+		ts->font_set_allow_system_fallback(entry.value, false);
+	}
+}
+
+/// The first of these fonts that Godot can read. Its name comes in small letters.
+Fonts::Named Fonts::first_of(const PackedStringArray &names, int weight, bool italic) {
+	for (int64_t i = 0; i < names.size(); i++) {
+		const String path = system_fonts::path_of(names[i], weight, italic);
+		if (!path.is_empty() && can_read(path)) {
+			return { path, names[i].to_lower() };
+		}
+	}
+	return {};
+}
+
 /// Which bytes of a file have the face that `open_system` will take.
 Fonts::Source Fonts::source_of(const String &path, const String &name, int weight) {
 	if (!collections.has(path)) {
@@ -396,9 +461,6 @@ Fonts::Source Fonts::source_of(const String &path, const String &name, int weigh
 
 /// To read a large font takes longer than all the rest of a first layout.
 void Fonts::read_ahead(const String &path, const String &name, int weight) {
-	if (path.is_empty()) {
-		return;
-	}
 	const Source source = source_of(path, name, weight);
 	const bool known = files.has(source.key) || std::any_of(readings.begin(), readings.end(), [&](const auto &reading) { return reading->key == source.key; });
 	FILE *file = known ? nullptr : std::fopen(path.utf8().get_data(), "rb");
@@ -466,13 +528,16 @@ void Fonts::warm(const PackedStringArray &languages) {
 		}
 		const char32_t sample = code == "Jpan" ? U'あ' : (code == "Kore" ? U'한' : U'永');
 		for (const int weight : { 400, 700 }) {
-			if (const String name = script.font(); !name.is_empty()) {
-				read_ahead(system_fonts::path_of(name, weight, false), name.to_lower(), weight);
+			// The same choice as in `add_system`.
+			if (const PackedStringArray names = script.fonts(); !names.is_empty()) {
+				if (const Named named = first_of(names, weight, false); !named.path.is_empty()) {
+					read_ahead(named.path, named.name, weight);
+				}
 				continue;
 			}
 			const PackedStringArray found = files_for("sans-serif", sample, language, script, weight, false);
 			for (int64_t f = 0; f < found.size(); f++) {
-				if (!is_serif(found[f])) {
+				if (!is_serif(found[f]) && can_read(found[f])) {
 					read_ahead(found[f], script.suffix, weight);
 					break;
 				}
@@ -490,6 +555,9 @@ RID Fonts::open_system(const String &path, const String &name, const Font &font,
 	}
 	if (known != nullptr) {
 		return ts->font_has_char(*known, sample) ? *known : RID();
+	}
+	if (!can_read(path)) {
+		return RID();
 	}
 	if (font.weight >= BOLD && font.weight < 700 && !is_picture(sample) && is_light(path)) {
 		// macOS gives a medium cut for 600, where browsers take the next one that is bold.
@@ -515,6 +583,16 @@ RID Fonts::open_system(const String &path, const String &name, const Font &font,
 		return source.part.size > 0 ? open_whole() : RID();
 	}
 	const RID rid = cut(data, font.weight, font.italic);
+	if (ts->font_get_name(rid).is_empty() && !ts->font_has_char(rid, sample)) {
+		// Not a font for Godot, whatever the list of tables says. It prints an error for each question about such a file.
+		ts->free_rid(rid);
+		if (source.part.size > 0) {
+			return open_whole();
+		}
+		files.erase(source.key);
+		refuse(path);
+		return RID();
+	}
 	const auto weight_of = [&](int64_t face) -> int64_t {
 		const int written = weight_in(reader_of(data), face);
 		return written > 0 ? written : ts->font_get_weight(rid);
@@ -524,7 +602,7 @@ RID Fonts::open_system(const String &path, const String &name, const Font &font,
 	for (int64_t i = 0; i < ts->font_get_face_count(rid); i++) {
 		ts->font_set_face_index(rid, i);
 		const bool named = ts->font_get_name(rid).to_lower().ends_with(name);
-		const int64_t cost = (named ? 0 : 10000) + Math::abs(weight_of(i) - font.weight);
+		const int64_t cost = font_collection::cost_of(named, int(weight_of(i)), font.weight);
 		if (cost < best_cost) {
 			best = i;
 			best_cost = cost;
@@ -614,8 +692,16 @@ void Fonts::add_system(Font &font, char32_t sample) {
 		return rid.is_valid();
 	};
 	const auto add_font_of = [&](const Script &script, char32_t letter) {
-		const String name = script.font();
-		return !name.is_empty() && add(system_fonts::path_of(name, font.weight, font.italic), name.to_lower(), letter);
+		const Named named = first_of(script.fonts(), font.weight, font.italic);
+		return add(named.path, named.name, letter);
+	};
+	// The system names one font for a letter. Where Godot cannot read that one, a font of another language can have the letter.
+	const auto add_other = [&]() {
+		for (const char *language : { "zh-Hans", "zh-Hant", "ja", "ko" }) {
+			if (!refuses || add_font_of(script_of(language, 0), sample)) {
+				return;
+			}
+		}
 	};
 	for (int64_t i = 0; i < font.families.size(); i++) {
 		const String &family = font.families[i];
@@ -634,6 +720,7 @@ void Fonts::add_system(Font &font, char32_t sample) {
 				return;
 			}
 		}
+		add_other();
 		return;
 	}
 	const Script script = script_of(font.language, sample);
@@ -665,6 +752,7 @@ void Fonts::add_system(Font &font, char32_t sample) {
 			}
 		}
 	}
+	add_other();
 }
 
 uint32_t Fonts::open(const String &families, int weight, bool italic, const String &language) {
