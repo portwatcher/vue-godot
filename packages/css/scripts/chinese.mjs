@@ -6,8 +6,11 @@
 // Every letter also has a glyph, in Japanese and Korean and as a symbol or a picture too, and Godot prints no error about a font:
 // macOS 15 names a file for Chinese that Godot cannot read.
 //
+// Last, on a Mac, it draws a page that names fonts which macOS does not have but would download. The page must not wait for them.
+//
 // Prints every text that fails, with the fonts of the engine and of headless Chrome. `--all` prints them all.
-import { preparePage, runGodot } from './lib.mjs'
+import path from 'node:path'
+import { artifacts, preparePage, runGodot } from './lib.mjs'
 
 const TEXTS = ['永字框示源', '资源', '显示对话框', '设置选项', '顯示對話框']
 /** The languages of the page. Without one, or with another one, the language of the device decides. */
@@ -56,6 +59,18 @@ for (const [index, { language, weight, text, mixed }] of texts.entries()) {
   if (problems.length) failures.push(`${problems.join(', ')}: ${line}`)
   else if (process.argv.includes('--all')) console.log(line)
 }
+/** Seconds until the page with fonts that a new Mac does not have is drawn. It throws after 20, also when it never ends. */
+async function drawWithMissingFonts() {
+  const missing = await preparePage('missing-fonts', {
+    html: `<main class="p-4" style="font-family:'STHeiti','华文黑体','Lantinghei SC','Yuanti SC','Hiragino Sans CNS',sans-serif">资源 Text</main>`,
+  })
+  const start = performance.now()
+  runGodot({ ...missing.job, mode: 'rects', picture: path.join(artifacts, 'missing-fonts.png') }, { draw: true, timeout: 20_000 })
+  return (performance.now() - start) / 1000
+}
+
+if (process.platform === 'darwin') console.log(`A page that names missing fonts is drawn after ${(await drawWithMissingFonts()).toFixed(1)} s, with the start of Godot`)
+
 const errors = log.filter((line) => /font/i.test(line))
 console.log(`${texts.length} texts, ${failures.length} with several fonts, a wrong weight or no glyph. ${errors.length} errors about fonts`)
 if (failures.length || errors.length) {

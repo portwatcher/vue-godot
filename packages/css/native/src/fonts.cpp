@@ -142,8 +142,7 @@ struct Script {
 	const char *suffix;
 	const char *mac;
 	const char *windows;
-	/// The font of macOS where Godot cannot read the first one. Only one that every Mac has: the system can wait for a
-	/// download when it is asked for another one.
+	/// The font of macOS where Godot cannot read the first one. Every Mac has it.
 	const char *mac_spare = nullptr;
 
 	/// The fonts that this system always has for the script, best first. Empty where the system has to be asked for each letter.
