@@ -53,11 +53,13 @@ activity=$(adb shell cmd package resolve-activity --brief $APP | tr -d '\r' | ta
 since=$(adb shell date '+%m-%d\ %H:%M:%S.000' | tr -d '\r')
 log() { adb logcat -d -v raw -T "$since" -s godot:V | tr -d '\r' | sed -n 's/.*\(\[scroll\] \)/\1/p'; }
 adb shell am start -n "$activity" > /dev/null
+# Android 11 names the layer of the app without BLAST. Its background has a name that only ends like that.
+LAYER="SurfaceView.*$APP.*BLAST|^SurfaceView - $APP/"
 done_=" "
 for _ in $(seq 1 200); do
   sleep 1; now=$(log)
   for name in $(echo "$now" | sed -n 's/^\[scroll\] hold //p'); do
-    case "$done_" in *" $name "*) ;; *) done_="$done_$name "; echo "fingers on $name"; fingers "$name" "SurfaceView.*$APP.*BLAST" $APP;; esac
+    case "$done_" in *" $name "*) ;; *) done_="$done_$name "; echo "fingers on $name"; fingers "$name" "$LAYER" $APP;; esac
   done
   echo "$now" | grep -q '^\[scroll\] end' && break
 done
