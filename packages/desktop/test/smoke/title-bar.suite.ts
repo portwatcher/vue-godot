@@ -18,13 +18,32 @@ root.gui_embed_subwindows = false
 const system = String(DisplayServer.get_name())
 const hasTitleBars = system !== 'headless'
 const [screen] = listScreens()
-const { usable, scale } = screen
-const TALL = { width: 400, height: usable.height / scale + 200 }
+const { scale } = screen
+/** Read each time: it changes while the app runs, see the first case. */
+const usableArea = () => listScreens()[0].usable
+const TALL = { width: 400, height: screen.bounds.height / scale + 200 }
 const SMALL = { width: 400, height: 300 }
+
+const frame = () => new Promise<void>((resolve) => tree.process_frame.connect(() => resolve(), 4 /* one shot */))
 
 /** The system can move a window after the call that made it. */
 async function settle(): Promise<void> {
-  for (let i = 0; i < 20; i++) await new Promise<void>((resolve) => tree.process_frame.connect(() => resolve(), 4 /* one shot */))
+  for (let i = 0; i < 20; i++) await frame()
+}
+
+/** A full Dock gets smaller when the icon of this app comes, so the usable area grows. Resolves when it stays the same. */
+async function usableAreaStays(): Promise<string> {
+  const first = JSON.stringify(screen.usable)
+  let last = first
+  const start = Date.now()
+  for (let since = start; Date.now() - since < 1500; await frame()) {
+    const now = JSON.stringify(usableArea())
+    if (now === last) continue
+    check(Date.now() - start < 15_000, `the usable area does not stay the same: ${now}`)
+    last = now
+    since = Date.now()
+  }
+  return first === last ? `usable ${last}` : `usable ${first} at the start, then ${last}`
 }
 
 /** The edges in pixels: of the usable area, of the content and with the title bar and the borders. */
@@ -43,6 +62,7 @@ function measure({ id }: DesktopWindow) {
 async function checkOnScreen(window: DesktopWindow): Promise<string> {
   await settle()
   const { content, whole } = measure(window)
+  const usable = usableArea()
   const text = `usable ${JSON.stringify(usable)}, content ${JSON.stringify(content)}, with borders ${JSON.stringify(whole)}`
   equal(whole.top < content.top, hasTitleBars, `there is a title bar: ${text},`)
   check(whole.top >= usable.y, `the title bar is above the screen: ${text}`)
@@ -64,7 +84,7 @@ async function withWindow<T>(options: DesktopWindowOptions, run: (window: Deskto
 }
 
 export default createSuite(() => [
-  ['the display', () => `${system}, ${scale} pixels a point`],
+  ['the display', async () => `${system}, ${scale} pixels a point, ${await usableAreaStays()}`],
   [
     'the main window is taller than the screen',
     async () => {
@@ -77,6 +97,7 @@ export default createSuite(() => [
     'this check sees a title bar above the screen',
     async () => {
       const main = getMainDesktopWindow()
+      const usable = usableArea()
       main.node.size = new Vector2i(400, 300)
       main.node.position = new Vector2i(usable.x, usable.y)
       await settle()
@@ -102,7 +123,7 @@ export default createSuite(() => [
     () =>
       withWindow({ size: TALL, position: 'top-left', borderless: true }, async (window) => {
         await settle()
-        equal(window.getFrame(), { screen: screen.index, x: 0, y: 0, width: TALL.width, height: usable.height / scale })
+        equal(window.getFrame(), { screen: screen.index, x: 0, y: 0, width: TALL.width, height: usableArea().height / scale })
       }),
   ],
   [
