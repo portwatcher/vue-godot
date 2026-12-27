@@ -14,6 +14,8 @@ var late: Texture2D
 var closed := 0
 ## What the "boxes" step read.
 var boxes := []
+## What the "place" step read.
+var places := []
 ## Whether the page took the last key.
 var handled := false
 ## The first page with `warm`, which knows its fonts already.
@@ -583,7 +585,7 @@ func input() -> Dictionary:
 		out.append({"cursor": page.mouse_default_cursor_shape, "holders": late.get_reference_count() if late else 0, "closed": closed, "values": values, "control": held, "alive": is_instance_valid(control), "events": seen.duplicate(), "focused": page.get_focused_element(), "texts": states, "scroll": page.get_metrics(int(job.scroller))[10], "aside": page.get_metrics(int(job.texts[0]))[9] if job.texts else 0.0})
 		if job.has("covers"):
 			var caret: Rect2 = page.get_caret_rect()
-			out[-1].merge({"pictures": pictures[0], "unseen": pictures[1], "caret": [caret.position.x, caret.position.y, caret.size.x, caret.size.y], "covers": job.covers.map(func(at: Array) -> bool: return page.covers(Vector2(at[0], at[1])))})
+			out[-1].merge({"pictures": pictures[0], "unseen": pictures[1], "caret": [caret.position.x, caret.position.y, caret.size.x, caret.size.y], "places": places, "covers": job.covers.map(func(at: Array) -> bool: return page.covers(Vector2(at[0], at[1])))})
 		if job.get("selection", false):
 			out[-1].merge({"selection": Array(page.get_selection()), "selected": page.get_selected_text(), "boxes": boxes, "handled": handled})
 	if job.has("covers"):
@@ -750,6 +752,20 @@ func perform(page: Control, step: Dictionary) -> void:
 					var picker: ColorPicker = popup.get_child(0)
 					picker.color_changed.emit(Color.html(step.color))
 					popup.hide()
+		"place":
+			# Windows of the system, one of them away from the corner of the screen: the surface knows its place in the window and
+			# leaves out the place of the window.
+			var before := [root.gui_embed_subwindows, root.position, root.content_scale_factor, page.position]
+			root.gui_embed_subwindows = false
+			root.position = Vector2i(300, 200)
+			root.content_scale_factor = 1.5
+			page.position = Vector2(20, 10)
+			for transform: Transform2D in [page.get_window_transform(), page.get_screen_transform()]:
+				places.append("%s %s" % [transform.get_origin(), transform.get_scale()])
+			page.position = before[3]
+			root.content_scale_factor = before[2]
+			root.position = before[1]
+			root.gui_embed_subwindows = before[0]
 		"value":
 			page.set_text_value(int(step.id), step.text)
 		"focus":
