@@ -14,7 +14,7 @@ const root = fileURLToPath(new URL('..', import.meta.url))
 const page = pathToFileURL(path.join(root, 'test/smoke/chrome.html')).href
 
 /** What phone.suite.ts asks of a script that has no phone: every step runs, and nobody makes a sound or knows the system. */
-export const ALONE = { wants: async () => true, tone: async () => null, watchSystem: async () => null }
+export const ALONE = { wants: async () => true, isEmulator: async () => false, tone: async () => null, watchSystem: async () => null }
 
 export const createAccount = () => ({ username: 'tester', credential: randomBytes(12).toString('hex') })
 

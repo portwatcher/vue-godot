@@ -10,13 +10,7 @@ import type { GodotRTCRtpSender } from '@vue-godot/webrtc'
 import { check, equal } from '../../../browser/test/runtime/shared-cases.mjs'
 import { BUS, Ear, pictures } from './media'
 import { chrome, createChosenSuite, delay, performance, until, withChrome, type Session } from './session'
-
-const heard = () => chrome<{ frequency: number; level: number }>('heard')
-const isTone = async () => {
-  const { frequency, level } = await heard()
-  return level > -60 && Math.abs(frequency - 440) < 15
-}
-const isSilent = async () => (await heard()).level < -90
+import { heard, hearTone, isSilent, isTone } from './tone'
 
 class Call {
   readonly ear = new Ear()
@@ -68,15 +62,8 @@ class Call {
     await sender.replaceTrack(this.microphone)
   }
 
-  /**
-   * Waits until Chrome hears the tone, and says how long that took. The emulator sometimes takes a tone and gives silence
-   * to the app, so there is a second one, for the same microphone.
-   */
-  async hears(): Promise<string> {
-    const first = await until('the tone', isTone, 4_000).catch(() => null)
-    if (first !== null) return `${first} ms`
-    await chrome('playTone', true)
-    return `${await until('the second tone', isTone, 4_000)} ms after a second start of the tone, and not`
+  hears(): Promise<string> {
+    return hearTone(() => chrome('playTone', true))
   }
 
   /** Of the microphone, that have left. */

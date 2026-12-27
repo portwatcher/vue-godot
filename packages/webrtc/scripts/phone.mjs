@@ -125,15 +125,15 @@ async function run(folder, { only, ask, signal }) {
     ...ALONE,
     wants: async (step) => only.includes(step),
     watchSystem: (seconds) => watchSystem(folder, seconds, signal),
-    /** Nobody speaks to an emulator. It sometimes takes a tone and gives silence to the app, but not twice. */
+    isEmulator: async () => isEmulator(),
+    /** Nobody speaks to an emulator. It takes one tone at a time, and needs a moment to see the end of the last one. */
     tone: async (isOn) => {
-      for (let count = 0; count < (isOn && isEmulator() ? 2 : 0); count++) {
-        tone?.stop()
-        await delay(500)
-        tone = playTone(process.env.EMULATOR_GRPC_PORT ?? 8554)
+      if (tone) {
+        tone.stop()
+        tone = null
         await delay(500)
       }
-      if (!isOn) tone?.stop()
+      if (isOn) tone = playTone(process.env.EMULATOR_GRPC_PORT ?? 8554)
     },
   }
   // Else the ones of the last time stay when this one stops.
@@ -177,6 +177,7 @@ async function run(folder, { only, ask, signal }) {
   } finally {
     fs.writeFileSync(path.join(folder, 'log.txt'), lines.join('\n'))
     fs.writeFileSync(path.join(folder, 'result.txt'), [phone, ...results, end, ''].join('\n'))
+    tone?.stop()
     await chrome?.stop()
     turn.stop()
     console.log(`${end} ${path.join(folder, 'result.txt')}, after ${Math.round((Date.now() - start) / 1000)} s`)
