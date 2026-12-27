@@ -25,6 +25,8 @@ elif env["platform"] == "windows":
     # What the Rust standard library calls (`cargo rustc -- --print native-static-libs`).
     env.Append(LIBS=["kernel32", "ntdll", "userenv", "ws2_32", "dbghelp"])
     env["no_import_lib"] = True
+elif env["platform"] == "macos":
+    env.Append(LINKFLAGS=["-framework", "CoreText", "-framework", "CoreFoundation"])
 
 sources = Glob("src/*.cpp")
 target = env.File("../addon/vuegodot_css/bin/libvuegodot_css.%s%s" % (".".join(name), env["SHLIBSUFFIX"]))

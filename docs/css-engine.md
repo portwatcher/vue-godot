@@ -1,7 +1,7 @@
 # CSS Engine
 
 Status: **prototype**, package `@vue-godot/css` (on npm; the native add-on is the
-GitHub release [`vuegodot_css-v0.0.15`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.15)). It gives
+GitHub release [`vuegodot_css-v0.0.16`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.16)). It gives
 Vue Godot apps the CSS that web apps already have: Tailwind, daisyUI, `<style scoped>`,
 custom properties, flex, grid, block and inline layout. CSS is compiled at build
 time. Cascade, layout and paint are native.
@@ -60,6 +60,13 @@ library through the shipped `.gdextension`, and sends real input events.
   `font-family` names, the font of the language (`lang` of the nearest ancestor), then the choice of the system, sans-serif first.
 - The font of the language has a fixed name on macOS and on Windows: there Microsoft YaHei, Microsoft JhengHei, Yu Gothic and Malgun
   Gothic. When `lang` names none of these languages, kana and hangul decide, then the language of the device, then simplified Chinese.
+- On macOS the engine asks Godot only for families that are on this Mac. For one that macOS offers as a download, such as STHeiti or
+  Yuanti SC, Godot got no answer within a minute. The engine finds a font that is installed later only after the next start of the app.
+- On some Macs, such as new ones with macOS 15 or 26, PingFang is a file with its outlines only in a table of Apple, `hvgl`, which Godot
+  cannot read. The engine sees this in the list of tables, without reading the 56 MB. It then takes Hiragino Sans GB for simplified and
+  Heiti TC for traditional Chinese, which every Mac has. Hiragino Sans GB has two weights: 500 looks like 400. Heiti TC has no bold one,
+  so the engine draws it thicker. When Godot cannot read a font for another reason, the engine tries it once. After such a font it also
+  turns off Godot's own search for fonts, which would read the file again.
 - On Windows kana and hangul do not decide: the font of the device's language gives every letter that it has. The font of a Chinese
   word then does not depend on what came before it on the page. Asked for one letter without a language, Windows names a Japanese font
   for 源 and a traditional Chinese one for 资, and at a weight of 500 only the first is bold. `npm run chinese` checks this.

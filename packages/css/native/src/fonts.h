@@ -149,9 +149,20 @@ private:
 	};
 	std::vector<Glyph> missing;
 	bool drawing = false;
+	/// The system fonts by path, and whether Godot can read them.
+	HashMap<String, bool> readable;
+	/// Whether there is one that it cannot read.
+	bool refuses = false;
 	bool is_dense() const { return pixel_ratio >= 1.5f; }
 	int dense_pixels(float scale) const;
 
+	struct Named {
+		String path;
+		String name;
+	};
+	bool can_read(const String &path);
+	void refuse(const String &path);
+	Named first_of(const PackedStringArray &names, int weight, bool italic);
 	Source source_of(const String &path, const String &name, int weight);
 	void read_ahead(const String &path, const String &name, int weight);
 	const PackedByteArray &contents(const String &path, const Source &source);

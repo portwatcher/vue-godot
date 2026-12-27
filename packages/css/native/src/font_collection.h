@@ -40,6 +40,14 @@ inline void write(uint8_t *at, uint32_t value) {
 /// A table by its place in the file and its length. Faces share tables.
 using Span = std::pair<uint32_t, uint32_t>;
 
+/// The first weight that is bold.
+constexpr int BOLD = 600;
+
+/// How badly a face fits. A bold one only stands in where there is no other: with W3 and W6, 500 is W3 as in browsers.
+inline int64_t cost_of(bool named, int has, int wanted) {
+	return (named ? 0 : 10000) + (wanted < BOLD && has >= BOLD ? 1000 : 0) + std::abs(has - wanted);
+}
+
 struct Face {
 	/// The family as Godot tells it, in small letters.
 	std::string family;
@@ -198,11 +206,11 @@ public:
 
 	const std::vector<Face> &all() const { return faces; }
 
-	/// How badly a face fits. `name` is in small letters, and the end of a family name or all of it.
+	/// See `cost_of`. `name` is in small letters, and the end of a family name or all of it.
 	int64_t cost(int face, const std::string &name, int weight) const {
 		const std::string &family = faces[size_t(face)].family;
 		const bool named = family.size() >= name.size() && family.compare(family.size() - name.size(), name.size(), name) == 0;
-		return (named ? 0 : 10000) + std::abs(faces[size_t(face)].weight - weight);
+		return cost_of(named, faces[size_t(face)].weight, weight);
 	}
 
 	/// The first of the faces that fit best.
