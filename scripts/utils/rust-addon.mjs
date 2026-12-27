@@ -10,7 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { parseArgs } from 'node:util'
 import { repoRoot } from '../smoke-utils.mjs'
-import { buildShell, run } from './native-addon.mjs'
+import { buildShell, run, TARGETS } from './native-addon.mjs'
 
 export const RUST_TARGETS = {
   macos: { arm64: 'aarch64-apple-darwin', x86_64: 'x86_64-apple-darwin' },
@@ -56,14 +56,22 @@ export function pinnedRustc(directory) {
   return {}
 }
 
+/** Makes one library of the ones for each architecture, with the signature that a Mac asks for. */
+function joinForMac(files, library) {
+  run('lipo', ['-create', ...files, '-output', library])
+  run('lipo', [library, '-verify_arch', ...Object.keys(RUST_TARGETS.macos)])
+  run('codesign', ['--force', '--sign', '-', library])
+  run('codesign', ['--verify', '--strict', library])
+}
+
 /**
- * Builds one library from the command line:
+ * Builds the library from the command line:
  *
- *   [--platform macos|android] [--target template_debug|template_release] [--arch arm64|x86_64] [--profile release]
+ *   [--platform macos|android] [--target template_debug|template_release|all] [--arch arm64|x86_64|universal] [--profile release]
  *
- * macOS libraries need a Mac; Android ones build on macOS and Linux, with the Rust target of the architecture
- * (`rustup target add`) and the NDK of deps.lock.json from ANDROID_NDK_ROOT or the Android SDK. CI builds with that NDK;
- * without it a local build takes another one and says so.
+ * macOS libraries need a Mac; Android ones build on macOS and Linux, with the NDK of deps.lock.json from ANDROID_NDK_ROOT or
+ * the Android SDK. CI builds with that NDK; without it a local build takes another one and says so. Another architecture than
+ * the one of this computer needs its Rust target (`rustup target add`). `universal` is for macOS and has both.
  *
  * @param {{ packageRoot: string, library: string, bin: string, args?: string[] }} options `library` is the name of the crate's
  * static library, and `bin` the folder of the add-on for the result
@@ -78,34 +86,54 @@ export async function buildRustAddon({ packageRoot, library, bin, args }) {
       profile: { type: 'string', default: 'release' },
     },
   })
-  const { platform, target, arch, profile } = values
+  const { platform, arch, profile } = values
+  const targets = values.target === 'all' ? TARGETS : [values.target]
   if (process.platform !== 'darwin' && !(process.platform === 'linux' && platform === 'android')) {
     throw new Error(`Cannot build ${platform} libraries on ${process.platform}`)
   }
-  const rustTarget = RUST_TARGETS[platform]?.[arch]
-  if (!rustTarget) throw new Error(`Unknown platform or architecture: ${platform} ${arch}`)
+  const isUniversal = platform === 'macos' && arch === 'universal'
+  if (!isUniversal && !RUST_TARGETS[platform]?.[arch]) throw new Error(`Unknown platform or architecture: ${platform} ${arch}`)
   const nativeRoot = path.join(packageRoot, 'native')
   const jobs = String(Math.min(6, os.availableParallelism()))
   const android = platform === 'android'
   const env = android ? androidEnvironment() : process.env
 
-  const cargo = ['build', '--profile', profile, '--locked', '--jobs', jobs, '--target', rustTarget, '--manifest-path', 'core/Cargo.toml']
-  // The shell takes the library from here, wherever the user's own setting points.
-  run('cargo', [...cargo, '--target-dir', 'core/target'], {
-    cwd: nativeRoot,
-    env: { ...process.env, ...pinnedRustc(nativeRoot), ...(android ? androidCompilers(env.ANDROID_NDK_ROOT, rustTarget) : {}) },
-  })
-  await buildShell({
-    nativeRoot,
-    bin,
-    platform,
-    arch,
-    targets: [target],
-    jobs,
-    sconsArguments: [
-      ...(android ? [`android_api_level=${ANDROID_API_LEVEL}`] : []),
-      `core=core/target/${rustTarget}/${profile}/lib${library}.a`,
-    ],
-    env,
-  })
+  const build = async (arch) => {
+    const rustTarget = RUST_TARGETS[platform][arch]
+    const cargo = ['build', '--profile', profile, '--locked', '--jobs', jobs, '--target', rustTarget, '--manifest-path', 'core/Cargo.toml']
+    // The shell takes the library from here, wherever the user's own setting points.
+    run('cargo', [...cargo, '--target-dir', 'core/target'], {
+      cwd: nativeRoot,
+      env: { ...process.env, ...pinnedRustc(nativeRoot), ...(android ? androidCompilers(env.ANDROID_NDK_ROOT, rustTarget) : {}) },
+    })
+    await buildShell({
+      nativeRoot,
+      bin,
+      platform,
+      arch,
+      targets,
+      jobs,
+      sconsArguments: [
+        ...(android ? [`android_api_level=${ANDROID_API_LEVEL}`] : []),
+        `core=core/target/${rustTarget}/${profile}/lib${library}.a`,
+      ],
+      env,
+    })
+  }
+  if (!isUniversal) return build(arch)
+
+  // Each architecture has the same file name.
+  const parts = fs.mkdtempSync(path.join(os.tmpdir(), 'rust-addon-'))
+  try {
+    const architectures = Object.keys(RUST_TARGETS.macos)
+    const files = targets.map((target) => `lib${path.basename(path.dirname(bin))}.macos.${target}.dylib`)
+    for (const arch of architectures) {
+      await build(arch)
+      fs.mkdirSync(path.join(parts, arch))
+      for (const file of files) fs.copyFileSync(path.join(bin, file), path.join(parts, arch, file))
+    }
+    for (const file of files) joinForMac(architectures.map((arch) => path.join(parts, arch, file)), path.join(bin, file))
+  } finally {
+    fs.rmSync(parts, { recursive: true, force: true })
+  }
 }
