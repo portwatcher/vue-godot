@@ -4,7 +4,7 @@
 //   GODOT_BIN=… node scripts/chinese.mjs
 //
 // Every letter also has a glyph, in Japanese and Korean and as a symbol or a picture too, and Godot prints no error about a font:
-// macOS 15 names a file for Chinese that Godot cannot read.
+// a new Mac names a file for Chinese that Godot cannot read.
 //
 // Last, on a Mac, it draws a page that names fonts which macOS does not have but would download. The page must not wait for them.
 //

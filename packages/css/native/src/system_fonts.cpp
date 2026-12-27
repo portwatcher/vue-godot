@@ -279,8 +279,14 @@ String family_for(const String &name) {
 /// Whether a family is on this Mac. Godot also asks macOS for a font that is not: macOS then tries to download it when it is
 /// one of its own, such as STHeiti, and did not answer within a minute.
 bool is_installed(const String &name) {
-	// No types of Godot: this lives longer than Godot does.
+	// No types of Godot: this lives longer than Godot does. It starts with fonts that every Mac has, because each question
+	// takes up to 1 ms at the start of an app.
 	static std::unordered_map<std::string, bool> known;
+	if (known.empty()) {
+		for (const char *always : { "apple sd gothic neo", "arial", "courier new", "georgia", "heiti sc", "heiti tc", "helvetica", "helvetica neue", "hiragino kaku gothic pron", "hiragino sans", "hiragino sans gb", "menlo", "monaco", "pingfang hk", "pingfang sc", "pingfang tc", "times", "times new roman" }) {
+			known[always] = true;
+		}
+	}
 	const String wanted = name.to_lower();
 	const std::string key = wanted.utf8().get_data();
 	const auto found = known.find(key);

@@ -128,7 +128,7 @@ bool is_light(const String &path) {
 	});
 }
 
-/// Whether the outlines are only in the format of Apple, which Godot cannot read. PingFang of macOS 15 is such a file.
+/// Whether the outlines are only in the format of Apple, which Godot cannot read. PingFang of a new Mac with macOS 15 or 26 is such a file.
 bool is_apple_only(const String &path) {
 	return every_face(path, [](const Reader &number, int64_t face) {
 		return table_in(number, face, HVGL) > 0 && table_in(number, face, GLYF) == 0 && table_in(number, face, CFF) == 0 && table_in(number, face, CFF2) == 0;
