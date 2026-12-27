@@ -146,7 +146,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-15-intel]
+        include:
+          - os: macos-15
+            suite: media
+            cases: the first picture|a microphone|the size changes|nothing is left
+          # Godot ends at once on this one with its renderer `mobile`, so this is OpenGL. It is slow, so at times no picture is in memory.
+          - os: macos-15-intel
+            suite: copy
+            cases: the first picture|a microphone|the size changes
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
 
@@ -201,8 +208,8 @@ jobs:
       # or measure their time do not fit here.
       - name: Get pictures from Chrome, and send a microphone
         env:
-          SUITES: media
-          CASES: the first picture|a microphone|the size changes|nothing is left
+          SUITES: ${{ matrix.suite }}
+          CASES: ${{ matrix.cases }}
         run: npm run smoke --workspace=packages/webrtc
 
   publish:
