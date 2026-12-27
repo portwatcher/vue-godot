@@ -6,7 +6,7 @@ import { performance } from './session'
 export const BUS = 'Test'
 const isAndroid = OS.get_name() === 'Android'
 /** The driver of Godot mixes so many samples at once: the silent one, or the one of Android, which has two such buffers. */
-const BLOCK = isAndroid ? 1024 : 4096
+export const BLOCK = isAndroid ? 1024 : 4096
 /** In milliseconds, from Godot to the system. How long that needs to the ear is not in it. */
 const latency = () => (isAndroid ? (2 * BLOCK * 1000) / AudioServer.get_mix_rate() : 0)
 
