@@ -366,10 +366,15 @@ export function parseNpmJson(stdout, label) {
   }
 }
 
-/** The version that npm serves as `latest`, or null for a package that npm does not know. */
-export function readRegistryVersion(packageName) {
-  const result = run(npmCommand, ['view', packageName, 'version', '--json'])
+/**
+ * The version that npm serves as `latest`, or null for a package that npm does
+ * not know. A package can have only a placeholder and no `latest`: npm then
+ * answers with nothing, and every release is newer.
+ */
+export function readRegistryVersion(packageName, view = (args) => run(npmCommand, args)) {
+  const result = view(['view', packageName, 'version', '--json'])
   if (result.status === 0) {
+    if (result.stdout.trim() === '') return '0.0.0-0'
     const parsed = parseNpmJson(result.stdout, `${packageName} npm view`)
     return typeof parsed === 'string' ? parsed : null
   }

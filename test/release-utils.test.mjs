@@ -8,6 +8,7 @@ import {
   waitForRegistryVersions,
   isFullCommitSha,
   normalizeCommitSha,
+  readRegistryVersion,
   releasePackageConfigsInPublishOrder,
   runtimeReleaseManifestErrors,
   shellQuote,
@@ -240,6 +241,16 @@ test('new packages wait for their owner, and nothing that needs them is publishe
     () => splitNewPackages([{ ...css, isNew: true }, { ...dom, isNew: false }]),
     /dom needs css, which is not on npm yet/,
   )
+})
+
+test('a package with only a placeholder on npm is older than its first release', () => {
+  const answer = (status, stdout, stderr = '') => readRegistryVersion('@vue-godot/dom', () => ({ status, stdout, stderr }))
+
+  assert.equal(answer(0, '"0.0.7"\n'), '0.0.7')
+  assert.equal(answer(1, '', 'npm error code E404'), null)
+  assert.throws(() => answer(1, '', 'npm error network'), /Unable to read registry version/)
+  // npm 11 answers with nothing when no version has the tag `latest`.
+  assert.equal(compareVersions('0.0.1', answer(0, '')), 1)
 })
 
 test('npm is asked for each package whether it trusts the workflow, and no token is kept', async () => {
