@@ -188,6 +188,9 @@ class CssSurface : public Control {
 		Rect2 caret;
 	};
 	std::optional<Typing> typing;
+	/// Another window has the keyboard. False for a window that never had it, as in the text fields of Godot: a popup gets its keys
+	/// through the window under it.
+	bool keyboard_elsewhere = false;
 	/// Pressed mouse buttons, as `MouseEvent.buttons`. A move tells them too, and it can know of a release before its event is here.
 	uint32_t buttons = 0;
 	/// Those that went down here and whose release did not come yet.
@@ -314,6 +317,9 @@ public:
 	int64_t hit_test(Vector2 at) const;
 	bool covers(Vector2 at) const;
 	Rect2 get_caret_rect() const;
+	/// From the surface to the pixels of its native window, as `DisplayServer` counts them for an input method. `get_screen_transform()`
+	/// also has the place of the window on the screen when `gui_embed_subwindows` is off.
+	Transform2D get_window_transform() const;
 	/// NaN keeps an axis. `behavior` is 0 as in CSS, 1 instant, 2 smooth.
 	void scroll_element_to(int64_t id, Vector2 to, int64_t behavior);
 	void scroll_element_into_view(int64_t id, int64_t block, int64_t inline_axis, bool smooth);

@@ -1763,7 +1763,11 @@ void CssSurface::_notification(int what) {
 			// Godot turns it on for each class that has `_input`.
 			set_process_input(false);
 			break;
+		case NOTIFICATION_WM_WINDOW_FOCUS_IN:
+			keyboard_elsewhere = false;
+			break;
 		case NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+			keyboard_elsewhere = true;
 			dropped = held;
 			set_process_input(dropped != 0);
 			break;
@@ -1802,6 +1806,10 @@ void CssSurface::_notification(int what) {
 			if (has_focus()) {
 				const DisplayServer *display = DisplayServer::get_singleton();
 				const CharString text = display->ime_get_text().utf8();
+				// Each window has a control with the focus, and Godot tells all of them. The text is for the window with the keyboard.
+				if (keyboard_elsewhere && text.length() > 0) {
+					break;
+				}
 				touch_clock();
 				vgcss_compose(engine, utf8_of(text), size_t(text.length()), uint32_t(MAX(0, display->ime_get_selection().x)));
 				pump();
@@ -1911,6 +1919,17 @@ void CssSurface::text_input(const VgcssTextInput &input) {
 	typing = next;
 }
 
+Transform2D CssSurface::get_window_transform() const {
+	if (!is_inside_tree()) {
+		return Transform2D();
+	}
+	const Viewport *viewport = get_viewport();
+	// Godot warns about a picture that no container shows, such as the one of a screen in the 3D world.
+	const Node *parent = viewport->get_parent();
+	const bool alone = viewport->is_class("SubViewport") && !(parent && parent->is_class("SubViewportContainer"));
+	return (alone ? viewport->get_final_transform() : viewport->get_screen_transform()) * get_global_transform_with_canvas();
+}
+
 void CssSurface::follow_typing() {
 	if (!typing) {
 		return;
@@ -1935,12 +1954,14 @@ void CssSurface::follow_typing() {
 	if (input.restart) {
 		grab_focus();
 	}
-	const Rect2 caret = get_screen_transform().xform(input.caret);
+	const Rect2 caret = get_window_transform().xform(input.caret);
 	if (display->has_feature(DisplayServer::FEATURE_IME)) {
 		if (input.restart) {
 			display->window_set_ime_active(true, window);
 		}
 		display->window_set_ime_position(Vector2i(caret.position + Vector2(0, caret.size.y)), window);
+		// The list of an input method stays off this rectangle.
+		display->window_set_ime_rect(Rect2i(caret), window);
 	}
 	if (keyboard && input.restart) {
 		int32_t ends[2] = { int32_t(input.selection[0]), int32_t(input.selection[1]) };
@@ -2278,6 +2299,7 @@ void CssSurface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("hit_test", "position"), &CssSurface::hit_test);
 	ClassDB::bind_method(D_METHOD("covers", "position"), &CssSurface::covers);
 	ClassDB::bind_method(D_METHOD("get_caret_rect"), &CssSurface::get_caret_rect);
+	ClassDB::bind_method(D_METHOD("get_window_transform"), &CssSurface::get_window_transform);
 	ClassDB::bind_method(D_METHOD("scroll_element_to", "id", "position", "behavior"), &CssSurface::scroll_element_to, DEFVAL(0));
 	ClassDB::bind_method(D_METHOD("scroll_element_into_view", "id", "block", "inline_axis", "smooth"), &CssSurface::scroll_element_into_view, DEFVAL(0), DEFVAL(3), DEFVAL(false));
 	ClassDB::bind_method(D_METHOD("get_metrics", "id"), &CssSurface::get_metrics);

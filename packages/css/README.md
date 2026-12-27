@@ -12,8 +12,8 @@ npm install @vue-godot/css
 ```
 
 The npm package has the compiler and the JavaScript host. At run time an app also needs the native add-on
-`vuegodot_css`. Unpack `vuegodot-css-v0.0.14.zip` of the GitHub release
-[`vuegodot_css-v0.0.14`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.14) (Android arm64
+`vuegodot_css`. Unpack `vuegodot-css-v0.0.15.zip` of the GitHub release
+[`vuegodot_css-v0.0.15`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.15) (Android arm64
 and x86_64, macOS universal, Windows x64) into `addons/` and check it against `SHA256SUMS`. To build both in this repository:
 
 ```bash
@@ -110,6 +110,7 @@ The Godot class of the add-on, a `Control`.
 | `hit_test(position)` | The element at a point |
 | `covers(position)` | Whether the document takes a press there. `false` where it has no element, or only ones with `pointer-events: none`: the press is for what is behind the surface |
 | `get_caret_rect()` | The caret of the text control that has the focus, in the viewport. The size is -1 without one |
+| `get_window_transform()` | From the surface to the pixels of its native window, as `DisplayServer.window_set_ime_position()` counts them. `get_screen_transform()` also has the place of the window on the screen when the project does not embed its windows |
 | `get_computed_value(id, property, pseudo)` | The resolved value as text. `pseudo` is 0 for the element, 1 for `::before`, 2 for `::after` |
 | `set_texture(id, texture)` | Shows a `Texture2D` in the content box, with `object-fit` and rounded corners. `null` takes it away |
 | `set_control(id, control)` | Keeps a `Control` on the content box. `null`, removing the element or freeing the surface only takes it out of the tree: the caller frees it |
