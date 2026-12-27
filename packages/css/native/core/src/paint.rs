@@ -91,11 +91,16 @@ impl Engine {
     /// Forgets what is on the screen, so that the next `paint` records every item again.
     pub fn repaint(&mut self) {
         self.paint_dirty = true;
-        self.late.hurry = true;
         for painted in self.nodes.iter_mut().filter_map(|n| n.layout.as_deref_mut()?.painted.as_mut()) {
             painted.size = [f32::NAN; 2];
         }
         self.scroll.bars.iter_mut().for_each(Bar::forget);
+    }
+
+    /// The same, and nothing waits until the picture is out.
+    pub fn repaint_at_once(&mut self) {
+        self.repaint();
+        self.late.hurry = true;
     }
 
     /// Records the item of one node again.

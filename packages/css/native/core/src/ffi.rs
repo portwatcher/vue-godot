@@ -434,12 +434,12 @@ pub unsafe extern "C" fn vgcss_paint_late(engine: *mut Engine) {
     (*engine).draw_late();
 }
 
-/// Every item is recorded again by the next `vgcss_paint`.
+/// Every item is recorded again by the next `vgcss_paint`, also what does not show.
 /// # Safety
 /// `engine` must be live.
 #[no_mangle]
 pub unsafe extern "C" fn vgcss_repaint(engine: *mut Engine) {
-    (*engine).repaint();
+    (*engine).repaint_at_once();
 }
 
 /// Writes x, y, width, height. Returns false when the node has no box.

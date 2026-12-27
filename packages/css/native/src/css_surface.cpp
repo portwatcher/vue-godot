@@ -1140,12 +1140,9 @@ void CssSurface::paint_late() {
 	}
 	const bool news = changed;
 	vgcss_paint_late(engine);
-	if (shapes.is_full()) {
-		// The next frame draws everything again.
-		shapes.clear();
-		vgcss_repaint(engine);
+	if (!vgcss_is_late(engine)) {
+		flush_shapes();
 	}
-	shapes.flush();
 	// The picture is the same, so nobody has to draw it again.
 	changed = news;
 }
@@ -2193,14 +2190,19 @@ void CssSurface::make_blurs() {
 	}
 }
 
-void CssSurface::paint() {
-	vgcss_paint(engine);
+/// After items were recorded.
+void CssSurface::flush_shapes() {
 	if (shapes.is_full()) {
 		shapes.clear();
 		vgcss_repaint(engine);
 		vgcss_paint(engine);
 	}
 	shapes.flush();
+}
+
+void CssSurface::paint() {
+	vgcss_paint(engine);
+	flush_shapes();
 	make_blurs();
 	place_slots();
 }

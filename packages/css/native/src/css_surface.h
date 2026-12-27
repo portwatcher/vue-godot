@@ -293,6 +293,7 @@ public:
 	void restyle();
 	void update_layout();
 	void paint();
+	void flush_shapes();
 	Rect2 get_element_rect(int64_t id) const;
 	/// Four numbers for each line of inline content.
 	PackedFloat32Array get_element_rects(const PackedInt32Array &ids) const;

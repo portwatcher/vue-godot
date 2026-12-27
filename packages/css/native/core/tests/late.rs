@@ -180,8 +180,26 @@ fn a_list_in_a_row_that_is_hidden_waits_too() {
 fn a_new_paint_of_everything_leaves_nothing_out() {
     let mut page = list("");
     page.flush();
-    page.engine.repaint();
+    page.engine.repaint_at_once();
     page.flush();
     assert_eq!(texts(&page), 100);
     assert!(!page.engine.has_late_boxes());
+}
+
+#[test]
+fn another_density_leaves_out_what_does_not_show() {
+    // An app sets the density before its first picture.
+    let mut page = list("");
+    page.engine.set_screen(2.0, [0.0; 4]);
+    page.flush();
+    assert_eq!(texts(&page), 10);
+    complete(&mut page);
+    // Later, everything has to be drawn again. What does not show still has the drawings of the old density until then.
+    page.engine.set_screen(3.0, [0.0; 4]);
+    page.engine.stats = Default::default();
+    page.flush();
+    assert!(page.engine.has_late_boxes());
+    assert!(page.engine.stats.painted < 50, "{}", page.engine.stats.painted);
+    scroll(&mut page, 5000.0);
+    complete(&mut page);
 }

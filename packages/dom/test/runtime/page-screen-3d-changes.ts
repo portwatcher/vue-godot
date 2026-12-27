@@ -4,10 +4,12 @@ import '../../bench/browser'
 import '../../src/install'
 import {
   AnimatedTexture,
+  Callable,
   Camera3D,
   Color,
   ColorRect,
   type Control,
+  type Dictionary,
   Engine,
   Image,
   ImageTexture,
@@ -181,8 +183,20 @@ export default createSuite(() => [
     'a long page is complete in its first picture, and what does not show costs no other one',
     inBoth(async ({ room, isLow }) => {
       const row = (index: number) => h('div', { class: 'row', style: `background: hsl(${index * 40} 80% 60%)` }, `Row ${index}`)
-      const page = await room.show(() => h('div', { class: 'list', style: 'width: 400px; height: 300px' }, Array.from({ length: 200 }, (_, index) => row(index))))
+      const long = reactive({ rows: 0 })
+      const page = await room.show(() => h('div', { class: 'list', style: 'width: 400px; height: 300px' }, Array.from({ length: long.rows }, (_, index) => row(index))))
       const { screen } = page
+      const { control } = page.host
+      const isLate = () => (control.call('take_stats') as Dictionary).get('late') === true
+      // The signal comes when the picture is ready to be drawn.
+      const waited: boolean[] = []
+      const listener = new Callable(() => void waited.push(isLate()))
+      control.connect('picture_changed', listener)
+      long.rows = 200
+      await frames(3)
+      equal(waited.join(), 'true', 'whether rows wait for the picture')
+      equal(isLate(), false, 'whether rows still wait')
+      control.disconnect('picture_changed', listener)
       const first = pictureOf(screen)
       const drawings = screen.drawCount
       await frames(10)

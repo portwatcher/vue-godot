@@ -479,7 +479,7 @@ func visits() -> Dictionary:
 ## between the paint and the picture.
 func long_page() -> Dictionary:
 	var out := {}
-	var frames := await resting()
+	var rest := await resting()
 	for name: String in job.cases:
 		var case: Dictionary = job.cases[name]
 		var pictures := []
@@ -511,7 +511,7 @@ func long_page() -> Dictionary:
 			states.append(state)
 			page.get_parent().free()
 		out[name] = {"same": pictures.all(func(picture: PackedByteArray) -> bool: return picture == pictures[0]), "picture": hash(pictures[0]), "states": states}
-	return {"cases": out, "frames": frames}
+	return {"cases": out, "rest": rest}
 
 
 ## Waits until everything is drawn, and then for some more frames.
@@ -527,25 +527,26 @@ func picture_of(page: Control) -> PackedByteArray:
 	return page.get_viewport().get_texture().get_image().get_data()
 
 
-## The low processor mode of Godot, which draws nothing while nothing changes: how many frames went by until everything of
-## the page was drawn, how many of them Godot drew, how many until some frames later, and until the end.
-func resting() -> Array:
+## The low processor mode of Godot, which draws nothing while nothing changes: whether something waits when the first picture
+## is drawn, how many frames went by until nothing waited, and how many pictures Godot drew until then, 5 and 65 frames later.
+func resting() -> Dictionary:
 	OS.low_processor_usage_mode = true
 	var page := open_page()
-	var frames := [Engine.get_frames_drawn()]
-	await process_frame
-	var tries := 0
-	while page.take_stats().late and tries < 100:
-		tries += 1
+	await RenderingServer.frame_pre_draw
+	var first := Engine.get_frames_drawn()
+	var waits: bool = page.take_stats().late
+	var frames := 0
+	while page.take_stats().late and frames < 100:
+		frames += 1
 		await process_frame
-	frames.append(Engine.get_frames_drawn())
+	var pictures := [Engine.get_frames_drawn() - first]
 	for count: int in [5, 60]:
 		for i in count:
 			await process_frame
-		frames.append(Engine.get_frames_drawn())
+		pictures.append(Engine.get_frames_drawn() - first)
 	page.free()
 	OS.low_processor_usage_mode = false
-	return [tries] + frames.slice(1).map(func(all: int) -> int: return all - frames[0])
+	return {"waits": waits, "frames": frames, "pictures": pictures}
 
 
 ## Boxes and lines of the page after each of `steps`: a "batch", the "ratio" of another screen or one more "font".
