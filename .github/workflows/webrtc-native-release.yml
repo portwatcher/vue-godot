@@ -190,11 +190,19 @@ jobs:
           unzip -q runtime/*.zip -d app
           echo "GODOT_JS_RUNTIME_ADDON=$PWD/app/addons/godot_js_runtime" >> "$GITHUB_ENV"
           echo "VUEGODOT_WEBRTC_ADDON=$PWD/app/addons/vuegodot_webrtc" >> "$GITHUB_ENV"
+          echo "CHROME_BIN=/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" >> "$GITHUB_ENV"
 
       - name: Connect with Chrome
         env:
-          CHROME_BIN: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
-          SUITES: peer,media
+          SUITES: peer
+        run: npm run smoke --workspace=packages/webrtc
+
+      # These computers have no graphics processor and draw about 15 pictures a second, so the cases that count pictures
+      # or measure their time do not fit here.
+      - name: Get pictures from Chrome, and send a microphone
+        env:
+          SUITES: media
+          CASES: the first picture|a microphone|the size changes|nothing is left
         run: npm run smoke --workspace=packages/webrtc
 
   publish:
