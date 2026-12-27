@@ -10,7 +10,8 @@ export const isSilent = async () => (await heard()).level < -90
 
 /**
  * Waits until Chrome hears the tone that plays, and says how long that took. The emulator sometimes takes a tone and gives
- * silence to the app, so `again` starts a second one, for the same microphone.
+ * silence to the app, so `again` starts a second one, for the same microphone. In 2 of 40 recordings that did not help: the
+ * input of the emulator gave zeros until the app stopped to record, and Android measured them before the app got them.
  */
 export async function hearTone(again: () => Promise<unknown>): Promise<string> {
   const first = await until('the tone', isTone, 4_000).catch(() => null)
