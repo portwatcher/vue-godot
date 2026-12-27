@@ -67,6 +67,14 @@ public:
 	void prepare();
 	/// Shaping needs widths with fractions of a pixel. Drawing at a scale must not move glyphs by such fractions.
 	void set_drawing(bool drawing);
+	/// What a font of the lists above is, for tests.
+	struct Look {
+		String family;
+		int weight = 0;
+		/// Drawn thicker, because the file is not bold.
+		bool thicker = false;
+	};
+	Look look_of(const RID &font) const;
 
 private:
 	using Ranges = std::vector<std::pair<char32_t, char32_t>>;
@@ -89,6 +97,10 @@ private:
 		int weight = 400;
 		bool italic = false;
 		bool ranged = false;
+#ifdef WINDOWS_ENABLED
+		/// Whether the list has the font of its language, see `add_system`.
+		bool complete = false;
+#endif
 		/// Characters outside of ASCII that are known: a file has them, or the system has none. The number is the first member
 		/// to try for this character. It is 0 where Godot has to look through all of them.
 		HashMap<char32_t, uint8_t> seen;
@@ -123,6 +135,8 @@ private:
 	std::vector<std::unique_ptr<Reading>> readings;
 	/// All font objects, by their file and look. Font lists of several languages and sizes share them.
 	HashMap<String, RID> cuts;
+	/// The weights that the files of system fonts say they have, or the ones asked of a file with an axis.
+	HashMap<RID, int> weights;
 	/// Faces in `cuts` that stand in for one that is not bold enough.
 	HashMap<String, RID> stand_ins;
 	float pixel_ratio = 1.0f;

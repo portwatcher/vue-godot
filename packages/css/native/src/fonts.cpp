@@ -121,15 +121,22 @@ bool is_light(const String &path) {
 
 struct Script {
 	/// Name of the script for the system, the suffix of the fonts that hold several languages in one file, and the
-	/// font of macOS.
+	/// fonts of macOS and of Windows.
 	const char *code;
 	const char *suffix;
 	const char *mac;
+	const char *windows;
+
+	/// The font that this system always has for the script. Empty where the system has to be asked for each letter.
+	String font() const {
+		const String system = OS::get_singleton()->get_name();
+		return system == "macOS" ? mac : (system == "Windows" ? windows : "");
+	}
 };
 
 /// The language of the text decides, then its letters, then the language of the device.
 Script script_of(const String &language, char32_t sample) {
-	const Script japanese = { "Jpan", " jp", "Hiragino Sans" }, korean = { "Kore", " kr", "Apple SD Gothic Neo" };
+	const Script japanese = { "Jpan", " jp", "Hiragino Sans", "Yu Gothic" }, korean = { "Kore", " kr", "Apple SD Gothic Neo", "Malgun Gothic" };
 	const auto known = [&](const String &tag, Script &out) {
 		const String l = tag.to_lower().replace("_", "-");
 		if (l.begins_with("ja")) {
@@ -138,18 +145,18 @@ Script script_of(const String &language, char32_t sample) {
 			out = korean;
 		} else if (l.begins_with("zh")) {
 			if (l.contains("hk")) {
-				out = { "Hant", " hk", "PingFang HK" };
+				out = { "Hant", " hk", "PingFang HK", "Microsoft JhengHei" };
 			} else if (l.contains("hant") || l.contains("tw") || l.contains("mo")) {
-				out = { "Hant", " tc", "PingFang TC" };
+				out = { "Hant", " tc", "PingFang TC", "Microsoft JhengHei" };
 			} else {
-				out = { "Hans", " sc", "PingFang SC" };
+				out = { "Hans", " sc", "PingFang SC", "Microsoft YaHei" };
 			}
 		} else {
 			return false;
 		}
 		return true;
 	};
-	Script out = { "Hans", " sc", "PingFang SC" };
+	Script out = { "Hans", " sc", "PingFang SC", "Microsoft YaHei" };
 	if (known(language, out)) {
 		return out;
 	}
@@ -448,7 +455,6 @@ const PackedByteArray &Fonts::contents(const String &path, const Source &source)
 void Fonts::warm(const PackedStringArray &languages) {
 	// Also makes Godot load its line break rules.
 	check_line_breaks();
-	OS *os = OS::get_singleton();
 	for (int64_t i = 0; i < languages.size(); i++) {
 		const String language = languages[i].strip_edges();
 		const Script script = script_of(language, 0);
@@ -460,8 +466,8 @@ void Fonts::warm(const PackedStringArray &languages) {
 		}
 		const char32_t sample = code == "Jpan" ? U'あ' : (code == "Kore" ? U'한' : U'永');
 		for (const int weight : { 400, 700 }) {
-			if (os->get_name() == "macOS") {
-				read_ahead(system_fonts::path_of(script.mac, weight, false), String(script.mac).to_lower(), weight);
+			if (const String name = script.font(); !name.is_empty()) {
+				read_ahead(system_fonts::path_of(name, weight, false), name.to_lower(), weight);
 				continue;
 			}
 			const PackedStringArray found = files_for("sans-serif", sample, language, script, weight, false);
@@ -538,8 +544,15 @@ RID Fonts::open_system(const String &path, const String &name, const Font &font,
 	if (!axis && font.weight >= BOLD && weight_of(best) < BOLD && !is_picture(sample)) {
 		ts->font_set_embolden(rid, EMBOLDEN);
 	}
+	weights.insert(rid, axis ? font.weight : int(weight_of(best)));
 	cuts.insert(key, rid);
 	return ts->font_has_char(rid, sample) ? rid : RID();
+}
+
+Fonts::Look Fonts::look_of(const RID &font) const {
+	const int *system = weights.getptr(font);
+	const int weight = system != nullptr ? *system : int(ts->font_get_variation_coordinates(font).get(ts->name_to_tag("wght"), 0));
+	return { ts->font_get_name(font), weight, ts->font_get_embolden(font) > 0.0 };
 }
 
 /// A font of the device by its name, or one with letters of the same width.
@@ -590,20 +603,24 @@ bool Fonts::load_line_breaks(const String &language) const {
 /// Adds the first system font of the family list that has the letter, or else the one for the language.
 void Fonts::add_system(Font &font, char32_t sample) {
 	check_line_breaks();
-	OS *os = OS::get_singleton();
-	const auto add = [&](const String &path, const String &name) {
-		const RID rid = path.is_empty() ? RID() : open_system(path, name, font, sample);
-		if (rid.is_valid()) {
+	// The letter is one that the font must have.
+	const auto add = [&](const String &path, const String &name, char32_t letter) {
+		const RID rid = path.is_empty() ? RID() : open_system(path, name, font, letter);
+		if (rid.is_valid() && std::none_of(font.members.begin(), font.members.end(), [&](const Member &member) { return member.rid == rid; })) {
 			Member member;
 			member.rid = rid;
 			font.members.push_back(member);
 		}
 		return rid.is_valid();
 	};
+	const auto add_font_of = [&](const Script &script, char32_t letter) {
+		const String name = script.font();
+		return !name.is_empty() && add(system_fonts::path_of(name, font.weight, font.italic), name.to_lower(), letter);
+	};
 	for (int64_t i = 0; i < font.families.size(); i++) {
 		const String &family = font.families[i];
 		const bool own = std::any_of(faces.begin(), faces.end(), [&](const Face &face) { return face.family == family; });
-		if (!own && !is_generic(family) && add(system_fonts::path_of(family, font.weight, font.italic), family)) {
+		if (!own && !is_generic(family) && add(system_fonts::path_of(family, font.weight, font.italic), family, sample)) {
 			return;
 		}
 	}
@@ -613,21 +630,37 @@ void Fonts::add_system(Font &font, char32_t sample) {
 		// Symbols, emoji and other scripts. Godot would find them too, but it reads the file again for every weight.
 		const PackedStringArray found = system_fonts::paths_for_text(kind, String::chr(sample), font.language, "", font.weight, font.italic);
 		for (int64_t i = 0; i < found.size(); i++) {
-			if (add(found[i].get_slice("::", 0), String())) {
+			if (add(found[i].get_slice("::", 0), String(), sample)) {
 				return;
 			}
 		}
 		return;
 	}
 	const Script script = script_of(font.language, sample);
-	if (os->get_name() == "macOS" && add(system_fonts::path_of(script.mac, font.weight, font.italic), String(script.mac).to_lower())) {
+#ifdef WINDOWS_ENABLED
+	// Asked for one letter of a text without a language, Windows names a Japanese font for 源 and one for traditional Chinese
+	// for 资, with other weights. So the font of the language or of the device comes first, whatever the first letter was.
+	if (!font.complete) {
+		font.complete = true;
+		if (add_font_of(script_of(font.language, 0), U'一') && ts->font_has_char(font.members.back().rid, sample)) {
+			return;
+		}
+	}
+	for (const Script &other : { script, script_of("zh-Hans", 0), script_of("zh-Hant", 0) }) {
+		if (add_font_of(other, sample)) {
+			return;
+		}
+	}
+#else
+	if (add_font_of(script, sample)) {
 		return;
 	}
+#endif
 	const PackedStringArray found = files_for(kind, sample, font.language, script, font.weight, font.italic);
 	// The style that was asked for first. A serif font is better than an empty box.
 	for (const bool wanted : { true, false }) {
 		for (int64_t i = 0; i < found.size(); i++) {
-			if (is_serif(found[i]) == (serif == wanted) && add(found[i], script.suffix)) {
+			if (is_serif(found[i]) == (serif == wanted) && add(found[i], script.suffix, sample)) {
 				return;
 			}
 		}

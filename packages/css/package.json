@@ -48,6 +48,7 @@
     "scrollbars": "node scripts/scrollbars.mjs",
     "blur": "node scripts/blur.mjs",
     "parity": "node scripts/parity.mjs",
+    "chinese": "node scripts/chinese.mjs",
     "reuse": "node scripts/reuse.mjs",
     "fonts": "node scripts/fonts.mjs",
     "coverage": "node scripts/coverage.mjs"

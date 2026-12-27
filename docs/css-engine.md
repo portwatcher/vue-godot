@@ -49,7 +49,7 @@ transform on that item, without JavaScript, cascade or layout.
 ### Platforms
 
 macOS (arm64 and x86_64), Windows x64 and Android (arm64 and x86_64). The core has no code for one system. The shell has
-one part for Android, the choice of a system font. On Windows both link the C++ runtime statically, and the build fails when the library
+parts for Android and for Windows, the choice of a system font. On Windows both link the C++ runtime statically, and the build fails when the library
 asks for its DLL. CI draws pages on Windows with the release library, compares the boxes and the pictures with Chrome, loads the debug
 library through the shipped `.gdextension`, and sends real input events.
 
@@ -58,6 +58,11 @@ library through the shipped `.gdextension`, and sends real input events.
 - A family can have several files, each with its `unicode-range`. The engine splits a text into parts by file.
 - Text that no added font covers comes from the system. For Chinese, Japanese and Korean the order is: a system family that
   `font-family` names, the font of the language (`lang` of the nearest ancestor), then the choice of the system, sans-serif first.
+- The font of the language has a fixed name on macOS and on Windows: there Microsoft YaHei, Microsoft JhengHei, Yu Gothic and Malgun
+  Gothic. When `lang` names none of these languages, kana and hangul decide, then the language of the device, then simplified Chinese.
+- On Windows kana and hangul do not decide: the font of the device's language gives every letter that it has. The font of a Chinese
+  word then does not depend on what came before it on the page. Asked for one letter without a language, Windows names a Japanese font
+  for 源 and a traditional Chinese one for 资, and at a weight of 500 only the first is bold. `npm run chinese` checks this.
 - An exported app needs the project setting `internationalization/locale/include_text_server_data`. Without it Godot has no line-breaking
   data, and Chinese, Japanese and Korean break only at spaces. It adds about 3 MB to an APK. `CssSurface` prints a warning when the data
   is missing. The editor always has it.

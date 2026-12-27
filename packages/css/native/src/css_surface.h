@@ -296,6 +296,8 @@ public:
 	/// Four numbers for each line of inline content.
 	PackedFloat32Array get_element_rects(const PackedInt32Array &ids) const;
 	PackedFloat32Array get_line_rects(int64_t id) const;
+	/// For each piece of a text of the page with one font: the text, the family, the weight and whether it is drawn thicker.
+	Array get_used_fonts() const;
 	Dictionary take_stats();
 
 	void _gui_input(const Ref<InputEvent> &event) override;
