@@ -20,8 +20,8 @@ npx vue-godot integrate --desktop   # Vite tags, main.ts, project settings
 ```
 
 The native features need the add-on in `addons/vuegodot_desktop/`.
-Download `vuegodot-desktop-v0.0.8.zip` from the
-[`vuegodot_desktop-v0.0.8`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_desktop-v0.0.8)
+Download `vuegodot-desktop-v0.0.7.zip` from the
+[`vuegodot_desktop-v0.0.7`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_desktop-v0.0.7)
 GitHub release (check it against the release's `SHA256SUMS`) and unpack it
 into `addons/`, or build it with `npm run build:native --workspace=packages/desktop`
 in this repository. Without it these features report `missing-plugin`;
@@ -36,7 +36,7 @@ everything else works.
 | 0.0.6 | `desktop-native-v0.0.5` (built from `@vue-godot/desktop` 0.0.6) |
 | 0.0.7 | `vuegodot_desktop-v0.0.6` (built from `@vue-godot/desktop` 0.0.7; the first with Windows x64) |
 | 0.0.8 | `vuegodot_desktop-v0.0.7` (built from `@vue-godot/desktop` 0.0.8; needs Godot 4.8) |
-| 0.0.9 | `vuegodot_desktop-v0.0.8` (built from `@vue-godot/desktop` 0.0.9; the first with the list of microphones, and on macOS with input before the next frame and file dialogs that end with a hidden main window) |
+| 0.0.9 | `vuegodot_desktop-v0.0.7` (the same add-on) |
 
 The release tag has the add-on's name since 0.0.6; it was `desktop-native-v*` before.
 
@@ -941,7 +941,7 @@ capture.stop() // the device is released and the microphone indicator goes off
   its track ends when the app calls `startMicrophoneCapture()`, and the other
   way around.
 - **The list of the microphones** is `navigator.mediaDevices.enumerateDevices()`
-  (add-on 0.0.8 or newer, feature `microphone-list`). It opens no device,
+  (add-on newer than 0.0.7, feature `microphone-list`). It opens no device,
   asks for no permission, and has names only after the permission. The first
   entry is the default input device, which is the only one that the capture
   opens. `deviceId` is a hash of the system's own id, the same after a restart.
