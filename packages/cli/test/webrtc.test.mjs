@@ -71,7 +71,7 @@ test('doctor looks for the add-on, its libraries and platforms without one', (co
 
 test('a microphone for a call counts as a use of the service and the usage text', (context) => {
   const { root } = project(context, {
-    'package.json': JSON.stringify({ dependencies: { '@vue-godot/android': '^0.0.2', '@vue-godot/desktop': '^0.0.9' } }),
+    'package.json': JSON.stringify({ dependencies: { '@vue-godot/android': '^0.0.2', '@vue-godot/desktop': '^0.0.10' } }),
     'vue/src/App.vue': '<script setup lang="ts">await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true } })</script>',
     'export_presets.cfg': '[preset.0]\n\nplatform="macOS"\n\n[preset.0.options]\n',
   })
