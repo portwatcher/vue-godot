@@ -18,8 +18,8 @@ npm install
 This adds the package, calls `installAndroid()` in `vue/src/main.ts`, enables the
 add-on in `project.godot` and writes the export options. Then:
 
-1. Copy the native add-on to `addons/vuegodot_android/`: unpack `vuegodot-android-v0.0.3.zip`
-   of the GitHub release [`vuegodot_android-v0.0.3`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_android-v0.0.3)
+1. Copy the native add-on to `addons/vuegodot_android/`: unpack `vuegodot-android-v0.0.4.zip`
+   of the GitHub release [`vuegodot_android-v0.0.4`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_android-v0.0.4)
    into `addons/` and check it against `SHA256SUMS`. In this repository
    `npm run build:native --workspace=packages/android` builds it into
    `packages/android/addon/vuegodot_android/` (JDK 17, Android SDK platform 36).
@@ -252,7 +252,7 @@ track.stop() // gives the microphone back
   of the end or for `keepWhileInactive`.
 - `navigator.mediaDevices.enumerateDevices()` lists the microphones without a question to the user. The
   built-in ones are one entry. The first entry is the one that Android normally takes: a headset with a
-  cable or USB before the built-in one, Bluetooth last. Needs an add-on newer than 0.0.3. With
+  cable or USB before the built-in one, Bluetooth last. Needs the add-on 0.0.4 or newer. With
   an older one it rejects with `NotSupportedError`; `getUserMedia()` works, and `track.getSettings()` has no `deviceId`.
   There is no `devicechange`, see [the limits](../browser/README.md#listing-the-devices).
 - There is no `AudioContext` and no `MediaRecorder`.
