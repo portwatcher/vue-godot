@@ -79,7 +79,7 @@ elements, and `isNativeTag` and `isCustomElement` keep their defaults.
 | `keepCookies(store)`, `createCookieFile(path?)` from `@vue-godot/dom/godot` | Cookies with an end stay for the next start |
 | `PageScreen3D` from `@vue-godot/dom/godot` | A page [on a mesh in the 3D world](#a-page-in-the-3d-world), with its own document |
 | `SceneView` from `@vue-godot/dom/godot` | A 3D scene for a `<godot-view>`. It renders only while it is on the screen. `AudioStreamPlayer3D` is heard from its camera |
-| `vaporCompiler(compiler, options?)` from `@vue-godot/dom/vapor` | For the build: compiles a whole app to [Vapor](#vapor) components without a change in its files |
+| `vaporCompiler(compiler, options?)` from `@vue-godot/dom/vapor` | Experimental and paused, do not build on it: compiles an app to [Vapor](#vapor) |
 | `FakeHost` from `@vue-godot/dom/testing` | An `ElementHost` without an engine for unit tests: tree, focus, text, selection, top layer, events |
 
 ### Pictures, sounds, files and Back
@@ -280,47 +280,10 @@ A `<template>` element keeps all of them, because Vue finds the nodes of a compi
 
 ### Vapor
 
-Vapor is the second compile mode of Vue 3.6: components without a virtual DOM. It is **off by default**, and Vue 3.6 is a
-release candidate. The [design document](../../docs/dom.md#vapor) has the measurements and says when it pays off.
-
-To compile a whole app with it, change the build and one line of the entry. The `.vue` files stay as they are:
-
-```ts
-// vite.config.ts
-import vue from '@vitejs/plugin-vue'
-import { vaporCompiler } from '@vue-godot/dom/vapor'
-import * as compiler from 'vue/compiler-sfc'
-
-export default {
-  plugins: [vue({
-    compiler: vaporCompiler(compiler, {
-      exclude: [/\/charts\//],
-      onSkip: (file, reason) => console.info(`${file} keeps the virtual DOM: ${reason}`),
-    }),
-  })],
-}
-```
-
-```ts
-// main.ts
-import { createApp, vaporInteropPlugin } from 'vue'
-
-createApp(App).use(vaporInteropPlugin).use(router).mount(document.body)
-```
-
-| Option | Description |
-|---|---|
-| `exclude` | Patterns for the paths of components that keep the virtual DOM |
-| `onSkip(file, reason)` | Hears of each component that keeps it for another reason |
-
-These keep the virtual DOM by themselves, because Vapor cannot run them: a component without `<script setup>`, with
-`getCurrentInstance()`, with a custom directive, with `@vue:mounted` and its relatives, with a property such as `$route` or `$t` in
-the template, and every file in `node_modules`. The `vapor` marker of Vue in a file always counts.
-
-The compiler sees one file at a time. Exclude a component yourself when a composable of it needs `getCurrentInstance()`
-(`tryOnMounted()` of VueUse then runs at once, not at the mount), or when a parent reads `$el` and other members of the
-public instance through a ref to it.
-Vue Router 4 does not accept the release candidate as a peer: npm needs an `overrides` entry for it.
+`vaporCompiler` from `@vue-godot/dom/vapor` compiles an app to Vapor, the mode of Vue 3.6 without a virtual DOM. It is **experimental and
+paused**: off by default, with two known problems that stay, and nothing is promised to work. The release candidates of Vue 3.6 still change the
+compiled format, and most component libraries have no Vapor version. We look at it again when Vue 3.6 is stable and the common
+component libraries have one. The [design document](../../docs/dom.md#vapor) has the problems and the measurements.
 
 ## Tests and tools
 
@@ -344,7 +307,7 @@ The APK also needs the Android build of `packages/css`, the Android export templ
 
 ## Requirements
 
-- Vue 3.5. For Vapor: Vue 3.6.0-rc.20 or later, and `@vitejs/plugin-vue` 5.2.4 or later
+- Vue 3.5
 - `godot-js-runtime` 0.4.0 or later, with `new Callable(object, name)`, and Godot 4.8 or later
 
 ## License

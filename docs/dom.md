@@ -307,13 +307,23 @@ and counts their nodes. The elements that are left out elsewhere do nothing here
 
 ## Vapor
 
-Vapor is the compile mode of Vue 3.6 without a virtual DOM. A template becomes HTML text that is cloned, and one effect for each
-binding. `runtime-vapor` works on `document` directly, so it runs on this DOM without a renderer of ours. Tested with 3.6.0-rc.20.
+**Experimental and paused: nothing here is promised to work.** Vapor is the compile mode of Vue 3.6 without a virtual DOM, and
+[`vaporCompiler`](../packages/dom/README.md#vapor) compiles an app to it. The code and its tests stay in the package, off by default, and get
+no further work. Apps use the virtual DOM of Vue 3.5.
 
-**Decision: an option of the build, off by default.** [`vaporCompiler`](../packages/dom/README.md#vapor) compiles a whole app to Vapor
-without a change in its `.vue` files. The default stays the virtual DOM of Vue 3.5, for three reasons: 3.6 is a release candidate, Vue itself
-recommends Vapor for parts of an app or small new ones, and a page that mixes both modes in each row becomes slower.
-Look at the default again when Vue 3.6 is stable, Vue Router accepts it as a peer, and a phone has shown the gain. Nothing here was measured on a phone.
+The release candidates of Vue 3.6 still change the compiled format. 3.6.0-rc.21 reads the props of a component in another form than rc.20, so a
+package that was compiled before gets them wrong there: the pages in the Vapor `<RouterView>` of Vue Router 5.7.7, for example. And most component and icon
+libraries have no Vapor version, while a page that mixes both modes in each row becomes slower. Look at it again when Vue 3.6 is stable
+and the common component libraries have Vapor versions.
+
+`vaporCompiler` has two known problems, and they are not fixed during the pause:
+
+- It takes a name in a template as given when the script has that word anywhere: in a comment, in a string, or as `app.$t`. So a component with `$t()`
+  in its template becomes a Vapor component, and fails when it runs.
+- It compiles a component that gives its slot to a child as a function. When the child has a virtual DOM, the mount ends with an error.
+
+What follows is the evaluation with 3.6.0-rc.20. A template becomes HTML text that is cloned, and one effect for each binding.
+`runtime-vapor` works on `document` directly, so it runs on this DOM without a renderer of ours. Nothing was measured on a phone.
 
 ### What it costs and saves
 
