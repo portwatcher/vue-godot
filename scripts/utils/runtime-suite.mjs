@@ -92,6 +92,48 @@ async function runHere(
   return `${result.stdout}\n${result.stderr}`
 }
 
+/** Puts the suite into an empty folder as a project of Godot. The options are the ones of runSuite(). */
+export async function writeSuite(
+  projectDir,
+  suite,
+  { trustedCertificate, addons = [], files = {}, renderer = 'gl_compatibility' },
+) {
+  writeProject(projectDir, trustedCertificate, renderer)
+  await build({
+    root: path.dirname(suite),
+    configFile: false,
+    logLevel: 'warn',
+    plugins: [commonJsBundleFormat()],
+    // Vue asks for it.
+    define: {
+      'process.env.NODE_ENV': '"development"',
+      __VUE_OPTIONS_API__: 'true',
+      __VUE_PROD_DEVTOOLS__: 'false',
+      __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: 'false',
+    },
+    build: {
+      lib: { entry: suite, formats: ['cjs'], fileName: () => 'app.js' },
+      outDir: path.join(projectDir, 'dist'),
+      emptyOutDir: true,
+      minify: process.env.MINIFY === '1',
+      target: 'es2020',
+      rollupOptions: { external: ['godot'], output: { exports: 'named' } },
+    },
+  })
+  installBuiltRuntime(projectDir)
+  for (const addon of addons) installAddon(projectDir, addon)
+  for (const [name, source] of Object.entries(files)) {
+    fs.copyFileSync(source, path.join(projectDir, name))
+  }
+}
+
+/** Whether every case passed, without an error in a script of Godot. */
+export function hasPassed(output) {
+  const summary = /\[runtime-suite\] DONE passed=(\d+) failed=(\d+)/.exec(output)
+  // Godot goes on after an error in GDScript, and the function returns the zero of its type.
+  return summary !== null && summary[2] === '0' && summary[1] !== '0' && !output.includes('SCRIPT ERROR')
+}
+
 /**
  * Resolves to whether every case passed, without an error in a script of Godot.
  *
@@ -122,33 +164,12 @@ export async function runSuite(
   const name = path.relative(repoRoot, suite)
   const projectDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vg-browser-'))
   try {
-    writeProject(projectDir, trustedCertificate, renderer ?? 'gl_compatibility')
-    await build({
-      root: path.dirname(suite),
-      configFile: false,
-      logLevel: 'warn',
-      plugins: [commonJsBundleFormat()],
-      // Vue asks for it.
-      define: {
-        'process.env.NODE_ENV': '"development"',
-        __VUE_OPTIONS_API__: 'true',
-        __VUE_PROD_DEVTOOLS__: 'false',
-        __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: 'false',
-      },
-      build: {
-        lib: { entry: suite, formats: ['cjs'], fileName: () => 'app.js' },
-        outDir: path.join(projectDir, 'dist'),
-        emptyOutDir: true,
-        minify: process.env.MINIFY === '1',
-        target: 'es2020',
-        rollupOptions: { external: ['godot'], output: { exports: 'named' } },
-      },
+    await writeSuite(projectDir, suite, {
+      trustedCertificate,
+      addons,
+      files,
+      renderer,
     })
-    installBuiltRuntime(projectDir)
-    for (const addon of addons) installAddon(projectDir, addon)
-    for (const [name, source] of Object.entries(files)) {
-      fs.copyFileSync(source, path.join(projectDir, name))
-    }
 
     const output = android
       ? await runOnAndroid(godot, projectDir, { env, renderer, timeout, ...android })
@@ -160,13 +181,7 @@ export async function runSuite(
             renderer,
             timeout,
           })
-    const summary = /\[runtime-suite\] DONE passed=(\d+) failed=(\d+)/.exec(
-      output,
-    )
-    // Godot goes on after an error in GDScript, and the function returns the zero of its type.
-    const hasScriptError = output.includes('SCRIPT ERROR')
-    const failed =
-      !summary || summary[2] !== '0' || summary[1] === '0' || hasScriptError
+    const failed = !hasPassed(output)
     console.log(
       failed || process.env.VERBOSE
         ? output

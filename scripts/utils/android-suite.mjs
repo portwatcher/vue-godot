@@ -10,14 +10,13 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { adb, adbCommand } from './adb.mjs'
 import { exportRelease, INCLUDED } from './export-suite.mjs'
 
-const APP = 'org.vuegodot.suite'
+export const APP = 'org.vuegodot.suite'
 const PLUGIN = 'addons/vuegodot_android/plugin.cfg'
 const CALLER = '5551234'
 const ABIS = { 'arm64-v8a': 'arm64-v8a', x86_64: 'x86_64' }
 
 /** An app has no environment of ours, so the first node of the project sets it, before the script of the suite loads. */
-function writeAndroidProject(projectDir, env, renderer) {
-  const abi = adb('shell', 'getprop', 'ro.product.cpu.abi').trim()
+function writeAndroidProject(projectDir, env, renderer, abi) {
   if (!ABIS[abi]) throw new Error(`The add-ons have no library for ${abi}`)
   const hasPlugin = fs.existsSync(path.join(projectDir, PLUGIN))
   fs.appendFileSync(
@@ -53,6 +52,7 @@ package/unique_name="${APP}"
 package/name="suite"
 package/signed=true
 permissions/internet=true
+screen/immersive_mode=false
 `,
   )
   return hasPlugin
@@ -75,7 +75,7 @@ async function exportApp(godot, projectDir, suiteEnv, usesGradle) {
   return apk
 }
 
-const processId = () => adb('shell', `pidof ${APP} || true`).trim()
+export const processId = () => adb('shell', `pidof ${APP} || true`).trim()
 
 /** The app of the suite while it runs. */
 export const app = {
@@ -103,27 +103,45 @@ export const app = {
   setOnline: (isOnline) => adb('shell', 'cmd', 'connectivity', 'airplane-mode', isOnline ? 'disable' : 'enable'),
 }
 
-/** Resolves to the output of the app. It has `ports` of this computer as its own, for TCP. */
-export async function runOnAndroid(godot, projectDir, { env, ports = [], renderer = 'gl_compatibility', timeout }) {
-  const hasPlugin = writeAndroidProject(projectDir, env, renderer)
-  const apk = await exportApp(godot, projectDir, env, hasPlugin)
+/** Makes an app of the project, for devices with `abi`. With the add-on of `@vue-godot/android` it can record. */
+export async function buildForAndroid(godot, projectDir, { env, renderer = 'gl_compatibility', abi }) {
+  const canRecord = writeAndroidProject(projectDir, env, renderer, abi)
+  return { apk: await exportApp(godot, projectDir, env, canRecord), canRecord }
+}
+
+/** Some phones let nobody give the permission over the cable. The app then asks for it. */
+function allowMicrophone() {
+  try {
+    adb('shell', 'pm', 'grant', APP, 'android.permission.RECORD_AUDIO')
+  } catch (error) {
+    console.error(`[android-suite] allow the microphone on the phone: ${error.message}`)
+  }
+}
+
+/**
+ * Installs the app, runs it, and removes it, also when `signal` stops it. Resolves to its output, and `onLine` gets each line
+ * at once. With `canRecord` nobody has to allow the microphone. `ports` has pairs: a port of the device for TCP, and the one
+ * of this computer behind it.
+ */
+export async function runApp({ apk, canRecord }, { ports = [], timeout, onLine, signal }) {
   const lines = []
   let log
   try {
     adb('install', '-r', apk)
-    if (hasPlugin) adb('shell', 'pm', 'grant', APP, 'android.permission.RECORD_AUDIO')
-    for (const port of ports) adb('reverse', `tcp:${port}`, `tcp:${port}`)
+    if (canRecord) allowMicrophone()
+    for (const [there, here] of ports) adb('reverse', `tcp:${there}`, `tcp:${here}`)
     app.toFront()
     const end = Date.now() + timeout
     let pid = ''
     while (!/^\d+$/.test((pid = processId()))) {
       if (Date.now() > end) throw new Error('The app does not start')
-      await delay(200)
+      await delay(200, undefined, { signal })
     }
     log = spawn(...adbCommand('logcat', '-v', 'raw', `--pid=${pid}`), { stdio: ['ignore', 'pipe', 'inherit'] })
     let isDone = false
     createInterface(log.stdout).on('line', (line) => {
       lines.push(line)
+      onLine?.(line)
       isDone ||= line.includes('[runtime-suite] DONE')
     })
     // While the app starts, its name can come and go.
@@ -132,14 +150,14 @@ export async function runOnAndroid(godot, projectDir, { env, ports = [], rendere
       if (log.exitCode !== null) {
         throw new Error('The adb server stopped. Godot stops it after each export for Android. ANDROID_ADB_SERVER_PORT chooses another one')
       }
-      await delay(1000)
+      await delay(1000, undefined, { signal })
     }
     // The last lines of an app that has ended.
     await delay(500)
   } finally {
     log?.kill()
     // An error here would hide the one before it.
-    for (const args of [...ports.map((port) => ['reverse', '--remove', `tcp:${port}`]), ['uninstall', APP]]) {
+    for (const args of [...ports.map(([there]) => ['reverse', '--remove', `tcp:${there}`]), ['uninstall', APP]]) {
       try {
         adb(...args)
       } catch (error) {
@@ -148,4 +166,10 @@ export async function runOnAndroid(godot, projectDir, { env, ports = [], rendere
     }
   }
   return lines.join('\n')
+}
+
+/** Resolves to the output of the project as an app on the device. It has `ports` of this computer as its own, for TCP. */
+export async function runOnAndroid(godot, projectDir, { env, ports = [], renderer, timeout }) {
+  const abi = adb('shell', 'getprop', 'ro.product.cpu.abi').trim()
+  return runApp(await buildForAndroid(godot, projectDir, { env, renderer, abi }), { ports: ports.map((port) => [port, port]), timeout })
 }
