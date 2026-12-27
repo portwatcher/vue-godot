@@ -21,7 +21,10 @@ function packet(sound) {
   return Buffer.concat([head, message])
 }
 
-/** 440 Hz at half of the full volume until stop(); stop() rejects when the emulator refused it. */
+/**
+ * 440 Hz at half of the full volume until stop(); stop() rejects when the emulator refused it. `quiet(true)` sends silence, and
+ * `quiet(false)` the tone again: a new tone in its place would sometimes stay silent.
+ */
 export function playTone(port) {
   const session = http2.connect(`http://127.0.0.1:${port}`)
   const stream = session.request({
@@ -43,17 +46,21 @@ export function playTone(port) {
 
   const samples = RATE / 20
   let sent = 0
+  let isQuiet = false
   // 50 ms each time; the emulator keeps at most 300 ms.
   const timer = setInterval(() => {
     if (error || stream.destroyed || stream.writableNeedDrain) return
     const sound = Buffer.alloc(samples * 2)
-    for (let index = 0; index < samples; index++) {
+    for (let index = 0; index < samples && !isQuiet; index++) {
       sound.writeInt16LE(Math.round(16384 * Math.sin((2 * Math.PI * 440 * (sent + index)) / RATE)), index * 2)
     }
     sent += samples
     stream.write(packet(sound))
   }, 50)
   return {
+    quiet(value) {
+      isQuiet = value
+    },
     stop() {
       clearInterval(timer)
       session.destroy()
