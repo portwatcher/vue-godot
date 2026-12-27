@@ -1,7 +1,7 @@
 # CSS Engine
 
 Status: **prototype**, package `@vue-godot/css` (on npm; the native add-on is the
-GitHub release [`vuegodot_css-v0.0.14`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.14)). It gives
+GitHub release [`vuegodot_css-v0.0.15`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.15)). It gives
 Vue Godot apps the CSS that web apps already have: Tailwind, daisyUI, `<style scoped>`,
 custom properties, flex, grid, block and inline layout. CSS is compiled at build
 time. Cascade, layout and paint are native.
@@ -481,7 +481,7 @@ It costs nothing while nothing is selected: a paint looks at one flag.
 | Element | Content |
 |---|---|
 | `img`, `video`, `canvas` | A texture through `setTexture`. The caller loads it and calls `setNaturalSize`; without that call the size of the texture counts. The caller also sends `load` and `error` |
-| `input`, `textarea` | A native text control that the engine makes itself: caret, selection, IME and screen keyboard come from Godot, the look comes from CSS |
+| `input`, `textarea` | A native text control that the engine makes itself: caret, selection, IME and screen keyboard come from Godot, the look comes from CSS. The list of an input method opens under the caret, and text that is being composed shows only in the window with the keyboard |
 | `select` | Draws the option with the `selected` attribute, else the first one. Without `option` elements it draws its own text: a caller that keeps the options to itself gives it one text node with the chosen label. The caller opens the list An option that is too long ends at the content box, with an ellipsis for `text-overflow: ellipsis`. `appearance: base-select` has no effect: Chrome lets a long text run over the arrow there. |
 | `progress`, and `input` of the types `range`, `color` and `file` | Drawn from their parts, see below |
 | `svg` | Drawn by the engine from its own subtree, see below |
