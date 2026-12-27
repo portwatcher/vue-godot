@@ -14,6 +14,7 @@ import {
   focusPropOptions,
 } from '../utils/focus.js'
 import { getRadioButtonGroup } from '../utils/radioGroups.js'
+import { modelModifiersProp, useModelText } from '../utils/modelText.js'
 import {
   warnUnsupportedStyleProps,
 } from '../utils/styleMapping.js'
@@ -169,6 +170,7 @@ export const Input = defineComponent({
       type: Number,
       default: undefined,
     },
+    modelModifiers: modelModifiersProp,
     ...focusPropOptions,
     ...touchTargetPropOptions,
     style: htmlStyleProp,
@@ -177,6 +179,7 @@ export const Input = defineComponent({
   setup(props, { attrs, emit }) {
     const resolveStyle = useHtmlComponentStyleResolver('Input', attrs)
     const focused = ref(false)
+    const modelText = useModelText(props)
 
     return () => {
       const inputType = resolveInputType(props.type)
@@ -203,7 +206,8 @@ export const Input = defineComponent({
         const radioValue = props.value ?? 'on'
         nodeProps[mapping.valueProp] = props.modelValue === radioValue
       } else if (props.modelValue !== undefined) {
-        nodeProps[mapping.valueProp] = props.modelValue
+        nodeProps[mapping.valueProp] =
+          mapping.tag === 'LineEdit' ? modelText.current() : props.modelValue
       }
 
       // Change signal → v-model update
@@ -220,6 +224,7 @@ export const Input = defineComponent({
           return
         }
 
+        if (typeof newValue === 'string') modelText.note(newValue)
         emit('update:modelValue', newValue)
       }
 
@@ -293,6 +298,7 @@ export const Input = defineComponent({
       }
       nodeProps['onFocusExited'] = () => {
         focused.value = false
+        modelText.end()
       }
 
       applyControlSizeProps(nodeProps, style)

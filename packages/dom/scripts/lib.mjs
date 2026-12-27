@@ -51,16 +51,20 @@ export function bundle(entry, outfile, format = 'cjs', alias = {}) {
 }
 
 const libraries = (platform) => new RegExp(`\\.${platform}\\.|^(?!lib)`)
+/** The computer that runs this: its platform and architecture as in the names of the libraries. */
+const HERE = process.platform === 'win32' ? { platform: 'windows', arch: 'x86_64' } : { platform: 'macos', arch: 'arm64' }
+const libraryEnd = (platform, arch) => ({ macos: 'dylib', windows: `${arch}.dll`, android: `${arch}.so` })[platform]
 
 /**
  * A Godot project with the runtime, the engine and one script. Returns the size of the script.
  * Only the release libraries go in, also for a debug export: they are what the numbers are about.
+ * `addons` are more add-ons, each a folder and the name of its `.gdextension`.
  */
-export async function createProject(entry, { platform = 'macos', arch = 'arm64', settings = '', alias } = {}) {
+export async function createProject(entry, { platform = HERE.platform, arch = HERE.arch, settings = '', alias, addons = [] } = {}) {
   const { GODOT_BIN, GODOT_JS_RUNTIME: runtime } = process.env
   if (!GODOT_BIN || !runtime) throw new Error('Set GODOT_BIN and GODOT_JS_RUNTIME')
   const engine = path.join(css, 'addon/vuegodot_css')
-  const library = `libvuegodot_css.${platform}.template_release.${platform === 'macos' ? 'dylib' : `${arch}.so`}`
+  const library = `libvuegodot_css.${platform}.template_release.${libraryEnd(platform, arch)}`
   if (!fs.existsSync(path.join(engine, 'bin', library))) {
     throw new Error(`Run \`npm run build:native --workspace=packages/css -- --platform ${platform} --arch ${arch}\` first`)
   }
@@ -68,15 +72,16 @@ export async function createProject(entry, { platform = 'macos', arch = 'arm64',
   fs.mkdirSync(path.join(project, 'dist'), { recursive: true })
   fs.mkdirSync(path.join(project, '.godot'), { recursive: true })
   await bundle(entry, path.join(project, 'dist/main.js'), 'cjs', alias)
-  for (const [folder, name] of [[runtime, 'godot_js_runtime'], [engine, 'vuegodot_css']]) {
+  const all = [[engine, 'vuegodot_css'], [runtime, 'godot_js_runtime'], ...addons]
+  for (const [folder, name] of all) {
     const addon = path.join(project, 'addons', name)
     // An Android export starts the editor of this computer, which loads the add-ons too.
-    const keep = [libraries('macos'), libraries(platform)]
+    const keep = [libraries(HERE.platform), libraries(platform)]
     fs.cpSync(folder, addon, { recursive: true, filter: (file) => !file.includes(`${path.sep}bin${path.sep}`) || file.includes('.framework') || keep.some((rule) => rule.test(path.basename(file))) })
     const descriptor = path.join(addon, `${name}.gdextension`)
-    fs.writeFileSync(descriptor, fs.readFileSync(descriptor, 'utf8').replace(/^(macos|android)\.debug.*$/gm, (line) => line.replace(/template_debug/g, 'template_release')))
+    fs.writeFileSync(descriptor, fs.readFileSync(descriptor, 'utf8').replace(/^(macos|windows|android)\.debug.*$/gm, (line) => line.replace(/template_debug/g, 'template_release')))
   }
-  fs.writeFileSync(path.join(project, '.godot/extension_list.cfg'), 'res://addons/vuegodot_css/vuegodot_css.gdextension\nres://addons/godot_js_runtime/godot_js_runtime.gdextension\n')
+  fs.writeFileSync(path.join(project, '.godot/extension_list.cfg'), all.map(([, name]) => `res://addons/${name}/${name}.gdextension\n`).join(''))
   fs.writeFileSync(path.join(project, 'project.godot'), `config_version=5\n[application]\nconfig/name="dom bench"\nrun/main_scene="res://main.tscn"\n[internationalization]\nlocale/include_text_server_data=true\n[rendering]\nrenderer/rendering_method="gl_compatibility"\nrenderer/rendering_method.mobile="gl_compatibility"\ntextures/vram_compression/import_etc2_astc=true\nenvironment/defaults/default_clear_color=Color(1, 1, 1, 1)\n${settings}`)
   fs.writeFileSync(path.join(project, 'main.tscn'), '[gd_scene load_steps=2 format=3]\n[ext_resource type="Script" path="res://dist/main.js" id="1"]\n[node name="Main" type="Control"]\nscript = ExtResource("1")\n')
   return fs.statSync(path.join(project, 'dist/main.js')).size

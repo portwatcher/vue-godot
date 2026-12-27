@@ -10,25 +10,18 @@
 // SUITES=peer,media,copy,page,pageCopy,desktop runs only some of the suites, CASES='TCP|TLS' only some cases of the pictures. SUITES=microphone
 // opens the real microphone and needs a person. For pictures Godot draws, but shows no window on a Mac.
 // There is no sound: Chrome is muted, and Godot uses its silent driver.
-import { execFileSync, spawn } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
-import { once } from 'node:events'
 import fs from 'node:fs'
-import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import { createInterface } from 'node:readline'
-import { text } from 'node:stream/consumers'
 import { setTimeout as delay } from 'node:timers/promises'
-import { fileURLToPath, pathToFileURL } from 'node:url'
-import { chromium } from 'playwright-core'
+import { fileURLToPath } from 'node:url'
 import { compileCss } from '../../css/dist/compiler/index.js'
 import { resolveGodotCommand } from '../../../scripts/smoke-utils.mjs'
 import { Batches } from '../test/smoke/batches.mjs'
 import { playTone as startTone } from '../../../apps/android-demo/scripts/emulator-tone.mjs'
 import { app } from '../../../scripts/utils/android-suite.mjs'
 import { runSuite } from '../../../scripts/utils/runtime-suite.mjs'
-import { preparePatchedCrates } from './patched-crates.mjs'
+import { ALONE, buildTurnServer, createAccount, startChrome, startTurnServer } from './other-side.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 /** The one of a release, or the build of this folder. */
@@ -52,6 +45,8 @@ const SUITES = {
   desktop: { ...desktop, env: { VUEGODOT_DESKTOP_TEST_MICROPHONE_FAKE: '1', VUEGODOT_DESKTOP_TEST_MICROPHONE_STATUS: 'granted' } },
   // Only on request: opens the real microphone, and macOS can ask for the permission.
   microphone: { ...desktop, env: { VG_MICROPHONE: 'manual' }, isManual: true },
+  // The app for a person with a phone, see scripts/phone.mjs. Here its microphone is made of numbers.
+  phone: { file: 'phone.suite.ts', renderer: 'gl_compatibility', env: { VG_ROOM: 'fake' } },
   // The app leaves the screen while Chrome sends.
   background: { file: 'background.suite.ts', isForAndroid: true, isManual: !isAndroid },
   // With the microphone of the device: the user leaves the app, and takes a phone call.
@@ -59,7 +54,6 @@ const SUITES = {
 }
 const suites =
   process.env.SUITES?.split(',') ?? Object.keys(SUITES).filter((name) => !SUITES[name].isManual && (!isAndroid || SUITES[name].isForAndroid))
-const chromePage = pathToFileURL(path.join(root, 'test/smoke/chrome.html')).href
 
 /** The editor of Godot, which runs the suites, loads the debug libraries. An app on Android has the release ones. */
 function hasLibrary(addon) {
@@ -135,72 +129,16 @@ cat '${output}'
   return program
 }
 
-/** The TURN server of native/core/examples. It ends when its input ends. */
-async function startTurnServer() {
-  const manifest = path.join(root, 'native/core/Cargo.toml')
-  const messages = execFileSync('cargo', ['build', '--example', 'turn', '--message-format=json', '--manifest-path', manifest], {
-    encoding: 'utf8',
-    maxBuffer: 1 << 28,
-    stdio: ['ignore', 'pipe', 'inherit'],
-  })
-  const program = messages
-    .split('\n')
-    .filter((line) => line.includes('"executable":"'))
-    .map((line) => JSON.parse(line).executable)
-    .at(-1)
-  const account = { username: 'tester', credential: randomBytes(12).toString('hex') }
-  const server = spawn(program, {
-    env: { ...process.env, TURN_USER: account.username, TURN_PASSWORD: account.credential },
-    stdio: ['pipe', 'pipe', 'inherit'],
-  })
-  const [line] = await once(createInterface(server.stdout), 'line')
-  const { authority, ...ports } = JSON.parse(line)
-  // The address of this computer in an Android emulator.
-  const host = isAndroid ? '10.0.2.2' : '127.0.0.1'
-  return { authority, settings: { ...ports, ...account, host }, stop: () => server.stdin.end() }
-}
-
-/** Chrome with the page of the test, and an address where the suite calls its functions. */
-async function startChrome(executablePath) {
-  const browser = await chromium.launch({
-    executablePath,
-    headless: true,
-    args: [
-      '--mute-audio',
-      '--autoplay-policy=no-user-gesture-required',
-      // The suite decides itself when the addresses are hidden.
-      '--disable-features=WebRtcHideLocalIpsWithMdns',
-      '--disable-background-timer-throttling',
-    ],
-  })
-  const tab = await browser.newPage()
-  tab.on('pageerror', (error) => console.error('Chrome:', error))
-  await tab.goto(chromePage)
-  const batches = new Batches()
-  /** What this script does, and not the page. */
-  const CALLS = { through: (...values) => batches.through(...values), leaveScreen, phoneCall, playTone, online: async () => void app.setOnline(true) }
-  const server = http.createServer(async (request, response) => {
-    const call = JSON.parse(await text(request))
-    const [name, ...values] = call
-    if (name === 'open') batches.end()
-    const result = await (CALLS[name]?.(...values) ?? tab.evaluate((values) => window.call(...values), call))
-      .then((value) => ({ value }), (error) => ({ error: `${call[0]}: ${error.message}` }))
-    response.setHeader('content-type', 'application/json')
-    response.end(JSON.stringify(result))
-  })
-  server.listen(0, '127.0.0.1')
-  await once(server, 'listening')
-  const { port } = server.address()
-  return {
-    port,
-    url: `http://127.0.0.1:${port}/`,
-    async stop() {
-      server.close()
-      server.closeAllConnections()
-      batches.end()
-      await browser.close()
-    },
-  }
+const batches = new Batches()
+/** What this script does, and not the page of Chrome. */
+const CALLS = {
+  open: async () => batches.end(),
+  through: (...values) => batches.through(...values),
+  leaveScreen,
+  phoneCall,
+  playTone,
+  online: async () => void app.setOnline(true),
+  ...ALONE,
 }
 
 const godot = resolveGodotCommand()
@@ -208,12 +146,12 @@ const chromePath = process.env.CHROME_BIN
 if (!godot || !chromePath) {
   console.log('[webrtc-smoke] skipped: set GODOT_BIN and CHROME_BIN')
 } else {
-  await preparePatchedCrates()
   const userAgentStyles = compileCss(fs.readFileSync(path.join(root, '../css/src/ua.css'), 'utf8')).table
-  const turn = await startTurnServer()
+  // The address of this computer in an Android emulator.
+  const turn = await startTurnServer(await buildTurnServer(), createAccount(), isAndroid ? '10.0.2.2' : '127.0.0.1')
   let chrome
   try {
-    chrome = await startChrome(chromePath)
+    chrome = await startChrome(chromePath, CALLS)
     for (const name of suites) {
       const { file, renderer, cases = '', addon, env, isManual } = SUITES[name]
       if (addon && !hasLibrary(addon)) {
@@ -238,6 +176,7 @@ if (!godot || !chromePath) {
   } finally {
     if (isAndroid) app.setOnline(true)
     await chrome?.stop()
+    batches.end()
     turn.stop()
   }
 }

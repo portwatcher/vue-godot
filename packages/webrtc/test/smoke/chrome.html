@@ -7,7 +7,9 @@
   const canvas = document.getElementById('canvas')
   const context = canvas.getContext('2d', { alpha: false })
   const FRAMES = 30
-  let pc, channel, sound, picture, events, audio, hearing, greeting, flooded
+  let pc, channel, sound, picture, events, audio, mouth, hearing, greeting, flooded
+  /** `flash` is for a person: white while a beep lasts, once in a second. `nothing` has no beep. */
+  let pattern = 'beeps'
 
   /**
    * On top, black and white fields with the milliseconds of the second, so each picture tells when it was drawn: ten bits
@@ -15,6 +17,10 @@
    */
   function draw(time) {
     context.setTransform(canvas.width / 1280, 0, 0, canvas.height / 720, 0, 0)
+    if (pattern === 'flash') {
+      context.fillStyle = time % 1 < 0.12 ? '#fff' : '#000'
+      return context.fillRect(0, 0, 1280, 720)
+    }
     context.fillStyle = `hsl(${(time * 25) % 360} 60% 30%)`
     context.fillRect(0, 0, 1280, 720)
     context.fillStyle = '#fff'
@@ -40,7 +46,8 @@
     const gain = audio.createGain()
     gain.gain.value = 0
     const destination = audio.createMediaStreamDestination()
-    oscillator.connect(gain).connect(destination)
+    mouth = audio.createGain()
+    oscillator.connect(gain).connect(mouth).connect(destination)
     oscillator.start()
     sound = destination.stream.getAudioTracks()[0]
     draw(0)
@@ -52,6 +59,7 @@
       const now = audio.currentTime
       while (quarter / 4 < now + 1) {
         quarter++
+        if (pattern === 'nothing' || (pattern === 'flash' && quarter % 4)) continue
         gain.gain.setValueAtTime(0.5, quarter / 4)
         gain.gain.setValueAtTime(0, quarter / 4 + (quarter % 4 ? 0.04 : 0.12))
       }
@@ -117,6 +125,11 @@
       const stream = new MediaStream()
       for (const kind of kinds) pc.addTransceiver(kind === 'video' ? picture : sound, { direction: 'sendonly', streams: [stream] })
       return stream.id
+    },
+    /** The beeps of the next second are already on their way. */
+    async play(name) {
+      pattern = name
+      await new Promise((resolve) => setTimeout(resolve, 1000))
     },
     /** As an encoder with less bandwidth does it. */
     resize(width, height) {
@@ -195,3 +208,4 @@
   }
   window.call = async (name, ...values) => (await calls[name](...values)) ?? null
 </script>
+<script src="echo.js"></script>
