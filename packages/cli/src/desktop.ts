@@ -1,6 +1,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import {
+  MICROPHONE_STREAM,
   parseExportPresets,
   parseGodotProjectSettings,
   setGodotProjectSetting,
@@ -117,7 +118,8 @@ export function diagnoseDesktopProject(targetDir: string, source: string, usesDe
     : new Map<string, string>()
   const usesTransparency = /\btransparent\b/.test(source)
   const usesExtraWindows = /<DesktopWindow(?![^>]*\bmain\b)|openDesktopWindow\s*\(/.test(source)
-  const usesMicrophone = /requestMicrophonePermission|getMicrophonePermission|name:\s*['"]microphone['"]/.test(source)
+  const usesMicrophone =
+    MICROPHONE_STREAM.test(source) || /requestMicrophonePermission|getMicrophonePermission|name:\s*['"]microphone['"]/.test(source)
   const accessoryAtLaunch =
     settingIs(settings, 'vue_godot_desktop/macos/activation_policy', 'accessory') ||
     settingIs(settings, 'vue_godot_desktop/macos/launch_in_background', 'true')
