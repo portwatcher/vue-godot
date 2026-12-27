@@ -483,6 +483,10 @@ impl Mesh {
         while let Some([a, b, c]) = open.pop() {
             let side = |p: Point, q: Point| (p.x - q.x).hypot(p.y - q.y);
             let (ab, bc, ca) = (side(a, b), side(b, c), side(c, a));
+            // A side without a length never gets short enough.
+            if !(ab + bc + ca).is_finite() {
+                continue;
+            }
             let longest = ab.max(bc).max(ca);
             if longest <= step {
                 self.add(&[a, b, c], |p| color(p.x, p.y));
@@ -502,9 +506,19 @@ impl Mesh {
     }
 
     /// `area` is the box of the image, `pixel` the size of a pixel of the screen.
-    fn paint(&mut self, shapes: &[Polygon], gradient: &Gradient, area: [f32; 4], pixel: f32) {
-        let [x, y, w, h] = area;
+    fn paint(&mut self, shapes: &[Polygon], gradient: &Gradient, [x, y, w, h]: [f32; 4], pixel: f32) {
+        // An image this far from the corner of the box is made in the corner and goes to its place at the end. At 20,000,000 px
+        // the next number that a 32-bit float can hold is 2 px away: there a small triangle does not get smaller when it is cut
+        // in two, and `sampled` had no end.
+        const FAR: f32 = 10_000.0;
+        let [(x, right), (y, down)] = [x, y].map(|v| if v.abs() < FAR { (v, 0.0) } else { (0.0, v) });
+        let area = [x, y, w, h];
         let step = (w.max(h) / 40.0).max(2.0 * pixel);
+        // In a very large box `cut` can leave a point far beside the image.
+        let hold = |v: f32, from: f32, size: f32| v.clamp(from - step, from + size + step);
+        let held = |p: &Point| Point { x: hold(p.x - right, x, w), y: hold(p.y - down, y, h), ..*p };
+        let shapes: Vec<Polygon> = shapes.iter().map(|s| s.iter().map(held).collect()).collect();
+        let (shapes, first) = (shapes.as_slice(), self.points.len());
         match &gradient.shape {
             Shape::Linear(direction) => self.linear(shapes, gradient, *direction, area),
             Shape::Radial { circle, extent, size, at } => {
@@ -535,6 +549,11 @@ impl Mesh {
                 let (cx, cy) = (x + at.0.at(w), y + at.1.at(h));
                 let ramp = Ramp::new(gradient, 100.0);
                 self.sampled(shapes, step, &|px, py| ramp.at(((px - cx).atan2(cy - py).to_degrees() - from).rem_euclid(360.0) / 360.0), &|_, _, _| None);
+            }
+        }
+        if (right, down) != (0.0, 0.0) {
+            for point in &mut self.points[first..] {
+                *point = [point[0] + right, point[1] + down];
             }
         }
     }
@@ -801,5 +820,38 @@ mod tests {
         assert!((surface(&mesh("linear-gradient(red, blue) 3px 3px / 30px 7px", [100.0, 50.0])) - 5000.0).abs() < 1.0);
         assert!((surface(&mesh("radial-gradient(circle at 35% 30%, red, blue)", [40.0, 40.0])) - 1600.0).abs() < 1.0);
         assert!((surface(&mesh("conic-gradient(from 90deg, red, blue 90deg, red)", [40.0, 40.0])) - 1600.0).abs() < 1.0);
+    }
+
+    /// The random test found a drop-down that is 52,500,000 px wide: the small image at its right had no end.
+    #[test]
+    fn a_small_image_far_away_is_the_same_as_a_near_one() {
+        let make = |image: &str, place: &str, size: [f32; 2], radius: f32| -> Mesh {
+            let layers = shorthand(&tokenize(&format!("{image} {place} / 16px 16px no-repeat")), RED, &UNITS);
+            let mut pieces = draw(&layers, size, &[[radius; 2]; 4], [0.0; 4], 0.5);
+            assert!(pieces.len() < 2);
+            match pieces.pop() {
+                Some(Piece::Mesh(mesh)) => mesh,
+                Some(_) => panic!("no mesh"),
+                None => Mesh::default(),
+            }
+        };
+        for image in ["conic-gradient(from 90deg, red, blue, red)", "radial-gradient(red, blue)", "repeating-radial-gradient(red, blue 3px)"] {
+            let near = make(image, "0 0", [100.0, 50.0], 0.0);
+            assert!((surface(&near) - 256.0).abs() < 1.0, "{image}: {}", surface(&near));
+            for (place, size) in [("right top", [2.0e7, 50.0]), ("center", [2.0e7, 50.0]), ("left bottom", [100.0, 2.0e7]), ("right bottom", [5.25e7, 3.0e7])] {
+                let far = make(image, place, size, 0.0);
+                assert_eq!(far.points.len(), near.points.len(), "{image} {place} in {size:?}");
+                assert!(far.colors == near.colors, "{image} {place} in {size:?}");
+            }
+            // The round corner cuts these images, and further out nobody can say where 16 px are.
+            for size in [2.0e7, 1.0e9, 1.0e12, 1.0e20, 3.0e38, f32::INFINITY, f32::NAN] {
+                for (place, radius) in [("right top", 0.0), ("right top", 8.0), ("center", 8.0), ("left bottom", 8.0), ("right bottom", 8.0)] {
+                    for size in [[size, 50.0], [50.0, size], [size; 2]] {
+                        let far = make(image, place, size, radius).points.len();
+                        assert!(far <= 8 * near.points.len(), "{image} {place} in {size:?}: {far} and {}", near.points.len());
+                    }
+                }
+            }
+        }
     }
 }
