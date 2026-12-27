@@ -165,6 +165,7 @@ vue-godot integrate [dir] [options]
 | `--device-api` | Add a native/device adapter status helper module               |
 | `--desktop`    | Add `@vue-godot/desktop` and its project settings              |
 | `--android`    | Add `@vue-godot/android`, its settings and export options      |
+| `--webrtc`     | Add `@vue-godot/webrtc` and make `RTCPeerConnection` global     |
 
 This command:
 
@@ -191,6 +192,9 @@ This command:
    Gradle, edge-to-edge and compression options into the Android presets of
    `export_presets.cfg` (it adds a preset when there is none). The native
    add-on `addons/vuegodot_android/` is copied by hand.
+10. With `--webrtc`: adds `@vue-godot/webrtc` and `@vue-godot/browser`, and
+    makes their classes global in `vue/src/main.ts`. The native add-on
+    `addons/vuegodot_webrtc/` is copied by hand.
 
 The copied `vue/` template and `node_modules/`, `gen/`, and `typings/` ignore
 markers keep Godot's asset scan focused on generated `dist/` output rather
@@ -293,6 +297,10 @@ the export options the add-on needs, links that the source uses but no setting
 opens, link settings that are not valid, services that the source uses but the
 project leaves off (errors), services that are on without a use, frame pacing that
 can lock the app to 30 fps, native library compression, `quit_on_go_back` and the Java version of `JAVA_HOME` (warnings).
+
+For projects that depend on `@vue-godot/webrtc`, `doctor` also checks that the
+`vuegodot_webrtc` add-on is there with all its libraries (error), and names
+export presets for platforms where it has none (warning).
 
 `doctor` exits with a non-zero status only for errors. Missing export presets,
 missing `node_modules`, and adapter-backed API setup are warnings because they

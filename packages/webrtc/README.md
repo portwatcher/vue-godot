@@ -3,33 +3,50 @@
 `RTCPeerConnection` for Vue Godot. A native Godot add-on does the network, the encryption and the descriptions; the rules of the
 W3C recommendation are in JavaScript.
 
-> **In progress.** It works on macOS and Android: data channels, received H.264 video and Opus sound, and a microphone that is sent.
-> **Android is only checked on an emulator so far**: see [Android](#android). Windows is next.
+> **First version, for macOS and Android.** Data channels, received H.264 video and Opus sound, and a microphone that is sent.
+> **Android is only checked on an emulator so far**: see [Android](#android). There is no library for Windows, Linux, iOS and the web.
 > [Limits](#limits) has the list.
 
 ## Installation
 
+In a project of `vue-godot integrate`:
+
+1. Add the packages, and make the classes global as in the [quick start](#quick-start). For a new project
+   `vue-godot integrate --webrtc` does both.
+
+   ```bash
+   npm install @vue-godot/webrtc @vue-godot/browser
+   ```
+
+2. Add the native add-on `vuegodot_webrtc`: unpack `vuegodot-webrtc-v<version>.zip` of a GitHub release `vuegodot_webrtc-v<version>`
+   into `addons/`, and check it against `SHA256SUMS`. It has libraries for macOS (universal) and Android (arm64 and x86_64).
+   **There is no release yet**, so [build it](#building-the-add-on) until then.
+3. Open the project once in the editor of Godot, or run `godot --headless --path . --import`. Godot then knows the add-on.
+4. For Android, turn on `permissions/internet` in the export preset.
+5. Run `npx vue-godot doctor`. It says when the add-on or one of its libraries is missing, and names export presets for platforms
+   where it has none.
+
+On another platform, and without the add-on, there is no `RTCPeerConnection`, and the rest of the app works. Godot prints there that
+it found no library.
+
+### Building the add-on
+
 ```bash
-npm install @vue-godot/webrtc @vue-godot/browser
+npm install
+npm run build:native --workspace=packages/webrtc -- --target all
 ```
 
-At run time an app also needs the native add-on `vuegodot_webrtc` in `addons/`. There is no release of it yet. To build it in this
-repository:
+This needs a Mac with the Xcode command line tools, Rust and Python 3. The result is in `packages/webrtc/addon`: the debug library
+is for the editor and apps that you export in debug mode, and the release library for the others. `--arch universal` builds for both
+kinds of Macs and needs the Rust targets `aarch64-apple-darwin` and `x86_64-apple-darwin`. For Android, on a Mac or on Linux:
 
 ```bash
-npm run build:native --workspace=packages/webrtc
+rustup target add --toolchain 1.94.0 aarch64-linux-android x86_64-linux-android
+npm run build:native --workspace=packages/webrtc -- --platform android --arch arm64 --target all
+npm run build:native --workspace=packages/webrtc -- --platform android --arch x86_64 --target all
 ```
 
-This needs a Mac with the Xcode command line tools, Rust and Python 3. The result is in `packages/webrtc/addon`. For Android, on a
-Mac or on Linux:
-
-```bash
-rustup target add aarch64-linux-android x86_64-linux-android
-npm run build:native --workspace=packages/webrtc -- --platform android --arch arm64 --target template_release
-```
-
-It takes the NDK of `packages/godot-js-runtime/native/deps.lock.json` from the Android SDK, or the one in `ANDROID_NDK_ROOT`. A
-debug app needs `--target template_debug` too, and an emulator on an Intel computer `--arch x86_64`. CI builds all four libraries.
+It takes the NDK of `packages/godot-js-runtime/native/deps.lock.json` from the Android SDK, or the one in `ANDROID_NDK_ROOT`.
 
 ## Quick start
 
@@ -239,7 +256,7 @@ the wait short.
 
 ## Limits
 
-- `addTrack()` with a video track throws a `NotSupportedError`: sending video is not planned for the first version.
+- `addTrack()` with a video track throws a `NotSupportedError`: this version does not send video.
 - The descriptions have H.264 and Opus. There is no VP8, VP9 or AV1.
 - A description can have 1,000 media lines. `setRemoteDescription()` refuses a longer one.
 - There is no echo cancellation in the package. A microphone next to a loudspeaker needs a source that has it. The one of
@@ -255,7 +272,7 @@ the wait short.
 - An error inside the native part ends one connection, not the app: its `connectionState` becomes `failed`, its channels close, and
   its open requests fail with an `OperationError`.
 - A look-up of a host name cannot be stopped. When the app ends during one, its thread can live a little longer than the add-on. On
-  macOS the app ends normally. This is not tested on Android and Windows.
+  macOS the app ends normally. This is not tested on Android.
 - A stopped transceiver keeps its media line, as `inactive`. The received track of `transceiver.stop()` gets no `ended` event, as
   after its own `stop()`. Chrome sends one.
 - When an answer refuses the line for data channels, all channels close, as in Chrome, but without its `error` event. Chrome then
@@ -274,10 +291,11 @@ the wait short.
 | `npm run test:core` | The native core without Godot, in a simulated network with address translation, loss, damage, STUN and TURN, and with real sockets. `tests/hostile.rs` has what a wrong or hostile other side can send |
 | `npm run test:decoder` | The decoder of macOS without Godot, with streams of the encoder of macOS: several parameter sets, other sizes, damaged units. Then the one of Android with a stand-in for the system, for what an emulator never does: it has no decoder, refuses one, or has one that gives no picture, also for two streams at the same time. Only on a Mac. With `-- --android` the same for the decoder of Android on the device of `ANDROID_SERIAL`, from Android 14 on arm64 also with the checks of HWASan |
 | `npm run smoke -- --android` | The suites for connections, data channels, picture and sound as an app on an emulator, with Chrome and the TURN server on the computer, and what happens while the app is not on the screen or the user takes a phone call. Without the case where Chrome hides its addresses, as nobody can reach an app in an emulator first. Needs also `ANDROID_SERIAL`, the export templates of Godot, and `build:native -- --platform android` with the release library. The suite `call` needs the add-on of `@vue-godot/android`, or another one in `VUEGODOT_ANDROID_ADDON`, and an emulator with `-grpc 8554`, which hears a tone in place of a microphone. When other programs keep the computer busy, Godot draws only 8 to 28 frames a second there, and then a case that counts pictures can fail. Godot stops the adb server of the computer after each export for Android, so use another one with `ANDROID_ADB_SERVER_PORT` while other programs export |
-| `npm run smoke` | The add-on in Godot with Chrome: both directions, hidden addresses, packets that come in batches, TURN over UDP, TCP and TLS, new media, ICE restarts and offers of both sides at once; 720p video with sound, also with 5 % loss, how far they are apart, the first picture, other sizes in the middle, a microphone, that Godot draws only for a new picture with `low_processor_mode`, that nothing decodes while nobody takes the pictures, and that no picture and no thread is left. With the native build of `@vue-godot/css`, or another one in `VUEGODOT_CSS_ADDON`, also `<video>` in a page, with other sizes, in two windows, and hidden or out of view for a time. With the one of `@vue-godot/desktop`, or another one in `VUEGODOT_DESKTOP_ADDON`, also its `getUserMedia()`, with a tone in place of the microphone. `SUITES` and `CASES` choose some of it. Needs `GODOT_BIN`, `CHROME_BIN` (a Chrome for tests) and the native build. It makes no sound and uses no camera or microphone |
+| `npm run smoke` | The add-on in Godot with Chrome: both directions, hidden addresses, packets that come in batches, TURN over UDP, TCP and TLS, new media, ICE restarts and offers of both sides at once; 720p video with sound, also with 5 % loss, how far they are apart, the first picture, other sizes in the middle, a microphone, that Godot draws only for a new picture with `low_processor_mode`, that nothing decodes while nobody takes the pictures, and that no picture and no thread is left. With the native build of `@vue-godot/css`, or another one in `VUEGODOT_CSS_ADDON`, also `<video>` in a page, with other sizes, in two windows, and hidden or out of view for a time. With the one of `@vue-godot/desktop`, or another one in `VUEGODOT_DESKTOP_ADDON`, also its `getUserMedia()`, with a tone in place of the microphone. `SUITES` and `CASES` choose some of it. Needs `GODOT_BIN`, `CHROME_BIN` (a Chrome for tests) and the native build, or the unpacked add-on of a release in `VUEGODOT_WEBRTC_ADDON`. It makes no sound and uses no camera or microphone |
 
 ## Third-party software
 
+The release archive comes from `.github/workflows/webrtc-native-release.yml`, which also connects it with Chrome on both kinds of Macs.
 The add-on contains Rust crates, the Rust standard library and godot-cpp. Their licenses are in `THIRD_PARTY_NOTICES.md` and
 `licenses/` of the add-on. After a change of `Cargo.lock` run `node scripts/notices.mjs`.
 
