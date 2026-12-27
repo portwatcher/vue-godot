@@ -16,6 +16,9 @@ const {
   resolveHtmlComponentStyle,
 } = await import('../dist/index.js')
 
+const { createHtmlStyleContextForViewport } = await import('../dist/utils/styleResolver.js')
+const { effectScope, watchEffect } = await import('@vue/runtime-core')
+
 test('normalizes string, array, and object class inputs', () => {
   assert.deepEqual(
     normalizeHtmlClassList('card primary', ['primary', { disabled: false }], {
@@ -305,4 +308,22 @@ test('unsupported media queries warn once and are omitted', () => {
     console.warn = originalWarn
     clearHtmlCssWarningsForTests()
   }
+})
+
+test('an open app gets a sheet that is registered or replaced later', () => {
+  clearRegisteredHtmlStyleSheetsForTests()
+  const context = createHtmlStyleContext()
+  const part = createHtmlStyleContextForViewport(context, { width: 100, height: 100 })
+  const padding = (from) => resolveHtmlComponentStyle(from, { componentName: 'Div', class: 'late' }).style?.padding
+  let seen
+  const scope = effectScope()
+  scope.run(() => watchEffect(() => (seen = padding(context)), { flush: 'sync' }))
+  assert.equal(seen, undefined)
+  for (const size of [4, 8]) {
+    registerHtmlStyleSheet(`.late { padding: ${size}px }`, { source: 'late.css' })
+    assert.deepEqual([seen, padding(part)].map(Number.parseFloat), [size, size])
+  }
+  assert.equal(context.stylesheets.length, 1)
+  scope.stop()
+  clearRegisteredHtmlStyleSheetsForTests()
 })

@@ -44,16 +44,20 @@ test('Vite plugin rewrites CSS imports into html stylesheet registration modules
     assert.equal(resolved, `\0vue-godot-html-css:${cssPath}`)
 
     const warnings = []
+    const watched = []
     const code = plugin.load.call(
       {
         resolve: async () => null,
         warn: (message) => warnings.push(String(message)),
+        addWatchFile: (file) => watched.push(file),
       },
       resolved,
     )
 
     assert.equal(warnings.length, 0)
+    assert.deepEqual(watched, [cssPath])
     assert.match(code, /registerHtmlStyleSheet/)
+    assert.doesNotMatch(code, /import\.meta/)
     assert.match(code, /src\/app\.css/)
     assert.match(code, /export default \{\}/)
 
@@ -94,10 +98,12 @@ test('Vite plugin emits source-located CSS diagnostics and module class maps', a
     const plugin = vueGodotHtmlCss()
     plugin.configResolved({ root: tempDir })
     const warnings = []
+    const watched = []
     const code = plugin.load.call(
       {
         resolve: async () => null,
         warn: (message) => warnings.push(String(message)),
+        addWatchFile: (file) => watched.push(file),
       },
       `\0vue-godot-html-css:${cssPath}`,
     )
@@ -108,6 +114,26 @@ test('Vite plugin emits source-located CSS diagnostics and module class maps', a
     assert.match(warnings[1], /Unsupported property "position"/)
     assert.match(warnings[1], /src\/panel\.module\.css:6/)
     assert.match(code, /"primary-action":"primary-action"/)
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true })
+  }
+})
+
+test('during development a sheet replaces itself, and a CSS module goes to its component', () => {
+  const tempDir = createTempDir()
+  try {
+    const plugin = vueGodotHtmlCss()
+    plugin.configResolved({ root: tempDir, command: 'serve' })
+    const load = (name) => {
+      const file = path.join(tempDir, name)
+      writeFile(file, '.card { padding: 12px; }')
+      return plugin.load.call(
+        { resolve: async () => null, warn: () => {}, addWatchFile: () => {} },
+        `\0vue-godot-html-css:${file}`,
+      )
+    }
+    assert.match(load('app.css'), /import\.meta\.hot\.accept\(\)/)
+    assert.doesNotMatch(load('card.module.css'), /import\.meta/)
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true })
   }

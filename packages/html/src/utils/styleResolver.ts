@@ -1,7 +1,9 @@
 import {
+  computed,
   hasInjectionContext,
   inject,
   ref,
+  shallowReactive,
   type InjectionKey,
   type Ref,
 } from '@vue/runtime-core'
@@ -134,7 +136,8 @@ export interface ResolvedHtmlComponentStyle {
 
 const supportedStyleKeySet = new Set<string>(supportedHtmlStyleKeys)
 const warnedCssDiagnostics = new Set<string>()
-const registeredHtmlStyleSheets: HtmlStyleSheet[] = []
+// Reactive: a sheet can come after the app, with a screen that is imported later or with a change during development.
+const registeredHtmlStyleSheets = shallowReactive<HtmlStyleSheet[]>([])
 
 const htmlComponentStateNames: readonly HtmlComponentStateName[] = [
   'hover',
@@ -443,24 +446,30 @@ export function createHtmlStyleContext(
     return options.styleContext
   }
 
-  const stylesheets = normalizeStyleSheets(options.stylesheets)
-  const registeredStylesheets =
+  const ownStylesheets = normalizeStyleSheets(options.stylesheets)
+  const stylesheets = computed(() =>
     options.includeRegisteredStylesheets === false
-      ? []
-      : registeredHtmlStyleSheets
-  const allStylesheets = [...registeredStylesheets, ...stylesheets]
-  const mediaConditions = uniqueMediaConditions(allStylesheets)
+      ? ownStylesheets
+      : [...registeredHtmlStyleSheets, ...ownStylesheets],
+  )
+  const mediaConditions = computed(() =>
+    uniqueMediaConditions(stylesheets.value),
+  )
   return {
     defaultStyles: options.defaultStyles ?? 'none',
     theme: normalizeTheme(options.theme),
-    stylesheets: allStylesheets,
+    get stylesheets() {
+      return stylesheets.value
+    },
     viewport: ref(
       createViewportBucket(
         options.viewport ?? readHtmlViewportSize(),
-        mediaConditions,
+        mediaConditions.value,
       ),
     ),
-    mediaConditions,
+    get mediaConditions() {
+      return mediaConditions.value
+    },
     warnUnsupportedCss: options.warnUnsupportedCss !== false,
   }
 }
@@ -471,7 +480,15 @@ export function createHtmlStyleContextForViewport(
   viewport: HtmlViewportSize,
 ): HtmlStyleContext {
   return {
-    ...context,
+    defaultStyles: context.defaultStyles,
+    theme: context.theme,
+    warnUnsupportedCss: context.warnUnsupportedCss,
+    get stylesheets() {
+      return context.stylesheets
+    },
+    get mediaConditions() {
+      return context.mediaConditions
+    },
     viewport: ref(createViewportBucket(viewport, context.mediaConditions)),
   }
 }
