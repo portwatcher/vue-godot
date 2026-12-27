@@ -115,6 +115,22 @@ sets the height and keeps the width. The renderer uses Godot's `set_indexed()`
 for such a name, because `Object.set()` ignores it without an error. In a
 template, bind it through an object: `v-bind="{ 'custom_minimum_size:y': 56 }"`.
 
+## The Text Of A Field
+
+Each new `text` moves the caret of a `LineEdit` or `TextEdit` to the start and
+ends its selection. A `LineEdit` also loses its undo history. So the renderer
+writes `text` only when it is news for the field:
+
+- not when it is the text that the field reported last with `@text_changed`.
+  The field may have more letters by then, because an update of the app comes
+  a frame later;
+- not when the field has that text already;
+- during a composition of the keyboard, or while the field has letters that it
+  has not reported yet, only later, and not at all when the field reports a
+  text before.
+
+A field with the focus keeps its caret and scroll position when it gets a text.
+
 ## Prop Removal / Unset Semantics
 
 When Vue removes a non-event prop (`next == null` / `undefined`), the renderer treats this as a request to reset the Godot property instead of writing `null`/`undefined` directly.
@@ -122,6 +138,7 @@ When Vue removes a non-event prop (`next == null` / `undefined`), the renderer t
 - On the first non-null assignment for a property, the renderer caches the current value via `get(...)` (when available).
 - When that prop is later removed, the renderer restores the cached value via `set(...)`.
 - If no cached value is available, the renderer warns and leaves the current value unchanged.
+- The `text` of a `LineEdit` or `TextEdit` becomes empty.
 
 Limitations:
 

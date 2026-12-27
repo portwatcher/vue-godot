@@ -166,6 +166,58 @@ export function load(url, context, nextLoad) {
           }
         }
 
+        /** As in Godot: each text moves the caret to the start. */
+        export class LineEdit extends Node {
+          constructor(name = 'LineEdit') {
+            super(name)
+            this.value = ''
+            this.column = 0
+            this.composed = ''
+            this.focused = true
+            this.writes = 0
+            this.nextFrame = []
+          }
+          get text() {
+            return this.value
+          }
+          set text(value) {
+            this.value = String(value)
+            this.column = 0
+            this.writes++
+          }
+          get caret_column() {
+            return this.column
+          }
+          set caret_column(value) {
+            this.column = Math.min(value, this.value.length)
+          }
+          has_focus() {
+            return this.focused
+          }
+          has_ime_text() {
+            return this.composed !== ''
+          }
+          get_tree() {
+            return {
+              connect: (_signal, callable) => this.nextFrame.push(callable),
+            }
+          }
+          /** For tests: the frame of the engine. */
+          frame() {
+            for (const callable of this.nextFrame.splice(0)) callable.handler()
+          }
+          /** For tests: a person types at the caret. Godot reports it later. */
+          type(letters) {
+            this.value =
+              this.value.slice(0, this.column) + letters + this.value.slice(this.column)
+            this.column += letters.length
+          }
+          report() {
+            for (const callable of this.connections.get('text_changed')?.values() ?? [])
+              callable.handler(this.value)
+          }
+        }
+
         export class Label extends Node {
           constructor(name = 'Label') {
             super(name)
@@ -187,6 +239,7 @@ export function load(url, context, nextLoad) {
             if (this.throwOnInstantiateTags.has(String(tag))) {
               throw new Error('Cannot instantiate ' + tag)
             }
+            if (tag === 'LineEdit') return new LineEdit(tag)
             return tag === 'Label' ? new Label(tag) : new Node(tag)
           },
         }

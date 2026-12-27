@@ -102,6 +102,11 @@ export const releasePackageConfigs = [
     expectedFiles: ['dist/index.js', 'dist/index.d.ts'],
   },
   {
+    name: '@vue-godot/webrtc',
+    dir: 'packages/webrtc',
+    expectedFiles: ['index', 'register', 'globals'].flatMap((entry) => [`dist/${entry}.js`, `dist/${entry}.d.ts`]),
+  },
+  {
     name: '@vue-godot/updater',
     dir: 'packages/updater',
     expectedFiles: [
@@ -140,6 +145,7 @@ const publishOrder = [
   '@vue-godot/intl',
   '@vue-godot/css',
   '@vue-godot/dom',
+  '@vue-godot/webrtc',
   '@vue-godot/desktop',
   '@vue-godot/html',
   '@vue-godot/cli',
@@ -358,6 +364,62 @@ export function parseNpmJson(stdout, label) {
   } catch {
     throw new Error(`${label}: npm did not return valid JSON\n${stdout}`)
   }
+}
+
+/**
+ * The version that npm serves as `latest`, or null for a package that npm does
+ * not know. A package can have only a placeholder and no `latest`: npm then
+ * answers with nothing, and every release is newer.
+ */
+export function readRegistryVersion(packageName, view = (args) => run(npmCommand, args)) {
+  const result = view(['view', packageName, 'version', '--json'])
+  if (result.status === 0) {
+    if (result.stdout.trim() === '') return '0.0.0-0'
+    const parsed = parseNpmJson(result.stdout, `${packageName} npm view`)
+    return typeof parsed === 'string' ? parsed : null
+  }
+
+  if (
+    result.stderr.includes('E404') ||
+    result.stdout.includes('"code": "E404"')
+  ) {
+    return null
+  }
+
+  throw new Error(
+    [
+      `Unable to read registry version for ${packageName}`,
+      result.stdout,
+      result.stderr,
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  )
+}
+
+/** What is wrong with the ranges that release packages have for each other. */
+export function dependencyRangeErrors(packages) {
+  const versions = new Map(packages.map((pkg) => [pkg.name, pkg.version]))
+  return packages.flatMap((pkg) =>
+    Object.entries(pkg.dependencies ?? {})
+      .filter(([name, range]) => versions.has(name) && range !== expectedRange(versions.get(name)))
+      .map(([name, range]) => `${pkg.name} dependency ${name}: expected ${expectedRange(versions.get(name))}, found ${range}`),
+  )
+}
+
+/**
+ * Splits publish candidates. npm lets a workflow publish only a package that
+ * exists, so a new one (`isNew`) waits until its owner made it by hand.
+ * Throws when another candidate needs a new one.
+ */
+export function splitNewPackages(candidates) {
+  const newPackages = candidates.filter((candidate) => candidate.isNew)
+  const publishable = candidates.filter((candidate) => !candidate.isNew)
+  for (const { name, dependencies = {} } of publishable) {
+    const missing = newPackages.find((candidate) => candidate.name in dependencies)
+    if (missing) throw new Error(`${name} needs ${missing.name}, which is not on npm yet`)
+  }
+  return { publishable, newPackages }
 }
 
 export function isTrustedPublishingEnvironment() {
