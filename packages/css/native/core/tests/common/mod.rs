@@ -345,6 +345,15 @@ pub type Change = fn(&mut Engine);
 #[derive(Debug, Default, PartialEq)]
 pub struct Undrawn(pub Vec<(u32, String)>);
 
+/// Rectangles in the window, and what is drawn there.
+pub type Parts = Vec<([f32; 4], String)>;
+
+/// Whether two pictures are the same, but for the last digits of the numbers. See `a_mark_that_is_very_long_can_round_to_another_pixel`.
+pub fn same_parts(a: &Parts, b: &Parts) -> bool {
+    let near = |(a, b): (&f32, &f32)| a.to_bits() == b.to_bits() || (a - b).abs() <= a.abs() * 1e-6;
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.1 == b.1 && a.0.iter().zip(&b.0).all(near))
+}
+
 pub struct Page {
     pub engine: Engine,
     pub log: Rc<RefCell<Log>>,
@@ -374,6 +383,10 @@ impl Page {
     pub fn flush(&mut self) {
         self.engine.update();
         self.engine.paint();
+    }
+    /// What shows in a window of this size.
+    pub fn parts(&self, size: [f32; 2]) -> Parts {
+        self.log.borrow().shown(size).into_iter().map(|(rect, what)| (rect, what.to_string())).collect()
     }
     /// What each item holds, by the public number of its box.
     pub fn contents(&self) -> Vec<(u32, String)> {
