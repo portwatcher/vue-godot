@@ -6,7 +6,6 @@ import os from 'node:os'
 import path from 'node:path'
 import { FONT } from '../packages/css/scripts/lib.mjs'
 import {
-  buildLibrary,
   fixture as race,
   QUIET,
   root,
@@ -177,7 +176,15 @@ export function buildRivals(names) {
   const clang = (target, ...args) =>
     execFileSync('clang', ['-O2', '-o', target, ...args], { stdio: 'inherit' })
   clang(usageTool, path.join(race, 'usage.c'))
-  buildLibrary(quiet, QUIET)
+  // Without the count for the script of Godot: NSH asks for its process so often that this alone is a part of its work.
+  // `quiet.m` then stands before `getppid`, which nobody asks for.
+  clang(
+    quiet,
+    '-Dgetpid=getppid',
+    ...['AppKit', 'Carbon', 'Metal'].flatMap((name) => ['-framework', name]),
+    '-dynamiclib',
+    ...QUIET.map((name) => path.join(race, name)),
+  )
   clang(
     meter,
     '-fobjc-arc',

@@ -93,6 +93,16 @@ the main thread of NSH needs 12 ms for an unmount with the display on, and 4 ms 
 Never compare a run with `--picture` with one without. In the one that took pictures, a class change in NSH cost 9 million
 instructions instead of 2, and rest was not at zero. Nobody has looked for the exact cause.
 
+## The counters are not free
+
+`quiet.m` of the race stands before `getpid`, so that the script of Godot can read its instructions. NSH asks for its process
+very often, and each question then cost a look into the environment. With it a change of the theme in NSH took 124 to 132
+million instructions, and 116 without; reversing the list took 151 to 160, and 142 without. So `bench-rivals-build.mjs`
+builds the library for the rivals without this part. PocketJS gives the same numbers with and without it, within 1 %.
+
+Memory at rest depends on what ran before. After all steps Blink has 182 MB and WebKit 113, and after only a start and five
+seconds 142 and 79. `godot-low` can do only the second (`bench-webview.mjs --phases idle`), so compare it with the others there.
+
 ## Windows
 
 Both apps would come to the front at their start. `quiet.m` of the race and `meter.m` keep them in the background, without an
