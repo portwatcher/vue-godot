@@ -2229,6 +2229,31 @@ PackedFloat32Array CssSurface::get_line_rects(int64_t id) const {
 	return numbers_of([&](float(*out)[4], size_t capacity) { return vgcss_line_rects(engine, uint32_t(id), out, capacity); });
 }
 
+Array CssSurface::get_used_fonts() const {
+	Array out;
+	for (const TextUse &use : paragraphs) {
+		if (!use.text) {
+			continue;
+		}
+		const RID shaped = use.text->value.shaped;
+		for (int64_t i = 0; i < ts->shaped_get_run_count(shaped); i++) {
+			const RID font = ts->shaped_get_run_font_rid(shaped, i);
+			if (!font.is_valid()) {
+				// A box in the text.
+				continue;
+			}
+			const Fonts::Look look = fonts->look_of(font);
+			Dictionary run;
+			run["text"] = ts->shaped_get_run_text(shaped, i);
+			run["family"] = look.family;
+			run["weight"] = look.weight;
+			run["thicker"] = look.thicker;
+			out.push_back(run);
+		}
+	}
+	return out;
+}
+
 Dictionary CssSurface::take_stats() {
 	const VgcssStats stats = vgcss_stats(engine);
 	Dictionary out;
@@ -2263,6 +2288,7 @@ void CssSurface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_element_rect", "id"), &CssSurface::get_element_rect);
 	ClassDB::bind_method(D_METHOD("get_element_rects", "ids"), &CssSurface::get_element_rects);
 	ClassDB::bind_method(D_METHOD("get_line_rects", "id"), &CssSurface::get_line_rects);
+	ClassDB::bind_method(D_METHOD("get_used_fonts"), &CssSurface::get_used_fonts);
 	ClassDB::bind_method(D_METHOD("take_stats"), &CssSurface::take_stats);
 	ClassDB::bind_method(D_METHOD("set_event_listener", "callable"), &CssSurface::set_event_listener);
 	ClassDB::bind_method(D_METHOD("listen", "id", "type", "on"), &CssSurface::listen);

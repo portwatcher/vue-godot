@@ -1,4 +1,4 @@
-# Loads one page in the CSS engine. Modes: "rects" (boxes, optional picture), "bench", "reuse", "visits", "texts", "blur" and "input".
+# Loads one page in the CSS engine. Modes: "rects" (boxes, optional picture), "fonts", "bench", "reuse", "visits", "texts", "blur" and "input".
 # An exported app has the job inside and prints the answer to the log.
 class_name CssHarness
 extends SceneTree
@@ -32,6 +32,7 @@ func _initialize() -> void:
 	root.size = Vector2i(int(job.viewport[0]), int(job.viewport[1]))
 	var answer: Dictionary
 	match job.mode:
+		"fonts": answer = used_fonts()
 		"bench": answer = await bench()
 		"input": answer = await input()
 		"reuse": answer = await reuse()
@@ -164,6 +165,14 @@ func open_page(parent: Node = root) -> Control:
 		image.load_png_from_buffer(read_file(picture.file))
 		page.set_texture(int(picture.id), ImageTexture.create_from_image(image))
 	return page
+
+
+func used_fonts() -> Dictionary:
+	var page := open_page()
+	page.update_layout()
+	var out := {"fonts": page.get_used_fonts()}
+	page.free()
+	return out
 
 
 func rects() -> Dictionary:
