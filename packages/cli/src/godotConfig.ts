@@ -117,6 +117,11 @@ export interface ExportPreset {
   options: Map<string, string>
 }
 
+/** Whether the preset has a text for the option, not only spaces. */
+export function hasOptionText(preset: ExportPreset, key: string): boolean {
+  return (preset.options.get(key) ?? '').trim() !== ''
+}
+
 export function parseExportPresets(text: string): ExportPreset[] {
   const presets: ExportPreset[] = []
   let current: ExportPreset | null = null

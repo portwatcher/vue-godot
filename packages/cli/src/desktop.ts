@@ -1,6 +1,7 @@
 import * as fs from 'node:fs'
 import * as path from 'node:path'
 import {
+  hasOptionText,
   MICROPHONE_STREAM,
   parseExportPresets,
   parseGodotProjectSettings,
@@ -182,7 +183,7 @@ export function diagnoseDesktopProject(targetDir: string, source: string, usesDe
   const macPresets = presets.filter((preset) => preset.platform === 'macOS')
   const macProblems: string[] = []
   for (const preset of macPresets) {
-    if (usesMicrophone && !(preset.options.get('privacy/microphone_usage_description') ?? '').trim()) {
+    if (usesMicrophone && !hasOptionText(preset, 'privacy/microphone_usage_description')) {
       macProblems.push('Microphone access needs privacy/microphone_usage_description (NSMicrophoneUsageDescription).')
     }
     if (usesMicrophone && preset.options.get('codesign/entitlements/audio_input') !== 'true') {
