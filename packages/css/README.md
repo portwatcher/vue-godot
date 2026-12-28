@@ -12,9 +12,9 @@ npm install @vue-godot/css
 ```
 
 The npm package has the compiler and the JavaScript host. At run time an app also needs the native add-on
-`vuegodot_css`. Unpack `vuegodot-css-v0.0.17.zip` of the GitHub release
-[`vuegodot_css-v0.0.17`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.17) (Android arm64
-and x86_64, macOS universal, Windows x64) into `addons/` and check it against `SHA256SUMS`. To build both in this repository:
+`vuegodot_css`. Unpack `vuegodot-css-v0.0.18.zip` of the GitHub release
+[`vuegodot_css-v0.0.18`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.18) (Android arm64
+and x86_64, iOS device and simulator, macOS universal, Windows x64) into `addons/` and check it against `SHA256SUMS`. To build both in this repository:
 
 ```bash
 npm install
@@ -39,7 +39,7 @@ An app that you export in debug mode also needs the libraries of `--target templ
 
 ### iOS
 
-No release has the libraries for iOS yet. Build them on a Mac with Xcode, for the device and the simulator of this Mac:
+Releases have the libraries for iOS since 0.0.18. To build them yourself on a Mac with Xcode, for the device and the simulator of this Mac:
 
 ```bash
 rustup target add --toolchain 1.94.0 aarch64-apple-ios aarch64-apple-ios-sim

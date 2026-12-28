@@ -1,6 +1,6 @@
 {
   "name": "@vue-godot/css",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "description": "CSS engine for Vue Godot: build-time CSS compiler and native cascade, layout and paint",
   "type": "module",
   "repository": {

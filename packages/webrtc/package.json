@@ -1,6 +1,6 @@
 {
   "name": "@vue-godot/webrtc",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "RTCPeerConnection for the Godot JavaScript Runtime: ICE, TURN and data channels in a native add-on",
   "type": "module",
   "repository": {
@@ -47,8 +47,8 @@
     "smoke": "node scripts/smoke.mjs"
   },
   "dependencies": {
-    "@vue-godot/browser": "^0.0.5",
-    "@vue-godot/device": "^0.0.3"
+    "@vue-godot/browser": "^0.0.6",
+    "@vue-godot/device": "^0.0.4"
   },
   "devDependencies": {
     "@types/node": "^22.13.10",

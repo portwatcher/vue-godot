@@ -63,7 +63,8 @@ xcodebuild -sdk iphonesimulator CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=-
 
 [`@vue-godot/ios`](../../packages/ios/README.md) and its native add-on `vuegodot_ios` give
 an app the services of the [Android layer](./android.md#android-layer) with the same APIs.
-There is no release yet; the add-on builds on a Mac with Xcode.
+The add-on is the GitHub release [`vuegodot_ios-v0.0.1`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_ios-v0.0.1). It was tried
+in the simulator only, not on an iPhone.
 
 | Service | Status | Checked in an exported app in the iOS 26.5 simulator |
 | --- | --- | --- |
@@ -80,7 +81,7 @@ There is no release yet; the add-on builds on a Mac with Xcode.
 No service was checked on a real iPhone yet.
 
 [`@vue-godot/css`](../../packages/css/README.md#ios) and `@vue-godot/dom` run on iOS with
-a library that you build.
+the add-on `vuegodot_css` 0.0.18 or newer.
 
 ## Common Plist Keys And Entitlements
 

@@ -37,7 +37,7 @@ everything else works.
 | 0.0.7 | `vuegodot_desktop-v0.0.6` (built from `@vue-godot/desktop` 0.0.7; the first with Windows x64) |
 | 0.0.8 | `vuegodot_desktop-v0.0.7` (built from `@vue-godot/desktop` 0.0.8; needs Godot 4.8) |
 | 0.0.9 | `vuegodot_desktop-v0.0.8` (built from `@vue-godot/desktop` 0.0.9; the first with the list of microphones, and on macOS with input before the next frame and file dialogs that end with a hidden main window) |
-| 0.0.10, 0.0.11 | `vuegodot_desktop-v0.0.8`, the same as for 0.0.9 |
+| 0.0.10 to 0.0.12 | `vuegodot_desktop-v0.0.8`, the same as for 0.0.9 |
 
 The release tag has the add-on's name since 0.0.6; it was `desktop-native-v*` before.
 

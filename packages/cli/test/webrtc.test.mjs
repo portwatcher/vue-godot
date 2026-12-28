@@ -42,7 +42,7 @@ test('main.ts makes the classes of WebRTC global after the ones of the browser',
 
 test('doctor looks for the add-on, its libraries and platforms without one', (context) => {
   const { root, write } = project(context, {
-    'package.json': JSON.stringify({ dependencies: { '@vue-godot/webrtc': '^0.0.2' } }),
+    'package.json': JSON.stringify({ dependencies: { '@vue-godot/webrtc': '^0.0.3' } }),
     'vue/src/main.ts': mainTemplate,
     'vue/src/App.vue': '<script setup lang="ts">const pc = new RTCPeerConnection()</script>',
     'export_presets.cfg': '[preset.0]\n\nplatform="Android"\n\n[preset.0.options]\n\n[preset.1]\n\nplatform="macOS"\n\n[preset.1.options]\n',
@@ -71,7 +71,7 @@ test('doctor looks for the add-on, its libraries and platforms without one', (co
 
 test('a microphone for a call counts as a use of the service and the usage text', (context) => {
   const { root } = project(context, {
-    'package.json': JSON.stringify({ dependencies: { '@vue-godot/android': '^0.0.2', '@vue-godot/desktop': '^0.0.11' } }),
+    'package.json': JSON.stringify({ dependencies: { '@vue-godot/android': '^0.0.3', '@vue-godot/desktop': '^0.0.12' } }),
     'vue/src/App.vue': '<script setup lang="ts">await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true } })</script>',
     'export_presets.cfg': '[preset.0]\n\nplatform="macOS"\n\n[preset.0.options]\n',
   })

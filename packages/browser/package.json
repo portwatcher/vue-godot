@@ -1,6 +1,6 @@
 {
   "name": "@vue-godot/browser",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "description": "Browser API polyfills for the Godot JavaScript Runtime (fetch, URL, Blob, atob/btoa, TextEncoder, etc.)",
   "type": "module",
   "repository": {
@@ -59,7 +59,7 @@
   "author": "Portwatcher",
   "license": "MIT",
   "dependencies": {
-    "@vue-godot/device": "^0.0.3",
+    "@vue-godot/device": "^0.0.4",
     "web-streams-polyfill": "^4.5.1"
   },
   "devDependencies": {
