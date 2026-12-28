@@ -714,7 +714,7 @@ impl Engine {
         } else {
             let mut up = hit;
             while up != NONE {
-                stopped |= self.stop_motion(up);
+                stopped |= self.stop_motion(up) || self.leading_finger(up).is_some();
                 up = self.nodes[up as usize].parent;
             }
             // As in Chrome, also those elsewhere. This one still clicks: only a finger on moving content just stops it.
@@ -840,12 +840,34 @@ impl Engine {
         let p = &mut self.input.pointers[index];
         p.gesture = Gesture::Scroll { node, axes };
         p.captured = 0;
+        // As in Chrome, the scroll takes the other fingers on this box too, so none of them taps at the end.
+        for other in 0..self.input.pointers.len() {
+            let Pointer { input, down, gesture, .. } = self.input.pointers[other];
+            let waits = matches!(gesture, Gesture::Open | Gesture::Spent) && input.kind == PointerKind::Touch && down != 0;
+            if !waits || !self.is_inside(self.node_of(down), node) {
+                continue;
+            }
+            self.set_chain(self.node_of(down), state::ACTIVE, false);
+            self.send_pointer("pointercancel", down, &input, 0, 0, Act::None);
+            self.move_over(other, 0);
+            let p = &mut self.input.pointers[other];
+            p.gesture = Gesture::Scroll { node, axes };
+            p.captured = 0;
+        }
         true
+    }
+
+    /// Of several fingers that scroll a box, only the first one moves it. Else two fingers would go twice as far.
+    fn leading_finger(&self, scroller: NodeId) -> Option<i32> {
+        self.input.pointers.iter().filter(|p| matches!(p.gesture, Gesture::Scroll { node, .. } if node == scroller)).map(|p| p.input.id).min()
     }
 
     fn drag_scroll(&mut self, index: usize, node: NodeId, axes: [bool; 2], delta: [f32; 2]) {
         if self.nodes[node as usize].layout.is_none() {
             self.input.pointers[index].gesture = Gesture::Spent;
+            return;
+        }
+        if self.leading_finger(node) != Some(self.input.pointers[index].input.id) {
             return;
         }
         let at = self.scroll_of(node);
@@ -873,7 +895,8 @@ impl Engine {
             // only a whole frame without a move is a rest.
             let previous = p.samples.iter().rev().nth(1).map_or(now, |s| s.0);
             let rested = now - previous >= 50.0 && p.still > 1;
-            if !rested && self.nodes[node as usize].layout.is_some() {
+            let last = !self.input.pointers.iter().any(|p| p.input.id != input.id && matches!(p.gesture, Gesture::Scroll { node: other, .. } if other == node));
+            if last && !rested && self.nodes[node as usize].layout.is_some() {
                 let (velocity, with_drag) = (p.velocity(), p.still == 0);
                 self.fling(node, std::array::from_fn(|i| if axes[i] { velocity[i] } else { 0.0 }), now, with_drag);
             }

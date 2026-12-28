@@ -805,6 +805,66 @@ fn a_finger_that_gets_faster_throws_with_its_last_speed() {
     assert!((850.0..1400.0).contains(&far), "thrown {far} px");
 }
 
+/// Finger `id` at a place of the scroll page: 0 down, 1 moves, 2 up.
+fn finger(page: &mut Page, id: i32, phase: u32, y: f32) {
+    let input = PointerInput { id, kind: PointerKind::Touch, at: [20.0 * id as f32, y], button: if phase == 1 { -1 } else { 0 }, buttons: u32::from(phase != 2), modifiers: Modifiers::default() };
+    match phase {
+        0 => page.engine.pointer_down(input),
+        1 => page.engine.pointer_move(input),
+        _ => page.engine.pointer_up(input),
+    }
+}
+
+#[test]
+fn two_fingers_scroll_as_far_as_one() {
+    let mut page = scroll_page();
+    for id in [1, 2] {
+        finger(&mut page, id, 0, 90.0);
+    }
+    for y in [70.0, 50.0, 30.0] {
+        for id in [1, 2] {
+            finger(&mut page, id, 1, y);
+        }
+    }
+    assert_eq!(page.scroll(2), [0.0, 52.0], "60 px without the 8 of the start");
+    let events = page.drain(&[]);
+    assert_eq!(events.iter().filter(|e| *e == "pointercancel:3").count(), 2, "{events:?}");
+    // The other one goes on when the first one is gone, from where it is.
+    finger(&mut page, 1, 2, 30.0);
+    finger(&mut page, 2, 1, 20.0);
+    assert_eq!(page.scroll(2), [0.0, 62.0]);
+    finger(&mut page, 2, 2, 20.0);
+    let events = page.drain(&[]);
+    assert!(!events.iter().any(|e| e.starts_with("click") || e.starts_with("pointerup")), "{events:?}");
+}
+
+#[test]
+fn a_finger_that_rests_on_a_box_does_not_tap_when_another_one_scrolls_it() {
+    let mut page = scroll_page();
+    finger(&mut page, 1, 0, 60.0);
+    finger(&mut page, 2, 0, 90.0);
+    finger(&mut page, 2, 1, 40.0);
+    // Comes while the box scrolls.
+    finger(&mut page, 3, 0, 60.0);
+    for id in [1, 3, 2] {
+        finger(&mut page, id, 2, 60.0);
+    }
+    let events = page.drain(&[]);
+    assert!(!events.iter().any(|e| e.starts_with("click")), "{events:?}");
+    assert_eq!(page.scroll(2)[0], 0.0);
+}
+
+#[test]
+fn a_finger_beside_the_box_still_presses_when_another_one_scrolls_it() {
+    let mut page = scroll_page();
+    finger(&mut page, 1, 0, 300.0);
+    finger(&mut page, 2, 0, 90.0);
+    finger(&mut page, 2, 1, 40.0);
+    page.drain(&[]);
+    finger(&mut page, 1, 2, 300.0);
+    assert!(page.drain(&[]).iter().any(|e| e == "click:5"));
+}
+
 #[test]
 fn touch_action_none_gives_the_drag_to_the_listener() {
     let mut page = scroll_page();

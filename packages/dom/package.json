@@ -66,6 +66,7 @@
     "test:windows": "node scripts/windows.mjs",
     "test:screens": "node scripts/screens.mjs",
     "test:desktop": "node scripts/desktop.mjs",
+    "test:gestures": "node scripts/gestures.mjs",
     "test:cookies": "node scripts/cookies.mjs",
     "by-hand": "node scripts/by-hand.mjs"
   },

@@ -40,16 +40,13 @@ constexpr int32_t FIRST_TOUCH_ID = 2;
 /// Pixels for each notch of a mouse wheel, as in Chrome.
 #ifdef MACOS_ENABLED
 constexpr float WHEEL_STEP = 40.0f; // The factor of the event has the acceleration of the system.
+#elif defined(ANDROID_ENABLED)
+constexpr float WHEEL_STEP = 64.0f; // Chrome takes the way of the system there, 64 dp.
 #else
 constexpr float WHEEL_STEP = 100.0f;
 #endif
-#ifdef ANDROID_ENABLED
-/// Not the unit of Android, which gives a fifth of the pixels of the screen. Only projects that switch the gesture on get it there.
-constexpr float PAN_SCALE = 0.03f;
-#else
 /// Meta data of a gesture that the window has given before.
 constexpr const char *GIVEN_BEFORE = "_vuegodot_given_before";
-#endif
 constexpr float PI = 3.14159265f;
 
 #ifdef MACOS_ENABLED
@@ -1559,11 +1556,15 @@ void CssSurface::send_pointer(uint32_t phase, int32_t id, uint32_t kind, Vector2
 	}
 }
 
-#ifndef ANDROID_ENABLED
-/// CSS pixels for each point of the system. The content follows the fingers also on a page that is larger than the system asks for.
+/// CSS pixels for a delta of 1 in a gesture. The content follows the fingers also on a page that is larger than the system asks for.
 float CssSurface::point() const {
-	// Godot on macOS makes the pixels of all windows with the largest scale.
+#ifdef ANDROID_ENABLED
+	// Godot divides the pixels of the screen by this, see `GodotGestureHandler.onScroll`.
+	const float pixels = 5.0f;
+#else
+	// A point of the system. Godot on macOS makes the pixels of all windows with the largest scale.
 	const float pixels = DisplayServer::get_singleton()->screen_get_max_scale();
+#endif
 	return pixels / (get_viewport()->get_final_transform() * get_global_transform_with_canvas()).get_scale().y;
 }
 
@@ -1597,7 +1598,6 @@ void CssSurface::watch_gesture(const Ref<InputEvent> &event) {
 	}
 	gesture = event;
 }
-#endif
 
 void CssSurface::_gui_input(const Ref<InputEvent> &event) {
 	const Ref<InputEventKey> key = event;
@@ -1618,30 +1618,58 @@ void CssSurface::_gui_input(const Ref<InputEvent> &event) {
 	const Ref<InputEventScreenTouch> touch = event;
 	if (touch.is_valid()) {
 		const uint32_t phase = touch->is_canceled() ? 3 : (touch->is_pressed() ? 0 : 2);
+#ifdef ANDROID_ENABLED
+		const uint32_t finger = 1u << (uint32_t(touch->get_index()) & 31);
+		if (phase != 0 && (fingers & finger) == 0) {
+			// A gesture took it, see below.
+			accept_event();
+			return;
+		}
+		fingers = phase == 0 ? fingers | finger : fingers & ~finger;
+#endif
 		send_pointer(phase, FIRST_TOUCH_ID + touch->get_index(), 1, touch->get_position(), 0, touch->is_pressed() ? 1 : 0, 0);
 		accept_event();
 		return;
 	}
 	const Ref<InputEventScreenDrag> drag = event;
 	if (drag.is_valid()) {
+#ifdef ANDROID_ENABLED
+		if ((fingers & (1u << (uint32_t(drag->get_index()) & 31))) == 0) {
+			accept_event();
+			return;
+		}
+#endif
 		send_pointer(1, FIRST_TOUCH_ID + drag->get_index(), 1, drag->get_position(), -1, 1, 0);
 		accept_event();
 		return;
 	}
 	const Ref<InputEventPanGesture> pan = event;
 	if (pan.is_valid()) {
-#ifndef ANDROID_ENABLED
 		if (pan->has_meta(GIVEN_BEFORE)) {
+			accept_event();
+			return;
+		}
+#ifdef ANDROID_ENABLED
+		// A project can switch these gestures on. Two fingers then make them in place of their drags, at the place of the first one.
+		// Nobody tells where the others are, so they end here.
+		if (fingers != 0) {
+			int32_t first = 0;
+			while ((fingers & (1u << first)) == 0) {
+				first++;
+			}
+			for (int32_t other = first + 1; other < 32; other++) {
+				if ((fingers & (1u << other)) != 0) {
+					send_pointer(3, FIRST_TOUCH_ID + other, 1, pan->get_position(), -1, 0, 0);
+				}
+			}
+			fingers = 1u << first;
+			send_pointer(1, FIRST_TOUCH_ID + first, 1, pan->get_position(), -1, 1, 0);
 			accept_event();
 			return;
 		}
 #endif
 		touch_clock();
-#ifdef ANDROID_ENABLED
-		const Vector2 delta = pan->get_delta() / PAN_SCALE;
-#else
 		const Vector2 delta = pan->get_delta() * point();
-#endif
 		vgcss_wheel(engine, pan->get_position().x, pan->get_position().y, delta.x, delta.y, false, modifiers_of(pan));
 		pump();
 		accept_event();
@@ -1776,9 +1804,7 @@ void CssSurface::_notification(int what) {
 	switch (what) {
 		case NOTIFICATION_ENTER_TREE:
 			set_process_internal(true);
-#ifndef ANDROID_ENABLED
 			watch_gestures(true);
-#endif
 			break;
 		case NOTIFICATION_READY:
 			// Godot turns it on for each class that has `_input`.
@@ -1811,10 +1837,11 @@ void CssSurface::_notification(int what) {
 			}
 			[[fallthrough]];
 		case NOTIFICATION_EXIT_TREE:
-#ifndef ANDROID_ENABLED
 			if (what == NOTIFICATION_EXIT_TREE) {
 				watch_gestures(false);
 			}
+#ifdef ANDROID_ENABLED
+			fingers = 0;
 #endif
 			// The release will not come here. The events wait for the next frame, because this can be the middle of a call.
 			forget_buttons();

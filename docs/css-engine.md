@@ -353,6 +353,12 @@ Special attributes:
 - An element scrolls when `overflow-x` or `overflow-y` is `auto` or `scroll`. `hidden`
   scrolls only by script. The root scrolls the page.
 - Touch, wheel and inertia run in the native frame step. JavaScript is not needed for a frame.
+- Of several fingers on one scroll box, the first one moves it, and the others take over when it goes up. All of them get
+  `pointercancel` when the scroll begins, so none taps at the end. Chrome follows the middle of the fingers. Fingers on two boxes
+  scroll both, and one beside the box still presses.
+- With `input_devices/pointing/android/enable_pan_and_scale_gestures`, which is off by default, Godot on Android makes an
+  `InputEventPanGesture` of two fingers in place of their drags. The surface takes it as a drag of the first finger, so the way, the throw
+  and `touch-action` are those of one finger, and the page gets no `wheel`.
 - `scroll` arrives at most once for each frame and only if somebody listens. `scrollend` arrives once. A
   finger holds back only the one of the box that it scrolls, and a box that left the page gets none, as in Chrome.
 - `scrollTo` clamps to the valid range. `sticky` follows natively.
@@ -367,7 +373,8 @@ Special attributes:
   come back before a frame do nothing. The smooth scroll of a script goes on in such a box.
 - A script that sets the scroll position does not end a throw: it goes on from there with the way that is left, as in Chrome. A
   list can correct its position while it moves. `behavior: 'smooth'` and a new finger end it.
-- A notch of a mouse wheel scrolls as far as in Chrome: 40 px on macOS, which adds its acceleration, and 100 px elsewhere. It
+- A notch of a mouse wheel scrolls as far as in Chrome: 40 px on macOS, which adds its acceleration, 64 px on Android, and
+  100 px elsewhere. It
   takes 200 ms with the curve of Chrome, or less for a longer way, and goes at most as far as what shows. Chrome on macOS moves by the
   notch at once. A notch that comes before the end goes on with the speed of the content, and the box that moves keeps the wheel until it
   stops. When its `overflow` becomes `hidden` on the way, the notch still ends there, and the next one is for the box around it.
@@ -625,6 +632,8 @@ The interface is frozen since 2026-12-22. A later change needs the agreement of 
 - 2026-12-26: scroll bars for a mouse, on by default, and `setScrollbars('overlay' | 'none')` on the host. A host of your own needs the
   method too. They change no layout and no event, but for a press on a bar that shows: its target is the scroller.
 - 2026-12-26: a notch of the wheel is 40 px on macOS, in `deltaX` and `deltaY` too. No call has changed.
+- 2026-12-29: two fingers on a touch screen scroll as far as one, not twice as far, and with the gestures of Godot on Android no longer
+  35 times as far. A notch of the wheel is 64 px on Android, in `deltaX` and `deltaY` too. No call has changed.
 - 2026-12-26: `onWindowBlur` on the host, asked by the DOM layer: the window lost the keyboard, and did not get it back in the same
   frame. A host of your own needs the member too, and can leave it `null`. It is only TypeScript, so the library stays as it is.
 
