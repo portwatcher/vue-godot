@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { startDevServer } from '../packages/cli/dist/dev/server.js'
-import { assertOfficialGodotExecutable, repoRoot, resolveGodotCommand } from './smoke-utils.mjs'
+import { assertNoDevelopmentCode, assertOfficialGodotExecutable, nodeCommand, repoRoot, resolveGodotCommand, runAsync } from './smoke-utils.mjs'
 import { RunningApp } from './utils/hot-update-app.mjs'
 import { createApp, ROUTES, saveApp, START } from './utils/hot-update-projects.mjs'
 
@@ -27,6 +27,28 @@ const median = (numbers) => [...numbers].sort((a, b) => a - b)[Math.floor(number
 function processMemory(pid) {
   if (process.platform === 'win32') return Number.NaN
   return Number(spawnSync('ps', ['-o', 'rss=', '-p', String(pid)], { encoding: 'utf-8' }).stdout) / 1024
+}
+
+/** The app that `npm run build` makes knows nothing of the development server and has no connection. */
+async function checkBuild(route, directory, godot, state) {
+  await runAsync(nodeCommand, [path.join(repoRoot, 'node_modules/vite/bin/vite.js'), 'build', '-c', 'vue/vite.config.ts'], {
+    cwd: directory,
+    env: { ...process.env, NODE_ENV: undefined },
+  })
+  assertNoDevelopmentCode(directory)
+  const app = new RunningApp(godot, directory)
+  try {
+    await app.shows([`title ${state.title}`], { timeout: 20_000 })
+    saveApp(route, directory, { ...state, title: 'unseen' })
+    await app.settle(500)
+    await app.shows([`title ${state.title}`])
+    if (process.platform !== 'win32') {
+      const { stdout } = spawnSync('lsof', ['-a', '-n', '-P', '-i', '-p', String(app.child.pid)], { encoding: 'utf-8' })
+      assert.equal(stdout, '', 'the app has a connection')
+    }
+  } finally {
+    await app.stop()
+  }
 }
 
 async function checkRoute(route, godot) {
@@ -85,6 +107,8 @@ async function checkRoute(route, godot) {
     await save('repair', { isBroken: false }, ['title three', 'app 2', `${child} 5`])
     await save('error', { counterCode: "throw new Error('bad setup')" }, ['title three', 'app 2', `${child} 5`], { error: 'bad setup' })
     await save('repair', { counterCode: 'count.value = 6' }, ['title three', 'app 2', `${child} 6`])
+    await save('error', { counterCode: 'count.value = (' }, ['title three', 'app 2', `${child} 6`], { error: 'Counter.vue' })
+    await save('repair', { counterCode: 'count.value = 6' }, ['title three', 'app 2', `${child} 6`])
     log('after an error the app shows it, goes on, and follows the repaired code')
 
     await save('reopen', { mainCode: 'export const version = 1' }, ['title three', 'app 0', `${child} 6`])
@@ -136,6 +160,8 @@ async function checkRoute(route, godot) {
     await app?.stop()
     await server.close()
   }
+  await checkBuild(route, directory, godot, state)
+  log('a build has nothing of this and no connection')
   fs.rmSync(directory, { recursive: true, force: true, maxRetries: 5 })
 }
 

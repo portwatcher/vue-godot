@@ -276,6 +276,19 @@ export function directoryContainsText(dir, text) {
   return false
 }
 
+/** What only an app under `vue-godot dev` has. */
+const DEVELOPMENT_CODE = ['Written by `vue-godot dev`', 'vue_godot_dev', 'dist/dev', '@vite/client', 'import.meta.hot', '__VUE_HMR_RUNTIME__', '__hmrId', 'clear_tables']
+
+/** `npm run build` must leave nothing of the hot update in the output, also after `npm run dev`. */
+export function assertNoDevelopmentCode(projectDir) {
+  const distDir = path.join(projectDir, 'dist')
+  const found = DEVELOPMENT_CODE.filter((text) => directoryContainsText(distDir, text))
+  if (fs.existsSync(path.join(distDir, 'dev'))) found.push('the folder dist/dev')
+  if (found.length > 0) {
+    throw new Error(`The build in ${distDir} has parts of the development server: ${found.join(', ')}`)
+  }
+}
+
 export function assertStableViteChunkNames(projectDir) {
   const distDir = path.join(projectDir, 'dist')
   const unstableChunkPaths = []

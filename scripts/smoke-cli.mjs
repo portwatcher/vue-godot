@@ -4,6 +4,7 @@ import path from 'node:path'
 import { runDoctor } from '../packages/cli/dist/index.js'
 import {
   assertGeneratedOutputIgnoredByGodot,
+  assertNoDevelopmentCode,
   assertStableViteChunkNames,
   assertVueSourceIgnoredByGodot,
   createPackedPackageOverrides,
@@ -204,6 +205,7 @@ function smokeProject(cliPath, workspaceDir, name, createArgs, env) {
     stdio: 'inherit',
   })
   assertGodotJsBoundary(target)
+  assertNoDevelopmentCode(target)
   assertStableViteChunkNames(target)
   return target
 }
