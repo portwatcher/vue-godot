@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "target": "es2022",
+    "lib": ["es2023"],
+    "module": "CommonJS",
+    "moduleResolution": "node10",
+    "rootDir": ".",
+    "outDir": "../dist/client",
+    "types": [],
+    "strict": true,
+    "noEmitOnError": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true
+  },
+  "include": ["./*.ts", "../templates/typings/**/*"]
+}

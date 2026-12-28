@@ -2143,6 +2143,11 @@ bool CssSurface::load_table(const PackedByteArray &table, bool user_agent) {
 	return true;
 }
 
+void CssSurface::clear_tables() {
+	vgcss_clear_tables(engine);
+	queue_render();
+}
+
 void CssSurface::set_environment(Vector2 viewport, bool dark, bool reduced_motion, bool hover) {
 	vgcss_set_env(engine, viewport.x, viewport.y, dark, reduced_motion, hover);
 	queue_render();
@@ -2279,6 +2284,7 @@ void CssSurface::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("add_font", "family", "data", "unicode_range"), &CssSurface::add_font, DEFVAL(String()));
 	ClassDB::bind_method(D_METHOD("warm_fonts", "languages"), &CssSurface::warm_fonts);
 	ClassDB::bind_method(D_METHOD("load_table", "table", "user_agent"), &CssSurface::load_table);
+	ClassDB::bind_method(D_METHOD("clear_tables"), &CssSurface::clear_tables);
 	ClassDB::bind_method(D_METHOD("set_environment", "viewport", "dark", "reduced_motion", "hover"), &CssSurface::set_environment);
 	ClassDB::bind_method(D_METHOD("set_scrollbars", "shows"), &CssSurface::set_scrollbars);
 	ClassDB::bind_method(D_METHOD("set_screen", "pixel_ratio", "safe_area"), &CssSurface::set_screen);

@@ -121,6 +121,10 @@ jobs:
           xvfb-run -a --server-args="-screen 0 1280x720x24"
           npm run smoke:editor-reload
 
+      # The web page needs the CSS add-on, which has no Linux library: hot-update.yml.
+      - name: Hot update smoke
+        run: npm run smoke:hot-update -- nodes html
+
       - name: Window events
         run: >-
           xvfb-run -a --server-args="-screen 0 1280x720x24"

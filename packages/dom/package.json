@@ -1,6 +1,6 @@
 {
   "name": "@vue-godot/dom",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "DOM subset for Vue Godot: runs Vue's runtime-dom on the native CSS engine",
   "type": "module",
   "repository": {
@@ -70,8 +70,8 @@
     "by-hand": "node scripts/by-hand.mjs"
   },
   "dependencies": {
-    "@vue-godot/browser": "^0.0.4",
-    "@vue-godot/css": "^0.0.2"
+    "@vue-godot/browser": "^0.0.5",
+    "@vue-godot/css": "^0.0.3"
   },
   "peerDependencies": {
     "vue": "^3.5.0"

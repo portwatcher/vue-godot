@@ -12,8 +12,8 @@ npm install @vue-godot/css
 ```
 
 The npm package has the compiler and the JavaScript host. At run time an app also needs the native add-on
-`vuegodot_css`. Unpack `vuegodot-css-v0.0.16.zip` of the GitHub release
-[`vuegodot_css-v0.0.16`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.16) (Android arm64
+`vuegodot_css`. Unpack `vuegodot-css-v0.0.17.zip` of the GitHub release
+[`vuegodot_css-v0.0.17`](https://github.com/portwatcher/vue-godot/releases/tag/vuegodot_css-v0.0.17) (Android arm64
 and x86_64, macOS universal, Windows x64) into `addons/` and check it against `SHA256SUMS`. To build both in this repository:
 
 ```bash
@@ -56,7 +56,43 @@ stays on the device of the user.
 Turn on the project setting `internationalization/locale/include_text_server_data`. Without it, exported apps cannot wrap Chinese,
 Japanese and other text without spaces.
 
-## Quick start
+## With Vite
+
+`vueGodotCss()` compiles all CSS of the app, after Tailwind, Sass and the scoped styles of Vue. The tables are inside the script, so an
+export needs no more files.
+
+```ts
+// vite.config.ts
+import tailwindcss from '@tailwindcss/vite'
+import vue from '@vitejs/plugin-vue'
+import { vueGodotCss } from '@vue-godot/css/vite'
+
+export default defineConfig({
+  plugins: [tailwindcss(), vue(), vueGodotCss()], // after vue()
+})
+```
+
+```ts
+import { SurfaceHost } from '@vue-godot/css/host'
+import loadStyles from 'virtual:vue-godot-css'
+import './app.css'
+
+const host = new SurfaceHost()
+loadStyles(host)
+```
+
+| Module | Its function loads into a `SurfaceHost` |
+|---|---|
+| `virtual:vue-godot-css` | The look of plain HTML elements, then the CSS that the app imports, in the order of a browser |
+| `./page.css?table` | The look of plain HTML elements, then this file. For a [screen in the 3D world](../../docs/screen-3d.md) with styles of its own |
+
+- A CSS import with `?inline`, `?raw` or `?url` is no part of the page, as in Vite.
+- `/// <reference types="@vue-godot/css/client" />` in a file such as `env.d.ts` gives TypeScript both modules.
+- The terminal names the selectors and properties that the engine leaves out, each once.
+- During `npm run dev` new styles show on the open page: see [hot update](../../docs/hot-update.md). This needs version 0.0.17 of the add-on.
+  Tables that you load with `host.loadTable()` beside these are gone after the first change.
+
+## Quick start without Vite
 
 At build time, compile the final CSS, after Tailwind and Vue's scoped styles:
 
@@ -103,6 +139,8 @@ The engine gets the batch at the next read, or in a microtask. The user-agent ta
 | | `STATE_BITS` | Bits for `ChangeBatch.setState`, such as `hover` and `disabled` |
 | | `ElementHost` and related types | The element interface for renderers. The design document says which parts work |
 | `@vue-godot/css/host` | `SurfaceHost` | `ElementHost` over `CssSurface`, with `control` (the Godot node), `goBack()` (Android) and `setScrollbars('overlay' \| 'none')` (for a mouse). Runs only in Godot |
+| `@vue-godot/css/vite` | `vueGodotCss()` | [The plugin](#with-vite) for Vite 6 or later. Runs only in Node.js |
+| `@vue-godot/css/client` | types only | `virtual:vue-godot-css` and `*.css?table` for TypeScript |
 | `@vue-godot/css/compiler` | `compileCss(source, options?)` | Compiles final CSS. Returns `table` (bytes), `stats` and `warnings`. Runs only in Node.js |
 
 ### `CssSurface`
@@ -113,7 +151,8 @@ The Godot class of the add-on, a `Control`.
 |---|---|
 | `warm_fonts(languages)` | Reads the system fonts for East Asian languages ahead, in other threads: `"zh-Hans,ja"`. They stay in memory. Of a font collection (`.ttc`, `.otc`) the engine reads only the faces that share the letters of the wanted one: 14 of the 75 MB of PingFang on macOS for each weight that is used. Some Macs, such as new ones with macOS 15 or 26, have a PingFang that Godot cannot open. The engine then reads the font that stands in for it. All faces of the font of Android share their letters, so the engine reads all of its 32 MB. On Android the engine reads `/system/etc/fonts.xml` itself, because the first question to Godot takes 0.2 s on a phone. For Japanese it also loads the rules of `line-break: strict` |
 | `add_font(family, data, unicode_range)` | Adds a font file. A variable font covers every weight. `unicode_range` is the CSS descriptor and can be empty; the files of one family then share the text |
-| `load_table(table, user_agent)` | Loads a compiled table: one user-agent table and one for the app |
+| `load_table(table, user_agent)` | Loads a compiled table: one user-agent table and one for the app. Its rules come after those of the tables before it |
+| `clear_tables()` | Forgets every table, and the elements get their styles from the ones that you load next. Scroll positions, typed text and the focus stay. For the [hot update](../../docs/hot-update.md) of a page. Since 0.0.17 |
 | `set_environment(viewport, dark, reduced_motion, hover)` | Values for media queries and viewport units |
 | `set_scrollbars(shows)` | Scroll bars for a mouse. On by default; `SurfaceHost.setScrollbars('none')` turns them off |
 | `set_screen(pixel_ratio, safe_area)` | Physical pixels for each CSS pixel, and `env(safe-area-inset-*)`: top, right, bottom, left |
@@ -148,7 +187,7 @@ The Godot class of the add-on, a `Control`.
 
 | Command | Description |
 |---|---|
-| `npm test` | Compiler, batch and font collection tests. The last ones need a C++ compiler. On a Mac it also draws every letter of the font that the engine writes for iOS, and compares it with the font of the system |
+| `npm test` | Compiler, Vite plugin, batch and font collection tests. The last ones need a C++ compiler. On a Mac it also draws every letter of the font that the engine writes for iOS, and compares it with the font of the system |
 | `npm run test:core` | Rust tests of the core, without Godot. `random.rs` changes documents at random: nothing may panic or go on for ever, every box has a place, and the result is that of a new document. `VGCSS_RANDOM_SECONDS=300` makes it longer, `VGCSS_RANDOM_SEED` starts at another document |
 | `npm run build:fixtures` | Compiles the tables that the Rust tests load: a small one, and one with Tailwind and daisyUI |
 | `npm run parity` | Compares every box with headless Chrome. `--picture` also compares the pixels. `--viewport 1000x700`, `--ratio 2.625`, `--html` with `--css`, `--font family=file`. `--min 95` makes it a test that fails below 95 %, `--shipped` loads the add-on as an app does |

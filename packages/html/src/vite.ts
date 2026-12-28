@@ -9,6 +9,7 @@ import type { HtmlStyleRule } from './utils/styleSheet.js'
 
 interface ViteResolvedConfig {
   root: string
+  command: string
 }
 
 interface ViteResolvedId {
@@ -26,6 +27,7 @@ interface VitePluginContext {
     options?: ViteResolveOptions,
   ): Promise<ViteResolvedId | null>
   warn(message: string): void
+  addWatchFile(id: string): void
 }
 
 interface VitePlugin {
@@ -119,8 +121,21 @@ function createCssRegistrationModule(
   cssText: string,
   source: string,
   filePath: string,
+  isDevelopment: boolean,
 ): string {
-  const classes = isCssModule(filePath) ? extractCssModuleClasses(cssText) : {}
+  const isModule = isCssModule(filePath)
+  const classes = isModule ? extractCssModuleClasses(cssText) : {}
+  // A new sheet takes the place of the old one, and the open app shows it. The class names of a CSS module are for the
+  // component that imports it, so that one runs again.
+  const hotUpdate =
+    isDevelopment && !isModule
+      ? [
+          'if (import.meta.hot) {',
+          '  import.meta.hot.accept()',
+          `  import.meta.hot.prune(() => registerHtmlStyleSheet('', ${JSON.stringify({ source })}))`,
+          '}',
+        ]
+      : []
 
   return [
     "import { registerHtmlStyleSheet } from '@vue-godot/html'",
@@ -129,6 +144,7 @@ function createCssRegistrationModule(
     })})`,
     `export const classes = ${JSON.stringify(classes)}`,
     `export default ${JSON.stringify(classes)}`,
+    ...hotUpdate,
     '',
   ].join('\n')
 }
@@ -167,12 +183,14 @@ export function vueGodotHtmlCss(
   options: VueGodotHtmlCssPluginOptions = {},
 ): VitePlugin {
   let root = process.cwd()
+  let isDevelopment = false
 
   return {
     name: 'vue-godot-html-css',
     enforce: 'post',
     configResolved(config) {
       root = config.root
+      isDevelopment = config.command === 'serve'
     },
     async resolveId(source, importer) {
       if (source.includes('?') || !shouldHandleCss(source, options)) {
@@ -192,10 +210,16 @@ export function vueGodotHtmlCss(
       }
 
       const filePath = id.slice(htmlCssVirtualPrefix.length)
+      this.addWatchFile(filePath)
       const cssText = fs.readFileSync(filePath, 'utf-8')
       const source = resolveSourcePath(filePath, root)
       warnStyleSheetDiagnostics(this.warn.bind(this), cssText, source)
-      return createCssRegistrationModule(cssText, source, filePath)
+      return createCssRegistrationModule(
+        cssText,
+        source,
+        filePath,
+        isDevelopment,
+      )
     },
     transform(_code, id) {
       if (id.includes('?') || !shouldHandleCss(id, options)) {
@@ -206,7 +230,12 @@ export function vueGodotHtmlCss(
       const cssText = fs.readFileSync(filePath, 'utf-8')
       const source = resolveSourcePath(filePath, root)
       warnStyleSheetDiagnostics(this.warn.bind(this), cssText, source)
-      return createCssRegistrationModule(cssText, source, filePath)
+      return createCssRegistrationModule(
+        cssText,
+        source,
+        filePath,
+        isDevelopment,
+      )
     },
   }
 }

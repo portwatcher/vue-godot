@@ -1,0 +1,93 @@
+name: Hot Update
+
+# `vue-godot dev` with three running apps on macOS and Windows. Linux is in godot-smoke.yml, with the runtime of this tree.
+# Here the runtime is the released one: a hot update changes nothing in it, and its build takes long.
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/hot-update.yml'
+      - 'package*.json'
+      - 'packages/browser/**'
+      - 'packages/cli/**'
+      - 'packages/css/**'
+      - 'packages/dom/**'
+      - 'packages/html/**'
+      - 'packages/runtime-tscn/**'
+      - 'scripts/smoke-hot-update.mjs'
+      - 'scripts/smoke-utils.mjs'
+      - 'scripts/utils/**'
+  push:
+    branches:
+      - develop
+      - main
+    paths:
+      - '.github/workflows/hot-update.yml'
+      - 'package*.json'
+      - 'packages/browser/**'
+      - 'packages/cli/**'
+      - 'packages/css/**'
+      - 'packages/dom/**'
+      - 'packages/html/**'
+      - 'packages/runtime-tscn/**'
+      - 'scripts/smoke-hot-update.mjs'
+      - 'scripts/smoke-utils.mjs'
+      - 'scripts/utils/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2022]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install
+        run: npm ci
+
+      - name: Build vuegodot_css (debug)
+        run: npm run build:native --workspace=packages/css -- --target template_debug
+
+      - name: Setup official Godot
+        uses: ./.github/actions/setup-godot
+        with:
+          version: 4.8-stable
+
+      - name: Get the newest released runtime
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release list --limit 100 --json tagName --jq '[.[].tagName | select(startswith("godot-js-runtime-v"))][0]')
+          mkdir -p .artifacts/runtime
+          gh release download "$tag" --pattern 'godot-js-runtime-v*.zip' --dir .artifacts/runtime
+          cd .artifacts/runtime
+          7z x -y godot-js-runtime-v*.zip > /dev/null
+          echo "GODOT_JS_RUNTIME_ADDON=$(node -p "require('node:path').resolve('addons/godot_js_runtime')")" >> "$GITHUB_ENV"
+
+      - name: Build the packages
+        run: npx turbo run build --filter=@vue-godot/cli --filter=@vue-godot/html --filter=@vue-godot/dom --filter=@vue-godot/runtime-tscn
+
+      - name: Hot update smoke
+        run: npm run smoke:hot-update
