@@ -81,7 +81,7 @@ in the simulator only, not on an iPhone.
 No service was checked on a real iPhone yet.
 
 [`@vue-godot/css`](../../packages/css/README.md#ios) and `@vue-godot/dom` run on iOS with
-a library that you build.
+the add-on `vuegodot_css` 0.0.18 or newer.
 
 ## Common Plist Keys And Entitlements
 
