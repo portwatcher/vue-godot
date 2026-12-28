@@ -47,9 +47,9 @@ runtime 0.3.0 that brought the mount in the phone test from 7.9 to 5.7 ms of Jav
 APK and the same page for a browser, and `scripts/scroll-device.sh` runs both on a device and takes the times at which the display
 showed each picture. `scripts/scroll-sum.mjs` makes the tables.
 `scripts/scroll-compare.mjs` compares two versions, see [Two versions on Android](./performance.md#two-versions-on-android).
-`godot-js-runtime` 0.3.0 runs promise jobs once for each frame, after drawing. So Vue answers an event of the engine one frame late.
-The test `delay` shows it: it sends keys through the input queue of Godot and counts the pictures drawn between the event and the update of Vue.
-With 0.3.0 on a MacBook that is 1 for each key; 0 would be an update in the same frame.
+`godot-js-runtime` runs [promise jobs](../packages/godot-js-runtime/README.md#promise-jobs) before the frame is drawn since 0.4.0. So Vue answers
+an event of the engine in the same frame. The test `delay` shows it: it sends keys through the input queue of Godot and counts the pictures drawn
+between the event and the update of Vue: 0 is an update in the same frame. With 0.3.0 it was 1 for each key.
 
 On a phone with Android 11 and 90 Hz, fingers of the system dragged and threw that list with the Compatibility renderer: 1,129 pictures,
 a median of 11.1 ms from one to the next, and none dropped.
@@ -93,6 +93,7 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 - **`<select>`** has one text in the engine, the label of the chosen option. The options stay in JavaScript.
 - **The list of a `<select>` and the palette of a color field** depend on `Environment.hover`. With a mouse they open below the control, or above it
   when there is more space, with the font and the colors of the control, and the page behind does not get darker. On a touch screen they are a sheet in the middle.
+  Classes for the app: `vg-picker` with `vg-picker-group` and `vg-picker-option`, or `vg-color` and `vg-color-value`. The message of a validation has `vg-validation`.
   A list stays inside the window of its document, so a small window gets a list that scrolls. A new size of the window closes it.
   When something scrolls below it, it goes with its control. In a modal dialog it opens above the dialog, may be larger, and closes first.
 - **When the window loses the keyboard**, for example to another app, the list of a `<select>`, the palette of a color field, the context menu and
@@ -126,7 +127,8 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 - **What the page does not see** — the list of a `<select>`, the palette of a color field, a validation message, a `title`, a context menu — is a small
   tree outside the document. The engine gets it as a part of `<html>` in the top layer. Queries and `activeElement` do not show it.
 - **The DOM has no Godot code.** What needs the platform comes through `document.platform`: pictures, file, date and
-  color pickers. `@vue-godot/dom/godot` has the picture loader and the 3D view.
+  color pickers. `@vue-godot/dom/godot` has the loaders for pictures and sounds, the streams of a call, the file dialogs, the
+  file for cookies, the 3D view and a page on a mesh.
 - **Classes have their names** (`[object HTMLDivElement]`). Vue decides by this text: without it, `ref()` would keep a
   proxy of the element and not the element.
 - `window` is `globalThis`. Events that `@vue-godot/browser` sends to `window` (`popstate`, `storage`, `online`) are passed on.
@@ -148,8 +150,10 @@ vue (stock)  ->  document, elements, events      packages/dom, JavaScript
 | `src/bridge.ts` | The only file that talks to `ElementHost` |
 | `src/document.ts`, `src/window.ts`, `src/media.ts` | `document`, `matchMedia`, `getComputedStyle`, environment |
 | `src/style.ts`, `src/lists.ts`, `src/selectors.ts`, `src/html.ts` | `style`, `classList` and `dataset`, selectors, HTML text |
+| `src/cookies.ts` | `document.cookie` and `keepCookies` |
 | `src/globals.ts`, `src/install.ts` | `installDom` |
 | `src/vue.ts` | `createWindowApp`, `useWindow`. The only file that imports Vue |
+| `src/vapor.ts` | `vaporCompiler`, for the build |
 | `src/testing.ts` | `FakeHost` |
 | `bench` | The compared renderers, the two slice pages and the checks on the engine |
 
@@ -177,7 +181,7 @@ app.mount(second.body)
    `<Teleport :to="second.body">` works as well.
 2. **Each document has a window.** `second.defaultView` is an object whose prototype is `globalThis`. Its own members are the ones that
    depend on the document: `document`, `window`, `self`, `innerWidth`, `innerHeight`, `devicePixelRatio`, `scrollX`, `scrollY`,
-   `matchMedia`, `getComputedStyle`, `scrollTo`, `scrollBy`, `open`, `Image`, `Audio` and the event methods. Classes are the same in all windows, so
+   `matchMedia`, `getComputedStyle`, `scrollTo`, `scrollBy`, `getSelection`, `open`, `Image`, `Audio` and the event methods. Classes are the same in all windows, so
    `instanceof` holds. For the first document it stays `globalThis`. `getComputedStyle(element)` and `event.pageX` follow the element.
 3. **One Vue renderer for each window.** `createWindowApp` calls `createRenderer` with Vue's own `nodeOps` and `patchProp`, and with the `create…`
    and `querySelector` of the given document. Vue reads `document` once when it loads, so this is the only way to reach
@@ -202,8 +206,8 @@ the boxes of the same component in both. It runs without a display, where Godot 
 
 ## DOM members
 
-**In** means built. "Contract" marks members that were tested with `FakeHost` only, because the engine does not have them yet
-or because no test on the engine uses them.
+**In** means built. "Contract" marks members that were tested with `FakeHost` only, because no test on the
+engine uses them.
 
 | Area | In | Later | Out |
 |---|---|---|---|
@@ -212,13 +216,13 @@ or because no test on the engine uses them.
 | Selection | `getSelection()` with its ends, `type`, `toString`, `getRangeAt`, `addRange`, `removeAllRanges`, `setBaseAndExtent`, `selectAllChildren`, `collapse`, `extend`, `containsNode`; `createRange()` with `setStart`, `setEnd`, `selectNode`, `selectNodeContents`, `collapse`, `cloneRange`, `toString`, `getClientRects`, `getBoundingClientRect` | `::selection`, Shift and an arrow, a finger | What changes the document: `insertNode`, `extractContents` and the like |
 | Attributes | `get`/`set`/`has`/`remove`/`toggleAttribute`, `…NS`, `id`, `className`, `classList`, `dataset`, `style`, `hidden`, `title` with its text below the mouse, `lang`, `dir`, `tabIndex` | `inert`, `contentEditable` | Code in `on…` attributes, `Attr` nodes |
 | Queries | `querySelector(All)`, `matches`, `closest`, `getElementById`, `getElementsBy…`, `elementFromPoint` (contract); all combinators, attributes, `:not`, `:is`, `:where`, `:has`, `:nth-child`, form states, `:hover`, `:active` | `:nth-of-type`, `:has(> x)` | Pseudo elements |
-| Measure | `getBoundingClientRect`, `scrollTop`; `getClientRects`, `offset…`, `client…` (contract); `getComputedStyle` | | |
+| Measure | `getBoundingClientRect`, `scrollTop`, `offset…`, `client…`, `getComputedStyle`; `getClientRects` of an element (contract) | | |
 | Scroll | `scrollIntoView`, `scrollTop =`, `scrollTo`, `scrollBy`, `window.scrollTo` | | |
 | Events | All event classes of the contract, capture, `once`, `passive`, `signal`, `on…` properties, `CustomEvent`, `click()` | `cut`, `paste`, `DragEvent`, touch events | `document.createEvent` |
 | Pointer | Pointer and mouse events, enter and leave, capture, `auxclick`, `contextmenu` | More than one primary pointer | |
 | Focus | `focus`, `blur`, `activeElement`, focus events | `autofocus` outside a dialog | |
 | `<dialog>` | `showModal`, `show`, `close`, `requestClose`, `returnValue`, `cancel`, `close`, dialogs in dialogs, a press on the backdrop, Back, `method="dialog"` | Popover attributes | |
-| Forms | `<form>`: `submit`, `requestSubmit`, `reset`, `elements`, Enter; `<label for>`; `<button type>`; validation with `validity`, `invalid`, `setCustomValidity`, `validationMessage`, the message on the screen and `:invalid` | `:user-invalid` in the engine, `FormData(form)` | Submit to a server by the page |
+| Forms | `<form>`: `submit`, `requestSubmit`, `reset`, `elements`, Enter; `<label for>`; `<button type>`; validation with `validity`, `invalid`, `setCustomValidity`, `validationMessage`, the message on the screen and `:invalid`; `FormData(form)`, from `@vue-godot/browser` | `:user-invalid` in the engine | Submit to a server by the page |
 | Controls | `value`, `checked`, `indeterminate`, `selectionStart`, `setSelectionRange`, `select()`; checkbox, radio, number, range and color (the engine draws them and moves the thumb), select with its list; the context menu of a text field; file and date through `document.platform` | A date picker of our own | |
 | `<img>` | `src`, `srcset`, `sizes`, `loading`, `currentSrc`, `complete`, `naturalWidth`, `decode()`, `load`, `error`, `new Image()` | | `<picture>`, animated pictures |
 | `<a>` | `href` and its parts, `target`, `download`, `#fragment`; everything else goes to `document.onNavigate`, `window.open` too | | |
@@ -481,7 +485,6 @@ every week. Or a `document` whose elements own Godot nodes, as this package does
 | Chrome moves the focus between `mousedown` and `mouseup`, here it moves after `mouseup` | The engine learns the answer to `mousedown` with the end of the tap |
 | A tap on plain content of a dialog gives the dialog the focus in Chrome | The engine does not focus a dialog |
 | A tap on a range slider makes no mouse events and no focus in Chrome | Here a range is like the other controls |
-| `getBoundingClientRect()`, `getClientRects()` and `offsetWidth` of an element with `display: inline` cover its text only: no padding, no border, no box inside. With a box and no text (a link around a picture) all numbers are 0, and `IntersectionObserver` never reports it | The engine reports the lines of the text. What is drawn is right. Give an element that is measured `inline-block`, `inline-flex` or `block`; buttons, fields and items of a flex or grid box are right without it |
 | `IntersectionObserver` compares with its root only | A scroll container in between does not clip |
 | When the window loses the keyboard, Chrome sends `blur` to the element with the focus and to `window`, and `document.hasFocus()` is false. Here the lists of the DOM close, and the page gets no event | The DOM does not pass it on yet |
 | Chrome sends `focusout` when the focused element is removed | The contract of the engine leaves it out |
@@ -489,7 +492,6 @@ every week. Or a `document` whose elements own Godot nodes, as this package does
 | Chrome sends `scrollend` together with the `scroll` of a script, here it comes one frame later | The engine sends it, with its own frame |
 | When the user scrolls, Chrome runs `requestAnimationFrame` after `scroll`, in the same frame. Here it is the next frame | Godot runs the callbacks at the start of a frame |
 | When a callback of `requestAnimationFrame` scrolls, Chrome sends `scroll` in the next frame. Here it comes before the picture of this one | A list that fills itself is never drawn empty |
-| `matches(':active')` is true while any button is down, as in Chrome. In CSS `:active` is only for the main button | The engine sets its state itself |
 | When the mouse goes to another element, Chrome sends the pointer events of both elements and then the mouse events. Here one element comes after the other | The engine sends one event for each element |
 | In a text field Copy sends no `copy` event, Paste no `paste`, Cut no `cut` | The engine does these itself |
 | While a text field has the focus, `getSelection()` is empty. In Chrome it has a caret beside the field | The engine has one selection, and the field has it |

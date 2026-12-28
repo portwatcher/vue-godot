@@ -131,7 +131,7 @@ hot update code of Vue, as for a browser. `vue-godot dev` runs the project's own
 - A build has none of this: the plugin exists only inside `vue-godot dev`, and `vite build` does not load it. `npm run smoke:hot-update` and
   `npm run smoke:cli` look for its code in builds, and the first one also checks that the app of a build has no connection.
 - The JavaScript runtime stays as it is.
-- The CSS engine gets one method, `clear_tables()`. Until now it could only add rules. Without it a removed rule would stay, and each save
+- The CSS engine has one method for it, `clear_tables()`. Without it a removed rule would stay, and each save
   would make the table longer. From JavaScript the only way around is a new surface, which loses focus, scroll positions and typed text.
 - In the editor the client only loads the modules. The reload of the editor works as before, with its own copy of the scripts.
 

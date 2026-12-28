@@ -266,7 +266,7 @@ builds, exports, and platform constraints.
 
 | Package                                                        | Purpose                                                     |
 | -------------------------------------------------------------- | ----------------------------------------------------------- |
-| [GodotJS](./packages/godot-js-runtime/README.md)               | Native GDExtension for JavaScript in official Godot         |
+| [godot-js-runtime](./packages/godot-js-runtime/README.md)      | Native GDExtension for JavaScript in official Godot         |
 | [`@vue-godot/runtime-tscn`](./packages/runtime-tscn/README.md) | Render Vue components into the Godot scene tree             |
 | [`@vue-godot/html`](./packages/html/README.md)                 | Use HTML-like components backed by Godot nodes              |
 | [`@vue-godot/css`](./packages/css/README.md)                   | Style Godot apps with a native CSS engine (prototype)       |
@@ -295,6 +295,10 @@ builds, exports, and platform constraints.
   component for phones and desktop windows, with a 3D scene behind it
 - [`apps/screen-3d-demo`](./apps/screen-3d-demo) — a room with two screens to click
   and type on: one of Godot nodes, one with a web page
+- [`apps/desktop-companion-demo`](./apps/desktop-companion-demo) — a transparent
+  desktop window with a 3D character, tray menu, and browser sign-in
+- [`apps/android-demo`](./apps/android-demo) — every service of
+  `@vue-godot/android`, and in-app updates
 
 Smaller examples cover Vue events, `v-model`, template refs, lifecycle hooks,
 and node ordering under [`apps`](./apps). See the
@@ -310,13 +314,17 @@ and node ordering under [`apps`](./apps). See the
 
 - [Compatibility](./docs/compatibility.md) and
   [runtime behavior](./docs/runtime.md)
+- [Hot update during development](./docs/hot-update.md) and
+  [in-app updates](./docs/in-app-updates.md)
+- [CSS engine](./docs/css-engine.md) and [DOM subset](./docs/dom.md) for web templates
 - [Permissions and exports](./docs/permissions.md) and
   [native plugins](./docs/plugins.md)
 - [Routing](./docs/routing.md) and [migration](./docs/migration.md)
 - [Screens in the 3D world](./docs/screen-3d.md)
 - Platform guides for [desktop](./docs/platforms/desktop.md),
   [Android](./docs/platforms/android.md), and [iOS](./docs/platforms/ios.md)
-- [Troubleshooting](./docs/troubleshooting.md)
+- [Performance](./docs/performance.md) and
+  [troubleshooting](./docs/troubleshooting.md)
 - [Roadmap](./docs/roadmap.md)
 
 ## Development

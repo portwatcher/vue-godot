@@ -57,7 +57,7 @@ the main scene.
 
 | Service | Import | iOS implementation |
 | --- | --- | --- |
-| `openBrowserSession()` | `@vue-godot/device/browser-session` | `ASWebAuthenticationSession` when a `redirectPrefix` has the scheme of the app, else `SFSafariViewController` |
+| `openBrowserSession()` | `@vue-godot/device/browser-session` | `ASWebAuthenticationSession` |
 | `openInAppBrowser()` | `@vue-godot/device/browser-session` | `SFSafariViewController` |
 | `readInitialOpenUrl()`, `onOpenUrl()` | `@vue-godot/device/system` | The links that Godot's application delegate gets |
 | `getSecureItem()`, `setSecureItem()`, `removeSecureItem()` | `@vue-godot/device/secure-storage` | Keychain, for this device only |
@@ -67,11 +67,12 @@ the main scene.
 | `share()` | `@vue-godot/device/system` | `UIActivityViewController` |
 | `queryDevicePermission()`, `requestDevicePermission()`, `openAppSettings()` | `@vue-godot/device/permissions` | `camera`, `microphone` and `notifications` |
 | `openCamera()` | `@vue-godot/device/camera` | `AVCaptureSession`, as a Godot texture |
-| `startMicrophoneCapture()` | `@vue-godot/device/microphone-capture` | The voice processing unit of Core Audio, or the remote I/O unit without echo cancellation |
+| `startMicrophoneCapture()` | `@vue-godot/device/microphone-capture` | `AVAudioEngine`, with its voice processing for echo cancellation |
 | `navigator.mediaDevices.getUserMedia({ audio })`, `enumerateDevices()` | `@vue-godot/browser` | The same capture as a `MediaStream`; the inputs of `AVAudioSession` |
 | `requestAudioFocus()`, `getAudioRoute()`, `onAudioRouteChange()` | `@vue-godot/device/audio-session` | `AVAudioSession` |
 | `getPreferredLocales()`, `onAppStateChange()` | `@vue-godot/device/system` | Languages of the app or the phone, states of the application |
 | `getNetworkState()`, `onNetworkChange()` | `@vue-godot/device/network` | `NWPathMonitor` |
+| `getSystemTimeZone()` | `@vue-godot/device/system` | `NSTimeZone` |
 | `hapticFeedback()` | `@vue-godot/device/haptics` | `UIFeedbackGenerator` |
 | `startSensor()` | `@vue-godot/device/sensors` | `CMMotionManager` |
 | `showNativeNotification()`, `cancelNativeNotification()` | `@vue-godot/device/system` | `UNUserNotificationCenter`; no remote push |
@@ -94,23 +95,28 @@ reads the texts of the exported app first, so a call rejects instead.
 - **The page for a sign-in needs the scheme of the app.** iOS ends the page only for a
   scheme that it knew before. Give a prefix such as `myapp://auth/done` in
   `redirectPrefix`. iOS then asks the user whether the app may use the site to sign in.
-  A page without a `redirectPrefix` opens without this question.
+  A page of `openInAppBrowser()` opens without this question.
 - **No https links.** Universal Links need a signed app and a file on the site; the
-  add-on has no setting for them. `readDeepLinks()` gives no hosts.
+  add-on has no setting for them. An https address in `redirectPrefix` rejects with
+  `export-misconfiguration`, also beside a custom scheme, so give only the custom scheme
+  on iOS.
 - **`leaveApp()` does nothing**: an app for iOS does not close itself. A back swipe that
   no handler takes does nothing.
 - **`setSystemBars()`** changes only the color of the text in the status bar. iOS has no
   bar at the bottom to color.
-- **The microphone ends in the background only.** The question for a permission, the
-  Control Center and a dialog of the system do not end it. `keepWhileInactive` therefore
-  makes no difference.
+- **The microphone does not end while the app is only inactive.** The question for a
+  permission, the Control Center and a dialog of the system do not end it, so
+  `keepWhileInactive` makes no difference. It ends in the background (`background`), with
+  a phone call (`interrupted`) and without its device (`device-lost`).
 - **Echo cancellation and noise suppression are one switch**, as on Android.
 - **Godot's own sound:** Godot starts with the audio category `ambient`, which the switch
   for silence turns off. While the app has the audio focus the add-on uses `playback`,
   and `playAndRecord` while the microphone is on.
 - **Notifications have no channels.** `setNotificationChannel()` does nothing.
-- **The Keychain keeps its items after the app was removed.** Use a new
-  `secureStorageName`, or a value in `user://`, to notice a new installation.
+- **`saveFile()` always shows the dialog of iOS**, also without `ask`.
+- **A new installation starts without the old secrets, as on Android.** iOS keeps the
+  Keychain items of an app that was removed; the add-on deletes them at the first use of
+  the secure storage after a new installation.
 
 ## The Picture While Nothing Changes
 
@@ -151,3 +157,12 @@ npm run build:native --workspace=packages/ios -- --target template_debug
 The native code is Objective-C++ over godot-cpp (`native/src`), one file for each
 service. It answers through one queue of events, with the same names and fields as the
 Android plugin: `packages/device/src/mobile/` reads both.
+
+## Requirements
+
+- Godot 4.8, iOS 15 or newer, a Mac with Xcode for the export
+- `@vue-godot/device`
+
+## License
+
+MIT

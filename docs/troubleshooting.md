@@ -74,7 +74,7 @@ export default defineConfig({
 })
 ```
 
-In generated Vite apps, TypeScript is type-checked by Vite/Vue tooling and the
+In generated apps Vite compiles TypeScript without checking the types, and the
 template `tsconfig.json` uses `noEmit`, so TypeScript `sourceMap` options do
 not control the shipped bundle. Enable Vite build source maps when you need
 bundle-to-source mapping.
@@ -202,8 +202,6 @@ Regenerate after Godot or runtime upgrades. For HTML-mode apps, ensure
 godot-js-runtime reflects classes of other GDExtensions (and engine API newer than
 the pinned 4.8) at run time. If `character.configure` is `undefined`:
 
-- Update godot-js-runtime: releases before run-time reflection only reached such
-  members through `obj.call('configure', ...)`.
 - Check that the GDExtension is in `.godot/extension_list.cfg` (open the
   project once in the editor, or run `godot --headless --import`).
 - A GDExtension added while the editor runs is exported from `godot` after the
@@ -221,37 +219,11 @@ Run `npx vue-godot integrate --migrate-runtime` (it migrates the settings and
 deletes `addons/godotjs`), then restart Godot. See
 [From GodotJS 0.0.x](../packages/godot-js-runtime/README.md#from-godotjs-00x).
 
-### `StreamPeerTCP.Status` Is `undefined`, Or Godot Crashes On A Singleton
-
-GodotJS 0.0.2 has two defects. They are fixed on `develop`; no further
-release is published under the name GodotJS, and the first release under
-the new name godot-js-runtime contains the fix:
-
-- On Godot 4.5 and later, class enums that Godot moved to a new base class
-  are `undefined` (`StreamPeerTCP.Status`, the `EditorFileDialog` enums).
-- Reading a member that a singleton does not have, as the first lookup on
-  that singleton, can crash Godot (signal 11).
-
-Until that release, use a build from `develop`. On 0.0.2, read such values
-from ClassDB:
-`ClassDB.class_get_integer_constant('StreamPeerTCP', 'STATUS_CONNECTED')`
-(`2`).
-
-### `TypeError: Godot property ... expected BaseMaterial3D,ShaderMaterial`
-
-GodotJS 0.0.1 refused every value for properties whose Godot type is an
-inspector class list (`GeometryInstance3D.material_override`,
-`ParticleProcessMaterial.orbit_velocity_curve`, `Sky.sky_material`, ...) and
-Godot arrays for typed-array properties (`Font.fallbacks`). Later releases
-check such properties against the setter's class (`Material`). On 0.0.1, call
-the setter method instead: `mesh.set_material_override(material)`.
-
 ### `TypeError: ... requires a Godot Object receiver`
 
 A Godot object was wrapped in a Proxy. godot-js-runtime marks its wrappers raw for
 Vue, so `ref()` and `reactive()` keep them unchanged; a Proxy from another
-library (or from an older GodotJS release) still breaks native calls. Pass
-the raw object (`toRaw(value)`) or upgrade godot-js-runtime.
+library still breaks native calls. Pass the raw object.
 
 ### Browser APIs Are Missing
 
@@ -351,8 +323,7 @@ First look for a slow synchronous call on the main thread: sample the running
 app (`sample <pid> 3`) and read the main thread's stack. The exported desktop
 demo ran at 1 fps, also headless, because it read the launch-at-login status
 every 200 ms and each `SMAppService` status request took 100–300 ms (the
-system daemon checks the app's code); JavaScript jobs then also hit the runtime's
-execution limit (`InternalError: interrupted`, see below). The add-on now caches
+system daemon checks the app's code). The add-on now caches
 that status and refreshes it on a background queue (30 fps, 0.3–0.7 ms per
 status read), so `getLaunchAtLoginStatus()` is cheap; apply the same rule to
 your own native calls.
@@ -409,17 +380,16 @@ window; a transparent titled window gets a shadow and a background alpha of
 
 godot-js-runtime stops JavaScript that runs longer than
 `godot_js_runtime/runtime/execution_timeout_milliseconds` (5000 ms by default
-in a project). The time counts from the start of one run (a callback, or all
-Promise jobs that run after it together) and includes the time spent inside native
-calls. A synchronous native call that waits, for a system prompt, a daemon or
-the network, ends the run with this error, and an `await` that was running in
-it does not continue: a sign-in restore, for example, never finishes.
+in a project). All Promise jobs that run together share one limit, and the message
+says how long the interrupted one ran. An `await` that was running in it does not
+continue: a sign-in restore, for example, never finishes.
 
-Make such calls asynchronous: the native side works on another thread and
-answers with a signal. `@vue-godot/desktop` does this for the Keychain (a
-Keychain "allow access" prompt can stay open for as long as the user leaves
-it) and for the launch-at-login status. Raising the setting only moves the
-limit.
+Look for an endless loop, or split long work with a timer; an `await` alone does
+not start a new limit. The time inside native calls does not count, so a native
+call that waits for a system prompt, a daemon or the network does not cause this
+error. It freezes the app instead: let the native side work on another thread and
+answer with a signal. See
+[Execution limit](../packages/godot-js-runtime/README.md#execution-limit).
 
 ## Reproducible Bug Reports
 

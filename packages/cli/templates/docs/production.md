@@ -15,7 +15,8 @@ npx vue-godot doctor
 Use an official Godot editor supported by the installed godot-js-runtime version.
 Download the universal godot-js-runtime release ZIP and extract it at the project root;
 `addons/godot_js_runtime/godot_js_runtime.gdextension` must exist. Godot loads `dist/app.js`, so
-build before exporting. Keep
+build before exporting. `npm run dev` writes development files into `dist/`, which an
+exported app cannot run. Keep
 `node_modules/`, `vue/`, `gen/`, and `typings/` ignored by Godot scans; the
 generated `.gdignore` files prevent installed extension copies and development
 sources from being registered as project resources.
@@ -78,7 +79,8 @@ browser validation.
 
 `npm run check:exports` delegates to `vue-godot doctor --exports-only`. It
 scans `vue/` and `src/` for selected APIs and prints warnings when matching
-Android permissions or iOS plist keys are missing from `export_presets.cfg`.
+Android permissions or iOS plist keys are missing from `export_presets.cfg`. It
+fails while `dist/app.js` comes from `npm run dev`.
 Run `npx vue-godot doctor` for the broader local setup check covering package
 installs, the manually copied godot-js-runtime add-on, stock-Godot declarations, Vite/Volar
 setup, and plugin-backed API hints. These checks are guardrails, not

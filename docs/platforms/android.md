@@ -1,10 +1,9 @@
 # Android Platform Guide
 
-Use this guide with the shared [production](../production.md),
-[permissions](../permissions.md), [plugin adapter](../plugins.md),
-[compatibility](../compatibility.md), and
-[real device release checklist](../real-device-release.md) docs when preparing
-an Android export.
+Use this guide with the [production guide](../../packages/cli/templates/docs/production.md)
+that the CLI puts into a new project, and the shared [permissions](../permissions.md),
+[plugin adapter](../plugins.md) and [compatibility](../compatibility.md) docs when
+preparing an Android export.
 
 ## Build Checklist
 
@@ -95,9 +94,9 @@ log.
 | Handheld vibration / `navigator.vibrate()`                                          | `android.permission.VIBRATE`                                                                             |
 | Native notifications                                                                | `android.permission.POST_NOTIFICATIONS` on Android versions that require runtime notification permission |
 
-The browser package opens a permission prompt only in `Notification.requestPermission()`,
-and only when a `PermissionAdapter` such as the one of `@vue-godot/android` can ask.
-`navigator.permissions.query()` is query-only. Request runtime permissions from
+With `@vue-godot/android` the prompts come from `requestDevicePermission()`, `openCamera()`,
+`Notification.requestPermission()` and `navigator.mediaDevices.getUserMedia({ audio })`.
+`navigator.permissions.query()` is query-only. For other permissions ask from
 your app or native plugin, then report the result through a
 `PermissionAdapter` or the capability-specific adapter.
 
@@ -134,9 +133,9 @@ Adapters should map platform failures to capability states:
 
 ## Adapter-Backed APIs
 
-Register Android-backed adapters before `installBrowserAPIs()` when you want
-browser-shaped globals such as `navigator.geolocation`,
-`navigator.mediaDevices`, or `Notification` to exist during startup.
+Register Android-backed adapters before `installBrowserAPIs()`: it makes the global
+`Notification` only when its adapter is there. `navigator.geolocation` and
+`navigator.mediaDevices` exist from the time their adapter is registered.
 
 ```ts
 import { installBrowserAPIs } from '@vue-godot/browser'

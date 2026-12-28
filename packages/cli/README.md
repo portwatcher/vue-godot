@@ -137,7 +137,8 @@ present and reports the manual GitHub-release installation step when missing.
 Generated projects also include `docs/production.md` and
 `scripts/check-export-settings.mjs`. Run `npm run check:exports` before release
 exports; it scans selected Vue/TypeScript APIs and warns when matching Android
-permissions or iOS plist keys are not present in `export_presets.cfg`.
+permissions or iOS plist keys are not present in `export_presets.cfg`. It fails while
+`dist/app.js` comes from `npm run dev`.
 The generated export check delegates to `vue-godot doctor --exports-only`, so
 the same rules are available directly from the CLI.
 
@@ -165,6 +166,8 @@ vue-godot integrate [dir] [options]
 | `--desktop`    | Add `@vue-godot/desktop` and its project settings              |
 | `--android`    | Add `@vue-godot/android`, its settings and export options      |
 | `--webrtc`     | Add `@vue-godot/webrtc` and make `RTCPeerConnection` global     |
+| `--migrate-runtime` | Only [move a GodotJS 0.0.x project](../godot-js-runtime/README.md#from-godotjs-00x) to godot-js-runtime. Installs nothing |
+| `--yes`        | With `--migrate-runtime`: delete `addons/godotjs` without asking |
 
 This command:
 
@@ -174,7 +177,7 @@ This command:
 4. Adds the same HTML/browser setup as `create --html` when `--html` is provided
 5. Adds `@vue-godot/device` when `--device` is provided, including when combined with `--html`
 6. Adds starter feature modules when `--router`, `--storage`, `--network`, or `--device-api` are provided
-7. Adds production export guidance and a non-failing export-setting warning script
+7. Adds production export guidance and an export-setting check script
 8. With `--desktop`: adds `@vue-godot/desktop` (and `@vue-godot/browser`,
    `@vue-godot/device`), keeps the desktop component tags out of
    `isCustomElement` in `vue/vite.config.ts`, calls `installDesktop()` and
@@ -186,8 +189,9 @@ This command:
    `addons/vuegodot_desktop/` is copied by hand, like the godot-js-runtime add-on.
 9. With `--android`: adds `@vue-godot/android` and `@vue-godot/device`, calls
    `installAndroid()` in `vue/src/main.ts`, enables the add-on and sets
-   `application/config/quit_on_go_back=false` and
-   `display/window/frame_pacing/android/swappy_mode=0` in `project.godot`, and writes the
+   `application/config/quit_on_go_back=false`,
+   `display/window/frame_pacing/android/swappy_mode=0` and
+   `rendering/textures/vram_compression/import_etc2_astc=true` in `project.godot`, and writes the
    Gradle, edge-to-edge and compression options into the Android presets of
    `export_presets.cfg` (it adds a preset when there is none). The native
    add-on `addons/vuegodot_android/` is copied by hand.
@@ -296,7 +300,7 @@ vue-godot doctor [dir] [options]
 
 | Option           | Description                                                                |
 | ---------------- | -------------------------------------------------------------------------- |
-| `--exports-only` | Only scan `vue/`, `src/`, and `export_presets.cfg` for permission warnings |
+| `--exports-only` | Only what matters for an export: permission warnings, a `dist/app.js` from `vue-godot dev` (error), and the desktop, Android and WebRTC checks below |
 | `--migration`    | Scan CSS/Vue source for web-to-Godot migration risks                       |
 
 For projects that depend on `@vue-godot/desktop`, `doctor` also checks:

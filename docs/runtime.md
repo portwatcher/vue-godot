@@ -70,7 +70,7 @@ Keep the values that the template shows in Vue state (as in
 
 Godot does not provide browser-native elements. This renderer intentionally does
 not emulate a real DOM. For templates and code that need one, see
-[`@vue-godot/dom`](./dom.md#dom-members) (prototype, macOS and Android).
+[`@vue-godot/dom`](./dom.md#dom-members) (prototype; macOS, Windows, Android and iOS).
 
 | Assumption                                                          | Status                                             | What to use instead                                                                                                                                                                                                           |
 | ------------------------------------------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -87,7 +87,7 @@ not emulate a real DOM. For templates and code that need one, see
 ## Template Compiler Requirements
 
 Godot is not a browser, so Vue's compiler must not classify tags as native HTML
-elements. Every Vite config in this repo sets:
+elements. The Vite config of every Vue app in this repo sets:
 
 ```ts
 isNativeTag: () => false,

@@ -54,6 +54,4 @@ the version is `RUNTIME_RELEASE` in `scripts/prepare-addons.mjs`;
 `--runtime-zip <zip>` takes another one). godot-js-runtime 0.1.0 or newer
 exports the add-on's singleton from `godot`. It also removes an
 `addons/godotjs` left from the runtime's earlier name.
-Godot comes from `npm run setup:godot -- --version 4.8-stable` (after
-`node scripts/resolve-latest-godot-stable.mjs --write-catalogs` while 4.8 is
-not in the checked-in catalog) or `GODOT_BIN`.
+Godot comes from `npm run setup:godot -- --version 4.8-stable` or `GODOT_BIN`.

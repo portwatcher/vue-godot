@@ -107,7 +107,7 @@ globals and can conflict with TypeScript's `lib.dom.d.ts`.
 | `DeviceMotionEvent` / `DeviceOrientationEvent`          | Godot sensor events                                 | Event classes plus opt-in polling helpers backed by `Input` accelerometer, gyroscope, magnetometer, and gravity sensors                                                                                                                                   |
 | `readDeviceMotion()` / `readDeviceOrientation()`        | Godot sensor reads                                  | Snapshot helpers for motion/orientation data without starting an event loop                                                                                                                                                                               |
 | `checkNetworkReachability()`                            | Fetch probe                                         | Configurable HTTP probe using `fetch()` and `AbortController`                                                                                                                                                                                             |
-| `URL`                                                   | `GodotURL`                                          | WHATWG parser and setters, relative references, `URL` objects as input, live `searchParams`, `canParse()`, `parse()`; invalid input throws `TypeError`                                                                                                    |
+| `URL`                                                   | `GodotURL`                                          | WHATWG parser and setters, relative references, `URL` objects as input, live `searchParams`, `canParse()`, `parse()`, `createObjectURL()`, `revokeObjectURL()`; invalid input throws `TypeError`                                                                                                    |
 | `URLSearchParams`                                       | `GodotURLSearchParams`                              | Query string helper with duplicate-key support, iteration, `.append()`, `.set()`, `.getAll()`, `.sort()`                                                                                                                                                  |
 | `atob` / `btoa`                                         | Pure JS                                             | RFC 4648 base64 encode/decode                                                                                                                                                                                                                             |
 | `base64UrlEncode()` / `base64UrlDecode()`               | Pure JS                                             | RFC 4648 §5 URL-safe base64; no padding by default (`{ padding: true }` adds it); decode accepts optional padding                                                                                                                                         |
@@ -158,7 +158,7 @@ RFC 7636 appendix B PKCE vector.
 
 ## History API
 
-The History API polyfill implements the [WHATWG History spec](https://html.spec.whatwg.org/multipage/nav-history-apis.html#the-history-interface) as an in-memory entry stack. This enables SPA routers like **Vue Router** to work out of the box with `createWebHistory()` — no custom router wrapper needed.
+The History API polyfill implements the [WHATWG History spec](https://html.spec.whatwg.org/multipage/nav-history-apis.html#the-history-interface) as an in-memory entry stack. This enables SPA routers like **Vue Router** to work with `createWebHistory()` — no custom router wrapper needed.
 
 ### How it works
 
@@ -180,6 +180,7 @@ error handling patterns, see the repository
 import { installBrowserAPIs } from '@vue-godot/browser'
 installBrowserAPIs()
 
+import { createApp } from '@vue-godot/runtime-tscn'
 import { createRouter, createWebHistory } from 'vue-router'
 
 const router = createRouter({
@@ -189,6 +190,11 @@ const router = createRouter({
     { path: '/about', component: About },
   ],
 })
+
+const app = createApp(Root)
+app.use(router)
+// Without a `document` the router does not open the first page by itself.
+void router.push(router.options.history.location)
 ```
 
 ### Spec compliance
@@ -471,7 +477,7 @@ the script context is reloaded.
 
 ## Network Reachability
 
-`navigator.onLine` starts as `true`, matching browser behavior. When a platform package registers a `NetworkAdapter` (`@vue-godot/android` with its network service on), it follows the system and dispatches `online` and `offline` on the shared global event target. `installBrowserAPIs()` turns this on; without it call `followNetwork()`.
+`navigator.onLine` starts as `true`, matching browser behavior. When a platform package registers a `NetworkAdapter` (`@vue-godot/ios`, and `@vue-godot/android` with its network service on), it follows the system and dispatches `online` and `offline` on the shared global event target. `installBrowserAPIs()` turns this on; without it call `followNetwork()`.
 
 Elsewhere, call `checkNetworkReachability()` to run a configurable HTTP probe; when the result changes, the shared global event target dispatches `online` or `offline`.
 
@@ -600,7 +606,7 @@ The returned stream supports `id`, `active`, `getTracks()`,
 the `ended` event. `connectAudio({ target, onBlock, onLevel })` is not in browsers: it
 hands the sound of an audio track to a Godot object, to JavaScript in blocks, or only its
 level. `openVideo()` and `openAudio()` are not in browsers either: they give a texture and an
-AudioStream of Godot, or `null` when the source has none or the track has ended. `@vue-godot/android` and `@vue-godot/desktop` provide `getUserMedia({ audio })`; the README
+AudioStream of Godot, or `null` when the source has none or the track has ended. `@vue-godot/android`, `@vue-godot/ios` and `@vue-godot/desktop` provide `getUserMedia({ audio })`; the README
 of the first shows the ways to use the sound.
 Permission failures reject with `NotAllowedError`; missing adapters or
 unsupported platforms reject with `NotFoundError`; export misconfiguration
@@ -621,13 +627,13 @@ The list never asks the user and never opens a device. As in a browser, there is
 of a kind with an empty `label` and `deviceId` before the user has allowed this kind of device, and
 all devices with both after that. Without a device the list is empty. The first entry of a kind is
 the standard one of the system. The adapter for the permissions (`@vue-godot/android`,
-`@vue-godot/desktop` or your own) says what the user has allowed.
+`@vue-godot/ios`, `@vue-godot/desktop` or your own) says what the user has allowed.
 
 Limits:
 
 - There is no `devicechange` event, and `navigator.mediaDevices` is no `EventTarget`: the add-ons do
   not tell of a device that comes or goes. Call `enumerateDevices()` again when you show the list.
-- `@vue-godot/android` and `@vue-godot/desktop` list only `audioinput`: no cameras and no `audiooutput`.
+- `@vue-godot/android`, `@vue-godot/ios` and `@vue-godot/desktop` list only `audioinput`: no cameras and no `audiooutput`.
 - They open only the standard microphone. `getUserMedia()` with `deviceId: { exact }` of another one, or
   with a list that lacks the standard one, rejects with an `OverconstrainedError` whose `constraint` is
   `deviceId`, before any question to the user. A browser does that only for a microphone that is not
@@ -824,15 +830,16 @@ the pixels, and at when it is drawn. On a Mac it opens no window.
 Both run in a release app too: with `ANDROID_SERIAL=<device>` on Android, and the runtime suites with
 `EXPORTED=1` on a Mac. They need the export templates of Godot.
 
-The second command runs `test/runtime/*.suite.ts` in a headless stock Godot
-with the real JavaScript runtime and local servers. It uses the runtime add-on
-built in this repository, or the directory in `GODOT_JS_RUNTIME_ADDON`.
+The second command runs `test/runtime/*.suite.ts` of all packages, or only the
+suites that it gets as arguments, in a headless stock Godot with the real
+JavaScript runtime and local servers. It uses the runtime add-on built in this
+repository, or the directory in `GODOT_JS_RUNTIME_ADDON`.
 
 ## Requirements
 
 - godot-js-runtime with QuickJS-ng and access to the `godot` module
 - `@vue-godot/device` for plugin-backed capability adapters such as geolocation
-- Godot engine classes: `HTTPClient`, `DisplayServer`, `Engine`, `FileAccess`, `Input`, `OS`, `SceneTree`, `Time`, `TLSOptions`, `WebSocketPeer`, `PackedByteArray`, `PackedStringArray`
+- Godot engine classes: `HTTPClient`, `Crypto`, `HashingContext`, `DisplayServer`, `Engine`, `FileAccess`, `Input`, `OS`, `SceneTree`, `Time`, `TLSOptions`, `WebSocketPeer`, `PackedByteArray`, `PackedStringArray`
 
 ## License
 

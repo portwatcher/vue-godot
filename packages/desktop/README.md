@@ -29,22 +29,12 @@ everything else works.
 
 | `@vue-godot/desktop` | Native add-on |
 | --- | --- |
-| 0.0.1, 0.0.2 | `desktop-native-v0.0.1` |
-| 0.0.3 | `desktop-native-v0.0.2` (built from `@vue-godot/desktop` 0.0.3: `get_version()` and the framework's `Info.plist` say 0.0.3) |
-| 0.0.4 | `desktop-native-v0.0.3` (built from `@vue-godot/desktop` 0.0.4) |
-| 0.0.5 | `desktop-native-v0.0.4` (built from `@vue-godot/desktop` 0.0.5) |
-| 0.0.6 | `desktop-native-v0.0.5` (built from `@vue-godot/desktop` 0.0.6) |
-| 0.0.7 | `vuegodot_desktop-v0.0.6` (built from `@vue-godot/desktop` 0.0.7; the first with Windows x64) |
-| 0.0.8 | `vuegodot_desktop-v0.0.7` (built from `@vue-godot/desktop` 0.0.8; needs Godot 4.8) |
-| 0.0.9 | `vuegodot_desktop-v0.0.8` (built from `@vue-godot/desktop` 0.0.9; the first with the list of microphones, and on macOS with input before the next frame and file dialogs that end with a hidden main window) |
-| 0.0.10 to 0.0.12 | `vuegodot_desktop-v0.0.8`, the same as for 0.0.9 |
-
-The release tag has the add-on's name since 0.0.6; it was `desktop-native-v*` before.
+| 0.0.8 | `vuegodot_desktop-v0.0.7` (its `get_version()` says 0.0.8, the version of the package that it was built from) |
+| 0.0.9 to 0.0.12 | `vuegodot_desktop-v0.0.8` (its `get_version()` says 0.0.9; the first with the list of microphones, and on macOS with input before the next frame and file dialogs that end with a hidden main window) |
 
 With an older add-on `@vue-godot/desktop` reports the features that add-on
-lacks (for example `keychain-interaction-control`, `microphone-capture`,
-`wheel-phases`, `anchored-resize`, `screen-capture`, `screen-state`, the
-hotkey check) as not available and keeps working without them.
+lacks (for example `microphone-list` and `input-before-frame`) as not available
+and keeps working without them.
 
 The npm package carries **no** `.gdextension` file: in a stand-alone app
 `node_modules/` sits inside the Godot project, and a second descriptor there
@@ -54,7 +44,8 @@ exists only in `addons/vuegodot_desktop/`. Keep `node_modules/.gdignore`
 (`vue-godot integrate` writes it, `vue-godot doctor` warns when it is missing)
 so that Godot does not scan JavaScript packages at all.
 
-Project settings (`integrate --desktop` writes the first two):
+Project settings (`integrate --desktop` writes the first four, and keeps a value
+that the project has for the third and the fourth):
 
 | Setting | Value | Why |
 | --- | --- | --- |
@@ -120,27 +111,33 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 
 | API | Kind | Notes |
 | --- | --- | --- |
-| `installDesktop(options?)` | function | Registers every desktop feature with `@vue-godot/device` (`isSupported('tray')`…), the Keychain (or, with `secureStorageBackend: 'file'`, a file: `secureStorageFile`) as the `secure-storage` adapter (`secureStorageService`, `secureStorageTimeoutMs`, `secureStorageAllowPrompt`), the microphone permission adapter and the [file dialogs](#files) (`files`); ends a background launch. Idempotent. |
-| `getDesktopFeatureStatus(feature)` / `getDesktopFeatureStatuses()` | function | `DeviceCapabilityStatus` per feature: `supported`, `unsupported-platform`, `missing-plugin`, `export-misconfiguration`. |
+| `installDesktop(options?)` | function | Registers every desktop feature with `@vue-godot/device` (`isSupported('tray')`…), the Keychain (or, with `secureStorageBackend: 'file'`, a file: `secureStorageFile`) as the `secure-storage` adapter (`secureStorageService`, `secureStorageTimeoutMs`, `secureStorageAllowPrompt`), the microphone permission adapter, the microphone for `@vue-godot/device` and `getUserMedia({ audio })`, and the [file dialogs](#files) (`files`); ends a background launch. `secureStorage`, `microphonePermission`, `microphoneCapture` and `files` set to `false` leave that part out. Returns `{ nativeVersion, statuses(), uninstall() }`. Idempotent. |
+| `getDesktopFeatureStatus(feature)` / `getDesktopFeatureStatuses()` | function | `DeviceCapabilityStatus` per feature: `supported`, `unsupported-platform`, `missing-plugin`, `export-misconfiguration`. `DESKTOP_FEATURES` lists the names. |
+| `currentDesktopPlatform()` / `isExportedApp()` | function | `macos`, `windows`, `linux` or `other`; `true` in an exported app, `false` in a run from the editor. |
 | `openDesktopWindow(options)` / `getMainDesktopWindow(options)` / `attachDesktopWindow(node, options)` | function | `DesktopWindow` controller: `show({ activate })`, `hide()`, `getFrame()`/`setFrame()` in points, `resize(size, { anchor, keepOnScreen })` (see "Wheel and resize around an anchor"), `setFlags()`, `startDrag()`, `keyboard`, `onVisibilityChange()`, `onNativeWindow()` (each new OS window, with its handle), `handle`, `dispose()`. |
+| `useDesktopWindow()` | composable | The controller of the `<DesktopWindow>` around the component, as a ref; `null` before it is ready. `useDesktopWindowContext()` gives the whole context. |
+| `listScreens()` | function | The screens with their usable area and scale, for `clampFrame()` and `resolveFrame()`. |
+| `setDefaultWindowStateStore(store)` / `createFileWindowStateStore(path?)` / `createMemoryWindowStateStore()` | function | Where `remember` keeps the frames (`WindowStateStore`: `load`, `save`, `remove`). Default: a file at `DEFAULT_WINDOW_STATE_PATH`. |
+| `readDesktopSettings()` / `desktopSettingIssues(settings, needs)` | function | The project settings that transparent and separate windows need, and what is wrong with them. |
 | `<DesktopWindow>` | component | Props: `main`, `v-model:visible`, `title`, `size`, `position`, `margin`, `transparent`, `borderless`, `always-on-top`, `resizable`, `focus`, `all-spaces`, `content-scale`, `remember`, `pause-when-hidden`, `drag`, `drag-threshold`, `hit-shapes`, `hit-region-hz`, `when-empty`. Events: `close-request`, `click`, `wheel` (`DesktopWheelEvent`, inside the hit region), `keyboard-change`, `ready`. |
 | `onWindowWheel(window, handler, { contains, endAfterMs, ignoreMomentum })` | function | Mouse wheel, two-finger scrolling and pinch as one `DesktopWheelEvent` (`steps`, `source`, `phase`, `momentum`, `position`, `delta`, `inverted`, `modifiers`); with the add-on (feature `wheel-phases`) with the system's phases. |
 | `anchorFraction(anchor)` / `anchoredFrame(frame, size, anchor)` | function | The geometry of `resize()`: an anchor (`bottom`, `top-left`… or `{ x, y }` fractions) and the frame that keeps it in place. |
 | `clampFrame(frame, screen, insets?)` / `resolveFrame(screens, size, position?, margin?, insets?)` / `restoreFrame(saved, screens, insets?)` / `windowInsets(content, decorated, scale, displayServerName)` | function | The geometry of a window that has to be on a screen. `insets` (`DesktopWindowInsets`, in points) is the room for its title bar and borders, see [Windows in points](#windows-in-points). Without it a window has none (`NO_WINDOW_INSETS`). |
-| `enableWindowDrag(window, options)` | function | Press and drag on non-interactive areas; a still press is a click. The drag starts past `thresholdPt` (3 pt); the distance moved until then is applied too, so the pressed point stays under the mouse, also when one motion event carries the whole move. |
+| `enableWindowDrag(window, options)` | function | Press and drag on non-interactive areas; a still press is a click. The drag starts past `thresholdPt` (3 pt); the distance moved until then is applied too, so the pressed point stays under the mouse, also when one motion event carries the whole move. A Control with the meta `NO_DRAG_META` set to `true` never starts a drag. |
 | `createHitRegion(window, options)` / `useHitRegion()` / `v-hit-area` | function, composable, directive | Click passthrough outside the union of hit shapes. |
-| `createTrayIcon(options)` / `useTrayIcon()` / `<TrayIcon>` + `<TrayMenuItem>`, `<TrayMenuCheckbox>`, `<TrayMenuSeparator>`, `<TraySubmenu>` | function, composable, components | Status-bar icon with a native menu (items, check items, submenus, separators, accelerators); rebuilt only when the menu changed, never while it is open. Supports `template?: boolean` / `:template` / `setTemplate()` for macOS template images (feature `tray-template-icon`). |
+| `createTrayIcon(options)` / `isTraySupported()` / `useTrayIcon()` / `<TrayIcon>` + `<TrayMenuItem>`, `<TrayMenuCheckbox>`, `<TrayMenuSeparator>`, `<TraySubmenu>` | function, composable, components | Status-bar icon with a native menu (items, check items, submenus, separators, accelerators); rebuilt only when the menu changed, never while it is open. Supports `template?: boolean` / `:template` / `setTemplate()` for macOS template images (feature `tray-template-icon`). |
 | `createPowerPolicy(options)` / `usePowerPolicy()` | function, composable | Frame cap while visible (supports per-window `addWindow(win, { activeFps })` where `0` = display refresh rate and the highest visible rate wins; minimized OS windows count as not visible on macOS, Windows, and X11 — Linux Wayland `xdg-shell` does not report OS minimization), idle frame rate and no rendering while every window is hidden or minimized, App Nap opt-out while active (macOS). Event-driven on macOS via `window-minimize-events`; polling fallback elsewhere. Goes idle `idleDelayMs` (default 1000) after the last window hides or minimizes; leaves idle at once. |
 | `holdAwake()` | function | Keeps every power policy out of idle until the returned release function is called (the tray uses it while its menu is open and while a menu change is pending). |
-| `startLoopbackRedirectReceiver(options)` | function | RFC 8252 loopback receiver on `127.0.0.1` with a system-chosen port. |
+| `startLoopbackRedirectReceiver(options)` | function | RFC 8252 loopback receiver on `127.0.0.1` with a system-chosen port. `wait()` rejects with a `LoopbackRedirectError` (`code`: `timeout`, `aborted`, `closed`; `listen-failed` comes from the start). |
 | `runLoopbackAuthorization(options)` | function | PKCE + state + receiver + system browser + state check + app to the front. |
 | `createPkcePair()`, `createPkceChallenge()`, `createOAuthState()` | function | RFC 7636 S256 helpers on `@vue-godot/browser` crypto. |
-| `setAccessoryMode()`, `isAccessoryMode()`, `activateApp()`, `yieldAppFocus()`, `onAppActivationChange()` | function | App-level focus and Dock icon (macOS add-on). |
+| `setAccessoryMode()`, `isAccessoryMode()`, `activateApp()`, `isAppActive()`, `yieldAppFocus()`, `onAppActivationChange()` | function | App-level focus and Dock icon (macOS add-on). |
 | `getLaunchAtLoginStatus()`, `setLaunchAtLogin()`, `onLaunchAtLoginStatusChange()` | function | macOS `SMAppService` (exported, signed app; the status is cached, see below); Linux XDG autostart; Windows the user's Run key (exported app; options `appId`, `executable`). |
-| `registerGlobalHotkey(accelerator, { onPress, onRelease })` / `useGlobalHotkey(accelerator, handlers, enabled?, { onError })` | function, composable | System-wide hotkey with press and release (push-to-talk), no extra macOS permission; macOS needs Cmd or Ctrl. A combination macOS would not deliver throws `GlobalHotkeyError` with a `reason` (see "Global hotkeys"). |
+| `registerGlobalHotkey(accelerator, { onPress, onRelease })` / `useGlobalHotkey(accelerator, handlers, enabled?, { onError })` | function, composable | System-wide hotkey with press and release (push-to-talk), no extra macOS permission; macOS needs Cmd or Ctrl. A combination macOS would not deliver throws `GlobalHotkeyError` with a `reason` (see "Global hotkeys"). `unregisterAllGlobalHotkeys()` takes all of them away. |
 | `isDesktopInputReady()` / `whenDesktopInputReady()` | function | Mouse and wheel input reaches the app's windows (no background launch, or it has ended); wait for it before showing a window that takes input (see "Launch without taking the focus"). |
-| `startMicrophoneCapture(options)` | function | Microphone capture between start and `stop()`, in blocks of `blockMs` (20) as a PackedVector2Array with the sample rate and level; never shows a prompt and never opens the device without the permission (`not-determined`, `not-granted`); keeps at most `maxQueueMs` (1000) of blocks while the app does not read and counts the dropped ones; the device opens off the main thread, the promise settles with the add-on's answer or `timeout` (`startTimeoutMs`, 10 000), a newer start supersedes one still opening (see "Microphone capture"). macOS with add-on 0.0.4+, Windows (feature `microphone-capture`). |
-| `MicrophoneCaptureError` / `isMicrophoneCaptureError()` / `readMicrophoneBlock()` | class, guard, function | `reason`: `not-granted`, `no-device`, `device-lost`, `start-failed`, `unsupported`. |
+| `finishBackgroundLaunch()` / `getLaunchInfo()` | function | Ends a background launch by hand (`installDesktop()` does it after the first frames); what happened during the launch. `null` without the add-on. |
+| `startMicrophoneCapture(options)` | function | Microphone capture between start and `stop()`, in blocks of `blockMs` (20) as a PackedVector2Array with the sample rate and level; never shows a prompt and never opens the device without the permission (`not-determined`, `not-granted`); keeps at most `maxQueueMs` (1000) of blocks while the app does not read and counts the dropped ones; the device opens off the main thread, the promise settles with the add-on's answer or `timeout` (`startTimeoutMs`, 10 000), a newer start supersedes one still opening (see "Microphone capture"). macOS and Windows with the add-on (feature `microphone-capture`). |
+| `MicrophoneCaptureError` / `isMicrophoneCaptureError()` / `readMicrophoneBlock()` | class, guard, function | `reason`: `not-determined`, `not-granted`, `no-device`, `device-lost`, `unsupported-format`, `start-failed`, `superseded`, `timeout`, `unsupported`. |
 | `getScreenCapturePermission()` / `requestScreenCapturePermission()` | function | Screen Recording permission: read without a prompt; the system prompt only on request (see "Screen capture"). |
 | `pickScreenCaptureSource(window)` | function | Windows: opens the system's picker over `window` and resolves with the permission state when the user has selected or cancelled. macOS: the same as `requestScreenCapturePermission()`. |
 | `isPointerPressedOutsideApp()` | function | Windows: a mouse button is down over another program (to close an own popup); `false` elsewhere. |
@@ -149,15 +146,15 @@ const desktopTags: readonly string[] = DESKTOP_COMPONENT_TAGS
 | `getScreenState()` / `onScreenStateChange(handler)` | function | `locked`, `screensaver`, `displaysAsleep`, `sessionActive`, `systemSleeping`, `visible`; kept by system notifications, never polled on macOS (add-on, feature `screen-state`; Windows: see below). |
 | `checkGlobalHotkey(accelerator)` | function | `{ available: true }` or `{ available: false, reason, message }` without registering: the Cmd-or-Ctrl rule and the enabled macOS keyboard shortcuts. |
 | `GlobalHotkeyError` / `isGlobalHotkeyError()` | class, guard | A refused hotkey: a `DeviceCapabilityError` (`unsupported-platform`, `global-hotkey`) with `reason` (`needs-cmd-or-ctrl`, `unknown-key`, `system-shortcut`, `in-use`, `failed`), `accelerator` and `status` (OSStatus). |
-| `getMicrophonePermission()`, `requestMicrophonePermission()` | function | `AVCaptureDevice` status and request; also through `navigator.permissions` / `queryPermission({ name: 'microphone' })`. |
+| `getMicrophonePermission()`, `requestMicrophonePermission()` | function | `AVCaptureDevice` status and request; also through `navigator.permissions` / `queryPermission({ name: 'microphone' })`. `createMicrophonePermissionAdapter(previous)` is the `PermissionAdapter` that `installDesktop()` registers. |
 | `createKeychainSecureStorageAdapter(service, { timeoutMs, allowPrompt })` | function | The asynchronous `SecureStorageAdapter` that `installDesktop()` registers: the Keychain call runs off the main thread, so a Keychain prompt never blocks the app; `allowPrompt: false` fails a request that would prompt with `interaction-required` (see [Secure storage](#secure-storage-keychain)). |
 | `createFileSecureStorageAdapter(service, { directory, widePermissions, fileSystem })` | function | A `SecureStorageAdapter` on a file in the user data directory (modes 0700/0600, checked at every request; atomic replace; never calls the Keychain); not encrypted, readable by the user's other programs (see [Secure storage in a file](#secure-storage-in-a-file)). |
 | `createDesktopFilesAdapter({ openTitle, saveTitle })` | function | The `FilesAdapter` that `installDesktop()` registers: the file dialogs of the system for `pickFiles()` and `saveFile()` of `@vue-godot/device/files` (see [Files](#files)). No add-on. |
 | `createGodotSecureFileSystem()`, `secureStorageFileName(service)`, `parseSecureStorageFile(text)`, `SECURE_DIRECTORY_MODE`, `SECURE_FILE_MODE`, `DEFAULT_SECURE_STORAGE_DIRECTORY_NAME` | function / constant | The parts of the file backend: Godot's file operations, the file name of a service, the parser (a damaged file is `{}`), the modes and the directory name. |
-| `readKeychainWithoutPrompt(service, key)` | function | One read that never shows the Keychain prompt: `found` (with the value), `not-found` or `interaction-required`. macOS with add-on 0.0.4+ (feature `keychain-interaction-control`). |
-| `SecureStorageError`, `isSecureStorageError()`, `keychainFailureReason(status)`, `DEFAULT_KEYCHAIN_TIMEOUT_MS` | class, function, constant | A failed Keychain request: `reason` (`denied`, `cancelled`, `interaction-not-allowed`, `timeout`, `failed`), `operation` (`read`, `write`, `delete`) and the macOS `status`. |
+| `readKeychainWithoutPrompt(service, key)` | function | One read that never shows the Keychain prompt: `found` (with the value), `not-found` or `interaction-required`. macOS with the add-on (feature `keychain-interaction-control`). |
+| `SecureStorageError`, `isSecureStorageError()`, `keychainFailureReason(status)`, `DEFAULT_KEYCHAIN_TIMEOUT_MS` | class, function, constant | A failed request of the secure storage: `reason` (`denied`, `cancelled`, `interaction-required`, `interaction-not-allowed`, `timeout`, `insecure-permissions`, `failed`), `operation` (`read`, `write`, `delete`) and the macOS `status`. |
 | `getDeviceName()` / `getDeviceNameInfo()` | function | Human-readable name of this computer (for example to label a sign-in session): macOS computer name (add-on), Windows `COMPUTERNAME`, Linux `/etc/hostname` or `HOSTNAME`; otherwise `DeviceCapabilityError` (`missing-plugin` / `unsupported-platform`). `getDesktopFeatureStatus('device-name')` reports it. |
-| `nativeDesktop` | object | Typed access to the add-on (used by everything above). It calls the direct members of the `VueGodotDesktop` singleton that godot-js-runtime 0.1.0+ exports from `godot`; with GodotJS 0.0.1 (the runtime's earlier name) the add-on counts as missing and one warning names the required version. |
+| `nativeDesktop` | object | Typed access to the add-on (used by everything above). It calls the direct members of the `VueGodotDesktop` singleton that godot-js-runtime exports from `godot`. |
 | `DESKTOP_COMPONENT_TAGS` (`@vue-godot/desktop/tags`) | constant | Lower-case component tags for Vite configs, loadable in Node. |
 
 ## Windows
@@ -587,7 +584,7 @@ try {
 }
 ```
 
-**When the prompt may show is the app's choice** (add-on 0.0.4+, feature
+**When the prompt may show is the app's choice** (feature
 `keychain-interaction-control`). Every request runs first without
 interaction. When macOS answers that it would have to ask the user
 (`errSecInteractionNotAllowed`), the add-on runs the request again with the
@@ -1033,7 +1030,7 @@ with `noErr`, also with `kEventHotKeyExclusive`, while Control+Space
 ("Select the previous input source", on by default once two input sources
 are enabled) and Control+Option+Space were enabled system shortcuts.
 
-So the add-on (0.0.3+) reads the system shortcuts first (`CopySymbolicHotKeys`:
+So the add-on reads the system shortcuts first (`CopySymbolicHotKeys`:
 the shortcuts of System Settings › Keyboard › Keyboard Shortcuts and their
 defaults, with their enabled state) and refuses a combination that an enabled
 one uses:
@@ -1068,8 +1065,7 @@ What the add-on cannot see: another app that registered the same combination
 with Carbon (both registrations succeed), and a key that an input method or
 another app takes through an event tap. A shortcut the user turns on later
 takes the key from then on; `checkGlobalHotkey()` tells at the time it is
-called. With add-on 0.0.2 `checkGlobalHotkey()` only applies the
-Cmd-or-Ctrl rule.
+called.
 
 ## Input before the frame (macOS)
 
@@ -1131,11 +1127,8 @@ await whenDesktopInputReady() // at once without a background launch
 showPet()
 ```
 
-`isDesktopInputReady()` answers synchronously. With add-on 0.0.4+ the wait
-ends on the add-on's `launch_finished` signal; with an older one by a check
-every 250 ms (at most 6 s, on the SceneTree or, without one, `setTimeout`).
-With an older add-on and no timer at all it resolves at once instead of
-never.
+`isDesktopInputReady()` answers synchronously. The wait ends on the add-on's
+`launch_finished` signal.
 
 An app that activates moves the user to the Space of its ordinary windows:
 from another app's full-screen Space, to a desktop Space. With

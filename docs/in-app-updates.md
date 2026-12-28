@@ -30,7 +30,7 @@ functions are in the README of the package.
    | `publicKeys` | One or more public keys. RSA or EC, as PEM text `BEGIN PUBLIC KEY`              |
 
 3. Name the file in the include filter of the export preset, next to your scripts:
-   `dist/**/*.js,dist/**/*.qbc,vue_godot_update.json`.
+   `dist/*.js,dist/**/*.js,dist/*.qbc,dist/**/*.qbc,vue_godot_update.json`.
 4. Call `updater.confirm()` at every start, when the first screen works.
 
 Without a valid file updates are off, and `accepts()` says `other-native`.
