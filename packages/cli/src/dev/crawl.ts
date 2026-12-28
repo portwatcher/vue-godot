@@ -34,6 +34,12 @@ const importedUrl = (url: string): string =>
 const requestOf = (url: string): string =>
   url.startsWith('/@id/') ? url.slice('/@id/'.length).replace('__x00__', '\0') : url
 
+/**
+ * Where a module asks for its `import.meta.hot`, with the address by which Vite heard of the file first. That can be another
+ * one than the app has: Tailwind names its files with `\` on Windows, and Vite makes `/@fs/D:\app\Counter.vue` of it.
+ */
+const HOT_CONTEXT = /(\.createHotContext\)\()"(?:[^"\\]|\\.)*"/
+
 const STATIC_IMPORT = /const (__vite_ssr_import_\d+__) = await __vite_ssr_import__\(("(?:[^"\\]|\\.)*").*?\);/g
 /** Where the Vue plugin writes the template of a component. */
 const TEMPLATE = /^(?:const _hoisted_\d+ = |(?:export )?function _sfc_render\()/m
@@ -118,7 +124,8 @@ export async function crawl({ environment, roots, folder, before }: CrawlOptions
     const node = await environment.moduleGraph.getModuleByUrl(request)
     if (!result || !node?.id) throw new Error(`Vite has no code for ${url}`)
     const last = before.get(url)
-    const { code } = result
+    // With another address nobody would hear that the module accepts its changes, and the app would open again for each.
+    const code = result.code.replace(HOT_CONTEXT, (_match, call: string) => call + JSON.stringify(url))
     const plain = code.replace(TEMPLATE_MARK, '').replace(MARK_NAMES, '_rerender_only')
     const version = hashOf(plain)
     if (last?.record.version === version) {
